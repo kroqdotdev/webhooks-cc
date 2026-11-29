@@ -1,5 +1,6 @@
-import { createHash } from "node:crypto";
-import { PostHog } from "posthog-node";
+import { createHash, randomUUID } from "node:crypto";
+import { CaptureError, PostHog } from "posthog-node";
+import { reportError } from "@/lib/observability";
 
 /**
  * Server-side product analytics: account events sent to PostHog from the web
@@ -81,12 +82,100 @@ export function captureServerEvent(input: ServerEvent): void {
 }
 
 /**
- * Sends whatever is queued and rejects when PostHog refused it, so the
- * reporter can give the period back. posthog-node may already have sent
- * earlier batches on its own timer; a failure there is not seen here.
+ * Sends a report's events and resolves only once PostHog took every one of
+ * them, so the reporter can give the period back otherwise. The period is
+ * then sent again with the same event ids, which PostHog keeps once.
  */
-export async function flushServerAnalyticsOrThrow(): Promise<void> {
-  await client()?.flush();
+export async function sendServerEventsOrThrow(events: ServerEvent[]): Promise<void> {
+  const posthog = client();
+  if (!posthog) return;
+  const withIds = events.map((event) => ({ ...event, uuid: event.uuid ?? randomUUID() }));
+  await deliverOrThrow(
+    posthog,
+    withIds.map((event) => event.uuid),
+    () => {
+      for (const event of withIds) captureServerEvent(event);
+    }
+  );
+}
+
+type Deliverer = Pick<PostHog, "on" | "flush">;
+
+/**
+ * posthog-node 6 resolves `flush()` even when a batch failed: a failed batch
+ * arrives on its `error` event, and a batch whose request got no answer goes
+ * back into the queue without any. So listen from before the events are
+ * queued (a batch leaves on its own once `flushAt` events are queued) and
+ * require every id to have been settled in a `flush` event, throwing when one
+ * of ours was lost (a failed batch, or a drop in the SDK itself, such as a
+ * full queue), so the period is sent again. Errors about other callers'
+ * events on the shared client are not ours. Events PostHog refused one by one
+ * in its answer would be refused again, so they are reported for a person and
+ * count as settled rather than holding up every later period. A copy of ours
+ * dropped as `duplicate_event_uuid` means an older copy is still queued from
+ * an earlier attempt, so that fails too.
+ */
+export async function deliverOrThrow(
+  posthog: Deliverer,
+  uuids: string[],
+  enqueue: () => void
+): Promise<void> {
+  const settled = new Set<string>();
+  const failures: unknown[] = [];
+  const offFlush = posthog.on("flush", (messages: unknown) => {
+    if (!Array.isArray(messages)) return;
+    for (const message of messages) {
+      const uuid = (message as { uuid?: unknown } | null)?.uuid;
+      if (typeof uuid === "string") settled.add(uuid);
+    }
+  });
+  const ours = new Set(uuids);
+  const offError = posthog.on("error", (error: unknown) => {
+    if (!(error instanceof CaptureError)) {
+      failures.push(error);
+      return;
+    }
+    // A drop the SDK made itself carries no request id.
+    const local = error.requestId === "";
+    const lost =
+      error.retryExhausted.some((uuid) => ours.has(uuid)) ||
+      (local && error.drops.some((drop) => ours.has(drop.uuid)));
+    // A copy of ours dropped as a duplicate means an older copy is still about:
+    // it may have gone back into the queue, so the page is not done.
+    const duplicated = error.drops.some(
+      (drop) => ours.has(drop.uuid) && drop.details === "duplicate_event_uuid"
+    );
+    if (lost || duplicated) {
+      failures.push(error);
+      return;
+    }
+    const mine = error.drops.filter((drop) => ours.has(drop.uuid));
+    if (local || mine.length === 0) {
+      // Another caller's events: listening silenced the SDK's own warning.
+      console.warn("[analytics] PostHog did not take other events:", error.message);
+      return;
+    }
+    for (const drop of mine) settled.add(drop.uuid);
+    reportError("[analytics] PostHog refused events", undefined, {
+      count: mine.length,
+      reasons: [...new Set(mine.map((drop) => drop.details ?? "unknown"))].join(", "),
+    });
+  });
+  try {
+    enqueue();
+    await posthog.flush();
+  } finally {
+    offFlush();
+    offError();
+  }
+  if (failures.length > 0) {
+    const first = failures[0];
+    throw new Error(
+      `PostHog did not take ${failures.length} batch(es): ${first instanceof Error ? first.message : String(first)}`
+    );
+  }
+  const waiting = uuids.filter((uuid) => !settled.has(uuid)).length;
+  if (waiting > 0) throw new Error(`${waiting} event(s) did not reach PostHog yet`);
 }
 
 /** Sends whatever is queued, best effort. */

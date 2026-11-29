@@ -1,8 +1,7 @@
 import {
   type ServerEvent,
-  captureServerEvent,
   flushServerAnalytics,
-  flushServerAnalyticsOrThrow,
+  sendServerEventsOrThrow,
   serverAnalyticsEnabled,
   stableEventUuid,
 } from "@/lib/analytics-server";
@@ -82,11 +81,12 @@ async function sendSignups(hourStart: Date): Promise<number> {
       .range(from, from + PAGE_SIZE - 1);
     if (error) throw new Error(error.message);
     const users = data ?? [];
+    const events: ServerEvent[] = [];
     for (const user of users) {
       // How they signed up (github, google, email); a failed lookup only loses that.
       const { data: auth } = await admin.auth.admin.getUserById(user.id);
       const provider = auth?.user?.app_metadata?.provider ?? "unknown";
-      captureServerEvent({
+      events.push({
         distinctId: user.id,
         event: "account_signed_up",
         timestamp: new Date(user.created_at),
@@ -96,8 +96,8 @@ async function sendSignups(hourStart: Date): Promise<number> {
         setOnce: { signed_up_at: user.created_at, signup_site: user.home_site },
       });
     }
+    await sendServerEventsOrThrow(events);
     sent += users.length;
-    await flushServerAnalyticsOrThrow();
     if (users.length < PAGE_SIZE) return sent;
   }
 }
@@ -218,14 +218,15 @@ async function sendDailyUsage(dayStart: Date): Promise<number> {
       .range(from, from + PAGE_SIZE - 1);
     if (error) throw new Error(error.message);
     const rows = (data ?? []) as unknown as DailyAccountRow[];
+    const events: ServerEvent[] = [];
     for (const row of rows) {
       if (skip.has(row.user_id)) continue;
-      for (const event of dailyAccountEvents(day, row)) captureServerEvent(event);
+      events.push(...dailyAccountEvents(day, row));
     }
-    sent += rows.length;
     // Out before the next page, so the queue never holds more than one, and
     // a refused batch gives the period back.
-    await flushServerAnalyticsOrThrow();
+    await sendServerEventsOrThrow(events);
+    sent += rows.length;
     if (rows.length < PAGE_SIZE) return sent;
   }
 }

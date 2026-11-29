@@ -1,5 +1,14 @@
-import { describe, expect, it } from "vitest";
-import { auditAnalyticsEvent, clientFromUserAgent, stableEventUuid } from "./analytics-server";
+import { CaptureError } from "posthog-node";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { reportError } from "@/lib/observability";
+import {
+  auditAnalyticsEvent,
+  clientFromUserAgent,
+  deliverOrThrow,
+  stableEventUuid,
+} from "./analytics-server";
+
+vi.mock("@/lib/observability", () => ({ reportError: vi.fn() }));
 
 const row = {
   actor_type: "user" as const,
@@ -131,5 +140,143 @@ describe("stableEventUuid", () => {
     expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
     expect(stableEventUuid("daily:user-1:2026-11-01")).toBe(id);
     expect(stableEventUuid("daily:user-1:2026-11-02")).not.toBe(id);
+  });
+});
+
+describe("deliverOrThrow", () => {
+  beforeEach(() => vi.mocked(reportError).mockClear());
+  type Listener = (payload: unknown) => void;
+
+  /**
+   * A client that, on flush, settles the queued ids it is told to and reports
+   * the given errors, as posthog-node 6 does.
+   */
+  function fakeClient(opts: { settle?: (queued: string[]) => string[]; errors?: unknown[] } = {}) {
+    const listeners = new Map<string, Set<Listener>>();
+    const queued: string[] = [];
+    const emit = (event: string, payload: unknown) => {
+      for (const listener of listeners.get(event) ?? []) listener(payload);
+    };
+    return {
+      queued,
+      sendEarly: (sent: string[]) =>
+        emit(
+          "flush",
+          sent.map((uuid) => ({ uuid }))
+        ),
+      listening: () => [...listeners.values()].reduce((n, set) => n + set.size, 0),
+      on: (event: string, listener: Listener) => {
+        const set = listeners.get(event) ?? new Set<Listener>();
+        set.add(listener);
+        listeners.set(event, set);
+        return () => set.delete(listener);
+      },
+      flush: async () => {
+        const settled = (opts.settle ?? ((ids) => ids))(queued);
+        emit(
+          "flush",
+          settled.map((uuid) => ({ uuid, event: "x" }))
+        );
+        for (const error of opts.errors ?? []) emit("error", error);
+      },
+    };
+  }
+
+  const captureError = (fields: Partial<ConstructorParameters<typeof CaptureError>[0]>) =>
+    new CaptureError({
+      endpoint: "/i/v1/analytics/events",
+      requestId: "req-1",
+      drops: [],
+      retryExhausted: [],
+      ...fields,
+    });
+
+  const ids = ["a", "b"];
+
+  it("resolves once every event was sent, and stops listening", async () => {
+    const client = fakeClient();
+    await expect(
+      deliverOrThrow(client as never, ids, () => client.queued.push(...ids))
+    ).resolves.toBeUndefined();
+    expect(client.listening()).toBe(0);
+  });
+
+  it("rejects when a batch failed, though flush itself resolved", async () => {
+    const client = fakeClient({
+      errors: [captureError({ retryExhausted: ["a"], cause: new Error("HTTP 500") })],
+    });
+    await expect(
+      deliverOrThrow(client as never, ids, () => client.queued.push(...ids))
+    ).rejects.toThrow(/PostHog did not take 1 batch/);
+    expect(client.listening()).toBe(0);
+  });
+
+  it("rejects when events went back into the queue without an error", async () => {
+    // A request that got no answer: posthog-node keeps its events queued.
+    const client = fakeClient({ settle: () => [] });
+    await expect(
+      deliverOrThrow(client as never, ids, () => client.queued.push(...ids))
+    ).rejects.toThrow(/2 event\(s\) did not reach PostHog/);
+  });
+
+  it("counts events a batch sent on its own while they were queued", async () => {
+    // flushAt was reached: "a" left in a batch of its own before flush.
+    const client = fakeClient({ settle: () => ["b"] });
+    await expect(
+      deliverOrThrow(client as never, ids, () => {
+        client.queued.push(...ids);
+        client.sendEarly(["a"]);
+      })
+    ).resolves.toBeUndefined();
+  });
+
+  it("reports events PostHog refused one by one instead of sending them again", async () => {
+    const client = fakeClient({
+      settle: () => ["b"],
+      errors: [captureError({ drops: [{ uuid: "a", details: "invalid_options" }] })],
+    });
+    await expect(
+      deliverOrThrow(client as never, ids, () => client.queued.push(...ids))
+    ).resolves.toBeUndefined();
+    expect(reportError).toHaveBeenCalledWith("[analytics] PostHog refused events", undefined, {
+      count: 1,
+      reasons: "invalid_options",
+    });
+  });
+
+  it("rejects when the SDK dropped one of ours itself, as with a full queue", async () => {
+    const client = fakeClient({
+      settle: () => ["b"],
+      errors: [captureError({ requestId: "", drops: [{ uuid: "a", details: "queue full" }] })],
+    });
+    await expect(
+      deliverOrThrow(client as never, ids, () => client.queued.push(...ids))
+    ).rejects.toThrow(/PostHog did not take/);
+    expect(reportError).not.toHaveBeenCalled();
+  });
+
+  it("leaves failures of other callers' events on the shared client alone", async () => {
+    const client = fakeClient({
+      settle: () => ids,
+      errors: [
+        captureError({ retryExhausted: ["z"], cause: new Error("HTTP 500") }),
+        captureError({ requestId: "", drops: [{ uuid: "y", details: "queue full" }] }),
+        captureError({ drops: [{ uuid: "x", details: "invalid_options" }] }),
+      ],
+    });
+    await expect(
+      deliverOrThrow(client as never, ids, () => client.queued.push(...ids))
+    ).resolves.toBeUndefined();
+    expect(reportError).not.toHaveBeenCalled();
+  });
+
+  it("rejects when a copy of ours was dropped as a duplicate of one still queued", async () => {
+    const client = fakeClient({
+      errors: [captureError({ drops: [{ uuid: "a", details: "duplicate_event_uuid" }] })],
+    });
+    await expect(
+      deliverOrThrow(client as never, ids, () => client.queued.push(...ids))
+    ).rejects.toThrow(/PostHog did not take/);
+    expect(reportError).not.toHaveBeenCalled();
   });
 });
