@@ -106,12 +106,14 @@ type Deliverer = Pick<PostHog, "on" | "flush">;
  * arrives on its `error` event, and a batch whose request got no answer goes
  * back into the queue without any. So listen from before the events are
  * queued (a batch leaves on its own once `flushAt` events are queued) and
- * require every id to have been settled in a `flush` event, throwing on a
- * failed batch, so the period is sent again. Events PostHog or the SDK refused
- * one by one (`drops`) would be refused again, so they are reported for a
- * person and count as settled rather than holding up every later period; a
- * later copy of an id within one request (`duplicate_event_uuid`) is dropped
- * while its first copy is kept, so it is not reported.
+ * require every id to have been settled in a `flush` event, throwing when one
+ * of ours was lost (a failed batch, or a drop in the SDK itself, such as a
+ * full queue), so the period is sent again. Errors about other callers'
+ * events on the shared client are not ours. Events PostHog refused one by one
+ * in its answer would be refused again, so they are reported for a person and
+ * count as settled rather than holding up every later period; a later copy of
+ * an id within one request (`duplicate_event_uuid`) is dropped while its
+ * first copy is kept, so it is not reported.
  */
 export async function deliverOrThrow(
   posthog: Deliverer,
@@ -127,17 +129,25 @@ export async function deliverOrThrow(
       if (typeof uuid === "string") settled.add(uuid);
     }
   });
+  const ours = new Set(uuids);
   const offError = posthog.on("error", (error: unknown) => {
-    if (
-      !(error instanceof CaptureError) ||
-      error.cause !== undefined ||
-      error.retryExhausted.length > 0
-    ) {
+    if (!(error instanceof CaptureError)) {
       failures.push(error);
       return;
     }
-    for (const drop of error.drops) settled.add(drop.uuid);
-    const refused = error.drops.filter((drop) => drop.details !== "duplicate_event_uuid");
+    // A drop the SDK made itself carries no request id.
+    const local = error.requestId === "";
+    const lost =
+      error.retryExhausted.some((uuid) => ours.has(uuid)) ||
+      (local && error.drops.some((drop) => ours.has(drop.uuid)));
+    if (lost) {
+      failures.push(error);
+      return;
+    }
+    if (local) return;
+    const mine = error.drops.filter((drop) => ours.has(drop.uuid));
+    for (const drop of mine) settled.add(drop.uuid);
+    const refused = mine.filter((drop) => drop.details !== "duplicate_event_uuid");
     if (refused.length > 0) {
       reportError("[analytics] PostHog refused events", undefined, {
         count: refused.length,

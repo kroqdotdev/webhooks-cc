@@ -244,6 +244,32 @@ describe("deliverOrThrow", () => {
     });
   });
 
+  it("rejects when the SDK dropped one of ours itself, as with a full queue", async () => {
+    const client = fakeClient({
+      settle: () => ["b"],
+      errors: [captureError({ requestId: "", drops: [{ uuid: "a", details: "queue full" }] })],
+    });
+    await expect(
+      deliverOrThrow(client as never, ids, () => client.queued.push(...ids))
+    ).rejects.toThrow(/PostHog did not take/);
+    expect(reportError).not.toHaveBeenCalled();
+  });
+
+  it("leaves failures of other callers' events on the shared client alone", async () => {
+    const client = fakeClient({
+      settle: () => ids,
+      errors: [
+        captureError({ retryExhausted: ["z"], cause: new Error("HTTP 500") }),
+        captureError({ requestId: "", drops: [{ uuid: "y", details: "queue full" }] }),
+        captureError({ drops: [{ uuid: "x", details: "invalid_options" }] }),
+      ],
+    });
+    await expect(
+      deliverOrThrow(client as never, ids, () => client.queued.push(...ids))
+    ).resolves.toBeUndefined();
+    expect(reportError).not.toHaveBeenCalled();
+  });
+
   it("does not count a later copy dropped as a duplicate as a failure", async () => {
     const client = fakeClient({
       errors: [captureError({ drops: [{ uuid: "a", details: "duplicate_event_uuid" }] })],
