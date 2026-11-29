@@ -1,5 +1,6 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { CaptureError, PostHog } from "posthog-node";
+import { reportError } from "@/lib/observability";
 
 /**
  * Server-side product analytics: account events sent to PostHog from the web
@@ -81,35 +82,75 @@ export function captureServerEvent(input: ServerEvent): void {
 }
 
 /**
- * Sends whatever is queued and rejects when PostHog refused it, so the
- * reporter can give the period back. posthog-node may already have sent
- * earlier batches on its own timer; a failure there is not seen here.
+ * Sends a report's events and resolves only once PostHog took every one of
+ * them, so the reporter can give the period back otherwise. The period is
+ * then sent again with the same event ids, which PostHog keeps once.
  */
-export async function flushServerAnalyticsOrThrow(): Promise<void> {
+export async function sendServerEventsOrThrow(events: ServerEvent[]): Promise<void> {
   const posthog = client();
-  if (posthog) await flushOrThrow(posthog);
+  if (!posthog) return;
+  const withIds = events.map((event) => ({ ...event, uuid: event.uuid ?? randomUUID() }));
+  await deliverOrThrow(
+    posthog,
+    withIds.map((event) => event.uuid),
+    () => {
+      for (const event of withIds) captureServerEvent(event);
+    }
+  );
 }
 
-type Flushable = Pick<PostHog, "on" | "flush">;
+type Deliverer = Pick<PostHog, "on" | "flush">;
 
 /**
- * posthog-node 6 resolves `flush()` even when a batch was refused and reports
- * the failure on its `error` event instead, so listen for the length of the
- * flush. A copy PostHog dropped as a duplicate of an event it already holds
- * counts as delivered: a period given back sends its events again with the
- * same ids. Events whose request got no answer stay queued and go with the
- * next flush, as the earlier batches above do.
+ * posthog-node 6 resolves `flush()` even when a batch failed: a failed batch
+ * arrives on its `error` event, and a batch whose request got no answer goes
+ * back into the queue without any. So listen from before the events are
+ * queued (a batch leaves on its own once `flushAt` events are queued) and
+ * require every id to have been settled in a `flush` event, throwing on a
+ * failed batch, so the period is sent again. Events PostHog or the SDK refused
+ * one by one (`drops`) would be refused again, so they are reported for a
+ * person and count as settled rather than holding up every later period; a
+ * later copy of an id within one request (`duplicate_event_uuid`) is dropped
+ * while its first copy is kept, so it is not reported.
  */
-export async function flushOrThrow(posthog: Flushable): Promise<void> {
+export async function deliverOrThrow(
+  posthog: Deliverer,
+  uuids: string[],
+  enqueue: () => void
+): Promise<void> {
+  const settled = new Set<string>();
   const failures: unknown[] = [];
-  const off = posthog.on("error", (error: unknown) => {
-    if (onlyDuplicates(error)) return;
-    failures.push(error);
+  const offFlush = posthog.on("flush", (messages: unknown) => {
+    if (!Array.isArray(messages)) return;
+    for (const message of messages) {
+      const uuid = (message as { uuid?: unknown } | null)?.uuid;
+      if (typeof uuid === "string") settled.add(uuid);
+    }
+  });
+  const offError = posthog.on("error", (error: unknown) => {
+    if (
+      !(error instanceof CaptureError) ||
+      error.cause !== undefined ||
+      error.retryExhausted.length > 0
+    ) {
+      failures.push(error);
+      return;
+    }
+    for (const drop of error.drops) settled.add(drop.uuid);
+    const refused = error.drops.filter((drop) => drop.details !== "duplicate_event_uuid");
+    if (refused.length > 0) {
+      reportError("[analytics] PostHog refused events", undefined, {
+        count: refused.length,
+        reasons: [...new Set(refused.map((drop) => drop.details ?? "unknown"))].join(", "),
+      });
+    }
   });
   try {
+    enqueue();
     await posthog.flush();
   } finally {
-    off();
+    offFlush();
+    offError();
   }
   if (failures.length > 0) {
     const first = failures[0];
@@ -117,16 +158,8 @@ export async function flushOrThrow(posthog: Flushable): Promise<void> {
       `PostHog did not take ${failures.length} batch(es): ${first instanceof Error ? first.message : String(first)}`
     );
   }
-}
-
-function onlyDuplicates(error: unknown): boolean {
-  return (
-    error instanceof CaptureError &&
-    error.cause === undefined &&
-    error.retryExhausted.length === 0 &&
-    error.drops.length > 0 &&
-    error.drops.every((drop) => drop.details === "duplicate_event_uuid")
-  );
+  const waiting = uuids.filter((uuid) => !settled.has(uuid)).length;
+  if (waiting > 0) throw new Error(`${waiting} event(s) did not reach PostHog yet`);
 }
 
 /** Sends whatever is queued, best effort. */
