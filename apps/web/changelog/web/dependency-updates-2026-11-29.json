@@ -1,0 +1,8 @@
+{
+  "title": "Dependency updates",
+  "items": [
+    "Updated the Polar, Anthropic, PostHog, StatOSS, Supabase, nodemailer and lucide-react libraries, and sqlx, regex and uuid in the receiver",
+    "Server analytics moved to PostHog's new capture API; a report PostHog refuses is still sent again on the next run",
+    "The attachment parser reads archives with newer zip and flate2 releases"
+  ]
+}

@@ -1,5 +1,11 @@
+import { CaptureError } from "posthog-node";
 import { describe, expect, it } from "vitest";
-import { auditAnalyticsEvent, clientFromUserAgent, stableEventUuid } from "./analytics-server";
+import {
+  auditAnalyticsEvent,
+  clientFromUserAgent,
+  flushOrThrow,
+  stableEventUuid,
+} from "./analytics-server";
 
 const row = {
   actor_type: "user" as const,
@@ -131,5 +137,59 @@ describe("stableEventUuid", () => {
     expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
     expect(stableEventUuid("daily:user-1:2026-11-01")).toBe(id);
     expect(stableEventUuid("daily:user-1:2026-11-02")).not.toBe(id);
+  });
+});
+
+describe("flushOrThrow", () => {
+  /** A client whose flush reports the given errors, as posthog-node 6 does. */
+  function fakeClient(errors: unknown[]) {
+    const listeners = new Set<(error: unknown) => void>();
+    return {
+      listeners,
+      on: (_event: string, listener: (error: unknown) => void) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+      flush: async () => {
+        for (const error of errors) for (const listener of listeners) listener(error);
+      },
+    };
+  }
+
+  const captureError = (fields: Partial<ConstructorParameters<typeof CaptureError>[0]>) =>
+    new CaptureError({
+      endpoint: "/i/v1/analytics/events",
+      requestId: "req-1",
+      drops: [],
+      retryExhausted: [],
+      ...fields,
+    });
+
+  it("resolves when nothing was refused, and stops listening", async () => {
+    const client = fakeClient([]);
+    await expect(flushOrThrow(client as never)).resolves.toBeUndefined();
+    expect(client.listeners.size).toBe(0);
+  });
+
+  it("rejects when a batch failed, though flush itself resolved", async () => {
+    const client = fakeClient([
+      captureError({ retryExhausted: ["a"], cause: new Error("HTTP 500") }),
+    ]);
+    await expect(flushOrThrow(client as never)).rejects.toThrow(/PostHog did not take 1 batch/);
+    expect(client.listeners.size).toBe(0);
+  });
+
+  it("rejects when PostHog dropped events for another reason", async () => {
+    const client = fakeClient([
+      captureError({ drops: [{ uuid: "a", details: "invalid_options" }] }),
+    ]);
+    await expect(flushOrThrow(client as never)).rejects.toThrow();
+  });
+
+  it("counts duplicates of events PostHog already holds as delivered", async () => {
+    const client = fakeClient([
+      captureError({ drops: [{ uuid: "a", details: "duplicate_event_uuid" }] }),
+    ]);
+    await expect(flushOrThrow(client as never)).resolves.toBeUndefined();
   });
 });

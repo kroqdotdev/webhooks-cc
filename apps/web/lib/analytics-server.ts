@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { PostHog } from "posthog-node";
+import { CaptureError, PostHog } from "posthog-node";
 
 /**
  * Server-side product analytics: account events sent to PostHog from the web
@@ -86,7 +86,47 @@ export function captureServerEvent(input: ServerEvent): void {
  * earlier batches on its own timer; a failure there is not seen here.
  */
 export async function flushServerAnalyticsOrThrow(): Promise<void> {
-  await client()?.flush();
+  const posthog = client();
+  if (posthog) await flushOrThrow(posthog);
+}
+
+type Flushable = Pick<PostHog, "on" | "flush">;
+
+/**
+ * posthog-node 6 resolves `flush()` even when a batch was refused and reports
+ * the failure on its `error` event instead, so listen for the length of the
+ * flush. A copy PostHog dropped as a duplicate of an event it already holds
+ * counts as delivered: a period given back sends its events again with the
+ * same ids. Events whose request got no answer stay queued and go with the
+ * next flush, as the earlier batches above do.
+ */
+export async function flushOrThrow(posthog: Flushable): Promise<void> {
+  const failures: unknown[] = [];
+  const off = posthog.on("error", (error: unknown) => {
+    if (onlyDuplicates(error)) return;
+    failures.push(error);
+  });
+  try {
+    await posthog.flush();
+  } finally {
+    off();
+  }
+  if (failures.length > 0) {
+    const first = failures[0];
+    throw new Error(
+      `PostHog did not take ${failures.length} batch(es): ${first instanceof Error ? first.message : String(first)}`
+    );
+  }
+}
+
+function onlyDuplicates(error: unknown): boolean {
+  return (
+    error instanceof CaptureError &&
+    error.cause === undefined &&
+    error.retryExhausted.length === 0 &&
+    error.drops.length > 0 &&
+    error.drops.every((drop) => drop.details === "duplicate_event_uuid")
+  );
 }
 
 /** Sends whatever is queued, best effort. */
