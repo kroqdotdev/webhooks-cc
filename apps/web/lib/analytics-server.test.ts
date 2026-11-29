@@ -270,13 +270,13 @@ describe("deliverOrThrow", () => {
     expect(reportError).not.toHaveBeenCalled();
   });
 
-  it("does not count a later copy dropped as a duplicate as a failure", async () => {
+  it("rejects when a copy of ours was dropped as a duplicate of one still queued", async () => {
     const client = fakeClient({
       errors: [captureError({ drops: [{ uuid: "a", details: "duplicate_event_uuid" }] })],
     });
     await expect(
       deliverOrThrow(client as never, ids, () => client.queued.push(...ids))
-    ).resolves.toBeUndefined();
+    ).rejects.toThrow(/PostHog did not take/);
     expect(reportError).not.toHaveBeenCalled();
   });
 });

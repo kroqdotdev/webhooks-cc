@@ -111,9 +111,9 @@ type Deliverer = Pick<PostHog, "on" | "flush">;
  * full queue), so the period is sent again. Errors about other callers'
  * events on the shared client are not ours. Events PostHog refused one by one
  * in its answer would be refused again, so they are reported for a person and
- * count as settled rather than holding up every later period; a later copy of
- * an id within one request (`duplicate_event_uuid`) is dropped while its
- * first copy is kept, so it is not reported.
+ * count as settled rather than holding up every later period. A copy of ours
+ * dropped as `duplicate_event_uuid` means an older copy is still queued from
+ * an earlier attempt, so that fails too.
  */
 export async function deliverOrThrow(
   posthog: Deliverer,
@@ -140,20 +140,26 @@ export async function deliverOrThrow(
     const lost =
       error.retryExhausted.some((uuid) => ours.has(uuid)) ||
       (local && error.drops.some((drop) => ours.has(drop.uuid)));
-    if (lost) {
+    // A copy of ours dropped as a duplicate means an older copy is still about:
+    // it may have gone back into the queue, so the page is not done.
+    const duplicated = error.drops.some(
+      (drop) => ours.has(drop.uuid) && drop.details === "duplicate_event_uuid"
+    );
+    if (lost || duplicated) {
       failures.push(error);
       return;
     }
-    if (local) return;
     const mine = error.drops.filter((drop) => ours.has(drop.uuid));
-    for (const drop of mine) settled.add(drop.uuid);
-    const refused = mine.filter((drop) => drop.details !== "duplicate_event_uuid");
-    if (refused.length > 0) {
-      reportError("[analytics] PostHog refused events", undefined, {
-        count: refused.length,
-        reasons: [...new Set(refused.map((drop) => drop.details ?? "unknown"))].join(", "),
-      });
+    if (local || mine.length === 0) {
+      // Another caller's events: listening silenced the SDK's own warning.
+      console.warn("[analytics] PostHog did not take other events:", error.message);
+      return;
     }
+    for (const drop of mine) settled.add(drop.uuid);
+    reportError("[analytics] PostHog refused events", undefined, {
+      count: mine.length,
+      reasons: [...new Set(mine.map((drop) => drop.details ?? "unknown"))].join(", "),
+    });
   });
   try {
     enqueue();
