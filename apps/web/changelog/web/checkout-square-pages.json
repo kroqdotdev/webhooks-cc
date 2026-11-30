@@ -1,0 +1,8 @@
+{
+  "title": "Checkout.com and Square webhook pages",
+  "items": [
+    "The Checkout.com page lists the payment and dispute event types, the eight-retry schedule and how to resend, the sandbox test cards for approved, declined and 3D Secure payments, and how to test dispute webhooks",
+    "The Square page lists the events, the 11-retry schedule, the headers on a notification, the sandbox test cards, the values and payment tokens that fail a payment, and when Square disables a subscription",
+    "Both pages correct the retry facts they gave before"
+  ]
+}
