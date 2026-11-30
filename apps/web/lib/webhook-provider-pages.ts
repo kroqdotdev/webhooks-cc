@@ -165,7 +165,7 @@ const PROVIDER_EDITORIAL: Record<TemplateProvider, ProviderEditorial> = {
   },
   square: {
     blurb: "Square sends webhooks for payments, refunds, orders, inventory, and catalog changes.",
-    configHint: "Square Developer Dashboard → your app → Webhooks → Subscriptions",
+    configHint: "Square Developer Console → your app → Webhooks → Subscriptions",
     category: "Payments & billing",
     updated: "2026-11-30",
   },
@@ -1192,7 +1192,7 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
     reference: {
       heading: "Square webhook events",
       intro:
-        "Square posts JSON with merchant_id, type, event_id, created_at and a data object (the type, the id and the affected object), plus location_id when the event belongs to a location. A subscription lists the event types it wants, for one Square API version. These are the ones most payment integrations subscribe to; Square's reference lists every type with the OAuth permission it needs.",
+        "Square posts JSON with merchant_id, type, event_id, created_at and a data object (the type, the id and the affected object), plus location_id when the event belongs to a location. A subscription lists the event types it wants, for one Square API version. These are the payment, refund, order, invoice, subscription, customer, dispute, payout, inventory and catalog events; Square's reference lists every type, most with the OAuth permission they need.",
       columns: ["Event", "When Square sends it"],
       codeColumn: 0,
       rows: [
@@ -1314,17 +1314,29 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
         },
       },
       {
-        heading: "Square sandbox values for declines and payment tokens",
+        heading: "Square sandbox card values that fail a payment",
         intro:
-          "A card form value from the first five rows gives a payment token that fails at CreatePayment with that error. The cnon: and ccof: values skip the card form: send one as the source_id of a CreatePayment request in the Sandbox.",
-        columns: ["Test value", "Result"],
-        codeColumn: 0,
+          "Enter one of these in the card form and the payment token it returns fails at CreatePayment with that error.",
+        columns: ["Card form value", "Error"],
         rows: [
           ["CVV 911", "Card CVV incorrect"],
           ["Postal code 99999", "Card postal code incorrect"],
           ["Expiration date 01/40", "Card expiration date incorrect"],
           ["Card number 4000000000000002", "Card declined"],
           ["Card number 4000000000000010", "Card on file auth declined"],
+        ],
+        source: {
+          label: "Square Sandbox payments",
+          href: "https://developer.squareup.com/docs/devtools/sandbox/payments",
+        },
+      },
+      {
+        heading: "Square sandbox payment tokens (source_id values)",
+        intro:
+          "These skip the card form: send one as the source_id of a CreatePayment request in the Sandbox. The cnon: values stand for a card payment token, the ccof: values for a card on file.",
+        columns: ["source_id", "Result"],
+        codeColumn: 0,
+        rows: [
           ["cnon:card-nonce-ok", "A successful credit or debit card payment"],
           ["cnon:card-nonce-declined", "Card declined"],
           ["cnon:card-nonce-rejected-cvv", "Bad CVV"],
@@ -1332,7 +1344,7 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
           ["cnon:card-nonce-rejected-expiration", "Bad expiration date"],
           ["cnon:card-nonce-already-used", "Card payment token already used"],
           ["ccof:customer-card-id-ok", "A successful card-on-file payment"],
-          ["ccof:customer-card-id-declined", "Card on file declined"],
+          ["ccof:customer-card-id-declined", "Card declined, for a card on file"],
         ],
         source: {
           label: "Square Sandbox payments",
@@ -1349,7 +1361,7 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
       {
         question: "How do I test Square webhooks on localhost?",
         answer:
-          "Create a free webhooks.cc endpoint and add its URL as the notification URL of a subscription in the Square Developer Console (your application, Webhooks, Subscriptions, Add subscription). Then cause an event: call an API from API Explorer, for example CreatePayment in the Sandbox with the source_id cnon:card-nonce-ok, or call TestWebhookSubscription (POST /v2/webhooks/subscriptions/{subscription_id}/test) with an event type the subscription lists. To reach code on your machine, run whk tunnel <port> --endpoint <slug>: each delivery is forwarded to localhost and kept on the endpoint. The signature is bound to the notification URL, so verify against the endpoint's URL, not your localhost address.",
+          "Create a free webhooks.cc endpoint and add its URL as the notification URL of a subscription in the Square Developer Console (your application, Webhooks, Subscriptions, Add subscription), with the environment toggle at the top of the Console on Sandbox for sandbox events. Then cause an event: call an API from API Explorer, for example CreatePayment in the Sandbox with the source_id cnon:card-nonce-ok, or call TestWebhookSubscription (POST /v2/webhooks/subscriptions/{subscription_id}/test) with an event type the subscription lists; the Webhook Subscriptions API takes your application's personal access token, not an OAuth token. To reach code on your machine, run whk tunnel <port> --endpoint <slug>: each delivery is forwarded to localhost and kept on the endpoint. The signature is bound to the notification URL, so verify against the endpoint's URL, not your localhost address.",
       },
       {
         question: "What is the Square webhook retry schedule?",
@@ -1638,7 +1650,7 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
     reference: {
       heading: "Checkout.com webhook event types",
       intro:
-        "A Checkout.com webhook is a JSON POST: the documented payment_approved example carries the event's id (evt_...), type, version and created_on, a data object holding the payment, and _links. A webhook configuration in the Dashboard, or a workflow made through the API, subscribes to the types it needs. These are the payment and dispute types most integrations handle; the docs list more, for authentication, balances, issuing and other products.",
+        "A Checkout.com webhook is a JSON POST: the documented payment_approved example carries the event's id (evt_...), type, version and created_on, a data object holding the payment, and _links. A webhook configuration in the Dashboard, or a workflow made through the API, subscribes to the types it needs. These are the payment, card verification and dispute types; the docs list more, for authentication, balances, issuing and other products.",
       columns: ["Event type", "When Checkout.com sends it"],
       codeColumn: 0,
       rows: [
@@ -1708,7 +1720,7 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
           ],
           [
             "Resend in the Dashboard",
-            "Developers, then the Webhooks tab, which lists the webhooks of the previous two weeks by default: Retry now, Retry selected, Retry all or Retry by date",
+            "Developers, the Webhooks tab, then a configuration. Its Webhooks tab lists what was sent in the previous two weeks by default: open a failed webhook for Retry now, or use Retry selected, Retry all or Retry by date",
           ],
           [
             "Resend through the API",
@@ -1727,7 +1739,7 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
       {
         heading: "Checkout.com test cards that are approved",
         intro:
-          "Use these in the sandbox with any future expiry date, as MM/YY or MM/YYYY, and any valid CVV: three digits for Visa and Mastercard, four for American Express. Each returns response code 10000, Approved. Never use real card details in the sandbox.",
+          "Use these in the sandbox with any future expiry date, as MM/YY or MM/YYYY, and any valid CVV: three digits for Visa and Mastercard, four for American Express. Each returns response code 10000, Approved, with one exception: 4242424242424242 at an amount of 101 returns 20051, Insufficient funds. Never use real card details in the sandbox.",
         columns: ["Card", "Number"],
         codeColumn: 1,
         rows: [
@@ -1750,7 +1762,7 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
       {
         heading: "Checkout.com test cards for declines and 3D Secure",
         intro:
-          "In the sandbox the card number picks the outcome. The decline cards return the response code shown; the 3D Secure cards walk through an authentication flow, and when a challenge sends you to the 3DS simulator page, the password is Checkout1!.",
+          "In the sandbox the card number decides the outcome. The decline cards return the response code shown. The 3D Secure cards run their authentication flow when the payment requests 3D Secure, and when a challenge sends you to the 3DS simulator page, the password is Checkout1!.",
         columns: ["Outcome", "Number"],
         codeColumn: 1,
         rows: [
@@ -1771,7 +1783,10 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
           ["3DS2 challenge, authentication successful (Mastercard)", "5385308360135181"],
           ["3DS2 challenge, authentication successful (American Express)", "372688581899681"],
           ["3DS2 challenge, not authenticated (Visa)", "4243754271700719"],
-          ["20150 Card not 3D Secure enabled (Visa, CVV 257)", "4532432452900131"],
+          [
+            "20150 Card not 3D Secure enabled, when the request sets 3ds.enabled to true (Visa, CVV 257)",
+            "4532432452900131",
+          ],
         ],
         source: {
           label: "Checkout.com test cards",
@@ -1781,34 +1796,34 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
     ],
     faq: [
       {
-        question: "How do I test Checkout.com webhooks?",
+        question: "How do I send a test webhook from the Checkout.com sandbox?",
         answer:
           "Create a free webhooks.cc endpoint and enter its URL as the Endpoint URL of a webhook configuration (Dashboard, Developers, the Webhooks tab, Create configuration), or as the URL of a webhook action in a workflow made with POST /workflows on your sandbox API host. Then request a sandbox payment with a test card, or call POST /workflows/{workflowId}/test with the event types you want: Checkout.com sends those with an isTest flag. Each one shows up on the endpoint with its headers and body. To reach code on your machine, run whk tunnel <port> --endpoint <slug>: every webhook is forwarded to localhost and kept on the endpoint.",
       },
       {
         question: "How do I verify Checkout.com's Cko-Signature header?",
         answer:
-          "Checkout.com computes an HMAC-SHA256 of the webhook payload, keyed with the signature key of the webhook configuration (or of the workflow's webhook action), and sends it hex-encoded in the Cko-Signature header. Compute the same HMAC over the raw request body and compare the two in constant time. Use the raw bytes: Checkout.com warns that a payload parsed and serialized again can change the precision of some values, which changes the signature. A configuration can also send a key of yours in the Authorization header of every webhook.",
+          "Checkout.com computes an HMAC-SHA256 of the webhook payload, keyed with the signature key of the webhook configuration (or of the workflow's webhook action), and sends it hex-encoded in the Cko-Signature header. Compute the same HMAC over the raw request body and compare the two in constant time. Use the raw bytes: Checkout.com warns that a payload parsed and serialized again can change the precision of some values, which changes the signature. A configuration can also send a key in the Authorization header of every webhook, generated in the Dashboard or set by you through the API.",
       },
       {
         question: "What is the Checkout.com webhook retry schedule?",
         answer:
-          "Your server has 10 seconds to acknowledge a webhook. When it does not, or the delivery fails, Checkout.com resends up to eight times, each interval counted from the previous attempt: 5, 10, 15 and 30 minutes, then 1 hour, 4 hours, 12 hours and 12 hours. That puts the last retry about 30 hours after the first attempt. A success cancels the rest, and after eight failures the webhook is canceled; you can still resend it from the Dashboard or with the reflow endpoints for 90 days.",
+          "Your server has 10 seconds to acknowledge a webhook. When it does not, or the delivery fails, Checkout.com resends up to eight times, each interval counted from the previous attempt: 5, 10, 15 and 30 minutes, then 1 hour, 4 hours, 12 hours and 12 hours. That puts the last retry about 30 hours after the first attempt. A success cancels the rest, and if every attempt fails the webhook is canceled; you can still resend it from the Dashboard or with the reflow endpoints for 90 days.",
       },
       {
         question: "Which card numbers work in the Checkout.com sandbox?",
         answer:
-          "4242424242424242 (Visa), 5436031030606378 (Mastercard) and 345678901234564 (American Express) are approved with response code 10000. Use any future expiry date and any valid CVV, three digits for Visa and Mastercard and four for American Express. Real cards are not for the sandbox, and it keeps a test payment for 30 days.",
+          "4242424242424242 (Visa), 5436031030606378 (Mastercard) and 345678901234564 (American Express) are approved with response code 10000. Use any future expiry date and any valid CVV, three digits for Visa and Mastercard and four for American Express. Never use real card details in the sandbox, which stores a test payment for 30 days.",
       },
       {
         question: "How do I test a declined payment with Checkout.com?",
         answer:
-          "Pick the card for the response code you want: 4539467987109256 is declined with 20005 (do not honour) and 4544249167673670 with 20051 (insufficient funds). Two Mastercard numbers, 5333170000000008 and 5318773000000008, depend on the amount instead: 100.00 or less is approved, and anything above is declined with 20051. A rejected authorization is what the payment_declined event reports, so these cards are how you see that webhook on demand.",
+          "Pick the card for the response code you want: 4539467987109256 is declined with 20005 (do not honour) and 4544249167673670 with 20051 (insufficient funds). Two Mastercard numbers, 5333170000000008 and 5318773000000008, depend on the amount instead: 100.00 or less is approved, and anything above is declined with 20051. The Visa 4242424242424242 is declined with 20051 at an amount of 101. A rejected authorization is what the payment_declined event reports, so these cards are how you see that webhook on demand.",
       },
       {
         question: "How do I test Checkout.com dispute webhooks?",
         answer:
-          "Request a sandbox payment that matches one of Checkout.com's dispute test scenarios, which are set by the payment amount and a card expiry date of 01/2099. For example, a Visa payment of 1040 through the API (10.4 in the Dashboard) with 4242424242424242 creates a dispute in status evidence_required. Checkout.com authorizes and captures the payment within five minutes and then creates the test dispute; without a scenario none is created. Subscribe the endpoint to the dispute event types first.",
+          "Request a sandbox payment that matches one of Checkout.com's dispute test scenarios, which are set by the payment amount and a card expiry date of 01/2099. For example, a Visa payment with 4242424242424242 and an amount of 1040 through the API in GBP (10.4 in the Dashboard) creates a dispute in status evidence_required. Checkout.com authorizes and captures the payment within five minutes and then creates the test dispute; without a scenario none is created. Subscribe the endpoint to the dispute event types first: Checkout.com's dispute lifecycle page pairs the evidence_required status with the dispute_evidence_required webhook.",
       },
       {
         question: "Why did the same Checkout.com webhook arrive twice, or out of order?",
