@@ -381,7 +381,7 @@ const CAPTURE_ONLY_PROVIDERS: Record<string, CaptureOnlyProvider> = {
     signatureHeader: "cko-signature",
     signatureAlgorithm: "HMAC-SHA256",
     signatureNote:
-      "A hex-encoded HMAC of the raw body, keyed with the signature key set on the workflow's webhook action.",
+      "A hex-encoded HMAC of the raw body, keyed with the signature key of the webhook configuration or the workflow's webhook action.",
   },
   clicksign: {
     label: "Clicksign",
@@ -1192,7 +1192,7 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
     reference: {
       heading: "Square webhook events",
       intro:
-        "Square posts JSON with merchant_id, type, event_id, created_at and a data object (the type, the id and the affected object), plus location_id when the event belongs to a location. A subscription lists the event types it wants, for one Square API version. These are the payment, refund, order, invoice, subscription, customer, dispute, payout, inventory and catalog events; Square's reference lists every type, most with the OAuth permission they need.",
+        "Square posts JSON with merchant_id, type, event_id, created_at and a data object (the type, the id and the affected object), plus location_id when the event belongs to a location. A subscription lists the event types it wants, for one Square API version. These are the main payment, refund, order, invoice, subscription, customer, dispute, payout, inventory and catalog events; Square's reference lists every type, most with the OAuth permission they need.",
       columns: ["Event", "When Square sends it"],
       codeColumn: 0,
       rows: [
@@ -1215,8 +1215,8 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
         ],
         ["invoice.payment_made", "A payment was made for an invoice"],
         ["invoice.scheduled_charge_failed", "A scheduled automatic payment failed"],
-        ["subscription.created", "A subscription was created"],
-        ["subscription.updated", "A subscription was updated"],
+        ["subscription.created", "A customer's subscription (Subscriptions API) was created"],
+        ["subscription.updated", "A customer's subscription (Subscriptions API) was updated"],
         ["customer.created", "A customer profile was created, including by merging profiles"],
         [
           "customer.updated",
@@ -1361,12 +1361,12 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
       {
         question: "How do I test Square webhooks on localhost?",
         answer:
-          "Create a free webhooks.cc endpoint and add its URL as the notification URL of a subscription in the Square Developer Console (your application, Webhooks, Subscriptions, Add subscription), with the environment toggle at the top of the Console on Sandbox for sandbox events. Then cause an event: call an API from API Explorer, for example CreatePayment in the Sandbox with the source_id cnon:card-nonce-ok, or call TestWebhookSubscription (POST /v2/webhooks/subscriptions/{subscription_id}/test) with an event type the subscription lists; the Webhook Subscriptions API takes your application's personal access token, not an OAuth token. To reach code on your machine, run whk tunnel <port> --endpoint <slug>: each delivery is forwarded to localhost and kept on the endpoint. The signature is bound to the notification URL, so verify against the endpoint's URL, not your localhost address.",
+          "Create a free webhooks.cc endpoint and add its URL as the notification URL of a subscription in the Square Developer Console (your application, Webhooks, Subscriptions, Add subscription). Set the environment toggle at the top of the Console to Sandbox to receive sandbox events. Then cause an event: call an API from API Explorer, for example CreatePayment in the Sandbox with the source_id cnon:card-nonce-ok, or call TestWebhookSubscription (POST /v2/webhooks/subscriptions/{subscription_id}/test) with an event type the subscription lists; the Webhook Subscriptions API takes your application's personal access token, not an OAuth token. To reach code on your machine, run whk tunnel <port> --endpoint <slug>: each delivery is forwarded to localhost and kept on the endpoint. The signature is bound to the notification URL, so verify against the endpoint's URL, not your localhost address.",
       },
       {
         question: "What is the Square webhook retry schedule?",
         answer:
-          "When a notification is not answered with a 2xx in time, Square resends it up to 11 times over 24 hours: 1, 2, 4, 8, 16 and 32 minutes after the previous attempt, then 60 minutes, 2 hours, 4 hours, 8 hours and 8 hours. After 24 hours the notification is discarded. Retries carry the square-retry-number and square-retry-reason headers, and the Events API lets you fetch events you missed.",
+          "When a notification is not answered with a 2xx in time, Square resends it up to 11 times over 24 hours: 1, 2, 4, 8, 16 and 32 minutes after the previous attempt, then 60 minutes, 2 hours, 4 hours, 8 hours and 8 hours. After 24 hours the notification is discarded. Retries carry the square-retry-number and square-retry-reason headers, and the Events API can return events from the last 28 days, but only those that occurred after you turned it on with EnableEvents (it is off by default).",
       },
       {
         question: "Why do I get the same Square webhook twice?",
@@ -1650,7 +1650,7 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
     reference: {
       heading: "Checkout.com webhook event types",
       intro:
-        "A Checkout.com webhook is a JSON POST: the documented payment_approved example carries the event's id (evt_...), type, version and created_on, a data object holding the payment, and _links. A webhook configuration in the Dashboard, or a workflow made through the API, subscribes to the types it needs. These are the payment, card verification and dispute types; the docs list more, for authentication, balances, issuing and other products.",
+        "A Checkout.com webhook is a JSON POST: the documented payment_approved example carries the event's id (evt_...), type, version and created_on, a data object holding the payment, and _links. A webhook configuration in the Dashboard, or a workflow made through the API, subscribes to the types it needs. These are the main payment, card verification and dispute types; the docs list the rest, plus types for authentication, balances, issuing and other products.",
       columns: ["Event type", "When Checkout.com sends it"],
       codeColumn: 0,
       rows: [
@@ -1739,7 +1739,7 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
       {
         heading: "Checkout.com test cards that are approved",
         intro:
-          "Use these in the sandbox with any future expiry date, as MM/YY or MM/YYYY, and any valid CVV: three digits for Visa and Mastercard, four for American Express. Each returns response code 10000, Approved, with one exception: 4242424242424242 at an amount of 101 returns 20051, Insufficient funds. Never use real card details in the sandbox.",
+          "Use these in the sandbox with any future expiry date, as MM/YY or MM/YYYY, and any valid CVV: three digits for Visa and Mastercard, four for American Express. Each returns response code 10000, Approved. Two exceptions: 4242424242424242 at an amount of 101 returns 20051, Insufficient funds, and the JCB card returns 20150 when the request sets 3ds.enabled to true. Never use real card details in the sandbox.",
         columns: ["Card", "Number"],
         codeColumn: 1,
         rows: [
@@ -1813,7 +1813,7 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
       {
         question: "Which card numbers work in the Checkout.com sandbox?",
         answer:
-          "4242424242424242 (Visa), 5436031030606378 (Mastercard) and 345678901234564 (American Express) are approved with response code 10000. Use any future expiry date and any valid CVV, three digits for Visa and Mastercard and four for American Express. Never use real card details in the sandbox, which stores a test payment for 30 days.",
+          "4242424242424242 (Visa), 5436031030606378 (Mastercard) and 345678901234564 (American Express) are approved with response code 10000. Use any future expiry date and any valid CVV, three digits for Visa and Mastercard and four for American Express. Never use real card details in the sandbox. It stores a test payment for 30 days, so finish a test payment flow within that time.",
       },
       {
         question: "How do I test a declined payment with Checkout.com?",
@@ -1823,7 +1823,7 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
       {
         question: "How do I test Checkout.com dispute webhooks?",
         answer:
-          "Request a sandbox payment that matches one of Checkout.com's dispute test scenarios, which are set by the payment amount and a card expiry date of 01/2099. For example, a Visa payment with 4242424242424242 and an amount of 1040 through the API in GBP (10.4 in the Dashboard) creates a dispute in status evidence_required. Checkout.com authorizes and captures the payment within five minutes and then creates the test dispute; without a scenario none is created. Subscribe the endpoint to the dispute event types first: Checkout.com's dispute lifecycle page pairs the evidence_required status with the dispute_evidence_required webhook.",
+          "Request a sandbox payment that matches one of Checkout.com's dispute test scenarios, which are set by the payment amount and a card expiry date of 01/2099. For example, a Visa payment with 4242424242424242 and an amount of 1040 through the API in GBP (10.4 in the Dashboard) creates a dispute in status evidence_required. Checkout.com authorizes and captures the payment within five minutes and then creates the test dispute; without a scenario none is created. Add the dispute event types to the webhook configuration first: Checkout.com's dispute lifecycle page pairs the evidence_required status with the dispute_evidence_required webhook, though its testing page does not say which webhooks a test dispute sends.",
       },
       {
         question: "Why did the same Checkout.com webhook arrive twice, or out of order?",
