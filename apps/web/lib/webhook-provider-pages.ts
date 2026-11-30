@@ -1361,7 +1361,7 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
       {
         question: "How do I test Square webhooks on localhost?",
         answer:
-          "Create a free webhooks.cc endpoint and add its URL as the notification URL of a subscription in the Square Developer Console (your application, Webhooks, Subscriptions, Add subscription). Set the environment toggle at the top of the Console to Sandbox to receive sandbox events. Then cause an event: call an API from API Explorer, for example CreatePayment in the Sandbox with the source_id cnon:card-nonce-ok, or call TestWebhookSubscription (POST /v2/webhooks/subscriptions/{subscription_id}/test) with an event type the subscription lists; the Webhook Subscriptions API takes your application's personal access token, not an OAuth token. To reach code on your machine, run whk tunnel <port> --endpoint <slug>: each delivery is forwarded to localhost and kept on the endpoint. The signature is bound to the notification URL, so verify against the endpoint's URL, not your localhost address.",
+          "Create a free webhooks.cc endpoint. In the Square Developer Console, open your application, set the environment toggle at the top of the page to Sandbox, and add the endpoint's URL as the notification URL of a subscription (Webhooks, Subscriptions, Add subscription). Then cause an event: call an API from API Explorer, for example CreatePayment in the Sandbox with the source_id cnon:card-nonce-ok, or call TestWebhookSubscription (POST /v2/webhooks/subscriptions/{subscription_id}/test) with an event type the subscription lists; the Webhook Subscriptions API takes the application's own access token from the Credentials page (the Sandbox access token for a sandbox subscription), not an OAuth token. To reach code on your machine, run whk tunnel <port> --endpoint <slug>: each delivery is forwarded to localhost and kept on the endpoint. The signature is bound to the notification URL, so verify against the endpoint's URL, not your localhost address.",
       },
       {
         question: "What is the Square webhook retry schedule?",
@@ -1739,7 +1739,7 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
       {
         heading: "Checkout.com test cards that are approved",
         intro:
-          "Use these in the sandbox with any future expiry date, as MM/YY or MM/YYYY, and any valid CVV: three digits for Visa and Mastercard, four for American Express. Each returns response code 10000, Approved. Two exceptions: 4242424242424242 at an amount of 101 returns 20051, Insufficient funds, and the JCB card returns 20150 when the request sets 3ds.enabled to true. Never use real card details in the sandbox.",
+          "Use these in the sandbox with any future expiry date, as MM/YY or MM/YYYY, and any valid CVV: three digits for Visa and Mastercard, four for American Express. Each returns response code 10000, Approved. Two exceptions: 4242424242424242 at an amount of 101 returns 20051, Insufficient funds, and the JCB card (CVV 100) returns 20150 when the request sets 3ds.enabled to true. Never use real card details in the sandbox.",
         columns: ["Card", "Number"],
         codeColumn: 1,
         rows: [
@@ -1762,7 +1762,7 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
       {
         heading: "Checkout.com test cards for declines and 3D Secure",
         intro:
-          "In the sandbox the card number decides the outcome. The decline cards return the response code shown. The 3D Secure cards run their authentication flow when the payment requests 3D Secure, and when a challenge sends you to the 3DS simulator page, the password is Checkout1!.",
+          "Each of these card numbers returns a fixed outcome in the sandbox. The decline cards return the response code shown. The 3D Secure cards run their authentication flow when the payment requests 3D Secure, and when a challenge sends you to the 3DS simulator page, the password is Checkout1!.",
         columns: ["Outcome", "Number"],
         codeColumn: 1,
         rows: [
@@ -1813,7 +1813,7 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
       {
         question: "Which card numbers work in the Checkout.com sandbox?",
         answer:
-          "4242424242424242 (Visa), 5436031030606378 (Mastercard) and 345678901234564 (American Express) are approved with response code 10000. Use any future expiry date and any valid CVV, three digits for Visa and Mastercard and four for American Express. Never use real card details in the sandbox. It stores a test payment for 30 days, so finish a test payment flow within that time.",
+          "4242424242424242 (Visa), 5436031030606378 (Mastercard) and 345678901234564 (American Express) are approved with response code 10000; the Visa number is declined with 20051 at an amount of 101. Use any future expiry date and any valid CVV, three digits for Visa and Mastercard and four for American Express. Never use real card details in the sandbox. It stores a test payment for 30 days, so finish a test payment flow within that time.",
       },
       {
         question: "How do I test a declined payment with Checkout.com?",
