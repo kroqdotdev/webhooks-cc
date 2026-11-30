@@ -165,9 +165,9 @@ const PROVIDER_EDITORIAL: Record<TemplateProvider, ProviderEditorial> = {
   },
   square: {
     blurb: "Square sends webhooks for payments, refunds, orders, inventory, and catalog changes.",
-    configHint: "Square Developer Dashboard → your app → Webhooks → Subscriptions",
+    configHint: "Square Developer Console → your app → Webhooks → Subscriptions",
     category: "Payments & billing",
-    updated: "2026-10-20",
+    updated: "2026-11-30",
   },
   hubspot: {
     blurb:
@@ -374,13 +374,14 @@ const CAPTURE_ONLY_PROVIDERS: Record<string, CaptureOnlyProvider> = {
     label: "Checkout.com",
     blurb:
       "Checkout.com sends webhooks for payment lifecycle events such as approvals, captures, refunds, and voids, plus dispute events.",
-    configHint: "Dashboard → Developers → Webhooks, or the Workflows API (POST /workflows)",
+    configHint:
+      "Dashboard → Developers → Webhooks → Create configuration, or the Workflows API (POST /workflows)",
     category: "Payments & billing",
-    updated: "2026-10-20",
+    updated: "2026-11-30",
     signatureHeader: "cko-signature",
     signatureAlgorithm: "HMAC-SHA256",
     signatureNote:
-      "A hex-encoded HMAC of the raw body, keyed with the signature key set on the workflow's webhook action.",
+      "A hex-encoded HMAC of the raw body, keyed with the signature key of the webhook configuration or the workflow's webhook action.",
   },
   clicksign: {
     label: "Clicksign",
@@ -1184,38 +1185,203 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
     ],
   },
   square: {
-    title: "Square Webhooks: HMAC-SHA256 Signatures, Events & Tester",
+    title: "Square Webhooks: Events, Retries & Sandbox Test Cards",
+    h1: "Square webhooks: events, signature, retries and sandbox test cards",
     description:
-      "Test Square webhook events (payment.updated, order.created, invoice.payment_made), verify x-square-hmacsha256-signature over notificationUrl + body, and replay.",
+      "Square webhook events, the x-square-hmacsha256-signature check, the 11-retry schedule over 24 hours, sandbox test cards and tokens, and a free capture URL.",
     reference: {
-      heading: "Common Square webhook events",
+      heading: "Square webhook events",
       intro:
-        "Square webhooks carry event_id, type, merchant_id, and data. Subscribe to specific event types in the Square Developer Dashboard.",
-      columns: ["Event", "When it fires"],
+        "Square posts JSON with merchant_id, type, event_id, created_at and a data object (the type, the id and the affected object), plus location_id when the event belongs to a location. A subscription lists the event types it wants, for one Square API version. These are the main payment, refund, order, invoice, subscription, customer, dispute, payout, inventory and catalog events; Square's reference lists every type, most with the OAuth permission they need.",
+      columns: ["Event", "When Square sends it"],
       codeColumn: 0,
       rows: [
-        ["payment.created", "A new payment is initialized"],
-        ["payment.updated", "A payment status changes (such as COMPLETED or FAILED)"],
-        ["order.created", "A new order is created"],
-        ["order.updated", "An order state, fulfillment, or line item changes"],
-        ["refund.updated", "A payment refund completes or fails"],
-        ["invoice.payment_made", "A customer pays a Square invoice"],
+        ["payment.created", "A payment was created"],
+        [
+          "payment.updated",
+          "A payment field changed, for example its status when the payment is authorized, canceled or completed",
+        ],
+        ["refund.created", "A refund was created"],
+        ["refund.updated", "A refund changed, typically its status when the refund completes"],
+        ["order.created", "An order was created, by a Square product or by your application"],
+        [
+          "order.updated",
+          "An order was updated through UpdateOrder or by a seller in a Square product",
+        ],
+        ["order.fulfillment.updated", "An order fulfillment was created or updated"],
+        [
+          "invoice.published",
+          "An invoice was published, including one scheduled to be processed later",
+        ],
+        ["invoice.payment_made", "A payment was made for an invoice"],
+        ["invoice.scheduled_charge_failed", "A scheduled automatic payment failed"],
+        ["subscription.created", "A customer's subscription (Subscriptions API) was created"],
+        ["subscription.updated", "A customer's subscription (Subscriptions API) was updated"],
+        ["customer.created", "A customer profile was created, including by merging profiles"],
+        [
+          "customer.updated",
+          "An attribute of a customer profile changed, except the segment_ids field",
+        ],
+        ["dispute.created", "A dispute was created"],
+        [
+          "dispute.state.updated",
+          "The state of a dispute changed, including the WON or LOST resolution the bank reports",
+        ],
+        ["payout.sent", "A payout was sent"],
+        ["payout.paid", "A payout was completed"],
+        ["payout.failed", "A payout failed"],
+        ["inventory.count.updated", "The quantity changed for a catalog item variation"],
+        ["catalog.version.updated", "The catalog was updated"],
       ],
       source: {
-        label: "Square webhooks overview",
-        href: "https://developer.squareup.com/docs/webhooks/overview",
+        label: "Square webhook events reference",
+        href: "https://developer.squareup.com/docs/webhooks/v2webhook-events-tech-ref",
       },
     },
+    moreReferences: [
+      {
+        heading: "Square webhook retry schedule",
+        intro:
+          "Square asks for a 2xx response as soon as possible. Any other status, or no answer in 10 seconds, counts as a failed delivery, and Square resends for up to 24 hours after the event with exponential backoff. After 24 hours the notification is discarded.",
+        columns: ["Retry", "When Square sends it"],
+        rows: [
+          ["1", "1 minute after the first attempt"],
+          ["2", "2 minutes after retry 1 (3 minutes after the event)"],
+          ["3", "4 minutes after retry 2 (7 minutes after the event)"],
+          ["4", "8 minutes after retry 3 (15 minutes after the event)"],
+          ["5", "16 minutes after retry 4 (31 minutes after the event)"],
+          ["6", "32 minutes after retry 5 (63 minutes after the event)"],
+          ["7", "60 minutes after retry 6 (2 hours after the event)"],
+          ["8", "2 hours after retry 7 (4 hours after the event)"],
+          ["9", "4 hours after retry 8 (8 hours after the event)"],
+          ["10", "8 hours after retry 9 (16 hours after the event)"],
+          ["11", "8 hours after retry 10 (24 hours after the event)"],
+        ],
+        source: {
+          label: "Square webhooks overview",
+          href: "https://developer.squareup.com/docs/webhooks/overview",
+        },
+      },
+      {
+        heading: "Headers on a Square webhook",
+        intro:
+          "Every notification carries the first three headers. The two retry headers appear only once a delivery has failed, which makes them the quickest way to tell a retry from a first attempt.",
+        columns: ["Header", "What it holds"],
+        codeColumn: 0,
+        rows: [
+          [
+            "x-square-hmacsha256-signature",
+            "The HMAC-SHA256 signature used to check that the notification came from Square",
+          ],
+          ["square-environment", "The environment that generated the event: Production or Sandbox"],
+          [
+            "square-initial-delivery-timestamp",
+            "The time of the first delivery attempt, as an RFC 3339 timestamp",
+          ],
+          [
+            "square-retry-number",
+            "How many times Square has resent the notification, counting this retry and not the original",
+          ],
+          [
+            "square-retry-reason",
+            "Why the last delivery failed: http_timeout (no answer in 10 seconds), http_error (a non-2xx status), ssl_error or other_error",
+          ],
+        ],
+        source: {
+          label: "Square: Subscribe to event notifications",
+          href: "https://developer.squareup.com/docs/webhooks/step2subscribe",
+        },
+      },
+      {
+        heading: "Square sandbox test cards",
+        intro:
+          "Enter these in a Web Payments SDK or In-App Payments SDK card form in the Sandbox, with any future expiry month and year. Payments in USD, CAD or GBP need a valid postal code. The Sandbox does not accept real cards.",
+        columns: ["Card", "Number"],
+        codeColumn: 1,
+        rows: [
+          ["Visa (CVV 111)", "4111 1111 1111 1111"],
+          ["Mastercard (CVV 111)", "5105 1051 0510 5100"],
+          ["Discover (CVV 111)", "6011 0000 0000 0004"],
+          ["Diners Club (CVV 111)", "3000 000000 0004"],
+          ["JCB (CVV 111)", "3569 9900 1009 5841"],
+          ["American Express (CVV 1111)", "3400 000000 00009"],
+          ["China UnionPay (CVV 123)", "6222 9888 1234 0000"],
+          ["Square Gift Card", "7783 3200 0000 0000"],
+        ],
+        source: {
+          label: "Square Sandbox payments",
+          href: "https://developer.squareup.com/docs/devtools/sandbox/payments",
+        },
+      },
+      {
+        heading: "Square sandbox card values that fail a payment",
+        intro:
+          "Enter one of these in the card form and the payment token it returns fails at CreatePayment with that error.",
+        columns: ["Card form value", "Error"],
+        rows: [
+          ["CVV 911", "Card CVV incorrect"],
+          ["Postal code 99999", "Card postal code incorrect"],
+          ["Expiration date 01/40", "Card expiration date incorrect"],
+          ["Card number 4000000000000002", "Card declined"],
+          ["Card number 4000000000000010", "Card on file auth declined"],
+        ],
+        source: {
+          label: "Square Sandbox payments",
+          href: "https://developer.squareup.com/docs/devtools/sandbox/payments",
+        },
+      },
+      {
+        heading: "Square sandbox payment tokens (source_id values)",
+        intro:
+          "These skip the card form: send one as the source_id of a CreatePayment request in the Sandbox. The cnon: values stand for a card payment token, the ccof: values for a card on file.",
+        columns: ["source_id", "Result"],
+        codeColumn: 0,
+        rows: [
+          ["cnon:card-nonce-ok", "A successful credit or debit card payment"],
+          ["cnon:card-nonce-declined", "Card declined"],
+          ["cnon:card-nonce-rejected-cvv", "Bad CVV"],
+          ["cnon:card-nonce-rejected-postalcode", "Bad postal code"],
+          ["cnon:card-nonce-rejected-expiration", "Bad expiration date"],
+          ["cnon:card-nonce-already-used", "Card payment token already used"],
+          ["ccof:customer-card-id-ok", "A successful card-on-file payment"],
+          ["ccof:customer-card-id-declined", "Card declined, for a card on file"],
+        ],
+        source: {
+          label: "Square Sandbox payments",
+          href: "https://developer.squareup.com/docs/devtools/sandbox/payments",
+        },
+      },
+    ],
     faq: [
       {
         question: "Why does Square x-square-hmacsha256-signature verification fail?",
         answer:
-          "Unlike providers that sign only the body, Square prepends your exact webhook notification URL to the raw UTF-8 body before hashing: base64(HMAC-SHA256(notificationUrl + rawBody, signatureKey)). If your app sits behind a proxy or trailing slash mismatch, pass the exact URL registered in the Square Developer Dashboard.",
+          "Unlike providers that sign only the body, Square signs the notification URL together with the raw body: base64(HMAC-SHA256(notificationUrl + rawBody, signatureKey)). Pass the exact URL saved on the subscription, which a proxy, a different host name or a trailing slash can change, and the body as raw bytes. Square's troubleshooting page names one more cause: two subscriptions sending to the same listener, each with a signature key of its own, so a notification is checked against the wrong key. Square's SDKs ship a WebhooksHelper that takes the body, the header, the key and the URL.",
       },
       {
         question: "How do I test Square webhooks on localhost?",
         answer:
-          "Create a free webhooks.cc endpoint, paste its URL into Square Developer Dashboard -> Webhooks -> Subscriptions, and click Send Test Event or run whk tunnel <port> --endpoint <slug> to forward live sandbox deliveries to your local server.",
+          "Create a free webhooks.cc endpoint. In the Square Developer Console, open your application, set the environment toggle at the top of the page to Sandbox, and add the endpoint's URL as the notification URL of a subscription (Webhooks, Subscriptions, Add subscription). Then cause an event: call an API from API Explorer, for example CreatePayment in the Sandbox with the source_id cnon:card-nonce-ok, or call TestWebhookSubscription (POST /v2/webhooks/subscriptions/{subscription_id}/test) with an event type the subscription lists; the Webhook Subscriptions API takes the application's own access token from the Credentials page (the Sandbox access token for a sandbox subscription), not an OAuth token. To reach code on your machine, run whk tunnel <port> --endpoint <slug>: each delivery is forwarded to localhost and kept on the endpoint. The signature is bound to the notification URL, so verify against the endpoint's URL, not your localhost address.",
+      },
+      {
+        question: "What is the Square webhook retry schedule?",
+        answer:
+          "When a notification is not answered with a 2xx in time, Square resends it up to 11 times over 24 hours: 1, 2, 4, 8, 16 and 32 minutes after the previous attempt, then 60 minutes, 2 hours, 4 hours, 8 hours and 8 hours. After 24 hours the notification is discarded. Retries carry the square-retry-number and square-retry-reason headers, and the Events API can return events from the last 28 days, but only those that occurred after you turned it on with EnableEvents (it is off by default).",
+      },
+      {
+        question: "Why do I get the same Square webhook twice?",
+        answer:
+          "Square says webhooks can be sent more than once, and a notification that is not acknowledged in time is sent again. Every notification body carries an event_id that identifies the event: store the ones you have processed and skip repeats. Square also gives no guarantee about delivery order, so do not rely on payment.created arriving before payment.updated.",
+      },
+      {
+        question: "What card numbers work in the Square sandbox?",
+        answer:
+          "4111 1111 1111 1111 (Visa), 5105 1051 0510 5100 (Mastercard) and 6011 0000 0000 0004 (Discover) succeed with CVV 111, and 3400 000000 00009 (American Express) with CVV 1111. Use any future expiry date. To force an error, enter CVV 911, postal code 99999 or expiry 01/40, or use card number 4000000000000002 for a decline. Without a card form, send cnon:card-nonce-ok as the source_id of CreatePayment.",
+      },
+      {
+        question: "Does Square disable a webhook subscription that keeps failing?",
+        answer:
+          "Yes. If the notification URL does not return a single 2xx response within three weeks, Square sends a warning email after the first week, another after the second and a final one after the third, and then disables the subscription. The webhook logs in the Developer Console, kept for a rolling 28 days and with a Sandbox and Production toggle, show the status code your endpoint returned for each delivery.",
       },
     ],
   },
@@ -1477,38 +1643,192 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
     ],
   },
   "checkout-com": {
-    title: "Checkout.com Webhooks: cko-signature, Events & Free Tester",
+    title: "Checkout.com Webhooks: Events, Retries & Test Cards",
+    h1: "Checkout.com webhooks: events, signature, retries and test cards",
     description:
-      "Test Checkout.com workflow webhooks (payment_approved, payment_captured, payment_refunded), verify the cko-signature HMAC-SHA256 header, and inspect payloads.",
+      "Checkout.com webhook event types, the Cko-Signature check, the 10-second limit and eight-retry schedule, sandbox test cards, and a free capture URL.",
     reference: {
-      heading: "Common Checkout.com webhook events",
+      heading: "Checkout.com webhook event types",
       intro:
-        "Checkout.com Workflows send JSON notifications with id, type, created_on, and data, signed in the cko-signature header.",
-      columns: ["Event type", "When it fires"],
+        "A Checkout.com webhook is a JSON POST: the documented payment_approved example carries the event's id (evt_...), type, version and created_on, a data object holding the payment, and _links. A webhook configuration in the Dashboard, or a workflow made through the API, subscribes to the types it needs. These are the main payment, card verification and dispute types; the docs list the rest, plus types for authentication, balances, issuing and other products.",
+      columns: ["Event type", "When Checkout.com sends it"],
       codeColumn: 0,
       rows: [
-        ["payment_approved", "Payment authorization was approved by the issuer"],
-        ["payment_declined", "Payment authorization was declined"],
-        ["payment_captured", "Authorized payment was captured"],
-        ["payment_refunded", "Captured payment was refunded"],
-        ["payment_voided", "Authorized payment was voided before capture"],
-        ["dispute_received", "Cardholder opened a chargeback dispute"],
+        ["payment_approved", "A payment authorization is approved"],
+        [
+          "payment_declined",
+          "An authorization request times out or is rejected, for example for insufficient funds, a blocked card or a Do Not Honor instruction",
+        ],
+        [
+          "payment_pending",
+          "An asynchronous payment request is initiated, such as one waiting for the customer to complete a redirect",
+        ],
+        ["payment_captured", "A capture is successful"],
+        ["payment_capture_declined", "A capture is declined"],
+        ["payment_voided", "A void is successful"],
+        [
+          "payment_void_declined",
+          "The card scheme rejects a void request after authorization but before capture",
+        ],
+        ["payment_refunded", "A refund is successful"],
+        ["payment_refund_declined", "A refund is declined"],
+        ["payment_refund_pending", "A refund request is initiated"],
+        [
+          "payment_expired",
+          "An alternative payment method payment expires (not a 3DS payment expiry)",
+        ],
+        [
+          "payment_canceled",
+          "The customer cancels the payment on the provider's side in some alternative payment method flows",
+        ],
+        ["card_verified", "A card verification is successful"],
+        ["card_verification_declined", "A card verification is declined"],
+        ["dispute_received", "Checkout.com receives a dispute notification from the card scheme"],
+        ["dispute_evidence_required", "A dispute arrives that you need to provide evidence for"],
+        [
+          "dispute_resolved",
+          "A dispute notification arrives but needs nothing from you, because you already refunded the customer",
+        ],
+        ["dispute_won", "The issuer accepts your evidence and you win the dispute"],
+        ["dispute_lost", "The issuer rejects your evidence and you lose the dispute"],
+        ["dispute_canceled", "The issuer cancels the dispute"],
+        ["dispute_expired", "The time limit to act on a dispute runs out"],
       ],
       source: {
-        label: "Checkout.com webhooks documentation",
-        href: "https://www.checkout.com/docs/developer-resources/webhooks",
+        label: "Checkout.com webhook event types",
+        href: "https://www.checkout.com/docs/developer-resources/event-notifications/event-types",
       },
     },
-    faq: [
+    moreReferences: [
       {
-        question: "How do I verify Checkout.com's cko-signature header?",
-        answer:
-          "Each webhook action in a Checkout.com Workflow has a signature key. Compute a lowercase hex HMAC-SHA256 digest of the raw request body using that signature key and compare it with the cko-signature header. You can also configure an optional Authorization header on the workflow.",
+        heading: "Checkout.com webhook retries and resends",
+        intro:
+          "Checkout.com guarantees to send each webhook at least once and says the order may vary, so a handler has to cope with repeats and with events out of sequence.",
+        columns: ["Detail", "What Checkout.com documents"],
+        rows: [
+          [
+            "Time limit",
+            "Your server must acknowledge every webhook within 10 seconds; after that the webhook times out and fails",
+          ],
+          [
+            "Automatic retries",
+            "Up to eight, each timed from the previous attempt: 5 minutes, 10 minutes, 15 minutes, 30 minutes, 1 hour, 4 hours, 12 hours and 12 hours",
+          ],
+          [
+            "When retries stop",
+            "A successful attempt cancels the retries that remain; if every attempt fails, the webhook is canceled",
+          ],
+          [
+            "Resend in the Dashboard",
+            "Developers, the Webhooks tab, then a configuration. Its Webhooks tab lists what was sent in the previous two weeks by default: open a failed webhook for Retry now, or use Retry selected, Retry all or Retry by date",
+          ],
+          [
+            "Resend through the API",
+            "POST /workflows/events/{eventId}/reflow answers 202; other reflow endpoints resend several events, or every event of one subject",
+          ],
+          [
+            "Resend limits",
+            "Only events from the last 90 days can be resent, and a manual resend may cause a duplicate while an automatic retry is still scheduled",
+          ],
+        ],
+        source: {
+          label: "Checkout.com: Receive webhooks",
+          href: "https://www.checkout.com/docs/developer-resources/event-notifications/receive-webhooks",
+        },
       },
       {
-        question: "How does Checkout.com retry failed webhooks?",
+        heading: "Checkout.com test cards that are approved",
+        intro:
+          "Use these in the sandbox with any future expiry date, as MM/YY or MM/YYYY, and any valid CVV: three digits for Visa and Mastercard, four for American Express. Each returns response code 10000, Approved. Two exceptions: 4242424242424242 at an amount of 101 returns 20051, Insufficient funds, and the JCB card (CVV 100) returns 20150 when the request sets 3ds.enabled to true. Never use real card details in the sandbox.",
+        columns: ["Card", "Number"],
+        codeColumn: 1,
+        rows: [
+          ["Visa credit (GB)", "4242424242424242"],
+          ["Visa credit (US)", "4000020000000000"],
+          ["Visa debit", "4659105569051157"],
+          ["Mastercard credit", "5436031030606378"],
+          ["Mastercard debit", "5305484748800098"],
+          ["American Express", "345678901234564"],
+          ["Discover", "6011111111111117"],
+          ["Diners", "36160940933914"],
+          ["JCB (EEA and UK only)", "3530111333300000"],
+          ["Cartes Bancaires debit", "4010061700000021"],
+        ],
+        source: {
+          label: "Checkout.com test cards",
+          href: "https://www.checkout.com/docs/developer-resources/testing/test-cards",
+        },
+      },
+      {
+        heading: "Checkout.com test cards for declines and 3D Secure",
+        intro:
+          "Each of these card numbers returns a fixed outcome in the sandbox. The decline cards return the response code shown. The 3D Secure cards run their authentication flow when the payment requests 3D Secure, and when a challenge sends you to the 3DS simulator page, the password is Checkout1!.",
+        columns: ["Outcome", "Number"],
+        codeColumn: 1,
+        rows: [
+          ["20005 Declined, do not honour (Visa)", "4539467987109256"],
+          ["20005 Declined, do not honour (Mastercard)", "5585076576791786"],
+          ["20005 Declined, do not honour (American Express)", "341829238058580"],
+          ["20051 Insufficient funds (Visa)", "4544249167673670"],
+          ["20051 Insufficient funds (Mastercard)", "5437821135399682"],
+          ["20014 Invalid card number (Visa)", "4485381577182090"],
+          ["20059 Suspected fraud (Visa)", "4897453568485113"],
+          ["20062 Restricted card (Visa)", "4818924250131070"],
+          ["30041 Lost card, pick up (Visa)", "4941202060999329"],
+          ["30043 Stolen card, pick up (Visa)", "4539253655711767"],
+          ["20154 3DS authentication required (Visa)", "4500622868341387"],
+          ["3DS2 frictionless, authentication successful (Visa)", "4485040371536584"],
+          ["3DS2 frictionless, authentication successful (Mastercard)", "5588686116426417"],
+          ["3DS2 frictionless, not authenticated (Visa)", "4539628347117863"],
+          ["3DS2 challenge, authentication successful (Mastercard)", "5385308360135181"],
+          ["3DS2 challenge, authentication successful (American Express)", "372688581899681"],
+          ["3DS2 challenge, not authenticated (Visa)", "4243754271700719"],
+          [
+            "20150 Card not 3D Secure enabled, when the request sets 3ds.enabled to true (Visa, CVV 257)",
+            "4532432452900131",
+          ],
+        ],
+        source: {
+          label: "Checkout.com test cards",
+          href: "https://www.checkout.com/docs/developer-resources/testing/test-cards",
+        },
+      },
+    ],
+    faq: [
+      {
+        question: "How do I send a test webhook from the Checkout.com sandbox?",
         answer:
-          "If your endpoint does not return a 2xx response within 10 seconds, Checkout.com Workflows retry the webhook with exponential backoff for up to 24 hours. Use the event id field to deduplicate repeated deliveries.",
+          "Create a free webhooks.cc endpoint and enter its URL as the Endpoint URL of a webhook configuration (Dashboard, Developers, the Webhooks tab, Create configuration), or as the URL of a webhook action in a workflow made with POST /workflows on your sandbox API host. Then request a sandbox payment with a test card, or call POST /workflows/{workflowId}/test with the event types you want: Checkout.com sends those with an isTest flag. Each one shows up on the endpoint with its headers and body. To reach code on your machine, run whk tunnel <port> --endpoint <slug>: every webhook is forwarded to localhost and kept on the endpoint.",
+      },
+      {
+        question: "How do I verify Checkout.com's Cko-Signature header?",
+        answer:
+          "Checkout.com computes an HMAC-SHA256 of the webhook payload, keyed with the signature key of the webhook configuration (or of the workflow's webhook action), and sends it hex-encoded in the Cko-Signature header. Compute the same HMAC over the raw request body and compare the two in constant time. Use the raw bytes: Checkout.com warns that a payload parsed and serialized again can change the precision of some values, which changes the signature. A configuration can also send a key in the Authorization header of every webhook, generated in the Dashboard or set by you through the API.",
+      },
+      {
+        question: "What is the Checkout.com webhook retry schedule?",
+        answer:
+          "Your server has 10 seconds to acknowledge a webhook. When it does not, or the delivery fails, Checkout.com resends up to eight times, each interval counted from the previous attempt: 5, 10, 15 and 30 minutes, then 1 hour, 4 hours, 12 hours and 12 hours. That puts the last retry about 30 hours after the first attempt. A success cancels the rest, and if every attempt fails the webhook is canceled; you can still resend it from the Dashboard or with the reflow endpoints for 90 days.",
+      },
+      {
+        question: "Which card numbers work in the Checkout.com sandbox?",
+        answer:
+          "4242424242424242 (Visa), 5436031030606378 (Mastercard) and 345678901234564 (American Express) are approved with response code 10000; the Visa number is declined with 20051 at an amount of 101. Use any future expiry date and any valid CVV, three digits for Visa and Mastercard and four for American Express. Never use real card details in the sandbox. It stores a test payment for 30 days, so finish a test payment flow within that time.",
+      },
+      {
+        question: "How do I test a declined payment with Checkout.com?",
+        answer:
+          "Pick the card for the response code you want: 4539467987109256 is declined with 20005 (do not honour) and 4544249167673670 with 20051 (insufficient funds). Two Mastercard numbers, 5333170000000008 and 5318773000000008, depend on the amount instead: 100.00 or less is approved, and anything above is declined with 20051. The Visa 4242424242424242 is declined with 20051 at an amount of 101. A rejected authorization is what the payment_declined event reports, so these cards are how you see that webhook on demand.",
+      },
+      {
+        question: "How do I test Checkout.com dispute webhooks?",
+        answer:
+          "Request a sandbox payment that matches one of Checkout.com's dispute test scenarios, which are set by the payment amount and a card expiry date of 01/2099. For example, a Visa payment with 4242424242424242 and an amount of 1040 through the API in GBP (10.4 in the Dashboard) creates a dispute in status evidence_required. Checkout.com authorizes and captures the payment within five minutes and then creates the test dispute; without a scenario none is created. Add the dispute event types to the webhook configuration first: Checkout.com's dispute lifecycle page pairs the evidence_required status with the dispute_evidence_required webhook, though its testing page does not say which webhooks a test dispute sends.",
+      },
+      {
+        question: "Why did the same Checkout.com webhook arrive twice, or out of order?",
+        answer:
+          "Checkout.com guarantees at least one delivery, not exactly one, and says the order in which webhooks are sent may vary. A manual resend can also duplicate a retry that was still scheduled. Skip an event whose id you have already processed, and read where a payment stands from the payment itself rather than from the order its events arrived in.",
       },
     ],
   },
