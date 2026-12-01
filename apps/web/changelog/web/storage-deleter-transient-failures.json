@@ -1,0 +1,6 @@
+{
+  "title": "Quieter object storage cleanup",
+  "items": [
+    "Deleting a removed email's stored files reports an error only once the same deletion has failed for about ten minutes, and names the cause; a single failed try is a log line and is retried"
+  ]
+}
