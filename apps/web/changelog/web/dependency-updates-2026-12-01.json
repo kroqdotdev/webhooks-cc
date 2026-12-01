@@ -1,0 +1,7 @@
+{
+  "title": "Dependency updates",
+  "items": [
+    "Updated ioredis, isbot and lucide-react in the web app, and url, mail-parser and sha2 in the receiver and the mail host",
+    "The tunnel edge runs on newer hyper and async-compression releases"
+  ]
+}
