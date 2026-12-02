@@ -37,3 +37,18 @@ Under **Account > Security**, **Set up two-factor sign-in** shows a QR code for 
 When you turn it on you get ten recovery codes. They are shown once, so copy or download them and keep them somewhere safe, like a password manager. If you lose your authenticator, choose **Use a recovery code instead** when signing in: each code works once, signs you in, and turns two-factor sign-in off so you can set it up again with your new phone or app. We email you whenever that happens. **Make new recovery codes** under Account > Security replaces the old ones.
 
 Lost the authenticator and the recovery codes? Email support@webhooks.cc from the account's address.
+
+## Report abuse
+
+If a webhooks.cc endpoint is used to collect stolen passwords or other data, for phishing or malware, or for anything illegal, report it at [webhooks.cc/report](/report) or email support@webhooks.cc. Paste the address you found: the capture URL (`https://go.webhooks.cc/w/...`, any path under it), an address at `mailhooks.cc`, or an address at a domain that receives its mail through webhooks.cc. Shared previews are reported the same way. Reports go to webhooks.cc, never to the person using the address, and a person decides every one. If you leave your email, you get a receipt and hear what we decided.
+
+When we act on a report, the endpoint's owner gets an email saying what we did and why, the rule in the [terms](/terms) it breaks, and how to contest it: reply to that email. An endpoint we turned off answers every webhook with `410 Gone` and a JSON body, and refuses mail for good with `550 5.2.1`:
+
+```json
+{
+  "error": "disabled",
+  "message": "This endpoint was turned off by webhooks.cc and no longer captures requests. Its owner was told why by email."
+}
+```
+
+Its destinations stop delivering, and redelivering, replaying or test-sending its requests is refused with `409`. Its owner can still read and delete what it captured before.

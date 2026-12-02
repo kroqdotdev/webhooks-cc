@@ -18,8 +18,32 @@ interface Values {
   agree: boolean;
 }
 
+/**
+ * Whether an address looks like a capture endpoint's (its URL or a mail
+ * address) rather than a preview's; the server decides for certain.
+ */
+export function looksLikeEndpoint(url: string): boolean {
+  const value = url.trim();
+  return value.includes("@") || /\/w\/[^/]/.test(value);
+}
+
 /** The public report form (/report). Each try gets a fresh Turnstile widget, since a token works once. */
-export function ReportForm({ url, siteKey }: { url: string; siteKey: string | null }) {
+export function ReportForm({
+  url,
+  siteKey,
+  captureHost,
+  captureDomain,
+  sharing,
+}: {
+  url: string;
+  siteKey: string | null;
+  /** go.webhooks.cc, for the placeholder. */
+  captureHost: string;
+  /** mailhooks.cc, for the placeholder. */
+  captureDomain: string;
+  /** Whether previews are shared here, so a preview can be reported. */
+  sharing: boolean;
+}) {
   const [values, setValues] = useState<Values>({
     url,
     kind: "",
@@ -35,6 +59,7 @@ export function ReportForm({ url, siteKey }: { url: string; siteKey: string | nu
   const [done, setDone] = useState<{ receiptTo: string | null } | null>(null);
 
   const csam = values.kind === "csam";
+  const endpoint = looksLikeEndpoint(values.url);
   const current = token?.round === round ? token.value : null;
   const waiting = siteKey !== null && current === null;
   const set = <K extends keyof Values>(key: K, value: Values[K]) =>
@@ -79,24 +104,28 @@ export function ReportForm({ url, siteKey }: { url: string; siteKey: string | nu
   return (
     <form onSubmit={submit} className="mt-8 space-y-6">
       <div className="space-y-2">
-        <Label htmlFor="report-url">The preview&rsquo;s address</Label>
+        <Label htmlFor="report-url">The address you are reporting</Label>
         <Input
           id="report-url"
           required
           value={values.url}
           onChange={(e) => set("url", e.target.value)}
-          placeholder="https://name.sharehooks.cc/page"
+          placeholder={`https://${captureHost}/w/... or name@${captureDomain}`}
           autoComplete="off"
           className="font-mono"
           maxLength={2000}
         />
-        <p className="text-xs text-muted-foreground">The exact page, if you can.</p>
+        <p className="text-xs text-muted-foreground">
+          An endpoint&rsquo;s URL as it appears in a script or a request, a mail address at{" "}
+          {captureDomain} or at a domain that sends its mail here
+          {sharing ? ", or the exact page of a shared preview" : ""}.
+        </p>
       </div>
       <fieldset className="space-y-2">
         <legend className="text-sm font-medium">What&rsquo;s wrong with it</legend>
         <div className="space-y-2 pt-1">
           {Object.entries(REPORT_KINDS)
-            .filter(([, kind]) => !("endpointOnly" in kind))
+            .filter(([, kind]) => endpoint || !("endpointOnly" in kind))
             .map(([value, kind]) => (
               <label key={value} className="flex items-start gap-3 text-sm">
                 <input
@@ -141,8 +170,8 @@ export function ReportForm({ url, siteKey }: { url: string; siteKey: string | nu
         />
         {!csam && (
           <p className="text-xs text-muted-foreground">
-            Say what is on the page and why it&rsquo;s wrong. For illegal content, say which law you
-            think it breaks.
+            Say what you saw, where (a script, a page, an email) and why it&rsquo;s wrong. For
+            illegal content, say which law you think it breaks.
           </p>
         )}
       </div>
@@ -173,8 +202,9 @@ export function ReportForm({ url, siteKey }: { url: string; siteKey: string | nu
       </div>
       <p className="-mt-3 text-xs text-muted-foreground">
         {csam ? "If you leave your email, we" : "We"} send a receipt and tell you what we decide.
-        The person who shared the preview does not see who reported it. We delete your name and
-        email 90 days after we close the report, and the report a year after it was made.
+        The person using the address does not see who reported it. We delete your name and email 90
+        days after we close the report, and the report a year after it was made, or later while
+        evidence kept with it is.
       </p>
       <label className="flex items-start gap-3 text-sm">
         <input

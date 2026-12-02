@@ -67,16 +67,20 @@ export default function TermsPage() {
               </li>
             </ul>
             <p>
-              To report an endpoint or account that breaks these rules, email{" "}
+              To report an endpoint or account that breaks these rules, use{" "}
+              <Link href="/report" className="text-primary hover:underline font-bold">
+                webhooks.cc/report
+              </Link>{" "}
+              or email{" "}
               <a
                 href="mailto:support@webhooks.cc"
                 className="text-primary hover:underline font-bold"
               >
                 support@webhooks.cc
-              </a>{" "}
-              with its address and what it is used for. We review each report, and to decide we may
-              read what the reported endpoint and the account&apos;s other endpoints captured, as
-              our{" "}
+              </a>
+              , with its address and what it is used for. We review each report, and to decide we
+              may read what the reported endpoint and the account&apos;s other endpoints captured,
+              as our{" "}
               <Link
                 href="/privacy#webhook-contents"
                 className="text-primary hover:underline font-bold"
@@ -86,8 +90,8 @@ export default function TermsPage() {
               describes. We may delete endpoints, turn off their destinations, or suspend or close
               the account, without notice when the use is clearly unlawful or harmful. When we do,
               we send the account&apos;s owner a statement of the reasons and how to contest the
-              decision, and we tell the person who reported it what we decided and how to contest
-              it.
+              decision, except for child sexual abuse material, which we report to the authorities
+              instead, and we tell the person who reported it what we decided and how to contest it.
             </p>
           </div>
         </section>

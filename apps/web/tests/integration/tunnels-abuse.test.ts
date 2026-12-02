@@ -245,7 +245,7 @@ describe("the public report form", () => {
   it("refuses addresses that are not previews and incomplete reports", async () => {
     const outside = await report(goodReport("https://example.com/", "a@webhooks-test.local"));
     expect(outside.status).toBe(400);
-    expect(outside.body.error).toMatch(/isn't a preview/);
+    expect(outside.body.error).toMatch(/isn't an address webhooks.cc serves/);
 
     const url = "http://acme-demo.sharehooks.localhost:4000/";
     expect(
@@ -256,6 +256,10 @@ describe("the public report form", () => {
     ).toBe(400);
     expect(
       (await report({ ...goodReport(url, "a@webhooks-test.local"), kind: "spam!" })).status
+    ).toBe(400);
+    // Stolen data is a kind for endpoints, not previews.
+    expect(
+      (await report({ ...goodReport(url, "a@webhooks-test.local"), kind: "stolen_data" })).status
     ).toBe(400);
   });
 
