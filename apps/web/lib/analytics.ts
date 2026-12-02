@@ -143,7 +143,7 @@ export function trackToolUsed(tool: string, action: string, outcome: string) {
   capture("tool_used", { tool, action, outcome });
 }
 
-/** A link in the next step a free tool shows after a successful send. */
+/** A link in the next step a free tool shows once a webhook URL works. */
 export function trackToolNextStep(tool: string, link: "sign_up" | "docs") {
   capture("tool_next_step_clicked", { tool, link });
 }

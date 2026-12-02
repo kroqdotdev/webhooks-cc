@@ -1,9 +1,9 @@
 {
   "title": "Pages that answer what searchers ask",
   "items": [
-    "The Discord and Slack webhook testers suggest the next step after a message goes through: send captured webhooks and emails to that channel",
+    "The Discord and Slack webhook testers suggest the next step once a webhook URL works: send captured webhooks and emails to that channel",
     "The DocuSign Connect page covers custom configuration settings, Recipient Connect, delayed routing and resending failed messages",
     "The RequestBin page says up front that requestbin.com now redirects to Pipedream and that Pipedream Workflows closes in March 2027",
-    "Clearer titles on the Smee.io and Webhook.site comparisons, and comparison pages link to each other by the search they answer"
+    "Clearer titles and headings on the Smee.io, RequestBin and Webhook.site comparisons, and comparison pages link to each other by the search they answer"
   ]
 }
