@@ -392,7 +392,7 @@ describe("evidence", () => {
     ]);
   });
 
-  it("is deleted when the report is resolved without action, unless it is held", async () => {
+  it("is deleted when the report is resolved without action, unless held or acted on", async () => {
     const endpoint = await createEndpoint(ownerId, "leftup");
     const first = await captureHttp(endpoint.slug);
     const reportFor = async () => {
@@ -449,5 +449,15 @@ describe("evidence", () => {
     await admin.from("abuse_evidence").update({ legal_hold: true }).eq("report_id", held);
     await resolveKept(held);
     expect(await count(held)).toBe(1);
+
+    // A report staff acted on keeps its evidence, whatever it is resolved as.
+    const acted = await reportFor();
+    expect((await keep(acted)).data).toBe(1);
+    await admin
+      .from("abuse_reports")
+      .update({ acted_at: new Date().toISOString() })
+      .eq("id", acted);
+    await resolveKept(acted);
+    expect(await count(acted)).toBe(1);
   });
 });

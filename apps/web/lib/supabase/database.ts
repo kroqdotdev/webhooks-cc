@@ -2091,6 +2091,8 @@ export interface Database {
           /** The reported endpoint's slug, kept after the endpoint is deleted. */
           slug: string | null;
           endpoint_id: string | null;
+          /** When staff first turned its endpoint off, deleted it or suspended the account. */
+          acted_at: string | null;
           user_id: string | null;
           share_id: string | null;
           details: string;
@@ -2122,6 +2124,7 @@ export interface Database {
         Update: {
           status?: "open" | "resolved";
           outcome?: string | null;
+          acted_at?: string | null;
           statement_sent_at?: string | null;
           resolved_by?: string | null;
           resolved_at?: string | null;

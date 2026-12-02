@@ -88,6 +88,10 @@ alter table public.abuse_reports add column if not exists target text not null d
 alter table public.abuse_reports
   add column if not exists endpoint_id uuid references public.endpoints(id) on delete set null;
 alter table public.abuse_reports add column if not exists slug text;
+-- When staff first acted on the report (turned its endpoint off, deleted it,
+-- or suspended the account). A report resolved without action keeps no
+-- evidence; one that was acted on keeps it, whatever it was resolved as.
+alter table public.abuse_reports add column if not exists acted_at timestamptz;
 
 do $$
 begin
@@ -369,7 +373,9 @@ declare
   v_count  integer;
   v_hold   boolean;
 begin
-  select * into v_report from public.abuse_reports where id = p_report_id;
+  -- Shared lock: a resolution waits for this copy, so its trigger dates
+  -- (or deletes) what this keeps.
+  select * into v_report from public.abuse_reports where id = p_report_id for share;
   if not found or v_report.user_id is null then
     return 0;
   end if;
@@ -381,7 +387,8 @@ begin
                      where report_id = v_report.id and legal_hold);
   -- A report resolved without action keeps nothing, unless a hold for the
   -- police or a court covers it.
-  if v_report.status = 'resolved' and coalesce(v_report.outcome, '') like 'kept%' and not v_hold then
+  if v_report.status = 'resolved' and coalesce(v_report.outcome, '') like 'kept%'
+     and v_report.acted_at is null and not v_hold then
     return 0;
   end if;
   insert into public.abuse_evidence (
@@ -426,7 +433,7 @@ declare
   v_count  integer;
   v_hold   boolean;
 begin
-  select * into v_report from public.abuse_reports where id = p_report_id;
+  select * into v_report from public.abuse_reports where id = p_report_id for share;
   if not found or v_report.target <> 'endpoint' or v_report.endpoint_id is null then
     return 0;
   end if;
@@ -437,7 +444,8 @@ begin
                      where report_id = v_report.id and legal_hold);
   -- A report resolved without action keeps nothing, unless a hold for the
   -- police or a court covers it.
-  if v_report.status = 'resolved' and coalesce(v_report.outcome, '') like 'kept%' and not v_hold then
+  if v_report.status = 'resolved' and coalesce(v_report.outcome, '') like 'kept%'
+     and v_report.acted_at is null and not v_hold then
     return 0;
   end if;
   insert into public.abuse_evidence (
@@ -469,15 +477,15 @@ revoke all on function public.ops_keep_endpoint_evidence(uuid, uuid, integer) fr
 grant execute on function public.ops_keep_endpoint_evidence(uuid, uuid, integer) to service_role;
 
 -- A decision starts the evidence's year. A report resolved without action
--- ("kept": nothing was wrong enough to act on) keeps no evidence: it is
--- deleted at once, except what a hold for the police or a court covers.
+-- ("kept", and staff never acted on it) keeps no evidence: it is deleted at
+-- once, except what a hold for the police or a court covers.
 create or replace function public.abuse_reports_evidence_expiry()
 returns trigger
 language plpgsql
 security definer set search_path = ''
 as $$
 begin
-  if coalesce(new.outcome, '') like 'kept%' then
+  if coalesce(new.outcome, '') like 'kept%' and new.acted_at is null then
     delete from public.abuse_evidence where report_id = new.id and not legal_hold;
   end if;
   update public.abuse_evidence
@@ -1010,9 +1018,10 @@ select cron.schedule(
 
 -- 00091's report cleanup, now keeping a report while evidence kept for it
 -- remains (a legal hold can outlast the report's year), so staff can still
--- find, read and release that evidence from the report, and while what an
--- endpoint report led to is still in force (its endpoint off after a report,
--- its account suspended), since turning on and lifting are done from it.
+-- find, read and release that evidence from the report, and while what a
+-- report that was acted on led to is still in force (its endpoint off after
+-- a report, its account suspended), since turning on and lifting are done
+-- from it.
 select cron.unschedule(jobid) from cron.job where jobname = 'tunnel-reports-cleanup';
 select cron.schedule(
   'tunnel-reports-cleanup',
@@ -1026,9 +1035,9 @@ select cron.schedule(
      where r.status = 'resolved'
        and r.created_at < now() - interval '365 days'
        and not exists (select 1 from public.abuse_evidence e where e.report_id = r.id)
-       and not exists (select 1 from public.endpoints e
-                        where e.id = r.endpoint_id and e.disabled_reason = 'abuse')
-       and not exists (select 1 from public.users u
-                        where r.target = 'endpoint' and u.id = r.user_id
-                          and u.suspended_at is not null)$$
+       and not (r.acted_at is not null and (
+             exists (select 1 from public.endpoints e
+                      where e.id = r.endpoint_id and e.disabled_reason = 'abuse')
+          or exists (select 1 from public.users u
+                      where u.id = r.user_id and u.suspended_at is not null)))$$
 );
