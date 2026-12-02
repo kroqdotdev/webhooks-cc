@@ -9,6 +9,7 @@ import {
   endpointReportForOps,
   endpointReportRow,
   EVIDENCE_BATCH,
+  keepEndpointEvidence,
   keepEvidence,
   setEvidenceHold,
 } from "@/lib/abuse/reports";
@@ -74,6 +75,8 @@ function toldOwner(report: ReportRow, told: boolean): string {
  *   report and tells a reporter who left an email.
  * - `keep_evidence` with `requestIds`: copies captured requests of the
  *   reported account into the report's evidence.
+ * - `keep_endpoint_evidence` (with `confirm: true`): copies the endpoint's
+ *   latest requests without anyone reading them.
  * - `hold_evidence` with `hold`: keeps the evidence past its year for the
  *   police or a court, or releases it.
  */
@@ -117,12 +120,17 @@ export async function POST(request: Request, { params }: Params) {
         done = "suspended";
         message =
           `Account suspended. ${result.endpoints} ${result.endpoints === 1 ? "endpoint" : "endpoints"} turned off` +
-          (result.sharesStopped ? `, ${result.sharesStopped} live shares stopped.` : ".");
+          (result.sharesStopped ? `, ${result.sharesStopped} live shares stopped.` : ".") +
+          result.warnings.map((warning) => ` ${warning}`).join("");
         await auditUserAction(request, auth.userId, {
           action: "ops.account_suspended",
           status: 200,
           targetUserId: report.user_id,
-          metadata: { reportId: report.id, endpoints: result.endpoints },
+          metadata: {
+            reportId: report.id,
+            endpoints: result.endpoints,
+            incomplete: result.warnings.length > 0,
+          },
         });
       } else {
         if (!report.endpoint_id)
@@ -170,14 +178,25 @@ export async function POST(request: Request, { params }: Params) {
           },
           { status: 409 }
         );
+      const { data: now, error: nowError } = await createAdminClient()
+        .from("endpoints")
+        .select("disabled_reason")
+        .eq("id", report.endpoint_id)
+        .maybeSingle();
+      if (nowError) throw nowError;
+      const held = now?.disabled_reason === "suspended";
       await auditUserAction(request, auth.userId, {
         action: "ops.endpoint_turned_on",
         status: 200,
         targetId: report.endpoint_id,
         targetUserId: report.user_id,
-        metadata: { reportId: report.id },
+        metadata: { reportId: report.id, heldBySuspension: held },
       });
-      return answer("Endpoint turned back on. Tell the owner in your reply.");
+      return answer(
+        held
+          ? "The report no longer keeps the endpoint off, but the account is suspended, so it stays off until the suspension is lifted."
+          : "Endpoint turned back on. Tell the owner in your reply."
+      );
     }
 
     if (action === "lift_suspension") {
@@ -188,11 +207,16 @@ export async function POST(request: Request, { params }: Params) {
         action: "ops.account_suspension_lifted",
         status: 200,
         targetUserId: report.user_id,
-        metadata: { reportId: report.id, endpoints: result.endpoints },
+        metadata: {
+          reportId: report.id,
+          endpoints: result.endpoints,
+          incomplete: result.warnings.length > 0,
+        },
       });
       return answer(
         `Suspension lifted; ${result.endpoints} ${result.endpoints === 1 ? "endpoint" : "endpoints"} back on. ` +
-          "Endpoints turned off after a report stay off. Tell the owner in your reply."
+          "Endpoints turned off after a report stay off. Tell the owner in your reply." +
+          result.warnings.map((warning) => ` ${warning}`).join("")
       );
     }
 
@@ -241,6 +265,29 @@ export async function POST(request: Request, { params }: Params) {
         kept === 0
           ? "Nothing new was kept: those requests are kept already, or not the account's."
           : `Kept ${kept} ${kept === 1 ? "request" : "requests"} as evidence.`
+      );
+    }
+
+    if (action === "keep_endpoint_evidence") {
+      if (body.confirm !== true) return opsJson({ error: "Confirm the action." }, { status: 400 });
+      if (!report.endpoint_id) return opsJson({ error: "The endpoint is gone." }, { status: 409 });
+      if (!reviewAllowed(report))
+        return opsJson(
+          { error: "Evidence is kept while the report is open or recently decided." },
+          { status: 409 }
+        );
+      const kept = await keepEndpointEvidence(report, auth.userId);
+      await auditUserAction(request, auth.userId, {
+        action: "ops.evidence_kept",
+        status: 200,
+        targetId: report.id,
+        targetUserId: report.user_id,
+        metadata: { count: kept, unread: true },
+      });
+      return answer(
+        kept === 0
+          ? "Nothing new was kept: the endpoint has no requests, or they are kept already."
+          : `Kept the latest ${kept} ${kept === 1 ? "request" : "requests"} as evidence, unread.`
       );
     }
 

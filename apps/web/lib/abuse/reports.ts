@@ -372,6 +372,22 @@ export interface EvidenceDetail extends OpsEvidence {
   } | null;
 }
 
+/**
+ * Copies the reported endpoint's latest requests (at most 200) into the
+ * evidence without anyone reading them: for child sexual abuse, and for an
+ * endpoint with no account behind it, which cannot be reviewed. How many.
+ */
+export async function keepEndpointEvidence(report: ReportRow, staffId: string): Promise<number> {
+  const { data, error } = await createAdminClient().rpc("ops_keep_endpoint_evidence", {
+    p_report_id: report.id,
+    p_staff_id: staffId,
+  });
+  if (error) throw error;
+  const kept = data ?? 0;
+  if (kept > 0) await logReview(report, staffId, "evidence_kept", `${kept} latest, unread`);
+  return kept;
+}
+
 /** One kept request in full, logged before it is returned. */
 export async function evidenceDetail(
   report: ReportRow,

@@ -93,7 +93,12 @@ async function capture(slug: string) {
 async function call(
   route: string,
   method: "GET" | "POST",
-  opts: { body?: unknown; params?: Record<string, string>; query?: string; staff?: string | null } = {}
+  opts: {
+    body?: unknown;
+    params?: Record<string, string>;
+    query?: string;
+    staff?: string | null;
+  } = {}
 ) {
   const staff = opts.staff === undefined ? staffId : opts.staff;
   const res = await routes[route][method]!(
@@ -198,9 +203,7 @@ describe("the operations center's endpoint reports", () => {
     expect(listed?.endpoint?.id).toBe(endpoint.id);
 
     expect((await act(id, { action: "turn_off", facts: FACTS })).status).toBe(400);
-    expect((await act(id, { action: "turn_off", confirm: true, facts: "short" })).status).toBe(
-      400
-    );
+    expect((await act(id, { action: "turn_off", confirm: true, facts: "short" })).status).toBe(400);
     const off = await act(id, { action: "turn_off", confirm: true, facts: FACTS });
     expect(off.status, JSON.stringify(off.body)).toBe(200);
     expect(off.body.message).toMatch(/statement of reasons/);
@@ -235,7 +238,9 @@ describe("the operations center's endpoint reports", () => {
     const evidence = await call("evidence", "GET", {
       params: { id, evidenceId: detail.evidence[0].id },
     });
-    expect(evidence.body.evidence).toMatchObject({ body: '{"user":"someone","password":"hunter2"}' });
+    expect(evidence.body.evidence).toMatchObject({
+      body: '{"user":"someone","password":"hunter2"}',
+    });
 
     const on = await act(id, { action: "turn_on", confirm: true });
     expect(on.status).toBe(200);
@@ -266,6 +271,11 @@ describe("the operations center's endpoint reports", () => {
 
     // Turned off after the report as well, so lifting the suspension leaves it off.
     expect((await act(id, { action: "turn_off", confirm: true, facts: FACTS })).status).toBe(200);
+    // Turning it back on while the account is suspended leaves it off for the suspension.
+    const on = await act(id, { action: "turn_on", confirm: true });
+    expect(on.body.message).toMatch(/stays off until the suspension is lifted/);
+    expect((await capture(endpoint.slug)).status).toBe("disabled");
+    expect((await act(id, { action: "turn_off", confirm: true, facts: FACTS })).status).toBe(200);
     const lifted = await act(id, { action: "lift_suspension", confirm: true });
     expect(lifted.status).toBe(200);
     expect((await capture(endpoint.slug)).status).toBe("disabled");
@@ -292,6 +302,22 @@ describe("the operations center's endpoint reports", () => {
     const staffReport = await recordReport(staffEndpoint.slug, null);
     const refused = await act(staffReport, { action: "suspend", confirm: true, facts: FACTS });
     expect(refused.status).toBe(400);
+  });
+
+  it("keep an endpoint's latest requests without anyone reading them", async () => {
+    const owner = await createUser();
+    const endpoint = await createEndpoint(owner.id);
+    await capture(endpoint.slug);
+    await capture(endpoint.slug);
+    const id = await recordReport(endpoint.slug, null);
+    expect((await act(id, { action: "keep_endpoint_evidence" })).status).toBe(400);
+    const kept = await act(id, { action: "keep_endpoint_evidence", confirm: true });
+    expect(kept.body.message).toBe("Kept the latest 2 requests as evidence, unread.");
+    const { data: log } = await admin
+      .from("abuse_review_log")
+      .select("action, target_id")
+      .eq("report_id", id);
+    expect(log).toEqual([{ action: "evidence_kept", target_id: "2 latest, unread" }]);
   });
 
   it("open a review from a report, without consent", async () => {

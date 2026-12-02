@@ -49,7 +49,9 @@ export async function POST(request: Request, { params }: Params) {
   if (body instanceof Response) return body;
   try {
     const report = await findReport(id);
-    if (!report) return opsJson({ error: "Not found" }, { status: 404 });
+    // Endpoint reports are acted on under Reports (/api/ops/reports).
+    if (!report || report.target !== "preview")
+      return opsJson({ error: "Not found" }, { status: 404 });
     const label = REPORT_KINDS[report.kind].label;
 
     if (body.action === "block_name") {

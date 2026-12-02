@@ -1,6 +1,7 @@
 import { sendEmail } from "@/lib/email/mailer";
 import { publicEnv } from "@/lib/env";
 import { webhooksOrigin } from "@/lib/site";
+import { reportError } from "@/lib/observability";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { ReportRow } from "@/lib/tunnels/reports";
 
@@ -92,7 +93,8 @@ function endpointLabel(slug: string, name: string | null): string {
 
 /**
  * Sends the owner the statement and records that it went. Whether it went.
- * Never throws for a failed send.
+ * Never throws: it runs after the action, which must still be answered and
+ * audited; staff are told when it did not go and write to the owner.
  */
 export async function sendEndpointStatement(
   report: ReportRow,
@@ -101,17 +103,33 @@ export async function sendEndpointStatement(
   endpointName: string | null
 ): Promise<boolean> {
   if (report.kind === "csam" || !report.user_id || !report.slug) return false;
+  try {
+    return await send(report, report.user_id, report.slug, action, facts, endpointName);
+  } catch (err) {
+    reportError("[abuse] statement of reasons not sent", err);
+    return false;
+  }
+}
+
+async function send(
+  report: ReportRow,
+  userId: string,
+  slug: string,
+  action: EndpointAction,
+  facts: string,
+  endpointName: string | null
+): Promise<boolean> {
   const admin = createAdminClient();
   const { data: owner, error } = await admin
     .from("users")
     .select("email")
-    .eq("id", report.user_id)
+    .eq("id", userId)
     .maybeSingle();
   if (error) throw error;
   if (!owner?.email) return false;
   const statement = statementText({
     action,
-    endpoint: endpointLabel(report.slug, endpointName),
+    endpoint: endpointLabel(slug, endpointName),
     facts,
     kind: report.kind,
     source: report.source,
@@ -134,6 +152,7 @@ export async function sendEndpointStatement(
     .from("abuse_reports")
     .update({ statement_sent_at: new Date().toISOString() })
     .eq("id", report.id);
-  if (markError) throw markError;
+  // It went; only the record of it did not.
+  if (markError) reportError("[abuse] statement sent but not recorded", markError);
   return true;
 }

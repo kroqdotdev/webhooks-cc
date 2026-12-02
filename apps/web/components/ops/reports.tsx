@@ -229,43 +229,56 @@ export function OpsReports() {
   );
 }
 
-type Confirming =
-  | { action: "turn_off" | "delete_endpoint" | "suspend"; facts: true }
-  | { action: "turn_on" | "lift_suspension"; facts: false };
+/** An action waiting for staff to confirm it; `facts` asks for the statement's facts. */
+interface Confirming {
+  title: string;
+  body: string;
+  button: string;
+  destructive: boolean;
+  facts: boolean;
+  json: Record<string, unknown>;
+}
+
+type Ask = (confirming: Confirming) => void;
 
 const CONFIRM_COPY: Record<
-  Confirming["action"],
-  { title: string; body: string; button: string; destructive: boolean }
+  "turn_off" | "delete_endpoint" | "suspend" | "turn_on" | "lift_suspension",
+  { title: string; body: string; button: string; destructive: boolean; facts: boolean }
 > = {
   turn_off: {
     title: "Turn the endpoint off?",
     body: "It stops capturing at once (410 for requests, a permanent refusal for mail) and its destinations stop delivering. The owner can still read and delete what it captured.",
     button: "Turn off",
     destructive: true,
+    facts: true,
   },
   delete_endpoint: {
     title: "Delete the endpoint?",
     body: "The endpoint and everything it captured are deleted now and cannot be brought back. Keep what you need as evidence first.",
     button: "Delete endpoint",
     destructive: true,
+    facts: true,
   },
   suspend: {
     title: "Suspend the account?",
     body: "The owner cannot sign in, their API keys and agent connections are refused, every endpoint of theirs is turned off and their live shares stop. Their subscription is not touched.",
     button: "Suspend account",
     destructive: true,
+    facts: true,
   },
   turn_on: {
     title: "Turn the endpoint back on?",
-    body: "It captures and delivers again. Tell the owner in your reply to them.",
+    body: "It captures and delivers again, unless the account is suspended: then it stays off until the suspension is lifted. Tell the owner in your reply to them.",
     button: "Turn on",
     destructive: false,
+    facts: false,
   },
   lift_suspension: {
     title: "Lift the suspension?",
     body: "The owner can sign in again and the endpoints the suspension turned off come back on. Endpoints turned off after a report stay off.",
     button: "Lift suspension",
     destructive: false,
+    facts: false,
   },
 };
 
@@ -339,7 +352,8 @@ function ReportDetail({ id, onChanged }: { id: string; onChanged: () => Promise<
 
   const open = report.status === "open";
   const csam = report.kind === "csam";
-  const copy = confirming ? CONFIRM_COPY[confirming.action] : null;
+  const confirm = (action: keyof typeof CONFIRM_COPY) =>
+    setConfirming({ ...CONFIRM_COPY[action], json: { action } });
   const factsOk = facts.trim().length >= 20 && facts.trim().length <= 2000;
 
   return (
@@ -359,7 +373,10 @@ function ReportDetail({ id, onChanged }: { id: string; onChanged: () => Promise<
         </div>
         {csam && open && (
           <ol className="list-decimal space-y-1 pl-5 text-sm">
-            <li>Do not open the review unless the police ask for what it holds.</li>
+            <li>
+              Do not open the review. Keep the latest requests unread (under Evidence) and hold them
+              for the police.
+            </li>
             <li>Turn the endpoint off or suspend the account. The owner is not told.</li>
             <li>
               Report it to the police (and to Red Barnet&rsquo;s AnmeldDet in Denmark), then resolve
@@ -486,22 +503,12 @@ function ReportDetail({ id, onChanged }: { id: string; onChanged: () => Promise<
         <h3 className="text-sm font-semibold">Act</h3>
         <div className="flex flex-wrap gap-2">
           {open && report.endpoint && !report.endpoint.disabledAt && (
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={busy}
-              onClick={() => setConfirming({ action: "turn_off", facts: true })}
-            >
+            <Button size="sm" variant="outline" disabled={busy} onClick={() => confirm("turn_off")}>
               Turn off the endpoint
             </Button>
           )}
           {open && report.endpoint?.disabledReason === "suspended" && (
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={busy}
-              onClick={() => setConfirming({ action: "turn_off", facts: true })}
-            >
+            <Button size="sm" variant="outline" disabled={busy} onClick={() => confirm("turn_off")}>
               Keep it off after the suspension
             </Button>
           )}
@@ -510,28 +517,18 @@ function ReportDetail({ id, onChanged }: { id: string; onChanged: () => Promise<
               size="sm"
               variant="outline"
               disabled={busy}
-              onClick={() => setConfirming({ action: "delete_endpoint", facts: true })}
+              onClick={() => confirm("delete_endpoint")}
             >
               Delete the endpoint
             </Button>
           )}
           {open && report.owner && !report.owner.suspendedAt && !report.owner.staff && (
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={busy}
-              onClick={() => setConfirming({ action: "suspend", facts: true })}
-            >
+            <Button size="sm" variant="outline" disabled={busy} onClick={() => confirm("suspend")}>
               Suspend the account
             </Button>
           )}
           {report.endpoint?.disabledReason === "abuse" && (
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={busy}
-              onClick={() => setConfirming({ action: "turn_on", facts: false })}
-            >
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => confirm("turn_on")}>
               Turn the endpoint back on
             </Button>
           )}
@@ -540,7 +537,7 @@ function ReportDetail({ id, onChanged }: { id: string; onChanged: () => Promise<
               size="sm"
               variant="ghost"
               disabled={busy}
-              onClick={() => setConfirming({ action: "lift_suspension", facts: false })}
+              onClick={() => confirm("lift_suspension")}
             >
               Lift the suspension
             </Button>
@@ -553,7 +550,7 @@ function ReportDetail({ id, onChanged }: { id: string; onChanged: () => Promise<
         )}
       </section>
 
-      <Evidence report={report} busy={busy} act={act} />
+      <Evidence report={report} busy={busy} act={act} ask={setConfirming} />
 
       {open && (
         <section className="space-y-2">
@@ -574,7 +571,16 @@ function ReportDetail({ id, onChanged }: { id: string; onChanged: () => Promise<
             <Button
               size="sm"
               disabled={busy || note.trim().length < 3}
-              onClick={() => void act({ action: "resolve", outcome: "removed", note })}
+              onClick={() =>
+                setConfirming({
+                  title: "Resolve as taken down?",
+                  body: "The report closes and no further action can be taken on it. A reporter who left an email is told it was taken down, and the evidence's year starts.",
+                  button: "Resolve",
+                  destructive: false,
+                  facts: false,
+                  json: { action: "resolve", outcome: "removed", note },
+                })
+              }
             >
               Resolve: taken down
             </Button>
@@ -582,7 +588,16 @@ function ReportDetail({ id, onChanged }: { id: string; onChanged: () => Promise<
               size="sm"
               variant="outline"
               disabled={busy || note.trim().length < 3}
-              onClick={() => void act({ action: "resolve", outcome: "kept", note })}
+              onClick={() =>
+                setConfirming({
+                  title: "Resolve as left up?",
+                  body: "The report closes and no further action can be taken on it. A reporter who left an email is told we found no reason to take it down, and the evidence's year starts.",
+                  button: "Resolve",
+                  destructive: false,
+                  facts: false,
+                  json: { action: "resolve", outcome: "kept", note },
+                })
+              }
             >
               Resolve: left up
             </Button>
@@ -618,8 +633,8 @@ function ReportDetail({ id, onChanged }: { id: string; onChanged: () => Promise<
       >
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>{copy?.title}</AlertDialogTitle>
-            <AlertDialogDescription>{copy?.body}</AlertDialogDescription>
+            <AlertDialogTitle>{confirming?.title}</AlertDialogTitle>
+            <AlertDialogDescription>{confirming?.body}</AlertDialogDescription>
           </AlertDialogHeader>
           {confirming?.facts && (
             <div className="space-y-1.5">
@@ -645,14 +660,14 @@ function ReportDetail({ id, onChanged }: { id: string; onChanged: () => Promise<
             <AlertDialogAction
               disabled={busy || (confirming?.facts === true && !factsOk)}
               className={cn(
-                copy?.destructive &&
+                confirming?.destructive &&
                   "bg-destructive text-destructive-foreground hover:bg-destructive/90"
               )}
               onClick={(event) => {
                 event.preventDefault();
                 if (!confirming) return;
                 void act({
-                  action: confirming.action,
+                  ...confirming.json,
                   confirm: true,
                   ...(confirming.facts ? { facts } : {}),
                 }).then((done) => {
@@ -663,7 +678,7 @@ function ReportDetail({ id, onChanged }: { id: string; onChanged: () => Promise<
                 });
               }}
             >
-              {copy?.button}
+              {confirming?.button}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -676,10 +691,12 @@ function Evidence({
   report,
   busy,
   act,
+  ask,
 }: {
   report: OpsEndpointReportDetail;
   busy: boolean;
   act: (json: Record<string, unknown>) => Promise<boolean>;
+  ask: Ask;
 }) {
   const { token } = useOps();
   const [detail, setDetail] = useState<EvidenceDetail | null>(null);
@@ -704,7 +721,7 @@ function Evidence({
       <h3 className="text-sm font-semibold">Evidence</h3>
       <p className="text-sm text-muted-foreground">
         {report.evidence.length === 0
-          ? "Nothing kept yet. Keep requests from the review; copies stay apart from the account's retention."
+          ? "Nothing kept yet. Keep requests from the review, or the latest ones without reading them; copies stay apart from the account's retention."
           : held
             ? "Held for the police or a court until you release it."
             : expires
@@ -738,16 +755,58 @@ function Evidence({
               </li>
             ))}
           </ul>
+        </>
+      )}
+      <div className="flex flex-wrap gap-2">
+        {report.endpoint && report.status === "open" && (
           <Button
             size="sm"
             variant="ghost"
             disabled={busy}
-            onClick={() => void act({ action: "hold_evidence", hold: !held })}
+            onClick={() =>
+              ask({
+                title: "Keep the latest requests without reading them?",
+                body: "Copies the endpoint's latest 200 requests into the evidence, apart from its retention, without showing them to you. For child sexual abuse, and for endpoints with no account to review.",
+                button: "Keep them",
+                destructive: false,
+                facts: false,
+                json: { action: "keep_endpoint_evidence" },
+              })
+            }
           >
-            {held ? "Release the hold" : "Hold for the police or a court"}
+            Keep the latest unread
           </Button>
-        </>
-      )}
+        )}
+        {report.evidence.length > 0 &&
+          (held ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={busy}
+              onClick={() =>
+                ask({
+                  title: "Release the hold?",
+                  body: "Evidence past its year is deleted overnight and cannot be brought back. Release it only once the police or the court no longer need it.",
+                  button: "Release",
+                  destructive: true,
+                  facts: false,
+                  json: { action: "hold_evidence", hold: false },
+                })
+              }
+            >
+              Release the hold
+            </Button>
+          ) : (
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={busy}
+              onClick={() => void act({ action: "hold_evidence", hold: true })}
+            >
+              Hold for the police or a court
+            </Button>
+          ))}
+      </div>
       <Notice notice={n.notice} />
       {detail && (
         <div className="ph-no-capture space-y-3 rounded-md border p-4 text-sm">

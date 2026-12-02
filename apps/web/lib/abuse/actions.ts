@@ -1,3 +1,4 @@
+import { reportError } from "@/lib/observability";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { closeRunsWithoutAccess } from "@/lib/tunnels/access";
 import { tunnelConfig } from "@/lib/tunnels/config";
@@ -19,6 +20,10 @@ import { stopShares } from "@/lib/tunnels/stops";
  *   sessions, refuses its API keys and agent tokens, turns its endpoints off
  *   and stops its live shares and tunnels. Its subscription is left alone:
  *   billing is the owner's to settle.
+ *
+ * Once the database has changed, nothing here throws: what follows (the
+ * GoTrue ban, stopping shares) is reported and named in `warnings`, so the
+ * route still audits the action and sends the owner's statement.
  */
 
 /** GoTrue's ban for a suspension: a hundred years, lifted by hand. */
@@ -34,7 +39,12 @@ export class AbuseActionError extends Error {
   }
 }
 
-/** Turns an endpoint off after a report, or back on. Whether it changed. */
+/**
+ * Turns an endpoint off after a report, or back on (which, while its account
+ * is suspended, leaves it off for the suspension). Whether it changed. A live
+ * tunnel for it stays connected but relays nothing: captures are refused
+ * before they are relayed.
+ */
 export async function setEndpointTurnedOff(endpointId: string, off: boolean): Promise<boolean> {
   const { data, error } = await createAdminClient().rpc("ops_set_endpoint_disabled", {
     p_endpoint_id: endpointId,
@@ -42,8 +52,6 @@ export async function setEndpointTurnedOff(endpointId: string, off: boolean): Pr
     p_reason: "abuse",
   });
   if (error) throw error;
-  // A live tunnel relaying it has nothing left to relay.
-  if (data && off && tunnelConfig()) await closeRunsWithoutAccess();
   return data === true;
 }
 
@@ -67,6 +75,7 @@ export async function deleteEndpointForAbuse(endpointId: string): Promise<boolea
     .select("id")
     .maybeSingle();
   if (error) throw error;
+  // A live tunnel of the endpoint loses its access with it (never throws).
   if (data && tunnelConfig()) await closeRunsWithoutAccess();
   return !!data;
 }
@@ -76,6 +85,8 @@ export interface SuspensionResult {
   endpoints: number;
   /** Live shares and tunnels stopped (suspending only). */
   sharesStopped: number;
+  /** What did not happen after the database changed, for staff to finish. */
+  warnings: string[];
 }
 
 /**
@@ -99,20 +110,37 @@ export async function setAccountSuspended(
 
   // The database has the state now, and every route reads it; GoTrue's ban
   // also stops new sign-ins and refreshes. Set again when the state was
-  // already there, so a try that failed after the database repairs here.
-  const { error: banError } = await admin.auth.admin.updateUserById(userId, {
-    ban_duration: suspended ? BAN : "none",
-  });
-  if (banError) throw banError;
-  if (answer.status === "unchanged")
+  // already there, so a try that went wrong after the database repairs here.
+  const warnings: string[] = [];
+  try {
+    const { error: banError } = await admin.auth.admin.updateUserById(userId, {
+      ban_duration: suspended ? BAN : "none",
+    });
+    if (banError) throw banError;
+  } catch (error) {
+    reportError("[abuse] GoTrue ban not changed", error);
+    warnings.push(
+      suspended
+        ? "GoTrue did not take the ban, so new sign-ins are not stopped there; our routes still refuse the account. Try suspending again."
+        : "GoTrue did not lift the ban, so the owner cannot sign in yet. Try lifting it again."
+    );
+  }
+  if (answer.status === "unchanged") {
+    if (warnings.length > 0) throw new AbuseActionError(warnings[0], 502);
     throw new AbuseActionError(
       suspended ? "The account is suspended already." : "The account is not suspended.",
       409
     );
+  }
 
   let sharesStopped = 0;
   if (suspended && tunnelConfig()) {
-    sharesStopped = (await stopShares({ userId }, "staff")).stopped;
+    try {
+      sharesStopped = (await stopShares({ userId }, "staff")).stopped;
+    } catch (error) {
+      reportError("[abuse] shares not stopped for a suspended account", error);
+      warnings.push("Live shares were not stopped; stop them under Sharing.");
+    }
   }
-  return { endpoints: answer.endpoints ?? 0, sharesStopped };
+  return { endpoints: answer.endpoints ?? 0, sharesStopped, warnings };
 }
