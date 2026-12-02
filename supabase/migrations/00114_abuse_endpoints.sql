@@ -309,7 +309,10 @@ declare
   v_endpoint uuid;
   v_changed  integer := 0;
 begin
-  perform 1 from public.users where id = p_user_id for update;
+  -- No key update: it serializes with captures and turning on, but leaves
+  -- foreign-key checks (evidence copies, team-billed captures) free, which
+  -- would otherwise deadlock with the endpoint locks below.
+  perform 1 from public.users where id = p_user_id for no key update;
   if not found then
     return jsonb_build_object('status', 'not_found');
   end if;
@@ -326,7 +329,7 @@ begin
     for v_endpoint in
       select e.id from public.endpoints e
        where e.user_id = p_user_id and e.disabled_at is null
-       for update
+       for no key update
     loop
       if public.ops_set_endpoint_disabled(v_endpoint, true, 'suspended') then
         v_changed := v_changed + 1;
@@ -575,8 +578,12 @@ begin
   if v_report.status <> 'open' then
     return 'not_open';
   end if;
+  -- A delete stands while the endpoint is gone or still off; one that
+  -- failed and was turned back on does not.
   if p_outcome = 'kept' and v_report.acted_at is not null and (
-       v_report.endpoint_deleted_at is not null
+       (v_report.endpoint_deleted_at is not null
+        and not exists (select 1 from public.endpoints e
+                         where e.id = v_report.endpoint_id and e.disabled_at is null))
     or exists (select 1 from public.endpoints e
                 where e.id = v_report.endpoint_id and e.disabled_reason = 'abuse')
     or exists (select 1 from public.users u
