@@ -83,10 +83,11 @@ export default function TermsPage() {
               >
                 Privacy Policy
               </Link>{" "}
-              describes. We may delete endpoints, turn off their destinations, and suspend or close
+              describes. We may delete endpoints, turn off their destinations, or suspend or close
               the account, without notice when the use is clearly unlawful or harmful. When we do,
               we send the account&apos;s owner a statement of the reasons and how to contest the
-              decision, and we tell the person who reported it what we decided.
+              decision, and we tell the person who reported it what we decided and how to contest
+              it.{" "}
             </p>
           </div>
         </section>
@@ -122,8 +123,8 @@ export default function TermsPage() {
               . We review each report and may stop a preview, block its name, or suspend sharing or
               the account, without notice when the content is clearly unlawful or harmful. When we
               take a preview down, we send its owner a statement of the reasons and how to contest
-              the decision, and we tell the person who reported it what we decided. We report child
-              sexual abuse material to the authorities.
+              the decision, and we tell the person who reported it what we decided and how to
+              contest it. We report child sexual abuse material to the authorities.
             </p>
           </div>
         </section>
@@ -136,7 +137,8 @@ export default function TermsPage() {
               You are responsible for the data sent to your endpoints. Do not send sensitive
               information such as passwords, payment card numbers, or personal health data through
               the service. Where captured requests contain personal data, we process it on your
-              behalf, only to provide the service and to look into reports of abuse. See our{" "}
+              behalf and only to provide the service, except that we look into reports of abuse for
+              our own part. See our{" "}
               <Link href="/privacy" className="text-primary hover:underline font-bold">
                 Privacy Policy
               </Link>{" "}
