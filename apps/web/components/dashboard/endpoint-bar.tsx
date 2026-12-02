@@ -501,6 +501,13 @@ function ActionsMenu({
           : []),
       ]
     : [];
+  // What separates the section after Send from what is above it. Without
+  // Send, only the Address block (a phone's) can be above it.
+  const afterSend = canSend ? (
+    <DropdownMenuSeparator />
+  ) : copyItems.length > 0 ? (
+    <DropdownMenuSeparator className="md:hidden" />
+  ) : null;
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
@@ -527,7 +534,7 @@ function ActionsMenu({
             </DropdownMenuLabel>
             {/* The site's own address first, as the address row has it. */}
             {mailFirst ? [...copyItems].reverse() : copyItems}
-            <DropdownMenuSeparator className="md:hidden" />
+            {canSend && <DropdownMenuSeparator className="md:hidden" />}
           </>
         )}
         {canSend && (
@@ -538,7 +545,7 @@ function ActionsMenu({
         )}
         {onExport && (
           <>
-            <DropdownMenuSeparator />
+            {afterSend}
             <DropdownMenuLabel className="text-xs text-muted-foreground">Export</DropdownMenuLabel>
             <DropdownMenuItem onClick={() => onExport("json")}>
               <Download className="h-3.5 w-3.5" />
@@ -550,7 +557,7 @@ function ActionsMenu({
             </DropdownMenuItem>
           </>
         )}
-        <DropdownMenuSeparator />
+        {onExport ? <DropdownMenuSeparator /> : afterSend}
         <DropdownMenuLabel className="text-xs text-muted-foreground">
           {setup.open ? setupLabel(setup) : "Help"}
         </DropdownMenuLabel>

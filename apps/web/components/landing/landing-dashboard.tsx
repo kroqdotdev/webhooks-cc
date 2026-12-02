@@ -695,6 +695,11 @@ function LandingDashboardInner() {
                 )}
               </div>
             </>
+          ) : endpoint?.turnedOff ? (
+            // The notice above says why; nothing to wait for or send.
+            <div className="flex-1 flex items-center justify-center p-6 text-sm text-muted-foreground">
+              Nothing arrives while this endpoint is turned off.
+            </div>
           ) : (
             <WaitingState
               url={endpointUrl}
