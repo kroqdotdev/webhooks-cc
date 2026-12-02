@@ -1,0 +1,305 @@
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { createClient } from "@supabase/supabase-js";
+
+/*
+ * Reports about capture endpoints in the operations center (/api/ops/reports,
+ * migration 00114): recording one from an email, the queue, turning off,
+ * suspending, undoing, evidence and resolving, with the owner's statement of
+ * reasons and the reporter's decision by email. Staff sign-in (a session that
+ * passed two-factor) is stood in for: the routes admit the user id in
+ * x-test-staff, and everything after that is real. Sharing is off here, as
+ * endpoint reports must work without it.
+ */
+
+delete process.env.EDGE_SECRET;
+delete process.env.SHARE_PREVIEW_ORIGIN;
+// The browser check is unit-tested (lib/turnstile.test.ts); here it is off.
+delete process.env.TURNSTILE_SITE_KEY;
+delete process.env.TURNSTILE_SECRET_KEY;
+
+vi.mock("@/lib/staff", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/lib/staff")>();
+  return {
+    ...real,
+    authenticateStaffRequest: async (request: Request) => {
+      const id = request.headers.get("x-test-staff");
+      return id
+        ? { success: true, userId: id }
+        : { success: false, response: Response.json({ error: "Not found" }, { status: 404 }) };
+    },
+  };
+});
+
+if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
+const admin = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY!, {
+  auth: { autoRefreshToken: false, persistSession: false },
+});
+
+type Handler = (r: Request, c: { params: Promise<Record<string, string>> }) => Promise<Response>;
+type Route = { POST?: Handler; GET?: Handler };
+
+let routes: Record<string, Route>;
+let lastMessage: (email: string) => { subject: string; text: string } | null;
+let captureOrigin: string;
+
+const ts = Date.now();
+let counter = 0;
+const userIds: string[] = [];
+const endpointIds: string[] = [];
+let staffId: string;
+
+async function createUser() {
+  counter += 1;
+  const email = `test-abuse-reports-${counter}-${ts}@webhooks-test.local`;
+  const { data, error } = await admin.auth.admin.createUser({
+    email,
+    password: "TestPassword123!",
+    email_confirm: true,
+  });
+  if (error) throw error;
+  userIds.push(data.user!.id);
+  return { id: data.user!.id, email };
+}
+
+async function createEndpoint(userId: string) {
+  counter += 1;
+  const { data, error } = await admin
+    .from("endpoints")
+    .insert({ slug: `abuse-rep-${counter}-${ts}`, user_id: userId, name: "Collector" })
+    .select("id, slug")
+    .single();
+  if (error) throw error;
+  endpointIds.push(data.id);
+  return data as { id: string; slug: string };
+}
+
+async function capture(slug: string) {
+  const { data, error } = await admin.rpc("capture_webhook", {
+    p_slug: slug,
+    p_method: "POST",
+    p_path: "/collect",
+    p_headers: { "content-type": "application/json" },
+    p_body: '{"user":"someone","password":"hunter2"}',
+    p_query_params: {},
+    p_content_type: "application/json",
+    p_ip: "192.0.2.7",
+    p_received_at: new Date().toISOString(),
+    p_body_raw: null,
+  });
+  if (error) throw error;
+  return data as { status: string; request_id?: string };
+}
+
+async function call(
+  route: string,
+  method: "GET" | "POST",
+  opts: { body?: unknown; params?: Record<string, string>; query?: string; staff?: string | null } = {}
+) {
+  const staff = opts.staff === undefined ? staffId : opts.staff;
+  const res = await routes[route][method]!(
+    new Request(`http://localhost/api/ops/reports${opts.query ?? ""}`, {
+      method,
+      headers: {
+        "content-type": "application/json",
+        "cf-connecting-ip": "198.51.100.40",
+        ...(staff ? { "x-test-staff": staff } : {}),
+      },
+      body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
+    }),
+    { params: Promise.resolve(opts.params ?? {}) }
+  );
+  return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+}
+
+const act = (id: string, body: Record<string, unknown>) =>
+  call("report", "POST", { params: { id }, body });
+
+async function recordReport(slug: string, reporterEmail: string | null) {
+  const res = await call("reports", "POST", {
+    body: {
+      address: `${captureOrigin}/w/${slug}/collect`,
+      kind: "stolen_data",
+      details: "A userscript on a game forum posts players' logins to this address.",
+      reporterName: reporterEmail ? "Ada Reporter" : "",
+      reporterEmail: reporterEmail ?? "",
+    },
+  });
+  expect(res.status, JSON.stringify(res.body)).toBe(200);
+  return String(res.body.id);
+}
+
+const FACTS =
+  "The endpoint receives logins that a userscript copies from a game's sign-in page without the players knowing.";
+
+beforeAll(async () => {
+  ({ getLastMessageForEmail: lastMessage } = await import("@/lib/email/dev-transport"));
+  const { publicEnv } = await import("@/lib/env");
+  captureOrigin = new URL(publicEnv().NEXT_PUBLIC_WEBHOOK_URL).origin;
+  routes = {
+    reports: await import("@/app/api/ops/reports/route"),
+    report: await import("@/app/api/ops/reports/[id]/route"),
+    evidence: await import("@/app/api/ops/reports/[id]/evidence/[evidenceId]/route"),
+    views: await import("@/app/api/ops/view-sessions/route"),
+  } as unknown as Record<string, Route>;
+  staffId = (await createUser()).id;
+  const { error } = await admin.from("staff").insert({ user_id: staffId });
+  if (error) throw error;
+});
+
+afterAll(async () => {
+  await admin.from("staff").delete().eq("user_id", staffId);
+  await admin.from("abuse_evidence").delete().in("user_id", userIds);
+  await admin.from("abuse_reports").delete().in("user_id", userIds);
+  await admin.from("abuse_reports").delete().like("url", `%-${ts}%`);
+  if (endpointIds.length > 0) {
+    await admin.from("requests").delete().in("endpoint_id", endpointIds);
+    await admin.from("endpoint_daily_stats").delete().in("endpoint_id", endpointIds);
+    await admin.from("endpoints").delete().in("id", endpointIds);
+  }
+  for (const id of userIds) await admin.auth.admin.deleteUser(id);
+});
+
+describe("the operations center's endpoint reports", () => {
+  it("are for staff only", async () => {
+    expect((await call("reports", "GET", { staff: null })).status).toBe(404);
+  });
+
+  it("refuse addresses that are not an endpoint of ours", async () => {
+    const res = await call("reports", "POST", {
+      body: {
+        address: "https://example.com/w/acme",
+        kind: "spam",
+        details: "Someone wrote in about this.",
+      },
+    });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toMatch(/not an address webhooks.cc serves/);
+    const gone = await call("reports", "POST", {
+      body: {
+        address: `${captureOrigin}/w/nobody-has-this-${ts}`,
+        kind: "spam",
+        details: "Someone wrote in about this.",
+      },
+    });
+    expect(gone.body.error).toMatch(/No endpoint has that address/);
+  });
+
+  it("turn an endpoint off with a statement of reasons, and undo it", async () => {
+    const owner = await createUser();
+    const endpoint = await createEndpoint(owner.id);
+    const captured = await capture(endpoint.slug);
+    const reporter = `reporter-${counter}-${ts}@webhooks-test.local`;
+    const id = await recordReport(endpoint.slug, reporter);
+
+    const list = await call("reports", "GET", { query: "?view=open" });
+    const listed = (list.body.reports as { id: string; endpoint: { id: string } | null }[]).find(
+      (r) => r.id === id
+    );
+    expect(listed?.endpoint?.id).toBe(endpoint.id);
+
+    expect((await act(id, { action: "turn_off", facts: FACTS })).status).toBe(400);
+    expect((await act(id, { action: "turn_off", confirm: true, facts: "short" })).status).toBe(
+      400
+    );
+    const off = await act(id, { action: "turn_off", confirm: true, facts: FACTS });
+    expect(off.status, JSON.stringify(off.body)).toBe(200);
+    expect(off.body.message).toMatch(/statement of reasons/);
+    expect((await capture(endpoint.slug)).status).toBe("disabled");
+    expect((await act(id, { action: "turn_off", confirm: true, facts: FACTS })).status).toBe(409);
+
+    const statement = lastMessage(owner.email);
+    expect(statement?.subject).toBe("We turned off one of your endpoints");
+    expect(statement?.text).toContain(FACTS);
+    expect(statement?.text).toContain(`${captureOrigin}/w/${endpoint.slug}`);
+    expect(statement?.text).toContain("Danish courts");
+    // Staff's words only: nothing the endpoint captured.
+    expect(statement?.text).not.toContain("hunter2");
+    const row = await admin.from("abuse_reports").select("statement_sent_at").eq("id", id).single();
+    expect(row.data?.statement_sent_at).not.toBeNull();
+
+    const { data: audit } = await admin
+      .from("audit_events")
+      .select("action, actor_user_id, target_user_id")
+      .eq("target_id", endpoint.id)
+      .eq("action", "ops.endpoint_turned_off");
+    expect(audit).toEqual([
+      { action: "ops.endpoint_turned_off", actor_user_id: staffId, target_user_id: owner.id },
+    ]);
+
+    // Evidence is kept from the review and read back, both logged.
+    const kept = await act(id, { action: "keep_evidence", requestIds: [captured.request_id] });
+    expect(kept.body.message).toBe("Kept 1 request as evidence.");
+    const detail = (await call("report", "GET", { params: { id } })).body.report as {
+      evidence: { id: string }[];
+    };
+    const evidence = await call("evidence", "GET", {
+      params: { id, evidenceId: detail.evidence[0].id },
+    });
+    expect(evidence.body.evidence).toMatchObject({ body: '{"user":"someone","password":"hunter2"}' });
+
+    const on = await act(id, { action: "turn_on", confirm: true });
+    expect(on.status).toBe(200);
+    expect((await capture(endpoint.slug)).status).toBe("ok");
+
+    const resolved = await act(id, { action: "resolve", outcome: "removed", note: "Turned off" });
+    expect(resolved.status).toBe(200);
+    const decision = lastMessage(reporter);
+    expect(decision?.subject).toBe("About your report");
+    expect(decision?.text).toContain("took it down");
+    expect(decision?.text).not.toContain("userscript");
+    // A resolved report takes no new action.
+    expect((await act(id, { action: "suspend", confirm: true, facts: FACTS })).status).toBe(409);
+  });
+
+  it("suspend an account, keep a report's turning off past the suspension, and lift it", async () => {
+    const owner = await createUser();
+    const endpoint = await createEndpoint(owner.id);
+    const other = await createEndpoint(owner.id);
+    const id = await recordReport(endpoint.slug, null);
+
+    const suspended = await act(id, { action: "suspend", confirm: true, facts: FACTS });
+    expect(suspended.status, JSON.stringify(suspended.body)).toBe(200);
+    expect(suspended.body.message).toMatch(/2 endpoints turned off/);
+    expect(lastMessage(owner.email)?.subject).toBe("We suspended your webhooks.cc account");
+    const { data: banned } = await admin.auth.admin.getUserById(owner.id);
+    expect(banned.user?.banned_until).toBeTruthy();
+
+    // Turned off after the report as well, so lifting the suspension leaves it off.
+    expect((await act(id, { action: "turn_off", confirm: true, facts: FACTS })).status).toBe(200);
+    const lifted = await act(id, { action: "lift_suspension", confirm: true });
+    expect(lifted.status).toBe(200);
+    expect((await capture(endpoint.slug)).status).toBe("disabled");
+    expect((await capture(other.slug)).status).toBe("ok");
+    expect((await act(id, { action: "lift_suspension", confirm: true })).status).toBe(409);
+  });
+
+  it("delete an endpoint, and never suspend staff", async () => {
+    const owner = await createUser();
+    const endpoint = await createEndpoint(owner.id);
+    const id = await recordReport(endpoint.slug, null);
+    const deleted = await act(id, { action: "delete_endpoint", confirm: true, facts: FACTS });
+    expect(deleted.status).toBe(200);
+    const { data: gone } = await admin.from("endpoints").select("id").eq("id", endpoint.id);
+    expect(gone).toEqual([]);
+    expect(lastMessage(owner.email)?.subject).toBe("We deleted one of your endpoints");
+    const report = (await call("report", "GET", { params: { id } })).body.report as {
+      endpoint: unknown;
+      slug: string;
+    };
+    expect(report).toMatchObject({ endpoint: null, slug: endpoint.slug });
+
+    const staffEndpoint = await createEndpoint(staffId);
+    const staffReport = await recordReport(staffEndpoint.slug, null);
+    const refused = await act(staffReport, { action: "suspend", confirm: true, facts: FACTS });
+    expect(refused.status).toBe(400);
+  });
+
+  it("open a review from a report, without consent", async () => {
+    const owner = await createUser();
+    const endpoint = await createEndpoint(owner.id);
+    const id = await recordReport(endpoint.slug, null);
+    const res = await call("views", "POST", { body: { reportId: id } });
+    expect(res.status).toBe(201);
+    expect(res.body).toMatchObject({ reportId: id, ticketNumber: null, userId: owner.id });
+  });
+});
