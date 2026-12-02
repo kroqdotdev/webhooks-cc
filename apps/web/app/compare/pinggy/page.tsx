@@ -263,21 +263,21 @@ export default function ComparePinggyPage() {
             href="/compare/ngrok"
             className="font-semibold hover:text-primary transition-colors"
           >
-            vs ngrok
+            ngrok alternative
           </Link>
           {" · "}
           <Link
             href="/compare/cloudflare-tunnel"
             className="font-semibold hover:text-primary transition-colors"
           >
-            vs Cloudflare Tunnel
+            Cloudflare Tunnel alternative
           </Link>
           {" · "}
           <Link
             href="/compare/localtunnel"
             className="font-semibold hover:text-primary transition-colors"
           >
-            vs LocalTunnel
+            LocalTunnel alternative
           </Link>
           {" · "}
           <Link

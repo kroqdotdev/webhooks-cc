@@ -96,6 +96,16 @@ test.describe("Discord webhook tester", () => {
     await expect(verdict).toContainText("as message 111 in channel 222");
     await expect(page.getByTestId("tool-answer")).toContainText('"channel_id": "222"');
     await expect(page.getByTestId("tool-curl")).toContainText("curl -i -X POST");
+    // A message that went through gets the next step: send captures to this channel.
+    const next = page.getByTestId("tool-next-step");
+    await expect(next).toContainText("Post your webhooks and emails to this channel");
+    await expect(next.getByRole("link", { name: "Sign up free" })).toHaveAttribute(
+      "href",
+      "/login?mode=sign-up"
+    );
+    await expect(
+      next.getByRole("link", { name: "How Discord notifications work" })
+    ).toHaveAttribute("href", "/docs/notification-webhooks");
 
     expect(sent).toHaveLength(1);
     expect(sent[0].method()).toBe("POST");
@@ -132,6 +142,8 @@ test.describe("Discord webhook tester", () => {
     await expect(verdict).toContainText("Unknown webhook (404)");
     await expect(verdict).toContainText("it was deleted, or the URL is mistyped");
     await expect(page.getByTestId("tool-answer")).toContainText("Unknown Webhook");
+    // A refused message gets no next step.
+    await expect(page.getByTestId("tool-next-step")).toHaveCount(0);
 
     answer = { status: 401, body: { message: "Invalid Webhook Token", code: 50027 } };
     await send.click();
@@ -279,6 +291,7 @@ test.describe("Slack webhook tester", () => {
 
     await expect(page.getByRole("status")).toContainText("Message posted");
     await expect(page.getByTestId("tool-answer")).toHaveText("ok");
+    await expect(page.getByTestId("tool-next-step")).toContainText("Slack incoming webhook");
     // The curl command is the request as Slack documents it.
     const curl = page.getByTestId("tool-curl");
     await expect(curl).toContainText("-H 'Content-type: application/json'");
@@ -349,6 +362,7 @@ test.describe("Slack webhook tester", () => {
     await expect(verdict).toContainText("The browser could not read Slack's answer");
     await expect(verdict).toContainText("may still have been posted");
     await expect(page.getByTestId("tool-answer")).toHaveCount(0);
+    await expect(page.getByTestId("tool-next-step")).toHaveCount(0);
     await expect(page.getByTestId("tool-curl")).toContainText(`'${SLACK_URL}'`);
   });
 

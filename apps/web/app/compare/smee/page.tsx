@@ -91,9 +91,9 @@ const ROWS = [
 ] as const;
 
 export const metadata = createPageMetadata({
-  title: "Smee.io: What It Is, How to Use It, and an Alternative",
+  title: "What Is Smee.io? smee-client Setup and Alternatives",
   description:
-    "What smee.io is, how smee-client forwards webhooks to localhost, how gh webhook forward compares, and an alternative that adds stored history, replay and CI tests.",
+    "Smee.io forwards webhooks from a channel URL to localhost with smee-client. Setup in two commands, what it keeps, and an alternative that stores history.",
   path: "/compare/smee",
   keywords: [
     "smee.io",
@@ -127,7 +127,7 @@ export default function CompareSmeePage() {
 
       <article className="max-w-4xl mx-auto">
         <p className="text-xs font-bold text-muted-foreground mb-3">
-          Comparison · Updated November 2026
+          Comparison · Updated December 2026
         </p>
         <h1 className="text-4xl md:text-5xl font-bold mb-4">
           Smee.io: what it is, how to use it, and how webhooks.cc compares
@@ -354,21 +354,21 @@ export default function CompareSmeePage() {
             href="/compare/localtunnel"
             className="font-semibold hover:text-primary transition-colors"
           >
-            vs LocalTunnel
+            LocalTunnel alternative
           </Link>
           {" · "}
           <Link
             href="/compare/ngrok"
             className="font-semibold hover:text-primary transition-colors"
           >
-            vs ngrok
+            ngrok alternative
           </Link>
           {" · "}
           <Link
             href="/compare/webhook-site"
             className="font-semibold hover:text-primary transition-colors"
           >
-            vs Webhook.site
+            Webhook.site alternative
           </Link>
           {" · "}
           <Link href="/compare" className="font-semibold hover:text-primary transition-colors">

@@ -270,21 +270,21 @@ export default function CompareCloudflareTunnelPage() {
             href="/compare/ngrok"
             className="font-semibold hover:text-primary transition-colors"
           >
-            vs ngrok
+            ngrok alternative
           </Link>
           {" · "}
           <Link
             href="/compare/pinggy"
             className="font-semibold hover:text-primary transition-colors"
           >
-            vs Pinggy
+            Pinggy alternative
           </Link>
           {" · "}
           <Link
             href="/compare/localtunnel"
             className="font-semibold hover:text-primary transition-colors"
           >
-            vs LocalTunnel
+            LocalTunnel alternative
           </Link>
           {" · "}
           <Link href="/compare" className="font-semibold hover:text-primary transition-colors">

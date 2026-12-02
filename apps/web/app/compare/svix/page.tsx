@@ -210,21 +210,21 @@ export default function CompareSvixPage() {
             href="/compare/hookdeck"
             className="font-semibold hover:text-primary transition-colors"
           >
-            vs Hookdeck
+            Hookdeck alternative
           </Link>
           {" · "}
           <Link
             href="/compare/stripe-cli"
             className="font-semibold hover:text-primary transition-colors"
           >
-            vs Stripe CLI
+            Stripe CLI alternative
           </Link>
           {" · "}
           <Link
             href="/compare/webhook-site"
             className="font-semibold hover:text-primary transition-colors"
           >
-            vs Webhook.site
+            Webhook.site alternative
           </Link>
           {" · "}
           <Link href="/compare" className="font-semibold hover:text-primary transition-colors">

@@ -109,9 +109,11 @@ export default function CompareWebhookSitePage() {
 
       <article className="max-w-4xl mx-auto">
         <p className="text-xs font-bold text-muted-foreground mb-3">
-          Comparison · Updated November 2026
+          Comparison · Updated December 2026
         </p>
-        <h1 className="text-4xl md:text-5xl font-bold mb-4">webhooks.cc vs Webhook.site</h1>
+        <h1 className="text-4xl md:text-5xl font-bold mb-4">
+          Webhook.site alternative: webhooks.cc vs Webhook.site
+        </h1>
         <p className="text-lg text-muted-foreground mb-10">
           If you&apos;re evaluating Webhook.site alternatives, here&apos;s the short version: both
           tools capture and inspect webhooks and email. webhooks.cc goes further with SDKs for CI
@@ -241,21 +243,21 @@ export default function CompareWebhookSitePage() {
             href="/compare/ngrok"
             className="font-semibold hover:text-primary transition-colors"
           >
-            vs ngrok
+            ngrok alternative
           </Link>
           {" · "}
           <Link
             href="/compare/beeceptor"
             className="font-semibold hover:text-primary transition-colors"
           >
-            vs Beeceptor
+            Beeceptor alternative
           </Link>
           {" · "}
           <Link
             href="/compare/requestbin"
             className="font-semibold hover:text-primary transition-colors"
           >
-            vs RequestBin
+            RequestBin alternative
           </Link>
           {" · "}
           <Link href="/compare" className="font-semibold hover:text-primary transition-colors">

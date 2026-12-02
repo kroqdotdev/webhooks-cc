@@ -267,42 +267,42 @@ export default function CompareNgrokPage() {
             href="/compare/webhook-site"
             className="font-semibold hover:text-primary transition-colors"
           >
-            vs Webhook.site
+            Webhook.site alternative
           </Link>
           {" · "}
           <Link
             href="/compare/localtunnel"
             className="font-semibold hover:text-primary transition-colors"
           >
-            vs LocalTunnel
+            LocalTunnel alternative
           </Link>
           {" · "}
           <Link
             href="/compare/cloudflare-tunnel"
             className="font-semibold hover:text-primary transition-colors"
           >
-            vs Cloudflare Tunnel
+            Cloudflare Tunnel alternative
           </Link>
           {" · "}
           <Link
             href="/compare/pinggy"
             className="font-semibold hover:text-primary transition-colors"
           >
-            vs Pinggy
+            Pinggy alternative
           </Link>
           {" · "}
           <Link
             href="/compare/hookdeck"
             className="font-semibold hover:text-primary transition-colors"
           >
-            vs Hookdeck
+            Hookdeck alternative
           </Link>
           {" · "}
           <Link
             href="/compare/stripe-cli"
             className="font-semibold hover:text-primary transition-colors"
           >
-            vs Stripe CLI
+            Stripe CLI alternative
           </Link>
           {" · "}
           <Link href="/compare" className="font-semibold hover:text-primary transition-colors">

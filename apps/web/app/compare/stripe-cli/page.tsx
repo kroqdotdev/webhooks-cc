@@ -235,18 +235,18 @@ export default function CompareStripeCliPage() {
             href="/compare/ngrok"
             className="font-semibold hover:text-primary transition-colors"
           >
-            vs ngrok
+            ngrok alternative
           </Link>
           {" · "}
           <Link
             href="/compare/hookdeck"
             className="font-semibold hover:text-primary transition-colors"
           >
-            vs Hookdeck
+            Hookdeck alternative
           </Link>
           {" · "}
           <Link href="/compare/svix" className="font-semibold hover:text-primary transition-colors">
-            vs Svix
+            Svix alternative
           </Link>
           {" · "}
           <Link href="/compare" className="font-semibold hover:text-primary transition-colors">
