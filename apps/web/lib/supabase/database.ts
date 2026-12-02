@@ -2870,6 +2870,13 @@ export interface Database {
         };
         Relationships: [];
       };
+      /** Once-a-day jobs: one row per job and UTC day (migration 00115). */
+      ops_daily_runs: {
+        Row: { job: string; day: string; ran_at: string };
+        Insert: { job: string; day: string; ran_at?: string };
+        Update: { job?: string; day?: string; ran_at?: string };
+        Relationships: [];
+      };
     };
     Views: Record<string, never>;
     Functions: {
@@ -3018,6 +3025,11 @@ export interface Database {
             "ok" | "not_found" | "not_open" | "no_endpoint" | "no_account" | "unchanged" | "staff";
           endpoints?: number;
         };
+      };
+      /** Closes reports nobody decided in p_days days (migration 00115). */
+      abuse_reports_close_stale: {
+        Args: { p_days?: number; p_limit?: number };
+        Returns: Database["public"]["Tables"]["abuse_reports"]["Row"][];
       };
       ops_resolve_endpoint_report: {
         Args: {

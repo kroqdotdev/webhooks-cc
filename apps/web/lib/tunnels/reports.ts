@@ -316,6 +316,28 @@ export async function tellDecision(report: ReportRow): Promise<void> {
 }
 
 /**
+ * Tells a reporter who left an email that their report closed after 90 days
+ * without anyone deciding it (lib/abuse/stale.ts). Never throws.
+ */
+export async function tellClosedWithoutDecision(report: ReportRow): Promise<void> {
+  if (!report.reporter_email) return;
+  try {
+    await sendEmail({
+      to: report.reporter_email,
+      kind: "report_closed_undecided",
+      subject: "About your report",
+      text:
+        `We closed your report of ${reported(report)} without a decision. ` +
+        `If it is still a problem, report it again at ${webhooksOrigin()}/report and someone ` +
+        `at webhooks.cc will look at it.\n`,
+      headers: { "Auto-Submitted": "auto-generated", "Reply-To": ABUSE_INBOX },
+    });
+  } catch (err) {
+    console.error("[tunnels] closing notice not sent", err instanceof Error ? err.message : err);
+  }
+}
+
+/**
  * Tells the account behind a report what was taken down and why (the
  * statement of reasons), and records that it went. Not for child sexual
  * abuse. Whether it went.
