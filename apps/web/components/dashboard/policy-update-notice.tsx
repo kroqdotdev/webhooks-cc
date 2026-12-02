@@ -42,7 +42,7 @@ export function PolicyUpdateNotice() {
           <span className="font-bold">Updated:</span> our terms and privacy policy now say how we
           handle reports of abuse. If an endpoint is reported, or our checks flag it, the person
           handling it may read what your endpoints captured without asking you first. For support,
-          we still read your data only when you allow it on a ticket.{" "}
+          we still read what you captured only when you allow it on a ticket.{" "}
           <Link
             href={POLICY_NOTICE.href}
             className="underline font-medium text-foreground hover:opacity-80 whitespace-nowrap"
