@@ -95,20 +95,22 @@ export function ReportForm({ url, siteKey }: { url: string; siteKey: string | nu
       <fieldset className="space-y-2">
         <legend className="text-sm font-medium">What&rsquo;s wrong with it</legend>
         <div className="space-y-2 pt-1">
-          {Object.entries(REPORT_KINDS).map(([value, kind]) => (
-            <label key={value} className="flex items-start gap-3 text-sm">
-              <input
-                type="radio"
-                name="kind"
-                value={value}
-                checked={values.kind === value}
-                onChange={() => set("kind", value)}
-                required
-                className="mt-0.5 size-4 shrink-0 accent-primary"
-              />
-              {kind.ask}
-            </label>
-          ))}
+          {Object.entries(REPORT_KINDS)
+            .filter(([, kind]) => !("endpointOnly" in kind))
+            .map(([value, kind]) => (
+              <label key={value} className="flex items-start gap-3 text-sm">
+                <input
+                  type="radio"
+                  name="kind"
+                  value={value}
+                  checked={values.kind === value}
+                  onChange={() => set("kind", value)}
+                  required
+                  className="mt-0.5 size-4 shrink-0 accent-primary"
+                />
+                {kind.ask}
+              </label>
+            ))}
         </div>
       </fieldset>
       {csam && (

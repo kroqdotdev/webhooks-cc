@@ -582,6 +582,10 @@ export interface Database {
           live_session_id: string | null;
           /** Until when a dropped live session keeps the endpoint live (00091). */
           live_grace_until: string | null;
+          /** Turned off by staff (migration 00114): captures are refused. */
+          disabled_at: string | null;
+          /** "abuse" after a report, "suspended" with its account. */
+          disabled_reason: "abuse" | "suspended" | null;
           site: string;
           /** Named fields picked out of every email (migration 00064). */
           email_fields: Json;
@@ -830,6 +834,8 @@ export interface Database {
           /** Staff lifted the new-account visitor notice on previews (00091). */
           tunnel_notice_lifted: boolean;
           /** Staff took sharing away from the account (00091). */
+          /** Suspended by staff (migration 00114): sign-in, keys and endpoints refused. */
+          suspended_at: string | null;
           tunnels_suspended: boolean;
         };
         Insert: {
@@ -2067,7 +2073,7 @@ export interface Database {
       abuse_reports: {
         Row: {
           id: string;
-          source: "form" | "flag" | "reputation";
+          source: "form" | "flag" | "reputation" | "email";
           kind:
             | "phishing"
             | "malware"
@@ -2076,9 +2082,15 @@ export interface Database {
             | "copyright"
             | "spam"
             | "privacy"
+            | "stolen_data"
             | "other";
+          /** What was reported (migration 00114): a preview or a capture endpoint. */
+          target: "preview" | "endpoint";
           url: string;
           name: string | null;
+          /** The reported endpoint's slug, kept after the endpoint is deleted. */
+          slug: string | null;
+          endpoint_id: string | null;
           user_id: string | null;
           share_id: string | null;
           details: string;
@@ -2093,10 +2105,13 @@ export interface Database {
           created_at: string;
         };
         Insert: {
-          source: "form" | "flag" | "reputation";
+          source: Database["public"]["Tables"]["abuse_reports"]["Row"]["source"];
           kind: Database["public"]["Tables"]["abuse_reports"]["Row"]["kind"];
+          target?: "preview" | "endpoint";
           url: string;
           name?: string | null;
+          slug?: string | null;
+          endpoint_id?: string | null;
           user_id?: string | null;
           share_id?: string | null;
           details?: string;
@@ -2110,6 +2125,69 @@ export interface Database {
           statement_sent_at?: string | null;
           resolved_by?: string | null;
           resolved_at?: string | null;
+        };
+        Relationships: [];
+      };
+      // What staff read while reviewing a report (migration 00114). Never
+      // shown to the account's owner.
+      abuse_review_log: {
+        Row: {
+          id: number;
+          report_id: string;
+          user_id: string | null;
+          staff_id: string | null;
+          action:
+            | "view_started"
+            | "view_endpoint"
+            | "view_request"
+            | "view_ended"
+            | "evidence_kept"
+            | "evidence_viewed"
+            | "evidence_released";
+          target_id: string | null;
+          created_at: string;
+        };
+        Insert: {
+          report_id: string;
+          user_id?: string | null;
+          staff_id?: string | null;
+          action: Database["public"]["Tables"]["abuse_review_log"]["Row"]["action"];
+          target_id?: string | null;
+        };
+        Update: Record<string, never>;
+        Relationships: [];
+      };
+      // Captured requests kept as evidence of abuse (migration 00114).
+      abuse_evidence: {
+        Row: {
+          id: string;
+          report_id: string | null;
+          report_kind: string;
+          request_id: string;
+          endpoint_id: string | null;
+          endpoint_slug: string;
+          user_id: string | null;
+          kind: string;
+          method: string;
+          path: string;
+          headers: Json | null;
+          body: string | null;
+          body_raw: string | null;
+          query_raw: string | null;
+          content_type: string | null;
+          ip: string | null;
+          size: number | null;
+          email: Json | null;
+          received_at: string;
+          kept_by: string | null;
+          kept_at: string;
+          expires_at: string | null;
+          legal_hold: boolean;
+        };
+        Insert: Record<string, never>;
+        Update: {
+          legal_hold?: boolean;
+          expires_at?: string | null;
         };
         Relationships: [];
       };
@@ -2651,7 +2729,10 @@ export interface Database {
           id: string;
           staff_id: string;
           user_id: string;
-          ticket_id: string;
+          /** The ticket that allows the view, or null for a report's (00114). */
+          ticket_id: string | null;
+          /** The report under review that allows the view (migration 00114). */
+          report_id: string | null;
           created_at: string;
           expires_at: string;
           ended_at: string | null;
@@ -2660,7 +2741,8 @@ export interface Database {
           id?: string;
           staff_id: string;
           user_id: string;
-          ticket_id: string;
+          ticket_id?: string | null;
+          report_id?: string | null;
           created_at?: string;
           expires_at: string;
           ended_at?: string | null;
@@ -2669,7 +2751,8 @@ export interface Database {
           id?: string;
           staff_id?: string;
           user_id?: string;
-          ticket_id?: string;
+          ticket_id?: string | null;
+          report_id?: string | null;
           created_at?: string;
           expires_at?: string;
           ended_at?: string | null;
@@ -2909,6 +2992,22 @@ export interface Database {
       support_set_access: {
         Args: { p_ticket_id: string; p_user_id: string; p_granted: boolean };
         Returns: boolean;
+      };
+      // Staff actions on abuse (migration 00114).
+      ops_set_endpoint_disabled: {
+        Args: { p_endpoint_id: string; p_disabled: boolean; p_reason?: "abuse" | "suspended" };
+        Returns: boolean;
+      };
+      ops_set_account_suspended: {
+        Args: { p_user_id: string; p_suspended: boolean };
+        Returns: {
+          status: "ok" | "unchanged" | "not_found" | "staff";
+          endpoints?: number;
+        };
+      };
+      ops_keep_evidence: {
+        Args: { p_report_id: string; p_request_ids: string[]; p_staff_id: string };
+        Returns: number;
       };
       support_claim_notifications: {
         Args: { p_limit: number };

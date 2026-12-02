@@ -10,7 +10,7 @@ import {
   queueRedelivery,
 } from "@/lib/supabase/forwarding";
 import { getRequestByIdForUser } from "@/lib/supabase/requests";
-import { resolveEndpointAccess } from "@/lib/supabase/teams-endpoints";
+import { resolveEndpointAccess, TURNED_OFF_ERROR } from "@/lib/supabase/teams-endpoints";
 import { reportError } from "@/lib/observability";
 
 /** The scheme and host of a URL: its path and query may hold a token. */
@@ -100,6 +100,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     if (error) throw error;
     const access = endpoint ? await resolveEndpointAccess(auth.userId, endpoint.slug) : null;
     if (!endpoint || !access?.isOwner) return reply({ error: "Request not found" }, 404);
+    if (access.turnedOff) return reply({ error: TURNED_OFF_ERROR }, 409);
 
     if (captured.kind === "email") {
       // Its deliveries go once the layouts have read it; one sent now would

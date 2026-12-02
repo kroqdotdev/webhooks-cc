@@ -255,6 +255,27 @@ describe("forwarding HTTP requests", () => {
     });
   });
 
+  it("sends nothing from an endpoint staff turned off, whatever queued it", async () => {
+    const endpoint = await forwardingEndpoint("/turned-off");
+    const requestId = await capture(endpoint.slug);
+    // Turned off without settling, as when a redelivery or a parse queues
+    // a delivery after the turn-off (migration 00114).
+    const { error } = await admin
+      .from("endpoints")
+      .update({ disabled_at: new Date().toISOString(), disabled_reason: "abuse" })
+      .eq("id", endpoint.id);
+    if (error) throw error;
+    for (let i = 0; i < 20 && (await deliveries(endpoint.id))[0]?.status === "pending"; i++) {
+      await runForwardingBatch();
+    }
+    const [settled] = await deliveries(endpoint.id);
+    expect(settled).toMatchObject({
+      status: "skipped",
+      last_error: "The endpoint was turned off.",
+    });
+    expect(received.some((r) => r.headers["webhooks-cc-request-id"] === requestId)).toBe(false);
+  });
+
   it("records a capture as not sent past the pending cap", async () => {
     const endpoint = await forwardingEndpoint("/in");
     const first = await capture(endpoint.slug);

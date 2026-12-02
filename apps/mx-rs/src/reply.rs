@@ -83,6 +83,8 @@ pub enum CheckStatus {
     Ok,
     Unknown,
     Expired,
+    /// Turned off by staff (after a report, or with its account suspended).
+    Disabled,
     Guest,
     OverQuota,
     Paused,
@@ -98,6 +100,7 @@ impl CheckStatus {
             "ok" => Self::Ok,
             "unknown" => Self::Unknown,
             "expired" => Self::Expired,
+            "disabled" => Self::Disabled,
             "guest" => Self::Guest,
             "over_quota" => Self::OverQuota,
             "paused" => Self::Paused,
@@ -118,6 +121,7 @@ impl CheckStatus {
             Self::Ok => Some(30),
             Self::Unknown
             | Self::Expired
+            | Self::Disabled
             | Self::Guest
             | Self::OverQuota
             | Self::RelayDenied
@@ -133,6 +137,7 @@ pub fn rcpt_reply(status: CheckStatus) -> Reply {
         CheckStatus::Unknown | CheckStatus::Expired => {
             Reply::new(550, 5, 1, 1, "Mailbox does not exist")
         }
+        CheckStatus::Disabled => Reply::new(550, 5, 2, 1, "Mailbox disabled"),
         CheckStatus::Guest => Reply::new(
             550,
             5,
@@ -216,9 +221,10 @@ pub fn data_reply(outcome: &DeliverOutcome) -> DataVerdict {
         _ => return try_later,
     };
 
-    const PERMANENT: [&str; 7] = [
+    const PERMANENT: [&str; 8] = [
         "unknown",
         "expired",
+        "disabled",
         "guest",
         "over_quota",
         "invalid",
@@ -245,6 +251,8 @@ pub fn data_reply(outcome: &DeliverOutcome) -> DataVerdict {
         rcpt_reply(CheckStatus::Guest)
     } else if has("unknown") || has("expired") {
         rcpt_reply(CheckStatus::Unknown)
+    } else if has("disabled") {
+        rcpt_reply(CheckStatus::Disabled)
     } else if has("invalid") {
         Reply::new(550, 5, 1, 3, "Bad recipient address")
     } else if has("relay_denied") {
@@ -301,6 +309,8 @@ mod tests {
         assert_eq!(rcpt_reply(CheckStatus::Ok).code, 250);
         assert_eq!(rcpt_reply(CheckStatus::Unknown).code, 550);
         assert_eq!(rcpt_reply(CheckStatus::Expired).code, 550);
+        assert_eq!(rcpt_reply(CheckStatus::Disabled).esc, [5, 2, 1]);
+        assert!(!rcpt_reply(CheckStatus::Disabled).is_transient());
         assert_eq!(rcpt_reply(CheckStatus::Guest).esc, [5, 7, 1]);
         assert_eq!(rcpt_reply(CheckStatus::OverQuota).code, 552);
         assert_eq!(rcpt_reply(CheckStatus::RelayDenied).code, 550);
@@ -315,6 +325,7 @@ mod tests {
             ("ok", CheckStatus::Ok),
             ("unknown", CheckStatus::Unknown),
             ("expired", CheckStatus::Expired),
+            ("disabled", CheckStatus::Disabled),
             ("guest", CheckStatus::Guest),
             ("over_quota", CheckStatus::OverQuota),
             ("paused", CheckStatus::Paused),
@@ -447,6 +458,9 @@ mod tests {
             [5, 7, 1]
         );
         assert_eq!(data_reply(&results(&["expired"])).reply.esc, [5, 1, 1]);
+        let disabled = data_reply(&results(&["disabled"]));
+        assert_eq!(disabled.reply.esc, [5, 2, 1]);
+        assert!(!disabled.remember_for_retry);
         assert_eq!(data_reply(&results(&["invalid"])).reply.esc, [5, 1, 3]);
         assert_eq!(data_reply(&results(&["relay_denied"])).reply.code, 550);
         assert_eq!(data_reply(&results(&["failed"])).reply.code, 554);

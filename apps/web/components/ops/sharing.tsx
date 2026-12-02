@@ -37,6 +37,7 @@ const SOURCES: Record<OpsReport["source"], string> = {
   form: "Reported by a visitor",
   flag: "Flagged automatically",
   reputation: "Reputation check",
+  email: "Reported by email",
 };
 
 function bytes(n: number): string {

@@ -167,6 +167,7 @@ const ALERT_SUBJECTS: Record<ReportSource, string> = {
   form: "A preview was reported",
   flag: "A preview was flagged as possible phishing",
   reputation: "The preview domain is on a blocklist",
+  email: "A report received by email was recorded",
 };
 
 /**

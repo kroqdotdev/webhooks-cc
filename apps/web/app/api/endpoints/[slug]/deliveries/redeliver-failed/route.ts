@@ -4,7 +4,7 @@ import { applyRateLimitHeaders, checkRateLimitWithInfo } from "@/lib/rate-limit"
 import { listDestinations } from "@/lib/supabase/destinations";
 import { isUuid } from "@/lib/uuid";
 import { queueFailedRedeliveries } from "@/lib/supabase/forwarding";
-import { resolveEndpointAccess } from "@/lib/supabase/teams-endpoints";
+import { resolveEndpointAccess, TURNED_OFF_ERROR } from "@/lib/supabase/teams-endpoints";
 import { reportError } from "@/lib/observability";
 
 /**
@@ -25,6 +25,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ slu
 
   const access = await resolveEndpointAccess(auth.userId, slug);
   if (!access?.isOwner) return reply({ error: "Endpoint not found" }, 404);
+  if (access.turnedOff) return reply({ error: TURNED_OFF_ERROR }, 409);
 
   const destinationParam = new URL(request.url).searchParams.get("destination");
   const destinationId = destinationParam?.toLowerCase() ?? null;

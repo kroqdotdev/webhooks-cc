@@ -281,6 +281,25 @@ describe("POST /internal/mail/check", () => {
   });
 });
 
+describe("a turned-off endpoint (migration 00114)", () => {
+  it("is refused at the check and at delivery, for good", async () => {
+    const { userId, endpoint } = await createOwnedEndpoint();
+    const { error } = await admin.rpc("ops_set_endpoint_disabled", {
+      p_endpoint_id: endpoint.id,
+      p_disabled: true,
+      p_reason: "abuse",
+    });
+    if (error) throw error;
+    expect(await check(`${endpoint.slug}@mailhooks.cc`)).toEqual({
+      status: "disabled",
+      endpoint_id: endpoint.id,
+    });
+    const result = await deliver([`${endpoint.slug}@mailhooks.cc`], message("Turned off"));
+    expect(statuses(result)).toEqual(["disabled"]);
+    expect(await requestsUsed(userId)).toBe(0);
+  });
+});
+
 describe("POST /internal/mail/deliver", () => {
   it("captures one request per endpoint and records the email", async () => {
     const { userId, endpoint } = await createOwnedEndpoint();
