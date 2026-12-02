@@ -283,6 +283,61 @@ describe("a suspended account", () => {
   });
 });
 
+describe("acting on and resolving a report", () => {
+  it("records the action with it, and refuses left up while the action stands", async () => {
+    const endpoint = await createEndpoint(ownerId, "acted");
+    await captureHttp(endpoint.slug);
+    const { data: report, error } = await admin
+      .from("abuse_reports")
+      .insert({
+        source: "email",
+        kind: "stolen_data",
+        target: "endpoint",
+        url: `https://go.example/w/${endpoint.slug}`,
+        slug: endpoint.slug,
+        endpoint_id: endpoint.id,
+        user_id: ownerId,
+        details: "Collects logins, says the reporter.",
+      })
+      .select("id")
+      .single();
+    if (error) throw error;
+    reportIds.push(report.id);
+    await admin.rpc("ops_keep_endpoint_evidence", { p_report_id: report.id, p_staff_id: staffId });
+
+    const off = await admin.rpc("ops_act_on_report", {
+      p_report_id: report.id,
+      p_action: "turn_off",
+    });
+    expect(off.data).toEqual({ status: "ok" });
+    expect((await endpointState(endpoint.id)).disabled_reason).toBe("abuse");
+    const resolve = (outcome: "kept" | "removed") =>
+      admin.rpc("ops_resolve_endpoint_report", {
+        p_report_id: report.id,
+        p_staff_id: staffId,
+        p_outcome: outcome,
+        p_note: "test",
+      });
+    expect((await resolve("kept")).data).toBe("action_stands");
+
+    await admin.rpc("ops_set_endpoint_disabled", { p_endpoint_id: endpoint.id, p_disabled: false });
+    expect((await resolve("kept")).data).toBe("ok");
+    // Acted on, so its evidence stays for the year.
+    const { count } = await admin
+      .from("abuse_evidence")
+      .select("id", { count: "exact", head: true })
+      .eq("report_id", report.id);
+    expect(count).toBe(1);
+    expect((await resolve("removed")).data).toBe("not_open");
+    const late = await admin.rpc("ops_act_on_report", {
+      p_report_id: report.id,
+      p_action: "turn_off",
+    });
+    expect(late.data).toEqual({ status: "not_open" });
+    expect((await endpointState(endpoint.id)).disabled_at).toBeNull();
+  });
+});
+
 describe("evidence", () => {
   it("copies only the reported account's requests and expires a year after the decision", async () => {
     const endpoint = await createEndpoint(ownerId, "evidence");

@@ -92,6 +92,8 @@ alter table public.abuse_reports add column if not exists slug text;
 -- or suspended the account). A report resolved without action keeps no
 -- evidence; one that was acted on keeps it, whatever it was resolved as.
 alter table public.abuse_reports add column if not exists acted_at timestamptz;
+-- When staff started deleting the report's endpoint, which cannot be undone.
+alter table public.abuse_reports add column if not exists endpoint_deleted_at timestamptz;
 
 do $$
 begin
@@ -373,9 +375,10 @@ declare
   v_count  integer;
   v_hold   boolean;
 begin
-  -- Shared lock: a resolution waits for this copy, so its trigger dates
-  -- (or deletes) what this keeps.
-  select * into v_report from public.abuse_reports where id = p_report_id for share;
+  -- No lock on the report (the evidence's foreign keys would then lock the
+  -- endpoint after it, the reverse of a delete's order): a copy that lands
+  -- just after a resolution is dated or deleted by abuse-evidence-cleanup.
+  select * into v_report from public.abuse_reports where id = p_report_id;
   if not found or v_report.user_id is null then
     return 0;
   end if;
@@ -433,7 +436,7 @@ declare
   v_count  integer;
   v_hold   boolean;
 begin
-  select * into v_report from public.abuse_reports where id = p_report_id for share;
+  select * into v_report from public.abuse_reports where id = p_report_id;
   if not found or v_report.target <> 'endpoint' or v_report.endpoint_id is null then
     return 0;
   end if;
@@ -475,6 +478,123 @@ $$;
 
 revoke all on function public.ops_keep_endpoint_evidence(uuid, uuid, integer) from public, anon, authenticated;
 grant execute on function public.ops_keep_endpoint_evidence(uuid, uuid, integer) to service_role;
+
+-- Staff act on an open report of an endpoint, in one transaction with
+-- recording that they did, so a resolution made at the same moment either
+-- comes first (and the action is refused) or sees the action. The endpoint
+-- or account is locked before the report, the order a delete takes.
+-- p_action: 'turn_off' or 'suspend' act here; 'delete' only records that
+-- the endpoint's deletion starts (the app deletes it next). Answers
+-- {status: 'ok' | 'not_found' | 'not_open' | 'no_endpoint' | 'no_account'
+-- | 'unchanged' | 'staff', endpoints}.
+create or replace function public.ops_act_on_report(p_report_id uuid, p_action text)
+returns jsonb
+language plpgsql
+security definer set search_path = ''
+as $$
+declare
+  v_report public.abuse_reports%rowtype;
+  v_result jsonb := jsonb_build_object('status', 'ok');
+begin
+  if p_action not in ('turn_off', 'suspend', 'delete') then
+    raise exception 'invalid action: %', p_action using errcode = '22023';
+  end if;
+  select * into v_report from public.abuse_reports
+   where id = p_report_id and target = 'endpoint';
+  if not found then
+    return jsonb_build_object('status', 'not_found');
+  end if;
+  if v_report.status <> 'open' then
+    return jsonb_build_object('status', 'not_open');
+  end if;
+
+  if p_action = 'suspend' then
+    if v_report.user_id is null then
+      return jsonb_build_object('status', 'no_account');
+    end if;
+    v_result := public.ops_set_account_suspended(v_report.user_id, true);
+    if v_result->>'status' <> 'ok' then
+      return v_result;
+    end if;
+  elsif v_report.endpoint_id is null then
+    return jsonb_build_object('status', 'no_endpoint');
+  elsif p_action = 'turn_off' then
+    if not public.ops_set_endpoint_disabled(v_report.endpoint_id, true, 'abuse') then
+      return jsonb_build_object('status', 'unchanged');
+    end if;
+  else
+    perform 1 from public.endpoints where id = v_report.endpoint_id for update;
+    if not found then
+      return jsonb_build_object('status', 'no_endpoint');
+    end if;
+  end if;
+
+  update public.abuse_reports
+     set acted_at = coalesce(acted_at, now()),
+         endpoint_deleted_at = case when p_action = 'delete'
+                                    then coalesce(endpoint_deleted_at, now())
+                                    else endpoint_deleted_at end
+   where id = p_report_id and status = 'open';
+  if not found then
+    -- Resolved meanwhile: undo what this did.
+    raise exception 'report_not_open' using errcode = 'P0001';
+  end if;
+  return v_result;
+end;
+$$;
+
+revoke all on function public.ops_act_on_report(uuid, text) from public, anon, authenticated;
+grant execute on function public.ops_act_on_report(uuid, text) to service_role;
+
+-- Resolves a report of an endpoint under its row lock. Left up ('kept') is
+-- refused while what staff did about it stands: its endpoint deleted, off
+-- after a report, or its account suspended. Answers 'ok', 'not_found',
+-- 'not_open' or 'action_stands'.
+create or replace function public.ops_resolve_endpoint_report(
+  p_report_id uuid,
+  p_staff_id  uuid,
+  p_outcome   text,
+  p_note      text
+)
+returns text
+language plpgsql
+security definer set search_path = ''
+as $$
+declare
+  v_report public.abuse_reports%rowtype;
+begin
+  if p_outcome not in ('removed', 'kept') then
+    raise exception 'invalid outcome: %', p_outcome using errcode = '22023';
+  end if;
+  select * into v_report from public.abuse_reports
+   where id = p_report_id and target = 'endpoint'
+     for update;
+  if not found then
+    return 'not_found';
+  end if;
+  if v_report.status <> 'open' then
+    return 'not_open';
+  end if;
+  if p_outcome = 'kept' and v_report.acted_at is not null and (
+       v_report.endpoint_deleted_at is not null
+    or exists (select 1 from public.endpoints e
+                where e.id = v_report.endpoint_id and e.disabled_reason = 'abuse')
+    or exists (select 1 from public.users u
+                where u.id = v_report.user_id and u.suspended_at is not null)) then
+    return 'action_stands';
+  end if;
+  update public.abuse_reports
+     set status = 'resolved',
+         outcome = left(p_outcome || ': ' || p_note, 200),
+         resolved_by = p_staff_id,
+         resolved_at = now()
+   where id = p_report_id;
+  return 'ok';
+end;
+$$;
+
+revoke all on function public.ops_resolve_endpoint_report(uuid, uuid, text, text) from public, anon, authenticated;
+grant execute on function public.ops_resolve_endpoint_report(uuid, uuid, text, text) to service_role;
 
 -- A decision starts the evidence's year. A report resolved without action
 -- ("kept", and staff never acted on it) keeps no evidence: it is deleted at
@@ -1013,7 +1133,18 @@ select cron.schedule(
   'abuse-evidence-cleanup',
   '47 4 * * *',
   $$delete from public.abuse_evidence e
-     where e.expires_at < now() and not e.legal_hold$$
+     where e.expires_at < now() and not e.legal_hold;
+    -- A copy that landed just after its report's resolution: as the
+    -- resolution would have treated it.
+    delete from public.abuse_evidence e
+     using public.abuse_reports r
+     where r.id = e.report_id and e.expires_at is null and not e.legal_hold
+       and r.status = 'resolved' and r.acted_at is null
+       and coalesce(r.outcome, '') like 'kept%';
+    update public.abuse_evidence e
+       set expires_at = coalesce(r.resolved_at, now()) + interval '365 days'
+      from public.abuse_reports r
+     where r.id = e.report_id and e.expires_at is null and r.status = 'resolved'$$
 );
 
 -- 00091's report cleanup, now keeping a report while evidence kept for it

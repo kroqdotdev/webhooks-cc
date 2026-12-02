@@ -2093,6 +2093,8 @@ export interface Database {
           endpoint_id: string | null;
           /** When staff first turned its endpoint off, deleted it or suspended the account. */
           acted_at: string | null;
+          /** When staff started deleting its endpoint, which cannot be undone. */
+          endpoint_deleted_at: string | null;
           user_id: string | null;
           share_id: string | null;
           details: string;
@@ -2125,6 +2127,7 @@ export interface Database {
           status?: "open" | "resolved";
           outcome?: string | null;
           acted_at?: string | null;
+          endpoint_deleted_at?: string | null;
           statement_sent_at?: string | null;
           resolved_by?: string | null;
           resolved_at?: string | null;
@@ -3007,6 +3010,23 @@ export interface Database {
           status: "ok" | "unchanged" | "not_found" | "staff";
           endpoints?: number;
         };
+      };
+      ops_act_on_report: {
+        Args: { p_report_id: string; p_action: "turn_off" | "suspend" | "delete" };
+        Returns: {
+          status:
+            "ok" | "not_found" | "not_open" | "no_endpoint" | "no_account" | "unchanged" | "staff";
+          endpoints?: number;
+        };
+      };
+      ops_resolve_endpoint_report: {
+        Args: {
+          p_report_id: string;
+          p_staff_id: string;
+          p_outcome: "removed" | "kept";
+          p_note: string;
+        };
+        Returns: "ok" | "not_found" | "not_open" | "action_stands";
       };
       ops_keep_evidence: {
         Args: { p_report_id: string; p_request_ids: string[]; p_staff_id: string };
