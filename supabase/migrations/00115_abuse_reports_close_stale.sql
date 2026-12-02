@@ -119,7 +119,8 @@ select cron.schedule(
      where r.id = e.report_id and e.expires_at is null and not e.legal_hold
        and r.status = 'resolved' and r.acted_at is null
        and coalesce(r.outcome, '') like 'kept%'
-       and coalesce(r.outcome, '') not like 'kept: closed after % days without a decision';
+       and not (r.resolved_by is null
+                and coalesce(r.outcome, '') like 'kept: closed after % days without a decision');
     update public.abuse_evidence e
        set expires_at = coalesce(r.resolved_at, now()) + interval '365 days'
       from public.abuse_reports r
