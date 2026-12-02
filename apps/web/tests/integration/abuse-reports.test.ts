@@ -328,4 +328,41 @@ describe("the operations center's endpoint reports", () => {
     expect(res.status).toBe(201);
     expect(res.body).toMatchObject({ reportId: id, ticketNumber: null, userId: owner.id });
   });
+
+  it("open a child sexual abuse report's review and evidence only when staff confirm", async () => {
+    const owner = await createUser();
+    const endpoint = await createEndpoint(owner.id);
+    await capture(endpoint.slug);
+    const id = await recordReport(endpoint.slug, null);
+    await admin.from("abuse_reports").update({ kind: "csam" }).eq("id", id);
+
+    const refused = await call("views", "POST", { body: { reportId: id } });
+    expect(refused.status).toBe(409);
+    const opened = await call("views", "POST", { body: { reportId: id, confirm: true } });
+    expect(opened.status).toBe(201);
+
+    await act(id, { action: "keep_endpoint_evidence", confirm: true });
+    const { data: kept } = await admin
+      .from("abuse_evidence")
+      .select("id")
+      .eq("report_id", id)
+      .single();
+    const params = { id, evidenceId: kept!.id };
+    expect((await call("evidence", "GET", { params })).status).toBe(409);
+    const read = await call("evidence", "GET", { params, query: "?confirm=1" });
+    expect(read.status).toBe(200);
+  });
+
+  it("keep nothing for a report resolved without action", async () => {
+    const owner = await createUser();
+    const endpoint = await createEndpoint(owner.id);
+    await capture(endpoint.slug);
+    const id = await recordReport(endpoint.slug, null);
+    await act(id, { action: "keep_endpoint_evidence", confirm: true });
+    const resolved = await act(id, { action: "resolve", outcome: "kept", note: "Nothing wrong" });
+    expect(resolved.status).toBe(200);
+    expect((resolved.body.report as { evidence: unknown[] }).evidence).toEqual([]);
+    const again = await act(id, { action: "keep_endpoint_evidence", confirm: true });
+    expect(again.status).toBe(409);
+  });
 });

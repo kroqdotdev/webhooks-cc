@@ -56,25 +56,46 @@ export async function setEndpointTurnedOff(endpointId: string, off: boolean): Pr
 }
 
 /**
+ * A delete that failed after it turned the endpoint off: the endpoint stays
+ * off (`turnedOff`: this call turned it off), so the route records that.
+ */
+export class EndpointDeleteError extends Error {
+  constructor(
+    readonly cause: unknown,
+    readonly turnedOff: boolean
+  ) {
+    super("Deleting the endpoint failed after it was turned off.");
+    this.name = "EndpointDeleteError";
+  }
+}
+
+/**
  * Deletes an endpoint and what it captured, as its owner's delete does.
- * Whether it was there.
+ * Whether it was there. Throws `EndpointDeleteError` when it fails once the
+ * endpoint is off.
  */
 export async function deleteEndpointForAbuse(endpointId: string): Promise<boolean> {
   const admin = createAdminClient();
   // Off first, so nothing is captured or sent while the rows go.
-  await setEndpointTurnedOff(endpointId, true);
-  const { error: requestsError } = await admin
-    .from("requests")
-    .delete()
-    .eq("endpoint_id", endpointId);
-  if (requestsError) throw requestsError;
-  const { data, error } = await admin
-    .from("endpoints")
-    .delete()
-    .eq("id", endpointId)
-    .select("id")
-    .maybeSingle();
-  if (error) throw error;
+  const turnedOff = await setEndpointTurnedOff(endpointId, true);
+  let data: { id: string } | null;
+  try {
+    const { error: requestsError } = await admin
+      .from("requests")
+      .delete()
+      .eq("endpoint_id", endpointId);
+    if (requestsError) throw requestsError;
+    const deleted = await admin
+      .from("endpoints")
+      .delete()
+      .eq("id", endpointId)
+      .select("id")
+      .maybeSingle();
+    if (deleted.error) throw deleted.error;
+    data = deleted.data;
+  } catch (error) {
+    throw new EndpointDeleteError(error, turnedOff);
+  }
   // A live tunnel of the endpoint loses its access with it (never throws).
   if (data && tunnelConfig()) await closeRunsWithoutAccess();
   return !!data;

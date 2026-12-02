@@ -36,8 +36,8 @@ const DONE: Record<EndpointAction, { subject: string; what: (endpoint: string) =
     subject: "We turned off one of your endpoints",
     what: (endpoint) =>
       `We turned off your endpoint ${endpoint}. It no longer captures requests or email, and its ` +
-      `destinations no longer deliver. What it captured before stays in your account until its ` +
-      `usual retention ends.`,
+      `destinations no longer deliver, and links you shared to its requests show nothing. What it ` +
+      `captured before stays in your account until its usual retention ends.`,
   },
   deleted: {
     subject: "We deleted one of your endpoints",
@@ -48,7 +48,8 @@ const DONE: Record<EndpointAction, { subject: string; what: (endpoint: string) =
     what: (endpoint) =>
       `Because of your endpoint ${endpoint}, we suspended your webhooks.cc account. You cannot ` +
       `sign in, your API keys and agent connections are refused, all of your endpoints are ` +
-      `turned off, and your shared previews are stopped. Your subscription, if you have one, is ` +
+      `turned off, your shared previews are stopped and your share links show nothing. Your ` +
+      `subscription, if you have one, is ` +
       `not changed by this; reply to this email about it.`,
   },
 };

@@ -1,5 +1,6 @@
 import {
   AbuseActionError,
+  EndpointDeleteError,
   deleteEndpointForAbuse,
   setAccountSuspended,
   setEndpointTurnedOff,
@@ -92,8 +93,19 @@ export async function POST(request: Request, { params }: Params) {
   try {
     const report = await endpointReportRow(id);
     if (!report) return opsJson({ error: "Not found" }, { status: 404 });
-    const answer = async (message: string) =>
-      opsJson({ ok: true, message, report: await endpointReportForOps(id) });
+    // The action is done by now: a failed reread leaves the page to load it
+    // again rather than calling a done action failed.
+    const answer = async (message: string) => {
+      let detail: Awaited<ReturnType<typeof endpointReportForOps>> = null;
+      try {
+        detail = await endpointReportForOps(id);
+      } catch (error) {
+        reportError("[ops] rereading a report failed", error);
+      }
+      return opsJson({ ok: true, message, report: detail });
+    };
+    // Resolved without action: its evidence went with the decision.
+    const leftUp = report.status === "resolved" && (report.outcome ?? "").startsWith("kept");
 
     if (action === "turn_off" || action === "delete_endpoint" || action === "suspend") {
       if (body.confirm !== true) return opsJson({ error: "Confirm the action." }, { status: 400 });
@@ -150,8 +162,31 @@ export async function POST(request: Request, { params }: Params) {
           });
         } else {
           const endpointId = report.endpoint_id;
-          if (!(await deleteEndpointForAbuse(endpointId)))
-            return opsJson({ error: "The endpoint is gone already." }, { status: 409 });
+          let deleted: boolean;
+          try {
+            deleted = await deleteEndpointForAbuse(endpointId);
+          } catch (error) {
+            if (!(error instanceof EndpointDeleteError)) throw error;
+            reportError("[ops] deleting a reported endpoint failed", error.cause);
+            // It stays off: record that now; the statement goes with the delete.
+            if (error.turnedOff) {
+              await auditUserAction(request, auth.userId, {
+                action: "ops.endpoint_turned_off",
+                status: 200,
+                targetId: endpointId,
+                targetUserId: report.user_id,
+                metadata: { reportId: report.id, deleteFailed: true },
+              });
+            }
+            return opsJson(
+              {
+                error:
+                  "Deleting failed partway. The endpoint is off and captures nothing; delete it again. The owner was not told yet.",
+              },
+              { status: 502 }
+            );
+          }
+          if (!deleted) return opsJson({ error: "The endpoint is gone already." }, { status: 409 });
           done = "deleted";
           message = "Endpoint deleted.";
           await auditUserAction(request, auth.userId, {
@@ -253,6 +288,11 @@ export async function POST(request: Request, { params }: Params) {
           { error: "Evidence is kept while the report is open or recently decided." },
           { status: 409 }
         );
+      if (leftUp)
+        return opsJson(
+          { error: "The report was resolved without action, so nothing is kept for it." },
+          { status: 409 }
+        );
       const kept = await keepEvidence(report, auth.userId, ids);
       await auditUserAction(request, auth.userId, {
         action: "ops.evidence_kept",
@@ -274,6 +314,11 @@ export async function POST(request: Request, { params }: Params) {
       if (!reviewAllowed(report))
         return opsJson(
           { error: "Evidence is kept while the report is open or recently decided." },
+          { status: 409 }
+        );
+      if (leftUp)
+        return opsJson(
+          { error: "The report was resolved without action, so nothing is kept for it." },
           { status: 409 }
         );
       const kept = await keepEndpointEvidence(report, auth.userId);

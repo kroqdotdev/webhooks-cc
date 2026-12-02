@@ -10,6 +10,8 @@ import { z } from "zod";
 const viewBody = z.object({
   ticketNumber: z.unknown().optional(),
   reportId: z.unknown().optional(),
+  /** Opens the review of a report of child sexual abuse anyway. */
+  confirm: z.unknown().optional(),
 });
 
 /**
@@ -30,13 +32,13 @@ export async function POST(request: Request) {
     const reportId = typeof body.reportId === "string" ? body.reportId : "";
     if (!isUuid(reportId)) return opsJson({ error: "Name the report." }, { status: 400 });
     try {
-      const session = await startReportReview(auth.userId, reportId);
+      const session = await startReportReview(auth.userId, reportId, body.confirm === true);
       await auditUserAction(request, auth.userId, {
         action: "ops.review_started",
         status: 201,
         targetId: session.id,
         targetUserId: session.userId,
-        metadata: { reportId },
+        metadata: { reportId, ...(body.confirm === true ? { confirmed: true } : {}) },
       });
       return opsJson(session, { status: 201 });
     } catch (error) {

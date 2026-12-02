@@ -182,10 +182,16 @@ export function AccountInspector({ id }: { id: string }) {
       </p>
       {account.suspendedAt && (
         <p className="mt-1 text-sm text-destructive-ink">
-          Suspended {shortDateTime(account.suspendedAt)} after a report of abuse. Lift it from the
-          report under{" "}
-          <Link href="/ops/reports" className="underline">
-            Reports
+          Suspended {shortDateTime(account.suspendedAt)} after a report of abuse. Lift it from{" "}
+          <Link
+            href={
+              account.suspensionReportId
+                ? `/ops/reports?report=${account.suspensionReportId}`
+                : "/ops/reports"
+            }
+            className="underline"
+          >
+            {account.suspensionReportId ? "its report" : "the report under Reports"}
           </Link>
           .
         </p>

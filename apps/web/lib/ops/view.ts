@@ -125,15 +125,26 @@ export async function startViewSession(staffId: string, ticketId: string): Promi
 }
 
 /** A review of the account behind a report about one of its endpoints. */
-export async function startReportReview(staffId: string, reportId: string): Promise<ViewSession> {
+export async function startReportReview(
+  staffId: string,
+  reportId: string,
+  /** For a report of child sexual abuse, which staff do not review unless they must. */
+  csamConfirmed = false
+): Promise<ViewSession> {
   const { data: report, error } = await createAdminClient()
     .from("abuse_reports")
-    .select("id, target, user_id, status, resolved_at")
+    .select("id, target, kind, user_id, status, resolved_at")
     .eq("id", reportId)
     .maybeSingle();
   if (error) throw error;
   if (!report || report.target !== "endpoint") throw new ViewError("No such report.", 404);
   if (!report.user_id) throw new ViewError("No account is behind this endpoint.", 400);
+  if (report.kind === "csam" && !csamConfirmed) {
+    throw new ViewError(
+      "This is a report of child sexual abuse: keep the latest requests unread instead, or confirm that you must open the review.",
+      409
+    );
+  }
   if (!reviewAllowed(report)) {
     throw new ViewError(
       `A report opens its account for ${REVIEW_AFTER_DECISION_DAYS} days after its decision.`,

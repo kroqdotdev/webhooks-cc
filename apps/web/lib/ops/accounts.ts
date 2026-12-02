@@ -83,6 +83,8 @@ export interface AccountDetail extends AccountSummary {
   staff: boolean;
   /** When staff suspended the account after a report of abuse (migration 00114). */
   suspendedAt: string | null;
+  /** The newest report about one of its endpoints, where a suspension is lifted. */
+  suspensionReportId: string | null;
   lastSignInAt: string | null;
   twoFactor: boolean;
   billing: {
@@ -260,6 +262,19 @@ export async function accountDetail(userId: string): Promise<AccountDetail | nul
   }
 
   const grantTicket = (tickets.data ?? []).find((ticket) => grantActive(ticket));
+  let suspensionReportId: string | null = null;
+  if (user.suspended_at) {
+    const { data: report, error: reportError } = await admin
+      .from("abuse_reports")
+      .select("id")
+      .eq("target", "endpoint")
+      .eq("user_id", user.id)
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (reportError) throw reportError;
+    suspensionReportId = report?.id ?? null;
+  }
   const factors = authUser.data.user?.factors ?? [];
 
   return {
@@ -272,6 +287,7 @@ export async function accountDetail(userId: string): Promise<AccountDetail | nul
     internal: user.internal ?? false,
     staff: !!staffRow.data,
     suspendedAt: user.suspended_at ?? null,
+    suspensionReportId,
     lastSignInAt: authUser.data.user?.last_sign_in_at ?? null,
     twoFactor: factors.some((factor) => factor.status === "verified"),
     billing: {

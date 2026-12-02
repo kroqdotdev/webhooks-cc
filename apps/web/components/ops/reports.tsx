@@ -229,7 +229,10 @@ export function OpsReports() {
   );
 }
 
-/** An action waiting for staff to confirm it; `facts` asks for the statement's facts. */
+/**
+ * An action waiting for staff to confirm it; `facts` asks for the
+ * statement's facts. `run` does something other than posting `json`.
+ */
 interface Confirming {
   title: string;
   body: string;
@@ -237,6 +240,7 @@ interface Confirming {
   destructive: boolean;
   facts: boolean;
   json: Record<string, unknown>;
+  run?: () => Promise<boolean>;
 }
 
 type Ask = (confirming: Confirming) => void;
@@ -314,13 +318,14 @@ function ReportDetail({ id, onChanged }: { id: string; onChanged: () => Promise<
   const act = async (json: Record<string, unknown>): Promise<boolean> => {
     setBusy(true);
     try {
-      const data = await apiFetch<{ message: string; report: OpsEndpointReportDetail }>(
+      const data = await apiFetch<{ message: string; report: OpsEndpointReportDetail | null }>(
         token,
         `/api/ops/reports/${id}`,
         { method: "POST", json }
       );
       n.ok(data.message);
-      setReport(data.report);
+      if (data.report) setReport(data.report);
+      else await load();
       await onChanged();
       return true;
     } catch (error) {
@@ -331,18 +336,20 @@ function ReportDetail({ id, onChanged }: { id: string; onChanged: () => Promise<
     }
   };
 
-  const review = async () => {
+  const review = async (confirmed: boolean): Promise<boolean> => {
     setBusy(true);
     try {
       const session = await apiFetch<{ id: string }>(token, "/api/ops/view-sessions", {
         method: "POST",
-        json: { reportId: id },
+        json: { reportId: id, ...(confirmed ? { confirm: true } : {}) },
       });
       const endpoint = report?.endpoint ? `?endpoint=${report.endpoint.id}` : "";
       router.push(`/ops/view/${session.id}${endpoint}`);
+      return true;
     } catch (error) {
       n.fail(error);
       setBusy(false);
+      return false;
     }
   };
 
@@ -486,7 +493,19 @@ function ReportDetail({ id, onChanged }: { id: string; onChanged: () => Promise<
           size="sm"
           variant="outline"
           disabled={busy || !report.reviewOpen}
-          onClick={() => void review()}
+          onClick={() =>
+            csam
+              ? setConfirming({
+                  title: "Open the review of a child sexual abuse report?",
+                  body: "Do this only if you must: the account's captures may show the material. Keeping the latest requests unread is usually enough for the police. Opening it is logged.",
+                  button: "Open the review",
+                  destructive: true,
+                  facts: false,
+                  json: {},
+                  run: () => review(true),
+                })
+              : void review(false)
+          }
         >
           Review the account
         </Button>
@@ -591,7 +610,7 @@ function ReportDetail({ id, onChanged }: { id: string; onChanged: () => Promise<
               onClick={() =>
                 setConfirming({
                   title: "Resolve as left up?",
-                  body: "The report closes and no further action can be taken on it. A reporter who left an email is told we found no reason to take it down, and the evidence's year starts.",
+                  body: "The report closes and no further action can be taken on it. A reporter who left an email is told we found no reason to take it down. Evidence kept for it is deleted now, unless it is held for the police or a court.",
                   button: "Resolve",
                   destructive: false,
                   facts: false,
@@ -666,11 +685,15 @@ function ReportDetail({ id, onChanged }: { id: string; onChanged: () => Promise<
               onClick={(event) => {
                 event.preventDefault();
                 if (!confirming) return;
-                void act({
-                  ...confirming.json,
-                  confirm: true,
-                  ...(confirming.facts ? { facts } : {}),
-                }).then((done) => {
+                void (
+                  confirming.run
+                    ? confirming.run()
+                    : act({
+                        ...confirming.json,
+                        confirm: true,
+                        ...(confirming.facts ? { facts } : {}),
+                      })
+                ).then((done) => {
                   if (done) {
                     setConfirming(null);
                     setFacts("");
@@ -704,17 +727,31 @@ function Evidence({
   const held = report.evidence.some((e) => e.legalHold);
   const expires = report.evidence.find((e) => e.expiresAt)?.expiresAt ?? null;
 
-  const read = async (evidenceId: string) => {
+  const read = async (evidenceId: string, confirmed: boolean): Promise<boolean> => {
     try {
       const data = await apiFetch<{ evidence: EvidenceDetail }>(
         token,
-        `/api/ops/reports/${report.id}/evidence/${evidenceId}`
+        `/api/ops/reports/${report.id}/evidence/${evidenceId}${confirmed ? "?confirm=1" : ""}`
       );
       setDetail(data.evidence);
+      return true;
     } catch (error) {
       n.fail(error);
+      return false;
     }
   };
+  const open = (evidenceId: string) =>
+    report.kind === "csam"
+      ? ask({
+          title: "Read evidence of child sexual abuse?",
+          body: "It shows the request as captured, which may be the material itself. Read it only if you must; the police can be given it unread. Reading it is logged.",
+          button: "Read it",
+          destructive: true,
+          facts: false,
+          json: {},
+          run: () => read(evidenceId, true),
+        })
+      : void read(evidenceId, false);
 
   return (
     <section className="space-y-2">
@@ -735,7 +772,7 @@ function Evidence({
               <li key={e.id}>
                 <button
                   type="button"
-                  onClick={() => void read(e.id)}
+                  onClick={() => open(e.id)}
                   className={cn(
                     "grid w-full grid-cols-[3.5rem_minmax(0,1fr)_auto] gap-2 px-3 py-2 text-left hover:bg-muted/60",
                     detail?.id === e.id && "bg-muted"
