@@ -1112,7 +1112,7 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
         question:
           "What is the difference between account-level Connect and envelope-level eventNotification?",
         answer:
-          "An account-level Connect configuration, made in DocuSign Admin or through the API, notifies your listener about the subscribed events for every envelope in the account or for chosen users, including envelopes sent from the DocuSign web and mobile apps; which plans include it has changed over time, so ask DocuSign if your account lacks it. Envelope-level Connect is set per envelope by adding an eventNotification object when your app creates the envelope through the eSignature API, so each envelope can ask for different events and data; it is available on all plans. DocuSign offers HMAC for every Connect configuration type; for envelope-level messages, Connect must be enabled on the account.",
+          "An account-level Connect configuration, made in DocuSign Admin or through the API, notifies your listener about the subscribed events for every envelope in the account or for chosen users, including envelopes sent from the DocuSign web and mobile apps; DocuSign does not publish which plans include it, so ask DocuSign if your account lacks it. Envelope-level Connect is set per envelope by adding an eventNotification object when your app creates the envelope through the eSignature API, so each envelope can ask for different events and data; it is available on all plans. DocuSign offers HMAC for every Connect configuration type; for envelope-level messages, Connect must be enabled on the account.",
       },
       {
         question: "Does DocuSign Connect support mutual TLS?",
@@ -1137,7 +1137,7 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
       {
         question: "Does DocuSign Connect send an event for delayed routing or scheduled sending?",
         answer:
-          "No. DocuSign states that workflow and delayed routing statuses are not included in Connect messages, and no trigger event marks a delay or a scheduled send itself. During a routing delay the envelope shows as On Hold in the web app, while the API reports the envelope as sent and its workflow as paused. A scheduled send is different: until it goes out, the API reports the envelope as created, its workflow as scheduled and scheduled sending as started. To read either state, call Envelopes:get with include=workflow, no more than once every 15 minutes. A delay or schedule can last up to 30 days, and an envelope that expires before it ends is not sent.",
+          "No. DocuSign states that workflow and delayed routing statuses are not included in Connect messages, and no trigger event fires for a delay or a scheduled send. During a routing delay the envelope shows as On Hold in the web app, while the API reports the envelope as sent and its workflow as paused. A scheduled send is different: until it goes out, the API reports the envelope as created, its workflow as scheduled and scheduled sending as started. To read either state, call Envelopes:get with include=workflow, no more than once every 15 minutes. A delay or schedule can last up to 30 days, and an envelope that expires before it ends is not sent.",
       },
       {
         question: "How do I resend DocuSign Connect messages that failed?",
