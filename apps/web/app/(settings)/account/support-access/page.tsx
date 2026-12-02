@@ -13,8 +13,12 @@ export default function SupportAccessPage() {
         title="Support access"
         description={
           <>
-            Support never sees what you capture unless you allow it on a ticket. Every look is
-            listed here.{" "}
+            Support never sees what you capture unless you allow it on a ticket, and every look
+            support takes is listed here. Reports of abuse are handled separately, as the{" "}
+            <Link href="/privacy#webhook-contents" className={settingsLink}>
+              Privacy Policy
+            </Link>{" "}
+            describes.{" "}
             <Link href="/support" className={settingsLink}>
               Your tickets
             </Link>

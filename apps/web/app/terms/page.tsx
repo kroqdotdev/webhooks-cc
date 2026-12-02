@@ -17,7 +17,7 @@ export default function TermsPage() {
 
       <main className="max-w-3xl mx-auto px-6 py-10 md:px-10">
         <h1 className="text-3xl md:text-4xl font-bold mb-4">Terms of Service</h1>
-        <p className="text-sm text-muted-foreground mb-8">Last updated: November 10, 2026</p>
+        <p className="text-sm text-muted-foreground mb-8">Last updated: December 2, 2026</p>
 
         <div className="space-y-3 text-sm text-muted-foreground">
           <p>
@@ -61,8 +61,34 @@ export default function TermsPage() {
               <li>Abuse or disrupt the service infrastructure</li>
               <li>Exceed rate limits or circumvent usage restrictions</li>
               <li>Use the service to harm, harass, or impersonate others</li>
+              <li>
+                Collect other people&apos;s passwords, session tokens, or other credentials without
+                their permission, or receive data from phishing pages or malware
+              </li>
             </ul>
-            <p>We may suspend or terminate accounts that violate these rules.</p>
+            <p>
+              To report an endpoint or account that breaks these rules, email{" "}
+              <a
+                href="mailto:support@webhooks.cc"
+                className="text-primary hover:underline font-bold"
+              >
+                support@webhooks.cc
+              </a>{" "}
+              with its address and what it is used for. We review each report, and to decide we may
+              read what the reported endpoint and the account&apos;s other endpoints captured, as
+              our{" "}
+              <Link
+                href="/privacy#webhook-contents"
+                className="text-primary hover:underline font-bold"
+              >
+                Privacy Policy
+              </Link>{" "}
+              describes. We may delete endpoints, turn off their destinations, or suspend or close
+              the account, without notice when the use is clearly unlawful or harmful. When we do,
+              we send the account&apos;s owner a statement of the reasons and how to contest the
+              decision, and we tell the person who reported it what we decided and how to contest
+              it.
+            </p>
           </div>
         </section>
 
@@ -97,8 +123,8 @@ export default function TermsPage() {
               . We review each report and may stop a preview, block its name, or suspend sharing or
               the account, without notice when the content is clearly unlawful or harmful. When we
               take a preview down, we send its owner a statement of the reasons and how to contest
-              the decision, and we tell the person who reported it what we decided. We report child
-              sexual abuse material to the authorities.
+              the decision, and we tell the person who reported it what we decided and how to
+              contest it. We report child sexual abuse material to the authorities.
             </p>
           </div>
         </section>
@@ -111,7 +137,8 @@ export default function TermsPage() {
               You are responsible for the data sent to your endpoints. Do not send sensitive
               information such as passwords, payment card numbers, or personal health data through
               the service. Where captured requests contain personal data, we process it on your
-              behalf and only to provide the service. See our{" "}
+              behalf and only to provide the service, except that we look into reports of abuse for
+              our own part. See our{" "}
               <Link href="/privacy" className="text-primary hover:underline font-bold">
                 Privacy Policy
               </Link>{" "}

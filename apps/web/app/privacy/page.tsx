@@ -28,7 +28,7 @@ export default function PrivacyPage() {
 
       <main className="max-w-3xl mx-auto px-6 py-10 md:px-10">
         <h1 className="text-3xl md:text-4xl font-bold mb-4">Privacy Policy</h1>
-        <p className="text-sm text-muted-foreground mb-8">Last updated: November 17, 2026</p>
+        <p className="text-sm text-muted-foreground mb-8">Last updated: December 2, 2026</p>
 
         <div className="space-y-3 text-sm text-muted-foreground">
           <p>
@@ -142,7 +142,8 @@ export default function PrivacyPage() {
               it to look into reports of abuse, such as phishing. For the request list you see, our
               servers keep a share&apos;s last 50 requests in memory, with a number per visitor
               instead of their address. Anyone who reports a preview through our report form gives
-              us the report and, if they choose, their name and email.
+              us the report and, if they choose, their name and email; anyone who reports an
+              endpoint or an account by email gives us the report and their email address.
             </p>
             <p>
               <span className="font-bold text-foreground">Live tunnels.</span> With{" "}
@@ -240,8 +241,12 @@ export default function PrivacyPage() {
               <span className="font-bold text-foreground">
                 To keep the service secure and working
               </span>{" "}
-              (GDPR Art.&nbsp;6(1)(f), legitimate interest): rate limiting, abuse prevention, audit
-              records, error monitoring, and server logs.
+              (GDPR Art.&nbsp;6(1)(f), legitimate interest): rate limiting, abuse prevention
+              (including looking into reported endpoints, see{" "}
+              <a href="#webhook-contents" className={linkClass}>
+                Webhook Contents
+              </a>
+              ), audit records, error monitoring, and server logs.
             </p>
             <p>
               <span className="font-bold text-foreground">To improve the product</span>: the
@@ -251,7 +256,9 @@ export default function PrivacyPage() {
             <p>
               We use your data only to run and improve webhooks.cc. We do not sell it, share it with
               anyone for their own purposes, or use it for advertising. The companies listed under
-              Third-Party Services handle it only on our behalf.
+              Third-Party Services handle it only on our behalf. The one exception: we give it to
+              the police or another authority when the law requires it, or to report a crime
+              committed through webhooks.cc.
             </p>
           </div>
         </section>
@@ -265,15 +272,34 @@ export default function PrivacyPage() {
               about other people, you are responsible for having a lawful basis to send it to us. We
               process that data only to provide the service to you: we store it, show it to you and
               your team, deliver the notifications you set up, and delete it on schedule. We do not
-              use it for anything else.
+              use it for anything else, except to look into abuse as described below.
             </p>
             <p>
               <span className="font-bold text-foreground">Support access:</span> To answer a support
               ticket we can see your account&apos;s settings and counts (plan, billing state,
               endpoint names, how many requests arrived and whether deliveries failed), but not what
-              you captured. We read captured requests and emails only when you allow it on a ticket,
-              read-only, until 7 days after that ticket closes. You can withdraw it at any time, and
-              every time we look is listed under Account, Support access.
+              you captured. For support, we read captured requests and emails only when you allow it
+              on a ticket, read-only, until 7 days after that ticket closes. You can withdraw it at
+              any time, and every time we look is listed under Account, Support access. Reports of
+              abuse are the one exception, described below.
+            </p>
+            <p>
+              <span className="font-bold text-foreground">Reports of abuse:</span> When someone
+              tells us that an endpoint is used for something illegal or harmful, such as collecting
+              other people&apos;s passwords, phishing, or spreading malware, or our own checks point
+              to it, we may read what that endpoint and the account&apos;s other endpoints captured,
+              without asking the account&apos;s owner first. Only the person at webhooks.cc who
+              handles the report reads them, and only as much as the decision needs. We keep a
+              record of each review; it is not listed under Account, Support access. We do this
+              under our legitimate interest in keeping webhooks.cc from being used to harm people
+              (GDPR Art.&nbsp;6(1)(f)). When we act on a report, we tell the account&apos;s owner
+              what we did, why, and how to contest it. We may keep the captured requests that show
+              the abuse (see{" "}
+              <a href="#data-retention" className={linkClass}>
+                Data Retention
+              </a>
+              ) and give them to the police or another authority when the law requires it or to
+              report a crime.
             </p>
             <p>
               If your organization needs a data processing agreement (DPA) under GDPR
@@ -417,7 +443,7 @@ export default function PrivacyPage() {
         </section>
 
         {/* Data Retention */}
-        <section className="border-t pt-8 mt-8">
+        <section id="data-retention" className="border-t pt-8 mt-8">
           <h2 className="text-xl font-bold mb-3">Data Retention</h2>
           <div className="space-y-3 text-sm text-muted-foreground">
             <p>
@@ -462,10 +488,19 @@ export default function PrivacyPage() {
               share ended (with the same exception for a reported share).
             </p>
             <p>
-              <span className="font-bold text-foreground">Reports of previews:</span> When you
-              report a preview, we keep the report and, if you give them, your name and email. We
-              delete your name and email 90 days after we close the report, and the report itself a
-              year after it was made.
+              <span className="font-bold text-foreground">Abuse reports:</span> When you report a
+              preview through our report form, we keep the report and, if you give them, your name
+              and email. We delete your name and email 90 days after we close the report, and the
+              report itself a year after it was made. When you report an endpoint or an account by
+              email, we keep your email for as long as we need to handle the report and delete it
+              within a year.
+            </p>
+            <p>
+              <span className="font-bold text-foreground">Evidence of abuse:</span> When we act on a
+              report of abuse, we may keep the captured requests that show it for up to a year after
+              our decision, or for as long as the police or a court needs them after that, even if
+              the endpoint or the account is deleted. The rest of what the endpoint captured is
+              deleted on its usual schedule.
             </p>
             <p>
               <span className="font-bold text-foreground">Account data:</span> Your account,
