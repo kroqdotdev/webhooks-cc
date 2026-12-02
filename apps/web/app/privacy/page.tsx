@@ -288,13 +288,14 @@ export default function PrivacyPage() {
               tells us that an endpoint is used for something illegal or harmful, such as collecting
               other people&apos;s passwords, phishing, or spreading malware, or our own checks point
               to it, we may read what that endpoint and the account&apos;s other endpoints captured,
-              without asking the account&apos;s owner first. Only the person at webhooks.cc who
-              handles the report reads them, and only as much as the decision needs. We keep a
+              without asking the account&apos;s owner first. Only the staff at webhooks.cc who
+              handle reports of abuse read them, and only as much as the decision needs. We keep a
               record of each review; it is not listed under Account, Support access. We do this
               under our legitimate interest in keeping webhooks.cc from being used to harm people
               (GDPR Art.&nbsp;6(1)(f)). When we act on a report, we tell the account&apos;s owner
-              what we did, why, and how to contest it. We may keep the captured requests that show
-              the abuse (see{" "}
+              what we did, why, and how to contest it, except for child sexual abuse material, which
+              we report to the authorities instead. We may keep the captured requests that show the
+              abuse (see{" "}
               <a href="#data-retention" className={linkClass}>
                 Data Retention
               </a>
@@ -492,15 +493,17 @@ export default function PrivacyPage() {
               preview or an endpoint through our report form, or by email, we keep the report and,
               if you give them, your name and email. We delete your name and email 90 days after we
               close the report, and the report itself a year after it was made, or once the evidence
-              kept with it is deleted, whichever is later. The email you sent us is deleted within a
-              year.
+              kept with it is deleted and nothing it led to (an endpoint turned off, an account
+              suspended) is still in force, whichever is later. The email you sent us is deleted
+              within a year.
             </p>
             <p>
-              <span className="font-bold text-foreground">Evidence of abuse:</span> When we act on a
-              report of abuse, we may keep the captured requests that show it for up to a year after
-              our decision, or for as long as the police or a court needs them after that, even if
-              the endpoint or the account is deleted. The rest of what the endpoint captured is
-              deleted on its usual schedule.
+              <span className="font-bold text-foreground">Evidence of abuse:</span> While we look
+              into a report of abuse, we may keep the captured requests that show it, for up to a
+              year after our decision, or for as long as the police or a court needs them after
+              that, even if the endpoint or the account is deleted. When we decide that no action is
+              needed, we delete them then, unless the police or a court needs them. The rest of what
+              the endpoint captured is deleted on its usual schedule.
             </p>
             <p>
               <span className="font-bold text-foreground">Account data:</span> Your account,

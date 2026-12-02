@@ -90,8 +90,8 @@ export default function TermsPage() {
               describes. We may delete endpoints, turn off their destinations, or suspend or close
               the account, without notice when the use is clearly unlawful or harmful. When we do,
               we send the account&apos;s owner a statement of the reasons and how to contest the
-              decision, and we tell the person who reported it what we decided and how to contest
-              it.
+              decision, except for child sexual abuse material, which we report to the authorities
+              instead, and we tell the person who reported it what we decided and how to contest it.
             </p>
           </div>
         </section>
