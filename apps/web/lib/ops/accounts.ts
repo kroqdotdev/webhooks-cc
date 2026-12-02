@@ -81,6 +81,8 @@ export interface AccountDetail extends AccountSummary {
   homeSite: string;
   internal: boolean;
   staff: boolean;
+  /** When staff suspended the account after a report of abuse (migration 00114). */
+  suspendedAt: string | null;
   lastSignInAt: string | null;
   twoFactor: boolean;
   billing: {
@@ -106,6 +108,8 @@ export interface AccountDetail extends AccountSummary {
     rejected7d: number;
     failedDeliveries7d: number;
     lastEmailAt: string | null;
+    /** Turned off after a report, or with the account's suspension. */
+    disabledReason: "abuse" | "suspended" | null;
   }[];
   apiKeys: number;
   agents: number;
@@ -189,7 +193,7 @@ export async function accountDetail(userId: string): Promise<AccountDetail | nul
       admin.from("team_members").select("team_id, role").eq("user_id", userId),
       admin
         .from("endpoints")
-        .select("id, slug, name, site, created_at, last_email_at")
+        .select("id, slug, name, site, created_at, last_email_at, disabled_reason")
         .eq("user_id", userId)
         .order("created_at", { ascending: false })
         .limit(200),
@@ -267,6 +271,7 @@ export async function accountDetail(userId: string): Promise<AccountDetail | nul
     homeSite: user.home_site,
     internal: user.internal ?? false,
     staff: !!staffRow.data,
+    suspendedAt: user.suspended_at ?? null,
     lastSignInAt: authUser.data.user?.last_sign_in_at ?? null,
     twoFactor: factors.some((factor) => factor.status === "verified"),
     billing: {
@@ -298,6 +303,7 @@ export async function accountDetail(userId: string): Promise<AccountDetail | nul
       rejected7d: captured.get(row.id)?.rejected ?? 0,
       failedDeliveries7d: failed.get(row.id) ?? 0,
       lastEmailAt: row.last_email_at,
+      disabledReason: row.disabled_reason ?? null,
     })),
     apiKeys: (keys.data ?? []).filter((key) => !key.agent_registration_id).length,
     agents: new Set(

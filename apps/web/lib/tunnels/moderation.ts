@@ -303,7 +303,13 @@ export interface OpsReport {
  */
 export async function reportsForOps(view: "open" | "resolved"): Promise<OpsReport[]> {
   const admin = createAdminClient();
-  let query = admin.from("abuse_reports").select("*").eq("status", view).limit(200);
+  // Endpoint reports have their own queue (lib/abuse/reports.ts).
+  let query = admin
+    .from("abuse_reports")
+    .select("*")
+    .eq("status", view)
+    .eq("target", "preview")
+    .limit(200);
   query =
     view === "open"
       ? query.order("created_at", { ascending: false })
@@ -320,6 +326,7 @@ export async function reportForOps(id: string): Promise<OpsReport | null> {
     .from("abuse_reports")
     .select("*")
     .eq("id", id)
+    .eq("target", "preview")
     .maybeSingle();
   if (error) throw error;
   return data ? (await describeReports([data]))[0] : null;

@@ -3,13 +3,17 @@ import { grantActive, VIEW_SESSION_MINUTES } from "@/lib/support/shared";
 import { redactSignatureError } from "@/lib/signature-error";
 
 /**
- * Read-only views of an account for support, opened from a ticket the user
- * gave access on (migration 00087). A view is a row in support_view_sessions
- * that lasts 30 minutes; every read checks that it is still live and that
- * the ticket's grant still holds, so a withdrawal ends it at once. Staff
- * keep their own identity throughout: nothing here signs anyone in as the
- * user, and there is no write path. Each endpoint and request opened is
- * written to support_access_log, which the user reads under Account.
+ * Read-only views of an account, opened from a ticket the user gave access
+ * on (migration 00087) or from a report of abuse about one of its endpoints
+ * (migration 00114), which needs no consent. A view is a row in
+ * support_view_sessions that lasts 30 minutes; every read checks that it is
+ * still live and that what allows it still holds (the ticket's grant, or the
+ * report being open or decided in the last 30 days). Staff keep their own
+ * identity throughout: nothing here signs anyone in as the user, and there
+ * is no write path. Each endpoint and request opened is logged: a ticket's
+ * view to support_access_log, which the user reads under Account; a report's
+ * review to abuse_review_log, which only staff read, so a review never tips
+ * off an abuser.
  */
 
 export class ViewError extends Error {
@@ -25,31 +29,89 @@ export class ViewError extends Error {
 export interface ViewSession {
   id: string;
   userId: string;
-  ticketId: string;
-  ticketNumber: number;
+  /** The ticket that allows the view, or null for a report's review. */
+  ticketId: string | null;
+  ticketNumber: number | null;
+  /** The report under review that allows the view, or null for a ticket's. */
+  reportId: string | null;
   expiresAt: string;
   account: { email: string; name: string | null; homeSite: string };
 }
 
+/** How long after its decision a report still opens its account for review. */
+export const REVIEW_AFTER_DECISION_DAYS = 30;
+
+type ViewAction = "view_started" | "view_endpoint" | "view_request" | "view_ended";
+
 async function log(
-  session: { userId: string; ticketId: string },
+  session: { userId: string; ticketId: string | null; reportId: string | null },
   staffId: string,
-  action: "view_started" | "view_endpoint" | "view_request" | "view_ended",
+  action: ViewAction,
   targetId: string | null
 ): Promise<void> {
-  const { error } = await createAdminClient().from("support_access_log").insert({
-    user_id: session.userId,
-    ticket_id: session.ticketId,
-    staff_id: staffId,
-    action,
-    target_id: targetId,
-  });
+  const admin = createAdminClient();
+  const { error } = session.reportId
+    ? await admin.from("abuse_review_log").insert({
+        report_id: session.reportId,
+        user_id: session.userId,
+        staff_id: staffId,
+        action,
+        target_id: targetId,
+      })
+    : await admin.from("support_access_log").insert({
+        user_id: session.userId,
+        ticket_id: session.ticketId,
+        staff_id: staffId,
+        action,
+        target_id: targetId,
+      });
   if (error) throw error;
 }
 
+/** Whether a report allows reviewing its account now. */
+export function reviewAllowed(
+  report: { status: string; resolved_at: string | null },
+  now = Date.now()
+): boolean {
+  if (report.status === "open") return true;
+  if (!report.resolved_at) return false;
+  return now - Date.parse(report.resolved_at) < REVIEW_AFTER_DECISION_DAYS * 86_400_000;
+}
+
+async function openSession(
+  staffId: string,
+  userId: string,
+  reason: { ticketId: string } | { reportId: string }
+): Promise<ViewSession> {
+  const expiresAt = new Date(Date.now() + VIEW_SESSION_MINUTES * 60_000).toISOString();
+  const { data: session, error } = await createAdminClient()
+    .from("support_view_sessions")
+    .insert({
+      staff_id: staffId,
+      user_id: userId,
+      ticket_id: "ticketId" in reason ? reason.ticketId : null,
+      report_id: "reportId" in reason ? reason.reportId : null,
+      expires_at: expiresAt,
+    })
+    .select("id")
+    .single();
+  if (error) throw error;
+  // Logged before anything is shown: no view without a line in its log.
+  await log(
+    {
+      userId,
+      ticketId: "ticketId" in reason ? reason.ticketId : null,
+      reportId: "reportId" in reason ? reason.reportId : null,
+    },
+    staffId,
+    "view_started",
+    null
+  );
+  return (await getViewSession(staffId, session.id)) as ViewSession;
+}
+
 export async function startViewSession(staffId: string, ticketId: string): Promise<ViewSession> {
-  const admin = createAdminClient();
-  const { data: ticket, error } = await admin
+  const { data: ticket, error } = await createAdminClient()
     .from("support_tickets")
     .select("id, number, user_id, status, closed_at, access_granted")
     .eq("id", ticketId)
@@ -59,24 +121,29 @@ export async function startViewSession(staffId: string, ticketId: string): Promi
   if (!grantActive(ticket)) {
     throw new ViewError("The user has not given access on this ticket.", 403);
   }
-  const expiresAt = new Date(Date.now() + VIEW_SESSION_MINUTES * 60_000).toISOString();
-  const { data: session, error: insertError } = await admin
-    .from("support_view_sessions")
-    .insert({
-      staff_id: staffId,
-      user_id: ticket.user_id,
-      ticket_id: ticket.id,
-      expires_at: expiresAt,
-    })
-    .select("id")
-    .single();
-  if (insertError) throw insertError;
-  // Logged before anything is shown: no view without a line in the user's log.
-  await log({ userId: ticket.user_id, ticketId: ticket.id }, staffId, "view_started", null);
-  return (await getViewSession(staffId, session.id)) as ViewSession;
+  return openSession(staffId, ticket.user_id, { ticketId: ticket.id });
 }
 
-/** The live session, or null when it ended, expired, or its grant is gone. */
+/** A review of the account behind a report about one of its endpoints. */
+export async function startReportReview(staffId: string, reportId: string): Promise<ViewSession> {
+  const { data: report, error } = await createAdminClient()
+    .from("abuse_reports")
+    .select("id, target, user_id, status, resolved_at")
+    .eq("id", reportId)
+    .maybeSingle();
+  if (error) throw error;
+  if (!report || report.target !== "endpoint") throw new ViewError("No such report.", 404);
+  if (!report.user_id) throw new ViewError("No account is behind this endpoint.", 400);
+  if (!reviewAllowed(report)) {
+    throw new ViewError(
+      `A report opens its account for ${REVIEW_AFTER_DECISION_DAYS} days after its decision.`,
+      403
+    );
+  }
+  return openSession(staffId, report.user_id, { reportId: report.id });
+}
+
+/** The live session, or null when it ended, expired, or what allowed it is gone. */
 export async function getViewSession(
   staffId: string,
   sessionId: string
@@ -84,31 +151,53 @@ export async function getViewSession(
   const admin = createAdminClient();
   const { data: session, error } = await admin
     .from("support_view_sessions")
-    .select("id, staff_id, user_id, ticket_id, expires_at, ended_at")
+    .select("id, staff_id, user_id, ticket_id, report_id, expires_at, ended_at")
     .eq("id", sessionId)
     .maybeSingle();
   if (error) throw error;
   if (!session || session.staff_id !== staffId || session.ended_at) return null;
-  // A report's review is not a ticket's view (migration 00114).
-  if (!session.ticket_id) return null;
-  const ticketId = session.ticket_id;
   if (new Date(session.expires_at).getTime() <= Date.now()) return null;
-  const [{ data: ticket }, { data: user }] = await Promise.all([
-    admin
-      .from("support_tickets")
-      .select("number, status, closed_at, access_granted")
-      .eq("id", ticketId)
-      .maybeSingle(),
-    admin.from("users").select("email, name, home_site").eq("id", session.user_id).maybeSingle(),
-  ]);
-  if (!ticket || !grantActive(ticket) || !user) return null;
+  const { data: user } = await admin
+    .from("users")
+    .select("email, name, home_site")
+    .eq("id", session.user_id)
+    .maybeSingle();
+  if (!user) return null;
+  const account = { email: user.email, name: user.name, homeSite: user.home_site };
+
+  if (session.report_id) {
+    const { data: report } = await admin
+      .from("abuse_reports")
+      .select("user_id, status, resolved_at")
+      .eq("id", session.report_id)
+      .maybeSingle();
+    if (!report || report.user_id !== session.user_id || !reviewAllowed(report)) return null;
+    return {
+      id: session.id,
+      userId: session.user_id,
+      ticketId: null,
+      ticketNumber: null,
+      reportId: session.report_id,
+      expiresAt: session.expires_at,
+      account,
+    };
+  }
+
+  if (!session.ticket_id) return null;
+  const { data: ticket } = await admin
+    .from("support_tickets")
+    .select("number, status, closed_at, access_granted")
+    .eq("id", session.ticket_id)
+    .maybeSingle();
+  if (!ticket || !grantActive(ticket)) return null;
   return {
     id: session.id,
     userId: session.user_id,
-    ticketId,
+    ticketId: session.ticket_id,
     ticketNumber: ticket.number,
+    reportId: null,
     expiresAt: session.expires_at,
-    account: { email: user.email, name: user.name, homeSite: user.home_site },
+    account,
   };
 }
 

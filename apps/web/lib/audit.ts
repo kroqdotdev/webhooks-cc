@@ -127,6 +127,14 @@ export type AuditAction =
   | "ops.word_unblocked"
   | "ops.report_recorded"
   | "ops.report_resolved"
+  | "ops.review_started"
+  | "ops.endpoint_turned_off"
+  | "ops.endpoint_turned_on"
+  | "ops.endpoint_deleted"
+  | "ops.account_suspended"
+  | "ops.account_suspension_lifted"
+  | "ops.evidence_kept"
+  | "ops.evidence_hold_changed"
   | "ops.reputation_checked";
 
 /** Agent registration (auth.md) events: no signed-in user is behind most of them. */

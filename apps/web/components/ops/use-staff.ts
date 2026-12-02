@@ -12,6 +12,8 @@ export interface StaffStatus {
   waiting: number | null;
   /** Open reports of shared previews, when known (absent from older answers). */
   reports?: number | null;
+  /** Open reports of endpoints, when known (absent from older answers). */
+  endpointReports?: number | null;
 }
 
 const CACHE_KEY = "whk-staff";

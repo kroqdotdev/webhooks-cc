@@ -38,7 +38,7 @@ export async function POST(request: Request) {
   try {
     const report = await createReport({
       url,
-      name,
+      target: { target: "preview", name },
       kind: "csam",
       details: "Cloudflare's CSAM Scanning Tool matched an image here.",
       reporterName: null,

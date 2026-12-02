@@ -100,7 +100,7 @@ export async function POST(request: Request) {
     const kind = parsed.data.kind as Parameters<typeof createReport>[0]["kind"];
     const report = await createReport({
       url: parsed.data.url,
-      name,
+      target: { target: "preview", name },
       kind,
       details: parsed.data.details,
       reporterName: parsed.data.name || null,
