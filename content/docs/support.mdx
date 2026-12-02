@@ -51,4 +51,4 @@ When we act on a report, the endpoint's owner gets an email saying what we did a
 }
 ```
 
-Its destinations stop delivering, and redelivering from it is refused. Its owner can still read and delete what it captured before.
+Its destinations stop delivering, and redelivering, replaying or test-sending its requests is refused with `409`. Its owner can still read and delete what it captured before.
