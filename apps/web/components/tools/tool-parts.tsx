@@ -1,6 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
+import Link from "next/link";
 import { CircleAlert, CircleCheck, CircleHelp, TriangleAlert } from "lucide-react";
 import { CopyButton } from "@/components/ui/copy-button";
 import { Label } from "@/components/ui/label";
@@ -8,6 +9,8 @@ import { TabsList, TabsTab } from "@/components/ui/tabs";
 import type { AnswerExplanation } from "@/lib/tools/answer";
 import { cn } from "@/lib/utils";
 import { CodeBox } from "@/components/ui/code";
+import { Button } from "@/components/ui/button";
+import { trackToolNextStep } from "@/lib/analytics";
 
 /**
  * The parts the free tools share (lib/tools). What a person types into a tool
@@ -175,5 +178,49 @@ export function ModeTabs<Mode extends string>({ label, modes }: ModeTabsProps<Mo
         </TabsTab>
       ))}
     </TabsList>
+  );
+}
+
+interface ResultNextStepProps {
+  /** The tool's slug, for analytics. */
+  tool: string;
+  title: string;
+  children: ReactNode;
+  /** The docs page that explains the feature. */
+  docs: { href: string; label: string };
+}
+
+/**
+ * Shown under a successful send: the one thing webhooks.cc does with the
+ * webhook URL the person just tested. Someone who got a message through is
+ * most likely wiring up alerts, and the next step meets them there instead of
+ * at the bottom of the page. It goes right under the verdict, so it is in
+ * view without scrolling past the provider's answer.
+ */
+export function ResultNextStep({ tool, title, children, docs }: ResultNextStepProps) {
+  return (
+    <section
+      aria-label="Next step"
+      data-testid="tool-next-step"
+      className="rounded-lg border p-4 sm:p-5"
+    >
+      <h3 className="font-bold">{title}</h3>
+      <p className="mt-1 max-w-2xl text-sm leading-relaxed text-muted-foreground">{children}</p>
+      <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-3">
+        <Button
+          render={<Link href="/login?mode=sign-up" />}
+          onClick={() => trackToolNextStep(tool, "sign_up")}
+        >
+          Sign up free
+        </Button>
+        <Link
+          href={docs.href}
+          className="text-sm font-bold text-primary hover:underline"
+          onClick={() => trackToolNextStep(tool, "docs")}
+        >
+          {docs.label}
+        </Link>
+      </div>
+    </section>
   );
 }

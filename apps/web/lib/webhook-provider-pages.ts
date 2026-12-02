@@ -212,9 +212,9 @@ const PROVIDER_EDITORIAL: Record<TemplateProvider, ProviderEditorial> = {
   docusign: {
     blurb:
       "DocuSign Connect sends webhooks as envelopes are sent, viewed, signed, completed, or declined.",
-    configHint: "DocuSign Admin → Integrations → Connect → Add Configuration",
+    configHint: "DocuSign Admin → Integrations → Connect → Add Configuration → Custom",
     category: "Identity & data",
-    updated: "2026-11-10",
+    updated: "2026-12-02",
   },
   adyen: {
     blurb:
@@ -931,7 +931,7 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
     title: "DocuSign Connect Webhooks: Events, HMAC & Best Practices",
     h1: "DocuSign Connect webhooks: events, HMAC and best practices",
     description:
-      "DocuSign Connect events, X-DocuSign-Signature-1 HMAC verification, retry schedule and listener best practices, plus a free endpoint to capture every delivery.",
+      "DocuSign Connect events, custom configuration settings, Recipient Connect, X-DocuSign-Signature-1 HMAC and retries, plus a free endpoint that captures every delivery.",
     reference: {
       heading: "DocuSign Connect webhook events",
       intro:
@@ -1033,6 +1033,54 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
           href: "https://developers.docusign.com/platform/webhooks/connect/validate/",
         },
       },
+      {
+        heading: "DocuSign custom Connect configuration settings",
+        intro:
+          "In eSignature Admin, open Integrations, Connect, then Add Configuration and Custom. These are the settings on that form; at minimum a configuration needs a name, the URL to publish and its trigger events.",
+        columns: ["Setting", "What it does"],
+        rows: [
+          [
+            "URL to Publish",
+            "Your listener. HTTPS only, query parameters allowed, on port 443 or one of 1443, 2443 and so on up to 9443. The certificate must chain to a certificate authority on Microsoft's trust list: self-signed certificates fail, Let's Encrypt works",
+          ],
+          [
+            "Data Format",
+            "REST v2.1 JSON (the default) or legacy XML. It cannot be changed after the configuration is saved",
+          ],
+          [
+            "Event Message Delivery Mode",
+            "SIM, the default: one message per event, with the data as it was at the event. Aggregate: messages grouped, with the data as it is when sent. Some events, such as envelope-created and envelope-resent, exist only in SIM. It cannot be changed after saving",
+          ],
+          [
+            "Trigger Events",
+            "The envelope, recipient and other events to send; the list depends on the format and mode",
+          ],
+          [
+            "Include Data",
+            "What else each message carries, such as recipients, tabs, custom fields or documents. Leave documents out unless you need them: they make messages large",
+          ],
+          [
+            "Associated Users/Groups",
+            "Whose envelopes it follows: all users (new ones included), chosen users or groups, or everyone except chosen ones",
+          ],
+          [
+            "Security",
+            "Include HMAC Signature (keys from Connect Keys, which cannot be added through the API), OAuth, a Basic Authentication header, or mutual TLS",
+          ],
+          [
+            "Enable Log",
+            "On by default. The account keeps the 100 most recent log entries across all its Connect configurations",
+          ],
+          [
+            "Pause Configuration",
+            "Holds delivery without losing events; they go out at the next scheduled retry once it is unpaused",
+          ],
+        ],
+        source: {
+          label: "DocuSign: Connect Configuration Settings",
+          href: "https://support.docusign.com/s/document-item?bundleId=vob1727899215236&topicId=zjq1665170940873.html",
+        },
+      },
     ],
     faq: [
       {
@@ -1070,6 +1118,31 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
         question: "Does DocuSign Connect support mutual TLS?",
         answer:
           "Yes. Your listener can request DocuSign's client certificate during the TLS handshake and authorize it, in both XML and JSON modes. DocuSign notes that mutual TLS is often difficult to configure and must be updated when its certificate is renewed, about once a year, and recommends HMAC over mutual TLS for access control because HMAC also proves the message was not changed.",
+      },
+      {
+        question: "How do I create a custom DocuSign Connect configuration?",
+        answer:
+          "In eSignature Admin, open the Accounts view, choose Connect under Integrations, then Add Configuration and Custom. Give it a name, the HTTPS URL to publish and the trigger events, pick what data to include and whose envelopes it follows, tick Include HMAC Signature if you added a key under Connect Keys, and select Add Configuration. For a first test, DocuSign suggests Envelope Sent and Envelope Delivered without documents, then sending an envelope. Through the API, POST to /restapi/v2.1/accounts/{accountId}/connect with configurationType custom, as an account administrator. Configurations made in the developer environment have to be made again in production, and an account can have 20 custom and custom recipient configurations in all.",
+      },
+      {
+        question: "What is DocuSign Recipient Connect?",
+        answer:
+          "Recipient Connect is a Connect configuration for envelopes your users receive rather than envelopes your account sends. When someone whose email address is in a domain your DocuSign organization has claimed is a recipient, it posts JSON events to your listener, such as recipient-completed or envelope-completed, without any access to or permission from the sender's account. It needs a webhook listener, an account with Recipient Connect enabled (developer accounts have it by default; for a production account, ask your DocuSign account team), an organization that has claimed one or more domains, and that organization linked to the accounts that receive the envelopes.",
+      },
+      {
+        question: "How do I set up DocuSign Recipient Connect?",
+        answer:
+          "In eSignature Admin, open Connect under Integrations and choose Add Configuration, then Custom Recipient. If the organization or claimed domain is missing, DocuSign walks you through them first. The form is like a custom configuration's, but JSON only, with recipient events, the data to include and which domain users to follow. Through the API it is configurationType customrecipient. Its messages look the same as ordinary Connect messages and one goes out for each recipient for each event, so send them to a separate listener or add a query parameter such as ?customrecipient to the URL to tell them apart.",
+      },
+      {
+        question: "Does DocuSign Connect send an event for delayed routing or scheduled sending?",
+        answer:
+          "No. DocuSign states that workflow and delayed routing statuses are not included in Connect messages, and no trigger event marks a delay or a scheduled send starting or ending. During a delay the envelope shows as On Hold in the web app, while the API reports the envelope as sent and its workflow as paused. To read that state, call Envelopes:get with include=workflow, no more than once every 15 minutes. A delay lasts between 1 hour and 30 days, and an envelope that expires during it is canceled.",
+      },
+      {
+        question: "How do I resend DocuSign Connect messages that failed?",
+        answer:
+          "Open Connect and its Publish tab, pick the envelopes (filter by sender, recipient, subject, status or date), select Publish and choose which configurations get them; the job runs as a bulk action. Through the API, PUT the envelope to the configuration's retry queue (retryForEnvelope, or retryForEnvelopes for several). The Connect Dashboard lists the most recent 500 events with their retry counts and errors. A delivery succeeds only when your listener answers HTTP 200 within 100 seconds, and a configuration that fails nearly every time for three days becomes Active - Pending Deactivation, then System Deactivated after 14 days; fix the listener and reactivate it.",
       },
     ],
   },

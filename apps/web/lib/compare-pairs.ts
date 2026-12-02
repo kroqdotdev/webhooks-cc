@@ -41,7 +41,10 @@ export interface ComparePair {
   sources: string;
   /** Where webhooks.cc fits, one paragraph each. */
   fit: readonly string[];
-  /** Links under the fit section: our own comparisons, docs, /share. */
+  /**
+   * Links under the fit section: our own comparisons, labelled "X alternative"
+   * for the search each of those pages answers, then docs and /share.
+   */
   fitLinks: readonly { label: string; href: string }[];
   faq: readonly FAQItem[];
   /** The closing card's heading, when the default (webhooks) does not fit. */
@@ -151,8 +154,8 @@ export const COMPARE_PAIRS: readonly ComparePair[] = [
       "The SDKs for TypeScript, Python and Go wait for a webhook and assert on it in CI, and whk share puts a local site at a public link. It is not a production gateway like Hookdeck, and it has no TCP tunnels like ngrok.",
     ],
     fitLinks: [
-      { label: "webhooks.cc vs ngrok", href: "/compare/ngrok" },
-      { label: "webhooks.cc vs Hookdeck", href: "/compare/hookdeck" },
+      { label: "ngrok alternative", href: "/compare/ngrok" },
+      { label: "Hookdeck alternative", href: "/compare/hookdeck" },
       { label: "Live tunnels", href: "/docs/live-tunnel" },
       { label: "Share localhost", href: "/share" },
     ],
@@ -258,8 +261,8 @@ export const COMPARE_PAIRS: readonly ComparePair[] = [
       "On top of that it has SDKs that wait for a webhook and assert on it in CI, signature checks for more than 30 providers, and an MCP server. The free plan takes 50 requests a day and keeps them for 7 days.",
     ],
     fitLinks: [
-      { label: "webhooks.cc vs ngrok", href: "/compare/ngrok" },
-      { label: "webhooks.cc vs Webhook.site", href: "/compare/webhook-site" },
+      { label: "ngrok alternative", href: "/compare/ngrok" },
+      { label: "Webhook.site alternative", href: "/compare/webhook-site" },
       { label: "CLI tunnel", href: "/docs/cli/tunnel" },
       { label: "Share localhost", href: "/share" },
     ],
@@ -366,8 +369,8 @@ export const COMPARE_PAIRS: readonly ComparePair[] = [
       "What neither has is the test itself: SDKs for TypeScript, Python and Go that wait for a webhook and assert on it in CI, and whk tunnel to bring each request to localhost. It is not a gateway for production traffic; for that, Hookdeck is the right kind of tool.",
     ],
     fitLinks: [
-      { label: "webhooks.cc vs Hookdeck", href: "/compare/hookdeck" },
-      { label: "webhooks.cc vs Webhook.site", href: "/compare/webhook-site" },
+      { label: "Hookdeck alternative", href: "/compare/hookdeck" },
+      { label: "Webhook.site alternative", href: "/compare/webhook-site" },
       { label: "Forwarding and destinations", href: "/docs/forwarding" },
     ],
     faq: [
@@ -459,8 +462,8 @@ export const COMPARE_PAIRS: readonly ComparePair[] = [
       "For showing a local site, whk share is included in every plan: a random name ending in -free for 2 hours at a time on Free, and reserved names with passwords on Pro at $8 a month. It serves web pages only, with no TCP.",
     ],
     fitLinks: [
-      { label: "webhooks.cc vs ngrok", href: "/compare/ngrok" },
-      { label: "webhooks.cc vs LocalTunnel", href: "/compare/localtunnel" },
+      { label: "ngrok alternative", href: "/compare/ngrok" },
+      { label: "LocalTunnel alternative", href: "/compare/localtunnel" },
       { label: "Share localhost", href: "/share" },
     ],
     faq: [
@@ -575,8 +578,8 @@ export const COMPARE_PAIRS: readonly ComparePair[] = [
       "For a quick link to a local site, whk share needs no domain: a random name ending in -free for 2 hours at a time on Free, and reserved names with passwords on Pro at $8 a month. It serves web pages only. For TCP, SSH, or a service that should stay up on your own domain, ngrok and Cloudflare Tunnel are the right tools.",
     ],
     fitLinks: [
-      { label: "webhooks.cc vs ngrok", href: "/compare/ngrok" },
-      { label: "webhooks.cc vs Cloudflare Tunnel", href: "/compare/cloudflare-tunnel" },
+      { label: "ngrok alternative", href: "/compare/ngrok" },
+      { label: "Cloudflare Tunnel alternative", href: "/compare/cloudflare-tunnel" },
       { label: "Share localhost", href: "/share" },
     ],
     faq: [
@@ -667,8 +670,8 @@ export const COMPARE_PAIRS: readonly ComparePair[] = [
       "It adds what a bin never had: whk tunnel to localhost, SDKs that assert on captured webhooks in CI, email capture, and destinations that send what arrives to your server, Slack, Discord, Google Sheets, Zapier or Make. It has no workflow code steps like Pipedream.",
     ],
     fitLinks: [
-      { label: "webhooks.cc vs Webhook.site", href: "/compare/webhook-site" },
-      { label: "webhooks.cc vs RequestBin", href: "/compare/requestbin" },
+      { label: "Webhook.site alternative", href: "/compare/webhook-site" },
+      { label: "RequestBin alternative", href: "/compare/requestbin" },
       { label: "All comparisons", href: "/compare" },
     ],
     faq: [
@@ -795,8 +798,8 @@ export const COMPARE_PAIRS: readonly ComparePair[] = [
       "The free plan takes 50 emails a day; Pro is $8 a month for 100,000 emails or webhooks. It has no fake SMTP server, no SMS numbers and no email client screenshots, so for those Mailtrap or Mailosaur is the better fit.",
     ],
     fitLinks: [
-      { label: "webhooks.cc vs Mailtrap", href: "/compare/mailtrap" },
-      { label: "webhooks.cc vs Mailosaur", href: "/compare/mailosaur" },
+      { label: "Mailtrap alternative", href: "/compare/mailtrap" },
+      { label: "Mailosaur alternative", href: "/compare/mailosaur" },
       { label: "Email testing", href: "/email-testing" },
     ],
     faq: [

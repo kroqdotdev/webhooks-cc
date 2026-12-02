@@ -27,6 +27,7 @@ import {
   Field,
   NO_MEMORY,
   PRIVATE_INPUT,
+  ResultNextStep,
   Verdict,
   fieldNote,
 } from "./tool-parts";
@@ -331,6 +332,20 @@ export function DiscordWebhookTester() {
       {result && (
         <div className={`${PRIVATE_INPUT} space-y-4 border-t border-border pt-5`}>
           <Verdict explanation={result.explanation} />
+          {result.explanation.outcome === "ok" && (
+            <ResultNextStep
+              tool={SLUG}
+              title="Post your webhooks and emails to this channel"
+              docs={{
+                href: "/docs/notification-webhooks",
+                label: "How Discord notifications work",
+              }}
+            >
+              A webhooks.cc endpoint can send each webhook or email it captures to a Discord webhook
+              as a message: Stripe payments, GitHub pushes, form submissions. Conditions pick which
+              ones, and you can write the message yourself.
+            </ResultNextStep>
+          )}
           {result.status !== null && (
             <CodeSample
               label="Discord's answer"

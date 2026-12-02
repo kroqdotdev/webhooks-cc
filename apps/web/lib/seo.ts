@@ -26,8 +26,10 @@ const COMPARE_UPDATED = new Date("2026-11-03T00:00:00.000Z");
 // "X vs Y" pair pages in lib/compare-pairs.ts, and the pages that link to
 // them: every other tool's facts read on its own site on 2026-11-12.
 const TUNNEL_COMPARE_UPDATED = new Date("2026-11-12T00:00:00.000Z");
-// /compare/smee: what smee.io is and how to use it, with gh webhook forward.
-const SMEE_COMPARE_UPDATED = new Date("2026-11-10T00:00:00.000Z");
+// Titles and headings rewritten for the searches they get without clicks
+// (Search Console, 2026-12-02): smee.io, requestbin, webhook site. /compare/smee
+// (what smee.io is and how to use it, with gh webhook forward) was 2026-11-10.
+const SEARCH_INTENT_PASS_UPDATED = new Date("2026-12-02T00:00:00.000Z");
 // The mail comparisons (Mailtrap, Mailosaur, MailSlurp), the compare index's
 // email checklist, and the rewrite of /email-testing that links to them.
 const EMAIL_TESTING_UPDATED = new Date("2026-11-10T00:00:00.000Z");
@@ -84,7 +86,7 @@ export const PUBLIC_SITEMAP_PAGES: readonly SitemapPageDefinition[] = [
     path: "/compare/webhook-site",
     changeFrequency: "monthly",
     priority: 0.6,
-    lastModified: COMPARE_UPDATED,
+    lastModified: SEARCH_INTENT_PASS_UPDATED,
   },
   {
     path: "/compare/ngrok",
@@ -102,7 +104,7 @@ export const PUBLIC_SITEMAP_PAGES: readonly SitemapPageDefinition[] = [
     path: "/compare/requestbin",
     changeFrequency: "monthly",
     priority: 0.6,
-    lastModified: COMPARE_UPDATED,
+    lastModified: SEARCH_INTENT_PASS_UPDATED,
   },
   {
     path: "/compare/hookdeck",
@@ -126,7 +128,7 @@ export const PUBLIC_SITEMAP_PAGES: readonly SitemapPageDefinition[] = [
     path: "/compare/smee",
     changeFrequency: "monthly",
     priority: 0.6,
-    lastModified: SMEE_COMPARE_UPDATED,
+    lastModified: SEARCH_INTENT_PASS_UPDATED,
   },
   {
     path: "/compare/localtunnel",
