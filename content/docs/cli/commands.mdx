@@ -88,7 +88,7 @@ whk create my-stripe --signing-provider stripe --signing-secret whsec_...
 
 ## list
 
-List your endpoints and those shared with you through teams, with slug, name, team, and URL. Your [favourites](#favorite) come first, marked with a star; the rest follow in slug order. With `--json` the answer is the API's `{ "owned": [...], "shared": [...] }`, each endpoint carrying `favorite`.
+List your endpoints and those shared with you through teams, with slug, name, team, and URL. Your [favourites](#favorite) come first, marked with a star; the rest follow in slug order. An endpoint webhooks.cc turned off says so after its name. With `--json` the answer is the API's `{ "owned": [...], "shared": [...] }`, each endpoint carrying `favorite`.
 
 ```bash
 whk list
@@ -101,7 +101,7 @@ whk list --team Payments
 
 ## get
 
-Show an endpoint's details: webhook URL, email address, name, mock response, and whether it is one of your favourites.
+Show an endpoint's details: webhook URL, email address, name, mock response, and whether it is one of your favourites. An endpoint webhooks.cc turned off says so first: it captures and delivers nothing until it is turned back on.
 
 ```bash
 whk get <slug>

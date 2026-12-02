@@ -72,6 +72,8 @@ export async function GET(request: Request) {
       hasForwardSecret: ep.hasForwardSecret,
       deleteAfterDelivery: ep.deleteAfterDelivery,
       agentRepo: ep.agentRepo,
+      turnedOff: ep.turnedOff,
+      turnedOffAt: ep.turnedOffAt,
       favorite: favorites.has(ep.id),
     }));
 

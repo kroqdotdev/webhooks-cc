@@ -13,6 +13,8 @@ export interface GuestEndpointRecord {
   isEphemeral?: boolean;
   expiresAt?: number;
   requestCount: number;
+  /** Turned off by webhooks.cc: it captures nothing. */
+  turnedOff?: boolean;
 }
 
 function parseMillis(timestamp: string | null): number | undefined {

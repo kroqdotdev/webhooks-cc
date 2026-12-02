@@ -22,5 +22,6 @@ export async function GET(_request: Request, { params }: { params: Promise<{ slu
     isEphemeral: data.is_ephemeral || undefined,
     expiresAt: data.expires_at ? Date.parse(data.expires_at) : undefined,
     requestCount: data.request_count,
+    turnedOff: data.disabled_at !== null,
   });
 }

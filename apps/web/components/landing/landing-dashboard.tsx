@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import { useCopyWithFeedback } from "@/hooks/use-copy-with-feedback";
 import { getWebhookUrl } from "@/lib/constants";
+import { TurnedOffNotice } from "@/components/dashboard/turned-off-notice";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { OAuthSignInButtons } from "@/components/auth/oauth-signin-buttons";
 import { SupabaseAuthProvider, useAuth } from "@/components/providers/supabase-auth-provider";
@@ -596,6 +597,8 @@ function LandingDashboardInner() {
           </div>
         </div>
 
+        {endpoint?.turnedOff && <TurnedOffNotice />}
+
         {/* Registration push: appears once the first webhook lands */}
         {hasRequests && !upgradeDismissed ? (
           <div className="shrink-0 border-b bg-primary/10 px-4 py-2.5 flex flex-col items-stretch gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
@@ -692,6 +695,11 @@ function LandingDashboardInner() {
                 )}
               </div>
             </>
+          ) : endpoint?.turnedOff ? (
+            // The notice above says why; nothing to wait for or send.
+            <div className="flex-1 flex items-center justify-center p-6 text-sm text-muted-foreground">
+              Nothing arrives while this endpoint is turned off.
+            </div>
           ) : (
             <WaitingState
               url={endpointUrl}

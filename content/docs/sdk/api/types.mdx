@@ -150,6 +150,8 @@ interface Endpoint {
   expiresAt?: number;
   createdAt: number;
   favorite?: boolean; // your own favourite; present on list() and get()
+  turnedOff?: boolean; // turned off by webhooks.cc: captures and delivers nothing
+  turnedOffAt?: number | null; // when it was turned off (ms)
   emailAddress?: string | null; // null for guest endpoints, which receive no email
   showEmailExtracts?: boolean;
   site?: "webhooks" | "mailhooks" | "both";

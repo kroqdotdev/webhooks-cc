@@ -6,6 +6,7 @@ import { resolveEndpointAccess } from "@/lib/supabase/teams-endpoints";
 import { layoutTemplate, type LayoutTemplate } from "@/lib/layout-templates";
 import { buildTestEmail, DELIVER_PATH, signMailRequest, testDeliveryBody } from "@/lib/test-email";
 import { reportError } from "@/lib/observability";
+import { TURNED_OFF_ERROR } from "@/lib/turned-off";
 import { SITES, siteForHost } from "@/lib/site";
 
 const SLUG_REGEX = /^[a-zA-Z0-9_-]{1,50}$/;
@@ -126,6 +127,8 @@ export async function POST(request: Request) {
       return reply({ error: "Only endpoints on an account can receive email" }, { status: 400 });
     case "expired":
       return reply({ error: "This endpoint has expired" }, { status: 410 });
+    case "disabled":
+      return reply({ error: TURNED_OFF_ERROR }, { status: 409 });
     default:
       return reply({ error: "The test email could not be delivered. Try again." }, { status: 502 });
   }

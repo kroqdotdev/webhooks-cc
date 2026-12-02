@@ -792,6 +792,11 @@ class Endpoint:
     """Layouts the plan uses; later ones are kept but not used (owner only)."""
     forward_enabled: bool | None = None
     forward_url: str | None = None
+    turned_off: bool = False
+    """Whether webhooks.cc turned it off (after a report of abuse or an account
+    suspension): it captures and delivers nothing until staff turn it back on."""
+    turned_off_at: int | None = None
+    """When it was turned off, in ms since the epoch; ``None`` while it is on."""
     shared_with: list[TeamShare] = field(default_factory=list)
     from_teams: list[TeamShare] = field(default_factory=list)
     raw: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
@@ -849,6 +854,8 @@ class Endpoint:
             if isinstance(data.get("forwardEnabled"), bool)
             else None,
             forward_url=_str_or_none(data.get("forwardUrl")),
+            turned_off=data.get("turnedOff") is True,
+            turned_off_at=_int_or_none(data.get("turnedOffAt")),
             shared_with=[TeamShare.from_dict(item) for item in shared if isinstance(item, Mapping)]
             if isinstance(shared, list)
             else [],

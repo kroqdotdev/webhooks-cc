@@ -240,7 +240,7 @@ func TestListAndGetReadFavorites(t *testing.T) {
 	api := newFakeAPI(t)
 	api.handle("GET /api/endpoints", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{
-			"owned":  []map[string]any{{"id": "ep_1", "slug": "acme-own", "favorite": true}, {"id": "ep_2", "slug": "acme-plain", "favorite": false}},
+			"owned":  []map[string]any{{"id": "ep_1", "slug": "acme-own", "favorite": true}, {"id": "ep_2", "slug": "acme-plain", "favorite": false, "turnedOff": true, "turnedOffAt": 1767229000000}},
 			"shared": []map[string]any{{"id": "ep_3", "slug": "acme-team", "favorite": true}},
 		})
 	})
@@ -260,6 +260,9 @@ func TestListAndGetReadFavorites(t *testing.T) {
 	}
 	if strings.Join(favorites, ",") != "acme-own,acme-team" {
 		t.Errorf("favorites = %v", favorites)
+	}
+	if endpoints[0].TurnedOff || !endpoints[1].TurnedOff || endpoints[1].TurnedOffAt.UnixMilli() != 1767229000000 {
+		t.Errorf("turned off = %v %v %v", endpoints[0].TurnedOff, endpoints[1].TurnedOff, endpoints[1].TurnedOffAt)
 	}
 	endpoint, err := client.Endpoints.Get(context.Background(), "acme-team")
 	if err != nil {

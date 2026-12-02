@@ -49,6 +49,8 @@ type SelectedEndpointRow = Pick<
   layouts_cap?: number | null;
   /** Which site's dashboard lists it (migration 00078). */
   site?: string;
+  /** Set when staff turned the endpoint off (migration 00114). */
+  disabled_at?: string | null;
   /** Embedded: the old forward* fields and notificationUrl read from these (migration 00063). */
   endpoint_destinations?: EmbeddedDestination[];
 };
@@ -73,7 +75,7 @@ type EmbeddedDestination = Pick<
 type OwnedEndpointRow = Pick<EndpointRow, "id" | "slug" | "user_id">;
 
 const ENDPOINT_COLUMNS =
-  "id, user_id, slug, name, mock_response, response_rules, is_ephemeral, expires_at, created_at, signing_provider, signing_secret_encrypted, signing_header, show_email_extracts, email_fields, retention_days, delete_after_delivery, agent_repo, retention_cap, layouts, layouts_cap, site, endpoint_destinations(id, position, created_at, legacy_role, enabled, url, http, email, format, headers_encrypted, append_path, retry_seconds, keep_order, sent_field, secret_encrypted)";
+  "id, user_id, slug, name, mock_response, response_rules, is_ephemeral, expires_at, created_at, signing_provider, signing_secret_encrypted, signing_header, show_email_extracts, email_fields, retention_days, delete_after_delivery, agent_repo, retention_cap, layouts, layouts_cap, site, disabled_at, endpoint_destinations(id, position, created_at, legacy_role, enabled, url, http, email, format, headers_encrypted, append_path, retry_seconds, keep_order, sent_field, secret_encrypted)";
 interface ExistingSigningConfigRow {
   signing_provider: string | null;
   signing_secret_encrypted: string | null;
@@ -148,6 +150,10 @@ export interface EndpointRecord {
   layouts: Layout[];
   /** Layouts the billing account's plan uses; later ones are kept but not used. */
   layoutsCap: number;
+  /** Turned off by webhooks.cc: it captures and delivers nothing (migration 00114). */
+  turnedOff: boolean;
+  /** When it was turned off; null while it is on. */
+  turnedOffAt: number | null;
 }
 
 export type ForwardFormatSetting = "auto" | "as_received" | "json" | "chat";
@@ -319,6 +325,8 @@ function normalizeEndpoint(row: SelectedEndpointRow): EndpointRecord {
     agentRepo: row.agent_repo ?? null,
     layouts: storedLayouts(row.layouts),
     layoutsCap: row.layouts_cap ?? 0,
+    turnedOff: !!row.disabled_at,
+    turnedOffAt: parseMillis(row.disabled_at ?? null) ?? null,
   };
 }
 
@@ -511,7 +519,7 @@ export async function getGuestEndpointBySlug(slug: string) {
   const admin = createAdminClient();
   const { data, error } = await admin
     .from("endpoints")
-    .select("id, slug, is_ephemeral, expires_at, request_count")
+    .select("id, slug, is_ephemeral, expires_at, request_count, disabled_at")
     .eq("slug", slug.toLowerCase())
     .eq("is_ephemeral", true)
     .is("user_id", null)

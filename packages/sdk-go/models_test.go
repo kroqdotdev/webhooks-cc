@@ -34,6 +34,8 @@ func TestModelsRoundTripThroughJSON(t *testing.T) {
 		ResponseRules: []webhookscc.ResponseRule{{Conditions: []webhookscc.ResponseRuleCondition{{Field: "method", Op: "eq", Value: ""}}, Response: webhookscc.MockResponse{Status: 200, Headers: map[string]string{}}}},
 		SharedWith:    []webhookscc.TeamShare{{TeamID: "t1", TeamName: "Acme"}},
 		Favorite:      true,
+		TurnedOff:     true,
+		TurnedOffAt:   time.UnixMilli(1767229000000),
 		EmailFields: []webhookscc.EmailField{
 			{Name: "invoice", From: "subject", Pattern: `(INV-\d+)`},
 			{Name: "mailer", From: "header", Header: "X-Mailer", Pattern: ".+"},

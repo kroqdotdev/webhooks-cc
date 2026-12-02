@@ -107,7 +107,7 @@ for _, item := range endpoints {
 }
 ```
 
-Both are idempotent and return the endpoint's favourite state afterwards. A favourite is yours alone, so marking a shared endpoint changes nothing for anyone else. `Endpoint.Favorite` is set on what `Endpoints.List` and `Endpoints.Get` return, and always `false` on what `Create` and `Update` return. They need an account: a sandbox has neither method, and a sandbox or pre-claim agent token gets a 403 `*webhookscc.Error`.
+Both are idempotent and return the endpoint's favourite state afterwards. A favourite is yours alone, so marking a shared endpoint changes nothing for anyone else. `Endpoint.Favorite` is set on what `Endpoints.List` and `Endpoints.Get` return, and always `false` on what `Create` and `Update` return. `Endpoint.TurnedOff` is true, and `TurnedOffAt` when it happened, on an endpoint webhooks.cc turned off after a report of abuse or a suspension: it captures and delivers nothing until support turns it back on. They need an account: a sandbox has neither method, and a sandbox or pre-claim agent token gets a 403 `*webhookscc.Error`.
 
 ## Capture what your code sends
 
