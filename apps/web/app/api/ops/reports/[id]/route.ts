@@ -4,17 +4,16 @@ import {
   deleteEndpointForAbuse,
   setAccountSuspended,
   setEndpointTurnedOff,
+  turnOffForReport,
 } from "@/lib/abuse/actions";
 import { sendEndpointStatement, type EndpointAction } from "@/lib/abuse/notices";
 import {
   endpointReportForOps,
   endpointReportRow,
   EVIDENCE_BATCH,
-  actionStands,
   keepEndpointEvidence,
   keepEvidence,
   leftUp as resolvedWithoutAction,
-  markActed,
   setEvidenceHold,
 } from "@/lib/abuse/reports";
 import { auditUserAction } from "@/lib/audit";
@@ -23,7 +22,7 @@ import { reviewAllowed } from "@/lib/ops/view";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { authenticateStaffRequest, opsJson } from "@/lib/staff";
 import { opsBody } from "@/lib/tunnels/ops-request";
-import { resolveReport, tellDecision, type ReportRow } from "@/lib/tunnels/reports";
+import { tellDecision, type ReportRow } from "@/lib/tunnels/reports";
 import { isUuid } from "@/lib/uuid";
 
 type Params = { params: Promise<{ id: string }> };
@@ -131,8 +130,7 @@ export async function POST(request: Request, { params }: Params) {
         if (!report.user_id)
           return opsJson({ error: "No account is behind this endpoint." }, { status: 400 });
         if (report.endpoint_id) name = await endpointName(report.endpoint_id);
-        await markActed(report.id);
-        const result = await setAccountSuspended(report.user_id, true);
+        const result = await setAccountSuspended(report.user_id, true, report.id);
         done = "suspended";
         message =
           `Account suspended. ${result.endpoints} ${result.endpoints === 1 ? "endpoint" : "endpoints"} turned off` +
@@ -153,8 +151,7 @@ export async function POST(request: Request, { params }: Params) {
           return opsJson({ error: "The endpoint is gone already." }, { status: 409 });
         name = await endpointName(report.endpoint_id);
         if (action === "turn_off") {
-          await markActed(report.id);
-          if (!(await setEndpointTurnedOff(report.endpoint_id, true)))
+          if (!(await turnOffForReport(report.id)))
             return opsJson({ error: "The endpoint is off already." }, { status: 409 });
           done = "turned_off";
           message = "Endpoint turned off.";
@@ -168,9 +165,8 @@ export async function POST(request: Request, { params }: Params) {
         } else {
           const endpointId = report.endpoint_id;
           let deleted: boolean;
-          await markActed(report.id);
           try {
-            deleted = await deleteEndpointForAbuse(endpointId);
+            deleted = await deleteEndpointForAbuse(endpointId, report.id);
           } catch (error) {
             if (!(error instanceof EndpointDeleteError)) throw error;
             reportError("[ops] deleting a reported endpoint failed", error.cause);
@@ -228,6 +224,12 @@ export async function POST(request: Request, { params }: Params) {
       // keep that from the audit.
       if (nowError) reportError("[ops] rereading a turned-on endpoint failed", nowError);
       const held = nowError ? null : now?.disabled_reason === "suspended";
+      // A delete that failed partway no longer stands once its endpoint is on.
+      const { error: clearError } = await createAdminClient()
+        .from("abuse_reports")
+        .update({ endpoint_deleted_at: null })
+        .eq("id", report.id);
+      if (clearError) reportError("[ops] clearing a failed delete failed", clearError);
       await auditUserAction(request, auth.userId, {
         action: "ops.endpoint_turned_on",
         status: 200,
@@ -236,9 +238,11 @@ export async function POST(request: Request, { params }: Params) {
         metadata: { reportId: report.id, heldBySuspension: held },
       });
       return answer(
-        held
-          ? "The report no longer keeps the endpoint off, but the account is suspended, so it stays off until the suspension is lifted."
-          : "Endpoint turned back on. Tell the owner in your reply."
+        held === null
+          ? "The report no longer keeps the endpoint off. Reload to see whether a suspension still does."
+          : held
+            ? "The report no longer keeps the endpoint off, but the account is suspended, so it stays off until the suspension is lifted."
+            : "Endpoint turned back on. Tell the owner in your reply."
       );
     }
 
@@ -270,7 +274,12 @@ export async function POST(request: Request, { params }: Params) {
       const note = typeof body.note === "string" ? body.note.trim() : "";
       if (note.length < 3 || note.length > 180)
         return opsJson({ error: "Say what you did, in a few words." }, { status: 400 });
-      if (outcome === "kept" && (await actionStands(report)))
+      const { data: state, error: resolveError } = await createAdminClient().rpc(
+        "ops_resolve_endpoint_report",
+        { p_report_id: id, p_staff_id: auth.userId, p_outcome: outcome, p_note: note }
+      );
+      if (resolveError) throw resolveError;
+      if (state === "action_stands")
         return opsJson(
           {
             error:
@@ -278,7 +287,7 @@ export async function POST(request: Request, { params }: Params) {
           },
           { status: 409 }
         );
-      const resolved = await resolveReport({ id, staffId: auth.userId, outcome, note });
+      const resolved = state === "ok" ? await endpointReportRow(id) : null;
       if (!resolved) return opsJson({ error: "It was resolved already." }, { status: 409 });
       await tellDecision(resolved);
       await auditUserAction(request, auth.userId, {
@@ -355,6 +364,7 @@ export async function POST(request: Request, { params }: Params) {
     if (action === "hold_evidence") {
       if (typeof body.hold !== "boolean")
         return opsJson({ error: "Say whether to hold the evidence." }, { status: 400 });
+      const goes = !body.hold && resolvedWithoutAction(report);
       const changed = await setEvidenceHold(report, auth.userId, body.hold);
       await auditUserAction(request, auth.userId, {
         action: "ops.evidence_hold_changed",
@@ -366,7 +376,9 @@ export async function POST(request: Request, { params }: Params) {
       return answer(
         body.hold
           ? "The evidence is held until you release it."
-          : "The hold is released. Evidence past its year is deleted overnight."
+          : goes
+            ? "The hold is released and the evidence deleted: the report was resolved without action."
+            : "The hold is released. Evidence past its year is deleted overnight."
       );
     }
 

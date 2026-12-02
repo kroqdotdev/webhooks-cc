@@ -39,6 +39,39 @@ export class AbuseActionError extends Error {
   }
 }
 
+const RESOLVED_MEANWHILE = "The report was resolved meanwhile. Open a new one to act again.";
+
+/**
+ * Acts on an open report in the database (ops_act_on_report): the action
+ * and the record of it on the report are one transaction, refused when the
+ * report is resolved.
+ */
+async function actOnReport(
+  reportId: string,
+  action: "turn_off" | "suspend" | "delete"
+): Promise<{ status: string; endpoints?: number }> {
+  const { data, error } = await createAdminClient().rpc("ops_act_on_report", {
+    p_report_id: reportId,
+    p_action: action,
+  });
+  if (error) {
+    if (error.message === "report_not_open") throw new AbuseActionError(RESOLVED_MEANWHILE, 409);
+    throw error;
+  }
+  if (data.status === "not_found") throw new AbuseActionError("No such report.", 404);
+  if (data.status === "not_open") throw new AbuseActionError(RESOLVED_MEANWHILE, 409);
+  if (data.status === "no_endpoint")
+    throw new AbuseActionError("The endpoint is gone already.", 409);
+  if (data.status === "no_account")
+    throw new AbuseActionError("No account is behind this endpoint.", 400);
+  return data;
+}
+
+/** Turns a report's endpoint off. Whether it changed (false: off already). */
+export async function turnOffForReport(reportId: string): Promise<boolean> {
+  return (await actOnReport(reportId, "turn_off")).status === "ok";
+}
+
 /**
  * Turns an endpoint off after a report, or back on (which, while its account
  * is suspended, leaves it off for the suspension). Whether it changed. A live
@@ -74,7 +107,12 @@ export class EndpointDeleteError extends Error {
  * Whether it was there. Throws `EndpointDeleteError` when it fails once the
  * endpoint is off.
  */
-export async function deleteEndpointForAbuse(endpointId: string): Promise<boolean> {
+export async function deleteEndpointForAbuse(
+  endpointId: string,
+  reportId: string
+): Promise<boolean> {
+  // Recorded on the open report first, which a delete cannot undo.
+  await actOnReport(reportId, "delete");
   const admin = createAdminClient();
   // Off first, so nothing is captured or sent while the rows go.
   const turnedOff = await setEndpointTurnedOff(endpointId, true);
@@ -116,15 +154,22 @@ export interface SuspensionResult {
  */
 export async function setAccountSuspended(
   userId: string,
-  suspended: boolean
+  suspended: boolean,
+  /** The open report a suspension is for: suspended with it in one transaction. */
+  reportId?: string
 ): Promise<SuspensionResult> {
   const admin = createAdminClient();
-  const { data, error } = await admin.rpc("ops_set_account_suspended", {
-    p_user_id: userId,
-    p_suspended: suspended,
-  });
-  if (error) throw error;
-  const answer = data as { status: string; endpoints?: number };
+  let answer: { status: string; endpoints?: number };
+  if (suspended && reportId) {
+    answer = await actOnReport(reportId, "suspend");
+  } else {
+    const { data, error } = await admin.rpc("ops_set_account_suspended", {
+      p_user_id: userId,
+      p_suspended: suspended,
+    });
+    if (error) throw error;
+    answer = data;
+  }
   if (answer.status === "not_found") throw new AbuseActionError("That account is gone.", 404);
   if (answer.status === "staff")
     throw new AbuseActionError("Staff accounts are never suspended.", 400);

@@ -826,7 +826,9 @@ function Evidence({
               onClick={() =>
                 ask({
                   title: "Release the hold?",
-                  body: "Evidence past its year is deleted overnight and cannot be brought back. Release it only once the police or the court no longer need it.",
+                  body: report.leftUp
+                    ? "The report was resolved without action, so the evidence is deleted now and cannot be brought back. Release it only once the police or the court no longer need it."
+                    : "Evidence past its year is deleted overnight and cannot be brought back. Release it only once the police or the court no longer need it.",
                   button: "Release",
                   destructive: true,
                   facts: false,

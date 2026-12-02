@@ -51,6 +51,8 @@ export interface OpsEndpointReport {
   evidenceCount: number;
   /** Whether a review of the account can be opened now. */
   reviewOpen: boolean;
+  /** Resolved without action: releasing a hold deletes the evidence at once. */
+  leftUp: boolean;
 }
 
 export interface OpsEvidence {
@@ -280,6 +282,7 @@ async function describe(rows: ReportRow[]): Promise<OpsEndpointReport[]> {
         : null,
       evidenceCount: evidence.get(r.id) ?? 0,
       reviewOpen: !!r.user_id && reviewAllowed(r),
+      leftUp: leftUp(r),
     };
   });
 }
@@ -349,45 +352,6 @@ export function leftUp(report: Pick<ReportRow, "status" | "outcome" | "acted_at"
   return (
     report.status === "resolved" && (report.outcome ?? "").startsWith("kept") && !report.acted_at
   );
-}
-
-/**
- * Records that staff act on a report, before they do: its evidence is then
- * kept whatever it is resolved as, and the report while what it led to
- * stands.
- */
-export async function markActed(reportId: string): Promise<void> {
-  const { error } = await createAdminClient()
-    .from("abuse_reports")
-    .update({ acted_at: new Date().toISOString() })
-    .eq("id", reportId)
-    .is("acted_at", null);
-  if (error) throw error;
-}
-
-/**
- * Whether what was done about a report still stands: its endpoint deleted
- * or off after a report, or its account suspended.
- */
-export async function actionStands(report: ReportRow): Promise<boolean> {
-  if (!report.acted_at) return false;
-  if (!report.endpoint_id) return true;
-  const admin = createAdminClient();
-  const { data: endpoint, error } = await admin
-    .from("endpoints")
-    .select("disabled_reason")
-    .eq("id", report.endpoint_id)
-    .maybeSingle();
-  if (error) throw error;
-  if (!endpoint || endpoint.disabled_reason === "abuse") return true;
-  if (!report.user_id) return false;
-  const { data: user, error: userError } = await admin
-    .from("users")
-    .select("suspended_at")
-    .eq("id", report.user_id)
-    .maybeSingle();
-  if (userError) throw userError;
-  return !!user?.suspended_at;
 }
 
 /** At most this many requests are kept in one go. */
@@ -521,6 +485,20 @@ export async function setEvidenceHold(
   staffId: string,
   hold: boolean
 ): Promise<number> {
+  if (!hold && leftUp(report)) {
+    // Resolved without action: nothing keeps it once released, so the
+    // release deletes it, in one statement.
+    const { data, error } = await createAdminClient()
+      .from("abuse_evidence")
+      .delete()
+      .eq("report_id", report.id)
+      .eq("legal_hold", true)
+      .select("id");
+    if (error) throw error;
+    const released = (data ?? []).length;
+    if (released > 0) await logDone(report, staffId, "evidence_released", null);
+    return released;
+  }
   const { data, error } = await createAdminClient()
     .from("abuse_evidence")
     .update({ legal_hold: hold })
@@ -529,17 +507,6 @@ export async function setEvidenceHold(
     .select("id");
   if (error) throw error;
   const changed = (data ?? []).length;
-  if (changed > 0 && !hold) {
-    // Released on a report resolved without action: nothing keeps it now.
-    if (leftUp(report)) {
-      const { error: deleteError } = await createAdminClient()
-        .from("abuse_evidence")
-        .delete()
-        .eq("report_id", report.id)
-        .eq("legal_hold", false);
-      if (deleteError) throw deleteError;
-    }
-    await logDone(report, staffId, "evidence_released", null);
-  }
+  if (changed > 0 && !hold) await logDone(report, staffId, "evidence_released", null);
   return changed;
 }

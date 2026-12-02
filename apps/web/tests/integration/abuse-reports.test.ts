@@ -381,4 +381,17 @@ describe("the operations center's endpoint reports", () => {
     const again = await act(id, { action: "keep_endpoint_evidence", confirm: true });
     expect(again.status).toBe(409);
   });
+
+  it("delete held evidence of a report left up when the hold is released", async () => {
+    const owner = await createUser();
+    const endpoint = await createEndpoint(owner.id);
+    await capture(endpoint.slug);
+    const id = await recordReport(endpoint.slug, null);
+    await act(id, { action: "keep_endpoint_evidence", confirm: true });
+    await act(id, { action: "hold_evidence", hold: true });
+    await act(id, { action: "resolve", outcome: "kept", note: "Nothing wrong" });
+    const released = await act(id, { action: "hold_evidence", hold: false });
+    expect(released.body.message).toContain("evidence deleted");
+    expect((released.body.report as { evidence: unknown[] }).evidence).toEqual([]);
+  });
 });
