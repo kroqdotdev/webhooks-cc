@@ -260,14 +260,14 @@ export default function CompareMailtrapPage() {
             href="/compare/mailosaur"
             className="font-semibold hover:text-primary transition-colors"
           >
-            vs Mailosaur
+            Mailosaur alternative
           </Link>
           {" · "}
           <Link
             href="/compare/mailslurp"
             className="font-semibold hover:text-primary transition-colors"
           >
-            vs MailSlurp
+            MailSlurp alternative
           </Link>
           {" · "}
           <Link

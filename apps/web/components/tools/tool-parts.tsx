@@ -1,7 +1,6 @@
 "use client";
 
 import type { ReactNode } from "react";
-import Link from "next/link";
 import { CircleAlert, CircleCheck, CircleHelp, TriangleAlert } from "lucide-react";
 import { CopyButton } from "@/components/ui/copy-button";
 import { Label } from "@/components/ui/label";
@@ -191,11 +190,15 @@ interface ResultNextStepProps {
 }
 
 /**
- * Shown under a successful send: the one thing webhooks.cc does with the
- * webhook URL the person just tested. Someone who got a message through is
- * most likely wiring up alerts, and the next step meets them there instead of
- * at the bottom of the page. It goes right under the verdict, so it is in
- * view without scrolling past the provider's answer.
+ * Shown under a successful answer (a message sent, or a URL found to work):
+ * the one thing webhooks.cc does with the webhook URL the person just tested.
+ * Someone with a working webhook URL is most likely wiring up alerts, and the
+ * next step meets them there instead of at the bottom of the page. It goes
+ * right under the verdict, so it is in view without scrolling past the
+ * provider's answer. The links are plain anchors: a sender page's policy
+ * allows its provider's origin, so leaving it loads a fresh document anyway
+ * (lib/tools/own-document.ts), and a client-side navigation would only add a
+ * fetch before that reload.
  */
 export function ResultNextStep({ tool, title, children, docs }: ResultNextStepProps) {
   return (
@@ -204,22 +207,22 @@ export function ResultNextStep({ tool, title, children, docs }: ResultNextStepPr
       data-testid="tool-next-step"
       className="rounded-lg border p-4 sm:p-5"
     >
-      <h3 className="font-bold">{title}</h3>
+      <h2 className="font-bold">{title}</h2>
       <p className="mt-1 max-w-2xl text-sm leading-relaxed text-muted-foreground">{children}</p>
       <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-3">
         <Button
-          render={<Link href="/login?mode=sign-up" />}
+          render={<a href="/login?mode=sign-up" />}
           onClick={() => trackToolNextStep(tool, "sign_up")}
         >
           Sign up free
         </Button>
-        <Link
+        <a
           href={docs.href}
           className="text-sm font-bold text-primary hover:underline"
           onClick={() => trackToolNextStep(tool, "docs")}
         >
           {docs.label}
-        </Link>
+        </a>
       </div>
     </section>
   );

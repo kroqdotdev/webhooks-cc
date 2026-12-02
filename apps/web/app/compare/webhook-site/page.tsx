@@ -243,21 +243,21 @@ export default function CompareWebhookSitePage() {
             href="/compare/ngrok"
             className="font-semibold hover:text-primary transition-colors"
           >
-            vs ngrok
+            ngrok alternative
           </Link>
           {" · "}
           <Link
             href="/compare/beeceptor"
             className="font-semibold hover:text-primary transition-colors"
           >
-            vs Beeceptor
+            Beeceptor alternative
           </Link>
           {" · "}
           <Link
             href="/compare/requestbin"
             className="font-semibold hover:text-primary transition-colors"
           >
-            vs RequestBin
+            RequestBin alternative
           </Link>
           {" · "}
           <Link href="/compare" className="font-semibold hover:text-primary transition-colors">

@@ -210,21 +210,21 @@ export default function CompareHookdeckPage() {
             href="/compare/requestbin"
             className="font-semibold hover:text-primary transition-colors"
           >
-            vs RequestBin
+            RequestBin alternative
           </Link>
           {" · "}
           <Link
             href="/compare/webhook-site"
             className="font-semibold hover:text-primary transition-colors"
           >
-            vs Webhook.site
+            Webhook.site alternative
           </Link>
           {" · "}
           <Link
             href="/compare/ngrok"
             className="font-semibold hover:text-primary transition-colors"
           >
-            vs ngrok
+            ngrok alternative
           </Link>
           {" · "}
           <Link href="/compare" className="font-semibold hover:text-primary transition-colors">

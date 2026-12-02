@@ -73,7 +73,7 @@ const ROWS = [
 ] as const;
 
 export const metadata = createPageMetadata({
-  title: "RequestBin Is Shutting Down (2027): Open-Source Alternative",
+  title: "RequestBin Is Shutting Down: Open-Source Alternative",
   description:
     "requestbin.com now redirects to Pipedream, and Pipedream Workflows, RequestBin's home, shuts down March 31, 2027. A free, open-source place to capture and replay webhooks instead.",
   path: "/compare/requestbin",
@@ -210,21 +210,21 @@ export default function CompareRequestBinPage() {
             href="/compare/webhook-site"
             className="font-semibold hover:text-primary transition-colors"
           >
-            vs Webhook.site
+            Webhook.site alternative
           </Link>
           {" · "}
           <Link
             href="/compare/beeceptor"
             className="font-semibold hover:text-primary transition-colors"
           >
-            vs Beeceptor
+            Beeceptor alternative
           </Link>
           {" · "}
           <Link
             href="/compare/hookdeck"
             className="font-semibold hover:text-primary transition-colors"
           >
-            vs Hookdeck
+            Hookdeck alternative
           </Link>
           {" · "}
           <Link href="/compare" className="font-semibold hover:text-primary transition-colors">

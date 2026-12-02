@@ -234,32 +234,32 @@ export default function CompareLocalTunnelPage() {
             href="/compare/ngrok"
             className="font-semibold hover:text-primary transition-colors"
           >
-            vs ngrok
+            ngrok alternative
           </Link>
           {" · "}
           <Link
             href="/compare/cloudflare-tunnel"
             className="font-semibold hover:text-primary transition-colors"
           >
-            vs Cloudflare Tunnel
+            Cloudflare Tunnel alternative
           </Link>
           {" · "}
           <Link
             href="/compare/pinggy"
             className="font-semibold hover:text-primary transition-colors"
           >
-            vs Pinggy
+            Pinggy alternative
           </Link>
           {" · "}
           <Link href="/compare/smee" className="font-semibold hover:text-primary transition-colors">
-            vs Smee.io
+            Smee.io alternative
           </Link>
           {" · "}
           <Link
             href="/compare/webhook-site"
             className="font-semibold hover:text-primary transition-colors"
           >
-            vs Webhook.site
+            Webhook.site alternative
           </Link>
           {" · "}
           <Link href="/compare" className="font-semibold hover:text-primary transition-colors">

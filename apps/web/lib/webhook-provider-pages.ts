@@ -1065,7 +1065,7 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
           ],
           [
             "Security",
-            "Include HMAC Signature (keys from Connect Keys, which cannot be added through the API), OAuth, a Basic Authentication header, or mutual TLS",
+            "Include HMAC Signature (keys come from Connect Keys), OAuth, a Basic Authentication header, or mutual TLS",
           ],
           [
             "Enable Log",
@@ -1073,7 +1073,7 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
           ],
           [
             "Pause Configuration",
-            "Holds delivery without losing events; they go out at the next scheduled retry once it is unpaused",
+            "Holds delivery; held events go out at the next scheduled retry once it is unpaused. Events whose 15-day retry window ends while paused must be republished, and a configuration paused for 14 days in a row is disabled",
           ],
         ],
         source: {
@@ -1112,7 +1112,7 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
         question:
           "What is the difference between account-level Connect and envelope-level eventNotification?",
         answer:
-          "An account-level Connect configuration, made in DocuSign Admin or through the API, notifies your listener about the subscribed events for every envelope in the account or for chosen users, including envelopes sent from the DocuSign web and mobile apps; it is only available on specific DocuSign plans. Envelope-level Connect is set per envelope by adding an eventNotification object when your app creates the envelope through the eSignature API, so each envelope can ask for different events and data; it is available on all plans. DocuSign offers HMAC for every Connect configuration type; for envelope-level messages, Connect must be enabled on the account.",
+          "An account-level Connect configuration, made in DocuSign Admin or through the API, notifies your listener about the subscribed events for every envelope in the account or for chosen users, including envelopes sent from the DocuSign web and mobile apps; it is included with all paid DocuSign plans. Envelope-level Connect is set per envelope by adding an eventNotification object when your app creates the envelope through the eSignature API, so each envelope can ask for different events and data; it is available on all plans. DocuSign offers HMAC for every Connect configuration type; for envelope-level messages, Connect must be enabled on the account.",
       },
       {
         question: "Does DocuSign Connect support mutual TLS?",
@@ -1137,12 +1137,12 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
       {
         question: "Does DocuSign Connect send an event for delayed routing or scheduled sending?",
         answer:
-          "No. DocuSign states that workflow and delayed routing statuses are not included in Connect messages, and no trigger event marks a delay or a scheduled send starting or ending. During a delay the envelope shows as On Hold in the web app, while the API reports the envelope as sent and its workflow as paused. To read that state, call Envelopes:get with include=workflow, no more than once every 15 minutes. A delay lasts between 1 hour and 30 days, and an envelope that expires during it is canceled.",
+          "No. DocuSign states that workflow and delayed routing statuses are not included in Connect messages, and no trigger event marks a delay or a scheduled send starting or ending. During a routing delay the envelope shows as On Hold in the web app, while the API reports the envelope as sent and its workflow as paused. A scheduled send is different: until it goes out, the API reports the envelope as created, its workflow as scheduled and scheduled sending as started. To read either state, call Envelopes:get with include=workflow, no more than once every 15 minutes. A delay or schedule can last up to 30 days, and an envelope that expires before it ends is not sent.",
       },
       {
         question: "How do I resend DocuSign Connect messages that failed?",
         answer:
-          "Open Connect and its Publish tab, pick the envelopes (filter by sender, recipient, subject, status or date), select Publish and choose which configurations get them; the job runs as a bulk action. Through the API, PUT the envelope to the configuration's retry queue (retryForEnvelope, or retryForEnvelopes for several). The Connect Dashboard lists the most recent 500 events with their retry counts and errors. A delivery succeeds only when your listener answers HTTP 200 within 100 seconds, and a configuration that fails nearly every time for three days becomes Active - Pending Deactivation, then System Deactivated after 14 days; fix the listener and reactivate it.",
+          "Open Connect and its Publish tab, pick the envelopes (filter by sender, recipient, subject, status or date), select Publish and choose which configurations get them; the job runs as a bulk action. Through the API, PUT the envelope to the account's Connect retry queue (/connect/envelopes/{envelopeId}/retry_queue, or retryForEnvelopes for several). The Connect Dashboard lists the most recent 500 events with their retry counts and errors. A delivery counts as failed when your listener has not answered HTTP 200 within 100 seconds (DocuSign still asks for an answer within five seconds), and a configuration that fails nearly every time for three days becomes Active - Pending Deactivation, then System Deactivated after 14 days; fix the listener and reactivate it.",
       },
     ],
   },

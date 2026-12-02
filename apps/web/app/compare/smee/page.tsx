@@ -93,7 +93,7 @@ const ROWS = [
 export const metadata = createPageMetadata({
   title: "What Is Smee.io? smee-client Setup, Limits & Alternatives",
   description:
-    "Smee.io passes webhooks from a channel URL to localhost through smee-client. Setup in two commands, why nothing is stored, gh webhook forward, and an alternative that keeps history.",
+    "Smee.io passes webhooks from a channel URL to localhost through smee-client. Setup in two commands, why payloads live only in your browser, gh webhook forward, and an alternative that keeps history.",
   path: "/compare/smee",
   keywords: [
     "smee.io",
@@ -354,21 +354,21 @@ export default function CompareSmeePage() {
             href="/compare/localtunnel"
             className="font-semibold hover:text-primary transition-colors"
           >
-            vs LocalTunnel
+            LocalTunnel alternative
           </Link>
           {" · "}
           <Link
             href="/compare/ngrok"
             className="font-semibold hover:text-primary transition-colors"
           >
-            vs ngrok
+            ngrok alternative
           </Link>
           {" · "}
           <Link
             href="/compare/webhook-site"
             className="font-semibold hover:text-primary transition-colors"
           >
-            vs Webhook.site
+            Webhook.site alternative
           </Link>
           {" · "}
           <Link href="/compare" className="font-semibold hover:text-primary transition-colors">
