@@ -6648,6 +6648,16 @@ components:
           description: |
             Whether the caller marked the endpoint as a favourite (their own, also on a shared
             endpoint). Present on List endpoints and Get endpoint.
+        turnedOff:
+          type: boolean
+          description: |
+            Whether webhooks.cc turned the endpoint off, after a report of abuse or an account
+            suspension. A turned-off endpoint captures and delivers nothing: its URL answers 410
+            and its address refuses mail. Replays, test sends and new share links answer 409.
+            Write to support@webhooks.cc if it is yours.
+        turnedOffAt:
+          type: ["integer", "null"]
+          description: Unix timestamp (ms) when it was turned off; null while it is on
         emailFields:
           type: array
           maxItems: 20

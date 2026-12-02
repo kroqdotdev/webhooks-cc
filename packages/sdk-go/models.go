@@ -1304,6 +1304,12 @@ type Endpoint struct {
 	// choice on your own and team-shared endpoints alike. List and Get carry
 	// it; Create and Update answer without it, so it is false there.
 	Favorite bool
+	// TurnedOff is whether webhooks.cc turned the endpoint off (after a
+	// report of abuse or an account suspension): it captures and delivers
+	// nothing until staff turn it back on.
+	TurnedOff bool
+	// TurnedOffAt is when it was turned off; zero while it is on.
+	TurnedOffAt time.Time
 	// Raw is the JSON the endpoint was read from.
 	Raw json.RawMessage
 }
@@ -1343,6 +1349,8 @@ func (e *Endpoint) UnmarshalJSON(data []byte) error {
 		SharedWith:        o.teams("sharedWith"),
 		FromTeams:         o.teams("fromTeams"),
 		Favorite:          o.boolean("favorite"),
+		TurnedOff:         o.boolean("turnedOff"),
+		TurnedOffAt:       o.millis("turnedOffAt"),
 		Raw:               bytes.Clone(data),
 	}
 	if e.FromTeams == nil {
@@ -1418,11 +1426,14 @@ func (e Endpoint) MarshalJSON() ([]byte, error) {
 		SharedWith        []TeamShare    `json:"sharedWith,omitempty"`
 		FromTeams         []TeamShare    `json:"fromTeams,omitempty"`
 		Favorite          bool           `json:"favorite,omitempty"`
+		TurnedOff         bool           `json:"turnedOff,omitempty"`
+		TurnedOffAt       *int64         `json:"turnedOffAt,omitempty"`
 	}{
 		e.ID, e.Slug, e.Name, e.URL, e.EmailAddress, millisOf(e.CreatedAt), e.IsEphemeral, millisOf(e.ExpiresAt),
 		e.NotificationURL, e.MockResponse, e.ResponseRules, e.SigningProvider, e.HasSigningSecret,
 		e.ShowEmailExtracts, e.Site, e.EmailFields, e.RetentionDays, e.RetentionCapDays, e.DeleteAfterDelivery,
 		e.Layouts, e.LayoutsCap, e.AgentRepo, e.ForwardEnabled, e.ForwardURL, e.SharedWith, e.FromTeams, e.Favorite,
+		e.TurnedOff, millisOf(e.TurnedOffAt),
 	})
 }
 

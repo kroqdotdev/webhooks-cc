@@ -44,6 +44,15 @@ pub struct Endpoint {
     /// rather than printed as a guess.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub favorite: Option<bool>,
+    /// Turned off by webhooks.cc (after a report of abuse or an account
+    /// suspension): it captures and delivers nothing until staff turn it
+    /// back on.
+    #[serde(
+        rename = "turnedOff",
+        default,
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub turned_off: bool,
 }
 
 impl Endpoint {
@@ -1005,6 +1014,7 @@ mod tests {
             from_teams: Vec::new(),
             email_address: None,
             favorite,
+            turned_off: false,
         };
         let mut list = vec![
             ep("alpha", Some(false)),

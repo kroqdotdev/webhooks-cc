@@ -204,6 +204,20 @@ def test_endpoint_favorite_is_read_where_the_api_sends_it() -> None:
     assert Endpoint.from_dict({"id": "e1", "slug": "acme", "favorite": "yes"}).favorite is None
 
 
+def test_endpoint_reads_whether_it_was_turned_off() -> None:
+    off = Endpoint.from_dict(
+        {"id": "e1", "slug": "acme", "createdAt": 1, "turnedOff": True, "turnedOffAt": 5}
+    )
+    assert off.turned_off is True
+    assert off.turned_off_at == 5
+    on = Endpoint.from_dict(
+        {"id": "e2", "slug": "team", "createdAt": 2, "turnedOff": False, "turnedOffAt": None}
+    )
+    assert on.turned_off is False
+    assert on.turned_off_at is None
+    assert Endpoint.from_dict({"id": "e3", "slug": "old", "createdAt": 3}).turned_off is False
+
+
 def test_favorite_and_unfavorite_call_the_favorite_route() -> None:
     calls: list[tuple[str, str, bytes]] = []
 

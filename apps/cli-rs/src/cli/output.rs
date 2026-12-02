@@ -221,7 +221,10 @@ const LIST_COLUMN_MAX: usize = 32;
 fn endpoint_table_lines(endpoints: &[Endpoint], webhook_url: &str) -> Vec<String> {
     let mut rows = vec![header_row(&["", "SLUG", "NAME", "TEAM", "URL"], &[])];
     for ep in endpoints {
-        let name = sanitize_line(ep.name.as_deref().unwrap_or("-"));
+        let mut name = sanitize_line(ep.name.as_deref().unwrap_or("-"));
+        if ep.turned_off {
+            name = format!("{name} (turned off)");
+        }
         let slug = sanitize_line(&ep.slug);
         let url = format!("{}/w/{}", webhook_url, slug);
         let team = if let Some(ref from) = ep.from_team {
@@ -579,7 +582,7 @@ mod tests {
         let endpoints: Vec<Endpoint> = serde_json::from_str(
             r#"[
                 {"id":"1","slug":"acme-orders","name":"Orders","favorite":true},
-                {"id":"2","slug":"acme-refunds","favorite":false},
+                {"id":"2","slug":"acme-refunds","favorite":false,"turnedOff":true},
                 {"id":"3","slug":"acme-new"}
             ]"#,
         )
@@ -600,6 +603,8 @@ mod tests {
         assert_eq!(column(&lines[0], "URL"), url_at, "{lines:#?}");
         assert!(lines[1].starts_with("  \u{2605} acme-orders"), "{lines:#?}");
         assert!(lines[2].starts_with("    acme-refunds"), "{lines:#?}");
+        assert!(lines[2].contains("- (turned off)"), "{lines:#?}");
+        assert!(!lines[1].contains("turned off"), "{lines:#?}");
         assert!(lines[3].starts_with("    acme-new"), "{lines:#?}");
         assert!(lines[1].ends_with("https://go.example.test/w/acme-orders"));
     }

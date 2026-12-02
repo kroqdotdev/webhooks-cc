@@ -2468,7 +2468,7 @@ export function registerTools(
 
   server.tool(
     "get_endpoint",
-    "Get details for a specific webhook endpoint by slug.",
+    "Get details for a specific webhook endpoint by slug. turnedOff: true means webhooks.cc turned it off (after a report of abuse or a suspension): it captures and delivers nothing, and only support@webhooks.cc can turn it back on.",
     getEndpointShape,
     withErrorHandling(async ({ slug }) => {
       const endpoint = await client.endpoints.get(slug);

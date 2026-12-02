@@ -167,6 +167,14 @@ pub async fn get(client: &ApiClient, slug: &str, json: bool) -> Result<()> {
 
     let url = client.webhook_url_for(&endpoint.slug);
     crate::outln!("{}", bold(&endpoint.slug));
+    if endpoint.turned_off {
+        crate::outln!(
+            "  {}",
+            red(
+                "Turned off by webhooks.cc: it captures and delivers nothing. If it is yours, write to support@webhooks.cc."
+            )
+        );
+    }
     crate::outln!("  {} {}", dim("URL:"), url);
     if let Some(ref address) = endpoint.email_address {
         crate::outln!("  {} {}", dim("Email:"), address);

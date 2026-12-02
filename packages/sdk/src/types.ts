@@ -61,6 +61,13 @@ export interface Endpoint {
   site?: EndpointSite;
   /** Whether you marked it as one of your favourites (your own choice; present on list and get) */
   favorite?: boolean;
+  /**
+   * Turned off by webhooks.cc (after a report of abuse or an account
+   * suspension): it captures and delivers nothing until staff turn it back on
+   */
+  turnedOff?: boolean;
+  /** Unix timestamp (ms) when it was turned off; null while it is on */
+  turnedOffAt?: number | null;
   /** Named fields picked out of every email (owner only): `fields` in its JSON */
   emailFields?: EmailField[];
   /** Days requests are kept; null keeps them as long as the plan does (owner only) */

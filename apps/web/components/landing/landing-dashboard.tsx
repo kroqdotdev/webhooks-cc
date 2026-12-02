@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import { useCopyWithFeedback } from "@/hooks/use-copy-with-feedback";
 import { getWebhookUrl } from "@/lib/constants";
+import { TurnedOffNotice } from "@/components/dashboard/turned-off-notice";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { OAuthSignInButtons } from "@/components/auth/oauth-signin-buttons";
 import { SupabaseAuthProvider, useAuth } from "@/components/providers/supabase-auth-provider";
@@ -595,6 +596,8 @@ function LandingDashboardInner() {
             </span>
           </div>
         </div>
+
+        {endpoint?.turnedOff && <TurnedOffNotice />}
 
         {/* Registration push: appears once the first webhook lands */}
         {hasRequests && !upgradeDismissed ? (

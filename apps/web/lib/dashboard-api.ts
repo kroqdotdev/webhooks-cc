@@ -83,6 +83,10 @@ export interface DashboardEndpoint {
   layoutsCap?: number;
   /** The caller's own favourite (migration 00079); set on reads. */
   favorite?: boolean;
+  /** Turned off by webhooks.cc: it captures and delivers nothing (migration 00114). */
+  turnedOff?: boolean;
+  /** When it was turned off; null while it is on. */
+  turnedOffAt?: number | null;
 }
 
 /**

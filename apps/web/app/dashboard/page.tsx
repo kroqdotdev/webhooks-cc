@@ -11,6 +11,7 @@ import Link from "next/link";
 import { useAuth } from "@/components/providers/supabase-auth-provider";
 import { cn } from "@/lib/utils";
 import { EndpointBar, type EndpointTab } from "@/components/dashboard/endpoint-bar";
+import { TurnedOffNotice } from "@/components/dashboard/turned-off-notice";
 import {
   EndpointSettingsPanel,
   type SettingsSection,
@@ -2167,6 +2168,8 @@ export default function DashboardPage() {
           onListed={loadEndpoints}
         />
       )}
+
+      {currentEndpoint.turnedOff && <TurnedOffNotice />}
 
       <EndpointBar
         name={currentEndpoint.name || currentEndpoint.slug}

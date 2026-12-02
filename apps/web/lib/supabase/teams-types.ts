@@ -110,6 +110,10 @@ export interface SharedEndpoint {
   deleteAfterDelivery: boolean;
   /** The GitHub repository fix prompts open in; only the owner changes it. */
   agentRepo: string | null;
+  /** Turned off by webhooks.cc: it captures and delivers nothing. */
+  turnedOff: boolean;
+  /** When it was turned off; null while it is on. */
+  turnedOffAt: number | null;
 }
 
 /** One endpoint shared with a team, as the team page lists it. */

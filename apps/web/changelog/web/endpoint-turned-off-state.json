@@ -1,0 +1,7 @@
+{
+  "title": "Turned-off endpoints say so",
+  "items": [
+    "Endpoints carry `turnedOff` and `turnedOffAt` in the API, the OpenAPI description and the TypeScript, Python and Go SDKs, so a client can tell an endpoint webhooks.cc turned off from one that simply receives nothing",
+    "The dashboard shows a notice on a turned-off endpoint, to its owner and to team members, and `whk list` and `whk get` say so too"
+  ]
+}

@@ -298,7 +298,7 @@ export async function getSharedEndpointsForUser(userId: string): Promise<SharedE
   const { data: endpointsData, error: endpointsError } = await admin
     .from("endpoints")
     .select(
-      "id, user_id, slug, name, mock_response, is_ephemeral, created_at, show_email_extracts, site, delete_after_delivery, agent_repo, endpoint_destinations(enabled, legacy_role, secret_encrypted)"
+      "id, user_id, slug, name, mock_response, is_ephemeral, created_at, show_email_extracts, site, delete_after_delivery, agent_repo, disabled_at, endpoint_destinations(enabled, legacy_role, secret_encrypted)"
     )
     .in("id", endpointIds)
     .neq("user_id", userId);
@@ -318,6 +318,7 @@ export async function getSharedEndpointsForUser(userId: string): Promise<SharedE
     site: string;
     delete_after_delivery: boolean | null;
     agent_repo: string | null;
+    disabled_at: string | null;
     endpoint_destinations:
       { enabled: boolean; legacy_role: string | null; secret_encrypted: string | null }[] | null;
   };
@@ -363,6 +364,8 @@ export async function getSharedEndpointsForUser(userId: string): Promise<SharedE
       // repository they open in (members may read it, not change it).
       deleteAfterDelivery: ep.delete_after_delivery === true,
       agentRepo: ep.agent_repo ?? null,
+      turnedOff: ep.disabled_at !== null,
+      turnedOffAt: ep.disabled_at ? parseMillis(ep.disabled_at) : null,
     });
   }
 
@@ -476,8 +479,7 @@ export async function listTeamEndpoints(
 // ---------------------------------------------------------------------------
 
 /** What a route answers when asked to send from an endpoint staff turned off. */
-export const TURNED_OFF_ERROR =
-  "This endpoint was turned off by webhooks.cc, so it captures and delivers nothing. If it is yours, write to support@webhooks.cc.";
+export { TURNED_OFF_ERROR } from "@/lib/turned-off";
 
 /**
  * Whether staff turned an endpoint off (migration 00114). For routes that

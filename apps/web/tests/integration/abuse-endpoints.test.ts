@@ -12,6 +12,7 @@ import {
 } from "@/lib/abuse/reports";
 import { startReportReview, startViewSession, viewRequest, viewRequests } from "@/lib/ops/view";
 import { createRequestShare, getSharedRequest } from "@/lib/supabase/request-shares";
+import { getEndpointBySlugForUser, listEndpointsForUser } from "@/lib/supabase/endpoints";
 
 /**
  * Migration 00114: turned-off endpoints refuse captures and settle what they
@@ -177,6 +178,34 @@ describe("a turned-off endpoint", () => {
     });
     expect(back).toBe(true);
     expect((await captureHttp(endpoint.slug)).status).toBe("ok");
+  });
+});
+
+describe("an endpoint's turned-off state", () => {
+  it("is read with the endpoint, with when it was turned off", async () => {
+    const endpoint = await createEndpoint(ownerId, "state");
+    const before = await getEndpointBySlugForUser(ownerId, endpoint.slug);
+    expect(before).toMatchObject({ turnedOff: false, turnedOffAt: null });
+
+    const { error } = await admin.rpc("ops_set_endpoint_disabled", {
+      p_endpoint_id: endpoint.id,
+      p_disabled: true,
+    });
+    if (error) throw error;
+    const { disabled_at } = await endpointState(endpoint.id);
+    const off = await getEndpointBySlugForUser(ownerId, endpoint.slug);
+    expect(off).toMatchObject({ turnedOff: true, turnedOffAt: Date.parse(disabled_at!) });
+    const listed = (await listEndpointsForUser(ownerId)).find((item) => item.id === endpoint.id);
+    expect(listed).toMatchObject({ turnedOff: true });
+
+    await admin.rpc("ops_set_endpoint_disabled", {
+      p_endpoint_id: endpoint.id,
+      p_disabled: false,
+    });
+    expect(await getEndpointBySlugForUser(ownerId, endpoint.slug)).toMatchObject({
+      turnedOff: false,
+      turnedOffAt: null,
+    });
   });
 });
 
