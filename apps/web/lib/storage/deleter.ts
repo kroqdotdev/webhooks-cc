@@ -15,6 +15,13 @@ import { deletePrefix, isObjectStorageConfigured } from "./object-store";
 const POLL_MS = 15_000;
 const BATCH = 50;
 const LEASE_SECONDS = 300;
+/**
+ * Object storage answers the odd 503 or drops a connection, and a failed
+ * prefix comes back by itself when its lease runs out. Only a prefix that
+ * failed this many claims in a row (about ten minutes) is reported; earlier
+ * failures are log lines.
+ */
+export const REPORT_AFTER_ATTEMPTS = 3;
 
 const globalForDeleter = globalThis as unknown as {
   __storageDeleter?: ReturnType<typeof setInterval>;
@@ -33,21 +40,39 @@ export async function deleteQueuedObjects(limit = BATCH): Promise<number> {
 
   const done: number[] = [];
   let failures = 0;
+  let persistent = 0;
+  let maxAttempts = 0;
+  let lastError: unknown;
+  let persistentError: unknown;
   await Promise.all(
     claims.map(async (claim) => {
       try {
         await deletePrefix(claim.prefix);
         done.push(claim.id);
-      } catch {
+      } catch (error) {
         failures++;
+        lastError = error;
+        maxAttempts = Math.max(maxAttempts, claim.attempts);
+        if (claim.attempts >= REPORT_AFTER_ATTEMPTS) {
+          persistent++;
+          persistentError = error;
+        }
       }
     })
   );
-  if (failures > 0) {
-    reportError("[storage] deleting stored objects failed", undefined, {
+  if (persistent > 0) {
+    reportError("[storage] deleting stored objects failed", persistentError, {
       failed: failures,
+      persistent,
       claimed: claims.length,
+      attempts: maxAttempts,
     });
+  } else if (failures > 0) {
+    console.warn(
+      "[storage] deleting stored objects failed; they are tried again when the lease ends",
+      { failed: failures, claimed: claims.length, attempts: maxAttempts },
+      describeError(lastError)
+    );
   }
   if (done.length > 0) {
     const { error: completeError } = await admin.rpc("complete_storage_deletions", {
@@ -56,6 +81,12 @@ export async function deleteQueuedObjects(limit = BATCH): Promise<number> {
     if (completeError) throw completeError;
   }
   return done.length;
+}
+
+function describeError(error: unknown): string {
+  if (!(error instanceof Error)) return String(error);
+  const cause = error.cause instanceof Error ? `: ${error.cause.message}` : "";
+  return `${error.message}${cause}`;
 }
 
 export function startStorageDeleter(): void {
