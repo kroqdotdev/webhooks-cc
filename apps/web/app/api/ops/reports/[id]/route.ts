@@ -10,8 +10,11 @@ import {
   endpointReportForOps,
   endpointReportRow,
   EVIDENCE_BATCH,
+  actionStands,
   keepEndpointEvidence,
   keepEvidence,
+  leftUp as resolvedWithoutAction,
+  markActed,
   setEvidenceHold,
 } from "@/lib/abuse/reports";
 import { auditUserAction } from "@/lib/audit";
@@ -105,7 +108,7 @@ export async function POST(request: Request, { params }: Params) {
       return opsJson({ ok: true, message, report: detail });
     };
     // Resolved without action: its evidence went with the decision.
-    const leftUp = report.status === "resolved" && (report.outcome ?? "").startsWith("kept");
+    const leftUp = resolvedWithoutAction(report);
 
     if (action === "turn_off" || action === "delete_endpoint" || action === "suspend") {
       if (body.confirm !== true) return opsJson({ error: "Confirm the action." }, { status: 400 });
@@ -128,6 +131,7 @@ export async function POST(request: Request, { params }: Params) {
         if (!report.user_id)
           return opsJson({ error: "No account is behind this endpoint." }, { status: 400 });
         if (report.endpoint_id) name = await endpointName(report.endpoint_id);
+        await markActed(report.id);
         const result = await setAccountSuspended(report.user_id, true);
         done = "suspended";
         message =
@@ -149,6 +153,7 @@ export async function POST(request: Request, { params }: Params) {
           return opsJson({ error: "The endpoint is gone already." }, { status: 409 });
         name = await endpointName(report.endpoint_id);
         if (action === "turn_off") {
+          await markActed(report.id);
           if (!(await setEndpointTurnedOff(report.endpoint_id, true)))
             return opsJson({ error: "The endpoint is off already." }, { status: 409 });
           done = "turned_off";
@@ -163,6 +168,7 @@ export async function POST(request: Request, { params }: Params) {
         } else {
           const endpointId = report.endpoint_id;
           let deleted: boolean;
+          await markActed(report.id);
           try {
             deleted = await deleteEndpointForAbuse(endpointId);
           } catch (error) {
@@ -218,8 +224,10 @@ export async function POST(request: Request, { params }: Params) {
         .select("disabled_reason")
         .eq("id", report.endpoint_id)
         .maybeSingle();
-      if (nowError) throw nowError;
-      const held = now?.disabled_reason === "suspended";
+      // It is on (or held by a suspension) already: a failed reread must not
+      // keep that from the audit.
+      if (nowError) reportError("[ops] rereading a turned-on endpoint failed", nowError);
+      const held = nowError ? null : now?.disabled_reason === "suspended";
       await auditUserAction(request, auth.userId, {
         action: "ops.endpoint_turned_on",
         status: 200,
@@ -262,6 +270,14 @@ export async function POST(request: Request, { params }: Params) {
       const note = typeof body.note === "string" ? body.note.trim() : "";
       if (note.length < 3 || note.length > 180)
         return opsJson({ error: "Say what you did, in a few words." }, { status: 400 });
+      if (outcome === "kept" && (await actionStands(report)))
+        return opsJson(
+          {
+            error:
+              "What you did about this report still stands: resolve it as taken down, or undo it first.",
+          },
+          { status: 409 }
+        );
       const resolved = await resolveReport({ id, staffId: auth.userId, outcome, note });
       if (!resolved) return opsJson({ error: "It was resolved already." }, { status: 409 });
       await tellDecision(resolved);

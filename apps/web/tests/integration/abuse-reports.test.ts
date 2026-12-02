@@ -353,6 +353,22 @@ describe("the operations center's endpoint reports", () => {
     expect(read.status).toBe(200);
   });
 
+  it("refuse to resolve as left up while what was done stands", async () => {
+    const owner = await createUser();
+    const endpoint = await createEndpoint(owner.id);
+    await capture(endpoint.slug);
+    const id = await recordReport(endpoint.slug, null);
+    await act(id, { action: "keep_endpoint_evidence", confirm: true });
+    expect((await act(id, { action: "turn_off", confirm: true, facts: FACTS })).status).toBe(200);
+    const refused = await act(id, { action: "resolve", outcome: "kept", note: "Misclick" });
+    expect(refused.status).toBe(409);
+    expect((await act(id, { action: "turn_on", confirm: true })).status).toBe(200);
+    // Undone: it may be left up now, and keeps its evidence, since it was acted on.
+    const resolved = await act(id, { action: "resolve", outcome: "kept", note: "Contested" });
+    expect(resolved.status).toBe(200);
+    expect((resolved.body.report as { evidence: unknown[] }).evidence).toHaveLength(1);
+  });
+
   it("keep nothing for a report resolved without action", async () => {
     const owner = await createUser();
     const endpoint = await createEndpoint(owner.id);

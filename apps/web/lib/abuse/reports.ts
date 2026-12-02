@@ -1,4 +1,5 @@
 import { publicEnv } from "@/lib/env";
+import { reportError } from "@/lib/observability";
 import { reviewAllowed } from "@/lib/ops/view";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { inChunks } from "@/lib/supabase/in-chunks";
@@ -326,6 +327,69 @@ async function logReview(
   if (error) throw error;
 }
 
+/**
+ * Logs what was already done (evidence kept or released): a failure is
+ * reported rather than thrown, so the route still audits it.
+ */
+async function logDone(
+  report: Pick<ReportRow, "id" | "user_id">,
+  staffId: string,
+  action: "evidence_kept" | "evidence_released",
+  targetId: string | null
+): Promise<void> {
+  try {
+    await logReview(report, staffId, action, targetId);
+  } catch (error) {
+    reportError("[ops] logging a review step failed", error);
+  }
+}
+
+/** Whether a report was resolved without action: nothing is kept for it. */
+export function leftUp(report: Pick<ReportRow, "status" | "outcome" | "acted_at">): boolean {
+  return (
+    report.status === "resolved" && (report.outcome ?? "").startsWith("kept") && !report.acted_at
+  );
+}
+
+/**
+ * Records that staff act on a report, before they do: its evidence is then
+ * kept whatever it is resolved as, and the report while what it led to
+ * stands.
+ */
+export async function markActed(reportId: string): Promise<void> {
+  const { error } = await createAdminClient()
+    .from("abuse_reports")
+    .update({ acted_at: new Date().toISOString() })
+    .eq("id", reportId)
+    .is("acted_at", null);
+  if (error) throw error;
+}
+
+/**
+ * Whether what was done about a report still stands: its endpoint deleted
+ * or off after a report, or its account suspended.
+ */
+export async function actionStands(report: ReportRow): Promise<boolean> {
+  if (!report.acted_at) return false;
+  if (!report.endpoint_id) return true;
+  const admin = createAdminClient();
+  const { data: endpoint, error } = await admin
+    .from("endpoints")
+    .select("disabled_reason")
+    .eq("id", report.endpoint_id)
+    .maybeSingle();
+  if (error) throw error;
+  if (!endpoint || endpoint.disabled_reason === "abuse") return true;
+  if (!report.user_id) return false;
+  const { data: user, error: userError } = await admin
+    .from("users")
+    .select("suspended_at")
+    .eq("id", report.user_id)
+    .maybeSingle();
+  if (userError) throw userError;
+  return !!user?.suspended_at;
+}
+
 /** At most this many requests are kept in one go. */
 export const EVIDENCE_BATCH = 200;
 
@@ -347,7 +411,7 @@ export async function keepEvidence(
   if (error) throw error;
   const kept = data ?? 0;
   if (kept > 0) {
-    await logReview(
+    await logDone(
       report,
       staffId,
       "evidence_kept",
@@ -384,7 +448,7 @@ export async function keepEndpointEvidence(report: ReportRow, staffId: string): 
   });
   if (error) throw error;
   const kept = data ?? 0;
-  if (kept > 0) await logReview(report, staffId, "evidence_kept", `${kept} latest, unread`);
+  if (kept > 0) await logDone(report, staffId, "evidence_kept", `${kept} latest, unread`);
   return kept;
 }
 
@@ -465,6 +529,17 @@ export async function setEvidenceHold(
     .select("id");
   if (error) throw error;
   const changed = (data ?? []).length;
-  if (changed > 0 && !hold) await logReview(report, staffId, "evidence_released", null);
+  if (changed > 0 && !hold) {
+    // Released on a report resolved without action: nothing keeps it now.
+    if (leftUp(report)) {
+      const { error: deleteError } = await createAdminClient()
+        .from("abuse_evidence")
+        .delete()
+        .eq("report_id", report.id)
+        .eq("legal_hold", false);
+      if (deleteError) throw deleteError;
+    }
+    await logDone(report, staffId, "evidence_released", null);
+  }
   return changed;
 }

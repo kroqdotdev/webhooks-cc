@@ -330,6 +330,9 @@ function ReportDetail({ id, onChanged }: { id: string; onChanged: () => Promise<
       return true;
     } catch (error) {
       n.fail(error);
+      // A failure can follow a step that was done (a delete that turned the
+      // endpoint off first): show the report as it is now.
+      await load();
       return false;
     } finally {
       setBusy(false);
@@ -610,7 +613,7 @@ function ReportDetail({ id, onChanged }: { id: string; onChanged: () => Promise<
               onClick={() =>
                 setConfirming({
                   title: "Resolve as left up?",
-                  body: "The report closes and no further action can be taken on it. A reporter who left an email is told we found no reason to take it down. Evidence kept for it is deleted now, unless it is held for the police or a court.",
+                  body: "The report closes and no further action can be taken on it. A reporter who left an email is told we found no reason to take it down. Evidence kept for it is deleted now, unless it is held for the police or a court or you acted on the report. While what you did stands, resolve it as taken down instead.",
                   button: "Resolve",
                   destructive: false,
                   facts: false,

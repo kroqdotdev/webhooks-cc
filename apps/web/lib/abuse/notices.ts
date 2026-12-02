@@ -77,8 +77,9 @@ export function statementText(input: {
       `When: ${input.decidedAt.toISOString().slice(0, 10)}\n\n` +
       `Why: ${input.facts.trim()}\n\n` +
       `The rule: ${term[0].toUpperCase()}${term.slice(1)} (${input.origin}/terms).\n\n` +
-      `How we decided: ${found} A person at webhooks.cc reviewed the report and what the endpoint ` +
-      `received, as our privacy policy allows (${input.origin}/privacy), and made this decision. ` +
+      `How we decided: ${found} A person at webhooks.cc reviewed the report, and where the ` +
+      `decision needed it what the endpoint received, as our privacy policy allows ` +
+      `(${input.origin}/privacy), and made this decision. ` +
       `No automated system decided it.\n\n` +
       `How to contest it: reply to this email and say why you think the decision is wrong. A person ` +
       `at webhooks.cc will look at it again and answer you. You may also take the matter to the ` +
