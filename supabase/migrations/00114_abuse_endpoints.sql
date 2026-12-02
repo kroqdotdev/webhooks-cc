@@ -228,7 +228,8 @@ grant select, insert, update, delete on table public.abuse_evidence to service_r
 
 -- Turns an endpoint off (settling what it still had to deliver) or back on.
 -- Turning on only undoes the same reason: an endpoint staff turned off after
--- a report stays off when its account's suspension ends. Whether it changed.
+-- a report stays off when its account's suspension ends, including one off
+-- for the suspension when the report's turning off came. Whether it changed.
 create or replace function public.ops_set_endpoint_disabled(
   p_endpoint_id uuid,
   p_disabled    boolean,
@@ -243,9 +244,12 @@ begin
     raise exception 'invalid reason: %', p_reason using errcode = '22023';
   end if;
   if p_disabled then
+    -- Off for a suspension and then turned off after a report: the report's
+    -- reason wins, so lifting the suspension leaves it off.
     update public.endpoints
-       set disabled_at = now(), disabled_reason = p_reason
-     where id = p_endpoint_id and disabled_at is null;
+       set disabled_at = coalesce(disabled_at, now()), disabled_reason = p_reason
+     where id = p_endpoint_id
+       and (disabled_at is null or (p_reason = 'abuse' and disabled_reason = 'suspended'));
     if not found then
       return false;
     end if;
@@ -912,4 +916,22 @@ select cron.schedule(
   '47 4 * * *',
   $$delete from public.abuse_evidence e
      where e.expires_at < now() and not e.legal_hold$$
+);
+
+-- 00091's report cleanup, now keeping a report while evidence kept for it
+-- remains (a legal hold can outlast the report's year), so staff can still
+-- find, read and release that evidence from the report.
+select cron.unschedule(jobid) from cron.job where jobname = 'tunnel-reports-cleanup';
+select cron.schedule(
+  'tunnel-reports-cleanup',
+  '41 4 * * *',
+  $$update public.abuse_reports r
+       set reporter_name = null, reporter_email = null
+     where (r.reporter_name is not null or r.reporter_email is not null)
+       and r.status = 'resolved'
+       and r.resolved_at < now() - interval '90 days';
+    delete from public.abuse_reports r
+     where r.status = 'resolved'
+       and r.created_at < now() - interval '365 days'
+       and not exists (select 1 from public.abuse_evidence e where e.report_id = r.id)$$
 );
