@@ -1,0 +1,8 @@
+{
+  "title": "Anyone can report an endpoint or a mail address for abuse",
+  "items": [
+    "The report form at /report takes an endpoint's capture URL, an address at mailhooks.cc or an address at a domain that receives its mail through webhooks.cc, as well as shared previews",
+    "A new reason, stolen data, is offered for endpoints that collect passwords or other data taken from people",
+    "The terms, the privacy policy, security.txt and the support docs point to the form"
+  ]
+}

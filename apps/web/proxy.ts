@@ -71,7 +71,7 @@ function shouldNoIndexPath(pathname: string): boolean {
     "/mcp",
     // Staff only. Never listed in robots.txt or the sitemap, which would advertise it.
     "/ops",
-    // The form for reporting a shared preview: reached from previews, not searches.
+    // The abuse report form: reached from previews and security.txt, not searches.
     "/report",
     // Where Polar sends a person after paying a checkout link.
     "/checkout",

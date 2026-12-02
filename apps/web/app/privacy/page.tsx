@@ -141,9 +141,9 @@ export default function PrivacyPage() {
               browser&apos;s user agent and referrer, and which share and account served it. We use
               it to look into reports of abuse, such as phishing. For the request list you see, our
               servers keep a share&apos;s last 50 requests in memory, with a number per visitor
-              instead of their address. Anyone who reports a preview through our report form gives
-              us the report and, if they choose, their name and email; anyone who reports an
-              endpoint or an account by email gives us the report and their email address.
+              instead of their address. Anyone who reports a preview or an endpoint through our
+              report form gives us the report and, if they choose, their name and email; anyone who
+              reports one by email gives us the report and their email address.
             </p>
             <p>
               <span className="font-bold text-foreground">Live tunnels.</span> With{" "}
@@ -489,11 +489,11 @@ export default function PrivacyPage() {
             </p>
             <p>
               <span className="font-bold text-foreground">Abuse reports:</span> When you report a
-              preview through our report form, we keep the report and, if you give them, your name
-              and email. We delete your name and email 90 days after we close the report, and the
-              report itself a year after it was made. When you report an endpoint or an account by
-              email, we keep your email for as long as we need to handle the report and delete it
-              within a year.
+              preview or an endpoint through our report form, or by email, we keep the report and,
+              if you give them, your name and email. We delete your name and email 90 days after we
+              close the report, and the report itself a year after it was made, or once the evidence
+              kept with it is deleted, whichever is later. The email you sent us is deleted within a
+              year.
             </p>
             <p>
               <span className="font-bold text-foreground">Evidence of abuse:</span> When we act on a

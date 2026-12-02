@@ -5,7 +5,8 @@ import { createClient } from "@supabase/supabase-js";
  * Reports about capture endpoints in the operations center (/api/ops/reports,
  * migration 00114): recording one from an email, the queue, turning off,
  * suspending, undoing, evidence and resolving, with the owner's statement of
- * reasons and the reporter's decision by email. Staff sign-in (a session that
+ * reasons and the reporter's decision by email; and the public form
+ * (/api/report) taking endpoints, which needs no sharing. Staff sign-in (a session that
  * passed two-factor) is stood in for: the routes admit the user id in
  * x-test-staff, and everything after that is real. Sharing is off here, as
  * endpoint reports must work without it.
@@ -145,6 +146,7 @@ beforeAll(async () => {
     report: await import("@/app/api/ops/reports/[id]/route"),
     evidence: await import("@/app/api/ops/reports/[id]/evidence/[evidenceId]/route"),
     views: await import("@/app/api/ops/view-sessions/route"),
+    form: await import("@/app/api/report/route"),
   } as unknown as Record<string, Route>;
   staffId = (await createUser()).id;
   const { error } = await admin.from("staff").insert({ user_id: staffId });
@@ -393,5 +395,106 @@ describe("the operations center's endpoint reports", () => {
     const released = await act(id, { action: "hold_evidence", hold: false });
     expect(released.body.message).toContain("evidence deleted");
     expect((released.body.report as { evidence: unknown[] }).evidence).toEqual([]);
+  });
+});
+
+let formIp = 0;
+async function formReport(body: Record<string, unknown>) {
+  formIp += 1;
+  const res = await routes.form.POST!(
+    new Request("http://localhost/api/report", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "cf-connecting-ip": `198.51.100.${100 + formIp}`,
+      },
+      body: JSON.stringify(body),
+    }),
+    { params: Promise.resolve({}) }
+  );
+  return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+}
+
+describe("the public report form, about endpoints", () => {
+  const form = (url: string, email: string) => ({
+    url,
+    kind: "stolen_data",
+    details: "A userscript posts players' logins here.",
+    name: "Ada Reporter",
+    email,
+    agree: true,
+  });
+
+  it("takes an endpoint's URL and tells the reporter only the checked address", async () => {
+    const owner = await createUser();
+    const endpoint = await createEndpoint(owner.id);
+    const reporter = `form-${counter}-${ts}@webhooks-test.local`;
+    const url = `${captureOrigin}/w/${endpoint.slug}/collect?game=acme`;
+    const sent = await formReport(form(url, reporter));
+    expect(sent.status, JSON.stringify(sent.body)).toBe(200);
+    expect(sent.body).toEqual({ ok: true, receiptTo: reporter });
+
+    const { data: row } = await admin
+      .from("abuse_reports")
+      .select("*")
+      .eq("endpoint_id", endpoint.id)
+      .single();
+    expect(row).toMatchObject({
+      source: "form",
+      kind: "stolen_data",
+      target: "endpoint",
+      slug: endpoint.slug,
+      user_id: owner.id,
+      name: null,
+      url,
+      reporter_email: reporter,
+    });
+    const receipt = lastMessage(reporter);
+    expect(receipt?.subject).toBe("We got your report");
+    expect(receipt?.text).toContain(`${captureOrigin}/w/${endpoint.slug}.`);
+    expect(receipt?.text).not.toContain("/collect");
+    expect(receipt?.text).toContain("the service the endpoint runs on");
+
+    const { serverEnv } = await import("@/lib/env");
+    const alert = lastMessage(serverEnv().SUPPORT_ALERT_EMAIL);
+    expect(alert?.text).toContain(`/ops/reports?report=${row!.id}`);
+    expect(alert?.text).not.toContain("userscript");
+  });
+
+  it("takes an address the endpoint receives mail at", async () => {
+    const owner = await createUser();
+    const endpoint = await createEndpoint(owner.id);
+    const { serverEnv } = await import("@/lib/env");
+    const sent = await formReport(
+      form(`${endpoint.slug}+inbox@${serverEnv().EMAIL_CAPTURE_DOMAIN}`, "")
+    );
+    // Name and email are required for everything but child sexual abuse.
+    expect(sent.status).toBe(400);
+    const named = await formReport(
+      form(
+        `${endpoint.slug}+inbox@${serverEnv().EMAIL_CAPTURE_DOMAIN}`,
+        `mail-${ts}@webhooks-test.local`
+      )
+    );
+    expect(named.status, JSON.stringify(named.body)).toBe(200);
+    const { data: row } = await admin
+      .from("abuse_reports")
+      .select("target, endpoint_id")
+      .eq("endpoint_id", endpoint.id)
+      .single();
+    expect(row).toEqual({ target: "endpoint", endpoint_id: endpoint.id });
+  });
+
+  it("refuses what is not ours and endpoints that do not exist", async () => {
+    const outside = await formReport(form("https://example.com/w/acme", "a@webhooks-test.local"));
+    expect(outside.status).toBe(400);
+    expect(outside.body.error).toMatch(/isn't an address webhooks.cc serves/);
+    // Without sharing, previews are not offered as something to report.
+    expect(outside.body.error).not.toMatch(/preview/);
+    const missing = await formReport(
+      form(`${captureOrigin}/w/nobody-has-this-${ts}`, "a@webhooks-test.local")
+    );
+    expect(missing.status).toBe(400);
+    expect(missing.body.error).toMatch(/No endpoint has that address/);
   });
 });
