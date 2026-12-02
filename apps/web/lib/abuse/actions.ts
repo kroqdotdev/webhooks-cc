@@ -95,7 +95,9 @@ export async function setEndpointTurnedOff(endpointId: string, off: boolean): Pr
 export class EndpointDeleteError extends Error {
   constructor(
     readonly cause: unknown,
-    readonly turnedOff: boolean
+    readonly turnedOff: boolean,
+    /** Whether its captured requests were deleted before it failed. */
+    readonly requestsDeleted: boolean
   ) {
     super("Deleting the endpoint failed after it was turned off.");
     this.name = "EndpointDeleteError";
@@ -117,12 +119,14 @@ export async function deleteEndpointForAbuse(
   // Off first, so nothing is captured or sent while the rows go.
   const turnedOff = await setEndpointTurnedOff(endpointId, true);
   let data: { id: string } | null;
+  let requestsDeleted = false;
   try {
     const { error: requestsError } = await admin
       .from("requests")
       .delete()
       .eq("endpoint_id", endpointId);
     if (requestsError) throw requestsError;
+    requestsDeleted = true;
     const deleted = await admin
       .from("endpoints")
       .delete()
@@ -132,7 +136,7 @@ export async function deleteEndpointForAbuse(
     if (deleted.error) throw deleted.error;
     data = deleted.data;
   } catch (error) {
-    throw new EndpointDeleteError(error, turnedOff);
+    throw new EndpointDeleteError(error, turnedOff, requestsDeleted);
   }
   // A live tunnel of the endpoint loses its access with it (never throws).
   if (data && tunnelConfig()) await closeRunsWithoutAccess();

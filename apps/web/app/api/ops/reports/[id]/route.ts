@@ -170,7 +170,19 @@ export async function POST(request: Request, { params }: Params) {
           } catch (error) {
             if (!(error instanceof EndpointDeleteError)) throw error;
             reportError("[ops] deleting a reported endpoint failed", error.cause);
-            // It stays off: record that now; the statement goes with the delete.
+            // The failed delete is recorded, with whether its captures went.
+            await auditUserAction(request, auth.userId, {
+              action: "ops.endpoint_deleted",
+              status: 502,
+              targetId: endpointId,
+              targetUserId: report.user_id,
+              metadata: {
+                reportId: report.id,
+                slug: report.slug,
+                requestsDeleted: error.requestsDeleted,
+              },
+            });
+            // It stays off: record that too; the statement goes with the delete.
             if (error.turnedOff) {
               await auditUserAction(request, auth.userId, {
                 action: "ops.endpoint_turned_off",
