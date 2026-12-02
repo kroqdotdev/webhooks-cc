@@ -38,10 +38,11 @@ export function PolicyUpdateNotice() {
     <div className="bg-card border border-primary px-4 py-3">
       <div className="flex items-start gap-3">
         <FileText className="h-5 w-5 text-primary flex-shrink-0 mt-0.5" aria-hidden />
-        <p className="flex-1 text-sm font-medium">
+        <p className="flex-1 text-sm max-md:text-xs font-medium">
           <span className="font-bold">Updated:</span> our terms and privacy policy now say how we
-          handle reports of abuse. When an endpoint is reported, the person handling the report may
-          read what it captured. Support still reads your data only when you allow it on a ticket.{" "}
+          handle reports of abuse. If an endpoint is reported, or our checks flag it, the person
+          handling it may read what your endpoints captured without asking you first. For support,
+          we still read your data only when you allow it on a ticket.{" "}
           <Link
             href={POLICY_NOTICE.href}
             className="underline font-medium text-foreground hover:opacity-80 whitespace-nowrap"

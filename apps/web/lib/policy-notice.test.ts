@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { POLICY_NOTICE, policyNoticeActive } from "./policy-notice";
 
@@ -12,7 +14,10 @@ describe("policyNoticeActive", () => {
     expect(policyNoticeActive(Date.parse("2027-03-01T00:00:00Z"))).toBe(false);
   });
 
-  it("links to the section that changed", () => {
-    expect(POLICY_NOTICE.href).toBe("/privacy#webhook-contents");
+  it("links to a section the privacy policy still has", () => {
+    const [path, anchor] = POLICY_NOTICE.href.split("#");
+    expect(path).toBe("/privacy");
+    const page = readFileSync(join(__dirname, "../app/privacy/page.tsx"), "utf8");
+    expect(page).toContain(`id="${anchor}"`);
   });
 });
