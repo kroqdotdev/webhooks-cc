@@ -6,6 +6,7 @@ import { EndpointSwitcher } from "@/components/dashboard/endpoint-switcher";
 import { DashboardEndpointsProvider } from "@/components/dashboard/endpoints-provider";
 import { NewEndpointDialog } from "@/components/dashboard/new-endpoint-dialog";
 import { DashboardAnnouncement } from "@/components/dashboard/teams-callout";
+import { PolicyUpdateNotice } from "@/components/dashboard/policy-update-notice";
 import { QuotaBanner } from "@/components/dashboard/quota-banner";
 import { SiteProvider } from "@/components/providers/site-provider";
 import { Toaster } from "@/components/ui/toaster";
@@ -44,6 +45,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
               <NewEndpointDialog />
             </SiteHeader>
             <QuotaBanner />
+            <PolicyUpdateNotice />
             <DashboardAnnouncement />
             <main aria-label="Dashboard" className="flex-1 flex flex-col min-h-0 overflow-hidden">
               {children}
