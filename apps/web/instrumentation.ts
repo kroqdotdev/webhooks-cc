@@ -85,6 +85,11 @@ export async function register() {
     const { startReputationChecker } = await import("./lib/tunnels/reputation");
     startReputationChecker();
 
+    // Reports of abuse nobody decides: closed after 90 days, a daily digest
+    // to staff of those open longer than 7 (lib/abuse/stale.ts).
+    const { startStaleReports } = await import("./lib/abuse/stale");
+    startStaleReports();
+
     // Support ticket emails (lib/support/notifications.ts) and the ops
     // overview's daily rollups (lib/ops/metrics.ts).
     const { startSupportNotifier } = await import("./lib/support/notifications");

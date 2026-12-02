@@ -494,16 +494,18 @@ export default function PrivacyPage() {
               if you give them, your name and email. We delete your name and email 90 days after we
               close the report, and the report itself a year after it was made, or once the evidence
               kept with it is deleted and nothing it led to (an endpoint turned off, an account
-              suspended) is still in force, whichever is later. The email you sent us is deleted
-              within a year.
+              suspended) is still in force, whichever is later. A report we have not decided 90 days
+              after it was made is closed then, and if you left an email we tell you. The email you
+              sent us is deleted within a year.
             </p>
             <p>
               <span className="font-bold text-foreground">Evidence of abuse:</span> While we look
               into a report of abuse, we may keep the captured requests that show it, for up to a
               year after our decision, or for as long as the police or a court needs them after
               that, even if the endpoint or the account is deleted. When we decide that no action is
-              needed and have taken none, we delete them then, unless the police or a court needs
-              them. The rest of what the endpoint captured is deleted on its usual schedule.
+              needed and have taken none, or close a report after 90 days without a decision and had
+              taken none, we delete them then, unless the police or a court needs them. The rest of
+              what the endpoint captured is deleted on its usual schedule.
             </p>
             <p>
               <span className="font-bold text-foreground">Account data:</span> Your account,

@@ -498,3 +498,112 @@ describe("the public report form, about endpoints", () => {
     expect(missing.body.error).toMatch(/No endpoint has that address/);
   });
 });
+
+describe("reports nobody decides (migration 00115)", () => {
+  const backdate = (id: string, days: number) =>
+    admin
+      .from("abuse_reports")
+      .update({ created_at: new Date(Date.now() - days * 86_400_000).toISOString() })
+      .eq("id", id);
+
+  it("close after 90 days as left up, deleting unheld evidence and telling the reporter", async () => {
+    const { closeStaleReports } = await import("@/lib/abuse/stale");
+    const owner = await createUser();
+    const endpoint = await createEndpoint(owner.id);
+    await capture(endpoint.slug);
+    const reporter = `reporter-stale-${ts}@webhooks-test.local`;
+    const id = await recordReport(endpoint.slug, reporter);
+    await act(id, { action: "keep_endpoint_evidence", confirm: true });
+    const held = await recordReport(endpoint.slug, null);
+    await act(held, { action: "keep_endpoint_evidence", confirm: true });
+    await act(held, { action: "hold_evidence", hold: true });
+    const young = await recordReport(endpoint.slug, null);
+    await backdate(id, 91);
+    await backdate(held, 91);
+    await backdate(young, 89);
+
+    expect(await closeStaleReports()).toBeGreaterThanOrEqual(2);
+
+    const { data: rows } = await admin
+      .from("abuse_reports")
+      .select("id, status, outcome, resolved_by, resolved_at")
+      .in("id", [id, held, young]);
+    const byId = new Map((rows ?? []).map((r) => [r.id, r]));
+    expect(byId.get(id)).toMatchObject({
+      status: "resolved",
+      outcome: "kept: closed after 90 days without a decision",
+      resolved_by: null,
+    });
+    expect(byId.get(held)?.status).toBe("resolved");
+    expect(byId.get(young)?.status).toBe("open");
+
+    const { data: evidence } = await admin
+      .from("abuse_evidence")
+      .select("report_id, legal_hold")
+      .in("report_id", [id, held]);
+    expect(evidence).toEqual([{ report_id: held, legal_hold: true }]);
+
+    const mail = lastMessage(reporter);
+    expect(mail?.text).toContain("We closed your report of");
+    expect(mail?.text).toContain("without a decision");
+  });
+
+  it("close a report acted on as taken down while the action stands", async () => {
+    const { closeStaleReports } = await import("@/lib/abuse/stale");
+    const owner = await createUser();
+    const endpoint = await createEndpoint(owner.id);
+    await capture(endpoint.slug);
+    const reporter = `reporter-acted-${ts}@webhooks-test.local`;
+    const id = await recordReport(endpoint.slug, reporter);
+    await act(id, { action: "keep_endpoint_evidence", confirm: true });
+    expect((await act(id, { action: "turn_off", confirm: true, facts: FACTS })).status).toBe(200);
+    await backdate(id, 91);
+
+    await closeStaleReports();
+
+    const { data: row } = await admin
+      .from("abuse_reports")
+      .select("status, outcome, resolved_at")
+      .eq("id", id)
+      .single();
+    expect(row).toMatchObject({
+      status: "resolved",
+      outcome: "removed: closed after 90 days without a decision",
+    });
+    const { data: evidence } = await admin
+      .from("abuse_evidence")
+      .select("expires_at")
+      .eq("report_id", id);
+    expect(evidence).toHaveLength(1);
+    expect(evidence![0].expires_at).not.toBeNull();
+    expect(lastMessage(reporter)?.text).toContain("took it down");
+  });
+
+  it("send staff one digest a day of reports open longer than 7 days", async () => {
+    const { sendStaleDigest } = await import("@/lib/abuse/stale");
+    const { serverEnv } = await import("@/lib/env");
+    const { utcDay } = await import("@/lib/ops/metrics");
+    const owner = await createUser();
+    const endpoint = await createEndpoint(owner.id);
+    const id = await recordReport(endpoint.slug, null);
+    // Older than what other suites leave open, so it is among the listed.
+    await backdate(id, 85);
+    const now = new Date();
+    now.setUTCHours(12);
+    await admin
+      .from("ops_daily_runs")
+      .delete()
+      .eq("job", "abuse-reports-digest")
+      .eq("day", utcDay(now));
+
+    expect(await sendStaleDigest(now)).toBe(true);
+    const mail = lastMessage(serverEnv().SUPPORT_ALERT_EMAIL);
+    expect(mail?.subject).toMatch(/waited more than 7 days/);
+    expect(mail?.text).toContain(`/ops/reports?report=${id}`);
+    expect(await sendStaleDigest(now)).toBe(false);
+
+    const early = new Date(now);
+    early.setUTCHours(5);
+    expect(await sendStaleDigest(early)).toBe(false);
+  });
+});
