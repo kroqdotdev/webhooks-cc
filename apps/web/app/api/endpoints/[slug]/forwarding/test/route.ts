@@ -10,6 +10,7 @@ import {
   primaryDestination,
 } from "@/lib/supabase/destinations";
 import { reportError } from "@/lib/observability";
+import { isTurnedOff, TURNED_OFF_ERROR } from "@/lib/supabase/teams-endpoints";
 
 /**
  * Sends one delivery to the primary destination (what the endpoint's old
@@ -43,6 +44,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ slu
   try {
     const endpoint = await ownedEndpoint(auth.userId, slug);
     if (!endpoint) return reply({ error: "Endpoint not found" }, 404);
+    if (await isTurnedOff(endpoint.id)) return reply({ error: TURNED_OFF_ERROR }, 409);
     const destination = primaryDestination(await listDestinations(endpoint.id));
     if (!destination) return reply({ error: "Save a forwarding URL first." }, 400);
     const picked = await pickRequest(endpoint, {

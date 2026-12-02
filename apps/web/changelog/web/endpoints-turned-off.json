@@ -1,0 +1,8 @@
+{
+  "title": "Endpoints and accounts can be turned off after a report of abuse",
+  "items": [
+    "An endpoint turned off after a report of abuse refuses webhooks with 410 Gone and an explanation, and refuses email for good with 550 5.2.1",
+    "Its destinations stop at once: deliveries still waiting are settled as skipped, and redeliveries are refused",
+    "A suspended account's API keys, agent tokens and sign-in sessions are refused, and its endpoints are turned off until the suspension ends"
+  ]
+}

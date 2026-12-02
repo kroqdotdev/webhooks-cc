@@ -167,7 +167,7 @@ export async function validateApiKeyWithMetadata(
   // Owned key: keep the existing users.plan join + null-on-missing-plan behavior.
   const { data: userRow, error: userError } = await admin
     .from("users")
-    .select("plan")
+    .select("plan, suspended_at")
     .eq("id", keyRow.user_id)
     .maybeSingle();
 
@@ -175,7 +175,8 @@ export async function validateApiKeyWithMetadata(
     throw userError;
   }
 
-  if (!userRow || !isUserPlan(userRow.plan)) {
+  // A suspended account's keys and agent tokens are refused (migration 00114).
+  if (!userRow || !isUserPlan(userRow.plan) || userRow.suspended_at) {
     return null;
   }
 

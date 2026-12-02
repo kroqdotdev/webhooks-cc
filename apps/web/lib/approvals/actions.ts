@@ -16,6 +16,7 @@ import {
 import { parseDisplayName, updateDisplayName } from "@/lib/supabase/profile";
 import { getRequestByIdForUser } from "@/lib/supabase/requests";
 import { createRequestShare } from "@/lib/supabase/request-shares";
+import { TURNED_OFF_ERROR } from "@/lib/supabase/teams-endpoints";
 import { SHARE_EXPIRY_DAYS, type ShareExpiryDays } from "@/lib/request-share";
 import { TeamBillingError } from "@/lib/supabase/team-billing";
 import { createInvite, deleteTeam, listTeamsForUser } from "@/lib/supabase/teams";
@@ -279,6 +280,7 @@ const SHARE_REFUSALS = {
   not_found: { status: 404, message: "Request not found" },
   email: { status: 400, message: "Emails cannot be shared" },
   not_owner: { status: 403, message: "Only the endpoint's owner can share its requests" },
+  turned_off: { status: 409, message: TURNED_OFF_ERROR },
   limit: {
     status: 409,
     message: "The account has as many live share links as it may. Revoke some first.",
@@ -307,12 +309,15 @@ const createShareLink: ActionSpec<ShareParams> = {
     // after the owner was asked (createRequestShare checks again).
     const { data: endpoint, error } = await createAdminClient()
       .from("endpoints")
-      .select("user_id, slug, name")
+      .select("user_id, slug, name, disabled_at")
       .eq("id", request.endpointId)
       .maybeSingle();
     if (error) throw error;
     if (!endpoint || endpoint.user_id !== userId) {
       return { ok: false, error: SHARE_REFUSALS.not_owner.message, status: 403 };
+    }
+    if (endpoint.disabled_at) {
+      return { ok: false, error: SHARE_REFUSALS.turned_off.message, status: 409 };
     }
     return {
       ok: true,

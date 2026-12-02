@@ -249,6 +249,7 @@ pub async fn check(State(state): State<AppState>, headers: HeaderMap, body: Byte
         Some("ok") => ("ok", "check_ok"),
         Some("unknown") => ("unknown", "check_unknown"),
         Some("expired") => ("expired", "check_expired"),
+        Some("disabled") => ("disabled", "check_disabled"),
         Some("guest") => ("guest", "check_guest"),
         Some("over_quota") => ("over_quota", "check_over_quota"),
         other => {
@@ -751,6 +752,10 @@ async fn capture_for_slug(
         "expired" => {
             metrics::mail_ingest("expired");
             ("expired", None)
+        }
+        "disabled" => {
+            metrics::mail_ingest("disabled");
+            ("disabled", None)
         }
         "not_allowed" => {
             metrics::mail_ingest("guest");

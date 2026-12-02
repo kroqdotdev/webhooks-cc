@@ -3,7 +3,7 @@ import { authenticateRequestRequireUser } from "@/lib/api-auth";
 import { parseJsonBody } from "@/lib/request-validation";
 import { applyRateLimitHeaders, checkRateLimitWithInfo } from "@/lib/rate-limit";
 import { MAX_REPLAY, replayRequests, requestsInRange } from "@/lib/replay";
-import { resolveEndpointAccess } from "@/lib/supabase/teams-endpoints";
+import { resolveEndpointAccess, TURNED_OFF_ERROR } from "@/lib/supabase/teams-endpoints";
 import { reportError } from "@/lib/observability";
 
 /**
@@ -49,6 +49,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ slu
 
   const access = await resolveEndpointAccess(auth.userId, slug);
   if (!access?.isOwner) return reply({ error: "Endpoint not found" }, 404);
+  if (access.turnedOff) return reply({ error: TURNED_OFF_ERROR }, 409);
 
   try {
     const { ids, nextSince, appliedUntil } = await requestsInRange(access.endpointId, {

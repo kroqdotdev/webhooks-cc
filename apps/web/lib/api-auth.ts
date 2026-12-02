@@ -61,12 +61,18 @@ async function validateSupabaseSessionWithPlan(
 
   const { data: userRow, error: userError } = await admin
     .from("users")
-    .select("plan")
+    .select("plan, suspended_at")
     .eq("id", user.id)
-    .maybeSingle<{ plan: UserPlan }>();
+    .maybeSingle<{ plan: UserPlan; suspended_at: string | null }>();
 
   if (userError) {
     throw userError;
+  }
+
+  // GoTrue's ban stops new sign-ins and refreshes; a token issued before the
+  // suspension is refused here (migration 00114).
+  if (userRow?.suspended_at) {
+    return null;
   }
 
   return {

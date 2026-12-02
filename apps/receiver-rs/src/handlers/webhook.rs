@@ -1105,6 +1105,11 @@ async fn handle_webhook_inner(
                     )
                         .into_response()
                 }
+                "disabled" => {
+                    state.answers.forget(&slug);
+                    metrics::capture_result("disabled");
+                    disabled_response()
+                }
                 "quota_exceeded" => {
                     metrics::capture_result("quota_exceeded");
                     if let Some(suppressed) = quota_log_throttle().check(&slug, Instant::now()) {
@@ -1128,6 +1133,21 @@ async fn handle_webhook_inner(
         // permanent ones fail open with 200 but are logged and counted.
         Err(e) => capture_failure_response(&slug, &e),
     }
+}
+
+/// The 410 a sender gets from an endpoint staff turned off (after a report,
+/// or with its account suspended). Gone for good from the sender's side: the
+/// endpoint captures nothing more, so a retry would only repeat this.
+fn disabled_response() -> Response {
+    (
+        StatusCode::GONE,
+        axum::Json(serde_json::json!({
+            "error": "disabled",
+            "message": "This endpoint was turned off by webhooks.cc and no longer captures \
+                        requests.",
+        })),
+    )
+        .into_response()
 }
 
 /// How long a sender is asked to wait when nothing will free a request: a
@@ -1217,6 +1237,19 @@ mod tests {
             .headers()
             .get("retry-after")
             .and_then(|v| v.to_str().ok())
+    }
+
+    #[tokio::test]
+    async fn a_turned_off_endpoint_is_gone_and_says_why() {
+        let response = disabled_response();
+        assert_eq!(response.status(), StatusCode::GONE);
+        assert_eq!(retry_after(&response), None);
+        let body = quota_body(response).await;
+        assert_eq!(body["error"], "disabled");
+        let message = body["message"].as_str().unwrap();
+        assert!(message.contains("turned off"), "{message}");
+        assert!(!message.contains("  "), "{message}");
+        assert!(message.is_ascii());
     }
 
     #[tokio::test]

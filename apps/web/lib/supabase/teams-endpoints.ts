@@ -475,6 +475,25 @@ export async function listTeamEndpoints(
 // resolveEndpointAccess
 // ---------------------------------------------------------------------------
 
+/** What a route answers when asked to send from an endpoint staff turned off. */
+export const TURNED_OFF_ERROR =
+  "This endpoint was turned off by webhooks.cc, so it captures and delivers nothing. If it is yours, write to support@webhooks.cc.";
+
+/**
+ * Whether staff turned an endpoint off (migration 00114). For routes that
+ * send a captured request somewhere without the forwarding queue, which the
+ * worker would otherwise stop.
+ */
+export async function isTurnedOff(endpointId: string): Promise<boolean> {
+  const { data, error } = await createAdminClient()
+    .from("endpoints")
+    .select("disabled_at")
+    .eq("id", endpointId)
+    .maybeSingle();
+  if (error) throw error;
+  return !!data?.disabled_at;
+}
+
 export async function resolveEndpointAccess(
   userId: string,
   slug: string
@@ -484,13 +503,15 @@ export async function resolveEndpointAccess(
   isOwner: boolean;
   /** The endpoint's own retention when shorter than its plan's, else null. */
   retentionDays: number | null;
+  /** Staff turned it off (migration 00114): it captures and delivers nothing. */
+  turnedOff: boolean;
 } | null> {
   const admin = createAdminClient();
 
   // Look up endpoint by slug
   const { data: endpoint, error: endpointError } = await admin
     .from("endpoints")
-    .select("id, user_id, retention_days")
+    .select("id, user_id, retention_days, disabled_at")
     .eq("slug", slug.toLowerCase())
     .maybeSingle();
 
@@ -506,6 +527,7 @@ export async function resolveEndpointAccess(
       ownerId,
       isOwner: true,
       retentionDays: endpoint.retention_days ?? null,
+      turnedOff: endpoint.disabled_at !== null,
     };
   }
 
@@ -542,6 +564,7 @@ export async function resolveEndpointAccess(
     ownerId,
     isOwner: false,
     retentionDays: endpoint.retention_days ?? null,
+    turnedOff: endpoint.disabled_at !== null,
   };
 }
 

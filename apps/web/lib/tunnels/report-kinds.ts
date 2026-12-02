@@ -32,6 +32,12 @@ export const REPORT_KINDS = {
     ask: "It shows someone's personal information without their consent",
   },
   spam: { label: "Spam", ask: "It is spam or a scam" },
+  stolen_data: {
+    label: "Stolen data",
+    ask: "It collects passwords or other data taken from people without their knowledge",
+    // Reported about capture endpoints (migration 00114), not previews.
+    endpointOnly: true,
+  },
   other: { label: "Something else", ask: "Something else" },
 } as const;
 

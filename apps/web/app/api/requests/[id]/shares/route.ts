@@ -5,6 +5,7 @@ import { reportError } from "@/lib/observability";
 import { checkRateLimitByKey } from "@/lib/rate-limit";
 import { MAX_ACTIVE_SHARES, SHARE_EXPIRY_DAYS, type ShareExpiryDays } from "@/lib/request-share";
 import { createRequestShare, listRequestShares } from "@/lib/supabase/request-shares";
+import { TURNED_OFF_ERROR } from "@/lib/supabase/teams-endpoints";
 import { isUuid } from "@/lib/uuid";
 
 // Share links publish a request to anyone holding the link: a session makes
@@ -15,6 +16,7 @@ const SHARE_ERRORS = {
   not_found: { status: 404, body: { error: "not_found", message: "Request not found" } },
   email: { status: 400, body: { error: "Emails cannot be shared" } },
   not_owner: { status: 403, body: { error: "Only the endpoint's owner can share its requests" } },
+  turned_off: { status: 409, body: { error: "turned_off", message: TURNED_OFF_ERROR } },
   limit: {
     status: 409,
     body: { error: `You can have ${MAX_ACTIVE_SHARES} live share links. Revoke some first.` },

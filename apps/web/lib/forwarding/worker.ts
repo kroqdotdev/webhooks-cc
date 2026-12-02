@@ -1247,8 +1247,33 @@ async function claimDeliveries(
   });
   if (error) throw error;
   if (!claims || claims.length === 0) return { claims: [], requests: new Map() };
-  const requests = await getRequestsByIds([...new Set(claims.map((claim) => claim.request_id))]);
-  return { claims, requests: new Map(requests.map((request) => [request.id, request])) };
+  const off = await turnedOffEndpoints([...new Set(claims.map((claim) => claim.endpoint_id))]);
+  const live: Claim[] = [];
+  for (const claim of claims) {
+    if (off.has(claim.endpoint_id)) await skip(claim, TURNED_OFF_REASON);
+    else live.push(claim);
+  }
+  if (live.length === 0) return { claims: [], requests: new Map() };
+  const requests = await getRequestsByIds([...new Set(live.map((claim) => claim.request_id))]);
+  return { claims: live, requests: new Map(requests.map((request) => [request.id, request])) };
+}
+
+/** Why a delivery of a turned-off endpoint was put down (migration 00114). */
+export const TURNED_OFF_REASON = "The endpoint was turned off.";
+
+/**
+ * Which of these endpoints staff turned off. Turning one off settles what it
+ * had queued, but a redelivery, a replay or a parse finishing later can queue
+ * more, and every one of them is claimed here, so nothing leaves it.
+ */
+async function turnedOffEndpoints(endpointIds: string[]): Promise<Set<string>> {
+  const { data, error } = await createAdminClient()
+    .from("endpoints")
+    .select("id")
+    .in("id", endpointIds)
+    .not("disabled_at", "is", null);
+  if (error) throw error;
+  return new Set((data ?? []).map((row) => row.id));
 }
 
 function deliverLogged(claim: Claim, request: RequestRecord | undefined): Promise<void> {

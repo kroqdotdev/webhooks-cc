@@ -89,12 +89,15 @@ export async function getViewSession(
     .maybeSingle();
   if (error) throw error;
   if (!session || session.staff_id !== staffId || session.ended_at) return null;
+  // A report's review is not a ticket's view (migration 00114).
+  if (!session.ticket_id) return null;
+  const ticketId = session.ticket_id;
   if (new Date(session.expires_at).getTime() <= Date.now()) return null;
   const [{ data: ticket }, { data: user }] = await Promise.all([
     admin
       .from("support_tickets")
       .select("number, status, closed_at, access_granted")
-      .eq("id", session.ticket_id)
+      .eq("id", ticketId)
       .maybeSingle(),
     admin.from("users").select("email, name, home_site").eq("id", session.user_id).maybeSingle(),
   ]);
@@ -102,7 +105,7 @@ export async function getViewSession(
   return {
     id: session.id,
     userId: session.user_id,
-    ticketId: session.ticket_id,
+    ticketId,
     ticketNumber: ticket.number,
     expiresAt: session.expires_at,
     account: { email: user.email, name: user.name, homeSite: user.home_site },
