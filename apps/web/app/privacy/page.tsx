@@ -502,8 +502,8 @@ export default function PrivacyPage() {
               into a report of abuse, we may keep the captured requests that show it, for up to a
               year after our decision, or for as long as the police or a court needs them after
               that, even if the endpoint or the account is deleted. When we decide that no action is
-              needed, we delete them then, unless the police or a court needs them. The rest of what
-              the endpoint captured is deleted on its usual schedule.
+              needed and have taken none, we delete them then, unless the police or a court needs
+              them. The rest of what the endpoint captured is deleted on its usual schedule.
             </p>
             <p>
               <span className="font-bold text-foreground">Account data:</span> Your account,
