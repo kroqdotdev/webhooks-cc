@@ -229,7 +229,9 @@ grant select, insert, update, delete on table public.abuse_evidence to service_r
 -- Turns an endpoint off (settling what it still had to deliver) or back on.
 -- Turning on only undoes the same reason: an endpoint staff turned off after
 -- a report stays off when its account's suspension ends, including one off
--- for the suspension when the report's turning off came. Whether it changed.
+-- for the suspension when the report's turning off came. Turning on an
+-- endpoint of a suspended account leaves it off for the suspension instead.
+-- Whether it changed.
 create or replace function public.ops_set_endpoint_disabled(
   p_endpoint_id uuid,
   p_disabled    boolean,
@@ -264,9 +266,17 @@ begin
      where endpoint_id = p_endpoint_id and status = 'pending' and deliver;
     return true;
   end if;
-  update public.endpoints
-     set disabled_at = null, disabled_reason = null
-   where id = p_endpoint_id and disabled_reason = p_reason;
+  -- Back on, unless its account is suspended now: then it stays off with the
+  -- suspension's reason, so lifting the suspension is what turns it on.
+  update public.endpoints e
+     set disabled_at = case when u.suspended_at is null then null else e.disabled_at end,
+         disabled_reason = case when u.suspended_at is null then null else 'suspended' end
+    from (select ep.id, us.suspended_at
+            from public.endpoints ep
+            left join public.users us on us.id = ep.user_id
+           where ep.id = p_endpoint_id) u
+   where e.id = u.id and e.disabled_reason = p_reason
+     and not (p_reason = 'suspended' and u.suspended_at is not null);
   return found;
 end;
 $$;
@@ -352,6 +362,7 @@ as $$
 declare
   v_report public.abuse_reports%rowtype;
   v_count  integer;
+  v_hold   boolean;
 begin
   select * into v_report from public.abuse_reports where id = p_report_id;
   if not found or v_report.user_id is null then
@@ -360,16 +371,20 @@ begin
   if coalesce(array_length(p_request_ids, 1), 0) > 200 then
     raise exception 'at most 200 requests at a time' using errcode = '22023';
   end if;
+  -- A hold on the report's evidence covers what is kept after it.
+  v_hold := exists (select 1 from public.abuse_evidence
+                     where report_id = v_report.id and legal_hold);
   insert into public.abuse_evidence (
     report_id, report_kind, request_id, endpoint_id, endpoint_slug, user_id,
     kind, method, path, headers, body, body_raw, query_raw, content_type, ip, size,
-    email, received_at, kept_by, expires_at
+    email, received_at, kept_by, expires_at, legal_hold
   )
   select v_report.id, v_report.kind, r.id, e.id, e.slug, e.user_id,
          r.kind, r.method, r.path, r.headers, r.body, r.body_raw, r.query_raw,
          r.content_type, r.ip, r.size, r.email, r.received_at, p_staff_id,
          case when v_report.status = 'resolved'
-              then coalesce(v_report.resolved_at, now()) + interval '365 days' end
+              then coalesce(v_report.resolved_at, now()) + interval '365 days' end,
+         v_hold
     from public.requests r
     join public.endpoints e on e.id = r.endpoint_id
    where r.id = any(p_request_ids)
@@ -382,6 +397,61 @@ $$;
 
 revoke all on function public.ops_keep_evidence(uuid, uuid[], uuid) from public, anon, authenticated;
 grant execute on function public.ops_keep_evidence(uuid, uuid[], uuid) to service_role;
+
+-- Copies the reported endpoint's latest captured requests (at most 200)
+-- into the report's evidence without anyone reading them: for child sexual
+-- abuse, where staff do not open the review, and for an endpoint with no
+-- account behind it, which has no review. How many were copied.
+create or replace function public.ops_keep_endpoint_evidence(
+  p_report_id uuid,
+  p_staff_id  uuid,
+  p_limit     integer default 200
+)
+returns integer
+language plpgsql
+security definer set search_path = ''
+as $$
+declare
+  v_report public.abuse_reports%rowtype;
+  v_count  integer;
+  v_hold   boolean;
+begin
+  select * into v_report from public.abuse_reports where id = p_report_id;
+  if not found or v_report.target <> 'endpoint' or v_report.endpoint_id is null then
+    return 0;
+  end if;
+  if p_limit is null or p_limit < 1 or p_limit > 200 then
+    raise exception 'between 1 and 200 requests at a time' using errcode = '22023';
+  end if;
+  v_hold := exists (select 1 from public.abuse_evidence
+                     where report_id = v_report.id and legal_hold);
+  insert into public.abuse_evidence (
+    report_id, report_kind, request_id, endpoint_id, endpoint_slug, user_id,
+    kind, method, path, headers, body, body_raw, query_raw, content_type, ip, size,
+    email, received_at, kept_by, expires_at, legal_hold
+  )
+  select v_report.id, v_report.kind, r.id, e.id, e.slug, e.user_id,
+         r.kind, r.method, r.path, r.headers, r.body, r.body_raw, r.query_raw,
+         r.content_type, r.ip, r.size, r.email, r.received_at, p_staff_id,
+         case when v_report.status = 'resolved'
+              then coalesce(v_report.resolved_at, now()) + interval '365 days' end,
+         v_hold
+    from public.endpoints e
+    cross join lateral (
+      select * from public.requests q
+       where q.endpoint_id = e.id
+       order by q.received_at desc
+       limit p_limit
+    ) r
+   where e.id = v_report.endpoint_id
+  on conflict (report_id, request_id) do nothing;
+  get diagnostics v_count = row_count;
+  return v_count;
+end;
+$$;
+
+revoke all on function public.ops_keep_endpoint_evidence(uuid, uuid, integer) from public, anon, authenticated;
+grant execute on function public.ops_keep_endpoint_evidence(uuid, uuid, integer) to service_role;
 
 -- A decision starts the evidence's year.
 create or replace function public.abuse_reports_evidence_expiry()

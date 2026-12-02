@@ -479,6 +479,21 @@ export async function listTeamEndpoints(
 export const TURNED_OFF_ERROR =
   "This endpoint was turned off by webhooks.cc, so it captures and delivers nothing. Its owner was told why by email.";
 
+/**
+ * Whether staff turned an endpoint off (migration 00114). For routes that
+ * send a captured request somewhere without the forwarding queue, which the
+ * worker would otherwise stop.
+ */
+export async function isTurnedOff(endpointId: string): Promise<boolean> {
+  const { data, error } = await createAdminClient()
+    .from("endpoints")
+    .select("disabled_at")
+    .eq("id", endpointId)
+    .maybeSingle();
+  if (error) throw error;
+  return !!data?.disabled_at;
+}
+
 export async function resolveEndpointAccess(
   userId: string,
   slug: string

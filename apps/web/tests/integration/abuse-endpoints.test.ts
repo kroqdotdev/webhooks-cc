@@ -209,6 +209,27 @@ describe("a suspended account", () => {
     expect((await validateApiKeyWithMetadata(key))?.userId).toBe(ownerId);
   });
 
+  it("keeps an endpoint off while its account is suspended, whatever is turned on", async () => {
+    const endpoint = await createEndpoint(ownerId, "held");
+    await admin.rpc("ops_set_endpoint_disabled", {
+      p_endpoint_id: endpoint.id,
+      p_disabled: true,
+      p_reason: "abuse",
+    });
+    await admin.rpc("ops_set_account_suspended", { p_user_id: ownerId, p_suspended: true });
+    // Turned back on after the report, it stays off for the suspension.
+    const { data: changed } = await admin.rpc("ops_set_endpoint_disabled", {
+      p_endpoint_id: endpoint.id,
+      p_disabled: false,
+      p_reason: "abuse",
+    });
+    expect(changed).toBe(true);
+    expect(await endpointState(endpoint.id)).toMatchObject({ disabled_reason: "suspended" });
+    expect((await captureHttp(endpoint.slug)).status).toBe("disabled");
+    await admin.rpc("ops_set_account_suspended", { p_user_id: ownerId, p_suspended: false });
+    expect(await endpointState(endpoint.id)).toMatchObject({ disabled_at: null });
+  });
+
   it("is never a staff account", async () => {
     const { data } = await admin.rpc("ops_set_account_suspended", {
       p_user_id: staffId,
@@ -288,5 +309,48 @@ describe("evidence", () => {
       .single();
     const year = Date.parse(after!.expires_at!) - Date.parse(resolvedAt);
     expect(Math.round(year / 86_400_000)).toBe(365);
+  });
+
+  it("keeps an endpoint's latest requests unread, and a hold covers what comes later", async () => {
+    const endpoint = await createEndpoint(ownerId, "unread");
+    const first = await captureHttp(endpoint.slug);
+    const { data: report, error } = await admin
+      .from("abuse_reports")
+      .insert({
+        source: "form",
+        kind: "csam",
+        target: "endpoint",
+        url: `https://go.example/w/${endpoint.slug}`,
+        slug: endpoint.slug,
+        endpoint_id: endpoint.id,
+        user_id: null,
+        details: "",
+      })
+      .select("id")
+      .single();
+    if (error) throw error;
+    reportIds.push(report.id);
+
+    const { data: kept } = await admin.rpc("ops_keep_endpoint_evidence", {
+      p_report_id: report.id,
+      p_staff_id: staffId,
+    });
+    expect(kept).toBe(1);
+    await admin.from("abuse_evidence").update({ legal_hold: true }).eq("report_id", report.id);
+    const second = await captureHttp(endpoint.slug);
+    const { data: again } = await admin.rpc("ops_keep_endpoint_evidence", {
+      p_report_id: report.id,
+      p_staff_id: staffId,
+    });
+    expect(again).toBe(1);
+    const { data: rows } = await admin
+      .from("abuse_evidence")
+      .select("request_id, legal_hold")
+      .eq("report_id", report.id)
+      .order("received_at");
+    expect(rows).toEqual([
+      { request_id: first.request_id, legal_hold: true },
+      { request_id: second.request_id, legal_hold: true },
+    ]);
   });
 });

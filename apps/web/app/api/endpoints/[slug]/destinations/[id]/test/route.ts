@@ -12,6 +12,7 @@ import {
 } from "@/lib/supabase/destinations";
 import { reportError } from "@/lib/observability";
 import { isUuid } from "@/lib/uuid";
+import { isTurnedOff, TURNED_OFF_ERROR } from "@/lib/supabase/teams-endpoints";
 import { storedFileDropConfig } from "@/lib/drops/config";
 import { DropError, dropsOffered } from "@/lib/drops/connect";
 import { testDropTarget } from "@/lib/drops/target";
@@ -53,6 +54,7 @@ export async function POST(request: Request, { params }: Params) {
     const endpoint = await ownedEndpoint(auth.userId, slug);
     const destination = endpoint ? await getDestination(endpoint.id, id) : null;
     if (!endpoint || !destination) return reply({ error: "Destination not found" }, 404);
+    if (await isTurnedOff(endpoint.id)) return reply({ error: TURNED_OFF_ERROR }, 409);
     if (destination.format === "sheets") {
       // A test would post to the spreadsheet's web address; rows come from captures.
       return reply(

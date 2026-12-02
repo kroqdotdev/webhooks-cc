@@ -3009,6 +3009,10 @@ export interface Database {
         Args: { p_report_id: string; p_request_ids: string[]; p_staff_id: string };
         Returns: number;
       };
+      ops_keep_endpoint_evidence: {
+        Args: { p_report_id: string; p_staff_id: string; p_limit?: number };
+        Returns: number;
+      };
       support_claim_notifications: {
         Args: { p_limit: number };
         Returns: Database["public"]["Tables"]["support_notifications"]["Row"][];
