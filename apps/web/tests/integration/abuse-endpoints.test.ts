@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createClient } from "@supabase/supabase-js";
 import { randomBytes } from "node:crypto";
 import { hashApiKey, validateApiKeyWithMetadata } from "@/lib/supabase/api-keys";
+import { createRequestShare, getSharedRequest } from "@/lib/supabase/request-shares";
 
 /**
  * Migration 00114: turned-off endpoints refuse captures and settle what they
@@ -166,6 +167,43 @@ describe("a turned-off endpoint", () => {
     });
     expect(back).toBe(true);
     expect((await captureHttp(endpoint.slug)).status).toBe("ok");
+  });
+});
+
+describe("share links of a turned-off endpoint", () => {
+  it("show nothing and are not made while it is off, and show again when it is on", async () => {
+    const endpoint = await createEndpoint(ownerId, "shared");
+    const captured = await captureHttp(endpoint.slug);
+    const made = await createRequestShare({
+      userId: ownerId,
+      requestId: captured.request_id!,
+      expiresInDays: 7,
+      hideSensitive: true,
+    });
+    if (!made.ok) throw new Error(`share not made: ${made.error}`);
+    expect(await getSharedRequest(made.share.token)).not.toBeNull();
+
+    const { error } = await admin.rpc("ops_set_endpoint_disabled", {
+      p_endpoint_id: endpoint.id,
+      p_disabled: true,
+    });
+    if (error) throw error;
+    expect(await getSharedRequest(made.share.token)).toBeNull();
+    expect(
+      await createRequestShare({
+        userId: ownerId,
+        requestId: captured.request_id!,
+        expiresInDays: 7,
+        hideSensitive: true,
+      })
+    ).toEqual({ ok: false, error: "turned_off" });
+
+    await admin.rpc("ops_set_endpoint_disabled", {
+      p_endpoint_id: endpoint.id,
+      p_disabled: false,
+    });
+    expect(await getSharedRequest(made.share.token)).not.toBeNull();
+    await admin.from("request_shares").delete().eq("endpoint_id", endpoint.id);
   });
 });
 
@@ -352,5 +390,64 @@ describe("evidence", () => {
       { request_id: first.request_id, legal_hold: true },
       { request_id: second.request_id, legal_hold: true },
     ]);
+  });
+
+  it("is deleted when the report is resolved without action, unless it is held", async () => {
+    const endpoint = await createEndpoint(ownerId, "leftup");
+    const first = await captureHttp(endpoint.slug);
+    const reportFor = async () => {
+      const { data, error } = await admin
+        .from("abuse_reports")
+        .insert({
+          source: "email",
+          kind: "spam",
+          target: "endpoint",
+          url: `https://go.example/w/${endpoint.slug}`,
+          slug: endpoint.slug,
+          endpoint_id: endpoint.id,
+          user_id: ownerId,
+          details: "Sends spam, says the reporter.",
+        })
+        .select("id")
+        .single();
+      if (error) throw error;
+      reportIds.push(data.id);
+      return data.id as string;
+    };
+    const keep = (reportId: string) =>
+      admin.rpc("ops_keep_evidence", {
+        p_report_id: reportId,
+        p_request_ids: [first.request_id!],
+        p_staff_id: staffId,
+      });
+    const resolveKept = (reportId: string) =>
+      admin
+        .from("abuse_reports")
+        .update({
+          status: "resolved",
+          outcome: "kept: nothing wrong",
+          resolved_at: new Date().toISOString(),
+        })
+        .eq("id", reportId);
+    const count = async (reportId: string) => {
+      const { count } = await admin
+        .from("abuse_evidence")
+        .select("id", { count: "exact", head: true })
+        .eq("report_id", reportId);
+      return count;
+    };
+
+    const plain = await reportFor();
+    expect((await keep(plain)).data).toBe(1);
+    await resolveKept(plain);
+    expect(await count(plain)).toBe(0);
+    // Nothing more is kept for it either.
+    expect((await keep(plain)).data).toBe(0);
+
+    const held = await reportFor();
+    expect((await keep(held)).data).toBe(1);
+    await admin.from("abuse_evidence").update({ legal_hold: true }).eq("report_id", held);
+    await resolveKept(held);
+    expect(await count(held)).toBe(1);
   });
 });

@@ -1144,7 +1144,7 @@ fn disabled_response() -> Response {
         axum::Json(serde_json::json!({
             "error": "disabled",
             "message": "This endpoint was turned off by webhooks.cc and no longer captures \
-                        requests. Its owner was told why by email.",
+                        requests.",
         })),
     )
         .into_response()

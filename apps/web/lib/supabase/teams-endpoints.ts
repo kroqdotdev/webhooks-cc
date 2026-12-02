@@ -477,7 +477,7 @@ export async function listTeamEndpoints(
 
 /** What a route answers when asked to send from an endpoint staff turned off. */
 export const TURNED_OFF_ERROR =
-  "This endpoint was turned off by webhooks.cc, so it captures and delivers nothing. Its owner was told why by email.";
+  "This endpoint was turned off by webhooks.cc, so it captures and delivers nothing. If it is yours, write to support@webhooks.cc.";
 
 /**
  * Whether staff turned an endpoint off (migration 00114). For routes that

@@ -267,7 +267,12 @@ begin
     return true;
   end if;
   -- Back on, unless its account is suspended now: then it stays off with the
-  -- suspension's reason, so lifting the suspension is what turns it on.
+  -- suspension's reason, so lifting the suspension is what turns it on. The
+  -- account's row is locked first, as suspending locks it, so a suspension
+  -- made at the same moment cannot pass over an endpoint this turns on.
+  perform 1 from public.users
+   where id = (select user_id from public.endpoints where id = p_endpoint_id)
+     for share;
   update public.endpoints e
      set disabled_at = case when u.suspended_at is null then null else e.disabled_at end,
          disabled_reason = case when u.suspended_at is null then null else 'suspended' end
@@ -374,6 +379,11 @@ begin
   -- A hold on the report's evidence covers what is kept after it.
   v_hold := exists (select 1 from public.abuse_evidence
                      where report_id = v_report.id and legal_hold);
+  -- A report resolved without action keeps nothing, unless a hold for the
+  -- police or a court covers it.
+  if v_report.status = 'resolved' and coalesce(v_report.outcome, '') like 'kept%' and not v_hold then
+    return 0;
+  end if;
   insert into public.abuse_evidence (
     report_id, report_kind, request_id, endpoint_id, endpoint_slug, user_id,
     kind, method, path, headers, body, body_raw, query_raw, content_type, ip, size,
@@ -425,6 +435,11 @@ begin
   end if;
   v_hold := exists (select 1 from public.abuse_evidence
                      where report_id = v_report.id and legal_hold);
+  -- A report resolved without action keeps nothing, unless a hold for the
+  -- police or a court covers it.
+  if v_report.status = 'resolved' and coalesce(v_report.outcome, '') like 'kept%' and not v_hold then
+    return 0;
+  end if;
   insert into public.abuse_evidence (
     report_id, report_kind, request_id, endpoint_id, endpoint_slug, user_id,
     kind, method, path, headers, body, body_raw, query_raw, content_type, ip, size,
@@ -453,13 +468,18 @@ $$;
 revoke all on function public.ops_keep_endpoint_evidence(uuid, uuid, integer) from public, anon, authenticated;
 grant execute on function public.ops_keep_endpoint_evidence(uuid, uuid, integer) to service_role;
 
--- A decision starts the evidence's year.
+-- A decision starts the evidence's year. A report resolved without action
+-- ("kept": nothing was wrong enough to act on) keeps no evidence: it is
+-- deleted at once, except what a hold for the police or a court covers.
 create or replace function public.abuse_reports_evidence_expiry()
 returns trigger
 language plpgsql
 security definer set search_path = ''
 as $$
 begin
+  if coalesce(new.outcome, '') like 'kept%' then
+    delete from public.abuse_evidence where report_id = new.id and not legal_hold;
+  end if;
   update public.abuse_evidence
      set expires_at = coalesce(new.resolved_at, now()) + interval '365 days'
    where report_id = new.id and expires_at is null;
@@ -990,7 +1010,9 @@ select cron.schedule(
 
 -- 00091's report cleanup, now keeping a report while evidence kept for it
 -- remains (a legal hold can outlast the report's year), so staff can still
--- find, read and release that evidence from the report.
+-- find, read and release that evidence from the report, and while what an
+-- endpoint report led to is still in force (its endpoint off after a report,
+-- its account suspended), since turning on and lifting are done from it.
 select cron.unschedule(jobid) from cron.job where jobname = 'tunnel-reports-cleanup';
 select cron.schedule(
   'tunnel-reports-cleanup',
@@ -1003,5 +1025,10 @@ select cron.schedule(
     delete from public.abuse_reports r
      where r.status = 'resolved'
        and r.created_at < now() - interval '365 days'
-       and not exists (select 1 from public.abuse_evidence e where e.report_id = r.id)$$
+       and not exists (select 1 from public.abuse_evidence e where e.report_id = r.id)
+       and not exists (select 1 from public.endpoints e
+                        where e.id = r.endpoint_id and e.disabled_reason = 'abuse')
+       and not exists (select 1 from public.users u
+                        where r.target = 'endpoint' and u.id = r.user_id
+                          and u.suspended_at is not null)$$
 );

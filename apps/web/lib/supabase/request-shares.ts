@@ -23,7 +23,7 @@ export interface RequestShare {
 
 export type CreateShareResult =
   | { ok: true; share: RequestShare; endpointId: string }
-  | { ok: false; error: "not_found" | "email" | "not_owner" | "limit" };
+  | { ok: false; error: "not_found" | "email" | "not_owner" | "turned_off" | "limit" };
 
 /** 128 random bits, URL-safe: 22 characters. */
 export function generateShareToken(): string {
@@ -50,7 +50,8 @@ function toShare(row: {
  * Publish a request as a snapshot. Only the endpoint's owner may: a team
  * member's link would outlive their membership, out of the owner's sight.
  * Emails are refused: an email holds addresses and message contents a link
- * should not spread.
+ * should not spread. So is a request of an endpoint webhooks.cc turned off
+ * (after a report, or with its account's suspension).
  */
 export async function createRequestShare(input: {
   userId: string;
@@ -65,11 +66,12 @@ export async function createRequestShare(input: {
   const admin = createAdminClient();
   const { data: endpoint, error: endpointError } = await admin
     .from("endpoints")
-    .select("user_id")
+    .select("user_id, disabled_at")
     .eq("id", request.endpointId)
     .maybeSingle();
   if (endpointError) throw endpointError;
   if (!endpoint || endpoint.user_id !== input.userId) return { ok: false, error: "not_owner" };
+  if (endpoint.disabled_at) return { ok: false, error: "turned_off" };
 
   const now = new Date();
   const { count, error: countError } = await admin
@@ -178,18 +180,31 @@ export interface SharedRequest {
   expiresAt: number;
 }
 
-/** The snapshot behind a live link, or null for an unknown, expired or malformed one. */
+/**
+ * The snapshot behind a live link, or null for an unknown, expired or
+ * malformed one, and while its endpoint is turned off: a link to an endpoint
+ * webhooks.cc turned off after a report, or with its account's suspension
+ * (which turns every endpoint of the account off), shows nothing until it is
+ * turned back on.
+ */
 export async function getSharedRequest(token: string): Promise<SharedRequest | null> {
   if (!SHARE_TOKEN_PATTERN.test(token)) return null;
   const admin = createAdminClient();
   const { data, error } = await admin
     .from("request_shares")
-    .select("snapshot, created_at, expires_at")
+    .select("snapshot, created_at, expires_at, endpoint_id")
     .eq("token", token)
     .gt("expires_at", new Date().toISOString())
     .maybeSingle();
   if (error) throw error;
   if (!data) return null;
+  const { data: endpoint, error: endpointError } = await admin
+    .from("endpoints")
+    .select("disabled_at")
+    .eq("id", data.endpoint_id)
+    .maybeSingle();
+  if (endpointError) throw endpointError;
+  if (!endpoint || endpoint.disabled_at) return null;
   const snapshot = parseShareSnapshot(data.snapshot);
   if (!snapshot) return null;
   return {
