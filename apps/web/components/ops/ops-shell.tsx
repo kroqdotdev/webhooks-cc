@@ -23,6 +23,7 @@ const NAV = [
   { href: "/ops/tickets", label: "Tickets", count: "waiting" as const },
   { href: "/ops/accounts", label: "Accounts" },
   { href: "/ops/refunds", label: "Refunds" },
+  { href: "/ops/reports", label: "Reports", count: "endpointReports" as const },
   { href: "/ops/sharing", label: "Sharing", count: "reports" as const },
   { href: "/ops/saved-replies", label: "Saved replies" },
   { href: "/ops/switches", label: "Switches" },
@@ -97,7 +98,9 @@ export function OpsShell({ children }: { children: React.ReactNode }) {
                   ? staff.waiting
                   : item.count === "reports"
                     ? (staff.reports ?? null)
-                    : null;
+                    : item.count === "endpointReports"
+                      ? (staff.endpointReports ?? null)
+                      : null;
               return (
                 <li key={item.href}>
                   <Link

@@ -2,13 +2,23 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createClient } from "@supabase/supabase-js";
 import { randomBytes } from "node:crypto";
 import { hashApiKey, validateApiKeyWithMetadata } from "@/lib/supabase/api-keys";
+import { AbuseActionError, setAccountSuspended } from "@/lib/abuse/actions";
+import {
+  endpointReportForOps,
+  evidenceDetail,
+  keepEvidence,
+  recordEmailReport,
+  setEvidenceHold,
+} from "@/lib/abuse/reports";
+import { startReportReview, startViewSession, viewRequest, viewRequests } from "@/lib/ops/view";
 import { createRequestShare, getSharedRequest } from "@/lib/supabase/request-shares";
 
 /**
  * Migration 00114: turned-off endpoints refuse captures and settle what they
  * had queued, suspended accounts lose their endpoints and keys (never a staff
- * account), and evidence is copied only from the reported account and starts
- * its year at the decision. Needs the receiver running (make dev-receiver).
+ * account) and are banned in GoTrue, a report's review is logged for staff
+ * only, and evidence is copied only from the reported account and starts its
+ * year at the decision. Needs the receiver running (make dev-receiver).
  */
 
 if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
@@ -514,5 +524,155 @@ describe("evidence", () => {
       .eq("id", acted);
     await resolveKept(acted);
     expect(await count(acted)).toBe(1);
+  });
+});
+
+async function endpointReport(endpoint: { id: string; slug: string }, userId: string) {
+  const { data, error } = await admin
+    .from("abuse_reports")
+    .insert({
+      source: "form",
+      kind: "stolen_data",
+      target: "endpoint",
+      url: `https://go.example/w/${endpoint.slug}`,
+      slug: endpoint.slug,
+      endpoint_id: endpoint.id,
+      user_id: userId,
+      details: "A userscript sends logins here.",
+    })
+    .select("*")
+    .single();
+  if (error) throw error;
+  reportIds.push(data.id);
+  return data;
+}
+
+describe("a report's review", () => {
+  it("is logged for staff only, never in the owner's support access list", async () => {
+    const endpoint = await createEndpoint(ownerId, "review");
+    const captured = await captureHttp(endpoint.slug);
+    const report = await endpointReport(endpoint, ownerId);
+
+    const session = await startReportReview(staffId, report.id);
+    expect(session).toMatchObject({ reportId: report.id, ticketId: null, userId: ownerId });
+    const rows = await viewRequests(staffId, session, endpoint.id);
+    expect(rows.map((row) => row.id)).toContain(captured.request_id);
+    await viewRequest(staffId, session, captured.request_id!);
+
+    const { data: log } = await admin
+      .from("abuse_review_log")
+      .select("action, target_id, staff_id")
+      .eq("report_id", report.id)
+      .order("id");
+    expect(log).toEqual([
+      { action: "view_started", target_id: null, staff_id: staffId },
+      { action: "view_endpoint", target_id: endpoint.slug, staff_id: staffId },
+      { action: "view_request", target_id: captured.request_id, staff_id: staffId },
+    ]);
+    const { count } = await admin
+      .from("support_access_log")
+      .select("id", { count: "exact", head: true })
+      .eq("user_id", ownerId);
+    expect(count).toBe(0);
+
+    // A review needs a report about an endpoint, and a ticket view a ticket.
+    await expect(startViewSession(staffId, report.id)).rejects.toThrow("No such ticket");
+  });
+
+  it("closes 30 days after the decision", async () => {
+    const endpoint = await createEndpoint(ownerId, "closed");
+    const report = await endpointReport(endpoint, ownerId);
+    await admin
+      .from("abuse_reports")
+      .update({
+        status: "resolved",
+        outcome: "kept: test",
+        resolved_at: new Date(Date.now() - 31 * 86_400_000).toISOString(),
+      })
+      .eq("id", report.id);
+    await expect(startReportReview(staffId, report.id)).rejects.toThrow("30 days");
+    expect((await endpointReportForOps(report.id))?.reviewOpen).toBe(false);
+  });
+
+  it("keeps, reads and releases evidence, each logged", async () => {
+    const endpoint = await createEndpoint(ownerId, "kept");
+    const captured = await captureHttp(endpoint.slug);
+    const report = await endpointReport(endpoint, ownerId);
+
+    expect(await keepEvidence(report, staffId, [captured.request_id!])).toBe(1);
+    const detail = await endpointReportForOps(report.id);
+    expect(detail?.evidenceCount).toBe(1);
+    const evidenceId = detail!.evidence[0].id;
+    const read = await evidenceDetail(report, staffId, evidenceId);
+    expect(read).toMatchObject({
+      requestId: captured.request_id,
+      method: "POST",
+      path: "/collect",
+    });
+    expect(await setEvidenceHold(report, staffId, true)).toBe(1);
+    expect(await setEvidenceHold(report, staffId, false)).toBe(1);
+
+    const { data: log } = await admin
+      .from("abuse_review_log")
+      .select("action, target_id")
+      .eq("report_id", report.id)
+      .order("id");
+    expect(log).toEqual([
+      { action: "evidence_kept", target_id: captured.request_id },
+      { action: "evidence_viewed", target_id: evidenceId },
+      { action: "evidence_released", target_id: null },
+    ]);
+  });
+});
+
+describe("suspending from the operations center", () => {
+  it("bans the account in GoTrue until the suspension is lifted", async () => {
+    const userId = await createUser("banned");
+    const result = await setAccountSuspended(userId, true);
+    expect(result.endpoints).toBe(0);
+    const { data: banned } = await admin.auth.admin.getUserById(userId);
+    expect(Date.parse(banned.user!.banned_until!)).toBeGreaterThan(Date.now() + 365 * 86_400_000);
+    await expect(setAccountSuspended(userId, true)).rejects.toMatchObject({ status: 409 });
+
+    await setAccountSuspended(userId, false);
+    const { data: lifted } = await admin.auth.admin.getUserById(userId);
+    const until = lifted.user!.banned_until;
+    expect(!until || Date.parse(until) <= Date.now()).toBe(true);
+  });
+
+  it("refuses a staff account", async () => {
+    await expect(setAccountSuspended(staffId, true)).rejects.toBeInstanceOf(AbuseActionError);
+  });
+});
+
+describe("a report recorded from an email", () => {
+  it("resolves a capture address to its endpoint and refuses what is not ours", async () => {
+    const endpoint = await createEndpoint(ownerId, "mailed");
+    const domain = process.env.EMAIL_CAPTURE_DOMAIN ?? "mailhooks.cc";
+    const report = await recordEmailReport({
+      address: `${endpoint.slug.toUpperCase()}+tag@${domain}`,
+      kind: "stolen_data",
+      details: "An email to abuse@ said this address collects logins.",
+      reporterName: null,
+      reporterEmail: null,
+    });
+    if ("problem" in report) throw new Error(report.problem);
+    reportIds.push(report.id);
+    expect(report).toMatchObject({
+      source: "email",
+      target: "endpoint",
+      endpoint_id: endpoint.id,
+      user_id: ownerId,
+      slug: endpoint.slug,
+    });
+    expect(
+      await recordEmailReport({
+        address: "https://example.com/w/whatever",
+        kind: "spam",
+        details: "Not ours.",
+        reporterName: null,
+        reporterEmail: null,
+      })
+    ).toEqual({ problem: "not_ours" });
   });
 });

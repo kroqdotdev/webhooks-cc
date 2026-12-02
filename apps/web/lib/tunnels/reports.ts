@@ -5,12 +5,16 @@ import { serverEnv } from "@/lib/env";
 import { checkRateLimitByKey } from "@/lib/rate-limit";
 import { webhooksOrigin } from "@/lib/site";
 import type { Database } from "@/lib/supabase/database";
+import { addressHosts, reportedAddress, type ReportTarget } from "@/lib/abuse/targets";
 import { previewUrl, tunnelConfig } from "./config";
 import { previewNameOf } from "./name-rules";
 import { REPORT_KINDS, type ReportKind } from "./report-kinds";
 
 /*
- * Reports of previews (abuse_reports): from visitors (the public form at
+ * Reports of previews and, since migration 00114, of capture endpoints
+ * (abuse_reports, `target`). Endpoint reports are handled in lib/abuse/;
+ * this file keeps what both share: creating a report, the staff alert, the
+ * reporter's receipt and the decision. Reports of previews: from visitors (the public form at
  * /report, which every preview's Report button links to), from the edge,
  * which flags pages that look like phishing, and from the daily reputation
  * check. Each names the account behind the preview when it can, so staff can
@@ -83,7 +87,9 @@ export async function behind(
 
 export interface ReportInput {
   url: string;
-  name: string;
+  /** What the address resolved to (lib/abuse/targets.ts). */
+  target:
+    Extract<ReportTarget, { target: "preview" }> | Extract<ReportTarget, { target: "endpoint" }>;
   kind: ReportKind;
   details: string;
   reporterName: string | null;
@@ -92,16 +98,37 @@ export interface ReportInput {
   source: ReportSource;
 }
 
-/** Keeps a report, naming the account and run behind the preview. */
+/**
+ * Keeps a report, naming the account behind it: the run behind a preview, or
+ * the endpoint and its owner.
+ */
 export async function createReport(input: ReportInput): Promise<ReportRow> {
-  const found = await behind(input.name);
+  const target = input.target;
+  const found =
+    target.target === "preview"
+      ? {
+          ...(await behind(target.name)),
+          name: target.name.slice(0, 63),
+          endpointId: null,
+          slug: null,
+        }
+      : {
+          userId: target.userId,
+          shareId: null,
+          name: null,
+          endpointId: target.endpointId,
+          slug: target.slug,
+        };
   const { data, error } = await createAdminClient()
     .from("abuse_reports")
     .insert({
       source: input.source,
       kind: input.kind,
+      target: target.target,
       url: input.url.slice(0, 2000),
-      name: input.name.slice(0, 63),
+      name: found.name,
+      slug: found.slug,
+      endpoint_id: found.endpointId,
       user_id: found.userId,
       share_id: found.shareId,
       details: input.details.slice(0, 4000),
@@ -170,6 +197,13 @@ const ALERT_SUBJECTS: Record<ReportSource, string> = {
   email: "A report received by email was recorded",
 };
 
+const ENDPOINT_ALERT_SUBJECTS: Record<ReportSource, string> = {
+  form: "An endpoint was reported",
+  flag: "An endpoint was flagged",
+  reputation: "An endpoint was flagged",
+  email: "A report about an endpoint was recorded",
+};
+
 /**
  * Tells staff a report arrived, without its contents (they read it in the
  * operations center). A flood of reports fills the queue, not the inbox: at
@@ -179,7 +213,8 @@ const ALERT_SUBJECTS: Record<ReportSource, string> = {
 export async function tellStaffOfReport(
   id: string,
   source: ReportSource,
-  kind: ReportKind | null = null
+  kind: ReportKind | null = null,
+  target: ReportRow["target"] = "preview"
 ): Promise<void> {
   try {
     const urgent = kind === "csam";
@@ -191,10 +226,12 @@ export async function tellStaffOfReport(
     await sendEmail({
       to: SUPPORT_ALERT_EMAIL,
       kind: "report_staff_alert",
-      subject: urgent ? "URGENT: a preview was reported" : ALERT_SUBJECTS[source],
+      subject: urgent
+        ? `URGENT: ${target === "endpoint" ? "an endpoint" : "a preview"} was reported`
+        : (target === "endpoint" ? ENDPOINT_ALERT_SUBJECTS : ALERT_SUBJECTS)[source],
       text:
         `Report ${id} is waiting in the operations center:\n` +
-        `${webhooksOrigin()}/ops/sharing\n` +
+        `${webhooksOrigin()}/ops/${target === "endpoint" ? `reports?report=${id}` : "sharing"}\n` +
         (urgent
           ? "\nIt may be child sexual abuse. Do not open the address; follow the steps in the report.\n"
           : ""),
@@ -206,12 +243,12 @@ export async function tellStaffOfReport(
 }
 
 /**
- * The preview a reporter is told about: its address, from the checked name.
- * What they typed goes to staff only, so a report cannot carry a stranger's
- * text to an inbox in our name.
+ * What a reporter is told about: the address rebuilt from the checked name
+ * or slug. What they typed goes to staff only, so a report cannot carry a
+ * stranger's text to an inbox in our name.
  */
-function reported(report: Pick<ReportRow, "name">): string {
-  return (report.name && previewUrl(report.name)) || "the address you reported";
+export function reported(report: Pick<ReportRow, "target" | "url" | "name" | "slug">): string {
+  return reportedAddress(report, addressHosts(), previewUrl);
 }
 
 /** Tells a reporter who left an email that the report arrived; whether it went. */
@@ -234,7 +271,9 @@ export async function confirmReceived(report: ReportRow): Promise<boolean> {
       text:
         `Thank you for reporting ${reported(report)}. Someone at webhooks.cc will look at it, ` +
         `and we will write to you when we have decided what to do.\n\n` +
-        `Your report went to webhooks.cc, the service that shares the preview, not to the person who made it.\n`,
+        (report.target === "endpoint"
+          ? `Your report went to webhooks.cc, the service the endpoint runs on, not to the person who uses it.\n`
+          : `Your report went to webhooks.cc, the service that shares the preview, not to the person who made it.\n`),
       headers: { "Auto-Submitted": "auto-replied", "Reply-To": ABUSE_INBOX },
     });
     return true;
@@ -266,7 +305,9 @@ export async function tellDecision(report: ReportRow): Promise<void> {
         (outcome === "removed"
           ? `We looked at ${url} after your report and took it down.`
           : `We looked at ${url} after your report and did not find a reason to take it down.`) +
-        `\n\nIf you disagree, reply to this email with what we may have missed.\n`,
+        `\n\nThe decision was made by a person at webhooks.cc. If you disagree, reply to this email ` +
+        `with what we may have missed, and someone will look at it again. You may also take the ` +
+        `matter to the Danish courts.\n`,
       headers: { "Auto-Submitted": "auto-generated", "Reply-To": ABUSE_INBOX },
     });
   } catch (err) {
@@ -360,11 +401,12 @@ export async function resolveReport(input: {
   return data;
 }
 
-export async function openReportCount(): Promise<number> {
+export async function openReportCount(target: ReportRow["target"] = "preview"): Promise<number> {
   const { count, error } = await createAdminClient()
     .from("abuse_reports")
     .select("id", { count: "exact", head: true })
-    .eq("status", "open");
+    .eq("status", "open")
+    .eq("target", target);
   if (error) throw error;
   return count ?? 0;
 }

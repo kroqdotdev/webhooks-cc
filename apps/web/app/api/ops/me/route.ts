@@ -13,11 +13,18 @@ export async function GET(request: Request) {
   let waiting: number | null = null;
   // Open reports of shared previews, when sharing is configured here.
   let reports: number | null = null;
+  // Open reports of endpoints (migration 00114), whether or not sharing is.
+  let endpointReports: number | null = null;
   if (session.aal2) {
     try {
       waiting = await waitingCount();
     } catch {
       waiting = null;
+    }
+    try {
+      endpointReports = await openReportCount("endpoint");
+    } catch {
+      endpointReports = null;
     }
     if (tunnelConfig()) {
       try {
@@ -33,5 +40,6 @@ export async function GET(request: Request) {
     hasFactor: session.hasFactor,
     waiting,
     reports,
+    endpointReports,
   });
 }

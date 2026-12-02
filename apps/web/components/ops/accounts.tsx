@@ -180,6 +180,22 @@ export function AccountInspector({ id }: { id: string }) {
         {account.staff ? ", staff" : ""}
         {account.internal ? ", internal" : ""}
       </p>
+      {account.suspendedAt && (
+        <p className="mt-1 text-sm text-destructive-ink">
+          Suspended {shortDateTime(account.suspendedAt)} after a report of abuse. Lift it from{" "}
+          <Link
+            href={
+              account.suspensionReportId
+                ? `/ops/reports?report=${account.suspensionReportId}`
+                : "/ops/reports"
+            }
+            className="underline"
+          >
+            {account.suspensionReportId ? "its report" : "the report under Reports"}
+          </Link>
+          .
+        </p>
+      )}
 
       <TabsList className="mt-5 flex gap-5 overflow-x-auto border-b border-border text-sm">
         {tabs.map((entry) => (
@@ -227,6 +243,13 @@ export function AccountInspector({ id }: { id: string }) {
                         <tr key={endpoint.id} className="border-t">
                           <th scope="row" className="px-3 py-2 text-left font-normal">
                             <span className="font-mono text-xs">{endpoint.slug}</span>
+                            {endpoint.disabledReason && (
+                              <span className="ml-2 text-xs text-destructive-ink">
+                                {endpoint.disabledReason === "abuse"
+                                  ? "turned off"
+                                  : "off, suspended"}
+                              </span>
+                            )}
                             {endpoint.name && (
                               <span className="ml-2 text-muted-foreground">{endpoint.name}</span>
                             )}
