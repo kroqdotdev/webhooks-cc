@@ -11,14 +11,14 @@ describe("buildStaleDigest", () => {
 
   it("lists reports oldest first with their age, links and no contents", () => {
     const reports: StaleReport[] = [
-      { id: "b", target: "preview", kind: "phishing", created_at: daysAgo(8) },
-      { id: "a", target: "endpoint", kind: "csam", created_at: daysAgo(40) },
+      { id: "b", target: "preview", kind: "phishing", created_at: daysAgo(8), evidence: false },
+      { id: "a", target: "endpoint", kind: "csam", created_at: daysAgo(40), evidence: true },
     ];
     const digest = buildStaleDigest(reports, now, "https://webhooks.cc")!;
     expect(digest.subject).toBe("2 reports have waited more than 7 days");
     const lines = digest.text.split("\n").filter((line) => line.startsWith("- "));
     expect(lines).toEqual([
-      "- endpoint, URGENT, may be child sexual abuse: open 40 days, closes in 50: https://webhooks.cc/ops/reports?report=a",
+      "- endpoint, URGENT, may be child sexual abuse: open 40 days, keeps evidence, so it waits for a decision: https://webhooks.cc/ops/reports?report=a",
       "- preview, open 8 days, closes in 82: https://webhooks.cc/ops/sharing",
     ]);
   });
@@ -29,8 +29,10 @@ describe("buildStaleDigest", () => {
       target: "endpoint" as const,
       kind: "spam" as const,
       created_at: daysAgo(10),
+      evidence: false,
     }));
-    const digest = buildStaleDigest(reports, now, "https://webhooks.cc")!;
+    const digest = buildStaleDigest(reports.slice(0, 30), now, "https://webhooks.cc", 32)!;
+    expect(digest.subject).toBe("32 reports have waited more than 7 days");
     expect(digest.text).toContain("...and 2 more.");
     expect(digest.text.split("\n").filter((line) => line.startsWith("- "))).toHaveLength(30);
   });

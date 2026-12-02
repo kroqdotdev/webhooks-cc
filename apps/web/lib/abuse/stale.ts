@@ -1,3 +1,4 @@
+import { auditSystemEvent } from "@/lib/audit";
 import { sendEmail } from "@/lib/email/mailer";
 import { serverEnv } from "@/lib/env";
 import { reportError } from "@/lib/observability";
@@ -34,7 +35,10 @@ const DAY_MS = 86_400_000;
 const POLL_MS = 3_600_000;
 const FIRST_DELAY_MS = 120_000;
 
-export type StaleReport = Pick<ReportRow, "id" | "target" | "kind" | "created_at">;
+export type StaleReport = Pick<ReportRow, "id" | "target" | "kind" | "created_at"> & {
+  /** Whether evidence is kept for it; such a report waits for staff instead of closing. */
+  evidence: boolean;
+};
 
 /** Closes reports open longer than CLOSE_AFTER_DAYS and tells their reporters. How many closed. */
 export async function closeStaleReports(): Promise<number> {
@@ -49,7 +53,15 @@ export async function closeStaleReports(): Promise<number> {
     if (error) throw error;
     const rows = data ?? [];
     for (const report of rows) {
-      if (outcomeKind(report.outcome) === "removed") await tellDecision(report);
+      const outcome = outcomeKind(report.outcome);
+      await auditSystemEvent({
+        action: "abuse.report_closed_undecided",
+        outcome: "ok",
+        userId: report.user_id,
+        targetId: report.id,
+        metadata: { target: report.target, outcome },
+      });
+      if (outcome === "removed") await tellDecision(report);
       else await tellClosedWithoutDecision(report);
     }
     closed += rows.length;
@@ -73,17 +85,20 @@ function reportLink(report: StaleReport, origin: string): string {
 export function buildStaleDigest(
   reports: StaleReport[],
   now: Date,
-  origin: string
+  origin: string,
+  total = reports.length
 ): { subject: string; text: string } | null {
   if (reports.length === 0) return null;
   const oldest = [...reports].sort((a, b) => a.created_at.localeCompare(b.created_at));
-  const count = oldest.length;
+  const count = Math.max(total, oldest.length);
   const lines = oldest.slice(0, DIGEST_LISTED).map((report) => {
     const days = ageInDays(report.created_at, now);
     const what = report.target === "endpoint" ? "endpoint" : "preview";
     const urgent = report.kind === "csam" ? " URGENT, may be child sexual abuse:" : "";
-    const closesIn = Math.max(0, CLOSE_AFTER_DAYS - days);
-    return `- ${what},${urgent} open ${days} days, closes in ${closesIn}: ${reportLink(report, origin)}`;
+    const closes = report.evidence
+      ? "keeps evidence, so it waits for a decision"
+      : `closes in ${Math.max(0, CLOSE_AFTER_DAYS - days)}`;
+    return `- ${what},${urgent} open ${days} days, ${closes}: ${reportLink(report, origin)}`;
   });
   const more = count > DIGEST_LISTED ? `\n...and ${count - DIGEST_LISTED} more.\n` : "";
   return {
@@ -94,7 +109,8 @@ export function buildStaleDigest(
     text:
       `These reports are still open in the operations center. A report nobody decides ` +
       `closes ${CLOSE_AFTER_DAYS} days after it was made, left up unless something done ` +
-      `about it still stands, and its reporter is told.\n\n` +
+      `about it still stands, and its reporter is told; one with evidence kept waits for ` +
+      `a decision.\n\n` +
       `${lines.join("\n")}\n${more}`,
   };
 }
@@ -108,15 +124,23 @@ export async function sendStaleDigest(now = new Date()): Promise<boolean> {
   const admin = createAdminClient();
   const day = utcDay(now);
   const cutoff = new Date(now.getTime() - DIGEST_AFTER_DAYS * DAY_MS).toISOString();
-  const { data, error } = await admin
+  const { data, error, count } = await admin
     .from("abuse_reports")
-    .select("id, target, kind, created_at")
+    .select("id, target, kind, created_at, abuse_evidence(count)", { count: "exact" })
     .eq("status", "open")
     .lt("created_at", cutoff)
     .order("created_at", { ascending: true })
-    .limit(500);
+    .limit(DIGEST_LISTED);
   if (error) throw error;
-  const digest = buildStaleDigest(data ?? [], now, webhooksOrigin());
+  // The embedded count is not in the hand-written types.
+  const rows = (data ?? []) as unknown as (Omit<StaleReport, "evidence"> & {
+    abuse_evidence: { count: number }[] | null;
+  })[];
+  const reports: StaleReport[] = rows.map(({ abuse_evidence, ...row }) => ({
+    ...row,
+    evidence: (abuse_evidence?.[0]?.count ?? 0) > 0,
+  }));
+  const digest = buildStaleDigest(reports, now, webhooksOrigin(), count ?? reports.length);
   if (!digest) return false;
 
   const { error: claimError } = await admin.from("ops_daily_runs").insert({ job: DIGEST_JOB, day });

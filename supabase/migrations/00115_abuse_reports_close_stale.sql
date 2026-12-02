@@ -16,6 +16,10 @@
 -- held) and dates the rest, and tunnel-reports-cleanup clears the
 -- reporter's details 90 days later and the report a year after it was made.
 --
+-- A report with evidence kept is never closed this way: deleting or dating
+-- evidence is a person's decision, so it stays open, in the daily digest,
+-- until staff resolve it.
+--
 -- ops_daily_runs: one row per job and UTC day, so a once-a-day job runs once
 -- however many web processes or restarts there are. Service role only.
 
@@ -29,9 +33,9 @@ create table if not exists public.ops_daily_runs (
 alter table public.ops_daily_runs enable row level security;
 revoke all on table public.ops_daily_runs from anon, authenticated;
 
--- Closes up to p_limit reports open longer than p_days days, oldest first,
--- and returns them. A report a staff action holds is skipped and closed on a
--- later run; an action that waits for this one's lock finds the report
+-- Closes up to p_limit reports open longer than p_days days that keep no
+-- evidence, oldest first, and returns them. A report a staff action holds is
+-- skipped and closed on a later run; an action that waits for this one's lock finds the report
 -- resolved and rolls back (ops_act_on_report raises report_not_open).
 create or replace function public.abuse_reports_close_stale(
   p_days  integer default 90,
@@ -54,6 +58,7 @@ begin
       from public.abuse_reports r
      where r.status = 'open'
        and r.created_at < now() - make_interval(days => p_days)
+       and not exists (select 1 from public.abuse_evidence ev where ev.report_id = r.id)
      order by r.created_at
      limit p_limit
        for update skip locked

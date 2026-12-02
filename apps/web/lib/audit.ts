@@ -276,7 +276,8 @@ export async function auditSystemEvent(input: {
     | "billing.agent_budget_zeroed"
     | "billing.agent_budget_settled"
     | "billing.agent_budget_raised"
-    | "team.duplicate_plan_reported";
+    | "team.duplicate_plan_reported"
+    | "abuse.report_closed_undecided";
   outcome: AuditOutcome;
   userId?: string | null;
   teamId?: string | null;
