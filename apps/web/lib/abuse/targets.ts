@@ -31,6 +31,13 @@ export interface AddressHosts {
 
 const EMAIL = /^([^\s@/<>]+)@([^\s@/<>]+)$/;
 
+/** The domain without trailing dots, in one pass (a regex anchored at the end is quadratic on a run of dots). */
+function trimTrailingDots(domain: string): string {
+  let end = domain.length;
+  while (end > 0 && domain[end - 1] === ".") end--;
+  return domain.slice(0, end);
+}
+
 /** Reads an address without looking anything up; null when it is none of ours. */
 export function parseReportedAddress(input: string, hosts: AddressHosts): ParsedAddress | null {
   let value = input.trim();
@@ -40,7 +47,7 @@ export function parseReportedAddress(input: string, hosts: AddressHosts): Parsed
 
   const email = EMAIL.exec(value);
   if (email) {
-    const at = email[2].toLowerCase().replace(/\.+$/, "");
+    const at = trimTrailingDots(email[2].toLowerCase());
     // The local part without its tag, lowercase, as the receiver reads it.
     const local = email[1].split("+")[0].toLowerCase();
     if (!local || !at.includes(".")) return null;
