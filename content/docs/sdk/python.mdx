@@ -89,7 +89,7 @@ client.endpoints.unfavorite(endpoint.slug)  # False
 favorites = [item for item in client.endpoints.list() if item.favorite]
 ```
 
-Both are idempotent and return the endpoint's favourite state afterwards. A favourite is yours alone, so marking a shared endpoint changes nothing for anyone else. `endpoint.favorite` is set on what `endpoints.list()` and `endpoints.get()` return, and `None` on what `create()` and `update()` return. They need an account: the sandbox client has neither method.
+Both are idempotent and return the endpoint's favourite state afterwards. A favourite is yours alone, so marking a shared endpoint changes nothing for anyone else. `endpoint.favorite` is set on what `endpoints.list()` and `endpoints.get()` return, and `None` on what `create()` and `update()` return. `endpoint.turned_off` is true, and `turned_off_at` the time in milliseconds, on an endpoint webhooks.cc turned off after a report of abuse or a suspension: it captures and delivers nothing until support turns it back on. They need an account: the sandbox client has neither method.
 
 ## pytest
 

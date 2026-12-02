@@ -2178,6 +2178,7 @@ export default function DashboardPage() {
         tab={endpointTab}
         onTabChange={handleTabChange}
         hasRequests={hasRequests}
+        turnedOff={!!currentEndpoint.turnedOff}
         setupState={{
           layout: (currentEndpoint.layouts?.length ?? 0) > 0,
           destination: (currentEndpoint.destinationCount ?? 0) > 0,
@@ -2440,6 +2441,11 @@ export default function DashboardPage() {
         </>
       ) : requestsLoading ? (
         <RequestsSkeleton />
+      ) : currentEndpoint.turnedOff ? (
+        // The notice above says why; nothing to wait for or send.
+        <div className="flex-1 flex items-center justify-center p-6 text-sm text-muted-foreground">
+          Nothing arrives while this endpoint is turned off.
+        </div>
       ) : (
         <WaitingForRequests
           slug={currentEndpoint.slug}

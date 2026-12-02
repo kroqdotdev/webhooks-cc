@@ -104,8 +104,22 @@ describe("listTeamEndpoints", () => {
         "endpoints:select": [
           {
             data: [
-              { id: "ep_2", user_id: "user_1", slug: "acme-two", name: null, request_count: 0 },
-              { id: "ep_1", user_id: "user_2", slug: "acme-one", name: "Acme", request_count: 42 },
+              {
+                id: "ep_2",
+                user_id: "user_1",
+                slug: "acme-two",
+                name: null,
+                request_count: 0,
+                disabled_at: null,
+              },
+              {
+                id: "ep_1",
+                user_id: "user_2",
+                slug: "acme-one",
+                name: "Acme",
+                request_count: 42,
+                disabled_at: "2026-11-01T00:00:00Z",
+              },
             ],
           },
         ],
@@ -131,6 +145,8 @@ describe("listTeamEndpoints", () => {
         sharedBy: "user_2",
         sharedAt: Date.parse("2026-10-01T10:00:00Z"),
         requestCount: 42,
+        turnedOff: true,
+        turnedOffAt: Date.parse("2026-11-01T00:00:00Z"),
       },
       {
         id: "ep_2",
@@ -142,6 +158,8 @@ describe("listTeamEndpoints", () => {
         sharedBy: "user_1",
         sharedAt: Date.parse("2026-10-02T10:00:00Z"),
         requestCount: 0,
+        turnedOff: false,
+        turnedOffAt: null,
       },
     ]);
 

@@ -65,6 +65,8 @@ interface EndpointBarProps {
    * it the Export menu sits beside Actions there.
    */
   onExport?: (format: "json" | "csv") => void;
+  /** Staff turned the endpoint off: nothing would arrive, so there is nothing to send. */
+  turnedOff?: boolean;
 }
 
 /** "label | value | copy", the idiom the email view's picks share. */
@@ -452,6 +454,7 @@ function ActionsMenu({
   onOpenSettings,
   onExport,
   copyAddresses,
+  canSend = true,
 }: {
   setup: Setup;
   send: SendActions;
@@ -463,6 +466,8 @@ function ActionsMenu({
   onExport?: (format: "json" | "csv") => void;
   /** A phone's address row is hidden (the endpoint has requests): copy them from here. */
   copyAddresses?: { url: string; email: string | null };
+  /** False on a turned-off endpoint: no Send items. */
+  canSend?: boolean;
 }) {
   const copyAddress = async (text: string, what: string) => {
     send.show(
@@ -525,8 +530,12 @@ function ActionsMenu({
             <DropdownMenuSeparator className="md:hidden" />
           </>
         )}
-        <DropdownMenuLabel className="text-xs text-muted-foreground">Send</DropdownMenuLabel>
-        <SendItems send={send} canEmail={canEmail} mailFirst={mailFirst} />
+        {canSend && (
+          <>
+            <DropdownMenuLabel className="text-xs text-muted-foreground">Send</DropdownMenuLabel>
+            <SendItems send={send} canEmail={canEmail} mailFirst={mailFirst} />
+          </>
+        )}
         {onExport && (
           <>
             <DropdownMenuSeparator />
@@ -661,6 +670,7 @@ export function EndpointBar({
   setupState,
   onOpenSettings,
   detailOpen = false,
+  turnedOff = false,
 }: EndpointBarProps) {
   const [guideOpen, setGuideOpen] = useState(false);
   const mailFirst = useSite().key === "mailhooks";
@@ -723,12 +733,14 @@ export function EndpointBar({
             onOpenSettings={onOpenSettings}
             className="max-lg:hidden"
           />
-          <SendMenu
-            send={send}
-            canEmail={canEmail}
-            mailFirst={mailFirst}
-            className="max-lg:hidden"
-          />
+          {!turnedOff && (
+            <SendMenu
+              send={send}
+              canEmail={canEmail}
+              mailFirst={mailFirst}
+              className="max-lg:hidden"
+            />
+          )}
           {exportMenu && <div className="max-lg:hidden">{exportMenu}</div>}
         </div>
       </div>
@@ -766,6 +778,7 @@ export function EndpointBar({
             onOpenSettings={onOpenSettings}
             onExport={phoneExport}
             copyAddresses={hasRequests ? { url, email: emailAddress ?? null } : undefined}
+            canSend={!turnedOff}
           />
         </div>
       </nav>

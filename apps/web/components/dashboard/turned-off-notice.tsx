@@ -3,7 +3,8 @@ import { OctagonAlert } from "lucide-react";
 /**
  * Shown on an endpoint staff turned off after a report of abuse or an account
  * suspension (migration 00114), to its owner and to team members alike. The
- * words are the API's (lib/turned-off.ts), with the address as a link.
+ * API's message (lib/turned-off.ts) in the same words, with the address as a
+ * link; change them together.
  */
 export function TurnedOffNotice() {
   return (

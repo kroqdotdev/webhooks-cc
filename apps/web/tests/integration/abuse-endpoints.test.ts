@@ -198,10 +198,11 @@ describe("an endpoint's turned-off state", () => {
     const listed = (await listEndpointsForUser(ownerId)).find((item) => item.id === endpoint.id);
     expect(listed).toMatchObject({ turnedOff: true });
 
-    await admin.rpc("ops_set_endpoint_disabled", {
+    const { error: onError } = await admin.rpc("ops_set_endpoint_disabled", {
       p_endpoint_id: endpoint.id,
       p_disabled: false,
     });
+    expect(onError).toBeNull();
     expect(await getEndpointBySlugForUser(ownerId, endpoint.slug)).toMatchObject({
       turnedOff: false,
       turnedOffAt: null,

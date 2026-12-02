@@ -2268,7 +2268,7 @@ export function registerTools(
 
   server.tool(
     "list_endpoints",
-    "List webhook endpoints: those you own (with sharedWith) and those shared with you through teams (with fromTeam). Optionally keep only one team's endpoints.",
+    "List webhook endpoints: those you own (with sharedWith) and those shared with you through teams (with fromTeam). Optionally keep only one team's endpoints. turnedOff: true marks one webhooks.cc turned off, which captures and delivers nothing.",
     listEndpointsShape,
     withErrorHandling(async ({ team }) => {
       const endpoints = await client.endpoints.list({ team });

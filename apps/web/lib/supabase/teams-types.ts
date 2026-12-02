@@ -129,4 +129,8 @@ export interface TeamSharedEndpoint {
   /** Share time in millis. */
   sharedAt: number;
   requestCount: number;
+  /** Turned off by webhooks.cc after a report of abuse or a suspension: it captures nothing. */
+  turnedOff: boolean;
+  /** When, in millis; null while it is on. */
+  turnedOffAt: number | null;
 }

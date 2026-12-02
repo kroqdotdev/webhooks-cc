@@ -417,7 +417,7 @@ export async function listTeamEndpoints(
 
   const { data: endpointsData, error: endpointsError } = await admin
     .from("endpoints")
-    .select("id, user_id, slug, name, request_count")
+    .select("id, user_id, slug, name, request_count, disabled_at")
     .in("id", endpointIds);
 
   if (endpointsError) throw endpointsError;
@@ -428,6 +428,7 @@ export async function listTeamEndpoints(
     slug: string;
     name: string | null;
     request_count: number;
+    disabled_at: string | null;
   };
 
   const endpointMap = new Map(((endpointsData ?? []) as EndpointListRow[]).map((e) => [e.id, e]));
@@ -468,6 +469,8 @@ export async function listTeamEndpoints(
       sharedBy: share.shared_by,
       sharedAt: parseMillis(share.shared_at),
       requestCount: ep.request_count ?? 0,
+      turnedOff: !!ep.disabled_at,
+      turnedOffAt: ep.disabled_at ? parseMillis(ep.disabled_at) : null,
     });
   }
 

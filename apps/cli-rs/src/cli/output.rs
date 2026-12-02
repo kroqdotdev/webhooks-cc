@@ -216,15 +216,24 @@ pub fn print_endpoint_table(endpoints: &[Endpoint], webhook_url: &str) {
 /// ones are cut, so one long name cannot push every URL off the screen.
 const LIST_COLUMN_MAX: usize = 32;
 
+/// Follows a turned-off endpoint's name in `whk list`.
+const TURNED_OFF_MARK: &str = " (turned off)";
+
 /// What `whk list` prints, line by line: a header, then one row per
 /// endpoint, a favourite marked with a star in the first column.
 fn endpoint_table_lines(endpoints: &[Endpoint], webhook_url: &str) -> Vec<String> {
     let mut rows = vec![header_row(&["", "SLUG", "NAME", "TEAM", "URL"], &[])];
     for ep in endpoints {
-        let mut name = sanitize_line(ep.name.as_deref().unwrap_or("-"));
-        if ep.turned_off {
-            name = format!("{name} (turned off)");
-        }
+        let name = sanitize_line(ep.name.as_deref().unwrap_or("-"));
+        // The marker is added after the cut, so a long name never hides it.
+        let name = if ep.turned_off {
+            format!(
+                "{}{TURNED_OFF_MARK}",
+                fit(&name, LIST_COLUMN_MAX - TURNED_OFF_MARK.chars().count())
+            )
+        } else {
+            fit(&name, LIST_COLUMN_MAX)
+        };
         let slug = sanitize_line(&ep.slug);
         let url = format!("{}/w/{}", webhook_url, slug);
         let team = if let Some(ref from) = ep.from_team {
@@ -245,7 +254,7 @@ fn endpoint_table_lines(endpoints: &[Endpoint], webhook_url: &str) -> Vec<String
         rows.push(vec![
             (star.to_string(), Cell::Plain),
             (slug, Cell::Bold),
-            (fit(&name, LIST_COLUMN_MAX), Cell::Dim),
+            (name, Cell::Dim),
             (fit(&team, LIST_COLUMN_MAX), Cell::Dim),
             (url, Cell::Dim),
         ]);
@@ -607,6 +616,20 @@ mod tests {
         assert!(!lines[1].contains("turned off"), "{lines:#?}");
         assert!(lines[3].starts_with("    acme-new"), "{lines:#?}");
         assert!(lines[1].ends_with("https://go.example.test/w/acme-orders"));
+    }
+
+    #[test]
+    fn a_long_name_keeps_the_turned_off_mark() {
+        let endpoints: Vec<Endpoint> = serde_json::from_str(
+            r#"[{"id":"1","slug":"acme-long","name":"Acme production webhooks for every store","turnedOff":true}]"#,
+        )
+        .unwrap();
+        let lines: Vec<String> = endpoint_table_lines(&endpoints, "https://go.example.test")
+            .iter()
+            .map(|line| strip_ansi(line))
+            .collect();
+        assert!(lines[1].contains("... (turned off)"), "{lines:#?}");
+        assert!(lines[1].contains("Acme production"), "{lines:#?}");
     }
 
     #[test]

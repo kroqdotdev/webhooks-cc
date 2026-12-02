@@ -13,7 +13,7 @@ export interface GuestEndpointRecord {
   isEphemeral?: boolean;
   expiresAt?: number;
   requestCount: number;
-  /** Turned off by webhooks.cc: it captures nothing. Absent on a newly made one. */
+  /** Turned off by webhooks.cc: it captures nothing. */
   turnedOff?: boolean;
 }
 
