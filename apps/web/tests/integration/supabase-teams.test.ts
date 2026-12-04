@@ -790,6 +790,8 @@ describe("Teams Integration", () => {
             sharedBy: ownerId,
             sharedAt: expect.any(Number),
             requestCount: expect.any(Number),
+            turnedOff: false,
+            turnedOffAt: null,
           },
         ]);
       }
