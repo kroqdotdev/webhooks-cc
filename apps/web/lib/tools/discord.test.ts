@@ -56,6 +56,21 @@ describe("parseDiscordWebhookUrl", () => {
     expect(webhook.threadId).toBe("998877665544332211");
     expect(discordExecuteUrl(webhook)).toBe(`${URL_OK}?wait=true&thread_id=998877665544332211`);
     expect(discordExecuteUrl(parsed(URL_OK))).toBe(`${URL_OK}?wait=true`);
+  });
+
+  it("asks Discord to keep components when the body has them", () => {
+    const webhook = parsed(URL_OK);
+    const withComponents = `${URL_OK}?wait=true&with_components=true`;
+    expect(discordExecuteUrl(webhook, { components: [{ type: 10, content: "hi" }] })).toBe(
+      withComponents
+    );
+    expect(discordExecuteUrl(webhook, { flags: 32768, components: [] })).toBe(withComponents);
+    expect(discordExecuteUrl(webhook, { content: "hi", components: [], flags: 4096 })).toBe(
+      `${URL_OK}?wait=true`
+    );
+    expect(discordCurl(webhook, { components: [{ type: 10, content: "hi" }] })).toContain(
+      "with_components=true"
+    );
     expect(problemOf(`${URL_OK}?thread_id=general`)).toMatch(/thread_id/);
   });
 
@@ -215,6 +230,8 @@ describe("buildDiscordJsonPayload", () => {
     expect(problems("{")[0]).toMatch(/^This is not valid JSON/);
     expect(problems("[]")[0]).toMatch(/should be an object/);
     expect(problems('{"username": "bot"}')[0]).toMatch(/needs "content", "embeds"/);
+    expect(problems('{"content": "", "embeds": []}')[0]).toMatch(/needs "content", "embeds"/);
+    expect(problems('{"components": []}')[0]).toMatch(/needs "content", "embeds"/);
     expect(problems(JSON.stringify({ content: "x".repeat(2001) }))[0]).toMatch(/2,001 characters/);
     expect(problems(JSON.stringify({ embeds: Array.from({ length: 11 }, () => ({})) }))).toEqual([
       "The JSON has 11 embeds; Discord takes up to 10.",

@@ -19,7 +19,7 @@ Reach for webhooks.cc when:
 - An AI coding agent needs to receive a webhook or an email: the MCP server gives it an endpoint and `wait_for_request` / `wait_for_email` return what arrives, with nothing on the agent's machine exposed.
 - A test has to read a signup, one-time code, magic link or password reset email: a real address per test, `client.emails.waitFor()` and `extractCode()` / `extractLink()` in Playwright, Cypress, pytest or Go tests, in CI too.
 - You want to check a webhook signature: captured requests are verified for 32 providers and any HMAC header, and the free signature checker runs in the browser.
-- Inbound email should become a webhook, JSON, Google Sheets rows or a chat message: every endpoint receives email and forwards it.
+- Inbound email should become a webhook, JSON, Google Sheets rows or a chat message: every endpoint on an account receives email at its own address and forwards it.
 - A local site needs a public link for a moment: `whk share <port>`.
 
 It is not the tool for sending your production email, or for delivering your own app's webhooks to your customers at scale; use a mail provider or a webhook delivery service for those.

@@ -121,10 +121,31 @@ export function parseDiscordWebhookUrl(input: string): ParsedDiscordWebhook {
   return { ok: true, id, token, url: `${DISCORD_ORIGIN}/api/webhooks/${id}/${token}`, threadId };
 }
 
-/** Where the message is posted: `wait=true`, so Discord answers with the saved message. */
-export function discordExecuteUrl(webhook: DiscordWebhook): string {
+/** The IS_COMPONENTS_V2 message flag (1 << 15). */
+const IS_COMPONENTS_V2 = 1 << 15;
+
+/**
+ * Whether a body carries message components. Discord ignores `components`
+ * from a webhook no application owns unless the URL asks for them with
+ * `with_components=true`, and then takes only non-interactive ones (links,
+ * text, media); buttons and menus need an application's webhook.
+ */
+export function discordSendsComponents(payload: DiscordPayload): boolean {
+  const flags = typeof payload.flags === "number" ? payload.flags : 0;
+  return (
+    (Array.isArray(payload.components) && payload.components.length > 0) ||
+    (flags & IS_COMPONENTS_V2) !== 0
+  );
+}
+
+/**
+ * Where the message is posted: `wait=true`, so Discord answers with the saved
+ * message, and `with_components=true` when the body has components.
+ */
+export function discordExecuteUrl(webhook: DiscordWebhook, payload?: DiscordPayload): string {
   const params = new URLSearchParams({ wait: "true" });
   if (webhook.threadId) params.set("thread_id", webhook.threadId);
+  if (payload && discordSendsComponents(payload)) params.set("with_components", "true");
   return `${webhook.url}?${params.toString()}`;
 }
 
@@ -253,7 +274,10 @@ export function buildDiscordJsonPayload(json: string): BuiltDiscordPayload {
       `The JSON has ${payload.embeds.length} embeds; Discord takes up to ${DISCORD_EMBEDS_MAX}.`
     );
   }
-  if (!["content", "embeds", "components", "poll"].some((key) => payload[key] != null)) {
+  // An empty string or an empty list is no content to Discord.
+  const present = (value: unknown) =>
+    value != null && value !== "" && !(Array.isArray(value) && value.length === 0);
+  if (!["content", "embeds", "components", "poll"].some((key) => present(payload[key]))) {
     problems.push(
       'The JSON needs "content", "embeds", "components" or "poll": Discord refuses a message without one.'
     );
@@ -266,7 +290,7 @@ export function discordCurl(webhook: DiscordWebhook, payload: DiscordPayload): s
   return curlCommand([
     "-H 'Content-Type: application/json'",
     `-d ${shellQuote(JSON.stringify(payload))}`,
-    shellQuote(discordExecuteUrl(webhook)),
+    shellQuote(discordExecuteUrl(webhook, payload)),
   ]);
 }
 

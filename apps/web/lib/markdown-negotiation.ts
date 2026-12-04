@@ -107,7 +107,7 @@ const RENDERED_PAGES: ReadonlySet<string> = new Set([
 ]);
 
 /** One page below /compare, /webhooks or /tools. */
-const RENDERED_SECTION_PAGE = /^\/(?:compare|webhooks|tools)\/(?!opengraph-image$)[^/.]+$/;
+const RENDERED_SECTION_PAGE = /^\/(?:compare|webhooks|tools)\/(?!opengraph-image$)[a-z0-9-]+$/;
 
 /**
  * Whether a page's twin is made from its rendered HTML: pricing, email

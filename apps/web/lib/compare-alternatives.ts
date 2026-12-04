@@ -23,7 +23,8 @@ export const WEBHOOK_TESTER_ALTERNATIVES = {
   webhooksCc: {
     name: "webhooks.cc",
     what: "Webhook and email capture with SDKs, a CLI tunnel and an MCP server",
-    start: "Guest URL without signup; free plan of 50 requests a day with every Pro feature",
+    start:
+      "Guest URL without signup; free plan of 50 requests a day with every Pro feature except buying extra requests",
     note: "Open source (AGPL and MIT); Pro $8 a month",
     source: { label: "webhooks.cc pricing", href: "https://webhooks.cc/pricing" },
   },
@@ -62,7 +63,7 @@ export const WEBHOOK_TESTER_ALTERNATIVES = {
   pipedreamRequestBin: {
     name: "RequestBin (Pipedream)",
     compareHref: "/compare/requestbin",
-    what: "Request bins inside Pipedream Workflows",
+    what: "Pipedream's workflow platform, where requestbin.com now redirects",
     start: "Closed to new signups and subscriptions",
     note: "Workflows shut down on 31 March 2027; their data is deleted by 30 April 2027",
     source: { label: "Pipedream Workflows docs", href: "https://pipedream.com/docs/workflows" },
@@ -208,7 +209,7 @@ export const WEBHOOK_MCP_SERVERS = {
   },
   hookdeck: {
     name: "Hookdeck",
-    what: "Hosted MCP server for Hookdeck's Event Gateway traffic",
+    what: "Hosted MCP server for Hookdeck's Event Gateway and Outpost",
     start: "Remote; a Hookdeck account (free Developer plan, 10,000 events)",
     note: "For looking into production event traffic, not catching test webhooks",
     source: { label: "Hookdeck MCP docs", href: "https://hookdeck.com/docs/mcp" },
@@ -238,7 +239,7 @@ export const AGENT_EMAIL_INBOXES = {
     name: "Mailtrap Agent Inbox",
     what: "Inbound email for agents: a webhook, parsed JSON, replies",
     start: "Free: 4,000 emails a month, shared with sending; Basic $15 a month",
-    note: "Local MCP server (npx mcp-mailtrap); billed under Email Live Sending",
+    note: "Local MCP server (npx mcp-mailtrap); billed under Email Live Sending; replies capped at 20 on a hosted inbox, none on your own domain",
     source: { label: "Mailtrap Agent Inbox", href: "https://mailtrap.io/agent-inbox/" },
   },
   mailSlurp: {
@@ -260,7 +261,7 @@ export const AGENT_EMAIL_INBOXES = {
     compareHref: "/compare/mailosaur",
     what: "Email and SMS testing with codes and links picked out",
     start: "14-day free trial; Personal from $20 a month, billed annually",
-    note: "No MCP server documented; agents use its API",
+    note: "MCP server on Core, Enterprise and Custom plans (Core from $50 a month, billed annually)",
     source: { label: "Mailosaur pricing", href: "https://mailosaur.com/pricing" },
   },
 } as const satisfies Record<string, ToolAlternative>;

@@ -29,7 +29,7 @@ const FAQ_ITEMS = [
   {
     question: "Is RequestBin still available as a standalone tool?",
     answer:
-      "No. The original RequestBin was open source and self-hostable. It was acquired by Pipedream and became part of Pipedream's workflow platform, where requests are captured as workflow triggers, and that platform is now closing. Pipedream's focus has moved to Connect and MCP servers for its app integrations.",
+      "No. The original RequestBin was open source and self-hostable. requestbin.com now redirects to Pipedream, whose workflow platform captures requests as workflow triggers, and that platform is now closing. Pipedream's focus has moved to Connect and MCP servers for its app integrations.",
   },
   {
     question: "How do I move from RequestBin to webhooks.cc?",
@@ -72,12 +72,12 @@ const ROWS = [
     "Yes, remote (OAuth) or local",
     "For its app integrations, not bins",
   ],
-  ["Request replay", "Yes, to any URL", "No (re-trigger workflow)"],
+  ["Request replay", "Yes, to any URL", "Into the workflow, not to a URL"],
   ["Workflow automation", "No code steps", "Yes, core feature"],
   ["Third-party integrations", "Slack, Discord, Google Sheets, Zapier, Make", "Yes, 3,000+ apps"],
   ["Open source", "Yes (AGPL + MIT)", "No"],
-  ["Team collaboration", "From $12/seat/mo, pooled quota", "All plans, free unlimited members"],
-  ["Free tier features", "Every Pro feature", "Development only, daily credit cap"],
+  ["Team collaboration", "From $12/seat/mo, pooled quota", "Not open to new users"],
+  ["Free tier features", "Every Pro feature", "Not open to new users"],
 ] as const;
 
 export const metadata = createPageMetadata({
@@ -121,13 +121,12 @@ export default function CompareRequestBinPage() {
           RequestBin alternative: Pipedream&apos;s RequestBin shuts down on 31 March 2027
         </h1>
         <p className="text-lg text-muted-foreground mb-10">
-          requestbin.com now redirects to Pipedream. RequestBin became part of Pipedream&apos;s
-          workflow platform, and Pipedream Workflows takes no new signups and shuts down on March
-          31, 2027, with its data deleted by April 30, 2027. webhooks.cc picks up where the original
-          RequestBin left off: a free, open-source tool for capturing, inspecting, replaying, and
-          testing webhooks and email, with a CLI, SDKs for TypeScript, Python and Go, and an MCP
-          server. (requestbin.net is a different service, not part of Pipedream; this shutdown is
-          not about it.)
+          requestbin.com now redirects to Pipedream, whose workflow platform, Pipedream Workflows,
+          takes no new signups and shuts down on March 31, 2027, with its data deleted by April 30,
+          2027. webhooks.cc picks up where the original RequestBin left off: a free, open-source
+          tool for capturing, inspecting, replaying, and testing webhooks and email, with a CLI,
+          SDKs for TypeScript, Python and Go, and an MCP server. (requestbin.net is a different
+          service, not part of Pipedream; this shutdown is not about it.)
         </p>
 
         {/* The plural search: the other tools at a glance */}

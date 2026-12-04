@@ -4,7 +4,7 @@ import { JsonLd, breadcrumbSchema, faqSchema } from "@/lib/schemas";
 import { ComparisonTable } from "@/components/compare/comparison-table";
 import { ComparisonCTA } from "@/components/compare/comparison-cta";
 import { CompareUpdated } from "@/components/compare/compare-updated";
-import { AlternativesTable } from "@/components/compare/alternatives-table";
+import { AlternativesTable, SourceLinks } from "@/components/compare/alternatives-table";
 import { Card } from "@/components/ui/card";
 import { InlineCode } from "@/components/ui/code";
 import { WEBHOOK_MCP_SERVERS as MCP } from "@/lib/compare-alternatives";
@@ -36,7 +36,7 @@ const FAQ_ITEMS = [
   {
     question: "Can a remote MCP server forward webhooks to localhost?",
     answer:
-      "Not by itself, because a hosted server cannot reach your machine. Each service bridges it with something that runs locally: webhooks.cc with whk tunnel or its local MCP server, Hooklistener with its CLI, Webhook Relay with its relay agent.",
+      "Not by itself, because a hosted server cannot reach your machine. Each service bridges it with something that runs locally: webhooks.cc with whk tunnel or its local MCP server, Hooklistener with its CLI, Webhook Relay with its relay agent. requestbin.net's replay and Webhook.site's actions run on their own servers, so they reach only public URLs.",
   },
 ];
 
@@ -72,7 +72,7 @@ const ROWS = [
     `${TEMPLATE_PROVIDER_COUNT} providers`,
     "Replays re-signed for Stripe, GitHub, Slack",
     "Unsigned test requests",
-    "Any request via replay",
+    "Unsigned hand-built requests via replay (Pro)",
     "Through an input; signing not documented",
   ],
   [
@@ -87,12 +87,19 @@ const ROWS = [
     "Forward to localhost",
     "Local server, or whk tunnel",
     "Replay to its CLI tunnel",
-    "Through Webhook.site Custom Actions (API key)",
-    "Replay to any URL",
+    "No: Webhook.site runs its actions on its own servers",
+    "No: replay runs on requestbin.net's servers",
     "Internal outputs with its relay agent",
   ],
   ["Licence", "MIT", "Hosted; not stated", "MIT", "MIT", "Not stated"],
-  ["Tools", "104 local, 101 remote", "67 to 73 (its pages differ)", "31", "13", "Not stated"],
+  [
+    "Tools",
+    "104 local, 101 remote",
+    "69 to 73 (its pages differ)",
+    "31",
+    "13",
+    "Over 60 listed by name, no total stated",
+  ],
 ] as const;
 
 export const metadata = createPageMetadata({
@@ -160,7 +167,23 @@ export default function CompareWebhookMcpServersPage() {
         <p className="text-sm text-muted-foreground mb-10">
           &quot;Not documented&quot; means we did not find it in the server&apos;s own docs or
           repository. Beeceptor (API mocking) and Hookdeck (production event traffic) are left out
-          of this table because their servers do a different job.
+          of this table because their servers do a different job. Sources, read on 4 December 2026:{" "}
+          <SourceLinks
+            links={[
+              ["Hooklistener pricing", "https://www.hooklistener.com/pricing"],
+              ["Hooklistener's MCP tools", "https://docs.hooklistener.com/mcp/available-tools"],
+              ["Webhook.site Custom Actions", "https://docs.webhook.site/custom-actions.html"],
+              ["requestbin.net pricing", "https://requestbin.net/pricing"],
+              [
+                "requestbin.net's MCP server package",
+                "https://www.npmjs.com/package/@requestbin/mcp-server",
+              ],
+              ["Webhook Relay pricing", "https://webhookrelay.com/pricing/"],
+              ["Beeceptor pricing", "https://beeceptor.com/pricing/"],
+              ["Hookdeck pricing", "https://hookdeck.com/pricing"],
+            ]}
+          />
+          .
         </p>
 
         <ComparisonCTA compact />

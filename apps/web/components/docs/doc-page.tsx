@@ -97,8 +97,7 @@ export async function DocPage({ params }: DocPageProps) {
   let schemaData: Record<string, unknown> | null = null;
   // A how-to page can carry an FAQ too; its questions get their own node.
   const faqItems = extractFaqItems(content);
-  const extraFaqData =
-    fm.schema === "howto" && faqItems.length > 0 ? faqSchema(faqItems) : null;
+  const extraFaqData = fm.schema === "howto" && faqItems.length > 0 ? faqSchema(faqItems) : null;
   if (fm.schema === "faq") {
     if (faqItems.length > 0) {
       schemaData = faqSchema(faqItems);
@@ -126,7 +125,9 @@ export async function DocPage({ params }: DocPageProps) {
     >
       {schemaData && <JsonLd data={schemaData} />}
       {extraFaqData && <JsonLd data={extraFaqData} />}
-      {fm.lastUpdated && (
+      {/* A page whose canonical is another page (a duplicate of a guide) leaves
+          the article node to that page, so the markup never names two URLs. */}
+      {fm.lastUpdated && !fm.canonical && (
         <JsonLd
           data={webPageSchema({
             path: href,
@@ -141,9 +142,7 @@ export async function DocPage({ params }: DocPageProps) {
       <article className="max-w-3xl flex-1 min-w-0">
         <h1 className="text-3xl md:text-4xl font-bold mb-4">{fm.title}</h1>
         <p className="text-lg text-muted-foreground mb-2">{fm.description}</p>
-        {fm.lastUpdated && (
-          <UpdatedDate date={fm.lastUpdated} className="font-normal mb-10" />
-        )}
+        {fm.lastUpdated && <UpdatedDate date={fm.lastUpdated} className="font-normal mb-10" />}
         {!fm.lastUpdated && <div className="mb-6" />}
         <div className="docs-content">{mdxContent}</div>
         <PrevNextNav prev={prev} next={next} />

@@ -6,6 +6,7 @@ import { pickRelatedPosts } from "@/lib/blog-related";
 import { createDynamicBlogPostMetadata } from "@/lib/seo";
 import { BlogPostShell, type BlogPostData } from "@/components/blog/blog-post-shell";
 import { extractHowToSteps } from "@/lib/mdx-schema-extract";
+import { isBlogSlug } from "@/lib/blog-slug";
 import { getPublishedBlogPostBySlug, listPublishedBlogPosts } from "@/lib/supabase/blog-posts";
 
 export const revalidate = 3600;
@@ -23,8 +24,12 @@ interface PageProps {
   params: Promise<{ slug: string }>;
 }
 
+// A failed query throws rather than reading as "no such post": the answer is
+// cached, so a database blip must not be kept as a 404 for an hour, and a
+// failed revalidation keeps serving the page it had.
 const getPost = cache(async (slug: string) => {
-  return await getPublishedBlogPostBySlug(slug);
+  if (!isBlogSlug(slug)) return null;
+  return await getPublishedBlogPostBySlug(slug, { throwOnError: true });
 });
 
 export async function generateMetadata({ params }: PageProps): Promise<Metadata> {

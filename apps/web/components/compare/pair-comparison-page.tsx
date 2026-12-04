@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { createPageMetadata } from "@/lib/seo";
+import { COMPARE_UPDATED, createPageMetadata, longDate } from "@/lib/seo";
 import { JsonLd, breadcrumbSchema, faqSchema } from "@/lib/schemas";
 import { ComparisonCTA } from "@/components/compare/comparison-cta";
 import { CompareUpdated } from "@/components/compare/compare-updated";
@@ -8,7 +8,6 @@ import { Card } from "@/components/ui/card";
 import { TEMPLATE_PROVIDER_COUNT } from "@/lib/provider-count";
 import {
   COMPARE_PAIRS,
-  PAIR_FACTS_CHECKED,
   comparePairName,
   type ComparePair,
   type ComparePairTool,
@@ -91,8 +90,8 @@ export function PairComparisonPage({ pair }: { pair: ComparePair }) {
           className="mb-3"
         />
         <p className="text-sm text-muted-foreground mb-10">
-          {pair.sources}, on {PAIR_FACTS_CHECKED}; &quot;not documented&quot; means we did not find
-          it there. Check their pricing before you buy.
+          {pair.sources}, on {longDate(COMPARE_UPDATED)}; &quot;not documented&quot; means we did
+          not find it there. Check their pricing before you buy.
         </p>
 
         {/* When to pick which */}

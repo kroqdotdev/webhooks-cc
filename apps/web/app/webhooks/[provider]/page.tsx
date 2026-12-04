@@ -303,14 +303,19 @@ export default async function ProviderWebhookPage({ params }: PageProps) {
               </table>
             </Card>
             <p className="text-sm text-muted-foreground mt-3">
-              Source:{" "}
-              <a
-                href={reference.source.href}
-                className="text-primary font-bold hover:underline"
-                rel="noopener"
-              >
-                {reference.source.label}
-              </a>
+              {reference.alsoSources?.length ? "Sources" : "Source"}:{" "}
+              {[reference.source, ...(reference.alsoSources ?? [])].map((source, i) => (
+                <span key={source.href}>
+                  {i > 0 && ", "}
+                  <a
+                    href={source.href}
+                    className="text-primary font-bold hover:underline"
+                    rel="noopener"
+                  >
+                    {source.label}
+                  </a>
+                </span>
+              ))}
               .
             </p>
           </section>

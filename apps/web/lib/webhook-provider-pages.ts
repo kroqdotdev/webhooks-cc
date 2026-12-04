@@ -722,6 +722,8 @@ export interface ProviderReference {
   codeColumn?: 0 | 1;
   rows: readonly (readonly [string, string])[];
   source: { label: string; href: string };
+  /** Further pages the rows come from, when one page does not hold them all. */
+  alsoSources?: readonly { label: string; href: string }[];
 }
 
 export interface ProviderSeo {
@@ -755,6 +757,9 @@ export interface ProviderSeo {
   };
 }
 
+// Checkout.com's docs name HMAC-SHA256 keyed with the webhook's signature key
+// but not the encoding; its own integrations compare lowercase hex (ckoHelper.js
+// in github.com/checkout/link_checkoutcom, and hash_hmac in its WooCommerce plugin).
 const CHECKOUT_COM_VERIFY = `import { createHmac, timingSafeEqual } from "node:crypto";
 
 // rawBody: the request body exactly as received, before any JSON parsing.
@@ -2373,9 +2378,19 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
           ["X-Hub-Signature", "sha256= and the HMAC of the body, when the webhook has a secret"],
         ],
         source: {
-          label: "Bitbucket Cloud event payloads and Manage webhooks",
-          href: "https://support.atlassian.com/bitbucket-cloud/docs/manage-webhooks/",
+          label: "Bitbucket Cloud event payloads",
+          href: "https://support.atlassian.com/bitbucket-cloud/docs/event-payloads/",
         },
+        alsoSources: [
+          {
+            label: "Manage webhooks (X-Hub-Signature)",
+            href: "https://support.atlassian.com/bitbucket-cloud/docs/manage-webhooks/",
+          },
+          {
+            label: "Troubleshoot webhooks (size limit, timeout, retries)",
+            href: "https://support.atlassian.com/bitbucket-cloud/kb/troubleshoot-webhooks/",
+          },
+        ],
       },
     ],
     faq: [
@@ -2387,7 +2402,7 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
       {
         question: "How long does Bitbucket wait for my endpoint, and does it retry?",
         answer:
-          "Bitbucket times a request out after 10 seconds, so answer before any slow work. When your endpoint answers with a status from 500 to 599, Bitbucket sends the request up to two more times, and X-Attempt-Number says which attempt arrived. The request log shows TIMEOUT when the request timed out and NETWORK ERROR when Bitbucket could not connect.",
+          "Bitbucket times a request out after 10 seconds, so answer before any slow work. When your endpoint answers with a status from 500 to 599, Bitbucket sends the request up to two more times, and X-Attempt-Number says which attempt arrived. The request log shows TIMEOUT when the request timed out before connecting and NETWORK ERROR when Bitbucket could not connect.",
       },
       {
         question: "How do I see the webhook requests Bitbucket sent?",
@@ -2423,16 +2438,23 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
           "PENDING_EXPIRATION",
           "An Item's access consent expires in 7 days (institutions in Europe, the UK included)",
         ],
-        ["PENDING_DISCONNECT", "An Item will stop working in the near future"],
+        [
+          "PENDING_DISCONNECT",
+          "An Item will be disconnected in 7 days (US and Canadian institutions)",
+        ],
         ["USER_PERMISSION_REVOKED", "The end user revoked the permission they gave for an Item"],
         ["USER_ACCOUNT_REVOKED", "The end user revoked access on the data provider's portal"],
         ["LOGIN_REPAIRED", "An Item recovered from ITEM_LOGIN_REQUIRED without update mode"],
         ["PRODUCT_READY", "ASSETS: an Asset Report was generated"],
       ],
       source: {
-        label: "Plaid Transactions and Sandbox API docs",
+        label: "Plaid Transactions webhooks",
         href: "https://plaid.com/docs/api/products/transactions/#webhooks",
       },
+      alsoSources: [
+        { label: "Plaid Item webhooks", href: "https://plaid.com/docs/api/items/" },
+        { label: "Plaid Assets webhooks", href: "https://plaid.com/docs/api/products/assets/" },
+      ],
     },
     faq: [
       {
@@ -2448,7 +2470,7 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
       {
         question: "How do I trigger a Plaid webhook in the Sandbox?",
         answer:
-          "Call /sandbox/item/fire_webhook with an Item's access_token and a webhook_code such as SYNC_UPDATES_AVAILABLE, DEFAULT_UPDATE, PENDING_EXPIRATION, USER_PERMISSION_REVOKED or LOGIN_REPAIRED. Plaid says webhooks also fire in the Sandbox under the same conditions as in Production, except those of type TRANSFER. Point the Item's webhook URL at a webhooks.cc endpoint and each one is captured with its headers and body.",
+          "Call /sandbox/item/fire_webhook with an Item's access_token and a webhook_code such as SYNC_UPDATES_AVAILABLE, DEFAULT_UPDATE, PENDING_EXPIRATION, USER_PERMISSION_REVOKED or LOGIN_REPAIRED. Plaid says webhooks fire as normal in the Sandbox, except some Transfer webhooks. Point the Item's webhook URL at a webhooks.cc endpoint and each one is captured with its headers and body.",
       },
       {
         question: "Where do I set the Plaid webhook URL, and which IPs send it?",
@@ -2518,7 +2540,7 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
       {
         question: "Are Mailchimp Transactional (Mandrill) webhooks the same?",
         answer:
-          "No. Transactional webhooks POST a single mandrill_events parameter holding a JSON array of up to 1,000 events (send, delivered, open, click, bounce and others), and are signed with X-Mandrill-Signature: a Base64 HMAC-SHA1 over the webhook URL followed by each POST key and value sorted by key. Mailchimp checks a new Transactional webhook URL with a HEAD request.",
+          "No. Transactional webhooks POST a single mandrill_events parameter holding a JSON array of up to 1,000 events (sends, opens, clicks, hard and soft bounces, and others), and are signed with X-Mandrill-Signature: a Base64 HMAC-SHA1 over the webhook URL followed by each POST key and value sorted by key. Mailchimp checks a new Transactional webhook URL with a HEAD request.",
       },
     ],
   },
@@ -2569,9 +2591,15 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
           ],
         ],
         source: {
-          label: "Postmark webhooks overview and inbound webhook docs",
-          href: "https://postmarkapp.com/developer/webhooks/inbound-webhook",
+          label: "Postmark webhooks overview",
+          href: "https://postmarkapp.com/developer/webhooks/webhooks-overview",
         },
+        alsoSources: [
+          {
+            label: "Postmark inbound webhook",
+            href: "https://postmarkapp.com/developer/webhooks/inbound-webhook",
+          },
+        ],
       },
     ],
     faq: [

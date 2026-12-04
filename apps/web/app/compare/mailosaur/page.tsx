@@ -114,7 +114,7 @@ const ROWS = [
   ],
   ["Authenticator (TOTP) codes", "No", "Yes, requires Core or above"],
   ["Send or reply from the inbox", "No, receive only", "Yes, Core and up, to verified addresses"],
-  ["Your own domain", "Business", "Enterprise"],
+  ["Your own domain", "Business", "Yes, set up with its team"],
   ["Webhook capture on the same endpoint", "Yes", "No"],
   ["Team seats", "Teams from $12/seat/mo", "1 on Personal (up to 3), 5 on Core"],
   ["SSO", "No", "Enterprise (SAML, OIDC)"],

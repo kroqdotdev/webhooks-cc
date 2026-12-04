@@ -7,13 +7,11 @@ import type { FAQItem } from "@/lib/schemas";
  * PairComparisonPage with one entry from here.
  *
  * Every fact about another product comes from that vendor's own site, read on
- * the day in PAIR_FACTS_CHECKED (keep it equal to COMPARE_UPDATED in
- * lib/seo.ts, which the pages print). Leave out what cannot be checked there.
+ * the day in COMPARE_UPDATED (lib/seo.ts), which the pages print as the day
+ * the facts were checked. Leave out what cannot be checked there.
  * Titles lead with "X vs Y" so a pair page never competes with the
  * /compare/<tool> page of either tool, which targets "<tool> alternative".
  */
-export const PAIR_FACTS_CHECKED = "4 December 2026";
-
 export interface ComparePairTool {
   /** The name as the tool writes it. */
   name: string;
@@ -155,7 +153,7 @@ export const COMPARE_PAIRS: readonly ComparePair[] = [
       ],
       ["Protocols", "HTTP, TCP, and TLS on Pay-as-you-go", "HTTP requests"],
       ["Team members", "3 included on Pay-as-you-go, then $5 per user", "Unlimited on Team and up"],
-      ["MCP server", "Yes", "Yes: local, through the CLI, read-only to begin with"],
+      ["MCP server", "Yes", "Yes: hosted, read only by default"],
     ],
     sources:
       "ngrok as listed on ngrok.com/pricing and in its docs, Hookdeck as listed on hookdeck.com/pricing and in its docs",
@@ -246,7 +244,7 @@ export const COMPARE_PAIRS: readonly ComparePair[] = [
       [
         "Request history",
         "Traffic Inspector: 24 hours on Free, 72 hours on paid plans",
-        "50 requests on a free URL; 1,000 to 100,000 per URL on paid plans",
+        "Free URL disabled after 50 requests; paid plans keep the last 1,000 to 100,000 per URL",
       ],
       [
         "Free plan",
@@ -299,17 +297,17 @@ export const COMPARE_PAIRS: readonly ComparePair[] = [
       {
         question: "Does ngrok's free-plan warning page get in the way of webhooks?",
         answer:
-          "No. ngrok shows an interstitial warning page in front of browser traffic on its free plan, to deter phishing, but only for GET requests that send a browser User-Agent. Its docs say webhooks, curl and other non-browser clients do not see it. A browser opening the URL, or a fetch call from browser JavaScript, does, unless it sends the ngrok-skip-browser-warning header; any paid plan removes the page.",
+          "No. ngrok shows an interstitial warning page in front of browser traffic on its free plan, to deter phishing, but only for GET requests that send a browser User-Agent. Its docs say webhooks, curl and other non-browser clients do not see it, and neither do WebSocket connections or requests with a non-standard User-Agent. A browser opening the URL, or a fetch call from browser JavaScript, does, unless it sends the ngrok-skip-browser-warning header; any paid plan removes the page.",
       },
       {
         question: "Can I use ngrok and Webhook.site together?",
         answer:
-          "Yes, and many people do: capture the provider's payload on a Webhook.site URL first, build the handler against it, then point the provider at an ngrok tunnel so real deliveries reach your local server. webhooks.cc does both on one URL: the endpoint keeps every request, and whk tunnel forwards the same requests to localhost, so the provider's URL never changes.",
+          "Yes, and many people do: capture the provider's payload on a Webhook.site URL first, build the handler against it, then point the provider at an ngrok tunnel so real deliveries reach your local server. webhooks.cc does both on one URL: the endpoint keeps every request, and whk tunnel --endpoint <slug> forwards the same requests to localhost, so the provider's URL never changes.",
       },
       {
         question: "Which keeps webhook history longer?",
         answer:
-          "ngrok's Traffic Inspector keeps traffic for 24 hours on the free plan and 72 hours on Hobbyist and Pay-as-you-go (metadata by default; bodies only with Full Capture turned on). Webhook.site keeps the most recent requests per URL: 50 on a free URL, and 1,000, 10,000 or 100,000 on Basic, Pro and Enterprise. Figures from each site in December 2026.",
+          "ngrok's Traffic Inspector keeps traffic for 24 hours on the free plan and 72 hours on Hobbyist and Pay-as-you-go (metadata by default; bodies only with Full Capture turned on). A free Webhook.site URL takes 50 requests, then stops accepting more, and expires after 1 week; paid plans accept unlimited requests and keep the most recent 1,000, 10,000 or 100,000 per URL on Basic, Pro and Enterprise. Figures from each site in December 2026.",
       },
     ],
   },
@@ -365,7 +363,7 @@ export const COMPARE_PAIRS: readonly ComparePair[] = [
       [
         "Request history",
         "3 days on Developer, 7 on Team, 30 on Growth",
-        "50 requests on a free URL; 1,000 to 100,000 per URL on paid plans",
+        "Free URL disabled after 50 requests; paid plans keep the last 1,000 to 100,000 per URL",
       ],
       [
         "Free plan",
@@ -435,7 +433,7 @@ export const COMPARE_PAIRS: readonly ComparePair[] = [
       compareHref: "/compare/ngrok",
       about:
         NGROK_ABOUT +
-        " On the free plan, browsers see an interstitial page first, once every 7 days per domain; API clients and webhook senders never do.",
+        " On the free plan, browsers see an interstitial page first, once every 7 days per domain; webhook senders, curl and other non-browser clients never do.",
       pick: [
         "The address should stay the same after a restart",
         "You want to inspect and replay the requests that came through",
@@ -643,7 +641,7 @@ export const COMPARE_PAIRS: readonly ComparePair[] = [
       "request bin comparison",
     ],
     intro:
-      "Webhook.site and RequestBin are the two names people know for a URL that shows what hits it. Only one is still a product you can sign up for. requestbin.com redirects to pipedream.com, and Pipedream is shutting down Workflows, the product that RequestBin became part of, on March 31, 2027.",
+      "Webhook.site and RequestBin are the two names people know for a URL that shows what hits it. Only one is still a product you can sign up for. requestbin.com redirects to pipedream.com, and Pipedream is shutting down Workflows, whose HTTP triggers take requests on a URL, on March 31, 2027.",
     a: {
       name: "Webhook.site",
       compareHref: "/compare/webhook-site",
@@ -659,14 +657,14 @@ export const COMPARE_PAIRS: readonly ComparePair[] = [
       name: "RequestBin",
       compareHref: "/compare/requestbin",
       about:
-        "RequestBin became part of Pipedream, where an HTTP trigger gives a workflow a URL that takes any request. Pipedream has put Workflows in maintenance mode: existing workflows keep running through March 31, 2027, signups and subscriptions are closed, and all Workflows data is to be deleted by April 30, 2027. Pipedream offers an export tool that downloads the structure of your workflows as JSON.",
+        "requestbin.com now redirects to Pipedream, where an HTTP trigger gives a workflow a URL that takes any request. Pipedream has put Workflows in maintenance mode: existing workflows keep running through March 31, 2027, signups and subscriptions are closed, and all Workflows data is to be deleted by April 30, 2027. Pipedream offers an export tool that downloads the structure of your workflows as JSON.",
       pick: [
         "You already run Pipedream workflows and need them until March 2027",
         "You are exporting those workflows before they are deleted",
       ],
     },
     rows: [
-      ["Status", "Active", "Part of Pipedream Workflows, which shuts down on March 31, 2027"],
+      ["Status", "Active", "Redirects to Pipedream, whose Workflows shut down on March 31, 2027"],
       ["New signups", "Open; a free URL needs none", "Closed"],
       [
         "What you get",

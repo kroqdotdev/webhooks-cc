@@ -10,16 +10,14 @@ import { AlternativesTable } from "@/components/compare/alternatives-table";
 import { CodeSample } from "@/components/content/code-sample";
 import { EMAIL_TESTING_ALTERNATIVES } from "@/lib/compare-alternatives";
 
-const MAILSLURP_SAMPLE = `// From MailSlurp's JavaScript docs
+const MAILSLURP_SAMPLE = `// From MailSlurp's OTP testing docs
 import { MailSlurp } from "mailslurp-client";
-const mailslurp = new MailSlurp({ apiKey: "your_api_key" });
+const mailslurp = new MailSlurp({ apiKey: process.env.MAILSLURP_API_KEY! });
 
-const inbox = await mailslurp.createInbox();
-const email = await mailslurp.waitForLatestEmail(inbox.id, 30000);
-const match = await mailslurp.emailController.getEmailContentMatch({
-  emailId: email.id,
-  contentMatchOptions: { pattern: "code is: ([0-9]{6})" },
-});`;
+const inbox = await mailslurp.createInboxWithOptions({ expiresIn: 300_000 });
+const email = await mailslurp.waitForLatestEmail(inbox.id, 60_000, true);
+const result = await mailslurp.emailController.getEmailCodes({ emailId: email.id });
+const code = result.found ? result.code : null;`;
 
 const WEBHOOKS_CC_SAMPLE = `import { WebhooksCC, extractCode, extractLink } from "@webhooks-cc/sdk";
 const client = new WebhooksCC({ apiKey: process.env.WHK_API_KEY! });
@@ -113,7 +111,7 @@ const ROWS = [
   [
     "Send email from the inbox",
     "No, receive only",
-    "Between its own inboxes on every plan; to outside addresses from Pro (500 a month)",
+    "Between its own inboxes; to outside addresses from Pro (500 a month)",
   ],
   ["SMS and phone numbers", "No", "Pro and up, billed separately"],
   [
@@ -252,9 +250,11 @@ export default function CompareMailSlurpPage() {
 
         <h2 className="text-2xl font-bold mb-4">The same test in each SDK</h2>
         <p className="text-muted-foreground mb-4">
-          Waiting for an email and reading a code from it, as MailSlurp&apos;s JavaScript docs show
-          it and as it reads with the webhooks.cc SDK. MailSlurp reads the code with a pattern you
-          write; webhooks.cc finds it for you.
+          Waiting for an email and reading a code from it, as MailSlurp&apos;s docs show it and as
+          it reads with the webhooks.cc SDK. Both find the code for you: MailSlurp with{" "}
+          <InlineCode>getEmailCodes</InlineCode>, webhooks.cc with{" "}
+          <InlineCode>extractCode</InlineCode>. The difference is the inbox: MailSlurp creates one
+          per test, while a webhooks.cc address is any tag on an endpoint you already have.
         </p>
         <div className="grid gap-4 lg:grid-cols-2 mb-3">
           <CodeSample code={MAILSLURP_SAMPLE} language="typescript" label="MailSlurp" />
@@ -263,11 +263,11 @@ export default function CompareMailSlurpPage() {
         <p className="text-sm text-muted-foreground mb-10">
           Source:{" "}
           <a
-            href="https://www.mailslurp.com/docs/js/"
+            href="https://www.mailslurp.com/docs/otp-mfa-testing/"
             className="font-semibold hover:text-primary transition-colors"
             rel="noopener"
           >
-            MailSlurp&apos;s JavaScript docs
+            MailSlurp&apos;s OTP and MFA testing docs
           </a>
           , read in December 2026.
         </p>

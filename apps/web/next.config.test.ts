@@ -228,6 +228,8 @@ describe("next.config.ts markdown twin rewrites", () => {
       "/docs.md/agents",
       "/compare/opengraph-image",
       "/webhooks/stripe/opengraph-image",
+      "/compare/ngrok%3Fx=1",
+      "/compare/ngrok%3Fx=1.md",
     ]) {
       expect(await rewriteFor(path, { [MARKDOWN_TWIN_HEADER]: "1" })).toBeNull();
     }

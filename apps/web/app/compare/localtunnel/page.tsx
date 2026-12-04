@@ -21,7 +21,7 @@ const FAQ_ITEMS = [
   {
     question: "What is the difference between webhooks.cc and LocalTunnel?",
     answer:
-      "LocalTunnel is a generic tunnel: it forwards traffic to localhost but does not capture, store, or inspect requests. webhooks.cc is a webhook testing platform: it captures every incoming request with headers, body, and metadata, stores them for inspection, and provides replay, SDK assertions, and MCP tooling, and its CLI shares a local site too. If you only need to forward traffic with no account, LocalTunnel works. If you need to see, search, and test what arrived, webhooks.cc is the better fit.",
+      "LocalTunnel is a generic tunnel: it forwards traffic to localhost but does not capture or store requests (lt --print-requests prints each one's method and path). webhooks.cc is a webhook testing platform: it captures every incoming request with headers, body, and metadata, stores them for inspection, and provides replay, SDK assertions, and MCP tooling, and its CLI shares a local site too. If you only need to forward traffic with no account, LocalTunnel works. If you need to see, search, and test what arrived, webhooks.cc is the better fit.",
   },
   {
     question: "Is LocalTunnel still maintained?",
@@ -56,7 +56,11 @@ const ROWS = [
     "Yes, the tunnel proxies the response",
   ],
   ["Webhook capture & history", "Yes, persistent, searchable", "No"],
-  ["Request inspection", "Yes, dashboard + CLI + SDK", "No"],
+  [
+    "Request inspection",
+    "Yes, dashboard + CLI + SDK",
+    "Method and path only (lt --print-requests)",
+  ],
   ["Mock responses", "Yes, rule-based per endpoint", "No"],
   ["Request replay", "Yes", "No"],
   ["Search & filtering", "Yes", "No"],
@@ -213,7 +217,7 @@ export default function CompareLocalTunnelPage() {
             <ul className="list-disc list-inside text-muted-foreground space-y-1.5">
               <li>The simplest, fastest localhost tunnel with no signup</li>
               <li>Throwaway URLs for quick demos or pairing sessions</li>
-              <li>Zero-dependency, fully open-source MIT tunnel</li>
+              <li>A small, fully open-source MIT tunnel</li>
               <li>A quick share with no account and no session limit</li>
             </ul>
           </Card>

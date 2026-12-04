@@ -380,7 +380,7 @@ Not by itself: MCP is request-driven, and a local server has no public address. 
 </FAQItem>
 <FAQItem question="Does MCP support webhooks?">
 
-Through an extension. The official [MCP Events extension](https://modelcontextprotocol.io/extensions/events/overview) lets a client subscribe to upstream events and have the server deliver them by polling, over a long-lived request, or as webhooks: the server POSTs each event to an `https` callback URL the client registered, signed with Standard Webhooks HMAC signatures, under a renewable TTL. SEP-3415, which defines it, is Final, and the extension is in Beta. The core protocol's notifications carry no payload and need a live connection.
+Through an extension. The official [MCP Events extension](https://modelcontextprotocol.io/extensions/events/overview) lets a client subscribe to upstream events and have the server deliver them by polling, over a long-lived request, or as webhooks: the server POSTs each event to an `https` callback URL the client registered, signed with Standard Webhooks HMAC signatures, under a renewable TTL. SEP-3415, which defines it, is Final, and the extension is in Beta. Without it, a server can notify only a client that is connected, and its change notifications (`notifications/resources/updated`, which names the resource's URI, and the `list_changed` notifications) say that something changed, not what it now holds: the client reads it again.
 
 </FAQItem>
 </FAQ>

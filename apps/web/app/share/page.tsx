@@ -179,7 +179,7 @@ const FAQ_ITEMS: FAQItem[] = [
   {
     question: "Can a webhook provider call my local server through the link?",
     answer:
-      "Use whk tunnel for that instead. It gives the provider a webhooks.cc endpoint URL that stays the same, keeps every request so you can inspect and replay it, and forwards it to your local port; with --live the provider gets your local app's own answer.",
+      "Use whk tunnel --endpoint <slug> for that instead. The provider gets that webhooks.cc endpoint's URL, which stays the same, keeps every request so you can inspect and replay it, and has each one forwarded to your local port; with --live the provider gets your local app's own answer.",
   },
   {
     question: "Is it safe to share a dev server?",

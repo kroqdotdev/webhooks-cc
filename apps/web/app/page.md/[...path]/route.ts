@@ -18,6 +18,25 @@ function text(status: number, body: string): Response {
   });
 }
 
+/** The twin of a redirect's target on this site, or null. */
+function movedTwin(location: string | null): string | null {
+  if (!location) return null;
+  let target: URL;
+  try {
+    target = new URL(location, internalApiUrl());
+  } catch {
+    return null;
+  }
+  const ownOrigins = new Set([new URL(internalApiUrl()).origin]);
+  try {
+    ownOrigins.add(new URL(publicEnv().NEXT_PUBLIC_APP_URL).origin);
+  } catch {
+    // An unset or odd app URL only means a redirect there is not followed.
+  }
+  if (!ownOrigins.has(target.origin) || target.search) return null;
+  return hasRenderedMarkdownTwin(target.pathname) ? `${target.pathname}.md` : null;
+}
+
 /**
  * A comparison, provider, tool, pricing or email testing page as markdown,
  * for agents: at <page>.md, or at the page's own URL for an Accept header
@@ -51,6 +70,16 @@ export async function GET(_request: Request, { params }: { params: Promise<{ pat
   // connection in the Next server.
   const html = await response.text();
   if (response.status === 404) return text(404, "Not Found");
+  // A page that moved (a provider's old slug): send the agent to the twin of
+  // where it went, or nowhere when that has no twin or is another site.
+  if (response.status >= 300 && response.status < 400) {
+    const moved = movedTwin(response.headers.get("location"));
+    if (!moved) return text(404, "Not Found");
+    return new Response(null, {
+      status: 308,
+      headers: { Location: moved, "Cache-Control": "no-store" },
+    });
+  }
   if (!response.ok) {
     console.warn(`[markdown-twin] ${pathname}: page answered ${response.status}`);
     return text(503, "The page could not be read. Try again.");
