@@ -21,6 +21,7 @@ const PAGE = `<!doctype html>
 <div><span>Start free:</span><div><button>GitHub</button></div><a href="/login">or sign up</a></div>
 <form><input value="secret"></form>
 <h2 id="faq">Questions</h2>
+<h3><button type="button" aria-expanded="false"><span>Is this a question?</span><svg aria-hidden="true"><path d="M0"></path></svg></button></h3>
 <div hidden="until-found"><p>An answer kept for search.</p></div>
 </main>
 <footer>Footer links</footer>
@@ -44,6 +45,11 @@ describe("pageHtmlToMarkdown", () => {
     expect(markdown).toMatch(/\| Feature \| Acme \|/);
     expect(markdown).toContain("```\nnpx whk tunnel 3000\n```");
     expect(markdown).toContain("An answer kept for search.");
+  });
+
+  it("keeps an accordion's question, which sits in a button inside its heading", () => {
+    expect(markdown).toContain("### Is this a question?");
+    expect(markdown).not.toMatch(/^#+\s*$/m);
   });
 
   it("leaves out the chrome, the controls and the decoration", () => {

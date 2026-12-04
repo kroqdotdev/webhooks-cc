@@ -816,7 +816,7 @@ export default async function Home() {
           <div>
             <h2 className="text-3xl md:text-4xl font-bold mb-4">Free tools</h2>
             <p className="text-lg text-muted-foreground mb-8">
-              They run in your browser. Nothing you paste leaves it.
+              They run in your browser, and nothing you paste reaches our servers.
             </p>
             <ul className="border-t">
               {TOOLS.map((tool) => (

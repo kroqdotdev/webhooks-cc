@@ -70,7 +70,7 @@ const ROWS = [
   [
     "MCP server for AI agents",
     "Yes, remote (OAuth) or local",
-    "Yes, local, for Event Gateway operations",
+    "Yes, hosted (OAuth), for Event Gateway and Outpost",
   ],
   ["Open source", "Yes (AGPL + MIT)", "CLI and Outpost (Apache 2.0)"],
   ["Team collaboration", "From $12/seat/mo, pooled quota", "Team (from $39/mo), unlimited seats"],
@@ -171,10 +171,10 @@ export default function CompareHookdeckPage() {
               testing: AI coding agents like Claude Code, Cursor, and Codex create endpoints, send
               signed test payloads, inspect what arrived, and replay requests without opening the
               dashboard, through the remote server at webhooks.cc/mcp (one OAuth approval) or the
-              local package. Hookdeck&apos;s MCP server (hookdeck gateway mcp, part of its CLI, read
-              only unless you allow writes) is for operating its Event Gateway: agents read
-              connections, events, delivery attempts, issues, and metrics to diagnose production
-              traffic.
+              local package. Hookdeck&apos;s MCP server (hosted at mcp.hookdeck.com, read only by
+              default, writes when you allow them) is for operating its Event Gateway and Outpost:
+              agents read connections, events, delivery attempts, issues, and metrics to diagnose
+              production traffic.
             </p>
           </Card>
 

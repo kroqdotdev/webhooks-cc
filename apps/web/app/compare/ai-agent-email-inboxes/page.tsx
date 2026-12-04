@@ -4,7 +4,7 @@ import { JsonLd, breadcrumbSchema, faqSchema } from "@/lib/schemas";
 import { ComparisonTable } from "@/components/compare/comparison-table";
 import { ComparisonCTA } from "@/components/compare/comparison-cta";
 import { CompareUpdated } from "@/components/compare/compare-updated";
-import { AlternativesTable } from "@/components/compare/alternatives-table";
+import { AlternativesTable, SourceLinks } from "@/components/compare/alternatives-table";
 import { Card } from "@/components/ui/card";
 import { InlineCode } from "@/components/ui/code";
 import { AGENT_EMAIL_INBOXES as INBOX } from "@/lib/compare-alternatives";
@@ -21,17 +21,17 @@ const FAQ_ITEMS = [
   {
     question: "Can an AI agent read a verification code from an email?",
     answer:
-      "Yes, through an inbox's MCP server. With webhooks.cc the agent calls wait_for_email on a tagged address, and the email comes back with its one-time codes and links already picked out, so it can type the code into the app without parsing the message itself. receiver.email extracts codes and links too; MailSlurp offers a regex match and an AI extraction.",
+      "Yes, through an inbox's MCP server. With webhooks.cc the agent calls wait_for_email on a tagged address, and the email comes back with its one-time codes and links already picked out, so it can type the code into the app without parsing the message itself. receiver.email extracts codes and links too, and MailSlurp's getEmailCodes finds a code automatically (or by a pattern or AI) and getEmailLinks returns the links.",
   },
   {
     question: "Which of these inboxes can send email?",
     answer:
-      "AgentMail sends and receives. Mailtrap Agent Inbox replies, replies to all and forwards. MailSlurp sends to outside addresses from its Pro plan. webhooks.cc and receiver.email only receive: webhooks.cc's capture domain never sends mail, which suits testing what your own app sends.",
+      "AgentMail sends and receives. Mailtrap Agent Inbox replies, replies to all and forwards (replies are capped at 20 in total on a Mailtrap-hosted inbox, with no cap on your own domain). MailSlurp sends to outside addresses from its Pro plan. webhooks.cc and receiver.email only receive: webhooks.cc's capture domain never sends mail, which suits testing what your own app sends.",
   },
   {
     question: "Does Mailosaur have an MCP server?",
     answer:
-      "Mailosaur does not document one: its docs and its list of pages for AI tools describe inboxes, SMS and code extraction through its API. An agent can still use Mailosaur through that API, or one of the inboxes here that has an MCP server.",
+      "Yes, since November 2026, on its Core, Enterprise and Custom plans (Core from $50 a month, billed annually); Personal and trial accounts ask its sales team for access. Without it, an agent can use Mailosaur through its API.",
   },
   {
     question: "Do I need an account for an agent email inbox?",
@@ -78,15 +78,22 @@ const ROWS = [
     "Yes",
     "Not documented",
     "Not documented",
-    "Regex match, AI extraction, links",
+    "Yes: automatic, by pattern or by AI, and links",
     "Yes",
   ],
-  ["Sends email", "No", "Yes", "Replies and forwards", "From Pro, 500 a month", "No"],
+  [
+    "Sends email",
+    "No",
+    "Yes",
+    "Replies and forwards (20 replies on a hosted inbox)",
+    "From Pro, 500 a month",
+    "No",
+  ],
   [
     "Webhook on new email",
     "Yes, signed, to up to 10 destinations",
     "Yes",
-    "Yes, signed, ids only",
+    "Yes, signed, with ids and the sender",
     "Yes",
     "Yes, signed",
   ],
@@ -172,7 +179,18 @@ export default function CompareAgentEmailInboxesPage() {
         <ComparisonTable tools={TOOLS} rows={ROWS} dense className="mb-3" />
         <p className="text-sm text-muted-foreground mb-10">
           &quot;Not documented&quot; means we did not find it in the tool&apos;s own docs. Prices
-          are each tool&apos;s monthly list price.
+          are each tool&apos;s monthly list price. Sources, read on 4 December 2026:{" "}
+          <SourceLinks
+            links={[
+              ["AgentMail pricing", "https://www.agentmail.to/pricing"],
+              ["Mailtrap pricing", "https://mailtrap.io/pricing/"],
+              ["Mailtrap inbound webhooks", "https://docs.mailtrap.io/inbound-email/webhooks"],
+              ["MailSlurp pricing", "https://www.mailslurp.com/pricing/"],
+              ["MailSlurp OTP testing", "https://www.mailslurp.com/docs/otp-mfa-testing/"],
+              ["receiver.email pricing", "https://www.receiver.email/pricing"],
+            ]}
+          />
+          .
         </p>
 
         <ComparisonCTA compact />

@@ -26,20 +26,20 @@ export function AlternativesTable({
       />
       <p className="text-sm text-muted-foreground">
         Read on each tool&apos;s own site on {longDate(COMPARE_UPDATED)}:{" "}
-        {alternatives.map((tool, i) => (
-          <span key={tool.name}>
-            {i > 0 && ", "}
-            <a
-              href={tool.source.href}
-              className="font-semibold hover:text-primary transition-colors"
-              rel="noopener"
-            >
-              {tool.source.label}
-            </a>
-          </span>
-        ))}
-        .
+        <SourceLinks links={alternatives.map((tool) => [tool.source.label, tool.source.href])} />.
       </p>
     </div>
   );
+}
+
+/** Source links as a comma-separated run of text: [label, href] pairs. */
+export function SourceLinks({ links }: { links: readonly (readonly [string, string])[] }) {
+  return links.map(([label, href], i) => (
+    <span key={href}>
+      {i > 0 && ", "}
+      <a href={href} className="font-semibold hover:text-primary transition-colors" rel="noopener">
+        {label}
+      </a>
+    </span>
+  ));
 }

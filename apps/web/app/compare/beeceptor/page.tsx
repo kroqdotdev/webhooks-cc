@@ -54,7 +54,7 @@ const ROWS = [
   ],
   ["Request replay", "Yes, to any URL", "Not documented"],
   ["Inbound email capture", "Yes, {slug}@mailhooks.cc or your own domain", "No"],
-  ["Real-time SSE streaming", "Yes", "No"],
+  ["Live request stream over SSE (CLI, API)", "Yes", "No"],
   ["CORS proxy", "No", "Yes"],
   ["Open source", "Yes (AGPL + MIT)", "No"],
   ["Team collaboration", "From $12/seat/mo, pooled quota", "Team ($25/mo), unlimited members"],

@@ -69,7 +69,7 @@ const COMPARISONS = [
     href: "/compare/requestbin",
     title: "webhooks.cc vs RequestBin (Pipedream)",
     summary:
-      "RequestBin became part of Pipedream Workflows, which takes no new signups and shuts down on March 31, 2027. webhooks.cc stays focused on webhook and email testing, and sends what arrives to Slack, Discord, Google Sheets, Zapier or Make without workflow code.",
+      "requestbin.com now redirects to Pipedream, whose Workflows platform takes no new signups and shuts down on March 31, 2027. webhooks.cc stays focused on webhook and email testing, and sends what arrives to Slack, Discord, Google Sheets, Zapier or Make without workflow code.",
   },
   {
     href: "/compare/beeceptor",
@@ -102,7 +102,7 @@ const TUNNEL_COMPARISONS = [
     href: "/compare/pinggy",
     title: "webhooks.cc vs Pinggy",
     summary:
-      "Pinggy opens HTTP, TCP and UDP tunnels from one ssh command, from $3 a month for a persistent address. webhooks.cc stores, replays and tests the webhooks, and its Pro plan keeps 3 share names.",
+      "Pinggy opens HTTP, TCP and TLS tunnels from one ssh command, and UDP ones with its CLI, from $3 a month for a persistent address. webhooks.cc stores, replays and tests the webhooks, and its Pro plan keeps 3 share names.",
   },
 ] as const;
 
@@ -229,7 +229,7 @@ const MATRIX: readonly (readonly [string, ...string[]])[] = [
     "Event log",
     "Local inspector while running",
     "Svix Play / Cloud logs",
-    "In Stripe Dashboard only",
+    "In Stripe Workbench only",
     "Browser only",
     "No",
   ],
@@ -254,7 +254,7 @@ const MATRIX: readonly (readonly [string, ...string[]])[] = [
     "Yes, rule-based",
     "No",
     "No",
-    "Static in Play",
+    "Forced codes in Play",
     "No",
     "No",
     "No",
@@ -291,9 +291,9 @@ const MATRIX: readonly (readonly [string, ...string[]])[] = [
     "No",
     "App integrations only",
     "Mock rules and history",
-    "Gateway operations",
+    "Gateway and Outpost operations",
     "Account operations",
-    "App Portal, for end users",
+    "Dashboard and App Portal",
     "Stripe API ops",
     "No",
     "No",
@@ -332,7 +332,7 @@ const MATRIX: readonly (readonly [string, ...string[]])[] = [
     "Team $25/mo",
     "Team from $39/mo",
     "$20/mo incl. 3 seats",
-    "Cloud plans, from $20/mo",
+    "Unlimited members, every plan",
     "Via Stripe account",
     "None",
     "None",
@@ -463,8 +463,8 @@ export default function CompareIndexPage() {
         <ComparisonTable tools={TOOLS} rows={MATRIX} dense className="mb-3" />
         <p className="text-sm text-muted-foreground mb-10">
           Other tools as listed on their own sites when we compared in December 2026; check pricing
-          before you buy. RequestBin lives on Pipedream Workflows, which takes no new signups and
-          shuts down on March 31, 2027. Sharing with a team?{" "}
+          before you buy. requestbin.com redirects to Pipedream, whose Workflows platform takes no
+          new signups and shuts down on March 31, 2027. Sharing with a team?{" "}
           <Link href="/for-teams" className="text-primary font-bold hover:underline">
             Webhook testing for teams
           </Link>

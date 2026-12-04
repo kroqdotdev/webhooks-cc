@@ -54,25 +54,33 @@ const ROWS = [
   [
     "Signed test payload templates",
     `${TEMPLATE_PROVIDER_COUNT} providers (send signed events in 1 click or SDK)`,
-    "Standard Webhooks test events",
+    "Example events for your own event types (App Portal Testing tab)",
   ],
   ["CLI tunnel to localhost", "Yes (whk tunnel)", "Yes (svix listen for Play endpoints)"],
-  ["Mock responses", "Yes, rule-based status, headers & body", "Static response in Svix Play"],
+  [
+    "Mock responses",
+    "Yes, rule-based status, headers & body",
+    "Forced status codes, echoed body, random failures (Play API)",
+  ],
   ["Request replay", "Yes, to any URL from dashboard, CLI, or SDK", "Resend delivery attempts"],
   [
     "CI test assertions (waitFor)",
     "Yes (TypeScript, Python and Go SDKs)",
-    "No inbound assertion SDK",
+    "No assertion SDK (Play has a polling API)",
   ],
   ["Inbound email capture", "Yes ({slug}@mailhooks.cc + OTP extraction)", "No"],
   [
     "MCP server for AI agents",
     "Yes, for testing: remote (OAuth) or local (104 tools)",
-    "App Portal MCP for your customers' endpoints",
+    "Dashboard MCP for your Svix environment, App Portal MCP for your customers",
   ],
   ["Outbound customer portal", "No", "Yes (core Svix feature)"],
   ["Open source", "Yes (AGPL + MIT)", "Yes (MIT server + libraries)"],
-  ["Team collaboration", "From $12/seat/mo, pooled quota", "Svix Cloud plans, from $20/mo"],
+  [
+    "Team collaboration",
+    "From $12/seat/mo, pooled quota",
+    "Unlimited team members on every plan, Free included",
+  ],
 ] as const;
 
 export const metadata = createPageMetadata({
@@ -164,9 +172,10 @@ export default function CompareSvixPage() {
               extraction, and the <InlineCode>@webhooks-cc/mcp</InlineCode> server exposes 104
               testing tools to Claude Code, Cursor, and Codex (creating endpoints, sending signed
               provider templates, waiting for deliveries, and replaying to localhost), and the
-              remote server at webhooks.cc/mcp connects with one OAuth approval. Svix offers an App
-              Portal MCP that lets its customers&apos; users inspect, resend and recover messages on
-              their Svix endpoints, and does not capture inbound email.
+              remote server at webhooks.cc/mcp connects with one OAuth approval. Svix offers a
+              Dashboard MCP that connects a coding agent to your own Svix environment and an App
+              Portal MCP that lets its customers&apos; users inspect, resend and recover messages;
+              neither captures inbound email.
             </p>
           </Card>
         </div>
@@ -188,7 +197,7 @@ export default function CompareSvixPage() {
             <ul className="list-disc list-inside text-muted-foreground space-y-1.5">
               <li>An outbound webhook delivery service for your own SaaS product</li>
               <li>An embeddable portal where your customers manage their endpoints</li>
-              <li>Managed production webhook queuing and retries (Svix Outbound / Ingest)</li>
+              <li>Managed production webhook queuing and retries (Svix Dispatch / Ingest)</li>
               <li>A quick unauthenticated browser bin (Svix Play) with no test SDK needed</li>
             </ul>
           </Card>

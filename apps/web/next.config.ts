@@ -186,7 +186,7 @@ const nextConfig: NextConfig = {
         headers: [{ key: "Link", value: linkHeader(markdownTwin("/pricing.md")) }, varyAccept],
       },
       {
-        source: "/:section(compare|webhooks|tools)/:slug((?!opengraph-image$)[^/.]+)",
+        source: "/:section(compare|webhooks|tools)/:slug((?!opengraph-image$)[a-z0-9-]+)",
         headers: [
           { key: "Link", value: linkHeader(markdownTwin("/:section/:slug.md")) },
           varyAccept,
@@ -251,7 +251,7 @@ const nextConfig: NextConfig = {
           destination: "/page.md/:page",
         },
         {
-          source: "/:section(compare|webhooks|tools)/:slug([^/.]+)\\.md",
+          source: "/:section(compare|webhooks|tools)/:slug([a-z0-9-]+)\\.md",
           destination: "/page.md/:section/:slug",
         },
         {
@@ -260,7 +260,7 @@ const nextConfig: NextConfig = {
           destination: "/page.md/:page",
         },
         {
-          source: "/:section(compare|webhooks|tools)/:slug((?!opengraph-image$)[^/.]+)",
+          source: "/:section(compare|webhooks|tools)/:slug((?!opengraph-image$)[a-z0-9-]+)",
           has: prefersMarkdown,
           destination: "/page.md/:section/:slug",
         },

@@ -159,6 +159,11 @@ export default function DiscordWebhookTesterPage() {
               "Message flags; a webhook may set only SUPPRESS_EMBEDS, SUPPRESS_NOTIFICATIONS and IS_COMPONENTS_V2. Send them from the JSON tab.",
               "",
             ],
+            [
+              "components",
+              "Links, text and media laid out in the message. A webhook no application owns sends only these non-interactive ones, and only with with_components=true on the URL, which the tester adds when the JSON has components; buttons and menus need an application's webhook.",
+              "",
+            ],
           ]}
           source={[DOCS.webhook, DOCS.message]}
         />

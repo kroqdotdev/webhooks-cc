@@ -32,7 +32,7 @@ const FAQ_ITEMS = [
   {
     question: "Is webhooks.cc free?",
     answer:
-      "Yes. The free plan has every Pro feature: webhook and email capture, inspection, replay, mock responses, forwarding, CLI tunnel, SDKs, and MCP server, and it can share a local site within smaller limits. Paid plans raise request limits and retention, Business adds more parsed pages, more layouts, custom inbound domains and file drops, and Teams (invite members, share endpoints) is billed separately from $12/seat/mo. ngrok also has a free tier, but some features (like custom domains and IP restrictions) require paid plans.",
+      "Yes. The free plan has every Pro feature: webhook and email capture, inspection, replay, mock responses, forwarding, CLI tunnel, SDKs, and MCP server, and it can share a local site within smaller limits. Paid plans raise request limits and retention, Business adds more parsed pages, more layouts, custom inbound domains and file drops, and Teams (invite members, share endpoints) is billed separately from $12/seat/mo. ngrok also has a free tier, but some features (like your own domain and TLS endpoints) require paid plans.",
   },
   {
     question: "Does ngrok have a webhook testing SDK?",
@@ -97,7 +97,11 @@ const ROWS = [
   ],
   ["TCP / non-HTTP tunneling", "No TCP tunnels; captures email too", "Yes"],
   ["Custom domains", "For inbound email, on Business", "Yes (Pay-as-you-go)"],
-  ["Edge computing / traffic policy", "Response rules for mock answers", "Yes (paid)"],
+  [
+    "Edge computing / traffic policy",
+    "Response rules for mock answers",
+    "Yes, on every plan (metered)",
+  ],
   ["Open source", "Yes (AGPL + MIT)", "Partially (agent SDKs)"],
   ["Team collaboration", "From $12/seat/mo, pooled quota", "$20/mo incl. 3 seats, then $5/seat"],
   [

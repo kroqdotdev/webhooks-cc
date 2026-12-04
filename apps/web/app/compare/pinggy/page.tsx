@@ -16,7 +16,7 @@ const FAQ_ITEMS = [
   {
     question: "What is the difference between webhooks.cc and Pinggy?",
     answer:
-      "Pinggy is a localhost tunnel you start with one ssh command: HTTP, TCP, UDP and TLS, with a Web Debugger that shows and replays live traffic. webhooks.cc is a webhook testing tool whose CLI also tunnels and shares: it stores every webhook whether or not your machine is on, replays it to any URL, and answers senders with mock responses or your local app's own answer.",
+      "Pinggy is a localhost tunnel you start with one ssh command (HTTP, TCP and TLS; UDP through its CLI), with a Web Debugger that shows and replays live traffic. webhooks.cc is a webhook testing tool whose CLI also tunnels and shares: it stores every webhook whether or not your machine is on, replays it to any URL, and answers senders with mock responses or your local app's own answer.",
   },
   {
     question: "How do the free plans compare?",
@@ -36,7 +36,7 @@ const FAQ_ITEMS = [
   {
     question: "Which is cheaper for a link that stays the same?",
     answer:
-      "Pinggy: Pro is $3 a month per seat ($2.50 billed annually) and includes one persistent subdomain and custom domain per seat. webhooks.cc Pro is $8 a month with 3 reserved names on sharehooks.cc and 25 GB of shared data, and the same plan raises webhook capture to 100,000 requests a month with 31-day history.",
+      "Pinggy: Pro is $3 a seat a month billed monthly, or $2.50 billed yearly, and includes one persistent subdomain and custom domain per seat. webhooks.cc Pro is $8 a month with 3 reserved names on sharehooks.cc and 25 GB of shared data, and the same plan raises webhook capture to 100,000 requests a month with 31-day history.",
   },
 ];
 
@@ -106,7 +106,7 @@ const ROWS = [
 export const metadata = createPageMetadata({
   title: "Pinggy Alternative with Webhook History and Testing (2026)",
   description:
-    "webhooks.cc vs Pinggy: stored webhook history, replay and CI assertions with a CLI tunnel and share links, against one-command SSH tunnels for HTTP, TCP and UDP.",
+    "webhooks.cc vs Pinggy: stored webhook history, replay and CI assertions with a CLI tunnel and share links, against one-command SSH tunnels for HTTP, TCP and TLS.",
   path: "/compare/pinggy",
   keywords: [
     "pinggy alternative",
@@ -137,10 +137,10 @@ export default function ComparePinggyPage() {
           Pinggy alternative: webhooks.cc vs Pinggy
         </h1>
         <p className="text-lg text-muted-foreground mb-10">
-          Pinggy opens a tunnel to localhost with one ssh command and nothing to install, for HTTP,
-          TCP, UDP and TLS. webhooks.cc starts from the webhook instead: it captures every request
-          at a fixed URL, keeps it, forwards it to your machine and lets a test assert on it, and
-          its CLI can also{" "}
+          Pinggy opens HTTP, TCP and TLS tunnels to localhost with one ssh command and nothing to
+          install, and UDP tunnels with its CLI. webhooks.cc starts from the webhook instead: it
+          captures every request at a fixed URL, keeps it, forwards it to your machine and lets a
+          test assert on it, and its CLI can also{" "}
           <Link href="/share" className="text-primary font-bold hover:underline">
             share localhost
           </Link>{" "}
@@ -156,9 +156,9 @@ export default function ComparePinggyPage() {
           className="mb-3"
         />
         <p className="text-sm text-muted-foreground mb-10">
-          Pinggy as listed on pinggy.io and in its docs in December 2026, monthly billing ($2.50 a
-          seat billed annually); &quot;not documented&quot; means we did not find it there. Check
-          its pricing before you buy.
+          Pinggy as listed on pinggy.io and in its docs in December 2026. Pinggy Pro is $3 a seat a
+          month billed monthly, or $2.50 a seat a month billed yearly; &quot;not documented&quot;
+          means we did not find it there. Check its pricing before you buy.
         </p>
 
         <ComparisonCTA compact />

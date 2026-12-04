@@ -48,18 +48,34 @@ function hasText(node: Element): boolean {
   );
 }
 
+const HEADINGS = new Set(["h1", "h2", "h3", "h4", "h5", "h6"]);
+
+/**
+ * A button that carries a question rather than an action: an accordion's
+ * trigger (inside a heading, or marked aria-expanded). Its text is kept and
+ * only the button goes, so the FAQ's questions stay in the markdown.
+ */
+function isDisclosure(node: Element, inHeading: boolean): boolean {
+  return node.tagName === "button" && (inHeading || node.properties?.ariaExpanded != null);
+}
+
 // A dropped control leaves a space, and so does a wrapper it emptied, so the
 // words on either side of a row of buttons ("Start free:", then "or sign up")
 // do not run together.
-function prune(node: Element | Root): void {
-  node.children = node.children
+function prune(node: Element | Root, inHeading = false): void {
+  const children: RootContent[] = node.children;
+  node.children = children
     .filter((child) => child.type !== "comment" && child.type !== "doctype")
-    .map((child) => {
-      if (child.type !== "element") return child;
-      if (!keep(child)) return { type: "text", value: " " };
-      prune(child);
+    .flatMap((child): RootContent[] => {
+      if (child.type !== "element") return [child];
+      if (isDisclosure(child, inHeading) && String(child.properties?.ariaHidden) !== "true") {
+        prune(child, true);
+        return child.children;
+      }
+      if (!keep(child)) return [{ type: "text", value: " " }];
+      prune(child, inHeading || HEADINGS.has(child.tagName));
       const wrapper = child.tagName === "div" || child.tagName === "span";
-      return wrapper && !hasText(child) ? { type: "text", value: " " } : child;
+      return wrapper && !hasText(child) ? [{ type: "text", value: " " }] : [child];
     }) as typeof node.children;
 }
 

@@ -34,7 +34,7 @@ const FAQ_ITEMS = [
     question:
       "Are there any email API providers with a CLI that forwards webhooks to localhost, like the Stripe CLI does?",
     answer:
-      "You do not need one per provider. Point the email provider's webhook at a webhooks.cc endpoint and run whk tunnel 3000: every delivery, from Resend, SendGrid, Mailgun, Postmark or any other email API, is kept on the endpoint and forwarded to your local server, the way stripe listen --forward-to does for Stripe. webhooks.cc has signed templates for Resend, SendGrid and Mailgun, so you can send yourself a correctly signed test event, and checks Resend and Mailgun signatures on what arrives. For inbound email itself, send it to the endpoint's {slug}@mailhooks.cc address and whk tunnel forwards it too.",
+      "You do not need one per provider. Point the email provider's webhook at a webhooks.cc endpoint and run whk tunnel 3000 --endpoint <slug> with that endpoint's slug: every delivery, from Resend, SendGrid, Mailgun, Postmark or any other email API, is kept on the endpoint and forwarded to your local server, the way stripe listen --forward-to does for Stripe. webhooks.cc has signed templates for Resend, SendGrid and Mailgun, so you can send yourself a correctly signed test event, and checks Resend and Mailgun signatures on what arrives. For inbound email itself, send it to the endpoint's {slug}@mailhooks.cc address and whk tunnel forwards it too.",
   },
   {
     question: "Does the Stripe CLI store webhook history or support team sharing?",
@@ -62,7 +62,7 @@ const ROWS = [
   [
     "Captures when CLI is offline",
     "Yes (hosted endpoint stores every delivery)",
-    "Only in Stripe Dashboard Event logs",
+    "Only in the Workbench Events tab of the Stripe Dashboard",
   ],
   [
     "Signed test events in CI without CLI daemon",
@@ -77,7 +77,7 @@ const ROWS = [
   [
     "Replay to any URL",
     "Yes (dashboard, CLI, SDK, or MCP)",
-    "stripe events resend (to Stripe URL)",
+    "stripe events resend (to a running stripe listen or a registered endpoint, last 30 days)",
   ],
   ["Mock custom status codes & bodies", "Yes (rule-based, per endpoint)", "No"],
   ["SDKs for tests", "TypeScript, Python and Go", "Stripe API libraries"],
@@ -151,22 +151,25 @@ export default function CompareStripeCliPage() {
         <p className="text-muted-foreground mb-4">
           Stripe&apos;s docs say <InlineCode>stripe listen --forward-to</InlineCode> needs the
           events to forward, named with <InlineCode>--events</InlineCode> or taken whole with{" "}
-          <InlineCode>--all-snapshot</InlineCode>, and the CLI prints a webhook signing secret for
-          your handler. <InlineCode>whk tunnel</InlineCode> forwards whatever reaches the endpoint,
-          from any provider, and keeps it on the endpoint while the tunnel is closed.
+          <InlineCode>--all-snapshot</InlineCode> (snapshot events) or{" "}
+          <InlineCode>--all-thin</InlineCode> (thin events), and the CLI prints a webhook signing
+          secret for your handler. <InlineCode>whk tunnel --endpoint</InlineCode> forwards whatever
+          reaches the endpoint whose URL the provider has, from any provider, and the endpoint keeps
+          it while the tunnel is closed. Without <InlineCode>--endpoint</InlineCode>, the command
+          makes a new endpoint each time.
         </p>
         <div className="grid md:grid-cols-2 gap-4 mb-4">
           <CodeSample
             label="Stripe CLI: Stripe events, while the command runs"
             language="shell"
             code={
-              "stripe listen \\\n  --events checkout.session.completed,invoice.paid \\\n  --forward-to localhost:3000/api/webhooks/stripe"
+              "stripe listen \\\n  --events checkout.session.completed,invoice.paid \\\n  --forward-to http://localhost:3000/api/webhooks/stripe"
             }
           />
           <CodeSample
             label="webhooks.cc: any provider, kept while it is not running"
             language="shell"
-            code={"whk tunnel 3000"}
+            code={"whk tunnel 3000 --endpoint <slug>"}
           />
         </div>
         <p className="text-sm text-muted-foreground mb-10">
