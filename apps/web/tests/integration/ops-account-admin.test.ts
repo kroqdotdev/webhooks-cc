@@ -662,7 +662,8 @@ describe("comp grants for an account", () => {
         period_end: until(-1),
       })
       .eq("id", owner.id);
-    const { error } = await admin.rpc("process_billing_period_resets");
+    // Not in the generated types, which list only the RPCs the app calls.
+    const { error } = await admin.rpc("process_billing_period_resets" as never);
     expect(error).toBeNull();
     const row = await userRow(owner.id);
     expect(row).toMatchObject({ plan: "pro", comp_plan: "pro", requests_used: 0 });
