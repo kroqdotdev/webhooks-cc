@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  buildDiscordJsonPayload,
   buildDiscordPayload,
   discordCurl,
   discordExecuteUrl,
@@ -84,6 +85,9 @@ describe("parseDiscordWebhookUrl", () => {
 const MESSAGE: DiscordMessageInput = {
   content: "Hello",
   username: "",
+  avatarUrl: "",
+  tts: false,
+  threadName: "",
   embed: null,
   allowMentions: false,
 };
@@ -167,6 +171,54 @@ describe("buildDiscordPayload", () => {
     expect(problemsOf({ ...MESSAGE, embed: { ...embed, title: "t", color: "blue" } })[0]).toMatch(
       /six hex digits/
     );
+  });
+});
+
+describe("buildDiscordPayload, more fields", () => {
+  it("sends the avatar, text-to-speech and a new thread's name", () => {
+    expect(
+      payloadOf({
+        ...MESSAGE,
+        avatarUrl: " https://example.com/bot.png ",
+        tts: true,
+        threadName: " Release notes ",
+      })
+    ).toEqual({
+      content: "Hello",
+      avatar_url: "https://example.com/bot.png",
+      tts: true,
+      thread_name: "Release notes",
+      allowed_mentions: { parse: [] },
+    });
+  });
+
+  it("refuses an avatar that is not a URL", () => {
+    expect(problemsOf({ ...MESSAGE, avatarUrl: "bot.png" })).toEqual([
+      "The avatar should be a full image URL starting with http:// or https://.",
+    ]);
+  });
+});
+
+describe("buildDiscordJsonPayload", () => {
+  function problems(json: string): string[] {
+    const built = buildDiscordJsonPayload(json);
+    return built.ok ? [] : built.problems;
+  }
+
+  it("sends the JSON as written", () => {
+    const body = { embeds: [{ title: "a" }, { title: "b" }], flags: 4096, poll: null };
+    expect(buildDiscordJsonPayload(JSON.stringify(body))).toEqual({ ok: true, payload: body });
+  });
+
+  it("refuses what Discord would refuse", () => {
+    expect(problems("")).toEqual(["Paste the JSON to send."]);
+    expect(problems("{")[0]).toMatch(/^This is not valid JSON/);
+    expect(problems("[]")[0]).toMatch(/should be an object/);
+    expect(problems('{"username": "bot"}')[0]).toMatch(/needs "content", "embeds"/);
+    expect(problems(JSON.stringify({ content: "x".repeat(2001) }))[0]).toMatch(/2,001 characters/);
+    expect(problems(JSON.stringify({ embeds: Array.from({ length: 11 }, () => ({})) }))).toEqual([
+      "The JSON has 11 embeds; Discord takes up to 10.",
+    ]);
   });
 });
 

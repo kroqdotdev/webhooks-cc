@@ -10,6 +10,15 @@ import { getPublishedBlogPostBySlug, listPublishedBlogPosts } from "@/lib/supaba
 
 export const revalidate = 3600;
 
+// No posts are rendered at build time (the image is built without the
+// database), but the empty list is what lets each post be cached on its first
+// visit and revalidated hourly. Without generateStaticParams the route renders
+// on every request and goes out as `private, no-cache, no-store`, so neither
+// Cloudflare nor a crawler's cache keeps it.
+export function generateStaticParams(): { slug: string }[] {
+  return [];
+}
+
 interface PageProps {
   params: Promise<{ slug: string }>;
 }

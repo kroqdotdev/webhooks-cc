@@ -34,21 +34,21 @@ export const TOOLS: readonly ToolPage[] = [
   {
     slug: "discord-webhook-tester",
     name: "Discord webhook tester",
-    title: "Discord Webhook Tester: Send a Test Message & Check a URL",
+    title: "Discord Webhook Tester & Checker: Send a Message",
     description:
-      "Paste a Discord webhook URL, write a message or an embed, and send it from your browser. See Discord's answer explained: what 401, 404 and 429 mean, and whether the URL still works.",
+      "Send a message, embeds, an avatar or a forum thread to a Discord webhook URL from your browser, or paste raw JSON. Discord's answer explained: 401, 404, 429.",
     summary:
       "Post a message or an embed to a Discord webhook URL, or check that the URL still works without posting anything.",
     ogSubtitle: "Send a test message, read Discord's answer",
     connectSource: "https://discord.com",
-    updated: "2026-11-12",
+    updated: "2026-12-04",
   },
   {
     slug: "slack-webhook-tester",
     name: "Slack webhook tester",
-    title: "Slack Webhook Tester: Send a Test Message to an Incoming Webhook",
+    title: "Slack Webhook Tester: Send a Test Message",
     description:
-      "Paste a Slack incoming webhook URL, write a message or Block Kit JSON, and send it from your browser. Slack's answer is explained, from invalid_payload to channel_is_archived, with the curl command to copy.",
+      "Send a message or Block Kit JSON to a Slack incoming webhook from your browser, and read Slack's answer explained, from invalid_payload to channel_not_found.",
     summary:
       "Post text or Block Kit JSON to a Slack incoming webhook and read what Slack answers, with the matching curl command.",
     ogSubtitle: "Send a test message, read Slack's answer",
@@ -58,9 +58,9 @@ export const TOOLS: readonly ToolPage[] = [
   {
     slug: "webhook-signature-checker",
     name: "Webhook signature checker",
-    title: "Webhook Signature Checker: HMAC Calculator With Provider Presets",
+    title: "Webhook Signature Checker: HMAC Calculator",
     description:
-      "Compute an HMAC-SHA256, SHA-1 or SHA-512 signature in your browser and check it against a header, or check a captured request the way Stripe, GitHub, Shopify, Slack, DocuSign and other providers sign theirs.",
+      "Compute an HMAC-SHA256, SHA-1 or SHA-512 signature in your browser, or check a request the way Stripe, GitHub, Shopify, Slack and DocuSign sign theirs.",
     summary:
       "Compute an HMAC signature, or check a request's signature headers the way Stripe, GitHub, Shopify, DocuSign and other providers sign them.",
     ogSubtitle: "HMAC in your browser, with provider presets",

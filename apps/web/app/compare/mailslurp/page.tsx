@@ -3,8 +3,32 @@ import { createPageMetadata } from "@/lib/seo";
 import { JsonLd, breadcrumbSchema, faqSchema } from "@/lib/schemas";
 import { ComparisonTable } from "@/components/compare/comparison-table";
 import { ComparisonCTA } from "@/components/compare/comparison-cta";
+import { CompareUpdated } from "@/components/compare/compare-updated";
 import { InlineCode } from "@/components/ui/code";
 import { Card } from "@/components/ui/card";
+import { AlternativesTable } from "@/components/compare/alternatives-table";
+import { CodeSample } from "@/components/content/code-sample";
+import { EMAIL_TESTING_ALTERNATIVES } from "@/lib/compare-alternatives";
+
+const MAILSLURP_SAMPLE = `// From MailSlurp's JavaScript docs
+import { MailSlurp } from "mailslurp-client";
+const mailslurp = new MailSlurp({ apiKey: "your_api_key" });
+
+const inbox = await mailslurp.createInbox();
+const email = await mailslurp.waitForLatestEmail(inbox.id, 30000);
+const match = await mailslurp.emailController.getEmailContentMatch({
+  emailId: email.id,
+  contentMatchOptions: { pattern: "code is: ([0-9]{6})" },
+});`;
+
+const WEBHOOKS_CC_SAMPLE = `import { WebhooksCC, extractCode, extractLink } from "@webhooks-cc/sdk";
+const client = new WebhooksCC({ apiKey: process.env.WHK_API_KEY! });
+
+// No inbox to create: client.emails.address("my-app", "my-test")
+// is my-app+my-test@mailhooks.cc
+const email = await client.emails.waitFor("my-app", { tag: "my-test" });
+const code = extractCode(email); // or null when there is none
+const link = extractLink(email);`;
 
 const FAQ_ITEMS = [
   {
@@ -20,7 +44,7 @@ const FAQ_ITEMS = [
   {
     question: "How do the free plans compare?",
     answer:
-      "MailSlurp's free plan lists 250 emails received and 100 inboxes created a month for one user, with temporary inboxes only and no card needed. webhooks.cc's free plan takes 50 requests a day (an email counts as one), which is about 1,500 a month, keeps them for 7 days, and its endpoints and addresses do not expire. MailSlurp's figures are from its pricing page in November 2026.",
+      "MailSlurp's free plan lists 250 emails received and 100 inboxes created a month for one user, with temporary inboxes only and no card needed. webhooks.cc's free plan takes 50 requests a day (an email counts as one), which is about 1,500 a month, keeps them for 7 days, and its endpoints and addresses do not expire. MailSlurp's figures are from its pricing page in December 2026.",
   },
   {
     question: "How does paid pricing compare?",
@@ -112,7 +136,7 @@ const ROWS = [
 export const metadata = createPageMetadata({
   title: "MailSlurp Alternative for Email Testing (2026)",
   description:
-    "webhooks.cc vs MailSlurp for testing signup, magic link and reset emails: wait-for-email and code extraction on both. 50 emails a day free and $8 Pro against MailSlurp's sending, SMS and device previews.",
+    "webhooks.cc vs MailSlurp for testing signup, magic link and reset emails: wait-for-email and code extraction on both, 50 emails a day free and $8 Pro.",
   path: "/compare/mailslurp",
   keywords: [
     "mailslurp alternative",
@@ -139,10 +163,13 @@ export default function CompareMailSlurpPage() {
       <JsonLd data={faqSchema(FAQ_ITEMS)} />
 
       <article className="max-w-4xl mx-auto">
-        <p className="text-xs font-bold text-muted-foreground mb-3">
-          Comparison · Updated November 2026
-        </p>
-        <h1 className="text-4xl md:text-5xl font-bold mb-4">webhooks.cc vs MailSlurp</h1>
+        <CompareUpdated
+          path="/compare/mailslurp"
+          name="MailSlurp alternative for email testing: webhooks.cc vs MailSlurp"
+        />
+        <h1 className="text-4xl md:text-5xl font-bold mb-4">
+          MailSlurp alternative for email testing: webhooks.cc vs MailSlurp
+        </h1>
         <p className="text-lg text-muted-foreground mb-10">
           MailSlurp is an email and SMS API: tests create inboxes, send and receive from them, and
           wait for messages, with SDKs in a long list of languages. webhooks.cc does the receiving
@@ -163,7 +190,7 @@ export default function CompareMailSlurpPage() {
           className="mb-3"
         />
         <p className="text-sm text-muted-foreground mb-10">
-          MailSlurp as listed on mailslurp.com and in its docs in November 2026, monthly billing;
+          MailSlurp as listed on mailslurp.com and in its docs in December 2026, monthly billing;
           &quot;not documented&quot; means we did not find it there. Check its pricing before you
           buy.
         </p>
@@ -222,6 +249,39 @@ export default function CompareMailSlurpPage() {
             </p>
           </Card>
         </div>
+
+        <h2 className="text-2xl font-bold mb-4">The same test in each SDK</h2>
+        <p className="text-muted-foreground mb-4">
+          Waiting for an email and reading a code from it, as MailSlurp&apos;s JavaScript docs show
+          it and as it reads with the webhooks.cc SDK. MailSlurp reads the code with a pattern you
+          write; webhooks.cc finds it for you.
+        </p>
+        <div className="grid gap-4 lg:grid-cols-2 mb-3">
+          <CodeSample code={MAILSLURP_SAMPLE} language="typescript" label="MailSlurp" />
+          <CodeSample code={WEBHOOKS_CC_SAMPLE} language="typescript" label="webhooks.cc" />
+        </div>
+        <p className="text-sm text-muted-foreground mb-10">
+          Source:{" "}
+          <a
+            href="https://www.mailslurp.com/docs/js/"
+            className="font-semibold hover:text-primary transition-colors"
+            rel="noopener"
+          >
+            MailSlurp&apos;s JavaScript docs
+          </a>
+          , read in December 2026.
+        </p>
+
+        <h2 className="text-2xl font-bold mb-4">Other MailSlurp alternatives</h2>
+        <AlternativesTable
+          alternatives={[
+            EMAIL_TESTING_ALTERNATIVES.mailtrapSandbox,
+            EMAIL_TESTING_ALTERNATIVES.mailosaur,
+            EMAIL_TESTING_ALTERNATIVES.mailpit,
+            EMAIL_TESTING_ALTERNATIVES.mailhog,
+          ]}
+          className="mb-10"
+        />
 
         {/* When to choose */}
         <div className="grid md:grid-cols-2 gap-4 mb-10">

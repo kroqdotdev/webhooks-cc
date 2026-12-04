@@ -25,6 +25,11 @@ describe("compare page images", () => {
     expect(compareImageText("pinggy")?.title).toBe("webhooks.cc vs Pinggy");
   });
 
+  it("names the kind of tool on a category page", () => {
+    expect(compareImageText("webhook-mcp-servers")?.title).toBe("Webhook MCP servers compared");
+    expect(compareImageText("ai-agent-email-inboxes")?.title).toBe("Email inboxes for AI agents");
+  });
+
   it("names the two tools on a pair page, without webhooks.cc", () => {
     expect(compareImageText("ngrok-vs-hookdeck")?.title).toBe("ngrok vs Hookdeck");
     expect(compareImageText("webhook-site-vs-requestbin")?.title).toBe(

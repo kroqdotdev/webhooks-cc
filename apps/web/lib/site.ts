@@ -224,6 +224,7 @@ export const WEBHOOKS_TOP_LEVEL = [
   "og-image.jpg",
   "openapi.yaml",
   "ops",
+  "page.md",
   "pricing",
   "privacy",
   "report",

@@ -4,6 +4,8 @@ import { JsonLd, breadcrumbSchema, faqSchema, type FAQItem } from "@/lib/schemas
 import { FAQAccordion } from "@/components/landing/faq-accordion";
 import { ComparisonTable } from "@/components/compare/comparison-table";
 import { Card } from "@/components/ui/card";
+import { TEMPLATE_PROVIDER_COUNT } from "@/lib/provider-count";
+import { CompareUpdated } from "@/components/compare/compare-updated";
 import { COMPARE_PAIRS, comparePairName } from "@/lib/compare-pairs";
 
 export const metadata = createPageMetadata({
@@ -16,7 +18,6 @@ export const metadata = createPageMetadata({
     "webhook testing alternatives",
     "webhook.site alternative",
     "ngrok alternative",
-    "ngrok vs hookdeck",
     "svix alternative",
     "stripe cli alternative",
     "requestbin alternative",
@@ -57,14 +58,12 @@ const COMPARISONS = [
   {
     href: "/compare/svix",
     title: "webhooks.cc vs Svix",
-    summary:
-      "Svix is production webhook infrastructure (outbound delivery, Svix Ingest, and Svix Play). webhooks.cc tests inbound webhooks and emails across 32+ signed providers with SDK assertions and MCP.",
+    summary: `Svix is production webhook infrastructure (outbound delivery, Svix Ingest, and Svix Play). webhooks.cc tests inbound webhooks and emails across ${TEMPLATE_PROVIDER_COUNT} signed providers with SDK assertions and MCP.`,
   },
   {
     href: "/compare/stripe-cli",
     title: "webhooks.cc vs Stripe CLI",
-    summary:
-      "Stripe CLI forwards Stripe events to localhost. webhooks.cc brings that CLI tunnel workflow, persistent history, and CI SDK signing to 32+ webhook providers and inbound email.",
+    summary: `Stripe CLI forwards Stripe events to localhost. webhooks.cc brings that CLI tunnel workflow, persistent history, and CI SDK signing to ${TEMPLATE_PROVIDER_COUNT} webhook providers and inbound email.`,
   },
   {
     href: "/compare/requestbin",
@@ -181,6 +180,27 @@ const EMAIL_COMPARISONS = [
     title: "webhooks.cc vs MailSlurp",
     summary:
       "MailSlurp is an email and SMS API whose inboxes send as well as receive. webhooks.cc only receives, on one endpoint that also catches webhooks, with 100,000 emails or webhooks a month for $8.",
+  },
+  {
+    href: "/compare/ai-agent-email-inboxes",
+    title: "Email inboxes for AI agents",
+    summary:
+      "webhooks.cc, AgentMail, Mailtrap Agent Inbox, MailSlurp and receiver.email through their MCP servers: which ones send, which pick out codes and links, and what each costs.",
+  },
+] as const;
+
+const AGENT_COMPARISONS = [
+  {
+    href: "/compare/webhook-mcp-servers",
+    title: "Webhook MCP servers compared",
+    summary:
+      "The MCP servers that let an AI agent receive and test webhooks: webhooks.cc, Hooklistener, the community Webhook.site server, requestbin.net and Webhook Relay. Where each runs, whether it needs an account, and what it catches.",
+  },
+  {
+    href: "/compare/ai-agent-email-inboxes",
+    title: "Email inboxes for AI agents",
+    summary:
+      "Inboxes an agent can use over MCP, for testing your app's email or for an inbox of its own.",
   },
 ] as const;
 
@@ -376,7 +396,7 @@ const FAQ_ITEMS: FAQItem[] = [
   {
     question: "Which email testing tools have a free plan?",
     answer:
-      "webhooks.cc takes 50 emails a day on its free plan, with real addresses, the SDKs, the CLI and the MCP server included. Mailtrap's free Email Sandbox takes 50 test emails a month in one sandbox, and MailSlurp's free plan receives 250 emails a month in temporary inboxes. Mailosaur has a 14-day trial and no free plan. Figures from each tool's pricing page in November 2026.",
+      "webhooks.cc takes 50 emails a day on its free plan, with real addresses, the SDKs, the CLI and the MCP server included. Mailtrap's free Email Sandbox takes 50 test emails a month in one sandbox, and MailSlurp's free plan receives 250 emails a month in temporary inboxes. Mailosaur has a 14-day trial and no free plan. Figures from each tool's pricing page in December 2026.",
   },
   {
     question: "Which webhook testing tools also capture email?",
@@ -422,7 +442,7 @@ export default function CompareIndexPage() {
       />
       <JsonLd data={faqSchema(FAQ_ITEMS)} />
       <div className="max-w-4xl mx-auto">
-        <p className="text-xs font-bold text-muted-foreground mb-3">Updated November 2026</p>
+        <CompareUpdated path="/compare" name="Webhook testing tools compared" />
         <h1 className="text-4xl md:text-5xl font-bold mb-4">Webhook testing tools compared</h1>
         <p className="text-lg text-muted-foreground mb-10">
           Honest, developer-focused comparisons against popular webhook testing alternatives, and
@@ -442,7 +462,7 @@ export default function CompareIndexPage() {
         <h2 className="text-2xl font-bold mb-4">Feature checklist</h2>
         <ComparisonTable tools={TOOLS} rows={MATRIX} dense className="mb-3" />
         <p className="text-sm text-muted-foreground mb-10">
-          Other tools as listed on their own sites when we compared in November 2026; check pricing
+          Other tools as listed on their own sites when we compared in December 2026; check pricing
           before you buy. RequestBin lives on Pipedream Workflows, which takes no new signups and
           shuts down on March 31, 2027. Sharing with a team?{" "}
           <Link href="/for-teams" className="text-primary font-bold hover:underline">
@@ -479,7 +499,7 @@ export default function CompareIndexPage() {
         </p>
         <ComparisonTable tools={TUNNEL_TOOLS} rows={TUNNEL_MATRIX} dense className="mb-3" />
         <p className="text-sm text-muted-foreground mb-6">
-          Other tools as listed on their own sites when we compared in November 2026; &quot;not
+          Other tools as listed on their own sites when we compared in December 2026; &quot;not
           documented&quot; means we did not find it there.
         </p>
         <div className="space-y-4">
@@ -508,11 +528,31 @@ export default function CompareIndexPage() {
         </p>
         <ComparisonTable tools={EMAIL_TOOLS} rows={EMAIL_MATRIX} dense className="mb-3" />
         <p className="text-sm text-muted-foreground mb-6">
-          Other tools as listed on their own sites when we compared in November 2026; &quot;not
+          Other tools as listed on their own sites when we compared in December 2026; &quot;not
           documented&quot; means we did not find it there.
         </p>
         <div className="space-y-4">
           {EMAIL_COMPARISONS.map((item) => (
+            <Card
+              key={item.href}
+              className="block transition-colors hover:bg-muted"
+              render={<Link href={item.href} />}
+            >
+              <h3 className="text-xl font-bold mb-2">{item.title}</h3>
+              <p className="text-muted-foreground">{item.summary}</p>
+            </Card>
+          ))}
+        </div>
+
+        <h2 id="ai-agents" className="text-2xl font-bold mt-12 mb-4 scroll-mt-24">
+          For AI agents
+        </h2>
+        <p className="text-muted-foreground mb-4">
+          Coding agents receive webhooks and read test email through MCP servers. These pages
+          compare the servers and inboxes they can use, webhooks.cc&apos;s among them.
+        </p>
+        <div className="space-y-4">
+          {AGENT_COMPARISONS.map((item) => (
             <Card
               key={item.href}
               className="block transition-colors hover:bg-muted"

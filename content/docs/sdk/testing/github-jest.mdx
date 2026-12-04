@@ -3,8 +3,9 @@ title: "GitHub + Jest"
 description: "Validate GitHub push and pull request webhook events in a Jest integration suite with HMAC-SHA256 signature verification."
 section: sdk
 order: 6
-lastUpdated: 2026-03-10
+lastUpdated: 2026-12-04
 schema: none
+canonical: "/docs/guides/test-github-webhooks"
 keywords: ["github webhooks", "github jest", "github webhook testing"]
 seo:
   ogTitle: "GitHub Webhook Assertions with Jest"
@@ -12,6 +13,8 @@ seo:
 ---
 
 Validate push and pull request webhook events in a Jest integration suite.
+
+The whole workflow, with signed sample events, forwarding to localhost and a complete test file, is in [How to test GitHub webhooks](/docs/guides/test-github-webhooks).
 
 ```ts
 import { WebhooksCC, matchHeader, matchBodyPath, matchAll } from "@webhooks-cc/sdk";

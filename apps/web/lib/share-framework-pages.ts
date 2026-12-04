@@ -70,6 +70,8 @@ interface ShareFrameworkEntry {
   keywords: string[];
   /** Day this page's content last changed (YYYY-MM-DD). Drives its sitemap lastmod. */
   updated: string;
+  /** The day its sources were read, when later than everyone else's (DOCS_CHECKED). */
+  checked?: string;
 }
 
 export interface ShareFrameworkPage extends ShareFrameworkEntry {
@@ -93,7 +95,7 @@ const FRAMEWORKS: Record<string, ShareFrameworkEntry> = {
     card: "Nothing to add: pages, Fast Refresh and Server Actions work as they are. Watch for redirects built from request.url in route handlers.",
     title: "Share a Next.js Dev Server: allowedDevOrigins and HMR",
     description:
-      "Run whk share 3000 to put next dev at a public HTTPS link. Why allowedDevOrigins is not needed, how Fast Refresh and Server Actions get through, and the one redirect pattern that sends visitors to localhost.",
+      "Run whk share 3000 to put next dev at a public HTTPS link. No allowedDevOrigins needed; Fast Refresh and Server Actions work. One redirect pattern to avoid.",
     h1: "Share a Next.js dev server at a public URL",
     intro:
       "`next dev` serves your app on `localhost:3000`, and `whk share 3000` gives it an HTTPS link. Pages, Fast Refresh and Server Actions work with an untouched `next.config`, which is not what Next.js's own tunnel advice would lead you to expect.",
@@ -230,7 +232,7 @@ export function GET(request: NextRequest) {
     card: "React, Vue and Svelte templates alike. Nothing to add: server.allowedHosts is checked against Host, and HMR dials the page's own address.",
     title: "Share a Vite Dev Server: allowedHosts, HMR and Port 5173",
     description:
-      "Run whk share 5173 to put a Vite dev server (React, Vue or Svelte) at a public HTTPS link. Why Blocked request. This host is not allowed does not appear, how HMR connects through the link, and when server.allowedHosts is still the answer.",
+      "Run whk share 5173 to put a Vite dev server at a public HTTPS link: no Blocked request error, HMR that works, and why 127.0.0.1:5173 may not load.",
     h1: "Share a Vite dev server at a public URL",
     intro:
       "`npm run dev` serves a Vite app on `localhost:5173`, whichever template it started from: React, Vue or Svelte. `whk share 5173` gives that port an HTTPS link, and hot module replacement keeps working for whoever has the page open.",
@@ -243,6 +245,17 @@ export function GET(request: NextRequest) {
     urlsAndCookies:
       "Nothing to set for a client-rendered app. An API on another port is not reachable through one share: put it behind `server.proxy`.",
     sections: [
+      {
+        heading: "Why 127.0.0.1:5173 does not load",
+        body: [
+          "Vite listens on `localhost` unless told otherwise, and Node.js decides which address that is. On many systems it resolves to the IPv6 address `::1` first, so Vite listens there and nothing listens on `127.0.0.1`: `http://localhost:5173` opens the app and `http://127.0.0.1:5173` refuses the connection. Vite prints the address it resolved when it differs from `localhost`.",
+          "Open `http://localhost:5173`, or make Vite listen on IPv4 with `--host 127.0.0.1` (the `server.host` option). `whk share 5173` tries IPv4 and then IPv6, so it reaches Vite either way.",
+        ],
+        snippet: {
+          code: `# Listen on IPv4, so http://127.0.0.1:5173 answers
+npx vite --host 127.0.0.1`,
+        },
+      },
       {
         heading: "Why the host check passes",
         body: [
@@ -287,6 +300,16 @@ export default defineConfig({
       },
     ],
     faq: [
+      {
+        question: "Why does 127.0.0.1:5173 not load when localhost:5173 does?",
+        answer:
+          "Vite listens on localhost by default, and on many systems Node.js resolves localhost to the IPv6 address ::1, so nothing listens on 127.0.0.1. Open http://localhost:5173, or start Vite with --host 127.0.0.1.",
+      },
+      {
+        question: "How do I make Vite listen on 127.0.0.1 or my network?",
+        answer:
+          "Set server.host, or pass --host on the command line: --host 127.0.0.1 listens on IPv4 only, and --host 0.0.0.0 (or --host on its own) listens on every address, LAN and public ones included. Sharing the port with whk share needs neither.",
+      },
       {
         question: "Do I need server.allowedHosts to share a Vite dev server?",
         answer:
@@ -335,6 +358,7 @@ export default defineConfig({
       },
     ],
     keywords: [
+      "vite 127.0.0.1:5173 not working",
       "vite allowedhosts",
       "vite blocked request this host is not allowed",
       "share vite dev server",
@@ -343,7 +367,8 @@ export default defineConfig({
       "expose vite to internet",
       "react vite localhost public url",
     ],
-    updated: "2026-11-12",
+    updated: "2026-12-04",
+    checked: "4 December 2026",
   },
   nuxt: {
     label: "Nuxt",
@@ -355,7 +380,7 @@ export default defineConfig({
     card: "Nothing to add: HMR shares the dev server's port. Server-side useRequestURL() says localhost until you opt into the forwarded host.",
     title: "Share a Nuxt Dev Server: HMR, Hosts and useRequestURL",
     description:
-      "Run whk share 3000 to put nuxt dev at a public HTTPS link. The host check passes, HMR uses the same port as the page, and useRequestURL needs xForwardedHost to return the public address on the server.",
+      "Run whk share 3000 to put nuxt dev at a public HTTPS link. The host check passes, HMR comes through, and useRequestURL needs xForwardedHost.",
     h1: "Share a Nuxt dev server at a public URL",
     intro:
       "`nuxt dev` serves your app on `localhost:3000`, and `whk share 3000` gives it an HTTPS link. Pages and HMR come through without a setting. The one surprise is server-side: the URL Nuxt reports while rendering is not the one in the visitor's address bar.",
@@ -476,7 +501,7 @@ const url = getRequestURL(event, { xForwardedHost: true, xForwardedProto: true }
     card: "Nothing to add in dev: the CSRF origin check only runs in production builds. Sharing npm run preview needs paths.origin.",
     title: "Share a SvelteKit Dev Server: Forms, CSRF and Port 5173",
     description:
-      "Run whk share 5173 to put a SvelteKit dev server at a public HTTPS link. Form actions work in dev, HMR comes through, and sharing a production preview needs paths.origin to avoid Cross-site POST form submissions are forbidden.",
+      "Run whk share 5173 to put a SvelteKit dev server at a public HTTPS link. Form actions and HMR work; a shared preview build needs paths.origin.",
     h1: "Share a SvelteKit dev server at a public URL",
     intro:
       "`npm run dev` serves a SvelteKit app on `localhost:5173` through Vite, and `whk share 5173` gives it an HTTPS link. In development everything works as it is, form actions included. The setting people look for belongs to production builds, and it matters here only if you share `npm run preview`.",
@@ -597,7 +622,7 @@ export default defineConfig({
     card: "Nothing to add for pages and HMR. security.allowedDomains makes Astro.url the public address and settles form posts from non-browser clients.",
     title: "Share an Astro Dev Server: allowedHosts and checkOrigin",
     description:
-      "Run whk share 4321 to put astro dev at a public HTTPS link. The host check passes, HMR comes through, browser form posts pass security.checkOrigin, and security.allowedDomains makes Astro.url use the public address.",
+      "Run whk share 4321 to put astro dev at a public HTTPS link. The host check passes, HMR and form posts work, and allowedDomains fixes Astro.url.",
     h1: "Share an Astro dev server at a public URL",
     intro:
       "`astro dev` serves your site on `localhost:4321`, and `whk share 4321` gives it an HTTPS link. Static pages, on-demand pages and HMR work without configuration. One optional setting makes Astro aware of the public address.",
@@ -719,7 +744,7 @@ export default defineConfig({
     card: "Nothing to add: ng serve checks Host, which arrives as localhost, and live reload shares the port. SSR apps log a proxy header notice.",
     title: "Share an Angular Dev Server: allowedHosts and ng serve",
     description:
-      "Run whk share 4200 to put ng serve at a public HTTPS link. Why the Blocked request page does not appear, where allowedHosts goes in angular.json, how live reload connects, and what SSR apps log about proxy headers.",
+      "Run whk share 4200 to put ng serve at a public HTTPS link. No Blocked request page, where allowedHosts goes, and how live reload connects.",
     h1: "Share an Angular dev server at a public URL",
     intro:
       "`ng serve` listens on `localhost:4200`, and `whk share 4200` gives it an HTTPS link. The dev server's host check and its live reload both work through the link without touching `angular.json`.",
@@ -823,7 +848,7 @@ export default defineConfig({
     card: "No host check to pass. Set trust proxy to loopback so req.protocol, req.hostname, req.ip and secure cookies follow the link.",
     title: "Share an Express App From Localhost: trust proxy, Cookies",
     description:
-      "Run whk share 3000 to put a local Express app at a public HTTPS link. Express has no host check; app.set('trust proxy', 'loopback') makes req.protocol, req.hostname, req.ip and secure session cookies follow the link.",
+      "Run whk share 3000 to put an Express app at a public HTTPS link. No host check; trust proxy makes req.protocol, req.ip and secure cookies follow the link.",
     h1: "Share an Express app at a public URL",
     intro:
       "An Express app listens on the port you give `app.listen`, `3000` in the docs' hello world, and `whk share 3000` gives that port an HTTPS link. Express checks no host, so every route answers at once. What it gets wrong until you tell it about the proxy is the protocol, the hostname and the client address.",
@@ -925,7 +950,7 @@ app.set("trust proxy", "loopback");`,
     card: "No Invalid Host header: the host check sees localhost. Set client.webSocketURL so hot reload uses the link's port.",
     title: "Invalid Host Header? Share webpack-dev-server Without It",
     description:
-      "Run whk share 8080 to put webpack-dev-server at a public HTTPS link. Why the Invalid Host header error does not appear, what allowedHosts does, and the client.webSocketURL setting that keeps hot reload working.",
+      "Run whk share 8080 to put webpack-dev-server at a public HTTPS link. No Invalid Host header error, and the webSocketURL setting that keeps hot reload.",
     h1: "Share webpack-dev-server at a public URL",
     intro:
       "`webpack serve` listens on `localhost:8080`, and `whk share 8080` gives it an HTTPS link. The `Invalid Host header` page that tunnels are known for does not appear, because your dev server never sees the public hostname. Hot reload needs one client setting.",
@@ -1044,7 +1069,7 @@ app.set("trust proxy", "loopback");`,
     card: "Add the preview to config.hosts: Rails checks X-Forwarded-Host as well as Host, and answers Blocked hosts without it.",
     title: "Share a Rails Dev Server: config.hosts and Blocked Hosts",
     description:
-      "Run whk share 3000 to put a Rails development server at a public HTTPS link. The config.hosts line that stops the Blocked hosts page, how forms, redirects and Action Cable behave, and what web-console does for visitors.",
+      "Run whk share 3000 to put a Rails dev server at a public HTTPS link. The config.hosts line for the Blocked hosts page, plus forms and Action Cable.",
     h1: "Share a Rails dev server at a public URL",
     intro:
       "`bin/rails server` listens on `localhost:3000`, and `whk share 3000` gives it an HTTPS link. Rails is one of the few frameworks that needs a line of configuration first, because its host check reads the forwarded host too.",
@@ -1152,7 +1177,7 @@ end`,
     card: "Trust the proxy so links and assets use the public name, and build your assets: the Vite dev server is a second port.",
     title: "Share a Laravel App From Localhost: Proxies, Vite, APP_URL",
     description:
-      "Run whk share 8000 to put php artisan serve at a public HTTPS link. Why links and assets point at localhost until trustProxies is set, why npm run dev breaks styles for visitors, and what APP_URL is for.",
+      "Run whk share 8000 to put php artisan serve at a public HTTPS link. Links point at localhost until trustProxies is set, and npm run dev breaks styles.",
     h1: "Share a Laravel app at a public URL",
     intro:
       "`php artisan serve` listens on `localhost:8000`, and `whk share 8000` gives it an HTTPS link. Laravel answers any host, so the page loads at once; what needs attention is where its links and assets point.",
@@ -1271,7 +1296,7 @@ whk share 8000`,
     card: "ALLOWED_HOSTS passes as it is. Forms need the preview in CSRF_TRUSTED_ORIGINS, or POSTs fail with Origin checking failed.",
     title: "Share a Django Dev Server: CSRF_TRUSTED_ORIGINS and Hosts",
     description:
-      "Run whk share 8000 to put Django's runserver at a public HTTPS link. Why ALLOWED_HOSTS needs no change, the CSRF_TRUSTED_ORIGINS line that fixes Origin checking failed on forms, and the proxy settings for absolute URLs.",
+      "Run whk share 8000 to put Django's runserver at a public HTTPS link. No ALLOWED_HOSTS change; the CSRF_TRUSTED_ORIGINS line that fixes forms.",
     h1: "Share a Django dev server at a public URL",
     intro:
       "`python manage.py runserver` listens on `127.0.0.1:8000`, and `whk share 8000` gives it an HTTPS link. Pages load with your settings untouched; forms need one line, because Django compares each POST's origin with the host it sees.",
@@ -1396,7 +1421,7 @@ ALLOWED_HOSTS = [".sharehooks.cc", "localhost", "127.0.0.1"]`,
     card: "No setting needed to load pages. ProxyFix makes external URLs use the public name, and the debugger's console is kept from visitors.",
     title: "Share a Flask App From Localhost: ProxyFix and the Debugger",
     description:
-      "Run whk share 5000 to put flask run at a public HTTPS link. Flask needs no host setting, ProxyFix makes url_for external links use the public name, and the Werkzeug debugger console is refused for visitors.",
+      "Run whk share 5000 to put flask run at a public HTTPS link. No host setting, ProxyFix for url_for links, and the debugger console stays refused.",
     h1: "Share a Flask app at a public URL",
     intro:
       "`flask run` listens on `127.0.0.1:5000`, and `whk share 5000` gives it an HTTPS link. Flask accepts any host, so there is nothing to allow; the two things to know are how external URLs are built and what debug mode shows a visitor.",
@@ -1510,7 +1535,7 @@ app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)`,
     card: "No host setting. Start it with --no-proxy-headers so redirects come back to the link, and link with paths rather than url_for's full URLs.",
     title: "Share a FastAPI Dev Server: Proxy Headers and Redirects",
     description:
-      "Run whk share 8000 to put fastapi dev at a public HTTPS link. Why trailing-slash redirects land on https://localhost:8000 by default, the --no-proxy-headers flag that fixes it, and how /docs and url_for behave.",
+      "Run whk share 8000 to put fastapi dev at a public HTTPS link. Why slash redirects land on localhost, the flag that fixes it, and how /docs behaves.",
     h1: "Share a FastAPI dev server at a public URL",
     intro:
       "`fastapi dev` listens on `127.0.0.1:8000`, and `whk share 8000` gives it an HTTPS link. There is no host check to pass. The catch is Uvicorn's proxy headers, which are on by default and change where redirects go.",
@@ -1616,7 +1641,7 @@ whk share 8000`,
     card: "Nothing to add for pages, LiveView or live reload: sockets share the port, and their Origin arrives as localhost.",
     title: "Share a Phoenix Dev Server: check_origin and LiveView",
     description:
-      "Run whk share 4000 to put mix phx.server at a public HTTPS link. LiveView and live reload sockets come through the same port, check_origin is satisfied, and generated URLs follow the endpoint's url config.",
+      "Run whk share 4000 to put mix phx.server at a public HTTPS link. LiveView and live reload sockets work, check_origin passes, URLs follow url config.",
     h1: "Share a Phoenix dev server at a public URL",
     intro:
       "`mix phx.server` listens on `127.0.0.1:4000`, and `whk share 4000` gives it an HTTPS link. LiveView, channels and live reload all use WebSockets on that one port, so they come along.",
@@ -1717,7 +1742,7 @@ function toPage(slug: string, entry: ShareFrameworkEntry): ShareFrameworkPage {
   return {
     ...entry,
     slug,
-    checked: DOCS_CHECKED,
+    checked: entry.checked ?? DOCS_CHECKED,
     lastModified: new Date(`${entry.updated}T00:00:00.000Z`),
   };
 }

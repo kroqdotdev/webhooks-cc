@@ -3,6 +3,7 @@ import { createPageMetadata } from "@/lib/seo";
 import { JsonLd, breadcrumbSchema, faqSchema } from "@/lib/schemas";
 import { ComparisonTable } from "@/components/compare/comparison-table";
 import { ComparisonCTA } from "@/components/compare/comparison-cta";
+import { CompareUpdated } from "@/components/compare/compare-updated";
 import { InlineCode } from "@/components/ui/code";
 import { Card } from "@/components/ui/card";
 
@@ -20,7 +21,7 @@ const FAQ_ITEMS = [
   {
     question: "How do the free plans compare?",
     answer:
-      "Pinggy's free plan lists a 60-minute tunnel timeout, random subdomains and unlimited data transfer, across HTTP, TCP, UDP and TLS, with request inspection and replay. webhooks.cc's free plan gives whk share a random name ending in -free for 2 hours at a time with 1 GB a month, and captures 50 webhooks a day, kept for 7 days. Pinggy's figures are from pinggy.io in November 2026.",
+      "Pinggy's free plan lists a 60-minute tunnel timeout, random subdomains and unlimited data transfer, across HTTP, TCP, UDP and TLS, with request inspection and replay. webhooks.cc's free plan gives whk share a random name ending in -free for 2 hours at a time with 1 GB a month, and captures 50 webhooks a day, kept for 7 days. Pinggy's figures are from pinggy.io in December 2026.",
   },
   {
     question: "Does webhooks.cc work without installing anything, like Pinggy's ssh command?",
@@ -131,10 +132,10 @@ export default function ComparePinggyPage() {
       <JsonLd data={faqSchema(FAQ_ITEMS)} />
 
       <article className="max-w-4xl mx-auto">
-        <p className="text-xs font-bold text-muted-foreground mb-3">
-          Comparison · Updated November 2026
-        </p>
-        <h1 className="text-4xl md:text-5xl font-bold mb-4">webhooks.cc vs Pinggy</h1>
+        <CompareUpdated path="/compare/pinggy" name="Pinggy alternative: webhooks.cc vs Pinggy" />
+        <h1 className="text-4xl md:text-5xl font-bold mb-4">
+          Pinggy alternative: webhooks.cc vs Pinggy
+        </h1>
         <p className="text-lg text-muted-foreground mb-10">
           Pinggy opens a tunnel to localhost with one ssh command and nothing to install, for HTTP,
           TCP, UDP and TLS. webhooks.cc starts from the webhook instead: it captures every request
@@ -155,7 +156,7 @@ export default function ComparePinggyPage() {
           className="mb-3"
         />
         <p className="text-sm text-muted-foreground mb-10">
-          Pinggy as listed on pinggy.io and in its docs in November 2026, monthly billing ($2.50 a
+          Pinggy as listed on pinggy.io and in its docs in December 2026, monthly billing ($2.50 a
           seat billed annually); &quot;not documented&quot; means we did not find it there. Check
           its pricing before you buy.
         </p>

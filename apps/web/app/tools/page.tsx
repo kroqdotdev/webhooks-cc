@@ -9,7 +9,7 @@ import { Card } from "@/components/ui/card";
 export const metadata = createPageMetadata({
   title: "Free Webhook Tools: Discord & Slack Testers, Signature Checker",
   description:
-    "Free tools that run in your browser: send a test message to a Discord or Slack webhook and read the answer, or compute and check a webhook's HMAC signature. No account, nothing stored.",
+    "Free tools that run in your browser: send a test message to a Discord or Slack webhook and read the answer, or check a webhook's HMAC signature. Nothing stored.",
   path: TOOLS_PATH,
   keywords: [
     "webhook tools",

@@ -3,8 +3,9 @@ title: "Stripe + Vitest"
 description: "End-to-end Stripe webhook assertion pattern using endpoint lifecycle setup and teardown. Verify payment_intent.succeeded events in Vitest."
 section: sdk
 order: 5
-lastUpdated: 2026-03-10
+lastUpdated: 2026-12-04
 schema: none
+canonical: "/docs/guides/test-stripe-webhooks"
 keywords: ["stripe webhooks", "stripe vitest", "stripe webhook testing"]
 seo:
   ogTitle: "Stripe Webhook Testing with Vitest"
@@ -12,6 +13,8 @@ seo:
 ---
 
 End-to-end Stripe webhook assertion pattern using endpoint lifecycle setup/teardown.
+
+The whole workflow, with signed sample events, forwarding to localhost and a complete test file, is in [How to test Stripe webhooks locally](/docs/guides/test-stripe-webhooks).
 
 ```ts
 import { WebhooksCC, matchHeader, matchJsonField, matchAll } from "@webhooks-cc/sdk";

@@ -3,14 +3,15 @@ import { createPageMetadata } from "@/lib/seo";
 import { JsonLd, breadcrumbSchema, faqSchema } from "@/lib/schemas";
 import { ComparisonTable } from "@/components/compare/comparison-table";
 import { ComparisonCTA } from "@/components/compare/comparison-cta";
+import { CompareUpdated } from "@/components/compare/compare-updated";
 import { InlineCode } from "@/components/ui/code";
 import { Card } from "@/components/ui/card";
+import { TEMPLATE_PROVIDER_COUNT } from "@/lib/provider-count";
 
 const FAQ_ITEMS = [
   {
     question: "What is the difference between webhooks.cc and Svix?",
-    answer:
-      "Svix is webhook infrastructure: its core product dispatches outbound webhooks to your customers with retries and an embeddable App Portal, alongside Svix Ingest for managed incoming webhook queuing and Svix Play for basic browser inspection. webhooks.cc is a developer testing platform built for local development and CI/CD: it gives you endpoints that capture webhooks and inbound emails, generates signed test payloads for 32+ providers, forwards HTTP webhooks to localhost via whk tunnel, and provides SDKs for TypeScript, Python and Go with waitFor() assertions and an MCP server for AI coding agents.",
+    answer: `Svix is webhook infrastructure: its core product dispatches outbound webhooks to your customers with retries and an embeddable App Portal, alongside Svix Ingest for managed incoming webhook queuing and Svix Play for basic browser inspection. webhooks.cc is a developer testing platform built for local development and CI/CD: it gives you endpoints that capture webhooks and inbound emails, generates signed test payloads for ${TEMPLATE_PROVIDER_COUNT} providers, forwards HTTP webhooks to localhost via whk tunnel, and provides SDKs for TypeScript, Python and Go with waitFor() assertions and an MCP server for AI coding agents.`,
   },
   {
     question: "webhooks.cc vs Svix Play and Svix Ingest: how do they compare for webhook testing?",
@@ -52,7 +53,7 @@ const ROWS = [
   ],
   [
     "Signed test payload templates",
-    "34 providers (send signed events in 1 click or SDK)",
+    `${TEMPLATE_PROVIDER_COUNT} providers (send signed events in 1 click or SDK)`,
     "Standard Webhooks test events",
   ],
   ["CLI tunnel to localhost", "Yes (whk tunnel)", "Yes (svix listen for Play endpoints)"],
@@ -103,15 +104,16 @@ export default function CompareSvixPage() {
       <JsonLd data={faqSchema(FAQ_ITEMS)} />
 
       <article className="max-w-4xl mx-auto">
-        <p className="text-xs font-bold text-muted-foreground mb-3">
-          Comparison · Updated November 2026
-        </p>
-        <h1 className="text-4xl md:text-5xl font-bold mb-4">webhooks.cc vs Svix</h1>
+        <CompareUpdated path="/compare/svix" name="Svix alternative: webhooks.cc vs Svix" />
+        <h1 className="text-4xl md:text-5xl font-bold mb-4">
+          Svix alternative: webhooks.cc vs Svix
+        </h1>
         <p className="text-lg text-muted-foreground mb-10">
           Svix is production webhook infrastructure: its core platform sends outbound webhooks to
           your customers, paired with Svix Ingest for receiving production webhooks and Svix Play as
           a free browser request bin. webhooks.cc is a developer testing platform built for
-          capturing, verifying, replaying, and asserting on webhooks and inbound email across 32+
+          capturing, verifying, replaying, and asserting on webhooks and inbound email across{" "}
+          {TEMPLATE_PROVIDER_COUNT}
           providers in local development and CI/CD.
         </p>
 
@@ -174,7 +176,7 @@ export default function CompareSvixPage() {
           <Card>
             <h2 className="text-xl font-bold mb-3">Choose webhooks.cc when you need</h2>
             <ul className="list-disc list-inside text-muted-foreground space-y-1.5">
-              <li>Capture, inspect, and replay inbound webhooks from 32+ providers</li>
+              <li>Capture, inspect, and replay inbound webhooks from any provider</li>
               <li>Send signed Stripe, GitHub, Shopify, Clerk, or Svix test templates</li>
               <li>Automated webhook and signup-email assertions in CI tests</li>
               <li>CLI localhost forwarding (whk tunnel) with stored history</li>

@@ -1,9 +1,9 @@
 ---
 title: "Webhook MCP Server (@webhooks-cc/mcp)"
-description: "Test webhooks and inbound email from Claude Code, Cursor, Codex, claude.ai and ChatGPT. 104 MCP tools, a remote server at webhooks.cc/mcp with one-click OAuth, a zero-key sandbox, and a Claude Code plugin."
+description: "Test webhooks and inbound email from Claude Code, Cursor, Codex, claude.ai and ChatGPT: 104 MCP tools, a remote server at webhooks.cc/mcp and a keyless sandbox."
 section: mcp
 order: 1
-lastUpdated: 2026-11-15
+lastUpdated: 2026-12-04
 schema: faq
 keywords:
   [
@@ -19,10 +19,16 @@ keywords:
   ]
 seo:
   ogTitle: "Webhook MCP Server (@webhooks-cc/mcp): Claude, Cursor & Codex"
-  ogDescription: "Test webhooks and inbound email from Claude Code, Cursor, Codex, claude.ai and ChatGPT. 104 MCP tools, a remote server with one-click OAuth, a zero-key sandbox, and a Claude Code plugin."
+  ogDescription: "Test webhooks and inbound email from Claude Code, Cursor, Codex, claude.ai and ChatGPT: 104 MCP tools, a remote server at webhooks.cc/mcp and a keyless sandbox."
 ---
 
 There are two ways to connect an agent. Start with the [remote server](#remote-server) at `https://webhooks.cc/mcp`: any client that takes remote MCP servers can use it, coding agents such as Claude Code, Cursor, VS Code and Codex as well as claude.ai and ChatGPT, and you approve it once in the browser, with no key to paste and no code to type. The [local server](#local-server), `@webhooks-cc/mcp`, runs on your machine. Use it when the agent must send to localhost, for its prompts and resources, without an account (leave the key out and it starts in the [agent sandbox](#without-an-api-key-the-agent-sandbox)), or in CI.
+
+## Webhooks and MCP
+
+MCP is request-driven: an agent calls a tool and a server answers, so the agent has no address a provider could send a webhook to. webhooks.cc gives it one. The agent creates an endpoint with `create_endpoint`, points the provider or its own app at the endpoint's public URL, and calls `wait_for_request` or `wait_for_email`, which return as soon as something arrives. Nothing on the agent's machine has to be reachable from the internet; to pass each capture on to a local app as well, run [`whk tunnel`](/docs/cli/tunnel).
+
+The protocol is also gaining a way for servers to push. The [MCP Events extension](https://modelcontextprotocol.io/extensions/events/overview) (`io.modelcontextprotocol/events`) lets a client subscribe to events in upstream systems and receive them by polling, over a long-lived request, or as webhooks the server POSTs to an `https` callback URL, signed with [Standard Webhooks](/webhooks/standard-webhooks) HMAC signatures. Its proposal, SEP-3415, is Final, and the extension is in Beta.
 
 ## Remote server
 
@@ -365,6 +371,16 @@ No. The local server saves the connection in the agent credential file (`~/.conf
 <FAQItem question="What can an AI agent do with webhooks.cc?">
 
 Your AI agent can create webhook and inbound email endpoints, send signed provider templates (Stripe, GitHub, Shopify, Clerk, Linear, and 29 more), wait for incoming requests or verification emails, verify cryptographic signatures, configure forwarding, and replay requests to localhost.
+
+</FAQItem>
+<FAQItem question="Can an MCP server receive webhooks?">
+
+Not by itself: MCP is request-driven, and a local server has no public address. The webhooks.cc MCP server gives the agent one: `create_endpoint` makes a public capture URL, and `wait_for_request` returns the next webhook that arrives there, with its headers and body, ready for `verify_signature`. For email, the endpoint's address works the same way with `wait_for_email`.
+
+</FAQItem>
+<FAQItem question="Does MCP support webhooks?">
+
+Through an extension. The official [MCP Events extension](https://modelcontextprotocol.io/extensions/events/overview) lets a client subscribe to upstream events and have the server deliver them by polling, over a long-lived request, or as webhooks: the server POSTs each event to an `https` callback URL the client registered, signed with Standard Webhooks HMAC signatures, under a renewable TTL. SEP-3415, which defines it, is Final, and the extension is in Beta. The core protocol's notifications carry no payload and need a live connection.
 
 </FAQItem>
 </FAQ>

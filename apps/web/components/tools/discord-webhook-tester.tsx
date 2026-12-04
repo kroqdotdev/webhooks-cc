@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Tabs, TabsPanel } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { trackToolUsed } from "@/lib/analytics";
 import { characterCount, type AnswerExplanation } from "@/lib/tools/answer";
@@ -12,6 +13,7 @@ import {
   DISCORD_EMBED_DESCRIPTION_MAX,
   DISCORD_EMBED_TITLE_MAX,
   DISCORD_URL_EXAMPLE,
+  buildDiscordJsonPayload,
   buildDiscordPayload,
   discordCurl,
   discordExecuteUrl,
@@ -25,6 +27,7 @@ import {
   CodeSample,
   Count,
   Field,
+  ModeTabs,
   NO_MEMORY,
   PRIVATE_INPUT,
   ResultNextStep,
@@ -34,6 +37,28 @@ import {
 import { Card } from "@/components/ui/card";
 
 const SLUG = "discord-webhook-tester";
+
+type Mode = "form" | "json";
+
+const MODES = [
+  { value: "form", label: "Message" },
+  { value: "json", label: "JSON" },
+] as const;
+
+const JSON_SAMPLE = `{
+  "content": "Deploy finished",
+  "embeds": [
+    { "title": "main is live", "color": 5763719 },
+    {
+      "title": "Checks",
+      "fields": [
+        { "name": "Tests", "value": "412 passed", "inline": true },
+        { "name": "Build", "value": "2m 31s", "inline": true }
+      ]
+    }
+  ],
+  "allowed_mentions": { "parse": [] }
+}`;
 
 interface Result {
   explanation: AnswerExplanation;
@@ -54,7 +79,12 @@ export function DiscordWebhookTester() {
 
   const [url, setUrl] = useState("");
   const [content, setContent] = useState("This is a test message.");
+  const [mode, setMode] = useState<Mode>("form");
+  const [json, setJson] = useState(JSON_SAMPLE);
   const [username, setUsername] = useState("");
+  const [avatarUrl, setAvatarUrl] = useState("");
+  const [threadName, setThreadName] = useState("");
+  const [tts, setTts] = useState(false);
   const [withEmbed, setWithEmbed] = useState(false);
   const [embedTitle, setEmbedTitle] = useState("");
   const [embedDescription, setEmbedDescription] = useState("");
@@ -118,14 +148,25 @@ export function DiscordWebhookTester() {
 
   async function send() {
     const webhook = readUrl();
-    const built = buildDiscordPayload({
-      content,
-      username,
-      embed: withEmbed
-        ? { title: embedTitle, description: embedDescription, url: embedUrl, color: embedColor }
-        : null,
-      allowMentions,
-    });
+    const built =
+      mode === "json"
+        ? buildDiscordJsonPayload(json)
+        : buildDiscordPayload({
+            content,
+            username,
+            avatarUrl,
+            tts,
+            threadName,
+            embed: withEmbed
+              ? {
+                  title: embedTitle,
+                  description: embedDescription,
+                  url: embedUrl,
+                  color: embedColor,
+                }
+              : null,
+            allowMentions,
+          });
     setProblems(built.ok ? [] : built.problems);
     if (!webhook || !built.ok) return;
     await request(
@@ -184,127 +225,209 @@ export function DiscordWebhookTester() {
         />
       </Field>
 
-      <Field
-        id="discord-content"
-        label="Message"
-        aside={<Count value={characterCount(content)} max={DISCORD_CONTENT_MAX} />}
+      <Tabs
+        value={mode}
+        onValueChange={(value) => {
+          setMode(value as Mode);
+          setProblems([]);
+        }}
+        className="space-y-4"
       >
-        <Textarea
-          id="discord-content"
-          value={content}
-          onChange={(event) => setContent(event.target.value)}
-          rows={4}
-          className={PRIVATE_INPUT}
-          {...NO_MEMORY}
-          spellCheck
-        />
-      </Field>
+        <ModeTabs label="What to send" modes={MODES} />
+        <TabsPanel value="form" className="space-y-5">
+          <Field
+            id="discord-content"
+            label="Message"
+            aside={<Count value={characterCount(content)} max={DISCORD_CONTENT_MAX} />}
+          >
+            <Textarea
+              id="discord-content"
+              value={content}
+              onChange={(event) => setContent(event.target.value)}
+              rows={4}
+              className={PRIVATE_INPUT}
+              {...NO_MEMORY}
+              spellCheck
+            />
+          </Field>
 
-      <Field
-        id="discord-username"
-        label="Name"
-        aside="optional"
-        hint="Shown as the sender of this one message. Empty keeps the webhook's own name."
-      >
-        <Input
-          id="discord-username"
-          type="text"
-          value={username}
-          onChange={(event) => setUsername(event.target.value)}
-          aria-describedby={fieldNote("discord-username")}
-          className={PRIVATE_INPUT}
-          {...NO_MEMORY}
-        />
-      </Field>
-
-      <div className="space-y-3">
-        <label className="flex items-center gap-2.5 text-sm font-medium">
-          <input
-            type="checkbox"
-            checked={withEmbed}
-            onChange={(event) => setWithEmbed(event.target.checked)}
-            className="size-4 shrink-0 accent-primary"
-          />
-          Add an embed
-        </label>
-        {withEmbed && (
-          <div className="grid gap-4 border-l-2 border-border pl-4 sm:grid-cols-2">
+          <div className="grid gap-4 sm:grid-cols-2">
             <Field
-              id="discord-embed-title"
-              label="Embed title"
-              className="sm:col-span-2"
-              aside={<Count value={characterCount(embedTitle)} max={DISCORD_EMBED_TITLE_MAX} />}
+              id="discord-username"
+              label="Name"
+              aside="optional"
+              hint="Shown as the sender of this one message. Empty keeps the webhook's own name."
             >
               <Input
-                id="discord-embed-title"
+                id="discord-username"
                 type="text"
-                value={embedTitle}
-                onChange={(event) => setEmbedTitle(event.target.value)}
+                value={username}
+                onChange={(event) => setUsername(event.target.value)}
+                aria-describedby={fieldNote("discord-username")}
                 className={PRIVATE_INPUT}
                 {...NO_MEMORY}
               />
             </Field>
+
             <Field
-              id="discord-embed-description"
-              label="Embed description"
-              className="sm:col-span-2"
-              aside={
-                <Count
-                  value={characterCount(embedDescription)}
-                  max={DISCORD_EMBED_DESCRIPTION_MAX}
-                />
-              }
+              id="discord-avatar"
+              label="Avatar URL"
+              aside="optional"
+              hint="An image shown beside the name. Empty keeps the webhook's own avatar."
             >
-              <Textarea
-                id="discord-embed-description"
-                value={embedDescription}
-                onChange={(event) => setEmbedDescription(event.target.value)}
-                rows={3}
-                className={PRIVATE_INPUT}
-                {...NO_MEMORY}
-                spellCheck
-              />
-            </Field>
-            <Field id="discord-embed-url" label="Embed link" aside="optional">
               <Input
-                id="discord-embed-url"
+                id="discord-avatar"
                 type="text"
                 inputMode="url"
-                value={embedUrl}
-                onChange={(event) => setEmbedUrl(event.target.value)}
-                placeholder="https://example.com"
-                className={PRIVATE_INPUT}
-                {...NO_MEMORY}
-              />
-            </Field>
-            <Field id="discord-embed-color" label="Embed colour" aside="optional">
-              <Input
-                id="discord-embed-color"
-                type="text"
-                value={embedColor}
-                onChange={(event) => setEmbedColor(event.target.value)}
-                placeholder="#5865F2"
+                value={avatarUrl}
+                onChange={(event) => setAvatarUrl(event.target.value)}
+                placeholder="https://example.com/avatar.png"
+                aria-describedby={fieldNote("discord-avatar")}
                 className={`${PRIVATE_INPUT} font-mono`}
                 {...NO_MEMORY}
               />
             </Field>
           </div>
-        )}
-        <label className="flex items-start gap-2.5 text-sm">
-          <input
-            type="checkbox"
-            checked={allowMentions}
-            onChange={(event) => setAllowMentions(event.target.checked)}
-            className="mt-0.5 size-4 shrink-0 accent-primary"
-          />
-          <span>
-            Let mentions notify people
-            <span className="block text-muted-foreground">
-              Off, an @everyone, role or user mention in the message is shown but pings no one.
-            </span>
-          </span>
-        </label>
-      </div>
+          <div className="space-y-3">
+            <label className="flex items-center gap-2.5 text-sm font-medium">
+              <input
+                type="checkbox"
+                checked={withEmbed}
+                onChange={(event) => setWithEmbed(event.target.checked)}
+                className="size-4 shrink-0 accent-primary"
+              />
+              Add an embed
+            </label>
+            {withEmbed && (
+              <div className="grid gap-4 border-l-2 border-border pl-4 sm:grid-cols-2">
+                <Field
+                  id="discord-embed-title"
+                  label="Embed title"
+                  className="sm:col-span-2"
+                  aside={<Count value={characterCount(embedTitle)} max={DISCORD_EMBED_TITLE_MAX} />}
+                >
+                  <Input
+                    id="discord-embed-title"
+                    type="text"
+                    value={embedTitle}
+                    onChange={(event) => setEmbedTitle(event.target.value)}
+                    className={PRIVATE_INPUT}
+                    {...NO_MEMORY}
+                  />
+                </Field>
+                <Field
+                  id="discord-embed-description"
+                  label="Embed description"
+                  className="sm:col-span-2"
+                  aside={
+                    <Count
+                      value={characterCount(embedDescription)}
+                      max={DISCORD_EMBED_DESCRIPTION_MAX}
+                    />
+                  }
+                >
+                  <Textarea
+                    id="discord-embed-description"
+                    value={embedDescription}
+                    onChange={(event) => setEmbedDescription(event.target.value)}
+                    rows={3}
+                    className={PRIVATE_INPUT}
+                    {...NO_MEMORY}
+                    spellCheck
+                  />
+                </Field>
+                <Field id="discord-embed-url" label="Embed link" aside="optional">
+                  <Input
+                    id="discord-embed-url"
+                    type="text"
+                    inputMode="url"
+                    value={embedUrl}
+                    onChange={(event) => setEmbedUrl(event.target.value)}
+                    placeholder="https://example.com"
+                    className={PRIVATE_INPUT}
+                    {...NO_MEMORY}
+                  />
+                </Field>
+                <Field id="discord-embed-color" label="Embed colour" aside="optional">
+                  <Input
+                    id="discord-embed-color"
+                    type="text"
+                    value={embedColor}
+                    onChange={(event) => setEmbedColor(event.target.value)}
+                    placeholder="#5865F2"
+                    className={`${PRIVATE_INPUT} font-mono`}
+                    {...NO_MEMORY}
+                  />
+                </Field>
+              </div>
+            )}
+            <Field
+              id="discord-thread"
+              label="Thread name"
+              aside="forum and media channels"
+              hint="Starts a new thread with this name. A webhook in a forum or media channel needs this, or a ?thread_id= on its URL."
+            >
+              <Input
+                id="discord-thread"
+                type="text"
+                value={threadName}
+                onChange={(event) => setThreadName(event.target.value)}
+                aria-describedby={fieldNote("discord-thread")}
+                className={PRIVATE_INPUT}
+                {...NO_MEMORY}
+              />
+            </Field>
+            <label className="flex items-start gap-2.5 text-sm">
+              <input
+                type="checkbox"
+                checked={tts}
+                onChange={(event) => setTts(event.target.checked)}
+                className="mt-0.5 size-4 shrink-0 accent-primary"
+              />
+              <span>
+                Text-to-speech
+                <span className="block text-muted-foreground">
+                  Sends the message as a TTS message.
+                </span>
+              </span>
+            </label>
+            <label className="flex items-start gap-2.5 text-sm">
+              <input
+                type="checkbox"
+                checked={allowMentions}
+                onChange={(event) => setAllowMentions(event.target.checked)}
+                className="mt-0.5 size-4 shrink-0 accent-primary"
+              />
+              <span>
+                Let mentions notify people
+                <span className="block text-muted-foreground">
+                  Off, an @everyone, role or user mention in the message is shown but pings no one.
+                </span>
+              </span>
+            </label>
+          </div>
+        </TabsPanel>
+        <TabsPanel value="json">
+          <Field
+            id="discord-json"
+            label="JSON body"
+            hint="The Execute Webhook body as Discord documents it, sent as written: up to 10 embeds, fields, components, a poll, flags, allowed_mentions."
+          >
+            <Textarea
+              id="discord-json"
+              value={json}
+              onChange={(event) => {
+                setJson(event.target.value);
+                setProblems([]);
+              }}
+              rows={14}
+              aria-describedby={fieldNote("discord-json")}
+              className={`${PRIVATE_INPUT} font-mono`}
+              {...NO_MEMORY}
+            />
+          </Field>
+        </TabsPanel>
+      </Tabs>
 
       {problems.length > 0 && (
         <ul role="alert" className={`${PRIVATE_INPUT} space-y-1 text-sm text-destructive-ink`}>

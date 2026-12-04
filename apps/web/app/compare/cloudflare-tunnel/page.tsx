@@ -3,6 +3,7 @@ import { createPageMetadata } from "@/lib/seo";
 import { JsonLd, breadcrumbSchema, faqSchema } from "@/lib/schemas";
 import { ComparisonTable } from "@/components/compare/comparison-table";
 import { ComparisonCTA } from "@/components/compare/comparison-cta";
+import { CompareUpdated } from "@/components/compare/compare-updated";
 import { InlineCode } from "@/components/ui/code";
 import { Card } from "@/components/ui/card";
 import { PairLinks } from "@/components/compare/pair-links";
@@ -131,10 +132,13 @@ export default function CompareCloudflareTunnelPage() {
       <JsonLd data={faqSchema(FAQ_ITEMS)} />
 
       <article className="max-w-4xl mx-auto">
-        <p className="text-xs font-bold text-muted-foreground mb-3">
-          Comparison · Updated November 2026
-        </p>
-        <h1 className="text-4xl md:text-5xl font-bold mb-4">webhooks.cc vs Cloudflare Tunnel</h1>
+        <CompareUpdated
+          path="/compare/cloudflare-tunnel"
+          name="Cloudflare Tunnel alternative: webhooks.cc vs Cloudflare Tunnel"
+        />
+        <h1 className="text-4xl md:text-5xl font-bold mb-4">
+          Cloudflare Tunnel alternative: webhooks.cc vs Cloudflare Tunnel
+        </h1>
         <p className="text-lg text-muted-foreground mb-10">
           Cloudflare Tunnel connects a service to Cloudflare&apos;s network and publishes it on your
           own domain; its Quick Tunnels give a throwaway trycloudflare.com address for testing. If
@@ -155,7 +159,7 @@ export default function CompareCloudflareTunnelPage() {
           className="mb-3"
         />
         <p className="text-sm text-muted-foreground mb-10">
-          Cloudflare Tunnel as described on developers.cloudflare.com/tunnel in November 2026;
+          Cloudflare Tunnel as described on developers.cloudflare.com/tunnel in December 2026;
           &quot;not documented&quot; means we did not find it there.
         </p>
 
