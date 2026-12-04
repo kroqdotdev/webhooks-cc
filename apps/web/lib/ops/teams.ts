@@ -1,4 +1,5 @@
 import { createAdminClient } from "@/lib/supabase/admin";
+import { isUuid } from "@/lib/uuid";
 import { listCompGrants, type CompGrant } from "./comp-grants";
 import { polarLinks, polarOrganizationSlug } from "./polar-dashboard";
 
@@ -58,7 +59,7 @@ export async function searchTeams(query: string): Promise<TeamSummary[]> {
       .limit(30);
     if (error) throw error;
     rows = data ?? [];
-    if (/^[0-9a-f-]{36}$/i.test(q) && !rows.some((row) => row.id === q.toLowerCase())) {
+    if (isUuid(q) && !rows.some((row) => row.id === q.toLowerCase())) {
       const { data: byId, error: idError } = await admin
         .from("teams")
         .select(columns)

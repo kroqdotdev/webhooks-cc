@@ -47,17 +47,33 @@ export class CompGrantError extends Error {
 const COLUMNS =
   "id, kind, units, amount, plan, seats, ends_at, reason, granted_by, created_at, ended_at, end_reason, ended_by, taken_back";
 
-/** The grants of an account or a team, newest first, with staff named by email. */
+/** How many grants the ops pages list. */
+export const GRANT_HISTORY_LIMIT = 100;
+
+/**
+ * The grants of an account or a team, newest first, with staff named by
+ * email: the latest GRANT_HISTORY_LIMIT, plus the live plan when it is older
+ * than those, so the page can always end it.
+ */
 export async function listCompGrants(owner: {
   userId?: string;
   teamId?: string;
 }): Promise<CompGrant[]> {
   const admin = createAdminClient();
-  let query = admin.from("comp_grants").select(COLUMNS);
-  query = owner.userId ? query.eq("user_id", owner.userId) : query.eq("team_id", owner.teamId!);
-  const { data, error } = await query.order("created_at", { ascending: false }).limit(100);
-  if (error) throw error;
-  const rows = data ?? [];
+  const byOwner = () => {
+    const query = admin.from("comp_grants").select(COLUMNS);
+    return owner.userId ? query.eq("user_id", owner.userId) : query.eq("team_id", owner.teamId!);
+  };
+  const [history, live] = await Promise.all([
+    byOwner().order("created_at", { ascending: false }).limit(GRANT_HISTORY_LIMIT),
+    // At most one (a unique index per owner).
+    byOwner().eq("kind", "plan").is("ended_at", null).maybeSingle(),
+  ]);
+  if (history.error) throw history.error;
+  if (live.error) throw live.error;
+  const rows = history.data ?? [];
+  const livePlan = live.data;
+  if (livePlan && !rows.some((row) => row.id === livePlan.id)) rows.push(livePlan);
   const staffIds = [
     ...new Set(
       rows.flatMap((row) => [row.granted_by, row.ended_by]).filter((id): id is string => !!id)
@@ -102,7 +118,9 @@ export function parseGrant(
   now = Date.now()
 ): GrantInput {
   const reason = typeof body.reason === "string" ? body.reason.trim() : "";
-  if (reason.length < 3 || reason.length > 1000) {
+  // Characters as Postgres counts them (code points), not UTF-16 units.
+  const length = [...reason].length;
+  if (length < 3 || length > 1000) {
     throw new CompGrantError("Say why, in 3 to 1,000 characters. Staff read it later.");
   }
   if (body.kind === "requests" || body.kind === "pages") {

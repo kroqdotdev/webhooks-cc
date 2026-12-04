@@ -38,17 +38,26 @@ export function TeamSearch() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    // A slower answer to an earlier query must not replace a later one's.
+    let current = true;
     const timer = setTimeout(async () => {
       try {
-        setResults(
-          await apiFetch<TeamSummary[]>(token, `/api/ops/teams?q=${encodeURIComponent(query)}`)
+        const found = await apiFetch<TeamSummary[]>(
+          token,
+          `/api/ops/teams?q=${encodeURIComponent(query)}`
         );
+        if (!current) return;
+        setResults(found);
         setError(null);
       } catch (searchError) {
+        if (!current) return;
         setError(searchError instanceof Error ? searchError.message : "The search failed.");
       }
     }, 250);
-    return () => clearTimeout(timer);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
   }, [query, token]);
 
   return (

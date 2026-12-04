@@ -147,10 +147,12 @@ export async function accountAdmin(userId: string): Promise<AccountAdmin | null>
 
   const gotrue = authUser.data.user;
   const providers = gotrue?.app_metadata?.providers;
+  // The address and its confirmation from the same read: users.email can
+  // lag a change GoTrue has made, and its timestamp belongs to GoTrue's.
   return {
-    email: user.email,
+    email: gotrue?.email ?? user.email,
     plan: user.plan,
-    emailConfirmedAt: gotrue?.email_confirmed_at ?? null,
+    emailConfirmedAt: gotrue?.email ? (gotrue.email_confirmed_at ?? null) : null,
     providers: Array.isArray(providers) ? providers.map(String) : [],
     createdAt: gotrue?.created_at ?? null,
     lastSignInAt: gotrue?.last_sign_in_at ?? null,
@@ -256,14 +258,19 @@ export async function revokeApiKeys(
   }
   const warnings: string[] = [];
   if (tunnelConfig()) {
+    // Every key's shares, even after one fails: the keys are deleted next,
+    // so a retry could not reach the shares of a key skipped here.
+    let stopFailed = false;
     for (const keyId of keyIds) {
       try {
         await stopShares({ keyId, userId }, "revoked");
       } catch (stopError) {
         reportError("[ops] shares of a revoked key not stopped", stopError);
-        warnings.push("Some shares the keys opened were not stopped; stop them under Sharing.");
-        break;
+        stopFailed = true;
       }
+    }
+    if (stopFailed) {
+      warnings.push("Some shares the keys opened were not stopped; stop them under Sharing.");
     }
   }
   const { data: deleted, error: deleteError } = await admin
@@ -337,7 +344,7 @@ export async function runAccessAction(
 ): Promise<ActionResult> {
   const warnings: string[] = [];
   let message: string;
-  let change: AccessChange;
+  let change: AccessChange | null;
   let audit: Record<string, unknown>;
   switch (action) {
     case "revoke_keys": {
@@ -374,12 +381,13 @@ export async function runAccessAction(
         sessions === 0
           ? "There was no session to end; new sign-ins still work."
           : `Ended ${sessions} ${sessions === 1 ? "session" : "sessions"}. Every browser and device must sign in again.`;
-      change = { kind: "sessions" };
+      // Nobody was signed out, so there is nothing to tell the owner.
+      change = sessions === 0 ? null : { kind: "sessions" };
       audit = { sessions };
       break;
     }
   }
-  const emailed = notify ? await tellOwner(userId, [change]) : null;
+  const emailed = notify && change ? await tellOwner(userId, [change]) : null;
   if (emailed === false) warnings.push("The owner was not emailed. Write to them yourself.");
   return { message, warnings, emailed, audit };
 }
@@ -390,6 +398,12 @@ export async function runAccessAction(
 
 async function gotrueUser(userId: string) {
   const { data, error } = await createAdminClient().auth.admin.getUserById(userId);
+  // Only GoTrue's own "not found" is a missing record; anything else (an
+  // outage, a timeout) is worth trying again.
+  if (error && error.status !== 404) {
+    reportError("[ops] GoTrue user lookup failed", error);
+    throw new AccountAdminError("The sign-in service did not answer. Try again.", 503);
+  }
   if (error || !data.user) throw new AccountAdminError("The account has no sign-in record.", 404);
   return data.user;
 }

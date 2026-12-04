@@ -75,6 +75,8 @@ export interface Database {
           end_reason: CompGrantEndReason | null;
           ended_by: string | null;
           taken_back: number | null;
+          // Order among the owner's credit additions, taken under its row lock (00117).
+          credit_order: number;
         };
         // Written only by the ops_* functions.
         Insert: Record<string, never>;
@@ -1664,6 +1666,9 @@ export interface Database {
           synced_at: string | null;
           refunded_at: string | null;
           created_at: string;
+          // Order among the owner's credit additions, taken under its row lock
+          // from a sequence default (00117); never written by hand.
+          credit_order: number;
         };
         Insert: {
           id?: string;

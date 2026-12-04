@@ -24,10 +24,19 @@ describe("parseGrant", () => {
     [{ kind: "requests", units: 1001, reason: "outage" }, "1 to 1000 blocks"],
     [{ kind: "requests", units: 1, reason: "no" }, "3 to 1,000 characters"],
     [{ kind: "requests", units: 1, reason: "x".repeat(1001) }, "3 to 1,000 characters"],
+    // Two characters to Postgres, four UTF-16 units to JavaScript.
+    [{ kind: "requests", units: 1, reason: "\u{1F600}\u{1F600}" }, "3 to 1,000 characters"],
     [{ kind: "gift", reason: "outage" }, "Unknown grant"],
   ])("refuses %o", (body, message) => {
     expect(() => parseGrant(body, "account", NOW)).toThrow(CompGrantError);
     expect(() => parseGrant(body, "account", NOW)).toThrow(message);
+  });
+
+  test("counts a reason in characters as Postgres does, not UTF-16 units", () => {
+    const reason = "\u{1F600}".repeat(1000);
+    expect(parseGrant({ kind: "requests", units: 1, reason }, "account", NOW)).toMatchObject({
+      reason,
+    });
   });
 
   test("a plan for an account: Pro or Business, from an hour to three years ahead", () => {

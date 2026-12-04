@@ -87,8 +87,13 @@ export function AccountAdmin({
 
   return (
     <>
+      {error && (
+        <p role="alert" className="text-sm text-destructive-ink">
+          {error} What is shown below may be out of date; reload the page.
+        </p>
+      )}
       {section === "overview" && <SignInCard userId={userId} data={data} onChanged={refresh} />}
-      {section === "access" && <AccessCard userId={userId} data={data} onChanged={load} />}
+      {section === "access" && <AccessCard userId={userId} data={data} onChanged={refresh} />}
       {section === "billing" && (
         <>
           <PolarCard data={data} />

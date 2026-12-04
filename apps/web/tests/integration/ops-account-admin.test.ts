@@ -10,6 +10,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createClient } from "@supabase/supabase-js";
 import { randomBytes } from "node:crypto";
+import { spawn } from "node:child_process";
 import type { Database } from "@/lib/supabase/database";
 
 vi.mock("@/lib/staff", async (importOriginal) => {
@@ -135,6 +136,57 @@ async function lastAudit(action: string, targetUserId?: string) {
   return data?.[0] ?? null;
 }
 
+/** This staff member's views of one team, newest first. */
+async function teamViews(teamId: string) {
+  const { data, error } = await admin
+    .from("audit_events")
+    .select("id, outcome, actor_user_id, team_id")
+    .eq("action", "ops.team_viewed")
+    .eq("actor_user_id", staffId)
+    .eq("team_id", teamId)
+    .order("occurred_at", { ascending: false });
+  if (error) throw error;
+  return data ?? [];
+}
+
+/** Polls the dev Inbucket (mailbox = the address's local part) for a matching message. */
+async function waitForMail(mailbox: string, subject: RegExp) {
+  const base = process.env.INBUCKET_URL ?? "http://localhost:9000";
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const res = await fetch(`${base}/api/v1/mailbox/${encodeURIComponent(mailbox)}`);
+    const messages = res.ok ? ((await res.json()) as { subject: string }[]) : [];
+    const match = messages.find((message) => subject.test(message.subject));
+    if (match) return match;
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  throw new Error(`No message matching ${subject} in Inbucket mailbox ${mailbox}`);
+}
+
+/**
+ * Runs SQL in its own psql session (one transaction when the SQL says so),
+ * resolving `marked` once the output shows `marker`. Needs SUPABASE_DB_URL
+ * and psql on PATH, as the other held-transaction tests do.
+ */
+function psqlSession(sql: string, marker = "started") {
+  const psql = spawn("psql", [process.env.SUPABASE_DB_URL!, "-At", "-v", "ON_ERROR_STOP=1"], {
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  let output = "";
+  let errors = "";
+  psql.stderr.on("data", (chunk: Buffer) => (errors += chunk.toString()));
+  const marked = new Promise<void>((resolve) => {
+    psql.stdout.on("data", (chunk: Buffer) => {
+      output += chunk.toString();
+      if (output.includes(marker)) resolve();
+    });
+  });
+  const done = new Promise<{ code: number | null; output: string; errors: string }>((resolve) =>
+    psql.on("close", (code) => resolve({ code, output, errors }))
+  );
+  psql.stdin.end(sql);
+  return { marked, done };
+}
+
 async function apiKey(userId: string, name: string) {
   const key = `whcc_${randomBytes(24).toString("hex")}`;
   const { data, error } = await admin
@@ -237,8 +289,8 @@ describe("access", () => {
   it("revokes one key, then all, and emails the owner when asked", async () => {
     const owner = await createUser();
     const first = await apiKey(owner.id, "one");
-    await apiKey(owner.id, "two");
-    await apiKey(owner.id, "three");
+    const two = await apiKey(owner.id, "two");
+    const three = await apiKey(owner.id, "three");
 
     const one = await call("access", "POST", {
       params: { id: owner.id },
@@ -248,7 +300,7 @@ describe("access", () => {
     expect(one.body.emailed).toBeNull();
     expect(lastMessage(owner.email)).toBeNull();
     const { data: left } = await admin.from("api_keys").select("id").eq("user_id", owner.id);
-    expect(left).toHaveLength(2);
+    expect((left ?? []).map((row) => row.id).sort()).toEqual([two, three].sort());
 
     const all = await call("access", "POST", {
       params: { id: owner.id },
@@ -301,7 +353,10 @@ describe("access", () => {
       .select("id, revoked_at")
       .in("id", [agent, app]);
     const byId = new Map((data ?? []).map((row) => [row.id, row.revoked_at]));
-    expect(byId.get(app)).not.toBeNull();
+    expect(byId.has(app)).toBe(true);
+    expect(typeof byId.get(app)).toBe("string");
+    expect(Number.isNaN(Date.parse(byId.get(app)!))).toBe(false);
+    expect(byId.has(agent)).toBe(true);
     expect(byId.get(agent)).toBeNull();
   });
 
@@ -341,6 +396,21 @@ describe("access", () => {
   });
 });
 
+describe("signing out an account with no session", () => {
+  it("ends nothing and tells the owner nothing, even when asked to", async () => {
+    const owner = await createUser();
+    const res = await call("access", "POST", {
+      params: { id: owner.id },
+      body: { action: "sign_out", notify: true, confirm: true },
+    });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body.message).toContain("no session to end");
+    expect(res.body.emailed).toBeNull();
+    expect(res.body.warnings).toEqual([]);
+    expect(lastMessage(owner.email)).toBeNull();
+  });
+});
+
 describe("sign-in help", () => {
   it("resends the confirmation only to an unconfirmed account", async () => {
     const confirmed = await createUser();
@@ -361,16 +431,36 @@ describe("sign-in help", () => {
     expect(admin2.body.emailConfirmedAt).toBeNull();
   });
 
-  it("sends a password reset link", async () => {
+  it("sends a password reset link through GoTrue to the account's address", async () => {
+    // A fresh address GoTrue has never mailed: nothing holds its minute.
     const owner = await createUser();
     const res = await call("signIn", "POST", {
       params: { id: owner.id },
       body: { action: "password_reset", confirm: true },
     });
-    expect([200, 429], JSON.stringify(res.body)).toContain(res.status);
-    if (res.status === 200) {
-      expect((await lastAudit("ops.password_reset_sent", owner.id))?.outcome).toBe("ok");
-    }
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body.message).toContain(owner.email);
+    const mail = await waitForMail(owner.email.split("@")[0], /reset|password/i);
+    expect(mail.subject).toMatch(/reset|password/i);
+    expect(await lastAudit("ops.password_reset_sent", owner.id)).toMatchObject({
+      outcome: "ok",
+      actor_user_id: staffId,
+    });
+  });
+
+  it("says when GoTrue holds off a second reset", async () => {
+    const owner = await createUser();
+    const first = await call("signIn", "POST", {
+      params: { id: owner.id },
+      body: { action: "password_reset", confirm: true },
+    });
+    expect(first.status, JSON.stringify(first.body)).toBe(200);
+    const second = await call("signIn", "POST", {
+      params: { id: owner.id },
+      body: { action: "password_reset", confirm: true },
+    });
+    expect(second.status, JSON.stringify(second.body)).toBe(429);
+    expect(second.body.error).toContain("Wait a minute");
   });
 
   it("changes the email, keeps users.email in step and tells both addresses", async () => {
@@ -501,6 +591,126 @@ describe("comp grants for an account", () => {
     expect(revoked.status).toBe(200);
     expect(revoked.body.takenBack).toBe(10_000);
     expect(Number((await userRow(owner.id)).credit_requests)).toBe(50_000);
+  });
+
+  it("protects a purchase that started before the grant but added its credits after it", async () => {
+    if (!process.env.SUPABASE_DB_URL) throw new Error("SUPABASE_DB_URL env var required");
+    const owner = await createUser();
+    const order = `test-order-${crypto.randomUUID()}`;
+    // The purchase's transaction starts first (its created_at is its start)
+    // and adds its block only once the grant is given and spent.
+    const purchase = psqlSession(`begin;
+select 'started';
+do $$
+begin
+  for i in 1..300 loop
+    exit when exists (
+      select 1 from public.comp_grants g join public.users u on u.id = g.user_id
+       where g.user_id = '${owner.id}' and u.credit_requests = 0
+    );
+    perform pg_sleep(0.05);
+  end loop;
+end
+$$;
+select public.grant_capacity_purchase('${order}', '${owner.id}', null, 'credits', 1, 100) ->> 'status';
+commit;`);
+    await purchase.marked;
+
+    const grant = await call("accountGrants", "POST", {
+      params: { id: owner.id },
+      body: { kind: "requests", units: 2, reason: "Outage on the 3rd", confirm: true },
+    });
+    expect(grant.status, JSON.stringify(grant.body)).toBe(200);
+    // All 50,000 given were spent before the purchase landed.
+    await admin.from("users").update({ credit_requests: 0 }).eq("id", owner.id);
+    const finished = await purchase.done;
+    expect(finished.code, finished.errors).toBe(0);
+    expect(finished.output).toContain("ok");
+    expect(Number((await userRow(owner.id)).credit_requests)).toBe(25_000);
+
+    const { data: bought } = await admin
+      .from("capacity_purchases")
+      .select("created_at, credit_order")
+      .eq("polar_order_id", order)
+      .single();
+    const given = await grantRow(grant.body.id);
+    // Started first, added last.
+    expect(Date.parse(bought!.created_at)).toBeLessThan(Date.parse(given.created_at));
+    expect(Number(bought!.credit_order)).toBeGreaterThan(Number(given.credit_order));
+
+    const revoked = await call("grant", "DELETE", {
+      params: { grantId: grant.body.id },
+      query: "?confirm=true",
+    });
+    expect(revoked.status, JSON.stringify(revoked.body)).toBe(200);
+    expect(revoked.body.takenBack).toBe(0);
+    expect(Number((await userRow(owner.id)).credit_requests)).toBe(25_000);
+  });
+
+  it("protects a purchase made in the same transaction, after the grant", async () => {
+    if (!process.env.SUPABASE_DB_URL) throw new Error("SUPABASE_DB_URL env var required");
+    const owner = await createUser();
+    const order = `test-order-${crypto.randomUUID()}`;
+    // One transaction: the grant and the purchase share created_at exactly.
+    const run = psqlSession(`begin;
+select public.ops_grant_comp_credits('${owner.id}', null, 'requests', 1, 'Same moment', '${staffId}') ->> 'status';
+update public.users set credit_requests = 0 where id = '${owner.id}';
+select public.grant_capacity_purchase('${order}', '${owner.id}', null, 'credits', 1, 100) ->> 'status';
+select 'started';
+commit;`);
+    const finished = await run.done;
+    expect(finished.code, finished.errors).toBe(0);
+
+    const { data: given } = await admin
+      .from("comp_grants")
+      .select("id, created_at, credit_order")
+      .eq("user_id", owner.id)
+      .single();
+    const { data: bought } = await admin
+      .from("capacity_purchases")
+      .select("created_at, credit_order")
+      .eq("polar_order_id", order)
+      .single();
+    expect(bought!.created_at).toBe(given!.created_at);
+    expect(Number(bought!.credit_order)).toBeGreaterThan(Number(given!.credit_order));
+    expect(Number((await userRow(owner.id)).credit_requests)).toBe(25_000);
+
+    const revoked = await call("grant", "DELETE", {
+      params: { grantId: given!.id },
+      query: "?confirm=true",
+    });
+    expect(revoked.status, JSON.stringify(revoked.body)).toBe(200);
+    expect(revoked.body.takenBack).toBe(0);
+    expect(Number((await userRow(owner.id)).credit_requests)).toBe(25_000);
+  });
+
+  it("counts what was spent against earlier credits, so a grant after a purchase comes back whole", async () => {
+    const owner = await createUser();
+    const order = `test-order-${crypto.randomUUID()}`;
+    const { data: bought, error } = await admin.rpc("grant_capacity_purchase", {
+      p_order_id: order,
+      p_user_id: owner.id,
+      p_team_id: null,
+      p_kind: "credits",
+      p_units: 1,
+      p_amount: 100,
+    });
+    expect(error).toBeNull();
+    expect((bought as { status: string }).status).toBe("ok");
+    const grant = await call("accountGrants", "POST", {
+      params: { id: owner.id },
+      body: { kind: "requests", units: 1, reason: "Outage on the 3rd", confirm: true },
+    });
+    expect(grant.status).toBe(200);
+    // 10,000 spent of 50,000 came out of the purchase, added first; the
+    // grant is whole, and only it is taken back.
+    await admin.from("users").update({ credit_requests: 40_000 }).eq("id", owner.id);
+    const revoked = await call("grant", "DELETE", {
+      params: { grantId: grant.body.id },
+      query: "?confirm=true",
+    });
+    expect(revoked.body.takenBack).toBe(25_000);
+    expect(Number((await userRow(owner.id)).credit_requests)).toBe(15_000);
   });
 
   it("adds parsed pages", async () => {
@@ -710,12 +920,20 @@ describe("teams", () => {
     expect(wild.status).toBe(200);
     expect((wild.body as unknown as unknown[]).length).toBeLessThanOrEqual(30);
 
+    const viewedBefore = await teamViews(teamId);
     const page = await call("team", "GET", { params: { id: teamId } });
     expect(page.status).toBe(200);
     expect(page.body).toMatchObject({ id: teamId, state: "suspended", staffOwned: false });
     expect(page.body.members[0]).toMatchObject({ userId: ownerId, role: "owner" });
     expect(page.body.billing.customerUrl).toBeNull();
-    expect((await lastAudit("ops.team_viewed"))?.outcome).toBe("ok");
+    const viewedAfter = await teamViews(teamId);
+    expect(viewedAfter.length).toBe(viewedBefore.length + 1);
+    expect(viewedAfter[0]).toMatchObject({
+      outcome: "ok",
+      actor_user_id: staffId,
+      team_id: teamId,
+    });
+    expect(viewedBefore.map((row) => row.id)).not.toContain(viewedAfter[0].id);
     const missing = await call("team", "GET", { params: { id: crypto.randomUUID() } });
     expect(missing.status).toBe(404);
   });

@@ -9,7 +9,11 @@
 --    and parsed-page credits are added to credit_requests and credit_pages,
 --    the balances one-time orders fill (00065, 00070), so captures and
 --    parses spend them exactly as they spend bought ones. Revoking one takes
---    back what is left of it, as a refunded order does.
+--    back what is left of it, as a refunded order does, and never what was
+--    added after it: every addition, given or bought, takes a credit_order
+--    while it holds its account's or team's row lock, so that order is the
+--    order the balance changed in (created_at, a transaction's start, is
+--    not: a purchase that started before a grant can add its credits after).
 --
 -- 2. A complimentary plan: Pro or Business for an account, Teams or Team
 --    Business with a number of seats for a team, until a date. The live one
@@ -70,21 +74,30 @@ create table if not exists public.comp_grants (
   constraint comp_grants_end_reason check (
     end_reason is null or end_reason in ('expired', 'revoked', 'subscription', 'replaced')
   ),
-  constraint comp_grants_ended check ((ended_at is null) = (end_reason is null)),
-  constraint comp_grants_credits check (
+  constraint comp_grants_ended check ((ended_at is null) = (end_reason is null))
+);
+
+-- A CHECK that evaluates to null passes, so every field a branch needs is
+-- named with is not null. Dropped and added again so a rerun applies them
+-- (the table is new: nothing to scan).
+alter table public.comp_grants drop constraint if exists comp_grants_credits;
+alter table public.comp_grants
+  add constraint comp_grants_credits check (
     kind = 'plan'
-    or (units between 1 and 1000 and amount > 0 and plan is null and seats is null
-        and ends_at is null)
-  ),
-  constraint comp_grants_plan check (
+    or (units is not null and units between 1 and 1000
+        and amount is not null and amount > 0
+        and plan is null and seats is null and ends_at is null)
+  );
+alter table public.comp_grants drop constraint if exists comp_grants_plan;
+alter table public.comp_grants
+  add constraint comp_grants_plan check (
     kind <> 'plan'
-    or (units is null and amount is null and ends_at is not null and (
+    or (units is null and amount is null and ends_at is not null and plan is not null and (
       (user_id is not null and plan in ('pro', 'business') and seats is null)
       or (team_id is not null and plan in ('team', 'team_business')
-          and seats between 1 and 1000)
+          and seats is not null and seats between 1 and 1000)
     ))
-  )
-);
+  );
 
 alter table public.comp_grants enable row level security;
 revoke all on table public.comp_grants from public, anon, authenticated;
@@ -102,15 +115,62 @@ create unique index if not exists comp_grants_live_team_plan
 create index if not exists comp_grants_live_plans_by_end
   on public.comp_grants (ends_at) where kind = 'plan' and ended_at is null;
 
+-- The order of one-time credit additions (comp grants and the one-time
+-- orders in capacity_purchases). A row takes its value when it is inserted,
+-- and both writers insert while they hold the owner's row lock:
+-- grant_capacity_purchase() locks the account or team before it inserts
+-- (00073), and ops_grant_comp_credits() updates the balance first. Two
+-- additions for one owner therefore take their values in the order their
+-- balance changes commit, whatever their transactions' start times, and
+-- the revoke reads that order instead of created_at. Values of different
+-- owners interleave, which nothing compares.
+create sequence if not exists public.credit_additions_order;
+revoke all on sequence public.credit_additions_order from public, anon, authenticated;
+grant usage on sequence public.credit_additions_order to service_role;
+
+-- Where a grant stands among its owner's credit additions. Set for every
+-- row, read for credits only.
+alter table public.comp_grants add column if not exists credit_order bigint;
+alter table public.comp_grants
+  alter column credit_order set default nextval('public.credit_additions_order');
+update public.comp_grants set credit_order = nextval('public.credit_additions_order')
+ where credit_order is null;
+alter table public.comp_grants alter column credit_order set not null;
+
+-- capacity_purchases holds every paid order (a few rows per account), so
+-- the column, its default and the backfill run in one transaction: no row
+-- inserted meanwhile can miss a value, and rows that predate the order
+-- take one by created_at, the best the record has.
+begin;
+alter table public.capacity_purchases add column if not exists credit_order bigint;
+alter table public.capacity_purchases
+  alter column credit_order set default nextval('public.credit_additions_order');
+update public.capacity_purchases cp
+   set credit_order = o.n
+  from (
+    select x.id, nextval('public.credit_additions_order') as n
+      from (
+        select id from public.capacity_purchases
+         where credit_order is null
+         order by created_at, id
+      ) x
+  ) o
+ where cp.id = o.id;
+alter table public.capacity_purchases alter column credit_order set not null;
+commit;
+
 alter table public.users
   add column if not exists comp_plan  text,
   add column if not exists comp_until timestamptz;
+-- Added NOT VALID and validated apart, so the scan of existing rows holds
+-- no lock that blocks reads and captures.
 alter table public.users drop constraint if exists users_comp_plan_check;
 alter table public.users
   add constraint users_comp_plan_check check (
     (comp_plan is null and comp_until is null)
-    or (comp_plan in ('pro', 'business') and comp_until is not null)
-  );
+    or (comp_plan is not null and comp_plan in ('pro', 'business') and comp_until is not null)
+  ) not valid;
+alter table public.users validate constraint users_comp_plan_check;
 
 alter table public.teams
   add column if not exists comp_plan  text,
@@ -120,9 +180,11 @@ alter table public.teams drop constraint if exists teams_comp_plan_check;
 alter table public.teams
   add constraint teams_comp_plan_check check (
     (comp_plan is null and comp_seats is null and comp_until is null)
-    or (comp_plan in ('team', 'team_business') and comp_seats between 1 and 1000
+    or (comp_plan is not null and comp_plan in ('team', 'team_business')
+        and comp_seats is not null and comp_seats between 1 and 1000
         and comp_until is not null)
-  );
+  ) not valid;
+alter table public.teams validate constraint teams_comp_plan_check;
 
 
 -- 2. Keeping an account or a team on its complimentary plan -------------------
@@ -178,8 +240,10 @@ $$;
 
 revoke all on function public.users_keep_comp_plan() from public, anon, authenticated;
 
-drop trigger if exists users_zy_keep_comp_plan on public.users;
-create trigger users_zy_keep_comp_plan
+-- create or replace: a rerun swaps the trigger in one statement, so no
+-- update (a webhook storing a subscription) can slip between a drop and a
+-- create and leave a grant live beside a paid plan.
+create or replace trigger users_zy_keep_comp_plan
   before update on public.users
   for each row
   when (
@@ -256,8 +320,7 @@ $$;
 
 revoke all on function public.teams_keep_comp_plan() from public, anon, authenticated;
 
-drop trigger if exists teams_zy_keep_comp_plan on public.teams;
-create trigger teams_zy_keep_comp_plan
+create or replace trigger teams_zy_keep_comp_plan
   before update on public.teams
   for each row
   when (
@@ -433,6 +496,10 @@ begin
     perform 1 from public.teams t where t.id = v_grant.team_id for update;
   end if;
   select * into v_grant from public.comp_grants g where g.id = p_grant_id for update;
+  -- Gone meanwhile: its account or team was deleted (cascade).
+  if not found then
+    return jsonb_build_object('status', 'not_found');
+  end if;
   if v_grant.ended_at is not null then
     return jsonb_build_object('status', 'ended');
   end if;
@@ -504,11 +571,11 @@ language plpgsql
 security definer set search_path = ''
 as $$
 declare
-  v_id    uuid;
+  v_grant record;
   v_count integer := 0;
 begin
-  for v_id in
-    select g.id from public.comp_grants g
+  for v_grant in
+    select g.id, g.user_id, g.team_id from public.comp_grants g
      where g.kind = 'plan' and g.ended_at is null and g.ends_at <= now()
      order by g.ends_at
      limit 500
@@ -516,11 +583,22 @@ begin
     -- One grant that fails must not hold back the rest; it is tried again
     -- on the next run, and the warning lands in the cron run's log.
     begin
-      if (public.ops_end_comp_plan(v_id, 'expired', null) ->> 'status') = 'ok' then
-        v_count := v_count + 1;
+      -- The owner's lock first (the order every writer uses), without
+      -- waiting: an owner busy in another transaction is left for the next
+      -- run rather than holding up every other grant and this whole batch.
+      -- ops_end_comp_plan() then finds the lock held already.
+      if v_grant.user_id is not null then
+        perform 1 from public.users u where u.id = v_grant.user_id for update skip locked;
+      else
+        perform 1 from public.teams t where t.id = v_grant.team_id for update skip locked;
+      end if;
+      if found then
+        if (public.ops_end_comp_plan(v_grant.id, 'expired', null) ->> 'status') = 'ok' then
+          v_count := v_count + 1;
+        end if;
       end if;
     exception when others then
-      raise warning 'comp grant % did not end: %', v_id, sqlerrm;
+      raise warning 'comp grant % did not end: %', v_grant.id, sqlerrm;
     end;
   end loop;
   return v_count;
@@ -620,19 +698,27 @@ begin
       into v_have from public.teams t where t.id = v_grant.team_id for update;
   end if;
   select * into v_grant from public.comp_grants g where g.id = p_grant_id for update;
+  -- Gone meanwhile: its account or team was deleted (cascade).
+  if not found then
+    return jsonb_build_object('status', 'not_found');
+  end if;
   if v_grant.ended_at is not null then
     return jsonb_build_object('status', 'ended');
   end if;
+  -- What was added after the grant, in the order the balance changed
+  -- (credit_order), not by when each transaction started. With the owner
+  -- locked, every addition that changed the balance has committed and is
+  -- seen here, and none can start until this one ends.
   select coalesce(sum(cp.requests), 0) into v_since
     from public.capacity_purchases cp
    where cp.kind = case when v_grant.kind = 'pages' then 'page_credits' else 'credits' end
      and cp.refunded_at is null
-     and cp.created_at > v_grant.created_at
+     and cp.credit_order > v_grant.credit_order
      and (cp.user_id = v_grant.user_id or cp.team_id = v_grant.team_id);
   v_since := v_since + coalesce((
     select sum(g.amount) from public.comp_grants g
      where g.kind = v_grant.kind and g.id <> v_grant.id and g.ended_at is null
-       and g.created_at > v_grant.created_at
+       and g.credit_order > v_grant.credit_order
        and (g.user_id = v_grant.user_id or g.team_id = v_grant.team_id)
   ), 0);
   v_take := least(v_grant.amount, greatest(coalesce(v_have, 0) - v_since, 0));

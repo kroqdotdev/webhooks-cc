@@ -129,19 +129,39 @@ export function TeamBillingPanel({
 }) {
   // A team on a plan staff gave starts its checkout from what it has now.
   const onCompGrant = team.complimentary && team.complimentaryUntil !== null;
-  const [checkoutSeats, setCheckoutSeats] = useState(() =>
-    onCompGrant ? clampSeats(Math.max(team.seats, team.memberCount)) : DEFAULT_TEAM_SEATS
+  const defaultSeats = onCompGrant
+    ? clampSeats(Math.max(team.seats, team.memberCount))
+    : DEFAULT_TEAM_SEATS;
+  const defaultPlan =
+    (onCompGrant &&
+      TEAM_PLAN_OPTIONS.find(
+        (option) =>
+          option.plan === (team.business ? "team_business" : "team") && option.interval === "month"
+      )) ||
+    TEAM_PLAN_OPTIONS[0];
+  const [checkoutSeats, setSeatsState] = useState(defaultSeats);
+  const [checkoutPlan, setPlanState] = useState<{ plan: TeamPlan; interval: TeamInterval }>(
+    defaultPlan
   );
-  const [checkoutPlan, setCheckoutPlan] = useState<{ plan: TeamPlan; interval: TeamInterval }>(
-    () =>
-      (onCompGrant &&
-        TEAM_PLAN_OPTIONS.find(
-          (option) =>
-            option.plan === (team.business ? "team_business" : "team") &&
-            option.interval === "month"
-        )) ||
-      TEAM_PLAN_OPTIONS[0]
-  );
+  // What the owner picked stays; what they left alone follows the team, so a
+  // grant that arrives with a refresh (no remount) moves the defaults too.
+  const [seatsTouched, setSeatsTouched] = useState(false);
+  const [planTouched, setPlanTouched] = useState(false);
+  const setCheckoutSeats = (seats: number) => {
+    setSeatsTouched(true);
+    setSeatsState(seats);
+  };
+  const setCheckoutPlan = (plan: { plan: TeamPlan; interval: TeamInterval }) => {
+    setPlanTouched(true);
+    setPlanState(plan);
+  };
+  if (!seatsTouched && checkoutSeats !== defaultSeats) setSeatsState(defaultSeats);
+  if (
+    !planTouched &&
+    (checkoutPlan.plan !== defaultPlan.plan || checkoutPlan.interval !== defaultPlan.interval)
+  ) {
+    setPlanState(defaultPlan);
+  }
   const [seatDraft, setSeatDraft] = useState(() => clampSeats(team.seats));
   // The parent refreshes the `team` prop in place (no remount), so a seat count
   // changed elsewhere (Polar webhook, another owner session, another tab) must

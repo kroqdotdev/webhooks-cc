@@ -3,6 +3,7 @@
 import { useId, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Radio, RadioGroup } from "@/components/ui/radio-group";
@@ -166,39 +167,41 @@ export function CompGrantsPanel({
 
   return (
     <Card className="space-y-4 text-sm" render={<section aria-labelledby={headingId} />}>
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="space-y-1">
-          <h2 id={headingId} className="font-semibold">
-            Comp grants
-          </h2>
-          <p className="text-muted-foreground">
-            {current
-              ? `Complimentary ${planLabel(current.plan)}${current.seats ? ` with ${current.seats} seats` : ""} until ${longDay(current.until)}.`
-              : "No complimentary plan."}{" "}
-            One-time balance: {count.format(credits.requests)} requests,{" "}
-            {count.format(credits.pages)} parsed pages.
-          </p>
+      <Collapsible open={giving} onOpenChange={setGiving} className="space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-1">
+            <h2 id={headingId} className="font-semibold">
+              Comp grants
+            </h2>
+            <p className="text-muted-foreground">
+              {current
+                ? `Complimentary ${planLabel(current.plan)}${current.seats ? ` with ${current.seats} seats` : ""} until ${longDay(current.until)}.`
+                : "No complimentary plan."}{" "}
+              One-time balance: {count.format(credits.requests)} requests,{" "}
+              {count.format(credits.pages)} parsed pages.
+            </p>
+          </div>
+          <CollapsibleTrigger render={<Button size="sm" variant="outline" />}>
+            {giving ? "Close" : "Give something"}
+          </CollapsibleTrigger>
         </div>
-        <Button size="sm" variant="outline" onClick={() => setGiving((open) => !open)}>
-          {giving ? "Close" : "Give something"}
-        </Button>
-      </div>
 
-      {giving && (
-        <GrantForm
-          owner={owner}
-          current={current}
-          onAsk={setConfirmation}
-          onDone={async (text) => {
-            setGiving(false);
-            n.ok(text);
-            await onChanged();
-          }}
-          onFail={n.fail}
-          token={token}
-          base={base}
-        />
-      )}
+        <CollapsiblePanel>
+          <GrantForm
+            owner={owner}
+            current={current}
+            onAsk={setConfirmation}
+            onDone={async (text) => {
+              setGiving(false);
+              n.ok(text);
+              await onChanged();
+            }}
+            onFail={n.fail}
+            token={token}
+            base={base}
+          />
+        </CollapsiblePanel>
+      </Collapsible>
 
       <ActionResult notice={n.notice} />
 
@@ -281,7 +284,8 @@ function GrantForm({
     Number.isFinite(untilMs) &&
     untilMs > openedAt + 3_600_000 &&
     untilMs < openedAt + 3 * 365 * 86_400_000;
-  const reasonOk = reason.trim().length >= 3 && reason.trim().length <= 1000;
+  const reasonLength = [...reason.trim()].length;
+  const reasonOk = reasonLength >= 3 && reasonLength <= 1000;
   const ready = reasonOk && (kind === "plan" ? !planBlocked && untilOk && seatsOk : unitsOk);
 
   const amount = unitsOk ? unitCount * (kind === "pages" ? PAGE_BLOCK : REQUEST_BLOCK) : 0;
