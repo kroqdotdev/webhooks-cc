@@ -440,12 +440,67 @@ describe("comp grants for an account", () => {
 
     // Some were spent meanwhile.
     await admin.from("users").update({ credit_requests: 20_000 }).eq("id", owner.id);
-    const revoked = await call("grant", "DELETE", { params: { grantId: res.body.id } });
+    const revoked = await call("grant", "DELETE", {
+      params: { grantId: res.body.id },
+      query: "?confirm=true",
+    });
     expect(revoked.status).toBe(200);
     expect(revoked.body.takenBack).toBe(20_000);
     expect(Number((await userRow(owner.id)).credit_requests)).toBe(0);
-    const again = await call("grant", "DELETE", { params: { grantId: res.body.id } });
+    const again = await call("grant", "DELETE", {
+      params: { grantId: res.body.id },
+      query: "?confirm=true",
+    });
     expect(again.status).toBe(409);
+  });
+
+  it("takes back nothing without a confirmation", async () => {
+    const owner = await createUser();
+    const res = await call("accountGrants", "POST", {
+      params: { id: owner.id },
+      body: { kind: "requests", units: 1, reason: "Outage on the 3rd", confirm: true },
+    });
+    expect(res.status).toBe(200);
+    const unconfirmed = await call("grant", "DELETE", { params: { grantId: res.body.id } });
+    expect(unconfirmed.status).toBe(400);
+    expect(Number((await userRow(owner.id)).credit_requests)).toBe(25_000);
+    expect((await grantRow(res.body.id)).ended_at).toBeNull();
+  });
+
+  it("never takes back credits bought or given after the grant", async () => {
+    const owner = await createUser();
+    const first = await call("accountGrants", "POST", {
+      params: { id: owner.id },
+      body: { kind: "requests", units: 2, reason: "Outage on the 3rd", confirm: true },
+    });
+    expect(first.status).toBe(200);
+    // The owner buys a block, and staff give another one.
+    const { error: buyError } = await admin.from("capacity_purchases").insert({
+      polar_order_id: `test-order-${crypto.randomUUID()}`,
+      user_id: owner.id,
+      kind: "credits",
+      units: 1,
+      requests: 25_000,
+    });
+    expect(buyError).toBeNull();
+    await admin.from("users").update({ credit_requests: 75_000 }).eq("id", owner.id);
+    const later = await call("accountGrants", "POST", {
+      params: { id: owner.id },
+      body: { kind: "requests", units: 1, reason: "Second outage", confirm: true },
+    });
+    expect(later.status).toBe(200);
+    expect(Number((await userRow(owner.id)).credit_requests)).toBe(100_000);
+
+    // 40,000 were spent: the 50,000 bought and given since stay, so only
+    // 10,000 of the first grant are left to take back.
+    await admin.from("users").update({ credit_requests: 60_000 }).eq("id", owner.id);
+    const revoked = await call("grant", "DELETE", {
+      params: { grantId: first.body.id },
+      query: "?confirm=true",
+    });
+    expect(revoked.status).toBe(200);
+    expect(revoked.body.takenBack).toBe(10_000);
+    expect(Number((await userRow(owner.id)).credit_requests)).toBe(50_000);
   });
 
   it("adds parsed pages", async () => {
@@ -553,12 +608,42 @@ describe("comp grants for an account", () => {
       body: { kind: "plan", plan: "pro", until: until(10), reason: "Again", confirm: true },
     });
     expect(second.status).toBe(200);
-    const revoked = await call("grant", "DELETE", { params: { grantId: second.body.id } });
+    const revoked = await call("grant", "DELETE", {
+      params: { grantId: second.body.id },
+      query: "?confirm=true",
+    });
     expect(revoked.status).toBe(200);
     row = await userRow(owner.id);
     expect(row).toMatchObject({ plan: "free", comp_plan: null, request_limit: 50 });
     const grant = await grantRow(second.body.id);
     expect(grant).toMatchObject({ end_reason: "revoked", ended_by: staffId });
+  });
+
+  it("notes paid_since, and a lower plan in place of a higher keeps its retention for 7 days", async () => {
+    const owner = await createUser();
+    const business = await call("accountGrants", "POST", {
+      params: { id: owner.id },
+      body: { kind: "plan", plan: "business", until: until(30), reason: "Partner", confirm: true },
+    });
+    expect(business.status).toBe(200);
+    expect((await userRow(owner.id)).paid_since).not.toBeNull();
+
+    const pro = await call("accountGrants", "POST", {
+      params: { id: owner.id },
+      body: { kind: "plan", plan: "pro", until: until(30), reason: "Smaller", confirm: true },
+    });
+    expect(pro.status).toBe(200);
+    expect((await grantRow(business.body.id)).end_reason).toBe("replaced");
+    const { data: days } = await admin
+      .from("plan_entitlements")
+      .select("key, retention_days")
+      .in("key", ["pro", "business"]);
+    const retention = Object.fromEntries((days ?? []).map((d) => [d.key, d.retention_days]));
+    expect(retention.business).toBeGreaterThan(retention.pro);
+    const row = await userRow(owner.id);
+    expect(row).toMatchObject({ plan: "pro", comp_plan: "pro" });
+    expect(row.retention_floor_days).toBe(retention.business);
+    expect(Date.parse(row.retention_floor_until!)).toBeGreaterThan(Date.now() + 6 * 86_400_000);
   });
 
   it("refuses a plan for a staff account", async () => {
@@ -652,12 +737,58 @@ describe("teams", () => {
     expect(listed.complimentary).toBe(true);
     expect(listed.complimentaryUntil).toBe(Date.parse(row.comp_until!));
 
-    const revoked = await call("grant", "DELETE", { params: { grantId: res.body.id } });
+    const revoked = await call("grant", "DELETE", {
+      params: { grantId: res.body.id },
+      query: "?confirm=true",
+    });
     expect(revoked.status).toBe(200);
     row = await teamRow(teamId);
     expect(row).toMatchObject({ subscription_status: null, comp_plan: null });
     const [after] = await listTeamsForUser(ownerId);
     expect(after.complimentaryUntil).toBeNull();
+  });
+
+  it("keeps Team Business retention for 7 days when Teams replaces it", async () => {
+    const business = await call("teamGrants", "POST", {
+      params: { id: teamId },
+      body: {
+        kind: "plan",
+        plan: "team_business",
+        seats: 2,
+        until: until(30),
+        reason: "Design partner",
+        confirm: true,
+      },
+    });
+    expect(business.status, JSON.stringify(business.body)).toBe(200);
+    expect((await teamRow(teamId)).paid_since).not.toBeNull();
+    const teams = await call("teamGrants", "POST", {
+      params: { id: teamId },
+      body: {
+        kind: "plan",
+        plan: "team",
+        seats: 2,
+        until: until(30),
+        reason: "Smaller",
+        confirm: true,
+      },
+    });
+    expect(teams.status, JSON.stringify(teams.body)).toBe(200);
+    const { data: entitlement } = await admin
+      .from("plan_entitlements")
+      .select("retention_days")
+      .eq("key", "team_business")
+      .single();
+    const row = await teamRow(teamId);
+    expect(row).toMatchObject({ business: false, comp_plan: "team" });
+    expect(row.retention_floor_days).toBe(entitlement!.retention_days);
+    expect(Date.parse(row.retention_floor_until!)).toBeGreaterThan(Date.now() + 6 * 86_400_000);
+
+    const revoked = await call("grant", "DELETE", {
+      params: { grantId: teams.body.id },
+      query: "?confirm=true",
+    });
+    expect(revoked.status).toBe(200);
   });
 
   it("refuses fewer seats than members and credits land on the team", async () => {

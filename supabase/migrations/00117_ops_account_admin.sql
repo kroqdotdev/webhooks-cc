@@ -343,10 +343,13 @@ begin
     returning id into v_id;
 
     -- From Free: a fresh period, as an upgrade starts one. The trigger
-    -- sets the plan and its limit.
+    -- sets the plan's limit. The plan is set here too, so the column
+    -- triggers on it run: a lower plan in place of a higher one keeps the
+    -- old retention for 7 days (00067), and paid_since is noted (00091).
     update public.users u
        set comp_plan = p_plan,
            comp_until = p_until,
+           plan = p_plan,
            period_start = case when v_plan = 'free' then null else u.period_start end,
            period_end = case when v_plan = 'free' then null else u.period_end end
      where u.id = p_user_id;
@@ -379,10 +382,13 @@ begin
   values (p_team_id, 'plan', p_plan, p_seats, p_until, btrim(p_reason), p_staff)
   returning id into v_id;
 
+  -- business is set here too, so the retention floor (00067) runs when
+  -- Teams replaces Team Business.
   update public.teams t
      set comp_plan = p_plan,
          comp_seats = p_seats,
          comp_until = p_until,
+         business = (p_plan = 'team_business'),
          period_start = case when v_status is null then null else t.period_start end,
          period_end = case when v_status is null then null else t.period_end end
    where t.id = p_team_id;
@@ -507,9 +513,15 @@ begin
      order by g.ends_at
      limit 500
   loop
-    if (public.ops_end_comp_plan(v_id, 'expired', null) ->> 'status') = 'ok' then
-      v_count := v_count + 1;
-    end if;
+    -- One grant that fails must not hold back the rest; it is tried again
+    -- on the next run, and the warning lands in the cron run's log.
+    begin
+      if (public.ops_end_comp_plan(v_id, 'expired', null) ->> 'status') = 'ok' then
+        v_count := v_count + 1;
+      end if;
+    exception when others then
+      raise warning 'comp grant % did not end: %', v_id, sqlerrm;
+    end;
   end loop;
   return v_count;
 end;
@@ -579,7 +591,10 @@ grant execute on function public.ops_grant_comp_credits(uuid, uuid, text, intege
   to service_role;
 
 -- Takes back what is left of a credit grant, at most what it added (as a
--- refunded order does, 00065): credits already spent stay spent. 'ok' with
+-- refunded order does, 00065): credits already spent stay spent. The
+-- balance is shared with bought credits, so whatever was added to it after
+-- the grant (one-time blocks bought and not refunded, later grants still
+-- live) is never taken: the grant's credits count as spent first. 'ok' with
 -- what was taken back, 'not_found', or 'ended'.
 create or replace function public.ops_revoke_comp_credits(p_grant_id uuid, p_staff uuid)
 returns jsonb
@@ -589,6 +604,7 @@ as $$
 declare
   v_grant public.comp_grants%rowtype;
   v_have  bigint;
+  v_since bigint;
   v_take  bigint;
 begin
   select * into v_grant from public.comp_grants g where g.id = p_grant_id;
@@ -607,7 +623,19 @@ begin
   if v_grant.ended_at is not null then
     return jsonb_build_object('status', 'ended');
   end if;
-  v_take := least(v_grant.amount, greatest(coalesce(v_have, 0), 0));
+  select coalesce(sum(cp.requests), 0) into v_since
+    from public.capacity_purchases cp
+   where cp.kind = case when v_grant.kind = 'pages' then 'page_credits' else 'credits' end
+     and cp.refunded_at is null
+     and cp.created_at > v_grant.created_at
+     and (cp.user_id = v_grant.user_id or cp.team_id = v_grant.team_id);
+  v_since := v_since + coalesce((
+    select sum(g.amount) from public.comp_grants g
+     where g.kind = v_grant.kind and g.id <> v_grant.id and g.ended_at is null
+       and g.created_at > v_grant.created_at
+       and (g.user_id = v_grant.user_id or g.team_id = v_grant.team_id)
+  ), 0);
+  v_take := least(v_grant.amount, greatest(coalesce(v_have, 0) - v_since, 0));
 
   if v_grant.user_id is not null then
     update public.users

@@ -318,6 +318,7 @@ export function TeamInspector({ id }: { id: string }) {
               label: team.name,
               plan: team.state === "suspended" ? "suspended" : plan,
               members: team.members.length,
+              invites: team.invites.length,
               staff: team.staffOwned,
               subscribed: team.billing.subscriptionId !== null,
             }}

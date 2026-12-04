@@ -43,11 +43,19 @@ export function useActionNotice() {
 
 /** What an action did, and anything it left for staff to finish. */
 export function ActionResult({ notice }: { notice: ActionNotice | null }) {
-  if (!notice) return null;
+  // The live region stays mounted, so a screen reader hears the first result
+  // too; a failure is an alert inside it, announced at once.
   return (
-    <div role={notice.ok ? "status" : "alert"} className="space-y-1 text-sm">
-      <p className={notice.ok ? "text-foreground" : "text-destructive-ink"}>{notice.text}</p>
-      {notice.warnings?.map((warning) => (
+    <div role="status" className="space-y-1 text-sm empty:hidden">
+      {notice &&
+        (notice.ok ? (
+          <p className="text-foreground">{notice.text}</p>
+        ) : (
+          <p role="alert" className="text-destructive-ink">
+            {notice.text}
+          </p>
+        ))}
+      {notice?.warnings?.map((warning) => (
         <p key={warning} className="text-destructive-ink">
           {warning}
         </p>

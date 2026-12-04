@@ -4,13 +4,13 @@ import { useState } from "react";
 import { Notice } from "@/components/settings/panel";
 import { Button } from "@/components/ui/button";
 import { createBillingCheckout, planName, type PaidPlan } from "@/lib/billing-api";
-import { longDate } from "@/lib/dates";
+import { longDateUtc } from "@/lib/dates";
 import { planEntitlements } from "@/lib/entitlements";
 
 /**
  * A plan webhooks.cc gave the account until a date, without a subscription
  * (a comp grant, migration 00117): when it ends, and a way to subscribe
- * before then. A subscription replaces the free plan the moment it starts.
+ * before then. A subscription replaces the complimentary plan the moment it starts.
  */
 export function CompPlanNotice({
   plan,
@@ -37,12 +37,12 @@ export function CompPlanNotice({
   };
 
   return (
-    <Notice tone="success" title={`${planName(plan)}, free until ${longDate(until)}`}>
+    <Notice tone="success" title={`${planName(plan)}, free until ${longDateUtc(until)}`}>
       <div className="space-y-3">
         <p>
-          webhooks.cc gave this account {planName(plan)} until then, with nothing to pay. After that
-          it moves to the free plan. To keep {planName(plan)}, subscribe at any time: the
-          subscription starts at once and replaces the free one.
+          webhooks.cc gave this account {planName(plan)} until the end of that day (UTC), with
+          nothing to pay. After that it moves to the free plan. To keep {planName(plan)}, subscribe
+          at any time: the subscription starts at once and replaces the complimentary plan.
         </p>
         <div className="flex flex-wrap items-center gap-2">
           <Button size="sm" disabled={busy !== null} onClick={() => void subscribe("month")}>

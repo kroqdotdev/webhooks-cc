@@ -39,7 +39,7 @@ import {
   type TeamInterval,
   type TeamPlan,
 } from "@/lib/team-pricing";
-import { longDate } from "@/lib/dates";
+import { longDate, longDateUtc } from "@/lib/dates";
 import { TeamPlanChooser, currentTeamPlan } from "@/components/teams/team-plan-chooser";
 
 /** A team plan option as one radio value. */
@@ -350,7 +350,7 @@ export function TeamBillingPanel({
     const compPlan = teamPlanLabel(team.business ? "team_business" : "team");
     if (!isOwner) {
       return compUntil !== null ? (
-        <Notice tone="info" title={`Complimentary until ${formatDate(compUntil)}`}>
+        <Notice tone="info" title={`Complimentary until ${longDateUtc(compUntil)}`}>
           webhooks.cc gave this team {compPlan} with {team.seats} seats until then. After that it
           needs a subscription; the owner can subscribe at any time.
         </Notice>
@@ -375,7 +375,7 @@ export function TeamBillingPanel({
         id="subscribe"
         title={
           compUntil !== null
-            ? `Complimentary until ${formatDate(compUntil)}`
+            ? `Complimentary until ${longDateUtc(compUntil)}`
             : "No active subscription"
         }
         description={`${

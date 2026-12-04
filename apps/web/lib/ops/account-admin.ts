@@ -494,13 +494,12 @@ export async function changeAccountEmail(
     throw new AccountAdminError("That is the account's address already.", 409);
   }
   const admin = createAdminClient();
+  // GoTrue stores addresses in lower case, and users.email mirrors it; GoTrue
+  // refuses a taken address below too, so this only gives the clearer answer.
   const { data: taken, error: takenError } = await admin
     .from("users")
     .select("id")
-    .ilike(
-      "email",
-      address.replace(/[\\%_]/g, (c) => `\\${c}`)
-    )
+    .eq("email", address)
     .neq("id", userId)
     .limit(1);
   if (takenError) throw takenError;

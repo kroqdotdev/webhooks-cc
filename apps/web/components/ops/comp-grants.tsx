@@ -29,11 +29,13 @@ import { useOps } from "./ops-shell";
 const REQUEST_BLOCK = 25_000;
 const PAGE_BLOCK = 1_000;
 
+/** Grants end at the end of a UTC day, so their dates read in UTC everywhere. */
 export function longDay(iso: string): string {
   return new Date(iso).toLocaleDateString("en-US", {
     month: "short",
     day: "numeric",
     year: "numeric",
+    timeZone: "UTC",
   });
 }
 
@@ -55,6 +57,8 @@ export interface GrantOwner {
   plan: string;
   /** For a team: how many members it has (the seats must cover them). */
   members?: number;
+  /** For a team: invites not yet answered, which take a seat each when accepted. */
+  invites?: number;
   /** Staff own it: complimentary already, so no plan grant. */
   staff: boolean;
   /** A Polar subscription is stored: it wins over any plan grant. */
@@ -131,8 +135,8 @@ export function CompGrantsPanel({
       ) : (
         <p>
           What is left of these {grant.kind === "pages" ? "pages" : "requests"} is taken back, up to{" "}
-          {count.format(grant.amount ?? 0)}. What was already spent stays spent. The owner is not
-          emailed.
+          {count.format(grant.amount ?? 0)}. Credits bought or given since this grant stay with the
+          owner, and what was already spent stays spent. The owner is not emailed.
         </p>
       ),
       button: plan ? "End it now" : "Take back",
@@ -141,7 +145,7 @@ export function CompGrantsPanel({
         try {
           const result = await apiFetch<{ takenBack: number | null }>(
             token,
-            `/api/ops/grants/${grant.id}`,
+            `/api/ops/grants/${grant.id}?confirm=true`,
             { method: "DELETE" }
           );
           n.ok(
@@ -256,7 +260,9 @@ function GrantForm({
   const [kind, setKind] = useState<Kind>("requests");
   const [units, setUnits] = useState("1");
   const [plan, setPlan] = useState(plans[0]);
-  const [seats, setSeats] = useState(String(Math.max(owner.members ?? 2, 2)));
+  const [seats, setSeats] = useState(
+    String(Math.max((owner.members ?? 0) + (owner.invites ?? 0), 2))
+  );
   // When the form opened: the date checks count from it, as render must not read the clock.
   const [openedAt] = useState(() => Date.now());
   const [until, setUntil] = useState(() => inDays(30, openedAt));
@@ -454,6 +460,9 @@ function GrantForm({
               />
               <p id="grant-seats-help" className="text-xs text-muted-foreground">
                 At least its {owner.members ?? 1} {owner.members === 1 ? "member" : "members"}.
+                {owner.invites
+                  ? ` ${owner.invites} pending ${owner.invites === 1 ? "invite needs" : "invites need"} a seat too, or ${owner.invites === 1 ? "it" : "they"} cannot be accepted.`
+                  : null}
               </p>
             </div>
           )}
