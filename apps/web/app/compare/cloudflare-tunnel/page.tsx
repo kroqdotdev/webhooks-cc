@@ -12,7 +12,7 @@ const FAQ_ITEMS = [
   {
     question: "What is a good Cloudflare Tunnel alternative for webhook testing?",
     answer:
-      "webhooks.cc, when the job is testing webhooks rather than publishing a service. An endpoint has a fixed URL that captures and keeps every request, whk tunnel forwards each one to localhost, and whk tunnel --live returns your local app's answer to the sender. Cloudflare Tunnel is the better tool for putting a server on your own domain behind Cloudflare.",
+      "webhooks.cc, when the job is testing webhooks rather than publishing a service. An endpoint has a fixed URL that captures and keeps every request, whk tunnel --endpoint <slug> forwards each one to localhost, and whk tunnel --live returns your local app's answer to the sender. Cloudflare Tunnel is the better tool for putting a server on your own domain behind Cloudflare.",
   },
   {
     question: "What is the difference between webhooks.cc and Cloudflare Tunnel?",
@@ -37,7 +37,7 @@ const FAQ_ITEMS = [
   {
     question: "Is Cloudflare Tunnel free?",
     answer:
-      "Cloudflare's docs list Cloudflare Tunnel as available on all plans, and a Quick Tunnel needs no account. Publishing an application on a tunnel needs a Cloudflare account and a domain on Cloudflare. webhooks.cc has a free plan with 50 requests a day and every Pro feature, including whk tunnel and whk share.",
+      "Cloudflare's docs list Cloudflare Tunnel as available on all plans, and a Quick Tunnel needs no account. Publishing an application on a tunnel needs a Cloudflare account and a domain on Cloudflare. webhooks.cc has a free plan with 50 requests a day and every Pro feature except buying extra requests, reserved preview names and passwords on previews, so whk tunnel and whk share work on it.",
   },
 ];
 
@@ -175,7 +175,9 @@ export default function CompareCloudflareTunnelPage() {
               Tunnel docs describe no request inspector or replay, and a request sent while
               cloudflared is stopped has nowhere to go. webhooks.cc captures every webhook at a
               fixed URL first (headers, body, query, timing) and keeps it for 7 days on Free and 31
-              on Pro. <InlineCode>whk tunnel</InlineCode> then forwards each one to localhost, and{" "}
+              on Pro. <InlineCode>{"whk tunnel 3000 --endpoint <slug>"}</InlineCode> then forwards
+              each one to localhost (without <InlineCode>--endpoint</InlineCode>, each run makes a
+              new endpoint), and{" "}
               <Link href="/docs/live-tunnel" className="font-semibold hover:text-primary">
                 whk tunnel --live
               </Link>{" "}

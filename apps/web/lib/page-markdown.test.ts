@@ -18,6 +18,9 @@ const PAGE = `<!doctype html>
 <tbody><tr><td>Email</td><td>No</td></tr></tbody></table>
 <pre><code>npx whk tunnel 3000</code></pre>
 <button type="button">Copy</button>
+<button type="button" aria-expanded="false" aria-haspopup="menu">Open menu</button>
+<button type="button" aria-expanded="true" aria-controls="panel-1">Show the details</button>
+<div id="panel-1"><p>Details kept.</p></div>
 <div><span>Start free:</span><div><button>GitHub</button></div><a href="/login">or sign up</a></div>
 <form><input value="secret"></form>
 <h2 id="faq">Questions</h2>
@@ -50,6 +53,11 @@ describe("pageHtmlToMarkdown", () => {
   it("keeps an accordion's question, which sits in a button inside its heading", () => {
     expect(markdown).toContain("### Is this a question?");
     expect(markdown).not.toMatch(/^#+\s*$/m);
+  });
+
+  it("keeps a disclosure that names its panel, and drops a menu trigger", () => {
+    expect(markdown).toContain("Show the details");
+    expect(markdown).not.toContain("Open menu");
   });
 
   it("leaves out the chrome, the controls and the decoration", () => {

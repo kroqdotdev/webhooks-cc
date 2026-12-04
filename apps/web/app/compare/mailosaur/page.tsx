@@ -7,7 +7,7 @@ import { CompareUpdated } from "@/components/compare/compare-updated";
 import { InlineCode } from "@/components/ui/code";
 import { Card } from "@/components/ui/card";
 import { PairLinks } from "@/components/compare/pair-links";
-import { AlternativesTable } from "@/components/compare/alternatives-table";
+import { AlternativesTable, SourceLinks } from "@/components/compare/alternatives-table";
 import { CodeSample } from "@/components/content/code-sample";
 import { EMAIL_TESTING_ALTERNATIVES } from "@/lib/compare-alternatives";
 
@@ -34,7 +34,7 @@ const FAQ_ITEMS = [
   {
     question: "What is a good Mailosaur alternative with a free plan?",
     answer:
-      "webhooks.cc has a free plan with no time limit: 50 emails or webhooks a day, kept for 7 days, with every Pro feature, including real test addresses, the SDKs for TypeScript, Python and Go, the CLI and the MCP server. Mailosaur's pricing page lists a 14-day free trial and plans from $20 a month billed annually, and no free plan. Mailosaur does more around the email: SMS numbers, real-device previews and a hosted authenticator.",
+      "webhooks.cc has a free plan with no time limit: 50 emails or webhooks a day, kept for 7 days, with every webhook and email feature of Pro, including real test addresses, the SDKs for TypeScript, Python and Go, the CLI and the MCP server. Mailosaur's pricing page lists a 14-day free trial and plans from $20 a month billed annually, and no free plan. Mailosaur does more around the email: SMS numbers, real-device previews and a hosted authenticator.",
   },
   {
     question: "What is the difference between webhooks.cc and Mailosaur?",
@@ -59,7 +59,7 @@ const FAQ_ITEMS = [
   {
     question: "Do both have an MCP server for AI coding agents?",
     answer:
-      "Yes. webhooks.cc has a remote MCP server with OAuth sign-in and a local one (npx @webhooks-cc/mcp), on every plan, with tools that wait for an email and return its code and link. Mailosaur announced MCP access in November 2026 for its Core, Enterprise and Custom plans; Personal and trial accounts ask its sales team for access.",
+      "Yes. webhooks.cc has a remote MCP server with OAuth sign-in and a local one (npx @webhooks-cc/mcp), on every plan, with tools that wait for an email and return its code and link. Mailosaur's newsletter of 5 November 2026 announced MCP access for its Core, Enterprise and Custom plans; Personal and trial accounts ask its sales team for access.",
   },
 ];
 
@@ -70,7 +70,7 @@ const ROWS = [
     "A real address per endpoint ({slug}@mailhooks.cc), from any sender",
     "Real addresses at {inbox}.mailosaur.net, or SMTP to the inbox",
   ],
-  ["Free plan", "50 emails or webhooks a day, every Pro feature", "None; 14-day free trial"],
+  ["Free plan", "50 emails or webhooks a day, every email feature", "None; 14-day free trial"],
   [
     "Paid plans",
     "Pro $8/mo, Business $29/mo, billed monthly",
@@ -114,7 +114,7 @@ const ROWS = [
   ],
   ["Authenticator (TOTP) codes", "No", "Yes, requires Core or above"],
   ["Send or reply from the inbox", "No, receive only", "Yes, Core and up, to verified addresses"],
-  ["Your own domain", "Business", "Yes, set up with its team"],
+  ["Your own domain", "Business", "Enterprise only"],
   ["Webhook capture on the same endpoint", "Yes", "No"],
   ["Team seats", "Teams from $12/seat/mo", "1 on Personal (up to 3), 5 on Core"],
   ["SSO", "No", "Enterprise (SAML, OIDC)"],
@@ -180,6 +180,21 @@ export default function CompareMailosaurPage() {
         <p className="text-sm text-muted-foreground mb-10">
           Mailosaur as listed on mailosaur.com and in its docs in December 2026; &quot;not
           documented&quot; means we did not find it there. Check its pricing before you buy.
+          Sources:{" "}
+          <SourceLinks
+            links={[
+              ["Mailosaur pricing", "https://mailosaur.com/pricing"],
+              [
+                "its November 2026 newsletter (MCP)",
+                "https://mailosaur.com/blog/monthly-newsletter-november-issue",
+              ],
+              [
+                "Managing domains (inbound domains on Enterprise only)",
+                "https://mailosaur.com/docs/managing-your-account/managing-domains",
+              ],
+            ]}
+          />
+          .
         </p>
 
         <ComparisonCTA compact />

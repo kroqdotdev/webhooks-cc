@@ -14,7 +14,7 @@ const FAQ_ITEMS = [
     question:
       "Are there any webhook tools with a CLI that forwards to localhost like the Stripe CLI does?",
     answer:
-      "Yes. The webhooks.cc CLI (whk tunnel <port>) works like stripe listen --forward-to, but for any HTTP webhook provider. Every HTTP request sent to https://go.webhooks.cc/w/{slug} is captured in a searchable history, verified, and forwarded to your local server. For inbound emails sent to {slug}@mailhooks.cc, you can add a destination that posts each captured email as signed JSON to your server, or test locally with the SDK and dashboard.",
+      "Yes. The webhooks.cc CLI (whk tunnel <port> --endpoint <slug>) works like stripe listen --forward-to, but for any HTTP webhook provider. Every HTTP request sent to https://go.webhooks.cc/w/{slug} is captured in a searchable history, checked against the provider's signature when the endpoint has its signing secret, and forwarded to your local server. For inbound emails sent to {slug}@mailhooks.cc, you can add a destination that posts each captured email as signed JSON to your server, or test locally with the SDK and dashboard.",
   },
   {
     question: "Can webhooks.cc replace stripe listen for testing Stripe webhooks?",
@@ -204,10 +204,12 @@ export default function CompareStripeCliPage() {
               Modern apps rarely receive webhooks from Stripe alone; they also handle Clerk or
               WorkOS auth hooks, GitHub or Vercel deploy hooks, and Resend or Postmark email events.
               Instead of juggling separate tunnels and provider CLIs,{" "}
-              <InlineCode>whk tunnel 3000</InlineCode> forwards any provider&apos;s HTTP webhooks to
-              your local server with automatic signature verification, while inbound emails sent to{" "}
-              <InlineCode>{"{slug}"}@mailhooks.cc</InlineCode> are captured with OTP extraction and
-              can be forwarded to your server as signed JSON or asserted in tests via the SDK.
+              <InlineCode>{"whk tunnel 3000 --endpoint <slug>"}</InlineCode> forwards any
+              provider&apos;s HTTP webhooks to your local server, and the endpoint checks their
+              signatures once you give it the provider&apos;s signing secret, while inbound emails
+              sent to <InlineCode>{"{slug}"}@mailhooks.cc</InlineCode> are captured with OTP
+              extraction and can be forwarded to your server as signed JSON or asserted in tests via
+              the SDK.
             </p>
           </Card>
 

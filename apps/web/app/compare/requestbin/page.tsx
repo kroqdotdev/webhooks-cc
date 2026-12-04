@@ -77,7 +77,11 @@ const ROWS = [
   ["Third-party integrations", "Slack, Discord, Google Sheets, Zapier, Make", "Yes, 3,000+ apps"],
   ["Open source", "Yes (AGPL + MIT)", "No"],
   ["Team collaboration", "From $12/seat/mo, pooled quota", "Not open to new users"],
-  ["Free tier features", "Every Pro feature", "Not open to new users"],
+  [
+    "Free tier features",
+    "Every Pro feature but extra requests, preview names and passwords",
+    "Not open to new users",
+  ],
 ] as const;
 
 export const metadata = createPageMetadata({

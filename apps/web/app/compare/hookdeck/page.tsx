@@ -27,7 +27,7 @@ const FAQ_ITEMS = [
   {
     question: "Does Hookdeck have a free tier?",
     answer:
-      "Yes. Hookdeck's Developer plan is free for one user, with 10,000 events a month and 3-day retention. webhooks.cc also offers a free tier with every Pro feature. Paid plans raise request limits and retention, Business adds more parsed pages, more layouts, custom inbound domains and file drops, and Teams (invite members, share endpoints) is billed separately from $12/seat/mo.",
+      "Yes. Hookdeck's Developer plan is free for one user, with 10,000 events a month and 3-day retention. webhooks.cc also offers a free tier with every Pro feature except buying extra requests, reserved preview names and passwords on previews. Paid plans raise request limits and retention, Business adds more parsed pages, more layouts, custom inbound domains and file drops, and Teams (invite members, share endpoints) is billed separately from $12/seat/mo.",
   },
   {
     question: "Does webhooks.cc handle webhook retries and delivery guarantees?",
@@ -74,7 +74,11 @@ const ROWS = [
   ],
   ["Open source", "Yes (AGPL + MIT)", "CLI and Outpost (Apache 2.0)"],
   ["Team collaboration", "From $12/seat/mo, pooled quota", "Team (from $39/mo), unlimited seats"],
-  ["Free tier features", "Every Pro feature", "1 user, 10,000 events/month"],
+  [
+    "Free tier features",
+    "Every Pro feature but extra requests, preview names and passwords",
+    "1 user, 10,000 events/month",
+  ],
 ] as const;
 
 export const metadata = createPageMetadata({

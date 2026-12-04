@@ -98,7 +98,7 @@ function buildFaq(page: WebhookProviderPage): FAQItem[] {
     ...(page.seo?.faq ?? []),
     {
       question: `How do I test ${webhooksOf(page.label)} without deploying anything?`,
-      answer: `Create a free endpoint on webhooks.cc (sign in with GitHub, Google, or email, or use a guest endpoint without an account), then configure it as your webhook URL: ${page.configHint}. Every delivery shows up live in the dashboard with full headers, body, and query parameters. To hit a local server, run whk tunnel <port> and the CLI forwards each webhook to localhost.`,
+      answer: `Create a free endpoint on webhooks.cc (sign in with GitHub, Google, or email, or use a guest endpoint without an account), then configure it as your webhook URL: ${page.configHint}. Every delivery shows up live in the dashboard with full headers, body, and query parameters. To hit a local server, run whk tunnel <port> --endpoint <slug> with that endpoint's slug and the CLI forwards each webhook to localhost (without --endpoint it makes a new endpoint).`,
     },
     page.inSdk
       ? {
@@ -110,7 +110,7 @@ function buildFaq(page: WebhookProviderPage): FAQItem[] {
         }
       : {
           question: `Can I replay ${indefiniteArticle(page.label)} ${page.label} webhook against my local server?`,
-          answer: `Yes. Capture one real delivery from ${page.label}, then replay it to any URL from the dashboard, or run whk tunnel <port> to forward live deliveries to localhost. webhooks.cc has no built-in ${page.label} sample templates, but the Send button posts any payload and headers you paste in.`,
+          answer: `Yes. Capture one real delivery from ${page.label}, then replay it to any URL from the dashboard, or run whk tunnel <port> --endpoint <slug> to forward live deliveries to that endpoint to localhost. webhooks.cc has no built-in ${page.label} sample templates, but the Send button posts any payload and headers you paste in.`,
         },
   ];
 
@@ -172,7 +172,7 @@ export default async function ProviderWebhookPage({ params }: PageProps) {
     },
     {
       name: "Forward to localhost or assert in CI",
-      text: "Run whk tunnel <port> to forward webhooks to a local server, or use the TypeScript, Python or Go SDK to wait for and assert on deliveries in tests.",
+      text: "Run whk tunnel <port> --endpoint <slug> to forward that endpoint's webhooks to a local server, or use the TypeScript, Python or Go SDK to wait for and assert on deliveries in tests.",
     },
   ];
 

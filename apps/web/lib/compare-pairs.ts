@@ -480,7 +480,7 @@ export const COMPARE_PAIRS: readonly ComparePair[] = [
     sources:
       "ngrok as listed on ngrok.com/pricing and in its docs, LocalTunnel as described on its site, its GitHub README and npm",
     fit: [
-      "For webhooks, the weak spot of any tunnel is that the provider needs a URL that keeps working. A webhooks.cc endpoint has a fixed URL that captures every request and keeps it, and whk tunnel forwards each one to localhost when you are there to receive it, so nothing is lost while the tunnel is down.",
+      "For webhooks, the weak spot of any tunnel is that the provider needs a URL that keeps working. A webhooks.cc endpoint has a fixed URL that captures every request and keeps it, and whk tunnel --endpoint <slug> forwards each one to localhost when you are there to receive it, so nothing is lost while the tunnel is down.",
       "For showing a local site, whk share is included in every plan: a random name ending in -free for 2 hours at a time on Free, and reserved names with passwords on Pro at $8 a month. It serves web pages only, with no TCP.",
     ],
     fitLinks: [
@@ -596,7 +596,7 @@ export const COMPARE_PAIRS: readonly ComparePair[] = [
     sources:
       "ngrok as listed on ngrok.com/pricing and in its docs, Cloudflare Tunnel as described on developers.cloudflare.com/tunnel",
     fit: [
-      "Neither tunnel is a place where webhooks wait for you. A webhooks.cc endpoint has a fixed URL that captures every webhook and keeps it (7 days on Free, 31 on Pro), and whk tunnel forwards each one to localhost; with --live the sender gets your local app's answer, as it would through a tunnel.",
+      "Neither tunnel is a place where webhooks wait for you. A webhooks.cc endpoint has a fixed URL that captures every webhook and keeps it (7 days on Free, 31 on Pro), and whk tunnel --endpoint <slug> forwards each one to localhost; with --live the sender gets your local app's answer, as it would through a tunnel.",
       "For a quick link to a local site, whk share needs no domain: a random name ending in -free for 2 hours at a time on Free, and reserved names with passwords on Pro at $8 a month. It serves web pages only. For TCP, SSH, or a service that should stay up on your own domain, ngrok and Cloudflare Tunnel are the right tools.",
     ],
     fitLinks: [

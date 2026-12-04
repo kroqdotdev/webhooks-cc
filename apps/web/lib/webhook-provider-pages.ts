@@ -2454,6 +2454,7 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
       alsoSources: [
         { label: "Plaid Item webhooks", href: "https://plaid.com/docs/api/items/" },
         { label: "Plaid Assets webhooks", href: "https://plaid.com/docs/api/products/assets/" },
+        { label: "Plaid Sandbox", href: "https://plaid.com/docs/sandbox/" },
       ],
     },
     faq: [
@@ -2470,7 +2471,7 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
       {
         question: "How do I trigger a Plaid webhook in the Sandbox?",
         answer:
-          "Call /sandbox/item/fire_webhook with an Item's access_token and a webhook_code such as SYNC_UPDATES_AVAILABLE, DEFAULT_UPDATE, PENDING_EXPIRATION, USER_PERMISSION_REVOKED or LOGIN_REPAIRED. Plaid says webhooks fire as normal in the Sandbox, except some Transfer webhooks. Point the Item's webhook URL at a webhooks.cc endpoint and each one is captured with its headers and body.",
+          "Call /sandbox/item/fire_webhook with an Item's access_token and a webhook_code such as SYNC_UPDATES_AVAILABLE or DEFAULT_UPDATE (for Transactions), PENDING_EXPIRATION, USER_PERMISSION_REVOKED or LOGIN_REPAIRED. Plaid says every webhook that would fire in Production also fires in the Sandbox, except when using the Transfer product and except Investments DEFAULT_UPDATE webhooks. Point the Item's webhook URL at a webhooks.cc endpoint and each one is captured with its headers and body.",
       },
       {
         question: "Where do I set the Plaid webhook URL, and which IPs send it?",
@@ -2573,6 +2574,20 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
         label: "Postmark webhooks overview",
         href: "https://postmarkapp.com/developer/webhooks/webhooks-overview",
       },
+      alsoSources: [
+        { label: "Delivery", href: "https://postmarkapp.com/developer/webhooks/delivery-webhook" },
+        { label: "Bounce", href: "https://postmarkapp.com/developer/webhooks/bounce-webhook" },
+        {
+          label: "SpamComplaint",
+          href: "https://postmarkapp.com/developer/webhooks/spam-complaint-webhook",
+        },
+        { label: "Open", href: "https://postmarkapp.com/developer/webhooks/open-tracking-webhook" },
+        { label: "Click", href: "https://postmarkapp.com/developer/webhooks/click-webhook" },
+        {
+          label: "SubscriptionChange",
+          href: "https://postmarkapp.com/developer/webhooks/subscription-change-webhook",
+        },
+      ],
     },
     moreReferences: [
       {

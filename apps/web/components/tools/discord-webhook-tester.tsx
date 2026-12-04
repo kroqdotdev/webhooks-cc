@@ -411,7 +411,7 @@ export function DiscordWebhookTester() {
           <Field
             id="discord-json"
             label="JSON body"
-            hint="The Execute Webhook body as Discord documents it, sent as written: up to 10 embeds, fields, a poll, flags, and components that do not need a bot (links, text, media; the tester adds with_components=true to the URL). Unlike the Message tab, a body without allowed_mentions can ping @everyone, roles and users."
+            hint="The Execute Webhook body as Discord documents it, sent as written: up to 10 embeds, fields, a poll, flags, and non-interactive components (link buttons, text, media; the tester adds with_components=true to the URL). Unlike the Message tab, a body without allowed_mentions can ping @everyone, roles and users."
           >
             <Textarea
               id="discord-json"

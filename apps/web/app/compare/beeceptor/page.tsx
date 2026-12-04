@@ -58,7 +58,11 @@ const ROWS = [
   ["CORS proxy", "No", "Yes"],
   ["Open source", "Yes (AGPL + MIT)", "No"],
   ["Team collaboration", "From $12/seat/mo, pooled quota", "Team ($25/mo), unlimited members"],
-  ["Free tier features", "Every Pro feature", "3 rules, limited requests"],
+  [
+    "Free tier features",
+    "Every Pro feature but extra requests, preview names and passwords",
+    "3 rules, limited requests",
+  ],
 ] as const;
 
 export const metadata = createPageMetadata({
