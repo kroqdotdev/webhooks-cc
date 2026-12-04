@@ -3,15 +3,18 @@ import { createPageMetadata } from "@/lib/seo";
 import { JsonLd, breadcrumbSchema, faqSchema } from "@/lib/schemas";
 import { ComparisonTable } from "@/components/compare/comparison-table";
 import { ComparisonCTA } from "@/components/compare/comparison-cta";
+import { CompareUpdated } from "@/components/compare/compare-updated";
 import { InlineCode } from "@/components/ui/code";
 import { Card } from "@/components/ui/card";
 import { PairLinks } from "@/components/compare/pair-links";
+import { AlternativesTable } from "@/components/compare/alternatives-table";
+import { WEBHOOK_TESTER_ALTERNATIVES as ALT } from "@/lib/compare-alternatives";
 
 const FAQ_ITEMS = [
   {
     question: "What are the best Webhook.site alternatives in 2026?",
     answer:
-      "webhooks.cc is a strong Webhook.site alternative for developers who need automated webhook testing. It adds SDKs with test assertions for TypeScript, Python and Go, a native CLI tunnel, an MCP server for AI coding agents, email parsing, and a free tier with every Pro feature, with Teams (invite members, share endpoints) billed separately from $12/seat/mo. Other alternatives include Beeceptor (API mocking focus) and Hookdeck (production webhook infrastructure).",
+      "For automated webhook testing, webhooks.cc: SDKs with test assertions for TypeScript, Python and Go, a CLI tunnel, an MCP server for AI coding agents, email capture and parsing, and a free plan with every Pro feature. For a quick URL without an account: Hookdeck Inspect (free, no account, requests kept 3 days) or Svix Play (free, no signup). For API mocking: Beeceptor (free plan of 50 requests a day per endpoint, paid from $10 a month). To run it yourself: Webhook.site's MIT edition or webhook-tester (MIT). Pipedream's RequestBin takes no new signups and shuts down on 31 March 2027.",
   },
   {
     question: "What is the main difference between webhooks.cc and Webhook.site?",
@@ -108,9 +111,10 @@ export default function CompareWebhookSitePage() {
       <JsonLd data={faqSchema(FAQ_ITEMS)} />
 
       <article className="max-w-4xl mx-auto">
-        <p className="text-xs font-bold text-muted-foreground mb-3">
-          Comparison · Updated December 2026
-        </p>
+        <CompareUpdated
+          path="/compare/webhook-site"
+          name="Webhook.site alternative: webhooks.cc vs Webhook.site"
+        />
         <h1 className="text-4xl md:text-5xl font-bold mb-4">
           Webhook.site alternative: webhooks.cc vs Webhook.site
         </h1>
@@ -121,6 +125,21 @@ export default function CompareWebhookSitePage() {
           parsing, and an MCP server for AI-assisted workflows, with every Pro feature on the free
           plan and Teams (invite members, share endpoints) billed separately from $12/seat/mo.
         </p>
+
+        {/* The plural search: the other tools at a glance */}
+        <h2 className="text-2xl font-bold mb-4">Webhook.site alternatives at a glance</h2>
+        <AlternativesTable
+          alternatives={[
+            ALT.webhooksCc,
+            ALT.hookdeckInspect,
+            ALT.beeceptor,
+            ALT.svixPlay,
+            ALT.pipedreamRequestBin,
+            ALT.webhookSiteSelfHosted,
+            ALT.webhookTester,
+          ]}
+          className="mb-10"
+        />
 
         {/* Feature table */}
         <h2 className="text-2xl font-bold mb-4">Feature comparison</h2>
@@ -196,6 +215,31 @@ export default function CompareWebhookSitePage() {
             </p>
           </Card>
         </div>
+
+        <p className="text-muted-foreground mb-10">
+          Weighing Webhook.site against another tool rather than against webhooks.cc? See{" "}
+          <Link
+            href="/compare/hookdeck-vs-webhook-site"
+            className="font-semibold text-primary hover:underline"
+          >
+            Hookdeck vs Webhook.site
+          </Link>
+          ,{" "}
+          <Link
+            href="/compare/webhook-site-vs-requestbin"
+            className="font-semibold text-primary hover:underline"
+          >
+            Webhook.site vs RequestBin
+          </Link>{" "}
+          and{" "}
+          <Link
+            href="/compare/ngrok-vs-webhook-site"
+            className="font-semibold text-primary hover:underline"
+          >
+            ngrok vs Webhook.site
+          </Link>
+          .
+        </p>
 
         {/* When to choose */}
         <div className="grid md:grid-cols-2 gap-4 mb-10">

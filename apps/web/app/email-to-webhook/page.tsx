@@ -14,7 +14,7 @@ const PATH = "/email-to-webhook";
 export const metadata = createPageMetadata({
   title: "Email to Webhook: Inbound Email Parsed to Signed JSON",
   description:
-    "Receive inbound email as a webhook. webhooks.cc parses every email to JSON (sender, subject, text, reply, HTML, codes, links, your own fields, SPF, DKIM and DMARC) and posts it to your URL, signed and retried for a day, or in Postmark, SendGrid, Mailgun or CloudMailin's shape.",
+    "Receive inbound email as a webhook: each email parsed to JSON (sender, subject, codes, links, SPF, DKIM, DMARC) and posted to your URL, signed and retried.",
   path: PATH,
   keywords: [
     "email to webhook",

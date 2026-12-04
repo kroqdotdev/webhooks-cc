@@ -1,0 +1,14 @@
+{
+  "title": "Pages that answer more questions, for search and AI agents",
+  "items": [
+    "Comparison, provider, tool, pricing and email testing pages have markdown versions at <page>.md, and answer Accept: text/markdown",
+    "New comparisons: webhook MCP servers, and email inboxes for AI agents",
+    "The Webhook.site, RequestBin, Mailtrap, Mailosaur and MailSlurp comparisons list the alternatives at a glance, and the email ones show the same test in each SDK",
+    "The Discord webhook tester sends an avatar, text-to-speech, a new forum thread's name, or any JSON body",
+    "Provider pages for Adyen, Bitbucket, Mailchimp, Plaid and Postmark rewritten from each provider's docs, with verification code for Checkout.com, DocuSign and Chargebee and Chargebee's 3D Secure test amounts",
+    "Pages show when they were last updated, and say so in their structured data",
+    "The Playwright email testing guide covers one-time codes, more magic link checks and common questions; the MCP docs explain webhooks and MCP Events",
+    "mailhooks.cc's copy of the docs is no longer indexed, so searches find webhooks.cc's",
+    "Blog posts are cached between requests again"
+  ]
+}

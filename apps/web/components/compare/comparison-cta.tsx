@@ -55,7 +55,7 @@ function ComparisonCTAInner({ compact, heading }: { compact: boolean; heading: s
                 href="/"
                 className="text-foreground font-semibold hover:text-primary transition-colors"
               >
-                try without an account
+                try the webhook tester without an account
               </Link>
             </span>
           </div>
@@ -90,7 +90,7 @@ function ComparisonCTAInner({ compact, heading }: { compact: boolean; heading: s
               href="/"
               className="text-foreground font-semibold hover:text-primary transition-colors"
             >
-              try without an account
+              try the webhook tester without an account
               <ArrowRight className="inline-block ml-1 h-3.5 w-3.5" />
             </Link>
           </p>

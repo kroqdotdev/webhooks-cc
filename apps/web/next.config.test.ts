@@ -48,8 +48,10 @@ async function headersFor(
 
 describe("next.config.ts headers", () => {
   it.each([
-    "/pricing",
+    "/privacy",
     "/api/endpoints",
+    "/pricing.md",
+    "/compare/ngrok.md",
     "/.well-known/api-catalog",
     "/docs/agents.md",
     "/index.md",
@@ -64,6 +66,12 @@ describe("next.config.ts headers", () => {
     ["/docs", "/docs.md"],
     ["/docs/agents", "/docs/agents.md"],
     ["/docs/guides/test-stripe-webhooks", "/docs/guides/test-stripe-webhooks.md"],
+    ["/pricing", "/pricing.md"],
+    ["/email-testing", "/email-testing.md"],
+    ["/compare", "/compare.md"],
+    ["/compare/ngrok", "/compare/ngrok.md"],
+    ["/webhooks/stripe", "/webhooks/stripe.md"],
+    ["/tools/webhook-signature-checker", "/tools/webhook-signature-checker.md"],
   ])("links %s to its markdown twin %s and varies on Accept", async (path, twin) => {
     const headers = await headersFor(path);
     expect(headers.link).toBe(
@@ -188,6 +196,11 @@ describe("next.config.ts markdown twin rewrites", () => {
     ["/docs/index.md", "/docs.md"],
     ["/docs/sdk/index.md", "/docs.md/sdk"],
     ["/share/vite.md", "/share.md/vite"],
+    ["/pricing.md", "/page.md/pricing"],
+    ["/compare.md", "/page.md/compare"],
+    ["/compare/ngrok.md", "/page.md/compare/ngrok"],
+    ["/webhooks/stripe.md", "/page.md/webhooks/stripe"],
+    ["/tools/discord-webhook-tester.md", "/page.md/tools/discord-webhook-tester"],
   ])("serves %s from %s", async (path, twin) => {
     expect(await rewriteFor(path)).toBe(twin);
   });
@@ -198,13 +211,24 @@ describe("next.config.ts markdown twin rewrites", () => {
     ["/docs/agents", "/docs.md/agents"],
     ["/docs/sdk/testing/stripe-vitest", "/docs.md/sdk/testing/stripe-vitest"],
     ["/share/vite", "/share.md/vite"],
+    ["/pricing", "/page.md/pricing"],
+    ["/email-testing", "/page.md/email-testing"],
+    ["/compare/webhook-mcp-servers", "/page.md/compare/webhook-mcp-servers"],
+    ["/webhooks/stripe", "/page.md/webhooks/stripe"],
   ])("serves %s from %s when proxy.ts marked the request", async (path, twin) => {
     expect(await rewriteFor(path, { [MARKDOWN_TWIN_HEADER]: "1" })).toBe(twin);
     expect(await rewriteFor(path)).toBeNull();
   });
 
   it("leaves other pages alone, marked or not", async () => {
-    for (const path of ["/pricing", "/auth.md", "/index.md", "/docs.md/agents"]) {
+    for (const path of [
+      "/privacy",
+      "/auth.md",
+      "/index.md",
+      "/docs.md/agents",
+      "/compare/opengraph-image",
+      "/webhooks/stripe/opengraph-image",
+    ]) {
       expect(await rewriteFor(path, { [MARKDOWN_TWIN_HEADER]: "1" })).toBeNull();
     }
   });

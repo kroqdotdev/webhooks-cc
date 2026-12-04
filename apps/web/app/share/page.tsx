@@ -20,7 +20,7 @@ const PATH = "/share";
 export const metadata = createPageMetadata({
   title: "Share Localhost at a Public URL With One Command",
   description:
-    "whk share 3000 puts your local dev server at an HTTPS link on sharehooks.cc. Hot reload and WebSockets work, your dev server sees Host: localhost, and it is free to start. Setup guides for Next.js, Vite, Rails, Django, Laravel and more.",
+    "whk share 3000 puts your dev server at an HTTPS link. Hot reload and WebSockets work, and it is free to start. Guides for Next.js, Vite, Rails, Django and more.",
   path: PATH,
   keywords: [
     "share localhost",

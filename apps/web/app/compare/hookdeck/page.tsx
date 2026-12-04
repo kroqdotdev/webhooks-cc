@@ -3,14 +3,16 @@ import { createPageMetadata } from "@/lib/seo";
 import { JsonLd, breadcrumbSchema, faqSchema } from "@/lib/schemas";
 import { ComparisonTable } from "@/components/compare/comparison-table";
 import { ComparisonCTA } from "@/components/compare/comparison-cta";
+import { CompareUpdated } from "@/components/compare/compare-updated";
 import { Card } from "@/components/ui/card";
+import { InlineCode } from "@/components/ui/code";
 import { PairLinks } from "@/components/compare/pair-links";
 
 const FAQ_ITEMS = [
   {
     question: "What are the best Hookdeck alternatives in 2026?",
     answer:
-      "It depends on what you need. If you need a webhook development and testing tool, webhooks.cc is a strong alternative: it captures, inspects, and replays webhooks and email with SDK assertions and MCP tooling. If you need production webhook infrastructure with retries and routing, alternatives include Svix and cloud-native solutions like AWS EventBridge. webhooks.cc and Hookdeck are complementary tools: one built for development, one for production.",
+      "It depends on what you need. If you need a webhook development and testing tool, webhooks.cc is a strong alternative: it captures, inspects, and replays webhooks and email with SDK assertions and MCP tooling. If you only need a quick test URL, Hookdeck's own Inspect is free without an account. If you need production webhook infrastructure with retries and routing, alternatives include Svix and cloud-native solutions like AWS EventBridge. webhooks.cc and Hookdeck are complementary tools: one built for development, one for production.",
   },
   {
     question: "What is the difference between webhooks.cc and Hookdeck?",
@@ -42,6 +44,11 @@ const FAQ_ITEMS = [
 const ROWS = [
   ["Primary focus", "Webhook & email testing", "Webhook infrastructure & reliability"],
   ["Webhook capture & inspection", "Yes, core feature", "Yes, event log"],
+  [
+    "Test URL without an account",
+    "Yes, a guest URL",
+    "Yes, Hookdeck Inspect (requests kept 3 days)",
+  ],
   [
     "Retries",
     "Forwarded deliveries, for about a day",
@@ -100,10 +107,13 @@ export default function CompareHookdeckPage() {
       <JsonLd data={faqSchema(FAQ_ITEMS)} />
 
       <article className="max-w-4xl mx-auto">
-        <p className="text-xs font-bold text-muted-foreground mb-3">
-          Comparison · Updated November 2026
-        </p>
-        <h1 className="text-4xl md:text-5xl font-bold mb-4">webhooks.cc vs Hookdeck</h1>
+        <CompareUpdated
+          path="/compare/hookdeck"
+          name="Hookdeck alternative: webhooks.cc vs Hookdeck"
+        />
+        <h1 className="text-4xl md:text-5xl font-bold mb-4">
+          Hookdeck alternative: webhooks.cc vs Hookdeck
+        </h1>
         <p className="text-lg text-muted-foreground mb-10">
           Looking for a Hookdeck alternative for webhook development and testing? webhooks.cc
           captures webhooks and email, inspects payloads, replays requests, forwards them to the
@@ -141,6 +151,20 @@ export default function CompareHookdeckPage() {
           </Card>
 
           <Card>
+            <h3 className="text-lg font-bold mb-2">Hookdeck Inspect, a free test URL</h3>
+            <p className="text-muted-foreground">
+              Hookdeck now has a free webhook test URL of its own: Hookdeck Inspect needs no
+              account, one POST to inspect.hookdeck.com creates a URL, and its API waits for the
+              next request, so a test or an agent can use it. Without an account it keeps requests
+              for 3 days, and the Hookdeck CLI forwards them to localhost. webhooks.cc adds what a
+              test suite needs on top: SDK <InlineCode>waitFor</InlineCode> with matchers in
+              TypeScript, Python and Go, email capture on the same endpoint, mock responses with
+              rules, signed test webhooks, and an MCP server, with 7 days of history on the free
+              plan and up to 90 on Business.
+            </p>
+          </Card>
+
+          <Card>
             <h3 className="text-lg font-bold mb-2">AI agent integration</h3>
             <p className="text-muted-foreground">
               Both ship an MCP server, for different jobs. The webhooks.cc MCP server is for
@@ -165,6 +189,24 @@ export default function CompareHookdeckPage() {
             </p>
           </Card>
         </div>
+
+        <p className="text-muted-foreground mb-10">
+          Weighing Hookdeck against another tool rather than against webhooks.cc? See{" "}
+          <Link
+            href="/compare/ngrok-vs-hookdeck"
+            className="font-semibold text-primary hover:underline"
+          >
+            ngrok vs Hookdeck
+          </Link>{" "}
+          and{" "}
+          <Link
+            href="/compare/hookdeck-vs-webhook-site"
+            className="font-semibold text-primary hover:underline"
+          >
+            Hookdeck vs Webhook.site
+          </Link>
+          .
+        </p>
 
         {/* When to choose */}
         <div className="grid md:grid-cols-2 gap-4 mb-10">

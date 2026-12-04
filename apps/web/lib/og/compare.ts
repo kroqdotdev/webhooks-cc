@@ -16,6 +16,21 @@ const TOOL_NAMES: Readonly<Record<string, string>> = {
   mailslurp: "MailSlurp",
 };
 
+/**
+ * Compare pages about a kind of tool rather than one tool: their image names
+ * the kind, not "webhooks.cc vs".
+ */
+const CATEGORY_PAGES: Readonly<Record<string, { title: string; subtitle: string }>> = {
+  "webhook-mcp-servers": {
+    title: "Webhook MCP servers compared",
+    subtitle: "Where they run, what they catch, what they need",
+  },
+  "ai-agent-email-inboxes": {
+    title: "Email inboxes for AI agents",
+    subtitle: "MCP servers, sending, codes and pricing, side by side",
+  },
+};
+
 function nameFromSlug(slug: string): string {
   return slug
     .split("-")
@@ -36,6 +51,7 @@ export function compareToolName(slug: string): string | null {
  */
 export function compareImageText(slug: string): { title: string; subtitle: string } | null {
   if (!COMPARE_PAGE_SLUGS.includes(slug)) return null;
+  if (Object.hasOwn(CATEGORY_PAGES, slug)) return CATEGORY_PAGES[slug];
   const pair = comparePair(slug);
   if (pair) {
     return {

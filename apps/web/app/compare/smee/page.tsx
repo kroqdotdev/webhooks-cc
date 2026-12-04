@@ -3,6 +3,7 @@ import { createPageMetadata } from "@/lib/seo";
 import { JsonLd, breadcrumbSchema, faqSchema } from "@/lib/schemas";
 import { ComparisonTable } from "@/components/compare/comparison-table";
 import { ComparisonCTA } from "@/components/compare/comparison-cta";
+import { CompareUpdated } from "@/components/compare/compare-updated";
 import { InlineCode, CodeBox } from "@/components/ui/code";
 import { Card } from "@/components/ui/card";
 
@@ -126,9 +127,10 @@ export default function CompareSmeePage() {
       <JsonLd data={faqSchema(FAQ_ITEMS)} />
 
       <article className="max-w-4xl mx-auto">
-        <p className="text-xs font-bold text-muted-foreground mb-3">
-          Comparison · Updated December 2026
-        </p>
+        <CompareUpdated
+          path="/compare/smee"
+          name="Smee.io: what it is, how to use it, and how webhooks.cc compares"
+        />
         <h1 className="text-4xl md:text-5xl font-bold mb-4">
           Smee.io: what it is, how to use it, and how webhooks.cc compares
         </h1>

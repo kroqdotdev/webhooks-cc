@@ -3,9 +3,12 @@ import { createPageMetadata } from "@/lib/seo";
 import { JsonLd, breadcrumbSchema, faqSchema } from "@/lib/schemas";
 import { ComparisonTable } from "@/components/compare/comparison-table";
 import { ComparisonCTA } from "@/components/compare/comparison-cta";
+import { CompareUpdated } from "@/components/compare/compare-updated";
 import { InlineCode } from "@/components/ui/code";
 import { Card } from "@/components/ui/card";
 import { PairLinks } from "@/components/compare/pair-links";
+import { AlternativesTable } from "@/components/compare/alternatives-table";
+import { EMAIL_TESTING_ALTERNATIVES } from "@/lib/compare-alternatives";
 
 const FAQ_ITEMS = [
   {
@@ -21,7 +24,7 @@ const FAQ_ITEMS = [
   {
     question: "How do the free plans compare?",
     answer:
-      "Mailtrap's free Email Sandbox plan lists 50 test emails a month, one sandbox that keeps 10 emails, and one user, without a sandbox email address. webhooks.cc's free plan takes 50 requests a day (an email counts as one), keeps them for 7 days and includes every Pro feature: real addresses, the SDKs, the CLI and the MCP server. Mailtrap's figures are from its pricing page in November 2026.",
+      "Mailtrap's free Email Sandbox plan lists 50 test emails a month, one sandbox that keeps 10 emails, and one user, without a sandbox email address. webhooks.cc's free plan takes 50 requests a day (an email counts as one), keeps them for 7 days and includes every Pro feature: real addresses, the SDKs, the CLI and the MCP server. Mailtrap's figures are from its pricing page in December 2026.",
   },
   {
     question: "Does webhooks.cc have a fake SMTP server like Mailtrap?",
@@ -32,6 +35,11 @@ const FAQ_ITEMS = [
     question: "Can I read one-time codes and magic links from an email in Playwright or Cypress?",
     answer:
       "With webhooks.cc, yes: client.emails.waitFor(slug, { tag }) waits for the email and extractCode(email) or extractLink(email) returns the code or the link, and the REST API returns the same with extracts=true. Mailtrap's docs describe a REST API for listing and reading sandbox messages; we found no wait helper or code extraction there, so a test polls and parses the body itself.",
+  },
+  {
+    question: "Is there a self-hosted or open-source alternative to Mailtrap?",
+    answer:
+      "Mailpit and MailHog are fake SMTP servers under the MIT licence that you run yourself, each with a web UI and an API. Mailpit is maintained (v1.34.1 came out on 30 November 2026); MailHog's last release, v1.0.1, is from August 2020. Like Mailtrap Email Sandbox, both trap what your app sends to them, so the test does not go through your real mail provider. webhooks.cc's code is open source too (AGPL and MIT), but it runs as a hosted service and is not offered for self-hosting.",
   },
   {
     question: "Does Mailtrap or webhooks.cc send a webhook when an email arrives?",
@@ -102,7 +110,7 @@ const ROWS = [
 export const metadata = createPageMetadata({
   title: "Mailtrap Alternative for Email Testing in CI (2026)",
   description:
-    "webhooks.cc vs Mailtrap Email Sandbox: real test addresses with codes and links picked out for Playwright and CI, against a fake SMTP server with HTML and spam checks. Prices and limits compared.",
+    "webhooks.cc vs Mailtrap Email Sandbox: real test addresses with codes and links picked out for Playwright and CI, against a fake SMTP inbox. Prices compared.",
   path: "/compare/mailtrap",
   keywords: [
     "mailtrap alternative",
@@ -129,10 +137,18 @@ export default function CompareMailtrapPage() {
       <JsonLd data={faqSchema(FAQ_ITEMS)} />
 
       <article className="max-w-4xl mx-auto">
-        <p className="text-xs font-bold text-muted-foreground mb-3">
-          Comparison · Updated November 2026
+        <CompareUpdated
+          path="/compare/mailtrap"
+          name="Mailtrap alternative for email tests: webhooks.cc vs Mailtrap"
+        />
+        <h1 className="text-4xl md:text-5xl font-bold mb-4">
+          Mailtrap alternative for email tests: webhooks.cc vs Mailtrap
+        </h1>
+        <p className="text-lg text-muted-foreground mb-4">
+          Mailtrap sells three products: Email Live Sending, Email Sandbox and Email Marketing.
+          webhooks.cc replaces Email Sandbox, the one for testing. It does not send your production
+          email, so keep Mailtrap or another provider for that.
         </p>
-        <h1 className="text-4xl md:text-5xl font-bold mb-4">webhooks.cc vs Mailtrap</h1>
         <p className="text-lg text-muted-foreground mb-10">
           Mailtrap Email Sandbox is a fake SMTP server: point your app at it and it traps what the
           app sends, then checks the HTML and the spam score. webhooks.cc takes the other route to{" "}
@@ -145,6 +161,18 @@ export default function CompareMailtrapPage() {
           is how the two compare.
         </p>
 
+        <h2 className="text-2xl font-bold mb-4">Mailtrap Email Sandbox alternatives at a glance</h2>
+        <AlternativesTable
+          alternatives={[
+            EMAIL_TESTING_ALTERNATIVES.webhooksCc,
+            EMAIL_TESTING_ALTERNATIVES.mailosaur,
+            EMAIL_TESTING_ALTERNATIVES.mailslurp,
+            EMAIL_TESTING_ALTERNATIVES.mailpit,
+            EMAIL_TESTING_ALTERNATIVES.mailhog,
+          ]}
+          className="mb-10"
+        />
+
         {/* Feature table */}
         <h2 className="text-2xl font-bold mb-4">Feature comparison</h2>
         <ComparisonTable
@@ -153,7 +181,7 @@ export default function CompareMailtrapPage() {
           className="mb-3"
         />
         <p className="text-sm text-muted-foreground mb-10">
-          Mailtrap as listed on mailtrap.io and docs.mailtrap.io in November 2026, monthly billing;
+          Mailtrap as listed on mailtrap.io and docs.mailtrap.io in December 2026, monthly billing;
           &quot;not documented&quot; means we did not find it there. Check its pricing before you
           buy.
         </p>

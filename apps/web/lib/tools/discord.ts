@@ -10,7 +10,9 @@ import { curlCommand, shellQuote } from "./curl";
  * The Discord webhook tester's logic: reading a webhook URL, building the
  * Execute Webhook body, and saying what Discord's answer means. Limits and
  * error codes are from Discord's developer documentation (Webhook resource,
- * Message resource, Rate Limits, Opcodes and Status Codes), read 2026-11-12.
+ * Message resource, Rate Limits, Opcodes and Status Codes), read 2026-11-12;
+ * the Execute Webhook fields (avatar_url, tts, thread_name, the one-of rule
+ * and the 10-embed limit) read again 2026-12-04.
  *
  * Nothing here talks to the network; the component sends the request from
  * the browser straight to Discord.
@@ -32,6 +34,7 @@ const DISCORD_HOSTS: ReadonlySet<string> = new Set([
 export const DISCORD_CONTENT_MAX = 2000;
 export const DISCORD_EMBED_TITLE_MAX = 256;
 export const DISCORD_EMBED_DESCRIPTION_MAX = 4096;
+export const DISCORD_EMBEDS_MAX = 10;
 
 export const DISCORD_URL_EXAMPLE = "https://discord.com/api/webhooks/1234567890/AbCdEf...";
 
@@ -137,6 +140,12 @@ export interface DiscordMessageInput {
   content: string;
   /** Overrides the webhook's name for this message; empty keeps it. */
   username: string;
+  /** Overrides the webhook's avatar for this message; empty keeps it. */
+  avatarUrl: string;
+  /** Sends the message as text-to-speech. */
+  tts: boolean;
+  /** Starts a thread with this name; only in a forum or media channel. */
+  threadName: string;
   /** Null when the message has no embed. */
   embed: DiscordEmbedInput | null;
   /** Off by default, so a test never pings @everyone, a role or a person. */
@@ -169,6 +178,16 @@ export function buildDiscordPayload(input: DiscordMessageInput): BuiltDiscordPay
 
   const username = input.username.trim();
   if (username) payload.username = username;
+
+  const avatarUrl = input.avatarUrl.trim();
+  if (avatarUrl) {
+    if (/^https?:\/\/\S+$/i.test(avatarUrl)) payload.avatar_url = avatarUrl;
+    else problems.push("The avatar should be a full image URL starting with http:// or https://.");
+  }
+  if (input.tts) payload.tts = true;
+
+  const threadName = input.threadName.trim();
+  if (threadName) payload.thread_name = threadName;
 
   if (input.embed) {
     const embed: Record<string, unknown> = {};
@@ -204,6 +223,41 @@ export function buildDiscordPayload(input: DiscordMessageInput): BuiltDiscordPay
   }
   if (!input.allowMentions) payload.allowed_mentions = { parse: [] };
 
+  return problems.length > 0 ? { ok: false, problems } : { ok: true, payload };
+}
+
+/**
+ * A body the person wrote as JSON (several embeds, fields, components, a poll,
+ * flags), sent as written once it is an object Discord could post.
+ */
+export function buildDiscordJsonPayload(json: string): BuiltDiscordPayload {
+  if (!json.trim()) return { ok: false, problems: ["Paste the JSON to send."] };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(json);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : "it could not be read";
+    return { ok: false, problems: [`This is not valid JSON: ${reason}`] };
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return { ok: false, problems: ['The JSON should be an object, such as {"content": "Hello"}.'] };
+  }
+  const payload = parsed as DiscordPayload;
+  const problems: string[] = [];
+  if (typeof payload.content === "string") {
+    const tooLong = over("The message", payload.content, DISCORD_CONTENT_MAX);
+    if (tooLong) problems.push(tooLong);
+  }
+  if (Array.isArray(payload.embeds) && payload.embeds.length > DISCORD_EMBEDS_MAX) {
+    problems.push(
+      `The JSON has ${payload.embeds.length} embeds; Discord takes up to ${DISCORD_EMBEDS_MAX}.`
+    );
+  }
+  if (!["content", "embeds", "components", "poll"].some((key) => payload[key] != null)) {
+    problems.push(
+      'The JSON needs "content", "embeds", "components" or "poll": Discord refuses a message without one.'
+    );
+  }
   return problems.length > 0 ? { ok: false, problems } : { ok: true, payload };
 }
 
@@ -349,7 +403,7 @@ export function explainDiscordAnswer(
         outcome: "failed",
         title: "Forum channel needs a thread (400)",
         detail:
-          "This webhook posts to a forum or media channel, where every message belongs to a thread. Add ?thread_id= and the thread's id to the end of the webhook URL to post in an existing thread. (Discord can also start a new thread from a thread_name in the body, which this tester does not send.)",
+          "This webhook posts to a forum or media channel, where every message belongs to a thread. Add ?thread_id= and the thread's id to the end of the webhook URL to post in an existing thread, or give a thread name to start a new one.",
       };
     }
     if (code === 220003) {

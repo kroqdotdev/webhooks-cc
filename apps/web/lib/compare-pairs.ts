@@ -7,11 +7,12 @@ import type { FAQItem } from "@/lib/schemas";
  * PairComparisonPage with one entry from here.
  *
  * Every fact about another product comes from that vendor's own site, read on
- * the day in PAIR_FACTS_CHECKED. Leave out what cannot be checked there.
+ * the day in PAIR_FACTS_CHECKED (keep it equal to COMPARE_UPDATED in
+ * lib/seo.ts, which the pages print). Leave out what cannot be checked there.
  * Titles lead with "X vs Y" so a pair page never competes with the
  * /compare/<tool> page of either tool, which targets "<tool> alternative".
  */
-export const PAIR_FACTS_CHECKED = "November 2026";
+export const PAIR_FACTS_CHECKED = "4 December 2026";
 
 export interface ComparePairTool {
   /** The name as the tool writes it. */
@@ -39,7 +40,16 @@ export interface ComparePair {
   rows: readonly (readonly [string, string, string])[];
   /** Where the rows were read, shown under the table. */
   sources: string;
-  /** Where webhooks.cc fits, one paragraph each. */
+  /**
+   * "Using <a> and <b> together", one paragraph each, for pairs people combine
+   * rather than choose between. Shown before the fit section.
+   */
+  together?: readonly string[];
+  /**
+   * Where webhooks.cc fits, one paragraph each. `{providers}` stands for the
+   * number of providers the SDK signs test webhooks for, filled in by the page
+   * (this module stays free of the SDK, which client code would then carry).
+   */
   fit: readonly string[];
   /**
    * Links under the fit section: our own comparisons, labelled "X alternative"
@@ -173,7 +183,7 @@ export const COMPARE_PAIRS: readonly ComparePair[] = [
       {
         question: "Which has the larger free plan for webhooks?",
         answer:
-          "ngrok's free plan allows 20,000 HTTP requests and 1 GB of data a month on up to 3 endpoints, and keeps traffic in its inspector for 24 hours. Hookdeck's Developer plan allows 10,000 events a month and keeps them for 3 days. Both are for one user. Figures from each pricing page in November 2026.",
+          "ngrok's free plan allows 20,000 HTTP requests and 1 GB of data a month on up to 3 endpoints, and keeps traffic in its inspector for 24 hours. Hookdeck's Developer plan allows 10,000 events a month and keeps them for 3 days. Both are for one user. Figures from each pricing page in December 2026.",
       },
       {
         question: "What happens to a webhook sent while my laptop is closed?",
@@ -255,10 +265,14 @@ export const COMPARE_PAIRS: readonly ComparePair[] = [
       ["Team members", "3 included on Pay-as-you-go, then $5 per user", "Enterprise, 10 included"],
     ],
     sources:
-      "ngrok as listed on ngrok.com/pricing and in its docs, Webhook.site as listed on webhook.site/pricing and docs.webhook.site",
+      "ngrok as listed on ngrok.com/pricing and in its docs (the free plan's interstitial page: ngrok.com/docs/pricing-limits/free-plan-limits), Webhook.site as listed on webhook.site/pricing and docs.webhook.site",
     fit: [
       "webhooks.cc does both halves in one tool. An endpoint is a hosted URL like Webhook.site's: it captures every request, and email at its own address, and keeps them with no tunnel running. whk tunnel then forwards them to localhost the way ngrok would, whk tunnel --live returns your app's answer to the sender, and whk share puts a local site at a public link.",
-      "On top of that it has SDKs that wait for a webhook and assert on it in CI, signature checks for more than 30 providers, and an MCP server. The free plan takes 50 requests a day and keeps them for 7 days.",
+      "On top of that it has SDKs that wait for a webhook and assert on it in CI, signed test webhooks and signature checks for {providers} providers, and an MCP server. The free plan takes 50 requests a day and keeps them for 7 days.",
+    ],
+    together: [
+      "The two are often used in sequence rather than instead of each other. First point the provider at a Webhook.site URL and send a test event, so you can read the exact headers and body before writing a handler. Then build the handler against that saved payload, and once it runs, switch the provider's webhook URL to an ngrok tunnel so real deliveries reach your local server and the sender gets your app's response.",
+      "The cost of that split is the URL change in between, and two histories to look through: what Webhook.site captured and what ngrok's inspector saw.",
     ],
     fitLinks: [
       { label: "ngrok alternative", href: "/compare/ngrok" },
@@ -283,9 +297,19 @@ export const COMPARE_PAIRS: readonly ComparePair[] = [
           "Webhook.site gives you a URL without signing up; that URL expires after 1 week and takes 50 requests. ngrok's free plan is an account plan: the assigned domain is tied to your account.",
       },
       {
+        question: "Does ngrok's free-plan warning page get in the way of webhooks?",
+        answer:
+          "No. ngrok shows an interstitial warning page in front of browser traffic on its free plan, to deter phishing, but only for GET requests that send a browser User-Agent. Its docs say webhooks, curl and other non-browser clients do not see it. A browser opening the URL, or a fetch call from browser JavaScript, does, unless it sends the ngrok-skip-browser-warning header; any paid plan removes the page.",
+      },
+      {
+        question: "Can I use ngrok and Webhook.site together?",
+        answer:
+          "Yes, and many people do: capture the provider's payload on a Webhook.site URL first, build the handler against it, then point the provider at an ngrok tunnel so real deliveries reach your local server. webhooks.cc does both on one URL: the endpoint keeps every request, and whk tunnel forwards the same requests to localhost, so the provider's URL never changes.",
+      },
+      {
         question: "Which keeps webhook history longer?",
         answer:
-          "ngrok's Traffic Inspector keeps traffic for 24 hours on the free plan and 72 hours on Hobbyist and Pay-as-you-go (metadata by default; bodies only with Full Capture turned on). Webhook.site keeps the most recent requests per URL: 50 on a free URL, and 1,000, 10,000 or 100,000 on Basic, Pro and Enterprise. Figures from each site in November 2026.",
+          "ngrok's Traffic Inspector keeps traffic for 24 hours on the free plan and 72 hours on Hobbyist and Pay-as-you-go (metadata by default; bodies only with Full Capture turned on). Webhook.site keeps the most recent requests per URL: 50 on a free URL, and 1,000, 10,000 or 100,000 on Basic, Pro and Enterprise. Figures from each site in December 2026.",
       },
     ],
   },
@@ -382,7 +406,7 @@ export const COMPARE_PAIRS: readonly ComparePair[] = [
       {
         question: "Which is cheaper, Hookdeck or Webhook.site?",
         answer:
-          "For one person inspecting requests, Webhook.site: Basic is $9 a month for one URL with unlimited requests, and Pro is $19 for 50 URLs. Hookdeck's paid plans start at $39 a month and are metered by events, and its free Developer plan covers 10,000 events a month. Prices from each pricing page in November 2026.",
+          "For one person inspecting requests, Webhook.site: Basic is $9 a month for one URL with unlimited requests, and Pro is $19 for 50 URLs. Hookdeck's paid plans start at $39 a month and are metered by events, and its free Developer plan covers 10,000 events a month. Prices from each pricing page in December 2026.",
       },
       {
         question: "Can Hookdeck or Webhook.site forward webhooks to localhost?",
@@ -475,7 +499,7 @@ export const COMPARE_PAIRS: readonly ComparePair[] = [
       {
         question: "Is LocalTunnel still maintained?",
         answer:
-          "The latest release on npm is 2.0.2, from September 2021. The GitHub repository's most recent commit, a README update, is from August 2025. Checked in November 2026.",
+          "The latest release on npm is 2.0.2, from September 2021. The GitHub repository's most recent commit, a README update, is from August 2025. Checked in December 2026.",
       },
       {
         question: "Which is better for webhooks, ngrok or LocalTunnel?",
@@ -806,7 +830,7 @@ export const COMPARE_PAIRS: readonly ComparePair[] = [
       {
         question: "Mailtrap vs Mailosaur: which is cheaper?",
         answer:
-          "Mailtrap starts lower: Email Sandbox has a free plan of 50 test emails a month and paid plans from $17 a month for 500. Mailosaur has no free plan; Personal is from $20 a month billed annually and allows 500 emails a day. Per email, Mailosaur's plans carry far more volume. Prices from each pricing page in November 2026.",
+          "Mailtrap starts lower: Email Sandbox has a free plan of 50 test emails a month and paid plans from $17 a month for 500. Mailosaur has no free plan; Personal is from $20 a month billed annually and allows 500 emails a day. Per email, Mailosaur's plans carry far more volume. Prices from each pricing page in December 2026.",
       },
       {
         question: "Does Mailosaur have a free plan?",

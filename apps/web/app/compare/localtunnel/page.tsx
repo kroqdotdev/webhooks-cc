@@ -3,6 +3,7 @@ import { createPageMetadata } from "@/lib/seo";
 import { JsonLd, breadcrumbSchema, faqSchema } from "@/lib/schemas";
 import { ComparisonTable } from "@/components/compare/comparison-table";
 import { ComparisonCTA } from "@/components/compare/comparison-cta";
+import { CompareUpdated } from "@/components/compare/compare-updated";
 import { Card } from "@/components/ui/card";
 import { PairLinks } from "@/components/compare/pair-links";
 
@@ -108,10 +109,13 @@ export default function CompareLocalTunnelPage() {
       <JsonLd data={faqSchema(FAQ_ITEMS)} />
 
       <article className="max-w-4xl mx-auto">
-        <p className="text-xs font-bold text-muted-foreground mb-3">
-          Comparison · Updated November 2026
-        </p>
-        <h1 className="text-4xl md:text-5xl font-bold mb-4">webhooks.cc vs LocalTunnel</h1>
+        <CompareUpdated
+          path="/compare/localtunnel"
+          name="LocalTunnel alternative: webhooks.cc vs LocalTunnel"
+        />
+        <h1 className="text-4xl md:text-5xl font-bold mb-4">
+          LocalTunnel alternative: webhooks.cc vs LocalTunnel
+        </h1>
         <p className="text-lg text-muted-foreground mb-10">
           If you need a LocalTunnel alternative with webhook inspection built in, webhooks.cc gives
           you a free public URL that forwards traffic to localhost, and also captures every request,
@@ -132,7 +136,7 @@ export default function CompareLocalTunnelPage() {
           className="mb-3"
         />
         <p className="text-sm text-muted-foreground mb-10">
-          LocalTunnel as described on its site, its GitHub README and npm in November 2026;
+          LocalTunnel as described on its site, its GitHub README and npm in December 2026;
           &quot;not documented&quot; means we did not find it there.
         </p>
 
