@@ -37,8 +37,8 @@ export function longDay(iso: string): string {
   });
 }
 
-function inDays(days: number): string {
-  return new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
+function inDays(days: number, from: number): string {
+  return new Date(from + days * 86_400_000).toISOString().slice(0, 10);
 }
 
 /** The end of the chosen day in UTC, so a grant "until Mar 4" lasts all of Mar 4. */
@@ -257,7 +257,9 @@ function GrantForm({
   const [units, setUnits] = useState("1");
   const [plan, setPlan] = useState(plans[0]);
   const [seats, setSeats] = useState(String(Math.max(owner.members ?? 2, 2)));
-  const [until, setUntil] = useState(inDays(30));
+  // When the form opened: the date checks count from it, as render must not read the clock.
+  const [openedAt] = useState(() => Date.now());
+  const [until, setUntil] = useState(() => inDays(30, openedAt));
   const [reason, setReason] = useState("");
 
   const unitCount = Number(units);
@@ -271,8 +273,8 @@ function GrantForm({
   const untilMs = Date.parse(endOfDay(until));
   const untilOk =
     Number.isFinite(untilMs) &&
-    untilMs > Date.now() + 3_600_000 &&
-    untilMs < Date.now() + 3 * 365 * 86_400_000;
+    untilMs > openedAt + 3_600_000 &&
+    untilMs < openedAt + 3 * 365 * 86_400_000;
   const reasonOk = reason.trim().length >= 3 && reason.trim().length <= 1000;
   const ready = reasonOk && (kind === "plan" ? !planBlocked && untilOk && seatsOk : unitsOk);
 
@@ -463,7 +465,7 @@ function GrantForm({
                 field
                 type="date"
                 value={until}
-                min={inDays(1)}
+                min={inDays(1, openedAt)}
                 onChange={(event) => setUntil(event.target.value)}
                 className="w-44"
               />
@@ -479,7 +481,7 @@ function GrantForm({
                   type="button"
                   size="sm"
                   variant="ghost"
-                  onClick={() => setUntil(inDays(days))}
+                  onClick={() => setUntil(inDays(days, Date.now()))}
                 >
                   {label}
                 </Button>

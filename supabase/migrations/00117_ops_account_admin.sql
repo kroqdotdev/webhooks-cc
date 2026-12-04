@@ -34,6 +34,8 @@
 --
 -- 3. ops_sign_out_everywhere(): deletes the account's GoTrue sessions, and
 --    with them their refresh tokens (cascade), as a suspension does (00114).
+--    ops_account_sessions() counts them and says when one was last active,
+--    for the account page.
 --
 -- Everything is service-role only. Re-runnable. Apply in autocommit mode.
 -- ============================================================================

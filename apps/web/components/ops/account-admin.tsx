@@ -408,6 +408,8 @@ function AccessCard({
   const { token } = useOps();
   const n = useActionNotice();
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
+  // Read once, for "expired" on keys: render must not read the clock.
+  const [now] = useState(() => Date.now());
 
   const run = async (action: string, ids: string[] | null, notify: boolean) => {
     try {
@@ -544,7 +546,7 @@ function AccessCard({
             `made ${shortDay(key.createdAt)}`,
             key.lastUsedAt ? `used ${timeAgo(key.lastUsedAt)}` : "never used",
             key.expiresAt
-              ? Date.parse(key.expiresAt) < Date.now()
+              ? Date.parse(key.expiresAt) < now
                 ? `expired ${shortDay(key.expiresAt)}`
                 : `expires ${shortDay(key.expiresAt)}`
               : null,

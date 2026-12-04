@@ -57,14 +57,20 @@ export function buildAccessChangedEmail(params: {
   const lines = params.changes.map(accessChangeLine);
   const signIn = `${params.appUrl}/login`;
   const keys = `${params.appUrl}/account/api-keys`;
-  const after =
-    "Sign in again to keep working, and make new API keys or connect agents again where you need them.";
+  const signedOut = params.changes.some((change) => change.kind === "sessions");
+  const revoked = params.changes.some((change) => change.kind !== "sessions");
+  const after = [
+    signedOut ? "Sign in again to keep working." : null,
+    revoked ? "Make new API keys or connect agents and apps again where you need them." : null,
+  ]
+    .filter(Boolean)
+    .join(" ");
   const notYou = `If you did not ask us for this, reply to this email or write to ${SUPPORT}.`;
   return {
     to: params.to,
     kind: "ops_access_changed",
     subject: "Support changed how your webhooks.cc account is accessed",
-    headers: { "Auto-Submitted": "auto-generated" },
+    headers: { "Auto-Submitted": "auto-generated", "Reply-To": SUPPORT },
     text: [
       "Support at webhooks.cc made these changes to your account:",
       "",
@@ -114,7 +120,7 @@ export function buildEmailChangedEmail(params: {
       to: params.to,
       kind: "ops_email_changed",
       subject: "Your webhooks.cc account now uses this address",
-      headers: { "Auto-Submitted": "auto-generated" },
+      headers: { "Auto-Submitted": "auto-generated", "Reply-To": SUPPORT },
       text: `${what}\n\nSign in: ${signIn}\n\n${notYou}`,
       html:
         `<p>${escapeHtml(what)}</p>` +
@@ -127,7 +133,7 @@ export function buildEmailChangedEmail(params: {
     to: params.to,
     kind: "ops_email_changed",
     subject: "The email address of your webhooks.cc account was changed",
-    headers: { "Auto-Submitted": "auto-generated" },
+    headers: { "Auto-Submitted": "auto-generated", "Reply-To": SUPPORT },
     text: `${what}\n\n${notYou}`,
     html: `<p>${escapeHtml(what)}</p><p>${escapeHtml(notYou)}</p>`,
   };

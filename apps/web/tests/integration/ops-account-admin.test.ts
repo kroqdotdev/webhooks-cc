@@ -99,6 +99,8 @@ async function call(
     }),
     { params: Promise.resolve(opts.params ?? {}) }
   );
+  // The routes' answers are read field by field below.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   return { status: res.status, body: (await res.json()) as Record<string, any> };
 }
 
@@ -260,7 +262,7 @@ describe("access", () => {
     expect(mail.subject).toBe("Support changed how your webhooks.cc account is accessed");
     expect(mail.text).toContain("We revoked all of your API keys");
     expect(mail.text).toContain("/login");
-    expect(mail.text).not.toContain("—");
+    expect(mail.text).not.toContain("\u2014");
 
     const audit = await lastAudit("ops.api_keys_revoked", owner.id);
     expect(audit).toMatchObject({ outcome: "ok", actor_user_id: staffId });
