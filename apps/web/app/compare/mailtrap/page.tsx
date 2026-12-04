@@ -61,7 +61,7 @@ const ROWS = [
   ],
   [
     "Free plan",
-    "50 emails or webhooks a day, every email feature",
+    "50 emails or webhooks a day, Pro's email features",
     "50 test emails a month, 1 sandbox, 1 user",
   ],
   [

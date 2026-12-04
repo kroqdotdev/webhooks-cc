@@ -93,7 +93,7 @@ const ROWS = [
   ["Team collaboration", "From $12/seat/mo, pooled quota", "None"],
   [
     "Free tier features",
-    "Every Pro feature but extra requests, preview names and passwords",
+    "Every Pro feature but extra requests, reserved preview names, preview passwords",
     "Free (fully open)",
   ],
 ] as const;

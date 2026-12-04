@@ -70,7 +70,7 @@ const ROWS = [
     "A real address per endpoint ({slug}@mailhooks.cc), from any sender",
     "Real addresses at {inbox}.mailosaur.net, or SMTP to the inbox",
   ],
-  ["Free plan", "50 emails or webhooks a day, every email feature", "None; 14-day free trial"],
+  ["Free plan", "50 emails or webhooks a day, Pro's email features", "None; 14-day free trial"],
   [
     "Paid plans",
     "Pro $8/mo, Business $29/mo, billed monthly",
@@ -95,7 +95,11 @@ const ROWS = [
   ["SDKs", "TypeScript, Python and Go", "Node.js, Python, Java, .NET, Ruby, PHP, Go"],
   ["Cypress", "Through the SDK or the REST API", "Official plugin (cypress-mailosaur)"],
   ["CLI", "Yes (whk)", "Not documented"],
-  ["MCP server for AI agents", "Yes, every plan, remote (OAuth) or local", "Yes, Core and up"],
+  [
+    "MCP server for AI agents",
+    "Yes, every plan, remote (OAuth) or local",
+    "Yes, Core and up (Personal on request)",
+  ],
   [
     "Webhook when an email arrives",
     "Yes, signed JSON with retries, up to 10 destinations",
@@ -221,9 +225,9 @@ export default function CompareMailosaurPage() {
             <p className="text-muted-foreground">
               Mailosaur has a 14-day trial and no free plan; Personal starts at $20 a month and Core
               at $50, billed annually, with daily limits of 500 and 2,500 emails. webhooks.cc is
-              free for 50 emails a day with every feature of Pro, and Pro is $8 a month for 100,000
-              emails or webhooks a month. A small project&apos;s signup and login tests fit in the
-              free plan.
+              free for 50 emails a day with every webhook and email feature of Pro, and Pro is $8 a
+              month for 100,000 emails or webhooks a month. A small project&apos;s signup and login
+              tests fit in the free plan.
             </p>
           </Card>
 
