@@ -19,7 +19,7 @@ const FAQ_ITEMS = [
   {
     question: "Can webhooks.cc replace stripe listen for testing Stripe webhooks?",
     answer:
-      "You can use either or both. stripe listen streams events directly from your Stripe account over WebSockets. webhooks.cc gives you a permanent HTTPS URL you can register in Stripe test mode (so deliveries are stored even when your laptop is closed), sends signed Stripe templates (checkout.session.completed, invoice.paid, customer.subscription.updated) via the SDK or dashboard without needing the Stripe CLI installed in CI, and forwards live deliveries to localhost with whk tunnel.",
+      "You can use either or both. stripe listen streams events directly from your Stripe account over WebSockets. webhooks.cc gives you a permanent HTTPS URL you can register in Stripe test mode (so deliveries are stored even when your laptop is closed), sends signed Stripe templates (checkout.session.completed, invoice.paid, customer.subscription.updated) via the SDK or dashboard without needing the Stripe CLI installed in CI, and forwards live deliveries to that URL on to localhost with whk tunnel <port> --endpoint <slug>.",
   },
   {
     question: "How do I test Stripe webhooks in CI/CD without running stripe listen?",

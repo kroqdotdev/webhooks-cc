@@ -163,7 +163,7 @@ const FAQ_ITEMS: FAQItem[] = [
   {
     question: "Can I forward to localhost?",
     answer:
-      "Not as a destination: its URL must be https on a public host name, and IP addresses, localhost and private networks are refused. For local work, run whk tunnel with your port: the CLI posts every email the endpoint receives to your machine as the same JSON, or in a mail provider's shape with --email-format.",
+      "Not as a destination: its URL must be https on a public host name, and IP addresses, localhost and private networks are refused. For local work, run whk tunnel <port> --endpoint <slug>: the CLI posts every email that endpoint receives to your machine as the same JSON, or in a mail provider's shape with --email-format.",
   },
 ];
 

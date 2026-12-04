@@ -79,7 +79,7 @@ const ROWS = [
   ["Team collaboration", "From $12/seat/mo, pooled quota", "Enterprise only, from $69/mo"],
   [
     "Free tier features",
-    "Every Pro feature but extra requests, preview names and passwords",
+    "Every Pro feature but extra requests, reserved preview names, preview passwords",
     "Some features paid-only",
   ],
 ] as const;
@@ -87,7 +87,7 @@ const ROWS = [
 export const metadata = createPageMetadata({
   title: "Webhook.site Alternative: Full Comparison (2026)",
   description:
-    "Webhook.site alternative with SDKs for CI testing in TypeScript, Python and Go, a CLI tunnel to localhost, email parsing, and an MCP server for AI agents. Free has every webhook and email feature.",
+    "Webhook.site alternative with SDKs for CI testing in TypeScript, Python and Go, a CLI tunnel to localhost, email parsing, and an MCP server for AI agents. Free has Pro's webhook and email features.",
   path: "/compare/webhook-site",
   keywords: [
     "webhook.site alternative",
@@ -127,7 +127,7 @@ export default function CompareWebhookSitePage() {
           tools capture and inspect webhooks and email. webhooks.cc goes further with SDKs for CI
           test assertions in TypeScript, Python and Go, forwarding to up to 10 destinations, email
           parsing, and an MCP server for AI-assisted workflows, with every webhook and email feature
-          on the free plan and Teams (invite members, share endpoints) billed separately from
+          of Pro on the free plan and Teams (invite members, share endpoints) billed separately from
           $12/seat/mo.
         </p>
 
@@ -257,7 +257,9 @@ export default function CompareWebhookSitePage() {
               <li>Email capture with codes, links and sender checks</li>
               <li>Inbound email forwarded to your server as signed JSON, on the free plan</li>
               <li>Fields and attachments parsed out of email, on your own domain if you like</li>
-              <li>Every webhook and email feature on the free plan, plus teams from $12/seat/mo</li>
+              <li>
+                Pro&apos;s webhook and email features on the free plan, plus teams from $12/seat/mo
+              </li>
               <li>Open-source codebase you can inspect</li>
             </ul>
           </Card>

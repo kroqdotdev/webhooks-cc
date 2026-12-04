@@ -53,7 +53,7 @@ whk share 3000
 
 It prints a `https://<name>.sharehooks.cc` link that reaches `localhost:3000` (see [Share localhost](/docs/share)). Use the link plus your handler's path, such as `https://<name>.sharehooks.cc/hooks/stripe`, as the destination URL, then send a request to the endpoint: the delivery appears in **Deliveries** with the status your server answered and its timing. Without a handler yet, any dev server that answers 200 will do.
 
-To post what an endpoint captures to localhost without making a destination at all, run [`whk tunnel 3000`](/docs/cli/tunnel): it forwards every request and email from your terminal, so nothing needs to be public, but those are not deliveries and are not logged as such.
+To post what an endpoint captures to localhost without making a destination at all, run [`whk tunnel 3000 --endpoint <slug>`](/docs/cli/tunnel): it forwards every request and email from your terminal, so nothing needs to be public, but those are not deliveries and are not logged as such.
 
 ## Formats
 

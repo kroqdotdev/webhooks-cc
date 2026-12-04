@@ -158,7 +158,7 @@ export const COMPARE_PAIRS: readonly ComparePair[] = [
     sources:
       "ngrok as listed on ngrok.com/pricing and in its docs, Hookdeck as listed on hookdeck.com/pricing and in its docs",
     fit: [
-      "webhooks.cc is built for the part both tools treat as a side job: testing. An endpoint captures every webhook and keeps it (7 days on Free, 31 on Pro), whether or not anything runs on your machine. whk tunnel forwards each one to localhost, and whk tunnel --live makes the sender wait for your local app's answer, the way a tunnel does.",
+      "webhooks.cc is built for the part both tools treat as a side job: testing. An endpoint captures every webhook and keeps it (7 days on Free, 31 on Pro), whether or not anything runs on your machine. whk tunnel <port> --endpoint <slug> forwards each one to localhost, and --live makes the sender wait for your local app's answer, the way a tunnel does.",
       "The SDKs for TypeScript, Python and Go wait for a webhook and assert on it in CI, and whk share puts a local site at a public link. It is not a production gateway like Hookdeck, and it has no TCP tunnels like ngrok.",
     ],
     fitLinks: [
@@ -265,7 +265,7 @@ export const COMPARE_PAIRS: readonly ComparePair[] = [
     sources:
       "ngrok as listed on ngrok.com/pricing and in its docs (the free plan's interstitial page: ngrok.com/docs/pricing-limits/free-plan-limits), Webhook.site as listed on webhook.site/pricing and docs.webhook.site",
     fit: [
-      "webhooks.cc does both halves in one tool. An endpoint is a hosted URL like Webhook.site's: it captures every request, and email at its own address, and keeps them with no tunnel running. whk tunnel then forwards them to localhost the way ngrok would, whk tunnel --live returns your app's answer to the sender, and whk share puts a local site at a public link.",
+      "webhooks.cc does both halves in one tool. An endpoint is a hosted URL like Webhook.site's: it captures every request, and email at its own address, and keeps them with no tunnel running. whk tunnel <port> --endpoint <slug> then forwards them to localhost the way ngrok would, --live returns your app's answer to the sender, and whk share puts a local site at a public link.",
       "On top of that it has SDKs that wait for a webhook and assert on it in CI, signed test webhooks and signature checks for {providers} providers, and an MCP server. The free plan takes 50 requests a day and keeps them for 7 days.",
     ],
     together: [
