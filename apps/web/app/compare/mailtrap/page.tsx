@@ -24,7 +24,7 @@ const FAQ_ITEMS = [
   {
     question: "How do the free plans compare?",
     answer:
-      "Mailtrap's free Email Sandbox plan lists 50 test emails a month, one sandbox that keeps 10 emails, and one user, without a sandbox email address. webhooks.cc's free plan takes 50 requests a day (an email counts as one), keeps them for 7 days and includes every Pro feature: real addresses, the SDKs, the CLI and the MCP server. Mailtrap's figures are from its pricing page in December 2026.",
+      "Mailtrap's free Email Sandbox plan lists 50 test emails a month, one sandbox that keeps 10 emails, and one user, without a sandbox email address. webhooks.cc's free plan takes 50 requests a day (an email counts as one), keeps them for 7 days and includes every email feature of Pro: real addresses, the SDKs, the CLI and the MCP server. Mailtrap's figures are from its pricing page in December 2026.",
   },
   {
     question: "Does webhooks.cc have a fake SMTP server like Mailtrap?",
@@ -61,7 +61,7 @@ const ROWS = [
   ],
   [
     "Free plan",
-    "50 emails or webhooks a day, every Pro feature",
+    "50 emails or webhooks a day, every email feature",
     "50 test emails a month, 1 sandbox, 1 user",
   ],
   [

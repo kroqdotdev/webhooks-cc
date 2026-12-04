@@ -127,8 +127,8 @@ const IS_COMPONENTS_V2 = 1 << 15;
 /**
  * Whether a body carries message components. Discord ignores `components`
  * from a webhook no application owns unless the URL asks for them with
- * `with_components=true`, and then takes only non-interactive ones (links,
- * text, media); buttons and menus need an application's webhook.
+ * `with_components=true`, and then takes only non-interactive ones (link buttons,
+ * text, media); interactive ones (other buttons, select menus) need an application's webhook.
  */
 export function discordSendsComponents(payload: DiscordPayload): boolean {
   const flags = typeof payload.flags === "number" ? payload.flags : 0;

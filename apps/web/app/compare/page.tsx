@@ -41,7 +41,7 @@ const COMPARISONS = [
     href: "/compare/webhook-site",
     title: "webhooks.cc vs Webhook.site",
     summary:
-      "Both capture webhooks and email. webhooks.cc adds SDKs for CI assertions in TypeScript, Python and Go, MCP for AI agents, forwarding to up to 10 destinations with retries, email parsing, and every Pro feature on the free plan.",
+      "Both capture webhooks and email. webhooks.cc adds SDKs for CI assertions in TypeScript, Python and Go, MCP for AI agents, forwarding to up to 10 destinations with retries, email parsing, and every webhook and email feature on the free plan.",
   },
   {
     href: "/compare/ngrok",
@@ -407,12 +407,12 @@ const FAQ_ITEMS: FAQItem[] = [
     question:
       "What are the best alternatives to Webhook.site for capturing and inspecting webhook payloads?",
     answer:
-      "webhooks.cc works the same way (an instant URL and a live page of every request, and an email address for each account endpoint) and adds SDKs for assertions in CI in TypeScript, Python and Go, forwarding to up to 10 destinations, email parsing and an MCP server, with every Pro feature on the free plan. Beeceptor suits API mocking and Hookdeck is production delivery infrastructure. RequestBin's home, Pipedream Workflows, takes no new signups and shuts down in March 2027.",
+      "webhooks.cc works the same way (an instant URL and a live page of every request, and an email address for each account endpoint) and adds SDKs for assertions in CI in TypeScript, Python and Go, forwarding to up to 10 destinations, email parsing and an MCP server, with every webhook and email feature on the free plan. Beeceptor suits API mocking and Hookdeck is production delivery infrastructure. RequestBin's home, Pipedream Workflows, takes no new signups and shuts down in March 2027.",
   },
   {
     question: "Which webhook tools have a CLI tunnel to localhost and a free tier?",
     answer:
-      "webhooks.cc (whk tunnel, free plan with 50 requests a day and every Pro feature), Webhook.site (whcli forward), Beeceptor (beeceptor-cli, with tunnels that end with the session on its free plan), Hookdeck (hookdeck listen, free for one user), ngrok (free tier), Cloudflare Tunnel (Quick Tunnels, no account), Pinggy (free tunnels of 60 minutes), Stripe CLI (stripe listen, for Stripe events only), and the free, open-source Smee.io and LocalTunnel. Only webhooks.cc and Hookdeck also keep a stored cross-provider history of what arrived.",
+      "webhooks.cc (whk tunnel, free plan with 50 requests a day and every Pro feature except buying extra requests, reserved preview names and passwords on previews), Webhook.site (whcli forward), Beeceptor (beeceptor-cli, with tunnels that end with the session on its free plan), Hookdeck (hookdeck listen, free for one user), ngrok (free tier), Cloudflare Tunnel (Quick Tunnels, no account), Pinggy (free tunnels of 60 minutes), Stripe CLI (stripe listen, for Stripe events only), and the free, open-source Smee.io and LocalTunnel. Only webhooks.cc and Hookdeck also keep a stored cross-provider history of what arrived.",
   },
   {
     question: "What should I compare when choosing a paid webhook testing tool?",

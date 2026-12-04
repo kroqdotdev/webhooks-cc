@@ -513,7 +513,7 @@ console.log(res.status); // 204
 
 `verifyForwardedEmail` accepts these requests like real deliveries: the body is the same JSON and the timestamp is the current time. Two differences: the `webhook-id` is random rather than `msg_` followed by the email's id, and nothing is retried. Pass `endpoint` so `data.endpoint.name` is filled in (without it the slug is read from the address and the name is `null`), and `includeExtracts: false` to leave out `codes` and `links` the way forwarding does when the endpoint turned them off.
 
-For a handler written for a mail provider, `client.emails.toInbound(email, "postmark")` builds the email in that provider's shape (`sendgrid`, `mailgun` with your signing key, `cloudmailin`) to post with its `contentType`. `whk tunnel <port>` posts every email the endpoint receives to your machine as this JSON, or in a provider's shape with `--email-format`, while you click through a signup by hand.
+For a handler written for a mail provider, `client.emails.toInbound(email, "postmark")` builds the email in that provider's shape (`sendgrid`, `mailgun` with your signing key, `cloudmailin`) to post with its `contentType`. `whk tunnel <port> --endpoint <slug>` posts every email the endpoint receives to your machine as this JSON, or in a provider's shape with `--email-format`, while you click through a signup by hand.
 
 To test the deployed handler through webhooks.cc instead, use **Send test delivery**, or `client.destinations.test()`.
 

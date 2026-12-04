@@ -31,7 +31,7 @@ const FAQ_ITEMS = [
   {
     question: "Does Mailosaur have an MCP server?",
     answer:
-      "Yes, since November 2026, on its Core, Enterprise and Custom plans (Core from $50 a month, billed annually); Personal and trial accounts ask its sales team for access. Without it, an agent can use Mailosaur through its API.",
+      "Yes: its newsletter of 5 November 2026 announced MCP access on its Core, Enterprise and Custom plans (Core from $50 a month, billed annually); Personal and trial accounts ask its sales team for access. Without it, an agent can use Mailosaur through its API.",
   },
   {
     question: "Do I need an account for an agent email inbox?",
@@ -78,7 +78,7 @@ const ROWS = [
     "Yes",
     "Not documented",
     "Not documented",
-    "Yes: automatic, by pattern or by AI, and links",
+    "Yes: automatic, by pattern, by AI or OCR, and links",
     "Yes",
   ],
   [
@@ -187,7 +187,15 @@ export default function CompareAgentEmailInboxesPage() {
               ["Mailtrap inbound webhooks", "https://docs.mailtrap.io/inbound-email/webhooks"],
               ["MailSlurp pricing", "https://www.mailslurp.com/pricing/"],
               ["MailSlurp OTP testing", "https://www.mailslurp.com/docs/otp-mfa-testing/"],
+              [
+                "MailSlurp's code extraction methods",
+                "https://unpkg.com/mailslurp-client@17.6.0/src/generated/models/ExtractCodesOptions.ts",
+              ],
               ["receiver.email pricing", "https://www.receiver.email/pricing"],
+              [
+                "Mailosaur's November 2026 newsletter (MCP)",
+                "https://mailosaur.com/blog/monthly-newsletter-november-issue",
+              ],
             ]}
           />
           .

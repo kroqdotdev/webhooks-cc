@@ -24,7 +24,7 @@ export const WEBHOOK_TESTER_ALTERNATIVES = {
     name: "webhooks.cc",
     what: "Webhook and email capture with SDKs, a CLI tunnel and an MCP server",
     start:
-      "Guest URL without signup; free plan of 50 requests a day with every Pro feature except buying extra requests",
+      "Guest URL without signup; free plan of 50 requests a day with every Pro feature except buying extra requests, reserved preview names and passwords on previews",
     note: "Open source (AGPL and MIT); Pro $8 a month",
     source: { label: "webhooks.cc pricing", href: "https://webhooks.cc/pricing" },
   },

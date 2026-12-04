@@ -88,7 +88,7 @@ const ROWS = [
     "Local server, or whk tunnel",
     "Replay to its CLI tunnel",
     "No: Webhook.site runs its actions on its own servers",
-    "No: replay runs on requestbin.net's servers",
+    "No: replay runs on its servers and blocks private addresses",
     "Internal outputs with its relay agent",
   ],
   ["Licence", "MIT", "Hosted; not stated", "MIT", "MIT", "Not stated"],
@@ -174,6 +174,7 @@ export default function CompareWebhookMcpServersPage() {
               ["Hooklistener's MCP tools", "https://docs.hooklistener.com/mcp/available-tools"],
               ["Webhook.site Custom Actions", "https://docs.webhook.site/custom-actions.html"],
               ["requestbin.net pricing", "https://requestbin.net/pricing"],
+              ["requestbin.net replay", "https://requestbin.net/docs/features/replay"],
               [
                 "requestbin.net's MCP server package",
                 "https://www.npmjs.com/package/@requestbin/mcp-server",

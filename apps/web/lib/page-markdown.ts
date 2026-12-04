@@ -52,11 +52,15 @@ const HEADINGS = new Set(["h1", "h2", "h3", "h4", "h5", "h6"]);
 
 /**
  * A button that carries a question rather than an action: an accordion's
- * trigger (inside a heading, or marked aria-expanded). Its text is kept and
- * only the button goes, so the FAQ's questions stay in the markdown.
+ * trigger, inside a heading, or expanding a panel it names (aria-expanded
+ * with aria-controls). Its text is kept and only the button goes, so the
+ * FAQ's questions stay in the markdown. A menu or dialog trigger, expanded
+ * but outside a heading and naming no panel, is still dropped.
  */
 function isDisclosure(node: Element, inHeading: boolean): boolean {
-  return node.tagName === "button" && (inHeading || node.properties?.ariaExpanded != null);
+  if (node.tagName !== "button") return false;
+  if (inHeading) return true;
+  return node.properties?.ariaExpanded != null && node.properties?.ariaControls != null;
 }
 
 // A dropped control leaves a space, and so does a wrapper it emptied, so the

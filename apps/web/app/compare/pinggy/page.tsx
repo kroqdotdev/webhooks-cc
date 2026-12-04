@@ -11,7 +11,7 @@ const FAQ_ITEMS = [
   {
     question: "What is a good Pinggy alternative for webhook testing?",
     answer:
-      "webhooks.cc, when webhooks are the reason you want a tunnel. An endpoint has a fixed URL that captures and keeps every request, whk tunnel forwards each one to localhost, and the SDKs for TypeScript, Python and Go assert on what arrived in CI. Pinggy is the better fit for a plain tunnel with nothing to install, or for TCP and UDP.",
+      "webhooks.cc, when webhooks are the reason you want a tunnel. An endpoint has a fixed URL that captures and keeps every request, whk tunnel --endpoint <slug> forwards each one to localhost, and the SDKs for TypeScript, Python and Go assert on what arrived in CI. Pinggy is the better fit for a plain tunnel with nothing to install, or for TCP and UDP.",
   },
   {
     question: "What is the difference between webhooks.cc and Pinggy?",
@@ -174,7 +174,9 @@ export default function ComparePinggyPage() {
               address changes whenever the tunnel reconnects, so a provider&apos;s webhook settings
               have to follow. A webhooks.cc endpoint keeps one URL and captures every request
               whether or not anything is running, for 7 days on Free and 31 on Pro;{" "}
-              <InlineCode>whk tunnel</InlineCode> forwards each one to localhost, and{" "}
+              <InlineCode>{"whk tunnel 3000 --endpoint <slug>"}</InlineCode> forwards each one to
+              localhost (without <InlineCode>--endpoint</InlineCode>, each run makes a new
+              endpoint), and{" "}
               <Link href="/docs/live-tunnel" className="font-semibold hover:text-primary">
                 whk tunnel --live
               </Link>{" "}
