@@ -128,34 +128,34 @@ create sequence if not exists public.credit_additions_order;
 revoke all on sequence public.credit_additions_order from public, anon, authenticated;
 grant usage on sequence public.credit_additions_order to service_role;
 
--- Where a grant stands among its owner's credit additions. Set for every
--- row, read for credits only.
+-- The column on both tables, its default and the backfill run in one
+-- transaction, so no row inserted meanwhile misses a value; rows that
+-- predate the order are numbered together, by created_at, the best the
+-- record has (capacity_purchases holds a few rows per paying account, and
+-- comp_grants is new). Set for every row, read for credits only.
+begin;
 alter table public.comp_grants add column if not exists credit_order bigint;
+alter table public.capacity_purchases add column if not exists credit_order bigint;
 alter table public.comp_grants
   alter column credit_order set default nextval('public.credit_additions_order');
-update public.comp_grants set credit_order = nextval('public.credit_additions_order')
- where credit_order is null;
-alter table public.comp_grants alter column credit_order set not null;
-
--- capacity_purchases holds every paid order (a few rows per account), so
--- the column, its default and the backfill run in one transaction: no row
--- inserted meanwhile can miss a value, and rows that predate the order
--- take one by created_at, the best the record has.
-begin;
-alter table public.capacity_purchases add column if not exists credit_order bigint;
 alter table public.capacity_purchases
   alter column credit_order set default nextval('public.credit_additions_order');
-update public.capacity_purchases cp
-   set credit_order = o.n
-  from (
-    select x.id, nextval('public.credit_additions_order') as n
-      from (
-        select id from public.capacity_purchases
-         where credit_order is null
-         order by created_at, id
-      ) x
-  ) o
- where cp.id = o.id;
+with pending as (
+  select 'grant' as source, g.id, g.created_at
+    from public.comp_grants g where g.credit_order is null
+  union all
+  select 'purchase', cp.id, cp.created_at
+    from public.capacity_purchases cp where cp.credit_order is null
+), numbered as materialized (
+  select x.source, x.id, nextval('public.credit_additions_order') as n
+    from (select * from pending order by created_at, source, id) x
+), grants as (
+  update public.comp_grants g set credit_order = numbered.n
+    from numbered where numbered.source = 'grant' and g.id = numbered.id
+)
+update public.capacity_purchases cp set credit_order = numbered.n
+  from numbered where numbered.source = 'purchase' and cp.id = numbered.id;
+alter table public.comp_grants alter column credit_order set not null;
 alter table public.capacity_purchases alter column credit_order set not null;
 commit;
 
@@ -574,6 +574,8 @@ declare
   v_grant record;
   v_count integer := 0;
 begin
+  -- For this run's transaction only.
+  perform set_config('lock_timeout', '2s', true);
   for v_grant in
     select g.id, g.user_id, g.team_id from public.comp_grants g
      where g.kind = 'plan' and g.ended_at is null and g.ends_at <= now()
@@ -583,19 +585,19 @@ begin
     -- One grant that fails must not hold back the rest; it is tried again
     -- on the next run, and the warning lands in the cron run's log.
     begin
-      -- The owner's lock first (the order every writer uses), without
-      -- waiting: an owner busy in another transaction is left for the next
-      -- run rather than holding up every other grant and this whole batch.
-      -- ops_end_comp_plan() then finds the lock held already.
+      -- The owner's lock first (the order every writer uses), waiting at
+      -- most the lock_timeout set above: a capture holds the row for
+      -- moments, so a busy account still ends on time, while one held
+      -- longer fails here (lock_not_available) and is tried on the next
+      -- run instead of holding up the batch. ops_end_comp_plan() then finds
+      -- the lock held already.
       if v_grant.user_id is not null then
-        perform 1 from public.users u where u.id = v_grant.user_id for update skip locked;
+        perform 1 from public.users u where u.id = v_grant.user_id for update;
       else
-        perform 1 from public.teams t where t.id = v_grant.team_id for update skip locked;
+        perform 1 from public.teams t where t.id = v_grant.team_id for update;
       end if;
-      if found then
-        if (public.ops_end_comp_plan(v_grant.id, 'expired', null) ->> 'status') = 'ok' then
-          v_count := v_count + 1;
-        end if;
+      if (public.ops_end_comp_plan(v_grant.id, 'expired', null) ->> 'status') = 'ok' then
+        v_count := v_count + 1;
       end if;
     exception when others then
       raise warning 'comp grant % did not end: %', v_grant.id, sqlerrm;

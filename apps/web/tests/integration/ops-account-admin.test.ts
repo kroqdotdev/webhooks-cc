@@ -174,15 +174,19 @@ function psqlSession(sql: string, marker = "started") {
   let output = "";
   let errors = "";
   psql.stderr.on("data", (chunk: Buffer) => (errors += chunk.toString()));
-  const marked = new Promise<void>((resolve) => {
+  const done = new Promise<{ code: number | null; output: string; errors: string }>((resolve) =>
+    psql.on("close", (code) => resolve({ code, output, errors }))
+  );
+  // Fails, rather than hangs, when psql ends without printing the marker.
+  const marked = new Promise<void>((resolve, reject) => {
     psql.stdout.on("data", (chunk: Buffer) => {
       output += chunk.toString();
       if (output.includes(marker)) resolve();
     });
+    void done.then(({ code }) => {
+      if (!output.includes(marker)) reject(new Error(`psql ended (${code}): ${errors}`));
+    });
   });
-  const done = new Promise<{ code: number | null; output: string; errors: string }>((resolve) =>
-    psql.on("close", (code) => resolve({ code, output, errors }))
-  );
   psql.stdin.end(sql);
   return { marked, done };
 }
@@ -604,12 +608,15 @@ select 'started';
 do $$
 begin
   for i in 1..300 loop
-    exit when exists (
+    if exists (
       select 1 from public.comp_grants g join public.users u on u.id = g.user_id
        where g.user_id = '${owner.id}' and u.credit_requests = 0
-    );
+    ) then
+      return;
+    end if;
     perform pg_sleep(0.05);
   end loop;
+  raise exception 'the grant was not given and spent within 15 seconds';
 end
 $$;
 select public.grant_capacity_purchase('${order}', '${owner.id}', null, 'credits', 1, 100) ->> 'status';
