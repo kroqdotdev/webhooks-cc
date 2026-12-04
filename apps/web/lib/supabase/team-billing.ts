@@ -90,10 +90,11 @@ type BillingTeam = Pick<
   | "billing_interval"
   | "pending_plan"
   | "pending_interval"
+  | "comp_until"
 >;
 
 const BILLING_TEAM_COLUMNS =
-  "id, name, created_by, polar_customer_id, polar_subscription_id, subscription_status, seats, cancel_at_period_end, pending_checkout, pending_seats, business, billing_interval, pending_plan, pending_interval";
+  "id, name, created_by, polar_customer_id, polar_subscription_id, subscription_status, seats, cancel_at_period_end, pending_checkout, pending_seats, business, billing_interval, pending_plan, pending_interval, comp_until";
 
 class TeamBillingError extends Error {
   code: string;
@@ -108,12 +109,16 @@ class TeamBillingError extends Error {
 /**
  * Why a change that needs Polar is refused for a complimentary team: a team
  * staff own is live on Team Business without a subscription (migration
- * 00108), so there is nothing to change, cancel or check out.
+ * 00108), as is one staff gave a plan until a date (a comp grant, migration
+ * 00117), so there is nothing to change or cancel.
  */
 export const COMPLIMENTARY_TEAM_MESSAGE =
-  "This team is complimentary (staff) and has no subscription to change";
+  "This team is complimentary and has no subscription to change";
 
-/** A team live without a Polar subscription: one staff own (migration 00108). */
+/**
+ * A team live without a Polar subscription: one staff own (migration 00108),
+ * or one on a comp grant (migration 00117).
+ */
 export function isComplimentaryTeam(
   team: Pick<TeamRow, "polar_subscription_id" | "subscription_status">
 ): boolean {
@@ -257,7 +262,7 @@ export async function createTeamCustomerPortal(userId: string, teamId: string): 
     throw new TeamBillingError(
       "no_customer",
       isComplimentaryTeam(team)
-        ? "This team is complimentary (staff) and has no invoices"
+        ? "This team is complimentary and has no invoices"
         : "This team has no invoices yet"
     );
   }
@@ -781,11 +786,15 @@ async function checkTeamPlanPurchase(
   assertValidSeatCount(seats);
   const productId = requireTeamPlanProduct(plan, interval);
   const team = await getTeamForOwner(userId, teamId);
-  if (team.subscription_status !== null) {
+  // A team on a comp grant may subscribe before the grant ends: the
+  // subscription takes over and ends the grant (teams_keep_comp_plan(),
+  // migration 00117). A team staff own never needs one.
+  const onCompGrant = isComplimentaryTeam(team) && Boolean(team.comp_until);
+  if (team.subscription_status !== null && !onCompGrant) {
     throw new TeamBillingError(
       "already_subscribed",
       isComplimentaryTeam(team)
-        ? "This team is complimentary (staff) and needs no subscription"
+        ? "This team is complimentary and needs no subscription"
         : "Team already has an active subscription"
     );
   }

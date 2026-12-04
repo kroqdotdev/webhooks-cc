@@ -22,6 +22,7 @@ const NAV = [
   { href: "/ops", label: "Overview", exact: true },
   { href: "/ops/tickets", label: "Tickets", count: "waiting" as const },
   { href: "/ops/accounts", label: "Accounts" },
+  { href: "/ops/teams", label: "Teams" },
   { href: "/ops/refunds", label: "Refunds" },
   { href: "/ops/reports", label: "Reports", count: "endpointReports" as const },
   { href: "/ops/sharing", label: "Sharing", count: "reports" as const },

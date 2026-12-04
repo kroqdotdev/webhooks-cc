@@ -1589,7 +1589,7 @@ describe("revokeTeamSeat", () => {
 });
 
 describe("complimentary (staff) teams", () => {
-  const COMPLIMENTARY = "This team is complimentary (staff) and has no subscription to change";
+  const COMPLIMENTARY = "This team is complimentary and has no subscription to change";
   const staffTeam = () =>
     teamRow({
       polar_subscription_id: null,
@@ -1625,16 +1625,48 @@ describe("complimentary (staff) teams", () => {
     ownerAdmin();
     await expect(createTeamCheckout("user_1", "team_1", 5, "team_business")).rejects.toMatchObject({
       code: "already_subscribed",
-      message: "This team is complimentary (staff) and needs no subscription",
+      message: "This team is complimentary and needs no subscription",
     });
     expect(mockFns.createPolarClient).not.toHaveBeenCalled();
+  });
+
+  test("a team on a plan staff gave until a date may subscribe, which replaces it", async () => {
+    mockFns.createAdminClient.mockReturnValue(
+      createFakeAdmin({
+        "team_members:select": [OWNER_MEMBERSHIP],
+        "teams:select": [
+          teamRow({
+            polar_subscription_id: null,
+            subscription_status: "active",
+            business: true,
+            seats: 3,
+            comp_until: "2027-01-31T23:59:59Z",
+          }),
+        ],
+        "users:select": [{ data: { email: "owner@example.com", name: "Owner" } }],
+        "teams:update": [{ data: { id: "team_1" } }, {}, {}],
+      })
+    );
+    const checkoutCreate = vi.fn().mockResolvedValue({
+      id: "chk_comp",
+      url: "https://sandbox.polar.sh/checkout/comp",
+      expires_at: "2026-10-05T13:30:00Z",
+    });
+    mockFns.createPolarClient.mockReturnValue({
+      customers: { create: vi.fn().mockResolvedValue({ id: "cus_team_1" }) },
+      checkouts: { create: checkoutCreate },
+    });
+    await expect(createTeamCheckout("user_1", "team_1", 3, "team_business")).resolves.toBe(
+      "https://sandbox.polar.sh/checkout/comp"
+    );
+    expect(checkoutCreate).toHaveBeenCalled();
   });
 
   test("the billing portal says there are no invoices", async () => {
     ownerAdmin();
     await expect(createTeamCustomerPortal("user_1", "team_1")).rejects.toMatchObject({
       code: "no_customer",
-      message: "This team is complimentary (staff) and has no invoices",
+      message: "This team is complimentary and has no invoices",
     });
     expect(mockFns.createPolarClient).not.toHaveBeenCalled();
   });

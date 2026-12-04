@@ -165,9 +165,9 @@ function creditsFor(kind: CapacityKind): PurchaseKind | null {
   return null;
 }
 
-/** Why a complimentary (staff) team cannot buy add-ons: there is no subscription to add them to. */
+/** Why a complimentary team (staff own it, or a comp grant) cannot buy add-ons: there is no subscription to add them to. */
 export const COMPLIMENTARY_TEAM_ADDONS_MESSAGE =
-  "This team is complimentary (staff) and has no subscription to add to";
+  "This team is complimentary and has no subscription to add to";
 
 /**
  * Why a person whose plan was given without a subscription (a staff account)

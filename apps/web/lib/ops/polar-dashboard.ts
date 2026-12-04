@@ -1,0 +1,51 @@
+import { createPolarClient, loggablePolarError } from "@/lib/polar";
+import { reportError } from "@/lib/observability";
+
+/*
+ * Links into Polar's own dashboard for a customer or a subscription, so staff
+ * reach the record behind an account in one click. The dashboard's paths
+ * name the organization by its slug, which the access token can read; the
+ * sandbox has its own dashboard host with the same paths.
+ */
+
+const CACHE_MS = 60 * 60_000;
+let cached: { slug: string | null; at: number } | null = null;
+
+export function polarDashboardHost(sandbox = process.env.POLAR_SANDBOX === "true"): string {
+  return sandbox ? "https://sandbox.polar.sh" : "https://polar.sh";
+}
+
+/** The organization's slug, read once an hour; null when Polar is not set up or refuses. */
+export async function polarOrganizationSlug(): Promise<string | null> {
+  if (!process.env.POLAR_ACCESS_TOKEN) return null;
+  if (cached && Date.now() - cached.at < CACHE_MS) return cached.slug;
+  let slug: string | null = null;
+  try {
+    const page = await createPolarClient().organizations.list({ limit: 1 });
+    slug = page.items[0]?.slug ?? null;
+  } catch (error) {
+    reportError("[ops] reading the Polar organization failed", loggablePolarError(error));
+  }
+  cached = { slug, at: Date.now() };
+  return slug;
+}
+
+export interface PolarLinks {
+  customerUrl: string | null;
+  subscriptionUrl: string | null;
+}
+
+export function polarLinks(
+  slug: string | null,
+  ids: { customerId: string | null; subscriptionId: string | null },
+  host = polarDashboardHost()
+): PolarLinks {
+  if (!slug) return { customerUrl: null, subscriptionUrl: null };
+  const base = `${host}/dashboard/${encodeURIComponent(slug)}`;
+  return {
+    customerUrl: ids.customerId ? `${base}/customers/${encodeURIComponent(ids.customerId)}` : null,
+    subscriptionUrl: ids.subscriptionId
+      ? `${base}/sales/subscriptions/${encodeURIComponent(ids.subscriptionId)}`
+      : null,
+  };
+}

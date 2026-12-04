@@ -11,6 +11,7 @@ import type { AccountDetail, AccountSummary } from "@/lib/ops/accounts";
 import { cn } from "@/lib/utils";
 import { useOps } from "./ops-shell";
 import { AccountSharingPanel } from "./sharing";
+import { AccountAdmin } from "./account-admin";
 import { Card } from "@/components/ui/card";
 
 const count = new Intl.NumberFormat("en-US");
@@ -85,7 +86,7 @@ export function AccountSearch() {
   );
 }
 
-type Tab = "overview" | "endpoints" | "billing" | "activity" | "tickets";
+type Tab = "overview" | "access" | "endpoints" | "billing" | "activity" | "tickets";
 
 export function AccountInspector({ id }: { id: string }) {
   const { token } = useOps();
@@ -151,6 +152,7 @@ export function AccountInspector({ id }: { id: string }) {
 
   const tabs: { value: Tab; label: string }[] = [
     { value: "overview", label: "Overview" },
+    { value: "access", label: "Access" },
     { value: "endpoints", label: `Endpoints ${account.endpoints.length}` },
     { value: "billing", label: "Billing" },
     { value: "activity", label: "Activity" },
@@ -375,6 +377,7 @@ export function AccountInspector({ id }: { id: string }) {
               )}
             </Card>
           )}
+          <AccountAdmin userId={id} tab={tab} onChanged={load} />
         </TabsPanel>
 
         <aside className="space-y-4">
@@ -387,7 +390,15 @@ export function AccountInspector({ id }: { id: string }) {
             <dd>
               {account.teams.length === 0
                 ? "None"
-                : account.teams.map((team) => `${team.name} (${team.role})`).join(", ")}
+                : account.teams.map((team, index) => (
+                    <span key={team.id}>
+                      {index > 0 && ", "}
+                      <Link href={`/ops/teams/${team.id}`} className="text-primary hover:underline">
+                        {team.name}
+                      </Link>{" "}
+                      ({team.role})
+                    </span>
+                  ))}
             </dd>
             <dt className="text-muted-foreground">API keys</dt>
             <dd>{account.apiKeys}</dd>

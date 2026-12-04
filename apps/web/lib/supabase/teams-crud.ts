@@ -16,7 +16,7 @@ function parseMillis(timestamp: string | null): number {
 }
 
 const TEAM_COLUMNS =
-  "id, name, created_by, created_at, subscription_status, polar_subscription_id, seats, requests_used, request_limit, block_requests, period_end, cancel_at_period_end, pending_seats, business, billing_interval, billing_period_end, pending_plan, pending_interval";
+  "id, name, created_by, created_at, subscription_status, polar_subscription_id, seats, requests_used, request_limit, block_requests, period_end, cancel_at_period_end, pending_seats, business, billing_interval, billing_period_end, pending_plan, pending_interval, comp_until";
 
 function toTeam(team: TeamRow, role: "owner" | "member", memberCount: number): Team {
   return {
@@ -48,6 +48,8 @@ function toTeam(team: TeamRow, role: "owner" | "member", memberCount: number): T
     cancelAtPeriodEnd: team.cancel_at_period_end,
     pendingSeats: team.pending_seats,
     complimentary: isComplimentaryTeam(team),
+    complimentaryUntil:
+      isComplimentaryTeam(team) && team.comp_until ? parseMillis(team.comp_until) : null,
   };
 }
 

@@ -182,7 +182,7 @@ export function ParsedPagesPanel({
         <p className="text-sm text-muted-foreground">
           {state.noSubscription
             ? teamId
-              ? "This team has Team Business without a subscription (staff own it), so page blocks and overage, which are added to a subscription, are not offered."
+              ? "This team has Team Business without a subscription (it is complimentary), so page blocks and overage, which are added to a subscription, are not offered."
               : "Your plan has no subscription (it was given without one), so page blocks and overage, which are added to a subscription, are not offered."
             : teamId
               ? "More parsed pages come with Team Business."

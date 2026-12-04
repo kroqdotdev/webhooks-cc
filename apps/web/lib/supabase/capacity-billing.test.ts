@@ -412,7 +412,7 @@ describe("changeMonthlyBlocks", () => {
 
 describe("complimentary (staff) teams", () => {
   const TEAM = { kind: "team" as const, teamId: "team_1" };
-  const message = "This team is complimentary (staff) and has no subscription to add to";
+  const message = "This team is complimentary and has no subscription to add to";
 
   beforeEach(() => {
     tables.teams = {
