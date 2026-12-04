@@ -112,6 +112,8 @@ export async function accountAdmin(userId: string): Promise<AccountAdmin | null>
       ? polarOrganizationSlug()
       : Promise.resolve(null),
   ]);
+  // Without GoTrue's answer the card would show an unconfirmed address.
+  if (authUser.error) throw authUser.error;
   if (sessions.error) throw sessions.error;
   if (keys.error) throw keys.error;
   if (registrations.error) throw registrations.error;

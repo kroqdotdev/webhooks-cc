@@ -646,6 +646,30 @@ describe("comp grants for an account", () => {
     expect(Date.parse(row.retention_floor_until!)).toBeGreaterThan(Date.now() + 6 * 86_400_000);
   });
 
+  it("lets the period job roll a complimentary plan's quota on, never down", async () => {
+    const owner = await createUser();
+    const res = await call("accountGrants", "POST", {
+      params: { id: owner.id },
+      body: { kind: "plan", plan: "pro", until: until(90), reason: "Partner trial", confirm: true },
+    });
+    expect(res.status).toBe(200);
+    // Its 30-day request period has run out, with some of it used.
+    await admin
+      .from("users")
+      .update({
+        requests_used: 1_234,
+        period_start: until(-31),
+        period_end: until(-1),
+      })
+      .eq("id", owner.id);
+    const { error } = await admin.rpc("process_billing_period_resets");
+    expect(error).toBeNull();
+    const row = await userRow(owner.id);
+    expect(row).toMatchObject({ plan: "pro", comp_plan: "pro", requests_used: 0 });
+    expect(Date.parse(row.period_end!)).toBeGreaterThan(Date.now());
+    expect((await grantRow(res.body.id)).ended_at).toBeNull();
+  });
+
   it("refuses a plan for a staff account", async () => {
     const res = await call("accountGrants", "POST", {
       params: { id: staffId },
@@ -818,5 +842,57 @@ describe("teams", () => {
     expect(Number((await teamRow(teamId)).credit_requests)).toBe(25_000);
     const page = await call("team", "GET", { params: { id: teamId } });
     expect(page.body.grants.map((g: { kind: string }) => g.kind)).toContain("requests");
+  });
+
+  it("ends a team's plan on its date, and gives way to a subscription", async () => {
+    const give = () =>
+      call("teamGrants", "POST", {
+        params: { id: teamId },
+        body: {
+          kind: "plan",
+          plan: "team",
+          seats: 2,
+          until: until(10),
+          reason: "Trial",
+          confirm: true,
+        },
+      });
+    const first = await give();
+    expect(first.status, JSON.stringify(first.body)).toBe(200);
+    await admin
+      .from("comp_grants")
+      .update({ ends_at: until(-0.01) } as never)
+      .eq("id", first.body.id);
+    await admin
+      .from("teams")
+      .update({ comp_until: until(-0.01) } as never)
+      .eq("id", teamId);
+    const { error } = await admin.rpc("ops_end_expired_comp_plans");
+    expect(error).toBeNull();
+    expect(await teamRow(teamId)).toMatchObject({ subscription_status: null, comp_plan: null });
+    expect((await grantRow(first.body.id)).end_reason).toBe("expired");
+
+    const second = await give();
+    expect(second.status).toBe(200);
+    // The webhook stores a subscription: the grant ends and its state stands.
+    await admin
+      .from("teams")
+      .update({
+        polar_subscription_id: `sub_test_team_${ts}`,
+        subscription_status: "active",
+        seats: 3,
+        business: true,
+      })
+      .eq("id", teamId);
+    expect(await teamRow(teamId)).toMatchObject({
+      subscription_status: "active",
+      seats: 3,
+      business: true,
+      comp_plan: null,
+      comp_until: null,
+    });
+    expect((await grantRow(second.body.id)).end_reason).toBe("subscription");
+    const refused = await give();
+    expect(refused.status).toBe(409);
   });
 });

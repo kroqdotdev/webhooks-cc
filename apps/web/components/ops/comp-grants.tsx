@@ -129,7 +129,7 @@ export function CompGrantsPanel({
         <p>
           {owner.kind === "account"
             ? `${owner.label} goes back to Free now: the request allowance drops to Free's, and the plan's longer retention is kept for 7 days.`
-            : `${owner.label} becomes inactive now, as a team whose subscription ended: members keep their seats in the list, but the pool stops capturing until the owner subscribes.`}{" "}
+            : `${owner.label} becomes inactive now, as a team whose subscription ended: members lose access to its shared endpoints, which keep capturing on their owners' own plans, until the owner subscribes.`}{" "}
           A Polar subscription, if one arrived meanwhile, is not touched. The owner is not emailed.
         </p>
       ) : (

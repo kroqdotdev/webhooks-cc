@@ -9,6 +9,8 @@ import { reportError } from "@/lib/observability";
  */
 
 const CACHE_MS = 60 * 60_000;
+/** A failed read is tried again after a minute, so one Polar error does not hide the links for an hour. */
+const FAILED_CACHE_MS = 60_000;
 let cached: { slug: string | null; at: number } | null = null;
 
 export function polarDashboardHost(sandbox = process.env.POLAR_SANDBOX === "true"): string {
@@ -18,7 +20,9 @@ export function polarDashboardHost(sandbox = process.env.POLAR_SANDBOX === "true
 /** The organization's slug, read once an hour; null when Polar is not set up or refuses. */
 export async function polarOrganizationSlug(): Promise<string | null> {
   if (!process.env.POLAR_ACCESS_TOKEN) return null;
-  if (cached && Date.now() - cached.at < CACHE_MS) return cached.slug;
+  if (cached && Date.now() - cached.at < (cached.slug ? CACHE_MS : FAILED_CACHE_MS)) {
+    return cached.slug;
+  }
   let slug: string | null = null;
   try {
     const page = await createPolarClient().organizations.list({ limit: 1 });

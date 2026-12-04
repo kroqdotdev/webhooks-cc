@@ -380,7 +380,7 @@ export function TeamBillingPanel({
         }
         description={`${
           compUntil !== null
-            ? `webhooks.cc gave this team ${compPlan} with ${team.seats} seats, free until then, when it becomes inactive. Subscribe to keep it going: the subscription starts at once and replaces the free plan.`
+            ? `webhooks.cc gave this team ${compPlan} with ${team.seats} seats, free until then, when it becomes inactive. Subscribe to keep it going: the subscription starts at once and replaces the complimentary plan.`
             : "Subscribe to activate this team, from 2 seats."
         } Members need a seat to reach shared endpoints. On Teams every seat adds 100,000 requests a month to the shared pool; Team Business gives each seat Business's 250,000 requests, 2,000 parsed pages and 250 AI assists, with 90-day retention, up to 50 layouts per endpoint, a custom inbound domain and file drops for the team.`}
         footer={

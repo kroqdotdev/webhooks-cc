@@ -6,7 +6,8 @@ vi.mock("@/lib/polar", () => ({
 }));
 vi.mock("@/lib/observability", () => ({ reportError: vi.fn() }));
 
-import { polarDashboardHost, polarLinks } from "./polar-dashboard";
+import { createPolarClient } from "@/lib/polar";
+import { polarDashboardHost, polarLinks, polarOrganizationSlug } from "./polar-dashboard";
 
 test("the dashboard host follows the sandbox setting", () => {
   expect(polarDashboardHost(true)).toBe("https://sandbox.polar.sh");
@@ -30,4 +31,27 @@ test("without the organization there are no links", () => {
     customerUrl: null,
     subscriptionUrl: null,
   });
+});
+
+test("a failed read of the organization is tried again after a minute, a good one kept an hour", async () => {
+  vi.useFakeTimers();
+  vi.stubEnv("POLAR_ACCESS_TOKEN", "test-token");
+  const list = vi
+    .fn()
+    .mockRejectedValueOnce(new Error("Polar is down"))
+    .mockResolvedValue({ items: [{ slug: "acme-org" }] });
+  vi.mocked(createPolarClient).mockReturnValue({ organizations: { list } } as never);
+  try {
+    expect(await polarOrganizationSlug()).toBeNull();
+    expect(await polarOrganizationSlug()).toBeNull();
+    expect(list).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(61_000);
+    expect(await polarOrganizationSlug()).toBe("acme-org");
+    vi.advanceTimersByTime(30 * 60_000);
+    expect(await polarOrganizationSlug()).toBe("acme-org");
+    expect(list).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+  }
 });
