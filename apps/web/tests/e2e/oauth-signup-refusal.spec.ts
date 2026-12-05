@@ -27,9 +27,16 @@ const RUN = Date.now();
 const PASSWORD = "E2eTestPassword123!";
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL!;
 const ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
-/** TEST-NET-2, apart from the integration suite's TEST-NET-3 range. */
-const NETWORK = "198.51.100.0/24";
-const NETWORK_ADDRESS = "198.51.100.23";
+/**
+ * A /64 of its own under the IPv6 documentation prefix 3fff::/20 (RFC 9637),
+ * which no other suite uses: a block on a shared range would refuse another
+ * suite's sign-ups run alongside, and one network allows one live block.
+ */
+const NET_ID = `${Math.floor(Math.random() * 0x1000).toString(16)}:${Math.floor(
+  Math.random() * 0x10000
+).toString(16)}:${Math.floor(Math.random() * 0x10000).toString(16)}`;
+const NETWORK = `3fff:${NET_ID}::/64`;
+const NETWORK_ADDRESS = `3fff:${NET_ID}::17`;
 const BLOCKED_DOMAIN = `oauth-refused-${RUN}.example`;
 
 const messages: Partial<Record<"capture" | "domain" | "banned" | "network", string>> = {};
@@ -131,7 +138,8 @@ test.beforeAll(async () => {
     p_network: NETWORK,
     p_surfaces: ["signups"],
     p_reason: "e2e: OAuth sign-up refusal",
-    p_expires_at: null,
+    // Ends on its own, so a run that dies before afterAll leaves nothing live.
+    p_expires_at: new Date(Date.now() + 15 * 60_000).toISOString(),
     p_staff: randomUUID(),
   });
   if (block.error) throw block.error;

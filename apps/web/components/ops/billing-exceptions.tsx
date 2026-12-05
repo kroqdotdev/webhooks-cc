@@ -136,7 +136,6 @@ export function OpsBillingExceptions() {
               return (
                 <li
                   key={entry.key}
-                  aria-label={`Unsaved note: ${name}`}
                   className="space-y-2 rounded-md border border-dashed px-3 py-2 text-sm"
                 >
                   <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">

@@ -217,8 +217,9 @@ export function accountSpecs(input: {
   const timeout: DialogSpec = {
     ...suspend,
     title: "Time the account out?",
-    intro:
-      "A suspension that ends by itself. When it ends, everything it turned off comes back, and the owner is emailed that access is back (never for child sexual abuse). That notice is apart from the statement of reasons below.",
+    intro: `A suspension that ends by itself. When it ends, everything it turned off comes back, and the owner is emailed that access is back (never for child sexual abuse).${
+      input.childAbuseHeld ? "" : " That notice is apart from the statement of reasons below."
+    }`,
     button: "Time out",
     until: "required",
     untilDefault: "7d",
@@ -751,7 +752,12 @@ export function EndpointModerationMenu({
 }: {
   slug: string;
   disabledReason: "abuse" | "staff" | "suspended" | null;
-  /** The account's statements are held back for child sexual abuse (AccountDetail.childAbuseHold). */
+  /**
+   * The account's statements are held back for child sexual abuse
+   * (AccountDetail.childAbuseHold). Read for the account, so a report that
+   * names only this endpoint (made while it was a guest's) is not in it; the
+   * endpoint page reads the endpoint's own, and the server decides either way.
+   */
   childAbuseHeld: boolean | null;
   onChanged: () => Promise<void> | void;
 }) {

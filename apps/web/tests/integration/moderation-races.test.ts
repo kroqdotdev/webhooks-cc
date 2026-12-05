@@ -325,9 +325,11 @@ describe("a report's turn on", () => {
 });
 
 describe("a report's turn on, logged", () => {
-  // The route's answers and what it records. That the turn-on and its row
-  // are one transaction (a row that cannot be written leaves the endpoint
-  // off) is shown in moderation.test.ts, where the log row is made to fail.
+  // The route's answers and what it records, through ops_turn_on_for_report
+  // (the hook below must run, so a route that went back to turning on and
+  // logging in two steps fails here). That the turn-on and its row are one
+  // transaction (a row that cannot be written leaves the endpoint off) is
+  // shown in moderation.test.ts, where the log row is made to fail.
   it("writes its log row with the turn-on and clears a failed delete's mark", async () => {
     const owner = await createUser("report-on");
     const endpoint = await createEndpoint(owner, "report-on");
@@ -345,6 +347,11 @@ describe("a report's turn on, logged", () => {
       .eq("id", report);
     if (markError) throw markError;
 
+    rpcHooks.push({
+      name: "ops_turn_on_for_report",
+      when: (args) => args.p_report_id === report && args.p_staff_id === staff.id,
+      run: async () => {},
+    });
     const on = await call(
       routes.report.POST,
       staff.token,
