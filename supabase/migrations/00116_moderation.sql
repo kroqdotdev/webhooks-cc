@@ -1543,10 +1543,13 @@ grant execute on function public.abuse_reports_close_stale(integer, integer) to 
 -- sexual abuse: the person is never told of a restriction for it, nor of
 -- what follows from it. Held while the account is suspended for it, while
 -- any endpoint of the account (or p_endpoint_id, read before a delete takes
--- it) is off under a staff takedown made for it, once staff deleted an
--- endpoint of the account for it, and while a report of it about the
--- account or the endpoint is open or was acted on or resolved as removed.
--- A lifted restriction and a report resolved without action hold nothing.
+-- it) is off under a staff takedown made for it, once an endpoint of the
+-- account was deleted for it or while off for it (whatever category the
+-- delete named: the restriction grew, it was not undone), and while a
+-- report of it about the account or the endpoint is open or was resolved
+-- as removed. A lifted or undone restriction, and a report resolved as
+-- kept (which ops_resolve_endpoint_report() allows only once its action
+-- was undone, or when there was none), hold nothing.
 create or replace function public.ops_child_abuse_hold(
   p_user_id     uuid,
   p_endpoint_id uuid default null
@@ -1561,11 +1564,19 @@ as $$
       or exists (select 1 from public.abuse_reports r
                   where (r.user_id = p_user_id or r.endpoint_id = p_endpoint_id)
                     and r.kind = 'csam'
-                    and (r.status = 'open' or r.acted_at is not null
-                         or coalesce(r.outcome, '') like 'removed%'))
+                    and (r.status = 'open' or coalesce(r.outcome, '') like 'removed%'))
       or exists (select 1 from public.moderation_actions m
                   where m.user_id = p_user_id and m.action = 'delete_endpoint'
                     and m.category = 'csam')
+      -- A takedown for it whose endpoint is gone (its row's endpoint_id set
+      -- null by the delete) and was not turned back on before it went.
+      or exists (select 1 from public.moderation_actions m
+                  where m.user_id = p_user_id and m.endpoint_id is null
+                    and m.action = 'turn_off' and m.category = 'csam'
+                    and not exists (select 1 from public.moderation_actions n
+                                     where n.user_id = p_user_id and n.slug = m.slug
+                                       and n.action = 'turn_on'
+                                       and n.created_at > m.created_at))
       or exists (select 1 from public.endpoints e
                   cross join lateral (
                     select m.category from public.moderation_actions m

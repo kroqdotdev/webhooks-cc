@@ -6,6 +6,7 @@ import { checkRateLimitByKey } from "@/lib/rate-limit";
 import { webhooksOrigin } from "@/lib/site";
 import type { Database } from "@/lib/supabase/database";
 import { addressHosts, reportedAddress, type ReportTarget } from "@/lib/abuse/targets";
+import { heldForChildAbuseAfter } from "@/lib/abuse/notices";
 import { previewUrl, tunnelConfig } from "./config";
 import { previewNameOf } from "./name-rules";
 import { REPORT_KINDS, type ReportKind } from "./report-kinds";
@@ -349,6 +350,9 @@ export async function sendStatementOfReasons(
   action: "blocked" | "suspended"
 ): Promise<boolean> {
   if (report.kind === "csam" || !report.user_id) return false;
+  // Nor while the account is restricted or reported for child sexual abuse,
+  // which the person is never told of (ops_child_abuse_hold()).
+  if (await heldForChildAbuseAfter(null, report.user_id)) return false;
   const admin = createAdminClient();
   const { data: owner, error } = await admin
     .from("users")

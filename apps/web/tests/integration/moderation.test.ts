@@ -164,6 +164,27 @@ async function endTimeout(id: string): Promise<void> {
   expect(count).toBe(1);
 }
 
+/**
+ * The notice of a timeout's end, once some process settled it: the races
+ * suite's notifier, running alongside, may claim the row before this
+ * suite's does, and then lifts the ban and settles it there.
+ */
+async function settledNotice(id: string): Promise<boolean | null> {
+  let emailed: boolean | null = null;
+  for (let attempt = 0; attempt < 40 && emailed === null; attempt++) {
+    const { data: row, error } = await admin
+      .from("moderation_actions")
+      .select("owner_emailed")
+      .eq("user_id", id)
+      .eq("action", "timeout_ended")
+      .single();
+    if (error) throw error;
+    emailed = row.owner_emailed;
+    if (emailed === null) await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  return emailed;
+}
+
 async function bannedUntil(id: string): Promise<string | null> {
   const { data, error } = await admin.rpc("ops_auth_banned_until", { p_user_id: id });
   if (error) throw error;
@@ -493,17 +514,13 @@ describe("timeouts", () => {
     const { notifyEndedTimeouts } = await import("@/lib/moderation/timeouts");
     sent.length = 0;
     await notifyEndedTimeouts();
+    // The mail is read only when it went from this process (settledNotice()).
+    expect(await settledNotice(owner)).toBe(true);
     expect(await bannedUntil(owner)).toBeNull();
     const notices = sent.filter((message) => message.to === address("timeout"));
-    expect(notices).toHaveLength(1);
-    expect(notices[0].subject).toBe("Your webhooks.cc account works again");
-    const { data: row } = await admin
-      .from("moderation_actions")
-      .select("owner_emailed")
-      .eq("user_id", owner)
-      .eq("action", "timeout_ended")
-      .single();
-    expect(row!.owner_emailed).toBe(true);
+    expect(notices.length).toBeLessThanOrEqual(1);
+    if (notices.length === 1)
+      expect(notices[0].subject).toBe("Your webhooks.cc account works again");
     // Announced once.
     await notifyEndedTimeouts();
     expect(sent.filter((message) => message.to === address("timeout"))).toHaveLength(1);
@@ -536,15 +553,9 @@ describe("a timeout for child sexual abuse", () => {
     const { notifyEndedTimeouts } = await import("@/lib/moderation/timeouts");
     sent.length = 0;
     await notifyEndedTimeouts();
+    expect(await settledNotice(owner)).toBe(false);
     expect(sent.filter((message) => message.to === address("timeout-csam"))).toEqual([]);
     expect(await bannedUntil(owner)).toBeNull();
-    const { data: settled } = await admin
-      .from("moderation_actions")
-      .select("owner_emailed")
-      .eq("user_id", owner)
-      .eq("action", "timeout_ended")
-      .single();
-    expect(settled!.owner_emailed).toBe(false);
   });
 });
 
@@ -1709,6 +1720,60 @@ describe("statements about endpoints of an account restricted for child sexual a
       email: true,
     });
     expect((await again.json()).message).toContain("statement of reasons");
+  });
+
+  it("go again once a report of it was acted on, undone and resolved as kept", async () => {
+    const owner = await createUser("csam-undone");
+    const endpoint = await createEndpoint(owner, "csam-undone");
+    const { data: report, error } = await admin
+      .from("abuse_reports")
+      .insert({
+        source: "staff",
+        kind: "csam",
+        target: "endpoint",
+        url: `http://localhost:3001/w/${endpoint.slug}`,
+        slug: endpoint.slug,
+        endpoint_id: endpoint.id,
+        user_id: owner,
+        details: "Recorded for a test.",
+        good_faith: true,
+      })
+      .select("id")
+      .single();
+    if (error) throw error;
+    reportIds.push(report.id);
+    await admin.rpc("ops_act_on_report", { p_report_id: report.id, p_action: "turn_off" });
+    const hold = async () =>
+      (await admin.rpc("ops_child_abuse_hold", { p_user_id: owner })).data as boolean;
+    expect(await hold()).toBe(true);
+    await admin.rpc("ops_set_endpoint_disabled", {
+      p_endpoint_id: endpoint.id,
+      p_disabled: false,
+      p_reason: "abuse",
+    });
+    const resolved = await admin.rpc("ops_resolve_endpoint_report", {
+      p_report_id: report.id,
+      p_staff_id: staff.id,
+      p_outcome: "kept",
+      p_note: "Nothing of the kind was found.",
+    });
+    expect(resolved.data).toBe("ok");
+    expect(await hold()).toBe(false);
+  });
+
+  it("stay held once an endpoint off for it is deleted under another category", async () => {
+    const owner = await createUser("csam-grew");
+    const taken = await createEndpoint(owner, "csam-grew");
+    const act = (json: Record<string, unknown>) =>
+      call(
+        routes.endpoint.POST,
+        staff.token,
+        { slug: taken.slug },
+        { json: { confirm: true, ...json } }
+      );
+    await act({ action: "turn_off", reason: REASON, category: "csam" });
+    await act({ action: "delete", reason: REASON, category: "other" });
+    expect((await admin.rpc("ops_child_abuse_hold", { p_user_id: owner })).data).toBe(true);
   });
 
   it("are never sent about an endpoint staff took down for it, from a later report either", async () => {
