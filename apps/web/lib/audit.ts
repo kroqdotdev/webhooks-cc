@@ -135,7 +135,16 @@ export type AuditAction =
   | "ops.account_suspension_lifted"
   | "ops.evidence_kept"
   | "ops.evidence_hold_changed"
-  | "ops.reputation_checked";
+  | "ops.reputation_checked"
+  | "ops.api_keys_revoked"
+  | "ops.agents_revoked"
+  | "ops.signed_out_everywhere"
+  | "ops.confirmation_resent"
+  | "ops.password_reset_sent"
+  | "ops.email_changed"
+  | "ops.comp_granted"
+  | "ops.comp_revoked"
+  | "ops.team_viewed";
 
 /** Agent registration (auth.md) events: no signed-in user is behind most of them. */
 export type AgentAuditAction =

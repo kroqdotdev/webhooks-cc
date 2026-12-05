@@ -11,6 +11,13 @@ export type BillingCheckoutExpiredReason = "unsettled";
 /** A feature staff can turn off from /ops (migration 00113). */
 export type OpsSwitchName = "ai_assists";
 
+/** What a comp grant gives (migration 00117). */
+export type CompGrantKind = "requests" | "pages" | "plan";
+/** A complimentary plan: Pro or Business for an account, a team plan for a team. */
+export type CompPlan = "pro" | "business" | "team" | "team_business";
+/** How a comp grant ended (migration 00117). */
+export type CompGrantEndReason = "expired" | "revoked" | "subscription" | "replaced";
+
 /** Why a refund was recorded (migration 00086, lib/billing/refunds.ts). */
 export type PolarRefundReason =
   "duplicate_plan" | "duplicate_addon" | "deleted_account" | "addon_not_applied" | "addon_ended";
@@ -49,6 +56,33 @@ export type PlanKey = "free" | "pro" | "business" | "team" | "team_business";
 export interface Database {
   public: {
     Tables: {
+      /** What staff gave an account or a team without Polar (migration 00117, lib/ops/comp-grants.ts). */
+      comp_grants: {
+        Row: {
+          id: string;
+          user_id: string | null;
+          team_id: string | null;
+          kind: CompGrantKind;
+          units: number | null;
+          amount: number | null;
+          plan: CompPlan | null;
+          seats: number | null;
+          ends_at: string | null;
+          reason: string;
+          granted_by: string | null;
+          created_at: string;
+          ended_at: string | null;
+          end_reason: CompGrantEndReason | null;
+          ended_by: string | null;
+          taken_back: number | null;
+          // Order among the owner's credit additions, taken under its row lock (00117).
+          credit_order: number;
+        };
+        // Written only by the ops_* functions.
+        Insert: Record<string, never>;
+        Update: Record<string, never>;
+        Relationships: [];
+      };
       api_keys: {
         Row: {
           id: string;
@@ -772,6 +806,9 @@ export interface Database {
       users: {
         Row: {
           agent_budget_cents: number;
+          /** A complimentary plan staff gave, and until when (migration 00117). */
+          comp_plan: "pro" | "business" | null;
+          comp_until: string | null;
           id: string;
           email: string;
           name: string | null;
@@ -1092,6 +1129,10 @@ export interface Database {
       teams: {
         Row: {
           agent_budget_cents: number;
+          /** A complimentary plan staff gave, with its seats, until when (migration 00117). */
+          comp_plan: "team" | "team_business" | null;
+          comp_seats: number | null;
+          comp_until: string | null;
           id: string;
           name: string;
           created_by: string;
@@ -1625,6 +1666,9 @@ export interface Database {
           synced_at: string | null;
           refunded_at: string | null;
           created_at: string;
+          // Order among the owner's credit additions, taken under its row lock
+          // from a sequence default (00117); never written by hand.
+          credit_order: number;
         };
         Insert: {
           id?: string;
@@ -2880,6 +2924,50 @@ export interface Database {
     };
     Views: Record<string, never>;
     Functions: {
+      // Account administration from /ops (migration 00117).
+      ops_grant_comp_plan: {
+        Args: {
+          p_user_id: string | null;
+          p_team_id: string | null;
+          p_plan: CompPlan;
+          p_seats: number | null;
+          p_until: string;
+          p_reason: string;
+          p_staff: string;
+        };
+        Returns: {
+          status: "ok" | "not_found" | "staff" | "subscribed" | "invalid" | "seats";
+          id?: string;
+          members?: number;
+        };
+      };
+      ops_end_comp_plan: {
+        Args: { p_grant_id: string; p_reason: "revoked" | "expired"; p_staff: string | null };
+        Returns: { status: "ok" | "not_found" | "ended" };
+      };
+      ops_end_expired_comp_plans: { Args: Record<string, never>; Returns: number };
+      ops_grant_comp_credits: {
+        Args: {
+          p_user_id: string | null;
+          p_team_id: string | null;
+          p_kind: "requests" | "pages";
+          p_units: number;
+          p_reason: string;
+          p_staff: string;
+        };
+        Returns: { status: "ok" | "not_found" | "invalid"; id?: string; amount?: number };
+      };
+      ops_revoke_comp_credits: {
+        Args: { p_grant_id: string; p_staff: string };
+        Returns: { status: "ok" | "not_found" | "ended"; taken_back?: number };
+      };
+      ops_sign_out_everywhere: { Args: { p_user_id: string }; Returns: number };
+      /** Whether staff own the team (migration 00108). */
+      team_is_staff_owned: { Args: { p_team_id: string }; Returns: boolean };
+      ops_account_sessions: {
+        Args: { p_user_id: string };
+        Returns: { count: number; last_active: string | null };
+      };
       reserve_billing_checkout: {
         Args: {
           p_user_id: string | null;

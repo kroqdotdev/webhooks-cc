@@ -553,7 +553,7 @@ export function CapacityPanel({
         {!state.eligible && state.noSubscription && (
           <p className="text-xs text-muted-foreground">
             {teamId
-              ? "This team's plan has no subscription (staff own it), so monthly blocks and overage, which are added to a subscription, are not offered."
+              ? "This team's plan has no subscription (it is complimentary), so monthly blocks and overage, which are added to a subscription, are not offered."
               : "Your plan has no subscription (it was given without one), so monthly blocks and overage, which are added to a subscription, are not offered."}
           </p>
         )}

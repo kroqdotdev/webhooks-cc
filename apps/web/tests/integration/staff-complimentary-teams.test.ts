@@ -43,7 +43,7 @@ const admin = createClient<Database>(process.env.SUPABASE_URL, SERVICE_ROLE_KEY,
 
 const ts = Date.now();
 const userIds: string[] = [];
-const COMPLIMENTARY = "This team is complimentary (staff) and has no subscription to change";
+const COMPLIMENTARY = "This team is complimentary and has no subscription to change";
 
 async function createUser(label: string): Promise<string> {
   const { data, error } = await admin.auth.admin.createUser({
@@ -197,17 +197,17 @@ describe("a team staff create", () => {
     });
     await expect(createTeamCheckout(staffId, teamId, 5, "team_business")).rejects.toMatchObject({
       code: "already_subscribed",
-      message: "This team is complimentary (staff) and needs no subscription",
+      message: "This team is complimentary and needs no subscription",
     });
     await expect(createTeamCustomerPortal(staffId, teamId)).rejects.toMatchObject({
       code: "no_customer",
-      message: "This team is complimentary (staff) and has no invoices",
+      message: "This team is complimentary and has no invoices",
     });
     await expect(
       createOneTimeBlocksCheckout({ kind: "team", teamId }, staffId, 1)
     ).rejects.toMatchObject({
       code: "plan_required",
-      message: "This team is complimentary (staff) and has no subscription to add to",
+      message: "This team is complimentary and has no subscription to add to",
     });
     await expect(getCapacityState({ kind: "team", teamId })).resolves.toMatchObject({
       eligible: false,

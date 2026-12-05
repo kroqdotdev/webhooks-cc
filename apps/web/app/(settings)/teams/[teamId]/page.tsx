@@ -185,7 +185,10 @@ function TeamDetailContent() {
   // necessarily landed, so poll the team row rather than showing a live
   // Subscribe button to someone who just paid.
   const returnedFromCheckout = searchParams.get("subscribed") === "true";
-  const isTeamActive = team !== null && team.subscriptionStatus !== null;
+  // A team on a plan staff gave until a date is live already, but a checkout
+  // from it is waiting for its own subscription, which ends the grant.
+  const isTeamActive =
+    team !== null && team.subscriptionStatus !== null && team.complimentaryUntil === null;
   const activating = returnedFromCheckout && team !== null && !isTeamActive && !activationTimedOut;
 
   // The poller reads the latest refresh through a ref so a refresh does not

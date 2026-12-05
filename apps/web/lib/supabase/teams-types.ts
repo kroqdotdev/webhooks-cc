@@ -48,10 +48,17 @@ export interface Team {
   /** Seat count a scheduled reduction applies at the next renewal; null when none. */
   pendingSeats: number | null;
   /**
-   * Live on Team Business without a subscription because staff own it
-   * (migration 00108): nothing to check out, change or cancel.
+   * Live without a subscription: staff own it (Team Business, migration
+   * 00108), or staff gave it a plan until a date (migration 00117). Nothing
+   * to change or cancel.
    */
   complimentary: boolean;
+  /**
+   * When a plan staff gave it ends, in millis; null for a team staff own or
+   * one that pays. Its owner may subscribe before then, and the
+   * subscription takes over.
+   */
+  complimentaryUntil: number | null;
 }
 
 export interface TeamMember {

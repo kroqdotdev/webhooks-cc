@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { AgentBudgetPanel } from "@/components/billing/agent-budget-panel";
 import { CapacityPanel } from "@/components/billing/capacity-panel";
+import { CompPlanNotice } from "@/components/billing/comp-plan-notice";
 import { BillingPortalButton } from "@/components/billing/billing-portal";
 import { ManageSubscriptionDialog } from "@/components/billing/manage-subscription-dialog";
 import { ParsedPagesPanel } from "@/components/billing/parsed-pages-panel";
@@ -338,9 +339,13 @@ export default function PlanPage() {
     profile.plan === "business" ? "business" : profile.plan === "pro" ? "pro" : "free";
   // An annual plan's quota renews monthly; its payment comes with the year.
   const billingEnd = profile.billing_period_end ?? profile.period_end;
-  // A paid plan without a subscription is a staff account's (migration 00087):
-  // nothing to buy, change or cancel.
-  const comped = staff?.staff === true && !isFree && !profile.polar_subscription_id;
+  // A paid plan without a subscription is a staff account's (migration 00087),
+  // or one staff gave until a date (migration 00117): nothing to change or
+  // cancel, though the second may subscribe.
+  const compUntil =
+    !isFree && !profile.polar_subscription_id && profile.comp_until ? profile.comp_until : null;
+  const comped =
+    compUntil !== null || (staff?.staff === true && !isFree && !profile.polar_subscription_id);
 
   const caption = profile.period_end ? (
     isFree ? (
@@ -394,7 +399,15 @@ export default function PlanPage() {
           <AllowanceMeters allowances={allowances} showPreviewData={!mailFirst} />
         </Panel>
 
-        {comped && (
+        {compUntil !== null && (
+          <CompPlanNotice
+            plan={profile.plan as "pro" | "business"}
+            until={compUntil}
+            accessToken={accessToken}
+          />
+        )}
+
+        {comped && compUntil === null && (
           <Notice tone="success" title={`${planName(profile.plan)} through a staff account`}>
             This account has {planName(profile.plan)} without a subscription. There is nothing to
             pay, change or cancel here.

@@ -39,7 +39,7 @@ import {
   type TeamInterval,
   type TeamPlan,
 } from "@/lib/team-pricing";
-import { longDate } from "@/lib/dates";
+import { longDate, longDateUtc } from "@/lib/dates";
 import { TeamPlanChooser, currentTeamPlan } from "@/components/teams/team-plan-chooser";
 
 /** A team plan option as one radio value. */
@@ -127,10 +127,41 @@ export function TeamBillingPanel({
   /** The activation wait ran out; offer checkout again as an escape hatch. */
   activationTimedOut?: boolean;
 }) {
-  const [checkoutSeats, setCheckoutSeats] = useState(DEFAULT_TEAM_SEATS);
-  const [checkoutPlan, setCheckoutPlan] = useState<{ plan: TeamPlan; interval: TeamInterval }>(
-    TEAM_PLAN_OPTIONS[0]
+  // A team on a plan staff gave starts its checkout from what it has now.
+  const onCompGrant = team.complimentary && team.complimentaryUntil !== null;
+  const defaultSeats = onCompGrant
+    ? clampSeats(Math.max(team.seats, team.memberCount))
+    : DEFAULT_TEAM_SEATS;
+  const defaultPlan =
+    (onCompGrant &&
+      TEAM_PLAN_OPTIONS.find(
+        (option) =>
+          option.plan === (team.business ? "team_business" : "team") && option.interval === "month"
+      )) ||
+    TEAM_PLAN_OPTIONS[0];
+  const [checkoutSeats, setSeatsState] = useState(defaultSeats);
+  const [checkoutPlan, setPlanState] = useState<{ plan: TeamPlan; interval: TeamInterval }>(
+    defaultPlan
   );
+  // What the owner picked stays; what they left alone follows the team, so a
+  // grant that arrives with a refresh (no remount) moves the defaults too.
+  const [seatsTouched, setSeatsTouched] = useState(false);
+  const [planTouched, setPlanTouched] = useState(false);
+  const setCheckoutSeats = (seats: number) => {
+    setSeatsTouched(true);
+    setSeatsState(seats);
+  };
+  const setCheckoutPlan = (plan: { plan: TeamPlan; interval: TeamInterval }) => {
+    setPlanTouched(true);
+    setPlanState(plan);
+  };
+  if (!seatsTouched && checkoutSeats !== defaultSeats) setSeatsState(defaultSeats);
+  if (
+    !planTouched &&
+    (checkoutPlan.plan !== defaultPlan.plan || checkoutPlan.interval !== defaultPlan.interval)
+  ) {
+    setPlanState(defaultPlan);
+  }
   const [seatDraft, setSeatDraft] = useState(() => clampSeats(team.seats));
   // The parent refreshes the `team` prop in place (no remount), so a seat count
   // changed elsewhere (Polar webhook, another owner session, another tab) must
@@ -304,7 +335,7 @@ export function TeamBillingPanel({
   };
 
   // ── Complimentary (a staff team, no subscription) ─────────────
-  if (team.complimentary) {
+  if (team.complimentary && team.complimentaryUntil === null) {
     return (
       <Panel
         id="billing"
@@ -333,10 +364,17 @@ export function TeamBillingPanel({
     );
   }
 
-  // ── Unsubscribed ───────────────────────────────────────────────
-  if (!team.subscriptionStatus) {
+  // ── Unsubscribed, or on a plan staff gave until a date ─────────
+  const compUntil = team.complimentary ? team.complimentaryUntil : null;
+  if (!team.subscriptionStatus || compUntil !== null) {
+    const compPlan = teamPlanLabel(team.business ? "team_business" : "team");
     if (!isOwner) {
-      return (
+      return compUntil !== null ? (
+        <Notice tone="info" title={`Complimentary until ${longDateUtc(compUntil)}`}>
+          webhooks.cc gave this team {compPlan} with {team.seats} seats until then. After that it
+          needs a subscription; the owner can subscribe at any time.
+        </Notice>
+      ) : (
         <Notice tone="warning" title="This team is inactive">
           This team needs an active Teams subscription. Ask the owner to subscribe.
         </Notice>
@@ -355,8 +393,16 @@ export function TeamBillingPanel({
     return (
       <Panel
         id="subscribe"
-        title="No active subscription"
-        description="Subscribe to activate this team, from 2 seats. Members need a seat to reach shared endpoints. On Teams every seat adds 100,000 requests a month to the shared pool; Team Business gives each seat Business's 250,000 requests, 2,000 parsed pages and 250 AI assists, with 90-day retention, up to 50 layouts per endpoint, a custom inbound domain and file drops for the team."
+        title={
+          compUntil !== null
+            ? `Complimentary until ${longDateUtc(compUntil)}`
+            : "No active subscription"
+        }
+        description={`${
+          compUntil !== null
+            ? `webhooks.cc gave this team ${compPlan} with ${team.seats} seats, free until then, when it becomes inactive. Subscribe to keep it going: the subscription starts at once and replaces the complimentary plan.`
+            : "Subscribe to activate this team, from 2 seats."
+        } Members need a seat to reach shared endpoints. On Teams every seat adds 100,000 requests a month to the shared pool; Team Business gives each seat Business's 250,000 requests, 2,000 parsed pages and 250 AI assists, with 90-day retention, up to 50 layouts per endpoint, a custom inbound domain and file drops for the team.`}
         footer={
           <>
             <Button onClick={() => void handleSubscribe()} disabled={subscribing || !accessToken}>

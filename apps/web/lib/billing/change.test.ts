@@ -142,7 +142,7 @@ vi.mock("@/lib/supabase/team-billing", () => {
       if (t.polar_subscription_id === null && t.subscription_status !== null) {
         throw new TeamBillingError(
           "no_subscription",
-          "This team is complimentary (staff) and has no subscription to change"
+          "This team is complimentary and has no subscription to change"
         );
       }
     },
@@ -806,7 +806,7 @@ describe("team names and resuming", () => {
     expect(refusalOf(error)).toMatchObject({
       status: 409,
       code: "no_subscription",
-      message: "This team is complimentary (staff) and has no subscription to change",
+      message: "This team is complimentary and has no subscription to change",
     });
   });
 
