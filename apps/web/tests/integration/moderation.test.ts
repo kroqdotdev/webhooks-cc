@@ -2186,6 +2186,151 @@ describe("statements about endpoints of an account restricted for child sexual a
       expect.objectContaining({ endpoint_id: endpoint.id, log_id: replaced }),
     ]);
   });
+
+  it("are held under staff's takedown for it that took over from a suspension, whatever began first", async () => {
+    const owner = await createUser("csam-takeover");
+    const endpoint = await createEndpoint(owner, "csam-takeover");
+    const hold = async () =>
+      (await admin.rpc("ops_child_abuse_hold", { p_user_id: owner })).data as boolean;
+    // Suspended for something else: the endpoint goes off with the account.
+    const suspended = await admin.rpc("ops_set_account_suspended", {
+      p_user_id: owner,
+      p_suspended: true,
+    });
+    expect(suspended.data).toMatchObject({ status: "ok", endpoints: 1 });
+    expect(await hold()).toBe(false);
+    // Staff's takedown for it takes the endpoint over, keeping the
+    // suspension's disabled_at.
+    const { data: takedown, error } = await admin.rpc("ops_moderate_endpoint", {
+      p_endpoint_id: endpoint.id,
+      p_off: true,
+      p_category: "csam",
+      p_reason: REASON,
+      p_staff_id: staff.id,
+    });
+    if (error) throw error;
+    expect(takedown).not.toBeNull();
+    // Its transaction began before the suspension's and waited for the
+    // endpoint's lock: its row's created_at is earlier than disabled_at.
+    const { data: off, error: offError } = await admin
+      .from("endpoints")
+      .select("disabled_at, disabled_reason, disabled_log_id")
+      .eq("id", endpoint.id)
+      .single();
+    if (offError) throw offError;
+    expect(off).toMatchObject({ disabled_reason: "staff", disabled_log_id: takedown });
+    const { error: logError } = await admin
+      .from("moderation_actions")
+      .update({ created_at: new Date(Date.parse(off.disabled_at) - 1000).toISOString() })
+      .eq("id", takedown);
+    if (logError) throw logError;
+    expect(await hold()).toBe(true);
+    const { data: current, error: currentError } = await admin.rpc("ops_moderation_current", {
+      p_user_ids: [],
+      p_endpoint_ids: [endpoint.id],
+    });
+    if (currentError) throw currentError;
+    expect(current).toEqual([
+      expect.objectContaining({ endpoint_id: endpoint.id, log_id: takedown }),
+    ]);
+    // Lifted, the suspension leaves the takedown, still held, in force.
+    const lifted = await admin.rpc("ops_set_account_suspended", {
+      p_user_id: owner,
+      p_suspended: false,
+    });
+    expect(lifted.data).toMatchObject({ status: "ok" });
+    expect(await hold()).toBe(true);
+  });
+
+  it("are held from the moment a staff delete for it begins, and logged under the lock when it fails", async () => {
+    const owner = await createUser("csam-deleting");
+    const endpoint = await createEndpoint(owner, "csam-deleting");
+    const hold = async () =>
+      (await admin.rpc("ops_child_abuse_hold", { p_user_id: owner })).data as boolean;
+    const state = async () => {
+      const { data, error } = await admin
+        .from("endpoints")
+        .select("disabled_reason, disabled_log_id")
+        .eq("id", endpoint.id)
+        .single();
+      if (error) throw error;
+      return data;
+    };
+    const begin = (category: string) =>
+      admin.rpc("ops_begin_endpoint_delete", {
+        p_endpoint_id: endpoint.id,
+        p_reason: "staff",
+        p_category: category,
+        p_note: REASON,
+        p_staff_id: staff.id,
+      });
+    const begun = await begin("csam");
+    expect(begun.error).toBeNull();
+    expect(begun.data).toMatchObject({ status: "ok", turned_off: true });
+    // Under way, with no log row yet.
+    expect(await state()).toEqual({ disabled_reason: "staff", disabled_log_id: null });
+    expect(await hold()).toBe(true);
+
+    // It fails: the takedown it leaves is logged by the database, under the
+    // endpoint's lock, with the delete's category, reason and staff member.
+    const failed = await admin.rpc("ops_fail_endpoint_delete", { p_endpoint_id: endpoint.id });
+    expect(failed.error).toBeNull();
+    const { data: rows, error: rowsError } = await admin
+      .from("moderation_actions")
+      .select("id, category, reason, staff_id, report_id")
+      .eq("endpoint_id", endpoint.id)
+      .eq("action", "turn_off");
+    if (rowsError) throw rowsError;
+    expect(rows).toEqual([
+      expect.objectContaining({
+        category: "csam",
+        reason: REASON,
+        staff_id: staff.id,
+        report_id: null,
+      }),
+    ]);
+    expect(await state()).toEqual({ disabled_reason: "staff", disabled_log_id: rows![0].id });
+    expect(await hold()).toBe(true);
+    // Marking it failed again logs nothing more.
+    await admin.rpc("ops_fail_endpoint_delete", { p_endpoint_id: endpoint.id });
+    const { count } = await admin
+      .from("moderation_actions")
+      .select("id", { count: "exact", head: true })
+      .eq("endpoint_id", endpoint.id)
+      .eq("action", "turn_off");
+    expect(count).toBe(1);
+
+    // Turned back on from its page, it holds nothing.
+    const moderate = (off: boolean, category: string | null) =>
+      admin.rpc("ops_moderate_endpoint", {
+        p_endpoint_id: endpoint.id,
+        p_off: off,
+        p_category: category,
+        p_reason: REASON,
+        p_staff_id: staff.id,
+      });
+    expect((await moderate(false, null)).data).not.toBeNull();
+    expect(await state()).toEqual({ disabled_reason: null, disabled_log_id: null });
+    expect(await hold()).toBe(false);
+
+    // A delete for something else holds nothing; one a stopped process left
+    // behind is marked failed when the endpoint is turned back on.
+    expect((await begin("spam")).data).toMatchObject({ status: "ok", turned_off: true });
+    expect(await hold()).toBe(false);
+    const { error: staleError } = await admin
+      .from("endpoint_deletions")
+      .update({ started_at: new Date(Date.now() - 31 * 60_000).toISOString() })
+      .eq("endpoint_id", endpoint.id);
+    if (staleError) throw staleError;
+    expect((await moderate(false, null)).data).not.toBeNull();
+    const { data: deletion } = await admin
+      .from("endpoint_deletions")
+      .select("failed_at")
+      .eq("endpoint_id", endpoint.id)
+      .single();
+    expect(deletion!.failed_at).not.toBeNull();
+    expect(await hold()).toBe(false);
+  });
 });
 
 describe("a report", () => {

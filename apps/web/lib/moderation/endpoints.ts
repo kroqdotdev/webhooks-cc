@@ -78,7 +78,7 @@ export async function endpointModeration(slug: string): Promise<EndpointModerati
   const { data: endpoint, error } = await admin
     .from("endpoints")
     .select(
-      "id, slug, name, user_id, agent_registration_id, created_at, expires_at, request_count, last_email_at, disabled_at, disabled_reason"
+      "id, slug, name, user_id, agent_registration_id, created_at, expires_at, request_count, last_email_at, disabled_at, disabled_reason, disabled_log_id"
     )
     .eq("slug", slug)
     .maybeSingle();
@@ -129,16 +129,16 @@ export async function endpointModeration(slug: string): Promise<EndpointModerati
   const rows = log.data ?? [];
   const staff = await staffEmails(rows.map((row) => row.staff_id));
   const history = rows.map((row) => toEntry(row, staff));
-  // Only a takedown made since it went off this time: an older one, undone
-  // since, is not this one, so none is named until its row is there.
+  // The takedown in force, which the endpoint names (migration 00121): an
+  // older one, undone since, is not this one, and none is named while a
+  // delete that turned it off has written no row yet.
   const current =
-    (endpoint.disabled_reason === "abuse" || endpoint.disabled_reason === "staff") &&
-    endpoint.disabled_at
+    endpoint.disabled_reason === "abuse" || endpoint.disabled_reason === "staff"
       ? (history.find(
           (entry) =>
+            entry.id === endpoint.disabled_log_id &&
             entry.action === "turn_off" &&
-            (endpoint.disabled_reason === "abuse") === (entry.reportId !== null) &&
-            Date.parse(entry.createdAt) >= Date.parse(endpoint.disabled_at!)
+            (endpoint.disabled_reason === "abuse") === (entry.reportId !== null)
         ) ?? null)
       : null;
   return {
@@ -341,24 +341,20 @@ export async function moderateEndpoint(input: EndpointActionInput): Promise<Endp
   // Deleting. Off first, as staff's takedown even with an evidence report, so
   // a delete that fails partway leaves it off in a way staff turn back on
   // from its page; marked as being deleted, so nothing turns it on meanwhile.
-  const deletion = await beginEndpointDelete(endpoint.id, "staff");
+  const deletion = await beginEndpointDelete(endpoint.id, "staff", {
+    category: input.category,
+    reason: input.reason,
+    staffId: input.staffId,
+  });
   if (!deletion) throw new AbuseActionError("The endpoint is gone already.", 409);
   let reportId: string | null = null;
   let evidenceKept = 0;
-  /** Left off as staff's takedown: logged like one, so its page says why. */
+  /**
+   * Left off as staff's takedown, which marking the delete failed
+   * (failEndpointDelete(), ops_fail_endpoint_delete()) logged like one under
+   * the endpoint's lock, so its page says why.
+   */
   const failed = async (cause: unknown, requestsDeleted: boolean) => {
-    if (deletion.turnedOff) {
-      const { error: logOffError } = await admin.from("moderation_actions").insert({
-        user_id: endpoint.user_id,
-        endpoint_id: endpoint.id,
-        slug: endpoint.slug,
-        action: "turn_off",
-        category: input.category,
-        reason: input.reason,
-        staff_id: input.staffId,
-      });
-      if (logOffError) reportError("[moderation] endpoint turn off not logged", logOffError);
-    }
     return new StaffEndpointDeleteError(
       cause,
       endpoint.id,

@@ -634,6 +634,8 @@ export interface Database {
            * (migration 00116), "suspended" with its account.
            */
           disabled_reason: "abuse" | "staff" | "suspended" | null;
+          /** The moderation_actions row of the takedown in force (migration 00121). */
+          disabled_log_id: number | null;
           site: string;
           /** Named fields picked out of every email (migration 00064). */
           email_fields: Json;
@@ -3007,6 +3009,12 @@ export interface Database {
           started_at: string;
           failed_at: string | null;
           evidence_report_id: string | null;
+          /** A staff delete's category, reason and staff member (migration 00121). */
+          category: string | null;
+          note: string | null;
+          staff_id: string | null;
+          /** Whether beginning it turned the endpoint off. */
+          turned_off: boolean;
         };
         Insert: {
           endpoint_id: string;
@@ -4324,7 +4332,14 @@ export interface Database {
         Returns: boolean;
       };
       ops_begin_endpoint_delete: {
-        Args: { p_endpoint_id: string; p_reason: "abuse" | "staff" };
+        Args: {
+          p_endpoint_id: string;
+          p_reason: "abuse" | "staff";
+          /** A staff delete's category, reason and staff member (migration 00121). */
+          p_category?: string | null;
+          p_note?: string | null;
+          p_staff_id?: string | null;
+        };
         Returns: {
           status: "ok" | "gone" | "busy";
           turned_off?: boolean;

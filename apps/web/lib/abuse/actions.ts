@@ -182,15 +182,22 @@ export interface EndpointDeletion {
  * Begins deleting an endpoint: off, as `takedown`, and marked as being
  * deleted in one transaction, so no path turns it back on while its rows
  * go. Null when it is gone already; a 409 while another delete of it is
- * under way.
+ * under way. A staff delete names its category, reason and staff member
+ * (`staffDelete`): a delete for child sexual abuse then holds statements
+ * back from the moment it begins, and one that fails logs the takedown it
+ * leaves, in the database under the endpoint's lock (migration 00121).
  */
 export async function beginEndpointDelete(
   endpointId: string,
-  takedown: "abuse" | "staff"
+  takedown: "abuse" | "staff",
+  staffDelete?: { category: string; reason: string; staffId: string }
 ): Promise<EndpointDeletion | null> {
   const { data, error } = await createAdminClient().rpc("ops_begin_endpoint_delete", {
     p_endpoint_id: endpointId,
     p_reason: takedown,
+    p_category: staffDelete?.category ?? null,
+    p_note: staffDelete?.reason ?? null,
+    p_staff_id: staffDelete?.staffId ?? null,
   });
   if (error) throw error;
   if (data.status === "busy")

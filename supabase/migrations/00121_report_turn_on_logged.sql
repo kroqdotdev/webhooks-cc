@@ -1,6 +1,6 @@
 -- A report's turn-on, logged in the same transaction; the child sexual
--- abuse hold read in the order changes were made; and the timeout-end
--- notice withheld while that hold stands.
+-- abuse hold read from lock-ordered state, never timestamps; and the
+-- timeout-end notice withheld while that hold stands.
 --
 -- 1. The report route turned the endpoint back on (ops_set_endpoint_disabled)
 -- and wrote the moderation log row afterwards, best effort. A turn-on with
@@ -89,17 +89,47 @@ $$;
 revoke all on function public.ops_turn_on_for_report(uuid, uuid, text) from public, anon, authenticated;
 grant execute on function public.ops_turn_on_for_report(uuid, uuid, text) to service_role;
 
--- 2. Which takedown of an endpoint came last, by log row id rather than by
--- created_at. created_at is its transaction's start, so a turn-on whose
--- transaction began first but took the endpoint's lock after a turn-off
--- was logged as earlier than the turn-off it undid. Every turn_off and
--- turn_on row the database functions write is inserted while their
+-- The state the hold reads (section 2), added first because SQL function
+-- bodies are checked when they are created.
+--
+-- endpoints.disabled_log_id: the moderation_actions row of the takedown in
+-- force while the endpoint is off for 'staff' or 'abuse', null otherwise
+-- (off for its account's suspension, or off for a delete under way that
+-- turned it off and wrote no row yet). Not a foreign key: the log outlives
+-- or is cleaned up apart from the endpoint, and readers join it.
+alter table public.endpoints add column if not exists disabled_log_id bigint;
+
+-- What a delete under way is for, recorded as it begins: the category,
+-- staff's reason and staff member of a staff delete (null for a report's,
+-- whose report says), and whether beginning it turned the endpoint off, so
+-- a failed delete logs the takedown it leaves (ops_fail_endpoint_delete()).
+alter table public.endpoint_deletions
+  add column if not exists category   text check (category is null or char_length(category) <= 32),
+  add column if not exists note       text check (note is null or char_length(note) <= 2000),
+  add column if not exists staff_id   uuid,
+  add column if not exists turned_off boolean not null default false;
+
+-- 2. Which takedown of an endpoint is in force, and whether a turn-on
+-- undid one, read from lock-ordered state rather than created_at, which is
+-- its transaction's start: a turn-on that began first but took the
+-- endpoint's lock after a turn-off was logged as earlier than the takedown
+-- it undid, and a staff takedown that began before a suspension but took
+-- over the endpoint after it was logged as earlier than the disabled_at the
+-- suspension set. Every turn_off and turn_on row is inserted while its
 -- transaction holds the endpoint's row lock (ops_set_endpoint_disabled()
--- updates or locks the row first), and the id is drawn at the insert, so
--- ids follow the order in which the endpoint changed. The one row written
--- apart is the turn_off a failed staff delete leaves (the web app logs it
--- after the delete's mark is cleared), which a turn-on made in those few
--- milliseconds would precede. Otherwise as in 00116.
+-- updates or locks the row first; a failed staff delete's turn_off is
+-- written by ops_fail_endpoint_delete() under the same lock, section 4),
+-- and the id is drawn at the insert, so ids follow the order in which the
+-- endpoint changed. The takedown in force is the row endpoints.disabled_log_id
+-- names, set by a trigger as each turn_off row is written (section 4).
+--
+-- Held, as in 00116, while the account is suspended for it, while a report
+-- of it about the account or the endpoint is open or was resolved as
+-- removed, once an endpoint of the account was deleted for it, once an
+-- endpoint taken down for it is gone without a later turn-on, and while an
+-- endpoint of the account (or p_endpoint_id) is off under a staff takedown
+-- made for it; and now also while a staff delete for it is under way (its
+-- endpoint_deletions row, from the moment it starts until it fails).
 create or replace function public.ops_child_abuse_hold(
   p_user_id     uuid,
   p_endpoint_id uuid default null
@@ -127,21 +157,22 @@ as $$
                                      where n.user_id = p_user_id and n.slug = m.slug
                                        and n.action = 'turn_on'
                                        and n.id > m.id))
+      -- Off under a staff takedown made for it.
       or exists (select 1 from public.endpoints e
-                  cross join lateral (
-                    select m.category from public.moderation_actions m
-                     where m.endpoint_id = e.id and m.action = 'turn_off'
-                       and m.created_at >= e.disabled_at
-                     order by m.id desc
-                     limit 1) t
+                  join public.moderation_actions m on m.id = e.disabled_log_id
                   where (e.user_id = p_user_id or e.id = p_endpoint_id)
-                    and e.disabled_reason = 'staff' and t.category = 'csam')
+                    and e.disabled_reason = 'staff' and m.category = 'csam')
+      -- A staff delete for it under way.
+      or exists (select 1 from public.endpoint_deletions d
+                  join public.endpoints e on e.id = d.endpoint_id
+                  where (e.user_id = p_user_id or e.id = p_endpoint_id)
+                    and d.failed_at is null and d.category = 'csam')
 $$;
 
 revoke all on function public.ops_child_abuse_hold(uuid, uuid) from public, anon, authenticated;
 grant execute on function public.ops_child_abuse_hold(uuid, uuid) to service_role;
 
--- The Moderation page's takedown in force, by the same order. Otherwise as
+-- The Moderation page's takedown in force, by the same state. Otherwise as
 -- in 00116.
 create or replace function public.ops_moderation_current(
   p_user_ids     uuid[],
@@ -173,11 +204,9 @@ as $$
   union all
   select null::uuid, e.id,
          (select m.id from public.moderation_actions m
-           where m.endpoint_id = e.id and m.action = 'turn_off'
-             and (m.report_id is null) = (e.disabled_reason = 'staff')
-             and m.created_at >= e.disabled_at
-           order by m.id desc
-           limit 1),
+           where m.id = e.disabled_log_id
+             and e.disabled_reason in ('staff', 'abuse')
+             and (m.report_id is null) = (e.disabled_reason = 'staff')),
          case when e.disabled_reason = 'abuse' then
            (select r.id from public.abuse_reports r
              where r.endpoint_id = e.id and r.acted_at is not null
@@ -302,5 +331,213 @@ $$;
 
 revoke all on function public.ops_start_timeout_notice(bigint, timestamptz) from public, anon, authenticated;
 grant execute on function public.ops_start_timeout_notice(bigint, timestamptz) to service_role;
+
+-- 4. Keeping that state, every write of it under the endpoint's row lock.
+
+-- Each turn_off row names itself on its endpoint as the takedown in force.
+-- Every turn_off is written right after its transaction turned the endpoint
+-- off under the row lock it still holds, so the last one written is the one
+-- in force. Only an endpoint still off for a takedown takes it.
+create or replace function public.moderation_actions_mark_takedown()
+returns trigger
+language plpgsql
+security definer set search_path = ''
+as $$
+begin
+  update public.endpoints
+     set disabled_log_id = new.id
+   where id = new.endpoint_id
+     and disabled_reason in ('staff', 'abuse');
+  return null;
+end;
+$$;
+
+revoke all on function public.moderation_actions_mark_takedown() from public, anon, authenticated;
+
+drop trigger if exists moderation_actions_mark_takedown on public.moderation_actions;
+create trigger moderation_actions_mark_takedown
+  after insert on public.moderation_actions
+  for each row
+  when (new.action = 'turn_off' and new.endpoint_id is not null)
+  execute function public.moderation_actions_mark_takedown();
+
+-- Turning off or on clears the takedown in force (the turn_off row that
+-- follows a takedown names itself, above), and turning on marks a delete
+-- left behind by a process that stopped (over 30 minutes old, which no
+-- longer holds it off) as failed, so it holds nothing once the endpoint is
+-- back on. Otherwise as in 00116.
+create or replace function public.ops_set_endpoint_disabled(
+  p_endpoint_id uuid,
+  p_disabled    boolean,
+  p_reason      text default 'abuse'
+)
+returns boolean
+language plpgsql
+security definer set search_path = ''
+as $$
+begin
+  if p_reason not in ('abuse', 'staff', 'suspended') then
+    raise exception 'invalid reason: %', p_reason using errcode = '22023';
+  end if;
+  if p_disabled then
+    update public.endpoints
+       set disabled_at = coalesce(disabled_at, now()), disabled_reason = p_reason,
+           disabled_log_id = null
+     where id = p_endpoint_id
+       and (disabled_at is null
+            or (p_reason in ('abuse', 'staff') and disabled_reason = 'suspended'));
+    if not found then
+      return false;
+    end if;
+    update public.email_deliveries
+       set status = 'skipped',
+           last_error = 'The endpoint was turned off.',
+           finished_at = now(),
+           locked_until = null
+     where endpoint_id = p_endpoint_id and status = 'pending';
+    update public.request_parses
+       set deliver = false
+     where endpoint_id = p_endpoint_id and status = 'pending' and deliver;
+    return true;
+  end if;
+  -- Back on, unless its account is suspended now: then it stays off with the
+  -- suspension's reason, so lifting the suspension is what turns it on. The
+  -- account's row is locked first, as suspending locks it, so a suspension
+  -- made at the same moment cannot pass over an endpoint this turns on.
+  perform 1 from public.users
+   where id = (select user_id from public.endpoints where id = p_endpoint_id)
+     for share;
+  -- Then the endpoint's, as a delete takes it before it begins: a delete
+  -- under way (endpoint_deletions) keeps it off.
+  perform 1 from public.endpoints where id = p_endpoint_id for no key update;
+  if exists (select 1 from public.endpoint_deletions d
+              where d.endpoint_id = p_endpoint_id
+                and d.failed_at is null
+                and d.started_at > now() - interval '30 minutes') then
+    return false;
+  end if;
+  update public.endpoints e
+     set disabled_at = case when u.suspended_at is null then null else e.disabled_at end,
+         disabled_reason = case when u.suspended_at is null then null else 'suspended' end,
+         disabled_log_id = null
+    from (select ep.id, us.suspended_at
+            from public.endpoints ep
+            left join public.users us on us.id = ep.user_id
+           where ep.id = p_endpoint_id) u
+   where e.id = u.id and e.disabled_reason = p_reason
+     and not (p_reason = 'suspended' and u.suspended_at is not null);
+  if not found then
+    return false;
+  end if;
+  update public.endpoint_deletions
+     set failed_at = now()
+   where endpoint_id = p_endpoint_id and failed_at is null;
+  return true;
+end;
+$$;
+
+revoke all on function public.ops_set_endpoint_disabled(uuid, boolean, text) from public, anon, authenticated;
+grant execute on function public.ops_set_endpoint_disabled(uuid, boolean, text) to service_role;
+
+-- Begins a delete as in 00116, and records what it is for: a staff delete
+-- passes its category, reason and staff member (p_category, p_note,
+-- p_staff_id), so a delete for child sexual abuse holds statements back from
+-- the moment it begins and a failed one logs the takedown it leaves.
+drop function if exists public.ops_begin_endpoint_delete(uuid, text);
+create or replace function public.ops_begin_endpoint_delete(
+  p_endpoint_id uuid,
+  p_reason      text,
+  p_category    text default null,
+  p_note        text default null,
+  p_staff_id    uuid default null
+)
+returns jsonb
+language plpgsql
+security definer set search_path = ''
+as $$
+declare
+  v_report uuid;
+  v_off    boolean;
+begin
+  if p_reason not in ('abuse', 'staff') then
+    raise exception 'invalid reason: %', p_reason using errcode = '22023';
+  end if;
+  perform 1 from public.endpoints where id = p_endpoint_id for no key update;
+  if not found then
+    return jsonb_build_object('status', 'gone');
+  end if;
+  if exists (select 1 from public.endpoint_deletions d
+              where d.endpoint_id = p_endpoint_id and d.failed_at is null
+                and d.started_at > now() - interval '30 minutes') then
+    return jsonb_build_object('status', 'busy');
+  end if;
+  v_off := public.ops_set_endpoint_disabled(p_endpoint_id, true, p_reason);
+  insert into public.endpoint_deletions
+    (endpoint_id, category, note, staff_id, turned_off)
+  values (p_endpoint_id, left(p_category, 32), left(p_note, 2000), p_staff_id, v_off)
+  on conflict (endpoint_id) do update
+    set started_at = now(), failed_at = null,
+        category = excluded.category, note = excluded.note,
+        staff_id = excluded.staff_id, turned_off = excluded.turned_off
+  returning evidence_report_id into v_report;
+  return jsonb_build_object('status', 'ok', 'turned_off', v_off, 'evidence_report_id', v_report);
+end;
+$$;
+
+revoke all on function public.ops_begin_endpoint_delete(uuid, text, text, text, uuid) from public, anon, authenticated;
+grant execute on function public.ops_begin_endpoint_delete(uuid, text, text, text, uuid) to service_role;
+
+-- A delete stopped: turning the endpoint back on is allowed again, a new
+-- try keeps using the evidence's report, and a staff delete that turned the
+-- endpoint off logs the staff takedown it leaves (with the delete's
+-- category, reason and staff member), here, under the endpoint's row lock,
+-- so the row takes its place in the order the endpoint changed. The web app
+-- wrote that row itself after this, outside the lock, until 00121.
+create or replace function public.ops_fail_endpoint_delete(p_endpoint_id uuid)
+returns void
+language plpgsql
+security definer set search_path = ''
+as $$
+declare
+  v_deletion record;
+  v_endpoint record;
+  v_there    boolean;
+begin
+  select e.user_id, e.slug, e.disabled_reason into v_endpoint
+    from public.endpoints e where e.id = p_endpoint_id for no key update;
+  v_there := found;
+  update public.endpoint_deletions
+     set failed_at = now()
+   where endpoint_id = p_endpoint_id and failed_at is null
+  returning turned_off, category, note, staff_id into v_deletion;
+  if not found or not v_there then
+    return;
+  end if;
+  if v_deletion.turned_off and v_endpoint.disabled_reason = 'staff' then
+    insert into public.moderation_actions
+      (user_id, endpoint_id, slug, action, category, reason, staff_id)
+    values (v_endpoint.user_id, p_endpoint_id, v_endpoint.slug, 'turn_off',
+            v_deletion.category,
+            left(coalesce(v_deletion.note, 'Left off by a delete that failed.'), 2000),
+            (select u.id from public.users u where u.id = v_deletion.staff_id));
+  end if;
+end;
+$$;
+
+revoke all on function public.ops_fail_endpoint_delete(uuid) from public, anon, authenticated;
+grant execute on function public.ops_fail_endpoint_delete(uuid) to service_role;
+
+-- Endpoints off for a takedown before this migration name it by 00116's
+-- rule: the newest turn_off for their current reason since they went off.
+update public.endpoints e
+   set disabled_log_id = (
+         select m.id from public.moderation_actions m
+          where m.endpoint_id = e.id and m.action = 'turn_off'
+            and (m.report_id is null) = (e.disabled_reason = 'staff')
+            and m.created_at >= e.disabled_at
+          order by m.id desc
+          limit 1)
+ where e.disabled_reason in ('staff', 'abuse')
+   and e.disabled_log_id is null;
 
 notify pgrst, 'reload schema';
