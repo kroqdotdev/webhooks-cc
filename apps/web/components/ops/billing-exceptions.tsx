@@ -48,18 +48,21 @@ export function OpsBillingExceptions() {
   const [kind, setKind] = useState<string>(ALL_KINDS);
   const loads = useRef(0);
 
-  const load = useCallback(async () => {
+  // The list it showed, or null when a newer load took over or it failed.
+  const load = useCallback(async (): Promise<BillingExceptionList | null> => {
     const mine = ++loads.current;
     try {
       const answer = await apiFetch<BillingExceptionList>(token, `/api/ops/billing?view=${view}`);
-      if (mine !== loads.current) return;
+      if (mine !== loads.current) return null;
       setData(answer);
       setError(null);
+      return answer;
     } catch (loadError) {
-      if (mine !== loads.current) return;
+      if (mine !== loads.current) return null;
       setError(
         loadError instanceof Error ? loadError.message : "Billing exceptions could not be loaded."
       );
+      return null;
     }
   }, [token, view]);
 
@@ -120,7 +123,7 @@ export function OpsBillingExceptions() {
         recurs does.
       </p>
       <div aria-live="polite">
-        {notice && <p className="text-sm text-muted-foreground">{notice}</p>}
+        {notice && <p className="ph-no-capture text-sm text-muted-foreground">{notice}</p>}
       </div>
       <div role="alert">
         {error && (
@@ -191,9 +194,17 @@ export function OpsBillingExceptions() {
                   void loadShown.current();
                 }}
                 onError={setError}
-                onStale={() => {
+                onStale={async (draft) => {
                   setError(null);
-                  void loadShown.current();
+                  setNotice(null);
+                  const shown = await loadShown.current();
+                  // A handled item that happened again is open again, so it
+                  // leaves the handled list and its card with the draft.
+                  if (shown && !shown.items.some((other) => other.key === item.key)) {
+                    setNotice(
+                      `${item.title} happened again while you wrote, so it is open again. Your note was not saved: "${draft}"`
+                    );
+                  }
                 }}
               />
             ))}
@@ -216,7 +227,7 @@ function ExceptionCard({
   onChanged: (message: string) => void;
   onError: (message: string) => void;
   /** The item happened again since it was read: reload it into this card. */
-  onStale: () => void;
+  onStale: (draft: string) => void;
 }) {
   const [writing, setWriting] = useState(false);
   const [note, setNote] = useState(item.handled?.note ?? "");
@@ -228,6 +239,12 @@ function ExceptionCard({
   const [busy, setBusy] = useState(false);
   const noteId = `note-${item.key}`;
   const moved = writing && seen !== item.at;
+  // Saving is disabled while the repeat is unread, which would leave focus
+  // nowhere: take it to the button that reads it.
+  const readIt = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (moved) readIt.current?.focus();
+  }, [moved]);
 
   const begin = () => {
     // The note as it is now: another staff member may have changed it.
@@ -249,7 +266,7 @@ function ExceptionCard({
       if (saveError instanceof ApiError && saveError.status === 409) {
         // The editor stays open with the note; the reload brings the repeat
         // into this card, which then asks for it to be read first.
-        onStale();
+        onStale(note.trim());
         return;
       }
       onError(saveError instanceof Error ? saveError.message : "The note could not be saved.");
@@ -380,12 +397,19 @@ function ExceptionCard({
               role="status"
               className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-dashed px-3 py-2 text-sm"
             >
-              <p className="max-w-[60ch]">
+              <p id={`${noteId}-moved`} className="max-w-[60ch]">
                 This happened again while you wrote ({timeAgo(item.at)}
                 {item.occurrences > 1 ? `, recorded ${item.occurrences} times` : ""}). Read it
                 above, then confirm your note still covers it.
               </p>
-              <Button type="button" size="sm" variant="outline" onClick={() => setSeen(item.at)}>
+              <Button
+                ref={readIt}
+                aria-describedby={`${noteId}-moved`}
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => setSeen(item.at)}
+              >
                 I have read it
               </Button>
             </div>

@@ -115,11 +115,44 @@ test("a note written while the item happened again asks for it to be read first"
   await expect(card.getByText(/This happened again while you wrote/)).toBeVisible();
   await expect(card.getByLabel("What you did")).toHaveValue("Revoked the later one in Polar.");
   await expect(card.getByRole("button", { name: "Mark handled" })).toBeDisabled();
+  // Saving is disabled, so focus goes to the button that reads the repeat.
+  await expect(card.getByRole("button", { name: "I have read it" })).toBeFocused();
 
   await card.getByRole("button", { name: "I have read it" }).click();
   await card.getByRole("button", { name: "Mark handled" }).click();
   await expect(page.getByText(/Marked handled: A second live plan subscription/)).toBeVisible();
   await expect(page.getByRole("listitem").filter({ hasText: customer.email })).toHaveCount(0);
+});
+
+test("a handled item that happens again while its note is edited keeps the unsaved note", async ({
+  page,
+}) => {
+  // The test above left it handled.
+  await signInStaff(page, staff, "/ops/billing");
+  await page.getByRole("radio", { name: "Handled" }).click();
+  const card = page.getByRole("listitem").filter({ hasText: customer.email });
+  await card.getByRole("button", { name: "Edit note" }).click();
+  await card.getByLabel("What you did").fill("Revoked both in Polar.");
+  const { error } = await admin.from("audit_events").insert({
+    actor_type: "polar",
+    action: "billing.duplicate_plan_reported",
+    outcome: "error",
+    target_user_id: customer.id,
+    target_id: subscriptionId,
+    metadata: { reason: "started_apart" },
+  });
+  if (error) throw new Error(`Seeding the repeat failed: ${error.message}`);
+
+  await card.getByRole("button", { name: "Save note" }).click();
+  // Open again, so it leaves the handled list; the note it was given is shown.
+  await expect(
+    page.getByText(
+      /happened again while you wrote, so it is open again\. Your note was not saved: "Revoked both in Polar\."/
+    )
+  ).toBeVisible();
+  await expect(page.getByRole("listitem").filter({ hasText: customer.email })).toHaveCount(0);
+  await page.getByRole("radio", { name: /Open/ }).click();
+  await expect(page.getByRole("listitem").filter({ hasText: customer.email })).toBeVisible();
 });
 
 test("the audit log lists the staff member's actions and filters by action", async ({ page }) => {

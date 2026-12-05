@@ -164,6 +164,8 @@ export interface AuditPage {
   unknownAccount?: boolean;
   /** The account filter matched more accounts than are searched: events of the first ACCOUNT_LIMIT only. */
   accountsCapped?: boolean;
+  /** The filter's `*` matched more addresses than are looked at, none of them equal to it. */
+  accountsTooBroad?: boolean;
 }
 
 /** How many accounts an email filter searches events for. */
@@ -217,12 +219,16 @@ const EMAIL_CANDIDATES = 1000;
  * are not wildcards. Two accounts can differ only by case, so all of them
  * are returned, up to ACCOUNT_LIMIT, and `capped` says when there were more.
  */
-async function resolveAccounts(value: string): Promise<{ ids: string[]; capped: boolean }> {
+async function resolveAccounts(
+  value: string
+): Promise<{ ids: string[]; capped: boolean; tooBroad: boolean }> {
   const trimmed = value.trim();
-  if (isUuid(trimmed)) return { ids: [trimmed], capped: false };
+  if (isUuid(trimmed)) return { ids: [trimmed], capped: false, tooBroad: false };
   // PostgREST reads `*` in a like pattern as `%`, with no escape for it, so
   // an address with one matches more here, and only the rows equal to it in
-  // any case are kept below.
+  // any case are kept below. Without one the escaped pattern is already an
+  // exact match in the database's own case folding, so nothing is dropped
+  // by JavaScript's, which differs for some letters outside ASCII.
   const { data, error } = await createAdminClient()
     .from("users")
     .select("id, email")
@@ -232,11 +238,17 @@ async function resolveAccounts(value: string): Promise<{ ids: string[]; capped: 
     )
     .limit(EMAIL_CANDIDATES);
   if (error) throw error;
+  const rows = data ?? [];
+  const wildcard = trimmed.includes("*");
   const wanted = trimmed.toLowerCase();
-  const exact = (data ?? []).filter((row) => row.email?.toLowerCase() === wanted);
+  const exact = wildcard ? rows.filter((row) => row.email?.toLowerCase() === wanted) : rows;
+  // With a `*`, the candidates are a capped, unordered sample of what it
+  // matches, so an address equal to the filter can be among those left out.
+  const sampled = wildcard && rows.length >= EMAIL_CANDIDATES;
   return {
     ids: exact.slice(0, ACCOUNT_LIMIT).map((row) => row.id),
-    capped: exact.length > ACCOUNT_LIMIT || (data ?? []).length >= EMAIL_CANDIDATES,
+    capped: exact.length > ACCOUNT_LIMIT || (sampled && exact.length > 0),
+    tooBroad: sampled && exact.length === 0,
   };
 }
 
@@ -261,7 +273,9 @@ export async function staffAuditPage(filters: AuditFilters): Promise<AuditPage> 
     accountIds = resolved.ids;
     accountsCapped = resolved.capped;
     if (accountIds.length === 0) {
-      return { rows: [], next: null, unknownAccount: !accountsCapped, accountsCapped };
+      return resolved.tooBroad
+        ? { rows: [], next: null, accountsTooBroad: true }
+        : { rows: [], next: null, unknownAccount: true };
     }
   }
   // The same predicate as the audit_events_ops index, so the planner uses it.

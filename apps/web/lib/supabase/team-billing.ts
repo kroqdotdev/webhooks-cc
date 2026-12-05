@@ -2337,8 +2337,10 @@ async function applyTeamSubscriptionState(
     // to redeliver: twin checkouts start within two hours of each other, so
     // the loser is ended and refunded even when it started first
     // (duplicateVerdict()); one that started further apart is reported.
+    // No retry for an unstored case here: a redelivery reaches the settlement
+    // above again, never the branch that records it, and the product never
+    // reached the team's state.
     await applyTeamSubscriptionState(eventType, teamId, event, true);
-    if (!caseRecorded) throw new BillingAttentionNotRecorded("team_product_not_a_plan");
     return;
   }
   if (!written || written.length === 0) {

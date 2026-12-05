@@ -127,6 +127,7 @@ export function OpsHealth() {
             hours={data.failed}
             capped={data.failedCapped}
             lastHour={data.failedLastHour}
+            asOf={data.asOf}
           />
           <CronJobs jobs={data.cron} now={now} />
           <Checks checks={data.checks} />
@@ -241,10 +242,13 @@ function FailedChart({
   hours,
   capped,
   lastHour,
+  asOf,
 }: {
   hours: { hour: string; failed: number }[];
   capped: boolean;
   lastHour: { count: number; capped: boolean };
+  /** When the report was read. */
+  asOf: string;
 }) {
   const [active, setActive] = useState<number | null>(null);
   const total = hours.reduce((sum, hour) => sum + hour.failed, 0);
@@ -256,7 +260,9 @@ function FailedChart({
   const shown = active !== null ? hours[active] : null;
   // The hours shown start at the top of the hour 23 hours ago, so the
   // window is named by its first hour rather than called the last 24 hours.
-  const since = hours.length > 0 ? sinceLabel(hours[0].hour) : null;
+  // Today or yesterday as of the read, not the clock: a page left open
+  // past midnight keeps naming the day its numbers were read on.
+  const since = hours.length > 0 ? sinceLabel(hours[0].hour, Date.parse(asOf)) : null;
 
   return (
     <section aria-labelledby="health-failed" className="space-y-2">

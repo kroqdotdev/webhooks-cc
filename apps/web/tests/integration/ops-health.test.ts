@@ -1254,6 +1254,19 @@ describe("/api/ops/audit", () => {
     const unknown = await call("audit", "GET", { query: "?account=nobody%40webhooks-test.local" });
     expect(unknown.body).toMatchObject({ rows: [], unknownAccount: true });
 
+    // In any case, but never as a pattern: a `*` widens only the candidates.
+    const upper = await call("audit", "GET", {
+      query: `?staff=${staffId}&account=${encodeURIComponent(customerEmail.toUpperCase())}`,
+    });
+    expect((upper.body.rows as unknown[]).length).toBe(50);
+    const star = await call("audit", "GET", {
+      query: `?account=${encodeURIComponent(`*${customerEmail.slice(customerEmail.indexOf("@"))}`)}`,
+    });
+    expect(star.status).toBe(200);
+    expect(star.body.rows).toEqual([]);
+    // Unknown, or (on a database with a thousand such addresses) too broad to search.
+    expect(star.body.unknownAccount === true || star.body.accountsTooBroad === true).toBe(true);
+
     const tomorrow = new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10);
     const future = await call("audit", "GET", { query: `?staff=${staffId}&from=${tomorrow}` });
     expect(future.body.rows).toEqual([]);

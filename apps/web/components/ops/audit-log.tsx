@@ -63,6 +63,7 @@ export function OpsAuditLog() {
   const [next, setNext] = useState<string | null>(null);
   const [unknownAccount, setUnknownAccount] = useState(false);
   const [accountsCapped, setAccountsCapped] = useState(false);
+  const [accountsTooBroad, setAccountsTooBroad] = useState(false);
   const [staff, setStaff] = useState<{ id: string; label: string }[]>([]);
   const [actions, setActions] = useState<{ action: string; label: string }[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -84,6 +85,7 @@ export function OpsAuditLog() {
       setNext(page.next);
       setUnknownAccount(page.unknownAccount === true);
       setAccountsCapped(page.accountsCapped === true);
+      setAccountsTooBroad(page.accountsTooBroad === true);
       if (page.staff) setStaff(page.staff);
       if (page.actions) setActions(page.actions);
     } catch (loadError) {
@@ -273,9 +275,11 @@ export function OpsAuditLog() {
         <Card className="text-sm text-muted-foreground" render={<p />}>
           {unknownAccount
             ? "No account has that email or id."
-            : filtered
-              ? "No staff action matches these filters."
-              : "Staff have not done anything from the operations center yet."}
+            : accountsTooBroad
+              ? "Too many addresses look like that one to search. Filter by an account id."
+              : filtered
+                ? "No staff action matches these filters."
+                : "Staff have not done anything from the operations center yet."}
         </Card>
       ) : (
         <>
