@@ -480,7 +480,7 @@ export function OpsNetworkBlocks() {
                   it. Existing accounts keep signing in.
                 </p>
               )}
-              {pending.coversYou && (
+              {pending.coversYou && pending.surfaces.some((s) => s !== "signups") && (
                 <p className="text-sm text-destructive-ink">
                   Your own address is in this range: you would be refused there too.
                 </p>

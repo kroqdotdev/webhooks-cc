@@ -107,6 +107,8 @@ describe("sign-up hook refusals", () => {
     expect(signupRefusalLoginCode(CAPTURE)).toBe("capture_domain_email");
     expect(signupRefusalLoginCode(BANNED)).toBe("signup_email_refused");
     expect(signupRefusalLoginCode(BLOCKED_DOMAIN)).toBe("signup_email_refused");
+    expect(signupRefusalLoginCode(`Error: ${NETWORK} (hook)`)).toBe("signup_network_blocked");
+    expect(signupRefusalLoginCode(`${BLOCKED_DOMAIN} `)).toBe("signup_email_refused");
     expect(signupRefusalLoginCode("access denied by the user")).toBeNull();
     expect(signupRefusalLoginCode(null)).toBeNull();
     expect(describeLoginError("signup_network_blocked")).toBe(NETWORK);

@@ -3,7 +3,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { randomInt, randomUUID } from "node:crypto";
 import * as jose from "jose";
 import { createClient } from "@supabase/supabase-js";
-import { mapAuthError } from "@/lib/auth-errors";
+import { mapAuthError, signupHookMessage } from "@/lib/auth-errors";
 import {
   adminClient,
   APP,
@@ -307,6 +307,40 @@ describe("network blocks on sign-ups", () => {
       expect(refused(hook(`${v6(2)}:4::1`))).toBe(true);
       await endBlock(again);
       expect(hook(`${v6(2)}:4::1`)).toEqual({});
+    });
+
+    it("answers only with messages the sign-up pages know", async () => {
+      // The pages show the hook's messages word for word (lib/auth-errors.ts);
+      // a migration rewording one would otherwise fall back to a generic error.
+      const domain = `netblock-${RUN}.example`;
+      const banned = `signup-netblock-banned-${RUN}@webhooks-test.local`;
+      const psql = (sql: string) =>
+        execFileSync("psql", [DB_URL!, "-At", "-v", "ON_ERROR_STOP=1", "-c", sql], {
+          encoding: "utf8",
+        });
+      psql(`insert into public.signup_blocked_domains (domain) values ('${domain}')`);
+      psql(
+        `insert into public.banned_emails (email_hash) values (public.moderation_email_hash('${banned}'))`
+      );
+      try {
+        const id = await block(`${v6(6)}::/48`, ["signups"]);
+        const answers = [
+          hook(`${v6(6)}::1`),
+          hook(undefined, `someone-${RUN}@mailhooks.cc`),
+          hook(undefined, `someone@${domain}`),
+          hook(undefined, banned),
+        ];
+        for (const answer of answers) {
+          const message = (answer.error as { message?: string } | undefined)?.message;
+          expect(signupHookMessage(message), message).toBe(message);
+        }
+        expect(await hits(id)).toEqual({ signups: 1 });
+      } finally {
+        psql(`delete from public.signup_blocked_domains where domain = '${domain}'`);
+        psql(
+          `delete from public.banned_emails where email_hash = public.moderation_email_hash('${banned}')`
+        );
+      }
     });
 
     it("lets a sign-up through rather than wait on a lock on the blocks", async () => {

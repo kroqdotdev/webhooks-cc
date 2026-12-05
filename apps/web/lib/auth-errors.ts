@@ -54,6 +54,8 @@ const SIGNUP_HOOK_MESSAGES: readonly string[] = [
 const BLOCKED_DOMAIN_SIGNUP_MESSAGE =
   /^Addresses at [a-z0-9][a-z0-9.-]{0,252} cannot be used for an account\. Sign up with another email address\.$/;
 
+const BLOCKED_DOMAIN_IN_TEXT = new RegExp(BLOCKED_DOMAIN_SIGNUP_MESSAGE.source.slice(1, -1));
+
 /** The hook's refusal, when `message` is one of its messages, or null. */
 export function signupHookMessage(message: unknown): string | null {
   if (typeof message !== "string") return null;
@@ -104,12 +106,19 @@ export function describeLoginError(param: string | null): string | null {
 /**
  * The login code for a sign-up GoTrue's hook refused during an OAuth sign-in
  * (it redirects with access_denied and the hook's message as
- * error_description), or null when the description is not one of the hook's.
+ * error_description), or null when the description holds none of the hook's
+ * messages. Matched anywhere in the description, in case GoTrue words around
+ * it: only a code comes out, and the page shows our own copy for it.
  */
 export function signupRefusalLoginCode(description: string | null): LoginErrorCode | null {
-  const refusal = signupHookMessage(description?.trim());
-  if (!refusal) return null;
-  if (refusal === SIGNUPS_BLOCKED_MESSAGE) return "signup_network_blocked";
-  if (refusal === CAPTURE_DOMAIN_SIGNUP_MESSAGE) return "capture_domain_email";
-  return "signup_email_refused";
+  if (!description) return null;
+  if (description.includes(SIGNUPS_BLOCKED_MESSAGE)) return "signup_network_blocked";
+  if (description.includes(CAPTURE_DOMAIN_SIGNUP_MESSAGE)) return "capture_domain_email";
+  if (
+    SIGNUP_HOOK_MESSAGES.some((message) => description.includes(message)) ||
+    BLOCKED_DOMAIN_IN_TEXT.test(description)
+  ) {
+    return "signup_email_refused";
+  }
+  return null;
 }
