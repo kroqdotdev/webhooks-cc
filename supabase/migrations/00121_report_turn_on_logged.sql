@@ -93,10 +93,13 @@ grant execute on function public.ops_turn_on_for_report(uuid, uuid, text) to ser
 -- created_at. created_at is its transaction's start, so a turn-on whose
 -- transaction began first but took the endpoint's lock after a turn-off
 -- was logged as earlier than the turn-off it undid. Every turn_off and
--- turn_on row is inserted while its transaction holds the endpoint's row
--- lock (ops_set_endpoint_disabled() updates or locks the row first), and
--- the id is drawn at the insert, so ids follow the order in which the
--- endpoint changed. Otherwise as in 00116.
+-- turn_on row the database functions write is inserted while their
+-- transaction holds the endpoint's row lock (ops_set_endpoint_disabled()
+-- updates or locks the row first), and the id is drawn at the insert, so
+-- ids follow the order in which the endpoint changed. The one row written
+-- apart is the turn_off a failed staff delete leaves (the web app logs it
+-- after the delete's mark is cleared), which a turn-on made in those few
+-- milliseconds would precede. Otherwise as in 00116.
 create or replace function public.ops_child_abuse_hold(
   p_user_id     uuid,
   p_endpoint_id uuid default null

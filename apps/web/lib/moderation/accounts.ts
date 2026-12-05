@@ -162,7 +162,8 @@ export async function accountModeration(userId: string): Promise<AccountModerati
       .from("moderation_actions")
       .select(LOG_COLUMNS)
       .eq("user_id", userId)
-      .order("created_at", { ascending: false })
+      // In the order things changed, as the endpoint page lists them.
+      .order("id", { ascending: false })
       .limit(50),
     admin.rpc("ops_auth_banned_until", { p_user_id: userId }),
     admin
