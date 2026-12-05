@@ -521,9 +521,11 @@ describe("timeouts", () => {
     expect(notices.length).toBeLessThanOrEqual(1);
     if (notices.length === 1)
       expect(notices[0].subject).toBe("Your webhooks.cc account works again");
-    // Announced once.
+    // Announced once: a later pass sends nothing more from here.
     await notifyEndedTimeouts();
-    expect(sent.filter((message) => message.to === address("timeout"))).toHaveLength(1);
+    expect(sent.filter((message) => message.to === address("timeout"))).toHaveLength(
+      notices.length
+    );
   });
 });
 
@@ -1742,15 +1744,26 @@ describe("statements about endpoints of an account restricted for child sexual a
       .single();
     if (error) throw error;
     reportIds.push(report.id);
-    await admin.rpc("ops_act_on_report", { p_report_id: report.id, p_action: "turn_off" });
+    const acted = await admin.rpc("ops_act_on_report", {
+      p_report_id: report.id,
+      p_action: "turn_off",
+    });
+    expect(acted.data).toMatchObject({ status: "ok" });
+    const { data: actedRow } = await admin
+      .from("abuse_reports")
+      .select("acted_at")
+      .eq("id", report.id)
+      .single();
+    expect(actedRow!.acted_at).not.toBeNull();
     const hold = async () =>
       (await admin.rpc("ops_child_abuse_hold", { p_user_id: owner })).data as boolean;
     expect(await hold()).toBe(true);
-    await admin.rpc("ops_set_endpoint_disabled", {
+    const on = await admin.rpc("ops_set_endpoint_disabled", {
       p_endpoint_id: endpoint.id,
       p_disabled: false,
       p_reason: "abuse",
     });
+    expect(on.data).toBe(true);
     const resolved = await admin.rpc("ops_resolve_endpoint_report", {
       p_report_id: report.id,
       p_staff_id: staff.id,
