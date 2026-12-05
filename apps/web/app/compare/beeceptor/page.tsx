@@ -3,6 +3,7 @@ import { createPageMetadata } from "@/lib/seo";
 import { JsonLd, breadcrumbSchema, faqSchema } from "@/lib/schemas";
 import { ComparisonTable } from "@/components/compare/comparison-table";
 import { ComparisonCTA } from "@/components/compare/comparison-cta";
+import { CompareUpdated } from "@/components/compare/compare-updated";
 import { Card } from "@/components/ui/card";
 
 const FAQ_ITEMS = [
@@ -53,11 +54,15 @@ const ROWS = [
   ],
   ["Request replay", "Yes, to any URL", "Not documented"],
   ["Inbound email capture", "Yes, {slug}@mailhooks.cc or your own domain", "No"],
-  ["Real-time SSE streaming", "Yes", "No"],
+  ["Live request stream over SSE (CLI, API)", "Yes", "No"],
   ["CORS proxy", "No", "Yes"],
   ["Open source", "Yes (AGPL + MIT)", "No"],
   ["Team collaboration", "From $12/seat/mo, pooled quota", "Team ($25/mo), unlimited members"],
-  ["Free tier features", "Every Pro feature", "3 rules, limited requests"],
+  [
+    "Free tier features",
+    "Every Pro feature but extra requests, reserved preview names, preview passwords",
+    "3 rules, limited requests",
+  ],
 ] as const;
 
 export const metadata = createPageMetadata({
@@ -90,10 +95,13 @@ export default function CompareBeeceptorPage() {
       <JsonLd data={faqSchema(FAQ_ITEMS)} />
 
       <article className="max-w-4xl mx-auto">
-        <p className="text-xs font-bold text-muted-foreground mb-3">
-          Comparison · Updated November 2026
-        </p>
-        <h1 className="text-4xl md:text-5xl font-bold mb-4">webhooks.cc vs Beeceptor</h1>
+        <CompareUpdated
+          path="/compare/beeceptor"
+          name="Beeceptor alternative: webhooks.cc vs Beeceptor"
+        />
+        <h1 className="text-4xl md:text-5xl font-bold mb-4">
+          Beeceptor alternative: webhooks.cc vs Beeceptor
+        </h1>
         <p className="text-lg text-muted-foreground mb-10">
           If you&apos;re looking for a Beeceptor alternative focused on webhook testing, webhooks.cc
           captures real payloads, replays them, and lets you assert on them in automated tests.

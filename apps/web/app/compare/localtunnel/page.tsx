@@ -3,6 +3,7 @@ import { createPageMetadata } from "@/lib/seo";
 import { JsonLd, breadcrumbSchema, faqSchema } from "@/lib/schemas";
 import { ComparisonTable } from "@/components/compare/comparison-table";
 import { ComparisonCTA } from "@/components/compare/comparison-cta";
+import { CompareUpdated } from "@/components/compare/compare-updated";
 import { Card } from "@/components/ui/card";
 import { PairLinks } from "@/components/compare/pair-links";
 
@@ -20,7 +21,7 @@ const FAQ_ITEMS = [
   {
     question: "What is the difference between webhooks.cc and LocalTunnel?",
     answer:
-      "LocalTunnel is a generic tunnel: it forwards traffic to localhost but does not capture, store, or inspect requests. webhooks.cc is a webhook testing platform: it captures every incoming request with headers, body, and metadata, stores them for inspection, and provides replay, SDK assertions, and MCP tooling, and its CLI shares a local site too. If you only need to forward traffic with no account, LocalTunnel works. If you need to see, search, and test what arrived, webhooks.cc is the better fit.",
+      "LocalTunnel is a generic tunnel: it forwards traffic to localhost but does not capture or store requests (lt --print-requests prints each one's method and path). webhooks.cc is a webhook testing platform: it captures every incoming request with headers, body, and metadata, stores them for inspection, and provides replay, SDK assertions, and MCP tooling, and its CLI shares a local site too. If you only need to forward traffic with no account, LocalTunnel works. If you need to see, search, and test what arrived, webhooks.cc is the better fit.",
   },
   {
     question: "Is LocalTunnel still maintained?",
@@ -55,7 +56,11 @@ const ROWS = [
     "Yes, the tunnel proxies the response",
   ],
   ["Webhook capture & history", "Yes, persistent, searchable", "No"],
-  ["Request inspection", "Yes, dashboard + CLI + SDK", "No"],
+  [
+    "Request inspection",
+    "Yes, dashboard + CLI + SDK",
+    "Method and path only (lt --print-requests)",
+  ],
   ["Mock responses", "Yes, rule-based per endpoint", "No"],
   ["Request replay", "Yes", "No"],
   ["Search & filtering", "Yes", "No"],
@@ -108,10 +113,13 @@ export default function CompareLocalTunnelPage() {
       <JsonLd data={faqSchema(FAQ_ITEMS)} />
 
       <article className="max-w-4xl mx-auto">
-        <p className="text-xs font-bold text-muted-foreground mb-3">
-          Comparison · Updated November 2026
-        </p>
-        <h1 className="text-4xl md:text-5xl font-bold mb-4">webhooks.cc vs LocalTunnel</h1>
+        <CompareUpdated
+          path="/compare/localtunnel"
+          name="LocalTunnel alternative: webhooks.cc vs LocalTunnel"
+        />
+        <h1 className="text-4xl md:text-5xl font-bold mb-4">
+          LocalTunnel alternative: webhooks.cc vs LocalTunnel
+        </h1>
         <p className="text-lg text-muted-foreground mb-10">
           If you need a LocalTunnel alternative with webhook inspection built in, webhooks.cc gives
           you a free public URL that forwards traffic to localhost, and also captures every request,
@@ -132,7 +140,7 @@ export default function CompareLocalTunnelPage() {
           className="mb-3"
         />
         <p className="text-sm text-muted-foreground mb-10">
-          LocalTunnel as described on its site, its GitHub README and npm in November 2026;
+          LocalTunnel as described on its site, its GitHub README and npm in December 2026;
           &quot;not documented&quot; means we did not find it there.
         </p>
 
@@ -209,7 +217,7 @@ export default function CompareLocalTunnelPage() {
             <ul className="list-disc list-inside text-muted-foreground space-y-1.5">
               <li>The simplest, fastest localhost tunnel with no signup</li>
               <li>Throwaway URLs for quick demos or pairing sessions</li>
-              <li>Zero-dependency, fully open-source MIT tunnel</li>
+              <li>A small, fully open-source MIT tunnel</li>
               <li>A quick share with no account and no session limit</li>
             </ul>
           </Card>

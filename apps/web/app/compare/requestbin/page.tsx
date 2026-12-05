@@ -3,15 +3,23 @@ import { createPageMetadata } from "@/lib/seo";
 import { JsonLd, breadcrumbSchema, faqSchema } from "@/lib/schemas";
 import { ComparisonTable } from "@/components/compare/comparison-table";
 import { ComparisonCTA } from "@/components/compare/comparison-cta";
+import { CompareUpdated } from "@/components/compare/compare-updated";
 import { InlineCode } from "@/components/ui/code";
 import { Card } from "@/components/ui/card";
 import { PairLinks } from "@/components/compare/pair-links";
+import { AlternativesTable } from "@/components/compare/alternatives-table";
+import { WEBHOOK_TESTER_ALTERNATIVES as ALT } from "@/lib/compare-alternatives";
 
 const FAQ_ITEMS = [
   {
     question: "What are the best RequestBin alternatives in 2026?",
     answer:
-      "webhooks.cc is a strong RequestBin alternative for developers who want focused webhook and email testing without workflow code. It offers webhook and email capture, replay, SDKs for CI assertions in TypeScript, Python and Go, a CLI tunnel, forwarding to Slack, Discord, Google Sheets, Zapier or Make, and an MCP server, all open source. Other alternatives include Webhook.site (browser-based inspection), Beeceptor (API mocking), and Hookdeck (production webhook infrastructure).",
+      "For webhook and email testing without workflow code, webhooks.cc: capture, replay, SDKs for CI assertions in TypeScript, Python and Go, a CLI tunnel, forwarding to Slack, Discord, Google Sheets, Zapier or Make, and an MCP server, all open source. For a quick URL without an account: Hookdeck Inspect (requests kept 3 days), Webhook.site (a free URL lasts a week and takes 50 requests) or PostBin (bins expire after 30 minutes). For API mocking: Beeceptor (50 requests a day per endpoint on its free plan). To run one yourself: webhook-tester (MIT) or Webhook.site's MIT edition.",
+  },
+  {
+    question: "Is requestbin.net the same as RequestBin?",
+    answer:
+      "No. requestbin.net is a separate service that describes itself as a platform for HTTP request bins and DNS testing. It is not part of Pipedream, and the shutdown on this page applies to Pipedream's RequestBin (requestbin.com, which redirects to Pipedream), not to requestbin.net.",
   },
   {
     question: "Is RequestBin shutting down?",
@@ -21,7 +29,7 @@ const FAQ_ITEMS = [
   {
     question: "Is RequestBin still available as a standalone tool?",
     answer:
-      "No. The original RequestBin was open source and self-hostable. It was acquired by Pipedream and became part of Pipedream's workflow platform, where requests are captured as workflow triggers, and that platform is now closing. Pipedream's focus has moved to Connect and MCP servers for its app integrations.",
+      "No. The original RequestBin was open source and self-hostable. requestbin.com now redirects to Pipedream, whose workflow platform captures requests as workflow triggers, and that platform is now closing. Pipedream's focus has moved to Connect and MCP servers for its app integrations.",
   },
   {
     question: "How do I move from RequestBin to webhooks.cc?",
@@ -64,18 +72,22 @@ const ROWS = [
     "Yes, remote (OAuth) or local",
     "For its app integrations, not bins",
   ],
-  ["Request replay", "Yes, to any URL", "No (re-trigger workflow)"],
+  ["Request replay", "Yes, to any URL", "Into the workflow, not to a URL"],
   ["Workflow automation", "No code steps", "Yes, core feature"],
   ["Third-party integrations", "Slack, Discord, Google Sheets, Zapier, Make", "Yes, 3,000+ apps"],
   ["Open source", "Yes (AGPL + MIT)", "No"],
-  ["Team collaboration", "From $12/seat/mo, pooled quota", "All plans, free unlimited members"],
-  ["Free tier features", "Every Pro feature", "Development only, daily credit cap"],
+  ["Team collaboration", "From $12/seat/mo, pooled quota", "Not open to new users"],
+  [
+    "Free tier features",
+    "Every Pro feature but extra requests, reserved preview names, preview passwords",
+    "Not open to new users",
+  ],
 ] as const;
 
 export const metadata = createPageMetadata({
-  title: "RequestBin Is Shutting Down: Open-Source Alternative",
+  title: "RequestBin Alternative: Pipedream's RequestBin Shuts Down",
   description:
-    "requestbin.com now redirects to Pipedream, and Pipedream Workflows, RequestBin's home, shuts down March 31, 2027. A free, open-source place to capture and replay webhooks instead.",
+    "Pipedream's RequestBin shuts down with Pipedream Workflows on 31 March 2027. A free, open-source alternative to capture, inspect and replay webhooks and email.",
   path: "/compare/requestbin",
   keywords: [
     "requestbin",
@@ -105,20 +117,36 @@ export default function CompareRequestBinPage() {
       <JsonLd data={faqSchema(FAQ_ITEMS)} />
 
       <article className="max-w-4xl mx-auto">
-        <p className="text-xs font-bold text-muted-foreground mb-3">
-          Comparison · Updated December 2026
-        </p>
+        <CompareUpdated
+          path="/compare/requestbin"
+          name="RequestBin alternative: Pipedream's RequestBin shuts down on 31 March 2027"
+        />
         <h1 className="text-4xl md:text-5xl font-bold mb-4">
-          RequestBin is shutting down: webhooks.cc vs RequestBin (Pipedream)
+          RequestBin alternative: Pipedream&apos;s RequestBin shuts down on 31 March 2027
         </h1>
         <p className="text-lg text-muted-foreground mb-10">
-          requestbin.com now redirects to Pipedream. RequestBin became part of Pipedream&apos;s
-          workflow platform, and Pipedream Workflows takes no new signups and shuts down on March
-          31, 2027, with its data deleted by April 30, 2027. webhooks.cc picks up where the original
-          RequestBin left off: a free, open-source tool for capturing, inspecting, replaying, and
-          testing webhooks and email, with a CLI, SDKs for TypeScript, Python and Go, and an MCP
-          server.
+          requestbin.com now redirects to Pipedream, whose workflow platform, Pipedream Workflows,
+          takes no new signups and shuts down on March 31, 2027, with its data deleted by April 30,
+          2027. webhooks.cc picks up where the original RequestBin left off: a free, open-source
+          tool for capturing, inspecting, replaying, and testing webhooks and email, with a CLI,
+          SDKs for TypeScript, Python and Go, and an MCP server. (requestbin.net is a different
+          service, not part of Pipedream; this shutdown is not about it.)
         </p>
+
+        {/* The plural search: the other tools at a glance */}
+        <h2 className="text-2xl font-bold mb-4">RequestBin alternatives at a glance</h2>
+        <AlternativesTable
+          alternatives={[
+            ALT.webhooksCc,
+            ALT.hookdeckInspect,
+            ALT.webhookSite,
+            ALT.beeceptor,
+            ALT.postBin,
+            ALT.requestBinNet,
+            ALT.webhookTester,
+          ]}
+          className="mb-10"
+        />
 
         {/* Feature table */}
         <h2 className="text-2xl font-bold mb-4">Feature comparison</h2>

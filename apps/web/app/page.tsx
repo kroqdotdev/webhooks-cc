@@ -25,10 +25,13 @@ import { IS_IT_FREE_FAQ, TEAM_QUOTA_FAQ } from "@/lib/pricing-faq";
 import { LandingDashboard } from "@/components/landing/landing-dashboard";
 import { ProviderStrip } from "@/components/landing/provider-strip";
 import { createPageMetadata } from "@/lib/seo";
+import { TEMPLATE_PROVIDER_COUNT } from "@/lib/provider-count";
+import { TOOLS, toolPath } from "@/lib/tools/catalog";
 import { mailhooksUrl } from "@/lib/mailhooks-seo";
 import {
   JsonLd,
   softwareApplicationSchema,
+  websiteSchema,
   faqSchema,
   howToSchema,
   type FAQItem,
@@ -149,7 +152,45 @@ async function getSiteStats(): Promise<SiteStats | null> {
   }
 }
 
+// The guides the home page links to: the walkthroughs people search for.
+const LANDING_GUIDES = [
+  {
+    href: "/docs/guides/test-stripe-webhooks",
+    title: "Test Stripe webhooks locally",
+    summary: "Signed checkout and invoice events on localhost and in CI.",
+  },
+  {
+    href: "/docs/guides/test-github-webhooks",
+    title: "Test GitHub webhooks",
+    summary: "Signed push, pull request and ping events for your handler.",
+  },
+  {
+    href: "/docs/guides/test-shopify-webhooks",
+    title: "Test Shopify webhooks",
+    summary: "Signed order and product events without a Shopify admin.",
+  },
+  {
+    href: "/docs/guides/test-webhooks-locally",
+    title: "Test webhooks on localhost",
+    summary: "Capture, forward, replay and debug without deploying.",
+  },
+  {
+    href: "/docs/guides/verify-webhook-signatures",
+    title: "Verify webhook signatures",
+    summary: "HMAC-SHA256, Ed25519 and RSA checks, provider by provider.",
+  },
+  {
+    href: "/docs/guides/test-signup-emails-playwright",
+    title: "Playwright email testing",
+    summary: "Signup, magic link and password reset emails in end-to-end tests.",
+  },
+] as const;
+
 const LANDING_FAQ: FAQItem[] = [
+  {
+    question: "What is a webhook tester?",
+    answer: `A webhook tester gives you a URL that records every HTTP request sent to it, so you can see exactly what a service such as Stripe or GitHub sends: the method, headers, body and query string. webhooks.cc is a free webhook tester that also captures email, forwards requests to localhost with the whk CLI, sends signed test webhooks for ${TEMPLATE_PROVIDER_COUNT} providers, and lets tests and coding agents wait for a request through its SDKs and MCP server.`,
+  },
   {
     question: "Do I need an account to test webhooks?",
     answer:
@@ -182,8 +223,7 @@ const LANDING_FAQ: FAQItem[] = [
   },
   {
     question: "Can I send signed Stripe, GitHub, Shopify, and Twilio webhooks?",
-    answer:
-      "Yes. Use the Send button in the dashboard and select a provider template. webhooks.cc generates realistic payloads and signature headers for 34 providers so you can test your verification code end-to-end.",
+    answer: `Yes. Use the Send button in the dashboard and select a provider template. webhooks.cc generates realistic payloads and signature headers for ${TEMPLATE_PROVIDER_COUNT} providers so you can test your verification code end-to-end.`,
   },
   {
     question: "How do I inspect webhook payloads?",
@@ -221,6 +261,7 @@ export default async function Home() {
   return (
     // group/landing: sections that only make sense to a guest hide once the signed-in band shows.
     <main className="group/landing min-h-screen">
+      <JsonLd data={websiteSchema()} />
       <JsonLd data={softwareApplicationSchema()} />
       <JsonLd data={faqSchema(LANDING_FAQ)} />
       <JsonLd
@@ -274,7 +315,8 @@ export default async function Home() {
             The fastest way to <span className="text-primary">test webhooks</span>
           </h1>
           <p className="hidden md:block group-has-[[data-landing-signed-in]]/landing:hidden! text-base text-muted-foreground mt-2">
-            Get a free webhook URL below and point any service at it. No signup, no credit card.{" "}
+            webhooks.cc is a free webhook tester: point any service at the URL below and watch each
+            request arrive. No signup, no credit card.{" "}
             <Link
               href="/login?mode=sign-up"
               className="font-bold text-foreground hover:text-primary"
@@ -393,7 +435,7 @@ export default async function Home() {
       {/* How it works */}
       <section className="py-20 px-4 bg-muted">
         <div className="max-w-6xl mx-auto">
-          <h2 className="text-3xl md:text-4xl font-bold mb-12">How it works</h2>
+          <h2 className="text-3xl md:text-4xl font-bold mb-12">How the webhook tester works</h2>
           <div className="grid md:grid-cols-3 gap-8">
             {[
               {
@@ -748,6 +790,51 @@ export default async function Home() {
         </div>
       </section>
 
+      {/* Guides and free tools: the pages people search for by name */}
+      <section className="py-20 px-4">
+        <div className="max-w-6xl mx-auto grid gap-12 lg:grid-cols-[3fr_2fr]">
+          <div>
+            <h2 className="text-3xl md:text-4xl font-bold mb-4">Guides</h2>
+            <p className="text-lg text-muted-foreground mb-8 max-w-2xl">
+              Step-by-step walkthroughs with code you can run.
+            </p>
+            <ul className="grid sm:grid-cols-2 gap-x-8 border-t">
+              {LANDING_GUIDES.map((guide) => (
+                <li key={guide.href} className="border-b">
+                  <Link href={guide.href} className="group block py-4">
+                    <span className="font-bold group-hover:text-primary transition-colors">
+                      {guide.title}
+                    </span>
+                    <span className="block text-sm text-muted-foreground mt-1">
+                      {guide.summary}
+                    </span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </div>
+          <div>
+            <h2 className="text-3xl md:text-4xl font-bold mb-4">Free tools</h2>
+            <p className="text-lg text-muted-foreground mb-8">
+              They run in your browser, and nothing you paste reaches our servers.
+            </p>
+            <ul className="border-t">
+              {TOOLS.map((tool) => (
+                <li key={tool.slug} className="border-b">
+                  {/* A full page load: each tool needs its own address's CSP (lib/tools/csp.ts). */}
+                  <a href={toolPath(tool.slug)} className="group block py-4">
+                    <span className="font-bold group-hover:text-primary transition-colors">
+                      {tool.name}
+                    </span>
+                    <span className="block text-sm text-muted-foreground mt-1">{tool.summary}</span>
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      </section>
+
       {/* FAQ */}
       <section id="faq" className="py-20 px-4 scroll-mt-20">
         <div className="max-w-3xl mx-auto">
@@ -864,6 +951,16 @@ export default async function Home() {
                     Free tools
                   </Link>
                 </li>
+                {TOOLS.map((tool) => (
+                  <li key={tool.slug}>
+                    <a
+                      href={toolPath(tool.slug)}
+                      className="inline-block py-1.5 text-muted-foreground hover:text-foreground"
+                    >
+                      {tool.name}
+                    </a>
+                  </li>
+                ))}
                 <li>
                   <Link
                     href="/login"

@@ -14,7 +14,8 @@ import { rehypeExtractHeadings } from "@/lib/rehype-extract-headings";
 import { TableOfContents, type TocItem } from "@/components/docs/toc";
 import { MovedAnchors } from "@/components/docs/moved-anchors";
 import { MOVED_ANCHORS } from "@/lib/docs-moved-anchors";
-import { JsonLd, faqSchema, howToSchema } from "@/lib/schemas";
+import { JsonLd, faqSchema, howToSchema, webPageSchema } from "@/lib/schemas";
+import { UpdatedDate } from "@/components/content/updated-date";
 import { extractFaqItems, extractHowToSteps } from "@/lib/mdx-schema-extract";
 import type { Metadata } from "next";
 
@@ -94,10 +95,12 @@ export async function DocPage({ params }: DocPageProps) {
 
   // Build JSON-LD from frontmatter schema field
   let schemaData: Record<string, unknown> | null = null;
+  // A how-to page can carry an FAQ too; its questions get their own node.
+  const faqItems = extractFaqItems(content);
+  const extraFaqData = fm.schema === "howto" && faqItems.length > 0 ? faqSchema(faqItems) : null;
   if (fm.schema === "faq") {
-    const items = extractFaqItems(content);
-    if (items.length > 0) {
-      schemaData = faqSchema(items);
+    if (faqItems.length > 0) {
+      schemaData = faqSchema(faqItems);
     }
   } else if (fm.schema === "howto") {
     const steps = extractHowToSteps(content);
@@ -121,19 +124,25 @@ export async function DocPage({ params }: DocPageProps) {
       }
     >
       {schemaData && <JsonLd data={schemaData} />}
+      {extraFaqData && <JsonLd data={extraFaqData} />}
+      {/* A page whose canonical is another page (a duplicate of a guide) leaves
+          the article node to that page, so the markup never names two URLs. */}
+      {fm.lastUpdated && !fm.canonical && (
+        <JsonLd
+          data={webPageSchema({
+            path: href,
+            name: fm.title,
+            description: fm.description,
+            dateModified: fm.lastUpdated,
+            type: "TechArticle",
+          })}
+        />
+      )}
       {MOVED_ANCHORS[slugPath] && <MovedAnchors anchors={MOVED_ANCHORS[slugPath]} />}
       <article className="max-w-3xl flex-1 min-w-0">
         <h1 className="text-3xl md:text-4xl font-bold mb-4">{fm.title}</h1>
         <p className="text-lg text-muted-foreground mb-2">{fm.description}</p>
-        {fm.lastUpdated && (
-          <p className="text-xs text-muted-foreground mb-10">
-            Updated{" "}
-            {new Date(fm.lastUpdated).toLocaleDateString("en-US", {
-              month: "short",
-              year: "numeric",
-            })}
-          </p>
-        )}
+        {fm.lastUpdated && <UpdatedDate date={fm.lastUpdated} className="font-normal mb-10" />}
         {!fm.lastUpdated && <div className="mb-6" />}
         <div className="docs-content">{mdxContent}</div>
         <PrevNextNav prev={prev} next={next} />

@@ -7,12 +7,11 @@ import type { FAQItem } from "@/lib/schemas";
  * PairComparisonPage with one entry from here.
  *
  * Every fact about another product comes from that vendor's own site, read on
- * the day in PAIR_FACTS_CHECKED. Leave out what cannot be checked there.
+ * the day in COMPARE_UPDATED (lib/seo.ts), which the pages print as the day
+ * the facts were checked. Leave out what cannot be checked there.
  * Titles lead with "X vs Y" so a pair page never competes with the
  * /compare/<tool> page of either tool, which targets "<tool> alternative".
  */
-export const PAIR_FACTS_CHECKED = "November 2026";
-
 export interface ComparePairTool {
   /** The name as the tool writes it. */
   name: string;
@@ -39,7 +38,16 @@ export interface ComparePair {
   rows: readonly (readonly [string, string, string])[];
   /** Where the rows were read, shown under the table. */
   sources: string;
-  /** Where webhooks.cc fits, one paragraph each. */
+  /**
+   * "Using <a> and <b> together", one paragraph each, for pairs people combine
+   * rather than choose between. Shown before the fit section.
+   */
+  together?: readonly string[];
+  /**
+   * Where webhooks.cc fits, one paragraph each. `{providers}` stands for the
+   * number of providers the SDK signs test webhooks for, filled in by the page
+   * (this module stays free of the SDK, which client code would then carry).
+   */
   fit: readonly string[];
   /**
    * Links under the fit section: our own comparisons, labelled "X alternative"
@@ -145,12 +153,12 @@ export const COMPARE_PAIRS: readonly ComparePair[] = [
       ],
       ["Protocols", "HTTP, TCP, and TLS on Pay-as-you-go", "HTTP requests"],
       ["Team members", "3 included on Pay-as-you-go, then $5 per user", "Unlimited on Team and up"],
-      ["MCP server", "Yes", "Yes: local, through the CLI, read-only to begin with"],
+      ["MCP server", "Yes", "Yes: hosted, read only by default"],
     ],
     sources:
       "ngrok as listed on ngrok.com/pricing and in its docs, Hookdeck as listed on hookdeck.com/pricing and in its docs",
     fit: [
-      "webhooks.cc is built for the part both tools treat as a side job: testing. An endpoint captures every webhook and keeps it (7 days on Free, 31 on Pro), whether or not anything runs on your machine. whk tunnel forwards each one to localhost, and whk tunnel --live makes the sender wait for your local app's answer, the way a tunnel does.",
+      "webhooks.cc is built for the part both tools treat as a side job: testing. An endpoint captures every webhook and keeps it (7 days on Free, 31 on Pro), whether or not anything runs on your machine. whk tunnel <port> --endpoint <slug> forwards each one to localhost, and --live makes the sender wait for your local app's answer, the way a tunnel does.",
       "The SDKs for TypeScript, Python and Go wait for a webhook and assert on it in CI, and whk share puts a local site at a public link. It is not a production gateway like Hookdeck, and it has no TCP tunnels like ngrok.",
     ],
     fitLinks: [
@@ -173,7 +181,7 @@ export const COMPARE_PAIRS: readonly ComparePair[] = [
       {
         question: "Which has the larger free plan for webhooks?",
         answer:
-          "ngrok's free plan allows 20,000 HTTP requests and 1 GB of data a month on up to 3 endpoints, and keeps traffic in its inspector for 24 hours. Hookdeck's Developer plan allows 10,000 events a month and keeps them for 3 days. Both are for one user. Figures from each pricing page in November 2026.",
+          "ngrok's free plan allows 20,000 HTTP requests and 1 GB of data a month on up to 3 endpoints, and keeps traffic in its inspector for 24 hours. Hookdeck's Developer plan allows 10,000 events a month and keeps them for 3 days. Both are for one user. Figures from each pricing page in December 2026.",
       },
       {
         question: "What happens to a webhook sent while my laptop is closed?",
@@ -236,7 +244,7 @@ export const COMPARE_PAIRS: readonly ComparePair[] = [
       [
         "Request history",
         "Traffic Inspector: 24 hours on Free, 72 hours on paid plans",
-        "50 requests on a free URL; 1,000 to 100,000 per URL on paid plans",
+        "Free URL disabled after 50 requests; paid plans keep the last 1,000 to 100,000 per URL",
       ],
       [
         "Free plan",
@@ -255,10 +263,14 @@ export const COMPARE_PAIRS: readonly ComparePair[] = [
       ["Team members", "3 included on Pay-as-you-go, then $5 per user", "Enterprise, 10 included"],
     ],
     sources:
-      "ngrok as listed on ngrok.com/pricing and in its docs, Webhook.site as listed on webhook.site/pricing and docs.webhook.site",
+      "ngrok as listed on ngrok.com/pricing and in its docs (the free plan's interstitial page: ngrok.com/docs/pricing-limits/free-plan-limits), Webhook.site as listed on webhook.site/pricing and docs.webhook.site",
     fit: [
-      "webhooks.cc does both halves in one tool. An endpoint is a hosted URL like Webhook.site's: it captures every request, and email at its own address, and keeps them with no tunnel running. whk tunnel then forwards them to localhost the way ngrok would, whk tunnel --live returns your app's answer to the sender, and whk share puts a local site at a public link.",
-      "On top of that it has SDKs that wait for a webhook and assert on it in CI, signature checks for more than 30 providers, and an MCP server. The free plan takes 50 requests a day and keeps them for 7 days.",
+      "webhooks.cc does both halves in one tool. An endpoint is a hosted URL like Webhook.site's: it captures every request, and email at its own address, and keeps them with no tunnel running. whk tunnel <port> --endpoint <slug> then forwards them to localhost the way ngrok would, --live returns your app's answer to the sender, and whk share puts a local site at a public link.",
+      "On top of that it has SDKs that wait for a webhook and assert on it in CI, signed test webhooks and signature checks for {providers} providers, and an MCP server. The free plan takes 50 requests a day and keeps them for 7 days.",
+    ],
+    together: [
+      "The two are often used in sequence rather than instead of each other. First point the provider at a Webhook.site URL and send a test event, so you can read the exact headers and body before writing a handler. Then build the handler against that saved payload, and once it runs, switch the provider's webhook URL to an ngrok tunnel so real deliveries reach your local server and the sender gets your app's response.",
+      "The cost of that split is the URL change in between, and two histories to look through: what Webhook.site captured and what ngrok's inspector saw.",
     ],
     fitLinks: [
       { label: "ngrok alternative", href: "/compare/ngrok" },
@@ -283,9 +295,19 @@ export const COMPARE_PAIRS: readonly ComparePair[] = [
           "Webhook.site gives you a URL without signing up; that URL expires after 1 week and takes 50 requests. ngrok's free plan is an account plan: the assigned domain is tied to your account.",
       },
       {
+        question: "Does ngrok's free-plan warning page get in the way of webhooks?",
+        answer:
+          "No. ngrok shows an interstitial warning page in front of browser traffic on its free plan, to deter phishing, but only for GET requests that send a browser User-Agent. Its docs say webhooks, curl and other non-browser clients do not see it, and neither do WebSocket connections or requests with a non-standard User-Agent. A browser opening the URL, or a fetch call from browser JavaScript, does, unless it sends the ngrok-skip-browser-warning header; any paid plan removes the page.",
+      },
+      {
+        question: "Can I use ngrok and Webhook.site together?",
+        answer:
+          "Yes, and many people do: capture the provider's payload on a Webhook.site URL first, build the handler against it, then point the provider at an ngrok tunnel so real deliveries reach your local server. webhooks.cc does both on one URL: the endpoint keeps every request, and whk tunnel --endpoint <slug> forwards the same requests to localhost, so the provider's URL never changes.",
+      },
+      {
         question: "Which keeps webhook history longer?",
         answer:
-          "ngrok's Traffic Inspector keeps traffic for 24 hours on the free plan and 72 hours on Hobbyist and Pay-as-you-go (metadata by default; bodies only with Full Capture turned on). Webhook.site keeps the most recent requests per URL: 50 on a free URL, and 1,000, 10,000 or 100,000 on Basic, Pro and Enterprise. Figures from each site in November 2026.",
+          "ngrok's Traffic Inspector keeps traffic for 24 hours on the free plan and 72 hours on Hobbyist and Pay-as-you-go (metadata by default; bodies only with Full Capture turned on). A free Webhook.site URL takes 50 requests, then stops accepting more, and expires after 1 week; paid plans accept unlimited requests and keep the most recent 1,000, 10,000 or 100,000 per URL on Basic, Pro and Enterprise. Figures from each site in December 2026.",
       },
     ],
   },
@@ -341,7 +363,7 @@ export const COMPARE_PAIRS: readonly ComparePair[] = [
       [
         "Request history",
         "3 days on Developer, 7 on Team, 30 on Growth",
-        "50 requests on a free URL; 1,000 to 100,000 per URL on paid plans",
+        "Free URL disabled after 50 requests; paid plans keep the last 1,000 to 100,000 per URL",
       ],
       [
         "Free plan",
@@ -382,7 +404,7 @@ export const COMPARE_PAIRS: readonly ComparePair[] = [
       {
         question: "Which is cheaper, Hookdeck or Webhook.site?",
         answer:
-          "For one person inspecting requests, Webhook.site: Basic is $9 a month for one URL with unlimited requests, and Pro is $19 for 50 URLs. Hookdeck's paid plans start at $39 a month and are metered by events, and its free Developer plan covers 10,000 events a month. Prices from each pricing page in November 2026.",
+          "For one person inspecting requests, Webhook.site: Basic is $9 a month for one URL with unlimited requests, and Pro is $19 for 50 URLs. Hookdeck's paid plans start at $39 a month and are metered by events, and its free Developer plan covers 10,000 events a month. Prices from each pricing page in December 2026.",
       },
       {
         question: "Can Hookdeck or Webhook.site forward webhooks to localhost?",
@@ -411,7 +433,7 @@ export const COMPARE_PAIRS: readonly ComparePair[] = [
       compareHref: "/compare/ngrok",
       about:
         NGROK_ABOUT +
-        " On the free plan, browsers see an interstitial page first, once every 7 days per domain; API clients and webhook senders never do.",
+        " On the free plan, browsers see an interstitial page first, once every 7 days per domain; webhook senders, curl and other non-browser clients never do.",
       pick: [
         "The address should stay the same after a restart",
         "You want to inspect and replay the requests that came through",
@@ -458,7 +480,7 @@ export const COMPARE_PAIRS: readonly ComparePair[] = [
     sources:
       "ngrok as listed on ngrok.com/pricing and in its docs, LocalTunnel as described on its site, its GitHub README and npm",
     fit: [
-      "For webhooks, the weak spot of any tunnel is that the provider needs a URL that keeps working. A webhooks.cc endpoint has a fixed URL that captures every request and keeps it, and whk tunnel forwards each one to localhost when you are there to receive it, so nothing is lost while the tunnel is down.",
+      "For webhooks, the weak spot of any tunnel is that the provider needs a URL that keeps working. A webhooks.cc endpoint has a fixed URL that captures every request and keeps it, and whk tunnel --endpoint <slug> forwards each one to localhost when you are there to receive it, so nothing is lost while the tunnel is down.",
       "For showing a local site, whk share is included in every plan: a random name ending in -free for 2 hours at a time on Free, and reserved names with passwords on Pro at $8 a month. It serves web pages only, with no TCP.",
     ],
     fitLinks: [
@@ -475,7 +497,7 @@ export const COMPARE_PAIRS: readonly ComparePair[] = [
       {
         question: "Is LocalTunnel still maintained?",
         answer:
-          "The latest release on npm is 2.0.2, from September 2021. The GitHub repository's most recent commit, a README update, is from August 2025. Checked in November 2026.",
+          "The latest release on npm is 2.0.2, from September 2021. The GitHub repository's most recent commit, a README update, is from August 2025. Checked in December 2026.",
       },
       {
         question: "Which is better for webhooks, ngrok or LocalTunnel?",
@@ -574,7 +596,7 @@ export const COMPARE_PAIRS: readonly ComparePair[] = [
     sources:
       "ngrok as listed on ngrok.com/pricing and in its docs, Cloudflare Tunnel as described on developers.cloudflare.com/tunnel",
     fit: [
-      "Neither tunnel is a place where webhooks wait for you. A webhooks.cc endpoint has a fixed URL that captures every webhook and keeps it (7 days on Free, 31 on Pro), and whk tunnel forwards each one to localhost; with --live the sender gets your local app's answer, as it would through a tunnel.",
+      "Neither tunnel is a place where webhooks wait for you. A webhooks.cc endpoint has a fixed URL that captures every webhook and keeps it (7 days on Free, 31 on Pro), and whk tunnel --endpoint <slug> forwards each one to localhost; with --live the sender gets your local app's answer, as it would through a tunnel.",
       "For a quick link to a local site, whk share needs no domain: a random name ending in -free for 2 hours at a time on Free, and reserved names with passwords on Pro at $8 a month. It serves web pages only. For TCP, SSH, or a service that should stay up on your own domain, ngrok and Cloudflare Tunnel are the right tools.",
     ],
     fitLinks: [
@@ -619,7 +641,7 @@ export const COMPARE_PAIRS: readonly ComparePair[] = [
       "request bin comparison",
     ],
     intro:
-      "Webhook.site and RequestBin are the two names people know for a URL that shows what hits it. Only one is still a product you can sign up for. requestbin.com redirects to pipedream.com, and Pipedream is shutting down Workflows, the product that RequestBin became part of, on March 31, 2027.",
+      "Webhook.site and RequestBin are the two names people know for a URL that shows what hits it. Only one is still a product you can sign up for. requestbin.com redirects to pipedream.com, and Pipedream is shutting down Workflows, whose HTTP triggers take requests on a URL, on March 31, 2027.",
     a: {
       name: "Webhook.site",
       compareHref: "/compare/webhook-site",
@@ -635,14 +657,14 @@ export const COMPARE_PAIRS: readonly ComparePair[] = [
       name: "RequestBin",
       compareHref: "/compare/requestbin",
       about:
-        "RequestBin became part of Pipedream, where an HTTP trigger gives a workflow a URL that takes any request. Pipedream has put Workflows in maintenance mode: existing workflows keep running through March 31, 2027, signups and subscriptions are closed, and all Workflows data is to be deleted by April 30, 2027. Pipedream offers an export tool that downloads the structure of your workflows as JSON.",
+        "requestbin.com now redirects to Pipedream, where an HTTP trigger gives a workflow a URL that takes any request. Pipedream has put Workflows in maintenance mode: existing workflows keep running through March 31, 2027, signups and subscriptions are closed, and all Workflows data is to be deleted by April 30, 2027. Pipedream offers an export tool that downloads the structure of your workflows as JSON.",
       pick: [
         "You already run Pipedream workflows and need them until March 2027",
         "You are exporting those workflows before they are deleted",
       ],
     },
     rows: [
-      ["Status", "Active", "Part of Pipedream Workflows, which shuts down on March 31, 2027"],
+      ["Status", "Active", "Redirects to Pipedream, whose Workflows shut down on March 31, 2027"],
       ["New signups", "Open; a free URL needs none", "Closed"],
       [
         "What you get",
@@ -806,7 +828,7 @@ export const COMPARE_PAIRS: readonly ComparePair[] = [
       {
         question: "Mailtrap vs Mailosaur: which is cheaper?",
         answer:
-          "Mailtrap starts lower: Email Sandbox has a free plan of 50 test emails a month and paid plans from $17 a month for 500. Mailosaur has no free plan; Personal is from $20 a month billed annually and allows 500 emails a day. Per email, Mailosaur's plans carry far more volume. Prices from each pricing page in November 2026.",
+          "Mailtrap starts lower: Email Sandbox has a free plan of 50 test emails a month and paid plans from $17 a month for 500. Mailosaur has no free plan; Personal is from $20 a month billed annually and allows 500 emails a day. Per email, Mailosaur's plans carry far more volume. Prices from each pricing page in December 2026.",
       },
       {
         question: "Does Mailosaur have a free plan?",

@@ -9,7 +9,7 @@ import type { FAQItem } from "@/lib/schemas";
 export const IS_IT_FREE_FAQ: FAQItem = {
   question: "Is webhooks.cc free?",
   answer:
-    "Yes. The free plan gives you 50 requests per day, 7-day retention, unlimited endpoints, and full CLI, SDK, and MCP access, with every Pro feature except buying extra requests. Pro ($8/month) raises the limit to 100,000 requests per month with 31-day retention. Business ($29/month or $290/year) gives 250,000 requests a month, 90-day retention, 2,000 parsed attachment pages a month, up to 50 layouts per endpoint, a custom inbound domain and file drops to SFTP, FTP or S3. Teams are billed separately, from 2 seats: Teams at $12/seat/mo, or Team Business at $35/seat/mo ($350/seat/yr) with Business's limits per seat.",
+    "Yes. The free plan gives you 50 requests per day, 7-day retention, unlimited endpoints, and full CLI, SDK, and MCP access, with every Pro feature except buying extra requests, reserved preview names and passwords on previews. Pro ($8/month) raises the limit to 100,000 requests per month with 31-day retention. Business ($29/month or $290/year) gives 250,000 requests a month, 90-day retention, 2,000 parsed attachment pages a month, up to 50 layouts per endpoint, a custom inbound domain and file drops to SFTP, FTP or S3. Teams are billed separately, from 2 seats: Teams at $12/seat/mo, or Team Business at $35/seat/mo ($350/seat/yr) with Business's limits per seat.",
 };
 
 export const TEAM_QUOTA_FAQ: FAQItem = {

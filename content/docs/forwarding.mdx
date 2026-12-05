@@ -1,6 +1,6 @@
 ---
 title: "Forwarding"
-description: "Send what an endpoint captures to your servers and chat channels: each destination with its own conditions, format (as received, signed JSON, your own JSON or a chat message), timing and log. Retried, logged and timed."
+description: "Send what an endpoint captures to your servers and chat channels, each destination with its own conditions, format, timing and log, retried when it fails."
 section: dashboard
 order: 5
 lastUpdated: 2026-10-29
@@ -21,8 +21,8 @@ keywords:
     "email parser to webhook",
   ]
 seo:
-  ogTitle: "Forwarding: Route Webhooks and Emails to Your Servers, Slack or Discord"
-  ogDescription: "Send captures to several destinations, each with its own conditions and format: relayed as received, signed JSON, a JSON body you shape with placeholders, or a chat message. Retried, logged, and timed."
+  ogTitle: "Webhook Forwarding to Your Servers, Slack and Discord"
+  ogDescription: "Send captures to several destinations, each with its own conditions and format: as received, signed JSON, your own JSON or a chat message. Retried and logged."
 ---
 
 Forwarding sends what an endpoint captures on to URLs of yours: your servers, Slack or Discord channels, or a no-code tool such as Zapier, Make or n8n (see [Zapier and Make](/docs/zapier-make)). An endpoint can send to up to 10 **destinations**, and each one decides for itself:
@@ -53,7 +53,7 @@ whk share 3000
 
 It prints a `https://<name>.sharehooks.cc` link that reaches `localhost:3000` (see [Share localhost](/docs/share)). Use the link plus your handler's path, such as `https://<name>.sharehooks.cc/hooks/stripe`, as the destination URL, then send a request to the endpoint: the delivery appears in **Deliveries** with the status your server answered and its timing. Without a handler yet, any dev server that answers 200 will do.
 
-To post what an endpoint captures to localhost without making a destination at all, run [`whk tunnel 3000`](/docs/cli/tunnel): it forwards every request and email from your terminal, so nothing needs to be public, but those are not deliveries and are not logged as such.
+To post what an endpoint captures to localhost without making a destination at all, run [`whk tunnel 3000 --endpoint <slug>`](/docs/cli/tunnel): it forwards every request and email from your terminal, so nothing needs to be public, but those are not deliveries and are not logged as such.
 
 ## Formats
 
@@ -513,7 +513,7 @@ console.log(res.status); // 204
 
 `verifyForwardedEmail` accepts these requests like real deliveries: the body is the same JSON and the timestamp is the current time. Two differences: the `webhook-id` is random rather than `msg_` followed by the email's id, and nothing is retried. Pass `endpoint` so `data.endpoint.name` is filled in (without it the slug is read from the address and the name is `null`), and `includeExtracts: false` to leave out `codes` and `links` the way forwarding does when the endpoint turned them off.
 
-For a handler written for a mail provider, `client.emails.toInbound(email, "postmark")` builds the email in that provider's shape (`sendgrid`, `mailgun` with your signing key, `cloudmailin`) to post with its `contentType`. `whk tunnel <port>` posts every email the endpoint receives to your machine as this JSON, or in a provider's shape with `--email-format`, while you click through a signup by hand.
+For a handler written for a mail provider, `client.emails.toInbound(email, "postmark")` builds the email in that provider's shape (`sendgrid`, `mailgun` with your signing key, `cloudmailin`) to post with its `contentType`. `whk tunnel <port> --endpoint <slug>` posts every email the endpoint receives to your machine as this JSON, or in a provider's shape with `--email-format`, while you click through a signup by hand.
 
 To test the deployed handler through webhooks.cc instead, use **Send test delivery**, or `client.destinations.test()`.
 

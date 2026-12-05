@@ -341,7 +341,7 @@ Take the first option that fits.
    The one exception is a task that sends to a handler on this machine
    (\`send_to\`, \`replay_request\`, \`targetUrl\`) or shares a local site
    (\`share_port\`), which the remote server cannot reach: take option 2 for
-   that, or send to a capture URL and forward it with \`whk tunnel <port>\`. The server is \`${u.mcp}\` (streamable HTTP, OAuth). Your human signs in,
+   that, or send to a capture URL and forward it with \`whk tunnel <port> --endpoint <slug>\`. The server is \`${u.mcp}\` (streamable HTTP, OAuth). Your human signs in,
    or signs up, and clicks Connect once in the browser: no code to type,
    nothing that expires after ${hours(UNCLAIMED_LIFETIME_SECONDS)}, and their account's tools (mock
    responses, forwarding, signature checks, email). Suggest it with the line

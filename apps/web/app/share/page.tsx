@@ -20,7 +20,7 @@ const PATH = "/share";
 export const metadata = createPageMetadata({
   title: "Share Localhost at a Public URL With One Command",
   description:
-    "whk share 3000 puts your local dev server at an HTTPS link on sharehooks.cc. Hot reload and WebSockets work, your dev server sees Host: localhost, and it is free to start. Setup guides for Next.js, Vite, Rails, Django, Laravel and more.",
+    "whk share 3000 puts your dev server at an HTTPS link. Hot reload and WebSockets work, and it is free to start. Guides for Next.js, Vite, Rails, Django and more.",
   path: PATH,
   keywords: [
     "share localhost",
@@ -179,7 +179,7 @@ const FAQ_ITEMS: FAQItem[] = [
   {
     question: "Can a webhook provider call my local server through the link?",
     answer:
-      "Use whk tunnel for that instead. It gives the provider a webhooks.cc endpoint URL that stays the same, keeps every request so you can inspect and replay it, and forwards it to your local port; with --live the provider gets your local app's own answer.",
+      "Use whk tunnel --endpoint <slug> for that instead. The provider gets that webhooks.cc endpoint's URL, which stays the same, keeps every request so you can inspect and replay it, and has each one forwarded to your local port; with --live the provider gets your local app's own answer.",
   },
   {
     question: "Is it safe to share a dev server?",

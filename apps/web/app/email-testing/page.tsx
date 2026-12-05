@@ -22,7 +22,7 @@ const PATH = "/email-testing";
 export const metadata = createPageMetadata({
   title: "Email Testing for Developers: Signup, Magic Link and OTP in CI",
   description:
-    "Test signup, magic link and password reset emails end to end in Playwright, Cypress and CI. A real address per test run, an SDK that waits for the email and returns the code or link. Free plan.",
+    "Test signup, magic link and password reset emails in Playwright, Cypress and CI: a real address per run, and an SDK that waits and returns the code or link.",
   path: PATH,
   keywords: [
     "email testing",
@@ -314,14 +314,14 @@ export default function EmailTestingPage() {
           <p className="text-sm text-muted-foreground mt-3">
             Install with <code className="font-mono">npm install --save-dev @webhooks-cc/sdk</code>{" "}
             and create the API key on your account page. Step by step, with a fixture per test,
-            password resets and CI:{" "}
+            password resets and CI, the{" "}
             <Link
               href="/docs/guides/test-signup-emails-playwright"
               className="text-primary font-bold hover:underline"
             >
-              how to test emails in Playwright
-            </Link>
-            .
+              Playwright email testing
+            </Link>{" "}
+            guide has it all.
           </p>
         </section>
 

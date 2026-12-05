@@ -157,7 +157,7 @@ const FAQ_ITEMS: FAQItem[] = [
   {
     question: "Is there a free trial for Teams?",
     answer:
-      "Every Pro feature works on the free personal plan, so you can try capture, replay, email, the CLI and the SDKs on your own first. A team itself starts working once it has an active subscription; until then it is kept but suspended.",
+      "Every Pro feature but buying extra requests, reserved preview names and passwords on previews works on the free personal plan, so you can try capture, replay, email, the CLI and the SDKs on your own first. A team itself starts working once it has an active subscription; until then it is kept but suspended.",
   },
   {
     question: "Can we cancel or change the number of seats?",

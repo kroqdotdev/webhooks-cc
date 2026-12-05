@@ -3,15 +3,18 @@ import { createPageMetadata } from "@/lib/seo";
 import { JsonLd, breadcrumbSchema, faqSchema } from "@/lib/schemas";
 import { ComparisonTable } from "@/components/compare/comparison-table";
 import { ComparisonCTA } from "@/components/compare/comparison-cta";
+import { CompareUpdated } from "@/components/compare/compare-updated";
 import { InlineCode } from "@/components/ui/code";
 import { Card } from "@/components/ui/card";
 import { PairLinks } from "@/components/compare/pair-links";
+import { AlternativesTable } from "@/components/compare/alternatives-table";
+import { WEBHOOK_TESTER_ALTERNATIVES as ALT } from "@/lib/compare-alternatives";
 
 const FAQ_ITEMS = [
   {
     question: "What are the best Webhook.site alternatives in 2026?",
     answer:
-      "webhooks.cc is a strong Webhook.site alternative for developers who need automated webhook testing. It adds SDKs with test assertions for TypeScript, Python and Go, a native CLI tunnel, an MCP server for AI coding agents, email parsing, and a free tier with every Pro feature, with Teams (invite members, share endpoints) billed separately from $12/seat/mo. Other alternatives include Beeceptor (API mocking focus) and Hookdeck (production webhook infrastructure).",
+      "For automated webhook testing, webhooks.cc: SDKs with test assertions for TypeScript, Python and Go, a CLI tunnel, an MCP server for AI coding agents, email capture and parsing, and a free plan with every Pro feature except buying extra requests, reserved preview names and passwords on previews. For a quick URL without an account: Hookdeck Inspect (free, no account, requests kept 3 days) or Svix Play (free, no signup). For API mocking: Beeceptor (free plan of 50 requests a day per endpoint, paid from $10 a month). To run it yourself: Webhook.site's MIT edition or webhook-tester (MIT). Pipedream's RequestBin takes no new signups and shuts down on 31 March 2027.",
   },
   {
     question: "What is the main difference between webhooks.cc and Webhook.site?",
@@ -21,7 +24,7 @@ const FAQ_ITEMS = [
   {
     question: "Does webhooks.cc have a free plan like Webhook.site?",
     answer:
-      "Yes. The free plan has every Pro feature: inspection, replay, mock responses, CLI tunnel, SDK, and MCP. Paid plans raise request limits and retention, and Business adds attachment parsing, more layouts, custom inbound domains and file drops. Teams (invite members, share endpoints) is a separate per-team subscription: $12/seat/mo, or $35/seat/mo for Team Business with Business's limits per seat.",
+      "Yes. The free plan has every Pro feature except buying extra requests, reserved preview names and passwords on previews: inspection, replay, mock responses, CLI tunnel, SDK, and MCP all work on it. Paid plans raise request limits and retention, and Business adds attachment parsing, more layouts, custom inbound domains and file drops. Teams (invite members, share endpoints) is a separate per-team subscription: $12/seat/mo, or $35/seat/mo for Team Business with Business's limits per seat.",
   },
   {
     question: "Can I use webhooks.cc for CI/CD webhook testing?",
@@ -70,17 +73,21 @@ const ROWS = [
   ["SDKs", "TypeScript, Python and Go", "No first-party SDK"],
   ["CI test assertions (waitFor)", "Yes", "No"],
   ["MCP server for AI agents", "Yes, remote (OAuth) or local", "No first-party server"],
-  ["Request body matchers", "Yes (method, header, body path)", "No"],
-  ["SSE real-time streaming", "Yes", "No"],
+  ["Wait for a request by method, header or body (SDK)", "Yes", "No first-party SDK"],
+  ["Live stream of new requests", "Yes (SSE)", "Yes (WebSocket API)"],
   ["Open source", "Yes (AGPL + MIT)", "MIT edition, without Custom Actions"],
   ["Team collaboration", "From $12/seat/mo, pooled quota", "Enterprise only, from $69/mo"],
-  ["Free tier features", "Every Pro feature", "Some features paid-only"],
+  [
+    "Free tier features",
+    "Every Pro feature but extra requests, reserved preview names, preview passwords",
+    "Some features paid-only",
+  ],
 ] as const;
 
 export const metadata = createPageMetadata({
   title: "Webhook.site Alternative: Full Comparison (2026)",
   description:
-    "Webhook.site alternative with SDKs for CI testing in TypeScript, Python and Go, a CLI tunnel to localhost, email parsing, and an MCP server for AI agents. Free tier has every Pro feature.",
+    "Webhook.site alternative with SDKs for CI testing in TypeScript, Python and Go, a CLI tunnel to localhost, email parsing, and an MCP server for AI agents. Free has Pro's webhook and email features.",
   path: "/compare/webhook-site",
   keywords: [
     "webhook.site alternative",
@@ -108,9 +115,10 @@ export default function CompareWebhookSitePage() {
       <JsonLd data={faqSchema(FAQ_ITEMS)} />
 
       <article className="max-w-4xl mx-auto">
-        <p className="text-xs font-bold text-muted-foreground mb-3">
-          Comparison · Updated December 2026
-        </p>
+        <CompareUpdated
+          path="/compare/webhook-site"
+          name="Webhook.site alternative: webhooks.cc vs Webhook.site"
+        />
         <h1 className="text-4xl md:text-5xl font-bold mb-4">
           Webhook.site alternative: webhooks.cc vs Webhook.site
         </h1>
@@ -118,9 +126,25 @@ export default function CompareWebhookSitePage() {
           If you&apos;re evaluating Webhook.site alternatives, here&apos;s the short version: both
           tools capture and inspect webhooks and email. webhooks.cc goes further with SDKs for CI
           test assertions in TypeScript, Python and Go, forwarding to up to 10 destinations, email
-          parsing, and an MCP server for AI-assisted workflows, with every Pro feature on the free
-          plan and Teams (invite members, share endpoints) billed separately from $12/seat/mo.
+          parsing, and an MCP server for AI-assisted workflows, with every webhook and email feature
+          of Pro on the free plan and Teams (invite members, share endpoints) billed separately from
+          $12/seat/mo.
         </p>
+
+        {/* The plural search: the other tools at a glance */}
+        <h2 className="text-2xl font-bold mb-4">Webhook.site alternatives at a glance</h2>
+        <AlternativesTable
+          alternatives={[
+            ALT.webhooksCc,
+            ALT.hookdeckInspect,
+            ALT.beeceptor,
+            ALT.svixPlay,
+            ALT.pipedreamRequestBin,
+            ALT.webhookSiteSelfHosted,
+            ALT.webhookTester,
+          ]}
+          className="mb-10"
+        />
 
         {/* Feature table */}
         <h2 className="text-2xl font-bold mb-4">Feature comparison</h2>
@@ -185,17 +209,42 @@ export default function CompareWebhookSitePage() {
           <Card>
             <h3 className="text-lg font-bold mb-2">Pricing model</h3>
             <p className="text-muted-foreground">
-              The free plan has every Pro feature. Teams (invite members, share endpoints) is its
-              own per-team subscription at $12/seat/month, where each seat adds 100,000 pooled
-              requests; Team Business is $35/seat/month with Business&apos;s limits per seat.
-              Webhook.site reserves team collaboration for its Enterprise tier, starting at
-              $69/month. Paid plans raise request limits and retention, and Business adds more
-              parsed pages, more layouts, custom inbound domains and file drops. Webhook.site keeps
-              Custom Actions, Schedules and Databases for its paid tiers (Basic, Pro and
-              Enterprise).
+              The free plan has every Pro feature except buying extra requests, reserved preview
+              names and passwords on previews. Teams (invite members, share endpoints) is its own
+              per-team subscription at $12/seat/month, where each seat adds 100,000 pooled requests;
+              Team Business is $35/seat/month with Business&apos;s limits per seat. Webhook.site
+              reserves team collaboration for its Enterprise tier, starting at $69/month. Paid plans
+              raise request limits and retention, and Business adds more parsed pages, more layouts,
+              custom inbound domains and file drops. Webhook.site keeps Custom Actions, Schedules
+              and Databases for its paid tiers (Basic, Pro and Enterprise).
             </p>
           </Card>
         </div>
+
+        <p className="text-muted-foreground mb-10">
+          Weighing Webhook.site against another tool rather than against webhooks.cc? See{" "}
+          <Link
+            href="/compare/hookdeck-vs-webhook-site"
+            className="font-semibold text-primary hover:underline"
+          >
+            Hookdeck vs Webhook.site
+          </Link>
+          ,{" "}
+          <Link
+            href="/compare/webhook-site-vs-requestbin"
+            className="font-semibold text-primary hover:underline"
+          >
+            Webhook.site vs RequestBin
+          </Link>{" "}
+          and{" "}
+          <Link
+            href="/compare/ngrok-vs-webhook-site"
+            className="font-semibold text-primary hover:underline"
+          >
+            ngrok vs Webhook.site
+          </Link>
+          .
+        </p>
 
         {/* When to choose */}
         <div className="grid md:grid-cols-2 gap-4 mb-10">
@@ -208,7 +257,9 @@ export default function CompareWebhookSitePage() {
               <li>Email capture with codes, links and sender checks</li>
               <li>Inbound email forwarded to your server as signed JSON, on the free plan</li>
               <li>Fields and attachments parsed out of email, on your own domain if you like</li>
-              <li>Every Pro feature on the free plan, plus teams from $12/seat/mo</li>
+              <li>
+                Pro&apos;s webhook and email features on the free plan, plus teams from $12/seat/mo
+              </li>
               <li>Open-source codebase you can inspect</li>
             </ul>
           </Card>

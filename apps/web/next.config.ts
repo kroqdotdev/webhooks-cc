@@ -175,6 +175,24 @@ const nextConfig: NextConfig = {
         headers: [{ key: "Link", value: linkHeader(markdownTwin("/share/:path.md")) }, varyAccept],
       },
       {
+        // The pages whose twin is their rendered HTML (app/page.md).
+        source: "/:page(email-testing|compare|webhooks|tools)",
+        headers: [{ key: "Link", value: linkHeader(markdownTwin("/:page.md")) }, varyAccept],
+      },
+      {
+        // mailhooks.cc has its own /pricing, without a twin.
+        source: "/pricing",
+        ...(onMailhooks.length > 0 ? { missing: onMailhooks } : {}),
+        headers: [{ key: "Link", value: linkHeader(markdownTwin("/pricing.md")) }, varyAccept],
+      },
+      {
+        source: "/:section(compare|webhooks|tools)/:slug((?!opengraph-image$)[a-z0-9-]+)",
+        headers: [
+          { key: "Link", value: linkHeader(markdownTwin("/:section/:slug.md")) },
+          varyAccept,
+        ],
+      },
+      {
         // The auth.md v0.1 routes are deprecated (RFC 9745); the routes set
         // Deprecation and Sunset. `:path*` matches the bare /api/agent/auth too.
         source: "/api/agent/auth/:path*",
@@ -226,6 +244,26 @@ const nextConfig: NextConfig = {
         { source: "/docs/:path(.+)", has: prefersMarkdown, destination: "/docs.md/:path" },
         { source: "/share/:path([^/]+)\\.md", destination: "/share.md/:path" },
         { source: "/share/:path([^/]+)", has: prefersMarkdown, destination: "/share.md/:path" },
+        // Pages whose twin is their rendered HTML (app/page.md). mailhooks.cc's
+        // /pricing was rewritten to its own page above, so it never gets here.
+        {
+          source: "/:page(pricing|email-testing|compare|webhooks|tools)\\.md",
+          destination: "/page.md/:page",
+        },
+        {
+          source: "/:section(compare|webhooks|tools)/:slug([a-z0-9-]+)\\.md",
+          destination: "/page.md/:section/:slug",
+        },
+        {
+          source: "/:page(pricing|email-testing|compare|webhooks|tools)",
+          has: prefersMarkdown,
+          destination: "/page.md/:page",
+        },
+        {
+          source: "/:section(compare|webhooks|tools)/:slug((?!opengraph-image$)[a-z0-9-]+)",
+          has: prefersMarkdown,
+          destination: "/page.md/:section/:slug",
+        },
         // mailhooks.cc's docs come after the twins, so an agent asking it for
         // markdown gets the same twin as on webhooks.cc.
         ...mailhooksDocsRewrites,

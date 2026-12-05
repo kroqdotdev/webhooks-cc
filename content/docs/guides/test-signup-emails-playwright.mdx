@@ -3,7 +3,7 @@ title: "Playwright Email Testing: Signup, Magic Link and Password Reset"
 description: "How to test emails in Playwright: sign up with a real address per test, wait for the confirmation, magic link, one-time code or password reset email, and finish the flow with what is in it. Runnable TypeScript, with CI notes."
 section: guides
 order: 10
-lastUpdated: 2026-11-10
+lastUpdated: 2026-12-04
 schema: howto
 keywords:
   [
@@ -164,7 +164,7 @@ test("users sign in with a magic link", async ({ page, inbox }) => {
 });
 ```
 
-Two things worth asserting on a magic link: that it points at the environment under test (`expect(new URL(link!).origin).toBe(baseURL)`, with `baseURL` from the test's fixtures), and that it works once only, by opening it a second time in a new context and expecting the app's "link expired" page.
+Two more checks are worth adding: that the link points at the environment under test, and that it works once only. [More magic link checks](#more-magic-link-checks) below has both.
 
 </Step>
 <Step title="Test a password reset">
@@ -219,6 +219,63 @@ Sender checks reflect how the email was really sent: a development setup that do
 
 </Step>
 </Steps>
+
+## Test a one-time code (OTP) email
+
+A sign-in or two-factor code is read the same way as the signup code: wait for the email to this test's address, take the code with `extractCode()`, and type it in. A `subject` keeps the wait from picking up another email sent to the same address:
+
+```ts
+// tests/otp.spec.ts
+import { extractCode } from "@webhooks-cc/sdk";
+import { test, expect } from "./fixtures";
+
+test("users sign in with a one-time code", async ({ page, inbox }) => {
+  await page.goto("/login");
+  await page.getByLabel("Email").fill(inbox.address);
+  await page.getByRole("button", { name: "Email me a code" }).click();
+
+  const email = await inbox.waitFor({ subject: /code/i });
+  const code = extractCode(email);
+  expect(code).not.toBeNull();
+
+  await page.getByLabel("Code").fill(code!);
+  await expect(page).toHaveURL(/\/dashboard/);
+});
+```
+
+`extractCode()` takes a code that sits next to a word like "code", "verification" or "PIN", and returns `null` when there is none, so an email that lost its code fails the test with a clear assertion rather than a fill on `undefined`.
+
+## More magic link checks
+
+The magic link step proves the link signs someone in. Two more assertions catch the mistakes that reach production: a link built with the wrong host (a staging or localhost address in a production email), and a link that can be used twice. The second use runs in a fresh browser context, so no session from the first one helps it:
+
+```ts
+// tests/magic-link-checks.spec.ts
+import { extractLink } from "@webhooks-cc/sdk";
+import { test, expect } from "./fixtures";
+
+test("the magic link points here and works once", async ({ page, browser, inbox, baseURL }) => {
+  await page.goto("/login");
+  await page.getByLabel("Email").fill(inbox.address);
+  await page.getByRole("button", { name: "Email me a sign-in link" }).click();
+
+  const email = await inbox.waitFor({ subject: "Sign in" });
+  const link = extractLink(email, { actionOnly: true });
+  expect(link).not.toBeNull();
+  expect(new URL(link!).origin).toBe(new URL(baseURL!).origin);
+
+  await page.goto(link!);
+  await expect(page).toHaveURL(/\/dashboard/);
+
+  const other = await browser.newContext();
+  const again = await other.newPage();
+  await again.goto(link!);
+  await expect(again.getByText(/expired|invalid/i)).toBeVisible();
+  await other.close();
+});
+```
+
+Match the last assertion to what your app shows for a used link. Whether a link may be used once or several times, and how long it lives, is your auth library's setting, so check its documentation for the defaults before you assert on them.
 
 ## A temporary endpoint per test
 
@@ -288,6 +345,36 @@ steps:
 ## Other runners and languages
 
 The same flow works outside Playwright: call the SDK from a `cy.task` in Cypress, use `client.emails.wait_for()` and `extract_code()` in the [Python SDK](/docs/sdk/python) or `client.Emails.WaitFor()` and `ExtractCode()` in the [Go SDK](/docs/sdk/go), or poll the [REST API](/docs/api) with `kind=email` and `extracts=true`. See [Email testing](/email-testing) for a Cypress example, and how it compares with [Mailtrap](/compare/mailtrap), [Mailosaur](/compare/mailosaur) and [MailSlurp](/compare/mailslurp).
+
+## FAQ
+
+<FAQ>
+<FAQItem question="How do I test emails in Playwright?">
+
+Sign up or ask for the email with a real address the test owns, wait for the email to arrive, and finish the flow with what is in it. With webhooks.cc the address is `{slug}+{tag}@mailhooks.cc`, `client.emails.waitFor()` waits for the email, and `extractCode()` and `extractLink()` return the one-time code and the link. The app sends through its usual provider, so the template, the link and the sending setup are all tested.
+
+</FAQItem>
+<FAQItem question="How do I keep parallel Playwright workers from reading each other's email?">
+
+Give every test its own tag. The fixture in this guide builds the tag from `testInfo.workerIndex` and the time, and `waitFor()` only matches mail sent to that tagged address, so tests in parallel workers, and retries, never see each other's email. Add the CI run id to the tag if two pipelines share one endpoint.
+
+</FAQItem>
+<FAQItem question="How do I read a one-time code in Playwright?">
+
+Wait for the email with `waitFor()`, then call `extractCode(email)`. It returns the code that sits next to a word like "code", "verification" or "PIN", or `null` when there is none. Fill the code into the page with `page.getByLabel(...).fill(code)`.
+
+</FAQItem>
+<FAQItem question="How long should a Playwright test wait for an email?">
+
+`waitFor()` waits up to 60 seconds by default and then throws a `TimeoutError`; pass a `timeout` such as `"20s"` to change it. Playwright's own test timeout is 30 seconds by default, so raise it (90 seconds in the config above) or the test ends before the wait can say what it was waiting for.
+
+</FAQItem>
+<FAQItem question="Do I need a mail server or SMTP for Playwright email tests?">
+
+No. The test reads the email over HTTPS from the webhooks.cc API, so there is no SMTP server to run and nothing on the CI runner to expose. The app under test still sends real mail through its own provider; only the receiving side is webhooks.cc.
+
+</FAQItem>
+</FAQ>
 
 ## Next steps
 

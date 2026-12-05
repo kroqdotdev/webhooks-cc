@@ -3,14 +3,15 @@ import { createPageMetadata } from "@/lib/seo";
 import { JsonLd, breadcrumbSchema, faqSchema } from "@/lib/schemas";
 import { ComparisonTable } from "@/components/compare/comparison-table";
 import { ComparisonCTA } from "@/components/compare/comparison-cta";
+import { CompareUpdated } from "@/components/compare/compare-updated";
 import { InlineCode } from "@/components/ui/code";
 import { Card } from "@/components/ui/card";
+import { TEMPLATE_PROVIDER_COUNT } from "@/lib/provider-count";
 
 const FAQ_ITEMS = [
   {
     question: "What is the difference between webhooks.cc and Svix?",
-    answer:
-      "Svix is webhook infrastructure: its core product dispatches outbound webhooks to your customers with retries and an embeddable App Portal, alongside Svix Ingest for managed incoming webhook queuing and Svix Play for basic browser inspection. webhooks.cc is a developer testing platform built for local development and CI/CD: it gives you endpoints that capture webhooks and inbound emails, generates signed test payloads for 32+ providers, forwards HTTP webhooks to localhost via whk tunnel, and provides SDKs for TypeScript, Python and Go with waitFor() assertions and an MCP server for AI coding agents.",
+    answer: `Svix is webhook infrastructure: its core product dispatches outbound webhooks to your customers with retries and an embeddable App Portal, alongside Svix Ingest for managed incoming webhook queuing and Svix Play for basic browser inspection. webhooks.cc is a developer testing platform built for local development and CI/CD: it gives you endpoints that capture webhooks and inbound emails, generates signed test payloads for ${TEMPLATE_PROVIDER_COUNT} providers, forwards HTTP webhooks to localhost via whk tunnel, and provides SDKs for TypeScript, Python and Go with waitFor() assertions and an MCP server for AI coding agents.`,
   },
   {
     question: "webhooks.cc vs Svix Play and Svix Ingest: how do they compare for webhook testing?",
@@ -30,7 +31,7 @@ const FAQ_ITEMS = [
   {
     question: "How does pricing compare between webhooks.cc and Svix?",
     answer:
-      "webhooks.cc has every Pro feature on its Free tier (50 requests/day), costs $8/month for Pro (100,000 requests/month) and $29/month for Business (250,000 requests/month, attachment parsing, custom inbound domains and file drops), and bills Teams at $12/seat/month with pooled quota ($35/seat/month for Team Business). Svix offers open-source self-hosting and Svix Play for basic inspection, while hosted Svix Cloud plans start at $20/month (Basic) and $490/month (Professional) after the free developer tier.",
+      "webhooks.cc has every Pro feature except buying extra requests, reserved preview names and passwords on previews on its Free tier (50 requests/day), costs $8/month for Pro (100,000 requests/month) and $29/month for Business (250,000 requests/month, attachment parsing, custom inbound domains and file drops), and bills Teams at $12/seat/month with pooled quota ($35/seat/month for Team Business). Svix offers open-source self-hosting and Svix Play for basic inspection, while hosted Svix Cloud plans start at $20/month (Basic) and $490/month (Professional) after the free developer tier.",
   },
 ];
 
@@ -52,26 +53,34 @@ const ROWS = [
   ],
   [
     "Signed test payload templates",
-    "34 providers (send signed events in 1 click or SDK)",
-    "Standard Webhooks test events",
+    `${TEMPLATE_PROVIDER_COUNT} providers (send signed events in 1 click or SDK)`,
+    "Example events for your own event types (App Portal Testing tab)",
   ],
   ["CLI tunnel to localhost", "Yes (whk tunnel)", "Yes (svix listen for Play endpoints)"],
-  ["Mock responses", "Yes, rule-based status, headers & body", "Static response in Svix Play"],
+  [
+    "Mock responses",
+    "Yes, rule-based status, headers & body",
+    "Forced status codes, echoed body, random failures (Play API)",
+  ],
   ["Request replay", "Yes, to any URL from dashboard, CLI, or SDK", "Resend delivery attempts"],
   [
     "CI test assertions (waitFor)",
     "Yes (TypeScript, Python and Go SDKs)",
-    "No inbound assertion SDK",
+    "No assertion SDK (Play has a polling API)",
   ],
   ["Inbound email capture", "Yes ({slug}@mailhooks.cc + OTP extraction)", "No"],
   [
     "MCP server for AI agents",
     "Yes, for testing: remote (OAuth) or local (104 tools)",
-    "App Portal MCP for your customers' endpoints",
+    "Dashboard MCP for your Svix environment, App Portal MCP for your customers",
   ],
   ["Outbound customer portal", "No", "Yes (core Svix feature)"],
   ["Open source", "Yes (AGPL + MIT)", "Yes (MIT server + libraries)"],
-  ["Team collaboration", "From $12/seat/mo, pooled quota", "Svix Cloud plans, from $20/mo"],
+  [
+    "Team collaboration",
+    "From $12/seat/mo, pooled quota",
+    "Unlimited team members on every plan, Free included",
+  ],
 ] as const;
 
 export const metadata = createPageMetadata({
@@ -103,15 +112,16 @@ export default function CompareSvixPage() {
       <JsonLd data={faqSchema(FAQ_ITEMS)} />
 
       <article className="max-w-4xl mx-auto">
-        <p className="text-xs font-bold text-muted-foreground mb-3">
-          Comparison · Updated November 2026
-        </p>
-        <h1 className="text-4xl md:text-5xl font-bold mb-4">webhooks.cc vs Svix</h1>
+        <CompareUpdated path="/compare/svix" name="Svix alternative: webhooks.cc vs Svix" />
+        <h1 className="text-4xl md:text-5xl font-bold mb-4">
+          Svix alternative: webhooks.cc vs Svix
+        </h1>
         <p className="text-lg text-muted-foreground mb-10">
           Svix is production webhook infrastructure: its core platform sends outbound webhooks to
           your customers, paired with Svix Ingest for receiving production webhooks and Svix Play as
           a free browser request bin. webhooks.cc is a developer testing platform built for
-          capturing, verifying, replaying, and asserting on webhooks and inbound email across 32+
+          capturing, verifying, replaying, and asserting on webhooks and inbound email across{" "}
+          {TEMPLATE_PROVIDER_COUNT}
           providers in local development and CI/CD.
         </p>
 
@@ -162,9 +172,10 @@ export default function CompareSvixPage() {
               extraction, and the <InlineCode>@webhooks-cc/mcp</InlineCode> server exposes 104
               testing tools to Claude Code, Cursor, and Codex (creating endpoints, sending signed
               provider templates, waiting for deliveries, and replaying to localhost), and the
-              remote server at webhooks.cc/mcp connects with one OAuth approval. Svix offers an App
-              Portal MCP that lets its customers&apos; users inspect, resend and recover messages on
-              their Svix endpoints, and does not capture inbound email.
+              remote server at webhooks.cc/mcp connects with one OAuth approval. Svix offers a
+              Dashboard MCP that connects a coding agent to your own Svix environment and an App
+              Portal MCP that lets its customers&apos; users inspect, resend and recover messages;
+              neither captures inbound email.
             </p>
           </Card>
         </div>
@@ -174,7 +185,7 @@ export default function CompareSvixPage() {
           <Card>
             <h2 className="text-xl font-bold mb-3">Choose webhooks.cc when you need</h2>
             <ul className="list-disc list-inside text-muted-foreground space-y-1.5">
-              <li>Capture, inspect, and replay inbound webhooks from 32+ providers</li>
+              <li>Capture, inspect, and replay inbound webhooks from any provider</li>
               <li>Send signed Stripe, GitHub, Shopify, Clerk, or Svix test templates</li>
               <li>Automated webhook and signup-email assertions in CI tests</li>
               <li>CLI localhost forwarding (whk tunnel) with stored history</li>
@@ -186,7 +197,7 @@ export default function CompareSvixPage() {
             <ul className="list-disc list-inside text-muted-foreground space-y-1.5">
               <li>An outbound webhook delivery service for your own SaaS product</li>
               <li>An embeddable portal where your customers manage their endpoints</li>
-              <li>Managed production webhook queuing and retries (Svix Outbound / Ingest)</li>
+              <li>Managed production webhook queuing and retries (Svix Dispatch / Ingest)</li>
               <li>A quick unauthenticated browser bin (Svix Play) with no test SDK needed</li>
             </ul>
           </Card>

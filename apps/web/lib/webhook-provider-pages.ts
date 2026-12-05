@@ -207,21 +207,21 @@ const PROVIDER_EDITORIAL: Record<TemplateProvider, ProviderEditorial> = {
       "Bitbucket sends webhooks for pushes, pull requests, and pipeline events on repositories.",
     configHint: "Repository → Settings → Webhooks → Add webhook",
     category: "Dev & deploy",
-    updated: "2026-08-21",
+    updated: "2026-12-04",
   },
   docusign: {
     blurb:
       "DocuSign Connect sends webhooks as envelopes are sent, viewed, signed, completed, or declined.",
     configHint: "DocuSign Admin → Integrations → Connect → Add Configuration → Custom",
     category: "Identity & data",
-    updated: "2026-12-02",
+    updated: "2026-12-04",
   },
   adyen: {
     blurb:
       "Adyen sends standard notification webhooks for authorisations, captures, refunds, and chargebacks.",
     configHint: "Adyen Customer Area → Developers → Webhooks → Create webhook",
     category: "Payments & billing",
-    updated: "2026-10-20",
+    updated: "2026-12-04",
   },
   paypal: {
     blurb:
@@ -235,7 +235,7 @@ const PROVIDER_EDITORIAL: Record<TemplateProvider, ProviderEditorial> = {
       "Plaid sends webhooks for transactions updates, item status changes, and auth events, verified with signed JWTs.",
     configHint: "Set the webhook URL when creating a Link token (or via /item/webhook/update)",
     category: "Identity & data",
-    updated: "2026-08-21",
+    updated: "2026-12-04",
   },
   resend: {
     blurb:
@@ -363,7 +363,7 @@ const CAPTURE_ONLY_PROVIDERS: Record<string, CaptureOnlyProvider> = {
       "Chargebee sends webhooks for subscription, customer, invoice, payment, order, quote, and credit note events.",
     configHint: "Settings → Configure Chargebee → API Keys and Webhooks → Webhooks",
     category: "Payments & billing",
-    updated: "2026-11-16",
+    updated: "2026-12-04",
     signatureHeader: "authorization",
     signatureAlgorithm: "Basic auth",
     signatureNote:
@@ -377,7 +377,7 @@ const CAPTURE_ONLY_PROVIDERS: Record<string, CaptureOnlyProvider> = {
     configHint:
       "Dashboard → Developers → Webhooks → Create configuration, or the Workflows API (POST /workflows)",
     category: "Payments & billing",
-    updated: "2026-11-30",
+    updated: "2026-12-04",
     signatureHeader: "cko-signature",
     signatureAlgorithm: "HMAC-SHA256",
     signatureNote:
@@ -489,7 +489,7 @@ const CAPTURE_ONLY_PROVIDERS: Record<string, CaptureOnlyProvider> = {
       "Mailchimp sends webhooks for audience events such as subscribes, unsubscribes, profile and email changes, cleaned addresses, and campaign sends.",
     configHint: "Audience → Manage Audience → Settings → Webhooks → Create New Webhook",
     category: "Communication",
-    updated: "2026-10-02",
+    updated: "2026-12-04",
     signatureHeader: "x-mailchimp-signature",
     signatureAlgorithm: "HMAC-SHA256",
     signatureNote:
@@ -589,7 +589,7 @@ const CAPTURE_ONLY_PROVIDERS: Record<string, CaptureOnlyProvider> = {
       "Postmark sends webhooks for delivery, bounce, spam complaint, open, click, subscription change, and inbound email events.",
     configHint: "Servers → your server → Message Stream → Webhooks → Add webhook",
     category: "Communication",
-    updated: "2026-09-29",
+    updated: "2026-12-04",
     signatureHeader: null,
     signatureAlgorithm: "Basic auth",
     signatureNote:
@@ -722,6 +722,8 @@ export interface ProviderReference {
   codeColumn?: 0 | 1;
   rows: readonly (readonly [string, string])[];
   source: { label: string; href: string };
+  /** Further pages the rows come from, when one page does not hold them all. */
+  alsoSources?: readonly { label: string; href: string }[];
 }
 
 export interface ProviderSeo {
@@ -744,13 +746,92 @@ export interface ProviderSeo {
    * keywords and its questions do not use the word.
    */
   tool?: { slug: string; label: string; pitch: string };
+  /**
+   * A handler-side check, shown under the signature details, from the
+   * provider's own documentation (`source`).
+   */
+  verifySnippet?: {
+    intro: string;
+    code: string;
+    source: { label: string; href: string };
+  };
 }
+
+// Checkout.com's docs name HMAC-SHA256 keyed with the webhook's signature key
+// but not the encoding; its own integrations compare lowercase hex (ckoHelper.js
+// in github.com/checkout/link_checkoutcom, and hash_hmac in its WooCommerce plugin).
+const CHECKOUT_COM_VERIFY = `import { createHmac, timingSafeEqual } from "node:crypto";
+
+// rawBody: the request body exactly as received, before any JSON parsing.
+export function isCheckoutComWebhook(
+  rawBody: Buffer,
+  signature: string | undefined, // the Cko-Signature header
+  signatureKey: string,
+): boolean {
+  if (!signature) return false;
+  const expected = Buffer.from(
+    createHmac("sha256", signatureKey).update(rawBody).digest("hex"),
+  );
+  const received = Buffer.from(signature.toLowerCase());
+  return received.length === expected.length && timingSafeEqual(received, expected);
+}`;
+
+const DOCUSIGN_VERIFY = `import { createHmac, timingSafeEqual } from "node:crypto";
+
+// rawBody: the request body exactly as received, line endings included.
+// Connect sends X-DocuSign-Signature-1, -2 and so on, one per HMAC key on
+// the configuration; the message is genuine when any of them matches.
+export function isDocuSignConnectMessage(
+  rawBody: Buffer,
+  headers: Record<string, string | string[] | undefined>, // lowercase names
+  hmacKey: string,
+): boolean {
+  const expected = createHmac("sha256", hmacKey).update(rawBody).digest();
+  for (let i = 1; ; i++) {
+    const value = headers[\`x-docusign-signature-\${i}\`];
+    if (typeof value !== "string") return false;
+    const received = Buffer.from(value, "base64");
+    if (received.length === expected.length && timingSafeEqual(received, expected)) {
+      return true;
+    }
+  }
+}`;
+
+const CHARGEBEE_VERIFY = `import { timingSafeEqual } from "node:crypto";
+
+const SITE = process.env.CHARGEBEE_SITE!; // your site name, never from the request
+const API_KEY = process.env.CHARGEBEE_API_KEY!;
+const WEBHOOK_AUTH =
+  "Basic " +
+  Buffer.from(
+    \`\${process.env.CHARGEBEE_WEBHOOK_USER}:\${process.env.CHARGEBEE_WEBHOOK_PASSWORD}\`,
+  ).toString("base64");
+
+// Check the Basic auth you set on the webhook, then fetch the event again
+// from Chargebee and act on that copy, not on the posted body.
+export async function receiveChargebeeEvent(
+  authorization: string | undefined,
+  body: { id: string },
+) {
+  const received = Buffer.from(authorization ?? "");
+  const expected = Buffer.from(WEBHOOK_AUTH);
+  if (received.length !== expected.length || !timingSafeEqual(received, expected)) {
+    return null; // answer 401
+  }
+  const res = await fetch(
+    \`https://\${SITE}.chargebee.com/api/v2/events/\${encodeURIComponent(body.id)}\`,
+    { headers: { Authorization: "Basic " + Buffer.from(\`\${API_KEY}:\`).toString("base64") } },
+  );
+  if (!res.ok) return null;
+  const { event } = await res.json();
+  return event;
+}`;
 
 const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
   lemonsqueezy: {
     title: "Lemon Squeezy Test Cards & Webhook Tester (Free)",
     description:
-      "Lemon Squeezy test card numbers for successful, declined, expired and 3D Secure payments, plus a free endpoint that captures the webhooks every test purchase fires.",
+      "Lemon Squeezy test card numbers for successful, declined, expired and 3D Secure payments, plus a free endpoint that captures each test purchase's webhooks.",
     reference: {
       heading: "Lemon Squeezy test cards",
       intro:
@@ -811,7 +892,7 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
     title: "Discord Webhooks: Inspect Payloads & Capture Interactions",
     h1: "Capture and inspect Discord webhooks",
     description:
-      "See the exact JSON your app sends to a Discord webhook before it reaches a channel, and capture the interaction webhooks Discord sends to your app, on a free endpoint. No account required to start.",
+      "See the JSON your app sends to a Discord webhook before it reaches a channel, and capture the interaction webhooks Discord sends your app. Free, no account.",
     tool: {
       slug: "discord-webhook-tester",
       label: "Discord webhook tester",
@@ -931,7 +1012,7 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
     title: "DocuSign Connect Webhooks: Events, HMAC & Best Practices",
     h1: "DocuSign Connect webhooks: events, HMAC and best practices",
     description:
-      "DocuSign Connect events, custom configuration settings, Recipient Connect, X-DocuSign-Signature-1 HMAC and retries, plus a free endpoint that captures every delivery.",
+      "DocuSign Connect events, custom configurations, Recipient Connect, the X-DocuSign-Signature-1 HMAC and retries, plus a free endpoint that captures each one.",
     reference: {
       heading: "DocuSign Connect webhook events",
       intro:
@@ -1145,6 +1226,15 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
           "Open Connect and its Publish tab, pick the envelopes (filter by sender, recipient, subject, status or date), select Publish and choose which configurations get them; the job runs as a bulk action. Through the API, PUT the envelope to the account's Connect retry queue (/connect/envelopes/{envelopeId}/retry_queue, or retryForEnvelopes for several). The Connect Dashboard lists the most recent 500 events with their retry counts and errors. A delivery counts as failed when your listener has not answered HTTP 200 within 100 seconds (DocuSign still asks for an answer within five seconds), and a configuration that fails nearly every time for three days becomes Active - Pending Deactivation, then System Deactivated after 14 days; fix the listener and reactivate it.",
       },
     ],
+    verifySnippet: {
+      intro:
+        "In a Node.js listener, compute the HMAC over the raw body and compare it with each X-DocuSign-Signature header in constant time:",
+      code: DOCUSIGN_VERIFY,
+      source: {
+        label: "DocuSign: validate HMAC messages",
+        href: "https://developers.docusign.com/platform/webhooks/connect/validate/",
+      },
+    },
   },
   sendgrid: {
     title: "SendGrid Event Webhook: ECDSA Signatures, Events & Tester",
@@ -1187,7 +1277,7 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
   paddle: {
     title: "Paddle Webhooks: paddle-signature & p_signature Guide",
     description:
-      "Verify Paddle Billing paddle-signature (ts;h1 HMAC-SHA256) and Paddle Classic p_signature (RSA-SHA1 phpserialize), inspect subscription events, and test locally.",
+      "Verify Paddle Billing paddle-signature (ts;h1 HMAC-SHA256) and Paddle Classic p_signature (RSA-SHA1), inspect subscription events, and test locally.",
     reference: {
       heading: "Paddle Billing events and Classic signature headers",
       intro:
@@ -1529,38 +1619,80 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
     ],
   },
   adyen: {
-    title: "Adyen Webhooks: hmacSignature Verification, Events & Tester",
+    title: "Adyen Webhooks: HMAC Check, Event Codes & Retries",
+    h1: "Adyen webhooks: HMAC verification, event codes and retries",
     description:
-      "Capture Adyen standard notification webhooks (AUTHORISATION, CAPTURE, REFUND, CHARGEBACK), verify additionalData.hmacSignature (HMAC-SHA256), and test locally.",
+      "Adyen standard webhook eventCodes, the hmacSignature check step by step, the 10-second answer and 30 days of retries, and a free endpoint that captures them.",
     reference: {
       heading: "Common Adyen standard webhook eventCodes",
       intro:
-        'Adyen sends a notificationItems array where each NotificationRequestItem carries eventCode, success ("true" or "false"), pspReference, and additionalData.hmacSignature.',
-      columns: ["eventCode", "Meaning"],
+        'A standard webhook is a JSON POST with a notificationItems array. Each NotificationRequestItem carries an eventCode, success ("true" or "false"), a pspReference, the amount, eventDate, and additionalData.hmacSignature.',
+      columns: ["eventCode", "When Adyen sends it"],
       codeColumn: 0,
       rows: [
-        ["AUTHORISATION", "Payment authorization succeeded or failed (check success field)"],
-        ["CAPTURE", "Authorized payment funds were captured"],
-        ["CANCELLATION", "Authorized payment was cancelled before capture"],
-        ["REFUND", "Captured payment was refunded to the shopper"],
-        ["CHARGEBACK", "Shopper disputed the charge and funds were deducted"],
-        ["REPORT_AVAILABLE", "A settlement or accounting report is ready to download"],
+        ["AUTHORISATION", "A payment was authorised or refused; read the success field"],
+        ["CAPTURE", "A capture request was processed (not sent for automatic captures by default)"],
+        ["CAPTURE_FAILED", "The card scheme rejected a capture"],
+        ["CANCELLATION", "An authorised payment was cancelled"],
+        ["REFUND", "A refund request was processed"],
+        ["REFUND_FAILED", "A refund failed"],
+        ["NOTIFICATION_OF_CHARGEBACK", "A dispute was opened"],
+        ["CHARGEBACK", "The disputed amount was debited from your account"],
+        ["REPORT_AVAILABLE", "A report is ready; the reason field holds its download URL"],
+        ["OFFER_CLOSED", "An offer expired (off by default; card offers expire after 12 hours)"],
       ],
       source: {
-        label: "Adyen webhooks documentation",
-        href: "https://docs.adyen.com/development-resources/webhooks",
+        label: "Adyen webhook types",
+        href: "https://docs.adyen.com/development-resources/webhooks/webhook-types",
       },
     },
+    moreReferences: [
+      {
+        heading: "The Adyen HMAC signing string",
+        intro:
+          "Join these fields of the NotificationRequestItem with a colon, in this order, using an empty string for a field that is empty. Adyen's example: 7914073381342284::TestMerchant:TestPayment-1407325143704:1130:EUR:AUTHORISATION:true.",
+        columns: ["Field", "Example"],
+        rows: [
+          ["pspReference", "7914073381342284"],
+          ["originalReference", "(empty)"],
+          ["merchantAccountCode", "TestMerchant"],
+          ["merchantReference", "TestPayment-1407325143704"],
+          ["amount.value", "1130"],
+          ["amount.currency", "EUR"],
+          ["eventCode", "AUTHORISATION"],
+          ["success", "true"],
+        ],
+        source: {
+          label: "Adyen: verify HMAC signatures",
+          href: "https://docs.adyen.com/development-resources/webhooks/secure-webhooks/verify-hmac-signatures",
+        },
+      },
+    ],
     faq: [
       {
         question: "How do I verify Adyen's hmacSignature?",
         answer:
-          "For standard webhooks, Adyen places the signature inside notificationItem.NotificationRequestItem.additionalData.hmacSignature. Join pspReference, originalReference, merchantAccountCode, merchantReference, amount.value, amount.currency, eventCode, and success with ':' (escaping '\\' as '\\\\' and ':' as '\\:'), hex-decode your Adyen HMAC key into binary bytes, and compute a base64 HMAC-SHA256 digest.",
+          "Build the signing string from the NotificationRequestItem (the eight fields above, joined with colons), convert your HMAC key from hexadecimal to binary, compute an HMAC-SHA256 of the string with it, and Base64-encode the result. It must equal additionalData.hmacSignature. Each HMAC key belongs to one webhook endpoint, so generate a new one for your live endpoint. On webhooks.cc, add the HMAC key to the endpoint and every captured delivery is checked.",
       },
       {
         question: "What response does Adyen expect from a webhook endpoint?",
         answer:
-          "Adyen requires a 2xx HTTP status (or '[accepted]' on older configurations) within 10 seconds. Always verify hmacSignature and check whether success equals 'true' before fulfilling an AUTHORISATION event.",
+          "A 202 or 200 status within 10 seconds, and no redirects. Store the webhook first, answer, then process it. Without that answer Adyen marks the webhook Failing and puts it in a retry queue, together with every later webhook for that endpoint. Before fulfilling an AUTHORISATION, check the HMAC and that success is true.",
+      },
+      {
+        question: "What is the Adyen webhook retry schedule?",
+        answer:
+          "Adyen retries a few times, then marks the webhook Failing and retries from the queue for up to 30 days, at intervals of 30 seconds, 30 seconds, 1, 2, 5, 10, 15 and 30 minutes, then 1, 2, 4 and 8 hours. When a retry succeeds, the next webhook in the queue goes out. In the Customer Area, under Developers and Webhooks, you can see failing webhooks and retry or ignore their events.",
+      },
+      {
+        question: "How do I send a test Adyen webhook?",
+        answer:
+          "In the Customer Area, go to Developers, Webhooks, edit the webhook, choose Test configuration and pick an event. Point the webhook at a webhooks.cc endpoint first to see exactly what Adyen sends, headers and body. Adyen also offers HTTP Basic auth on the webhook, set under Security.",
+      },
+      {
+        question: "Why did I get the same Adyen webhook twice?",
+        answer:
+          "Duplicates carry the same eventCode and pspReference. Use the most recent one, and check eventDate to put events in order. Adyen also notes it sends no webhook when a payment settles successfully.",
       },
     ],
   },
@@ -1568,7 +1700,7 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
     title: "BigCommerce Webhooks: Scopes, Payloads, Retries & Setup",
     h1: "BigCommerce webhooks: scopes, payloads, retries and setup",
     description:
-      "BigCommerce webhook scopes such as store/order/created, the light payload and its hash, the retry schedule and Standard Webhooks signatures, with a free capture URL.",
+      "BigCommerce webhook scopes such as store/order/created, the light payload and its hash, retries and Standard Webhooks signatures, with a free capture URL.",
     reference: {
       heading: "Common BigCommerce webhook scopes",
       intro:
@@ -1668,9 +1800,9 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
     },
     moreReferences: [
       {
-        heading: "Chargebee Test Gateway cards",
+        heading: "Chargebee test card numbers",
         intro:
-          "The Chargebee Test Gateway is available on your test site only. Use any valid future expiry date and any 3 or 4 digit CVV.",
+          "The Chargebee Test Gateway is set up by default on your test site and works there only. Use any valid future expiry date and any 3 or 4 digit CVV.",
         columns: ["Card", "Number"],
         codeColumn: 1,
         rows: [
@@ -1678,12 +1810,33 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
           ["Mastercard (succeeds)", "5555 5555 5555 4444"],
           ["American Express (succeeds)", "3782 822463 10005"],
           ["Discover (succeeds)", "6011 1111 1111 1117"],
+          ["JCB (succeeds)", "3530 1113 3330 0000"],
+          ["Diners Club (succeeds)", "3852 0000 0232 37"],
           ["Insufficient funds (charge declined)", "4005 5192 0000 0004"],
           ["Verification failure (card not stored)", "4119 8627 6033 8320"],
         ],
         source: {
           label: "Chargebee Test Gateway docs",
-          href: "https://www.chargebee.com/docs/2.0/chargebee-test-gateway.html",
+          href: "https://www.chargebee.com/docs/payments/2.0/payment-gateways-and-configuration/chargebee-test-gateway",
+        },
+      },
+      {
+        heading: "Chargebee 3D Secure test amounts",
+        intro:
+          "With the card 4556 7610 2998 3886, the amount (in cents) picks the 3D Secure flow the Test Gateway runs.",
+        columns: ["Amount", "3D Secure flow"],
+        codeColumn: 0,
+        rows: [
+          ["3001", "3D Secure 2 full frictionless flow (immediate transaction)"],
+          ["3002", "Fallback from 3D Secure 2 to 3D Secure 1"],
+          ["3003", "Device fingerprint flow with direct authorization"],
+          ["3004", "Device fingerprint flow to a challenge"],
+          ["3103", "Device fingerprint flow with a forced failure"],
+          ["3104", "Challenge flow with a forced failure"],
+        ],
+        source: {
+          label: "Chargebee Test Gateway docs",
+          href: "https://www.chargebee.com/docs/payments/2.0/payment-gateways-and-configuration/chargebee-test-gateway",
         },
       },
     ],
@@ -1704,6 +1857,11 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
           "Anything other than a 2xx response, or a timeout, counts as a failure. Chargebee then retries up to 7 times: 2 minutes after the failure, then 6 minutes, 30 minutes, 1 hour, 5 hours, 1 day and 2 days after each previous attempt, about 3 days and 7 hours in all. You can also resend an event by hand from Logs, Events in the Chargebee app.",
       },
       {
+        question: "How long does Chargebee wait for my webhook endpoint?",
+        answer:
+          "On a test site Chargebee allows 10 seconds to connect, 10 seconds to read and 20 seconds for the whole call; on a live site 20, 20 and 60 seconds. A call that runs past them is a timeout, which counts as a failure and is retried. Chargebee recommends Basic auth and HTTPS on the URL, and calls a key in the URL a less secure alternative.",
+      },
+      {
         question: "Why do I get a Chargebee webhook twice or out of order?",
         answer:
           "Retries mean the same event can arrive more than once, and Chargebee says webhooks can arrive out of order. Store the event id you have processed (for at least 3 days and 7 hours, the retry window) and skip repeats, and compare the resource_version of the resource in the payload with the one you stored, processing the event only when it is newer.",
@@ -1714,6 +1872,15 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
           "Up to five. Chargebee calls them one after another for every event. Each Chargebee account has a test site and a live site, so set up the webhook you test with on the test site, where the Test Gateway cards work.",
       },
     ],
+    verifySnippet: {
+      intro:
+        "Chargebee signs nothing, so check the Basic auth credentials in constant time and fetch the event again through the Events API (Basic auth with your API key as the username):",
+      code: CHARGEBEE_VERIFY,
+      source: {
+        label: "Chargebee Events API",
+        href: "https://apidocs.chargebee.com/docs/api/events",
+      },
+    },
   },
   "checkout-com": {
     title: "Checkout.com Webhooks: Events, Retries & Test Cards",
@@ -1904,6 +2071,15 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
           "Checkout.com guarantees at least one delivery, not exactly one, and says the order in which webhooks are sent may vary. A manual resend can also duplicate a retry that was still scheduled. Skip an event whose id you have already processed, and read where a payment stands from the payment itself rather than from the order its events arrived in.",
       },
     ],
+    verifySnippet: {
+      intro:
+        "In a Node.js handler, compute the HMAC over the raw body and compare it with the Cko-Signature header in constant time:",
+      code: CHECKOUT_COM_VERIFY,
+      source: {
+        label: "Checkout.com: configure your webhook server",
+        href: "https://www.checkout.com/docs/developer-resources/event-notifications/receive-webhooks/configure-your-webhook-server",
+      },
+    },
   },
   mollie: {
     title: "Mollie Webhooks: Test Mode, Test Cards & Retry Schedule",
@@ -2118,7 +2294,7 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
   razorpay: {
     title: "Razorpay Webhooks: X-Razorpay-Signature, Events & Tester",
     description:
-      "Test Razorpay webhooks (payment.captured, order.paid, refund.processed), verify the X-Razorpay-Signature HMAC-SHA256 header over the raw body, and replay deliveries.",
+      "Test Razorpay webhooks (payment.captured, order.paid, refund.processed), verify the X-Razorpay-Signature HMAC over the raw body, and replay deliveries.",
     reference: {
       heading: "Common Razorpay webhook events",
       intro:
@@ -2148,6 +2324,319 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
         question: "Why does Razorpay retry or disable my webhook?",
         answer:
           "A non-2xx response, or no response within 5 seconds, is a failed delivery. Razorpay retries with exponential backoff for 24 hours after the event was created, and disables the webhook if deliveries keep failing for those 24 hours; you re-enable it in the Dashboard once it is fixed. Delivery is at least once, so deduplicate on x-razorpay-event-id.",
+      },
+    ],
+  },
+  bitbucket: {
+    title: "Bitbucket Webhooks: Event Keys, Signature & Retries",
+    h1: "Bitbucket webhooks: event keys, signatures and retries",
+    description:
+      "Bitbucket Cloud webhook event keys and headers, the X-Hub-Signature HMAC check, the 10-second timeout and retries, and a free endpoint for every delivery.",
+    reference: {
+      heading: "Bitbucket Cloud webhook event keys",
+      intro:
+        "Every delivery names its event in the X-Event-Key header, and the JSON body carries the actor, the repository and the object the event is about (a pull request, an issue, a commit status). These are the events most integrations subscribe to.",
+      columns: ["X-Event-Key", "When Bitbucket sends it"],
+      codeColumn: 0,
+      rows: [
+        ["repo:push", "A user pushes 1 or more commits to a repository"],
+        ["repo:fork", "A user forks a repository"],
+        ["repo:updated", "A user changes the repository's details in its settings"],
+        ["repo:commit_comment_created", "A user comments on a commit"],
+        [
+          "repo:commit_status_created",
+          "A build system reports a status for a recently pushed commit",
+        ],
+        ["repo:commit_status_updated", "A commit's build status changes"],
+        ["issue:created", "A user creates an issue"],
+        ["issue:comment_created", "A user comments on an issue"],
+        ["pullrequest:created", "A user creates a pull request"],
+        ["pullrequest:updated", "A user updates a pull request"],
+        ["pullrequest:approved", "A user approves a pull request"],
+        ["pullrequest:unapproved", "A user removes an approval"],
+        ["pullrequest:changes_request_created", "A user requests changes on a pull request"],
+        ["pullrequest:fulfilled", "A user merges a pull request"],
+        ["pullrequest:rejected", "A user declines a pull request"],
+        ["pullrequest:comment_created", "A user comments on a pull request"],
+      ],
+      source: {
+        label: "Bitbucket Cloud event payloads",
+        href: "https://support.atlassian.com/bitbucket-cloud/docs/event-payloads/",
+      },
+    },
+    moreReferences: [
+      {
+        heading: "Bitbucket webhook request headers",
+        intro: "Every delivery carries these headers, which you can see on a captured request.",
+        columns: ["Header", "What it holds"],
+        codeColumn: 0,
+        rows: [
+          ["X-Event-Key", "The event that triggered the webhook, such as repo:push"],
+          ["X-Hook-UUID", "The UUID of the webhook"],
+          ["X-Request-UUID", "The UUID of this request"],
+          ["X-Attempt-Number", "Which attempt this is; Bitbucket tries up to two more times"],
+          ["X-Hub-Signature", "sha256= and the HMAC of the body, when the webhook has a secret"],
+        ],
+        source: {
+          label: "Bitbucket Cloud event payloads",
+          href: "https://support.atlassian.com/bitbucket-cloud/docs/event-payloads/",
+        },
+        alsoSources: [
+          {
+            label: "Manage webhooks (X-Hub-Signature)",
+            href: "https://support.atlassian.com/bitbucket-cloud/docs/manage-webhooks/",
+          },
+          {
+            label: "Troubleshoot webhooks (size limit, timeout, retries)",
+            href: "https://support.atlassian.com/bitbucket-cloud/kb/troubleshoot-webhooks/",
+          },
+        ],
+      },
+    ],
+    faq: [
+      {
+        question: "How do I verify a Bitbucket webhook signature?",
+        answer:
+          "Give the webhook a secret when you add it (Bitbucket marks the field Recommended and can generate one; it cannot be viewed again once saved). Bitbucket then sends X-Hub-Signature: sha256= followed by the hex HMAC-SHA256 of the payload, computed over the body exactly as sent. Compute the same HMAC over the raw request body with your secret and compare in constant time, never with ==. Bitbucket says the algorithm might change, so read the method before the = sign. On webhooks.cc, add the secret to the endpoint and every captured delivery is checked.",
+      },
+      {
+        question: "How long does Bitbucket wait for my endpoint, and does it retry?",
+        answer:
+          "Bitbucket times a request out after 10 seconds, so answer before any slow work. When your endpoint answers with a status from 500 to 599, Bitbucket sends the request up to two more times, and X-Attempt-Number says which attempt arrived. The request log shows TIMEOUT when the request timed out before connecting and NETWORK ERROR when Bitbucket could not connect.",
+      },
+      {
+        question: "How do I see the webhook requests Bitbucket sent?",
+        answer:
+          "Open Repository settings, Webhooks, View requests on the webhook, and select Enable history. Bitbucket records every request from then on, with the payload and headers it sent and the status your server returned. A webhooks.cc endpoint keeps every delivery too, from the moment you add its URL.",
+      },
+      {
+        question: "Are there limits on Bitbucket webhooks?",
+        answer:
+          "Only repository administrators can add a webhook, a repository can have up to 50, and a payload is limited to 256 KB: Bitbucket says a webhook may silently fail to trigger when its payload is larger.",
+      },
+    ],
+  },
+  plaid: {
+    title: "Plaid Webhooks: Codes, Verification & Sandbox Tests",
+    h1: "Plaid webhooks: codes, verification and sandbox tests",
+    description:
+      "Plaid webhook codes, the Plaid-Verification JWT check, the 10-second limit and 24 hours of retries, sandbox fire_webhook, and a free endpoint to capture them.",
+    reference: {
+      heading: "Common Plaid webhook codes",
+      intro:
+        "Plaid POSTs raw JSON with a webhook_type and a webhook_code, the item_id it is about and, for transactions, the environment (sandbox or production) and an error object. These are the codes most integrations handle.",
+      columns: ["webhook_code", "What Plaid says it means"],
+      codeColumn: 0,
+      rows: [
+        ["SYNC_UPDATES_AVAILABLE", "TRANSACTIONS: new updates are available"],
+        ["RECURRING_TRANSACTIONS_UPDATE", "TRANSACTIONS: new recurring updates are available"],
+        ["INITIAL_UPDATE", "TRANSACTIONS: initial transactions are ready"],
+        ["HISTORICAL_UPDATE", "TRANSACTIONS: historical transactions are ready"],
+        ["DEFAULT_UPDATE", "TRANSACTIONS: new transactions are available"],
+        ["TRANSACTIONS_REMOVED", "TRANSACTIONS: deleted transactions were detected"],
+        [
+          "PENDING_EXPIRATION",
+          "An Item's access consent expires in 7 days (institutions in Europe, the UK included)",
+        ],
+        [
+          "PENDING_DISCONNECT",
+          "An Item will be disconnected in 7 days (US and Canadian institutions)",
+        ],
+        ["USER_PERMISSION_REVOKED", "The end user revoked the permission they gave for an Item"],
+        ["USER_ACCOUNT_REVOKED", "The end user revoked access on the data provider's portal"],
+        ["LOGIN_REPAIRED", "An Item recovered from ITEM_LOGIN_REQUIRED without update mode"],
+        ["PRODUCT_READY", "ASSETS: an Asset Report was generated"],
+      ],
+      source: {
+        label: "Plaid Transactions webhooks",
+        href: "https://plaid.com/docs/api/products/transactions/#webhooks",
+      },
+      alsoSources: [
+        { label: "Plaid Item webhooks", href: "https://plaid.com/docs/api/items/" },
+        { label: "Plaid Assets webhooks", href: "https://plaid.com/docs/api/products/assets/" },
+        { label: "Plaid Sandbox", href: "https://plaid.com/docs/sandbox/" },
+      ],
+    },
+    faq: [
+      {
+        question: "How do I verify a Plaid webhook?",
+        answer:
+          "Each webhook carries a JWT in the Plaid-Verification header. Reject it unless its header says alg ES256, take its kid, and get that key by calling /webhook_verification_key/get with your own client_id and secret. Verify the JWT with the key, check that iat is no more than 5 minutes old, and compare the SHA-256 of the raw body with the request_body_sha256 claim; Plaid notes the hash is sensitive to whitespace in the body. Plaid calls verification optional. webhooks.cc does not check Plaid's JWT for you, but it keeps the header and the exact body so you can test your own check.",
+      },
+      {
+        question: "What happens when my endpoint does not answer a Plaid webhook?",
+        answer:
+          "Without a 2xx answer within 10 seconds, Plaid keeps trying for up to 24 hours, waiting 30 seconds before the first retry and four times longer before each next one. A 4xx other than 408, 425 and 429 is permanent and is not retried, and for a 429 Plaid honours Retry-After for up to 4 hours. Plaid lists the webhooks it sent over the past 7 days at /beta/webhook_events/list.",
+      },
+      {
+        question: "How do I trigger a Plaid webhook in the Sandbox?",
+        answer:
+          "Call /sandbox/item/fire_webhook with an Item's access_token and a webhook_code such as SYNC_UPDATES_AVAILABLE or DEFAULT_UPDATE (for Transactions), PENDING_EXPIRATION, USER_PERMISSION_REVOKED or LOGIN_REPAIRED. Plaid says every webhook that would fire in Production also fires in the Sandbox, except when using the Transfer product and except Investments DEFAULT_UPDATE webhooks. Point the Item's webhook URL at a webhooks.cc endpoint and each one is captured with its headers and body.",
+      },
+      {
+        question: "Where do I set the Plaid webhook URL, and which IPs send it?",
+        answer:
+          "Usually in the webhook parameter of /link/token/create (Identity Verification is set up in the Dashboard instead). Plaid sends webhooks from 52.21.26.131, 52.21.47.157, 52.41.247.19 and 52.88.82.239, and says these addresses can change.",
+      },
+    ],
+  },
+  mailchimp: {
+    title: "Mailchimp Webhooks: Audience Events, Signing & Tests",
+    h1: "Mailchimp webhooks: audience events, signing and testing",
+    description:
+      "Mailchimp audience webhook events, the form-encoded payload, the optional X-Mailchimp-Signature check, retries, and a free endpoint that captures each one.",
+    reference: {
+      heading: "Mailchimp audience webhook events",
+      intro:
+        "An audience webhook is a POST of application/x-www-form-urlencoded data, not JSON: type, fired_at and data fields such as data[id], data[list_id], data[email] and data[merges]. You choose the events, and the sources (user, admin, api) that trigger them.",
+      columns: ["type", "When Mailchimp sends it"],
+      codeColumn: 0,
+      rows: [
+        ["subscribe", "A subscriber is added to the audience"],
+        ["unsubscribe", "A member unsubscribes"],
+        ["profile", "A contact's profile is updated"],
+        ["upemail", "A subscriber's email address changes"],
+        ["cleaned", "A subscriber's address is cleaned from the audience"],
+        ["campaign", "A campaign is sent or cancelled"],
+      ],
+      source: {
+        label: "Mailchimp Marketing API: list webhooks",
+        href: "https://mailchimp.com/developer/marketing/api/list-webhooks/",
+      },
+    },
+    moreReferences: [
+      {
+        heading: "Mailchimp webhook sources",
+        intro:
+          "Each source is a switch on the webhook: an event fires only for the sources turned on.",
+        columns: ["Source", "Actions it covers"],
+        codeColumn: 0,
+        rows: [
+          ["user", "Actions the subscriber takes"],
+          ["admin", "Actions taken by an admin in the web interface"],
+          ["api", "Actions made through the API"],
+        ],
+        source: {
+          label: "Mailchimp Marketing API: list webhooks",
+          href: "https://mailchimp.com/developer/marketing/api/list-webhooks/",
+        },
+      },
+    ],
+    faq: [
+      {
+        question: "Does Mailchimp sign audience webhooks?",
+        answer:
+          "When HMAC signing is enabled on a webhook, every delivery carries X-Mailchimp-Signature: t={timestamp},v1={hex}, an HMAC-SHA256 keyed with the webhook's signing secret over {timestamp}.{raw body}. Compute it over the exact bytes received, compare in constant time, and reject a timestamp more than 5 minutes old. Mailchimp shows the signing secret once, when the webhook is saved, and calls verification optional.",
+      },
+      {
+        question: "Why is the Mailchimp webhook body not JSON?",
+        answer:
+          "Mailchimp sends audience webhooks as application/x-www-form-urlencoded form data, so parse them as a form: type, fired_at, and fields such as data[email] and data[merges][FNAME]. A captured delivery on webhooks.cc shows the raw body and the parsed fields side by side.",
+      },
+      {
+        question: "Does Mailchimp retry a failed webhook?",
+        answer:
+          "Yes. When the URL is unavailable or takes more than 10 seconds to answer, Mailchimp cancels the request and tries again later, at increasing intervals over 75 minutes. Mailchimp may drop or disable webhooks that fail too often or do not respond.",
+      },
+      {
+        question: "Are Mailchimp Transactional (Mandrill) webhooks the same?",
+        answer:
+          "No. Transactional webhooks POST a single mandrill_events parameter holding a JSON array of up to 1,000 events (sends, opens, clicks, hard and soft bounces, and others), and are signed with X-Mandrill-Signature: a Base64 HMAC-SHA1 over the webhook URL followed by each POST key and value sorted by key. Mailchimp checks a new Transactional webhook URL with a HEAD request.",
+      },
+    ],
+  },
+  postmark: {
+    title: "Postmark Webhooks: RecordTypes, Retries & Inbound",
+    h1: "Postmark webhooks: event types, retries and inbound email",
+    description:
+      "Postmark webhook RecordTypes, the retry schedules for outbound and inbound webhooks, Basic auth and webhook IPs, and a free endpoint that captures each one.",
+    reference: {
+      heading: "Postmark webhook types",
+      intro:
+        "Outbound webhooks are set per message stream (Server, Message Stream, Webhooks) and each carries a RecordType. An inbound stream has one inbound webhook URL; its JSON has MessageStream inbound and no RecordType.",
+      columns: ["RecordType", "When Postmark sends it"],
+      codeColumn: 0,
+      rows: [
+        ["Delivery", "The receiving server accepted the message (not that it reached the inbox)"],
+        ["Bounce", "Postmark processed a bounce report"],
+        [
+          "SpamComplaint",
+          "A recipient marked the message as spam; Postmark deactivates the address",
+        ],
+        ["Open", "A recipient opened a tracked email (the first open, unless set otherwise)"],
+        ["Click", "A recipient clicked a tracked link, once per recipient and link"],
+        [
+          "SubscriptionChange",
+          "An address was added to or removed from a stream's suppression list",
+        ],
+      ],
+      source: {
+        label: "Postmark webhooks overview",
+        href: "https://postmarkapp.com/developer/webhooks/webhooks-overview",
+      },
+      alsoSources: [
+        { label: "Delivery", href: "https://postmarkapp.com/developer/webhooks/delivery-webhook" },
+        { label: "Bounce", href: "https://postmarkapp.com/developer/webhooks/bounce-webhook" },
+        {
+          label: "SpamComplaint",
+          href: "https://postmarkapp.com/developer/webhooks/spam-complaint-webhook",
+        },
+        { label: "Open", href: "https://postmarkapp.com/developer/webhooks/open-tracking-webhook" },
+        { label: "Click", href: "https://postmarkapp.com/developer/webhooks/click-webhook" },
+        {
+          label: "SubscriptionChange",
+          href: "https://postmarkapp.com/developer/webhooks/subscription-change-webhook",
+        },
+      ],
+    },
+    moreReferences: [
+      {
+        heading: "Postmark webhook retries",
+        intro:
+          "Each request carries X-PM-Retries-Remaining, and X-PM-Webhook-Trace-Id stays the same across retries of one event.",
+        columns: ["Webhook", "Retries"],
+        rows: [
+          [
+            "Outbound (Delivery, Bounce, SpamComplaint, Open, Click, SubscriptionChange)",
+            "After 1, 5, 10, 10, 10 and 15 minutes, for 5xx, 408, 429 and network failures; other 4xx answers drop the event",
+          ],
+          [
+            "Inbound",
+            "Ten retries, after 1, 5, 10, 10, 10, 15 and 30 minutes, then 1, 2 and 6 hours; a 403 stops them",
+          ],
+        ],
+        source: {
+          label: "Postmark webhooks overview",
+          href: "https://postmarkapp.com/developer/webhooks/webhooks-overview",
+        },
+        alsoSources: [
+          {
+            label: "Postmark inbound webhook",
+            href: "https://postmarkapp.com/developer/webhooks/inbound-webhook",
+          },
+        ],
+      },
+    ],
+    faq: [
+      {
+        question: "Does Postmark sign its webhooks?",
+        answer:
+          "No. Postmark says it does not support HMAC webhook signature verification. It recommends HTTP Basic auth credentials in the webhook URL (https://user:password@example.com/webhook), HTTPS, and allowing only Postmark's webhook IPs: 3.134.147.250, 50.31.156.6, 50.31.156.77 and 18.217.206.57. The address can change from one attempt to the next.",
+      },
+      {
+        question: "What happens when my endpoint keeps failing Postmark webhooks?",
+        answer:
+          "When an outbound event type fails every attempt, Postmark sends a warning and gives you 48 hours to fix it, then turns that event type off until the webhook is verified again. An inbound message whose retries all fail shows as Inbound Error and can be retried through the Messages API.",
+      },
+      {
+        question: "How do I test Postmark webhooks?",
+        answer:
+          "Add a webhooks.cc endpoint's URL to the message stream's webhooks and click Verify webhook, which sends each event type you turned on and expects a 200. Inbound webhooks are not verified that way: send an email to the inbound stream's address, or post the sample JSON from Postmark's docs. Every delivery appears on the endpoint with its headers and body.",
+      },
+      {
+        question: "What does the Postmark inbound webhook contain?",
+        answer:
+          "The parsed email as JSON: From, FromFull, To, ToFull, Cc, Subject, MessageID, Date, TextBody, HtmlBody, StrippedTextReply (only the reply when Postmark can strip the quoted text), MailboxHash (the part after + in user+12345@example.com), Headers (with SpamAssassin's X-Spam-Status and X-Spam-Score) and Attachments.",
       },
     ],
   },

@@ -28,7 +28,7 @@ export function StartFreeCTA(props: StartFreeCTAProps) {
 function StartFreeCTAInner({
   align = "start",
   size = "md",
-  goCta = "try without an account",
+  goCta = "try the webhook tester without an account",
 }: StartFreeCTAProps) {
   const isAuthenticated = useIsAuthenticated();
   const alignClass = align === "center" ? "items-center text-center" : "items-start";

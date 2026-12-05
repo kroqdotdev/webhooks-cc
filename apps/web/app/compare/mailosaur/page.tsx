@@ -3,15 +3,38 @@ import { createPageMetadata } from "@/lib/seo";
 import { JsonLd, breadcrumbSchema, faqSchema } from "@/lib/schemas";
 import { ComparisonTable } from "@/components/compare/comparison-table";
 import { ComparisonCTA } from "@/components/compare/comparison-cta";
+import { CompareUpdated } from "@/components/compare/compare-updated";
 import { InlineCode } from "@/components/ui/code";
 import { Card } from "@/components/ui/card";
 import { PairLinks } from "@/components/compare/pair-links";
+import { AlternativesTable, SourceLinks } from "@/components/compare/alternatives-table";
+import { CodeSample } from "@/components/content/code-sample";
+import { EMAIL_TESTING_ALTERNATIVES } from "@/lib/compare-alternatives";
+
+const MAILOSAUR_SAMPLE = `// From Mailosaur's Node.js docs
+const MailosaurClient = require("mailosaur");
+const mailosaur = new MailosaurClient("YOUR_API_KEY_HERE");
+
+const message = await mailosaur.messages.get("SERVER_ID", {
+  sentTo: "my-test@SERVER_ID.mailosaur.net",
+});
+const code = message.html.codes[0].value;
+const link = message.html.links[0].href;`;
+
+const WEBHOOKS_CC_SAMPLE = `import { WebhooksCC, extractCode, extractLink } from "@webhooks-cc/sdk";
+const client = new WebhooksCC({ apiKey: process.env.WHK_API_KEY! });
+
+// The address: client.emails.address("my-app", "my-test"),
+// which is my-app+my-test@mailhooks.cc
+const email = await client.emails.waitFor("my-app", { tag: "my-test" });
+const code = extractCode(email); // or null when there is none
+const link = extractLink(email);`;
 
 const FAQ_ITEMS = [
   {
     question: "What is a good Mailosaur alternative with a free plan?",
     answer:
-      "webhooks.cc has a free plan with no time limit: 50 emails or webhooks a day, kept for 7 days, with every Pro feature, including real test addresses, the SDKs for TypeScript, Python and Go, the CLI and the MCP server. Mailosaur's pricing page lists a 14-day free trial and plans from $20 a month billed annually, and no free plan. Mailosaur does more around the email: SMS numbers, real-device previews and a hosted authenticator.",
+      "webhooks.cc has a free plan with no time limit: 50 emails or webhooks a day, kept for 7 days, with every webhook and email feature of Pro, including real test addresses, the SDKs for TypeScript, Python and Go, the CLI and the MCP server. Mailosaur's pricing page lists a 14-day free trial and plans from $20 a month billed annually, and no free plan. Mailosaur does more around the email: SMS numbers, real-device previews and a hosted authenticator.",
   },
   {
     question: "What is the difference between webhooks.cc and Mailosaur?",
@@ -19,9 +42,9 @@ const FAQ_ITEMS = [
       "Both give tests real email addresses, wait for the message and pick out its codes and links. Mailosaur is a wider, paid testing suite: SMS testing on dedicated phone numbers, email previews on real devices, TOTP authenticator codes, SMTP, POP3 and IMAP access, and client libraries in seven documented languages. webhooks.cc is smaller and cheaper: email and webhooks on the same endpoint, a webhook or Slack message when mail arrives, a CLI, open-source code, a free plan, and Pro at $8 a month.",
   },
   {
-    question: "How does pricing compare?",
+    question: "How much does Mailosaur cost, and is there a free alternative?",
     answer:
-      "Mailosaur lists Personal from $20 a month (1 inbox, a daily limit of 500 emails, 1 user) and Core from $50 a month (multiple inboxes, 2,500 emails a day, 5 seats), both billed annually, with SMS testing from $37.50 a month and email previews from $25 a month as add-ons on Core. webhooks.cc is free for 50 emails a day, $8 a month for 100,000 a month on Pro and $29 for 250,000 on Business, billed monthly. Mailosaur's figures are from its pricing page in November 2026.",
+      "Mailosaur lists Personal from $20 a month (1 inbox, a daily limit of 500 emails, 1 user) and Core from $50 a month (multiple inboxes, 2,500 emails a day, 5 seats), both billed annually, with SMS testing from $37.50 a month and email previews from $25 a month as add-ons on Core. webhooks.cc is free for 50 emails a day, $8 a month for 100,000 a month on Pro and $29 for 250,000 on Business, billed monthly, so webhooks.cc is the free alternative for email in tests. Mailosaur's figures are from its pricing page in December 2026.",
   },
   {
     question: "Can webhooks.cc test SMS or two-factor authenticator codes?",
@@ -36,7 +59,7 @@ const FAQ_ITEMS = [
   {
     question: "Do both have an MCP server for AI coding agents?",
     answer:
-      "Yes. webhooks.cc has a remote MCP server with OAuth sign-in and a local one (npx @webhooks-cc/mcp), on every plan, with tools that wait for an email and return its code and link. Mailosaur announced MCP access in November 2026 for its Core, Enterprise and Custom plans; Personal and trial accounts ask its sales team for access.",
+      "Yes. webhooks.cc has a remote MCP server with OAuth sign-in and a local one (npx @webhooks-cc/mcp), on every plan, with tools that wait for an email and return its code and link. Mailosaur's newsletter of 5 November 2026 announced MCP access for its Core, Enterprise and Custom plans; Personal and trial accounts ask its sales team for access.",
   },
 ];
 
@@ -47,7 +70,7 @@ const ROWS = [
     "A real address per endpoint ({slug}@mailhooks.cc), from any sender",
     "Real addresses at {inbox}.mailosaur.net, or SMTP to the inbox",
   ],
-  ["Free plan", "50 emails or webhooks a day, every Pro feature", "None; 14-day free trial"],
+  ["Free plan", "50 emails or webhooks a day, Pro's email features", "None; 14-day free trial"],
   [
     "Paid plans",
     "Pro $8/mo, Business $29/mo, billed monthly",
@@ -72,7 +95,11 @@ const ROWS = [
   ["SDKs", "TypeScript, Python and Go", "Node.js, Python, Java, .NET, Ruby, PHP, Go"],
   ["Cypress", "Through the SDK or the REST API", "Official plugin (cypress-mailosaur)"],
   ["CLI", "Yes (whk)", "Not documented"],
-  ["MCP server for AI agents", "Yes, every plan, remote (OAuth) or local", "Yes, Core and up"],
+  [
+    "MCP server for AI agents",
+    "Yes, every plan, remote (OAuth) or local",
+    "Yes, Core and up (Personal on request)",
+  ],
   [
     "Webhook when an email arrives",
     "Yes, signed JSON with retries, up to 10 destinations",
@@ -91,7 +118,7 @@ const ROWS = [
   ],
   ["Authenticator (TOTP) codes", "No", "Yes, requires Core or above"],
   ["Send or reply from the inbox", "No, receive only", "Yes, Core and up, to verified addresses"],
-  ["Your own domain", "Business", "Enterprise"],
+  ["Your own domain", "Business", "Enterprise only"],
   ["Webhook capture on the same endpoint", "Yes", "No"],
   ["Team seats", "Teams from $12/seat/mo", "1 on Personal (up to 3), 5 on Core"],
   ["SSO", "No", "Enterprise (SAML, OIDC)"],
@@ -101,7 +128,7 @@ const ROWS = [
 export const metadata = createPageMetadata({
   title: "Mailosaur Alternative with a Free Plan (2026)",
   description:
-    "webhooks.cc vs Mailosaur for email testing in Playwright, Cypress and CI: real test addresses, wait-for-email and code extraction on both. Free plan and $8 Pro against plans from $20, SMS and previews.",
+    "webhooks.cc vs Mailosaur for email tests in Playwright and CI: real addresses and code extraction on both. A free plan and $8 Pro against plans from $20.",
   path: "/compare/mailosaur",
   keywords: [
     "mailosaur alternative",
@@ -128,10 +155,13 @@ export default function CompareMailosaurPage() {
       <JsonLd data={faqSchema(FAQ_ITEMS)} />
 
       <article className="max-w-4xl mx-auto">
-        <p className="text-xs font-bold text-muted-foreground mb-3">
-          Comparison · Updated November 2026
-        </p>
-        <h1 className="text-4xl md:text-5xl font-bold mb-4">webhooks.cc vs Mailosaur</h1>
+        <CompareUpdated
+          path="/compare/mailosaur"
+          name="Mailosaur alternative with a free plan: webhooks.cc vs Mailosaur"
+        />
+        <h1 className="text-4xl md:text-5xl font-bold mb-4">
+          Mailosaur alternative with a free plan: webhooks.cc vs Mailosaur
+        </h1>
         <p className="text-lg text-muted-foreground mb-10">
           Mailosaur and webhooks.cc solve the same problem for an end-to-end test: give it a real
           email address, wait for the message, and hand over the code or the link inside. Mailosaur
@@ -152,8 +182,23 @@ export default function CompareMailosaurPage() {
           className="mb-3"
         />
         <p className="text-sm text-muted-foreground mb-10">
-          Mailosaur as listed on mailosaur.com and in its docs in November 2026; &quot;not
+          Mailosaur as listed on mailosaur.com and in its docs in December 2026; &quot;not
           documented&quot; means we did not find it there. Check its pricing before you buy.
+          Sources:{" "}
+          <SourceLinks
+            links={[
+              ["Mailosaur pricing", "https://mailosaur.com/pricing"],
+              [
+                "its November 2026 newsletter (MCP)",
+                "https://mailosaur.com/blog/monthly-newsletter-november-issue",
+              ],
+              [
+                "Managing domains (inbound domains on Enterprise only)",
+                "https://mailosaur.com/docs/managing-your-account/managing-domains",
+              ],
+            ]}
+          />
+          .
         </p>
 
         <ComparisonCTA compact />
@@ -180,9 +225,9 @@ export default function CompareMailosaurPage() {
             <p className="text-muted-foreground">
               Mailosaur has a 14-day trial and no free plan; Personal starts at $20 a month and Core
               at $50, billed annually, with daily limits of 500 and 2,500 emails. webhooks.cc is
-              free for 50 emails a day with every feature of Pro, and Pro is $8 a month for 100,000
-              emails or webhooks a month. A small project&apos;s signup and login tests fit in the
-              free plan.
+              free for 50 emails a day with every webhook and email feature of Pro, and Pro is $8 a
+              month for 100,000 emails or webhooks a month. A small project&apos;s signup and login
+              tests fit in the free plan.
             </p>
           </Card>
 
@@ -210,6 +255,38 @@ export default function CompareMailosaurPage() {
             </p>
           </Card>
         </div>
+
+        <h2 className="text-2xl font-bold mb-4">The same test in each SDK</h2>
+        <p className="text-muted-foreground mb-4">
+          Waiting for the email and reading its code and link, as Mailosaur&apos;s Node.js docs show
+          it and as it reads with the webhooks.cc SDK.
+        </p>
+        <div className="grid gap-4 lg:grid-cols-2 mb-3">
+          <CodeSample code={MAILOSAUR_SAMPLE} language="typescript" label="Mailosaur" />
+          <CodeSample code={WEBHOOKS_CC_SAMPLE} language="typescript" label="webhooks.cc" />
+        </div>
+        <p className="text-sm text-muted-foreground mb-10">
+          Source:{" "}
+          <a
+            href="https://mailosaur.com/docs/email-testing/nodejs"
+            className="font-semibold hover:text-primary transition-colors"
+            rel="noopener"
+          >
+            Mailosaur&apos;s Node.js email testing docs
+          </a>
+          , read in December 2026.
+        </p>
+
+        <h2 className="text-2xl font-bold mb-4">Other Mailosaur alternatives</h2>
+        <AlternativesTable
+          alternatives={[
+            EMAIL_TESTING_ALTERNATIVES.mailtrapSandbox,
+            EMAIL_TESTING_ALTERNATIVES.mailslurp,
+            EMAIL_TESTING_ALTERNATIVES.mailpit,
+            EMAIL_TESTING_ALTERNATIVES.mailhog,
+          ]}
+          className="mb-10"
+        />
 
         {/* When to choose */}
         <div className="grid md:grid-cols-2 gap-4 mb-10">

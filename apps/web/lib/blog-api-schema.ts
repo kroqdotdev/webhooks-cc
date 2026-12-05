@@ -1,11 +1,12 @@
 import { z } from "zod";
+import { BLOG_SLUG_MAX, BLOG_SLUG_PATTERN } from "@/lib/blog-slug";
 
 const blogPostStatusSchema = z.enum(["draft", "published"]);
 const schemaTypeSchema = z.enum(["howto", "tech-article", "faq", "blog-posting"]);
 const changeFrequencySchema = z.enum(["weekly", "monthly", "yearly"]);
 
 export const createBlogPostSchema = z.object({
-  slug: z.string(),
+  slug: z.string().max(BLOG_SLUG_MAX).regex(BLOG_SLUG_PATTERN),
   title: z.string(),
   description: z.string(),
   content: z.string(),
