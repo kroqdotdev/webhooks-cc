@@ -37,6 +37,7 @@ const NET_ID = `${Math.floor(Math.random() * 0x1000).toString(16)}:${Math.floor(
 ).toString(16)}:${Math.floor(Math.random() * 0x10000).toString(16)}`;
 const NETWORK = `3fff:${NET_ID}::/64`;
 const NETWORK_ADDRESS = `3fff:${NET_ID}::17`;
+const BLOCK_REASON = "e2e: OAuth sign-up refusal";
 const BLOCKED_DOMAIN = `oauth-refused-${RUN}.example`;
 
 const messages: Partial<Record<"capture" | "domain" | "banned" | "network", string>> = {};
@@ -137,7 +138,7 @@ test.beforeAll(async () => {
   const block = await admin.rpc("ops_network_block_add", {
     p_network: NETWORK,
     p_surfaces: ["signups"],
-    p_reason: "e2e: OAuth sign-up refusal",
+    p_reason: BLOCK_REASON,
     // Ends on its own, so a run that dies before afterAll leaves nothing live.
     p_expires_at: new Date(Date.now() + 15 * 60_000).toISOString(),
     p_staff: randomUUID(),
@@ -151,6 +152,13 @@ test.afterAll(async () => {
   await admin.from("signup_blocked_domains").delete().eq("domain", BLOCKED_DOMAIN);
   if (banId) await admin.from("banned_emails").delete().eq("id", banId);
   if (blockId) await admin.from("network_blocks").delete().eq("id", blockId);
+  // Blocks an interrupted run left behind stopped applying when they ended;
+  // the daily cleanup only removes blocks someone ended, so they go here.
+  await admin
+    .from("network_blocks")
+    .delete()
+    .eq("reason", BLOCK_REASON)
+    .lt("expires_at", new Date().toISOString());
 });
 
 const CASES: {
