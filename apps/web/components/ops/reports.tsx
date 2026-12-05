@@ -52,6 +52,7 @@ const SOURCES: Record<OpsEndpointReport["source"], string> = {
   email: "Reported by email",
   flag: "Flagged",
   reputation: "Reputation check",
+  staff: "Recorded by staff for kept evidence",
 };
 
 const LOG_ACTIONS: Record<string, string> = {
@@ -411,7 +412,9 @@ function ReportDetail({ id, onChanged }: { id: string; onChanged: () => Promise<
                       , turned off {shortDateTime(report.endpoint.disabledAt)}
                       {report.endpoint.disabledReason === "suspended"
                         ? " with the account"
-                        : " after a report"}
+                        : report.endpoint.disabledReason === "staff"
+                          ? " by staff on its page"
+                          : " after a report"}
                     </span>
                   )}
                 </span>
@@ -565,6 +568,18 @@ function ReportDetail({ id, onChanged }: { id: string; onChanged: () => Promise<
             </Button>
           )}
         </div>
+        {report.endpoint?.disabledReason === "staff" && (
+          <p className="text-xs text-muted-foreground">
+            Staff turned the endpoint off on{" "}
+            <Link
+              href={`/ops/endpoints/${encodeURIComponent(report.endpoint.slug)}`}
+              className="text-primary hover:underline"
+            >
+              its page
+            </Link>
+            , not from a report, so only its page turns it back on.
+          </p>
+        )}
         {!open && (
           <p className="text-xs text-muted-foreground">
             The report is resolved. To act again, record a new report.

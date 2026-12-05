@@ -28,7 +28,7 @@ export default function PrivacyPage() {
 
       <main className="max-w-3xl mx-auto px-6 py-10 md:px-10">
         <h1 className="text-3xl md:text-4xl font-bold mb-4">Privacy Policy</h1>
-        <p className="text-sm text-muted-foreground mb-8">Last updated: December 2, 2026</p>
+        <p className="text-sm text-muted-foreground mb-8">Last updated: December 4, 2026</p>
 
         <div className="space-y-3 text-sm text-muted-foreground">
           <p>
@@ -497,6 +497,17 @@ export default function PrivacyPage() {
               suspended) is still in force, whichever is later. A report we have not decided 90 days
               after it was made, and for which we kept no evidence, is closed then, and if you left
               an email we tell you. The email you sent us is deleted within a year.
+            </p>
+            <p>
+              <span className="font-bold text-foreground">Moderation records:</span> When we act on
+              an account or an endpoint (turning it off, suspending, banning or closing an account),
+              we record who decided, when and why. Staff may also keep short notes on an account,
+              such as what was agreed by email. Both are seen only by our staff, kept while the
+              account or endpoint exists; once both are gone, a record is deleted when it is a year
+              old. When we ban an account, we keep a keyed hash of its email address, not the
+              address itself, so that a new account with the same address can be refused, until we
+              lift the ban. We do this under our legitimate interest in keeping webhooks.cc from
+              being used to harm people (GDPR Art.&nbsp;6(1)(f)).
             </p>
             <p>
               <span className="font-bold text-foreground">Evidence of abuse:</span> While we look

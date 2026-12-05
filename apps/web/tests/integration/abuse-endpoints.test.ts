@@ -349,7 +349,7 @@ describe("acting on and resolving a report", () => {
       p_report_id: report.id,
       p_action: "turn_off",
     });
-    expect(off.data).toEqual({ status: "ok" });
+    expect(off.data).toMatchObject({ status: "ok" });
     expect((await endpointState(endpoint.id)).disabled_reason).toBe("abuse");
     const resolve = (outcome: "kept" | "removed") =>
       admin.rpc("ops_resolve_endpoint_report", {

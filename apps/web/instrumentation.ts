@@ -90,6 +90,11 @@ export async function register() {
     const { startStaleReports } = await import("./lib/abuse/stale");
     startStaleReports();
 
+    // Timeouts that ended: GoTrue's ban lifted and the owner told
+    // (lib/moderation/timeouts.ts); the database lifts them itself.
+    const { startTimeoutNotifier } = await import("./lib/moderation/timeouts");
+    startTimeoutNotifier();
+
     // Support ticket emails (lib/support/notifications.ts) and the ops
     // overview's daily rollups (lib/ops/metrics.ts).
     const { startSupportNotifier } = await import("./lib/support/notifications");

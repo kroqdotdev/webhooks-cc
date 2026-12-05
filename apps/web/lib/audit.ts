@@ -144,7 +144,18 @@ export type AuditAction =
   | "ops.email_changed"
   | "ops.comp_granted"
   | "ops.comp_revoked"
-  | "ops.team_viewed";
+  | "ops.team_viewed"
+  | "ops.account_timed_out"
+  | "ops.account_suspension_changed"
+  | "ops.account_banned"
+  | "ops.account_ban_lifted"
+  | "ops.account_deleted"
+  | "ops.moderation_repaired"
+  | "ops.account_note_added"
+  | "ops.account_note_changed"
+  | "ops.account_note_deleted"
+  | "ops.signup_domain_blocked"
+  | "ops.signup_domain_unblocked";
 
 /** Agent registration (auth.md) events: no signed-in user is behind most of them. */
 export type AgentAuditAction =

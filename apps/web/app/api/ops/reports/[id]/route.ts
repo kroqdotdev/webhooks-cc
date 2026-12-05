@@ -2,11 +2,17 @@ import {
   AbuseActionError,
   EndpointDeleteError,
   deleteEndpointForAbuse,
+  endpointBeingDeleted,
   setAccountSuspended,
   setEndpointTurnedOff,
   turnOffForReport,
 } from "@/lib/abuse/actions";
-import { sendEndpointStatement, type EndpointAction } from "@/lib/abuse/notices";
+import {
+  heldForChildAbuse,
+  heldForChildAbuseAfter,
+  sendEndpointStatement,
+  type EndpointAction,
+} from "@/lib/abuse/notices";
 import {
   endpointReportForOps,
   endpointReportRow,
@@ -17,6 +23,7 @@ import {
   setEvidenceHold,
 } from "@/lib/abuse/reports";
 import { auditUserAction } from "@/lib/audit";
+import { logReportAction, markEmailed } from "@/lib/moderation/accounts";
 import { reportError } from "@/lib/observability";
 import { reviewAllowed } from "@/lib/ops/view";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -59,10 +66,12 @@ async function endpointName(endpointId: string): Promise<string | null> {
 }
 
 /** " The owner was told why." when the statement went, else why it did not. */
-function toldOwner(report: ReportRow, told: boolean): string {
+function toldOwner(report: ReportRow, told: boolean, childAbuseHeld = false): string {
   if (told) return " The owner was sent a statement of reasons.";
   if (report.kind === "csam")
     return " The owner was not told: the police decide when they may know.";
+  if (childAbuseHeld)
+    return " The owner was not told: the account or the endpoint is restricted for child sexual abuse, which the person is never told of.";
   return " No statement went to the owner (no address, or the send failed); write to them yourself.";
 }
 
@@ -123,19 +132,33 @@ export async function POST(request: Request, { params }: Params) {
           { status: 400 }
         );
 
+      // Read before acting, while a deleted endpoint's reports still name it.
+      let childAbuseHeld =
+        report.kind !== "csam" && report.user_id
+          ? await heldForChildAbuse(report.endpoint_id, report.user_id)
+          : false;
       let done: EndpointAction;
       let message: string;
       let name: string | null = null;
+      // The history row, marked emailed once the statement went.
+      let logId: number | null = null;
       if (action === "suspend") {
         if (!report.user_id)
           return opsJson({ error: "No account is behind this endpoint." }, { status: 400 });
         if (report.endpoint_id) name = await endpointName(report.endpoint_id);
-        const result = await setAccountSuspended(report.user_id, true, report.id);
+        // Logged in the suspension's own transaction, so the log's order is
+        // the order of the changes.
+        const result = await setAccountSuspended(report.user_id, true, {
+          id: report.id,
+          staffId: auth.userId,
+          reason: facts,
+        });
         done = "suspended";
         message =
           `Account suspended. ${result.endpoints} ${result.endpoints === 1 ? "endpoint" : "endpoints"} turned off` +
           (result.sharesStopped ? `, ${result.sharesStopped} live shares stopped.` : ".") +
           result.warnings.map((warning) => ` ${warning}`).join("");
+        logId = result.logId ?? null;
         await auditUserAction(request, auth.userId, {
           action: "ops.account_suspended",
           status: 200,
@@ -151,10 +174,12 @@ export async function POST(request: Request, { params }: Params) {
           return opsJson({ error: "The endpoint is gone already." }, { status: 409 });
         name = await endpointName(report.endpoint_id);
         if (action === "turn_off") {
-          if (!(await turnOffForReport(report.id)))
+          const off = await turnOffForReport(report.id, { staffId: auth.userId, reason: facts });
+          if (!off.changed)
             return opsJson({ error: "The endpoint is off already." }, { status: 409 });
           done = "turned_off";
           message = "Endpoint turned off.";
+          logId = off.logId;
           await auditUserAction(request, auth.userId, {
             action: "ops.endpoint_turned_off",
             status: 200,
@@ -203,6 +228,15 @@ export async function POST(request: Request, { params }: Params) {
           if (!deleted) return opsJson({ error: "The endpoint is gone already." }, { status: 409 });
           done = "deleted";
           message = "Endpoint deleted.";
+          logId = await logReportAction({
+            userId: report.user_id,
+            slug: report.slug,
+            action: "delete_endpoint",
+            category: report.kind,
+            reason: facts,
+            reportId: report.id,
+            staffId: auth.userId,
+          });
           await auditUserAction(request, auth.userId, {
             action: "ops.endpoint_deleted",
             status: 200,
@@ -212,21 +246,38 @@ export async function POST(request: Request, { params }: Params) {
           });
         }
       }
-      const told = await sendEndpointStatement(report, done, facts, name);
-      return answer(message + toldOwner(report, told));
+      // Again just before sending, since another staff member may act meanwhile.
+      if (!childAbuseHeld && report.kind !== "csam" && report.user_id)
+        childAbuseHeld = await heldForChildAbuseAfter(null, report.user_id);
+      const told = !childAbuseHeld && (await sendEndpointStatement(report, done, facts, name));
+      if (told && logId !== null) await markEmailed(logId);
+      return answer(message + toldOwner(report, told, childAbuseHeld));
     }
 
     if (action === "turn_on") {
       if (body.confirm !== true) return opsJson({ error: "Confirm the action." }, { status: 400 });
       if (!report.endpoint_id) return opsJson({ error: "The endpoint is gone." }, { status: 409 });
-      if (!(await setEndpointTurnedOff(report.endpoint_id, false)))
+      if (!(await setEndpointTurnedOff(report.endpoint_id, false, "abuse"))) {
+        // Only a report's takedown is undone here (migration 00116).
+        const [{ data: off }, deleting] = await Promise.all([
+          createAdminClient()
+            .from("endpoints")
+            .select("disabled_reason")
+            .eq("id", report.endpoint_id)
+            .maybeSingle(),
+          endpointBeingDeleted(report.endpoint_id).catch(() => false),
+        ]);
         return opsJson(
           {
-            error:
-              "It was not turned off after a report. If the account is suspended, lift that instead.",
+            error: deleting
+              ? "It is being deleted right now, so it stays off. Reload in a minute."
+              : off?.disabled_reason === "staff"
+                ? "Staff turned it off on the endpoint's page, not from a report. Turn it back on there."
+                : "It was not turned off after a report. If the account is suspended, lift that instead.",
           },
           { status: 409 }
         );
+      }
       const { data: now, error: nowError } = await createAdminClient()
         .from("endpoints")
         .select("disabled_reason")
@@ -242,6 +293,16 @@ export async function POST(request: Request, { params }: Params) {
         .update({ endpoint_deleted_at: null })
         .eq("id", report.id);
       if (clearError) reportError("[ops] clearing a failed delete failed", clearError);
+      await logReportAction({
+        userId: report.user_id,
+        endpointId: report.endpoint_id,
+        slug: report.slug,
+        action: "turn_on",
+        category: null,
+        reason: "Turned back on from the report.",
+        reportId: report.id,
+        staffId: auth.userId,
+      });
       await auditUserAction(request, auth.userId, {
         action: "ops.endpoint_turned_on",
         status: 200,
@@ -261,7 +322,14 @@ export async function POST(request: Request, { params }: Params) {
     if (action === "lift_suspension") {
       if (body.confirm !== true) return opsJson({ error: "Confirm the action." }, { status: 400 });
       if (!report.user_id) return opsJson({ error: "No account is behind it." }, { status: 400 });
-      const result = await setAccountSuspended(report.user_id, false);
+      // A ban (migration 00116) is lifted only from the account's page, where
+      // the dialog says the address may sign up again and the log says unban:
+      // the lift is refused while one stands, checked in the database under
+      // the account's lock, and logged in the same transaction.
+      const result = await setAccountSuspended(report.user_id, false, {
+        id: report.id,
+        staffId: auth.userId,
+      });
       await auditUserAction(request, auth.userId, {
         action: "ops.account_suspension_lifted",
         status: 200,

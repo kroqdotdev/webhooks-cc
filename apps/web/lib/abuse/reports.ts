@@ -37,7 +37,7 @@ export interface OpsEndpointReport {
     name: string | null;
     captureUrl: string;
     disabledAt: string | null;
-    disabledReason: "abuse" | "suspended" | null;
+    disabledReason: "abuse" | "staff" | "suspended" | null;
     requestCount: number;
     createdAt: string;
   } | null;
@@ -231,7 +231,7 @@ async function describe(rows: ReportRow[]): Promise<OpsEndpointReport[]> {
     slug: string;
     name: string | null;
     disabled_at: string | null;
-    disabled_reason: "abuse" | "suspended" | null;
+    disabled_reason: "abuse" | "staff" | "suspended" | null;
     request_count: number;
     created_at: string;
   };

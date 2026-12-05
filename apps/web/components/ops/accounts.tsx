@@ -12,6 +12,7 @@ import { cn } from "@/lib/utils";
 import { useOps } from "./ops-shell";
 import { AccountSharingPanel } from "./sharing";
 import { AccountAdmin } from "./account-admin";
+import { AccountModerationPanel, AccountNotes, EndpointModerationMenu } from "./moderation";
 import { Card } from "@/components/ui/card";
 
 const count = new Intl.NumberFormat("en-US");
@@ -43,6 +44,18 @@ export function AccountSearch() {
     return () => clearTimeout(timer);
   }, [query, token]);
 
+  // A slug can match an account's email too, so the endpoint lookup is
+  // offered whatever the accounts say.
+  const slug = /^[A-Za-z0-9_-]{4,64}$/.test(query.trim()) ? query.trim() : null;
+  const endpointLookup = slug && (
+    <Link
+      href={`/ops/endpoints/${encodeURIComponent(slug)}`}
+      className="text-primary hover:underline"
+    >
+      Look it up as an endpoint
+    </Link>
+  );
+
   return (
     <div className="max-w-4xl space-y-4 p-6 lg:p-8">
       <h1 className="text-lg font-semibold">Accounts</h1>
@@ -60,7 +73,10 @@ export function AccountSearch() {
       {results === null ? (
         <Skeleton className="h-24 w-full rounded-md" />
       ) : results.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No account matches.</p>
+        <p className="text-sm text-muted-foreground">
+          No account matches.
+          {endpointLookup && <> {endpointLookup} (guest endpoints have no account).</>}
+        </p>
       ) : (
         <Card className="p-0! overflow-hidden ph-no-capture" render={<ul />}>
           {results.map((account) => (
@@ -82,6 +98,11 @@ export function AccountSearch() {
           ))}
         </Card>
       )}
+      {endpointLookup && results !== null && results.length > 0 && (
+        <p className="text-sm text-muted-foreground">
+          Or an endpoint: {endpointLookup} (guest endpoints have no account).
+        </p>
+      )}
     </div>
   );
 }
@@ -93,6 +114,8 @@ export function AccountInspector({ id }: { id: string }) {
   const [account, setAccount] = useState<AccountDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("overview");
+  /** Set once staff deleted the account from this page: what the deletion said. */
+  const [deleted, setDeleted] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -138,6 +161,27 @@ export function AccountInspector({ id }: { id: string }) {
     }
   };
 
+  if (deleted !== null) {
+    // Nothing on the page is true any more: the account, its endpoints and
+    // its notes are gone.
+    return (
+      <div className="max-w-6xl p-6 lg:p-8">
+        <p className="text-xs text-muted-foreground">
+          <Link href="/ops/accounts" className="text-primary hover:underline">
+            Accounts
+          </Link>{" "}
+          / deleted
+        </p>
+        <Card className="mt-3 space-y-3 text-sm" data-testid="account-deleted">
+          <p role="status">{deleted}</p>
+          <Button size="sm" variant="outline" render={<Link href="/ops/accounts" />}>
+            Back to accounts
+          </Button>
+        </Card>
+      </div>
+    );
+  }
+
   if (!account) {
     return (
       <div className="p-6 lg:p-8">
@@ -182,22 +226,12 @@ export function AccountInspector({ id }: { id: string }) {
         {account.staff ? ", staff" : ""}
         {account.internal ? ", internal" : ""}
       </p>
-      {account.suspendedAt && (
-        <p className="mt-1 text-sm text-destructive-ink">
-          Suspended {shortDateTime(account.suspendedAt)} after a report of abuse. Lift it from{" "}
-          <Link
-            href={
-              account.suspensionReportId
-                ? `/ops/reports?report=${account.suspensionReportId}`
-                : "/ops/reports"
-            }
-            className="underline"
-          >
-            {account.suspensionReportId ? "its report" : "the report under Reports"}
-          </Link>
-          .
-        </p>
-      )}
+      <AccountModerationPanel
+        userId={account.id}
+        email={account.email}
+        onChanged={load}
+        onDeleted={setDeleted}
+      />
 
       <TabsList className="mt-5 flex gap-5 overflow-x-auto border-b border-border text-sm">
         {tabs.map((entry) => (
@@ -237,6 +271,9 @@ export function AccountInspector({ id }: { id: string }) {
                       <th scope="col" className="px-3 py-2 text-right font-medium">
                         Failed deliveries
                       </th>
+                      <th scope="col" className="px-3 py-2 text-right font-medium">
+                        <span className="sr-only">Actions</span>
+                      </th>
                     </tr>
                   </thead>
                   <tbody className="ph-no-capture">
@@ -247,9 +284,11 @@ export function AccountInspector({ id }: { id: string }) {
                             <span className="font-mono text-xs">{endpoint.slug}</span>
                             {endpoint.disabledReason && (
                               <span className="ml-2 text-xs text-destructive-ink">
-                                {endpoint.disabledReason === "abuse"
+                                {endpoint.disabledReason === "staff"
                                   ? "turned off"
-                                  : "off, suspended"}
+                                  : endpoint.disabledReason === "abuse"
+                                    ? "off after a report"
+                                    : "off, suspended"}
                               </span>
                             )}
                             {endpoint.name && (
@@ -275,6 +314,13 @@ export function AccountInspector({ id }: { id: string }) {
                             )}
                           >
                             {count.format(endpoint.failedDeliveries7d)}
+                          </td>
+                          <td className="px-3 py-1 text-right">
+                            <EndpointModerationMenu
+                              slug={endpoint.slug}
+                              disabledReason={endpoint.disabledReason}
+                              onChanged={load}
+                            />
                           </td>
                         </tr>
                       )
@@ -381,6 +427,7 @@ export function AccountInspector({ id }: { id: string }) {
         </TabsPanel>
 
         <aside className="space-y-4">
+          <AccountNotes userId={account.id} />
           <Card className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm" render={<dl />}>
             <dt className="text-muted-foreground">Plan</dt>
             <dd>{planName(account.plan)}</dd>

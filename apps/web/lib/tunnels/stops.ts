@@ -113,7 +113,8 @@ export const FINAL_ENDINGS: string[] = [...Object.values(STOPS).map((s) => s.rec
 
 export type StopWhich =
   | { shareId: string; userId?: string }
-  | { userId: string }
+  /** `startedBefore`: only runs started before then (a suspension's, migration 00116). */
+  | { userId: string; startedBefore?: string }
   | { keyId: string; userId: string }
   | { name: string }
   | { ids: string[] };
@@ -152,7 +153,14 @@ export async function stopShares(which: StopWhich, kind: StopKind): Promise<Stop
     }
     return total;
   }
-  const chosen = <Q extends { eq: (c: string, v: string) => Q; in: (c: string, v: string[]) => Q }>(
+  const since = "startedBefore" in which ? which.startedBefore : undefined;
+  const chosen = <
+    Q extends {
+      eq: (c: string, v: string) => Q;
+      in: (c: string, v: string[]) => Q;
+      lt: (c: string, v: string) => Q;
+    },
+  >(
     query: Q
   ): Q => {
     if ("shareId" in which) {
@@ -160,7 +168,10 @@ export async function stopShares(which: StopWhich, kind: StopKind): Promise<Stop
       return which.userId ? q.eq("user_id", which.userId) : q;
     }
     if ("keyId" in which) return query.eq("key_id", which.keyId).eq("user_id", which.userId);
-    if ("userId" in which) return query.eq("user_id", which.userId);
+    if ("userId" in which) {
+      const q = query.eq("user_id", which.userId);
+      return since ? q.lt("started_at", since) : q;
+    }
     if ("ids" in which) return query.in("id", which.ids);
     return query.eq("name", which.name).eq("kind", "share");
   };
@@ -212,12 +223,15 @@ export async function stopShares(which: StopWhich, kind: StopKind): Promise<Stop
   const ids = new Set((open ?? []).map((s) => s.id));
   for (const r of caught) {
     if (!r.user_id || !r.instance) continue;
-    const { data: again, error: againError } = await admin
+    const reconnected = admin
       .from("tunnel_shares")
       .select("id")
       .eq("user_id", r.user_id)
       .eq("instance", r.instance)
       .is("ended_at", null);
+    const { data: again, error: againError } = await (since
+      ? reconnected.lt("started_at", since)
+      : reconnected);
     if (againError) throw againError;
     for (const a of again ?? []) ids.add(a.id);
   }

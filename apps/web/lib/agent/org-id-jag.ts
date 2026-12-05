@@ -1,6 +1,7 @@
 import * as jose from "jose";
 import { publicEnv, serverEnv } from "@/lib/env";
 import { isCaptureDomainAddress } from "@/lib/email-capture";
+import { isBannedAddress } from "@/lib/moderation/signup";
 import { isPlainEmailAddress } from "@/lib/request-validation";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { isInboundDomainAddress } from "@/lib/supabase/inbound-domains";
@@ -370,7 +371,9 @@ export async function linkOrgIdJag(
   if (
     !isPlainEmailAddress(email) ||
     isCaptureDomainAddress(email, serverEnv().EMAIL_CAPTURE_DOMAIN) ||
-    (await isInboundDomainAddress(email))
+    (await isInboundDomainAddress(email)) ||
+    // A banned person's address (migration 00116).
+    (await isBannedAddress(email))
   ) {
     return { status: "email_not_usable" };
   }

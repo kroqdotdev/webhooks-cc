@@ -4,10 +4,12 @@ import { webhooksOrigin } from "@/lib/site";
 import { reportError } from "@/lib/observability";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { ReportRow } from "@/lib/tunnels/reports";
+import type { ModerationCategory } from "@/lib/moderation/categories";
 
 /*
  * The statement of reasons an account's owner gets when staff act on a
- * report about one of its endpoints (EU Digital Services Act, article 17):
+ * report about one of its endpoints, or on the account or an endpoint from
+ * the operations center (EU Digital Services Act, article 17):
  * what was done and when, the facts it rests on in staff's own words, the
  * rule in the terms, that a person decided, and how to contest it. It never
  * quotes what the endpoint captured: staff describe it, and the form says
@@ -16,22 +18,53 @@ import type { ReportRow } from "@/lib/tunnels/reports";
  */
 
 /** Where replies about reports and takedowns go. */
-const ABUSE_INBOX = "support@webhooks.cc";
+export const ABUSE_INBOX = "support@webhooks.cc";
 
+/** What staff did about an endpoint (a report's actions). */
 export type EndpointAction = "turned_off" | "deleted" | "suspended";
+/**
+ * What staff did, from a report or from the account page (migration
+ * 00116): the endpoint actions, and an account suspended without one
+ * endpoint behind it, timed out until a date, or banned (and deleted).
+ */
+export type StatementAction =
+  EndpointAction | "account_suspended" | "timed_out" | "banned" | "banned_deleted";
 
-/** The terms' words (Acceptable use) for what a kind of report breaks. */
-export function termBroken(kind: ReportRow["kind"]): string {
+/** Who started it: a report's source, or staff on their own. */
+export type StatementSource = ReportRow["source"];
+
+/** The terms' words (Acceptable use) for what a category breaks. */
+export function termBroken(kind: ModerationCategory): string {
   if (kind === "stolen_data" || kind === "phishing" || kind === "malware") {
     return (
       "the terms forbid using webhooks.cc to collect other people's passwords, session tokens or " +
       "other credentials without their permission, or to receive data from phishing pages or malware"
     );
   }
+  if (kind === "limits") {
+    return "the terms forbid exceeding rate limits or getting around usage restrictions";
+  }
+  if (kind === "disruption") {
+    return "the terms forbid abusing or disrupting the service's infrastructure";
+  }
   return "the terms forbid using webhooks.cc for illegal activity, or to harm, harass or impersonate others";
 }
 
-const DONE: Record<EndpointAction, { subject: string; what: (endpoint: string) => string }> = {
+/** What a suspended account loses, as every account statement says it. */
+const SUSPENDED_EFFECTS =
+  `You cannot sign in, your API keys and agent connections are refused, all of your endpoints ` +
+  `are turned off, your shared previews are stopped and your share links show nothing.`;
+const SUBSCRIPTION_KEPT = `Your subscription, if you have one, is not changed by this; reply to this email about it.`;
+
+/** A moment as the statement writes it: the UTC date and time. */
+export function utcMoment(at: Date): string {
+  return `${at.toISOString().slice(0, 16).replace("T", " ")} UTC`;
+}
+
+const DONE: Record<
+  StatementAction,
+  { subject: string; what: (endpoint: string, until: Date | null) => string }
+> = {
   turned_off: {
     subject: "We turned off one of your endpoints",
     what: (endpoint) =>
@@ -52,35 +85,70 @@ const DONE: Record<EndpointAction, { subject: string; what: (endpoint: string) =
       `subscription, if you have one, is ` +
       `not changed by this; reply to this email about it.`,
   },
+  account_suspended: {
+    subject: "We suspended your webhooks.cc account",
+    what: () =>
+      `We suspended your webhooks.cc account until we decide otherwise. ${SUSPENDED_EFFECTS} ` +
+      SUBSCRIPTION_KEPT,
+  },
+  timed_out: {
+    subject: "We suspended your webhooks.cc account for a while",
+    what: (_endpoint, until) =>
+      `We suspended your webhooks.cc account until ${until ? utcMoment(until) : "further notice"}. ` +
+      `Until then, ${SUSPENDED_EFFECTS.charAt(0).toLowerCase()}${SUSPENDED_EFFECTS.slice(1)} When the suspension ends, your account and the endpoints ` +
+      `it turned off work again on their own, and we will email you. ${SUBSCRIPTION_KEPT}`,
+  },
+  banned: {
+    subject: "We closed your webhooks.cc account",
+    what: () =>
+      `We closed your webhooks.cc account for good. ${SUSPENDED_EFFECTS} This email address can ` +
+      `no longer be used for a new account. ${SUBSCRIPTION_KEPT}`,
+  },
+  banned_deleted: {
+    subject: "We closed and deleted your webhooks.cc account",
+    what: () =>
+      `We closed your webhooks.cc account for good and deleted it, with its endpoints and what ` +
+      `they captured. Any subscription it had was cancelled. This email address can no longer be ` +
+      `used for a new account.`,
+  },
 };
 
 /** The text of the statement; exported for tests. */
 export function statementText(input: {
-  action: EndpointAction;
-  endpoint: string;
+  action: StatementAction;
+  /** The endpoint as its owner knows it; account actions have none. */
+  endpoint?: string;
+  /** A timeout's end. */
+  until?: Date | null;
   facts: string;
-  kind: ReportRow["kind"];
-  source: ReportRow["source"];
+  kind: ModerationCategory;
+  source: StatementSource;
   decidedAt: Date;
   origin: string;
 }): { subject: string; text: string } {
   const done = DONE[input.action];
-  const found =
-    input.source === "form" || input.source === "email"
-      ? "Someone reported the endpoint to us."
-      : "Our own checks pointed to the endpoint.";
+  const about = input.endpoint ? "the endpoint" : "your account";
+  const decided =
+    input.source === "staff"
+      ? `How we decided: A person at webhooks.cc looked into how ${about} was used and made ` +
+        `this decision. No automated system decided it.`
+      : `How we decided: ${
+          input.source === "form" || input.source === "email"
+            ? `Someone reported ${about} to us.`
+            : `Our own checks pointed to ${about}.`
+        } A person at webhooks.cc reviewed the report, and where the ` +
+        `decision needed it what the endpoint received, as our privacy policy allows ` +
+        `(${input.origin}/privacy), and made this decision. ` +
+        `No automated system decided it.`;
   const term = termBroken(input.kind);
   return {
     subject: done.subject,
     text:
-      `${done.what(input.endpoint)}\n\n` +
+      `${done.what(input.endpoint ?? "", input.until ?? null)}\n\n` +
       `When: ${input.decidedAt.toISOString().slice(0, 10)}\n\n` +
       `Why: ${input.facts.trim()}\n\n` +
       `The rule: ${term[0].toUpperCase()}${term.slice(1)} (${input.origin}/terms).\n\n` +
-      `How we decided: ${found} A person at webhooks.cc reviewed the report, and where the ` +
-      `decision needed it what the endpoint received, as our privacy policy allows ` +
-      `(${input.origin}/privacy), and made this decision. ` +
-      `No automated system decided it.\n\n` +
+      `${decided}\n\n` +
       `How to contest it: reply to this email and say why you think the decision is wrong. A person ` +
       `at webhooks.cc will look at it again and answer you. You may also take the matter to the ` +
       `Danish courts.\n`,
@@ -88,16 +156,106 @@ export function statementText(input: {
 }
 
 /** The endpoint as its owner knows it: its name and capture URL. */
-function endpointLabel(slug: string, name: string | null): string {
+export function endpointLabel(slug: string, name: string | null): string {
   const url = `${publicEnv().NEXT_PUBLIC_WEBHOOK_URL}/w/${slug}`;
   return name ? `"${name}" (${url})` : url;
 }
 
 /**
- * Sends the owner the statement and records that it went. Whether it went.
- * Never throws: it runs after the action, which must still be answered and
- * audited; staff are told when it did not go and write to the owner.
+ * Sends a statement of reasons to an account's owner (`to`, else the
+ * account's address). Whether it went. Never throws: it runs after the
+ * action, which must still be answered and audited; staff are told when it
+ * did not go and write to the owner. Never sent for child sexual abuse.
  */
+export async function sendStatement(input: {
+  userId: string | null;
+  to?: string | null;
+  action: StatementAction;
+  facts: string;
+  kind: ModerationCategory;
+  source: StatementSource;
+  endpoint?: { slug: string; name: string | null };
+  until?: Date | null;
+}): Promise<boolean> {
+  if (input.kind === "csam") return false;
+  try {
+    let to = input.to ?? null;
+    if (!to && input.userId) {
+      const { data: owner, error } = await createAdminClient()
+        .from("users")
+        .select("email")
+        .eq("id", input.userId)
+        .maybeSingle();
+      if (error) throw error;
+      to = owner?.email ?? null;
+    }
+    if (!to) return false;
+    const statement = statementText({
+      action: input.action,
+      endpoint: input.endpoint
+        ? endpointLabel(input.endpoint.slug, input.endpoint.name)
+        : undefined,
+      until: input.until,
+      facts: input.facts,
+      kind: input.kind,
+      source: input.source,
+      decidedAt: new Date(),
+      origin: webhooksOrigin(),
+    });
+    try {
+      await sendEmail({
+        to,
+        kind: "endpoint_statement",
+        subject: statement.subject,
+        text: statement.text,
+        headers: { "Auto-Submitted": "auto-generated", "Reply-To": ABUSE_INBOX },
+      });
+    } catch (err) {
+      console.error("[abuse] statement not sent", err instanceof Error ? err.message : err);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    reportError("[abuse] statement of reasons not sent", err);
+    return false;
+  }
+}
+
+/**
+ * Sends the owner the statement for an action on a report and records on the
+ * report that it went. Whether it went; never throws.
+ */
+/**
+ * Whether statements to the owner are held back because of child sexual
+ * abuse (ops_child_abuse_hold(), migration 00116, says when): the person is
+ * never told of that restriction or of what follows from it. Read again
+ * just before a send, since another staff member may act meanwhile.
+ */
+export async function heldForChildAbuse(
+  endpointId: string | null,
+  userId: string
+): Promise<boolean> {
+  const { data, error } = await createAdminClient().rpc("ops_child_abuse_hold", {
+    p_user_id: userId,
+    p_endpoint_id: endpointId,
+  });
+  if (error) throw error;
+  return data === true;
+}
+
+/** The same, after an action committed: a failed read holds the statement back rather than fail the action. */
+export async function heldForChildAbuseAfter(
+  endpointId: string | null,
+  userId: string
+): Promise<boolean> {
+  try {
+    return await heldForChildAbuse(endpointId, userId);
+  } catch (error) {
+    reportError("[abuse] reading whether a statement is held failed", error);
+    return true;
+  }
+}
+
 export async function sendEndpointStatement(
   report: ReportRow,
   action: EndpointAction,
@@ -105,52 +263,16 @@ export async function sendEndpointStatement(
   endpointName: string | null
 ): Promise<boolean> {
   if (report.kind === "csam" || !report.user_id || !report.slug) return false;
-  try {
-    return await send(report, report.user_id, report.slug, action, facts, endpointName);
-  } catch (err) {
-    reportError("[abuse] statement of reasons not sent", err);
-    return false;
-  }
-}
-
-async function send(
-  report: ReportRow,
-  userId: string,
-  slug: string,
-  action: EndpointAction,
-  facts: string,
-  endpointName: string | null
-): Promise<boolean> {
-  const admin = createAdminClient();
-  const { data: owner, error } = await admin
-    .from("users")
-    .select("email")
-    .eq("id", userId)
-    .maybeSingle();
-  if (error) throw error;
-  if (!owner?.email) return false;
-  const statement = statementText({
+  const sent = await sendStatement({
+    userId: report.user_id,
     action,
-    endpoint: endpointLabel(slug, endpointName),
     facts,
     kind: report.kind,
     source: report.source,
-    decidedAt: new Date(),
-    origin: webhooksOrigin(),
+    endpoint: { slug: report.slug, name: endpointName },
   });
-  try {
-    await sendEmail({
-      to: owner.email,
-      kind: "endpoint_statement",
-      subject: statement.subject,
-      text: statement.text,
-      headers: { "Auto-Submitted": "auto-generated", "Reply-To": ABUSE_INBOX },
-    });
-  } catch (err) {
-    console.error("[abuse] statement not sent", err instanceof Error ? err.message : err);
-    return false;
-  }
-  const { error: markError } = await admin
+  if (!sent) return false;
+  const { error: markError } = await createAdminClient()
     .from("abuse_reports")
     .update({ statement_sent_at: new Date().toISOString() })
     .eq("id", report.id);
