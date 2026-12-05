@@ -3015,6 +3015,8 @@ export interface Database {
           staff_id: string | null;
           /** Whether beginning it turned the endpoint off. */
           turned_off: boolean;
+          /** Whether the latest try is a staff delete. */
+          staff_delete: boolean;
         };
         Insert: {
           endpoint_id: string;

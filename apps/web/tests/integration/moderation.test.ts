@@ -2460,6 +2460,96 @@ describe("statements about endpoints of an account restricted for child sexual a
     expect(await hold()).toBe(false);
   });
 
+  it("are never released by a failed delete for something else, nor logged again by a report's delete", async () => {
+    const owner = await createUser("csam-delete-other");
+    const endpoint = await createEndpoint(owner, "csam-delete-other");
+    const hold = async () =>
+      (await admin.rpc("ops_child_abuse_hold", { p_user_id: owner })).data as boolean;
+    const turnOffs = async () => {
+      const { count } = await admin
+        .from("moderation_actions")
+        .select("id", { count: "exact", head: true })
+        .eq("endpoint_id", endpoint.id)
+        .eq("action", "turn_off");
+      return count;
+    };
+    // Staff's takedown for it, then a staff delete for spam that fails: the
+    // takedown stays the one in force.
+    const { data: takedown, error } = await admin.rpc("ops_moderate_endpoint", {
+      p_endpoint_id: endpoint.id,
+      p_off: true,
+      p_category: "csam",
+      p_reason: REASON,
+      p_staff_id: staff.id,
+    });
+    if (error) throw error;
+    const begun = await admin.rpc("ops_begin_endpoint_delete", {
+      p_endpoint_id: endpoint.id,
+      p_reason: "staff",
+      p_category: "spam",
+      p_note: REASON,
+      p_staff_id: staff.id,
+    });
+    expect(begun.data).toMatchObject({ status: "ok", turned_off: false });
+    await admin.rpc("ops_fail_endpoint_delete", { p_endpoint_id: endpoint.id });
+    expect(await turnOffs()).toBe(1);
+    const { data: off } = await admin
+      .from("endpoints")
+      .select("disabled_log_id")
+      .eq("id", endpoint.id)
+      .single();
+    expect(off!.disabled_log_id).toBe(takedown);
+    expect(await hold()).toBe(true);
+
+    // A report's delete afterwards (no category of its own) neither logs a
+    // takedown when it fails nor the delete when it succeeds: its report
+    // records it.
+    await admin.rpc("ops_begin_endpoint_delete", { p_endpoint_id: endpoint.id, p_reason: "abuse" });
+    await admin.rpc("ops_fail_endpoint_delete", { p_endpoint_id: endpoint.id });
+    expect(await turnOffs()).toBe(1);
+    await admin.rpc("ops_begin_endpoint_delete", { p_endpoint_id: endpoint.id, p_reason: "abuse" });
+    const finished = await admin.rpc("ops_finish_endpoint_delete", {
+      p_endpoint_id: endpoint.id,
+    });
+    expect(finished.data).toEqual({ deleted: true, log_id: null });
+    // Gone, its takedown for it never undone: still held.
+    expect(await hold()).toBe(true);
+  });
+
+  it("are not touched by a stalled delete's finish once the endpoint is back on", async () => {
+    const owner = await createUser("csam-delete-stalled");
+    const endpoint = await createEndpoint(owner, "csam-delete-stalled");
+    await admin.rpc("ops_begin_endpoint_delete", {
+      p_endpoint_id: endpoint.id,
+      p_reason: "staff",
+      p_category: "spam",
+      p_note: REASON,
+      p_staff_id: staff.id,
+    });
+    const { error: staleError } = await admin
+      .from("endpoint_deletions")
+      .update({ started_at: new Date(Date.now() - 31 * 60_000).toISOString() })
+      .eq("endpoint_id", endpoint.id);
+    if (staleError) throw staleError;
+    const on = await admin.rpc("ops_moderate_endpoint", {
+      p_endpoint_id: endpoint.id,
+      p_off: false,
+      p_category: null,
+      p_reason: REASON,
+      p_staff_id: staff.id,
+    });
+    expect(on.data).not.toBeNull();
+    // The stalled process comes back and tries to finish: nothing happens.
+    const late = await admin.rpc("ops_finish_endpoint_delete", { p_endpoint_id: endpoint.id });
+    expect(late.data).toEqual({ deleted: false, log_id: null });
+    const { data: still } = await admin
+      .from("endpoints")
+      .select("id, disabled_at")
+      .eq("id", endpoint.id)
+      .single();
+    expect(still).toEqual({ id: endpoint.id, disabled_at: null });
+  });
+
   it("are held once a staff delete for it succeeds, logged in the same transaction", async () => {
     const owner = await createUser("csam-deleted");
     const endpoint = await createEndpoint(owner, "csam-deleted");

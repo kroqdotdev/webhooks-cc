@@ -109,7 +109,10 @@ alter table public.endpoint_deletions
   add column if not exists category   text check (category is null or char_length(category) <= 32),
   add column if not exists note       text check (note is null or char_length(note) <= 2000),
   add column if not exists staff_id   uuid,
-  add column if not exists turned_off boolean not null default false;
+  add column if not exists turned_off boolean not null default false,
+  -- Whether the latest try is a staff delete (it named a category): only a
+  -- staff delete logs itself, never a report's that inherited a category.
+  add column if not exists staff_delete boolean not null default false;
 
 -- 2. Which takedown of an endpoint is in force, and whether a turn-on
 -- undid one, read from lock-ordered state rather than created_at, which is
@@ -529,16 +532,22 @@ begin
   end if;
   v_off := public.ops_set_endpoint_disabled(p_endpoint_id, true, p_reason);
   insert into public.endpoint_deletions
-    (endpoint_id, category, note, staff_id, turned_off)
-  values (p_endpoint_id, left(p_category, 32), left(p_note, 2000), p_staff_id, v_off)
+    (endpoint_id, category, note, staff_id, turned_off, staff_delete)
+  values (p_endpoint_id, left(p_category, 32), left(p_note, 2000), p_staff_id, v_off,
+          p_category is not null)
   on conflict (endpoint_id) do update
     set started_at = now(), failed_at = null,
         -- A failed delete for child sexual abuse whose endpoint was never
         -- turned back on (which clears it) still stands.
+        -- with the reason and staff member that decided it.
         category = case when public.endpoint_deletions.category = 'csam' then 'csam'
                         else excluded.category end,
-        note = excluded.note,
-        staff_id = excluded.staff_id, turned_off = excluded.turned_off
+        note = case when public.endpoint_deletions.category = 'csam'
+                    then public.endpoint_deletions.note else excluded.note end,
+        staff_id = case when public.endpoint_deletions.category = 'csam'
+                        then public.endpoint_deletions.staff_id else excluded.staff_id end,
+        turned_off = excluded.turned_off,
+        staff_delete = excluded.staff_delete
   returning evidence_report_id into v_report;
   return jsonb_build_object('status', 'ok', 'turned_off', v_off, 'evidence_report_id', v_report);
 end;
@@ -553,9 +562,14 @@ commit;
 -- takedown it leaves (with the delete's category, reason and staff member)
 -- when it turned the endpoint off or its category is not the takedown's in
 -- force (a delete for child sexual abuse of an endpoint off for spam, or
--- one retried after a process stopped), here, under the endpoint's row
--- lock, so the row takes its place in the order the endpoint changed. The
--- web app wrote that row itself after this, outside the lock, until 00121.
+-- one retried after a process stopped), never replacing a takedown for
+-- child sexual abuse with one for something else (as a retry never
+-- replaces the category, above), here, under the endpoint's row lock, so
+-- the row takes its place in the order the endpoint changed. The web app
+-- wrote that row itself after this, outside the lock, until 00121. The
+-- account's row is locked for key share first, as the log row's foreign key
+-- would, so an account deletion (which locks the account, then its
+-- endpoints) waits rather than deadlocks.
 create or replace function public.ops_fail_endpoint_delete(p_endpoint_id uuid)
 returns void
 language plpgsql
@@ -566,6 +580,9 @@ declare
   v_endpoint record;
   v_there    boolean;
 begin
+  perform 1 from public.users
+   where id = (select user_id from public.endpoints where id = p_endpoint_id)
+     for key share;
   select e.user_id, e.slug, e.disabled_reason,
          (select m.category from public.moderation_actions m
            where m.id = e.disabled_log_id) as in_force
@@ -575,14 +592,17 @@ begin
   update public.endpoint_deletions
      set failed_at = now()
    where endpoint_id = p_endpoint_id and failed_at is null
-  returning turned_off, category, note, staff_id into v_deletion;
+  returning turned_off, category, note, staff_id, staff_delete into v_deletion;
   if not found or not v_there then
     return;
   end if;
-  if v_deletion.category is not null
+  if v_deletion.staff_delete
+     and v_deletion.category is not null
      and v_endpoint.disabled_reason in ('staff', 'abuse')
      and (v_deletion.turned_off
-          or v_deletion.category is distinct from v_endpoint.in_force) then
+          or v_deletion.category is distinct from v_endpoint.in_force)
+     and not (v_endpoint.in_force is not distinct from 'csam'
+              and v_deletion.category is distinct from 'csam') then
     insert into public.moderation_actions
       (user_id, endpoint_id, slug, action, category, reason, staff_id)
     values (v_endpoint.user_id, p_endpoint_id, v_endpoint.slug, 'turn_off',
@@ -602,7 +622,10 @@ grant execute on function public.ops_fail_endpoint_delete(uuid) to service_role;
 -- (ops_child_abuse_hold()) replaces the delete row the moment it goes,
 -- never a moment later or not at all. p_report_id is the report holding
 -- evidence kept for it. Answers {deleted, log_id}: log_id is null for a
--- report's delete, which its report records.
+-- report's delete, which its report records; deleted is false when the
+-- endpoint is gone or its delete is no longer under way (marked failed, as
+-- turning it back on after a stalled delete does). Locks as
+-- ops_fail_endpoint_delete() does.
 create or replace function public.ops_finish_endpoint_delete(
   p_endpoint_id uuid,
   p_report_id   uuid default null
@@ -616,15 +639,22 @@ declare
   v_deletion record;
   v_log      bigint;
 begin
+  perform 1 from public.users
+   where id = (select user_id from public.endpoints where id = p_endpoint_id)
+     for key share;
   select e.user_id, e.slug into v_endpoint
     from public.endpoints e where e.id = p_endpoint_id for update;
   if not found then
     return jsonb_build_object('deleted', false, 'log_id', null);
   end if;
-  select d.category, d.note, d.staff_id into v_deletion
-    from public.endpoint_deletions d where d.endpoint_id = p_endpoint_id;
+  select d.category, d.note, d.staff_id, d.staff_delete into v_deletion
+    from public.endpoint_deletions d
+   where d.endpoint_id = p_endpoint_id and d.failed_at is null;
+  if not found then
+    return jsonb_build_object('deleted', false, 'log_id', null);
+  end if;
   delete from public.endpoints where id = p_endpoint_id;
-  if v_deletion.category is not null then
+  if v_deletion.staff_delete and v_deletion.category is not null then
     insert into public.moderation_actions
       (user_id, slug, action, category, reason, report_id, staff_id)
     values (v_endpoint.user_id, v_endpoint.slug, 'delete_endpoint', v_deletion.category,
