@@ -1,8 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { randomInt, randomUUID } from "node:crypto";
 import * as jose from "jose";
 import { createClient } from "@supabase/supabase-js";
+import { mapAuthError } from "@/lib/auth-errors";
 import {
   adminClient,
   APP,
@@ -243,37 +244,46 @@ describe("network blocks on sign-ups", () => {
     });
 
     it("never matches a private address, even inside a block", async () => {
-      // Blocks cannot be this wide by hand, so they are written straight in.
-      for (const network of ["10.0.0.0/8", "fd00::/16"]) {
-        const { data, error } = await admin
-          .from("network_blocks")
-          .insert({
-            network,
-            surfaces: ["signups"],
-            reason: REASON,
-            created_by: randomUUID(),
-            expires_at: new Date(Date.now() + 120_000).toISOString(),
-          })
-          .select("id")
-          .single();
-        // A live block on the network from someone else's work: skip it.
-        if (error?.code === "23505") continue;
-        if (error) throw error;
-        blockIds.push(data.id);
-      }
-      for (const address of [
-        "10.1.2.3",
-        "127.0.0.1",
-        "172.18.0.5",
-        "192.168.1.1",
-        "100.64.0.1",
-        "169.254.1.1",
-        "::1",
-        "fe80::1",
-        "fd00::1",
-        "::ffff:10.1.2.3",
-      ]) {
-        expect(hook(address), address).toEqual({});
+      // Written straight in, ending within seconds and deleted right after:
+      // the web app does not skip private addresses as the hook does, so a
+      // live block here would refuse local clients of other suites.
+      const privateBlocks: string[] = [];
+      try {
+        for (const network of ["10.0.0.0/8", "fd00::/16"]) {
+          const { data, error } = await admin
+            .from("network_blocks")
+            .insert({
+              network,
+              surfaces: ["signups"],
+              reason: REASON,
+              created_by: randomUUID(),
+              expires_at: new Date(Date.now() + 15_000).toISOString(),
+            })
+            .select("id")
+            .single();
+          // A live block on the network from someone else's work: skip it.
+          if (error?.code === "23505") continue;
+          if (error) throw error;
+          privateBlocks.push(data.id);
+        }
+        for (const address of [
+          "10.1.2.3",
+          "127.0.0.1",
+          "172.18.0.5",
+          "192.168.1.1",
+          "100.64.0.1",
+          "169.254.1.1",
+          "::1",
+          "fe80::1",
+          "fd00::1",
+          "::ffff:10.1.2.3",
+        ]) {
+          expect(hook(address), address).toEqual({});
+        }
+      } finally {
+        if (privateBlocks.length > 0) {
+          await admin.from("network_blocks").delete().in("id", privateBlocks);
+        }
       }
     });
 
@@ -297,6 +307,32 @@ describe("network blocks on sign-ups", () => {
       expect(refused(hook(`${v6(2)}:4::1`))).toBe(true);
       await endBlock(again);
       expect(hook(`${v6(2)}:4::1`)).toEqual({});
+    });
+
+    it("lets a sign-up through rather than wait on a lock on the blocks", async () => {
+      const id = await block(`${v6(5)}::/48`, ["signups"]);
+      expect(refused(hook(`${v6(5)}::1`))).toBe(true);
+      // Another session holds the table as a migration altering it would.
+      const holder = spawn("psql", [DB_URL!, "-At", "-v", "ON_ERROR_STOP=1"], {
+        stdio: ["pipe", "pipe", "inherit"],
+      });
+      const locked = new Promise<void>((resolve) =>
+        holder.stdout.on("data", (chunk: Buffer) => {
+          if (chunk.toString().includes("locked")) resolve();
+        })
+      );
+      holder.stdin.write(
+        "begin; lock table public.network_blocks in access exclusive mode; select 'locked'; select pg_sleep(4); commit;\n"
+      );
+      holder.stdin.end();
+      const exited = new Promise((resolve) => holder.on("exit", resolve));
+      await locked;
+      const started = Date.now();
+      expect(hook(`${v6(5)}::1`)).toEqual({});
+      expect(Date.now() - started).toBeLessThan(2_500);
+      await exited;
+      expect(refused(hook(`${v6(5)}::1`))).toBe(true);
+      expect(await hits(id)).toEqual({ signups: 2 });
     });
 
     it("keeps the earlier checks first", () => {
@@ -406,6 +442,8 @@ describe("network blocks on sign-ups", () => {
       expect(refusedSignup.data.user).toBeNull();
       expect(refusedSignup.error?.status).toBe(403);
       expect(refusedSignup.error?.message).toBe(MESSAGE);
+      // The sign-up form shows it as it is.
+      expect(mapAuthError(refusedSignup.error)).toBe(MESSAGE);
       expect(await userExists(first)).toBe(false);
       expect(await hits(id)).toEqual({ signups: 1 });
 

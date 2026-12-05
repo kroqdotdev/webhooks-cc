@@ -1,6 +1,7 @@
 {
   "title": "Network blocks on sign-ups",
   "items": [
-    "A network webhooks.cc blocks for sign-ups can no longer make new accounts, by email, Google, GitHub or an agent; it is refused with 403 and a message pointing to support@webhooks.cc, while existing accounts keep signing in"
+    "A network webhooks.cc blocks for sign-ups can no longer make new accounts, by email, Google, GitHub or an agent; it is refused with 403 and a message pointing to support@webhooks.cc, while existing accounts keep signing in",
+    "When a new account is refused (an address or domain that can't be used, or a blocked network), the sign-up and sign-in pages say why instead of showing a generic error"
   ]
 }

@@ -1,6 +1,6 @@
 import { AuthError, AuthRetryableFetchError } from "@supabase/supabase-js";
 import { describe, expect, it } from "vitest";
-import { describeLoginError, mapAuthError } from "./auth-errors";
+import { describeLoginError, mapAuthError, signupRefusalLoginCode } from "./auth-errors";
 
 describe("mapAuthError", () => {
   it.each([
@@ -68,5 +68,48 @@ describe("describeLoginError", () => {
     expect(describeLoginError("<img src=x onerror=alert(1)>")).toBe(
       "Sign in failed. Please try again."
     );
+  });
+});
+
+const NETWORK =
+  "New accounts cannot be created from this network. If you think this is a mistake, write to support@webhooks.cc.";
+const BANNED =
+  "This email address cannot be used for a new account. If you think this is a mistake, write to support@webhooks.cc.";
+const CAPTURE =
+  "Addresses at mailhooks.cc cannot be used for an account. Sign up with your own email address.";
+const BLOCKED_DOMAIN =
+  "Addresses at spam.example cannot be used for an account. Sign up with another email address.";
+
+describe("sign-up hook refusals", () => {
+  it("shows the hook's own messages on a 403, as they are", () => {
+    for (const message of [NETWORK, BANNED, CAPTURE, BLOCKED_DOMAIN]) {
+      expect(mapAuthError(new AuthError(message, 403, "unknown"))).toBe(message);
+    }
+  });
+
+  it("never shows other 403 text, or the hook's text with another status", () => {
+    const generic = "Something went wrong. Please try again.";
+    expect(mapAuthError(new AuthError("internal detail", 403, "unknown"))).toBe(generic);
+    expect(mapAuthError(new AuthError(NETWORK, 500, "unknown"))).toBe(generic);
+    expect(
+      mapAuthError(
+        new AuthError(
+          "Addresses at <b>x</b> cannot be used for an account. Sign up with another email address.",
+          403,
+          "unknown"
+        )
+      )
+    ).toBe(generic);
+  });
+
+  it("names the refusal after an OAuth sign-in", () => {
+    expect(signupRefusalLoginCode(NETWORK)).toBe("signup_network_blocked");
+    expect(signupRefusalLoginCode(CAPTURE)).toBe("capture_domain_email");
+    expect(signupRefusalLoginCode(BANNED)).toBe("signup_email_refused");
+    expect(signupRefusalLoginCode(BLOCKED_DOMAIN)).toBe("signup_email_refused");
+    expect(signupRefusalLoginCode("access denied by the user")).toBeNull();
+    expect(signupRefusalLoginCode(null)).toBeNull();
+    expect(describeLoginError("signup_network_blocked")).toBe(NETWORK);
+    expect(describeLoginError("signup_email_refused")).toMatch(/support@webhooks\.cc/);
   });
 });

@@ -21,7 +21,10 @@
 -- it cannot take at once) lets the sign-up through, because a block is a
 -- tool against abuse and must never stop GoTrue making accounts. Each
 -- refusal adds one hit to network_block_hits, as the web app's refusals do
--- in batches; a sign-up is rare enough to write its hit at once.
+-- in batches; a sign-up is rare enough to write its hit at once. Where
+-- GoTrue calls the hook inside a transaction of its own that a refusal
+-- rolls back (an OAuth sign-in may), the hit goes with it: the count is a
+-- guide for staff, and the refusal stands either way.
 --
 -- The hook now writes, so it is volatile.
 --
@@ -157,6 +160,13 @@ begin
         end if;
       end if;
       if v_ip is not null then
+        -- Never waits on a lock, for the read or the count: one that cannot
+        -- be had at once (a migration altering the table) fails into the
+        -- handler below, which lets the sign-up through, rather than holding
+        -- it until GoTrue's statement timeout cancels it. Restored before
+        -- leaving; a failure undoes it with the rest of the block.
+        v_lock := current_setting('lock_timeout');
+        perform set_config('lock_timeout', '200ms', true);
         select b.id into v_block
           from public.network_blocks b
          where b.ended_at is null
@@ -166,10 +176,7 @@ begin
          order by masklen(b.network) desc
          limit 1;
         if v_block is not null then
-          -- Counting never waits on a lock: a sign-up is refused at once,
-          -- counted or not.
-          v_lock := current_setting('lock_timeout');
-          perform set_config('lock_timeout', '200ms', true);
+          -- A sign-up is refused whether or not its hit could be counted.
           begin
             insert into public.network_block_hits as h (block_id, day, surface, hits, last_hit_at)
             values (v_block, (now() at time zone 'UTC')::date, 'signups', 1, now())
@@ -187,6 +194,7 @@ begin
             )
           );
         end if;
+        perform set_config('lock_timeout', v_lock, true);
       end if;
     end if;
   exception when others then

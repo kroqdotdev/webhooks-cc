@@ -279,12 +279,7 @@ export async function networkBlockFor(
 export const NETWORK_BLOCKED_MESSAGE =
   "Requests from your network are blocked here. If you think this is a mistake, write to support@webhooks.cc.";
 
-/**
- * What a sign-up from a blocked network reads (surface `signups`): the same
- * words GoTrue's before-user-created hook answers with (migration 00120).
- */
-export const SIGNUPS_BLOCKED_MESSAGE =
-  "New accounts cannot be created from this network. If you think this is a mistake, write to support@webhooks.cc.";
+export { SIGNUPS_BLOCKED_MESSAGE } from "./surfaces";
 
 /** The plain JSON refusal: 403 with a stable code. */
 export function networkBlockedResponse(message = NETWORK_BLOCKED_MESSAGE): Response {

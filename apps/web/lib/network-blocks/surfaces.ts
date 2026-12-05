@@ -80,3 +80,11 @@ export function isNetworkBlockSurface(value: unknown): value is NetworkBlockSurf
 export function surfaceLabel(surface: NetworkBlockSurface): string {
   return NETWORK_BLOCK_SURFACES.find((entry) => entry.surface === surface)?.label ?? surface;
 }
+
+/**
+ * What a sign-up from a network blocked for sign-ups reads, word for word
+ * the message GoTrue's before-user-created hook answers with (migration
+ * 00120). Here, not in index.ts, because the sign-in pages show it.
+ */
+export const SIGNUPS_BLOCKED_MESSAGE =
+  "New accounts cannot be created from this network. If you think this is a mistake, write to support@webhooks.cc.";

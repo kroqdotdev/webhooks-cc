@@ -3,6 +3,7 @@ import { DEFAULT_EMAIL_DOMAIN } from "@webhooks-cc/sdk/email";
 import { createClient } from "@/lib/supabase/server";
 import { resolveRedirectBase, sanitizeNextPath } from "@/lib/auth-redirect";
 import { siteForHost } from "@/lib/site";
+import { signupRefusalLoginCode } from "@/lib/auth-errors";
 import { rememberHomeSite } from "@/lib/supabase/home-site";
 
 export async function GET(request: Request) {
@@ -18,13 +19,15 @@ export async function GET(request: Request) {
   const providerError = searchParams.get("error");
   const description = searchParams.get("error_description");
   if (providerError || description) {
-    // GoTrue reports our signup hook's refusal (migration 00052) as
-    // access_denied too; its message names the capture domain.
-    const code = description?.includes(DEFAULT_EMAIL_DOMAIN)
-      ? "capture_domain_email"
-      : providerError === "access_denied"
-        ? "oauth_denied"
-        : "oauth_error";
+    // GoTrue reports our signup hook's refusals (migrations 00052, 00072,
+    // 00116, 00120) as access_denied too, with the hook's message.
+    const code =
+      signupRefusalLoginCode(description) ??
+      (description?.includes(DEFAULT_EMAIL_DOMAIN)
+        ? "capture_domain_email"
+        : providerError === "access_denied"
+          ? "oauth_denied"
+          : "oauth_error");
     return NextResponse.redirect(`${base}/login?error=${code}`);
   }
 
