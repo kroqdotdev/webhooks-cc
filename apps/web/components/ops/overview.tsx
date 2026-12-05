@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { apiFetch, waitLabel } from "@/lib/support/client";
 import type { MetricLine, OpsOverview as Overview } from "@/lib/ops/metrics";
 import { cn } from "@/lib/utils";
+import { AttentionStrip } from "./attention-strip";
 import { useOps } from "./ops-shell";
 import { Card } from "@/components/ui/card";
 
@@ -95,6 +96,9 @@ export function OpsOverview() {
   const [data, setData] = useState<Overview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [now] = useState(() => Date.now());
+  // Open billing exceptions, endpoint reports and health alerts, once the
+  // strip has read every part of them (null until then, or when one failed).
+  const [attention, setAttention] = useState<number | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -153,10 +157,15 @@ export function OpsOverview() {
 
   return (
     <div className="max-w-5xl space-y-8 p-6 lg:p-8">
-      <section aria-labelledby="needs-you" className="space-y-2">
+      <section aria-labelledby="needs-you" className="space-y-3">
         <h1 id="needs-you" className="text-lg font-semibold">
-          {needs === 0 ? "Nothing needs you" : "Needs you"}
+          {needs > 0 || (attention ?? 0) > 0
+            ? "Needs you"
+            : attention === 0
+              ? "Nothing needs you"
+              : "What needs you"}
         </h1>
+        <AttentionStrip onOpen={setAttention} />
         {needs > 0 && (
           <Card className="p-0! overflow-hidden ph-no-capture" render={<ul />}>
             {data.needs.tickets.map((ticket) => {

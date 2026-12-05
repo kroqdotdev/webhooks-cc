@@ -383,6 +383,22 @@ export function boughtMatches(
   return unknown ? null : true;
 }
 
+/**
+ * What a stored link asked for and what it bought, from the copies a
+ * billing exception keeps once the link's row is gone (migration 00118).
+ * Null when the stored item no longer reads as one.
+ */
+export function describeStoredCheckout(
+  item: Json | null,
+  bought: Json | null
+): { summary: string | null; bought: CheckoutBought | null } {
+  const parsed = storedItemSchema.safeParse(item);
+  return {
+    summary: parsed.success ? checkoutSummary(parsed.data) : null,
+    bought: asBought(bought),
+  };
+}
+
 function view(row: Row): CheckoutLinkView {
   const item = storedItem(row);
   const bought = asBought(row.bought);

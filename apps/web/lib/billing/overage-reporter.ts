@@ -6,6 +6,7 @@ import {
   loggablePolarError,
 } from "@/lib/polar";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { announceSystemEvent } from "@/lib/audit";
 import { reportError } from "@/lib/observability";
 
 const POLL_INTERVAL_MS = 30_000;
@@ -103,14 +104,42 @@ export async function reportOverage(
           accountId: report.account_id,
         });
         // Refused for good (the customer is gone from Polar, say): resending
-        // would fail every lease forever, so the range is set aside. The
-        // error above is the record for a person.
+        // would fail every lease forever, so the range is set aside, and the
+        // case recorded for a person in the same transaction (migration
+        // 00118). Not set aside (an error, or another reporter whose lease
+        // outlived this one confirmed it): the next lease decides again.
         if (isPermanentRefusal(ingestError)) {
-          await admin.rpc(source.complete, {
-            p_account_kind: report.account_kind,
-            p_account_id: report.account_id,
-            p_to_total: report.to_total,
-          });
+          const { data: setAside, error: setAsideError } = await admin.rpc(
+            "set_aside_overage_report" as never,
+            {
+              p_resource: resource,
+              p_account_kind: report.account_kind,
+              p_account_id: report.account_id,
+              p_to_total: report.to_total,
+              p_amount: report.to_total - report.from_total,
+              p_event_id: overageEvent(report, resource).external_id,
+            } as never
+          );
+          if (!setAsideError && setAside === true) {
+            announceSystemEvent({
+              action: "billing.attention_needed",
+              outcome: "error",
+              userId: report.account_kind === "user" ? report.account_id : null,
+              teamId: report.account_kind === "team" ? report.account_id : null,
+              targetId: overageEvent(report, resource).external_id,
+              metadata: {
+                kind: "overage_refused",
+                resource,
+                amount: report.to_total - report.from_total,
+              },
+            });
+          }
+          if (setAsideError) {
+            reportError("[overage] refused range not set aside", setAsideError.message, {
+              accountKind: report.account_kind,
+              accountId: report.account_id,
+            });
+          }
         }
       }
     }

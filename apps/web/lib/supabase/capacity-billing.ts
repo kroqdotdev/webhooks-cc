@@ -24,6 +24,7 @@ import {
 import { currentPolarMutationGuard } from "@/lib/billing/polar-guard";
 import { recordRefund, type RefundTarget } from "@/lib/billing/refunds";
 import { reportError } from "@/lib/observability";
+import { recordBillingAttention } from "@/lib/billing/attention";
 import { planEntitlements, teamAllowance, teamEntitlements } from "@/lib/entitlements";
 import { createAdminClient } from "./admin";
 import { addMonthUtc, ensurePolarCustomerId, getBillingUser } from "./billing";
@@ -75,6 +76,11 @@ import {
  */
 
 export type CapacityAccount = { kind: "user"; userId: string } | { kind: "team"; teamId: string };
+
+/** The account a billing exception names (lib/billing/attention.ts). */
+function attentionAccount(account: CapacityAccount): { userId?: string; teamId?: string } {
+  return account.kind === "team" ? { teamId: account.teamId } : { userId: account.userId };
+}
 
 type CapacitySubscriptionRow = Database["public"]["Tables"]["capacity_subscriptions"]["Row"];
 type CapacityKind = CapacitySubscriptionRow["kind"];
@@ -1599,6 +1605,11 @@ async function applySubscriptionEvent(
     reportError("[capacity] add-on subscription does not match its stored account", undefined, {
       subscriptionId,
     });
+    await recordBillingAttention({
+      kind: "addon_account_mismatch",
+      ...attentionAccount(account),
+      targetId: subscriptionId,
+    });
     return;
   }
 
@@ -1693,6 +1704,12 @@ async function keepAsOneTimeBlocks(
   reportError("[capacity] paid monthly blocks were kept as one-time blocks", undefined, {
     subscriptionId,
   });
+  await recordBillingAttention({
+    kind: "blocks_kept_one_time",
+    ...attentionAccount(account),
+    targetId: subscriptionId,
+    details: { units, credits },
+  });
 }
 
 /**
@@ -1749,6 +1766,12 @@ async function applyPaidOrder(
   const units = typeof data.units === "number" && Number.isInteger(data.units) ? data.units : 0;
   if (!orderId || units < 1) {
     reportError("[capacity] paid order without units", undefined, { orderId });
+    await recordBillingAttention({
+      kind: "order_without_units",
+      ...attentionAccount(account),
+      targetId: orderId,
+      details: { resource },
+    });
     return;
   }
 
@@ -1780,7 +1803,7 @@ async function applyPaidOrder(
     );
     return;
   }
-  await checkTopUpBase(data, granted, units);
+  await checkTopUpBase(account, data, granted, units);
   if (granted?.kind !== spec.increase || granted.synced === true) return;
   const subscriptionId = asNonEmptyString(granted.subscription_id);
   if (!subscriptionId) {
@@ -1811,6 +1834,7 @@ async function applyPaidOrder(
  * so a redelivery finds the same answer.
  */
 async function checkTopUpBase(
+  account: CapacityAccount,
   order: Record<string, unknown>,
   granted: Record<string, unknown> | null,
   units: number
@@ -1829,6 +1853,12 @@ async function checkTopUpBase(
       before: target - units,
     }
   );
+  await recordBillingAttention({
+    kind: "topup_count_mismatch",
+    ...attentionAccount(account),
+    targetId: asNonEmptyString(order.id),
+    details: { madeFor: base, countBefore: target - units, units },
+  });
   await markCheckoutLinkMismatch(asNonEmptyString(order.checkout_id), "base");
 }
 
@@ -1964,6 +1994,12 @@ async function settleEndedIncrease(
       orderId,
     }
   );
+  await recordBillingAttention({
+    kind: "blocks_kept_one_time",
+    ...attentionAccount(account),
+    targetId: orderId,
+    details: { units: purchase.units, credits, increase: true },
+  });
 }
 
 /**
@@ -2023,6 +2059,12 @@ export async function applyCapacityWebhookEvent(
             orderId,
           }
         );
+        await recordBillingAttention({
+          kind: "refunded_monthly_increase",
+          ...attentionAccount(account),
+          targetId: orderId,
+          details: { refunded: String(refunded) },
+        });
       }
       return;
     }
@@ -2170,6 +2212,12 @@ export async function reconcileAddonsWithPlan(account: CapacityAccount): Promise
                 orderIds: (await increaseOrders(row)).join(",") || undefined,
               }
             );
+            await recordBillingAttention({
+              kind: "extra_domains_ended",
+              ...attentionAccount(account),
+              targetId: row.polar_subscription_id,
+              details: { units: row.units },
+            });
           }
         }
         await revokeQuietly(row.polar_subscription_id);

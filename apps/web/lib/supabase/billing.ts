@@ -19,6 +19,7 @@ import {
 import { supersedeCheckoutLinks } from "@/lib/billing/checkout-link-rows";
 import { auditSystemEvent } from "@/lib/audit";
 import { reportError } from "@/lib/observability";
+import { recordBillingAttention } from "@/lib/billing/attention";
 import { returnOrigin } from "@/lib/site-server";
 import { createAdminClient } from "./admin";
 import {
@@ -631,6 +632,14 @@ async function adoptLivePlanSubscription(
       undefined,
       { userId, endedSubscriptionId: endedId, subscriptionIds: [...refunded] }
     );
+    for (const subscriptionId of refunded) {
+      await recordBillingAttention({
+        kind: "refund_recorded_not_adopted",
+        userId,
+        targetId: subscriptionId,
+        details: { endedSubscriptionId: endedId },
+      });
+    }
   }
   const [newest, ...others] = live.filter((subscription) => !refunded.has(String(subscription.id)));
   if (!newest) return;
@@ -666,6 +675,15 @@ async function adoptLivePlanSubscription(
         otherSubscriptionIds: others.map((s) => s.id),
       }
     );
+    await recordBillingAttention({
+      kind: "adoption_unconfirmed",
+      userId,
+      targetId: String(newest.id),
+      details: {
+        endedSubscriptionId: endedId,
+        otherSubscriptionIds: others.map((s) => String(s.id)).join(",") || undefined,
+      },
+    });
     return;
   }
   if (after?.polar_subscription_id !== String(newest.id)) {
@@ -702,6 +720,12 @@ async function adoptLivePlanSubscription(
         otherSubscriptionIds: others.map((subscription) => subscription.id),
       }
     );
+    await recordBillingAttention({
+      kind: "multiple_live_plans",
+      userId,
+      targetId: String(newest.id),
+      details: { otherSubscriptionIds: others.map((s) => String(s.id)).join(",") },
+    });
   }
 }
 

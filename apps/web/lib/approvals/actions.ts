@@ -1,4 +1,5 @@
 import { createAdminClient } from "@/lib/supabase/admin";
+import { recordBillingAttention } from "@/lib/billing/attention";
 import type { Json } from "@/lib/supabase/database";
 import {
   createApiKeyForUser,
@@ -946,6 +947,17 @@ const billingChange: ActionSpec<BillingParams> = {
       // Nothing was touched: the approval goes back to pending.
       if (error instanceof BillingChangeRetry) throw new ActionError(error.status, error.message);
       throw error;
+    }
+    // May or may not have been made: a person checks Polar
+    // (/ops/billing lists it).
+    if (run.outcome.executed === null) {
+      await recordBillingAttention({
+        kind: "change_outcome_unknown",
+        userId,
+        teamId: teamId ?? null,
+        targetId: context?.approvalId ?? null,
+        details: { change: quote.change },
+      });
     }
     const result = resultOf(run.outcome);
     return {

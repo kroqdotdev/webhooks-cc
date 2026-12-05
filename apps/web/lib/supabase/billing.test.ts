@@ -1701,7 +1701,16 @@ describe("a revoked plan hands over to a plan the customer still has live", () =
 
     expect(userUpdates()).toHaveLength(1);
     expect(userUpdates()[0]).toMatchObject({ plan: "free", polar_subscription_id: null });
-    expect(mockFns.auditSystemEvent).not.toHaveBeenCalled();
+    // Nothing adopted; the skipped subscription is left on the exceptions page.
+    expect(mockFns.auditSystemEvent).toHaveBeenCalledTimes(1);
+    expect(mockFns.auditSystemEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "billing.attention_needed",
+        userId: "user_1",
+        targetId: "sub_newest",
+        metadata: expect.objectContaining({ kind: "refund_recorded_not_adopted" }),
+      })
+    );
   });
 
   test("with no other live plan the account stays free", async () => {

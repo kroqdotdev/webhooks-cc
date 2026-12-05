@@ -137,7 +137,7 @@ async function userRow(userId: string) {
   const { data, error } = await admin
     .from("users")
     .select(
-      "requests_used, block_requests, credit_requests, overage_active, overage_max, overage_used, overage_total, overage_reported"
+      "requests_used, block_requests, credit_requests, overage_active, overage_max, overage_used, overage_total, overage_reported, overage_reporting_since"
     )
     .eq("id", userId)
     .single();
@@ -483,6 +483,9 @@ describe("overage reports", () => {
         to_total: 7,
       },
     ]);
+    // The first claim of a range is stamped (migration 00118), for the health page.
+    const stamped = (await userRow(userId)).overage_reporting_since;
+    expect(stamped).not.toBeNull();
 
     // Leased: a second poll does not hand it out again.
     const { data: second } = await admin.rpc("claim_overage_reports", {
@@ -500,5 +503,6 @@ describe("overage reports", () => {
     });
     const row = await userRow(userId);
     expect(Number(row.overage_reported)).toBe(7);
+    expect(row.overage_reporting_since).toBeNull();
   });
 });

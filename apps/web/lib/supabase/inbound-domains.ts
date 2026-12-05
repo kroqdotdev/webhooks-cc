@@ -195,13 +195,15 @@ interface DomainRow {
   verified_at: string | null;
   last_checked_at: string | null;
   failed_checks: number;
+  /** The first failed check of the current streak of a verified domain (migration 00118). */
+  failing_since: string | null;
   catch_all_endpoint_id: string | null;
   released_at: string | null;
   lookup_failures: number;
 }
 
 const DOMAIN_COLUMNS =
-  "id, user_id, team_id, domain, token, status, verified_at, last_checked_at, failed_checks, catch_all_endpoint_id, released_at, lookup_failures";
+  "id, user_id, team_id, domain, token, status, verified_at, last_checked_at, failed_checks, failing_since, catch_all_endpoint_id, released_at, lookup_failures";
 
 /** Lookups that error in a row (nameservers that never answer) after which a verified domain lapses. */
 const LAPSE_AFTER_LOOKUP_FAILURES = 7;
@@ -405,25 +407,37 @@ async function recordCheck(row: DomainRow, ok: boolean): Promise<DomainRow["stat
         : failed >= LAPSE_AFTER_FAILED_CHECKS
           ? "lapsed"
           : current.status;
-    const { data, error } = await admin
+    const update = {
+      status,
+      // Verified again after a lapse counts from now: it must not outrank a
+      // domain verified while it was away.
+      verified_at: ok
+        ? current.status === "verified"
+          ? current.verified_at
+          : now
+        : current.verified_at,
+      failed_checks: failed,
+      // A new streak starts at its first failed check; a passing check ends
+      // it. The billing exceptions page keys a failing domain by it.
+      failing_since:
+        failed === 0 ? null : current.failed_checks === 0 ? now : (current.failing_since ?? now),
+      lookup_failures: 0,
+      last_checked_at: now,
+    };
+    // The streak too: a slow check that read one streak must not write its
+    // start over the next one (recovered and failing again, with the same
+    // count), or a note on the first would cover the second.
+    let guarded = admin
       .from("inbound_domains")
-      .update({
-        status,
-        // Verified again after a lapse counts from now: it must not outrank a
-        // domain verified while it was away.
-        verified_at: ok
-          ? current.status === "verified"
-            ? current.verified_at
-            : now
-          : current.verified_at,
-        failed_checks: failed,
-        lookup_failures: 0,
-        last_checked_at: now,
-      })
+      .update(update)
       .eq("id", current.id)
       .eq("status", current.status)
-      .eq("failed_checks", current.failed_checks)
-      .select("id");
+      .eq("failed_checks", current.failed_checks);
+    guarded =
+      current.failing_since === null
+        ? guarded.is("failing_since", null)
+        : guarded.eq("failing_since", current.failing_since);
+    const { data, error } = await guarded.select("id");
     if (error) throw error;
     if (data && data.length > 0) {
       if (status === "verified" && current.status !== "verified") {

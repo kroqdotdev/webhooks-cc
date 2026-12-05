@@ -46,6 +46,7 @@ import { removeMemberShares } from "./teams-endpoints";
 import { recordRefund } from "@/lib/billing/refunds";
 import { detachCheckoutLinks, supersedeCheckoutLinks } from "@/lib/billing/checkout-link-rows";
 import { reportError } from "@/lib/observability";
+import { recordBillingAttention } from "@/lib/billing/attention";
 import { auditSystemEvent } from "@/lib/audit";
 import { closeRunsWithoutAccess } from "@/lib/tunnels/access";
 import { handOverTeamNames } from "@/lib/tunnels/names";
@@ -2135,6 +2136,12 @@ async function applyTeamSubscriptionState(
           productId,
         }
       );
+      await recordBillingAttention({
+        kind: "team_product_not_a_plan",
+        teamId,
+        targetId: asNonEmptyString(data.id),
+        details: { productId },
+      });
     }
     sold = {
       plan: team.business ? "team_business" : "team",

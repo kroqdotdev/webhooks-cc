@@ -4,6 +4,7 @@ const mockFns = vi.hoisted(() => ({
   rpc: vi.fn(),
   ingest: vi.fn(),
   reportError: vi.fn(),
+  announce: vi.fn(),
 }));
 
 vi.mock("@/lib/supabase/admin", () => ({
@@ -15,6 +16,7 @@ vi.mock("@/lib/polar", () => ({
   loggablePolarError: (error: unknown) => error,
 }));
 vi.mock("@/lib/observability", () => ({ reportError: mockFns.reportError }));
+vi.mock("@/lib/audit", () => ({ announceSystemEvent: mockFns.announce }));
 
 import { overageEvent, reportOverage, type OverageReport } from "./overage-reporter";
 
@@ -85,19 +87,71 @@ describe("reportOverage", () => {
     ]);
   });
 
-  it("sets aside a range Polar refuses for good, so it is not retried forever", async () => {
+  it("sets aside a range Polar refuses for good, with its case, in one call", async () => {
     claims([alice]);
     mockFns.ingest
       .mockRejectedValueOnce(Object.assign(new Error("unprocessable"), { statusCode: 422 }))
       .mockRejectedValueOnce(Object.assign(new Error("unprocessable"), { statusCode: 422 }));
 
     await expect(reportOverage()).resolves.toEqual({ sent: 0, failed: 1 });
-    expect(mockFns.rpc).toHaveBeenCalledWith("complete_overage_report", {
+    // The range and the record for a person are one transaction
+    // (set_aside_overage_report()), so neither happens without the other.
+    expect(mockFns.rpc).toHaveBeenCalledWith("set_aside_overage_report", {
+      p_resource: "requests",
       p_account_kind: "user",
       p_account_id: "user_a",
       p_to_total: 25,
+      p_amount: 15,
+      p_event_id: "overage:user:user_a:10-25",
     });
+    expect(mockFns.rpc).not.toHaveBeenCalledWith("complete_overage_report", expect.anything());
     expect(mockFns.reportError).toHaveBeenCalled();
+    // Not set aside (the mock answers null): nothing was recorded to announce.
+    expect(mockFns.announce).not.toHaveBeenCalled();
+  });
+
+  it("announces the case SQL recorded when the range was set aside", async () => {
+    mockFns.rpc.mockImplementation(async (name: string) =>
+      name === "claim_overage_reports"
+        ? { data: [acme], error: null }
+        : name === "set_aside_overage_report"
+          ? { data: true, error: null }
+          : { data: null, error: null }
+    );
+    mockFns.ingest
+      .mockRejectedValueOnce(Object.assign(new Error("unprocessable"), { statusCode: 422 }))
+      .mockRejectedValueOnce(Object.assign(new Error("unprocessable"), { statusCode: 422 }));
+
+    await reportOverage();
+    expect(mockFns.announce).toHaveBeenCalledWith({
+      action: "billing.attention_needed",
+      outcome: "error",
+      userId: null,
+      teamId: "team_b",
+      targetId: "overage:team:team_b:0-4",
+      metadata: { kind: "overage_refused", resource: "requests", amount: 4 },
+    });
+  });
+
+  it("reports a refused range it could not set aside", async () => {
+    mockFns.rpc.mockImplementation(async (name: string) =>
+      name === "claim_overage_reports"
+        ? { data: [alice], error: null }
+        : name === "set_aside_overage_report"
+          ? { data: null, error: { message: "boom" } }
+          : { data: null, error: null }
+    );
+    mockFns.ingest
+      .mockRejectedValueOnce(Object.assign(new Error("unprocessable"), { statusCode: 422 }))
+      .mockRejectedValueOnce(Object.assign(new Error("unprocessable"), { statusCode: 422 }));
+
+    await reportOverage();
+    expect(mockFns.reportError).toHaveBeenCalledWith(
+      "[overage] refused range not set aside",
+      "boom",
+      expect.objectContaining({ accountId: "user_a" })
+    );
+    expect(mockFns.announce).not.toHaveBeenCalled();
   });
 
   it.each([401, 403])("keeps a range for a retry when Polar answers %i", async (statusCode) => {
@@ -108,6 +162,7 @@ describe("reportOverage", () => {
 
     await expect(reportOverage()).resolves.toEqual({ sent: 0, failed: 1 });
     expect(mockFns.rpc).not.toHaveBeenCalledWith("complete_overage_report", expect.anything());
+    expect(mockFns.rpc).not.toHaveBeenCalledWith("set_aside_overage_report", expect.anything());
   });
 
   it("retries a range after a transient failure", async () => {

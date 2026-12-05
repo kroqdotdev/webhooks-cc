@@ -14,6 +14,8 @@ export interface StaffStatus {
   reports?: number | null;
   /** Open reports of endpoints, when known (absent from older answers). */
   endpointReports?: number | null;
+  /** Open billing exceptions, when known (absent from older answers). */
+  billing?: number | null;
 }
 
 const CACHE_KEY = "whk-staff";
