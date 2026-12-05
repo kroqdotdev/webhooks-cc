@@ -1,7 +1,7 @@
 import { auditUserAction } from "@/lib/audit";
 import { reportError } from "@/lib/observability";
 import { reasonOf } from "@/lib/moderation/categories";
-import { moderationOverview } from "@/lib/moderation/overview";
+import { findOrphanBans, moderationOverview } from "@/lib/moderation/overview";
 import { blockDomain, normalizeBlockedDomain, unblockDomain } from "@/lib/moderation/signup";
 import { authenticateStaffRequest, opsJson } from "@/lib/staff";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -21,6 +21,9 @@ export async function GET(request: Request) {
 }
 
 /**
+ * - `find_bans` with `email`: the bans without an account that the address
+ *   matches (for an appeal that came by email). The address goes in the
+ *   body, never the URL, and is neither stored nor logged.
  * - `lift_ban` with `banId`, `reason`, `confirm: true`: deletes the hash of
  *   a banned address whose account is gone, so it can sign up again. (A ban
  *   with its account is lifted from the account.)
@@ -44,6 +47,13 @@ export async function POST(request: Request) {
   };
 
   try {
+    if (action === "find_bans") {
+      const email = typeof body.email === "string" ? body.email.trim() : "";
+      if (!email.includes("@") || email.length > 320)
+        return opsJson({ error: "Give the email address." }, { status: 400 });
+      return opsJson({ bans: await findOrphanBans(email) });
+    }
+
     if (action === "lift_ban") {
       if (body.confirm !== true) return opsJson({ error: "Confirm the action." }, { status: 400 });
       const banId = typeof body.banId === "string" && isUuid(body.banId) ? body.banId : null;

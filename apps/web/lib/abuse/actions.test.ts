@@ -23,11 +23,14 @@ vi.mock("@/lib/supabase/admin", () => ({
   }),
 }));
 vi.mock("@/lib/observability", () => ({ reportError: vi.fn() }));
-vi.mock("@/lib/tunnels/config", () => ({ tunnelConfig: () => null }));
-vi.mock("@/lib/tunnels/stops", () => ({ stopShares: vi.fn() }));
+let tunnels: object | null = null;
+const stopShares = vi.fn();
+vi.mock("@/lib/tunnels/config", () => ({ tunnelConfig: () => tunnels }));
+vi.mock("@/lib/tunnels/stops", () => ({ stopShares }));
 vi.mock("@/lib/tunnels/access", () => ({ closeRunsWithoutAccess: vi.fn() }));
 
-const { AbuseActionError, setAccountSuspended, syncGoTrueBan } = await import("./actions");
+const { AbuseActionError, setAccountSuspended, stopSharesOfSuspended, syncGoTrueBan } =
+  await import("./actions");
 
 const USER = "00000000-0000-4000-8000-000000000001";
 const readError = { data: null, error: new Error("connection lost") };
@@ -39,6 +42,8 @@ const timedOut = (until: string) => ({
 beforeEach(() => {
   updateUserById.mockReset().mockResolvedValue({ error: null });
   rpc.mockReset();
+  stopShares.mockReset().mockResolvedValue({ stopped: 0, edgeReached: true });
+  tunnels = null;
   reads = [];
 });
 
@@ -91,5 +96,38 @@ describe("setAccountSuspended", () => {
     reads = [timedOut(until), timedOut(until)];
     await expect(setAccountSuspended(USER, true)).rejects.toMatchObject({ status: 409 });
     expect(updateUserById.mock.calls[0][1].ban_duration).not.toBe("876000h");
+  });
+});
+
+describe("lifting from a report", () => {
+  it("tries GoTrue again for a lift that committed, and fails while GoTrue still refuses", async () => {
+    rpc.mockResolvedValue({ data: { status: "not_suspended" }, error: null });
+    const lifted = { data: { suspended_at: null, suspended_until: null }, error: null };
+    reads = [lifted, lifted];
+    updateUserById.mockResolvedValue({ error: new Error("GoTrue is down") });
+    const attempt = setAccountSuspended(USER, false, { id: "report", staffId: USER });
+    await expect(attempt).rejects.toMatchObject({ status: 502 });
+    expect(updateUserById.mock.calls[0][1].ban_duration).toBe("none");
+  });
+});
+
+describe("stopSharesOfSuspended", () => {
+  beforeEach(() => {
+    tunnels = {};
+  });
+
+  it("stops every share while the account is still suspended", async () => {
+    reads = [{ data: { suspended_at: "2026-12-04T10:00:00Z" }, error: null }];
+    await stopSharesOfSuspended(USER, [], "2026-12-04T10:00:00Z");
+    expect(stopShares).toHaveBeenCalledWith({ userId: USER, startedBefore: undefined }, "staff");
+  });
+
+  it("stops only shares started before the suspension when it was lifted since", async () => {
+    reads = [{ data: { suspended_at: null }, error: null }];
+    await stopSharesOfSuspended(USER, [], "2026-12-04T10:00:00Z");
+    expect(stopShares).toHaveBeenCalledWith(
+      { userId: USER, startedBefore: "2026-12-04T10:00:00Z" },
+      "staff"
+    );
   });
 });

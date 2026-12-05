@@ -8,7 +8,7 @@ import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { EndpointModeration } from "@/lib/moderation/endpoints";
-import type { ModerationOverview } from "@/lib/moderation/overview";
+import type { ModerationOverview, OrphanBan } from "@/lib/moderation/overview";
 import { ApiError, apiFetch, shortDateTime } from "@/lib/support/client";
 import { cn } from "@/lib/utils";
 import {
@@ -80,6 +80,15 @@ function More({ shown, children }: { shown: boolean; children: React.ReactNode }
 
 const STATUS = { suspended: "Suspended", timeout: "Timed out", banned: "Banned" } as const;
 
+/** Numbers reads in order, so only the newest one's answer is shown. */
+function newestOnly() {
+  let last = 0;
+  return {
+    next: () => ++last,
+    isNewest: (read: number) => read === last,
+  };
+}
+
 export function OpsModeration() {
   const { token } = useOps();
   const router = useRouter();
@@ -90,18 +99,28 @@ export function OpsModeration() {
   const [domain, setDomain] = useState("");
   const [domainReason, setDomainReason] = useState("");
   const [busy, setBusy] = useState(false);
+  const [banEmail, setBanEmail] = useState("");
+  /** The bans an address from an appeal matches; null while not looking one up. */
+  const [found, setFound] = useState<OrphanBan[] | null>(null);
   const now = useNow();
+  // Every read of the overview, a refresh or an action's answer, takes a
+  // number; only the newest one is shown, so an older answer that arrives
+  // late never hides a newer change.
+  const [reads] = useState(newestOnly);
 
   const load = useCallback(async () => {
+    const mine = reads.next();
     try {
-      setData(await apiFetch<ModerationOverview>(token, "/api/ops/moderation"));
+      const next = await apiFetch<ModerationOverview>(token, "/api/ops/moderation");
+      if (reads.isNewest(mine)) setData(next);
     } catch (error) {
+      if (!reads.isNewest(mine)) return;
       setNotice({
         ok: false,
         text: error instanceof Error ? error.message : "The moderation page did not load.",
       });
     }
-  }, [token]);
+  }, [token, reads]);
 
   useEffect(() => {
     void load();
@@ -116,6 +135,7 @@ export function OpsModeration() {
 
   const post = async (json: Record<string, unknown>) => {
     setBusy(true);
+    const mine = reads.next();
     try {
       const result = await apiFetch<{ message: string; overview: ModerationOverview | null }>(
         token,
@@ -123,12 +143,28 @@ export function OpsModeration() {
         { method: "POST", json }
       );
       setNotice({ ok: true, text: result.message });
-      if (result.overview) setData(result.overview);
-      else void load();
+      if (!result.overview) void load();
+      else if (reads.isNewest(mine)) setData(result.overview);
+      setFound(null);
       return null;
     } catch (error) {
       fail(error);
       return failureText(error);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const findBans = async () => {
+    setBusy(true);
+    try {
+      const result = await apiFetch<{ bans: OrphanBan[] }>(token, "/api/ops/moderation", {
+        method: "POST",
+        json: { action: "find_bans", email: banEmail },
+      });
+      setFound(result.bans);
+    } catch (error) {
+      fail(error);
     } finally {
       setBusy(false);
     }
@@ -223,7 +259,9 @@ export function OpsModeration() {
                   <p className="text-xs text-muted-foreground">
                     {entry.kind === "banned_not_suspended"
                       ? `GoTrue bans it${entry.bannedUntil ? ` until ${shortDateTime(entry.bannedUntil)}` : ""}, but it is not suspended here: its keys and endpoints still work.`
-                      : `Suspended here since ${shortDateTime(entry.suspendedAt!)}, but GoTrue lets it sign in.`}
+                      : entry.kind === "ban_end_differs"
+                        ? `GoTrue's ban ends ${entry.bannedUntil ? shortDateTime(entry.bannedUntil) : "at another time"}, but the ${entry.suspendedUntil ? `timeout ends ${shortDateTime(entry.suspendedUntil)}` : "suspension lasts until lifted"}.`
+                        : `Suspended here since ${shortDateTime(entry.suspendedAt!)}, but GoTrue lets it sign in.`}
                   </p>
                 </div>
                 <div className="flex gap-2">
@@ -251,7 +289,9 @@ export function OpsModeration() {
                       disabled={busy}
                       onClick={() => void repair(entry.userId, "reban")}
                     >
-                      Ban in GoTrue again
+                      {entry.kind === "ban_end_differs"
+                        ? "Set GoTrue's ban to match"
+                        : "Ban in GoTrue again"}
                     </Button>
                   )}
                 </div>
@@ -295,7 +335,9 @@ export function OpsModeration() {
                       </span>
                     </p>
                     <p className="text-xs text-muted-foreground">
-                      Since {shortDateTime(account.suspendedAt)},{" "}
+                      {account.suspendedAt
+                        ? `Since ${shortDateTime(account.suspendedAt)}, `
+                        : "Banned without a suspension, "}
                       <ByLine entry={account.current} reportId={account.reportId} />
                       {account.endpointsOff > 0
                         ? `, ${account.endpointsOff} ${account.endpointsOff === 1 ? "endpoint" : "endpoints"} off`
@@ -310,6 +352,8 @@ export function OpsModeration() {
                   <Button
                     size="sm"
                     variant="outline"
+                    disabled={account.deleting}
+                    title={account.deleting ? "Its deletion is under way." : undefined}
                     onClick={() =>
                       setDialog(
                         specs.lift({
@@ -318,6 +362,8 @@ export function OpsModeration() {
                           suspendedUntil: account.suspendedUntil,
                           current: account.current,
                           reportId: account.reportId,
+                          category: account.category,
+                          deleting: account.deleting,
                           authBannedUntil: null,
                           mismatch: null,
                           staff: false,
@@ -423,56 +469,112 @@ export function OpsModeration() {
           hint="The account was deleted, the address's hash stays on the ban list. Nobody can read the address back."
           testId="moderation-bans"
         >
-          <Card className="p-0! overflow-hidden" render={<ul />}>
-            {data.bans.map((ban) => (
-              <li
-                key={ban.id}
-                className="grid gap-3 border-t px-4 py-3 text-sm first:border-t-0 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start"
-              >
-                <div className="min-w-0">
-                  <p className="ph-no-capture text-xs text-muted-foreground">
-                    Banned {shortDateTime(ban.createdAt)}
-                    {ban.staff ? ` by ${ban.staff}` : ""}
-                  </p>
-                  {ban.reason && (
-                    <p className="ph-no-capture mt-0.5 line-clamp-2 whitespace-pre-line text-xs">
-                      {ban.reason}
-                    </p>
-                  )}
-                </div>
+          <form
+            className="flex flex-wrap items-center gap-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (banEmail.trim()) void findBans();
+            }}
+          >
+            <label htmlFor="ban-email" className="sr-only">
+              Address from an appeal
+            </label>
+            <Input
+              id="ban-email"
+              type="email"
+              value={banEmail}
+              onChange={(event) => {
+                setBanEmail(event.target.value);
+                setFound(null);
+              }}
+              placeholder="Address from an appeal"
+              className="ph-no-capture w-64"
+              autoComplete="off"
+              spellCheck={false}
+            />
+            <Button type="submit" size="sm" variant="outline" disabled={busy || !banEmail.trim()}>
+              Find its ban
+            </Button>
+            {found !== null && (
+              <>
+                <span role="status" className="text-xs text-muted-foreground">
+                  {found.length === 0
+                    ? "No ban without an account matches this address."
+                    : found.length === 1
+                      ? "This ban matches."
+                      : `${found.length} bans match.`}
+                </span>
                 <Button
+                  type="button"
                   size="sm"
-                  variant="outline"
-                  onClick={() =>
-                    setDialog({
-                      title: "Lift this ban?",
-                      intro: "Its account is gone; only the address's hash is left.",
-                      button: "Lift ban",
-                      destructive: false,
-                      category: false,
-                      reasonLabel: "Why",
-                      reasonPlaceholder: "The person wrote from the address and explained.",
-                      reasonHint: () => "Kept in the moderation log for staff.",
-                      consequences: () => [
-                        "The hash leaves the ban list, so the address can sign up again.",
-                        "Nobody is emailed: there is no account to email.",
-                      ],
-                      submit: (values) =>
-                        post({
-                          action: "lift_ban",
-                          banId: ban.id,
-                          reason: values.reason,
-                          confirm: true,
-                        }),
-                    })
-                  }
+                  variant="ghost"
+                  onClick={() => {
+                    setFound(null);
+                    setBanEmail("");
+                  }}
                 >
-                  Lift ban
+                  Show all
                 </Button>
-              </li>
-            ))}
-          </Card>
-          <More shown={data.more.bans}>Showing the newest 500 bans without an account.</More>
+              </>
+            )}
+          </form>
+          <p className="text-xs text-muted-foreground">
+            The address is hashed with the ban key to compare; it is not stored or logged.
+          </p>
+          {(found ?? data.bans).length > 0 && (
+            <Card className="p-0! overflow-hidden" render={<ul />}>
+              {(found ?? data.bans).map((ban) => (
+                <li
+                  key={ban.id}
+                  className="grid gap-3 border-t px-4 py-3 text-sm first:border-t-0 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start"
+                >
+                  <div className="min-w-0">
+                    <p className="ph-no-capture text-xs text-muted-foreground">
+                      Banned {shortDateTime(ban.createdAt)}
+                      {ban.staff ? ` by ${ban.staff}` : ""}
+                    </p>
+                    {ban.reason && (
+                      <p className="ph-no-capture mt-0.5 line-clamp-2 whitespace-pre-line text-xs">
+                        {ban.reason}
+                      </p>
+                    )}
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() =>
+                      setDialog({
+                        title: "Lift this ban?",
+                        intro: "Its account is gone; only the address's hash is left.",
+                        button: "Lift ban",
+                        destructive: false,
+                        category: false,
+                        reasonLabel: "Why",
+                        reasonPlaceholder: "The person wrote from the address and explained.",
+                        reasonHint: () => "Kept in the moderation log for staff.",
+                        consequences: () => [
+                          "The hash leaves the ban list, so the address can sign up again.",
+                          "Nobody is emailed: there is no account to email.",
+                        ],
+                        submit: (values) =>
+                          post({
+                            action: "lift_ban",
+                            banId: ban.id,
+                            reason: values.reason,
+                            confirm: true,
+                          }),
+                      })
+                    }
+                  >
+                    Lift ban
+                  </Button>
+                </li>
+              ))}
+            </Card>
+          )}
+          <More shown={found === null && data.more.bans}>
+            Showing the newest 500 bans without an account. Find any other by its address above.
+          </More>
         </Section>
       )}
 
@@ -651,8 +753,11 @@ export function EndpointInspector({ slug }: { slug: string }) {
       if (extra.deleted) setDeleted(true);
       else void load();
     },
-    fail: (error) =>
-      setNotice({ ok: false, text: error instanceof Error ? error.message : "The action failed." }),
+    fail: (error) => {
+      setNotice({ ok: false, text: error instanceof Error ? error.message : "The action failed." });
+      // A delete that failed partway left it off: show that, under the error.
+      void load();
+    },
   });
   const count = new Intl.NumberFormat("en-US");
 

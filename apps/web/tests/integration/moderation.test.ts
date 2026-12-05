@@ -137,6 +137,28 @@ async function userRow(id: string) {
   return data as { suspended_at: string | null; suspended_until: string | null } | null;
 }
 
+/**
+ * Ends an account's timeout as the job does. The job, or a sibling suite's
+ * call, may end it first, so this checks what the database holds afterwards
+ * rather than which call ended it.
+ */
+async function endTimeout(id: string): Promise<void> {
+  const { error } = await admin
+    .from("users")
+    .update({ suspended_until: new Date(Date.now() - 1000).toISOString() })
+    .eq("id", id);
+  if (error) throw error;
+  const ended = await admin.rpc("ops_end_timeouts", { p_limit: 1000 });
+  if (ended.error) throw ended.error;
+  expect(await userRow(id)).toEqual({ suspended_at: null, suspended_until: null });
+  const { count } = await admin
+    .from("moderation_actions")
+    .select("id", { count: "exact", head: true })
+    .eq("user_id", id)
+    .eq("action", "timeout_ended");
+  expect(count).toBe(1);
+}
+
 async function bannedUntil(id: string): Promise<string | null> {
   const { data, error } = await admin.rpc("ops_auth_banned_until", { p_user_id: id });
   if (error) throw error;
@@ -408,6 +430,8 @@ describe("bans of addresses that normalise alike", () => {
       p_reason: REASON,
       p_staff_id: staff.id,
     });
+    const refusal = () => admin.rpc("signup_email_refusal", { p_email: address("report-ban") });
+    expect((await refusal()).data).toBe("banned");
     const { POST } = await import("@/app/api/ops/reports/[id]/route");
     const lift = await call(
       POST as never,
@@ -419,6 +443,17 @@ describe("bans of addresses that normalise alike", () => {
     );
     expect(lift.status).toBe(409);
     expect((await userRow(owner))!.suspended_at).not.toBeNull();
+    expect((await refusal()).data).toBe("banned");
+
+    // A release from before 00116 lifts a report's suspension with the
+    // two-argument call: it is refused while a ban stands, changing nothing.
+    const legacy = await admin.rpc("ops_set_account_suspended", {
+      p_user_id: owner,
+      p_suspended: false,
+    });
+    expect(legacy.error?.message).toBe("account_banned");
+    expect((await userRow(owner))!.suspended_at).not.toBeNull();
+    expect((await refusal()).data).toBe("banned");
   });
 });
 
@@ -447,14 +482,7 @@ describe("timeouts", () => {
     expect(statement?.text).toContain("getting around usage restrictions");
 
     // The end passes (as if a day went by).
-    const { error } = await admin
-      .from("users")
-      .update({ suspended_until: new Date(Date.now() - 1000).toISOString() })
-      .eq("id", owner);
-    expect(error).toBeNull();
-    const ended = await admin.rpc("ops_end_timeouts", { p_limit: 200 });
-    expect(ended.data).toContain(owner);
-    expect(await userRow(owner)).toEqual({ suspended_at: null, suspended_until: null });
+    await endTimeout(owner);
     expect((await capture(endpoint.slug)).status).toBe("ok");
 
     const { notifyEndedTimeouts } = await import("@/lib/moderation/timeouts");
@@ -492,14 +520,7 @@ describe("a timeout for child sexual abuse", () => {
     });
     expect(result).toMatchObject({ started: true, emailed: false });
     expect(await bannedUntil(owner)).not.toBeNull();
-    const { error } = await admin
-      .from("users")
-      .update({ suspended_until: new Date(Date.now() - 1000).toISOString() })
-      .eq("id", owner);
-    expect(error).toBeNull();
-    const ended = await admin.rpc("ops_end_timeouts", { p_limit: 200 });
-    expect(ended.data).toContain(owner);
-    expect(await userRow(owner)).toEqual({ suspended_at: null, suspended_until: null });
+    await endTimeout(owner);
     const { data: endRow } = await admin
       .from("moderation_actions")
       .select("category")
@@ -557,6 +578,25 @@ describe("mismatches with GoTrue", () => {
       }
     );
     expect(await bannedUntil(owner)).not.toBeNull();
+
+    // Both restricted, but GoTrue's ban ends in an hour while the suspension
+    // lasts until lifted: listed, and repaired to the suspension's end.
+    await admin.auth.admin.updateUserById(owner, { ban_duration: "3600s" });
+    const differs = await admin.rpc("ops_moderation_mismatches", { p_user_id: owner });
+    expect(differs.data).toEqual([expect.objectContaining({ kind: "ban_end_differs" })]);
+    const shown = await (await call(routes.account.GET, staff.token, { id: owner })).json();
+    expect(shown.moderation.mismatch).toBe("ban_end_differs");
+    const reset = await call(
+      routes.account.POST,
+      staff.token,
+      { id: owner },
+      { json: { action: "repair", how: "reban", confirm: true } }
+    );
+    expect(reset.status).toBe(200);
+    expect(Date.parse((await bannedUntil(owner))!)).toBeGreaterThan(
+      Date.now() + 50 * 365 * 86_400_000
+    );
+    expect((await admin.rpc("ops_moderation_mismatches", { p_user_id: owner })).data).toEqual([]);
   });
 });
 
@@ -636,7 +676,9 @@ describe("the account moderation route", () => {
         json: { action: "suspend", reason: REASON, category: "csam", email: true, confirm: true },
       }
     );
-    expect((await csam.json()).message).toContain("child sexual abuse gets no statement");
+    expect((await csam.json()).message).toContain(
+      "never told of a restriction for child sexual abuse"
+    );
     expect(sent).toHaveLength(0);
 
     const { data: audit } = await admin
@@ -704,6 +746,20 @@ describe("the account moderation route", () => {
     const page = await (await call(routes.moderation.GET, staff.token, {})).json();
     const orphan = page.bans.find((entry: { id: string }) => entry.id === banIds[0]);
     expect(orphan).toMatchObject({ reason: banReason });
+    // Staff answering an appeal find it by the address, in any case.
+    const find = async (address: string) =>
+      (
+        await (
+          await call(
+            routes.moderation.POST,
+            staff.token,
+            {},
+            { json: { action: "find_bans", email: address } }
+          )
+        ).json()
+      ).bans.map((entry: { id: string }) => entry.id);
+    expect(await find(email.toUpperCase())).toEqual([orphan.id]);
+    expect(await find(`someone-else-${ts}@webhooks-test.local`)).toEqual([]);
     const lifted = await call(
       routes.moderation.POST,
       staff.token,
@@ -827,7 +883,7 @@ describe("the sign-up block list", () => {
     ).toBeNull();
     const signup = await anon().auth.signUp({ email: `new-${ts}@${domain}`, password: PASSWORD });
     expect(signup.data.user).toBeNull();
-    expect(signup.error).toBeTruthy();
+    expect(signup.error?.message).toContain(`Addresses at ${domain} cannot be used for an account`);
 
     const someone = await createUser("domain-mover");
     const moved = await admin.auth.admin.updateUserById(someone, { email: `x-${ts}@${domain}` });
@@ -885,6 +941,19 @@ describe("staff notes", () => {
       { method: "PATCH", json: { body: "Wrote twice asking for an invoice copy." } }
     );
     expect((await edit.json()).notes[0].body).toBe("Wrote twice asking for an invoice copy.");
+
+    // While the note exists: staff read it, the account's owner cannot.
+    const asStaff = await (await call(routes.notes.GET, staff.token, { id: owner })).json();
+    expect(asStaff.notes.map((note: { id: string }) => note.id)).toEqual([noteId]);
+    const client = anon();
+    const signedIn = await client.auth.signInWithPassword({
+      email: address("notes"),
+      password: PASSWORD,
+    });
+    expect(signedIn.error).toBeNull();
+    const read = await client.from("account_notes").select("*").eq("id", noteId);
+    expect(read.data ?? []).toEqual([]);
+
     const removed = await call(
       routes.note.DELETE,
       staff.token,
@@ -907,12 +976,6 @@ describe("staff notes", () => {
       ].sort()
     );
     expect(JSON.stringify(audit)).not.toContain("invoice");
-
-    // Clients have no access to the table.
-    const client = anon();
-    await client.auth.signInWithPassword({ email: address("notes"), password: PASSWORD });
-    const read = await client.from("account_notes").select("*");
-    expect(read.data ?? []).toEqual([]);
   });
 });
 
@@ -981,8 +1044,16 @@ describe("the endpoint route", () => {
       email: false,
     };
     await moderateAccount({ ...base, action: "suspend" });
+    expect((await userRow(owner))!.suspended_at).not.toBeNull();
     await moderateAccount({ ...base, action: "lift" });
+    expect((await userRow(owner))!.suspended_at).toBeNull();
     expect((await capture(endpoint.slug)).status).toBe("disabled");
+    const { data: row } = await admin
+      .from("endpoints")
+      .select("disabled_reason")
+      .eq("id", endpoint.id)
+      .single();
+    expect(row!.disabled_reason).toBe("staff");
   });
 
   it("deletes with the latest requests kept as evidence under a staff report", async () => {
@@ -1033,5 +1104,358 @@ describe("the endpoint route", () => {
     expect(missing.status).toBe(404);
     const bad = await call(routes.endpoint.GET, staff.token, { slug: "../etc" });
     expect(bad.status).toBe(404);
+  });
+});
+
+describe("staff deletion", () => {
+  it("goes ahead only while the account has the address staff confirmed", async () => {
+    const email = address("del-bind");
+    const owner = await createUser("del-bind", email);
+    // The owner changes the address after staff confirmed the old one.
+    const { error } = await admin
+      .from("users")
+      .update({ email: address("del-bind-new") })
+      .eq("id", owner);
+    expect(error).toBeNull();
+    const { deleteAccountByStaff, EMAIL_CHANGED } = await import("@/lib/moderation/deletion");
+    await expect(deleteAccountByStaff(owner, email)).rejects.toMatchObject({
+      status: 409,
+      message: EMAIL_CHANGED,
+    });
+    expect(await userRow(owner)).not.toBeNull();
+  });
+});
+
+describe("lifting a restriction for child sexual abuse", () => {
+  it("never emails the owner, whatever staff ask", async () => {
+    const owner = await createUser("csam-lift");
+    const { moderateAccount } = await import("@/lib/moderation/accounts");
+    await moderateAccount({
+      userId: owner,
+      action: "suspend",
+      until: null,
+      category: "csam",
+      reason: REASON,
+      staffId: staff.id,
+      email: true,
+    });
+    const before = await (await call(routes.account.GET, staff.token, { id: owner })).json();
+    expect(before.moderation.category).toBe("csam");
+    sent.length = 0;
+    const lift = await call(
+      routes.account.POST,
+      staff.token,
+      { id: owner },
+      {
+        json: {
+          action: "lift",
+          reason: "Reviewed again by the team, lifted.",
+          email: true,
+          confirm: true,
+        },
+      }
+    );
+    const body = await lift.json();
+    expect(lift.status).toBe(200);
+    expect(body.message).toContain("never told");
+    expect(sent.filter((message) => message.to === address("csam-lift"))).toEqual([]);
+    expect((await userRow(owner))!.suspended_at).toBeNull();
+  });
+});
+
+describe("the current restriction", () => {
+  it("is the change that made it, never a row an older action wrote late", async () => {
+    const owner = await createUser("current");
+    const endpoint = await createEndpoint(owner, "current");
+    const { data: report, error } = await admin
+      .from("abuse_reports")
+      .insert({
+        source: "staff",
+        kind: "phishing",
+        target: "endpoint",
+        url: `http://localhost:3001/w/${endpoint.slug}`,
+        slug: endpoint.slug,
+        endpoint_id: endpoint.id,
+        user_id: owner,
+        details: "Recorded for a test.",
+        good_faith: true,
+      })
+      .select("id")
+      .single();
+    if (error) throw error;
+    reportIds.push(report.id);
+    // A report's suspension writes its log row in its own transaction.
+    const acted = await admin.rpc("ops_act_on_report", {
+      p_report_id: report.id,
+      p_action: "suspend",
+      p_staff_id: staff.id,
+      p_reason: REASON,
+    });
+    expect(acted.data).toMatchObject({ status: "ok" });
+    const { data: held } = await admin
+      .from("account_suspensions")
+      .select("log_id, report_id")
+      .eq("user_id", owner)
+      .single();
+    expect(held).toEqual({ log_id: acted.data.log_id, report_id: report.id });
+
+    const { moderateAccount, accountModeration } = await import("@/lib/moderation/accounts");
+    await moderateAccount({
+      userId: owner,
+      action: "timeout",
+      until: new Date(Date.now() + 2 * 86_400_000),
+      category: "csam",
+      reason: "Changed to a timeout on the account page for this test.",
+      staffId: staff.id,
+      email: false,
+    });
+    // A row an older action writes after the change, newest in the log.
+    await admin.from("moderation_actions").insert({
+      user_id: owner,
+      action: "suspend",
+      category: "phishing",
+      reason: "Written late by an older action.",
+      report_id: report.id,
+      staff_id: staff.id,
+    });
+    const state = await accountModeration(owner);
+    expect(state!.current).toMatchObject({ action: "change", category: "csam" });
+    expect(state!).toMatchObject({ category: "csam", reportId: null });
+    const page = await (await call(routes.moderation.GET, staff.token, {})).json();
+    const listed = page.accounts.find((entry: { id: string }) => entry.id === owner);
+    expect(listed.current).toMatchObject({ action: "change", category: "csam" });
+    expect(listed).toMatchObject({ category: "csam", reportId: null });
+  });
+
+  it("lists a ban whose account is not suspended", async () => {
+    const owner = await createUser("ban-only");
+    await admin.rpc("ops_moderate_account", {
+      p_user_id: owner,
+      p_action: "ban",
+      p_until: null,
+      p_category: "spam",
+      p_reason: REASON,
+      p_staff_id: staff.id,
+    });
+    // As a row written by hand would leave it.
+    await admin.from("users").update({ suspended_at: null }).eq("id", owner);
+    const page = await (await call(routes.moderation.GET, staff.token, {})).json();
+    const listed = page.accounts.find((entry: { id: string }) => entry.id === owner);
+    expect(listed).toMatchObject({ status: "banned", suspendedAt: null });
+    const lifted = await admin.rpc("ops_moderate_account", {
+      p_user_id: owner,
+      p_action: "lift",
+      p_until: null,
+      p_category: null,
+      p_reason: "Lifting a ban written by hand.",
+      p_staff_id: staff.id,
+    });
+    expect(lifted.data).toMatchObject({ status: "ok", logged: "unban" });
+  });
+});
+
+describe("a ban that deletes the account", () => {
+  it("holds off lifts while the deletion runs, and frees them when it fails", async () => {
+    const owner = await createUser("ban-del-hold");
+    const ban = await admin.rpc("ops_moderate_account", {
+      p_user_id: owner,
+      p_action: "ban",
+      p_until: null,
+      p_category: "spam",
+      p_reason: REASON,
+      p_staff_id: staff.id,
+      p_delete: true,
+    });
+    expect(ban.data).toMatchObject({ status: "ok", logged: "ban" });
+    const lift = () =>
+      admin.rpc("ops_moderate_account", {
+        p_user_id: owner,
+        p_action: "lift",
+        p_until: null,
+        p_category: null,
+        p_reason: "Lifting while the deletion runs.",
+        p_staff_id: otherStaff.id,
+      });
+    expect((await lift()).data).toMatchObject({ status: "deleting" });
+    const { accountModeration } = await import("@/lib/moderation/accounts");
+    expect((await accountModeration(owner))!.deleting).toBe(true);
+    await admin.rpc("ops_end_account_deleting", { p_user_id: owner });
+    expect((await lift()).data).toMatchObject({ status: "ok", logged: "unban" });
+  });
+
+  it("keeps the ban and frees lifts when the address changed since staff confirmed it", async () => {
+    const email = address("ban-del-moved");
+    const owner = await createUser("ban-del-moved", email);
+    await admin
+      .from("users")
+      .update({ email: address("ban-del-moved2") })
+      .eq("id", owner);
+    const { moderateAccount, accountModeration } = await import("@/lib/moderation/accounts");
+    const result = await moderateAccount({
+      userId: owner,
+      action: "ban",
+      until: null,
+      category: "spam",
+      reason: REASON,
+      staffId: staff.id,
+      email: false,
+      deleteAccount: true,
+      confirmEmail: email,
+    });
+    expect(result.deleted).toBe(false);
+    expect(result.warnings.join(" ")).toContain("changed since you confirmed");
+    expect(await userRow(owner)).not.toBeNull();
+    expect(await accountModeration(owner)).toMatchObject({ status: "banned", deleting: false });
+  });
+});
+
+describe("an endpoint being deleted", () => {
+  it("stays off until the delete stops, and a new try keeps the evidence under the same report", async () => {
+    const owner = await createUser("ep-del-hold");
+    const endpoint = await createEndpoint(owner, "ep-del-hold");
+    await capture(endpoint.slug);
+    const begun = await admin.rpc("ops_begin_endpoint_delete", {
+      p_endpoint_id: endpoint.id,
+      p_reason: "staff",
+    });
+    expect(begun.data).toMatchObject({ status: "ok", turned_off: true });
+    const turnOn = () =>
+      call(
+        routes.endpoint.POST,
+        staff.token,
+        { slug: endpoint.slug },
+        { json: { action: "turn_on", reason: "Checked again, a test page.", confirm: true } }
+      );
+    const refused = await turnOn();
+    expect(refused.status).toBe(409);
+    expect((await refused.json()).error).toContain("being deleted");
+    expect((await capture(endpoint.slug)).status).toBe("disabled");
+
+    // The try stopped after keeping evidence under a report of its own.
+    const { data: report, error } = await admin
+      .from("abuse_reports")
+      .insert({
+        source: "staff",
+        kind: "phishing",
+        target: "endpoint",
+        url: `http://localhost:3001/w/${endpoint.slug}`,
+        slug: endpoint.slug,
+        endpoint_id: endpoint.id,
+        user_id: owner,
+        details: "Recorded for a test.",
+        good_faith: true,
+      })
+      .select("id")
+      .single();
+    if (error) throw error;
+    reportIds.push(report.id);
+    await admin
+      .from("endpoint_deletions")
+      .update({ evidence_report_id: report.id })
+      .eq("endpoint_id", endpoint.id);
+    await admin.rpc("ops_keep_endpoint_evidence", {
+      p_report_id: report.id,
+      p_staff_id: staff.id,
+    });
+    await admin.rpc("ops_fail_endpoint_delete", { p_endpoint_id: endpoint.id });
+    expect((await turnOn()).status).toBe(200);
+
+    const del = await call(
+      routes.endpoint.POST,
+      staff.token,
+      { slug: endpoint.slug },
+      {
+        json: {
+          action: "delete",
+          reason: REASON,
+          category: "phishing",
+          keepEvidence: true,
+          confirm: true,
+        },
+      }
+    );
+    const body = await del.json();
+    expect(del.status).toBe(200);
+    expect(body.reportId).toBe(report.id);
+    const { count } = await admin
+      .from("abuse_evidence")
+      .select("id", { count: "exact", head: true })
+      .eq("report_id", report.id);
+    expect(count).toBe(1);
+    const { data: reports } = await admin
+      .from("abuse_reports")
+      .select("id")
+      .eq("slug", endpoint.slug);
+    expect(reports).toEqual([{ id: report.id }]);
+  });
+
+  it("never names an earlier takedown as the current one", async () => {
+    const endpoint = await createEndpoint(null, "ep-current");
+    const act = (json: Record<string, unknown>) =>
+      call(routes.endpoint.POST, staff.token, { slug: endpoint.slug }, { json });
+    await act({ action: "turn_off", reason: REASON, category: "phishing", confirm: true });
+    await act({ action: "turn_on", reason: "Checked again, a test page.", confirm: true });
+    // Off again with no log row of its own (yet).
+    await admin.rpc("ops_set_endpoint_disabled", {
+      p_endpoint_id: endpoint.id,
+      p_disabled: true,
+      p_reason: "staff",
+    });
+    const read = await (
+      await call(routes.endpoint.GET, staff.token, { slug: endpoint.slug })
+    ).json();
+    expect(read.endpoint).toMatchObject({ disabledReason: "staff", current: null });
+  });
+});
+
+describe("a timeout's end notice", () => {
+  it("does not start once the account is suspended again", async () => {
+    const owner = await createUser("timeout-again");
+    const { moderateAccount } = await import("@/lib/moderation/accounts");
+    await moderateAccount({
+      userId: owner,
+      action: "timeout",
+      until: new Date(Date.now() + 86_400_000),
+      category: "spam",
+      reason: REASON,
+      staffId: staff.id,
+      email: false,
+    });
+    await endTimeout(owner);
+    // Claimed by hand, so no other suite's notices are held.
+    const claim = new Date(Date.now() + 300_000).toISOString();
+    const { data: row } = await admin
+      .from("moderation_actions")
+      .update({ notice_claimed_until: claim })
+      .eq("user_id", owner)
+      .eq("action", "timeout_ended")
+      .is("owner_emailed", null)
+      .select("id, notice_claimed_until")
+      .single();
+    expect(row).not.toBeNull();
+    await moderateAccount({
+      userId: owner,
+      action: "suspend",
+      until: null,
+      category: "spam",
+      reason: REASON,
+      staffId: staff.id,
+      email: false,
+    });
+    const start = (claimed = row!.notice_claimed_until) =>
+      admin.rpc("ops_start_timeout_notice", { p_id: row!.id, p_claimed_until: claimed });
+    expect((await start()).data).toBe("suspended");
+    await moderateAccount({
+      userId: owner,
+      action: "lift",
+      until: null,
+      category: "spam",
+      reason: "Lifted again for this test.",
+      staffId: staff.id,
+      email: false,
+    });
+    expect((await start(new Date().toISOString())).data).toBe("lost");
+    expect((await start()).data).toBe("ok");
+    await admin.from("moderation_actions").update({ owner_emailed: false }).eq("id", row!.id);
   });
 });

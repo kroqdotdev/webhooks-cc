@@ -56,7 +56,7 @@ function plural(n: number, one: string, many: string): string {
  *   `suspend` and `timeout` change its end.
  * - `lift` with `reason`, and `email` for a notice that access is back.
  * - `repair` with `how` ("suspend", "unban" or "reban") where the app and
- *   GoTrue disagree.
+ *   GoTrue disagree ("reban" also sets a ban that ends at the wrong time).
  * - `delete` with `confirmEmail` and `email` (tell the person it was done):
  *   the owner's own deletion, for an erasure request.
  */
@@ -97,7 +97,7 @@ export async function POST(request: Request, { params }: Params) {
           ? "Suspended here too, until someone lifts it; GoTrue's ban now lasts as long. The owner was not emailed."
           : how === "unban"
             ? "GoTrue's ban is lifted; the account can sign in."
-            : "Banned in GoTrue again, until the suspension ends."
+            : "GoTrue's ban now matches the suspension."
       );
     }
 
@@ -120,11 +120,13 @@ export async function POST(request: Request, { params }: Params) {
           { error: "Write the reason, 10 to 2,000 characters, in your own words." },
           { status: 400 }
         );
-      await deleteAccountByStaff(id);
+      // Deleted only while the account still has the address confirmed, which
+      // is the one told.
+      const gone = await deleteAccountByStaff(id, body.confirmEmail as string);
       let told = false;
       if (body.email === true) {
         try {
-          await sendAccountDeleted(user.email);
+          await sendAccountDeleted(gone.email);
           told = true;
         } catch (sendError) {
           // The mailer's error, never the address (reportError redacts it too).
@@ -209,6 +211,7 @@ export async function POST(request: Request, { params }: Params) {
       staffId: auth.userId,
       email: body.email === true,
       deleteAccount,
+      confirmEmail: deleteAccount ? (body.confirmEmail as string) : undefined,
     });
     await auditUserAction(request, auth.userId, {
       action: AUDIT[result.logged] ?? "ops.account_suspension_changed",
@@ -262,8 +265,8 @@ export async function POST(request: Request, { params }: Params) {
     if (body.email === true) {
       message += result.emailed
         ? " The owner was emailed."
-        : category === "csam"
-          ? " The owner was not emailed: child sexual abuse gets no statement."
+        : category === "csam" || result.withheld
+          ? " The owner was not emailed: the person is never told of a restriction for child sexual abuse."
           : " No email went to the owner (no address, or the send failed); write to them yourself.";
     }
     message += result.warnings.map((warning) => ` ${warning}`).join("");

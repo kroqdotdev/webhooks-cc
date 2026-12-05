@@ -157,6 +157,27 @@ $$;
 
 alter table public.endpoints validate constraint endpoints_disabled_reason;
 
+-- A staff or report delete under way. Begun under the endpoint's row lock
+-- with its turning off (ops_begin_endpoint_delete()), it keeps any path from
+-- turning the endpoint back on while its rows go; a failed delete marks it
+-- failed, which frees turning on again, and a process that stopped half way
+-- frees it after 30 minutes. The report that holds the evidence kept for the
+-- delete stays on it, so trying again keeps the evidence under that report
+-- rather than opening a second one. Goes with the endpoint.
+create table if not exists public.endpoint_deletions (
+  endpoint_id        uuid primary key references public.endpoints(id) on delete cascade,
+  started_at         timestamptz not null default now(),
+  failed_at          timestamptz,
+  evidence_report_id uuid references public.abuse_reports(id) on delete set null
+);
+
+create index if not exists endpoint_deletions_report
+  on public.endpoint_deletions (evidence_report_id) where evidence_report_id is not null;
+
+alter table public.endpoint_deletions enable row level security;
+revoke all on table public.endpoint_deletions from public, anon, authenticated;
+grant select, update on table public.endpoint_deletions to service_role;
+
 
 -- 2. Bans --------------------------------------------------------------------
 
@@ -265,6 +286,20 @@ create index if not exists moderation_actions_staff
 alter table public.moderation_actions enable row level security;
 revoke all on table public.moderation_actions from public, anon, authenticated;
 grant select, insert, update on table public.moderation_actions to service_role;
+
+-- On each suspension, the log row that made it what it is now, written in
+-- the transaction that changed it: the Moderation page and the account page
+-- name the action behind the current state by this, never by which log row
+-- is newest (a report's row can land after a later change). And a ban that
+-- also deletes the account marks the deletion under way (deleting_at), in
+-- the ban's own transaction, so a lift made meanwhile is refused rather than
+-- lifting a ban whose account is about to go (cleared when the deletion
+-- fails; a deletion that stopped half way frees the lift after 30 minutes).
+alter table public.account_suspensions
+  add column if not exists log_id bigint references public.moderation_actions(id) on delete set null;
+alter table public.account_suspensions add column if not exists deleting_at timestamptz;
+create index if not exists account_suspensions_log
+  on public.account_suspensions (log_id) where log_id is not null;
 
 
 -- 5. Staff notes -------------------------------------------------------------
@@ -498,7 +533,8 @@ revoke all on function public.refuse_readable_account_email() from public, anon,
 -- 00114's turning off and on, with staff's own reason. Turning off for a
 -- report or by staff takes over an endpoint off only for its account's
 -- suspension, so lifting the suspension leaves it off; one off for the other
--- reason is left as it is (unchanged). Turning on undoes only its own reason.
+-- reason is left as it is (unchanged). Turning on undoes only its own reason,
+-- and nothing turns on an endpoint whose delete is under way.
 create or replace function public.ops_set_endpoint_disabled(
   p_endpoint_id uuid,
   p_disabled    boolean,
@@ -539,6 +575,15 @@ begin
   perform 1 from public.users
    where id = (select user_id from public.endpoints where id = p_endpoint_id)
      for share;
+  -- Then the endpoint's, as a delete takes it before it begins: a delete
+  -- under way (endpoint_deletions) keeps it off.
+  perform 1 from public.endpoints where id = p_endpoint_id for no key update;
+  if exists (select 1 from public.endpoint_deletions d
+              where d.endpoint_id = p_endpoint_id
+                and d.failed_at is null
+                and d.started_at > now() - interval '30 minutes') then
+    return false;
+  end if;
   update public.endpoints e
      set disabled_at = case when u.suspended_at is null then null else e.disabled_at end,
          disabled_reason = case when u.suspended_at is null then null else 'suspended' end
@@ -555,9 +600,13 @@ $$;
 revoke all on function public.ops_set_endpoint_disabled(uuid, boolean, text) from public, anon, authenticated;
 grant execute on function public.ops_set_endpoint_disabled(uuid, boolean, text) to service_role;
 
--- 00114's suspension, now also ending a timeout and a ban when it is
--- lifted, by whatever path: a lifted suspension never leaves an end or a
--- ban hash behind. Answers as before, plus the previous end.
+-- 00114's suspension, now also ending a timeout when it is lifted, by
+-- whatever path: a lifted suspension never leaves an end behind. A banned
+-- account is not lifted here (raises account_banned, so nothing changes,
+-- GoTrue included, in a release from before 00116 too): only
+-- ops_moderate_account() lifts a ban, deleting its hash first. Suspending
+-- answers as before plus suspended_through, the moment the suspension was
+-- made: what ran before it (live shares) is what the suspension stops.
 create or replace function public.ops_set_account_suspended(p_user_id uuid, p_suspended boolean)
 returns jsonb
 language plpgsql
@@ -576,6 +625,9 @@ begin
   end if;
   if p_suspended and exists (select 1 from public.staff s where s.user_id = p_user_id) then
     return jsonb_build_object('status', 'staff');
+  end if;
+  if not p_suspended and exists (select 1 from public.banned_emails b where b.user_id = p_user_id) then
+    raise exception 'account_banned' using errcode = 'P0001';
   end if;
 
   if p_suspended then
@@ -601,6 +653,8 @@ begin
     exception when insufficient_privilege then
       raise warning 'auth.sessions not cleared for a suspended account';
     end;
+    return jsonb_build_object('status', 'ok', 'endpoints', v_changed,
+                              'suspended_through', clock_timestamp());
   else
     update public.users set suspended_at = null, suspended_until = null
      where id = p_user_id and suspended_at is not null;
@@ -608,7 +662,6 @@ begin
       return jsonb_build_object('status', 'unchanged');
     end if;
     delete from public.account_suspensions where user_id = p_user_id;
-    delete from public.banned_emails where user_id = p_user_id;
     update public.endpoints
        set disabled_at = null, disabled_reason = null
      where user_id = p_user_id and disabled_reason = 'suspended';
@@ -621,9 +674,19 @@ $$;
 revoke all on function public.ops_set_account_suspended(uuid, boolean) from public, anon, authenticated;
 grant execute on function public.ops_set_account_suspended(uuid, boolean) to service_role;
 
--- 00114's action on an open report, now recording on the account what a
--- suspension is for (the report's kind) in the same transaction.
-create or replace function public.ops_act_on_report(p_report_id uuid, p_action text)
+-- 00114's action on an open report, now writing its log row (with staff's
+-- p_reason and p_staff_id) and, for a suspension, what the suspension is
+-- for (the report's kind) and that log row on the account, all in the same
+-- transaction, so the log's order is the order of the changes. Answers as
+-- before, plus log_id (and suspended_through for a suspension). A release
+-- from before 00116 calls it with the first two arguments.
+drop function if exists public.ops_act_on_report(uuid, text);
+create or replace function public.ops_act_on_report(
+  p_report_id uuid,
+  p_action    text,
+  p_staff_id  uuid default null,
+  p_reason    text default null
+)
 returns jsonb
 language plpgsql
 security definer set search_path = ''
@@ -631,6 +694,7 @@ as $$
 declare
   v_report public.abuse_reports%rowtype;
   v_result jsonb := jsonb_build_object('status', 'ok');
+  v_log    bigint;
 begin
   if p_action not in ('turn_off', 'suspend', 'delete') then
     raise exception 'invalid action: %', p_action using errcode = '22023';
@@ -652,16 +716,29 @@ begin
     if v_result->>'status' <> 'ok' then
       return v_result;
     end if;
-    insert into public.account_suspensions (user_id, category, report_id)
-    values (v_report.user_id, left(v_report.kind, 32), v_report.id)
+    insert into public.moderation_actions (user_id, action, category, reason, report_id, staff_id)
+    values (v_report.user_id, 'suspend', left(v_report.kind, 32), left(p_reason, 2000),
+            v_report.id, p_staff_id)
+    returning id into v_log;
+    insert into public.account_suspensions (user_id, category, report_id, log_id)
+    values (v_report.user_id, left(v_report.kind, 32), v_report.id, v_log)
     on conflict (user_id) do update
-      set category = excluded.category, report_id = excluded.report_id;
+      set category = excluded.category, report_id = excluded.report_id,
+          log_id = excluded.log_id, deleting_at = null;
+    v_result := v_result || jsonb_build_object('log_id', v_log);
   elsif v_report.endpoint_id is null then
     return jsonb_build_object('status', 'no_endpoint');
   elsif p_action = 'turn_off' then
     if not public.ops_set_endpoint_disabled(v_report.endpoint_id, true, 'abuse') then
       return jsonb_build_object('status', 'unchanged');
     end if;
+    insert into public.moderation_actions
+      (user_id, endpoint_id, slug, action, category, reason, report_id, staff_id)
+    select e.user_id, e.id, e.slug, 'turn_off', left(v_report.kind, 32), left(p_reason, 2000),
+           v_report.id, p_staff_id
+      from public.endpoints e where e.id = v_report.endpoint_id
+    returning id into v_log;
+    v_result := v_result || jsonb_build_object('log_id', v_log);
   else
     perform 1 from public.endpoints where id = v_report.endpoint_id for update;
     if not found then
@@ -683,29 +760,37 @@ begin
 end;
 $$;
 
-revoke all on function public.ops_act_on_report(uuid, text) from public, anon, authenticated;
-grant execute on function public.ops_act_on_report(uuid, text) to service_role;
+revoke all on function public.ops_act_on_report(uuid, text, uuid, text) from public, anon, authenticated;
+grant execute on function public.ops_act_on_report(uuid, text, uuid, text) to service_role;
 
 -- Staff moderate an account from the operations center, in one transaction
 -- with its log row.
 --   'suspend'  until lifted; on a timed-out account, makes it indefinite.
 --   'timeout'  until p_until; on a suspended or timed-out account, moves the
 --              end (or sets one).
---   'ban'      until lifted, and the address's hash goes on the ban list.
---   'lift'     ends the suspension (and a ban with it). A lift from a
---              report (p_report_id) lifts only a suspension a report made:
---              it is refused under the account's lock while a ban stands
---              ('banned', so a ban made after the report's page was loaded
---              stands) or when staff made or last changed the suspension on
---              the account's page ('not_from_report').
+--   'ban'      until lifted, and the address's hash goes on the ban list;
+--              with p_delete, the account's deletion is marked as under way
+--              (account_suspensions.deleting_at), and lifts are refused
+--              ('deleting') until it fails (ops_end_account_deleting()) or
+--              30 minutes pass.
+--   'lift'     ends the suspension, and a ban with it (its hash first). A
+--              lift from a report (p_report_id) lifts only a suspension a
+--              report made: it is refused under the account's lock while a
+--              ban stands ('banned', so a ban made after the report's page
+--              was loaded stands) or when staff made or last changed the
+--              suspension on the account's page ('not_from_report').
 -- A banned account is only lifted: suspending or timing it out would
 -- quietly keep its hash, so it is refused ('banned'). Every action but a
--- lift records its category and report (none from the account's page) in
--- account_suspensions.
+-- lift records its category, report (none from the account's page) and log
+-- row in account_suspensions.
 -- Answers {status: 'ok' | 'unchanged' | 'not_found' | 'staff' | 'banned'
--- | 'not_suspended' | 'not_from_report' | 'invalid_until', endpoints, suspended (whether this
--- call started the suspension), was_until, until, logged (the log row's
+-- | 'deleting' | 'not_suspended' | 'not_from_report' | 'invalid_until',
+-- endpoints, suspended (whether this call started the suspension),
+-- suspended_through (when it did: see ops_set_account_suspended()),
+-- was_until, until, was_category (a lift: the category of what it lifted,
+-- which decides whether the owner may be told), logged (the log row's
 -- action), log_id}.
+drop function if exists public.ops_moderate_account(uuid, text, timestamptz, text, text, uuid, uuid);
 create or replace function public.ops_moderate_account(
   p_user_id   uuid,
   p_action    text,
@@ -713,22 +798,25 @@ create or replace function public.ops_moderate_account(
   p_category  text,
   p_reason    text,
   p_staff_id  uuid,
-  p_report_id uuid default null
+  p_report_id uuid default null,
+  p_delete    boolean default false
 )
 returns jsonb
 language plpgsql
 security definer set search_path = ''
 as $$
 declare
-  v_user     record;
-  v_banned   boolean;
-  v_result   jsonb;
-  v_until    timestamptz;
-  v_started  boolean := false;
+  v_user      record;
+  v_banned    boolean;
+  v_ban_category text;
+  v_was       record;
+  v_result    jsonb;
+  v_until     timestamptz;
+  v_started   boolean := false;
   v_endpoints integer := 0;
-  v_logged   text := p_action;
-  v_email    text;
-  v_log      bigint;
+  v_logged    text := p_action;
+  v_email     text;
+  v_log       bigint;
 begin
   if p_action not in ('suspend', 'timeout', 'ban', 'lift') then
     raise exception 'invalid action: %', p_action using errcode = '22023';
@@ -741,24 +829,33 @@ begin
   if p_action <> 'lift' and exists (select 1 from public.staff s where s.user_id = p_user_id) then
     return jsonb_build_object('status', 'staff');
   end if;
-  v_banned := exists (select 1 from public.banned_emails b where b.user_id = p_user_id);
-
-  if p_action = 'lift' and p_report_id is not null then
-    if v_banned then
-      return jsonb_build_object('status', 'banned');
-    end if;
-    if exists (select 1 from public.account_suspensions a
-                where a.user_id = p_user_id and a.report_id is null) then
-      return jsonb_build_object('status', 'not_from_report');
-    end if;
-  end if;
+  select b.category into v_ban_category
+    from public.banned_emails b where b.user_id = p_user_id
+   order by b.created_at desc limit 1;
+  v_banned := found;
+  select a.category, a.report_id, a.deleting_at into v_was
+    from public.account_suspensions a where a.user_id = p_user_id;
 
   if p_action = 'lift' then
+    if v_was.deleting_at is not null and v_was.deleting_at > now() - interval '30 minutes' then
+      return jsonb_build_object('status', 'deleting');
+    end if;
+    if p_report_id is not null then
+      if v_banned then
+        return jsonb_build_object('status', 'banned');
+      end if;
+      if exists (select 1 from public.account_suspensions a
+                  where a.user_id = p_user_id and a.report_id is null) then
+        return jsonb_build_object('status', 'not_from_report');
+      end if;
+    end if;
+    -- The ban's hash first: ops_set_account_suspended() refuses a banned
+    -- account, so only this lifts a ban.
+    delete from public.banned_emails where user_id = p_user_id;
     if v_user.suspended_at is null then
-      -- A ban without a suspension (a lift that failed half way, a row
-      -- written by hand): its hash goes all the same.
-      delete from public.banned_emails where user_id = p_user_id;
-      if not found then
+      -- A ban without a suspension (a row written by hand): its hash goes
+      -- all the same.
+      if not v_banned then
         return jsonb_build_object('status', 'not_suspended');
       end if;
       v_logged := 'unban';
@@ -774,7 +871,9 @@ begin
     returning id into v_log;
     return jsonb_build_object(
       'status', 'ok', 'endpoints', v_endpoints, 'suspended', false,
-      'was_until', v_user.suspended_until, 'until', null, 'logged', v_logged, 'log_id', v_log);
+      'was_until', v_user.suspended_until, 'until', null,
+      'was_category', coalesce(v_was.category, v_ban_category),
+      'logged', v_logged, 'log_id', v_log);
   end if;
 
   if v_banned then
@@ -803,10 +902,6 @@ begin
   end if;
 
   update public.users set suspended_until = v_until where id = p_user_id;
-  insert into public.account_suspensions (user_id, category, report_id)
-  values (p_user_id, left(p_category, 32), p_report_id)
-  on conflict (user_id) do update
-    set category = excluded.category, report_id = excluded.report_id;
 
   if p_action = 'ban' then
     select au.email into v_email from auth.users au where au.id = p_user_id;
@@ -820,19 +915,42 @@ begin
     end if;
   end if;
 
+  if v_started then
+    v_logged := p_action;
+  end if;
   insert into public.moderation_actions (user_id, action, category, reason, until, report_id, staff_id)
-  values (p_user_id, case when v_started then p_action else v_logged end,
-          p_category, p_reason, v_until, p_report_id, p_staff_id)
+  values (p_user_id, v_logged, p_category, p_reason, v_until, p_report_id, p_staff_id)
   returning id into v_log;
+  insert into public.account_suspensions (user_id, category, report_id, log_id, deleting_at)
+  values (p_user_id, left(p_category, 32), p_report_id, v_log,
+          case when p_action = 'ban' and coalesce(p_delete, false) then now() end)
+  on conflict (user_id) do update
+    set category = excluded.category, report_id = excluded.report_id,
+        log_id = excluded.log_id, deleting_at = excluded.deleting_at;
+
   return jsonb_build_object(
     'status', 'ok', 'endpoints', v_endpoints, 'suspended', v_started,
+    'suspended_through', v_result->'suspended_through',
     'was_until', v_user.suspended_until, 'until', v_until,
-    'logged', case when v_started then p_action else v_logged end, 'log_id', v_log);
+    'logged', v_logged, 'log_id', v_log);
 end;
 $$;
 
-revoke all on function public.ops_moderate_account(uuid, text, timestamptz, text, text, uuid, uuid) from public, anon, authenticated;
-grant execute on function public.ops_moderate_account(uuid, text, timestamptz, text, text, uuid, uuid) to service_role;
+revoke all on function public.ops_moderate_account(uuid, text, timestamptz, text, text, uuid, uuid, boolean) from public, anon, authenticated;
+grant execute on function public.ops_moderate_account(uuid, text, timestamptz, text, text, uuid, uuid, boolean) to service_role;
+
+-- A ban's deletion of its account failed: lifting is allowed again.
+create or replace function public.ops_end_account_deleting(p_user_id uuid)
+returns void
+language sql
+security definer set search_path = ''
+as $$
+  update public.account_suspensions set deleting_at = null
+   where user_id = p_user_id and deleting_at is not null
+$$;
+
+revoke all on function public.ops_end_account_deleting(uuid) from public, anon, authenticated;
+grant execute on function public.ops_end_account_deleting(uuid) to service_role;
 
 -- Lifts the bans of addresses whose accounts are gone (or any ban) by id.
 -- Whether it was there.
@@ -908,22 +1026,27 @@ language plpgsql
 security definer set search_path = ''
 as $$
 declare
-  v_user record;
+  v_user     record;
+  v_category text;
 begin
   for v_user in
-    select u.id, u.suspended_until,
-           (select a.category from public.account_suspensions a where a.user_id = u.id) as category
+    select u.id, u.suspended_until
       from public.users u
      where u.suspended_until <= now()
+       -- A ban has no end; one written by hand beside a timeout is left to staff.
+       and not exists (select 1 from public.banned_emails b where b.user_id = u.id)
      order by u.suspended_until
      limit greatest(1, least(coalesce(p_limit, 200), 1000))
      for no key update skip locked
   loop
-    perform public.ops_set_account_suspended(v_user.id, false);
     -- The category of the timeout that ended, which decides whether the
-    -- owner is told.
+    -- owner is told: read in its own statement once the account is locked,
+    -- so a change committed meanwhile is seen.
+    select a.category into v_category
+      from public.account_suspensions a where a.user_id = v_user.id;
+    perform public.ops_set_account_suspended(v_user.id, false);
     insert into public.moderation_actions (user_id, action, category, until, owner_emailed)
-    values (v_user.id, 'timeout_ended', v_user.category, v_user.suspended_until, null);
+    values (v_user.id, 'timeout_ended', v_category, v_user.suspended_until, null);
     return next v_user.id;
   end loop;
 end;
@@ -976,12 +1099,62 @@ $$;
 revoke all on function public.ops_claim_timeout_notices(integer, integer) from public, anon, authenticated;
 grant execute on function public.ops_claim_timeout_notices(integer, integer) to service_role;
 
+-- Starts sending a claimed timeout-end notice: 'ok' once notice_sending_at
+-- is set under the claim (p_claimed_until), 'suspended' when the account is
+-- suspended again, 'gone' when it is deleted, 'lost' when the claim is no
+-- longer this process's. The account is read under a share lock, which a
+-- suspension's lock waits for and which waits for a suspension under way,
+-- so a suspension either comes first (and no notice starts) or after the
+-- notice started.
+create or replace function public.ops_start_timeout_notice(p_id bigint, p_claimed_until timestamptz)
+returns text
+language plpgsql
+security definer set search_path = ''
+as $$
+declare
+  v_user      uuid;
+  v_suspended timestamptz;
+begin
+  select m.user_id into v_user from public.moderation_actions m where m.id = p_id;
+  if not found then
+    return 'lost';
+  end if;
+  if v_user is null then
+    return 'gone';
+  end if;
+  select u.suspended_at into v_suspended from public.users u where u.id = v_user for share;
+  if not found then
+    return 'gone';
+  end if;
+  if v_suspended is not null then
+    return 'suspended';
+  end if;
+  update public.moderation_actions
+     set notice_sending_at = now()
+   where id = p_id
+     and notice_claimed_until = p_claimed_until
+     and owner_emailed is null
+     and notice_sending_at is null;
+  if not found then
+    return 'lost';
+  end if;
+  return 'ok';
+end;
+$$;
+
+revoke all on function public.ops_start_timeout_notice(bigint, timestamptz) from public, anon, authenticated;
+grant execute on function public.ops_start_timeout_notice(bigint, timestamptz) to service_role;
+
 -- Where the app's suspensions and GoTrue's bans disagree:
 --   'banned_not_suspended': GoTrue bans the account but users.suspended_at
 --     is not set, so the operations center showed it as active.
 --   'suspended_not_banned': suspended here but GoTrue lets it sign in (a
 --     timeout whose end is less than two minutes away is left alone, since
 --     GoTrue's ban may end a moment before the job lifts the suspension).
+--   'ban_end_differs': both say restricted, but GoTrue's ban ends more than
+--     two minutes from the timeout's end (seconds are rounded up and the
+--     request takes time), or ends within 50 years for a suspension until
+--     lifted (whose ban lasts a hundred), or lasts that long for a timeout.
 -- p_user_id narrows it to one account.
 create or replace function public.ops_moderation_mismatches(p_user_id uuid default null)
 returns table (
@@ -1010,6 +1183,18 @@ as $$
      and (au.banned_until is null or au.banned_until <= now())
      and (u.suspended_until is null or u.suspended_until > now() + interval '2 minutes')
      and (p_user_id is null or u.id = p_user_id)
+  union all
+  select u.id, u.email, 'ban_end_differs', au.banned_until, u.suspended_at, u.suspended_until
+    from public.users u
+    join auth.users au on au.id = u.id
+   where u.suspended_at is not null
+     and au.banned_until > now()
+     and case when u.suspended_until is null
+              then au.banned_until < now() + interval '50 years'
+              else abs(extract(epoch from (au.banned_until - u.suspended_until))) > 120
+          end
+     and (u.suspended_until is null or u.suspended_until > now() + interval '2 minutes')
+     and (p_user_id is null or u.id = p_user_id)
   order by 1
   limit 500
 $$;
@@ -1019,12 +1204,16 @@ grant execute on function public.ops_moderation_mismatches(uuid) to service_role
 
 -- What the Moderation page shows beside each listed account and endpoint,
 -- looked up per id so no list limit hides one:
---   accounts: the newest log row that set the suspension, the newest report
---     that acted on the account (for suspensions from before 00116, which
---     have no log row), and how many endpoints the suspension keeps off;
+--   accounts: the log row that made the suspension what it is
+--     (account_suspensions.log_id, written with the change), and its report
+--     (none from the account's page); for a suspension from before 00116,
+--     which has neither, the newest report that acted on the account; and
+--     how many endpoints the suspension keeps off;
 --   endpoints: the newest log row that turned it off for its current reason
---     (a report's takedown is logged with the report, staff's without) and,
---     for a report's takedown, the newest report that acted on it.
+--     (a report's takedown is logged with the report, staff's without) since
+--     it went off this time (an older takedown, undone since, is not this
+--     one, so none is named until its row is there), and, for a report's
+--     takedown, the newest report that acted on it.
 create or replace function public.ops_moderation_current(
   p_user_ids     uuid[],
   p_endpoint_ids uuid[]
@@ -1041,23 +1230,23 @@ stable
 security definer set search_path = ''
 as $$
   select u.id, null::uuid,
-         (select m.id from public.moderation_actions m
-           where m.user_id = u.id and m.endpoint_id is null
-             and m.action in ('suspend', 'timeout', 'ban', 'change')
-           order by m.created_at desc, m.id desc
-           limit 1),
-         (select r.id from public.abuse_reports r
-           where r.user_id = u.id and r.target = 'endpoint' and r.acted_at is not null
-           order by r.created_at desc, r.id desc
-           limit 1),
+         a.log_id,
+         case when a.user_id is not null then a.report_id
+         else (select r.id from public.abuse_reports r
+                where r.user_id = u.id and r.target = 'endpoint' and r.acted_at is not null
+                order by r.created_at desc, r.id desc
+                limit 1)
+         end,
          (select count(*) from public.endpoints x
            where x.user_id = u.id and x.disabled_reason = 'suspended')::integer
     from unnest(coalesce(p_user_ids, '{}')) u(id)
+    left join public.account_suspensions a on a.user_id = u.id
   union all
   select null::uuid, e.id,
          (select m.id from public.moderation_actions m
            where m.endpoint_id = e.id and m.action = 'turn_off'
              and (m.report_id is null) = (e.disabled_reason = 'staff')
+             and m.created_at >= e.disabled_at
            order by m.created_at desc, m.id desc
            limit 1),
          case when e.disabled_reason = 'abuse' then
@@ -1086,6 +1275,72 @@ $$;
 
 revoke all on function public.ops_auth_banned_until(uuid) from public, anon, authenticated;
 grant execute on function public.ops_auth_banned_until(uuid) to service_role;
+
+-- The bans of an address whose account is gone, for staff answering an
+-- appeal by email: the address is hashed here with the ban key and never
+-- stored or returned. The bans' ids.
+create or replace function public.ops_find_bans(p_email text)
+returns setof uuid
+language sql
+stable
+security definer set search_path = ''
+as $$
+  select b.id from public.banned_emails b
+   where b.user_id is null
+     and p_email is not null and btrim(p_email) <> ''
+     and b.email_hash = public.moderation_email_hash(p_email)
+   order by b.created_at desc
+$$;
+
+revoke all on function public.ops_find_bans(text) from public, anon, authenticated;
+grant execute on function public.ops_find_bans(text) to service_role;
+
+-- Begins deleting an endpoint (a report's delete, p_reason 'abuse', or
+-- staff's, 'staff'): under its row lock, marks the delete under way
+-- (endpoint_deletions) and turns it off, so no path turns it back on while
+-- its rows go. Answers {status: 'ok' | 'gone', turned_off (whether this
+-- turned it off), evidence_report_id (the report holding evidence kept by
+-- an earlier try, to keep using)}.
+create or replace function public.ops_begin_endpoint_delete(p_endpoint_id uuid, p_reason text)
+returns jsonb
+language plpgsql
+security definer set search_path = ''
+as $$
+declare
+  v_report uuid;
+  v_off    boolean;
+begin
+  if p_reason not in ('abuse', 'staff') then
+    raise exception 'invalid reason: %', p_reason using errcode = '22023';
+  end if;
+  perform 1 from public.endpoints where id = p_endpoint_id for no key update;
+  if not found then
+    return jsonb_build_object('status', 'gone');
+  end if;
+  insert into public.endpoint_deletions (endpoint_id) values (p_endpoint_id)
+  on conflict (endpoint_id) do update set started_at = now(), failed_at = null
+  returning evidence_report_id into v_report;
+  v_off := public.ops_set_endpoint_disabled(p_endpoint_id, true, p_reason);
+  return jsonb_build_object('status', 'ok', 'turned_off', v_off, 'evidence_report_id', v_report);
+end;
+$$;
+
+revoke all on function public.ops_begin_endpoint_delete(uuid, text) from public, anon, authenticated;
+grant execute on function public.ops_begin_endpoint_delete(uuid, text) to service_role;
+
+-- A delete stopped: turning the endpoint back on is allowed again, and a
+-- new try keeps using the evidence's report.
+create or replace function public.ops_fail_endpoint_delete(p_endpoint_id uuid)
+returns void
+language sql
+security definer set search_path = ''
+as $$
+  update public.endpoint_deletions set failed_at = now()
+   where endpoint_id = p_endpoint_id and failed_at is null
+$$;
+
+revoke all on function public.ops_fail_endpoint_delete(uuid) from public, anon, authenticated;
+grant execute on function public.ops_fail_endpoint_delete(uuid) to service_role;
 
 -- The moderation log is kept while its account or endpoint exists, so staff
 -- see what came before. Once both are gone, a row is deleted when it is a

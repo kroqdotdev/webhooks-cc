@@ -41,18 +41,35 @@ export class AbuseActionError extends Error {
 
 const RESOLVED_MEANWHILE = "The report was resolved meanwhile. Open a new one to act again.";
 
+/** The staff member acting on a report, and the facts they wrote (the log row's reason). */
+export interface ReportActor {
+  staffId: string;
+  reason: string;
+}
+
+type ReportAnswer = {
+  status: string;
+  endpoints?: number;
+  /** The moderation log row written with the action (turning off, suspending). */
+  log_id?: number | null;
+  suspended_through?: string | null;
+};
+
 /**
- * Acts on an open report in the database (ops_act_on_report): the action
- * and the record of it on the report are one transaction, refused when the
- * report is resolved.
+ * Acts on an open report in the database (ops_act_on_report): the action,
+ * its moderation log row and the record of it on the report are one
+ * transaction, refused when the report is resolved.
  */
 async function actOnReport(
   reportId: string,
-  action: "turn_off" | "suspend" | "delete"
-): Promise<{ status: string; endpoints?: number }> {
+  action: "turn_off" | "suspend" | "delete",
+  actor?: ReportActor
+): Promise<ReportAnswer> {
   const { data, error } = await createAdminClient().rpc("ops_act_on_report", {
     p_report_id: reportId,
     p_action: action,
+    p_staff_id: actor?.staffId ?? null,
+    p_reason: actor?.reason ?? null,
   });
   if (error) {
     if (error.message === "report_not_open") throw new AbuseActionError(RESOLVED_MEANWHILE, 409);
@@ -67,9 +84,16 @@ async function actOnReport(
   return data;
 }
 
-/** Turns a report's endpoint off. Whether it changed (false: off already). */
-export async function turnOffForReport(reportId: string): Promise<boolean> {
-  return (await actOnReport(reportId, "turn_off")).status === "ok";
+/**
+ * Turns a report's endpoint off, logged in the same transaction. Whether it
+ * changed (false: off already), and the log row's id.
+ */
+export async function turnOffForReport(
+  reportId: string,
+  actor: ReportActor
+): Promise<{ changed: boolean; logId: number | null }> {
+  const answer = await actOnReport(reportId, "turn_off", actor);
+  return { changed: answer.status === "ok", logId: answer.log_id ?? null };
 }
 
 /**
@@ -109,6 +133,41 @@ export class EndpointDeleteError extends Error {
   }
 }
 
+/** A delete under way (migration 00116): the endpoint is off and nothing turns it on. */
+export interface EndpointDeletion {
+  /** Whether beginning it turned the endpoint off. */
+  turnedOff: boolean;
+  /** The report holding evidence an earlier try kept, to keep using. */
+  evidenceReportId: string | null;
+}
+
+/**
+ * Begins deleting an endpoint: off, as `takedown`, and marked as being
+ * deleted in one transaction, so no path turns it back on while its rows
+ * go. Null when it is gone already.
+ */
+export async function beginEndpointDelete(
+  endpointId: string,
+  takedown: "abuse" | "staff"
+): Promise<EndpointDeletion | null> {
+  const { data, error } = await createAdminClient().rpc("ops_begin_endpoint_delete", {
+    p_endpoint_id: endpointId,
+    p_reason: takedown,
+  });
+  if (error) throw error;
+  if (data.status !== "ok") return null;
+  return { turnedOff: data.turned_off === true, evidenceReportId: data.evidence_report_id ?? null };
+}
+
+/** Marks a delete as stopped: the endpoint stays off, and turning it back on works again. */
+export async function failEndpointDelete(endpointId: string): Promise<void> {
+  const { error } = await createAdminClient().rpc("ops_fail_endpoint_delete", {
+    p_endpoint_id: endpointId,
+  });
+  // Without it, turning on waits out the delete's 30 minutes.
+  if (error) reportError("[abuse] a failed endpoint delete was not recorded", error);
+}
+
 /**
  * Deletes an endpoint and what it captured, as its owner's delete does.
  * Whether it was there. Throws `EndpointDeleteError` when it fails once the
@@ -127,9 +186,22 @@ export async function deleteEndpointForAbuse(
 ): Promise<boolean> {
   // Recorded on the open report first, which a delete cannot undo.
   if (reportId) await actOnReport(reportId, "delete");
-  const admin = createAdminClient();
   // Off first, so nothing is captured or sent while the rows go.
-  const turnedOff = await setEndpointTurnedOff(endpointId, true, takedown);
+  const deletion = await beginEndpointDelete(endpointId, takedown);
+  if (!deletion) return false;
+  return finishEndpointDelete(endpointId, deletion);
+}
+
+/**
+ * Deletes a begun delete's requests, then the endpoint. Whether it was
+ * there. A failure marks the delete stopped and throws `EndpointDeleteError`.
+ */
+export async function finishEndpointDelete(
+  endpointId: string,
+  deletion: EndpointDeletion
+): Promise<boolean> {
+  const admin = createAdminClient();
+  const turnedOff = deletion.turnedOff;
   let data: { id: string } | null;
   let requestsDeleted = false;
   try {
@@ -148,6 +220,7 @@ export async function deleteEndpointForAbuse(
     if (deleted.error) throw deleted.error;
     data = deleted.data;
   } catch (error) {
+    await failEndpointDelete(endpointId);
     throw new EndpointDeleteError(error, turnedOff, requestsDeleted);
   }
   // A live tunnel of the endpoint loses its access with it (never throws).
@@ -162,12 +235,18 @@ export interface SuspensionResult {
   sharesStopped: number;
   /** What did not happen after the database changed, for staff to finish. */
   warnings: string[];
+  /** The moderation log row written with a report's suspension. */
+  logId?: number | null;
 }
 
 /** Why a lift from a report was refused (migration 00116). */
 const REPORT_LIFT_REFUSED: Record<string, { message: string; status: number }> = {
   not_found: { message: "That account is gone.", status: 404 },
   banned: { message: "The account is banned. Lift the ban from the account's page.", status: 409 },
+  deleting: {
+    message: "The account is banned and being deleted. Reload in a few minutes.",
+    status: 409,
+  },
   not_suspended: { message: "The account is not suspended.", status: 409 },
   not_from_report: {
     message:
@@ -187,13 +266,16 @@ const REPORT_LIFT_REFUSED: Record<string, { message: string; status: number }> =
 export async function setAccountSuspended(
   userId: string,
   suspended: boolean,
-  /** The open report it is for, and the staff member acting. */
-  report?: { id: string; staffId: string }
+  /** The open report it is for, the staff member acting and the facts they wrote. */
+  report?: { id: string; staffId: string; reason?: string }
 ): Promise<SuspensionResult> {
   const admin = createAdminClient();
-  let answer: { status: string; endpoints?: number };
+  let answer: ReportAnswer;
   if (suspended && report) {
-    answer = await actOnReport(report.id, "suspend");
+    answer = await actOnReport(report.id, "suspend", {
+      staffId: report.staffId,
+      reason: report.reason ?? "",
+    });
   } else if (!suspended && report) {
     const { data, error } = await admin.rpc("ops_moderate_account", {
       p_user_id: userId,
@@ -206,6 +288,12 @@ export async function setAccountSuspended(
     });
     if (error) throw error;
     const refused = REPORT_LIFT_REFUSED[data.status];
+    if (data.status === "not_suspended") {
+      // A lift that committed while GoTrue refused to follow is tried again
+      // here: GoTrue is set to what the database holds before saying so.
+      const retry = await syncGoTrueBan(userId);
+      if (retry.warnings.length > 0) throw new AbuseActionError(retry.warnings[0], 502);
+    }
     if (refused) throw new AbuseActionError(refused.message, refused.status);
     answer = data;
   } else {
@@ -236,8 +324,15 @@ export async function setAccountSuspended(
     );
   }
 
-  const sharesStopped = suspended ? await stopSharesOfSuspended(userId, warnings) : 0;
-  return { endpoints: answer.endpoints ?? 0, sharesStopped, warnings };
+  const sharesStopped = suspended
+    ? await stopSharesOfSuspended(userId, warnings, answer.suspended_through ?? null)
+    : 0;
+  return {
+    endpoints: answer.endpoints ?? 0,
+    sharesStopped,
+    warnings,
+    logId: answer.log_id ?? null,
+  };
 }
 
 /** GoTrue's ban duration until a moment, whole seconds rounded up (at least one). */
@@ -347,11 +442,32 @@ async function setGoTrueBan(userId: string, state: BanState): Promise<string | n
   }
 }
 
-/** Stops a suspended account's live shares and tunnels. How many; failures go to `warnings`. */
-export async function stopSharesOfSuspended(userId: string, warnings: string[]): Promise<number> {
+/**
+ * Stops the live shares and tunnels a suspension caught. How many; failures
+ * go to `warnings`. `through` is when the suspension was made: while the
+ * account is still suspended every share of it stops, and once a lift came
+ * meanwhile only those started by then, never one the owner opened after
+ * the lift.
+ */
+export async function stopSharesOfSuspended(
+  userId: string,
+  warnings: string[],
+  through: string | null
+): Promise<number> {
   if (!tunnelConfig()) return 0;
   try {
-    const { stopped, edgeReached } = await stopShares({ userId }, "staff");
+    let startedBefore: string | undefined;
+    if (through) {
+      const { data: now, error } = await createAdminClient()
+        .from("users")
+        .select("suspended_at")
+        .eq("id", userId)
+        .maybeSingle();
+      if (error) throw error;
+      if (!now) return 0;
+      if (!now.suspended_at) startedBefore = through;
+    }
+    const { stopped, edgeReached } = await stopShares({ userId, startedBefore }, "staff");
     if (!edgeReached && stopped > 0) {
       warnings.push("The edge did not answer; it closes the stopped shares within 30 seconds.");
     }

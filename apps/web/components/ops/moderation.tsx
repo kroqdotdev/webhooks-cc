@@ -241,11 +241,15 @@ export function accountSpecs(input: {
     reasonLabel: "Why",
     reasonPlaceholder: "The owner contested it and showed the endpoint was their own test page.",
     reasonHint: () => INTERNAL_HINT,
-    // Off for child sexual abuse, where the person was never told.
-    email: {
-      label: "Email the owner that their account works again",
-      defaultOn: current.current?.category !== "csam",
-    },
+    // Never for child sexual abuse, where the person was never told (the
+    // server withholds it too, whatever is sent).
+    email:
+      (current.category ?? current.current?.category) === "csam"
+        ? {
+            unavailable:
+              "The owner is not emailed: the person is never told of a restriction for child sexual abuse, so not of its end either.",
+          }
+        : { label: "Email the owner that their account works again", defaultOn: true },
     consequences: () => [
       "The owner can sign in; API keys and agent connections work again.",
       "Endpoints the suspension turned off come back on. Endpoints staff turned off on their own stay off.",
@@ -293,11 +297,14 @@ export function AccountModerationPanel({
   userId,
   email,
   onChanged,
+  onDeleted,
 }: {
   userId: string;
   email: string;
   /** The account page reloads (endpoints, state) after an action. */
   onChanged: () => Promise<void> | void;
+  /** The account was deleted: the page retires everything it showed, with this message. */
+  onDeleted?: (message: string) => void;
 }) {
   const { token } = useOps();
   const [state, setState] = useState<AccountModeration | null>(null);
@@ -331,11 +338,16 @@ export function AccountModerationPanel({
     email,
     token,
     done: (message, extra) => {
-      setNotice({ ok: true, text: message });
       if (extra?.deleted) {
+        if (onDeleted) {
+          onDeleted(message);
+          return;
+        }
+        setNotice({ ok: true, text: message });
         setGone(true);
         return;
       }
+      setNotice({ ok: true, text: message });
       void load();
       void onChanged();
     },
@@ -403,6 +415,8 @@ export function AccountModerationPanel({
             Since {state.suspendedAt ? shortDateTime(state.suspendedAt) : "a date not recorded"},{" "}
             <ByLine entry={state.current} reportId={state.reportId} />.
             {state.status === "banned" && " Its address cannot sign up again."}
+            {state.deleting &&
+              " Its deletion is under way; the ban cannot be lifted until it ends."}
           </p>
           {state.current?.reason && (
             <p className="ph-no-capture mt-1.5 whitespace-pre-line">{state.current.reason}</p>
@@ -439,6 +453,23 @@ export function AccountModerationPanel({
                 </Button>
               </div>
             </>
+          ) : state.mismatch === "ban_end_differs" ? (
+            <>
+              <p className="mt-0.5 text-muted-foreground">
+                GoTrue&rsquo;s ban ends{" "}
+                {state.authBannedUntil ? shortDateTime(state.authBannedUntil) : "at another time"},
+                but the {state.suspendedUntil ? "timeout" : "suspension"} here{" "}
+                {state.suspendedUntil
+                  ? `ends ${shortDateTime(state.suspendedUntil)}`
+                  : "lasts until lifted"}
+                , so sign-in comes back at the wrong time.
+              </p>
+              <div className="mt-2">
+                <Button size="sm" disabled={repairing} onClick={() => void repair("reban")}>
+                  Set GoTrue&rsquo;s ban to match
+                </Button>
+              </div>
+            </>
           ) : (
             <>
               <p className="mt-0.5 text-muted-foreground">
@@ -470,7 +501,11 @@ export function AccountModerationPanel({
             </>
           ) : (
             <>
-              <Button size="sm" onClick={() => setDialog(specs.lift(state))}>
+              <Button
+                size="sm"
+                disabled={state.deleting}
+                onClick={() => setDialog(specs.lift(state))}
+              >
                 {state.status === "banned" ? "Lift ban" : "Lift suspension"}
               </Button>
               {state.status !== "banned" && (
@@ -669,8 +704,11 @@ export function EndpointModerationMenu({
       setNotice({ ok: true, text: message });
       void onChanged();
     },
-    fail: (error) =>
-      setNotice({ ok: false, text: error instanceof Error ? error.message : "The action failed." }),
+    fail: (error) => {
+      setNotice({ ok: false, text: error instanceof Error ? error.message : "The action failed." });
+      // A delete that failed partway left the endpoint off: show that.
+      void onChanged();
+    },
   });
   return (
     <>

@@ -18,7 +18,21 @@ export interface DeletedAccount {
   email: string;
 }
 
-export async function deleteAccountByStaff(userId: string): Promise<DeletedAccount> {
+/** Refused when the account's address is no longer the one staff confirmed. */
+export const EMAIL_CHANGED =
+  "The account's email address changed since you confirmed. Check the account and confirm again.";
+
+/**
+ * Deletes the account. `confirmedEmail` is the address staff typed: the
+ * deletion starts only while the account still has it (an owner who changed
+ * it meanwhile is asked about again), and the address it returns, the one
+ * to tell, is that one. Once it starts the account is the one confirmed,
+ * whatever its address does next.
+ */
+export async function deleteAccountByStaff(
+  userId: string,
+  confirmedEmail: string | null
+): Promise<DeletedAccount> {
   if (await isStaff(userId)) {
     throw new AbuseActionError("Staff accounts are not deleted from here.", 400);
   }
@@ -29,6 +43,8 @@ export async function deleteAccountByStaff(userId: string): Promise<DeletedAccou
     .maybeSingle();
   if (error) throw error;
   if (!user) throw new AbuseActionError("That account is gone.", 404);
+  if (confirmedEmail === null || !confirmsEmail(confirmedEmail, user.email))
+    throw new AbuseActionError(EMAIL_CHANGED, 409);
   await deleteAccountForUser(userId);
   return { email: user.email };
 }

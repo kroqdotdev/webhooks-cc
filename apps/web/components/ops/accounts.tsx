@@ -44,6 +44,18 @@ export function AccountSearch() {
     return () => clearTimeout(timer);
   }, [query, token]);
 
+  // A slug can match an account's email too, so the endpoint lookup is
+  // offered whatever the accounts say.
+  const slug = /^[A-Za-z0-9_-]{4,64}$/.test(query.trim()) ? query.trim() : null;
+  const endpointLookup = slug && (
+    <Link
+      href={`/ops/endpoints/${encodeURIComponent(slug)}`}
+      className="text-primary hover:underline"
+    >
+      Look it up as an endpoint
+    </Link>
+  );
+
   return (
     <div className="max-w-4xl space-y-4 p-6 lg:p-8">
       <h1 className="text-lg font-semibold">Accounts</h1>
@@ -63,18 +75,7 @@ export function AccountSearch() {
       ) : results.length === 0 ? (
         <p className="text-sm text-muted-foreground">
           No account matches.
-          {/^[A-Za-z0-9_-]{4,64}$/.test(query.trim()) && (
-            <>
-              {" "}
-              <Link
-                href={`/ops/endpoints/${encodeURIComponent(query.trim())}`}
-                className="text-primary hover:underline"
-              >
-                Look it up as an endpoint
-              </Link>{" "}
-              (guest endpoints have no account).
-            </>
-          )}
+          {endpointLookup && <> {endpointLookup} (guest endpoints have no account).</>}
         </p>
       ) : (
         <Card className="p-0! overflow-hidden ph-no-capture" render={<ul />}>
@@ -97,6 +98,11 @@ export function AccountSearch() {
           ))}
         </Card>
       )}
+      {endpointLookup && results !== null && results.length > 0 && (
+        <p className="text-sm text-muted-foreground">
+          Or an endpoint: {endpointLookup} (guest endpoints have no account).
+        </p>
+      )}
     </div>
   );
 }
@@ -108,6 +114,8 @@ export function AccountInspector({ id }: { id: string }) {
   const [account, setAccount] = useState<AccountDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("overview");
+  /** Set once staff deleted the account from this page: what the deletion said. */
+  const [deleted, setDeleted] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -153,6 +161,27 @@ export function AccountInspector({ id }: { id: string }) {
     }
   };
 
+  if (deleted !== null) {
+    // Nothing on the page is true any more: the account, its endpoints and
+    // its notes are gone.
+    return (
+      <div className="max-w-6xl p-6 lg:p-8">
+        <p className="text-xs text-muted-foreground">
+          <Link href="/ops/accounts" className="text-primary hover:underline">
+            Accounts
+          </Link>{" "}
+          / deleted
+        </p>
+        <Card className="mt-3 space-y-3 text-sm" data-testid="account-deleted">
+          <p role="status">{deleted}</p>
+          <Button size="sm" variant="outline" render={<Link href="/ops/accounts" />}>
+            Back to accounts
+          </Button>
+        </Card>
+      </div>
+    );
+  }
+
   if (!account) {
     return (
       <div className="p-6 lg:p-8">
@@ -197,7 +226,12 @@ export function AccountInspector({ id }: { id: string }) {
         {account.staff ? ", staff" : ""}
         {account.internal ? ", internal" : ""}
       </p>
-      <AccountModerationPanel userId={account.id} email={account.email} onChanged={load} />
+      <AccountModerationPanel
+        userId={account.id}
+        email={account.email}
+        onChanged={load}
+        onDeleted={setDeleted}
+      />
 
       <TabsList className="mt-5 flex gap-5 overflow-x-auto border-b border-border text-sm">
         {tabs.map((entry) => (

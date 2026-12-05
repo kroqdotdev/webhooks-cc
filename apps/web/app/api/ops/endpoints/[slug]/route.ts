@@ -144,7 +144,11 @@ export async function POST(request: Request, { params }: Params) {
       return opsJson(
         {
           error:
-            "Deleting failed partway. The endpoint is off and captures nothing; delete it again. The owner was not told yet.",
+            "Deleting failed partway. The endpoint is off and captures nothing; delete it again. The owner was not told yet." +
+            (error.reportId
+              ? " The evidence kept so far is under its report, which a new try keeps using."
+              : ""),
+          reportId: error.reportId,
         },
         { status: 502 }
       );

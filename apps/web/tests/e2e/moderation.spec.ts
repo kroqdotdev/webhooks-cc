@@ -185,6 +185,59 @@ test.describe("moderation", () => {
     await expect(endpoints).not.toContainText(guestSlug);
   });
 
+  test("ban and delete an account, then find its ban from an appeal and lift it", async ({
+    page,
+  }) => {
+    const banned = await createTestUser();
+    try {
+      await signInStaff(page, session, `/ops/accounts/${banned.id}`);
+      await page.getByTestId("account-moderation").getByRole("button", { name: "Ban" }).click();
+      const dialog = page.getByRole("alertdialog");
+      await dialog.getByRole("combobox").click();
+      await page.getByRole("option", { name: "Spam" }).click();
+      await dialog.getByLabel("Why").fill(REASON);
+      await dialog.getByRole("checkbox", { name: /statement of reasons/ }).uncheck();
+      await dialog.getByRole("checkbox", { name: /Also delete the account/ }).check();
+      const confirm = dialog.getByRole("button", { name: "Ban" });
+      await expect(confirm).toBeDisabled();
+      await dialog.getByLabel(/to confirm/).fill(banned.email);
+      await confirm.click();
+
+      // The page lets go of the account it showed.
+      const gone = page.getByTestId("account-deleted");
+      await expect(gone).toContainText("deleted");
+      await expect(page.getByTestId("account-moderation")).toBeHidden();
+      await gone.getByRole("link", { name: "Back to accounts" }).click();
+      await expect(page).toHaveURL(/\/ops\/accounts$/);
+
+      await page.goto("/ops/moderation");
+      const bans = page.getByTestId("moderation-bans");
+      await bans.getByLabel("Address from an appeal").fill(banned.email.toUpperCase());
+      await bans.getByRole("button", { name: "Find its ban" }).click();
+      await expect(bans.getByRole("status")).toHaveText("This ban matches.");
+      await expect(bans.getByRole("listitem")).toHaveCount(1);
+      for (const scheme of ["light", "dark"] as const) {
+        await page.emulateMedia({ colorScheme: scheme });
+        await page.evaluate((mode) => {
+          document.documentElement.classList.toggle("dark", mode === "dark");
+        }, scheme);
+        await bans.screenshot({
+          path: `screenshots/moderation-find-ban-${scheme}.png`,
+          animations: "disabled",
+        });
+      }
+      await bans.getByRole("button", { name: "Lift ban" }).click();
+      const lift = page.getByRole("alertdialog");
+      await lift.getByLabel("Why").fill("The person wrote from the address and explained.");
+      await lift.getByRole("button", { name: "Lift ban" }).click();
+      await expect(lift).toBeHidden();
+      await expect(page.getByTestId("moderation-notice")).toBeVisible();
+    } finally {
+      await admin.from("banned_emails").delete().eq("reason", REASON).is("user_id", null);
+      await deleteTestUser(banned.id).catch(() => undefined);
+    }
+  });
+
   test("staff notes", async ({ page }) => {
     await signInStaff(page, session, `/ops/accounts/${owner.id}`);
     const notes = page.getByTestId("account-notes");

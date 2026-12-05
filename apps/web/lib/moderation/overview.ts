@@ -10,7 +10,8 @@ import type { BlockedDomain } from "./signup";
  * moderation log, with a report's link where the action came from one.
  * Bounded reads on partial indexes; staff only. Each list shows its newest
  * 500 and says when there are more (`more`): staff find the rest by account
- * (Accounts) or by slug (the endpoint lookup).
+ * (Accounts), by slug (the endpoint lookup), or a ban without its account
+ * by the address an appeal came from (findOrphanBans()).
  */
 
 const LIMIT = 500;
@@ -19,12 +20,17 @@ export interface ModeratedAccount {
   id: string;
   email: string;
   status: "suspended" | "timeout" | "banned";
-  suspendedAt: string;
+  /** Null only for a ban without a suspension (a row written by hand). */
+  suspendedAt: string | null;
   suspendedUntil: string | null;
   /** Endpoints the suspension keeps off. */
   endpointsOff: number;
   current: ModerationEntry | null;
   reportId: string | null;
+  /** What the restriction is for; a lift never emails the owner for "csam". */
+  category: string | null;
+  /** A ban whose deletion of the account is under way: not lifted until it ends. */
+  deleting: boolean;
 }
 
 export interface OrphanBan {
@@ -50,7 +56,7 @@ export interface ModeratedEndpoint {
 export interface Mismatch {
   userId: string;
   email: string;
-  kind: "banned_not_suspended" | "suspended_not_banned";
+  kind: "banned_not_suspended" | "suspended_not_banned" | "ban_end_differs";
   bannedUntil: string | null;
   suspendedAt: string | null;
   suspendedUntil: string | null;
@@ -77,7 +83,7 @@ type CurrentRow = {
 export async function moderationOverview(): Promise<ModerationOverview> {
   const admin = createAdminClient();
   // One more than shown, to tell staff when a list goes on.
-  const [users, bans, endpoints, mismatches, domains] = await Promise.all([
+  const [users, bans, endpoints, mismatches, domains, linkedBans] = await Promise.all([
     admin
       .from("users")
       .select("id, email, suspended_at, suspended_until")
@@ -106,22 +112,45 @@ export async function moderationOverview(): Promise<ModerationOverview> {
       .select("domain, reason, staff_id, created_at")
       .order("domain")
       .limit(LIMIT + 1),
+    // Bans with their account, to find one whose account is not suspended
+    // (a row written by hand), which the account list would otherwise miss.
+    admin
+      .from("banned_emails")
+      .select("user_id")
+      .not("user_id", "is", null)
+      .order("created_at", { ascending: false })
+      .limit(LIMIT),
   ]);
-  for (const result of [users, bans, endpoints, mismatches, domains]) {
+  for (const result of [users, bans, endpoints, mismatches, domains, linkedBans]) {
     if (result.error) throw result.error;
   }
 
-  const userRows = (users.data ?? []).slice(0, LIMIT);
+  const suspendedRows = (users.data ?? []).slice(0, LIMIT);
+  const listed = new Set(suspendedRows.map((user) => user.id));
+  const unlisted = [
+    ...new Set(
+      (linkedBans.data ?? []).map((ban) => ban.user_id as string).filter((id) => !listed.has(id))
+    ),
+  ];
+  const { data: bannedOnly, error: bannedOnlyError } = unlisted.length
+    ? await admin
+        .from("users")
+        .select("id, email, suspended_at, suspended_until")
+        .in("id", unlisted)
+        .is("suspended_at", null)
+    : { data: [], error: null };
+  if (bannedOnlyError) throw bannedOnlyError;
+  const userRows = [...suspendedRows, ...(bannedOnly ?? [])];
   const endpointRows = (endpoints.data ?? []).slice(0, LIMIT);
   const banRows = (bans.data ?? []).slice(0, LIMIT);
   const domainRows = (domains.data ?? []).slice(0, LIMIT);
   const userIds = userRows.map((user) => user.id);
   const endpointIds = endpointRows.map((endpoint) => endpoint.id);
 
-  const [bannedRows, currentRows, owners] = await Promise.all([
+  const [bannedRows, currentRows, owners, suspensions] = await Promise.all([
     // Which listed accounts are banned, asked by id so no list limit hides one.
     userIds.length
-      ? admin.from("banned_emails").select("user_id").in("user_id", userIds)
+      ? admin.from("banned_emails").select("user_id, category").in("user_id", userIds)
       : Promise.resolve({ data: [], error: null }),
     // The newest log row, report and count per account and endpoint, looked
     // up per id in the database.
@@ -140,15 +169,34 @@ export async function moderationOverview(): Promise<ModerationOverview> {
             .in("id", ids as string[])
         : Promise.resolve({ data: [], error: null });
     })(),
+    // What each suspension is for (a lift never tells the owner of one for
+    // child sexual abuse) and whether a ban's deletion is under way.
+    userIds.length
+      ? admin
+          .from("account_suspensions")
+          .select("user_id, category, deleting_at")
+          .in("user_id", userIds)
+      : Promise.resolve({ data: [], error: null }),
   ]);
-  for (const result of [bannedRows, currentRows, owners]) {
+  for (const result of [bannedRows, currentRows, owners, suspensions]) {
     if (result.error) throw result.error;
   }
-  const bannedUsers = new Set(
-    ((bannedRows.data ?? []) as { user_id: string | null }[])
-      .map((ban) => ban.user_id)
-      .filter(Boolean)
+  const suspensionOf = new Map(
+    (
+      (suspensions.data ?? []) as {
+        user_id: string;
+        category: string | null;
+        deleting_at: string | null;
+      }[]
+    ).map((row) => [row.user_id, row])
   );
+  const banCategory = new Map<string, string | null>();
+  for (const ban of (bannedRows.data ?? []) as {
+    user_id: string | null;
+    category: string | null;
+  }[]) {
+    if (ban.user_id && !banCategory.has(ban.user_id)) banCategory.set(ban.user_id, ban.category);
+  }
   const current = (currentRows.data ?? []) as CurrentRow[];
   const logIds = current.map((row) => row.log_id).filter((id): id is number => id !== null);
   const { data: logRows, error: logError } = logIds.length
@@ -175,34 +223,30 @@ export async function moderationOverview(): Promise<ModerationOverview> {
   return {
     accounts: userRows.map((user) => {
       const found = byUser.get(user.id);
-      const row = entry(found?.log_id);
-      // A log row from before the current suspension began is an old one.
-      const latest =
-        row && Date.parse(row.createdAt) >= Date.parse(user.suspended_at!) - 5_000 ? row : null;
+      const suspension = user.suspended_at ? suspensionOf.get(user.id) : undefined;
+      const deletingAt = suspensionOf.get(user.id)?.deleting_at ?? null;
       return {
         id: user.id,
         email: user.email,
-        status: bannedUsers.has(user.id)
+        status: banCategory.has(user.id)
           ? "banned"
           : user.suspended_until
             ? "timeout"
             : "suspended",
-        suspendedAt: user.suspended_at!,
+        suspendedAt: user.suspended_at,
         suspendedUntil: user.suspended_until,
         endpointsOff: found?.endpoints_off ?? 0,
-        current: latest,
-        // A suspension with its log row names its report there (or none); one
-        // from before the log (00116) falls back to the report that acted.
-        reportId: latest ? latest.reportId : (found?.report_id ?? null),
+        // The row written with the change that made the suspension what it
+        // is (account_suspensions.log_id), never the newest row.
+        current: user.suspended_at ? entry(found?.log_id) : null,
+        // The suspension's own record names its report (or none); one from
+        // before 00116 falls back to the report that acted.
+        reportId: user.suspended_at ? (found?.report_id ?? null) : null,
+        category: suspension?.category ?? banCategory.get(user.id) ?? null,
+        deleting: !!deletingAt && Date.parse(deletingAt) > Date.now() - 30 * 60_000,
       };
     }),
-    bans: banRows.map((ban) => ({
-      id: ban.id,
-      category: ban.category,
-      reason: ban.reason,
-      staff: ban.staff_id ? (staff.get(ban.staff_id) ?? null) : null,
-      createdAt: ban.created_at,
-    })),
+    bans: banRows.map((ban) => orphanBan(ban, staff)),
     endpoints: endpointRows.map((endpoint) => {
       const found = byEndpoint.get(endpoint.id);
       const latest = entry(found?.log_id);
@@ -244,4 +288,42 @@ export async function moderationOverview(): Promise<ModerationOverview> {
       blockedDomains: (domains.data ?? []).length > LIMIT,
     },
   };
+}
+
+type BanRow = {
+  id: string;
+  category: string | null;
+  reason: string | null;
+  staff_id: string | null;
+  created_at: string;
+};
+
+function orphanBan(ban: BanRow, staff: Map<string, string>): OrphanBan {
+  return {
+    id: ban.id,
+    category: ban.category,
+    reason: ban.reason,
+    staff: ban.staff_id ? (staff.get(ban.staff_id) ?? null) : null,
+    createdAt: ban.created_at,
+  };
+}
+
+/**
+ * The bans without an account that an address matches, for staff answering
+ * an appeal by email: hashed in the database with the ban key, never stored.
+ */
+export async function findOrphanBans(email: string): Promise<OrphanBan[]> {
+  const admin = createAdminClient();
+  const { data: ids, error } = await admin.rpc("ops_find_bans", { p_email: email });
+  if (error) throw error;
+  const banIds = (ids ?? []) as string[];
+  if (banIds.length === 0) return [];
+  const { data: rows, error: rowsError } = await admin
+    .from("banned_emails")
+    .select("id, category, reason, staff_id, created_at")
+    .in("id", banIds.slice(0, LIMIT))
+    .order("created_at", { ascending: false });
+  if (rowsError) throw rowsError;
+  const staff = await staffEmails((rows ?? []).map((row) => row.staff_id));
+  return (rows ?? []).map((row) => orphanBan(row, staff));
 }

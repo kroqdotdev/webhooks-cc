@@ -516,7 +516,8 @@ describe("a timeout that ends", () => {
     banHooks.push(
       ...forOwner(owner, [
         // Staff suspend (GoTrue included) just before the job's unban lands.
-        async () => {
+        async (_id, duration) => {
+          expect(duration).toBe("none");
           const { data } = await admin.rpc("ops_moderate_account", {
             p_user_id: owner,
             p_action: "suspend",
@@ -529,13 +530,22 @@ describe("a timeout that ends", () => {
           await realUpdateUserById(owner, { ban_duration: "876000h" });
         },
         // The job's ban back fails.
-        async () => "fail" as const,
+        async (_id, duration) => {
+          expect(duration).not.toBe("none");
+          return "fail" as const;
+        },
       ])
     );
     const { notifyEndedTimeouts } = await import("@/lib/moderation/timeouts");
     sent.length = 0;
     await notifyEndedTimeouts();
-    // A later pass, with GoTrue back.
+    // A later pass, with GoTrue back, once the failed row's wait is over.
+    await admin
+      .from("moderation_actions")
+      .update({ notice_claimed_until: new Date(Date.now() - 1000).toISOString() })
+      .eq("user_id", owner)
+      .eq("action", "timeout_ended")
+      .is("owner_emailed", null);
     await notifyEndedTimeouts();
     expect(await suspendedAt(owner)).not.toBeNull();
     expect(await bannedUntil(owner)).not.toBeNull();

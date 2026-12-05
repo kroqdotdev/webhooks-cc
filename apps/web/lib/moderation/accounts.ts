@@ -28,7 +28,7 @@ export type AccountAction = "suspend" | "timeout" | "ban" | "lift";
 
 export type ModerationStatus = "active" | "suspended" | "timeout" | "banned";
 
-export type Mismatch = "banned_not_suspended" | "suspended_not_banned";
+export type Mismatch = "banned_not_suspended" | "suspended_not_banned" | "ban_end_differs";
 
 export interface ModerationEntry {
   id: number;
@@ -52,6 +52,14 @@ export interface AccountModeration {
   current: ModerationEntry | null;
   /** The report behind the current state, from its log row or the account's reports. */
   reportId: string | null;
+  /**
+   * What the current restriction is for (its category, or a report's kind);
+   * null when it is active or the category was not recorded. Decides whether
+   * a lift may tell the owner (never for child sexual abuse).
+   */
+  category: string | null;
+  /** A ban whose deletion of the account is under way: lifting is refused until it ends. */
+  deleting: boolean;
   /** GoTrue's ban end, read from auth.users. */
   authBannedUntil: string | null;
   mismatch: Mismatch | null;
@@ -106,30 +114,42 @@ export function toEntry(row: LogRow, staff: Map<string, string>): ModerationEntr
   };
 }
 
-/** Where the app's suspension and GoTrue's ban disagree, by the database's rules. */
+/** How far GoTrue's ban end may sit from a timeout's (seconds are rounded up; requests take time). */
+const BAN_END_SLACK_MS = 120_000;
+/** A ban ending sooner than this is a timeout's, never a suspension's (whose ban lasts a hundred years). */
+const INDEFINITE_MS = 50 * 365 * 86_400_000;
+
+/** Where the app's suspension and GoTrue's ban disagree, by the database's rules (ops_moderation_mismatches()). */
 export function mismatchOf(
   suspendedAt: string | null,
   suspendedUntil: string | null,
   bannedUntil: string | null,
   now = Date.now()
 ): Mismatch | null {
-  const banned = bannedUntil !== null && Date.parse(bannedUntil) > now;
+  const banEnd = bannedUntil === null ? null : Date.parse(bannedUntil);
+  const banned = banEnd !== null && banEnd > now;
   if (banned && !suspendedAt) return "banned_not_suspended";
-  if (
-    suspendedAt &&
-    !banned &&
-    (suspendedUntil === null || Date.parse(suspendedUntil) > now + 120_000)
-  ) {
-    return "suspended_not_banned";
-  }
-  return null;
+  // A timeout about to end is left alone: GoTrue may let go a moment before the job.
+  if (!suspendedAt || (suspendedUntil !== null && Date.parse(suspendedUntil) <= now + 120_000))
+    return null;
+  if (!banned) return "suspended_not_banned";
+  const differs =
+    suspendedUntil === null
+      ? banEnd < now + INDEFINITE_MS
+      : Math.abs(banEnd - Date.parse(suspendedUntil)) > BAN_END_SLACK_MS;
+  return differs ? "ban_end_differs" : null;
 }
 
 export async function accountModeration(userId: string): Promise<AccountModeration | null> {
   const admin = createAdminClient();
-  const [user, ban, staffRow, log, banned] = await Promise.all([
+  const [user, ban, staffRow, log, banned, suspension] = await Promise.all([
     admin.from("users").select("id, suspended_at, suspended_until").eq("id", userId).maybeSingle(),
-    admin.from("banned_emails").select("id").eq("user_id", userId).limit(1),
+    admin
+      .from("banned_emails")
+      .select("id, category")
+      .eq("user_id", userId)
+      .order("created_at", { ascending: false })
+      .limit(1),
     admin.from("staff").select("user_id").eq("user_id", userId).maybeSingle(),
     admin
       .from("moderation_actions")
@@ -138,19 +158,42 @@ export async function accountModeration(userId: string): Promise<AccountModerati
       .order("created_at", { ascending: false })
       .limit(50),
     admin.rpc("ops_auth_banned_until", { p_user_id: userId }),
+    admin
+      .from("account_suspensions")
+      .select("category, report_id, log_id, deleting_at")
+      .eq("user_id", userId)
+      .maybeSingle(),
   ]);
   if (user.error) throw user.error;
   if (!user.data) return null;
   if (ban.error) throw ban.error;
   if (log.error) throw log.error;
   if (banned.error) throw banned.error;
+  if (suspension.error) throw suspension.error;
 
   const rows = (log.data ?? []) as LogRow[];
-  const staff = await staffEmails(rows.map((row) => row.staff_id));
+  // The row that made the suspension what it is, written with the change
+  // (account_suspensions.log_id), read on its own so no history limit or
+  // late row hides it.
+  const logId = user.data.suspended_at ? (suspension.data?.log_id ?? null) : null;
+  let currentRow = logId ? (rows.find((row) => row.id === logId) ?? null) : null;
+  if (logId && !currentRow) {
+    const { data: row, error } = await admin
+      .from("moderation_actions")
+      .select(LOG_COLUMNS)
+      .eq("id", logId)
+      .maybeSingle();
+    if (error) throw error;
+    currentRow = (row as LogRow | null) ?? null;
+  }
+  const staff = await staffEmails(
+    [...rows, ...(currentRow ? [currentRow] : [])].map((row) => row.staff_id)
+  );
   const history = rows.map((row) => toEntry(row, staff));
   const suspendedAt = user.data.suspended_at;
   const suspendedUntil = user.data.suspended_until;
-  const isBanned = (ban.data ?? []).length > 0;
+  const banRow = (ban.data ?? [])[0] as { id: string; category: string | null } | undefined;
+  const isBanned = !!banRow;
   const status: ModerationStatus = isBanned
     ? "banned"
     : !suspendedAt
@@ -159,18 +202,23 @@ export async function accountModeration(userId: string): Promise<AccountModerati
         ? "timeout"
         : "suspended";
 
-  // The row that set the state: the newest of its kind since the suspension
-  // began (a suspension from a report before 00116 has none).
-  const current = suspendedAt
-    ? (history.find(
-        (entry) =>
-          STATE_ACTIONS.includes(entry.action) &&
-          !entry.slug &&
-          Date.parse(entry.createdAt) >= Date.parse(suspendedAt) - 5_000
-      ) ?? null)
-    : null;
-  let reportId = current?.reportId ?? null;
-  if (suspendedAt && !reportId && !current) {
+  // Without a recorded row (a suspension from before it was kept), the
+  // newest row of its kind since the suspension began, as before.
+  const current = currentRow
+    ? toEntry(currentRow, staff)
+    : suspendedAt && !logId
+      ? (history.find(
+          (entry) =>
+            STATE_ACTIONS.includes(entry.action) &&
+            !entry.slug &&
+            Date.parse(entry.createdAt) >= Date.parse(suspendedAt) - 5_000
+        ) ?? null)
+      : null;
+  // The suspension's own record names its report (none from the account's
+  // page); one from before 00116 falls back to the newest report that acted.
+  const recorded = suspendedAt ? suspension.data : null;
+  let reportId = recorded ? recorded.report_id : (current?.reportId ?? null);
+  if (suspendedAt && !recorded && !reportId) {
     const { data: report, error } = await admin
       .from("abuse_reports")
       .select("id")
@@ -184,12 +232,15 @@ export async function accountModeration(userId: string): Promise<AccountModerati
     reportId = report?.id ?? null;
   }
   const authBannedUntil = (banned.data as string | null) ?? null;
+  const deletingAt = suspension.data?.deleting_at ?? null;
   return {
     status,
     suspendedAt,
     suspendedUntil,
     current,
     reportId,
+    category: recorded?.category ?? banRow?.category ?? null,
+    deleting: !!deletingAt && Date.parse(deletingAt) > Date.now() - 30 * 60_000,
     authBannedUntil,
     mismatch: mismatchOf(suspendedAt, suspendedUntil, authBannedUntil),
     staff: !!staffRow.data,
@@ -209,6 +260,11 @@ export interface ModerateAccountInput {
   email: boolean;
   /** With a ban: delete the account too, keeping the ban. */
   deleteAccount?: boolean;
+  /**
+   * With deleteAccount: the address staff typed to confirm it. The deletion
+   * goes ahead only while the account still has it.
+   */
+  confirmEmail?: string;
 }
 
 export interface ModerateAccountResult extends SuspensionResult {
@@ -220,6 +276,11 @@ export interface ModerateAccountResult extends SuspensionResult {
   emailed: boolean;
   /** With deleteAccount: whether the account was deleted. */
   deleted: boolean;
+  /**
+   * Whether the owner was not emailed because the restriction was for child
+   * sexual abuse (the person is never told of one), whatever staff asked.
+   */
+  withheld: boolean;
 }
 
 const REFUSED: Record<string, { message: string; status: number }> = {
@@ -230,6 +291,11 @@ const REFUSED: Record<string, { message: string; status: number }> = {
     status: 409,
   },
   not_suspended: { message: "The account is not suspended.", status: 409 },
+  deleting: {
+    message:
+      "The account is banned and its deletion is under way. Reload in a few minutes: if the deletion failed, the ban can be lifted then.",
+    status: 409,
+  },
   invalid_until: {
     message: "Pick an end at least a minute ahead and at most a year away.",
     status: 400,
@@ -258,6 +324,8 @@ export async function moderateAccount(input: ModerateAccountInput): Promise<Mode
     p_category: input.action === "lift" ? null : input.category,
     p_reason: input.reason,
     p_staff_id: input.staffId,
+    // Marked as under way with the ban, so a lift cannot come between them.
+    p_delete: input.action === "ban" && input.deleteAccount === true,
   });
   if (error) throw error;
   const refused = REFUSED[data.status];
@@ -270,7 +338,9 @@ export async function moderateAccount(input: ModerateAccountInput): Promise<Mode
   const warnings = sync.warnings;
   // Sign-in works again only once GoTrue let go and nothing suspended it since.
   const accessBack = input.action === "lift" && sync.ok && sync.state?.suspended === false;
-  const sharesStopped = data.suspended ? await stopSharesOfSuspended(input.userId, warnings) : 0;
+  const sharesStopped = data.suspended
+    ? await stopSharesOfSuspended(input.userId, warnings, data.suspended_through ?? null)
+    : 0;
 
   // Read before a deletion takes the address with the account.
   let ownerEmail: string | null = null;
@@ -286,9 +356,14 @@ export async function moderateAccount(input: ModerateAccountInput): Promise<Mode
   let deleted = false;
   if (input.action === "ban" && input.deleteAccount) {
     try {
-      await deleteAccountByStaff(input.userId);
+      await deleteAccountByStaff(input.userId, input.confirmEmail ?? null);
       deleted = true;
     } catch (deleteError) {
+      // The ban stands; lifting it is allowed again.
+      const { error: endError } = await admin.rpc("ops_end_account_deleting", {
+        p_user_id: input.userId,
+      });
+      if (endError) reportError("[moderation] a failed ban deletion was not recorded", endError);
       reportError(
         "[moderation] deleting a banned account failed",
         // A Polar SDK error's message embeds the response body (AGENTS.md).
@@ -305,7 +380,10 @@ export async function moderateAccount(input: ModerateAccountInput): Promise<Mode
   }
 
   let emailed = false;
-  if (input.email && ownerEmail) {
+  // The person is never told of a restriction for child sexual abuse, so
+  // neither of its end: decided by what the lift lifted, never by the request.
+  const withheld = input.email && input.action === "lift" && data.was_category === "csam";
+  if (input.email && ownerEmail && !withheld) {
     if (input.action === "lift" && !accessBack) {
       // The notice says sign-in works again, so it goes only once it does.
       warnings.push("The owner was not told, since signing in does not work yet.");
@@ -342,6 +420,7 @@ export async function moderateAccount(input: ModerateAccountInput): Promise<Mode
     until: data.until ?? null,
     emailed,
     deleted,
+    withheld,
   };
 }
 
@@ -371,8 +450,9 @@ export async function repairMismatch(
   const admin = createAdminClient();
   const state = await accountModeration(userId);
   if (!state) throw new AbuseActionError("That account is gone.", 404);
-  const expected: Mismatch = how === "reban" ? "suspended_not_banned" : "banned_not_suspended";
-  if (state.mismatch !== expected)
+  const expected: Mismatch[] =
+    how === "reban" ? ["suspended_not_banned", "ban_end_differs"] : ["banned_not_suspended"];
+  if (!state.mismatch || !expected.includes(state.mismatch))
     throw new AbuseActionError("Nothing to repair: the account and GoTrue agree now.", 409);
 
   let warnings: string[];
@@ -392,15 +472,23 @@ export async function repairMismatch(
     // again (the app has it suspended) are both GoTrue made to match.
     warnings = (await syncGoTrueBan(userId)).warnings;
   }
+  // A repair GoTrue refused is logged as tried, never as done.
+  const done = warnings.length === 0;
   const { error } = await admin.from("moderation_actions").insert({
     user_id: userId,
     action: "repair",
     reason:
       how === "suspend"
-        ? "Suspended here to match GoTrue's ban."
+        ? done
+          ? "Suspended here to match GoTrue's ban."
+          : "Suspended here to match GoTrue's ban; GoTrue's ban was not set to match it."
         : how === "unban"
-          ? "Lifted GoTrue's ban to match the account."
-          : "Banned in GoTrue again to match the suspension.",
+          ? done
+            ? "Lifted GoTrue's ban to match the account."
+            : "Tried to lift GoTrue's ban to match the account; GoTrue refused."
+          : done
+            ? "Set GoTrue's ban to match the suspension."
+            : "Tried to set GoTrue's ban to match the suspension; GoTrue refused.",
     staff_id: staffId,
   });
   if (error) reportError("[moderation] repair not logged", error);
@@ -416,7 +504,7 @@ export async function logReportAction(row: {
   userId: string | null;
   endpointId?: string | null;
   slug?: string | null;
-  action: "suspend" | "turn_off" | "turn_on" | "delete_endpoint";
+  action: "turn_on" | "delete_endpoint";
   category: string | null;
   reason: string | null;
   reportId: string;

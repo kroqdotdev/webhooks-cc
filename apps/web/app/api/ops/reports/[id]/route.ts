@@ -133,23 +133,19 @@ export async function POST(request: Request, { params }: Params) {
         if (!report.user_id)
           return opsJson({ error: "No account is behind this endpoint." }, { status: 400 });
         if (report.endpoint_id) name = await endpointName(report.endpoint_id);
+        // Logged in the suspension's own transaction, so the log's order is
+        // the order of the changes.
         const result = await setAccountSuspended(report.user_id, true, {
           id: report.id,
           staffId: auth.userId,
+          reason: facts,
         });
         done = "suspended";
         message =
           `Account suspended. ${result.endpoints} ${result.endpoints === 1 ? "endpoint" : "endpoints"} turned off` +
           (result.sharesStopped ? `, ${result.sharesStopped} live shares stopped.` : ".") +
           result.warnings.map((warning) => ` ${warning}`).join("");
-        logId = await logReportAction({
-          userId: report.user_id,
-          action: "suspend",
-          category: report.kind,
-          reason: facts,
-          reportId: report.id,
-          staffId: auth.userId,
-        });
+        logId = result.logId ?? null;
         await auditUserAction(request, auth.userId, {
           action: "ops.account_suspended",
           status: 200,
@@ -165,20 +161,12 @@ export async function POST(request: Request, { params }: Params) {
           return opsJson({ error: "The endpoint is gone already." }, { status: 409 });
         name = await endpointName(report.endpoint_id);
         if (action === "turn_off") {
-          if (!(await turnOffForReport(report.id)))
+          const off = await turnOffForReport(report.id, { staffId: auth.userId, reason: facts });
+          if (!off.changed)
             return opsJson({ error: "The endpoint is off already." }, { status: 409 });
           done = "turned_off";
           message = "Endpoint turned off.";
-          logId = await logReportAction({
-            userId: report.user_id,
-            endpointId: report.endpoint_id,
-            slug: report.slug,
-            action: "turn_off",
-            category: report.kind,
-            reason: facts,
-            reportId: report.id,
-            staffId: auth.userId,
-          });
+          logId = off.logId;
           await auditUserAction(request, auth.userId, {
             action: "ops.endpoint_turned_off",
             status: 200,

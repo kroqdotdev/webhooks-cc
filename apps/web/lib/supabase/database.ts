@@ -2950,9 +2950,45 @@ export interface Database {
       };
       /** What a suspension is for and which report made it (00116); service role only. */
       account_suspensions: {
-        Row: { user_id: string; category: string | null; report_id: string | null };
-        Insert: { user_id: string; category?: string | null; report_id?: string | null };
-        Update: { category?: string | null; report_id?: string | null };
+        Row: {
+          user_id: string;
+          category: string | null;
+          report_id: string | null;
+          /** The log row that made the suspension what it is. */
+          log_id: number | null;
+          /** A ban's deletion of the account under way. */
+          deleting_at: string | null;
+        };
+        Insert: {
+          user_id: string;
+          category?: string | null;
+          report_id?: string | null;
+          log_id?: number | null;
+          deleting_at?: string | null;
+        };
+        Update: {
+          category?: string | null;
+          report_id?: string | null;
+          log_id?: number | null;
+          deleting_at?: string | null;
+        };
+        Relationships: [];
+      };
+      /** A delete of an endpoint under way (00116); service role only. */
+      endpoint_deletions: {
+        Row: {
+          endpoint_id: string;
+          started_at: string;
+          failed_at: string | null;
+          evidence_report_id: string | null;
+        };
+        Insert: {
+          endpoint_id: string;
+          started_at?: string;
+          failed_at?: string | null;
+          evidence_report_id?: string | null;
+        };
+        Update: { failed_at?: string | null; evidence_report_id?: string | null };
         Relationships: [];
       };
       /** Who moderated an account or endpoint, when and why (migration 00116). Staff only. */
@@ -3207,14 +3243,24 @@ export interface Database {
         Returns: {
           status: "ok" | "unchanged" | "not_found" | "staff";
           endpoints?: number;
+          /** Suspending: the moment it was made (migration 00116). */
+          suspended_through?: string | null;
         };
       };
       ops_act_on_report: {
-        Args: { p_report_id: string; p_action: "turn_off" | "suspend" | "delete" };
+        Args: {
+          p_report_id: string;
+          p_action: "turn_off" | "suspend" | "delete";
+          p_staff_id?: string | null;
+          p_reason?: string | null;
+        };
         Returns: {
           status:
             "ok" | "not_found" | "not_open" | "no_endpoint" | "no_account" | "unchanged" | "staff";
           endpoints?: number;
+          /** The log row written with turning off or suspending. */
+          log_id?: number | null;
+          suspended_through?: string | null;
         };
       };
       /** Closes reports nobody decided in p_days days (migration 00115). */
@@ -4092,6 +4138,8 @@ export interface Database {
           p_reason: string | null;
           p_staff_id: string | null;
           p_report_id?: string | null;
+          /** With a ban: the account's deletion starts, and lifts wait for it. */
+          p_delete?: boolean;
         };
         Returns: {
           status:
@@ -4100,16 +4148,45 @@ export interface Database {
             | "not_found"
             | "staff"
             | "banned"
+            | "deleting"
             | "not_suspended"
             | "not_from_report"
             | "invalid_until";
           endpoints?: number;
           suspended?: boolean;
+          /** When this call started the suspension, the moment it was made. */
+          suspended_through?: string | null;
           was_until?: string | null;
           until?: string | null;
+          /** A lift: the category of what it lifted. */
+          was_category?: string | null;
           logged?: string;
           log_id?: number;
         };
+      };
+      ops_end_account_deleting: {
+        Args: { p_user_id: string };
+        Returns: undefined;
+      };
+      ops_find_bans: {
+        Args: { p_email: string };
+        Returns: string[];
+      };
+      ops_begin_endpoint_delete: {
+        Args: { p_endpoint_id: string; p_reason: "abuse" | "staff" };
+        Returns: {
+          status: "ok" | "gone";
+          turned_off?: boolean;
+          evidence_report_id?: string | null;
+        };
+      };
+      ops_fail_endpoint_delete: {
+        Args: { p_endpoint_id: string };
+        Returns: undefined;
+      };
+      ops_start_timeout_notice: {
+        Args: { p_id: number; p_claimed_until: string };
+        Returns: "ok" | "suspended" | "gone" | "lost";
       };
       ops_lift_ban: {
         Args: { p_ban_id: string; p_reason: string | null; p_staff_id: string | null };
@@ -4156,7 +4233,7 @@ export interface Database {
         Returns: Array<{
           user_id: string;
           email: string;
-          kind: "banned_not_suspended" | "suspended_not_banned";
+          kind: "banned_not_suspended" | "suspended_not_banned" | "ban_end_differs";
           banned_until: string | null;
           suspended_at: string | null;
           suspended_until: string | null;

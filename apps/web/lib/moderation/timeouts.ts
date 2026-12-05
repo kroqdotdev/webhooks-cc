@@ -12,11 +12,14 @@ import { sendAccessRestored } from "./notices";
  * to the next), sets GoTrue's ban to what the database holds now (it ends on
  * its own at the timeout's end; this covers one set a moment longer, a clock
  * apart, or a suspension made since), and emails the owner that access is
- * back. A row whose GoTrue change or email failed is released and tried
- * again on a later pass, for two days; a retry again reads the account
- * rather than lifting a ban blindly. No email goes when the account was
- * suspended again, or for a timeout for child sexual abuse (the person was
- * never told of it). An email is sent at most once: a claim that ran out
+ * back. A row whose GoTrue change or email failed is put off for a few
+ * minutes and tried again, for two days, while rows not tried yet go ahead
+ * of it; a retry again reads the account rather than lifting a ban blindly.
+ * No email goes when the account was suspended again (checked under the
+ * account's lock as the send starts, ops_start_timeout_notice(), so a
+ * suspension comes either before it or after it started), or for a timeout
+ * for child sexual abuse (the person was never told of it). An email is
+ * sent at most once: a claim that ran out
  * after its send started is settled as not sent and reported, never sent
  * again. Every write made under a claim names the claim's end, so a process
  * that was too slow and lost its rows to another changes nothing of theirs;
@@ -27,6 +30,8 @@ const POLL_MS = 60_000;
 const FIRST_DELAY_MS = 30_000;
 const BATCH = 50;
 const CLAIM_SECONDS = 300;
+/** How long a row whose GoTrue change or email failed waits before it is tried again. */
+const RETRY_MS = 5 * 60_000;
 
 type NoticeRow = {
   id: number;
@@ -49,15 +54,22 @@ export async function notifyEndedTimeouts(): Promise<number> {
   if (error) throw error;
   const rows = (data ?? []) as NoticeRow[];
 
-  /** Gives the row back for a later pass, while this claim still holds it. */
+  /**
+   * Gives the row back for a pass a few minutes on, while this claim still
+   * holds it: the claim moves to then, so rows not tried yet are claimed
+   * ahead of one that keeps failing.
+   */
   const release = async (row: NoticeRow) => {
     const { error: releaseError } = await admin
       .from("moderation_actions")
-      .update({ notice_claimed_until: null, notice_sending_at: null })
+      .update({
+        notice_claimed_until: new Date(Date.now() + RETRY_MS).toISOString(),
+        notice_sending_at: null,
+      })
       .eq("id", row.id)
       .eq("notice_claimed_until", row.claimed_until)
       .is("owner_emailed", null);
-    // The claim runs out on its own; this only brings the retry forward.
+    // The claim runs out on its own; this only sets when it is tried again.
     if (releaseError) reportError("[moderation] a timeout notice was not released", releaseError);
   };
   /** Settles the row as not emailed, for good, while this claim still holds it. */
@@ -115,18 +127,21 @@ export async function notifyEndedTimeouts(): Promise<number> {
       continue;
     }
 
-    const { data: started, error: startError } = await admin
-      .from("moderation_actions")
-      .update({ notice_sending_at: new Date().toISOString() })
-      .eq("id", row.id)
-      .eq("notice_claimed_until", row.claimed_until)
-      .is("owner_emailed", null)
-      .is("notice_sending_at", null)
-      .select("id");
-    if (startError || (started ?? []).length === 0) {
-      if (startError) reportError("[moderation] a timeout notice was not started", startError);
+    // Started under the claim only while the account is not suspended, read
+    // under its lock, so a suspension made since GoTrue was set stops it.
+    const { data: started, error: startError } = await admin.rpc("ops_start_timeout_notice", {
+      p_id: row.id,
+      p_claimed_until: row.claimed_until,
+    });
+    if (startError) {
+      reportError("[moderation] a timeout notice was not started", startError);
       continue;
     }
+    if (started === "suspended" || started === "gone") {
+      await settle(row);
+      continue;
+    }
+    if (started !== "ok") continue;
     try {
       await sendAccessRestored(user.email, "timeout");
     } catch (sendError) {

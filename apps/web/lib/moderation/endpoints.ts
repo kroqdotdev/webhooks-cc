@@ -1,6 +1,12 @@
-import { AbuseActionError, EndpointDeleteError, deleteEndpointForAbuse } from "@/lib/abuse/actions";
+import {
+  AbuseActionError,
+  EndpointDeleteError,
+  beginEndpointDelete,
+  failEndpointDelete,
+  finishEndpointDelete,
+} from "@/lib/abuse/actions";
 import { sendStatement } from "@/lib/abuse/notices";
-import { keepEndpointEvidence } from "@/lib/abuse/reports";
+import { endpointReportRow, keepEndpointEvidence } from "@/lib/abuse/reports";
 import { publicEnv } from "@/lib/env";
 import { reportError } from "@/lib/observability";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -14,10 +20,13 @@ import { LOG_COLUMNS, markEmailed, staffEmails, toEntry, type ModerationEntry } 
  * account behind it (guest and agent sandbox endpoints have none), and
  * without a report (migration 00116). Turning off and on go through
  * ops_moderate_endpoint() with its log row; deleting is the report's delete
- * (lib/abuse/actions.ts). Keeping the latest requests as evidence before a
- * delete opens a report recorded by staff for that evidence and resolves it
- * as taken down, so the evidence follows the reports' rules: readable from
- * the report, held or released there, deleted a year after the decision.
+ * (lib/abuse/actions.ts): off and marked as being deleted first, so nothing
+ * is captured or turned back on while the rest happens. Keeping the latest
+ * requests as evidence, once it is off, opens a report recorded by staff for
+ * that evidence and resolves it as taken down, so the evidence follows the
+ * reports' rules: readable from the report, held or released there, deleted
+ * a year after the decision. A try that failed partway leaves its report on
+ * the delete, and the next try keeps the evidence under it.
  */
 
 export interface EndpointModeration {
@@ -103,12 +112,16 @@ export async function endpointModeration(slug: string): Promise<EndpointModerati
   const rows = log.data ?? [];
   const staff = await staffEmails(rows.map((row) => row.staff_id));
   const history = rows.map((row) => toEntry(row, staff));
+  // Only a takedown made since it went off this time: an older one, undone
+  // since, is not this one, so none is named until its row is there.
   const current =
-    endpoint.disabled_reason === "abuse" || endpoint.disabled_reason === "staff"
+    (endpoint.disabled_reason === "abuse" || endpoint.disabled_reason === "staff") &&
+    endpoint.disabled_at
       ? (history.find(
           (entry) =>
             entry.action === "turn_off" &&
-            (endpoint.disabled_reason === "abuse") === (entry.reportId !== null)
+            (endpoint.disabled_reason === "abuse") === (entry.reportId !== null) &&
+            Date.parse(entry.createdAt) >= Date.parse(endpoint.disabled_at!)
         ) ?? null)
       : null;
   return {
@@ -213,22 +226,30 @@ export async function moderateEndpoint(input: EndpointActionInput): Promise<Endp
     if (rpcError) throw rpcError;
     if (!logId) {
       // Read again: the reason may have changed since the row above.
-      const { data: now } = await admin
-        .from("endpoints")
-        .select("disabled_reason")
-        .eq("id", endpoint.id)
-        .maybeSingle();
-      const reason = now ? now.disabled_reason : endpoint.disabled_reason;
+      const [{ data: now }, { data: deleting }] = await Promise.all([
+        admin.from("endpoints").select("disabled_reason").eq("id", endpoint.id).maybeSingle(),
+        admin
+          .from("endpoint_deletions")
+          .select("started_at")
+          .eq("endpoint_id", endpoint.id)
+          .is("failed_at", null)
+          .gt("started_at", new Date(Date.now() - 30 * 60_000).toISOString())
+          .maybeSingle(),
+      ]);
+      if (!now) throw new AbuseActionError("The endpoint is gone (deleted meanwhile?).", 409);
+      const reason = now.disabled_reason;
       throw new AbuseActionError(
-        off
-          ? reason === "abuse"
-            ? "It is off already, after a report."
-            : "The endpoint is off already."
-          : reason === "abuse"
-            ? "It was turned off after a report: turn it back on from that report."
-            : reason === "suspended"
-              ? "It is off because its account is suspended: lift the suspension instead."
-              : "The endpoint is not turned off.",
+        !off && deleting
+          ? "It is being deleted right now, so it stays off. Reload in a minute."
+          : off
+            ? reason === "abuse"
+              ? "It is off already, after a report."
+              : "The endpoint is off already."
+            : reason === "abuse"
+              ? "It was turned off after a report: turn it back on from that report."
+              : reason === "suspended"
+                ? "It is off because its account is suspended: lift the suspension instead."
+                : "The endpoint is not turned off.",
         409
       );
     }
@@ -267,58 +288,91 @@ export async function moderateEndpoint(input: EndpointActionInput): Promise<Endp
     };
   }
 
-  // Deleting. Evidence first, under a report recorded by staff.
+  // Deleting. Off first, as staff's takedown even with an evidence report, so
+  // a delete that fails partway leaves it off in a way staff turn back on
+  // from its page; marked as being deleted, so nothing turns it on meanwhile.
+  const deletion = await beginEndpointDelete(endpoint.id, "staff");
+  if (!deletion) throw new AbuseActionError("The endpoint is gone already.", 409);
   let reportId: string | null = null;
   let evidenceKept = 0;
-  if (input.keepEvidence) {
-    const report = await createReport({
-      url: captureUrl(endpoint.slug),
-      target: {
-        target: "endpoint",
+  /** Left off as staff's takedown: logged like one, so its page says why. */
+  const failed = async (cause: unknown, requestsDeleted: boolean) => {
+    if (deletion.turnedOff) {
+      const { error: logOffError } = await admin.from("moderation_actions").insert({
+        user_id: endpoint.user_id,
+        endpoint_id: endpoint.id,
         slug: endpoint.slug,
-        endpointId: endpoint.id,
-        userId: endpoint.user_id,
-        via: "url",
-      },
-      kind: isReportKind(input.category) ? input.category : "other",
-      details: input.reason,
-      reporterName: null,
-      reporterEmail: null,
-      goodFaith: true,
-      source: "staff",
-    });
-    reportId = report.id;
-    evidenceKept = await keepEndpointEvidence(report, input.staffId);
+        action: "turn_off",
+        category: input.category,
+        reason: input.reason,
+        staff_id: input.staffId,
+      });
+      if (logOffError) reportError("[moderation] endpoint turn off not logged", logOffError);
+    }
+    return new StaffEndpointDeleteError(
+      cause,
+      endpoint.id,
+      endpoint.user_id,
+      requestsDeleted,
+      reportId,
+      deletion.turnedOff
+    );
+  };
+
+  // The evidence, now that nothing new arrives: under the report an earlier
+  // try opened when it is still open, else a new report recorded by staff.
+  if (input.keepEvidence) {
+    try {
+      const earlier = deletion.evidenceReportId
+        ? await endpointReportRow(deletion.evidenceReportId)
+        : null;
+      const report =
+        earlier && earlier.status === "open"
+          ? earlier
+          : await createReport({
+              url: captureUrl(endpoint.slug),
+              target: {
+                target: "endpoint",
+                slug: endpoint.slug,
+                endpointId: endpoint.id,
+                userId: endpoint.user_id,
+                via: "url",
+              },
+              kind: isReportKind(input.category) ? input.category : "other",
+              details: input.reason,
+              reporterName: null,
+              reporterEmail: null,
+              goodFaith: true,
+              source: "staff",
+            });
+      reportId = report.id;
+      if (report !== earlier) {
+        const { error: recordError } = await admin
+          .from("endpoint_deletions")
+          .update({ evidence_report_id: report.id })
+          .eq("endpoint_id", endpoint.id);
+        if (recordError) throw recordError;
+      }
+      // Copies only what the report does not hold yet; the count is all it holds.
+      await keepEndpointEvidence(report, input.staffId);
+      const { count, error: countError } = await admin
+        .from("abuse_evidence")
+        .select("id", { count: "exact", head: true })
+        .eq("report_id", report.id);
+      if (countError) throw countError;
+      evidenceKept = count ?? 0;
+    } catch (evidenceError) {
+      await failEndpointDelete(endpoint.id);
+      throw await failed(evidenceError, false);
+    }
   }
+
   let deleted: boolean;
   try {
-    // Staff's takedown even with an evidence report, so a delete that fails
-    // partway leaves it off in a way staff turn back on from its page.
-    deleted = await deleteEndpointForAbuse(endpoint.id, reportId, "staff");
+    deleted = await finishEndpointDelete(endpoint.id, deletion);
   } catch (deleteError) {
-    if (deleteError instanceof EndpointDeleteError) {
-      // Left off as staff's takedown: logged like one, so its page says why.
-      if (deleteError.turnedOff) {
-        const { error: logOffError } = await admin.from("moderation_actions").insert({
-          user_id: endpoint.user_id,
-          endpoint_id: endpoint.id,
-          slug: endpoint.slug,
-          action: "turn_off",
-          category: input.category,
-          reason: input.reason,
-          staff_id: input.staffId,
-        });
-        if (logOffError) reportError("[moderation] endpoint turn off not logged", logOffError);
-      }
-      throw new StaffEndpointDeleteError(
-        deleteError.cause,
-        endpoint.id,
-        endpoint.user_id,
-        deleteError.requestsDeleted,
-        reportId,
-        deleteError.turnedOff
-      );
-    }
+    if (deleteError instanceof EndpointDeleteError)
+      throw await failed(deleteError.cause, deleteError.requestsDeleted);
     throw deleteError;
   }
   if (!deleted) throw new AbuseActionError("The endpoint is gone already.", 409);

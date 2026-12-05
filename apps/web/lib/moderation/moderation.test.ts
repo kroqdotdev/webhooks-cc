@@ -66,7 +66,16 @@ describe("mismatchOf", () => {
   it("finds a suspension GoTrue lets sign in", () => {
     expect(mismatchOf(past, null, null, now)).toBe("suspended_not_banned");
     expect(mismatchOf(past, later, past, now)).toBe("suspended_not_banned");
-    expect(mismatchOf(past, null, later, now)).toBeNull();
+    expect(mismatchOf(past, null, "2126-11-10T12:00:00Z", now)).toBeNull();
+  });
+
+  it("finds a GoTrue ban that ends at another time than the suspension", () => {
+    // Suspended until lifted, but GoTrue lets go in six days.
+    expect(mismatchOf(past, null, later, now)).toBe("ban_end_differs");
+    // A timeout and a ban a clock apart agree; an hour apart they do not.
+    expect(mismatchOf(past, later, "2026-12-10T12:01:00Z", now)).toBeNull();
+    expect(mismatchOf(past, later, "2026-12-10T13:00:00Z", now)).toBe("ban_end_differs");
+    expect(mismatchOf(past, later, "2126-11-10T12:00:00Z", now)).toBe("ban_end_differs");
   });
 
   it("allows a timeout ending within two minutes, which the cron job is about to end", () => {
