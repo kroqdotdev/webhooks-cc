@@ -139,6 +139,21 @@ confirm any number of accounts. The admin API (`auth.admin.createUser`) does
 not call the hook; agent registration, its only user here, checks the
 domain in the app. Existing users and email changes are not affected.
 
+Later migrations kept that check and added others: customers' verified
+inbound domains (`00072`), banned addresses and domains blocked for sign-up
+(`00116`), and, last, network blocks that name sign-ups (`00120`). The
+network check reads `metadata.ip_address` from the hook's input, which
+GoTrue (v2.197.0) takes from the first `X-Forwarded-For` entry. A client can
+write that header, so in production Caddy overwrites `X-Forwarded-For` with
+the client address Cloudflare reported before the request reaches the
+gateway (the API site's `header_up X-Forwarded-For {client_ip}` in the
+operations repository); keep it there, or anyone can sign up from a blocked
+network by naming another address. The check lets a sign-up through when
+the address is missing, unreadable or private (GoTrue reached without a
+proxy sees a container address), and whenever the check itself fails, so it
+can never stop GoTrue making accounts. Each refusal adds a hit to
+`network_block_hits`, which is why the function is volatile.
+
 **Apply migration 00052 before adding these lines.** While the function is
 missing, GoTrue fails every signup with a 500. Before enabling, check that
 `supabase_auth_admin` can reach the function:

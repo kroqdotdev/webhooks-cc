@@ -9,6 +9,13 @@ import type { NetworkBlockSurface } from "@/lib/supabase/database";
  * account is moderated as an account (suspension), and a block on a shared
  * network (an office, a mobile carrier) must not lock paying people out.
  *
+ * Sign-ups (migration 00120) refuse only a new account: GoTrue's
+ * before-user-created hook checks the address it is given, and the agent
+ * paths that make accounts through the admin API check it here. Nobody is
+ * signed out and an existing account keeps signing in, but a shared network
+ * blocked there stops new customers too, so a new block leaves it unticked
+ * (DEFAULT_SURFACES).
+ *
  * The support form is not here: it needs a session, so a signed-out visitor
  * cannot open a ticket at all, and a signed-in one is an account.
  */
@@ -47,9 +54,24 @@ export const NETWORK_BLOCK_SURFACES: readonly {
     refuses:
       "Abuse reports from the /report form. The form tells them to email support@webhooks.cc instead, so a real notice always has a way in.",
   },
+  {
+    surface: "signups",
+    label: "Sign-ups",
+    refuses:
+      "New accounts, by email, Google, GitHub or an agent. Existing accounts keep signing in and nobody is signed out, but new customers on the network cannot sign up either.",
+  },
 ];
 
 export const ALL_SURFACES: NetworkBlockSurface[] = NETWORK_BLOCK_SURFACES.map((s) => s.surface);
+
+/**
+ * What a new block refuses unless staff choose otherwise: everything but
+ * sign-ups, which turn away new customers on a shared network too, so they
+ * are chosen on purpose.
+ */
+export const DEFAULT_SURFACES: NetworkBlockSurface[] = ALL_SURFACES.filter(
+  (surface) => surface !== "signups"
+);
 
 export function isNetworkBlockSurface(value: unknown): value is NetworkBlockSurface {
   return NETWORK_BLOCK_SURFACES.some((entry) => entry.surface === value);
@@ -58,3 +80,11 @@ export function isNetworkBlockSurface(value: unknown): value is NetworkBlockSurf
 export function surfaceLabel(surface: NetworkBlockSurface): string {
   return NETWORK_BLOCK_SURFACES.find((entry) => entry.surface === surface)?.label ?? surface;
 }
+
+/**
+ * What a sign-up from a network blocked for sign-ups reads, word for word
+ * the message GoTrue's before-user-created hook answers with (migration
+ * 00120). Here, not in index.ts, because the sign-in pages show it.
+ */
+export const SIGNUPS_BLOCKED_MESSAGE =
+  "New accounts cannot be created from this network. If you think this is a mistake, write to support@webhooks.cc.";

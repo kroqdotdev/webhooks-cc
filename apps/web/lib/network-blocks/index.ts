@@ -279,6 +279,8 @@ export async function networkBlockFor(
 export const NETWORK_BLOCKED_MESSAGE =
   "Requests from your network are blocked here. If you think this is a mistake, write to support@webhooks.cc.";
 
+export { SIGNUPS_BLOCKED_MESSAGE } from "./surfaces";
+
 /** The plain JSON refusal: 403 with a stable code. */
 export function networkBlockedResponse(message = NETWORK_BLOCKED_MESSAGE): Response {
   return Response.json(

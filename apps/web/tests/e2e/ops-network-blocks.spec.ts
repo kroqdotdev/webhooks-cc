@@ -4,9 +4,10 @@ import { createStaffUser, removeStaffUser, signInStaff } from "./helpers/staff";
 
 /**
  * Network blocks and rate-limit overrides in the operations center
- * (migration 00119): a staff member blocks a range, changes its end and
- * lifts it, then raises one account's limits and puts them back; and the
- * landing page shows a visitor the receiver's refusal instead of "Sent!".
+ * (migrations 00119 and 00120): a staff member blocks a range, sign-ups
+ * included, changes its end and lifts it, then raises one account's limits
+ * and puts them back; and the landing page shows a visitor the receiver's
+ * refusal instead of "Sent!".
  */
 
 test.describe("operations center: network blocks and rate limits", () => {
@@ -37,12 +38,20 @@ test.describe("operations center: network blocks and rate limits", () => {
     await expect(page.getByText("65,536 /64 networks")).toBeVisible();
 
     await page.getByLabel("Report form").uncheck();
+    // Sign-ups turn away new customers on the network too, so they are chosen on purpose.
+    const signups = page.getByLabel("Sign-ups");
+    await expect(signups).not.toBeChecked();
+    await signups.check();
     await page.getByLabel("Why, in a few words").fill("Scripted guest endpoints in a test");
     await page.getByRole("button", { name: "Block network" }).click();
 
     const confirm = page.getByRole("alertdialog");
     await expect(confirm.getByRole("heading", { name: `Block ${range}?` })).toBeVisible();
     await expect(confirm.getByText("Guest endpoints, Guest captures")).toBeVisible();
+    await expect(confirm.getByText("Sign-ups", { exact: false }).first()).toBeVisible();
+    await expect(
+      confirm.getByText("Nobody can make a new account from this network", { exact: false })
+    ).toBeVisible();
     await confirm.getByRole("button", { name: "Block network" }).click();
     await expect(page.getByRole("status").filter({ hasText: `Blocked ${range}.` })).toBeVisible();
 

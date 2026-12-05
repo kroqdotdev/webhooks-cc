@@ -386,13 +386,18 @@ async function registerIdJag(request: Request, body: Record<string, unknown>): P
 
   let link;
   try {
-    link = await linkIdJagIdentity(verified);
+    link = await linkIdJagIdentity(verified, request);
   } catch (error) {
     if (error instanceof AgentError) {
       await auditAgentEvent(request, {
         action: "agent.registration.refused",
         status: error.status,
-        metadata: { kind: "identity_assertion", code: error.code, issuer: verified.iss },
+        metadata: {
+          kind: "identity_assertion",
+          // A network block says so (network_blocked), beside access_denied.
+          code: typeof error.extra.code === "string" ? error.extra.code : error.code,
+          issuer: verified.iss,
+        },
       });
     }
     throw error;

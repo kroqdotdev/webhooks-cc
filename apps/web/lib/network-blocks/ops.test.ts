@@ -19,11 +19,12 @@ describe("parseEnd", () => {
 });
 
 describe("parseBlockInput", () => {
-  it("normalizes the range and defaults to every surface", () => {
+  it("normalizes the range and defaults to every surface but sign-ups", () => {
     const input = parseBlockInput({ network: " 192.0.2.77/24 " }, NOW);
     if ("problem" in input) throw new Error(input.problem);
     expect(formatNetwork(input.network)).toBe("192.0.2.0/24");
     expect(input.surfaces).toHaveLength(5);
+    expect(input.surfaces).not.toContain("signups");
     expect(input.expiresAt).toBeNull();
   });
 
@@ -36,6 +37,12 @@ describe("parseBlockInput", () => {
     expect(input.surfaces).toEqual(["reports", "guest_captures"]);
   });
 
+  it("takes sign-ups when chosen", () => {
+    const input = parseBlockInput({ network: "192.0.2.1", surfaces: ["signups"] }, NOW);
+    if ("problem" in input) throw new Error(input.problem);
+    expect(input.surfaces).toEqual(["signups"]);
+  });
+
   it("says what is wrong", () => {
     expect(parseBlockInput({}, NOW)).toEqual({ problem: "Give an address or a range." });
     expect(parseBlockInput({ network: "10.0.0.0/4" }, NOW)).toHaveProperty("problem");
@@ -43,7 +50,7 @@ describe("parseBlockInput", () => {
     expect(parseBlockInput({ network: "192.0.2.1", surfaces: [] }, NOW)).toEqual({
       problem: "Choose what the block refuses.",
     });
-    expect(parseBlockInput({ network: "192.0.2.1", surfaces: ["signups"] }, NOW)).toHaveProperty(
+    expect(parseBlockInput({ network: "192.0.2.1", surfaces: ["logins"] }, NOW)).toHaveProperty(
       "problem"
     );
     expect(

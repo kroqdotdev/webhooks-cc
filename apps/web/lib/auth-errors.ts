@@ -1,4 +1,5 @@
 import { isAuthError, isAuthRetryableFetchError } from "@supabase/supabase-js";
+import { SIGNUPS_BLOCKED_MESSAGE } from "@/lib/network-blocks/surfaces";
 
 /**
  * User-facing copy for the GoTrue error codes the email/password flows
@@ -35,8 +36,39 @@ const GENERIC_AUTH_ERROR = "Something went wrong. Please try again.";
 const OFFLINE_AUTH_ERROR =
   "Couldn't reach the sign-in service. Check your connection and try again.";
 
+/**
+ * GoTrue's before-user-created hook (migrations 00052, 00072, 00116, 00120)
+ * refuses a new account with a 403 whose code is only "unknown", and a
+ * message of ours written for the person. These messages, and only these,
+ * are shown as they are; any other text stays behind the generic message.
+ */
+const CAPTURE_DOMAIN_SIGNUP_MESSAGE =
+  "Addresses at mailhooks.cc cannot be used for an account. Sign up with your own email address.";
+const SIGNUP_HOOK_MESSAGES: readonly string[] = [
+  CAPTURE_DOMAIN_SIGNUP_MESSAGE,
+  "Addresses at a domain that receives mail through mailhooks.cc cannot be used for an account. Sign up with another email address.",
+  "This email address cannot be used for a new account. If you think this is a mistake, write to support@webhooks.cc.",
+  SIGNUPS_BLOCKED_MESSAGE,
+];
+/** A domain on the sign-up block list (00116) is named in the message: the person's own. */
+const BLOCKED_DOMAIN_SIGNUP_MESSAGE =
+  /^Addresses at [a-z0-9][a-z0-9.-]{0,252} cannot be used for an account\. Sign up with another email address\.$/;
+
+const BLOCKED_DOMAIN_IN_TEXT = new RegExp(BLOCKED_DOMAIN_SIGNUP_MESSAGE.source.slice(1, -1));
+
+/** The hook's refusal, when `message` is one of its messages, or null. */
+export function signupHookMessage(message: unknown): string | null {
+  if (typeof message !== "string") return null;
+  if (SIGNUP_HOOK_MESSAGES.includes(message)) return message;
+  return BLOCKED_DOMAIN_SIGNUP_MESSAGE.test(message) ? message : null;
+}
+
 export function mapAuthError(error: unknown): string {
   if (isAuthRetryableFetchError(error)) return OFFLINE_AUTH_ERROR;
+  if (isAuthError(error) && error.status === 403) {
+    const refusal = signupHookMessage(error.message);
+    if (refusal) return refusal;
+  }
   if (isAuthError(error) && error.code) {
     return AUTH_ERROR_MESSAGES[error.code] ?? GENERIC_AUTH_ERROR;
   }
@@ -57,6 +89,9 @@ export const LOGIN_ERROR_CODES = {
   switch_failed: "Your sign-in could not be carried over from the other site. Sign in here.",
   capture_domain_email:
     "That account's email address is at mailhooks.cc, which can't be used for a webhooks.cc account. Sign in with an account that uses your own email address.",
+  signup_email_refused:
+    "That account's email address can't be used for a new webhooks.cc account. Sign in with another account, or write to support@webhooks.cc if you think this is a mistake.",
+  signup_network_blocked: SIGNUPS_BLOCKED_MESSAGE,
 } as const;
 
 export type LoginErrorCode = keyof typeof LOGIN_ERROR_CODES;
@@ -66,4 +101,24 @@ export function describeLoginError(param: string | null): string | null {
   const value = param.trim();
   if (!value) return null;
   return LOGIN_ERROR_CODES[value as LoginErrorCode] ?? LOGIN_ERROR_CODES.auth_callback_error;
+}
+
+/**
+ * The login code for a sign-up GoTrue's hook refused during an OAuth sign-in
+ * (it redirects with access_denied and the hook's message as
+ * error_description), or null when the description holds none of the hook's
+ * messages. Matched anywhere in the description, in case GoTrue words around
+ * it: only a code comes out, and the page shows our own copy for it.
+ */
+export function signupRefusalLoginCode(description: string | null): LoginErrorCode | null {
+  if (!description) return null;
+  if (description.includes(SIGNUPS_BLOCKED_MESSAGE)) return "signup_network_blocked";
+  if (description.includes(CAPTURE_DOMAIN_SIGNUP_MESSAGE)) return "capture_domain_email";
+  if (
+    SIGNUP_HOOK_MESSAGES.some((message) => description.includes(message)) ||
+    BLOCKED_DOMAIN_IN_TEXT.test(description)
+  ) {
+    return "signup_email_refused";
+  }
+  return null;
 }

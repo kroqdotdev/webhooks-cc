@@ -1,6 +1,7 @@
 import { checkRateLimit } from "@/lib/rate-limit";
 import { parseJsonBody } from "@/lib/request-validation";
-import { verifyVerifiedEmailOtp } from "@/lib/agent/agent-auth";
+import { AgentRequestError, verifyVerifiedEmailOtp } from "@/lib/agent/agent-auth";
+import { SIGNUPS_BLOCKED_MESSAGE } from "@/lib/network-blocks";
 import { auditAgentEvent } from "@/lib/audit";
 import { deprecated } from "@/lib/agent/legacy";
 import { reportError } from "@/lib/observability";
@@ -35,6 +36,7 @@ async function verifyOtp(request: Request): Promise<Response> {
     const result = await verifyVerifiedEmailOtp({
       claimToken: body.claim_token,
       otp: body.otp,
+      request,
     });
 
     if (result.ok) {
@@ -95,6 +97,21 @@ async function verifyOtp(request: Request): Promise<Response> {
         return Response.json({ error: "internal_error" }, { status: 500 });
     }
   } catch (err) {
+    // A refused address or network (the account the code would make): the
+    // claim stays pending, and the agent reads why.
+    if (err instanceof AgentRequestError) {
+      await auditAgentEvent(request, {
+        action: "agent.claim.refused",
+        status: err.status,
+        metadata: { flow: "verified_email", code: err.code },
+      });
+      return Response.json(
+        err.code === "network_blocked"
+          ? { error: "access_denied", error_description: SIGNUPS_BLOCKED_MESSAGE, code: err.code }
+          : { error: err.code },
+        { status: err.status, headers: { "Cache-Control": "no-store" } }
+      );
+    }
     reportError("POST /api/agent/auth/claim/verify-otp failed", err);
     return Response.json({ error: "Internal server error" }, { status: 500 });
   }
