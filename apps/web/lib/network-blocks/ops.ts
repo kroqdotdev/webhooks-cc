@@ -2,7 +2,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import type { NetworkBlockSurface } from "@/lib/supabase/database";
 import { forgetNetworkBlocks } from "./index";
 import { describeNetwork, formatNetwork, parseNetwork, type Network } from "./cidr";
-import { ALL_SURFACES, isNetworkBlockSurface } from "./surfaces";
+import { DEFAULT_SURFACES, isNetworkBlockSurface } from "./surfaces";
 
 /**
  * Staff's side of network blocks (/ops/blocks): the list with recent
@@ -239,7 +239,7 @@ export function parseBlockInput(body: Record<string, unknown>, now = Date.now())
           : "That isn't an IP address or a range (192.0.2.7, 192.0.2.0/24, 2001:db8::/48).",
     };
   }
-  const surfaces = Array.isArray(body.surfaces) ? body.surfaces : ALL_SURFACES;
+  const surfaces = Array.isArray(body.surfaces) ? body.surfaces : DEFAULT_SURFACES;
   if (surfaces.length === 0 || !surfaces.every(isNetworkBlockSurface)) {
     return { problem: "Choose what the block refuses." };
   }

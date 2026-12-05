@@ -1,6 +1,7 @@
 import { serverEnv } from "@/lib/env";
 import { isCaptureDomainAddress } from "@/lib/email-capture";
 import { signupRefusal } from "@/lib/moderation/signup";
+import { SIGNUPS_BLOCKED_MESSAGE, networkBlockFor } from "@/lib/network-blocks";
 import { isInboundDomainAddress } from "@/lib/supabase/inbound-domains";
 import { isPlainEmailAddress } from "@/lib/request-validation";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -125,7 +126,11 @@ async function readRegistration(id: string): Promise<RegistrationRow> {
   return data;
 }
 
-export async function linkIdJagIdentity(verified: IdJagSuccess): Promise<IdJagLink> {
+export async function linkIdJagIdentity(
+  verified: IdJagSuccess,
+  /** The presenting request: a new account is refused from a blocked network. */
+  request: Request
+): Promise<IdJagLink> {
   // Only a verified email may match or create an account; verifyIdJag already
   // drops an unverified one, and this repeats the check.
   if (!verified.email || !verified.emailVerified) {
@@ -156,6 +161,13 @@ export async function linkIdJagIdentity(verified: IdJagSuccess): Promise<IdJagLi
   if (!(await hasLiveDelegation(verified.iss, verified.sub)) && !(await userIdByEmail(email))) {
     if (refusal === "blocked_domain") {
       throw new AgentError(400, "invalid_request", "The assertion's email cannot be used here.");
+    }
+    // Admin createUser skips GoTrue's before-user-created hook, so the
+    // network blocks it applies to sign-ups (migration 00120) are checked here.
+    if (await networkBlockFor(request, "signups")) {
+      throw new AgentError(403, "access_denied", SIGNUPS_BLOCKED_MESSAGE, {
+        code: "network_blocked",
+      });
     }
     provisionedUserId = await createAccount(email, verified.name ?? null);
   }

@@ -14,6 +14,7 @@ import { sendEmail } from "@/lib/email/mailer";
 import { isCaptureDomainAddress } from "@/lib/email-capture";
 import { isInboundDomainAddress } from "@/lib/supabase/inbound-domains";
 import { signupRefusal } from "@/lib/moderation/signup";
+import { networkBlockFor } from "@/lib/network-blocks";
 import { generateClaimToken, hashClaimToken } from "./registrations";
 
 /**
@@ -212,6 +213,8 @@ export type VerifyOtpResult =
 export async function verifyVerifiedEmailOtp(args: {
   claimToken: string;
   otp: string;
+  /** The request completing the claim: a new account is refused from a blocked network. */
+  request: Request;
 }): Promise<VerifyOtpResult> {
   const admin = db();
   const claim = await findClaimByTokenHash(hashClaimToken(args.claimToken));
@@ -245,7 +248,7 @@ export async function verifyVerifiedEmailOtp(args: {
     return { ok: false, error: "otp_invalid" };
   }
 
-  const userId = await resolveOrProvisionUser(claim.email, claim.client_name);
+  const userId = await resolveOrProvisionUser(claim.email, claim.client_name, args.request);
 
   // An emailed code proves the inbox, not the authenticator app. An account
   // with two-factor sign-in gets no key this way; its owner signs in (with
@@ -326,7 +329,8 @@ export async function verifyVerifiedEmailOtp(args: {
  */
 export async function resolveOrProvisionUser(
   email: string,
-  fullName: string | null
+  fullName: string | null,
+  request: Request
 ): Promise<string> {
   // Mail to the capture domain can be read through webhooks.cc itself, so it
   // never identifies anyone: no flow may create or reach an account by it.
@@ -360,6 +364,11 @@ export async function resolveOrProvisionUser(
   }
 
   if (refusal === "blocked_domain") throw new AgentRequestError(400, "invalid_email");
+  // Admin createUser skips GoTrue's before-user-created hook, so the
+  // network blocks it applies to sign-ups (migration 00120) are checked here.
+  if (await networkBlockFor(request, "signups")) {
+    throw new AgentRequestError(403, "network_blocked");
+  }
   const { data: created, error: createError } = await createAdminClient().auth.admin.createUser({
     email: normalized,
     email_confirm: true,

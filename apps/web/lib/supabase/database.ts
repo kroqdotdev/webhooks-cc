@@ -12,7 +12,12 @@ export type BillingCheckoutExpiredReason = "unsettled";
 export type OpsSwitchName = "ai_assists";
 /** The entry points a network block refuses (migration 00119). */
 export type NetworkBlockSurface =
-  "guest_endpoints" | "agent_registration" | "oauth_registration" | "reports" | "guest_captures";
+  | "guest_endpoints"
+  | "agent_registration"
+  | "oauth_registration"
+  | "reports"
+  | "guest_captures"
+  | "signups";
 /** The per-account limit families staff can scale (migration 00119). */
 export type RateLimitFamily =
   "endpoints" | "search" | "sharing" | "teams" | "domains" | "ai" | "mcp" | "support";

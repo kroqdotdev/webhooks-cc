@@ -26,7 +26,12 @@ import {
   type Network,
 } from "@/lib/network-blocks/cidr";
 import type { OpsNetworkBlock } from "@/lib/network-blocks/ops";
-import { ALL_SURFACES, NETWORK_BLOCK_SURFACES, surfaceLabel } from "@/lib/network-blocks/surfaces";
+import {
+  ALL_SURFACES,
+  DEFAULT_SURFACES,
+  NETWORK_BLOCK_SURFACES,
+  surfaceLabel,
+} from "@/lib/network-blocks/surfaces";
 import type { NetworkBlockSurface } from "@/lib/supabase/database";
 import { apiFetch, shortDateTime, timeAgo } from "@/lib/support/client";
 import { cn } from "@/lib/utils";
@@ -80,7 +85,7 @@ export function OpsNetworkBlocks() {
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
 
   const [address, setAddress] = useState("");
-  const [surfaces, setSurfaces] = useState<NetworkBlockSurface[]>(ALL_SURFACES);
+  const [surfaces, setSurfaces] = useState<NetworkBlockSurface[]>(DEFAULT_SURFACES);
   const [end, setEnd] = useState<EndChoice>({ preset: "7d", date: "" });
   const [reason, setReason] = useState("");
 
@@ -172,7 +177,7 @@ export function OpsNetworkBlocks() {
         setNotice({ ok: true, text: answer.message });
         setAddress("");
         setReason("");
-        setSurfaces(ALL_SURFACES);
+        setSurfaces(DEFAULT_SURFACES);
       } else if (pending.kind === "lift") {
         await apiFetch(token, `/api/ops/blocks/${pending.block.id}`, {
           method: "DELETE",
@@ -469,6 +474,12 @@ export function OpsNetworkBlocks() {
                 {pending.surfaces.includes("oauth_registration") &&
                   " Except one: OAuth client registration comes before sign-in, so people with an account on this network cannot connect a new MCP client that registers itself. Clients they connected before keep their tokens and keep working."}
               </p>
+              {pending.surfaces.includes("signups") && (
+                <p className="text-sm text-muted-foreground">
+                  Nobody can make a new account from this network, including new customers who share
+                  it. Existing accounts keep signing in.
+                </p>
+              )}
               {pending.coversYou && (
                 <p className="text-sm text-destructive-ink">
                   Your own address is in this range: you would be refused there too.

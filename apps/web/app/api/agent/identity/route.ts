@@ -386,7 +386,7 @@ async function registerIdJag(request: Request, body: Record<string, unknown>): P
 
   let link;
   try {
-    link = await linkIdJagIdentity(verified);
+    link = await linkIdJagIdentity(verified, request);
   } catch (error) {
     if (error instanceof AgentError) {
       await auditAgentEvent(request, {

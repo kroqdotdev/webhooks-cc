@@ -1,0 +1,6 @@
+{
+  "title": "Network blocks on sign-ups",
+  "items": [
+    "A network webhooks.cc blocks for sign-ups can no longer make new accounts, by email, Google, GitHub or an agent; it is refused with 403 and a message pointing to support@webhooks.cc, while existing accounts keep signing in"
+  ]
+}
