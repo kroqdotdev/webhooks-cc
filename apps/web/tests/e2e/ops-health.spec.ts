@@ -118,8 +118,10 @@ test("a note written while the item happened again asks for it to be read first"
   // Saving is disabled, so focus goes to the button that reads the repeat.
   await expect(card.getByRole("button", { name: "I have read it" })).toBeFocused();
 
-  await card.getByRole("button", { name: "I have read it" }).click();
-  await card.getByRole("button", { name: "Mark handled" }).click();
+  // Read with the keyboard: focus moves on to the save it held back.
+  await page.keyboard.press("Enter");
+  await expect(card.getByRole("button", { name: "Mark handled" })).toBeFocused();
+  await page.keyboard.press("Enter");
   await expect(page.getByText(/Marked handled: A second live plan subscription/)).toBeVisible();
   await expect(page.getByRole("listitem").filter({ hasText: customer.email })).toHaveCount(0);
 });
@@ -144,15 +146,20 @@ test("a handled item that happens again while its note is edited keeps the unsav
   if (error) throw new Error(`Seeding the repeat failed: ${error.message}`);
 
   await card.getByRole("button", { name: "Save note" }).click();
-  // Open again, so it leaves the handled list; the note it was given is shown.
+  // Open again, so it leaves the handled list; the note it was given is kept.
   await expect(
     page.getByText(
-      /happened again while you wrote, so it is open again\. Your note was not saved: "Revoked both in Polar\."/
+      "A second live plan subscription happened again while you wrote, so it is open again. Your note was not saved:"
     )
   ).toBeVisible();
+  await expect(page.getByText("Revoked both in Polar.", { exact: true })).toBeVisible();
   await expect(page.getByRole("listitem").filter({ hasText: customer.email })).toHaveCount(0);
   await page.getByRole("radio", { name: /Open/ }).click();
   await expect(page.getByRole("listitem").filter({ hasText: customer.email })).toBeVisible();
+  // Kept across views until it is dismissed.
+  await expect(page.getByText("Revoked both in Polar.", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Dismiss" }).click();
+  await expect(page.getByText("Revoked both in Polar.", { exact: true })).toHaveCount(0);
 });
 
 test("the audit log lists the staff member's actions and filters by action", async ({ page }) => {
