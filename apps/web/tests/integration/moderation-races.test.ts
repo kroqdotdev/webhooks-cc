@@ -324,6 +324,68 @@ describe("a report's turn on", () => {
   });
 });
 
+describe("a report's turn on, logged", () => {
+  it("writes its log row with the turn-on and clears a failed delete's mark", async () => {
+    const owner = await createUser("report-on");
+    const endpoint = await createEndpoint(owner, "report-on");
+    const report = await createReport(endpoint, owner);
+    const off = await call(
+      routes.report.POST,
+      staff.token,
+      { id: report },
+      { action: "turn_off", facts: REASON, confirm: true }
+    );
+    expect(off.status).toBe(200);
+    const { error: markError } = await admin
+      .from("abuse_reports")
+      .update({ endpoint_deleted_at: new Date().toISOString() })
+      .eq("id", report);
+    if (markError) throw markError;
+
+    const on = await call(
+      routes.report.POST,
+      staff.token,
+      { id: report },
+      { action: "turn_on", confirm: true }
+    );
+    expect(on.status).toBe(200);
+    const { data: row } = await admin
+      .from("endpoints")
+      .select("disabled_at")
+      .eq("id", endpoint.id)
+      .single();
+    expect(row!.disabled_at).toBeNull();
+    const { data: logged, error } = await admin
+      .from("moderation_actions")
+      .select("action, staff_id, slug")
+      .eq("report_id", report)
+      .eq("action", "turn_on");
+    if (error) throw error;
+    expect(logged).toEqual([{ action: "turn_on", staff_id: staff.id, slug: endpoint.slug }]);
+    const { data: reportRow } = await admin
+      .from("abuse_reports")
+      .select("endpoint_deleted_at")
+      .eq("id", report)
+      .single();
+    expect(reportRow!.endpoint_deleted_at).toBeNull();
+
+    // Nothing left to turn on: refused, and nothing more is logged.
+    const again = await call(
+      routes.report.POST,
+      staff.token,
+      { id: report },
+      { action: "turn_on", confirm: true }
+    );
+    expect(again.status).toBe(409);
+    const { count } = await admin
+      .from("moderation_actions")
+      .select("id", { count: "exact", head: true })
+      .eq("report_id", report)
+      .eq("action", "turn_on");
+    expect(count).toBe(1);
+  });
+});
+
 describe("a staff delete that fails partway", () => {
   it("leaves the endpoint off as staff's, logged, and turned back on from its page", async () => {
     const owner = await createUser("delete-fails");

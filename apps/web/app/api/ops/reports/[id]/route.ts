@@ -2,10 +2,9 @@ import {
   AbuseActionError,
   EndpointDeleteError,
   deleteEndpointForAbuse,
-  endpointBeingDeleted,
   setAccountSuspended,
-  setEndpointTurnedOff,
   turnOffForReport,
+  turnOnForReport,
 } from "@/lib/abuse/actions";
 import {
   heldForChildAbuse,
@@ -257,52 +256,25 @@ export async function POST(request: Request, { params }: Params) {
     if (action === "turn_on") {
       if (body.confirm !== true) return opsJson({ error: "Confirm the action." }, { status: 400 });
       if (!report.endpoint_id) return opsJson({ error: "The endpoint is gone." }, { status: 409 });
-      if (!(await setEndpointTurnedOff(report.endpoint_id, false, "abuse"))) {
-        // Only a report's takedown is undone here (migration 00116).
-        const [{ data: off }, deleting] = await Promise.all([
-          createAdminClient()
-            .from("endpoints")
-            .select("disabled_reason")
-            .eq("id", report.endpoint_id)
-            .maybeSingle(),
-          endpointBeingDeleted(report.endpoint_id).catch(() => false),
-        ]);
+      // The turn-on, its log row and clearing a failed delete's mark are one
+      // transaction (migration 00121). Only a report's takedown is undone here.
+      const turned = await turnOnForReport(report.id, auth.userId);
+      if (turned.status === "not_found") return opsJson({ error: "Not found" }, { status: 404 });
+      if (turned.status === "no_endpoint")
+        return opsJson({ error: "The endpoint is gone." }, { status: 409 });
+      if (turned.status === "unchanged") {
         return opsJson(
           {
-            error: deleting
+            error: turned.deleting
               ? "It is being deleted right now, so it stays off. Reload in a minute."
-              : off?.disabled_reason === "staff"
+              : turned.disabledReason === "staff"
                 ? "Staff turned it off on the endpoint's page, not from a report. Turn it back on there."
                 : "It was not turned off after a report. If the account is suspended, lift that instead.",
           },
           { status: 409 }
         );
       }
-      const { data: now, error: nowError } = await createAdminClient()
-        .from("endpoints")
-        .select("disabled_reason")
-        .eq("id", report.endpoint_id)
-        .maybeSingle();
-      // It is on (or held by a suspension) already: a failed reread must not
-      // keep that from the audit.
-      if (nowError) reportError("[ops] rereading a turned-on endpoint failed", nowError);
-      const held = nowError ? null : now?.disabled_reason === "suspended";
-      // A delete that failed partway no longer stands once its endpoint is on.
-      const { error: clearError } = await createAdminClient()
-        .from("abuse_reports")
-        .update({ endpoint_deleted_at: null })
-        .eq("id", report.id);
-      if (clearError) reportError("[ops] clearing a failed delete failed", clearError);
-      await logReportAction({
-        userId: report.user_id,
-        endpointId: report.endpoint_id,
-        slug: report.slug,
-        action: "turn_on",
-        category: null,
-        reason: "Turned back on from the report.",
-        reportId: report.id,
-        staffId: auth.userId,
-      });
+      const held = turned.heldBySuspension;
       await auditUserAction(request, auth.userId, {
         action: "ops.endpoint_turned_on",
         status: 200,
@@ -311,11 +283,9 @@ export async function POST(request: Request, { params }: Params) {
         metadata: { reportId: report.id, heldBySuspension: held },
       });
       return answer(
-        held === null
-          ? "The report no longer keeps the endpoint off. Reload to see whether a suspension still does."
-          : held
-            ? "The report no longer keeps the endpoint off, but the account is suspended, so it stays off until the suspension is lifted."
-            : "Endpoint turned back on. Tell the owner in your reply."
+        held
+          ? "The report no longer keeps the endpoint off, but the account is suspended, so it stays off until the suspension is lifted."
+          : "Endpoint turned back on. Tell the owner in your reply."
       );
     }
 

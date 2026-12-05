@@ -96,6 +96,43 @@ export async function turnOffForReport(
   return { changed: answer.status === "ok", logId: answer.log_id ?? null };
 }
 
+/** What turning a report's endpoint back on did (ops_turn_on_for_report, migration 00121). */
+export type ReportTurnOn =
+  | { status: "ok"; logId: number; heldBySuspension: boolean }
+  | { status: "not_found" }
+  | { status: "no_endpoint" }
+  | { status: "unchanged"; disabledReason: string | null; deleting: boolean };
+
+/**
+ * Turns a report's endpoint back on (or, while its account is suspended,
+ * leaves it off for the suspension), clears a failed delete's mark on the
+ * report and writes the moderation log row, in one transaction: a turn-on
+ * without its row would leave the report's takedown standing in
+ * ops_child_abuse_hold() once the endpoint is deleted. Only a report's
+ * takedown is undone; `unchanged` says why nothing was.
+ */
+export async function turnOnForReport(reportId: string, staffId: string): Promise<ReportTurnOn> {
+  const { data, error } = await createAdminClient().rpc("ops_turn_on_for_report", {
+    p_report_id: reportId,
+    p_staff_id: staffId,
+    p_reason: "Turned back on from the report.",
+  });
+  if (error) throw error;
+  if (data.status === "ok")
+    return {
+      status: "ok",
+      logId: data.log_id ?? 0,
+      heldBySuspension: data.held_by_suspension === true,
+    };
+  if (data.status === "unchanged")
+    return {
+      status: "unchanged",
+      disabledReason: data.disabled_reason ?? null,
+      deleting: data.deleting === true,
+    };
+  return data.status === "not_found" ? { status: "not_found" } : { status: "no_endpoint" };
+}
+
 /**
  * Turns an endpoint off, or back on (which, while its account is suspended,
  * leaves it off for the suspension). `abuse` is a report's takedown, `staff`

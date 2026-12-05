@@ -3381,6 +3381,17 @@ export interface Database {
           suspended_through?: string | null;
         };
       };
+      /** A report's turn-on with its log row, in one transaction (migration 00121). */
+      ops_turn_on_for_report: {
+        Args: { p_report_id: string; p_staff_id: string; p_reason?: string | null };
+        Returns: {
+          status: "ok" | "not_found" | "no_endpoint" | "unchanged";
+          log_id?: number;
+          held_by_suspension?: boolean;
+          disabled_reason?: string | null;
+          deleting?: boolean;
+        };
+      };
       /** Closes reports nobody decided in p_days days (migration 00115). */
       abuse_reports_close_stale: {
         Args: { p_days?: number; p_limit?: number };

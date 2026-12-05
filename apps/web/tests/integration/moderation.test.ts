@@ -513,7 +513,8 @@ describe("timeouts", () => {
 
     const { notifyEndedTimeouts } = await import("@/lib/moderation/timeouts");
     sent.length = 0;
-    await notifyEndedTimeouts();
+    // Two passes at once: the row is claimed by one of them.
+    await Promise.all([notifyEndedTimeouts(), notifyEndedTimeouts()]);
     // The mail is read only when it went from this process (settledNotice()).
     expect(await settledNotice(owner)).toBe(true);
     expect(await bannedUntil(owner)).toBeNull();
@@ -521,11 +522,115 @@ describe("timeouts", () => {
     expect(notices.length).toBeLessThanOrEqual(1);
     if (notices.length === 1)
       expect(notices[0].subject).toBe("Your webhooks.cc account works again");
-    // Announced once: a later pass sends nothing more from here.
+    // Announced once, whichever process sent it: one row, its send started
+    // once and recorded, and a later pass starts nothing again.
+    const noticeRow = async () => {
+      const { data: rows, error } = await admin
+        .from("moderation_actions")
+        .select("owner_emailed, notice_sending_at")
+        .eq("user_id", owner)
+        .eq("action", "timeout_ended");
+      if (error) throw error;
+      expect(rows).toHaveLength(1);
+      return rows[0];
+    };
+    const first = await noticeRow();
+    expect(first.owner_emailed).toBe(true);
+    expect(first.notice_sending_at).not.toBeNull();
     await notifyEndedTimeouts();
+    expect(await noticeRow()).toEqual(first);
     expect(sent.filter((message) => message.to === address("timeout"))).toHaveLength(
       notices.length
     );
+  });
+
+  it("are claimed by one of two claimers at once, and started once under that claim", async () => {
+    type Claimed = { id: number; user_id: string | null; claimed_until: string };
+    // Another process's notifier may claim the row first in the moment
+    // before these claimers run: then it is a fresh timeout's turn.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const owner = await createUser(`timeout-claim-${attempt}`);
+      const { moderateAccount } = await import("@/lib/moderation/accounts");
+      const result = await moderateAccount({
+        userId: owner,
+        action: "timeout",
+        until: new Date(Date.now() + 86_400_000),
+        category: "limits",
+        reason: REASON,
+        staffId: staff.id,
+        email: false,
+      });
+      expect(result.started).toBe(true);
+      await endTimeout(owner);
+      const { data: row, error: rowError } = await admin
+        .from("moderation_actions")
+        .select("id")
+        .eq("user_id", owner)
+        .eq("action", "timeout_ended")
+        .single();
+      if (rowError) throw rowError;
+
+      // Two claimers on their own connections, at the same moment.
+      const claims = await Promise.all(
+        [0, 1].map(() =>
+          createClient(SUPABASE_URL, SERVICE_ROLE_KEY, {
+            auth: { autoRefreshToken: false, persistSession: false },
+          }).rpc("ops_claim_timeout_notices", { p_limit: 1000, p_claim_seconds: 300 })
+        )
+      );
+      for (const claim of claims) expect(claim.error).toBeNull();
+      // Rows of other suites these claimers took go back at once.
+      const giveBack = async (taken: Claimed[]) => {
+        for (const other of taken.filter((claimed) => claimed.id !== row.id)) {
+          await admin
+            .from("moderation_actions")
+            .update({ notice_claimed_until: null })
+            .eq("id", other.id)
+            .eq("notice_claimed_until", other.claimed_until);
+        }
+      };
+      for (const claim of claims) await giveBack(claim.data as Claimed[]);
+      const ours = claims
+        .map((claim) => (claim.data as Claimed[]).find((claimed) => claimed.id === row.id))
+        .filter((claimed): claimed is Claimed => claimed !== undefined);
+      expect(ours.length).toBeLessThanOrEqual(1);
+      if (ours.length === 0) continue;
+
+      // Two starts under the one claim: one sets notice_sending_at.
+      const starts = await Promise.all(
+        [0, 1].map(() =>
+          admin.rpc("ops_start_timeout_notice", {
+            p_id: row.id,
+            p_claimed_until: ours[0].claimed_until,
+          })
+        )
+      );
+      expect(starts.map((start) => start.data).sort()).toEqual(["lost", "ok"]);
+      const { data: started, error: startedError } = await admin
+        .from("moderation_actions")
+        .select("notice_sending_at, owner_emailed")
+        .eq("id", row.id)
+        .single();
+      if (startedError) throw startedError;
+      expect(started.notice_sending_at).not.toBeNull();
+      expect(started.owner_emailed).toBeNull();
+      // Nobody may claim it again while the claim holds.
+      const later = await admin.rpc("ops_claim_timeout_notices", {
+        p_limit: 1000,
+        p_claim_seconds: 300,
+      });
+      await giveBack(later.data as Claimed[]);
+      expect((later.data as Claimed[]).some((claimed) => claimed.id === row.id)).toBe(false);
+      // Settled here, as a pass that sent nothing would, so no notifier
+      // reports it later as possibly sent.
+      const { error: settleError } = await admin
+        .from("moderation_actions")
+        .update({ owner_emailed: false })
+        .eq("id", row.id);
+      if (settleError) throw settleError;
+      return;
+    }
+    throw new Error("Another notifier claimed every timeout first.");
   });
 });
 
@@ -1758,19 +1863,62 @@ describe("statements about endpoints of an account restricted for child sexual a
     const hold = async () =>
       (await admin.rpc("ops_child_abuse_hold", { p_user_id: owner })).data as boolean;
     expect(await hold()).toBe(true);
-    const on = await admin.rpc("ops_set_endpoint_disabled", {
-      p_endpoint_id: endpoint.id,
-      p_disabled: false,
-      p_reason: "abuse",
+    const keep = () =>
+      admin.rpc("ops_resolve_endpoint_report", {
+        p_report_id: report.id,
+        p_staff_id: staff.id,
+        p_outcome: "kept",
+        p_note: "Nothing of the kind was found.",
+      });
+    // While the report's takedown stands, it cannot be resolved as kept.
+    const refused = await keep();
+    expect(refused.error).toBeNull();
+    expect(refused.data).toBe("action_stands");
+    const { data: stillOpen } = await admin
+      .from("abuse_reports")
+      .select("status")
+      .eq("id", report.id)
+      .single();
+    expect(stillOpen!.status).toBe("open");
+
+    const turnOns = async () => {
+      const { count, error: countError } = await admin
+        .from("moderation_actions")
+        .select("id", { count: "exact", head: true })
+        .eq("report_id", report.id)
+        .eq("action", "turn_on");
+      if (countError) throw countError;
+      return count;
+    };
+    // The turn-on and its log row are one transaction (migration 00121): a log
+    // row that cannot be written (a staff id that names nobody) leaves the
+    // endpoint off.
+    const failed = await admin.rpc("ops_turn_on_for_report", {
+      p_report_id: report.id,
+      p_staff_id: crypto.randomUUID(),
     });
-    expect(on.data).toBe(true);
-    const resolved = await admin.rpc("ops_resolve_endpoint_report", {
+    expect(failed.error).not.toBeNull();
+    const { data: stillOff } = await admin
+      .from("endpoints")
+      .select("disabled_reason")
+      .eq("id", endpoint.id)
+      .single();
+    expect(stillOff!.disabled_reason).toBe("abuse");
+    expect(await turnOns()).toBe(0);
+
+    const on = await admin.rpc("ops_turn_on_for_report", {
       p_report_id: report.id,
       p_staff_id: staff.id,
-      p_outcome: "kept",
-      p_note: "Nothing of the kind was found.",
     });
+    expect(on.error).toBeNull();
+    expect(on.data).toMatchObject({ status: "ok", held_by_suspension: false });
+    expect(await turnOns()).toBe(1);
+    const resolved = await keep();
     expect(resolved.data).toBe("ok");
+    expect(await hold()).toBe(false);
+    // Deleted later, the endpoint's takedown is still read as undone.
+    const { error: deleteError } = await admin.from("endpoints").delete().eq("id", endpoint.id);
+    if (deleteError) throw deleteError;
     expect(await hold()).toBe(false);
   });
 

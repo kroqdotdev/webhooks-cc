@@ -147,11 +147,23 @@ const KEPT_CSAM = {
   note: "It stays recorded as child sexual abuse, whatever category you pick here.",
 };
 
+/**
+ * The account or the endpoint is restricted or reported for child sexual
+ * abuse (ops_child_abuse_hold()): the server withholds every statement of
+ * reasons about it, whatever category staff pick, so none is offered.
+ */
+const HELD_FOR_CSAM = {
+  unavailable:
+    "The owner is not emailed: the account or this endpoint is restricted or reported for child sexual abuse, which the person is never told of.",
+};
+
 /** The specs of the account actions; shared with the Moderation page's quick lifts. */
 export function accountSpecs(input: {
   userId: string;
   email: string;
   token: string | null;
+  /** Statements are held back for child sexual abuse (AccountModeration.childAbuseHold). */
+  childAbuseHeld?: boolean | null;
   done: (message: string, extra?: { deleted?: boolean }) => void;
   fail: (error: unknown) => void;
 }) {
@@ -178,7 +190,9 @@ export function accountSpecs(input: {
         return failureText(error);
       }
     };
-  const email = { label: "Email the owner a statement of reasons", defaultOn: true };
+  const email = input.childAbuseHeld
+    ? HELD_FOR_CSAM
+    : { label: "Email the owner a statement of reasons", defaultOn: true };
 
   const suspend: DialogSpec = {
     title: "Suspend the account?",
@@ -249,7 +263,9 @@ export function accountSpecs(input: {
     email:
       heldCategory(current) === "csam"
         ? KEPT_CSAM.email
-        : { label: "Email the owner the new terms", defaultOn: false },
+        : input.childAbuseHeld
+          ? HELD_FOR_CSAM
+          : { label: "Email the owner the new terms", defaultOn: false },
     consequences: (v) => [
       v.until === "none"
         ? "The suspension lasts until someone lifts it."
@@ -365,6 +381,7 @@ export function AccountModerationPanel({
     userId,
     email,
     token,
+    childAbuseHeld: state?.childAbuseHold,
     done: (message, extra) => {
       if (extra?.deleted) {
         if (onDeleted) {
@@ -628,6 +645,11 @@ export function endpointSpecs(input: {
   slug: string;
   hasOwner: boolean;
   token: string | null;
+  /**
+   * Statements about it are held back for child sexual abuse
+   * (ops_child_abuse_hold(), read with the endpoint or its account).
+   */
+  childAbuseHeld?: boolean | null;
   done: (message: string, extra: { deleted?: boolean }) => void;
   fail: (error: unknown) => void;
 }) {
@@ -652,9 +674,11 @@ export function endpointSpecs(input: {
       return failureText(error);
     }
   };
-  const email = input.hasOwner
-    ? { label: "Email the owner a statement of reasons", defaultOn: true }
-    : { unavailable: "No account is behind this endpoint, so nobody is emailed." };
+  const email = !input.hasOwner
+    ? { unavailable: "No account is behind this endpoint, so nobody is emailed." }
+    : input.childAbuseHeld
+      ? HELD_FOR_CSAM
+      : { label: "Email the owner a statement of reasons", defaultOn: true };
   const turnOff: DialogSpec = {
     title: `Turn off ${input.slug}?`,
     intro:
@@ -715,10 +739,13 @@ export function endpointSpecs(input: {
 export function EndpointModerationMenu({
   slug,
   disabledReason,
+  childAbuseHeld,
   onChanged,
 }: {
   slug: string;
   disabledReason: "abuse" | "staff" | "suspended" | null;
+  /** The account's statements are held back for child sexual abuse (AccountDetail.childAbuseHold). */
+  childAbuseHeld: boolean | null;
   onChanged: () => Promise<void> | void;
 }) {
   const { token } = useOps();
@@ -728,6 +755,7 @@ export function EndpointModerationMenu({
     slug,
     hasOwner: true,
     token,
+    childAbuseHeld,
     done: (message) => {
       setNotice({ ok: true, text: message });
       void onChanged();

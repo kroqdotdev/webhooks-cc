@@ -58,6 +58,12 @@ export interface EndpointModeration {
    * report that acted on it.
    */
   takedownReportId: string | null;
+  /**
+   * Whether statements to its owner are held back for child sexual abuse
+   * (ops_child_abuse_hold()), so the dialogs do not offer one; false without
+   * an owner, null when it could not be read (the server still decides).
+   */
+  childAbuseHold: boolean | null;
   history: ModerationEntry[];
   reports: { id: string; kind: string; status: string; createdAt: string }[];
 }
@@ -79,7 +85,7 @@ export async function endpointModeration(slug: string): Promise<EndpointModerati
   if (error) throw error;
   if (!endpoint) return null;
   const since = new Date(Date.now() - 7 * 86_400_000).toISOString().slice(0, 10);
-  const [owner, log, stats, reports] = await Promise.all([
+  const [owner, log, stats, reports, hold] = await Promise.all([
     endpoint.user_id
       ? admin
           .from("users")
@@ -104,12 +110,20 @@ export async function endpointModeration(slug: string): Promise<EndpointModerati
       .eq("endpoint_id", endpoint.id)
       .order("created_at", { ascending: false })
       .limit(20),
+    endpoint.user_id
+      ? admin.rpc("ops_child_abuse_hold", {
+          p_user_id: endpoint.user_id,
+          p_endpoint_id: endpoint.id,
+        })
+      : Promise.resolve({ data: false, error: null }),
   ]);
   if (owner.error) throw owner.error;
   if (log.error) throw log.error;
   if (reports.error) throw reports.error;
   // Shown as unknown, never as a measured zero.
   if (stats.error) reportError("[moderation] reading an endpoint's captures failed", stats.error);
+  if (hold.error)
+    reportError("[moderation] reading the child sexual abuse hold failed", hold.error);
   const rows = log.data ?? [];
   const staff = await staffEmails(rows.map((row) => row.staff_id));
   const history = rows.map((row) => toEntry(row, staff));
@@ -148,6 +162,7 @@ export async function endpointModeration(slug: string): Promise<EndpointModerati
           (reports.data ?? []).find((report) => report.acted_at !== null)?.id ??
           null)
         : null,
+    childAbuseHold: hold.error ? null : hold.data === true,
     history,
     reports: (reports.data ?? []).map((report) => ({
       id: report.id,

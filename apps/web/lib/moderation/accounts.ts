@@ -60,6 +60,13 @@ export interface AccountModeration {
   category: string | null;
   /** A ban whose deletion of the account is under way: lifting is refused until it ends. */
   deleting: boolean;
+  /**
+   * Whether statements to the owner are held back for child sexual abuse
+   * (ops_child_abuse_hold()): the server then withholds every statement of
+   * reasons, so the dialogs do not offer one. Null when it could not be read
+   * (the server still decides).
+   */
+  childAbuseHold: boolean | null;
   /** GoTrue's ban end, read from auth.users. */
   authBannedUntil: string | null;
   mismatch: Mismatch | null;
@@ -142,7 +149,7 @@ export function mismatchOf(
 
 export async function accountModeration(userId: string): Promise<AccountModeration | null> {
   const admin = createAdminClient();
-  const [user, ban, staffRow, log, banned, suspension] = await Promise.all([
+  const [user, ban, staffRow, log, banned, suspension, hold] = await Promise.all([
     admin.from("users").select("id, suspended_at, suspended_until").eq("id", userId).maybeSingle(),
     admin
       .from("banned_emails")
@@ -163,6 +170,7 @@ export async function accountModeration(userId: string): Promise<AccountModerati
       .select("category, report_id, log_id, deleting_at")
       .eq("user_id", userId)
       .maybeSingle(),
+    admin.rpc("ops_child_abuse_hold", { p_user_id: userId }),
   ]);
   if (user.error) throw user.error;
   if (!user.data) return null;
@@ -170,6 +178,8 @@ export async function accountModeration(userId: string): Promise<AccountModerati
   if (log.error) throw log.error;
   if (banned.error) throw banned.error;
   if (suspension.error) throw suspension.error;
+  if (hold.error)
+    reportError("[moderation] reading the child sexual abuse hold failed", hold.error);
 
   const rows = (log.data ?? []) as LogRow[];
   // The row that made the suspension what it is, written with the change
@@ -241,6 +251,7 @@ export async function accountModeration(userId: string): Promise<AccountModerati
     reportId,
     category: recorded?.category ?? banRow?.category ?? null,
     deleting: !!deletingAt && Date.parse(deletingAt) > Date.now() - 30 * 60_000,
+    childAbuseHold: hold.error ? null : hold.data === true,
     authBannedUntil,
     mismatch: mismatchOf(suspendedAt, suspendedUntil, authBannedUntil),
     staff: !!staffRow.data,
@@ -516,7 +527,7 @@ export async function logReportAction(row: {
   userId: string | null;
   endpointId?: string | null;
   slug?: string | null;
-  action: "turn_on" | "delete_endpoint";
+  action: "delete_endpoint";
   category: string | null;
   reason: string | null;
   reportId: string;

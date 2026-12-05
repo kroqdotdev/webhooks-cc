@@ -1,3 +1,4 @@
+import { reportError } from "@/lib/observability";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { grantActive } from "@/lib/support/shared";
 
@@ -113,6 +114,12 @@ export interface AccountDetail extends AccountSummary {
     /** Turned off after a report, or with the account's suspension. */
     disabledReason: "abuse" | "staff" | "suspended" | null;
   }[];
+  /**
+   * Whether statements about its endpoints are held back for child sexual
+   * abuse (ops_child_abuse_hold()), so the endpoint dialogs do not offer
+   * one; null when it could not be read (the server still decides).
+   */
+  childAbuseHold: boolean | null;
   apiKeys: number;
   agents: number;
   /**
@@ -188,7 +195,7 @@ export async function accountDetail(userId: string): Promise<AccountDetail | nul
   const since = new Date(Date.now() - 7 * 86_400_000);
   const sinceDay = since.toISOString().slice(0, 10);
 
-  const [authUser, staffRow, memberships, endpoints, stats, keys, audit, auditOn, tickets] =
+  const [authUser, staffRow, memberships, endpoints, stats, keys, audit, auditOn, tickets, hold] =
     await Promise.all([
       admin.auth.admin.getUserById(userId),
       admin.from("staff").select("user_id").eq("user_id", userId).maybeSingle(),
@@ -228,7 +235,9 @@ export async function accountDetail(userId: string): Promise<AccountDetail | nul
         .eq("user_id", userId)
         .order("last_message_at", { ascending: false })
         .limit(50),
+      admin.rpc("ops_child_abuse_hold", { p_user_id: userId }),
     ]);
+  if (hold.error) reportError("[ops] reading the child sexual abuse hold failed", hold.error);
 
   const teamIds = (memberships.data ?? []).map((row) => row.team_id);
   const teamRows = teamIds.length
@@ -264,7 +273,7 @@ export async function accountDetail(userId: string): Promise<AccountDetail | nul
   const grantTicket = (tickets.data ?? []).find((ticket) => grantActive(ticket));
   let suspensionReportId: string | null = null;
   if (user.suspended_at) {
-    const { data: report, error: reportError } = await admin
+    const { data: report, error: reportReadError } = await admin
       .from("abuse_reports")
       .select("id")
       .eq("target", "endpoint")
@@ -272,7 +281,7 @@ export async function accountDetail(userId: string): Promise<AccountDetail | nul
       .order("created_at", { ascending: false })
       .limit(1)
       .maybeSingle();
-    if (reportError) throw reportError;
+    if (reportReadError) throw reportReadError;
     suspensionReportId = report?.id ?? null;
   }
   const factors = authUser.data.user?.factors ?? [];
@@ -321,6 +330,7 @@ export async function accountDetail(userId: string): Promise<AccountDetail | nul
       lastEmailAt: row.last_email_at,
       disabledReason: row.disabled_reason ?? null,
     })),
+    childAbuseHold: hold.error ? null : hold.data === true,
     apiKeys: (keys.data ?? []).filter((key) => !key.agent_registration_id).length,
     agents: new Set(
       (keys.data ?? []).map((key) => key.agent_registration_id).filter((id): id is string => !!id)

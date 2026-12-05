@@ -320,6 +320,7 @@ export function AccountInspector({ id }: { id: string }) {
                             <EndpointModerationMenu
                               slug={endpoint.slug}
                               disabledReason={endpoint.disabledReason}
+                              childAbuseHeld={account.childAbuseHold}
                               onChanged={load}
                             />
                           </td>
