@@ -44,6 +44,9 @@ export function AttentionStrip({
 
   useEffect(() => {
     let live = true;
+    // Unread again until this read answers: the overview must not keep an
+    // earlier all-clear while it waits. The tiles keep the last answer.
+    onOpen?.(null);
     apiFetch<Attention>(token, "/api/ops/attention")
       .then((answer) => {
         if (!live) return;

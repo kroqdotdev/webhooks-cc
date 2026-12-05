@@ -62,6 +62,7 @@ export function OpsAuditLog() {
   const [rows, setRows] = useState<AuditRowView[] | null>(null);
   const [next, setNext] = useState<string | null>(null);
   const [unknownAccount, setUnknownAccount] = useState(false);
+  const [accountsCapped, setAccountsCapped] = useState(false);
   const [staff, setStaff] = useState<{ id: string; label: string }[]>([]);
   const [actions, setActions] = useState<{ action: string; label: string }[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -82,6 +83,7 @@ export function OpsAuditLog() {
       setRows(page.rows);
       setNext(page.next);
       setUnknownAccount(page.unknownAccount === true);
+      setAccountsCapped(page.accountsCapped === true);
       if (page.staff) setStaff(page.staff);
       if (page.actions) setActions(page.actions);
     } catch (loadError) {
@@ -253,6 +255,13 @@ export function OpsAuditLog() {
           </div>
         )}
       </div>
+      {rows !== null && accountsCapped && (
+        // ACCOUNT_LIMIT in lib/ops/audit-log.ts, which is server-only.
+        <p className="text-xs text-muted-foreground">
+          More accounts match that email than are searched: only the first 100 accounts&rsquo;
+          events are shown. Filter by an account id to see one.
+        </p>
+      )}
       {rows === null ? (
         error ? null : (
           <div role="status" aria-label="Loading" className="space-y-2">

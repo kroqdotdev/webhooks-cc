@@ -227,6 +227,12 @@ function hourLabel(iso: string): string {
   });
 }
 
+/** The first hour shown, as "13:00 UTC yesterday" (or today). */
+function sinceLabel(iso: string, now = Date.now()): string {
+  const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+  return `${hourLabel(iso)} UTC ${day(Date.parse(iso)) === day(now) ? "today" : "yesterday"}`;
+}
+
 /**
  * Failed deliveries per hour, one series: bars in the ink, hover a bar for
  * its hour and count, a table for screen readers.
@@ -248,6 +254,9 @@ function FailedChart({
   const gap = 2;
   const bar = hours.length > 0 ? (width - gap * (hours.length - 1)) / hours.length : width;
   const shown = active !== null ? hours[active] : null;
+  // The hours shown start at the top of the hour 23 hours ago, so the
+  // window is named by its first hour rather than called the last 24 hours.
+  const since = hours.length > 0 ? sinceLabel(hours[0].hour) : null;
 
   return (
     <section aria-labelledby="health-failed" className="space-y-2">
@@ -257,8 +266,8 @@ function FailedChart({
         </h2>
         <span className="text-xs text-muted-foreground tabular-nums">
           {count.format(total)}
-          {capped ? "+" : ""} in 24 hours, {amount(lastHour.count, lastHour.capped)} in the last
-          hour (UTC)
+          {capped ? "+" : ""} {since ? `since ${since}` : "in these hours"},{" "}
+          {amount(lastHour.count, lastHour.capped)} in the last hour
         </span>
       </div>
       <Card className="space-y-2">
@@ -266,7 +275,9 @@ function FailedChart({
           {shown
             ? `${hourLabel(shown.hour)} UTC: ${count.format(shown.failed)} failed`
             : total === 0
-              ? "No delivery failed in the last 24 hours."
+              ? since
+                ? `No delivery failed since ${since}.`
+                : "No delivery failed in these hours."
               : `Busiest hour: ${count.format(max)} failed. Point at a bar, or focus the chart and use the arrow keys, for its hour.`}
         </p>
         {/* Arrow keys step through the hours for anyone without a pointer. */}

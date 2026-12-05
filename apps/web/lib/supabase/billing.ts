@@ -19,7 +19,7 @@ import {
 import { supersedeCheckoutLinks } from "@/lib/billing/checkout-link-rows";
 import { auditSystemEvent } from "@/lib/audit";
 import { reportError } from "@/lib/observability";
-import { recordBillingAttention } from "@/lib/billing/attention";
+import { recordBillingAttention, requireBillingAttention } from "@/lib/billing/attention";
 import { returnOrigin } from "@/lib/site-server";
 import { createAdminClient } from "./admin";
 import {
@@ -632,8 +632,10 @@ async function adoptLivePlanSubscription(
       undefined,
       { userId, endedSubscriptionId: endedId, subscriptionIds: [...refunded] }
     );
+    // Before the adoption below: the event fails until each case is stored,
+    // and a redelivery finds the row still free and comes back here.
     for (const subscriptionId of refunded) {
-      await recordBillingAttention({
+      await requireBillingAttention({
         kind: "refund_recorded_not_adopted",
         userId,
         targetId: subscriptionId,

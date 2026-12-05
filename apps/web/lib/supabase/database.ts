@@ -4104,6 +4104,8 @@ export interface Database {
           polar_customer_id: string;
           from_total: number;
           to_total: number;
+          /** Names the claim (migration 00118): set_aside_overage_report() takes it back. */
+          lease: string;
         }[];
       };
       complete_overage_report: {
@@ -4125,6 +4127,8 @@ export interface Database {
           polar_customer_id: string;
           from_total: number;
           to_total: number;
+          /** Names the claim (migration 00118): set_aside_overage_report() takes it back. */
+          lease: string;
         }[];
       };
       complete_page_overage_report: {
@@ -4134,6 +4138,18 @@ export interface Database {
           p_to_total: number;
         };
         Returns: undefined;
+      };
+      set_aside_overage_report: {
+        Args: {
+          p_resource: "requests" | "pages";
+          p_account_kind: "user" | "team";
+          p_account_id: string;
+          p_to_total: number;
+          p_amount: number;
+          p_event_id: string;
+          p_lease: string;
+        };
+        Returns: boolean;
       };
       update_team_seats: {
         Args: {

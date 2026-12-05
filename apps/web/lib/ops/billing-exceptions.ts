@@ -26,17 +26,18 @@ import { polarDashboardUrls, polarOrganizationSlug } from "./polar-links";
  *   failing or lapsed domains. A note covers these until the row changes
  *   into another case.
  *
+ * The database reads both (billing_exception_cases()), so every open item
+ * is counted and paged together, whatever handled ones there are.
+ *
  * Each item says what happened and what to do, in the words of the rules
  * in AGENTS.md, and staff mark it handled with a note
  * (ops_exceptions_handled), which empties the list.
  */
 
-/** The newest open cases a page shows; the count covers them all. */
+/** The newest open items a page shows; the count covers them all. */
 const OPEN_PAGE = 500;
-/** The newest handled cases a page shows. */
+/** The newest handled items a page shows. */
 const HANDLED_PAGE = 200;
-/** A spend still running this long has lost its process (the owner's email job waits as long). */
-const SPEND_RUNNING_MS = 15 * 60 * 1000;
 
 export type ExceptionKind =
   | "duplicate_plan"
@@ -240,10 +241,14 @@ interface Draft {
   handled: boolean;
 }
 
-/** A case as ops_billing_exception_cases() answers it. */
+/** An item as ops_billing_exception_cases() answers it. */
 export interface CaseRow {
   item_key: string;
-  /** The audit action that recorded it, or 'approvals' / 'billing_checkouts'. */
+  /**
+   * The audit action that recorded it, or the table it was read from
+   * ('approvals', 'billing_checkouts', and for items read live
+   * 'agent_budget_spends', 'polar_refunds', 'inbound_domains').
+   */
   source: string;
   kind: string;
   user_id: string | null;
@@ -254,6 +259,8 @@ export interface CaseRow {
   last_at: string;
   occurrences: number;
   reopens: boolean;
+  /** False when it is settled on another page (a held refund). */
+  handleable?: boolean;
   note: string | null;
   handled_by: string | null;
   handled_at: string | null;
@@ -323,7 +330,7 @@ export function draftFromCase(row: CaseRow): Draft {
     occurrences: row.occurrences,
     userId: row.user_id,
     teamId: row.team_id,
-    handleable: true,
+    handleable: row.handleable !== false,
     links: [] as ExceptionLink[],
     mark: markOf(row),
     handled: row.handled,
@@ -368,6 +375,7 @@ export function draftFromCase(row: CaseRow): Draft {
       (meta.bought ?? null) as Json | null
     );
     const bought = row.kind === "checkout_mismatch" ? boughtText(described.bought) : null;
+    const product = row.kind === "checkout_mismatch" ? (described.bought?.product ?? null) : null;
     const copy = ATTENTION[row.kind];
     return {
       ...base,
@@ -378,11 +386,17 @@ export function draftFromCase(row: CaseRow): Draft {
       todo: copy.todo,
       facts: [
         ...(described.summary ? [{ label: "Link asked for", value: described.summary }] : []),
+        ...(product ? [{ label: "Product bought", value: product }] : []),
         ...(bought ? [{ label: "Bought", value: bought }] : []),
         ...(row.target_id ? [{ label: "Link", value: row.target_id }] : []),
       ],
       subscriptions: [],
     };
+  }
+  if (row.kind === "agent_spend_unsettled") return spendDraft(row, base, meta);
+  if (row.kind === "refund_subscription_live") return refundDraft(row, base, meta);
+  if (row.kind === "domain_lapsed" || row.kind === "domain_lapsing") {
+    return domainDraft(row, base, meta);
   }
   // An attention event, or an approval whose change may or may not have
   // been made.
@@ -432,6 +446,80 @@ export function draftFromCase(row: CaseRow): Draft {
   };
 }
 
+type DraftBase = Pick<
+  Draft,
+  "key" | "at" | "occurrences" | "userId" | "teamId" | "handleable" | "links" | "mark" | "handled"
+>;
+
+/** What the owner was told about a spend with no known outcome, from its email state. */
+function spendEmailWords(meta: Record<string, unknown>): string {
+  if (meta.emailed === true) return "The owner was emailed that it may have been charged.";
+  if (meta.undeliverable === true) {
+    return "The owner could not be emailed about it (no owner or address, or the sends kept failing).";
+  }
+  return "The owner's email that it may have been charged has not gone out yet.";
+}
+
+/**
+ * A spend whose outcome is not known: unsettled, or running past the time
+ * its process could still be working on it (nothing moves those until the
+ * agent retries or a Polar event arrives). Spends are kept for good, so the
+ * row backs the item.
+ */
+function spendDraft(row: CaseRow, base: DraftBase, meta: Record<string, unknown>): Draft {
+  const amount = typeof meta.amountCents === "number" ? meta.amountCents : null;
+  return {
+    ...base,
+    kind: "agent_spend_unsettled",
+    title: "An agent budget spend has no known outcome",
+    what: `${
+      meta.status === "running"
+        ? "A change an agent made on the account's spend budget started and never finished: the process ended while it ran, maybe after Polar made it."
+        : "A change an agent made on the account's spend budget failed after Polar was asked, so it may or may not have been charged."
+    } ${spendEmailWords(meta)}`,
+    todo: "Check the subscription in Polar. The spend stays counted against the budget until a Polar event shows what happened; a change that was not made can be asked for again.",
+    facts: [
+      ...(text(meta.description) ? [{ label: "Change", value: text(meta.description)! }] : []),
+      ...(amount !== null ? [{ label: "Counted", value: dollars(amount) }] : []),
+    ],
+    subscriptions: row.target_id ? [{ label: "Subscription", id: row.target_id }] : [],
+  };
+}
+
+/** A refund the worker holds while Polar still has its subscription live: settled on the Refunds page. */
+function refundDraft(row: CaseRow, base: DraftBase, meta: Record<string, unknown>): Draft {
+  const planned = typeof meta.plannedCents === "number" ? meta.plannedCents : null;
+  return {
+    ...base,
+    kind: "refund_subscription_live",
+    title: "A held refund's subscription is still live",
+    what: "A refund is recorded for a subscription Polar still has live, so the refund worker holds it: money must never go back while the subscription keeps charging.",
+    todo: "Revoke the subscription in Polar, then approve the refund on the Refunds page. The worker checks Polar again on its own at most an hour apart.",
+    facts: planned !== null ? [{ label: "Refund", value: dollars(planned) }] : [],
+    subscriptions: row.target_id ? [{ label: "Subscription", id: row.target_id }] : [],
+    links: [{ label: "Refunds page", href: "/ops/refunds", external: false }],
+  };
+}
+
+/** A custom domain failing its checks, or lapsed: each verification and each streak of failures is its own item. */
+function domainDraft(row: CaseRow, base: DraftBase, meta: Record<string, unknown>): Draft {
+  const lapsed = row.kind === "domain_lapsed";
+  const failed = typeof meta.failedChecks === "number" ? meta.failedChecks : 0;
+  return {
+    ...base,
+    kind: lapsed ? "domain_lapsed" : "domain_lapsing",
+    title: lapsed ? "A custom domain lapsed" : "A custom domain is failing its checks",
+    what: lapsed
+      ? "The domain lapsed, so its mail is refused: its TXT or MX records stopped verifying, or an account was found with an email at it. It comes back when it verifies again."
+      : `The daily check of the domain's TXT and MX records has failed ${failed} time${failed === 1 ? "" : "s"} in a row; it lapses after ${LAPSE_AFTER_FAILED_CHECKS}.`,
+    todo: lapsed
+      ? "The owner sees it in their dashboard. If they pay for extra domains for it, check with them whether they still want them; nothing is refunded on its own."
+      : "Usually nothing: the owner sees it in their dashboard. Contact them only if a ticket or their plan makes it urgent.",
+    facts: text(meta.domain) ? [{ label: "Domain", value: text(meta.domain)! }] : [],
+    subscriptions: [],
+  };
+}
+
 // ---------------------------------------------------------------------------
 
 async function cases(
@@ -452,169 +540,6 @@ async function openCaseCount(): Promise<number> {
   const { data, error } = await untyped().rpc("ops_billing_exception_open_count");
   if (error) throw error;
   return Number(data ?? 0);
-}
-
-/**
- * Spends whose outcome is not known: unsettled ones, and running ones whose
- * process ended mid-change (nothing moves those until the agent retries or a
- * Polar event arrives). Spends are kept for good, so the row backs the item.
- */
-async function spendDrafts(now: number): Promise<Draft[]> {
-  const stale = new Date(now - SPEND_RUNNING_MS).toISOString();
-  const { data, error } = await createAdminClient()
-    .from("agent_budget_spends")
-    .select(
-      "id, user_id, team_id, description, amount_cents, polar_subscription_id, status, unsettled_at, taken_at, updated_at"
-    )
-    .in("status", ["unsettled", "running"])
-    .or(`status.eq.unsettled,updated_at.lt.${stale}`)
-    .order("taken_at", { ascending: false })
-    .limit(200);
-  if (error) throw error;
-  return (data ?? []).map((row) => ({
-    key: `spend:${row.id}`,
-    kind: "agent_spend_unsettled",
-    title: "An agent budget spend has no known outcome",
-    what:
-      row.status === "running"
-        ? "A change an agent made on the account's spend budget started and never finished: the process ended while it ran, maybe after Polar made it. The owner was emailed that it may have been charged."
-        : "A change an agent made on the account's spend budget failed after Polar was asked, so it may or may not have been charged. The owner was emailed that it may have been.",
-    todo: "Check the subscription in Polar. The spend stays counted against the budget until a Polar event shows what happened; a change that was not made can be asked for again.",
-    at: row.unsettled_at ?? (row.status === "running" ? row.updated_at : row.taken_at),
-    occurrences: 1,
-    userId: row.user_id,
-    teamId: row.team_id,
-    facts: [
-      { label: "Change", value: row.description },
-      { label: "Counted", value: dollars(row.amount_cents) },
-    ],
-    subscriptions: row.polar_subscription_id
-      ? [{ label: "Subscription", id: row.polar_subscription_id }]
-      : [],
-    links: [],
-    handleable: true,
-    mark: null,
-    handled: false,
-  }));
-}
-
-async function refundDrafts(): Promise<Draft[]> {
-  const { data, error } = await untyped()
-    .from("polar_refunds")
-    .select("id, target, user_id, team_id, planned_cents, created_at, updated_at")
-    .in("status", ["held", "failed"])
-    .eq("last_error", "subscription_live")
-    .limit(200);
-  if (error) {
-    // Without the refunds table (an older database) there is nothing to show.
-    if (error.code === "42P01" || error.code === "PGRST205") return [];
-    throw error;
-  }
-  return (
-    (data ?? []) as {
-      id: string;
-      target: string;
-      user_id: string | null;
-      team_id: string | null;
-      planned_cents: number | null;
-      created_at: string;
-      updated_at: string;
-    }[]
-  ).map((row) => {
-    const subscription = row.target.startsWith("subscription:")
-      ? row.target.slice("subscription:".length)
-      : null;
-    return {
-      key: `refund:${row.id}`,
-      kind: "refund_subscription_live" as const,
-      title: "A held refund's subscription is still live",
-      what: "A refund is recorded for a subscription Polar still has live, so the refund worker holds it: money must never go back while the subscription keeps charging.",
-      todo: "Revoke the subscription in Polar, then approve the refund on the Refunds page. The worker checks Polar again on its own at most an hour apart.",
-      at: row.updated_at,
-      occurrences: 1,
-      userId: row.user_id,
-      teamId: row.team_id,
-      facts:
-        row.planned_cents !== null ? [{ label: "Refund", value: dollars(row.planned_cents) }] : [],
-      subscriptions: subscription ? [{ label: "Subscription", id: subscription }] : [],
-      links: [{ label: "Refunds page", href: "/ops/refunds", external: false }],
-      handleable: false,
-      mark: null,
-      handled: false,
-    };
-  });
-}
-
-async function domainDrafts(): Promise<Draft[]> {
-  const { data, error } = await createAdminClient()
-    .from("inbound_domains")
-    .select(
-      "id, user_id, team_id, domain, status, verified_at, last_checked_at, failed_checks, failing_since, released_at"
-    )
-    .or("and(status.eq.lapsed,released_at.is.null),and(status.eq.verified,failed_checks.gt.0)")
-    .order("last_checked_at", { ascending: false })
-    .limit(300);
-  if (error) throw error;
-  return (data ?? []).map((row) => {
-    const lapsed = row.status === "lapsed";
-    return {
-      // Each verification starts a new case, and so does each streak of
-      // failed checks of a verified domain (it can recover and fail again
-      // with the same verified_at); times as milliseconds, since a
-      // timestamp's offset (`+00:00`) is not allowed in a key.
-      key: lapsed
-        ? `domain:${row.id}:lapsed:${row.verified_at ? Date.parse(row.verified_at) : "never"}`
-        : `domain:${row.id}:verified:${row.verified_at ? Date.parse(row.verified_at) : "never"}:${row.failing_since ? Date.parse(row.failing_since) : "unknown"}`,
-      kind: lapsed ? ("domain_lapsed" as const) : ("domain_lapsing" as const),
-      title: lapsed ? "A custom domain lapsed" : "A custom domain is failing its checks",
-      what: lapsed
-        ? "The domain lapsed, so its mail is refused: its TXT or MX records stopped verifying, another account proved it, or an account was found with an email at it. It comes back when it verifies again."
-        : `The daily check of the domain's TXT and MX records has failed ${row.failed_checks} time${row.failed_checks === 1 ? "" : "s"} in a row; it lapses after ${LAPSE_AFTER_FAILED_CHECKS}.`,
-      todo: lapsed
-        ? "The owner sees it in their dashboard. If they pay for extra domains for it, check with them whether they still want them; nothing is refunded on its own."
-        : "Usually nothing: the owner sees it in their dashboard. Contact them only if a ticket or their plan makes it urgent.",
-      at: row.last_checked_at ?? row.verified_at ?? new Date().toISOString(),
-      occurrences: 1,
-      userId: row.user_id,
-      teamId: row.team_id,
-      facts: [{ label: "Domain", value: row.domain }],
-      subscriptions: [],
-      links: [],
-      handleable: true,
-      mark: null,
-      handled: false,
-    };
-  });
-}
-
-/** The items read live, with staff's marks: a mark covers such an item until it changes key. */
-async function liveDrafts(now: number): Promise<Draft[]> {
-  const [spends, refunds, domains] = await Promise.all([
-    spendDrafts(now),
-    refundDrafts(),
-    domainDrafts(),
-  ]);
-  const drafts = [...spends, ...refunds, ...domains];
-  // Keys run to about 110 bytes encoded, so 50 a read keeps the URL (and
-  // the Content-Location PostgREST echoes) well under 16 KiB.
-  const marks = await inChunks(
-    drafts.map((draft) => draft.key),
-    (chunk) =>
-      untyped()
-        .from("ops_exceptions_handled")
-        .select("item_key, note, handled_by, handled_at")
-        .in("item_key", chunk) as unknown as PromiseLike<{
-        data: (Mark & { item_key: string })[] | null;
-        error: unknown;
-      }>,
-    50
-  );
-  const byKey = new Map(marks.map((mark) => [mark.item_key, mark]));
-  return drafts.map((draft) => {
-    const mark = byKey.get(draft.key) ?? null;
-    // A held refund is settled on the Refunds page, never by a note here.
-    return { ...draft, mark, handled: mark !== null && draft.handleable };
-  });
 }
 
 async function accounts(drafts: Draft[]) {
@@ -668,18 +593,10 @@ export async function listBillingExceptions(
   now = Date.now()
 ): Promise<BillingExceptionList> {
   const limit = view === "open" ? OPEN_PAGE : HANDLED_PAGE;
-  const [rows, openCases, live] = await Promise.all([
-    cases(view, limit),
-    openCaseCount(),
-    liveDrafts(now),
-  ]);
-  const open = openCases + live.filter((draft) => !draft.handled).length;
+  const [rows, open] = await Promise.all([cases(view, limit), openCaseCount()]);
   // The nav's count reads this cache: keep it in step with what the page shows.
   shared.count = { value: open, until: now + COUNT_TTL_MS };
-  const shown = [
-    ...rows.map(draftFromCase),
-    ...live.filter((draft) => (view === "open" ? !draft.handled : draft.handled)),
-  ].sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+  const shown = rows.map(draftFromCase);
 
   const [found, slug] = await Promise.all([accounts(shown), polarOrganizationSlug()]);
   const polar = slug ? polarDashboardUrls(slug) : null;
@@ -757,15 +674,14 @@ export async function listBillingExceptions(
   return {
     items,
     open,
-    more: view === "open" ? openCases > rows.length : rows.length >= limit,
+    more: view === "open" ? open > rows.length : rows.length >= limit,
     polarLinks: polar !== null,
   };
 }
 
 export async function openBillingExceptionCount(now = Date.now()): Promise<number> {
   if (shared.count && shared.count.until > now) return shared.count.value;
-  const [openCases, live] = await Promise.all([openCaseCount(), liveDrafts(now)]);
-  const value = openCases + live.filter((draft) => !draft.handled).length;
+  const value = await openCaseCount();
   shared.count = { value, until: now + COUNT_TTL_MS };
   return value;
 }
@@ -781,38 +697,30 @@ export class ExceptionNotFound extends Error {}
 /** The item happened again after the time the person marking it had seen. */
 export class ExceptionMoved extends Error {}
 
-/** When a current item staff can mark handled last happened, or null when there is none. */
-async function handleableAt(key: string): Promise<string | null> {
-  if (/^(spend|refund|domain):/.test(key)) {
-    const live = await liveDrafts(Date.now());
-    return live.find((draft) => draft.key === key && draft.handleable)?.at ?? null;
-  }
-  return (await cases(null, 1, key))[0]?.last_at ?? null;
-}
-
 /**
  * Marks a current, handleable item handled with a note (replacing an earlier
- * one). `seen` is when the item last happened as the page showed it: a mark
- * covers everything up to the click, so one made after a repeat the person
- * never saw is refused rather than hiding it.
+ * one). `seen` is when the item last happened as the page showed it (its
+ * `at`, exactly as the list answered it): a mark covers everything up to the
+ * click, so one made after a repeat the person never saw is refused rather
+ * than hiding it. The database compares and saves in one step, under the
+ * lock a repeat of a stored case takes (ops_mark_billing_exception_handled()).
  */
 export async function markHandled(
   key: string,
   note: string,
   staffId: string,
-  seen: string | null = null
+  seen: string
 ): Promise<void> {
-  const at = await handleableAt(key);
-  if (at === null) throw new ExceptionNotFound();
-  const seenAt = seen === null ? NaN : Date.parse(seen);
-  if (!Number.isNaN(seenAt) && Date.parse(at) > seenAt) throw new ExceptionMoved();
-  const { error } = await untyped()
-    .from("ops_exceptions_handled")
-    .upsert(
-      { item_key: key, note, handled_by: staffId, handled_at: new Date().toISOString() },
-      { onConflict: "item_key" }
-    );
+  const { data, error } = await untyped().rpc("ops_mark_billing_exception_handled", {
+    p_key: key,
+    p_note: note,
+    p_staff: staffId,
+    p_seen: seen,
+  });
   if (error) throw error;
+  if (data === "not_found") throw new ExceptionNotFound();
+  if (data === "moved") throw new ExceptionMoved();
+  if (data !== "ok") throw new Error(`Unexpected answer marking an item handled: ${String(data)}`);
   forgetCount();
 }
 

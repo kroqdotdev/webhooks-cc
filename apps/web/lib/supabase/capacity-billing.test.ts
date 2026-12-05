@@ -23,12 +23,18 @@ const mockFns = vi.hoisted(() => ({
   checkoutLinkOverageMax: vi.fn(),
   supersedeCheckoutLinks: vi.fn(),
   markCheckoutLinkMismatch: vi.fn(),
+  // Stored unless a test says otherwise.
+  auditSystemEvent: vi.fn(async () => true),
 }));
 
 // The customer the event names, which a link named by its metadata must have.
 const CUSTOMER_OF_EVENT = null;
 
 vi.mock("@/lib/billing/refunds", () => ({ recordRefund: mockFns.recordRefund }));
+vi.mock("@/lib/audit", async (original) => ({
+  ...(await original<typeof import("@/lib/audit")>()),
+  auditSystemEvent: mockFns.auditSystemEvent,
+}));
 vi.mock("@/lib/billing/checkout-link-rows", () => ({
   checkoutLinkOverageMax: mockFns.checkoutLinkOverageMax,
   supersedeCheckoutLinks: mockFns.supersedeCheckoutLinks,
@@ -860,6 +866,35 @@ describe("applyCapacityWebhookEvent: subscriptions nobody should keep paying for
     expect(mockFns.supersedeCheckoutLinks.mock.invocationCallOrder[0]).toBeLessThan(
       mockFns.subscriptionsRevoke.mock.invocationCallOrder[0]
     );
+  });
+
+  it("records a paid order without units for a person, and fails the event when the case was not stored", async () => {
+    await applyCapacityWebhookEvent(
+      "order.paid",
+      USER,
+      { resource: "requests", kind: "one_time" },
+      { id: "order_no_units", total_amount: 300 }
+    );
+    expect(mockFns.auditSystemEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "billing.attention_needed",
+        targetId: "order_no_units",
+        metadata: { resource: "requests", kind: "order_without_units" },
+      })
+    );
+    expect(mockFns.rpc).not.toHaveBeenCalled();
+
+    // Nothing was granted, so a redelivery comes back to record it.
+    mockFns.auditSystemEvent.mockResolvedValueOnce(false);
+    await expect(
+      applyCapacityWebhookEvent(
+        "order.paid",
+        USER,
+        { resource: "requests", kind: "one_time" },
+        { id: "order_no_units", total_amount: 300 }
+      )
+    ).rejects.toThrow("order_without_units");
+    expect(mockFns.rpc).not.toHaveBeenCalled();
   });
 
   it("records a refund for a paid order whose account is gone", async () => {

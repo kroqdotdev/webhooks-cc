@@ -128,9 +128,75 @@ describe("draftFromCase", () => {
     expect(draft.what).toMatch(/^The checkout session behind a link was replaced/);
     expect(draft.facts).toEqual([
       { label: "Link asked for", value: "The Pro plan, billed monthly." },
+      // The product Polar sold, so a different product at the same price shows.
+      { label: "Product bought", value: "prod_x" },
       { label: "Bought", value: "$9.00 before tax" },
       { label: "Link", value: "link_1" },
     ]);
+  });
+
+  it("reads a spend with no known outcome by what the owner was told", () => {
+    const spend = (details: Record<string, unknown>) =>
+      draftFromCase(
+        row({
+          item_key: "spend:spend_1",
+          source: "agent_budget_spends",
+          kind: "agent_spend_unsettled",
+          target_id: "sub_1",
+          reopens: false,
+          handleable: true,
+          details: {
+            status: "unsettled",
+            description: "Add 2 seats",
+            amountCents: 1800,
+            ...details,
+          },
+        })
+      );
+    const emailed = spend({ emailed: true, undeliverable: false });
+    expect(emailed.what).toMatch(/The owner was emailed that it may have been charged\.$/);
+    expect(emailed.facts).toEqual([
+      { label: "Change", value: "Add 2 seats" },
+      { label: "Counted", value: "$18.00" },
+    ]);
+    expect(emailed.subscriptions).toEqual([{ label: "Subscription", id: "sub_1" }]);
+    // Not emailed yet: the card never claims an email that has not gone out.
+    expect(spend({ emailed: false, undeliverable: false }).what).toMatch(/has not gone out yet\.$/);
+    expect(spend({ emailed: false, undeliverable: true }).what).toMatch(/could not be emailed/);
+    expect(spend({ status: "running", emailed: true }).what).toMatch(
+      /^A change an agent made .* started/
+    );
+  });
+
+  it("reads a held refund as settled on the Refunds page, and a domain by its checks", () => {
+    const refund = draftFromCase(
+      row({
+        item_key: "refund:r_1",
+        source: "polar_refunds",
+        kind: "refund_subscription_live",
+        target_id: "sub_live",
+        handleable: false,
+        details: { plannedCents: 2900 },
+      })
+    );
+    expect(refund).toMatchObject({
+      handleable: false,
+      facts: [{ label: "Refund", value: "$29.00" }],
+      subscriptions: [{ label: "Subscription", id: "sub_live" }],
+      links: [{ label: "Refunds page", href: "/ops/refunds", external: false }],
+    });
+    const domain = draftFromCase(
+      row({
+        item_key: "domain:d_1:verified:1:2",
+        source: "inbound_domains",
+        kind: "domain_lapsing",
+        target_id: "d_1",
+        details: { domain: "mail.example.com", failedChecks: 2 },
+      })
+    );
+    expect(domain.title).toBe("A custom domain is failing its checks");
+    expect(domain.what).toMatch(/failed 2 times in a row/);
+    expect(domain.facts).toEqual([{ label: "Domain", value: "mail.example.com" }]);
   });
 
   it("still reads a checkout link whose stored item no longer parses", () => {

@@ -24,7 +24,7 @@ import {
 import { currentPolarMutationGuard } from "@/lib/billing/polar-guard";
 import { recordRefund, type RefundTarget } from "@/lib/billing/refunds";
 import { reportError } from "@/lib/observability";
-import { recordBillingAttention } from "@/lib/billing/attention";
+import { recordBillingAttention, requireBillingAttention } from "@/lib/billing/attention";
 import { planEntitlements, teamAllowance, teamEntitlements } from "@/lib/entitlements";
 import { createAdminClient } from "./admin";
 import { addMonthUtc, ensurePolarCustomerId, getBillingUser } from "./billing";
@@ -1605,7 +1605,9 @@ async function applySubscriptionEvent(
     reportError("[capacity] add-on subscription does not match its stored account", undefined, {
       subscriptionId,
     });
-    await recordBillingAttention({
+    // Nothing was applied: a redelivery comes back here, so the event fails
+    // until the case is stored.
+    await requireBillingAttention({
       kind: "addon_account_mismatch",
       ...attentionAccount(account),
       targetId: subscriptionId,
@@ -1766,7 +1768,9 @@ async function applyPaidOrder(
   const units = typeof data.units === "number" && Number.isInteger(data.units) ? data.units : 0;
   if (!orderId || units < 1) {
     reportError("[capacity] paid order without units", undefined, { orderId });
-    await recordBillingAttention({
+    // Nothing was granted: a redelivery comes back here, so the event fails
+    // until the case is stored.
+    await requireBillingAttention({
       kind: "order_without_units",
       ...attentionAccount(account),
       targetId: orderId,
@@ -2212,7 +2216,9 @@ export async function reconcileAddonsWithPlan(account: CapacityAccount): Promise
                 orderIds: (await increaseOrders(row)).join(",") || undefined,
               }
             );
-            await recordBillingAttention({
+            // Before the revoke, like the grant above: the event fails until
+            // the case is stored, and a redelivery comes back here.
+            await requireBillingAttention({
               kind: "extra_domains_ended",
               ...attentionAccount(account),
               targetId: row.polar_subscription_id,

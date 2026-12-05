@@ -33,6 +33,10 @@ describe("cronGraceMinutes", () => {
     expect(cronGraceMinutes("0 0,6,12,18 * * *")).toBe(7 * 60);
     expect(cronGraceMinutes("0 2,20 * * *")).toBe(19 * 60);
   });
+  it("reads a list of hours in any order", () => {
+    expect(cronGraceMinutes("0 12,0,6,18 * * *")).toBe(7 * 60);
+    expect(cronGraceMinutes("0 20,2 * * *")).toBe(19 * 60);
+  });
   it("does not guess at other shapes", () => {
     expect(cronGraceMinutes("0 3 * * 1")).toBeNull();
     expect(cronGraceMinutes("30 seconds")).toBeNull();

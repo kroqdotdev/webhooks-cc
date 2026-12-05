@@ -4,6 +4,7 @@ import { getCapacityProductIds, getPageProductIds } from "@/lib/polar";
 import { parseSmtpTarget } from "@/lib/status/canary";
 import { isObjectStorageConfigured } from "@/lib/storage/object-store";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { withSupabaseCallTimeout } from "@/lib/supabase/call-timeout";
 
 /**
  * System health for /ops/health (migration 00118): the queues the web app's
@@ -132,7 +133,11 @@ export function cronGraceMinutes(schedule: string): number | null {
   }
   if (/^\d+$/.test(minute) && /^\d+$/.test(hour)) return 26 * 60;
   if (/^\d+$/.test(minute) && /^\d+(,\d+)+$/.test(hour)) {
-    const hours = hour.split(",").map(Number);
+    // In order, so the gaps between them do not depend on how they were listed.
+    const hours = hour
+      .split(",")
+      .map(Number)
+      .sort((a, b) => a - b);
     const gaps = hours.map((h, i) => ((hours[(i + 1) % hours.length] - h + 24) % 24 || 24) * 60);
     return Math.max(...gaps) + 60;
   }
@@ -469,6 +474,8 @@ async function readHealth(now: number): Promise<HealthReport> {
 }
 
 const TTL_MS = 30_000;
+/** How long each call of a health read may take. */
+const HEALTH_READ_MS = 15_000;
 let cached: { value: HealthReport; until: number } | null = null;
 let inflight: Promise<HealthReport> | null = null;
 
@@ -476,7 +483,10 @@ let inflight: Promise<HealthReport> | null = null;
 export async function healthReport(now = Date.now()): Promise<HealthReport> {
   if (cached && cached.until > now) return cached.value;
   if (!inflight) {
-    inflight = readHealth(now)
+    // Every call the read makes is cut off after HEALTH_READ_MS, so a hung
+    // request fails this read (and everyone waiting on it) instead of
+    // holding the shared read, and the next request tries again.
+    inflight = withSupabaseCallTimeout(HEALTH_READ_MS, () => readHealth(now))
       .then((value) => {
         // From when the read began (asOf), so a slow read never hands out a
         // report older than 30 seconds.

@@ -131,6 +131,13 @@ grant select, insert, update, delete on table public.ops_exceptions_handled to s
 -- repeat of a one-off case is a redelivery and changes nothing, except that
 -- a case read from a row takes the row's current details (a team plan's
 -- seats filled in after its order).
+--
+-- A repeat's time is never earlier than the moment it is folded in
+-- (clock_timestamp(), under the row lock the upsert takes). Staff's note is
+-- saved under the same lock (ops_mark_billing_exception_handled()), with
+-- the time it was saved: a repeat that waited for the note therefore comes
+-- after it and opens the case again, even when its event began before the
+-- note was saved.
 create or replace function public.record_billing_exception(
   p_key          text,
   p_source       text,
@@ -153,11 +160,11 @@ as $$
      coalesce(p_details, '{}'::jsonb), p_at, p_at, p_reopen_after)
   on conflict (item_key) do update
      set occurrences = e.occurrences + (case when e.reopen_after is not null then 1 else 0 end),
-         last_at = case when e.reopen_after is not null then greatest(e.last_at, excluded.last_at)
+         last_at = case when e.reopen_after is not null
+                          then greatest(e.last_at, excluded.last_at, clock_timestamp())
                         else e.last_at end,
          details = case
-                     when e.reopen_after is not null and excluded.last_at >= e.last_at
-                       then excluded.details
+                     when e.reopen_after is not null then excluded.details
                      when e.reopen_after is null and e.source = excluded.source
                           and excluded.source in ('approvals', 'billing_checkouts')
                        then excluded.details
@@ -262,6 +269,21 @@ as $$
   end;
 $$;
 
+-- The key of a mismatch case: the link and the Polar session that paid it.
+-- A link whose purchase was undone (superseded) can be paid again through
+-- another of its sessions, which is a new payment and so a new case, open
+-- whatever staff noted on the first; the same payment recorded again
+-- (later events filling in what it bought) keeps its case and the note.
+create or replace function public.billing_checkout_mismatch_key(p_link uuid, p_paid_by text)
+returns text
+language sql
+immutable
+set search_path = ''
+as $$
+  select 'checkout:mismatch:' || p_link || ':'
+         || case when p_paid_by ~ '^[A-Za-z0-9_-]{1,128}$' then p_paid_by else 'unknown' end;
+$$;
+
 -- A link paid with something else (a top-up paid on a moved count, mismatch
 -- `base`, is the billing webhook's own topup_count_mismatch case), a link
 -- expired unsettled, the late payment that settles the second, and the
@@ -277,7 +299,8 @@ begin
           or (new.mismatch is null
               and coalesce(public.billing_checkout_bought_differs(new.expected, new.bought), false))) then
     perform public.record_billing_exception(
-      'checkout:mismatch:' || new.id, 'billing_checkouts', 'checkout_mismatch',
+      public.billing_checkout_mismatch_key(new.id, new.paid_checkout_id),
+      'billing_checkouts', 'checkout_mismatch',
       new.user_id, new.team_id, new.id::text,
       jsonb_build_object('item', new.item, 'bought', new.bought, 'mismatch', new.mismatch),
       coalesce(new.paid_at, new.created_at), null);
@@ -296,10 +319,12 @@ begin
   end if;
   -- A paid link the webhook undid as a duplicate: its purchase is revoked
   -- and queued for a refund, so what it bought no longer needs a person.
+  -- Every payment's case of the link (rare: no index beyond the key).
   if new.status = 'superseded' then
     update public.billing_exceptions
        set settled_at = now()
-     where item_key = 'checkout:mismatch:' || new.id
+     where kind = 'checkout_mismatch'
+       and target_id = new.id::text
        and settled_at is null;
   end if;
   return null;
@@ -404,9 +429,21 @@ on conflict (item_key) do update
                  end
  where e.reopen_after is not null or excluded.first_at < e.first_at;
 
+-- An earlier draft of this migration keyed a mismatch by the link alone.
+delete from public.ops_exceptions_handled
+ where item_key ~ '^checkout:mismatch:[0-9a-f-]{36}$';
+delete from public.billing_exceptions
+ where item_key ~ '^checkout:mismatch:[0-9a-f-]{36}$';
+
+-- Checkout links, each locked as it is read (FOR UPDATE), so a payment or
+-- supersession that lands meanwhile is ordered with the backfill: one that
+-- committed first is seen when the row is checked again under the lock (a
+-- link paid since is skipped), and one that comes after waits and then
+-- finds the case to settle.
 insert into public.billing_exceptions
   (item_key, source, kind, user_id, team_id, target_id, details, first_at, last_at)
-select 'checkout:mismatch:' || b.id, 'billing_checkouts', 'checkout_mismatch',
+select public.billing_checkout_mismatch_key(b.id, b.paid_checkout_id),
+       'billing_checkouts', 'checkout_mismatch',
        b.user_id, b.team_id, b.id::text,
        jsonb_build_object('item', b.item, 'bought', b.bought, 'mismatch', b.mismatch),
        coalesce(b.paid_at, b.created_at), coalesce(b.paid_at, b.created_at)
@@ -415,12 +452,17 @@ select 'checkout:mismatch:' || b.id, 'billing_checkouts', 'checkout_mismatch',
    and (b.mismatch = 'replaced'
         or (b.mismatch is null
             and coalesce(public.billing_checkout_bought_differs(b.expected, b.bought), false)))
-union all
+   for update of b
+on conflict (item_key) do nothing;
+
+insert into public.billing_exceptions
+  (item_key, source, kind, user_id, team_id, target_id, details, first_at, last_at)
 select 'checkout:unsettled:' || b.id, 'billing_checkouts', 'checkout_unsettled',
        b.user_id, b.team_id, b.id::text, jsonb_build_object('item', b.item),
        b.expires_at, b.expires_at
   from public.billing_checkouts b
  where b.status = 'expired' and b.expired_reason = 'unsettled'
+   for update of b
 on conflict (item_key) do nothing;
 
 insert into public.billing_exceptions
@@ -437,11 +479,41 @@ select 'change:' || a.id, 'approvals', 'change_outcome_unknown', a.user_id,
    and a.result->>'code' = 'outcome_unknown'
 on conflict (item_key) do nothing;
 
--- Every case with staff's mark: whether the mark still covers it (a repeat
--- after the note opens it again, by its reopen_after), and the changes
--- that never recorded a result, read from approvals while their rows last.
--- The base of the two functions the web app calls.
-create or replace function public.billing_exception_cases()
+-- A timestamp as whole milliseconds, as JavaScript's Date.parse() reads it:
+-- the live items' keys name times that way, since a timestamp's offset
+-- (`+00:00`) is not allowed in a key.
+create or replace function public.billing_exception_ms(p_at timestamptz)
+returns text
+language sql
+immutable
+set search_path = ''
+as $$
+  select floor(extract(epoch from p_at) * 1000)::bigint::text;
+$$;
+
+-- Every item the billing exceptions page lists, with staff's mark and
+-- whether it still covers the item (a repeat after the note opens it again,
+-- by its reopen_after). Three kinds of source:
+--
+-- * the cases in billing_exceptions;
+-- * changes that never recorded a result, read from approvals while their
+--   rows last;
+-- * rows the app keeps anyway, read live: agent budget spends with no known
+--   outcome (unsettled, or running past the 15 minutes the owner's email
+--   job also waits, so their process ended mid-change), refunds held while
+--   Polar has the subscription live (settled on the Refunds page, so never
+--   by a note: `handleable` false), and failing or lapsed domains. Their
+--   keys change when the row turns into another case (a domain's new
+--   verification or new streak of failed checks), so a note covers such an
+--   item until then.
+--
+-- All of it is filtered, counted and paged here, so an open item is never
+-- pushed off a page by handled ones. The base of the functions the web app
+-- calls.
+drop function if exists public.ops_billing_exception_cases(boolean, integer, text);
+drop function if exists public.ops_billing_exception_cases(boolean, integer);
+drop function if exists public.billing_exception_cases();
+create function public.billing_exception_cases()
 returns table (
   item_key    text,
   source      text,
@@ -454,6 +526,7 @@ returns table (
   last_at     timestamptz,
   occurrences integer,
   reopens     boolean,
+  handleable  boolean,
   note        text,
   handled_by  uuid,
   handled_at  timestamptz,
@@ -465,7 +538,7 @@ security definer set search_path = ''
 as $$
   with cases as (
     select e.item_key, e.source, e.kind, e.user_id, e.team_id, e.target_id, e.details,
-           e.first_at, e.last_at, e.occurrences, e.reopen_after
+           e.first_at, e.last_at, e.occurrences, e.reopen_after, true as handleable
       from public.billing_exceptions e
      where e.settled_at is null
     union all
@@ -476,16 +549,59 @@ as $$
            a.id::text,
            jsonb_strip_nulls(jsonb_build_object(
              'change', a.params->'quote'->>'change', 'unrecorded', true)),
-           a.completed_at, a.completed_at, 1, null::interval
+           a.completed_at, a.completed_at, 1, null::interval, true
       from public.approvals a
      where a.action = 'billing.change' and a.status = 'completed' and a.result is null
        and a.completed_at < now() - interval '10 minutes'
        and not exists (select 1 from public.billing_exceptions x where x.item_key = 'change:' || a.id)
+    union all
+    -- Through agent_budget_spends_open.
+    select 'spend:' || s.id, 'agent_budget_spends', 'agent_spend_unsettled', s.user_id, s.team_id,
+           s.polar_subscription_id,
+           jsonb_build_object(
+             'status', s.status, 'description', s.description, 'amountCents', s.amount_cents,
+             'emailed', s.unknown_emailed_at is not null,
+             'undeliverable', s.email_undeliverable),
+           s.taken_at,
+           coalesce(s.unsettled_at, case when s.status = 'running' then s.updated_at else s.taken_at end),
+           1, null::interval, true
+      from public.agent_budget_spends s
+     where s.status in ('unsettled', 'running')
+       and (s.status = 'unsettled' or s.updated_at < now() - interval '15 minutes')
+    union all
+    select 'refund:' || r.id, 'polar_refunds', 'refund_subscription_live', r.user_id, r.team_id,
+           case when r.target like 'subscription:%' then substr(r.target, 14) end,
+           jsonb_strip_nulls(jsonb_build_object('plannedCents', r.planned_cents)),
+           r.created_at, r.updated_at, 1, null::interval, false
+      from public.polar_refunds r
+     where r.status in ('held', 'failed') and r.last_error = 'subscription_live'
+    union all
+    -- A lapse that a release made (another account proved the domain) is
+    -- that account's doing, not a case; a lapse after the domain verified
+    -- again since its release is.
+    select case when d.status = 'lapsed'
+                then 'domain:' || d.id || ':lapsed:'
+                     || coalesce(public.billing_exception_ms(d.verified_at), 'never')
+                else 'domain:' || d.id || ':verified:'
+                     || coalesce(public.billing_exception_ms(d.verified_at), 'never') || ':'
+                     || coalesce(public.billing_exception_ms(d.failing_since), 'unknown') end,
+           'inbound_domains',
+           case when d.status = 'lapsed' then 'domain_lapsed' else 'domain_lapsing' end,
+           d.user_id, d.team_id, d.id::text,
+           jsonb_build_object('domain', d.domain, 'failedChecks', d.failed_checks),
+           coalesce(d.failing_since, d.last_checked_at, d.verified_at, now()),
+           coalesce(d.last_checked_at, d.verified_at, now()),
+           1, null::interval, true
+      from public.inbound_domains d
+     where (d.status = 'lapsed'
+            and (d.released_at is null or d.verified_at > d.released_at))
+        or (d.status = 'verified' and d.failed_checks > 0)
   )
   select c.item_key, c.source, c.kind, c.user_id, c.team_id, c.target_id, c.details,
-         c.first_at, c.last_at, c.occurrences, c.reopen_after is not null,
+         c.first_at, c.last_at, c.occurrences, c.reopen_after is not null, c.handleable,
          h.note, h.handled_by, h.handled_at,
-         h.item_key is not null
+         c.handleable
+           and h.item_key is not null
            and (c.reopen_after is null
                 or c.last_at <= h.handled_at
                 or c.last_at < h.handled_at + c.reopen_after)
@@ -493,9 +609,8 @@ as $$
     left join public.ops_exceptions_handled h on h.item_key = c.item_key;
 $$;
 
--- A page of cases, newest first: open ones or handled ones, or the one case
+-- A page of items, newest first: open ones or handled ones, or the one item
 -- a key names (p_handled null).
-drop function if exists public.ops_billing_exception_cases(boolean, integer, text);
 create function public.ops_billing_exception_cases(
   p_handled boolean,
   p_limit   integer default 500,
@@ -513,6 +628,7 @@ returns table (
   last_at     timestamptz,
   occurrences integer,
   reopens     boolean,
+  handleable  boolean,
   note        text,
   handled_by  uuid,
   handled_at  timestamptz,
@@ -530,7 +646,7 @@ as $$
    limit greatest(p_limit, 0);
 $$;
 
--- How many cases are open, all of them, however many a page shows.
+-- How many items are open, all of them, however many a page shows.
 create or replace function public.ops_billing_exception_open_count()
 returns bigint
 language sql
@@ -538,6 +654,55 @@ stable
 security definer set search_path = ''
 as $$
   select count(*) from public.billing_exception_cases() c where not c.handled;
+$$;
+
+-- Marks an item handled with staff's note, or replaces the note, if it has
+-- not happened again after `p_seen` (when it last happened as the page
+-- showed it). A stored case is locked first, the lock a repeat takes in
+-- record_billing_exception(): a repeat that committed before is seen here
+-- ('moved', nothing saved), and one that comes after waits for the note and
+-- then dates itself later than it, so it opens the case again. Answers
+-- 'ok', 'moved', or 'not_found' (no such item now, or one settled on
+-- another page).
+create or replace function public.ops_mark_billing_exception_handled(
+  p_key   text,
+  p_note  text,
+  p_staff uuid,
+  p_seen  timestamptz
+)
+returns text
+language plpgsql
+security definer set search_path = ''
+as $$
+declare
+  v_at timestamptz;
+  v_handleable boolean;
+begin
+  if p_seen is null then
+    raise exception 'ops_mark_billing_exception_handled: when the item was seen is required';
+  end if;
+  select e.last_at into v_at
+    from public.billing_exceptions e
+   where e.item_key = p_key and e.settled_at is null
+   for update;
+  if not found then
+    -- Read live, or from approvals: these do not repeat under one key.
+    select c.last_at, c.handleable into v_at, v_handleable
+      from public.billing_exception_cases() c
+     where c.item_key = p_key;
+    if not found or not v_handleable then
+      return 'not_found';
+    end if;
+  end if;
+  if v_at > p_seen then
+    return 'moved';
+  end if;
+  insert into public.ops_exceptions_handled as h (item_key, note, handled_by, handled_at)
+  values (p_key, p_note, p_staff, clock_timestamp())
+  on conflict (item_key) do update
+     set note = excluded.note, handled_by = excluded.handled_by, handled_at = excluded.handled_at;
+  return 'ok';
+end;
 $$;
 
 -- Settled cases, and cases staff's note still covers, go a year after they
@@ -566,10 +731,10 @@ begin
      where h.item_key = gone.item_key
   )
   select count(*) into deleted from gone;
-  -- Marks on items read live (spends, refunds, domains: a domain's key
-  -- changes with every failure streak) and on changes that recorded a result
-  -- after all never reach the table above; a year after the note they go
-  -- too. One whose item still stands opens again, which is the safe way.
+  -- Marks on items that are no longer listed (a spend settled, a domain
+  -- verified again or on a new streak, whose key changed, a change that
+  -- recorded a result after all) go a year after the note. A mark on an
+  -- item still listed stays with it.
   delete from public.ops_exceptions_handled h
    where h.handled_at < now() - interval '1 year'
      and not exists (select 1 from public.billing_exceptions e where e.item_key = h.item_key)
@@ -582,16 +747,20 @@ revoke all on function public.record_billing_exception(text, text, text, uuid, u
 revoke all on function public.billing_exception_of_audit(public.audit_events) from public, anon, authenticated;
 revoke all on function public.billing_exception_from_audit() from public, anon, authenticated;
 revoke all on function public.billing_checkout_bought_differs(jsonb, jsonb) from public, anon, authenticated;
+revoke all on function public.billing_checkout_mismatch_key(uuid, text) from public, anon, authenticated;
+revoke all on function public.billing_exception_ms(timestamptz) from public, anon, authenticated;
 revoke all on function public.billing_exception_from_checkout() from public, anon, authenticated;
 revoke all on function public.billing_exception_from_approval() from public, anon, authenticated;
 revoke all on function public.billing_exception_cases() from public, anon, authenticated;
 revoke all on function public.ops_billing_exception_cases(boolean, integer, text) from public, anon, authenticated;
 revoke all on function public.ops_billing_exception_open_count() from public, anon, authenticated;
 revoke all on function public.prune_billing_exceptions() from public, anon, authenticated;
+revoke all on function public.ops_mark_billing_exception_handled(text, text, uuid, timestamptz) from public, anon, authenticated;
 grant execute on function public.record_billing_exception(text, text, text, uuid, uuid, text, jsonb, timestamptz, interval) to service_role;
 grant execute on function public.ops_billing_exception_cases(boolean, integer, text) to service_role;
 grant execute on function public.ops_billing_exception_open_count() to service_role;
 grant execute on function public.prune_billing_exceptions() to service_role;
+grant execute on function public.ops_mark_billing_exception_handled(text, text, uuid, timestamptz) to service_role;
 
 select cron.unschedule(jobid) from cron.job where jobname = 'prune-billing-exceptions';
 select cron.schedule(
@@ -677,7 +846,11 @@ alter table public.teams
   add column if not exists overage_reporting_since timestamptz,
   add column if not exists page_overage_reporting_since timestamptz;
 
-create or replace function public.claim_overage_reports(
+-- Answers the lease too: it names this claim, so a refusal is set aside
+-- only by the reporter still holding the range (set_aside_overage_report()).
+-- Dropped first, since the earlier versions answered without it.
+drop function if exists public.claim_overage_reports(integer, integer);
+create function public.claim_overage_reports(
   p_limit integer default 50,
   p_lease_seconds integer default 120
 )
@@ -686,7 +859,8 @@ returns table (
   account_id        uuid,
   polar_customer_id text,
   from_total        bigint,
-  to_total          bigint
+  to_total          bigint,
+  lease             timestamptz
 )
 language plpgsql
 security definer set search_path = ''
@@ -714,7 +888,8 @@ begin
       from candidate_users c
      where u.id = c.id
        and (u.overage_report_lease is null or u.overage_report_lease < now())
-    returning 'user'::text, u.id, u.polar_customer_id, u.overage_reported, u.overage_reporting_to
+    returning 'user'::text, u.id, u.polar_customer_id, u.overage_reported, u.overage_reporting_to,
+              u.overage_report_lease
   ),
   candidate_teams as (
     select c.id
@@ -732,7 +907,8 @@ begin
       from candidate_teams c
      where t.id = c.id
        and (t.overage_report_lease is null or t.overage_report_lease < now())
-    returning 'team'::text, t.id, t.polar_customer_id, t.overage_reported, t.overage_reporting_to
+    returning 'team'::text, t.id, t.polar_customer_id, t.overage_reported, t.overage_reporting_to,
+              t.overage_report_lease
   )
   select * from claimed_users
   union all
@@ -770,7 +946,11 @@ begin
 end;
 $$;
 
-create or replace function public.claim_page_overage_reports(
+-- Answers the lease too: it names this claim, so a refusal is set aside
+-- only by the reporter still holding the range (set_aside_overage_report()).
+-- Dropped first, since the earlier versions answered without it.
+drop function if exists public.claim_page_overage_reports(integer, integer);
+create function public.claim_page_overage_reports(
   p_limit integer default 50,
   p_lease_seconds integer default 120
 )
@@ -779,7 +959,8 @@ returns table (
   account_id        uuid,
   polar_customer_id text,
   from_total        bigint,
-  to_total          bigint
+  to_total          bigint,
+  lease             timestamptz
 )
 language plpgsql
 security definer set search_path = ''
@@ -807,7 +988,8 @@ begin
       from candidate_users c
      where u.id = c.id
        and (u.page_overage_report_lease is null or u.page_overage_report_lease < now())
-    returning 'user'::text, u.id, u.polar_customer_id, u.page_overage_reported, u.page_overage_reporting_to
+    returning 'user'::text, u.id, u.polar_customer_id, u.page_overage_reported, u.page_overage_reporting_to,
+              u.page_overage_report_lease
   ),
   candidate_teams as (
     select c.id
@@ -825,7 +1007,8 @@ begin
       from candidate_teams c
      where t.id = c.id
        and (t.page_overage_report_lease is null or t.page_overage_report_lease < now())
-    returning 'team'::text, t.id, t.polar_customer_id, t.page_overage_reported, t.page_overage_reporting_to
+    returning 'team'::text, t.id, t.polar_customer_id, t.page_overage_reported, t.page_overage_reporting_to,
+              t.page_overage_report_lease
   )
   select * from claimed_users
   union all
@@ -875,16 +1058,21 @@ grant execute on function public.complete_page_overage_report(text, uuid, bigint
 -- Sets a range Polar refused for good aside, unbilled, and records the case
 -- for a person in the same transaction (an attention event, which the
 -- trigger in section 1 turns into a billing exception), so the range is
--- never set aside without a record, nor recorded when another reporter
--- whose lease outlived this one's already confirmed it. False when the
--- range is no longer this report's: nothing is set aside or recorded.
+-- never set aside without a record. Only the reporter that still holds the
+-- claim (`p_lease`, the lease its claim answered) sets it aside: once its
+-- lease ran out another reporter may have claimed the same range and sent
+-- it successfully, and that range must never read as unbilled. False when
+-- the range is no longer this claim's: nothing is set aside or recorded.
+-- An earlier draft of this migration took no lease.
+drop function if exists public.set_aside_overage_report(text, text, uuid, bigint, bigint, text);
 create or replace function public.set_aside_overage_report(
   p_resource     text,
   p_account_kind text,
   p_account_id   uuid,
   p_to_total     bigint,
   p_amount       bigint,
-  p_event_id     text
+  p_event_id     text,
+  p_lease        timestamptz
 )
 returns boolean
 language plpgsql
@@ -900,22 +1088,26 @@ begin
     update public.teams
        set page_overage_reported = p_to_total, page_overage_reporting_to = null,
            page_overage_reporting_since = null, page_overage_report_lease = null
-     where id = p_account_id and page_overage_reporting_to = p_to_total;
+     where id = p_account_id and page_overage_reporting_to = p_to_total
+       and page_overage_report_lease = p_lease;
   elsif p_resource = 'pages' then
     update public.users
        set page_overage_reported = p_to_total, page_overage_reporting_to = null,
            page_overage_reporting_since = null, page_overage_report_lease = null
-     where id = p_account_id and page_overage_reporting_to = p_to_total;
+     where id = p_account_id and page_overage_reporting_to = p_to_total
+       and page_overage_report_lease = p_lease;
   elsif p_account_kind = 'team' then
     update public.teams
        set overage_reported = p_to_total, overage_reporting_to = null,
            overage_reporting_since = null, overage_report_lease = null
-     where id = p_account_id and overage_reporting_to = p_to_total;
+     where id = p_account_id and overage_reporting_to = p_to_total
+       and overage_report_lease = p_lease;
   else
     update public.users
        set overage_reported = p_to_total, overage_reporting_to = null,
            overage_reporting_since = null, overage_report_lease = null
-     where id = p_account_id and overage_reporting_to = p_to_total;
+     where id = p_account_id and overage_reporting_to = p_to_total
+       and overage_report_lease = p_lease;
   end if;
   get diagnostics n = row_count;
   if n = 0 then
@@ -933,8 +1125,8 @@ begin
 end;
 $$;
 
-revoke all on function public.set_aside_overage_report(text, text, uuid, bigint, bigint, text) from public, anon, authenticated;
-grant execute on function public.set_aside_overage_report(text, text, uuid, bigint, bigint, text) to service_role;
+revoke all on function public.set_aside_overage_report(text, text, uuid, bigint, bigint, text, timestamptz) from public, anon, authenticated;
+grant execute on function public.set_aside_overage_report(text, text, uuid, bigint, bigint, text, timestamptz) to service_role;
 
 
 -- 4. Queue depths ------------------------------------------------------------
@@ -1007,16 +1199,21 @@ begin
 
   -- Parses: pending jobs, oldest first by the queue's own index. Due are
   -- the ones claim_request_parses() would take: a job under an unexpired
-  -- lease is being parsed.
+  -- lease is being parsed. The oldest due one is looked up on its own, past
+  -- however many leased jobs come first, not taken from the capped sample.
   select count(*), count(*) filter (where p.locked_until is null or p.locked_until <= now()),
-         count(*) filter (where p.attempts > 0),
-         min(p.created_at) filter (where p.locked_until is null or p.locked_until <= now())
-    into n, due, retrying, oldest
+         count(*) filter (where p.attempts > 0)
+    into n, due, retrying
     from (select r.created_at, r.attempts, r.locked_until
             from public.request_parses r
            where r.status = 'pending'
            order by r.created_at
            limit cap + 1) p;
+  select r.created_at into oldest
+    from public.request_parses r
+   where r.status = 'pending' and (r.locked_until is null or r.locked_until <= now())
+   order by r.created_at
+   limit 1;
   result := result || jsonb_build_object('parses', jsonb_build_object(
     'waiting', least(n, cap), 'due', least(due, cap), 'retrying', least(retrying, cap),
     'capped', n > cap, 'oldestDueAt', oldest));
@@ -1025,13 +1222,18 @@ begin
   -- claim_storage_deletions() takes them (no unexpired lease).
   select count(*),
          count(*) filter (where coalesce(p.locked_until, '-infinity'::timestamptz) < now()),
-         count(*) filter (where p.attempts > 0),
-         min(p.created_at) filter (where coalesce(p.locked_until, '-infinity'::timestamptz) < now())
-    into n, due, retrying, oldest
+         count(*) filter (where p.attempts > 0)
+    into n, due, retrying
     from (select s.created_at, s.attempts, s.locked_until
             from public.storage_deletions s
            order by s.id
            limit cap + 1) p;
+  -- The oldest due one on its own, as for parses (ids follow creation).
+  select s.created_at into oldest
+    from public.storage_deletions s
+   where coalesce(s.locked_until, '-infinity'::timestamptz) < now()
+   order by s.id
+   limit 1;
   result := result || jsonb_build_object('storageDeletions', jsonb_build_object(
     'waiting', least(n, cap), 'due', least(due, cap), 'retrying', least(retrying, cap),
     'capped', n > cap, 'oldestDueAt', oldest));
@@ -1228,11 +1430,20 @@ as $$
      where r.start_time is not null
      order by r.jobid, r.runid desc
   ),
+  -- A failure's time is its start, else its end. Runs pg_cron marks failed
+  -- when the server restarts ('server restarted', from 'starting' or
+  -- 'running') may carry neither: they count as inside the window when
+  -- they were queued after a run that started inside it (runid is the
+  -- order runs were queued in, and pg_cron starts a run as it queues it),
+  -- and their failure has no time to show.
   failures as (
-    select distinct on (r.jobid) r.jobid, r.start_time, r.return_message
+    select distinct on (r.jobid) r.jobid, coalesce(r.start_time, r.end_time) as at, r.return_message
       from recent r
      where r.status = 'failed'
      order by r.jobid, r.runid desc
+  ),
+  window_start as (
+    select min(r.runid) as runid from recent r where r.start_time > now() - interval '24 hours'
   ),
   -- Whether runs older than the window exist while the window starts
   -- inside the last 24 hours.
@@ -1246,7 +1457,11 @@ as $$
   counts as (
     select r.jobid,
            count(*) filter (where r.start_time > now() - interval '24 hours') as runs,
-           count(*) filter (where r.status = 'failed' and r.start_time > now() - interval '24 hours') as failed
+           count(*) filter (
+             where r.status = 'failed'
+               and (coalesce(r.start_time, r.end_time) > now() - interval '24 hours'
+                    or (r.start_time is null and r.end_time is null
+                        and r.runid > (select w.runid from window_start w)))) as failed
       from recent r
      group by r.jobid
   )
@@ -1254,7 +1469,7 @@ as $$
          coalesce(l.start_time, o.start_time), coalesce(l.end_time, o.end_time),
          coalesce(l.status, o.status), left(coalesce(l.return_message, o.return_message), 300),
          coalesce(c.runs, 0), coalesce(c.failed, 0),
-         f.start_time, left(f.return_message, 300), b.partial
+         f.at, left(f.return_message, 300), b.partial
     from cron.job j
     cross join bounds b
     left join latest l on l.jobid = j.jobid

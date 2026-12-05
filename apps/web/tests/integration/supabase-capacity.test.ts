@@ -137,7 +137,7 @@ async function userRow(userId: string) {
   const { data, error } = await admin
     .from("users")
     .select(
-      "requests_used, block_requests, credit_requests, overage_active, overage_max, overage_used, overage_total, overage_reported, overage_reporting_since"
+      "requests_used, block_requests, credit_requests, overage_active, overage_max, overage_used, overage_total, overage_reported, overage_reporting_since, overage_report_lease"
     )
     .eq("id", userId)
     .single();
@@ -481,11 +481,14 @@ describe("overage reports", () => {
         polar_customer_id: `cus_capacity_${userId}`,
         from_total: 3,
         to_total: 7,
+        // Names the claim (migration 00118): only its holder sets a refused range aside.
+        lease: expect.any(String),
       },
     ]);
     // The first claim of a range is stamped (migration 00118), for the health page.
-    const stamped = (await userRow(userId)).overage_reporting_since;
-    expect(stamped).not.toBeNull();
+    const claimed = await userRow(userId);
+    expect(claimed.overage_reporting_since).not.toBeNull();
+    expect(mine[0].lease).toBe(claimed.overage_report_lease);
 
     // Leased: a second poll does not hand it out again.
     const { data: second } = await admin.rpc("claim_overage_reports", {

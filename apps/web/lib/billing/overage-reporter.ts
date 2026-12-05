@@ -19,6 +19,8 @@ export interface OverageReport {
   polar_customer_id: string;
   from_total: number;
   to_total: number;
+  /** The claim's lease, which names it (migration 00118). */
+  lease?: string | null;
 }
 
 /** Request overage, or parsed-page overage (migration 00070): the same loop, its own counters and meter. */
@@ -106,11 +108,13 @@ export async function reportOverage(
         // Refused for good (the customer is gone from Polar, say): resending
         // would fail every lease forever, so the range is set aside, and the
         // case recorded for a person in the same transaction (migration
-        // 00118). Not set aside (an error, or another reporter whose lease
-        // outlived this one confirmed it): the next lease decides again.
-        if (isPermanentRefusal(ingestError)) {
+        // 00118), only while this claim still holds the range (its lease):
+        // once the lease ran out another reporter may have claimed and sent
+        // the same range. Not set aside (an error, or the range is another
+        // claim's now): the next lease decides again.
+        if (isPermanentRefusal(ingestError) && report.lease) {
           const { data: setAside, error: setAsideError } = await admin.rpc(
-            "set_aside_overage_report" as never,
+            "set_aside_overage_report",
             {
               p_resource: resource,
               p_account_kind: report.account_kind,
@@ -118,7 +122,8 @@ export async function reportOverage(
               p_to_total: report.to_total,
               p_amount: report.to_total - report.from_total,
               p_event_id: overageEvent(report, resource).external_id,
-            } as never
+              p_lease: report.lease,
+            }
           );
           if (!setAsideError && setAside === true) {
             announceSystemEvent({

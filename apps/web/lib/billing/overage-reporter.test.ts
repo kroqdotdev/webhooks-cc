@@ -26,6 +26,7 @@ const alice: OverageReport = {
   polar_customer_id: "cus_a",
   from_total: 10,
   to_total: 25,
+  lease: "2026-12-05T19:02:00.123456+00:00",
 };
 const acme: OverageReport = {
   account_kind: "team",
@@ -33,6 +34,7 @@ const acme: OverageReport = {
   polar_customer_id: "cus_b",
   from_total: 0,
   to_total: 4,
+  lease: "2026-12-05T19:02:00.654321+00:00",
 };
 
 function claims(rows: OverageReport[]) {
@@ -103,6 +105,8 @@ describe("reportOverage", () => {
       p_to_total: 25,
       p_amount: 15,
       p_event_id: "overage:user:user_a:10-25",
+      // Only the claim that still holds the range sets it aside.
+      p_lease: "2026-12-05T19:02:00.123456+00:00",
     });
     expect(mockFns.rpc).not.toHaveBeenCalledWith("complete_overage_report", expect.anything());
     expect(mockFns.reportError).toHaveBeenCalled();
@@ -152,6 +156,16 @@ describe("reportOverage", () => {
       expect.objectContaining({ accountId: "user_a" })
     );
     expect(mockFns.announce).not.toHaveBeenCalled();
+  });
+
+  it("never sets a range aside without the lease that names its claim", async () => {
+    claims([{ ...alice, lease: null }]);
+    mockFns.ingest
+      .mockRejectedValueOnce(Object.assign(new Error("unprocessable"), { statusCode: 422 }))
+      .mockRejectedValueOnce(Object.assign(new Error("unprocessable"), { statusCode: 422 }));
+
+    await expect(reportOverage()).resolves.toEqual({ sent: 0, failed: 1 });
+    expect(mockFns.rpc).not.toHaveBeenCalledWith("set_aside_overage_report", expect.anything());
   });
 
   it.each([401, 403])("keeps a range for a retry when Polar answers %i", async (statusCode) => {

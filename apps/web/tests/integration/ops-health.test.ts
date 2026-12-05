@@ -57,6 +57,9 @@ let settledCheckoutId: string | null = null;
 let domainId: string | null = null;
 let mismatchCheckoutId: string | null = null;
 const dupKey = () => `dup:${customerId}:${subscription}:not_a_twin`;
+/** A mismatched link's case: the link and the session that paid it. */
+const mismatchKey = (link: string | null, paidBy = "unknown") =>
+  `checkout:mismatch:${link}:${paidBy}`;
 
 async function createUser(label: string) {
   const email = `test-ops-health-${label}-${ts}@webhooks-test.local`;
@@ -70,12 +73,35 @@ async function createUser(label: string) {
   return { id: data.user!.id, email };
 }
 
+/** When an item last happened as the list answers it (its `at`), or null when it is not listed. */
+async function seenOf(key: string): Promise<string | null> {
+  const { data, error } = await admin.rpc(
+    "ops_billing_exception_cases" as never,
+    { p_handled: null, p_limit: 1, p_key: key } as never
+  );
+  if (error) throw error;
+  return ((data ?? []) as { last_at: string }[])[0]?.last_at ?? null;
+}
+
 async function call(
   route: keyof typeof routes,
   method: keyof Route,
-  opts: { query?: string; body?: unknown; staff?: string | null } = {}
+  opts: { query?: string; body?: unknown; staff?: string | null; autoSeen?: boolean } = {}
 ) {
   const staff = opts.staff === undefined ? staffId : opts.staff;
+  // A note is sent with the time the page showed, as the page sends it.
+  if (
+    route === "handled" &&
+    method === "POST" &&
+    opts.autoSeen !== false &&
+    opts.body &&
+    typeof opts.body === "object" &&
+    !("seen" in opts.body) &&
+    typeof (opts.body as { key?: unknown }).key === "string"
+  ) {
+    const seen = await seenOf((opts.body as { key: string }).key);
+    opts = { ...opts, body: { ...opts.body, seen: seen ?? new Date().toISOString() } };
+  }
   const res = await routes[route][method]!(
     new Request(`http://localhost/api/ops/x${opts.query ?? ""}`, {
       method,
@@ -198,7 +224,12 @@ describe("the health functions", () => {
           p_to_total: 1,
           p_amount: 1,
           p_event_id: "x",
+          p_lease: new Date().toISOString(),
         },
+      ],
+      [
+        "ops_mark_billing_exception_handled",
+        { p_key: "x:y", p_note: "x", p_staff: customerId, p_seen: new Date().toISOString() },
       ],
       [
         "record_billing_exception",
@@ -218,14 +249,16 @@ describe("the health functions", () => {
     for (const client of [anon, signedIn]) {
       for (const [fn, args] of calls) {
         const { error } = await client.rpc(fn, args);
-        expect(error, fn).not.toBeNull();
+        // Permission denied, which only a function that exists answers (a
+        // missing one is PGRST202), with these exact arguments.
+        expect(error?.code, fn).toBe("42501");
       }
       for (const table of ["ops_exceptions_handled", "billing_exceptions"]) {
         const { data } = await client.from(table).select("item_key").limit(1);
         expect(data ?? [], table).toEqual([]);
       }
     }
-    // The service role reaches them, so a missing function cannot pass the above.
+    // The service role reaches them.
     const { error } = await admin.rpc("ops_billing_exception_open_count" as never);
     expect(error).toBeNull();
   });
@@ -349,6 +382,8 @@ describe("the health functions", () => {
     const total = Number((before as { overage_total: number }).overage_total);
     const reported = Number((before as { overage_reported: number }).overage_reported);
     const eventId = `overage:user:${customerId}:${reported}-${reported + 7}`;
+    // The lease a claim answers names it: microseconds included.
+    const lease = "2099-01-01T00:00:00.123456+00:00";
     const args = {
       p_resource: "requests",
       p_account_kind: "user",
@@ -356,6 +391,7 @@ describe("the health functions", () => {
       p_to_total: reported + 7,
       p_amount: 7,
       p_event_id: eventId,
+      p_lease: lease,
     };
     try {
       await admin
@@ -363,10 +399,17 @@ describe("the health functions", () => {
         .update({
           overage_total: reported + 7,
           overage_reporting_to: reported + 7,
-          overage_report_lease: new Date(Date.now() + 90_000).toISOString(),
+          overage_report_lease: lease,
         } as never)
         .eq("id", customerId)
         .throwOnError();
+      // Another claim holds the range now (this one's lease ran out and the
+      // same range was claimed again): its refusal sets nothing aside.
+      const stale = await admin.rpc(
+        "set_aside_overage_report" as never,
+        { ...args, p_lease: "2099-01-01T00:00:00.123455+00:00" } as never
+      );
+      expect(stale).toMatchObject({ data: false, error: null });
       const first = await admin.rpc("set_aside_overage_report" as never, args as never);
       expect(first).toMatchObject({ data: true, error: null });
       const { data: after } = await admin
@@ -466,6 +509,20 @@ describe("billing exceptions", () => {
     expect(
       (await call("handled", "POST", { staff: null, body: { key: dupKey(), note: "x" } })).status
     ).toBe(404);
+    // Without when the page showed it, or with something that is not a time:
+    // a save could cover a repeat nobody read.
+    for (const seen of [undefined, "invalid", "2026-12-05"]) {
+      const refused = await call("handled", "POST", {
+        autoSeen: false,
+        body: { key: dupKey(), note: "x", ...(seen === undefined ? {} : { seen }) },
+      });
+      expect(refused.status, String(seen)).toBe(400);
+    }
+    const { count } = await admin
+      .from("ops_exceptions_handled")
+      .select("item_key", { count: "exact", head: true })
+      .eq("item_key", dupKey());
+    expect(count).toBe(0);
   });
 
   it("move to handled with the note, audited without it", async () => {
@@ -544,6 +601,30 @@ describe("billing exceptions", () => {
     expect(reopened).toBeDefined();
     expect(reopened!.key).not.toBe(item!.key);
     expect(reopened!.handled).toBeNull();
+
+    // Released (another account proved the domain): that account's doing,
+    // not a case. Verified again later and then lapsed: a case again.
+    const released = new Date(Date.now() - 3_600_000).toISOString();
+    await admin
+      .from("inbound_domains")
+      .update({ status: "lapsed", failed_checks: 3, released_at: released } as never)
+      .eq("id", domainId)
+      .throwOnError();
+    expect(
+      items((await call("billing", "GET")).body).some((i) =>
+        i.key.startsWith(`domain:${domainId}:lapsed:`)
+      )
+    ).toBe(false);
+    await admin
+      .from("inbound_domains")
+      .update({ verified_at: new Date().toISOString() } as never)
+      .eq("id", domainId)
+      .throwOnError();
+    expect(
+      items((await call("billing", "GET")).body).some((i) =>
+        i.key.startsWith(`domain:${domainId}:lapsed:`)
+      )
+    ).toBe(true);
   });
 
   it("count a redelivered attention event once and keep it handled", async () => {
@@ -624,8 +705,11 @@ describe("billing exceptions", () => {
       .eq("item_key", key)
       .single()
       .throwOnError();
+    // The note's time to the microsecond, as the database keeps it.
+    const handledAt = (mark as { handled_at: string }).handled_at;
+    const micros = (/\.\d{3}(\d{0,3})/.exec(handledAt)?.[1] ?? "").padEnd(3, "0");
     const at = (offset: number) =>
-      new Date(Date.parse((mark as { handled_at: string }).handled_at) + offset).toISOString();
+      new Date(Date.parse(handledAt) + offset).toISOString().replace("Z", `${micros}Z`);
     const seed = (offset: number) =>
       admin
         .from("audit_events")
@@ -821,6 +905,7 @@ describe("billing exceptions", () => {
         status: "paid",
         paid_at: new Date().toISOString(),
         mismatch: "replaced",
+        paid_checkout_id: "cs_itest_a",
         bought: { product: "prod_itest", seats: null, units: null, amount: 900, currency: "usd" },
       } as never)
       .eq("id", mismatchCheckoutId)
@@ -829,14 +914,86 @@ describe("billing exceptions", () => {
     const read = async () => items((await call("billing", "GET")).body) as Kept[];
     const paid = await read();
     expect(paid.some((i) => i.key === `checkout:unsettled:${mismatchCheckoutId}`)).toBe(false);
-    expect(paid.some((i) => i.key === `checkout:mismatch:${mismatchCheckoutId}`)).toBe(true);
+    expect(paid.some((i) => i.key === mismatchKey(mismatchCheckoutId, "cs_itest_a"))).toBe(true);
     await admin.from("billing_checkouts").delete().eq("id", mismatchCheckoutId).throwOnError();
-    const kept = (await read()).find((i) => i.key === `checkout:mismatch:${mismatchCheckoutId}`);
+    const kept = (await read()).find(
+      (i) => i.key === mismatchKey(mismatchCheckoutId, "cs_itest_a")
+    );
     expect(kept?.facts).toEqual([
       { label: "Link asked for", value: "The Pro plan, billed monthly." },
+      { label: "Product bought", value: "prod_itest" },
       { label: "Bought", value: "$9.00 before tax" },
       { label: "Link", value: mismatchCheckoutId },
     ]);
+  });
+
+  it("open a new case when an undone link is paid again through another session", async () => {
+    const { data, error } = await admin
+      .from("billing_checkouts")
+      .insert({
+        created_by: customerId,
+        user_id: customerId,
+        kind: "plan",
+        item: { kind: "plan", plan: "pro", interval: "month" },
+        url: "https://checkout.example.test/itest-repaid",
+        status: "paid",
+        paid_at: new Date().toISOString(),
+        mismatch: "replaced",
+        paid_checkout_id: "cs_itest_first",
+        expires_at: new Date(Date.now() + 60 * 60_000).toISOString(),
+        bought: { product: "prod_itest", seats: null, units: null, amount: 900, currency: "usd" },
+      } as never)
+      .select("id")
+      .single();
+    if (error) throw error;
+    const link = (data as { id: string }).id;
+    try {
+      const first = mismatchKey(link, "cs_itest_first");
+      const second = mismatchKey(link, "cs_itest_second");
+      expect(
+        (await call("handled", "POST", { body: { key: first, note: "Checked with them." } })).status
+      ).toBe(200);
+      // The first purchase undone as a duplicate: its case settles.
+      await admin
+        .from("billing_checkouts")
+        .update({ status: "superseded" } as never)
+        .eq("id", link)
+        .throwOnError();
+      expect(await seenOf(first)).toBeNull();
+      // Paid again through another of its sessions, also replaced: a new
+      // payment, open whatever was noted on the first.
+      await admin
+        .from("billing_checkouts")
+        .update({
+          status: "paid",
+          paid_at: new Date().toISOString(),
+          paid_checkout_id: "cs_itest_second",
+          polar_checkout_id: "cs_itest_second",
+        } as never)
+        .eq("id", link)
+        .throwOnError();
+      const open = items((await call("billing", "GET")).body);
+      expect(open.some((i) => i.key === second)).toBe(true);
+      expect(open.some((i) => i.key === first)).toBe(false);
+      // The same payment recorded again (what it bought filled in) keeps
+      // its case and a note on it.
+      expect(
+        (await call("handled", "POST", { body: { key: second, note: "Refunded the gap." } })).status
+      ).toBe(200);
+      await admin
+        .from("billing_checkouts")
+        .update({
+          bought: { product: "prod_itest", seats: null, units: 1, amount: 900, currency: "usd" },
+        } as never)
+        .eq("id", link)
+        .throwOnError();
+      const handled = items((await call("billing", "GET", { query: "?view=handled" })).body);
+      expect(handled.find((i) => i.key === second)?.handled?.note).toBe("Refunded the gap.");
+    } finally {
+      await admin.from("billing_checkouts").delete().eq("id", link);
+      await admin.from("ops_exceptions_handled").delete().like("item_key", `%${link}%`);
+      await admin.from("billing_exceptions").delete().eq("target_id", link);
+    }
   });
 
   it("flag a paid link as bought differently exactly when boughtMatches() says false", async () => {
@@ -879,7 +1036,7 @@ describe("billing exceptions", () => {
         .select("item_key, settled_at")
         .in(
           "item_key",
-          ids.map((id) => `checkout:mismatch:${id}`)
+          ids.map((id) => mismatchKey(id))
         )
         .throwOnError();
       const flagged = new Set((rows as { item_key: string }[]).map((r) => r.item_key));
@@ -913,7 +1070,7 @@ describe("billing exceptions", () => {
             },
             bought
           ) === false;
-        expect([i, flagged.has(`checkout:mismatch:${ids[i]}`)]).toEqual([i, want]);
+        expect([i, flagged.has(mismatchKey(ids[i]))]).toEqual([i, want]);
       }
 
       // A link superseded later (its purchase undone as a duplicate) is no
@@ -926,7 +1083,7 @@ describe("billing exceptions", () => {
       const { data: settled } = await admin
         .from("billing_exceptions")
         .select("settled_at")
-        .eq("item_key", `checkout:mismatch:${ids[1]}`)
+        .eq("item_key", mismatchKey(ids[1]))
         .single()
         .throwOnError();
       expect((settled as { settled_at: string | null }).settled_at).not.toBeNull();
@@ -938,7 +1095,7 @@ describe("billing exceptions", () => {
           .delete()
           .in(
             "item_key",
-            ids.map((id) => `checkout:mismatch:${id}`)
+            ids.map((id) => mismatchKey(id))
           );
       }
     }
@@ -982,10 +1139,45 @@ describe("billing exceptions", () => {
       (i) => i.key === dupKey()
     );
     expect(still?.handled).toBeNull();
+    // Older by one microsecond, inside the same millisecond: compared as the
+    // database keeps it, so still refused.
+    const micro = shown!.at.replace(/\.(\d+)/, (_, digits: string) => {
+      const us = Number(digits.padEnd(6, "0").slice(0, 6));
+      return `.${String(us - 1).padStart(6, "0")}`;
+    });
+    expect(micro).not.toBe(shown!.at);
+    const refusedMicro = await call("handled", "POST", {
+      body: { key: dupKey(), note: "Seen an older copy.", seen: micro },
+    });
+    expect(refusedMicro.status).toBe(409);
     const saved = await call("handled", "POST", {
       body: { key: dupKey(), note: "Seen the latest.", seen: shown!.at },
     });
     expect(saved.status).toBe(200);
+    expect(
+      (await call("handled", "DELETE", { query: `?key=${encodeURIComponent(dupKey())}` })).status
+    ).toBe(200);
+  });
+
+  it("open again for a repeat that began before the note but was folded in after it", async () => {
+    const saved = await call("handled", "POST", {
+      body: { key: dupKey(), note: "Revoked it." },
+    });
+    expect(saved.status).toBe(200);
+    const { data: mark } = await admin
+      .from("ops_exceptions_handled")
+      .select("handled_at")
+      .eq("item_key", dupKey())
+      .single()
+      .throwOnError();
+    // An event whose transaction started before the note was saved, and
+    // that waited for the note's lock: it is dated when it is folded in.
+    await seedDuplicate(
+      new Date(Date.parse((mark as { handled_at: string }).handled_at) - 10_000).toISOString()
+    );
+    const open = items((await call("billing", "GET")).body).find((i) => i.key === dupKey());
+    expect(open?.handled).toBeNull();
+    expect(open?.earlier?.note).toBe("Revoked it.");
     expect(
       (await call("handled", "DELETE", { query: `?key=${encodeURIComponent(dupKey())}` })).status
     ).toBe(200);

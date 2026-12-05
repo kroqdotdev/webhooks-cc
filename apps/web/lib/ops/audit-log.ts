@@ -162,7 +162,12 @@ export interface AuditPage {
   next: string | null;
   /** The account filter did not match an account. */
   unknownAccount?: boolean;
+  /** The account filter matched more accounts than are searched: events of the first ACCOUNT_LIMIT only. */
+  accountsCapped?: boolean;
 }
+
+/** How many accounts an email filter searches events for. */
+export const ACCOUNT_LIMIT = 100;
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -203,34 +208,36 @@ function isCalendarDay(value: string): boolean {
   return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
-function nextDay(day: string): string {
-  const date = new Date(`${day}T00:00:00Z`);
-  date.setUTCDate(date.getUTCDate() + 1);
-  return date.toISOString().slice(0, 10);
-}
+/** Rows read when matching an email, before the exact match is kept. */
+const EMAIL_CANDIDATES = 1000;
 
 /**
  * The accounts an id or email names. An email matches in any letter case
  * (users.email keeps the case it was signed up with), literally: `%` and `_`
- * are not wildcards. Two accounts can differ only by case, so all are
- * returned.
+ * are not wildcards. Two accounts can differ only by case, so all of them
+ * are returned, up to ACCOUNT_LIMIT, and `capped` says when there were more.
  */
-async function resolveAccounts(value: string): Promise<string[]> {
+async function resolveAccounts(value: string): Promise<{ ids: string[]; capped: boolean }> {
   const trimmed = value.trim();
-  if (isUuid(trimmed)) return [trimmed];
-  const users = createAdminClient().from("users").select("id");
-  // PostgREST reads `*` in a like pattern as `%`, with no escape for it: an
-  // address with one is matched exactly.
-  const { data, error } = await (
-    trimmed.includes("*")
-      ? users.eq("email", trimmed)
-      : users.ilike(
-          "email",
-          trimmed.replace(/[\\%_]/g, (char) => `\\${char}`)
-        )
-  ).limit(20);
+  if (isUuid(trimmed)) return { ids: [trimmed], capped: false };
+  // PostgREST reads `*` in a like pattern as `%`, with no escape for it, so
+  // an address with one matches more here, and only the rows equal to it in
+  // any case are kept below.
+  const { data, error } = await createAdminClient()
+    .from("users")
+    .select("id, email")
+    .ilike(
+      "email",
+      trimmed.replace(/[\\%_]/g, (char) => `\\${char}`)
+    )
+    .limit(EMAIL_CANDIDATES);
   if (error) throw error;
-  return (data ?? []).map((row) => row.id);
+  const wanted = trimmed.toLowerCase();
+  const exact = (data ?? []).filter((row) => row.email?.toLowerCase() === wanted);
+  return {
+    ids: exact.slice(0, ACCOUNT_LIMIT).map((row) => row.id),
+    capped: exact.length > ACCOUNT_LIMIT || (data ?? []).length >= EMAIL_CANDIDATES,
+  };
 }
 
 interface Row {
@@ -240,6 +247,7 @@ interface Row {
   action: string;
   outcome: "ok" | "refused" | "error";
   target_user_id: string | null;
+  team_id: string | null;
   target_id: string | null;
   metadata: Record<string, unknown> | null;
 }
@@ -247,20 +255,29 @@ interface Row {
 export async function staffAuditPage(filters: AuditFilters): Promise<AuditPage> {
   const admin = createAdminClient();
   let accountIds: string[] | null = null;
+  let accountsCapped = false;
   if (filters.account?.trim()) {
-    accountIds = await resolveAccounts(filters.account);
-    if (accountIds.length === 0) return { rows: [], next: null, unknownAccount: true };
+    const resolved = await resolveAccounts(filters.account);
+    accountIds = resolved.ids;
+    accountsCapped = resolved.capped;
+    if (accountIds.length === 0) {
+      return { rows: [], next: null, unknownAccount: !accountsCapped, accountsCapped };
+    }
   }
   // The same predicate as the audit_events_ops index, so the planner uses it.
   let query = admin
     .from("audit_events")
-    .select("id, occurred_at, actor_user_id, action, outcome, target_user_id, target_id, metadata")
+    .select(
+      "id, occurred_at, actor_user_id, action, outcome, target_user_id, team_id, target_id, metadata"
+    )
     .like("action", "ops.%");
   if (filters.action) query = query.eq("action", filters.action);
   if (filters.staff) query = query.eq("actor_user_id", filters.staff);
   if (accountIds) query = query.in("target_user_id", accountIds);
   if (filters.from) query = query.gte("occurred_at", `${filters.from}T00:00:00Z`);
-  if (filters.to) query = query.lt("occurred_at", `${nextDay(filters.to)}T00:00:00Z`);
+  // The last microsecond of the day, which Postgres keeps: a bound for any
+  // valid day, 9999-12-31 included, without a next day to name.
+  if (filters.to) query = query.lte("occurred_at", `${filters.to}T23:59:59.999999Z`);
   const cursor = filters.cursor ? decodeCursor(filters.cursor) : null;
   if (cursor) {
     // The bound lets the index range-scan from the cursor; the `or` settles ties.
@@ -280,7 +297,11 @@ export async function staffAuditPage(filters: AuditFilters): Promise<AuditPage> 
   const last = page.at(-1);
   const next =
     fetched.length > AUDIT_PAGE_SIZE && last ? encodeCursor(last.occurred_at, last.id) : null;
-  return { rows: await describe(page), next };
+  return {
+    rows: await describe(page),
+    next,
+    ...(accountsCapped ? { accountsCapped: true } : {}),
+  };
 }
 
 async function describe(rows: Row[]): Promise<AuditRowView[]> {
@@ -289,7 +310,9 @@ async function describe(rows: Row[]): Promise<AuditRowView[]> {
   const ticketIds = new Set<string>();
   const reportIds = new Set<string>();
   const endpointIds = new Set<string>();
+  const teamIds = new Set<string>();
   for (const row of rows) {
+    if (row.team_id) teamIds.add(row.team_id);
     if (row.actor_user_id) userIds.add(row.actor_user_id);
     if (row.target_user_id) userIds.add(row.target_user_id);
     if (!row.target_id || !isUuid(row.target_id)) continue;
@@ -298,7 +321,7 @@ async function describe(rows: Row[]): Promise<AuditRowView[]> {
     else if (ENDPOINT_ACTIONS.has(row.action)) endpointIds.add(row.target_id);
   }
   const none = { data: [], error: null };
-  const [users, tickets, reports, endpoints] = await Promise.all([
+  const [users, tickets, reports, endpoints, teams] = await Promise.all([
     userIds.size
       ? admin
           .from("users")
@@ -323,8 +346,19 @@ async function describe(rows: Row[]): Promise<AuditRowView[]> {
           .select("id, slug")
           .in("id", [...endpointIds])
       : none,
+    teamIds.size
+      ? admin
+          .from("teams")
+          .select("id, name")
+          .in("id", [...teamIds])
+      : none,
   ]);
-  for (const result of [users, tickets, reports, endpoints]) if (result.error) throw result.error;
+  for (const result of [users, tickets, reports, endpoints, teams]) {
+    if (result.error) throw result.error;
+  }
+  const teamName = new Map(
+    ((teams.data ?? []) as { id: string; name: string }[]).map((t) => [t.id, t.name])
+  );
   const email = new Map(
     ((users.data ?? []) as { id: string; email: string }[]).map((u) => [u.id, u.email])
   );
@@ -387,6 +421,15 @@ async function describe(rows: Row[]): Promise<AuditRowView[]> {
       };
     } else if (row.action.startsWith("ops.exception_")) {
       target = { label: "Billing exception", href: "/ops/billing" };
+    } else if (row.team_id) {
+      // A team the action was on (ops.team_viewed keeps it only here).
+      const name = teamName.get(row.team_id);
+      target = name
+        ? { label: `Team ${name}`, href: `/ops/teams/${row.team_id}` }
+        : { label: "A deleted team", href: null };
+    } else if (id) {
+      // What the event names, as stored (a blocked domain, a network).
+      target = { label: id, href: null };
     }
     const meta = row.metadata ?? {};
     const detail = typeof meta.reason === "string" ? meta.reason : null;

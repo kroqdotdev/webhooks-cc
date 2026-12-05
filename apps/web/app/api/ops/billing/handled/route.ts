@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { auditUserAction } from "@/lib/audit";
 import { reportError } from "@/lib/observability";
 import {
@@ -11,12 +12,29 @@ import { authenticateStaffRequest, opsJson } from "@/lib/staff";
 
 const MAX_NOTE = 1000;
 
-async function body(request: Request): Promise<Record<string, unknown> | null> {
+/**
+ * The note request. `seen` is when the item last happened as the page showed
+ * it (its `at`, an ISO timestamp with its offset): without it a save could
+ * cover a repeat nobody read, so it is required.
+ */
+const markSchema = z.object({
+  key: z.string({ error: "Unknown item." }).regex(ITEM_KEY, "Unknown item."),
+  note: z
+    .string({ error: "Write what was done." })
+    .trim()
+    .min(1, "Write what was done.")
+    .max(MAX_NOTE, `Keep the note under ${MAX_NOTE} characters.`),
+  seen: z.iso.datetime({
+    offset: true,
+    error: "Reload the page: it did not say when the item last happened.",
+  }),
+});
+
+async function body(request: Request): Promise<unknown> {
   try {
-    const parsed = (await request.json()) as unknown;
-    return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : null;
+    return (await request.json()) as unknown;
   } catch {
-    return null;
+    return undefined;
   }
 }
 
@@ -29,16 +47,17 @@ export async function POST(request: Request) {
   const auth = await authenticateStaffRequest(request);
   if (!auth.success) return auth.response;
   const input = await body(request);
-  if (!input) return opsJson({ error: "Invalid JSON." }, { status: 400 });
-  const key = typeof input.key === "string" ? input.key : "";
-  const note = typeof input.note === "string" ? input.note.trim() : "";
-  // When the item last happened as the page showed it (its `at`).
-  const seen = typeof input.seen === "string" ? input.seen : null;
-  if (!ITEM_KEY.test(key)) return opsJson({ error: "Unknown item." }, { status: 400 });
-  if (!note) return opsJson({ error: "Write what was done." }, { status: 400 });
-  if (note.length > MAX_NOTE) {
-    return opsJson({ error: `Keep the note under ${MAX_NOTE} characters.` }, { status: 400 });
+  if (!input || typeof input !== "object") {
+    return opsJson({ error: "Invalid JSON." }, { status: 400 });
   }
+  const parsed = markSchema.safeParse(input);
+  if (!parsed.success) {
+    return opsJson(
+      { error: parsed.error.issues[0]?.message ?? "Invalid request." },
+      { status: 400 }
+    );
+  }
+  const { key, note, seen } = parsed.data;
   try {
     await markHandled(key, note, auth.userId, seen);
   } catch (error) {

@@ -89,3 +89,21 @@ export async function recordBillingAttention(input: BillingAttentionInput): Prom
     metadata: { ...details, kind: input.kind },
   });
 }
+
+/** The case could not be stored: thrown so the webhook fails and Polar delivers it again. */
+export class BillingAttentionNotRecorded extends Error {
+  constructor(kind: BillingAttentionKind) {
+    super(`The billing case ${kind} could not be recorded; the event is retried`);
+    this.name = "BillingAttentionNotRecorded";
+  }
+}
+
+/**
+ * Records the case, and throws when it was not stored. For a webhook branch
+ * that a redelivery reaches again and that has made no change it cannot
+ * repeat: failing the event there makes Polar deliver it again, so the case
+ * is written then instead of being lost (a repeat folds into its row).
+ */
+export async function requireBillingAttention(input: BillingAttentionInput): Promise<void> {
+  if (!(await recordBillingAttention(input))) throw new BillingAttentionNotRecorded(input.kind);
+}

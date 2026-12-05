@@ -93,12 +93,62 @@ test("a billing exception is marked handled with a note, then reopened", async (
   await expect(page.getByRole("listitem").filter({ hasText: customer.email })).toBeVisible();
 });
 
+test("a note written while the item happened again asks for it to be read first", async ({
+  page,
+}) => {
+  await signInStaff(page, staff, "/ops/billing");
+  const card = page.getByRole("listitem").filter({ hasText: customer.email });
+  await card.getByRole("button", { name: "Mark handled" }).click();
+  await card.getByLabel("What you did").fill("Revoked the later one in Polar.");
+  // The plan handler reports the same subscription again while the note is written.
+  const { error } = await admin.from("audit_events").insert({
+    actor_type: "polar",
+    action: "billing.duplicate_plan_reported",
+    outcome: "error",
+    target_user_id: customer.id,
+    target_id: subscriptionId,
+    metadata: { reason: "started_apart" },
+  });
+  if (error) throw new Error(`Seeding the repeat failed: ${error.message}`);
+
+  await card.getByRole("button", { name: "Mark handled" }).click();
+  await expect(card.getByText(/This happened again while you wrote/)).toBeVisible();
+  await expect(card.getByLabel("What you did")).toHaveValue("Revoked the later one in Polar.");
+  await expect(card.getByRole("button", { name: "Mark handled" })).toBeDisabled();
+
+  await card.getByRole("button", { name: "I have read it" }).click();
+  await card.getByRole("button", { name: "Mark handled" }).click();
+  await expect(page.getByText(/Marked handled: A second live plan subscription/)).toBeVisible();
+  await expect(page.getByRole("listitem").filter({ hasText: customer.email })).toHaveCount(0);
+});
+
 test("the audit log lists the staff member's actions and filters by action", async ({ page }) => {
-  await signInStaff(page, staff, "/ops/audit");
+  // Its own actions, so this test stands alone: what marking an exception
+  // handled and reopening it record (the test above makes the same pair).
+  const key = `dup:${customer.id}:${subscriptionId}:started_apart`;
+  const { error } = await admin.from("audit_events").insert(
+    (["ops.exception_handled", "ops.exception_reopened"] as const).map((action, i) => ({
+      actor_type: "user",
+      actor_user_id: staff.id,
+      action,
+      outcome: "ok",
+      target_id: key,
+      metadata: { key },
+      occurred_at: new Date(Date.now() - (2 - i) * 1000).toISOString(),
+    }))
+  );
+  if (error) throw new Error(`Seeding the staff actions failed: ${error.message}`);
+
+  // Only this staff member's actions: another's on a shared database never match.
+  await signInStaff(page, staff, `/ops/audit?staff=${staff.id}`);
   await expect(page.getByRole("heading", { name: "Staff audit log" })).toBeVisible();
   const table = page.getByRole("table");
-  await expect(table.getByText("Marked a billing exception handled").first()).toBeVisible();
-  await expect(table.getByText("Reopened a billing exception").first()).toBeVisible();
+  const rows = table.getByRole("row").filter({ hasText: staff.email });
+  await expect(
+    rows.filter({ hasText: "Marked a billing exception handled" }).first()
+  ).toBeVisible();
+  await expect(rows.filter({ hasText: "Reopened a billing exception" }).first()).toBeVisible();
+  await expect(table.getByRole("row").filter({ hasNotText: staff.email })).toHaveCount(1);
 
   await page.getByLabel("Account").fill(customer.email);
   await page.getByRole("button", { name: "Filter" }).click();
@@ -106,11 +156,13 @@ test("the audit log lists the staff member's actions and filters by action", asy
   await expect(page.getByText("No staff action matches these filters.")).toBeVisible();
 
   await page.getByRole("button", { name: "Clear" }).click();
+  await page.goto(`/ops/audit?staff=${staff.id}`);
   await page.getByLabel("Action").click();
   await page.getByRole("option", { name: "Reopened a billing exception" }).click();
   await expect(page).toHaveURL(/action=ops\.exception_reopened/);
-  await expect(table.getByText("Marked a billing exception handled")).toHaveCount(0);
-  await expect(table.getByText("Reopened a billing exception").first()).toBeVisible();
+  await expect(page).toHaveURL(/staff=/);
+  await expect(rows.filter({ hasText: "Marked a billing exception handled" })).toHaveCount(0);
+  await expect(rows.filter({ hasText: "Reopened a billing exception" }).first()).toBeVisible();
 });
 
 test("system health shows the queues, failed deliveries, jobs and checks", async ({ page }) => {

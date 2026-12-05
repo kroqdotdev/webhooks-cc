@@ -17,7 +17,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import type { BillingException, BillingExceptionList } from "@/lib/ops/billing-exceptions";
-import { apiFetch, shortDateTime, timeAgo } from "@/lib/support/client";
+import { ApiError, apiFetch, shortDateTime, timeAgo } from "@/lib/support/client";
 import { cn } from "@/lib/utils";
 import { useOps } from "./ops-shell";
 
@@ -191,6 +191,10 @@ export function OpsBillingExceptions() {
                   void loadShown.current();
                 }}
                 onError={setError}
+                onStale={() => {
+                  setError(null);
+                  void loadShown.current();
+                }}
               />
             ))}
           </ul>
@@ -205,27 +209,49 @@ function ExceptionCard({
   token,
   onChanged,
   onError,
+  onStale,
 }: {
   item: BillingException;
   token: string | null;
   onChanged: (message: string) => void;
   onError: (message: string) => void;
+  /** The item happened again since it was read: reload it into this card. */
+  onStale: () => void;
 }) {
   const [writing, setWriting] = useState(false);
   const [note, setNote] = useState(item.handled?.note ?? "");
+  // When the item last happened as the person read it when they began the
+  // note. A reload while they write (after saving another card, say) can
+  // bring a repeat into this card; the note is still saved against what
+  // they read, so the server refuses it until they confirm the new state.
+  const [seen, setSeen] = useState(item.at);
   const [busy, setBusy] = useState(false);
   const noteId = `note-${item.key}`;
+  const moved = writing && seen !== item.at;
+
+  const begin = () => {
+    // The note as it is now: another staff member may have changed it.
+    setNote(item.handled?.note ?? "");
+    setSeen(item.at);
+    setWriting(true);
+  };
 
   const save = async () => {
     setBusy(true);
     try {
       await apiFetch(token, "/api/ops/billing/handled", {
         method: "POST",
-        json: { key: item.key, note: note.trim(), seen: item.at },
+        json: { key: item.key, note: note.trim(), seen },
       });
       setWriting(false);
       onChanged(item.handled ? "Note updated." : `Marked handled: ${item.title}.`);
     } catch (saveError) {
+      if (saveError instanceof ApiError && saveError.status === 409) {
+        // The editor stays open with the note; the reload brings the repeat
+        // into this card, which then asks for it to be read first.
+        onStale();
+        return;
+      }
       onError(saveError instanceof Error ? saveError.message : "The note could not be saved.");
     } finally {
       setBusy(false);
@@ -349,8 +375,23 @@ function ExceptionCard({
           <p id={`${noteId}-hint`} className="text-xs text-muted-foreground">
             Kept with the item for staff, never sent to the account. The item leaves the open list.
           </p>
+          {moved && (
+            <div
+              role="status"
+              className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-dashed px-3 py-2 text-sm"
+            >
+              <p className="max-w-[60ch]">
+                This happened again while you wrote ({timeAgo(item.at)}
+                {item.occurrences > 1 ? `, recorded ${item.occurrences} times` : ""}). Read it
+                above, then confirm your note still covers it.
+              </p>
+              <Button type="button" size="sm" variant="outline" onClick={() => setSeen(item.at)}>
+                I have read it
+              </Button>
+            </div>
+          )}
           <div className="flex gap-2">
-            <Button type="submit" size="sm" disabled={busy || note.trim().length === 0}>
+            <Button type="submit" size="sm" disabled={busy || moved || note.trim().length === 0}>
               {busy ? "Saving..." : item.handled ? "Save note" : "Mark handled"}
             </Button>
             <Button
@@ -369,15 +410,7 @@ function ExceptionCard({
         </form>
       ) : (
         <div className="flex flex-wrap gap-2">
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => {
-              // The note as it is now: another staff member may have changed it.
-              setNote(item.handled?.note ?? "");
-              setWriting(true);
-            }}
-          >
+          <Button size="sm" variant="outline" onClick={begin}>
             {item.handled ? "Edit note" : "Mark handled"}
           </Button>
           {item.handled && (
