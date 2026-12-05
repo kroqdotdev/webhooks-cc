@@ -595,12 +595,24 @@ describe("parsed-page add-ons", () => {
       (row) => row.account_id === userId
     );
     expect(mine).toMatchObject({ from_total: 0, to_total: 30 });
+    const since = async () =>
+      (
+        await admin
+          .from("users")
+          .select("page_overage_reporting_since")
+          .eq("id", userId)
+          .single()
+          .throwOnError()
+      ).data?.page_overage_reporting_since ?? null;
+    // The first claim of a range is stamped (migration 00118), for the health page.
+    expect(await since()).not.toBeNull();
     await admin.rpc("complete_page_overage_report", {
       p_account_kind: "user",
       p_account_id: userId,
       p_to_total: 30,
     });
     expect((await user(userId)).page_overage_reported).toBe(30);
+    expect(await since()).toBeNull();
   });
 });
 

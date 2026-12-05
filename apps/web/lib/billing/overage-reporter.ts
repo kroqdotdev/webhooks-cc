@@ -6,6 +6,7 @@ import {
   loggablePolarError,
 } from "@/lib/polar";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { announceSystemEvent } from "@/lib/audit";
 import { reportError } from "@/lib/observability";
 
 const POLL_INTERVAL_MS = 30_000;
@@ -18,6 +19,8 @@ export interface OverageReport {
   polar_customer_id: string;
   from_total: number;
   to_total: number;
+  /** The claim's lease, which names it (migration 00118). */
+  lease?: string | null;
 }
 
 /** Request overage, or parsed-page overage (migration 00070): the same loop, its own counters and meter. */
@@ -103,14 +106,45 @@ export async function reportOverage(
           accountId: report.account_id,
         });
         // Refused for good (the customer is gone from Polar, say): resending
-        // would fail every lease forever, so the range is set aside. The
-        // error above is the record for a person.
-        if (isPermanentRefusal(ingestError)) {
-          await admin.rpc(source.complete, {
-            p_account_kind: report.account_kind,
-            p_account_id: report.account_id,
-            p_to_total: report.to_total,
-          });
+        // would fail every lease forever, so the range is set aside, and the
+        // case recorded for a person in the same transaction (migration
+        // 00118), only while this claim still holds the range (its lease):
+        // once the lease ran out another reporter may have claimed and sent
+        // the same range. Not set aside (an error, or the range is another
+        // claim's now): the next lease decides again.
+        if (isPermanentRefusal(ingestError) && report.lease) {
+          const { data: setAside, error: setAsideError } = await admin.rpc(
+            "set_aside_overage_report",
+            {
+              p_resource: resource,
+              p_account_kind: report.account_kind,
+              p_account_id: report.account_id,
+              p_to_total: report.to_total,
+              p_amount: report.to_total - report.from_total,
+              p_event_id: overageEvent(report, resource).external_id,
+              p_lease: report.lease,
+            }
+          );
+          if (!setAsideError && setAside === true) {
+            announceSystemEvent({
+              action: "billing.attention_needed",
+              outcome: "error",
+              userId: report.account_kind === "user" ? report.account_id : null,
+              teamId: report.account_kind === "team" ? report.account_id : null,
+              targetId: overageEvent(report, resource).external_id,
+              metadata: {
+                kind: "overage_refused",
+                resource,
+                amount: report.to_total - report.from_total,
+              },
+            });
+          }
+          if (setAsideError) {
+            reportError("[overage] refused range not set aside", setAsideError.message, {
+              accountKind: report.account_kind,
+              accountId: report.account_id,
+            });
+          }
         }
       }
     }

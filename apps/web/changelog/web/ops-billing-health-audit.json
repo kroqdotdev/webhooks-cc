@@ -1,0 +1,11 @@
+{
+  "title": "Billing exceptions, system health and a staff audit log in the operations center",
+  "items": [
+    "Billing exceptions list what billing left for a person, such as a second live plan subscription, an adopted plan, a billing change whose outcome is unknown, a paid checkout link that bought something else, an inbound domain that is lapsing or lapsed, or an overage report Polar refused, each with what happened, what to do and links to the account and to Polar",
+    "Staff mark an exception handled with a note, which empties the open list; a case that happens again opens again and shows the earlier note",
+    "System health shows how much each background queue holds and how old its oldest item is, failed deliveries by hour over the last day, every database job with its last run and recent failures, and which status page checks are on, with rows turning amber or red past their thresholds",
+    "A staff audit log lists every action taken from the operations center, newest first, filtered by staff member, action, account and dates",
+    "The overview opens with what needs attention: open billing exceptions, open endpoint reports and what system health flags",
+    "The database prunes its scheduled job history to 14 days"
+  ]
+}

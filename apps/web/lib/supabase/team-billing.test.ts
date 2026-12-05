@@ -6,7 +6,8 @@ const mockFns = vi.hoisted(() => ({
   recordRefund: vi.fn(),
   detachCheckoutLinks: vi.fn(),
   supersedeCheckoutLinks: vi.fn(),
-  auditSystemEvent: vi.fn(),
+  // Stored: recordBillingAttention() answers true unless a test says otherwise.
+  auditSystemEvent: vi.fn(async () => true),
 }));
 
 // The customer the event names, which a link named by its metadata must have.
@@ -2753,6 +2754,40 @@ describe("subscription event guards", () => {
       subscriptionEvent("sub_1", { product_id: "prod_unknown" })
     );
 
+    expect(teamsUpdates()[0].payload).toMatchObject({
+      business: true,
+      billing_interval: "year",
+    });
+  });
+
+  test("an unknown product whose case was not stored applies the event, then fails it for a redelivery", async () => {
+    mockFns.auditSystemEvent.mockResolvedValueOnce(false);
+    mockFns.createAdminClient.mockReturnValue(
+      createFakeAdmin({
+        "teams:select": [
+          {
+            data: {
+              polar_subscription_id: "sub_1",
+              subscription_status: "active",
+              seats: 3,
+              period_start: "2026-08-01T00:00:00.000Z",
+              business: true,
+              billing_interval: "year",
+            },
+          },
+        ],
+        "teams:update": [{ data: [{ id: "team_1" }] }, {}],
+      })
+    );
+
+    await expect(
+      applyTeamPolarWebhookEvent(
+        "subscription.updated",
+        "team_1",
+        subscriptionEvent("sub_1", { product_id: "prod_unknown" })
+      )
+    ).rejects.toThrow("team_product_not_a_plan");
+    // The team's state was still applied, on the plan it had.
     expect(teamsUpdates()[0].payload).toMatchObject({
       business: true,
       billing_interval: "year",

@@ -23,12 +23,18 @@ const mockFns = vi.hoisted(() => ({
   checkoutLinkOverageMax: vi.fn(),
   supersedeCheckoutLinks: vi.fn(),
   markCheckoutLinkMismatch: vi.fn(),
+  // Stored unless a test says otherwise.
+  auditSystemEvent: vi.fn(async () => true),
 }));
 
 // The customer the event names, which a link named by its metadata must have.
 const CUSTOMER_OF_EVENT = null;
 
 vi.mock("@/lib/billing/refunds", () => ({ recordRefund: mockFns.recordRefund }));
+vi.mock("@/lib/audit", async (original) => ({
+  ...(await original<typeof import("@/lib/audit")>()),
+  auditSystemEvent: mockFns.auditSystemEvent,
+}));
 vi.mock("@/lib/billing/checkout-link-rows", () => ({
   checkoutLinkOverageMax: mockFns.checkoutLinkOverageMax,
   supersedeCheckoutLinks: mockFns.supersedeCheckoutLinks,
@@ -862,6 +868,59 @@ describe("applyCapacityWebhookEvent: subscriptions nobody should keep paying for
     );
   });
 
+  it("records a paid order without units for a person, and fails the event when the case was not stored", async () => {
+    await applyCapacityWebhookEvent(
+      "order.paid",
+      USER,
+      { resource: "requests", kind: "one_time" },
+      { id: "order_no_units", total_amount: 300 }
+    );
+    expect(mockFns.auditSystemEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "billing.attention_needed",
+        targetId: "order_no_units",
+        metadata: { resource: "requests", kind: "order_without_units" },
+      })
+    );
+    expect(mockFns.rpc).not.toHaveBeenCalled();
+
+    // Nothing was granted, so a redelivery comes back to record it.
+    mockFns.auditSystemEvent.mockResolvedValueOnce(false);
+    await expect(
+      applyCapacityWebhookEvent(
+        "order.paid",
+        USER,
+        { resource: "requests", kind: "one_time" },
+        { id: "order_no_units", total_amount: 300 }
+      )
+    ).rejects.toThrow("order_without_units");
+    expect(mockFns.rpc).not.toHaveBeenCalled();
+  });
+
+  it("fails a subscription event on another account until its case is stored", async () => {
+    mockFns.subscriptionsGet.mockResolvedValue({ id: "sub_other", status: "active", units: 2 });
+    mockFns.rpc.mockResolvedValueOnce({ data: { status: "mismatch" }, error: null });
+    mockFns.auditSystemEvent.mockResolvedValueOnce(false);
+
+    await expect(
+      applyCapacityWebhookEvent(
+        "subscription.updated",
+        USER,
+        { resource: "requests", kind: "monthly" },
+        { id: "sub_other" }
+      )
+    ).rejects.toThrow("addon_account_mismatch");
+    expect(mockFns.auditSystemEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "billing.attention_needed",
+        targetId: "sub_other",
+        metadata: expect.objectContaining({ kind: "addon_account_mismatch" }),
+      })
+    );
+    expect(mockFns.subscriptionsRevoke).not.toHaveBeenCalled();
+    expect(mockFns.subscriptionsUpdate).not.toHaveBeenCalled();
+  });
+
   it("records a refund for a paid order whose account is gone", async () => {
     mockFns.rpc.mockResolvedValueOnce({ data: { status: "no_account" }, error: null });
 
@@ -1182,6 +1241,36 @@ describe("reconcileAddonsWithPlan", () => {
 
     await expect(reconcileAddonsWithPlan(USER)).rejects.toThrow("connection reset");
     expect(mockFns.subscriptionsRevoke).not.toHaveBeenCalled();
+  });
+
+  it("records paid extra domains that ended with the plan before revoking them", async () => {
+    tables.users = proAccount({ plan: "free", subscription_status: null });
+    const domains = blocksRow({
+      id: "row_domains",
+      kind: "domain_blocks",
+      polar_subscription_id: "sub_domains",
+    });
+    tables.capacity_subscriptions = [domains];
+    mockFns.auditSystemEvent.mockResolvedValueOnce(false);
+
+    // The case was not stored: nothing is revoked, so the webhook fails and
+    // its redelivery comes back to record it.
+    await expect(reconcileAddonsWithPlan(USER)).rejects.toThrow("extra_domains_ended");
+    expect(mockFns.subscriptionsRevoke).not.toHaveBeenCalled();
+
+    tables.capacity_subscriptions = [domains];
+    await reconcileAddonsWithPlan(USER);
+    expect(mockFns.auditSystemEvent).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        targetId: "sub_domains",
+        metadata: expect.objectContaining({ kind: "extra_domains_ended" }),
+      })
+    );
+    expect(mockFns.subscriptionsRevoke).toHaveBeenCalledWith("sub_domains");
+    expect(mockFns.auditSystemEvent.mock.invocationCallOrder.at(-1)).toBeLessThan(
+      mockFns.subscriptionsRevoke.mock.invocationCallOrder[0]
+    );
+    expect(mockFns.rpc).not.toHaveBeenCalledWith("grant_capacity_purchase", expect.anything());
   });
 
   it("credits nothing for blocks that were ending with the plan or behind on payment", async () => {

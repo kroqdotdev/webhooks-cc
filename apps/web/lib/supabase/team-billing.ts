@@ -46,6 +46,7 @@ import { removeMemberShares } from "./teams-endpoints";
 import { recordRefund } from "@/lib/billing/refunds";
 import { detachCheckoutLinks, supersedeCheckoutLinks } from "@/lib/billing/checkout-link-rows";
 import { reportError } from "@/lib/observability";
+import { BillingAttentionNotRecorded, recordBillingAttention } from "@/lib/billing/attention";
 import { auditSystemEvent } from "@/lib/audit";
 import { closeRunsWithoutAccess } from "@/lib/tunnels/access";
 import { handOverTeamNames } from "@/lib/tunnels/names";
@@ -2125,6 +2126,11 @@ async function applyTeamSubscriptionState(
   const productId =
     asNonEmptyString(data.product_id) ?? asNonEmptyString(asRecord(data.product)?.id);
   let sold = teamPlanForProduct(productId);
+  // Whether the case for an unknown product was stored: checked once the
+  // event is applied, so a failed write never holds the team's state back,
+  // and the event then fails so Polar delivers it again (the state applied
+  // again is the same; the case folds into its row).
+  let caseRecorded = true;
   if (sold === null) {
     if (productId !== null) {
       reportError(
@@ -2135,6 +2141,12 @@ async function applyTeamSubscriptionState(
           productId,
         }
       );
+      caseRecorded = await recordBillingAttention({
+        kind: "team_product_not_a_plan",
+        teamId,
+        targetId: asNonEmptyString(data.id),
+        details: { productId },
+      });
     }
     sold = {
       plan: team.business ? "team_business" : "team",
@@ -2325,6 +2337,9 @@ async function applyTeamSubscriptionState(
     // to redeliver: twin checkouts start within two hours of each other, so
     // the loser is ended and refunded even when it started first
     // (duplicateVerdict()); one that started further apart is reported.
+    // No retry for an unstored case here: a redelivery reaches the settlement
+    // above again, never the branch that records it, and the product never
+    // reached the team's state.
     await applyTeamSubscriptionState(eventType, teamId, event, true);
     return;
   }
@@ -2343,6 +2358,7 @@ async function applyTeamSubscriptionState(
   if (subscriptionId !== null) {
     await syncPendingUpdate(teamId, subscriptionId, data, observedAt);
   }
+  if (!caseRecorded) throw new BillingAttentionNotRecorded("team_product_not_a_plan");
 }
 
 /**

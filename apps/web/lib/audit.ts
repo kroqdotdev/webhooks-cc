@@ -160,7 +160,9 @@ export type AuditAction =
   | "ops.network_block_changed"
   | "ops.network_block_lifted"
   | "ops.rate_limit_set"
-  | "ops.rate_limit_cleared";
+  | "ops.rate_limit_cleared"
+  | "ops.exception_handled"
+  | "ops.exception_reopened";
 
 /** Agent registration (auth.md) events: no signed-in user is behind most of them. */
 export type AgentAuditAction =
@@ -286,14 +288,7 @@ export async function auditUserAction(
   });
 }
 
-/**
- * Records something the app did on its own, not for a request: a refund the
- * refund worker issued through Polar (lib/billing/refunds.ts), or a second
- * plan subscription the webhook left for a person (lib/supabase/billing.ts,
- * lib/supabase/team-billing.ts), say. Only ids, amounts and our own codes go
- * in.
- */
-export async function auditSystemEvent(input: {
+type SystemEventInput = {
   action:
     | "billing.refund_issued"
     | "billing.duplicate_plan_reported"
@@ -302,14 +297,17 @@ export async function auditSystemEvent(input: {
     | "billing.agent_budget_settled"
     | "billing.agent_budget_raised"
     | "team.duplicate_plan_reported"
-    | "abuse.report_closed_undecided";
+    | "abuse.report_closed_undecided"
+    | "billing.attention_needed";
   outcome: AuditOutcome;
   userId?: string | null;
   teamId?: string | null;
   targetId?: string | null;
   metadata?: Record<string, unknown>;
-}): Promise<void> {
-  await recordAuditEvent({
+};
+
+function systemRow(input: SystemEventInput): AuditRow {
+  return {
     actor_type: "system",
     actor_user_id: null,
     via: null,
@@ -320,7 +318,29 @@ export async function auditSystemEvent(input: {
     target_user_id: input.userId ?? null,
     target_id: truncate(input.targetId, MAX_TARGET_ID),
     metadata: input.metadata ?? {},
-  });
+  };
+}
+
+/**
+ * Records something the app did on its own, not for a request: a refund the
+ * refund worker issued through Polar (lib/billing/refunds.ts), or a second
+ * plan subscription the webhook left for a person (lib/supabase/billing.ts,
+ * lib/supabase/team-billing.ts), say. Only ids, amounts and our own codes go
+ * in.
+ */
+export async function auditSystemEvent(input: SystemEventInput): Promise<boolean> {
+  return recordAuditEvent(systemRow(input));
+}
+
+/**
+ * For a system event SQL stored itself, in the same transaction as what it
+ * records (set_aside_overage_report(), migration 00118): the `[audit]` line
+ * and the analytics event every stored event gets, without a second row.
+ */
+export function announceSystemEvent(input: SystemEventInput): void {
+  const row = systemRow(input);
+  console.info(`[audit] ${JSON.stringify(row)}`);
+  captureAuditEvent(row);
 }
 
 /**
@@ -432,7 +452,8 @@ export async function auditPolarEvent(input: {
   });
 }
 
-async function recordAuditEvent(row: AuditRow): Promise<void> {
+/** Never throws; false when the row was not stored. */
+async function recordAuditEvent(row: AuditRow): Promise<boolean> {
   console.info(`[audit] ${JSON.stringify(row)}`);
   // The same event for product analytics (lib/analytics-server.ts); never throws.
   captureAuditEvent(row);
@@ -440,8 +461,10 @@ async function recordAuditEvent(row: AuditRow): Promise<void> {
     const { error } = await createAdminClient()
       .from("audit_events")
       .insert({ ...row, metadata: row.metadata as Json });
-    if (error) reportError("[audit] insert failed", error.message, { action: row.action });
+    if (!error) return true;
+    reportError("[audit] insert failed", error.message, { action: row.action });
   } catch (error) {
     reportError("[audit] insert failed", error, { action: row.action });
   }
+  return false;
 }

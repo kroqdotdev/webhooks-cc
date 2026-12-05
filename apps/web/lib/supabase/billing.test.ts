@@ -8,7 +8,8 @@ const mockFns = vi.hoisted(() => ({
   reconcileAddonsWithPlan: vi.fn(),
   recordRefund: vi.fn(),
   supersedeCheckoutLinks: vi.fn(),
-  auditSystemEvent: vi.fn(),
+  // Stored: recordBillingAttention() answers true unless a test says otherwise.
+  auditSystemEvent: vi.fn(async () => true),
 }));
 
 // The customer the event names, which a link named by its metadata must have.
@@ -1434,6 +1435,41 @@ describe("a revoked plan hands over to a plan the customer still has live", () =
     });
   });
 
+  test("a refunded live plan whose case was not stored fails the event before anything is adopted", async () => {
+    mockFns.auditSystemEvent.mockResolvedValueOnce(false);
+    mockFns.createAdminClient.mockReturnValue(
+      createFakeAdmin({
+        "users:select": [
+          { data: { id: "user_1" } },
+          { data: { polar_subscription_id: null } },
+          storedUser({ polar_subscription_id: null, plan: "free", period_start: null }),
+        ],
+        "polar_refunds:select": [{ data: [{ target: "subscription:sub_newest" }] }],
+      })
+    );
+    polarList.mockResolvedValue({
+      items: [
+        subscriptionEvent({
+          id: "sub_newest",
+          product_id: "prod_pro",
+          started_at: "2026-06-02T10:00:00Z",
+        }),
+        subscriptionEvent({
+          id: "sub_kept",
+          product_id: "prod_pro",
+          started_at: "2026-06-01T10:00:00Z",
+        }),
+      ],
+    });
+
+    await expect(applyPolarWebhookEvent("subscription.revoked", revoked)).rejects.toThrow(
+      "refund_recorded_not_adopted"
+    );
+    // Only the revoke's own write: no plan was adopted, so a redelivery
+    // finds the row free and comes back to record the case.
+    expect(userUpdates().some((update) => update.polar_subscription_id === "sub_kept")).toBe(false);
+  });
+
   test("a live plan adoption skipped for its refund is not applied by its own later event", async () => {
     // The account holds no plan (adoption skipped the refunded one), and the
     // skipped subscription's renewal, or the redelivery of the event whose
@@ -1701,7 +1737,16 @@ describe("a revoked plan hands over to a plan the customer still has live", () =
 
     expect(userUpdates()).toHaveLength(1);
     expect(userUpdates()[0]).toMatchObject({ plan: "free", polar_subscription_id: null });
-    expect(mockFns.auditSystemEvent).not.toHaveBeenCalled();
+    // Nothing adopted; the skipped subscription is left on the exceptions page.
+    expect(mockFns.auditSystemEvent).toHaveBeenCalledTimes(1);
+    expect(mockFns.auditSystemEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "billing.attention_needed",
+        userId: "user_1",
+        targetId: "sub_newest",
+        metadata: expect.objectContaining({ kind: "refund_recorded_not_adopted" }),
+      })
+    );
   });
 
   test("with no other live plan the account stays free", async () => {

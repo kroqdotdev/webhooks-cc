@@ -853,6 +853,7 @@ export interface Database {
           overage_reported: number;
           overage_reporting_to: number | null;
           overage_report_lease: string | null;
+          overage_reporting_since: string | null;
           billing_interval: "month" | "year" | null;
           billing_period_end: string | null;
           prorated_pages: number | null;
@@ -877,6 +878,7 @@ export interface Database {
           page_overage_reported: number;
           page_overage_reporting_to: number | null;
           page_overage_report_lease: string | null;
+          page_overage_reporting_since: string | null;
           extra_domains: number;
           /** Test accounts, left out of the ops metrics (migration 00087). */
           internal: boolean;
@@ -923,6 +925,7 @@ export interface Database {
           overage_reported?: number;
           overage_reporting_to?: number | null;
           overage_report_lease?: string | null;
+          overage_reporting_since?: string | null;
           billing_interval?: "month" | "year" | null;
           billing_period_end?: string | null;
           prorated_pages?: number | null;
@@ -947,6 +950,7 @@ export interface Database {
           page_overage_reported?: number;
           page_overage_reporting_to?: number | null;
           page_overage_report_lease?: string | null;
+          page_overage_reporting_since?: string | null;
           extra_domains?: number;
         };
         Update: {
@@ -984,6 +988,7 @@ export interface Database {
           overage_reported?: number;
           overage_reporting_to?: number | null;
           overage_report_lease?: string | null;
+          overage_reporting_since?: string | null;
           billing_interval?: "month" | "year" | null;
           billing_period_end?: string | null;
           prorated_pages?: number | null;
@@ -1008,6 +1013,7 @@ export interface Database {
           page_overage_reported?: number;
           page_overage_reporting_to?: number | null;
           page_overage_report_lease?: string | null;
+          page_overage_reporting_since?: string | null;
           extra_domains?: number;
           internal?: boolean;
         };
@@ -1177,6 +1183,7 @@ export interface Database {
           overage_reported: number;
           overage_reporting_to: number | null;
           overage_report_lease: string | null;
+          overage_reporting_since: string | null;
           business: boolean;
           /** The subscription's interval; null while unsubscribed (migration 00083). */
           billing_interval: "month" | "year" | null;
@@ -1200,6 +1207,7 @@ export interface Database {
           page_overage_reported: number;
           page_overage_reporting_to: number | null;
           page_overage_report_lease: string | null;
+          page_overage_reporting_since: string | null;
           extra_domains: number;
         };
         Insert: {
@@ -1230,6 +1238,7 @@ export interface Database {
           overage_reported?: number;
           overage_reporting_to?: number | null;
           overage_report_lease?: string | null;
+          overage_reporting_since?: string | null;
           business?: boolean;
           billing_interval?: "month" | "year" | null;
           billing_period_end?: string | null;
@@ -1252,6 +1261,7 @@ export interface Database {
           page_overage_reported?: number;
           page_overage_reporting_to?: number | null;
           page_overage_report_lease?: string | null;
+          page_overage_reporting_since?: string | null;
           extra_domains?: number;
         };
         Update: {
@@ -1282,6 +1292,7 @@ export interface Database {
           overage_reported?: number;
           overage_reporting_to?: number | null;
           overage_report_lease?: string | null;
+          overage_reporting_since?: string | null;
           business?: boolean;
           billing_interval?: "month" | "year" | null;
           billing_period_end?: string | null;
@@ -1304,6 +1315,7 @@ export interface Database {
           page_overage_reported?: number;
           page_overage_reporting_to?: number | null;
           page_overage_report_lease?: string | null;
+          page_overage_reporting_since?: string | null;
           extra_domains?: number;
         };
         Relationships: [];
@@ -2442,6 +2454,7 @@ export interface Database {
           verified_at: string | null;
           last_checked_at: string | null;
           failed_checks: number;
+          failing_since: string | null;
           catch_all_endpoint_id: string | null;
           released_at: string | null;
           lookup_failures: number;
@@ -2457,6 +2470,7 @@ export interface Database {
           verified_at?: string | null;
           last_checked_at?: string | null;
           failed_checks?: number;
+          failing_since?: string | null;
           catch_all_endpoint_id?: string | null;
           released_at?: string | null;
           lookup_failures?: number;
@@ -2472,6 +2486,7 @@ export interface Database {
           verified_at?: string | null;
           last_checked_at?: string | null;
           failed_checks?: number;
+          failing_since?: string | null;
           catch_all_endpoint_id?: string | null;
           released_at?: string | null;
           lookup_failures?: number;
@@ -4089,6 +4104,8 @@ export interface Database {
           polar_customer_id: string;
           from_total: number;
           to_total: number;
+          /** Names the claim (migration 00118): set_aside_overage_report() takes it back. */
+          lease: string;
         }[];
       };
       complete_overage_report: {
@@ -4110,6 +4127,8 @@ export interface Database {
           polar_customer_id: string;
           from_total: number;
           to_total: number;
+          /** Names the claim (migration 00118): set_aside_overage_report() takes it back. */
+          lease: string;
         }[];
       };
       complete_page_overage_report: {
@@ -4119,6 +4138,18 @@ export interface Database {
           p_to_total: number;
         };
         Returns: undefined;
+      };
+      set_aside_overage_report: {
+        Args: {
+          p_resource: "requests" | "pages";
+          p_account_kind: "user" | "team";
+          p_account_id: string;
+          p_to_total: number;
+          p_amount: number;
+          p_event_id: string;
+          p_lease: string;
+        };
+        Returns: boolean;
       };
       update_team_seats: {
         Args: {
