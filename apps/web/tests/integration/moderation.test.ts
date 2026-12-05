@@ -579,17 +579,22 @@ describe("timeouts", () => {
         )
       );
       for (const claim of claims) expect(claim.error).toBeNull();
-      // Rows of other suites these claimers took go back at once.
+      // Rows of other suites these claimers took go back at once, in one
+      // update per claim (one claim gives every row the same end), so a
+      // suite running alongside waits on them as briefly as possible.
       const giveBack = async (taken: Claimed[]) => {
-        for (const other of taken.filter((claimed) => claimed.id !== row.id)) {
-          await admin
-            .from("moderation_actions")
-            .update({ notice_claimed_until: null })
-            .eq("id", other.id)
-            .eq("notice_claimed_until", other.claimed_until);
-        }
+        const others = taken.filter((claimed) => claimed.id !== row.id);
+        if (others.length === 0) return;
+        await admin
+          .from("moderation_actions")
+          .update({ notice_claimed_until: null })
+          .in(
+            "id",
+            others.map((claimed) => claimed.id)
+          )
+          .eq("notice_claimed_until", others[0].claimed_until);
       };
-      for (const claim of claims) await giveBack(claim.data as Claimed[]);
+      await Promise.all(claims.map((claim) => giveBack(claim.data as Claimed[])));
       const ours = claims
         .map((claim) => (claim.data as Claimed[]).find((claimed) => claimed.id === row.id))
         .filter((claimed): claimed is Claimed => claimed !== undefined);

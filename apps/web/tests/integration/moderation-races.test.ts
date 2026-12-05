@@ -325,6 +325,9 @@ describe("a report's turn on", () => {
 });
 
 describe("a report's turn on, logged", () => {
+  // The route's answers and what it records. That the turn-on and its row
+  // are one transaction (a row that cannot be written leaves the endpoint
+  // off) is shown in moderation.test.ts, where the log row is made to fail.
   it("writes its log row with the turn-on and clears a failed delete's mark", async () => {
     const owner = await createUser("report-on");
     const endpoint = await createEndpoint(owner, "report-on");

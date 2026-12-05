@@ -156,6 +156,11 @@ const HELD_FOR_CSAM = {
   unavailable:
     "The owner is not emailed: the account or this endpoint is restricted or reported for child sexual abuse, which the person is never told of.",
 };
+/** The same on the account's own dialogs. */
+const HELD_FOR_CSAM_ACCOUNT = {
+  unavailable:
+    "The owner is not emailed: the account or one of its endpoints is restricted or reported for child sexual abuse, which the person is never told of.",
+};
 
 /** The specs of the account actions; shared with the Moderation page's quick lifts. */
 export function accountSpecs(input: {
@@ -191,12 +196,14 @@ export function accountSpecs(input: {
       }
     };
   const email = input.childAbuseHeld
-    ? HELD_FOR_CSAM
+    ? HELD_FOR_CSAM_ACCOUNT
     : { label: "Email the owner a statement of reasons", defaultOn: true };
 
   const suspend: DialogSpec = {
     title: "Suspend the account?",
-    intro: `Until someone lifts it. ${input.email} is told why, unless you untick it.`,
+    intro: input.childAbuseHeld
+      ? "Until someone lifts it."
+      : `Until someone lifts it. ${input.email} is told why, unless you untick it.`,
     button: "Suspend account",
     destructive: true,
     category: true,
@@ -264,7 +271,7 @@ export function accountSpecs(input: {
       heldCategory(current) === "csam"
         ? KEPT_CSAM.email
         : input.childAbuseHeld
-          ? HELD_FOR_CSAM
+          ? HELD_FOR_CSAM_ACCOUNT
           : { label: "Email the owner the new terms", defaultOn: false },
     consequences: (v) => [
       v.until === "none"

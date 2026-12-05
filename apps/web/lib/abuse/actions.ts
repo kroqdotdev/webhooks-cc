@@ -98,7 +98,7 @@ export async function turnOffForReport(
 
 /** What turning a report's endpoint back on did (ops_turn_on_for_report, migration 00121). */
 export type ReportTurnOn =
-  | { status: "ok"; logId: number; heldBySuspension: boolean }
+  | { status: "ok"; logId: number | null; heldBySuspension: boolean }
   | { status: "not_found" }
   | { status: "no_endpoint" }
   | { status: "unchanged"; disabledReason: string | null; deleting: boolean };
@@ -121,7 +121,7 @@ export async function turnOnForReport(reportId: string, staffId: string): Promis
   if (data.status === "ok")
     return {
       status: "ok",
-      logId: data.log_id ?? 0,
+      logId: data.log_id ?? null,
       heldBySuspension: data.held_by_suspension === true,
     };
   if (data.status === "unchanged")
