@@ -1578,3 +1578,131 @@ describe("a timeout's end notice", () => {
     await admin.from("moderation_actions").update({ owner_emailed: false }).eq("id", row!.id);
   });
 });
+
+describe("statements about endpoints of an account restricted for child sexual abuse", () => {
+  it("are never sent, whatever category staff pick", async () => {
+    const owner = await createUser("csam-endpoint");
+    const endpoint = await createEndpoint(owner, "csam-endpoint");
+    const { moderateAccount } = await import("@/lib/moderation/accounts");
+    await moderateAccount({
+      userId: owner,
+      action: "suspend",
+      until: null,
+      category: "csam",
+      reason: REASON,
+      staffId: staff.id,
+      email: false,
+    });
+    sent.length = 0;
+    const off = await call(
+      routes.endpoint.POST,
+      staff.token,
+      { slug: endpoint.slug },
+      {
+        json: {
+          action: "turn_off",
+          reason: REASON,
+          category: "illegal",
+          email: true,
+          confirm: true,
+        },
+      }
+    );
+    expect(off.status).toBe(200);
+    expect((await off.json()).message).toContain("never told");
+    expect(sent.filter((message) => message.to === address("csam-endpoint"))).toEqual([]);
+  });
+});
+
+describe("a report", () => {
+  async function openReport(owner: string, slug: string, endpointId: string) {
+    const { data: report, error } = await admin
+      .from("abuse_reports")
+      .insert({
+        source: "staff",
+        kind: "phishing",
+        target: "endpoint",
+        url: `http://localhost:3001/w/${slug}`,
+        slug,
+        endpoint_id: endpointId,
+        user_id: owner,
+        details: "Recorded for a test.",
+        good_faith: true,
+      })
+      .select("id")
+      .single();
+    if (error) throw error;
+    reportIds.push(report.id);
+    return report.id as string;
+  }
+
+  it("is resolved as kept whatever suspension staff made apart from it", async () => {
+    const owner = await createUser("kept-apart");
+    const endpoint = await createEndpoint(owner, "kept-apart");
+    const reportId = await openReport(owner, endpoint.slug, endpoint.id);
+    // The report turned the endpoint off, and the owner contested it.
+    await admin.rpc("ops_act_on_report", { p_report_id: reportId, p_action: "turn_off" });
+    await admin.rpc("ops_set_endpoint_disabled", {
+      p_endpoint_id: endpoint.id,
+      p_disabled: false,
+      p_reason: "abuse",
+    });
+    const { moderateAccount } = await import("@/lib/moderation/accounts");
+    await moderateAccount({
+      userId: owner,
+      action: "timeout",
+      until: new Date(Date.now() + 86_400_000),
+      category: "limits",
+      reason: REASON,
+      staffId: staff.id,
+      email: false,
+    });
+    const resolved = await admin.rpc("ops_resolve_endpoint_report", {
+      p_report_id: reportId,
+      p_staff_id: staff.id,
+      p_outcome: "kept",
+      p_note: "The owner showed it was their own test page.",
+    });
+    expect(resolved.data).toBe("ok");
+  });
+
+  it("still stands while its own suspension does", async () => {
+    const owner = await createUser("kept-own");
+    const endpoint = await createEndpoint(owner, "kept-own");
+    const reportId = await openReport(owner, endpoint.slug, endpoint.id);
+    await admin.rpc("ops_act_on_report", {
+      p_report_id: reportId,
+      p_action: "suspend",
+      p_staff_id: staff.id,
+      p_reason: REASON,
+    });
+    const resolved = await admin.rpc("ops_resolve_endpoint_report", {
+      p_report_id: reportId,
+      p_staff_id: staff.id,
+      p_outcome: "kept",
+      p_note: "Tried to keep it for a test.",
+    });
+    expect(resolved.data).toBe("action_stands");
+  });
+
+  it("records nothing when its delete waits on another one", async () => {
+    const owner = await createUser("report-del-busy");
+    const endpoint = await createEndpoint(owner, "report-del-busy");
+    const reportId = await openReport(owner, endpoint.slug, endpoint.id);
+    await admin.rpc("ops_begin_endpoint_delete", {
+      p_endpoint_id: endpoint.id,
+      p_reason: "staff",
+    });
+    const { deleteEndpointForAbuse } = await import("@/lib/abuse/actions");
+    await expect(deleteEndpointForAbuse(endpoint.id, reportId)).rejects.toMatchObject({
+      status: 409,
+    });
+    const { data: report } = await admin
+      .from("abuse_reports")
+      .select("acted_at, endpoint_deleted_at")
+      .eq("id", reportId)
+      .single();
+    expect(report).toEqual({ acted_at: null, endpoint_deleted_at: null });
+    await admin.rpc("ops_fail_endpoint_delete", { p_endpoint_id: endpoint.id });
+  });
+});

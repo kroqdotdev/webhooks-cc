@@ -7,7 +7,7 @@ import {
   setEndpointTurnedOff,
   turnOffForReport,
 } from "@/lib/abuse/actions";
-import { sendEndpointStatement, type EndpointAction } from "@/lib/abuse/notices";
+import { heldForChildAbuse, sendEndpointStatement, type EndpointAction } from "@/lib/abuse/notices";
 import {
   endpointReportForOps,
   endpointReportRow,
@@ -61,10 +61,12 @@ async function endpointName(endpointId: string): Promise<string | null> {
 }
 
 /** " The owner was told why." when the statement went, else why it did not. */
-function toldOwner(report: ReportRow, told: boolean): string {
+function toldOwner(report: ReportRow, told: boolean, childAbuseHeld = false): string {
   if (told) return " The owner was sent a statement of reasons.";
   if (report.kind === "csam")
     return " The owner was not told: the police decide when they may know.";
+  if (childAbuseHeld)
+    return " The owner was not told: the account or the endpoint is restricted for child sexual abuse, which the person is never told of.";
   return " No statement went to the owner (no address, or the send failed); write to them yourself.";
 }
 
@@ -125,6 +127,11 @@ export async function POST(request: Request, { params }: Params) {
           { status: 400 }
         );
 
+      // Read before acting, while a deleted endpoint's reports still name it.
+      const childAbuseHeld =
+        report.kind !== "csam" && report.user_id
+          ? await heldForChildAbuse(report.endpoint_id, report.user_id)
+          : false;
       let done: EndpointAction;
       let message: string;
       let name: string | null = null;
@@ -234,9 +241,9 @@ export async function POST(request: Request, { params }: Params) {
           });
         }
       }
-      const told = await sendEndpointStatement(report, done, facts, name);
+      const told = !childAbuseHeld && (await sendEndpointStatement(report, done, facts, name));
       if (told && logId !== null) await markEmailed(logId);
-      return answer(message + toldOwner(report, told));
+      return answer(message + toldOwner(report, told, childAbuseHeld));
     }
 
     if (action === "turn_on") {

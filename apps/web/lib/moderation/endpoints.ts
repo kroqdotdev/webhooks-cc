@@ -6,7 +6,7 @@ import {
   failEndpointDelete,
   finishEndpointDelete,
 } from "@/lib/abuse/actions";
-import { sendStatement } from "@/lib/abuse/notices";
+import { heldForChildAbuse, sendStatement } from "@/lib/abuse/notices";
 import { endpointReportRow, keepEndpointEvidence } from "@/lib/abuse/reports";
 import { publicEnv } from "@/lib/env";
 import { reportError } from "@/lib/observability";
@@ -176,6 +176,11 @@ export interface EndpointActionResult {
   endpointId: string;
   ownerId: string | null;
   emailed: boolean;
+  /**
+   * The owner was not emailed though staff asked: the account or the
+   * endpoint is held for child sexual abuse, which the person is never told of.
+   */
+  withheld: boolean;
   /** The report opened for kept evidence. */
   reportId: string | null;
   evidenceKept: number;
@@ -208,10 +213,20 @@ export async function moderateEndpoint(input: EndpointActionInput): Promise<Endp
   if (error) throw error;
   if (!endpoint) throw new AbuseActionError("No endpoint has that slug (deleted already?).", 404);
   const warnings: string[] = [];
+  // No statement about an endpoint of an account suspended for child sexual
+  // abuse, or one a report of it acted on, whatever category staff pick:
+  // the person was never told of that restriction, and is not told of what
+  // follows from it.
+  const withheld =
+    input.email &&
+    !!endpoint.user_id &&
+    input.action !== "turn_on" &&
+    (await heldForChildAbuse(endpoint.id, endpoint.user_id!));
   const mayEmail =
     input.email &&
     !!endpoint.user_id &&
     input.action !== "turn_on" &&
+    !withheld &&
     statementAllowed(input.category);
 
   if (input.action === "turn_off" || input.action === "turn_on") {
@@ -250,6 +265,22 @@ export async function moderateEndpoint(input: EndpointActionInput): Promise<Endp
     }
     let message = off ? "Endpoint turned off." : "Endpoint turned back on.";
     if (!off) {
+      // Evidence a delete that failed kept stays under its report, which
+      // nothing else resolves now that the endpoint is back on.
+      const { data: stopped } = await admin
+        .from("endpoint_deletions")
+        .select("evidence_report_id")
+        .eq("endpoint_id", endpoint.id)
+        .not("evidence_report_id", "is", null)
+        .maybeSingle();
+      const evidence = stopped?.evidence_report_id
+        ? await endpointReportRow(stopped.evidence_report_id).catch(() => null)
+        : null;
+      if (evidence?.status === "open") {
+        warnings.push(
+          "The evidence the failed delete kept is still under its report: resolve that report under Reports."
+        );
+      }
       const { data: now } = await admin
         .from("endpoints")
         .select("disabled_reason")
@@ -277,6 +308,7 @@ export async function moderateEndpoint(input: EndpointActionInput): Promise<Endp
       endpointId: endpoint.id,
       ownerId: endpoint.user_id,
       emailed,
+      withheld,
       reportId: null,
       evidenceKept: 0,
       warnings,
@@ -448,6 +480,7 @@ export async function moderateEndpoint(input: EndpointActionInput): Promise<Endp
     endpointId: endpoint.id,
     ownerId: endpoint.user_id,
     emailed,
+    withheld,
     reportId,
     evidenceKept,
     warnings,

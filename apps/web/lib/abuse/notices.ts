@@ -225,6 +225,38 @@ export async function sendStatement(input: {
  * Sends the owner the statement for an action on a report and records on the
  * report that it went. Whether it went; never throws.
  */
+/**
+ * Whether the account is suspended for child sexual abuse, or a report of it
+ * acted on the endpoint: then no statement goes about the endpoint either,
+ * since the person was never told of that restriction.
+ */
+export async function heldForChildAbuse(
+  endpointId: string | null,
+  userId: string
+): Promise<boolean> {
+  const admin = createAdminClient();
+  const [suspension, report] = await Promise.all([
+    admin
+      .from("account_suspensions")
+      .select("user_id")
+      .eq("user_id", userId)
+      .eq("category", "csam")
+      .maybeSingle(),
+    endpointId
+      ? admin
+          .from("abuse_reports")
+          .select("id")
+          .eq("endpoint_id", endpointId)
+          .eq("kind", "csam")
+          .not("acted_at", "is", null)
+          .limit(1)
+      : Promise.resolve({ data: [], error: null }),
+  ]);
+  if (suspension.error) throw suspension.error;
+  if (report.error) throw report.error;
+  return suspension.data !== null || (report.data ?? []).length > 0;
+}
+
 export async function sendEndpointStatement(
   report: ReportRow,
   action: EndpointAction,

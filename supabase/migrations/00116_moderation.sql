@@ -53,6 +53,8 @@
 --    endpoint from the account page while keeping its latest requests as
 --    evidence opens a report for that evidence and resolves it, so the
 --    evidence follows the reports' rules (00114).
+-- 8. A report's action counts as standing through a suspension only when
+--    that report made it, now that staff and other reports suspend too.
 --
 -- Everything is service-role only. Re-runnable. Apply in autocommit mode.
 -- ============================================================================
@@ -1401,6 +1403,128 @@ $$;
 
 revoke all on function public.moderation_log_cleanup(integer) from public, anon, authenticated;
 grant execute on function public.moderation_log_cleanup(integer) to service_role;
+
+-- 8. What a report's action counts as ------------------------------------------
+
+-- 00114 and 00115 counted any suspension of the reported account as the
+-- report's action still standing, which held when only reports suspended.
+-- Staff now suspend and time out from the account's page, and another
+-- report may too, so only a suspension this report made (or still answers
+-- for, account_suspensions.report_id) counts. The rest of both functions is
+-- unchanged.
+
+create or replace function public.ops_resolve_endpoint_report(
+  p_report_id uuid,
+  p_staff_id  uuid,
+  p_outcome   text,
+  p_note      text
+)
+returns text
+language plpgsql
+security definer set search_path = ''
+as $$
+declare
+  v_report public.abuse_reports%rowtype;
+begin
+  if p_outcome not in ('removed', 'kept') then
+    raise exception 'invalid outcome: %', p_outcome using errcode = '22023';
+  end if;
+  select * into v_report from public.abuse_reports
+   where id = p_report_id and target = 'endpoint'
+     for update;
+  if not found then
+    return 'not_found';
+  end if;
+  if v_report.status <> 'open' then
+    return 'not_open';
+  end if;
+  -- A delete stands while the endpoint is gone or still off; one that
+  -- failed and was turned back on does not.
+  if p_outcome = 'kept' and v_report.acted_at is not null and (
+       (v_report.endpoint_deleted_at is not null
+        and not exists (select 1 from public.endpoints e
+                         where e.id = v_report.endpoint_id and e.disabled_at is null))
+    or exists (select 1 from public.endpoints e
+                where e.id = v_report.endpoint_id and e.disabled_reason = 'abuse')
+    or exists (select 1 from public.users u
+                 join public.account_suspensions s on s.user_id = u.id
+                where u.id = v_report.user_id and u.suspended_at is not null
+                  and s.report_id = v_report.id)) then
+    return 'action_stands';
+  end if;
+  update public.abuse_reports
+     set status = 'resolved',
+         outcome = left(p_outcome || ': ' || p_note, 200),
+         resolved_by = p_staff_id,
+         resolved_at = now()
+   where id = p_report_id;
+  return 'ok';
+end;
+$$;
+
+revoke all on function public.ops_resolve_endpoint_report(uuid, uuid, text, text) from public, anon, authenticated;
+grant execute on function public.ops_resolve_endpoint_report(uuid, uuid, text, text) to service_role;
+
+create or replace function public.abuse_reports_close_stale(
+  p_days  integer default 90,
+  p_limit integer default 100
+)
+returns setof public.abuse_reports
+language plpgsql
+security definer set search_path = ''
+as $$
+declare
+  v_ids uuid[];
+begin
+  if p_days is null or p_days < 1 then
+    raise exception 'p_days must be at least 1' using errcode = '22023';
+  end if;
+  if p_limit is null or p_limit < 1 or p_limit > 1000 then
+    raise exception 'p_limit must be between 1 and 1000' using errcode = '22023';
+  end if;
+  select array_agg(c.id) into v_ids
+    from (select r.id
+            from public.abuse_reports r
+           where r.status = 'open'
+             and r.created_at < now() - make_interval(days => p_days)
+             and not exists (select 1 from public.abuse_evidence ev where ev.report_id = r.id)
+           order by r.created_at
+           limit p_limit
+             for update skip locked) c;
+  if v_ids is null then
+    return;
+  end if;
+  return query
+  update public.abuse_reports a
+     set status = 'resolved',
+         outcome = left(
+           case
+             -- What ops_resolve_endpoint_report() counts as standing.
+             when a.acted_at is not null and (
+                    (a.endpoint_deleted_at is not null
+                     and not exists (select 1 from public.endpoints e
+                                      where e.id = a.endpoint_id and e.disabled_at is null))
+                 or exists (select 1 from public.endpoints e
+                             where e.id = a.endpoint_id and e.disabled_reason = 'abuse')
+                 or exists (select 1 from public.users u
+                              join public.account_suspensions s on s.user_id = u.id
+                             where u.id = a.user_id and u.suspended_at is not null
+                               and s.report_id = a.id))
+               then 'removed: '
+             else 'kept: '
+           end || 'closed after ' || p_days || ' days without a decision',
+           200),
+         resolved_by = null,
+         resolved_at = now()
+   where a.id = any(v_ids)
+     and a.status = 'open'
+     and not exists (select 1 from public.abuse_evidence ev where ev.report_id = a.id)
+  returning a.*;
+end;
+$$;
+
+revoke all on function public.abuse_reports_close_stale(integer, integer) from public, anon, authenticated;
+grant execute on function public.abuse_reports_close_stale(integer, integer) to service_role;
 
 notify pgrst, 'reload schema';
 

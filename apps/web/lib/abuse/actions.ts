@@ -200,10 +200,27 @@ export async function deleteEndpointForAbuse(
    */
   takedown: "abuse" | "staff" = reportId ? "abuse" : "staff"
 ): Promise<boolean> {
-  // Recorded on the open report first, which a delete cannot undo.
-  if (reportId) await actOnReport(reportId, "delete");
-  // Off first, so nothing is captured or sent while the rows go.
+  // Off first, so nothing is captured or sent while the rows go, and only
+  // one delete runs (a 409 before the report records anything).
   const deletion = await beginEndpointDelete(endpointId, takedown);
+  // Then recorded on the open report, before any row goes, since a delete
+  // cannot be undone. A refusal undoes the start, so the endpoint is not
+  // left off without the report that would turn it back on.
+  if (reportId) {
+    try {
+      await actOnReport(reportId, "delete");
+    } catch (recordError) {
+      if (deletion) {
+        await failEndpointDelete(endpointId);
+        if (deletion.turnedOff) {
+          await setEndpointTurnedOff(endpointId, false, takedown).catch((error) =>
+            reportError("[abuse] an endpoint was left off after a refused delete", error)
+          );
+        }
+      }
+      throw recordError;
+    }
+  }
   if (!deletion) return false;
   return finishEndpointDelete(endpointId, deletion);
 }

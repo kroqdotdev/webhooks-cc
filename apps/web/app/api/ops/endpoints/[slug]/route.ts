@@ -99,8 +99,8 @@ export async function POST(request: Request, { params }: Params) {
         ? " The owner was sent a statement of reasons."
         : !result.ownerId
           ? " No account is behind it, so nobody was emailed."
-          : category === "csam"
-            ? " The owner was not emailed: child sexual abuse gets no statement."
+          : category === "csam" || result.withheld
+            ? " The owner was not emailed: the person is never told of a restriction for child sexual abuse."
             : " No statement went to the owner (no address, or the send failed); write to them yourself.";
     }
     message += result.warnings.map((warning) => ` ${warning}`).join("");
