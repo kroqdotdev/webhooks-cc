@@ -1618,6 +1618,62 @@ describe("statements about endpoints of an account restricted for child sexual a
     expect(sent.filter((message) => message.to === address("csam-endpoint"))).toEqual([]);
   });
 
+  it("are held while such a report is open, and not once it was resolved without action", async () => {
+    const owner = await createUser("csam-report-open");
+    const endpoint = await createEndpoint(owner, "csam-report-open");
+    const { data: report, error } = await admin
+      .from("abuse_reports")
+      .insert({
+        source: "staff",
+        kind: "csam",
+        target: "endpoint",
+        url: `http://localhost:3001/w/${endpoint.slug}`,
+        slug: endpoint.slug,
+        endpoint_id: endpoint.id,
+        user_id: owner,
+        details: "Recorded for a test.",
+        good_faith: true,
+      })
+      .select("id")
+      .single();
+    if (error) throw error;
+    reportIds.push(report.id);
+    const { moderateAccount } = await import("@/lib/moderation/accounts");
+    const suspend = () =>
+      moderateAccount({
+        userId: owner,
+        action: "suspend",
+        until: null,
+        category: "spam",
+        reason: REASON,
+        staffId: staff.id,
+        email: true,
+      });
+    const lift = () =>
+      moderateAccount({
+        userId: owner,
+        action: "lift",
+        until: null,
+        category: "spam",
+        reason: "Lifted for this test.",
+        staffId: staff.id,
+        email: false,
+      });
+    sent.length = 0;
+    expect(await suspend()).toMatchObject({ emailed: false, withheld: true });
+    await lift();
+    const resolved = await admin.rpc("ops_resolve_endpoint_report", {
+      p_report_id: report.id,
+      p_staff_id: staff.id,
+      p_outcome: "kept",
+      p_note: "Nothing of the kind was found.",
+    });
+    expect(resolved.data).toBe("ok");
+    expect(await suspend()).toMatchObject({ withheld: false });
+    expect(sent.filter((message) => message.to === address("csam-report-open"))).toHaveLength(1);
+    await lift();
+  });
+
   it("are never sent about an endpoint staff took down for it, from a later report either", async () => {
     const owner = await createUser("csam-takedown");
     const endpoint = await createEndpoint(owner, "csam-takedown");
