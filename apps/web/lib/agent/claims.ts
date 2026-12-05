@@ -2,6 +2,7 @@ import { createHash, randomInt } from "node:crypto";
 import { alphanumericToken } from "@/lib/ids";
 import { publicEnv, serverEnv } from "@/lib/env";
 import { isCaptureDomainAddress } from "@/lib/email-capture";
+import { isBannedAddress } from "@/lib/moderation/signup";
 import { isInboundDomainAddress } from "@/lib/supabase/inbound-domains";
 import { isPlainEmailAddress } from "@/lib/request-validation";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -105,6 +106,10 @@ export async function checkLoginHint(value: unknown): Promise<string> {
       "invalid_login_hint",
       "Addresses at a domain that receives mail here cannot own an account."
     );
+  }
+  // A banned person's address (migration 00116) is named for no account.
+  if (await isBannedAddress(email)) {
+    throw new AgentError(400, "invalid_login_hint", "This address cannot own an account.");
   }
   return email;
 }

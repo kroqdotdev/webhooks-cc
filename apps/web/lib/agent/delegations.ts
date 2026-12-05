@@ -1,5 +1,6 @@
 import { serverEnv } from "@/lib/env";
 import { isCaptureDomainAddress } from "@/lib/email-capture";
+import { signupRefusal } from "@/lib/moderation/signup";
 import { isInboundDomainAddress } from "@/lib/supabase/inbound-domains";
 import { isPlainEmailAddress } from "@/lib/request-validation";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -140,6 +141,12 @@ export async function linkIdJagIdentity(verified: IdJagSuccess): Promise<IdJagLi
   ) {
     throw new AgentError(400, "invalid_request", "The assertion's email cannot be used here.");
   }
+  // A banned person's address never reaches an account (migration 00116);
+  // a blocked domain refuses only a new one.
+  const refusal = await signupRefusal(email);
+  if (refusal === "banned") {
+    throw new AgentError(400, "invalid_request", "The assertion's email cannot be used here.");
+  }
 
   // Checked before the link, which would otherwise re-issue a pending
   // team ceremony's claim, and again on the row it links below.
@@ -147,6 +154,9 @@ export async function linkIdJagIdentity(verified: IdJagSuccess): Promise<IdJagLi
 
   let provisionedUserId: string | null = null;
   if (!(await hasLiveDelegation(verified.iss, verified.sub)) && !(await userIdByEmail(email))) {
+    if (refusal === "blocked_domain") {
+      throw new AgentError(400, "invalid_request", "The assertion's email cannot be used here.");
+    }
     provisionedUserId = await createAccount(email, verified.name ?? null);
   }
 

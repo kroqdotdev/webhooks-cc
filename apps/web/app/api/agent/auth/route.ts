@@ -4,6 +4,7 @@ import { serverEnv } from "@/lib/env";
 import { AgentRequestError, issueVerifiedEmailClaim } from "@/lib/agent/agent-auth";
 import { deprecated, endpointMoved } from "@/lib/agent/legacy";
 import { isCaptureDomainAddress } from "@/lib/email-capture";
+import { isBannedAddress } from "@/lib/moderation/signup";
 import { isInboundDomainAddress } from "@/lib/supabase/inbound-domains";
 import { auditAgentEvent, emailDomain } from "@/lib/audit";
 import { isPlainEmailAddress } from "@/lib/request-validation";
@@ -107,6 +108,18 @@ async function verifiedEmail(
           error: "invalid_email",
           error_description: `Addresses at ${serverEnv().EMAIL_CAPTURE_DOMAIN}, or at a domain that receives mail through it, cannot be used to register`,
         },
+        { status: 400 }
+      );
+    }
+    // A banned person's address (migration 00116) registers nothing.
+    if (await isBannedAddress(emailValue)) {
+      await auditAgentEvent(request, {
+        action: "agent.registration.refused",
+        status: 400,
+        metadata: { flow: "verified_email", code: "banned" },
+      });
+      return Response.json(
+        { error: "invalid_email", error_description: "This address cannot be used to register" },
         { status: 400 }
       );
     }

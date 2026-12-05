@@ -1,0 +1,1037 @@
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { createClient } from "@supabase/supabase-js";
+import { createHmac } from "node:crypto";
+import type { EmailMessage } from "@/lib/email/mailer";
+
+/**
+ * Migration 00116: account moderation from the operations center (suspend,
+ * timeout, ban, lift, staff deletion), the ban list and sign-up block list
+ * in GoTrue's hook, the email-change trigger and the agent paths, timeouts
+ * ended by the cron job and announced by the web app, GoTrue mismatches,
+ * staff notes, and endpoint actions without a report. Routes are called in
+ * process with a staff session that passed two-factor sign-in.
+ */
+
+const sent: EmailMessage[] = [];
+vi.mock("@/lib/email/mailer", () => ({
+  sendEmail: vi.fn(async (message: EmailMessage) => {
+    sent.push(message);
+  }),
+}));
+
+if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
+const SUPABASE_URL = process.env.SUPABASE_URL;
+const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY!;
+const ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
+if (!SERVICE_ROLE_KEY || !ANON_KEY) throw new Error("Supabase keys required");
+
+const admin = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, {
+  auth: { autoRefreshToken: false, persistSession: false },
+});
+const anon = () =>
+  createClient(SUPABASE_URL, ANON_KEY, {
+    auth: { autoRefreshToken: false, persistSession: false },
+  });
+
+const ts = Date.now();
+const PASSWORD = "TestPassword123!";
+const userIds: string[] = [];
+const endpointIds: string[] = [];
+const reportIds: string[] = [];
+const domains: string[] = [];
+/** Bans that outlive their account, removed by id. */
+const banIds: string[] = [];
+
+function totp(secret: string): string {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  let bits = "";
+  for (const c of secret.replace(/=+$/, "").toUpperCase()) {
+    bits += alphabet.indexOf(c).toString(2).padStart(5, "0");
+  }
+  const key: number[] = [];
+  for (let i = 0; i + 8 <= bits.length; i += 8) key.push(parseInt(bits.slice(i, i + 8), 2));
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000)));
+  const hmac = createHmac("sha1", Buffer.from(key)).update(counter).digest();
+  const offset = hmac[19] & 15;
+  return String((hmac.readUInt32BE(offset) & 0x7fffffff) % 1_000_000).padStart(6, "0");
+}
+
+function address(label: string): string {
+  return `test-mod-${label}-${ts}@webhooks-test.local`;
+}
+
+async function createUser(label: string, email = address(label)): Promise<string> {
+  const { data, error } = await admin.auth.admin.createUser({
+    email,
+    password: PASSWORD,
+    email_confirm: true,
+  });
+  if (error) throw error;
+  userIds.push(data.user!.id);
+  return data.user!.id;
+}
+
+/** A staff member's access token, past two-factor sign-in (aal2). */
+async function staffToken(label: string): Promise<{ id: string; token: string }> {
+  const email = address(label);
+  const id = await createUser(label, email);
+  const { error } = await admin.from("staff").insert({ user_id: id });
+  if (error) throw error;
+  const client = anon();
+  await client.auth.signInWithPassword({ email, password: PASSWORD });
+  const { data: factor, error: enrollError } = await client.auth.mfa.enroll({
+    factorType: "totp",
+  });
+  if (enrollError) throw enrollError;
+  const { error: verifyError } = await client.auth.mfa.challengeAndVerify({
+    factorId: factor!.id,
+    code: totp(factor!.totp.secret),
+  });
+  if (verifyError) throw verifyError;
+  const { data } = await client.auth.getSession();
+  return { id, token: data.session!.access_token };
+}
+
+async function createEndpoint(userId: string | null, label: string) {
+  const slug = `mod-${label}-${ts}`.slice(0, 40);
+  const { data, error } = await admin
+    .from("endpoints")
+    .insert({
+      slug,
+      user_id: userId,
+      name: label,
+      ...(userId ? {} : { expires_at: new Date(Date.now() + 86_400_000).toISOString() }),
+    })
+    .select("id, slug")
+    .single();
+  if (error) throw error;
+  endpointIds.push(data.id);
+  return data as { id: string; slug: string };
+}
+
+async function capture(slug: string) {
+  const { data, error } = await admin.rpc("capture_webhook", {
+    p_slug: slug,
+    p_method: "POST",
+    p_path: "/collect",
+    p_headers: { "content-type": "application/json" },
+    p_body: '{"hello":"world"}',
+    p_query_params: {},
+    p_content_type: "application/json",
+    p_ip: "192.0.2.7",
+    p_received_at: new Date().toISOString(),
+    p_body_raw: null,
+  });
+  if (error) throw error;
+  return data as { status: string; request_id?: string };
+}
+
+async function userRow(id: string) {
+  const { data, error } = await admin
+    .from("users")
+    .select("suspended_at, suspended_until")
+    .eq("id", id)
+    .maybeSingle();
+  if (error) throw error;
+  return data as { suspended_at: string | null; suspended_until: string | null } | null;
+}
+
+async function bannedUntil(id: string): Promise<string | null> {
+  const { data, error } = await admin.rpc("ops_auth_banned_until", { p_user_id: id });
+  if (error) throw error;
+  return (data as string | null) ?? null;
+}
+
+function call(
+  handler: (request: Request, context: { params: Promise<never> }) => Promise<Response>,
+  token: string | null,
+  params: Record<string, string>,
+  init: { method?: string; json?: unknown } = {}
+) {
+  const headers: Record<string, string> = { "user-agent": "moderation-test" };
+  if (token) headers.authorization = `Bearer ${token}`;
+  if (init.json !== undefined) headers["content-type"] = "application/json";
+  const request = new Request("http://localhost:3000/api/ops/x", {
+    method: init.method ?? (init.json === undefined ? "GET" : "POST"),
+    headers,
+    body: init.json === undefined ? undefined : JSON.stringify(init.json),
+  });
+  return handler(request, { params: Promise.resolve(params) as Promise<never> });
+}
+
+const REASON = "Collected sign-in details from a copied login page, seen in the report.";
+
+let staff: { id: string; token: string };
+let otherStaff: { id: string; token: string };
+let routes: {
+  account: typeof import("@/app/api/ops/accounts/[id]/moderation/route");
+  notes: typeof import("@/app/api/ops/accounts/[id]/notes/route");
+  note: typeof import("@/app/api/ops/accounts/[id]/notes/[noteId]/route");
+  endpoint: typeof import("@/app/api/ops/endpoints/[slug]/route");
+  moderation: typeof import("@/app/api/ops/moderation/route");
+};
+
+beforeAll(async () => {
+  staff = await staffToken("staff");
+  otherStaff = await staffToken("staff2");
+  routes = {
+    account: await import("@/app/api/ops/accounts/[id]/moderation/route"),
+    notes: await import("@/app/api/ops/accounts/[id]/notes/route"),
+    note: await import("@/app/api/ops/accounts/[id]/notes/[noteId]/route"),
+    endpoint: await import("@/app/api/ops/endpoints/[slug]/route"),
+    moderation: await import("@/app/api/ops/moderation/route"),
+  };
+}, 60_000);
+
+afterAll(async () => {
+  await admin.from("staff").delete().in("user_id", [staff?.id, otherStaff?.id].filter(Boolean));
+  if (reportIds.length > 0) {
+    await admin.from("abuse_evidence").delete().in("report_id", reportIds);
+    await admin.from("abuse_reports").delete().in("id", reportIds);
+  }
+  if (endpointIds.length > 0) {
+    await admin.from("requests").delete().in("endpoint_id", endpointIds);
+    await admin.from("endpoint_daily_stats").delete().in("endpoint_id", endpointIds);
+    await admin.from("endpoints").delete().in("id", endpointIds);
+  }
+  if (userIds.length > 0) {
+    // The moderation log is append-only for the service role; its rows lose their
+    // account and endpoint here and moderation_log_cleanup() removes them later.
+    await admin.from("banned_emails").delete().in("user_id", userIds);
+  }
+  if (banIds.length > 0) await admin.from("banned_emails").delete().in("id", banIds);
+  if (domains.length > 0) await admin.from("signup_blocked_domains").delete().in("domain", domains);
+  for (const id of userIds) await admin.auth.admin.deleteUser(id);
+});
+
+describe("ops_moderate_account()", () => {
+  it("suspends, changes the end, refuses staff and bad ends, and lifts", async () => {
+    const owner = await createUser("owner1");
+    const endpoint = await createEndpoint(owner, "owner1");
+    const moderate = (action: string, until: string | null = null) =>
+      admin.rpc("ops_moderate_account", {
+        p_user_id: owner,
+        p_action: action,
+        p_until: until,
+        p_category: "phishing",
+        p_reason: REASON,
+        p_staff_id: staff.id,
+      });
+
+    const first = await moderate("suspend");
+    expect(first.error).toBeNull();
+    expect(first.data).toMatchObject({ status: "ok", suspended: true, endpoints: 1 });
+    expect((await capture(endpoint.slug)).status).toBe("disabled");
+    expect((await moderate("suspend")).data).toMatchObject({ status: "unchanged" });
+
+    const until = new Date(Date.now() + 3 * 86_400_000).toISOString();
+    const changed = await moderate("timeout", until);
+    expect(changed.data).toMatchObject({ status: "ok", suspended: false, logged: "change" });
+    expect(Date.parse((await userRow(owner))!.suspended_until!)).toBe(Date.parse(until));
+
+    const tooSoon = await moderate("timeout", new Date(Date.now() + 10_000).toISOString());
+    expect(tooSoon.data).toMatchObject({ status: "invalid_until" });
+    const tooLate = await moderate(
+      "timeout",
+      new Date(Date.now() + 400 * 86_400_000).toISOString()
+    );
+    expect(tooLate.data).toMatchObject({ status: "invalid_until" });
+
+    const staffRefused = await admin.rpc("ops_moderate_account", {
+      p_user_id: otherStaff.id,
+      p_action: "suspend",
+      p_until: null,
+      p_category: "other",
+      p_reason: REASON,
+      p_staff_id: staff.id,
+    });
+    expect(staffRefused.data).toMatchObject({ status: "staff" });
+
+    const lifted = await moderate("lift");
+    expect(lifted.data).toMatchObject({ status: "ok", logged: "lift", endpoints: 1 });
+    expect(await userRow(owner)).toEqual({ suspended_at: null, suspended_until: null });
+    expect((await capture(endpoint.slug)).status).toBe("ok");
+    expect((await moderate("lift")).data).toMatchObject({ status: "not_suspended" });
+
+    const { data: log } = await admin
+      .from("moderation_actions")
+      .select("action, category, reason, staff_id")
+      .eq("user_id", owner)
+      .order("id");
+    expect(log!.map((row) => row.action)).toEqual(["suspend", "change", "lift"]);
+    expect(log![0]).toMatchObject({ category: "phishing", reason: REASON, staff_id: staff.id });
+  });
+
+  it("bans the normalised address, refuses it everywhere, and lifting the ban frees it", async () => {
+    const email = `test.mod.ban.${ts}@gmail.com`;
+    const owner = await createUser("ban", email);
+    const ban = await admin.rpc("ops_moderate_account", {
+      p_user_id: owner,
+      p_action: "ban",
+      p_until: null,
+      p_category: "spam",
+      p_reason: REASON,
+      p_staff_id: staff.id,
+    });
+    expect(ban.data).toMatchObject({ status: "ok", logged: "ban" });
+    // Only lifting is allowed on a banned account.
+    const timeout = await admin.rpc("ops_moderate_account", {
+      p_user_id: owner,
+      p_action: "timeout",
+      p_until: new Date(Date.now() + 86_400_000).toISOString(),
+      p_category: "spam",
+      p_reason: REASON,
+      p_staff_id: staff.id,
+    });
+    expect(timeout.data).toMatchObject({ status: "banned" });
+
+    // Dots, a tag, googlemail and case all reach the same hash.
+    const variant = `TestModBan${ts}+again@GoogleMail.com`;
+    const refusal = await admin.rpc("signup_email_refusal", { p_email: variant });
+    expect(refusal.data).toBe("banned");
+
+    // GoTrue's hook refuses the address for a new account.
+    const signup = await anon().auth.signUp({ email: variant, password: PASSWORD });
+    expect(signup.data.user).toBeNull();
+    expect(signup.error?.message).toContain("cannot be used for a new account");
+
+    // The email-change trigger refuses moving another account onto it.
+    const someone = await createUser("mover");
+    const moved = await admin.auth.admin.updateUserById(someone, { email: variant });
+    expect(moved.error).toBeTruthy();
+
+    // The agent paths read the same answer.
+    const { isBannedAddress } = await import("@/lib/moderation/signup");
+    expect(await isBannedAddress(variant)).toBe(true);
+    const { checkLoginHint } = await import("@/lib/agent/claims");
+    await expect(checkLoginHint(variant)).rejects.toMatchObject({
+      code: "invalid_login_hint",
+      description: "This address cannot own an account.",
+    });
+
+    // Nobody but the definer functions can read the key or hash an address.
+    const hashed = await admin.rpc("moderation_email_hash", { p_email: variant });
+    expect(hashed.error).toBeTruthy();
+    const key = await admin.from("moderation_secret").select("*");
+    expect(key.error).toBeTruthy();
+
+    const lifted = await admin.rpc("ops_moderate_account", {
+      p_user_id: owner,
+      p_action: "lift",
+      p_until: null,
+      p_category: null,
+      p_reason: "The owner explained and we agree it was a mistake.",
+      p_staff_id: staff.id,
+    });
+    expect(lifted.data).toMatchObject({ status: "ok" });
+    expect((await admin.rpc("signup_email_refusal", { p_email: variant })).data).toBeNull();
+  });
+});
+
+describe("bans of addresses that normalise alike", () => {
+  it("stay one per account, so lifting one leaves the other in force", async () => {
+    const first = await createUser("twin-a", `test.mod.twin.${ts}@gmail.com`);
+    const second = await createUser("twin-b", `testmodtwin${ts}+x@gmail.com`);
+    for (const id of [first, second]) {
+      const ban = await admin.rpc("ops_moderate_account", {
+        p_user_id: id,
+        p_action: "ban",
+        p_until: null,
+        p_category: "spam",
+        p_reason: REASON,
+        p_staff_id: staff.id,
+      });
+      expect(ban.data).toMatchObject({ status: "ok" });
+    }
+    const { data: rows } = await admin
+      .from("banned_emails")
+      .select("user_id")
+      .in("user_id", [first, second]);
+    expect(rows).toHaveLength(2);
+    // The first stays banned: a timeout is refused.
+    const timeout = await admin.rpc("ops_moderate_account", {
+      p_user_id: first,
+      p_action: "timeout",
+      p_until: new Date(Date.now() + 86_400_000).toISOString(),
+      p_category: "spam",
+      p_reason: REASON,
+      p_staff_id: staff.id,
+    });
+    expect(timeout.data).toMatchObject({ status: "banned" });
+
+    const lift = await admin.rpc("ops_moderate_account", {
+      p_user_id: second,
+      p_action: "lift",
+      p_until: null,
+      p_category: null,
+      p_reason: "Lifted the second account's ban only.",
+      p_staff_id: staff.id,
+    });
+    expect(lift.data).toMatchObject({ status: "ok", logged: "unban" });
+    const { data: left } = await admin
+      .from("banned_emails")
+      .select("user_id")
+      .in("user_id", [first, second]);
+    expect(left).toEqual([{ user_id: first }]);
+    // The first account's ban still refuses the address both normalise to.
+    expect(
+      (await admin.rpc("signup_email_refusal", { p_email: `testmodtwin${ts}@gmail.com` })).data
+    ).toBe("banned");
+  });
+
+  it("are not lifted from a report", async () => {
+    const owner = await createUser("report-ban");
+    const endpoint = await createEndpoint(owner, "report-ban");
+    const { data: report, error } = await admin
+      .from("abuse_reports")
+      .insert({
+        source: "staff",
+        kind: "phishing",
+        target: "endpoint",
+        url: `http://localhost:3001/w/${endpoint.slug}`,
+        slug: endpoint.slug,
+        endpoint_id: endpoint.id,
+        user_id: owner,
+        details: "Recorded for a test.",
+        good_faith: true,
+      })
+      .select("id")
+      .single();
+    if (error) throw error;
+    reportIds.push(report.id);
+    await admin.rpc("ops_moderate_account", {
+      p_user_id: owner,
+      p_action: "ban",
+      p_until: null,
+      p_category: "phishing",
+      p_reason: REASON,
+      p_staff_id: staff.id,
+    });
+    const { POST } = await import("@/app/api/ops/reports/[id]/route");
+    const lift = await call(
+      POST as never,
+      staff.token,
+      { id: report.id },
+      {
+        json: { action: "lift_suspension", confirm: true },
+      }
+    );
+    expect(lift.status).toBe(409);
+    expect((await userRow(owner))!.suspended_at).not.toBeNull();
+  });
+});
+
+describe("timeouts", () => {
+  it("end through ops_end_timeouts(), and the web app lifts GoTrue's ban and tells the owner", async () => {
+    const owner = await createUser("timeout");
+    const endpoint = await createEndpoint(owner, "timeout");
+    const { moderateAccount } = await import("@/lib/moderation/accounts");
+    const result = await moderateAccount({
+      userId: owner,
+      action: "timeout",
+      until: new Date(Date.now() + 86_400_000),
+      category: "limits",
+      reason: REASON,
+      staffId: staff.id,
+      email: true,
+    });
+    expect(result.started).toBe(true);
+    expect(result.emailed).toBe(true);
+    expect(await bannedUntil(owner)).not.toBeNull();
+    const statement = sent.find(
+      (message) =>
+        message.to === address("timeout") &&
+        /suspended your webhooks.cc account until/.test(message.text)
+    );
+    expect(statement?.text).toContain("getting around usage restrictions");
+
+    // The end passes (as if a day went by).
+    const { error } = await admin
+      .from("users")
+      .update({ suspended_until: new Date(Date.now() - 1000).toISOString() })
+      .eq("id", owner);
+    expect(error).toBeNull();
+    const ended = await admin.rpc("ops_end_timeouts", { p_limit: 200 });
+    expect(ended.data).toContain(owner);
+    expect(await userRow(owner)).toEqual({ suspended_at: null, suspended_until: null });
+    expect((await capture(endpoint.slug)).status).toBe("ok");
+
+    const { notifyEndedTimeouts } = await import("@/lib/moderation/timeouts");
+    sent.length = 0;
+    await notifyEndedTimeouts();
+    expect(await bannedUntil(owner)).toBeNull();
+    const notices = sent.filter((message) => message.to === address("timeout"));
+    expect(notices).toHaveLength(1);
+    expect(notices[0].subject).toBe("Your webhooks.cc account works again");
+    const { data: row } = await admin
+      .from("moderation_actions")
+      .select("owner_emailed")
+      .eq("user_id", owner)
+      .eq("action", "timeout_ended")
+      .single();
+    expect(row!.owner_emailed).toBe(true);
+    // Announced once.
+    await notifyEndedTimeouts();
+    expect(sent.filter((message) => message.to === address("timeout"))).toHaveLength(1);
+  });
+});
+
+describe("a timeout for child sexual abuse", () => {
+  it("ends without telling the person", async () => {
+    const owner = await createUser("timeout-csam");
+    const { moderateAccount } = await import("@/lib/moderation/accounts");
+    const result = await moderateAccount({
+      userId: owner,
+      action: "timeout",
+      until: new Date(Date.now() + 86_400_000),
+      category: "csam",
+      reason: REASON,
+      staffId: staff.id,
+      email: true,
+    });
+    expect(result).toMatchObject({ started: true, emailed: false });
+    expect(await bannedUntil(owner)).not.toBeNull();
+    const { error } = await admin
+      .from("users")
+      .update({ suspended_until: new Date(Date.now() - 1000).toISOString() })
+      .eq("id", owner);
+    expect(error).toBeNull();
+    const ended = await admin.rpc("ops_end_timeouts", { p_limit: 200 });
+    expect(ended.data).toContain(owner);
+    expect(await userRow(owner)).toEqual({ suspended_at: null, suspended_until: null });
+    const { data: endRow } = await admin
+      .from("moderation_actions")
+      .select("category")
+      .eq("user_id", owner)
+      .eq("action", "timeout_ended")
+      .single();
+    expect(endRow!.category).toBe("csam");
+    const { notifyEndedTimeouts } = await import("@/lib/moderation/timeouts");
+    sent.length = 0;
+    await notifyEndedTimeouts();
+    expect(sent.filter((message) => message.to === address("timeout-csam"))).toEqual([]);
+    expect(await bannedUntil(owner)).toBeNull();
+    const { data: settled } = await admin
+      .from("moderation_actions")
+      .select("owner_emailed")
+      .eq("user_id", owner)
+      .eq("action", "timeout_ended")
+      .single();
+    expect(settled!.owner_emailed).toBe(false);
+  });
+});
+
+describe("mismatches with GoTrue", () => {
+  it("are listed and repaired", async () => {
+    const owner = await createUser("mismatch");
+    const { error } = await admin.auth.admin.updateUserById(owner, { ban_duration: "876000h" });
+    expect(error).toBeNull();
+    const listed = await admin.rpc("ops_moderation_mismatches", { p_user_id: owner });
+    expect(listed.data).toEqual([expect.objectContaining({ kind: "banned_not_suspended" })]);
+
+    const repaired = await call(
+      routes.account.POST,
+      staff.token,
+      { id: owner },
+      {
+        json: { action: "repair", how: "suspend", confirm: true },
+      }
+    );
+    expect(repaired.status).toBe(200);
+    expect((await userRow(owner))!.suspended_at).not.toBeNull();
+    expect((await admin.rpc("ops_moderation_mismatches", { p_user_id: owner })).data).toEqual([]);
+
+    // The reverse: suspended here, signing in allowed by GoTrue.
+    await admin.auth.admin.updateUserById(owner, { ban_duration: "none" });
+    const reverse = await admin.rpc("ops_moderation_mismatches", { p_user_id: owner });
+    expect(reverse.data).toEqual([expect.objectContaining({ kind: "suspended_not_banned" })]);
+    const body = await (await call(routes.account.GET, staff.token, { id: owner })).json();
+    expect(body.moderation.mismatch).toBe("suspended_not_banned");
+    await call(
+      routes.account.POST,
+      staff.token,
+      { id: owner },
+      {
+        json: { action: "repair", how: "reban", confirm: true },
+      }
+    );
+    expect(await bannedUntil(owner)).not.toBeNull();
+  });
+});
+
+describe("the account moderation route", () => {
+  it("is not there for anyone but staff, and wants a confirmation, a reason and a category", async () => {
+    const owner = await createUser("route-guard");
+    expect((await call(routes.account.GET, null, { id: owner })).status).toBe(404);
+    const client = anon();
+    await client.auth.signInWithPassword({ email: address("route-guard"), password: PASSWORD });
+    const { data } = await client.auth.getSession();
+    const asOwner = await call(routes.account.GET, data.session!.access_token, { id: owner });
+    expect(asOwner.status).toBe(404);
+
+    const post = (json: unknown) => call(routes.account.POST, staff.token, { id: owner }, { json });
+    expect((await post({ action: "suspend", reason: REASON, category: "spam" })).status).toBe(400);
+    expect(
+      (await post({ action: "suspend", reason: "short", category: "spam", confirm: true })).status
+    ).toBe(400);
+    expect((await post({ action: "suspend", reason: REASON, confirm: true })).status).toBe(400);
+    expect(
+      (await post({ action: "timeout", reason: REASON, category: "spam", confirm: true })).status
+    ).toBe(400);
+  });
+
+  it("suspends with a statement, never emails for child sexual abuse, and lifts with a notice", async () => {
+    const owner = await createUser("route-suspend");
+    await createEndpoint(owner, "route-suspend");
+    sent.length = 0;
+    const suspend = await call(
+      routes.account.POST,
+      staff.token,
+      { id: owner },
+      {
+        json: {
+          action: "suspend",
+          reason: REASON,
+          category: "phishing",
+          email: true,
+          confirm: true,
+        },
+      }
+    );
+    const suspended = await suspend.json();
+    expect(suspend.status).toBe(200);
+    expect(suspended.message).toMatch(/Account suspended\. 1 endpoint turned off/);
+    expect(suspended.moderation.status).toBe("suspended");
+    expect(suspended.moderation.current).toMatchObject({ reason: REASON, ownerEmailed: true });
+    expect(await bannedUntil(owner)).not.toBeNull();
+    expect(sent).toHaveLength(1);
+    expect(sent[0].text).toContain(REASON);
+    expect(sent[0].text).toContain("A person at webhooks.cc");
+
+    const lift = await call(
+      routes.account.POST,
+      staff.token,
+      { id: owner },
+      {
+        json: {
+          action: "lift",
+          reason: "The owner showed it was their own test page.",
+          email: true,
+          confirm: true,
+        },
+      }
+    );
+    expect(lift.status).toBe(200);
+    expect(await bannedUntil(owner)).toBeNull();
+    expect(sent).toHaveLength(2);
+    expect(sent[1].subject).toBe("Your webhooks.cc account works again");
+
+    sent.length = 0;
+    const csam = await call(
+      routes.account.POST,
+      staff.token,
+      { id: owner },
+      {
+        json: { action: "suspend", reason: REASON, category: "csam", email: true, confirm: true },
+      }
+    );
+    expect((await csam.json()).message).toContain("child sexual abuse gets no statement");
+    expect(sent).toHaveLength(0);
+
+    const { data: audit } = await admin
+      .from("audit_events")
+      .select("action, metadata")
+      .eq("target_user_id", owner)
+      .like("action", "ops.%");
+    expect(audit!.map((row) => row.action)).toEqual(
+      expect.arrayContaining(["ops.account_suspended", "ops.account_suspension_lifted"])
+    );
+    expect(JSON.stringify(audit)).not.toContain(REASON);
+  });
+
+  it("bans and deletes the account, keeping the ban", async () => {
+    const email = address("route-ban");
+    const owner = await createUser("route-ban", email);
+    // This run's own reason, so an orphan ban an earlier failed run left is never taken for it.
+    const banReason = `${REASON} Fixture ${ts}.`;
+    const wrong = await call(
+      routes.account.POST,
+      staff.token,
+      { id: owner },
+      {
+        json: {
+          action: "ban",
+          reason: REASON,
+          category: "malware",
+          deleteAccount: true,
+          confirmEmail: "someone@example.com",
+          confirm: true,
+        },
+      }
+    );
+    expect(wrong.status).toBe(400);
+    expect(await userRow(owner)).toMatchObject({ suspended_at: null });
+
+    const ban = await call(
+      routes.account.POST,
+      staff.token,
+      { id: owner },
+      {
+        json: {
+          action: "ban",
+          reason: banReason,
+          category: "malware",
+          deleteAccount: true,
+          confirmEmail: email.toUpperCase(),
+          confirm: true,
+        },
+      }
+    );
+    const { data: banRows } = await admin
+      .from("banned_emails")
+      .select("id")
+      .eq("reason", banReason);
+    banIds.push(...(banRows ?? []).map((row) => row.id));
+    expect(banIds).toHaveLength(1);
+    const body = await ban.json();
+    expect(ban.status).toBe(200);
+    expect(body.deleted).toBe(true);
+    expect(await userRow(owner)).toBeNull();
+    expect((await admin.rpc("signup_email_refusal", { p_email: email })).data).toBe("banned");
+
+    // The ban outlives the account and shows on the Moderation page, where it can be lifted.
+    const page = await (await call(routes.moderation.GET, staff.token, {})).json();
+    const orphan = page.bans.find((entry: { id: string }) => entry.id === banIds[0]);
+    expect(orphan).toMatchObject({ reason: banReason });
+    const lifted = await call(
+      routes.moderation.POST,
+      staff.token,
+      {},
+      {
+        json: {
+          action: "lift_ban",
+          banId: orphan.id,
+          reason: "Banned in error, the person wrote in.",
+          confirm: true,
+        },
+      }
+    );
+    expect(lifted.status).toBe(200);
+    expect((await admin.rpc("signup_email_refusal", { p_email: email })).data).toBeNull();
+  });
+
+  it("deletes an account for an erasure request, never a staff account", async () => {
+    const email = address("route-delete");
+    const owner = await createUser("route-delete", email);
+    await createEndpoint(owner, "route-delete");
+    sent.length = 0;
+    const missing = await call(
+      routes.account.POST,
+      staff.token,
+      { id: owner },
+      {
+        json: { action: "delete", confirm: true },
+      }
+    );
+    expect(missing.status).toBe(400);
+    const noReason = await call(
+      routes.account.POST,
+      staff.token,
+      { id: owner },
+      {
+        json: { action: "delete", confirmEmail: email, confirm: true },
+      }
+    );
+    expect(noReason.status).toBe(400);
+    expect(await userRow(owner)).not.toBeNull();
+    const done = await call(
+      routes.account.POST,
+      staff.token,
+      { id: owner },
+      {
+        json: {
+          action: "delete",
+          confirmEmail: email,
+          reason: "Erasure request from the account's own address.",
+          email: true,
+          confirm: true,
+        },
+      }
+    );
+    expect(done.status).toBe(200);
+    expect(await userRow(owner)).toBeNull();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ to: email, subject: "We deleted your webhooks.cc account" });
+    const { data: logged } = await admin
+      .from("moderation_actions")
+      .select("reason, owner_emailed, staff_id")
+      .eq("action", "delete_account")
+      .eq("staff_id", staff.id)
+      .order("id", { ascending: false })
+      .limit(1)
+      .single();
+    expect(logged).toMatchObject({
+      reason: "Erasure request from the account's own address.",
+      owner_emailed: true,
+    });
+
+    const staffDelete = await call(
+      routes.account.POST,
+      staff.token,
+      { id: otherStaff.id },
+      {
+        json: {
+          action: "delete",
+          confirmEmail: address("staff2"),
+          reason: "Erasure request from the account's own address.",
+          confirm: true,
+        },
+      }
+    );
+    expect(staffDelete.status).toBe(400);
+    expect((await staffDelete.json()).error).toContain("Staff accounts");
+    expect(await userRow(otherStaff.id)).not.toBeNull();
+  });
+});
+
+describe("the sign-up block list", () => {
+  it("refuses new accounts at a domain and under it, and not after unblocking", async () => {
+    const domain = `blocked-${ts}.example`;
+    domains.push(domain);
+    const block = await call(
+      routes.moderation.POST,
+      staff.token,
+      {},
+      {
+        json: { action: "block_domain", domain: `@${domain.toUpperCase()}`, reason: "Disposable" },
+      }
+    );
+    expect(block.status).toBe(200);
+    const again = await call(
+      routes.moderation.POST,
+      staff.token,
+      {},
+      {
+        json: { action: "block_domain", domain },
+      }
+    );
+    expect(again.status).toBe(409);
+
+    expect((await admin.rpc("signup_email_refusal", { p_email: `a@mail.${domain}` })).data).toBe(
+      "blocked_domain"
+    );
+    // Not a suffix match on the name: notblocked-... is another domain.
+    expect(
+      (await admin.rpc("signup_email_refusal", { p_email: `a@not${domain}` })).data
+    ).toBeNull();
+    const signup = await anon().auth.signUp({ email: `new-${ts}@${domain}`, password: PASSWORD });
+    expect(signup.data.user).toBeNull();
+    expect(signup.error).toBeTruthy();
+
+    const someone = await createUser("domain-mover");
+    const moved = await admin.auth.admin.updateUserById(someone, { email: `x-${ts}@${domain}` });
+    expect(moved.error).toBeTruthy();
+
+    const unblock = await call(
+      routes.moderation.POST,
+      staff.token,
+      {},
+      {
+        json: { action: "unblock_domain", domain },
+      }
+    );
+    expect(unblock.status).toBe(200);
+    expect((await admin.rpc("signup_email_refusal", { p_email: `a@${domain}` })).data).toBeNull();
+  });
+});
+
+describe("staff notes", () => {
+  it("are added by staff, changed or deleted only by their author, and audited without text", async () => {
+    const owner = await createUser("notes");
+    const add = await call(
+      routes.notes.POST,
+      staff.token,
+      { id: owner },
+      {
+        json: { body: "Wrote asking for an invoice copy." },
+      }
+    );
+    const added = await add.json();
+    expect(add.status).toBe(200);
+    expect(added.notes).toHaveLength(1);
+    const noteId = added.notes[0].id as string;
+    expect(added.notes[0].author).toBe(address("staff"));
+
+    const byOther = await call(
+      routes.note.PATCH,
+      otherStaff.token,
+      { id: owner, noteId },
+      { method: "PATCH", json: { body: "Changed by someone else." } }
+    );
+    expect(byOther.status).toBe(403);
+    const deleteByOther = await call(
+      routes.note.DELETE,
+      otherStaff.token,
+      { id: owner, noteId },
+      { method: "DELETE" }
+    );
+    expect(deleteByOther.status).toBe(403);
+
+    const edit = await call(
+      routes.note.PATCH,
+      staff.token,
+      { id: owner, noteId },
+      { method: "PATCH", json: { body: "Wrote twice asking for an invoice copy." } }
+    );
+    expect((await edit.json()).notes[0].body).toBe("Wrote twice asking for an invoice copy.");
+    const removed = await call(
+      routes.note.DELETE,
+      staff.token,
+      { id: owner, noteId },
+      { method: "DELETE" }
+    );
+    expect((await removed.json()).notes).toEqual([]);
+
+    const { data: audit } = await admin
+      .from("audit_events")
+      .select("action, metadata")
+      .eq("target_user_id", owner);
+    expect(audit!.map((row) => row.action).sort()).toEqual(
+      [
+        "ops.account_note_added",
+        "ops.account_note_changed",
+        "ops.account_note_deleted",
+        "ops.account_note_changed",
+        "ops.account_note_deleted",
+      ].sort()
+    );
+    expect(JSON.stringify(audit)).not.toContain("invoice");
+
+    // Clients have no access to the table.
+    const client = anon();
+    await client.auth.signInWithPassword({ email: address("notes"), password: PASSWORD });
+    const read = await client.from("account_notes").select("*");
+    expect(read.data ?? []).toEqual([]);
+  });
+});
+
+describe("the endpoint route", () => {
+  it("turns a guest endpoint off and on without a report", async () => {
+    const endpoint = await createEndpoint(null, "guest");
+    const read = await (
+      await call(routes.endpoint.GET, staff.token, { slug: endpoint.slug })
+    ).json();
+    expect(read.endpoint).toMatchObject({ slug: endpoint.slug, owner: null, disabledAt: null });
+
+    const off = await call(
+      routes.endpoint.POST,
+      staff.token,
+      { slug: endpoint.slug },
+      {
+        json: {
+          action: "turn_off",
+          reason: REASON,
+          category: "phishing",
+          email: true,
+          confirm: true,
+        },
+      }
+    );
+    const body = await off.json();
+    expect(off.status).toBe(200);
+    expect(body.message).toContain("nobody was emailed");
+    expect(body.endpoint.disabledReason).toBe("staff");
+    expect(body.endpoint.current).toMatchObject({ reason: REASON, category: "phishing" });
+    expect((await capture(endpoint.slug)).status).toBe("disabled");
+
+    const page = await (await call(routes.moderation.GET, staff.token, {})).json();
+    expect(page.endpoints.map((entry: { slug: string }) => entry.slug)).toContain(endpoint.slug);
+
+    const on = await call(
+      routes.endpoint.POST,
+      staff.token,
+      { slug: endpoint.slug },
+      {
+        json: { action: "turn_on", reason: "Checked again, a test page.", confirm: true },
+      }
+    );
+    expect(on.status).toBe(200);
+    expect((await capture(endpoint.slug)).status).toBe("ok");
+  });
+
+  it("keeps an owner's endpoint off when their suspension is lifted", async () => {
+    const owner = await createUser("ep-owner");
+    const endpoint = await createEndpoint(owner, "ep-owner");
+    await call(
+      routes.endpoint.POST,
+      staff.token,
+      { slug: endpoint.slug },
+      {
+        json: { action: "turn_off", reason: REASON, category: "spam", confirm: true },
+      }
+    );
+    const { moderateAccount } = await import("@/lib/moderation/accounts");
+    const base = {
+      userId: owner,
+      until: null,
+      category: "spam" as const,
+      reason: REASON,
+      staffId: staff.id,
+      email: false,
+    };
+    await moderateAccount({ ...base, action: "suspend" });
+    await moderateAccount({ ...base, action: "lift" });
+    expect((await capture(endpoint.slug)).status).toBe("disabled");
+  });
+
+  it("deletes with the latest requests kept as evidence under a staff report", async () => {
+    const owner = await createUser("ep-delete");
+    const endpoint = await createEndpoint(owner, "ep-delete");
+    await capture(endpoint.slug);
+    await capture(endpoint.slug);
+    sent.length = 0;
+    const del = await call(
+      routes.endpoint.POST,
+      staff.token,
+      { slug: endpoint.slug },
+      {
+        json: {
+          action: "delete",
+          reason: REASON,
+          category: "stolen_data",
+          keepEvidence: true,
+          email: true,
+          confirm: true,
+        },
+      }
+    );
+    const body = await del.json();
+    expect(del.status).toBe(200);
+    expect(body.deleted).toBe(true);
+    reportIds.push(body.reportId);
+    const { data: report } = await admin
+      .from("abuse_reports")
+      .select("source, status, outcome")
+      .eq("id", body.reportId)
+      .single();
+    expect(report).toMatchObject({ source: "staff", status: "resolved" });
+    expect(report!.outcome).toMatch(/^removed/);
+    const { count } = await admin
+      .from("abuse_evidence")
+      .select("id", { count: "exact", head: true })
+      .eq("report_id", body.reportId);
+    expect(count).toBe(2);
+    const { data: gone } = await admin.from("endpoints").select("id").eq("id", endpoint.id);
+    expect(gone).toEqual([]);
+    expect(sent).toHaveLength(1);
+    expect(sent[0].to).toBe(address("ep-delete"));
+  });
+
+  it("answers 404 for a slug that is not there", async () => {
+    const missing = await call(routes.endpoint.GET, staff.token, { slug: `nope-${ts}` });
+    expect(missing.status).toBe(404);
+    const bad = await call(routes.endpoint.GET, staff.token, { slug: "../etc" });
+    expect(bad.status).toBe(404);
+  });
+});

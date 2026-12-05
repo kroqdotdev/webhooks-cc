@@ -13,6 +13,7 @@ import {
 import { sendEmail } from "@/lib/email/mailer";
 import { isCaptureDomainAddress } from "@/lib/email-capture";
 import { isInboundDomainAddress } from "@/lib/supabase/inbound-domains";
+import { signupRefusal } from "@/lib/moderation/signup";
 import { generateClaimToken, hashClaimToken } from "./registrations";
 
 /**
@@ -337,6 +338,10 @@ export async function resolveOrProvisionUser(
   ) {
     throw new AgentRequestError(400, "invalid_email");
   }
+  // A banned person's address (migration 00116) never reaches an account;
+  // a domain on the sign-up block list only refuses a new one, below.
+  const refusal = await signupRefusal(email);
+  if (refusal === "banned") throw new AgentRequestError(400, "invalid_email");
   const admin = db();
   const normalized = email.toLowerCase();
 
@@ -354,6 +359,7 @@ export async function resolveOrProvisionUser(
     return (existing as { id: string }).id;
   }
 
+  if (refusal === "blocked_domain") throw new AgentRequestError(400, "invalid_email");
   const { data: created, error: createError } = await createAdminClient().auth.admin.createUser({
     email: normalized,
     email_confirm: true,

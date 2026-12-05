@@ -60,3 +60,40 @@ describe("termBroken", () => {
     }
   });
 });
+
+describe("account statements", () => {
+  it("gives a timeout's end and says access comes back on its own", () => {
+    const { subject, text } = statementText({
+      ...base,
+      endpoint: undefined,
+      action: "timed_out",
+      source: "staff",
+      kind: "limits",
+      until: new Date("2026-12-08T09:30:00Z"),
+    });
+    expect(subject).toBe("We suspended your webhooks.cc account for a while");
+    expect(text).toContain("until 2026-12-08 09:30 UTC");
+    expect(text).toContain("work again on their own");
+    expect(text).toContain("rate limits or getting around usage restrictions");
+    expect(text).toContain("looked into how your account was used");
+    expect(text).not.toContain("reviewed the report");
+  });
+
+  it("says a ban closes the account and refuses the address for a new one", () => {
+    const { text } = statementText({ ...base, endpoint: undefined, action: "banned" });
+    expect(text).toContain("for good");
+    expect(text).toContain("can no longer be used for a new account");
+    expect(text).toContain("Someone reported your account to us.");
+  });
+
+  it("says a deleting ban cancelled the subscription", () => {
+    const { subject, text } = statementText({
+      ...base,
+      endpoint: undefined,
+      action: "banned_deleted",
+      source: "staff",
+    });
+    expect(subject).toBe("We closed and deleted your webhooks.cc account");
+    expect(text).toContain("Any subscription it had was cancelled");
+  });
+});

@@ -1,0 +1,9 @@
+{
+  "title": "Account and endpoint moderation",
+  "items": [
+    "Staff can turn an endpoint off, back on or delete it from the operations center without a report, guest endpoints included, and the owner gets a statement of reasons",
+    "Accounts can be suspended, timed out for a set time, or banned so their address cannot sign up again, each with a written reason",
+    "A Moderation page lists what is restricted now, who decided it and why, and repairs accounts where sign-in and suspension disagree",
+    "Staff keep notes on accounts, manage a sign-up block list of email domains, and can delete an account when its owner asks by email"
+  ]
+}

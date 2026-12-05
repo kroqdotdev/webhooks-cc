@@ -618,8 +618,11 @@ export interface Database {
           live_grace_until: string | null;
           /** Turned off by staff (migration 00114): captures are refused. */
           disabled_at: string | null;
-          /** "abuse" after a report, "suspended" with its account. */
-          disabled_reason: "abuse" | "suspended" | null;
+          /**
+           * "abuse" after a report, "staff" from the endpoint's ops page
+           * (migration 00116), "suspended" with its account.
+           */
+          disabled_reason: "abuse" | "staff" | "suspended" | null;
           site: string;
           /** Named fields picked out of every email (migration 00064). */
           email_fields: Json;
@@ -873,6 +876,8 @@ export interface Database {
           /** Staff took sharing away from the account (00091). */
           /** Suspended by staff (migration 00114): sign-in, keys and endpoints refused. */
           suspended_at: string | null;
+          /** A timeout's end (migration 00116); null while suspended until lifted. */
+          suspended_until: string | null;
           tunnels_suspended: boolean;
         };
         Insert: {
@@ -2117,7 +2122,7 @@ export interface Database {
       abuse_reports: {
         Row: {
           id: string;
-          source: "form" | "flag" | "reputation" | "email";
+          source: "form" | "flag" | "reputation" | "email" | "staff";
           kind:
             | "phishing"
             | "malware"
@@ -2921,6 +2926,100 @@ export interface Database {
         Update: { job?: string; day?: string; ran_at?: string };
         Relationships: [];
       };
+      /** Hashes of banned addresses (migration 00116). */
+      banned_emails: {
+        Row: {
+          id: string;
+          email_hash: string;
+          user_id: string | null;
+          category: string | null;
+          reason: string | null;
+          staff_id: string | null;
+          created_at: string;
+        };
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
+      /** Email domains refused at sign-up (migration 00116). */
+      signup_blocked_domains: {
+        Row: { domain: string; reason: string | null; staff_id: string | null; created_at: string };
+        Insert: { domain: string; reason?: string | null; staff_id?: string | null };
+        Update: { reason?: string | null };
+        Relationships: [];
+      };
+      /** What a suspension is for and which report made it (00116); service role only. */
+      account_suspensions: {
+        Row: { user_id: string; category: string | null; report_id: string | null };
+        Insert: { user_id: string; category?: string | null; report_id?: string | null };
+        Update: { category?: string | null; report_id?: string | null };
+        Relationships: [];
+      };
+      /** Who moderated an account or endpoint, when and why (migration 00116). Staff only. */
+      moderation_actions: {
+        Row: {
+          id: number;
+          user_id: string | null;
+          endpoint_id: string | null;
+          slug: string | null;
+          action:
+            | "suspend"
+            | "timeout"
+            | "ban"
+            | "change"
+            | "lift"
+            | "unban"
+            | "timeout_ended"
+            | "turn_off"
+            | "turn_on"
+            | "delete_endpoint"
+            | "delete_account"
+            | "repair";
+          category: string | null;
+          reason: string | null;
+          until: string | null;
+          report_id: string | null;
+          staff_id: string | null;
+          owner_emailed: boolean | null;
+          /** A timeout-end notice claimed by one web process until then. */
+          notice_claimed_until: string | null;
+          /** When that notice's email started going out. */
+          notice_sending_at: string | null;
+          created_at: string;
+        };
+        Insert: {
+          user_id?: string | null;
+          endpoint_id?: string | null;
+          slug?: string | null;
+          action: Database["public"]["Tables"]["moderation_actions"]["Row"]["action"];
+          category?: string | null;
+          reason?: string | null;
+          until?: string | null;
+          report_id?: string | null;
+          staff_id?: string | null;
+          owner_emailed?: boolean | null;
+        };
+        Update: {
+          owner_emailed?: boolean | null;
+          notice_claimed_until?: string | null;
+          notice_sending_at?: string | null;
+        };
+        Relationships: [];
+      };
+      /** Staff notes on an account (migration 00116). Never shown to the user. */
+      account_notes: {
+        Row: {
+          id: string;
+          user_id: string;
+          author_id: string | null;
+          body: string;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: { user_id: string; author_id: string | null; body: string };
+        Update: { body?: string; updated_at?: string };
+        Relationships: [];
+      };
     };
     Views: Record<string, never>;
     Functions: {
@@ -3096,7 +3195,11 @@ export interface Database {
       };
       // Staff actions on abuse (migration 00114).
       ops_set_endpoint_disabled: {
-        Args: { p_endpoint_id: string; p_disabled: boolean; p_reason?: "abuse" | "suspended" };
+        Args: {
+          p_endpoint_id: string;
+          p_disabled: boolean;
+          p_reason?: "abuse" | "staff" | "suspended";
+        };
         Returns: boolean;
       };
       ops_set_account_suspended: {
@@ -3971,6 +4074,101 @@ export interface Database {
           total_rejected: number;
           endpoint_count: number;
         }>;
+      };
+      signup_email_refusal: {
+        Args: { p_email: string };
+        Returns: "banned" | "blocked_domain" | null;
+      };
+      moderation_normalize_email: {
+        Args: { p_email: string };
+        Returns: string;
+      };
+      ops_moderate_account: {
+        Args: {
+          p_user_id: string;
+          p_action: "suspend" | "timeout" | "ban" | "lift";
+          p_until: string | null;
+          p_category: string | null;
+          p_reason: string | null;
+          p_staff_id: string | null;
+          p_report_id?: string | null;
+        };
+        Returns: {
+          status:
+            | "ok"
+            | "unchanged"
+            | "not_found"
+            | "staff"
+            | "banned"
+            | "not_suspended"
+            | "not_from_report"
+            | "invalid_until";
+          endpoints?: number;
+          suspended?: boolean;
+          was_until?: string | null;
+          until?: string | null;
+          logged?: string;
+          log_id?: number;
+        };
+      };
+      ops_lift_ban: {
+        Args: { p_ban_id: string; p_reason: string | null; p_staff_id: string | null };
+        Returns: boolean;
+      };
+      ops_moderate_endpoint: {
+        Args: {
+          p_endpoint_id: string;
+          p_off: boolean;
+          p_category: string | null;
+          p_reason: string | null;
+          p_staff_id: string | null;
+        };
+        /** The log row's id when it changed, else null. */
+        Returns: number | null;
+      };
+      ops_end_timeouts: {
+        Args: { p_limit?: number };
+        Returns: string[];
+      };
+      ops_claim_timeout_notices: {
+        Args: { p_limit?: number; p_claim_seconds?: number };
+        Returns: Array<{
+          id: number;
+          user_id: string | null;
+          category: string | null;
+          sending_at: string | null;
+          /** The claim's end, named in every write made under it. */
+          claimed_until: string;
+        }>;
+      };
+      ops_moderation_current: {
+        Args: { p_user_ids: string[]; p_endpoint_ids: string[] };
+        Returns: Array<{
+          user_id: string | null;
+          endpoint_id: string | null;
+          log_id: number | null;
+          report_id: string | null;
+          endpoints_off: number | null;
+        }>;
+      };
+      ops_moderation_mismatches: {
+        Args: { p_user_id?: string | null };
+        Returns: Array<{
+          user_id: string;
+          email: string;
+          kind: "banned_not_suspended" | "suspended_not_banned";
+          banned_until: string | null;
+          suspended_at: string | null;
+          suspended_until: string | null;
+        }>;
+      };
+      ops_auth_banned_until: {
+        Args: { p_user_id: string };
+        Returns: string | null;
+      };
+      moderation_log_cleanup: {
+        Args: { p_limit?: number };
+        Returns: number;
       };
     };
     Enums: Record<string, never>;

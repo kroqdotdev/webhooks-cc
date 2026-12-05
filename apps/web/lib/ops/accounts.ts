@@ -111,7 +111,7 @@ export interface AccountDetail extends AccountSummary {
     failedDeliveries7d: number;
     lastEmailAt: string | null;
     /** Turned off after a report, or with the account's suspension. */
-    disabledReason: "abuse" | "suspended" | null;
+    disabledReason: "abuse" | "staff" | "suspended" | null;
   }[];
   apiKeys: number;
   agents: number;

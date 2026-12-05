@@ -195,6 +195,7 @@ const ALERT_SUBJECTS: Record<ReportSource, string> = {
   flag: "A preview was flagged as possible phishing",
   reputation: "The preview domain is on a blocklist",
   email: "A report received by email was recorded",
+  staff: "Staff recorded a report",
 };
 
 const ENDPOINT_ALERT_SUBJECTS: Record<ReportSource, string> = {
@@ -202,6 +203,7 @@ const ENDPOINT_ALERT_SUBJECTS: Record<ReportSource, string> = {
   flag: "An endpoint was flagged",
   reputation: "An endpoint was flagged",
   email: "A report about an endpoint was recorded",
+  staff: "Staff recorded a report about an endpoint",
 };
 
 /**

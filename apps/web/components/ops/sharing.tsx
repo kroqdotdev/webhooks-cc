@@ -38,6 +38,7 @@ const SOURCES: Record<OpsReport["source"], string> = {
   flag: "Flagged automatically",
   reputation: "Reputation check",
   email: "Reported by email",
+  staff: "Recorded by staff",
 };
 
 function bytes(n: number): string {

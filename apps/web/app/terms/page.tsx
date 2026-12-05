@@ -17,7 +17,7 @@ export default function TermsPage() {
 
       <main className="max-w-3xl mx-auto px-6 py-10 md:px-10">
         <h1 className="text-3xl md:text-4xl font-bold mb-4">Terms of Service</h1>
-        <p className="text-sm text-muted-foreground mb-8">Last updated: December 2, 2026</p>
+        <p className="text-sm text-muted-foreground mb-8">Last updated: December 4, 2026</p>
 
         <div className="space-y-3 text-sm text-muted-foreground">
           <p>
@@ -87,11 +87,14 @@ export default function TermsPage() {
               >
                 Privacy Policy
               </Link>{" "}
-              describes. We may delete endpoints, turn off their destinations, or suspend or close
-              the account, without notice when the use is clearly unlawful or harmful. When we do,
-              we send the account&apos;s owner a statement of the reasons and how to contest the
-              decision, except for child sexual abuse material, which we report to the authorities
-              instead, and we tell the person who reported it what we decided and how to contest it.
+              describes. We may delete endpoints, turn them off, or suspend the account for a time
+              or until further notice, or close it, without notice when the use is clearly unlawful
+              or harmful. When we close an account for a serious breach, we may also refuse new
+              accounts with its email address, and new accounts at email domains used to get around
+              these rules. When we do, we send the account&apos;s owner a statement of the reasons
+              and how to contest the decision, except for child sexual abuse material, which we
+              report to the authorities instead, and we tell the person who reported it what we
+              decided and how to contest it.
             </p>
           </div>
         </section>

@@ -12,6 +12,7 @@ import { cn } from "@/lib/utils";
 import { useOps } from "./ops-shell";
 import { AccountSharingPanel } from "./sharing";
 import { AccountAdmin } from "./account-admin";
+import { AccountModerationPanel, AccountNotes, EndpointModerationMenu } from "./moderation";
 import { Card } from "@/components/ui/card";
 
 const count = new Intl.NumberFormat("en-US");
@@ -60,7 +61,21 @@ export function AccountSearch() {
       {results === null ? (
         <Skeleton className="h-24 w-full rounded-md" />
       ) : results.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No account matches.</p>
+        <p className="text-sm text-muted-foreground">
+          No account matches.
+          {/^[A-Za-z0-9_-]{4,64}$/.test(query.trim()) && (
+            <>
+              {" "}
+              <Link
+                href={`/ops/endpoints/${encodeURIComponent(query.trim())}`}
+                className="text-primary hover:underline"
+              >
+                Look it up as an endpoint
+              </Link>{" "}
+              (guest endpoints have no account).
+            </>
+          )}
+        </p>
       ) : (
         <Card className="p-0! overflow-hidden ph-no-capture" render={<ul />}>
           {results.map((account) => (
@@ -182,22 +197,7 @@ export function AccountInspector({ id }: { id: string }) {
         {account.staff ? ", staff" : ""}
         {account.internal ? ", internal" : ""}
       </p>
-      {account.suspendedAt && (
-        <p className="mt-1 text-sm text-destructive-ink">
-          Suspended {shortDateTime(account.suspendedAt)} after a report of abuse. Lift it from{" "}
-          <Link
-            href={
-              account.suspensionReportId
-                ? `/ops/reports?report=${account.suspensionReportId}`
-                : "/ops/reports"
-            }
-            className="underline"
-          >
-            {account.suspensionReportId ? "its report" : "the report under Reports"}
-          </Link>
-          .
-        </p>
-      )}
+      <AccountModerationPanel userId={account.id} email={account.email} onChanged={load} />
 
       <TabsList className="mt-5 flex gap-5 overflow-x-auto border-b border-border text-sm">
         {tabs.map((entry) => (
@@ -237,6 +237,9 @@ export function AccountInspector({ id }: { id: string }) {
                       <th scope="col" className="px-3 py-2 text-right font-medium">
                         Failed deliveries
                       </th>
+                      <th scope="col" className="px-3 py-2 text-right font-medium">
+                        <span className="sr-only">Actions</span>
+                      </th>
                     </tr>
                   </thead>
                   <tbody className="ph-no-capture">
@@ -247,9 +250,11 @@ export function AccountInspector({ id }: { id: string }) {
                             <span className="font-mono text-xs">{endpoint.slug}</span>
                             {endpoint.disabledReason && (
                               <span className="ml-2 text-xs text-destructive-ink">
-                                {endpoint.disabledReason === "abuse"
+                                {endpoint.disabledReason === "staff"
                                   ? "turned off"
-                                  : "off, suspended"}
+                                  : endpoint.disabledReason === "abuse"
+                                    ? "off after a report"
+                                    : "off, suspended"}
                               </span>
                             )}
                             {endpoint.name && (
@@ -275,6 +280,13 @@ export function AccountInspector({ id }: { id: string }) {
                             )}
                           >
                             {count.format(endpoint.failedDeliveries7d)}
+                          </td>
+                          <td className="px-3 py-1 text-right">
+                            <EndpointModerationMenu
+                              slug={endpoint.slug}
+                              disabledReason={endpoint.disabledReason}
+                              onChanged={load}
+                            />
                           </td>
                         </tr>
                       )
@@ -381,6 +393,7 @@ export function AccountInspector({ id }: { id: string }) {
         </TabsPanel>
 
         <aside className="space-y-4">
+          <AccountNotes userId={account.id} />
           <Card className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm" render={<dl />}>
             <dt className="text-muted-foreground">Plan</dt>
             <dd>{planName(account.plan)}</dd>
