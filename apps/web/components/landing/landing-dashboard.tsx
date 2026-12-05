@@ -234,9 +234,12 @@ function LandingDashboardInner() {
       );
     } catch (error) {
       const rawMessage = error instanceof Error ? error.message : "";
-      const isAutomatedClient = error instanceof GuestApiError && error.code === "automated_client";
+      // Refusals that say what to do instead (a bot gate, a network block) are shown as sent.
+      const explained =
+        error instanceof GuestApiError &&
+        (error.code === "automated_client" || error.code === "network_blocked");
       if (
-        isAutomatedClient ||
+        explained ||
         rawMessage.includes("Too many requests") ||
         rawMessage.includes("Too many active demo endpoints")
       ) {
@@ -758,11 +761,27 @@ function UrlCopy({ url }: { url: string }) {
   );
 }
 
+/** The receiver's message when it refused a capture from a blocked network, else null. */
+async function networkRefusal(response: Response): Promise<string | null> {
+  if (response.status !== 403) return null;
+  try {
+    const body = (await response.json()) as { error?: unknown; message?: unknown };
+    if (body.error !== "network_blocked") return null;
+    return typeof body.message === "string" && body.message
+      ? body.message
+      : "Requests from your network can't be captured by guest endpoints.";
+  } catch {
+    return null;
+  }
+}
+
 function WaitingState({ url, onSent }: { url: string; onSent?: () => void }) {
   const { copy, isCopied } = useCopyWithFeedback(COPY_FEEDBACK_MS);
   const copied = isCopied();
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState(false);
+  // What the receiver said when it refused the send (a network block).
+  const [refusal, setRefusal] = useState<string | null>(null);
   const sentTimeoutRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   useEffect(() => {
@@ -775,20 +794,33 @@ function WaitingState({ url, onSent }: { url: string; onSent?: () => void }) {
 
   const handleCopy = () => void copy(curlCmd);
 
-  const finishSend = useCallback(() => {
-    setSent(true);
-    if (sentTimeoutRef.current) clearTimeout(sentTimeoutRef.current);
-    sentTimeoutRef.current = setTimeout(() => setSent(false), SEND_FEEDBACK_MS);
-    setSending(false);
-    // Eagerly poll for the new request: don't wait for realtime
-    setTimeout(() => onSent?.(), 150);
-    setTimeout(() => onSent?.(), 500);
-  }, [onSent]);
+  const finishSend = useCallback(
+    async (response: Response | null) => {
+      // A network block answers 403 with a message the visitor should read;
+      // the receiver allows any origin, so the answer is readable here.
+      // Anything else counts as sent (an opaque failure may still have arrived).
+      const refused = response ? await networkRefusal(response) : null;
+      setRefusal(refused);
+      if (refused) {
+        setSending(false);
+        return;
+      }
+      setSent(true);
+      if (sentTimeoutRef.current) clearTimeout(sentTimeoutRef.current);
+      sentTimeoutRef.current = setTimeout(() => setSent(false), SEND_FEEDBACK_MS);
+      setSending(false);
+      // Eagerly poll for the new request: don't wait for realtime
+      setTimeout(() => onSent?.(), 150);
+      setTimeout(() => onSent?.(), 500);
+    },
+    [onSent]
+  );
 
   const handleSendTest = useCallback(async () => {
     setSending(true);
+    let response: Response | null = null;
     try {
-      await fetch(url, {
+      response = await fetch(url, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -802,20 +834,21 @@ function WaitingState({ url, onSent }: { url: string; onSent?: () => void }) {
     } catch {
       // CORS may block the response but the request still reaches the receiver
     } finally {
-      finishSend();
+      await finishSend(response);
     }
   }, [url, finishSend]);
 
   const handleSendProvider = useCallback(
     async (provider: "stripe" | "github" | "shopify") => {
       setSending(true);
+      let response: Response | null = null;
       try {
         const template = await buildTemplateRequest({
           provider,
           secret: DEMO_PROVIDER_SECRET,
           targetUrl: url,
         });
-        await fetch(url, {
+        response = await fetch(url, {
           method: template.method,
           headers: {
             ...template.headers,
@@ -826,7 +859,7 @@ function WaitingState({ url, onSent }: { url: string; onSent?: () => void }) {
       } catch {
         // CORS may block the response but the request still reaches the receiver
       } finally {
-        finishSend();
+        await finishSend(response);
       }
     },
     [url, finishSend]
@@ -853,6 +886,11 @@ function WaitingState({ url, onSent }: { url: string; onSent?: () => void }) {
             <Send className="h-5 w-5" />
             {sending ? "Sending..." : sent ? "Sent!" : "Send your first webhook"}
           </Button>
+          {refusal && (
+            <p role="alert" className="text-sm text-destructive-ink">
+              {refusal}
+            </p>
+          )}
 
           <div className="space-y-2">
             <p className="text-xs font-bold text-muted-foreground">

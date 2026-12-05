@@ -2,7 +2,8 @@ import { authenticateRequestRequireUser } from "@/lib/api-auth";
 import { jsonObject, ownedEndpoint } from "@/lib/forwarding/destination-routes";
 import { layoutsProblems, storedLayouts } from "@/lib/parsing/layouts";
 import { accountOf, parseEmail } from "@/lib/parsing/worker";
-import { applyRateLimitHeaders, checkRateLimitByKeyWithInfo } from "@/lib/rate-limit";
+import { applyRateLimitHeaders } from "@/lib/rate-limit";
+import { checkAccountRateLimit } from "@/lib/rate-limit-overrides";
 import { getNewestRetainedRequestId, getRetainedRequestsByIds } from "@/lib/supabase/requests";
 import type { Json } from "@/lib/supabase/database";
 import { reportError } from "@/lib/observability";
@@ -24,7 +25,12 @@ export async function POST(request: Request, { params }: { params: Promise<{ slu
 
   // Per account, not per address: each call runs the account's patterns
   // over an email of its own choosing.
-  const rateLimit = await checkRateLimitByKeyWithInfo(`user:layouts-preview:${auth.userId}`, 20);
+  const rateLimit = await checkAccountRateLimit(
+    "endpoints",
+    auth.userId,
+    `user:layouts-preview:${auth.userId}`,
+    20
+  );
   if (rateLimit.response) return rateLimit.response;
   const reply = (body: unknown, status = 200) =>
     applyRateLimitHeaders(Response.json(body, { status }), rateLimit);

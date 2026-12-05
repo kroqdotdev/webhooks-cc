@@ -1,10 +1,10 @@
 import { countBearerRead, extractBearerToken, validateBearerTokenWithPlan } from "@/lib/api-auth";
 import {
-  checkRateLimitByKeyWithInfo,
   checkRateLimitWithInfo,
   applyRateLimitHeaders,
   type RateLimitInfo,
 } from "@/lib/rate-limit";
+import { checkAccountRateLimit } from "@/lib/rate-limit-overrides";
 import { InvalidSearchCursorError, isRequestKind, searchRequestPage } from "@/lib/supabase/search";
 import { SearchBusyError } from "@/lib/search-gate";
 import {
@@ -69,8 +69,8 @@ export async function GET(request: Request) {
     // read to the end takes several pages, and the gate already bounds how
     // many run at once.
     rateLimit = cursor
-      ? await checkRateLimitByKeyWithInfo(`search-more:${userId}`, 300, 10 * 60_000)
-      : await checkRateLimitByKeyWithInfo(`search:${userId}`, 60, 10 * 60_000);
+      ? await checkAccountRateLimit("search", userId, `search-more:${userId}`, 300, 10 * 60_000)
+      : await checkAccountRateLimit("search", userId, `search:${userId}`, 60, 10 * 60_000);
     if (rateLimit.response) {
       return rateLimit.response;
     }

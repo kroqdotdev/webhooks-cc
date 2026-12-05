@@ -1,5 +1,5 @@
 import { auditDomain, domainAccount, domainErrorResponse } from "@/lib/domain-route";
-import { checkRateLimitByKeyWithInfo } from "@/lib/rate-limit";
+import { checkAccountRateLimit } from "@/lib/rate-limit-overrides";
 import { verifyDomain } from "@/lib/supabase/inbound-domains";
 import { isUuid } from "@/lib/uuid";
 
@@ -14,7 +14,12 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   const { id } = await params;
   if (!isUuid(id)) return Response.json({ error: "Domain not found" }, { status: 404 });
   // DNS lookups, per account.
-  const limited = await checkRateLimitByKeyWithInfo(`user:domains-verify:${context.userId}`, 20);
+  const limited = await checkAccountRateLimit(
+    "domains",
+    context.userId,
+    `user:domains-verify:${context.userId}`,
+    20
+  );
   if (limited.response) return limited.response;
   try {
     const result = await verifyDomain(context.account, id);

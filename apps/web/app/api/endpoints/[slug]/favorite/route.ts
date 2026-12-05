@@ -1,5 +1,6 @@
 import { authenticateRequestRequireUser } from "@/lib/api-auth";
-import { applyRateLimitHeaders, checkRateLimitByKeyWithInfo } from "@/lib/rate-limit";
+import { applyRateLimitHeaders } from "@/lib/rate-limit";
+import { checkAccountRateLimit } from "@/lib/rate-limit-overrides";
 import { setFavoriteEndpoint } from "@/lib/supabase/endpoint-favorites";
 import { resolveEndpointAccess } from "@/lib/supabase/teams-endpoints";
 import { reportError } from "@/lib/observability";
@@ -15,7 +16,12 @@ async function setFavorite(request: Request, slug: string, favorite: boolean) {
   const auth = await authenticateRequestRequireUser(request);
   if (!auth.success) return auth.response;
 
-  const rateLimit = await checkRateLimitByKeyWithInfo(`endpoint-favorite:${auth.userId}`, 60);
+  const rateLimit = await checkAccountRateLimit(
+    "endpoints",
+    auth.userId,
+    `endpoint-favorite:${auth.userId}`,
+    60
+  );
   if (rateLimit.response) return rateLimit.response;
   const reply = (body: unknown, status = 200) =>
     applyRateLimitHeaders(Response.json(body, { status }), rateLimit);

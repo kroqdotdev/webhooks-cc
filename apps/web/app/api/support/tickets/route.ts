@@ -2,7 +2,7 @@ import { authenticateSessionRequest } from "@/lib/api-auth";
 import { auditUserAction } from "@/lib/audit";
 import { APP_VERSION } from "@/lib/changelog";
 import { reportError } from "@/lib/observability";
-import { checkRateLimitByKey } from "@/lib/rate-limit";
+import { checkAccountRateLimitResponse } from "@/lib/rate-limit-overrides";
 import { siteForHost } from "@/lib/site";
 import { boolField, readSupportForm, textField } from "@/lib/support/form";
 import { BODY_MAX, isSupportCategory, SUBJECT_MAX } from "@/lib/support/shared";
@@ -41,8 +41,20 @@ export async function POST(request: Request) {
   if (!auth.success) return auth.response;
 
   const limited =
-    (await checkRateLimitByKey(`support:new:${auth.userId}`, 3, 10 * 60_000)) ??
-    (await checkRateLimitByKey(`support:new-day:${auth.userId}`, 10, 24 * 60 * 60_000));
+    (await checkAccountRateLimitResponse(
+      "support",
+      auth.userId,
+      `support:new:${auth.userId}`,
+      3,
+      10 * 60_000
+    )) ??
+    (await checkAccountRateLimitResponse(
+      "support",
+      auth.userId,
+      `support:new-day:${auth.userId}`,
+      10,
+      24 * 60 * 60_000
+    ));
   if (limited) return limited;
 
   const form = await readSupportForm(request, attachmentsEnabled());

@@ -1,6 +1,7 @@
 import { authenticateRequestRequireUser } from "@/lib/api-auth";
 import { reportError } from "@/lib/observability";
-import { applyRateLimitHeaders, checkRateLimitByKeyWithInfo } from "@/lib/rate-limit";
+import { applyRateLimitHeaders } from "@/lib/rate-limit";
+import { checkAccountRateLimit } from "@/lib/rate-limit-overrides";
 import { sharingOff, tunnelConfig } from "@/lib/tunnels/config";
 import { recentRequests } from "@/lib/tunnels/edge";
 import { shareFor } from "@/lib/tunnels/listing";
@@ -21,7 +22,9 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   if (!auth.success) return auth.response;
   const { id } = await params;
 
-  const rateLimit = await checkRateLimitByKeyWithInfo(
+  const rateLimit = await checkAccountRateLimit(
+    "sharing",
+    auth.userId,
     `shares-requests:${auth.userId}`,
     READ_LIMIT,
     READ_WINDOW_MS

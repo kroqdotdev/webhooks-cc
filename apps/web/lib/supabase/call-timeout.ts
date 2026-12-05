@@ -21,3 +21,25 @@ export const timedFetch: typeof fetch = (input, init) => {
   const signal = init?.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
   return fetch(input, { ...init, signal });
 };
+
+/**
+ * `work`, or `onTimeout()` once `ms` has passed, whichever comes first. For
+ * short reads every request waits on, such as a cache refresh, beside
+ * withSupabaseCallTimeout on each call: that one ends a hung fetch, this one
+ * bounds the whole read however many calls it makes.
+ */
+export async function withDeadline<T>(
+  ms: number,
+  work: Promise<T>,
+  onTimeout: () => T
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<T>((resolve) => {
+    timer = setTimeout(() => resolve(onTimeout()), ms);
+  });
+  try {
+    return await Promise.race([work, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}

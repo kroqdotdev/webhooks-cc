@@ -1,7 +1,8 @@
 import { auditUserAction } from "@/lib/audit";
 import { authenticateRequestRequireUser } from "@/lib/api-auth";
 import { reportError } from "@/lib/observability";
-import { applyRateLimitHeaders, checkRateLimitByKeyWithInfo } from "@/lib/rate-limit";
+import { applyRateLimitHeaders } from "@/lib/rate-limit";
+import { checkAccountRateLimit } from "@/lib/rate-limit-overrides";
 import { SUSPENDED, sharingSuspended } from "@/lib/tunnels/accounts";
 import { sharingOff, tunnelConfig } from "@/lib/tunnels/config";
 import { gatesOnEdge } from "@/lib/tunnels/edge";
@@ -25,7 +26,9 @@ async function change(
   const { name: raw } = await params;
   const name = raw.toLowerCase();
 
-  const rateLimit = await checkRateLimitByKeyWithInfo(
+  const rateLimit = await checkAccountRateLimit(
+    "sharing",
+    auth.userId,
     `tunnel-names-password:${auth.userId}`,
     LIMIT,
     WINDOW_MS

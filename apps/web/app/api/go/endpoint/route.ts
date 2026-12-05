@@ -1,5 +1,6 @@
 import { isbot } from "isbot";
 import { checkRateLimit } from "@/lib/rate-limit";
+import { networkBlockFor, networkBlockedResponse } from "@/lib/network-blocks";
 import { createGuestEndpoint } from "@/lib/supabase/endpoints";
 import { reportError } from "@/lib/observability";
 import { SITE_HEADER, parseSite, twoSites } from "@/lib/site";
@@ -19,6 +20,13 @@ export async function POST(request: Request) {
         code: "automated_client",
       },
       { status: 403 }
+    );
+  }
+
+  // A blocked network is refused before it counts against the rate limit.
+  if (await networkBlockFor(request, "guest_endpoints")) {
+    return networkBlockedResponse(
+      "Guest endpoints can't be created from your network. Sign in to create endpoints, or write to support@webhooks.cc if you think this is a mistake."
     );
   }
 

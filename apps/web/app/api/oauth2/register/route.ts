@@ -1,10 +1,11 @@
 import { checkRateLimitWithInfo } from "@/lib/rate-limit";
 import { auditAgentEvent } from "@/lib/audit";
-import { NO_STORE_HEADERS, oauthError } from "@/lib/agent/errors";
+import { NO_STORE_HEADERS, oauthError, oauthJson } from "@/lib/agent/errors";
 import { readAgentBody } from "@/lib/agent/http";
 import { registerClient } from "@/lib/oauth/clients";
 import { preflight, withCors } from "@/lib/oauth/cors";
 import { reportError } from "@/lib/observability";
+import { NETWORK_BLOCKED_MESSAGE, networkBlockFor } from "@/lib/network-blocks";
 
 /**
  * POST /api/oauth2/register: Dynamic Client Registration (RFC 7591) for
@@ -14,6 +15,18 @@ import { reportError } from "@/lib/observability";
  * public client that proves itself with PKCE.
  */
 export async function POST(request: Request) {
+  if (await networkBlockFor(request, "oauth_registration")) {
+    return withCors(
+      oauthJson(
+        {
+          error: "access_denied",
+          error_description: NETWORK_BLOCKED_MESSAGE,
+          code: "network_blocked",
+        },
+        403
+      )
+    );
+  }
   const limit = await checkRateLimitWithInfo(request, "oauth-register", 20, 3_600_000);
   if (limit.response) {
     return withCors(

@@ -13,6 +13,7 @@ import { useOps } from "./ops-shell";
 import { AccountSharingPanel } from "./sharing";
 import { AccountAdmin } from "./account-admin";
 import { AccountModerationPanel, AccountNotes, EndpointModerationMenu } from "./moderation";
+import { AccountRateLimitsPanel } from "./account-rate-limits";
 import { Card } from "@/components/ui/card";
 
 const count = new Intl.NumberFormat("en-US");
@@ -504,6 +505,7 @@ export function AccountInspector({ id }: { id: string }) {
             </Button>
           </Card>
           <AccountSharingPanel userId={id} />
+          <AccountRateLimitsPanel userId={id} />
           {error && <p className="text-sm text-destructive-ink">{error}</p>}
         </aside>
       </div>

@@ -1,5 +1,5 @@
 import { auditDomain, domainAccount, domainErrorResponse } from "@/lib/domain-route";
-import { checkRateLimitByKeyWithInfo } from "@/lib/rate-limit";
+import { checkAccountRateLimit } from "@/lib/rate-limit-overrides";
 import { addDomain, listDomains } from "@/lib/supabase/inbound-domains";
 import { parseJsonBodyWith } from "@/lib/request-validation";
 import { z } from "zod";
@@ -24,7 +24,12 @@ const addDomainBody = z.object({ domain: z.unknown().optional() });
 export async function POST(request: Request) {
   const context = await domainAccount(request);
   if (context instanceof Response) return context;
-  const limited = await checkRateLimitByKeyWithInfo(`user:domains-add:${context.userId}`, 10);
+  const limited = await checkAccountRateLimit(
+    "domains",
+    context.userId,
+    `user:domains-add:${context.userId}`,
+    10
+  );
   if (limited.response) return limited.response;
 
   const parsed = await parseJsonBodyWith(request, addDomainBody, { message: "Send { domain }." });

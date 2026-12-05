@@ -1,7 +1,8 @@
 import { deviceRequester } from "@/lib/device-requester";
 import { extractBearerToken } from "@/lib/api-auth";
 import { publicEnv } from "@/lib/env";
-import { getClientIp, checkRateLimitByKeyWithInfo, checkRateLimitWithInfo } from "@/lib/rate-limit";
+import { getClientIp, checkRateLimitWithInfo } from "@/lib/rate-limit";
+import { checkAccountRateLimit } from "@/lib/rate-limit-overrides";
 import { POST_CLAIM_SCOPES } from "@/lib/agent/constants";
 import { CLIENT_INFO_META_KEY } from "@modelcontextprotocol/server";
 import { TOOL_GROUP_NAMES } from "@webhooks-cc/mcp/tools";
@@ -116,7 +117,13 @@ async function handle(request: Request): Promise<Response> {
     });
   }
 
-  const limit = await checkRateLimitByKeyWithInfo(`mcp:${validation.keyId}`, 300, 60_000);
+  const limit = await checkAccountRateLimit(
+    "mcp",
+    validation.userId,
+    `mcp:${validation.keyId}`,
+    300,
+    60_000
+  );
   if (limit.response) return withCors(limit.response);
 
   // One message per request: a JSON-RPC batch (2025-era clients may send

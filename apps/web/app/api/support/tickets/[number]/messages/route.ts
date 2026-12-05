@@ -1,7 +1,7 @@
 import { authenticateSessionRequest } from "@/lib/api-auth";
 import { auditUserAction } from "@/lib/audit";
 import { reportError } from "@/lib/observability";
-import { checkRateLimitByKey } from "@/lib/rate-limit";
+import { checkAccountRateLimitResponse } from "@/lib/rate-limit-overrides";
 import { readSupportForm, textField } from "@/lib/support/form";
 import { BODY_MAX } from "@/lib/support/shared";
 import {
@@ -20,7 +20,13 @@ export async function POST(request: Request, { params }: { params: Promise<{ num
   const raw = (await params).number;
   if (!/^\d{1,12}$/.test(raw)) return Response.json({ error: "No such ticket." }, { status: 404 });
 
-  const limited = await checkRateLimitByKey(`support:reply:${auth.userId}`, 30, 60 * 60_000);
+  const limited = await checkAccountRateLimitResponse(
+    "support",
+    auth.userId,
+    `support:reply:${auth.userId}`,
+    30,
+    60 * 60_000
+  );
   if (limited) return limited;
 
   const form = await readSupportForm(request, attachmentsEnabled());

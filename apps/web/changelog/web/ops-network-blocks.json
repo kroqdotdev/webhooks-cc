@@ -1,0 +1,7 @@
+{
+  "title": "Network blocks and per-account rate limits",
+  "items": [
+    "Requests from a network webhooks.cc blocks are refused with 403 and the code network_blocked when they create guest endpoints, capture to guest endpoints or unclaimed agent sandboxes, register an anonymous agent or an OAuth client, or send the report form, which then points to support@webhooks.cc; signed-in requests and endpoints that belong to an account are never refused, with one exception: OAuth client registration comes before sign-in, so connecting a new MCP client that registers itself can be refused on a blocked network, while clients connected before keep working",
+    "webhooks.cc can raise or lower one account's own rate limits for a while, for example during an agreed load test"
+  ]
+}

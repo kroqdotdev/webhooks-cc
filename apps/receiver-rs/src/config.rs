@@ -34,6 +34,9 @@ pub struct Config {
     /// How old the set of customers' verified inbound domains may get before
     /// it is read again (INBOUND_DOMAINS_REFRESH_SECS, default 60).
     pub inbound_domains_refresh_secs: u64,
+    /// How often staff's network blocks for guest captures are read again
+    /// (NETWORK_BLOCKS_REFRESH_SECS, default 15, migration 00119).
+    pub network_blocks_refresh_secs: u64,
     /// Where captured email (raw message and attachments) is stored. Unset:
     /// only the database copy is kept, as before object storage.
     pub object_store: Option<crate::object_store::ObjectStoreConfig>,
@@ -75,6 +78,10 @@ impl std::fmt::Debug for Config {
             .field(
                 "inbound_domains_refresh_secs",
                 &self.inbound_domains_refresh_secs,
+            )
+            .field(
+                "network_blocks_refresh_secs",
+                &self.network_blocks_refresh_secs,
             )
             .field("object_store", &self.object_store)
             .field("live", &self.live)
@@ -150,6 +157,11 @@ impl Config {
             .and_then(|v| v.trim().parse::<u64>().ok())
             .filter(|secs| (1..=3600).contains(secs))
             .unwrap_or(60);
+        let network_blocks_refresh_secs = env::var("NETWORK_BLOCKS_REFRESH_SECS")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .filter(|secs| (1..=3600).contains(secs))
+            .unwrap_or(15);
 
         let object_store = object_store_from_env();
         let live = live_from_env(webhook_base_url.as_deref());
@@ -173,6 +185,7 @@ impl Config {
             mail_ingest_paused,
             mail_domains,
             inbound_domains_refresh_secs,
+            network_blocks_refresh_secs,
             object_store,
             live,
             own_worker_zones,
@@ -291,6 +304,7 @@ impl Config {
             mail_ingest_addr: None,
             mail_ingest_paused: false,
             inbound_domains_refresh_secs: 60,
+            network_blocks_refresh_secs: 15,
             mail_domains: vec!["mailhooks.cc".into()],
             object_store: None,
             live: None,

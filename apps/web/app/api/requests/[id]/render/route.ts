@@ -10,7 +10,8 @@ import { authenticateRequestRequireUser } from "@/lib/api-auth";
 import { jsonObject } from "@/lib/forwarding/destination-routes";
 import { withAttachmentPayloads } from "@/lib/forwarding/attachments";
 import { FORWARD_USER_AGENT } from "@/lib/forwarding/sign";
-import { applyRateLimitHeaders, checkRateLimitByKeyWithInfo } from "@/lib/rate-limit";
+import { applyRateLimitHeaders } from "@/lib/rate-limit";
+import { checkAccountRateLimit } from "@/lib/rate-limit-overrides";
 import { getRequestByIdForUser, withEmailExtracts } from "@/lib/supabase/requests";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { reportError } from "@/lib/observability";
@@ -38,7 +39,12 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 
   // Per account, not per address: Zapier and Make send every customer's
   // calls from a few shared addresses.
-  const rateLimit = await checkRateLimitByKeyWithInfo(`user:email-render:${auth.userId}`, 120);
+  const rateLimit = await checkAccountRateLimit(
+    "endpoints",
+    auth.userId,
+    `user:email-render:${auth.userId}`,
+    120
+  );
   if (rateLimit.response) return rateLimit.response;
   const reply = (body: unknown, status = 200) =>
     applyRateLimitHeaders(

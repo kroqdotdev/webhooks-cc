@@ -1,7 +1,8 @@
 import { auditUserAction, requestVia } from "@/lib/audit";
 import { authenticateRequestRequireUser } from "@/lib/api-auth";
 import { reportError } from "@/lib/observability";
-import { applyRateLimitHeaders, checkRateLimitByKeyWithInfo } from "@/lib/rate-limit";
+import { applyRateLimitHeaders } from "@/lib/rate-limit";
+import { checkAccountRateLimit } from "@/lib/rate-limit-overrides";
 import { sharingOff, tunnelConfig } from "@/lib/tunnels/config";
 import { shareFor } from "@/lib/tunnels/listing";
 import { tunnelPlanOf } from "@/lib/tunnels/plan";
@@ -22,7 +23,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   if (!auth.success) return auth.response;
   const { id } = await params;
 
-  const rateLimit = await checkRateLimitByKeyWithInfo(
+  const rateLimit = await checkAccountRateLimit(
+    "sharing",
+    auth.userId,
     `shares-stop:${auth.userId}`,
     STOP_LIMIT,
     STOP_WINDOW_MS

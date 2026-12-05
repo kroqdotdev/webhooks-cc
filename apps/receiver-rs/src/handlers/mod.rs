@@ -3,6 +3,7 @@ pub mod capture_limiter;
 pub mod health;
 pub mod live;
 pub mod log_throttle;
+pub mod network_blocks;
 pub mod placeholders;
 pub mod rules;
 pub mod values;
