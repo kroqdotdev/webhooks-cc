@@ -4172,6 +4172,10 @@ export interface Database {
         Args: { p_email: string };
         Returns: string[];
       };
+      ops_child_abuse_hold: {
+        Args: { p_user_id: string; p_endpoint_id?: string | null };
+        Returns: boolean;
+      };
       ops_begin_endpoint_delete: {
         Args: { p_endpoint_id: string; p_reason: "abuse" | "staff" };
         Returns: {

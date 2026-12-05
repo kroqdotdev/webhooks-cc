@@ -1539,6 +1539,47 @@ $$;
 revoke all on function public.abuse_reports_close_stale(integer, integer) from public, anon, authenticated;
 grant execute on function public.abuse_reports_close_stale(integer, integer) to service_role;
 
+-- Whether statements to an account's owner are held back because of child
+-- sexual abuse: the person is never told of a restriction for it, nor of
+-- what follows from it. Held while the account is suspended for it, while
+-- any endpoint of the account (or p_endpoint_id, read before a delete takes
+-- it) is off under a staff takedown made for it, once staff deleted an
+-- endpoint of the account for it, and while a report of it about the
+-- account or the endpoint is open or was acted on or resolved as removed.
+-- A lifted restriction and a report resolved without action hold nothing.
+create or replace function public.ops_child_abuse_hold(
+  p_user_id     uuid,
+  p_endpoint_id uuid default null
+)
+returns boolean
+language sql
+stable
+security definer set search_path = ''
+as $$
+  select exists (select 1 from public.account_suspensions s
+                  where s.user_id = p_user_id and s.category = 'csam')
+      or exists (select 1 from public.abuse_reports r
+                  where (r.user_id = p_user_id or r.endpoint_id = p_endpoint_id)
+                    and r.kind = 'csam'
+                    and (r.status = 'open' or r.acted_at is not null
+                         or coalesce(r.outcome, '') like 'removed%'))
+      or exists (select 1 from public.moderation_actions m
+                  where m.user_id = p_user_id and m.action = 'delete_endpoint'
+                    and m.category = 'csam')
+      or exists (select 1 from public.endpoints e
+                  cross join lateral (
+                    select m.category from public.moderation_actions m
+                     where m.endpoint_id = e.id and m.action = 'turn_off'
+                       and m.created_at >= e.disabled_at
+                     order by m.created_at desc, m.id desc
+                     limit 1) t
+                  where (e.user_id = p_user_id or e.id = p_endpoint_id)
+                    and e.disabled_reason = 'staff' and t.category = 'csam')
+$$;
+
+revoke all on function public.ops_child_abuse_hold(uuid, uuid) from public, anon, authenticated;
+grant execute on function public.ops_child_abuse_hold(uuid, uuid) to service_role;
+
 notify pgrst, 'reload schema';
 
 

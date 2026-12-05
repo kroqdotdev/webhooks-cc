@@ -1662,6 +1662,15 @@ describe("statements about endpoints of an account restricted for child sexual a
     sent.length = 0;
     expect(await suspend()).toMatchObject({ emailed: false, withheld: true });
     await lift();
+    // An endpoint's statement is held the same way.
+    const other = await createEndpoint(owner, "csam-report-other");
+    const off = await call(
+      routes.endpoint.POST,
+      staff.token,
+      { slug: other.slug },
+      { json: { action: "turn_off", reason: REASON, category: "spam", email: true, confirm: true } }
+    );
+    expect((await off.json()).message).toContain("never told");
     const resolved = await admin.rpc("ops_resolve_endpoint_report", {
       p_report_id: report.id,
       p_staff_id: staff.id,
@@ -1672,6 +1681,34 @@ describe("statements about endpoints of an account restricted for child sexual a
     expect(await suspend()).toMatchObject({ withheld: false });
     expect(sent.filter((message) => message.to === address("csam-report-open"))).toHaveLength(1);
     await lift();
+  });
+
+  it("are held for every endpoint of an account while one is off for it", async () => {
+    const owner = await createUser("csam-sibling");
+    const taken = await createEndpoint(owner, "csam-sibling-a");
+    const other = await createEndpoint(owner, "csam-sibling-b");
+    const act = (slug: string, json: Record<string, unknown>) =>
+      call(routes.endpoint.POST, staff.token, { slug }, { json: { confirm: true, ...json } });
+    await act(taken.slug, { action: "turn_off", reason: REASON, category: "csam" });
+    sent.length = 0;
+    const off = await act(other.slug, {
+      action: "turn_off",
+      reason: REASON,
+      category: "spam",
+      email: true,
+    });
+    expect((await off.json()).message).toContain("never told");
+    expect(sent.filter((message) => message.to === address("csam-sibling"))).toEqual([]);
+    // Once the takedown is undone, statements go again.
+    await act(taken.slug, { action: "turn_on", reason: "Checked again, nothing found." });
+    await act(other.slug, { action: "turn_on", reason: "Checked again, nothing found." });
+    const again = await act(other.slug, {
+      action: "turn_off",
+      reason: REASON,
+      category: "spam",
+      email: true,
+    });
+    expect((await again.json()).message).toContain("statement of reasons");
   });
 
   it("are never sent about an endpoint staff took down for it, from a later report either", async () => {

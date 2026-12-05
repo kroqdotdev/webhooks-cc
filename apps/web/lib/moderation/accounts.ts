@@ -4,7 +4,7 @@ import {
   syncGoTrueBan,
   type SuspensionResult,
 } from "@/lib/abuse/actions";
-import { heldForChildAbuse, sendStatement, type StatementAction } from "@/lib/abuse/notices";
+import { heldForChildAbuseAfter, sendStatement, type StatementAction } from "@/lib/abuse/notices";
 import { reportError } from "@/lib/observability";
 import { loggablePolarError } from "@/lib/polar";
 import { AccountDeletionBillingError } from "@/lib/supabase/account";
@@ -352,16 +352,15 @@ export async function moderateAccount(input: ModerateAccountInput): Promise<Mode
       .maybeSingle();
     ownerEmail = owner?.email ?? null;
   }
-  // A statement is held back, as for the account's endpoints, while a report
-  // of child sexual abuse about it is open or was acted on. Read before a
-  // deletion takes the reports' link to the account; when it cannot be read,
-  // nothing is sent.
-  const heldByReport =
+  // A statement is held back, as for the account's endpoints, while the
+  // account is restricted or reported for child sexual abuse
+  // (ops_child_abuse_hold()). Read before a deletion takes the account's
+  // rows; when it cannot be read, nothing is sent. A lift's notice is not
+  // held: it ends a restriction the person was told of, and says nothing of
+  // any other.
+  const heldBack =
     input.email && input.action !== "lift"
-      ? await heldForChildAbuse(null, input.userId).catch((heldError) => {
-          reportError("[moderation] reading reports before a statement failed", heldError);
-          return true;
-        })
+      ? await heldForChildAbuseAfter(null, input.userId)
       : false;
 
   let deleted = false;
@@ -395,7 +394,7 @@ export async function moderateAccount(input: ModerateAccountInput): Promise<Mode
   // neither of a change to it nor of its end: decided by the suspension the
   // action lifted or changed, read under the account's lock, never by the
   // category the request names.
-  const withheld = input.email && (data.was_category === "csam" || heldByReport);
+  const withheld = input.email && (data.was_category === "csam" || heldBack);
   if (input.email && ownerEmail && !withheld) {
     if (input.action === "lift" && !accessBack) {
       // The notice says sign-in works again, so it goes only once it does.

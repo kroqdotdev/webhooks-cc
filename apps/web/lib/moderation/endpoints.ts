@@ -6,7 +6,7 @@ import {
   failEndpointDelete,
   finishEndpointDelete,
 } from "@/lib/abuse/actions";
-import { heldForChildAbuse, sendStatement } from "@/lib/abuse/notices";
+import { heldForChildAbuse, heldForChildAbuseAfter, sendStatement } from "@/lib/abuse/notices";
 import { endpointReportRow, keepEndpointEvidence } from "@/lib/abuse/reports";
 import { publicEnv } from "@/lib/env";
 import { reportError } from "@/lib/observability";
@@ -231,7 +231,7 @@ export async function moderateEndpoint(input: EndpointActionInput): Promise<Endp
     statementAllowed(input.category);
   const stillMayEmail = async () => {
     if (!mayEmail) return false;
-    if (await heldForChildAbuse(null, endpoint.user_id!)) withheld = true;
+    if (await heldForChildAbuseAfter(null, endpoint.user_id!)) withheld = true;
     return !withheld;
   };
 

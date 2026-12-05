@@ -7,7 +7,12 @@ import {
   setEndpointTurnedOff,
   turnOffForReport,
 } from "@/lib/abuse/actions";
-import { heldForChildAbuse, sendEndpointStatement, type EndpointAction } from "@/lib/abuse/notices";
+import {
+  heldForChildAbuse,
+  heldForChildAbuseAfter,
+  sendEndpointStatement,
+  type EndpointAction,
+} from "@/lib/abuse/notices";
 import {
   endpointReportForOps,
   endpointReportRow,
@@ -243,7 +248,7 @@ export async function POST(request: Request, { params }: Params) {
       }
       // Again just before sending, since another staff member may act meanwhile.
       if (!childAbuseHeld && report.kind !== "csam" && report.user_id)
-        childAbuseHeld = await heldForChildAbuse(null, report.user_id);
+        childAbuseHeld = await heldForChildAbuseAfter(null, report.user_id);
       const told = !childAbuseHeld && (await sendEndpointStatement(report, done, facts, name));
       if (told && logId !== null) await markEmailed(logId);
       return answer(message + toldOwner(report, told, childAbuseHeld));

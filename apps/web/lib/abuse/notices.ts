@@ -226,63 +226,34 @@ export async function sendStatement(input: {
  * report that it went. Whether it went; never throws.
  */
 /**
- * Whether the account or the endpoint is restricted for child sexual abuse
- * now, or a report of it about either is open or was acted on: the account
- * suspended for it, the endpoint's current takedown made under it, or such
- * a report. Then no statement goes about the endpoint or the account, since
- * the person is never told of that restriction or of what follows from it.
- * A restriction that was lifted, and a report resolved without action, no
- * longer hold statements back. Read again just before a send, since another
- * staff member may act meanwhile.
+ * Whether statements to the owner are held back because of child sexual
+ * abuse (ops_child_abuse_hold(), migration 00116, says when): the person is
+ * never told of that restriction or of what follows from it. Read again
+ * just before a send, since another staff member may act meanwhile.
  */
 export async function heldForChildAbuse(
   endpointId: string | null,
   userId: string
 ): Promise<boolean> {
-  const admin = createAdminClient();
-  const about = endpointId ? `user_id.eq.${userId},endpoint_id.eq.${endpointId}` : null;
-  const [suspension, report, takedown] = await Promise.all([
-    admin
-      .from("account_suspensions")
-      .select("user_id")
-      .eq("user_id", userId)
-      .eq("category", "csam")
-      .maybeSingle(),
-    (about
-      ? admin.from("abuse_reports").select("id").or(about)
-      : admin.from("abuse_reports").select("id").eq("user_id", userId)
-    )
-      .eq("kind", "csam")
-      .or("status.eq.open,acted_at.not.is.null")
-      .limit(1),
-    endpointId ? endpointTakedownCategory(endpointId) : Promise.resolve(null),
-  ]);
-  if (suspension.error) throw suspension.error;
-  if (report.error) throw report.error;
-  return suspension.data !== null || (report.data ?? []).length > 0 || takedown === "csam";
+  const { data, error } = await createAdminClient().rpc("ops_child_abuse_hold", {
+    p_user_id: userId,
+    p_endpoint_id: endpointId,
+  });
+  if (error) throw error;
+  return data === true;
 }
 
-/** The category staff turned the endpoint off under, while that takedown stands. */
-async function endpointTakedownCategory(endpointId: string): Promise<string | null> {
-  const admin = createAdminClient();
-  const { data: endpoint, error } = await admin
-    .from("endpoints")
-    .select("disabled_at, disabled_reason")
-    .eq("id", endpointId)
-    .maybeSingle();
-  if (error) throw error;
-  if (!endpoint?.disabled_at || endpoint.disabled_reason !== "staff") return null;
-  const { data: action, error: actionError } = await admin
-    .from("moderation_actions")
-    .select("category")
-    .eq("endpoint_id", endpointId)
-    .eq("action", "turn_off")
-    .gte("created_at", endpoint.disabled_at)
-    .order("created_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  if (actionError) throw actionError;
-  return action?.category ?? null;
+/** The same, after an action committed: a failed read holds the statement back rather than fail the action. */
+export async function heldForChildAbuseAfter(
+  endpointId: string | null,
+  userId: string
+): Promise<boolean> {
+  try {
+    return await heldForChildAbuse(endpointId, userId);
+  } catch (error) {
+    reportError("[abuse] reading whether a statement is held failed", error);
+    return true;
+  }
 }
 
 export async function sendEndpointStatement(
