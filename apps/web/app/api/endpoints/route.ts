@@ -9,7 +9,8 @@ import {
   validateMockResponseField,
   validateResponseRules,
 } from "@/lib/request-validation";
-import { checkRateLimitByKeyWithInfo, applyRateLimitHeaders } from "@/lib/rate-limit";
+import { applyRateLimitHeaders } from "@/lib/rate-limit";
+import { checkAccountRateLimit } from "@/lib/rate-limit-overrides";
 import { createEndpointForUser, listEndpointsForUser } from "@/lib/supabase/endpoints";
 import { listFavoriteEndpointIds } from "@/lib/supabase/endpoint-favorites";
 import {
@@ -88,7 +89,9 @@ export async function POST(request: Request) {
   const auth = await authenticateRequestRequireUser(request);
   if (!auth.success) return auth.response;
 
-  const rateLimit = await checkRateLimitByKeyWithInfo(
+  const rateLimit = await checkAccountRateLimit(
+    "endpoints",
+    auth.userId,
     `endpoint-create:${auth.userId}`,
     serverEnv().ENDPOINT_CREATE_RATE_LIMIT,
     serverEnv().ENDPOINT_CREATE_RATE_WINDOW_MS

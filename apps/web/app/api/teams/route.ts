@@ -1,6 +1,7 @@
 import { auditUserAction } from "@/lib/audit";
 import { authenticateRequestRequireUser } from "@/lib/api-auth";
-import { checkRateLimitByKeyWithInfo, applyRateLimitHeaders } from "@/lib/rate-limit";
+import { applyRateLimitHeaders } from "@/lib/rate-limit";
+import { checkAccountRateLimit } from "@/lib/rate-limit-overrides";
 import { createTeam, listTeamsForUser } from "@/lib/supabase/teams";
 import { reportError } from "@/lib/observability";
 import { parseJsonBodyWith } from "@/lib/request-validation";
@@ -28,7 +29,9 @@ export async function POST(request: Request) {
   const auth = await authenticateRequestRequireUser(request);
   if (!auth.success) return auth.response;
 
-  const rateLimit = await checkRateLimitByKeyWithInfo(
+  const rateLimit = await checkAccountRateLimit(
+    "teams",
+    auth.userId,
     `team-create:${auth.userId}`,
     TEAM_CREATE_RATE_LIMIT_MAX,
     TEAM_CREATE_RATE_LIMIT_WINDOW_MS

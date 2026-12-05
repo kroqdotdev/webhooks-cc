@@ -11,7 +11,7 @@ import {
 } from "@/lib/ai/endpoint-assist";
 import { jsonObject, ownedEndpoint } from "@/lib/forwarding/destination-routes";
 import { reportError } from "@/lib/observability";
-import { checkRateLimitByKeyWithInfo } from "@/lib/rate-limit";
+import { checkAccountRateLimit } from "@/lib/rate-limit-overrides";
 
 /**
  * AI setup and repair (lib/ai/endpoint-assist.ts) for an endpoint's layouts
@@ -52,7 +52,12 @@ export async function POST(request: Request, { params }: Params) {
   const auth = await authenticateRequestRequireUser(request);
   if (!auth.success) return auth.response;
   const { slug } = await params;
-  const limited = await checkRateLimitByKeyWithInfo(`user:ai-assist:${auth.userId}`, 10);
+  const limited = await checkAccountRateLimit(
+    "ai",
+    auth.userId,
+    `user:ai-assist:${auth.userId}`,
+    10
+  );
   if (limited.response) return limited.response;
   const refusal = aiStateRefusal(await aiAssistState());
   if (refusal) {

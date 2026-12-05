@@ -1,7 +1,7 @@
 import { authenticateSessionRequest } from "@/lib/api-auth";
 import { auditUserAction } from "@/lib/audit";
 import { reportError } from "@/lib/observability";
-import { checkRateLimitByKey } from "@/lib/rate-limit";
+import { checkAccountRateLimitResponse } from "@/lib/rate-limit-overrides";
 import { textField } from "@/lib/support/form";
 import {
   closeTicket,
@@ -54,7 +54,13 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ nu
   if (!auth.success) return auth.response;
   const number = ticketNumber((await params).number);
   if (number === null) return NOT_FOUND();
-  const limited = await checkRateLimitByKey(`support:patch:${auth.userId}`, 60, 60_000);
+  const limited = await checkAccountRateLimitResponse(
+    "support",
+    auth.userId,
+    `support:patch:${auth.userId}`,
+    60,
+    60_000
+  );
   if (limited) return limited;
 
   const parsed = await parseJsonBodyWith(request, ticketChanges, { message: "Invalid JSON." });

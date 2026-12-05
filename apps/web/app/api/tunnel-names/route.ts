@@ -1,7 +1,8 @@
 import { auditUserAction } from "@/lib/audit";
 import { authenticateRequestRequireUser } from "@/lib/api-auth";
 import { reportError } from "@/lib/observability";
-import { applyRateLimitHeaders, checkRateLimitByKeyWithInfo } from "@/lib/rate-limit";
+import { applyRateLimitHeaders } from "@/lib/rate-limit";
+import { checkAccountRateLimit } from "@/lib/rate-limit-overrides";
 import { SUSPENDED, sharingSuspended } from "@/lib/tunnels/accounts";
 import { sharingOff, tunnelConfig } from "@/lib/tunnels/config";
 import { apiNames } from "@/lib/tunnels/name-api";
@@ -24,7 +25,9 @@ export async function GET(request: Request) {
   const auth = await authenticateRequestRequireUser(request);
   if (!auth.success) return auth.response;
 
-  const rateLimit = await checkRateLimitByKeyWithInfo(
+  const rateLimit = await checkAccountRateLimit(
+    "sharing",
+    auth.userId,
     `tunnel-names-read:${auth.userId}`,
     READ_LIMIT,
     READ_WINDOW_MS
@@ -79,7 +82,9 @@ export async function POST(request: Request) {
   const auth = await authenticateRequestRequireUser(request);
   if (!auth.success) return auth.response;
 
-  const rateLimit = await checkRateLimitByKeyWithInfo(
+  const rateLimit = await checkAccountRateLimit(
+    "sharing",
+    auth.userId,
     `tunnel-names-reserve:${auth.userId}`,
     RESERVE_LIMIT,
     RESERVE_WINDOW_MS

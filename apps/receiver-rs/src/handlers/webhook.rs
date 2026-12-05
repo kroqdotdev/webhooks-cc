@@ -15,6 +15,7 @@ use std::time::Instant;
 use super::answers::{self, Answer};
 use super::capture_limiter::CaptureLimiter;
 use super::log_throttle::LogThrottle;
+use super::network_blocks;
 use super::placeholders::{self, Mode, TemplateRequest};
 use super::rules::{RequestContext, ResponseRule};
 use super::values::LazyBody;
@@ -477,6 +478,16 @@ const TRANSIENT_RETRY_AFTER_SECS: &str = "5";
 /// waits on no row lock. Falls back to a per-slug key when the slug is unknown
 /// or the lookup fails; the capture itself then reports the real outcome.
 pub(crate) async fn resolve_billing_key(state: &AppState, slug: &str) -> String {
+    match lookup_billing_key(state, slug).await {
+        Ok(Some(key)) => key,
+        Ok(None) | Err(()) => CaptureLimiter::slug_key(slug),
+    }
+}
+
+/// The billing key `capture_billing_key()` answers for `slug` now, remembered
+/// when there is one; `Ok(None)` for an unknown slug, `Err` when the lookup
+/// failed.
+async fn lookup_billing_key(state: &AppState, slug: &str) -> Result<Option<String>, ()> {
     let lookup: Result<Option<String>, sqlx::Error> =
         sqlx::query_scalar("SELECT capture_billing_key($1)")
             .bind(slug)
@@ -485,12 +496,12 @@ pub(crate) async fn resolve_billing_key(state: &AppState, slug: &str) -> String 
     match lookup {
         Ok(Some(key)) => {
             state.capture_limiter.remember(slug, &key);
-            key
+            Ok(Some(key))
         }
-        Ok(None) => CaptureLimiter::slug_key(slug),
+        Ok(None) => Ok(None),
         Err(e) => {
             tracing::debug!(slug, error = %e, "billing key lookup failed");
-            CaptureLimiter::slug_key(slug)
+            Err(())
         }
     }
 }
@@ -666,6 +677,56 @@ async fn handle_webhook_inner(
 
     // 3. Extract request data
     let ip = real_ip(&headers);
+    let (mut limit_key, looked_up) = match state.capture_limiter.cached_key(&slug) {
+        Some(key) => (key, false),
+        None => (resolve_billing_key(&state, &slug).await, true),
+    };
+    // 3a. A guest endpoint or an unclaimed agent sandbox refuses senders on
+    //     a network staff blocked (migration 00119): an in-memory check on
+    //     the billing key step 4 uses anyway, before any work on the body or
+    //     the capture is written or its quota spent. A refusal on a cached
+    //     key looks the key up first, because a claim into an account does
+    //     not reach this cache and an account's endpoint is never refused.
+    //     One such lookup per endpoint per GUEST_CONFIRM_WINDOW at most (the
+    //     rest refuse on its answer), so a flood from a blocked network costs
+    //     the pool almost nothing; a lookup that fails keeps the refusal.
+    //     Captures from other networks never make it.
+    let mut block = None;
+    if network_blocks::guest_billing_key(&limit_key) {
+        block = state.network_blocks.blocked(&ip);
+        if block.is_some() && !looked_up && state.network_blocks.confirm_guest(&slug) {
+            match lookup_billing_key(&state, &slug).await {
+                Ok(Some(key)) if network_blocks::guest_billing_key(&key) => limit_key = key,
+                Ok(Some(key)) => {
+                    state.network_blocks.forget_guest(&slug);
+                    limit_key = key;
+                    block = None;
+                }
+                // Gone meanwhile: the capture answers for it. The stamp stays,
+                // so a flood at a deleted slug still looks it up once a second.
+                Ok(None) => {
+                    limit_key = CaptureLimiter::slug_key(&slug);
+                    block = None;
+                }
+                Err(()) => {}
+            }
+        }
+    }
+    if let Some(block_id) = block {
+        state.network_blocks.count(&block_id);
+        metrics::capture_result("network_blocked");
+        return (
+            StatusCode::FORBIDDEN,
+            axum::Json(serde_json::json!({
+                "error": "network_blocked",
+                "code": "network_blocked",
+                "message": "Requests from your network can't be captured by guest endpoints. \
+                            Sign in to webhooks.cc and send to an endpoint of your own, or \
+                            write to support@webhooks.cc if you think this is a mistake."
+            })),
+        )
+            .into_response();
+    }
     let own_worker = from_own_worker(&headers, &state.config.own_worker_zones);
     let filtered_headers = filter_headers(&headers, own_worker);
     // Text copy for `requests.body`; raw bytes only when the text copy is lossy
@@ -708,10 +769,6 @@ async fn handle_webhook_inner(
 
     // 4. Call the stored procedure, holding one of the account's capture slots
     //    for the query only (never across a mock response delay).
-    let limit_key = match state.capture_limiter.cached_key(&slug) {
-        Some(key) => key,
-        None => resolve_billing_key(&state, &slug).await,
-    };
     let acquire_timeout = std::time::Duration::from_secs(state.config.pg_acquire_timeout_secs);
     let Some(permit) = state
         .capture_limiter

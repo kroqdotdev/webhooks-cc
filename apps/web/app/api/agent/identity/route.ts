@@ -46,6 +46,7 @@ import {
   sandboxEndpointsUrl,
 } from "@/lib/agent/registrations";
 import { reportError } from "@/lib/observability";
+import { NETWORK_BLOCKED_MESSAGE, networkBlockFor } from "@/lib/network-blocks";
 
 /**
  * POST /api/agent/identity: agent registration (auth.md v0.6, Step 3).
@@ -100,6 +101,10 @@ async function registerAnonymous(
   request: Request,
   body: Record<string, unknown>
 ): Promise<Response> {
+  // Before the challenge and the limits, so a blocked network spends neither.
+  if (await networkBlockFor(request, "agent_registration")) {
+    return agentError(403, "access_denied", NETWORK_BLOCKED_MESSAGE, { code: "network_blocked" });
+  }
   const unavailable = await anonymousRegistrationUnavailable();
   if (unavailable) return agentErrorResponse(unavailable);
   const env = serverEnv();

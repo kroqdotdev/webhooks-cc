@@ -1,6 +1,6 @@
 import { requestApproval } from "@/lib/approvals/request";
 import { auditDomain, domainAccount, domainErrorResponse } from "@/lib/domain-route";
-import { checkRateLimitByKeyWithInfo } from "@/lib/rate-limit";
+import { checkAccountRateLimit } from "@/lib/rate-limit-overrides";
 import { deleteDomain, setDomainRouting, type DomainRoute } from "@/lib/supabase/inbound-domains";
 import { isUuid } from "@/lib/uuid";
 import { parseJsonBody } from "@/lib/request-validation";
@@ -18,7 +18,12 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   if (context instanceof Response) return context;
   const { id } = await params;
   if (!isUuid(id)) return Response.json({ error: "Domain not found" }, { status: 404 });
-  const limited = await checkRateLimitByKeyWithInfo(`user:domains-change:${context.userId}`, 60);
+  const limited = await checkAccountRateLimit(
+    "domains",
+    context.userId,
+    `user:domains-change:${context.userId}`,
+    60
+  );
   if (limited.response) return limited.response;
 
   // Capped before it is parsed: the 100-route limit is only checked later.
@@ -67,7 +72,12 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ i
   if (context instanceof Response) return context;
   const { id } = await params;
   if (!isUuid(id)) return Response.json({ error: "Domain not found" }, { status: 404 });
-  const limited = await checkRateLimitByKeyWithInfo(`user:domains-change:${context.userId}`, 60);
+  const limited = await checkAccountRateLimit(
+    "domains",
+    context.userId,
+    `user:domains-change:${context.userId}`,
+    60
+  );
   if (limited.response) return limited.response;
   // An API key or agent token: the owner approves the removal first.
   if (context.keyId) {

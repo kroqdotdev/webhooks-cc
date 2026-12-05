@@ -2,7 +2,7 @@ import { auditUserAction } from "@/lib/audit";
 import { authenticateRequestRequireUser } from "@/lib/api-auth";
 import { requestApproval } from "@/lib/approvals/request";
 import { reportError } from "@/lib/observability";
-import { checkRateLimitByKey } from "@/lib/rate-limit";
+import { checkAccountRateLimitResponse } from "@/lib/rate-limit-overrides";
 import { MAX_ACTIVE_SHARES, SHARE_EXPIRY_DAYS, type ShareExpiryDays } from "@/lib/request-share";
 import { createRequestShare, listRequestShares } from "@/lib/supabase/request-shares";
 import { TURNED_OFF_ERROR } from "@/lib/supabase/teams-endpoints";
@@ -42,7 +42,13 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   const auth = await authenticateRequestRequireUser(request);
   if (!auth.success) return auth.response;
 
-  const limited = await checkRateLimitByKey(`request-share:${auth.userId}`, 20, 60_000);
+  const limited = await checkAccountRateLimitResponse(
+    "sharing",
+    auth.userId,
+    `request-share:${auth.userId}`,
+    20,
+    60_000
+  );
   if (limited) return limited;
 
   const { id } = await params;

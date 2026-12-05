@@ -5,6 +5,7 @@ import { addressHosts, parseReportedAddress, resolveReportTarget } from "@/lib/a
 import { isReportKind, REPORT_KINDS } from "@/lib/tunnels/report-kinds";
 import { confirmReceived, createReport, tellStaffOfReport } from "@/lib/tunnels/reports";
 import { passedTurnstile, turnstileMissingInProduction } from "@/lib/turnstile";
+import { networkBlockFor } from "@/lib/network-blocks";
 
 /*
  * Reports of a shared preview (while sharing is configured) or of a capture
@@ -73,6 +74,18 @@ export async function POST(request: Request) {
     return fail(
       "Reports can't be taken here right now. Write to support@webhooks.cc with the address you are reporting.",
       503
+    );
+  }
+  // A blocked network is pointed at the support address, which stays open
+  // to everyone, so a real notice always has a way in.
+  if (await networkBlockFor(request, "reports")) {
+    return Response.json(
+      {
+        error:
+          "Reports from your network can't be sent through this form. Write to support@webhooks.cc with the address you are reporting.",
+        code: "network_blocked",
+      },
+      { status: 403 }
     );
   }
   let body: unknown;

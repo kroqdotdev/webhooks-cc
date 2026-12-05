@@ -1,10 +1,10 @@
 import { countBearerRead, extractBearerToken, validateBearerTokenWithPlan } from "@/lib/api-auth";
 import {
-  checkRateLimitByKeyWithInfo,
   checkRateLimitWithInfo,
   applyRateLimitHeaders,
   type RateLimitInfo,
 } from "@/lib/rate-limit";
+import { checkAccountRateLimit } from "@/lib/rate-limit-overrides";
 import {
   countSearchRequests,
   InvalidSearchCursorError,
@@ -60,8 +60,14 @@ export async function GET(request: Request) {
     // Counting on from a cursor has its own, larger allowance (see the list
     // route).
     rateLimit = cursor
-      ? await checkRateLimitByKeyWithInfo(`search-count-more:${userId}`, 300, 10 * 60_000)
-      : await checkRateLimitByKeyWithInfo(`search-count:${userId}`, 120, 10 * 60_000);
+      ? await checkAccountRateLimit(
+          "search",
+          userId,
+          `search-count-more:${userId}`,
+          300,
+          10 * 60_000
+        )
+      : await checkAccountRateLimit("search", userId, `search-count:${userId}`, 120, 10 * 60_000);
     if (rateLimit.response) {
       return rateLimit.response;
     }

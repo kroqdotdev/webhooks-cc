@@ -5,7 +5,7 @@ import { withTemplateLayout } from "@/lib/layout-template-import";
 import { LAYOUT_TEMPLATES } from "@/lib/layout-templates";
 import { layoutsProblems } from "@/lib/parsing/layouts";
 import { reportError } from "@/lib/observability";
-import { checkRateLimitByKeyWithInfo } from "@/lib/rate-limit";
+import { checkAccountRateLimit } from "@/lib/rate-limit-overrides";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { Json } from "@/lib/supabase/database";
 
@@ -39,7 +39,12 @@ export async function POST(request: Request, { params }: { params: Promise<{ slu
   const auth = await authenticateRequestRequireUser(request);
   if (!auth.success) return auth.response;
   const { slug } = await params;
-  const limited = await checkRateLimitByKeyWithInfo(`user:layout-templates:${auth.userId}`, 30);
+  const limited = await checkAccountRateLimit(
+    "endpoints",
+    auth.userId,
+    `user:layout-templates:${auth.userId}`,
+    30
+  );
   if (limited.response) return limited.response;
 
   const body = await jsonObject(request, 1024);

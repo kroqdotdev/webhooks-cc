@@ -10,6 +10,12 @@ export type BillingCheckoutExpiredReason = "unsettled";
 
 /** A feature staff can turn off from /ops (migration 00113). */
 export type OpsSwitchName = "ai_assists";
+/** The entry points a network block refuses (migration 00119). */
+export type NetworkBlockSurface =
+  "guest_endpoints" | "agent_registration" | "oauth_registration" | "reports" | "guest_captures";
+/** The per-account limit families staff can scale (migration 00119). */
+export type RateLimitFamily =
+  "endpoints" | "search" | "sharing" | "teams" | "domains" | "ai" | "mcp" | "support";
 
 /** What a comp grant gives (migration 00117). */
 export type CompGrantKind = "requests" | "pages" | "plan";
@@ -3056,6 +3062,84 @@ export interface Database {
         Update: { body?: string; updated_at?: string };
         Relationships: [];
       };
+      /** Networks staff block from the unauthenticated entry points (migration 00119, lib/network-blocks). */
+      network_blocks: {
+        Row: {
+          id: string;
+          network: string;
+          surfaces: NetworkBlockSurface[];
+          reason: string;
+          created_by: string;
+          created_at: string;
+          expires_at: string | null;
+          ended_at: string | null;
+          ended_by: string | null;
+          end_reason: string | null;
+        };
+        Insert: {
+          id?: string;
+          network: string;
+          surfaces: NetworkBlockSurface[];
+          reason: string;
+          created_by: string;
+          created_at?: string;
+          expires_at?: string | null;
+          ended_at?: string | null;
+          ended_by?: string | null;
+          end_reason?: string | null;
+        };
+        Update: {
+          surfaces?: NetworkBlockSurface[];
+          reason?: string;
+          expires_at?: string | null;
+          ended_at?: string | null;
+          ended_by?: string | null;
+          end_reason?: string | null;
+        };
+        Relationships: [];
+      };
+      /** Refusals per block, day and entry point (migration 00119). */
+      network_block_hits: {
+        Row: {
+          block_id: string;
+          day: string;
+          surface: NetworkBlockSurface;
+          hits: number;
+          last_hit_at: string;
+        };
+        Insert: Record<string, never>;
+        Update: Record<string, never>;
+        Relationships: [];
+      };
+      /** Staff's per-account rate-limit multipliers (migration 00119, lib/rate-limit-overrides.ts). */
+      rate_limit_overrides: {
+        Row: {
+          user_id: string;
+          family: RateLimitFamily;
+          multiplier: number;
+          reason: string;
+          expires_at: string | null;
+          set_by: string;
+          set_at: string;
+        };
+        Insert: {
+          user_id: string;
+          family: RateLimitFamily;
+          multiplier: number;
+          reason: string;
+          expires_at?: string | null;
+          set_by: string;
+          set_at?: string;
+        };
+        Update: {
+          multiplier?: number;
+          reason?: string;
+          expires_at?: string | null;
+          set_by?: string;
+          set_at?: string;
+        };
+        Relationships: [];
+      };
     };
     Views: Record<string, never>;
     Functions: {
@@ -3102,6 +3186,20 @@ export interface Database {
       ops_account_sessions: {
         Args: { p_user_id: string };
         Returns: { count: number; last_active: string | null };
+      };
+      ops_network_block_add: {
+        Args: {
+          p_network: string;
+          p_surfaces: NetworkBlockSurface[];
+          p_reason: string;
+          p_expires_at: string | null;
+          p_staff: string;
+        };
+        Returns: Database["public"]["Tables"]["network_blocks"]["Row"];
+      };
+      network_block_hits_add: {
+        Args: { p_hits: Json };
+        Returns: undefined;
       };
       reserve_billing_checkout: {
         Args: {

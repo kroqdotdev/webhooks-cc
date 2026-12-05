@@ -155,7 +155,12 @@ export type AuditAction =
   | "ops.account_note_changed"
   | "ops.account_note_deleted"
   | "ops.signup_domain_blocked"
-  | "ops.signup_domain_unblocked";
+  | "ops.signup_domain_unblocked"
+  | "ops.network_block_added"
+  | "ops.network_block_changed"
+  | "ops.network_block_lifted"
+  | "ops.rate_limit_set"
+  | "ops.rate_limit_cleared";
 
 /** Agent registration (auth.md) events: no signed-in user is behind most of them. */
 export type AgentAuditAction =

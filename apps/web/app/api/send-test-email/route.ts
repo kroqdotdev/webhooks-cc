@@ -1,7 +1,8 @@
 import { isValidEmailTag } from "@webhooks-cc/sdk/email";
 import { authenticateRequestRequireUser } from "@/lib/api-auth";
 import { publicEnv, serverEnv } from "@/lib/env";
-import { applyRateLimitHeaders, checkRateLimitByKeyWithInfo } from "@/lib/rate-limit";
+import { applyRateLimitHeaders } from "@/lib/rate-limit";
+import { checkAccountRateLimit } from "@/lib/rate-limit-overrides";
 import { resolveEndpointAccess } from "@/lib/supabase/teams-endpoints";
 import { layoutTemplate, type LayoutTemplate } from "@/lib/layout-templates";
 import { buildTestEmail, DELIVER_PATH, signMailRequest, testDeliveryBody } from "@/lib/test-email";
@@ -26,7 +27,12 @@ export async function POST(request: Request) {
 
   // Per account, not per address: Zapier and Make send every customer's
   // calls from a few shared addresses.
-  const rateLimit = await checkRateLimitByKeyWithInfo(`user:send-test-email:${auth.userId}`, 10);
+  const rateLimit = await checkAccountRateLimit(
+    "endpoints",
+    auth.userId,
+    `user:send-test-email:${auth.userId}`,
+    10
+  );
   if (rateLimit.response) return rateLimit.response;
 
   const env = serverEnv();

@@ -35,6 +35,8 @@ pub struct AppState {
     pub inbound_domains: std::sync::Arc<mail::domains::InboundDomains>,
     /// The relay to the tunnel edge for live endpoints, when configured.
     pub live: Option<std::sync::Arc<handlers::live::LiveRelay>>,
+    /// Staff's network blocks for guest captures, read in the background.
+    pub network_blocks: std::sync::Arc<handlers::network_blocks::NetworkBlocks>,
 }
 
 fn main() {
@@ -122,7 +124,12 @@ async fn run(statoss: bool) {
             .live
             .clone()
             .map(|c| std::sync::Arc::new(handlers::live::LiveRelay::new(c))),
+        network_blocks: std::sync::Arc::new(handlers::network_blocks::NetworkBlocks::new()),
     };
+    state.network_blocks.clone().spawn_refresher(
+        state.pool.clone(),
+        std::time::Duration::from_secs(config.network_blocks_refresh_secs),
+    );
 
     // Private mail ingest listener for the MX host. Bound here, before the
     // public server starts, so a bad MAIL_INGEST_ADDR fails startup loudly

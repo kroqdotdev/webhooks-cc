@@ -9,6 +9,7 @@ import { isInboundDomainAddress } from "@/lib/supabase/inbound-domains";
 import { auditAgentEvent, emailDomain } from "@/lib/audit";
 import { isPlainEmailAddress } from "@/lib/request-validation";
 import { reportError } from "@/lib/observability";
+import { NETWORK_BLOCKED_MESSAGE, networkBlockFor } from "@/lib/network-blocks";
 
 /**
  * The auth.md v0.1 registration endpoint. Only `verified_email` still works
@@ -70,6 +71,18 @@ async function verifiedEmail(
   body: Record<string, unknown>,
   flowType: string | undefined
 ): Promise<Response> {
+  // It emails a code to an address the caller names: refused like the
+  // anonymous registration it predates.
+  if (await networkBlockFor(request, "agent_registration")) {
+    return Response.json(
+      {
+        error: "access_denied",
+        error_description: NETWORK_BLOCKED_MESSAGE,
+        code: "network_blocked",
+      },
+      { status: 403 }
+    );
+  }
   const rateLimit = await checkRateLimitWithInfo(
     request,
     "agent-register",

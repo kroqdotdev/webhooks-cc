@@ -935,6 +935,7 @@ mod tests {
             object_store: None,
             inbound_domains: Arc::new(crate::mail::domains::InboundDomains::fixed(&[])),
             live: None,
+            network_blocks: Arc::new(crate::handlers::network_blocks::NetworkBlocks::new()),
         }
     }
 

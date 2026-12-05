@@ -2,6 +2,7 @@ import { checkRateLimitWithInfo } from "@/lib/rate-limit";
 import { agentError, agentErrorResponse, rateLimitedResponse } from "@/lib/agent/errors";
 import { anonymousRegistrationUnavailable, newRegistrationChallenge } from "@/lib/agent/http";
 import { reportError } from "@/lib/observability";
+import { NETWORK_BLOCKED_MESSAGE, networkBlockFor } from "@/lib/network-blocks";
 
 /**
  * POST /api/agent/identity/challenge: a proof-of-work challenge for anonymous
@@ -9,6 +10,9 @@ import { reportError } from "@/lib/observability";
  * agent_auth.anonymous.proof_of_work). No body, no credentials.
  */
 export async function POST(request: Request) {
+  if (await networkBlockFor(request, "agent_registration")) {
+    return agentError(403, "access_denied", NETWORK_BLOCKED_MESSAGE, { code: "network_blocked" });
+  }
   const limit = await checkRateLimitWithInfo(request, "agent-challenge", 30, 60_000);
   if (limit.response) return rateLimitedResponse(limit.response);
 
