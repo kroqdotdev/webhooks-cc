@@ -381,8 +381,10 @@ export async function moderateAccount(input: ModerateAccountInput): Promise<Mode
 
   let emailed = false;
   // The person is never told of a restriction for child sexual abuse, so
-  // neither of its end: decided by what the lift lifted, never by the request.
-  const withheld = input.email && input.action === "lift" && data.was_category === "csam";
+  // neither of a change to it nor of its end: decided by the suspension the
+  // action lifted or changed, read under the account's lock, never by the
+  // category the request names.
+  const withheld = input.email && data.was_category === "csam";
   if (input.email && ownerEmail && !withheld) {
     if (input.action === "lift" && !accessBack) {
       // The notice says sign-in works again, so it goes only once it does.

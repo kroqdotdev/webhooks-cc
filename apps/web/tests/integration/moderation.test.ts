@@ -1161,6 +1161,53 @@ describe("lifting a restriction for child sexual abuse", () => {
     expect(sent.filter((message) => message.to === address("csam-lift"))).toEqual([]);
     expect((await userRow(owner))!.suspended_at).toBeNull();
   });
+
+  it("keeps the category through a ban under another one, and emails nobody", async () => {
+    const owner = await createUser("csam-ban");
+    const { moderateAccount } = await import("@/lib/moderation/accounts");
+    await moderateAccount({
+      userId: owner,
+      action: "suspend",
+      until: null,
+      category: "csam",
+      reason: REASON,
+      staffId: staff.id,
+      email: true,
+    });
+    sent.length = 0;
+    const ban = await moderateAccount({
+      userId: owner,
+      action: "ban",
+      until: null,
+      category: "illegal",
+      reason: REASON,
+      staffId: staff.id,
+      email: true,
+    });
+    expect(ban).toMatchObject({ emailed: false, withheld: true });
+    const { data: held } = await admin
+      .from("account_suspensions")
+      .select("category")
+      .eq("user_id", owner)
+      .single();
+    expect(held!.category).toBe("csam");
+    const { data: bans } = await admin
+      .from("banned_emails")
+      .select("category")
+      .eq("user_id", owner);
+    expect(bans).toEqual([{ category: "csam" }]);
+    const lift = await moderateAccount({
+      userId: owner,
+      action: "lift",
+      until: null,
+      category: "illegal",
+      reason: "Reviewed again by the team, lifted.",
+      staffId: staff.id,
+      email: true,
+    });
+    expect(lift.withheld).toBe(true);
+    expect(sent.filter((message) => message.to === address("csam-ban"))).toEqual([]);
+  });
 });
 
 describe("the current restriction", () => {
@@ -1387,6 +1434,78 @@ describe("an endpoint being deleted", () => {
       .select("id")
       .eq("slug", endpoint.slug);
     expect(reports).toEqual([{ id: report.id }]);
+  });
+
+  it("lets one delete run at a time", async () => {
+    const endpoint = await createEndpoint(null, "ep-del-busy");
+    const begin = () =>
+      admin.rpc("ops_begin_endpoint_delete", { p_endpoint_id: endpoint.id, p_reason: "staff" });
+    expect((await begin()).data).toMatchObject({ status: "ok" });
+    expect((await begin()).data).toEqual({ status: "busy" });
+    const del = await call(
+      routes.endpoint.POST,
+      staff.token,
+      { slug: endpoint.slug },
+      { json: { action: "delete", reason: REASON, category: "phishing", confirm: true } }
+    );
+    expect(del.status).toBe(409);
+    expect((await del.json()).error).toContain("being deleted");
+    await admin.rpc("ops_fail_endpoint_delete", { p_endpoint_id: endpoint.id });
+    expect((await begin()).data).toMatchObject({ status: "ok" });
+    await admin.rpc("ops_fail_endpoint_delete", { p_endpoint_id: endpoint.id });
+  });
+
+  it("resolves the evidence an earlier try kept when a retry keeps none", async () => {
+    const owner = await createUser("ep-del-retry");
+    const endpoint = await createEndpoint(owner, "ep-del-retry");
+    await capture(endpoint.slug);
+    await admin.rpc("ops_begin_endpoint_delete", {
+      p_endpoint_id: endpoint.id,
+      p_reason: "staff",
+    });
+    const { data: report, error } = await admin
+      .from("abuse_reports")
+      .insert({
+        source: "staff",
+        kind: "phishing",
+        target: "endpoint",
+        url: `http://localhost:3001/w/${endpoint.slug}`,
+        slug: endpoint.slug,
+        endpoint_id: endpoint.id,
+        user_id: owner,
+        details: "Recorded for a test.",
+        good_faith: true,
+      })
+      .select("id")
+      .single();
+    if (error) throw error;
+    reportIds.push(report.id);
+    await admin
+      .from("endpoint_deletions")
+      .update({ evidence_report_id: report.id })
+      .eq("endpoint_id", endpoint.id);
+    await admin.rpc("ops_keep_endpoint_evidence", {
+      p_report_id: report.id,
+      p_staff_id: staff.id,
+    });
+    await admin.rpc("ops_fail_endpoint_delete", { p_endpoint_id: endpoint.id });
+
+    const del = await call(
+      routes.endpoint.POST,
+      staff.token,
+      { slug: endpoint.slug },
+      { json: { action: "delete", reason: REASON, category: "phishing", confirm: true } }
+    );
+    const body = await del.json();
+    expect(del.status).toBe(200);
+    expect(body.reportId).toBe(report.id);
+    expect(body.message).toContain("Kept the latest 1 request as evidence");
+    const { data: after } = await admin
+      .from("abuse_reports")
+      .select("status")
+      .eq("id", report.id)
+      .single();
+    expect(after!.status).toBe("resolved");
   });
 
   it("never names an earlier takedown as the current one", async () => {

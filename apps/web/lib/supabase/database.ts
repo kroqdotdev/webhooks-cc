@@ -4175,7 +4175,7 @@ export interface Database {
       ops_begin_endpoint_delete: {
         Args: { p_endpoint_id: string; p_reason: "abuse" | "staff" };
         Returns: {
-          status: "ok" | "gone";
+          status: "ok" | "gone" | "busy";
           turned_off?: boolean;
           evidence_report_id?: string | null;
         };

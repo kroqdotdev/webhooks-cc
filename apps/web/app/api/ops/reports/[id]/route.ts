@@ -2,6 +2,7 @@ import {
   AbuseActionError,
   EndpointDeleteError,
   deleteEndpointForAbuse,
+  endpointBeingDeleted,
   setAccountSuspended,
   setEndpointTurnedOff,
   turnOffForReport,
@@ -243,15 +244,19 @@ export async function POST(request: Request, { params }: Params) {
       if (!report.endpoint_id) return opsJson({ error: "The endpoint is gone." }, { status: 409 });
       if (!(await setEndpointTurnedOff(report.endpoint_id, false, "abuse"))) {
         // Only a report's takedown is undone here (migration 00116).
-        const { data: off } = await createAdminClient()
-          .from("endpoints")
-          .select("disabled_reason")
-          .eq("id", report.endpoint_id)
-          .maybeSingle();
+        const [{ data: off }, deleting] = await Promise.all([
+          createAdminClient()
+            .from("endpoints")
+            .select("disabled_reason")
+            .eq("id", report.endpoint_id)
+            .maybeSingle(),
+          endpointBeingDeleted(report.endpoint_id).catch(() => false),
+        ]);
         return opsJson(
           {
-            error:
-              off?.disabled_reason === "staff"
+            error: deleting
+              ? "It is being deleted right now, so it stays off. Reload in a minute."
+              : off?.disabled_reason === "staff"
                 ? "Staff turned it off on the endpoint's page, not from a report. Turn it back on there."
                 : "It was not turned off after a report. If the account is suspended, lift that instead.",
           },

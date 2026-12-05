@@ -15,7 +15,11 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import type { AccountModeration, ModerationEntry } from "@/lib/moderation/accounts";
-import { isModerationCategory, MODERATION_CATEGORIES } from "@/lib/moderation/categories";
+import {
+  isModerationCategory,
+  MODERATION_CATEGORIES,
+  type ModerationCategory,
+} from "@/lib/moderation/categories";
 import type { AccountNote } from "@/lib/moderation/notes";
 import { apiFetch, shortDateTime } from "@/lib/support/client";
 import { cn } from "@/lib/utils";
@@ -124,6 +128,25 @@ export function failureText(error: unknown): string {
   return error instanceof Error ? error.message : "The action failed.";
 }
 
+/** The category the account's current suspension holds, if any. */
+function heldCategory(current: AccountModeration | null): ModerationCategory | null {
+  const value = current?.category ?? current?.current?.category ?? null;
+  return isModerationCategory(value) ? value : null;
+}
+
+/**
+ * A restriction for child sexual abuse keeps that category through changes
+ * and a ban (the server keeps it and withholds every email too), since the
+ * person was never told of it.
+ */
+const KEPT_CSAM = {
+  email: {
+    unavailable:
+      "The owner is not emailed: the person is never told of a restriction for child sexual abuse, so not of a change to it either.",
+  },
+  note: "It stays recorded as child sexual abuse, whatever category you pick here.",
+};
+
 /** The specs of the account actions; shared with the Moderation page's quick lifts. */
 export function accountSpecs(input: {
   userId: string;
@@ -186,12 +209,14 @@ export function accountSpecs(input: {
     ],
     submit: run("timeout"),
   };
-  const ban: DialogSpec = {
+  const ban = (current: AccountModeration | null): DialogSpec => ({
     ...suspend,
     title: "Ban the account?",
     intro:
       "A suspension until lifted that also stops this person signing up again with the same address.",
     button: "Ban",
+    categoryDefault: heldCategory(current),
+    ...(heldCategory(current) === "csam" ? { email: KEPT_CSAM.email } : {}),
     deleteAccount: true,
     confirmEmail: { email: input.email, always: false },
     consequences: (v) => [
@@ -202,9 +227,10 @@ export function accountSpecs(input: {
             "Then the account is deleted as if its owner did it: subscriptions revoked, endpoints, captures and owned teams gone. This cannot be undone.",
           ]
         : []),
+      ...(heldCategory(current) === "csam" ? [KEPT_CSAM.note] : []),
     ],
     submit: run("ban"),
-  };
+  });
   const change = (current: AccountModeration): DialogSpec => ({
     title: current.status === "timeout" ? "Change the end?" : "Give the suspension an end?",
     intro:
@@ -214,20 +240,22 @@ export function accountSpecs(input: {
     button: "Change",
     destructive: false,
     category: true,
-    categoryDefault: isModerationCategory(current.current?.category)
-      ? current.current.category
-      : null,
+    categoryDefault: heldCategory(current),
     until: current.status === "timeout" ? "optional" : "required",
     untilDefault: current.status === "timeout" ? "none" : "7d",
     reasonLabel: "Why",
     reasonPlaceholder: "The owner answered and removed the forms; shortened to a day.",
     reasonHint: (v) => (v.email ? STATEMENT_HINT : INTERNAL_HINT),
-    email: { label: "Email the owner the new terms", defaultOn: false },
+    email:
+      heldCategory(current) === "csam"
+        ? KEPT_CSAM.email
+        : { label: "Email the owner the new terms", defaultOn: false },
     consequences: (v) => [
       v.until === "none"
         ? "The suspension lasts until someone lifts it."
         : "The suspension ends by itself at the new end, and GoTrue's ban with it.",
       "Nothing else changes: the account stays suspended until then.",
+      ...(heldCategory(current) === "csam" ? [KEPT_CSAM.note] : []),
     ],
     submit: async (values, until) =>
       run(values.until === "none" ? "suspend" : "timeout")(values, until),
@@ -244,7 +272,7 @@ export function accountSpecs(input: {
     // Never for child sexual abuse, where the person was never told (the
     // server withholds it too, whatever is sent).
     email:
-      (current.category ?? current.current?.category) === "csam"
+      heldCategory(current) === "csam"
         ? {
             unavailable:
               "The owner is not emailed: the person is never told of a restriction for child sexual abuse, so not of its end either.",
@@ -495,7 +523,7 @@ export function AccountModerationPanel({
               <Button size="sm" variant="outline" onClick={() => setDialog(specs.timeout)}>
                 Time out
               </Button>
-              <Button size="sm" variant="outline" onClick={() => setDialog(specs.ban)}>
+              <Button size="sm" variant="outline" onClick={() => setDialog(specs.ban(state))}>
                 Ban
               </Button>
             </>
@@ -517,7 +545,7 @@ export function AccountModerationPanel({
                   >
                     {state.status === "timeout" ? "Change end" : "Add an end"}
                   </Button>
-                  <Button size="sm" variant="outline" onClick={() => setDialog(specs.ban)}>
+                  <Button size="sm" variant="outline" onClick={() => setDialog(specs.ban(state))}>
                     Ban
                   </Button>
                 </>

@@ -2,6 +2,7 @@ import {
   AbuseActionError,
   EndpointDeleteError,
   beginEndpointDelete,
+  endpointBeingDeleted,
   failEndpointDelete,
   finishEndpointDelete,
 } from "@/lib/abuse/actions";
@@ -226,15 +227,9 @@ export async function moderateEndpoint(input: EndpointActionInput): Promise<Endp
     if (rpcError) throw rpcError;
     if (!logId) {
       // Read again: the reason may have changed since the row above.
-      const [{ data: now }, { data: deleting }] = await Promise.all([
+      const [{ data: now }, deleting] = await Promise.all([
         admin.from("endpoints").select("disabled_reason").eq("id", endpoint.id).maybeSingle(),
-        admin
-          .from("endpoint_deletions")
-          .select("started_at")
-          .eq("endpoint_id", endpoint.id)
-          .is("failed_at", null)
-          .gt("started_at", new Date(Date.now() - 30 * 60_000).toISOString())
-          .maybeSingle(),
+        endpointBeingDeleted(endpoint.id).catch(() => false),
       ]);
       if (!now) throw new AbuseActionError("The endpoint is gone (deleted meanwhile?).", 409);
       const reason = now.disabled_reason;
@@ -319,8 +314,46 @@ export async function moderateEndpoint(input: EndpointActionInput): Promise<Endp
     );
   };
 
+  /** All the evidence a report holds. */
+  const evidenceCount = async (id: string) => {
+    const { count, error: countError } = await admin
+      .from("abuse_evidence")
+      .select("id", { count: "exact", head: true })
+      .eq("report_id", id);
+    if (countError) throw countError;
+    return count ?? 0;
+  };
+  /** Resolves the evidence's report, which would otherwise stay open for good. */
+  const resolveEvidence = async (note: string) => {
+    if (!reportId) return;
+    const { data: state, error: resolveError } = await admin.rpc("ops_resolve_endpoint_report", {
+      p_report_id: reportId,
+      p_staff_id: input.staffId,
+      p_outcome: "removed",
+      p_note: note,
+    });
+    if (resolveError || state !== "ok") {
+      reportError("[moderation] evidence report not resolved", resolveError ?? state);
+      warnings.push("The evidence's report stayed open; resolve it under Reports.");
+    }
+  };
+
   // The evidence, now that nothing new arrives: under the report an earlier
   // try opened when it is still open, else a new report recorded by staff.
+  // Evidence an earlier try kept is reported and its report resolved even
+  // when this try keeps none.
+  if (!input.keepEvidence && deletion.evidenceReportId) {
+    try {
+      const earlier = await endpointReportRow(deletion.evidenceReportId);
+      if (earlier && earlier.status === "open") {
+        reportId = earlier.id;
+        evidenceKept = await evidenceCount(earlier.id);
+      }
+    } catch (evidenceError) {
+      await failEndpointDelete(endpoint.id);
+      throw await failed(evidenceError, false);
+    }
+  }
   if (input.keepEvidence) {
     try {
       const earlier = deletion.evidenceReportId
@@ -355,12 +388,7 @@ export async function moderateEndpoint(input: EndpointActionInput): Promise<Endp
       }
       // Copies only what the report does not hold yet; the count is all it holds.
       await keepEndpointEvidence(report, input.staffId);
-      const { count, error: countError } = await admin
-        .from("abuse_evidence")
-        .select("id", { count: "exact", head: true })
-        .eq("report_id", report.id);
-      if (countError) throw countError;
-      evidenceKept = count ?? 0;
+      evidenceKept = await evidenceCount(report.id);
     } catch (evidenceError) {
       await failEndpointDelete(endpoint.id);
       throw await failed(evidenceError, false);
@@ -375,7 +403,12 @@ export async function moderateEndpoint(input: EndpointActionInput): Promise<Endp
       throw await failed(deleteError.cause, deleteError.requestsDeleted);
     throw deleteError;
   }
-  if (!deleted) throw new AbuseActionError("The endpoint is gone already.", 409);
+  if (!deleted) {
+    await resolveEvidence(
+      "The endpoint was deleted meanwhile; its latest requests are kept as evidence."
+    );
+    throw new AbuseActionError("The endpoint is gone already.", 409);
+  }
 
   const { data: logRow, error: logError } = await admin
     .from("moderation_actions")
@@ -392,18 +425,7 @@ export async function moderateEndpoint(input: EndpointActionInput): Promise<Endp
     .single();
   if (logError) reportError("[moderation] endpoint delete not logged", logError);
 
-  if (reportId) {
-    const { data: state, error: resolveError } = await admin.rpc("ops_resolve_endpoint_report", {
-      p_report_id: reportId,
-      p_staff_id: input.staffId,
-      p_outcome: "removed",
-      p_note: "Deleted from the operations center; latest requests kept as evidence.",
-    });
-    if (resolveError || state !== "ok") {
-      reportError("[moderation] evidence report not resolved", resolveError ?? state);
-      warnings.push("The evidence's report stayed open; resolve it under Reports.");
-    }
-  }
+  await resolveEvidence("Deleted from the operations center; latest requests kept as evidence.");
 
   let emailed = false;
   if (mayEmail) {

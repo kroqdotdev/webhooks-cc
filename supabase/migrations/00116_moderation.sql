@@ -301,6 +301,23 @@ alter table public.account_suspensions add column if not exists deleting_at time
 create index if not exists account_suspensions_log
   on public.account_suspensions (log_id) where log_id is not null;
 
+-- Suspensions a report made before this migration have no row, so nothing
+-- would know their category: one for child sexual abuse would then be
+-- lifted with an email to a person who was never told of it. They get a
+-- row from the newest report acted on for the account, one for child
+-- sexual abuse first.
+insert into public.account_suspensions (user_id, category, report_id)
+select u.id, left(r.kind, 32), r.id
+  from public.users u
+  cross join lateral (
+    select x.id, x.kind from public.abuse_reports x
+     where x.user_id = u.id and x.target = 'endpoint' and x.acted_at is not null
+     order by (x.kind = 'csam') desc, x.created_at desc, x.id desc
+     limit 1
+  ) r
+ where u.suspended_at is not null
+on conflict (user_id) do nothing;
+
 
 -- 5. Staff notes -------------------------------------------------------------
 
@@ -787,9 +804,13 @@ grant execute on function public.ops_act_on_report(uuid, text, uuid, text) to se
 -- | 'deleting' | 'not_suspended' | 'not_from_report' | 'invalid_until',
 -- endpoints, suspended (whether this call started the suspension),
 -- suspended_through (when it did: see ops_set_account_suspended()),
--- was_until, until, was_category (a lift: the category of what it lifted,
--- which decides whether the owner may be told), logged (the log row's
--- action), log_id}.
+-- was_until, until, was_category (the category of the suspension it lifted
+-- or changed, which decides whether the owner may be told), logged (the
+-- log row's action), log_id}.
+-- A suspension for child sexual abuse keeps that category through later
+-- changes and a ban, whatever category they name: the person was never
+-- told of it, so neither a statement about the change nor a later lift or
+-- timeout's end may tell them.
 drop function if exists public.ops_moderate_account(uuid, text, timestamptz, text, text, uuid, uuid);
 create or replace function public.ops_moderate_account(
   p_user_id   uuid,
@@ -817,6 +838,7 @@ declare
   v_logged    text := p_action;
   v_email     text;
   v_log       bigint;
+  v_category  text;
 begin
   if p_action not in ('suspend', 'timeout', 'ban', 'lift') then
     raise exception 'invalid action: %', p_action using errcode = '22023';
@@ -887,6 +909,8 @@ begin
     end if;
     v_until := p_until;
   end if;
+  v_category := case when v_user.suspended_at is not null and v_was.category = 'csam'
+                     then 'csam' else left(p_category, 32) end;
 
   if v_user.suspended_at is null then
     v_result := public.ops_set_account_suspended(p_user_id, true);
@@ -908,7 +932,7 @@ begin
     v_email := coalesce(v_email, (select u.email from public.users u where u.id = p_user_id));
     if v_email is not null and btrim(v_email) <> '' then
       insert into public.banned_emails (email_hash, user_id, category, reason, staff_id)
-      values (public.moderation_email_hash(v_email), p_user_id, p_category, p_reason, p_staff_id)
+      values (public.moderation_email_hash(v_email), p_user_id, v_category, p_reason, p_staff_id)
       on conflict (email_hash, user_id) do update
         set category = excluded.category,
             reason = excluded.reason, staff_id = excluded.staff_id, created_at = now();
@@ -922,7 +946,7 @@ begin
   values (p_user_id, v_logged, p_category, p_reason, v_until, p_report_id, p_staff_id)
   returning id into v_log;
   insert into public.account_suspensions (user_id, category, report_id, log_id, deleting_at)
-  values (p_user_id, left(p_category, 32), p_report_id, v_log,
+  values (p_user_id, v_category, p_report_id, v_log,
           case when p_action = 'ban' and coalesce(p_delete, false) then now() end)
   on conflict (user_id) do update
     set category = excluded.category, report_id = excluded.report_id,
@@ -932,6 +956,7 @@ begin
     'status', 'ok', 'endpoints', v_endpoints, 'suspended', v_started,
     'suspended_through', v_result->'suspended_through',
     'was_until', v_user.suspended_until, 'until', v_until,
+    'was_category', case when v_user.suspended_at is not null then v_was.category end,
     'logged', v_logged, 'log_id', v_log);
 end;
 $$;
@@ -1298,9 +1323,11 @@ grant execute on function public.ops_find_bans(text) to service_role;
 -- Begins deleting an endpoint (a report's delete, p_reason 'abuse', or
 -- staff's, 'staff'): under its row lock, marks the delete under way
 -- (endpoint_deletions) and turns it off, so no path turns it back on while
--- its rows go. Answers {status: 'ok' | 'gone', turned_off (whether this
--- turned it off), evidence_report_id (the report holding evidence kept by
--- an earlier try, to keep using)}.
+-- its rows go. One delete at a time: while another is under way (not
+-- failed, under 30 minutes old) it answers 'busy', so two staff members
+-- never each open an evidence report. Answers {status: 'ok' | 'gone' |
+-- 'busy', turned_off (whether this turned it off), evidence_report_id (the
+-- report holding evidence kept by an earlier try, to keep using)}.
 create or replace function public.ops_begin_endpoint_delete(p_endpoint_id uuid, p_reason text)
 returns jsonb
 language plpgsql
@@ -1316,6 +1343,11 @@ begin
   perform 1 from public.endpoints where id = p_endpoint_id for no key update;
   if not found then
     return jsonb_build_object('status', 'gone');
+  end if;
+  if exists (select 1 from public.endpoint_deletions d
+              where d.endpoint_id = p_endpoint_id and d.failed_at is null
+                and d.started_at > now() - interval '30 minutes') then
+    return jsonb_build_object('status', 'busy');
   end if;
   insert into public.endpoint_deletions (endpoint_id) values (p_endpoint_id)
   on conflict (endpoint_id) do update set started_at = now(), failed_at = null

@@ -144,7 +144,8 @@ export interface EndpointDeletion {
 /**
  * Begins deleting an endpoint: off, as `takedown`, and marked as being
  * deleted in one transaction, so no path turns it back on while its rows
- * go. Null when it is gone already.
+ * go. Null when it is gone already; a 409 while another delete of it is
+ * under way.
  */
 export async function beginEndpointDelete(
   endpointId: string,
@@ -155,8 +156,23 @@ export async function beginEndpointDelete(
     p_reason: takedown,
   });
   if (error) throw error;
+  if (data.status === "busy")
+    throw new AbuseActionError("It is being deleted right now. Reload in a minute.", 409);
   if (data.status !== "ok") return null;
   return { turnedOff: data.turned_off === true, evidenceReportId: data.evidence_report_id ?? null };
+}
+
+/** Whether a delete of the endpoint is under way, which holds it off. */
+export async function endpointBeingDeleted(endpointId: string): Promise<boolean> {
+  const { data, error } = await createAdminClient()
+    .from("endpoint_deletions")
+    .select("started_at")
+    .eq("endpoint_id", endpointId)
+    .is("failed_at", null)
+    .gt("started_at", new Date(Date.now() - 30 * 60_000).toISOString())
+    .maybeSingle();
+  if (error) throw error;
+  return data !== null;
 }
 
 /** Marks a delete as stopped: the endpoint stays off, and turning it back on works again. */
