@@ -229,29 +229,19 @@ beforeAll(async () => {
     }
     return realUpdateUserById(id, attributes);
   }) as typeof auth.updateUserById;
-  // The next delete of an endpoint row fails, as a lost connection would.
-  const realFrom = app.from.bind(app) as unknown as (table: string) => object;
-  (app as unknown as { from: (table: string) => object }).from = (table: string) => {
-    const builder = realFrom(table);
-    if (table !== "endpoints" || !failEndpointDelete) return builder;
-    return new Proxy(builder, {
-      get(target, key) {
-        if (key === "delete") {
-          failEndpointDelete = false;
-          const failed: Record<string, unknown> = {
-            then: (resolve: (value: unknown) => void) =>
-              resolve({ data: null, error: new Error("connection lost (test)") }),
-          };
-          for (const name of ["eq", "select", "maybeSingle", "single"]) failed[name] = () => failed;
-          return () => failed;
-        }
-        const value = Reflect.get(target, key);
-        return typeof value === "function" ? value.bind(target) : value;
-      },
-    });
-  };
   const realRpc = app.rpc.bind(app);
   app.rpc = ((name: string, args: Record<string, unknown>, options?: never) => {
+    // This suite's notifier passes claim only its own accounts' notices
+    // (p_user_ids, migration 00121), leaving the moderation suite's alone.
+    if (name === "ops_claim_timeout_notices") args = { ...args, p_user_ids: userIds };
+    // The next delete of an endpoint row fails, as a lost connection would.
+    if (name === "ops_finish_endpoint_delete" && failEndpointDelete) {
+      failEndpointDelete = false;
+      return {
+        then: (resolve: (value: unknown) => void) =>
+          resolve({ data: null, error: new Error("connection lost (test)") }),
+      };
+    }
     const index = rpcHooks.findIndex((hook) => hook.name === name && hook.when(args ?? {}));
     if (index < 0) return realRpc(name as never, args as never, options);
     const [hook] = rpcHooks.splice(index, 1);

@@ -243,6 +243,23 @@ let routes: {
 };
 
 beforeAll(async () => {
+  // This suite's notifier passes claim only the notices of its own
+  // accounts (p_user_ids, migration 00121): the races suite, run alongside,
+  // drives its own notifier with GoTrue hooks that only run in its process,
+  // so a notice of its claimed here would never meet them.
+  const { createAdminClient } = await import("@/lib/supabase/admin");
+  const app = createAdminClient();
+  const realRpc = app.rpc.bind(app) as unknown as (
+    name: string,
+    args?: Record<string, unknown>,
+    options?: unknown
+  ) => unknown;
+  (app as unknown as { rpc: typeof realRpc }).rpc = (name, args, options) =>
+    realRpc(
+      name,
+      name === "ops_claim_timeout_notices" ? { ...args, p_user_ids: userIds } : args,
+      options
+    );
   staff = await staffToken("staff");
   otherStaff = await staffToken("staff2");
   routes = {
@@ -597,26 +614,15 @@ describe("timeouts", () => {
         [0, 1].map(() =>
           createClient(SUPABASE_URL, SERVICE_ROLE_KEY, {
             auth: { autoRefreshToken: false, persistSession: false },
-          }).rpc("ops_claim_timeout_notices", { p_limit: 1000, p_claim_seconds: 300 })
+          }).rpc("ops_claim_timeout_notices", {
+            p_limit: 1000,
+            p_claim_seconds: 300,
+            // Only this account's notice, so no other suite's is taken.
+            p_user_ids: [owner],
+          })
         )
       );
       for (const claim of claims) expect(claim.error).toBeNull();
-      // Rows of other suites these claimers took go back at once, in one
-      // update per claim (one claim gives every row the same end), so a
-      // suite running alongside waits on them as briefly as possible.
-      const giveBack = async (taken: Claimed[]) => {
-        const others = taken.filter((claimed) => claimed.id !== row.id);
-        if (others.length === 0) return;
-        await admin
-          .from("moderation_actions")
-          .update({ notice_claimed_until: null })
-          .in(
-            "id",
-            others.map((claimed) => claimed.id)
-          )
-          .eq("notice_claimed_until", others[0].claimed_until);
-      };
-      await Promise.all(claims.map((claim) => giveBack(claim.data as Claimed[])));
       const ours = claims
         .map((claim) => (claim.data as Claimed[]).find((claimed) => claimed.id === row.id))
         .filter((claimed): claimed is Claimed => claimed !== undefined);
@@ -645,8 +651,8 @@ describe("timeouts", () => {
       const later = await admin.rpc("ops_claim_timeout_notices", {
         p_limit: 1000,
         p_claim_seconds: 300,
+        p_user_ids: [owner],
       });
-      await giveBack(later.data as Claimed[]);
       expect((later.data as Claimed[]).some((claimed) => claimed.id === row.id)).toBe(false);
       // Settled here, as a pass that sent nothing would, so no notifier
       // reports it later as possibly sent.
@@ -2330,6 +2336,170 @@ describe("statements about endpoints of an account restricted for child sexual a
       .single();
     expect(deletion!.failed_at).not.toBeNull();
     expect(await hold()).toBe(false);
+  });
+
+  it("stay held after a failed delete for it, whatever the endpoint was off for, until it is back on", async () => {
+    const owner = await createUser("csam-delete-kept");
+    const hold = async () =>
+      (await admin.rpc("ops_child_abuse_hold", { p_user_id: owner })).data as boolean;
+    const begin = (endpointId: string, category: string) =>
+      admin.rpc("ops_begin_endpoint_delete", {
+        p_endpoint_id: endpointId,
+        p_reason: "staff",
+        p_category: category,
+        p_note: REASON,
+        p_staff_id: staff.id,
+      });
+    const fail = (endpointId: string) =>
+      admin.rpc("ops_fail_endpoint_delete", { p_endpoint_id: endpointId });
+    const staffMove = (endpointId: string, off: boolean, category: string | null) =>
+      admin.rpc("ops_moderate_endpoint", {
+        p_endpoint_id: endpointId,
+        p_off: off,
+        p_category: category,
+        p_reason: REASON,
+        p_staff_id: staff.id,
+      });
+    const inForce = async (endpointId: string) => {
+      const { data, error } = await admin
+        .from("endpoints")
+        .select("disabled_reason, disabled_log_id")
+        .eq("id", endpointId)
+        .single();
+      if (error) throw error;
+      if (data.disabled_log_id === null) return { reason: data.disabled_reason, category: null };
+      const { data: row } = await admin
+        .from("moderation_actions")
+        .select("category, report_id")
+        .eq("id", data.disabled_log_id)
+        .single();
+      return { reason: data.disabled_reason, category: row!.category, reportId: row!.report_id };
+    };
+
+    // Off for spam, then a delete for it that fails: the newer decision is
+    // logged and in force.
+    const spam = await createEndpoint(owner, "csam-delete-kept-a");
+    expect((await staffMove(spam.id, true, "spam")).data).not.toBeNull();
+    expect((await begin(spam.id, "csam")).data).toMatchObject({ status: "ok", turned_off: false });
+    expect(await hold()).toBe(true);
+    expect((await fail(spam.id)).error).toBeNull();
+    expect(await inForce(spam.id)).toMatchObject({ reason: "staff", category: "csam" });
+    expect(await hold()).toBe(true);
+    expect((await staffMove(spam.id, false, null)).data).not.toBeNull();
+    expect(await hold()).toBe(false);
+
+    // A delete for it a stopped process left behind, retried for something
+    // else: the decision still stands, and the retry's failure logs it.
+    const retried = await createEndpoint(owner, "csam-delete-kept-b");
+    expect((await begin(retried.id, "csam")).data).toMatchObject({ turned_off: true });
+    const { error: staleError } = await admin
+      .from("endpoint_deletions")
+      .update({ started_at: new Date(Date.now() - 31 * 60_000).toISOString() })
+      .eq("endpoint_id", retried.id);
+    if (staleError) throw staleError;
+    expect((await begin(retried.id, "spam")).data).toMatchObject({
+      status: "ok",
+      turned_off: false,
+    });
+    expect(await hold()).toBe(true);
+    expect((await fail(retried.id)).error).toBeNull();
+    expect(await inForce(retried.id)).toMatchObject({ reason: "staff", category: "csam" });
+    expect(await hold()).toBe(true);
+    expect((await staffMove(retried.id, false, null)).data).not.toBeNull();
+    expect(await hold()).toBe(false);
+
+    // Off after a report of something else, then a staff delete for it that
+    // fails: logged, the report's takedown stays the one in force, and the
+    // hold stands until the report turns the endpoint back on.
+    const reported = await createEndpoint(owner, "csam-delete-kept-c");
+    const { data: report, error: reportError } = await admin
+      .from("abuse_reports")
+      .insert({
+        source: "staff",
+        kind: "phishing",
+        target: "endpoint",
+        url: `http://localhost:3001/w/${reported.slug}`,
+        slug: reported.slug,
+        endpoint_id: reported.id,
+        user_id: owner,
+        details: "Recorded for a test.",
+        good_faith: true,
+      })
+      .select("id")
+      .single();
+    if (reportError) throw reportError;
+    reportIds.push(report.id);
+    const acted = await admin.rpc("ops_act_on_report", {
+      p_report_id: report.id,
+      p_action: "turn_off",
+      p_staff_id: staff.id,
+      p_reason: REASON,
+    });
+    expect(acted.data).toMatchObject({ status: "ok" });
+    expect((await begin(reported.id, "csam")).data).toMatchObject({ turned_off: false });
+    expect((await fail(reported.id)).error).toBeNull();
+    const { count: staffRows } = await admin
+      .from("moderation_actions")
+      .select("id", { count: "exact", head: true })
+      .eq("endpoint_id", reported.id)
+      .eq("action", "turn_off")
+      .eq("category", "csam")
+      .is("report_id", null);
+    expect(staffRows).toBe(1);
+    expect(await inForce(reported.id)).toMatchObject({
+      reason: "abuse",
+      category: "phishing",
+      reportId: report.id,
+    });
+    expect(await hold()).toBe(true);
+    const on = await admin.rpc("ops_turn_on_for_report", {
+      p_report_id: report.id,
+      p_staff_id: staff.id,
+    });
+    expect(on.data).toMatchObject({ status: "ok" });
+    expect(await hold()).toBe(false);
+  });
+
+  it("are held once a staff delete for it succeeds, logged in the same transaction", async () => {
+    const owner = await createUser("csam-deleted");
+    const endpoint = await createEndpoint(owner, "csam-deleted");
+    const begun = await admin.rpc("ops_begin_endpoint_delete", {
+      p_endpoint_id: endpoint.id,
+      p_reason: "staff",
+      p_category: "csam",
+      p_note: REASON,
+      p_staff_id: staff.id,
+    });
+    expect(begun.data).toMatchObject({ status: "ok" });
+    const finished = await admin.rpc("ops_finish_endpoint_delete", {
+      p_endpoint_id: endpoint.id,
+    });
+    expect(finished.error).toBeNull();
+    expect(finished.data).toMatchObject({ deleted: true });
+    const logId = (finished.data as { log_id: number }).log_id;
+    expect(logId).not.toBeNull();
+    const { data: row } = await admin
+      .from("moderation_actions")
+      .select("action, category, reason, staff_id, slug, endpoint_id")
+      .eq("id", logId)
+      .single();
+    expect(row).toEqual({
+      action: "delete_endpoint",
+      category: "csam",
+      reason: REASON,
+      staff_id: staff.id,
+      slug: endpoint.slug,
+      endpoint_id: null,
+    });
+    expect((await admin.rpc("ops_child_abuse_hold", { p_user_id: owner })).data).toBe(true);
+    // Gone already: nothing more to delete or log.
+    const again = await admin.rpc("ops_finish_endpoint_delete", { p_endpoint_id: endpoint.id });
+    expect(again.data).toEqual({ deleted: false, log_id: null });
+    // A report's delete is logged by its report, not here.
+    const other = await createEndpoint(owner, "csam-deleted-report");
+    await admin.rpc("ops_begin_endpoint_delete", { p_endpoint_id: other.id, p_reason: "abuse" });
+    const byReport = await admin.rpc("ops_finish_endpoint_delete", { p_endpoint_id: other.id });
+    expect(byReport.data).toEqual({ deleted: true, log_id: null });
   });
 });
 

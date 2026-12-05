@@ -354,7 +354,7 @@ export async function moderateEndpoint(input: EndpointActionInput): Promise<Endp
    * (failEndpointDelete(), ops_fail_endpoint_delete()) logged like one under
    * the endpoint's lock, so its page says why.
    */
-  const failed = async (cause: unknown, requestsDeleted: boolean) => {
+  const failed = (cause: unknown, requestsDeleted: boolean) => {
     return new StaffEndpointDeleteError(
       cause,
       endpoint.id,
@@ -402,7 +402,7 @@ export async function moderateEndpoint(input: EndpointActionInput): Promise<Endp
       }
     } catch (evidenceError) {
       await failEndpointDelete(endpoint.id);
-      throw await failed(evidenceError, false);
+      throw failed(evidenceError, false);
     }
   }
   if (input.keepEvidence) {
@@ -442,16 +442,17 @@ export async function moderateEndpoint(input: EndpointActionInput): Promise<Endp
       evidenceKept = await evidenceCount(report.id);
     } catch (evidenceError) {
       await failEndpointDelete(endpoint.id);
-      throw await failed(evidenceError, false);
+      throw failed(evidenceError, false);
     }
   }
 
   let deleted: boolean;
+  let logId: number | null;
   try {
-    deleted = await finishEndpointDelete(endpoint.id, deletion);
+    ({ deleted, logId } = await finishEndpointDelete(endpoint.id, deletion, reportId));
   } catch (deleteError) {
     if (deleteError instanceof EndpointDeleteError)
-      throw await failed(deleteError.cause, deleteError.requestsDeleted);
+      throw failed(deleteError.cause, deleteError.requestsDeleted);
     throw deleteError;
   }
   if (!deleted) {
@@ -461,20 +462,9 @@ export async function moderateEndpoint(input: EndpointActionInput): Promise<Endp
     throw new AbuseActionError("The endpoint is gone already.", 409);
   }
 
-  const { data: logRow, error: logError } = await admin
-    .from("moderation_actions")
-    .insert({
-      user_id: endpoint.user_id,
-      slug: endpoint.slug,
-      action: "delete_endpoint",
-      category: input.category,
-      reason: input.reason,
-      report_id: reportId,
-      staff_id: input.staffId,
-    })
-    .select("id")
-    .single();
-  if (logError) reportError("[moderation] endpoint delete not logged", logError);
+  // Logged by the database with the delete itself (beginEndpointDelete()
+  // recorded the category, reason and staff member).
+  if (logId === null) reportError("[moderation] endpoint delete not logged");
 
   await resolveEvidence("Deleted from the operations center; latest requests kept as evidence.");
 
@@ -488,7 +478,7 @@ export async function moderateEndpoint(input: EndpointActionInput): Promise<Endp
       source: "staff",
       endpoint: { slug: endpoint.slug, name: endpoint.name },
     });
-    if (emailed && logRow) await markEmailed(logRow.id);
+    if (emailed && logId !== null) await markEmailed(logId);
   }
   return {
     message:

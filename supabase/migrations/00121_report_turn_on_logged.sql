@@ -99,10 +99,12 @@ grant execute on function public.ops_turn_on_for_report(uuid, uuid, text) to ser
 -- or is cleaned up apart from the endpoint, and readers join it.
 alter table public.endpoints add column if not exists disabled_log_id bigint;
 
--- What a delete under way is for, recorded as it begins: the category,
--- staff's reason and staff member of a staff delete (null for a report's,
--- whose report says), and whether beginning it turned the endpoint off, so
--- a failed delete logs the takedown it leaves (ops_fail_endpoint_delete()).
+-- What a delete is for, recorded as it begins: the category, staff's
+-- reason and staff member of a staff delete (null for a report's, whose
+-- report says), and whether beginning it turned the endpoint off, so a
+-- failed delete logs the takedown it leaves (ops_fail_endpoint_delete())
+-- and a successful one logs itself (ops_finish_endpoint_delete()). The
+-- category stays after a failure until the endpoint is turned back on.
 alter table public.endpoint_deletions
   add column if not exists category   text check (category is null or char_length(category) <= 32),
   add column if not exists note       text check (note is null or char_length(note) <= 2000),
@@ -128,8 +130,10 @@ alter table public.endpoint_deletions
 -- removed, once an endpoint of the account was deleted for it, once an
 -- endpoint taken down for it is gone without a later turn-on, and while an
 -- endpoint of the account (or p_endpoint_id) is off under a staff takedown
--- made for it; and now also while a staff delete for it is under way (its
--- endpoint_deletions row, from the moment it starts until it fails).
+-- made for it; and now also from the moment a staff delete for it begins
+-- (its endpoint_deletions row) until it succeeds, which logs the delete in
+-- the same transaction (ops_finish_endpoint_delete()), or fails and the
+-- endpoint it left off is turned back on.
 create or replace function public.ops_child_abuse_hold(
   p_user_id     uuid,
   p_endpoint_id uuid default null
@@ -162,11 +166,13 @@ as $$
                   join public.moderation_actions m on m.id = e.disabled_log_id
                   where (e.user_id = p_user_id or e.id = p_endpoint_id)
                     and e.disabled_reason = 'staff' and m.category = 'csam')
-      -- A staff delete for it under way.
+      -- A staff delete for it under way, or failed while the endpoint it
+      -- left off is still off (turning it back on clears the category).
       or exists (select 1 from public.endpoint_deletions d
                   join public.endpoints e on e.id = d.endpoint_id
                   where (e.user_id = p_user_id or e.id = p_endpoint_id)
-                    and d.failed_at is null and d.category = 'csam')
+                    and d.category = 'csam'
+                    and (d.failed_at is null or e.disabled_at is not null))
 $$;
 
 revoke all on function public.ops_child_abuse_hold(uuid, uuid) from public, anon, authenticated;
@@ -269,6 +275,49 @@ $$;
 revoke all on function public.ops_end_timeouts(integer) from public, anon, authenticated;
 grant execute on function public.ops_end_timeouts(integer) to service_role;
 
+-- Claims timeout-end notices as in 00116, optionally only those of the
+-- accounts in p_user_ids, so an integration suite's notifier pass never
+-- takes another suite's notices. The web app passes none. The old
+-- signature is dropped and the new one made in one transaction.
+begin;
+drop function if exists public.ops_claim_timeout_notices(integer, integer);
+create or replace function public.ops_claim_timeout_notices(
+  p_limit         integer default 50,
+  p_claim_seconds integer default 300,
+  p_user_ids      uuid[]  default null
+)
+returns table (id bigint, user_id uuid, category text, sending_at timestamptz,
+               claimed_until timestamptz)
+language sql
+security definer set search_path = ''
+as $$
+  with stale as (
+    update public.moderation_actions s
+       set owner_emailed = false, notice_claimed_until = null
+     where s.owner_emailed is null
+       and s.action = 'timeout_ended'
+       and s.created_at < now() - interval '2 days'
+       and (s.notice_claimed_until is null or s.notice_claimed_until < now())
+  )
+  update public.moderation_actions m
+     set notice_claimed_until = now() + make_interval(secs => greatest(p_claim_seconds, 30))
+   where m.id in (
+     select c.id from public.moderation_actions c
+      where c.owner_emailed is null
+        and c.action = 'timeout_ended'
+        and c.created_at >= now() - interval '2 days'
+        and (c.notice_claimed_until is null or c.notice_claimed_until < now())
+        and (p_user_ids is null or c.user_id = any(p_user_ids))
+      order by c.created_at
+      limit greatest(1, least(coalesce(p_limit, 50), 200))
+        for update skip locked)
+  returning m.id, m.user_id, m.category, m.notice_sending_at, m.notice_claimed_until
+$$;
+
+revoke all on function public.ops_claim_timeout_notices(integer, integer, uuid[]) from public, anon, authenticated;
+grant execute on function public.ops_claim_timeout_notices(integer, integer, uuid[]) to service_role;
+commit;
+
 -- Starts sending a claimed timeout-end notice: 'ok' once notice_sending_at
 -- is set under the claim (p_claimed_until), 'suspended' when the account is
 -- suspended again, 'held' when the notice is withheld (above), which it
@@ -337,7 +386,7 @@ grant execute on function public.ops_start_timeout_notice(bigint, timestamptz) t
 -- Each turn_off row names itself on its endpoint as the takedown in force.
 -- Every turn_off is written right after its transaction turned the endpoint
 -- off under the row lock it still holds, so the last one written is the one
--- in force. Only an endpoint still off for a takedown takes it.
+-- in force. Only an endpoint still off for a takedown of that kind takes it.
 create or replace function public.moderation_actions_mark_takedown()
 returns trigger
 language plpgsql
@@ -347,7 +396,9 @@ begin
   update public.endpoints
      set disabled_log_id = new.id
    where id = new.endpoint_id
-     and disabled_reason in ('staff', 'abuse');
+     and disabled_reason in ('staff', 'abuse')
+     -- A report's takedown is logged with its report, staff's without.
+     and (disabled_reason = 'abuse') = (new.report_id is not null);
   return null;
 end;
 $$;
@@ -364,8 +415,9 @@ create trigger moderation_actions_mark_takedown
 -- Turning off or on clears the takedown in force (the turn_off row that
 -- follows a takedown names itself, above), and turning on marks a delete
 -- left behind by a process that stopped (over 30 minutes old, which no
--- longer holds it off) as failed, so it holds nothing once the endpoint is
--- back on. Otherwise as in 00116.
+-- longer holds it off) as failed and clears a failed delete's category, so
+-- neither holds anything once the endpoint is back on. Otherwise as in
+-- 00116.
 create or replace function public.ops_set_endpoint_disabled(
   p_endpoint_id uuid,
   p_disabled    boolean,
@@ -430,8 +482,9 @@ begin
     return false;
   end if;
   update public.endpoint_deletions
-     set failed_at = now()
-   where endpoint_id = p_endpoint_id and failed_at is null;
+     set failed_at = coalesce(failed_at, now()), category = null
+   where endpoint_id = p_endpoint_id
+     and (failed_at is null or category is not null);
   return true;
 end;
 $$;
@@ -443,6 +496,9 @@ grant execute on function public.ops_set_endpoint_disabled(uuid, boolean, text) 
 -- passes its category, reason and staff member (p_category, p_note,
 -- p_staff_id), so a delete for child sexual abuse holds statements back from
 -- the moment it begins and a failed one logs the takedown it leaves.
+-- The old signature is dropped and the new one made in one transaction, so
+-- a stopped run never leaves deletes without either.
+begin;
 drop function if exists public.ops_begin_endpoint_delete(uuid, text);
 create or replace function public.ops_begin_endpoint_delete(
   p_endpoint_id uuid,
@@ -477,7 +533,11 @@ begin
   values (p_endpoint_id, left(p_category, 32), left(p_note, 2000), p_staff_id, v_off)
   on conflict (endpoint_id) do update
     set started_at = now(), failed_at = null,
-        category = excluded.category, note = excluded.note,
+        -- A failed delete for child sexual abuse whose endpoint was never
+        -- turned back on (which clears it) still stands.
+        category = case when public.endpoint_deletions.category = 'csam' then 'csam'
+                        else excluded.category end,
+        note = excluded.note,
         staff_id = excluded.staff_id, turned_off = excluded.turned_off
   returning evidence_report_id into v_report;
   return jsonb_build_object('status', 'ok', 'turned_off', v_off, 'evidence_report_id', v_report);
@@ -486,13 +546,16 @@ $$;
 
 revoke all on function public.ops_begin_endpoint_delete(uuid, text, text, text, uuid) from public, anon, authenticated;
 grant execute on function public.ops_begin_endpoint_delete(uuid, text, text, text, uuid) to service_role;
+commit;
 
 -- A delete stopped: turning the endpoint back on is allowed again, a new
--- try keeps using the evidence's report, and a staff delete that turned the
--- endpoint off logs the staff takedown it leaves (with the delete's
--- category, reason and staff member), here, under the endpoint's row lock,
--- so the row takes its place in the order the endpoint changed. The web app
--- wrote that row itself after this, outside the lock, until 00121.
+-- try keeps using the evidence's report, and a staff delete logs the
+-- takedown it leaves (with the delete's category, reason and staff member)
+-- when it turned the endpoint off or its category is not the takedown's in
+-- force (a delete for child sexual abuse of an endpoint off for spam, or
+-- one retried after a process stopped), here, under the endpoint's row
+-- lock, so the row takes its place in the order the endpoint changed. The
+-- web app wrote that row itself after this, outside the lock, until 00121.
 create or replace function public.ops_fail_endpoint_delete(p_endpoint_id uuid)
 returns void
 language plpgsql
@@ -503,7 +566,10 @@ declare
   v_endpoint record;
   v_there    boolean;
 begin
-  select e.user_id, e.slug, e.disabled_reason into v_endpoint
+  select e.user_id, e.slug, e.disabled_reason,
+         (select m.category from public.moderation_actions m
+           where m.id = e.disabled_log_id) as in_force
+    into v_endpoint
     from public.endpoints e where e.id = p_endpoint_id for no key update;
   v_there := found;
   update public.endpoint_deletions
@@ -513,7 +579,10 @@ begin
   if not found or not v_there then
     return;
   end if;
-  if v_deletion.turned_off and v_endpoint.disabled_reason = 'staff' then
+  if v_deletion.category is not null
+     and v_endpoint.disabled_reason in ('staff', 'abuse')
+     and (v_deletion.turned_off
+          or v_deletion.category is distinct from v_endpoint.in_force) then
     insert into public.moderation_actions
       (user_id, endpoint_id, slug, action, category, reason, staff_id)
     values (v_endpoint.user_id, p_endpoint_id, v_endpoint.slug, 'turn_off',
@@ -526,6 +595,50 @@ $$;
 
 revoke all on function public.ops_fail_endpoint_delete(uuid) from public, anon, authenticated;
 grant execute on function public.ops_fail_endpoint_delete(uuid) to service_role;
+
+-- Deletes the endpoint whose delete is under way (its requests already
+-- gone), and for a staff delete logs it in the same transaction, so the
+-- record that holds statements back for child sexual abuse
+-- (ops_child_abuse_hold()) replaces the delete row the moment it goes,
+-- never a moment later or not at all. p_report_id is the report holding
+-- evidence kept for it. Answers {deleted, log_id}: log_id is null for a
+-- report's delete, which its report records.
+create or replace function public.ops_finish_endpoint_delete(
+  p_endpoint_id uuid,
+  p_report_id   uuid default null
+)
+returns jsonb
+language plpgsql
+security definer set search_path = ''
+as $$
+declare
+  v_endpoint record;
+  v_deletion record;
+  v_log      bigint;
+begin
+  select e.user_id, e.slug into v_endpoint
+    from public.endpoints e where e.id = p_endpoint_id for update;
+  if not found then
+    return jsonb_build_object('deleted', false, 'log_id', null);
+  end if;
+  select d.category, d.note, d.staff_id into v_deletion
+    from public.endpoint_deletions d where d.endpoint_id = p_endpoint_id;
+  delete from public.endpoints where id = p_endpoint_id;
+  if v_deletion.category is not null then
+    insert into public.moderation_actions
+      (user_id, slug, action, category, reason, report_id, staff_id)
+    values (v_endpoint.user_id, v_endpoint.slug, 'delete_endpoint', v_deletion.category,
+            left(coalesce(v_deletion.note, 'Deleted from the operations center.'), 2000),
+            p_report_id,
+            (select u.id from public.users u where u.id = v_deletion.staff_id))
+    returning id into v_log;
+  end if;
+  return jsonb_build_object('deleted', true, 'log_id', v_log);
+end;
+$$;
+
+revoke all on function public.ops_finish_endpoint_delete(uuid, uuid) from public, anon, authenticated;
+grant execute on function public.ops_finish_endpoint_delete(uuid, uuid) to service_role;
 
 -- Endpoints off for a takedown before this migration name it by 00116's
 -- rule: the newest turn_off for their current reason since they went off.

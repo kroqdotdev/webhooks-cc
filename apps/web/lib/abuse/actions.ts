@@ -266,20 +266,24 @@ export async function deleteEndpointForAbuse(
     }
   }
   if (!deletion) return false;
-  return finishEndpointDelete(endpointId, deletion);
+  return (await finishEndpointDelete(endpointId, deletion)).deleted;
 }
 
 /**
- * Deletes a begun delete's requests, then the endpoint. Whether it was
- * there. A failure marks the delete stopped and throws `EndpointDeleteError`.
+ * Deletes a begun delete's requests, then the endpoint: whether it was
+ * there, and for a staff delete the log row the database wrote with the
+ * delete, in its transaction (ops_finish_endpoint_delete(), migration
+ * 00121), naming `evidenceReportId` when evidence was kept under a report.
+ * A failure marks the delete stopped and throws `EndpointDeleteError`.
  */
 export async function finishEndpointDelete(
   endpointId: string,
-  deletion: EndpointDeletion
-): Promise<boolean> {
+  deletion: EndpointDeletion,
+  evidenceReportId: string | null = null
+): Promise<{ deleted: boolean; logId: number | null }> {
   const admin = createAdminClient();
   const turnedOff = deletion.turnedOff;
-  let data: { id: string } | null;
+  let finished: { deleted: boolean; log_id: number | null };
   let requestsDeleted = false;
   try {
     const { error: requestsError } = await admin
@@ -288,21 +292,19 @@ export async function finishEndpointDelete(
       .eq("endpoint_id", endpointId);
     if (requestsError) throw requestsError;
     requestsDeleted = true;
-    const deleted = await admin
-      .from("endpoints")
-      .delete()
-      .eq("id", endpointId)
-      .select("id")
-      .maybeSingle();
-    if (deleted.error) throw deleted.error;
-    data = deleted.data;
+    const { data, error } = await admin.rpc("ops_finish_endpoint_delete", {
+      p_endpoint_id: endpointId,
+      p_report_id: evidenceReportId,
+    });
+    if (error) throw error;
+    finished = data;
   } catch (error) {
     await failEndpointDelete(endpointId);
     throw new EndpointDeleteError(error, turnedOff, requestsDeleted);
   }
   // A live tunnel of the endpoint loses its access with it (never throws).
-  if (data && tunnelConfig()) await closeRunsWithoutAccess();
-  return !!data;
+  if (finished.deleted && tunnelConfig()) await closeRunsWithoutAccess();
+  return { deleted: finished.deleted, logId: finished.log_id ?? null };
 }
 
 export interface SuspensionResult {

@@ -4346,6 +4346,11 @@ export interface Database {
           evidence_report_id?: string | null;
         };
       };
+      /** Deletes an endpoint whose delete is under way, logging a staff delete with it (00121). */
+      ops_finish_endpoint_delete: {
+        Args: { p_endpoint_id: string; p_report_id?: string | null };
+        Returns: { deleted: boolean; log_id: number | null };
+      };
       ops_fail_endpoint_delete: {
         Args: { p_endpoint_id: string };
         Returns: undefined;
@@ -4374,7 +4379,8 @@ export interface Database {
         Returns: string[];
       };
       ops_claim_timeout_notices: {
-        Args: { p_limit?: number; p_claim_seconds?: number };
+        /** p_user_ids only for tests: claims those accounts' notices only (00121). */
+        Args: { p_limit?: number; p_claim_seconds?: number; p_user_ids?: string[] | null };
         Returns: Array<{
           id: number;
           user_id: string | null;
