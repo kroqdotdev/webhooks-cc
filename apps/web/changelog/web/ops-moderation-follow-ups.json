@@ -1,0 +1,9 @@
+{
+  "title": "Moderation and billing exception fixes",
+  "items": [
+    "Turning a reported endpoint back on records the change in the same step, so a lost log entry can no longer keep statements to the owner held back for good",
+    "Moderation dialogs no longer offer to email the owner while statements are held back for child sexual abuse, and say why",
+    "A Google or GitHub sign-up refused for a blocked address, domain or network shows the reason and the support address on the login page, without the provider's error text left in the address",
+    "On the billing exceptions page, reading a repeat moves focus to an empty note, and notes refused for several items are each kept until dismissed"
+  ]
+}

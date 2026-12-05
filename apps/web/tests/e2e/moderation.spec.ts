@@ -238,6 +238,65 @@ test.describe("moderation", () => {
     }
   });
 
+  test("the owner's email is not offered while a child sexual abuse report stands", async ({
+    page,
+  }) => {
+    // Its own account, so the hold never reaches the other tests' dialogs.
+    const held = await createTestUser();
+    const slug = `e2e-held-${Date.now()}`;
+    let reportId: string | null = null;
+    try {
+      const { data: endpoint, error } = await admin
+        .from("endpoints")
+        .insert({ slug, user_id: held.id, name: "held" })
+        .select("id")
+        .single();
+      if (error) throw error;
+      const { data: report, error: reportError } = await admin
+        .from("abuse_reports")
+        .insert({
+          source: "staff",
+          kind: "csam",
+          target: "endpoint",
+          url: `http://localhost:3001/w/${slug}`,
+          slug,
+          endpoint_id: endpoint.id,
+          user_id: held.id,
+          details: "Recorded for a test.",
+          good_faith: true,
+        })
+        .select("id")
+        .single();
+      if (reportError) throw reportError;
+      reportId = report.id;
+
+      await signInStaff(page, session, `/ops/accounts/${held.id}`);
+      // The endpoint's menu on the account page.
+      await page.getByRole("button", { name: `Moderate ${slug}` }).click();
+      await page.getByRole("menuitem", { name: "Turn off" }).click();
+      const dialog = page.getByRole("alertdialog");
+      await expect(dialog).toContainText(
+        "The owner is not emailed: the account or this endpoint is restricted or reported for child sexual abuse"
+      );
+      await expect(dialog.getByRole("checkbox", { name: /statement of reasons/ })).toHaveCount(0);
+      await dialog.getByRole("button", { name: "Cancel" }).click();
+
+      // The account's own suspension dialog.
+      await page
+        .getByTestId("account-moderation")
+        .getByRole("button", { name: "Suspend", exact: true })
+        .click();
+      const suspend = page.getByRole("alertdialog");
+      await expect(suspend).toContainText("restricted or reported for child sexual abuse");
+      await expect(suspend.getByRole("checkbox", { name: /statement of reasons/ })).toHaveCount(0);
+      await suspend.getByRole("button", { name: "Cancel" }).click();
+    } finally {
+      if (reportId) await admin.from("abuse_reports").delete().eq("id", reportId);
+      await admin.from("endpoints").delete().eq("slug", slug);
+      await deleteTestUser(held.id);
+    }
+  });
+
   test("staff notes", async ({ page }) => {
     await signInStaff(page, session, `/ops/accounts/${owner.id}`);
     const notes = page.getByTestId("account-notes");

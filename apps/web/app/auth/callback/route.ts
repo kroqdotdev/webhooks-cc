@@ -6,6 +6,18 @@ import { siteForHost } from "@/lib/site";
 import { signupRefusalLoginCode } from "@/lib/auth-errors";
 import { rememberHomeSite } from "@/lib/supabase/home-site";
 
+/**
+ * The login page with one of our error codes. GoTrue puts its error in the
+ * fragment as well as the query, and a browser keeps a fragment across a
+ * redirect whose Location has none, so the login page would carry
+ * `#error=...&error_description=...`: supabase-js reads that as a failed
+ * sign-in from the URL and skips restoring the stored session, and the
+ * provider's text would sit in the address bar. An empty fragment replaces it.
+ */
+function loginError(base: string, code: string) {
+  return NextResponse.redirect(`${base}/login?error=${code}#`);
+}
+
 export async function GET(request: Request) {
   const { searchParams, origin } = new URL(request.url);
   const code = searchParams.get("code");
@@ -28,7 +40,7 @@ export async function GET(request: Request) {
         : providerError === "access_denied"
           ? "oauth_denied"
           : "oauth_error");
-    return NextResponse.redirect(`${base}/login?error=${code}`);
+    return loginError(base, code);
   }
 
   if (code) {
@@ -40,5 +52,5 @@ export async function GET(request: Request) {
     }
   }
 
-  return NextResponse.redirect(`${base}/login?error=auth_callback_error`);
+  return loginError(base, "auth_callback_error");
 }

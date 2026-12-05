@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { createClient } from "@supabase/supabase-js";
 import { admin, createTestUser, deleteTestUser, type TestUser } from "./helpers/auth";
 import {
@@ -18,31 +18,48 @@ test.describe.configure({ mode: "serial" });
 
 let staff: StaffUser;
 let customer: TestUser;
+let other: TestUser;
 const subscriptionId = `sub_e2e_${Date.now()}`;
+const otherSubscriptionId = `sub_e2e_other_${Date.now()}`;
 
-test.beforeAll(async () => {
-  staff = await createStaffUser();
-  customer = await createTestUser();
-  // What the plan handler records for a second live plan it left for a person.
+/** An exception's card (it has a heading; an unsaved note naming the account has none). */
+function exceptionCard(page: Page, email: string) {
+  return page
+    .getByRole("listitem")
+    .filter({ hasText: email })
+    .filter({ has: page.getByRole("heading") });
+}
+
+/** What the plan handler records for a second live plan it left for a person. */
+async function reportDuplicate(userId: string, subscription: string) {
   const { error } = await admin.from("audit_events").insert({
     actor_type: "polar",
     action: "billing.duplicate_plan_reported",
     outcome: "error",
-    target_user_id: customer.id,
-    target_id: subscriptionId,
+    target_user_id: userId,
+    target_id: subscription,
     metadata: { reason: "started_apart" },
   });
   if (error) throw new Error(`Seeding the audit event failed: ${error.message}`);
+}
+
+test.beforeAll(async () => {
+  staff = await createStaffUser();
+  customer = await createTestUser();
+  await reportDuplicate(customer.id, subscriptionId);
 });
 
 test.afterAll(async () => {
-  await admin.from("ops_exceptions_handled").delete().like("item_key", `%${subscriptionId}%`);
-  await admin.from("billing_exceptions").delete().eq("target_id", subscriptionId);
-  await admin.from("audit_events").delete().eq("target_id", subscriptionId);
+  for (const id of [subscriptionId, otherSubscriptionId]) {
+    await admin.from("ops_exceptions_handled").delete().like("item_key", `%${id}%`);
+    await admin.from("billing_exceptions").delete().eq("target_id", id);
+    await admin.from("audit_events").delete().eq("target_id", id);
+  }
   // Each fixture on its own: one that setup never made, or whose cleanup
   // fails, must not keep the other.
   await Promise.allSettled([
     customer ? deleteTestUser(customer.id) : Promise.resolve(),
+    other ? deleteTestUser(other.id) : Promise.resolve(),
     staff
       ? (async () => {
           await admin.from("audit_events").delete().eq("actor_user_id", staff.id);
@@ -67,7 +84,7 @@ test("the overview shows what needs attention", async ({ page }) => {
 test("a billing exception is marked handled with a note, then reopened", async ({ page }) => {
   await signInStaff(page, staff, "/ops/billing");
   await expect(page.getByRole("heading", { name: "Billing exceptions" })).toBeVisible();
-  const card = page.getByRole("listitem").filter({ hasText: customer.email });
+  const card = exceptionCard(page, customer.email);
   await expect(
     card.getByRole("heading", { name: "A second live plan subscription" })
   ).toBeVisible();
@@ -81,35 +98,27 @@ test("a billing exception is marked handled with a note, then reopened", async (
   await card.getByLabel("What you did").fill("Revoked the later one in Polar.");
   await card.getByRole("button", { name: "Mark handled" }).click();
   await expect(page.getByText(/Marked handled: A second live plan subscription/)).toBeVisible();
-  await expect(page.getByRole("listitem").filter({ hasText: customer.email })).toHaveCount(0);
+  await expect(exceptionCard(page, customer.email)).toHaveCount(0);
 
   await page.getByRole("radio", { name: "Handled" }).click();
-  const handled = page.getByRole("listitem").filter({ hasText: customer.email });
+  const handled = exceptionCard(page, customer.email);
   await expect(handled.getByText("Revoked the later one in Polar.")).toBeVisible();
   await handled.getByRole("button", { name: "Reopen" }).click();
   await expect(page.getByText(/Reopened: A second live plan subscription/)).toBeVisible();
 
   await page.getByRole("radio", { name: /Open/ }).click();
-  await expect(page.getByRole("listitem").filter({ hasText: customer.email })).toBeVisible();
+  await expect(exceptionCard(page, customer.email)).toBeVisible();
 });
 
 test("a note written while the item happened again asks for it to be read first", async ({
   page,
 }) => {
   await signInStaff(page, staff, "/ops/billing");
-  const card = page.getByRole("listitem").filter({ hasText: customer.email });
+  const card = exceptionCard(page, customer.email);
   await card.getByRole("button", { name: "Mark handled" }).click();
   await card.getByLabel("What you did").fill("Revoked the later one in Polar.");
   // The plan handler reports the same subscription again while the note is written.
-  const { error } = await admin.from("audit_events").insert({
-    actor_type: "polar",
-    action: "billing.duplicate_plan_reported",
-    outcome: "error",
-    target_user_id: customer.id,
-    target_id: subscriptionId,
-    metadata: { reason: "started_apart" },
-  });
-  if (error) throw new Error(`Seeding the repeat failed: ${error.message}`);
+  await reportDuplicate(customer.id, subscriptionId);
 
   await card.getByRole("button", { name: "Mark handled" }).click();
   await expect(card.getByText(/This happened again while you wrote/)).toBeVisible();
@@ -123,7 +132,7 @@ test("a note written while the item happened again asks for it to be read first"
   await expect(card.getByRole("button", { name: "Mark handled" })).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(page.getByText(/Marked handled: A second live plan subscription/)).toBeVisible();
-  await expect(page.getByRole("listitem").filter({ hasText: customer.email })).toHaveCount(0);
+  await expect(exceptionCard(page, customer.email)).toHaveCount(0);
 });
 
 test("a handled item that happens again while its note is edited keeps the unsaved note", async ({
@@ -132,34 +141,82 @@ test("a handled item that happens again while its note is edited keeps the unsav
   // The test above left it handled.
   await signInStaff(page, staff, "/ops/billing");
   await page.getByRole("radio", { name: "Handled" }).click();
-  const card = page.getByRole("listitem").filter({ hasText: customer.email });
+  const card = exceptionCard(page, customer.email);
   await card.getByRole("button", { name: "Edit note" }).click();
   await card.getByLabel("What you did").fill("Revoked both in Polar.");
-  const { error } = await admin.from("audit_events").insert({
-    actor_type: "polar",
-    action: "billing.duplicate_plan_reported",
-    outcome: "error",
-    target_user_id: customer.id,
-    target_id: subscriptionId,
-    metadata: { reason: "started_apart" },
-  });
-  if (error) throw new Error(`Seeding the repeat failed: ${error.message}`);
+  await reportDuplicate(customer.id, subscriptionId);
 
   await card.getByRole("button", { name: "Save note" }).click();
   // Open again, so it leaves the handled list; the note it was given is kept.
   await expect(
     page.getByText(
-      "A second live plan subscription happened again while you wrote, so it is open again. Your note was not saved:"
+      `A second live plan subscription (${customer.email}) happened again while you wrote, so it is open again. Your note was not saved:`
     )
   ).toBeVisible();
   await expect(page.getByText("Revoked both in Polar.", { exact: true })).toBeVisible();
-  await expect(page.getByRole("listitem").filter({ hasText: customer.email })).toHaveCount(0);
+  await expect(exceptionCard(page, customer.email)).toHaveCount(0);
   await page.getByRole("radio", { name: /Open/ }).click();
-  await expect(page.getByRole("listitem").filter({ hasText: customer.email })).toBeVisible();
+  await expect(exceptionCard(page, customer.email)).toBeVisible();
   // Kept across views until it is dismissed.
   await expect(page.getByText("Revoked both in Polar.", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Dismiss" }).click();
+  await page.getByRole("button", { name: /^Dismiss the unsaved note/ }).click();
   await expect(page.getByText("Revoked both in Polar.", { exact: true })).toHaveCount(0);
+});
+
+test("an empty note that was waiting on a repeat takes focus once the repeat is read", async ({
+  page,
+}) => {
+  // The test above left the first item open; a second account's item joins it.
+  other = await createTestUser();
+  await reportDuplicate(other.id, otherSubscriptionId);
+  await signInStaff(page, staff, "/ops/billing");
+  const card = exceptionCard(page, customer.email);
+  const otherCard = exceptionCard(page, other.email);
+  await card.getByRole("button", { name: "Mark handled" }).click();
+  await expect(card.getByLabel("What you did")).toHaveValue("");
+  await reportDuplicate(customer.id, subscriptionId);
+
+  // Saving the other card reloads the list, which brings the repeat into the
+  // first card while its note is still empty.
+  await otherCard.getByRole("button", { name: "Mark handled" }).click();
+  await otherCard.getByLabel("What you did").fill("Revoked the later one in Polar.");
+  await otherCard.getByRole("button", { name: "Mark handled" }).click();
+  await expect(card.getByText(/This happened again while you wrote/)).toBeVisible();
+  await expect(card.getByRole("button", { name: "I have read it" })).toBeFocused();
+
+  // Saving stays disabled without a note, so focus goes to the note.
+  await page.keyboard.press("Enter");
+  await expect(card.getByRole("button", { name: "Mark handled" })).toBeDisabled();
+  await expect(card.getByLabel("What you did")).toBeFocused();
+  await page.keyboard.type("Revoked the later one in Polar.");
+  await card.getByRole("button", { name: "Mark handled" }).click();
+  await expect(exceptionCard(page, customer.email)).toHaveCount(0);
+});
+
+test("notes refused for two items are each kept until dismissed", async ({ page }) => {
+  // Both items are handled now.
+  await signInStaff(page, staff, "/ops/billing");
+  await page.getByRole("radio", { name: "Handled" }).click();
+  const refuse = async (account: TestUser, subscription: string, note: string) => {
+    const card = exceptionCard(page, account.email);
+    await card.getByRole("button", { name: "Edit note" }).click();
+    await card.getByLabel("What you did").fill(note);
+    await reportDuplicate(account.id, subscription);
+    await card.getByRole("button", { name: "Save note" }).click();
+    await expect(page.getByText(note, { exact: true })).toBeVisible();
+  };
+  await refuse(customer, subscriptionId, "Revoked the first one in Polar.");
+  await refuse(other, otherSubscriptionId, "Revoked the other one in Polar.");
+  // The second refusal kept the first note.
+  await expect(page.getByText("Revoked the first one in Polar.", { exact: true })).toBeVisible();
+
+  await page
+    .getByRole("button", {
+      name: `Dismiss the unsaved note: A second live plan subscription (${customer.email})`,
+    })
+    .click();
+  await expect(page.getByText("Revoked the first one in Polar.", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("Revoked the other one in Polar.", { exact: true })).toBeVisible();
 });
 
 test("the audit log lists the staff member's actions and filters by action", async ({ page }) => {
