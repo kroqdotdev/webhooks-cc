@@ -226,35 +226,45 @@ export async function sendStatement(input: {
  * report that it went. Whether it went; never throws.
  */
 /**
- * Whether the account is suspended for child sexual abuse, or a report of it
- * acted on the endpoint: then no statement goes about the endpoint either,
- * since the person was never told of that restriction.
+ * Whether the account or the endpoint is restricted for child sexual abuse,
+ * or reported for it: the account suspended for it, a report of it about
+ * either (decided or not), or a staff action under it on either. Then no
+ * statement goes about the endpoint either, since the person is never told
+ * of that restriction or of what follows from it. Read again just before a
+ * send, since another staff member may act meanwhile.
  */
 export async function heldForChildAbuse(
   endpointId: string | null,
   userId: string
 ): Promise<boolean> {
   const admin = createAdminClient();
-  const [suspension, report] = await Promise.all([
+  const either = endpointId ? `user_id.eq.${userId},endpoint_id.eq.${endpointId}` : null;
+  const [suspension, report, action] = await Promise.all([
     admin
       .from("account_suspensions")
       .select("user_id")
       .eq("user_id", userId)
       .eq("category", "csam")
       .maybeSingle(),
-    endpointId
-      ? admin
-          .from("abuse_reports")
-          .select("id")
-          .eq("endpoint_id", endpointId)
-          .eq("kind", "csam")
-          .not("acted_at", "is", null)
-          .limit(1)
-      : Promise.resolve({ data: [], error: null }),
+    (either
+      ? admin.from("abuse_reports").select("id").or(either)
+      : admin.from("abuse_reports").select("id").eq("user_id", userId)
+    )
+      .eq("kind", "csam")
+      .limit(1),
+    (either
+      ? admin.from("moderation_actions").select("id").or(either)
+      : admin.from("moderation_actions").select("id").eq("user_id", userId)
+    )
+      .eq("category", "csam")
+      .limit(1),
   ]);
   if (suspension.error) throw suspension.error;
   if (report.error) throw report.error;
-  return suspension.data !== null || (report.data ?? []).length > 0;
+  if (action.error) throw action.error;
+  return (
+    suspension.data !== null || (report.data ?? []).length > 0 || (action.data ?? []).length > 0
+  );
 }
 
 export async function sendEndpointStatement(

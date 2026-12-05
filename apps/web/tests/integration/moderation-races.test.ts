@@ -162,9 +162,21 @@ async function endTimeout(owner: string) {
     .update({ suspended_until: new Date(Date.now() - 1000).toISOString() })
     .eq("id", owner);
   if (error) throw error;
-  const ended = await admin.rpc("ops_end_timeouts", { p_limit: 200 });
-  if (ended.error) throw ended.error;
-  expect(ended.data).toContain(owner);
+  // The cron job or a sibling suite may end it first, or hold its row
+  // locked so this call skips it: a few tries, then what the database holds.
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const ended = await admin.rpc("ops_end_timeouts", { p_limit: 200 });
+    if (ended.error) throw ended.error;
+    if ((await suspendedAt(owner)) === null) break;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  expect(await suspendedAt(owner)).toBeNull();
+  const { count } = await admin
+    .from("moderation_actions")
+    .select("id", { count: "exact", head: true })
+    .eq("user_id", owner)
+    .eq("action", "timeout_ended");
+  expect(count).toBe(1);
 }
 
 // Hooks on the web app's admin client (a singleton): each runs before the

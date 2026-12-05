@@ -148,8 +148,13 @@ async function endTimeout(id: string): Promise<void> {
     .update({ suspended_until: new Date(Date.now() - 1000).toISOString() })
     .eq("id", id);
   if (error) throw error;
-  const ended = await admin.rpc("ops_end_timeouts", { p_limit: 1000 });
-  if (ended.error) throw ended.error;
+  // The job skips a row another caller holds locked, so a few tries.
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const ended = await admin.rpc("ops_end_timeouts", { p_limit: 1000 });
+    if (ended.error) throw ended.error;
+    if ((await userRow(id))?.suspended_at === null) break;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
   expect(await userRow(id)).toEqual({ suspended_at: null, suspended_until: null });
   const { count } = await admin
     .from("moderation_actions")
@@ -1611,6 +1616,46 @@ describe("statements about endpoints of an account restricted for child sexual a
     expect(off.status).toBe(200);
     expect((await off.json()).message).toContain("never told");
     expect(sent.filter((message) => message.to === address("csam-endpoint"))).toEqual([]);
+  });
+
+  it("are never sent about an endpoint staff took down for it, from a later report either", async () => {
+    const owner = await createUser("csam-takedown");
+    const endpoint = await createEndpoint(owner, "csam-takedown");
+    const off = await call(
+      routes.endpoint.POST,
+      staff.token,
+      { slug: endpoint.slug },
+      { json: { action: "turn_off", reason: REASON, category: "csam", confirm: true } }
+    );
+    expect(off.status).toBe(200);
+    const { data: report, error } = await admin
+      .from("abuse_reports")
+      .insert({
+        source: "staff",
+        kind: "phishing",
+        target: "endpoint",
+        url: `http://localhost:3001/w/${endpoint.slug}`,
+        slug: endpoint.slug,
+        endpoint_id: endpoint.id,
+        user_id: owner,
+        details: "Recorded for a test.",
+        good_faith: true,
+      })
+      .select("id")
+      .single();
+    if (error) throw error;
+    reportIds.push(report.id);
+    sent.length = 0;
+    const reportRoute = await import("@/app/api/ops/reports/[id]/route");
+    const del = await call(
+      reportRoute.POST,
+      staff.token,
+      { id: report.id },
+      { json: { action: "delete_endpoint", facts: REASON, confirm: true } }
+    );
+    expect(del.status).toBe(200);
+    expect((await del.json()).message).toContain("never told");
+    expect(sent.filter((message) => message.to === address("csam-takedown"))).toEqual([]);
   });
 });
 

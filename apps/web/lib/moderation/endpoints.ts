@@ -213,11 +213,12 @@ export async function moderateEndpoint(input: EndpointActionInput): Promise<Endp
   if (error) throw error;
   if (!endpoint) throw new AbuseActionError("No endpoint has that slug (deleted already?).", 404);
   const warnings: string[] = [];
-  // No statement about an endpoint of an account suspended for child sexual
-  // abuse, or one a report of it acted on, whatever category staff pick:
-  // the person was never told of that restriction, and is not told of what
-  // follows from it.
-  const withheld =
+  // No statement about an endpoint when it or its account is restricted or
+  // reported for child sexual abuse, whatever category staff pick: the
+  // person is never told of that restriction, nor of what follows from it.
+  // Read before acting (a deleted endpoint's rows no longer name it) and
+  // again just before sending.
+  let withheld =
     input.email &&
     !!endpoint.user_id &&
     input.action !== "turn_on" &&
@@ -228,6 +229,11 @@ export async function moderateEndpoint(input: EndpointActionInput): Promise<Endp
     input.action !== "turn_on" &&
     !withheld &&
     statementAllowed(input.category);
+  const stillMayEmail = async () => {
+    if (!mayEmail) return false;
+    if (await heldForChildAbuse(null, endpoint.user_id!)) withheld = true;
+    return !withheld;
+  };
 
   if (input.action === "turn_off" || input.action === "turn_on") {
     const off = input.action === "turn_off";
@@ -292,7 +298,7 @@ export async function moderateEndpoint(input: EndpointActionInput): Promise<Endp
       }
     }
     let emailed = false;
-    if (mayEmail && off) {
+    if (off && (await stillMayEmail())) {
       emailed = await sendStatement({
         userId: endpoint.user_id,
         action: "turned_off",
@@ -460,7 +466,7 @@ export async function moderateEndpoint(input: EndpointActionInput): Promise<Endp
   await resolveEvidence("Deleted from the operations center; latest requests kept as evidence.");
 
   let emailed = false;
-  if (mayEmail) {
+  if (await stillMayEmail()) {
     emailed = await sendStatement({
       userId: endpoint.user_id,
       action: "deleted",

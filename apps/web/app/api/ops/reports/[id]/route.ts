@@ -128,7 +128,7 @@ export async function POST(request: Request, { params }: Params) {
         );
 
       // Read before acting, while a deleted endpoint's reports still name it.
-      const childAbuseHeld =
+      let childAbuseHeld =
         report.kind !== "csam" && report.user_id
           ? await heldForChildAbuse(report.endpoint_id, report.user_id)
           : false;
@@ -241,6 +241,9 @@ export async function POST(request: Request, { params }: Params) {
           });
         }
       }
+      // Again just before sending, since another staff member may act meanwhile.
+      if (!childAbuseHeld && report.kind !== "csam" && report.user_id)
+        childAbuseHeld = await heldForChildAbuse(null, report.user_id);
       const told = !childAbuseHeld && (await sendEndpointStatement(report, done, facts, name));
       if (told && logId !== null) await markEmailed(logId);
       return answer(message + toldOwner(report, told, childAbuseHeld));

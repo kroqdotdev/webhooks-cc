@@ -306,15 +306,28 @@ create index if not exists account_suspensions_log
 -- Suspensions a report made before this migration have no row, so nothing
 -- would know their category: one for child sexual abuse would then be
 -- lifted with an email to a person who was never told of it. They get a
--- row from the newest report acted on for the account, one for child
--- sexual abuse first.
+-- row naming the report that made the suspension: the one its audit event
+-- names (written just after it), else one acted on as it began, else the
+-- newest acted on. The category is child sexual abuse when any report of
+-- it was acted on for the account, whichever report suspended it, else
+-- that report's kind.
 insert into public.account_suspensions (user_id, category, report_id)
-select u.id, left(r.kind, 32), r.id
+select u.id,
+       case when exists (select 1 from public.abuse_reports c
+                          where c.user_id = u.id and c.kind = 'csam' and c.acted_at is not null)
+            then 'csam' else left(r.kind, 32) end,
+       r.id
   from public.users u
   cross join lateral (
     select x.id, x.kind from public.abuse_reports x
      where x.user_id = u.id and x.target = 'endpoint' and x.acted_at is not null
-     order by (x.kind = 'csam') desc, x.created_at desc, x.id desc
+     order by exists (select 1 from public.audit_events ae
+                       where ae.action = 'ops.account_suspended'
+                         and ae.target_user_id = u.id
+                         and ae.occurred_at >= u.suspended_at
+                         and ae.metadata->>'reportId' = x.id::text) desc,
+              (x.acted_at = u.suspended_at) desc,
+              x.created_at desc, x.id desc
      limit 1
   ) r
  where u.suspended_at is not null
