@@ -97,7 +97,9 @@ export async function endpointModeration(slug: string): Promise<EndpointModerati
       .from("moderation_actions")
       .select(LOG_COLUMNS)
       .eq("endpoint_id", endpoint.id)
-      .order("created_at", { ascending: false })
+      // In the order the endpoint changed: ids are drawn under its lock,
+      // while created_at is each transaction's start (migration 00121).
+      .order("id", { ascending: false })
       .limit(30),
     admin
       .from("endpoint_daily_stats")

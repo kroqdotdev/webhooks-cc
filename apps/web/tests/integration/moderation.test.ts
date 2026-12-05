@@ -185,6 +185,28 @@ async function settledNotice(id: string): Promise<boolean | null> {
   return emailed;
 }
 
+/** A child sexual abuse report about an endpoint, recorded by staff and left open. */
+async function csamReport(owner: string, endpoint: { id: string; slug: string }): Promise<string> {
+  const { data: report, error } = await admin
+    .from("abuse_reports")
+    .insert({
+      source: "staff",
+      kind: "csam",
+      target: "endpoint",
+      url: `http://localhost:3001/w/${endpoint.slug}`,
+      slug: endpoint.slug,
+      endpoint_id: endpoint.id,
+      user_id: owner,
+      details: "Recorded for a test.",
+      good_faith: true,
+    })
+    .select("id")
+    .single();
+  if (error) throw error;
+  reportIds.push(report.id);
+  return report.id;
+}
+
 async function bannedUntil(id: string): Promise<string | null> {
   const { data, error } = await admin.rpc("ops_auth_banned_until", { p_user_id: id });
   if (error) throw error;
@@ -668,6 +690,113 @@ describe("a timeout for child sexual abuse", () => {
     expect(await settledNotice(owner)).toBe(false);
     expect(sent.filter((message) => message.to === address("timeout-csam"))).toEqual([]);
     expect(await bannedUntil(owner)).toBeNull();
+  });
+
+  it("is not told of another timeout's end while a report of it stood, even once it is lifted", async () => {
+    const owner = await createUser("timeout-held");
+    const endpoint = await createEndpoint(owner, "timeout-held");
+    const reportId = await csamReport(owner, endpoint);
+    const acted = await admin.rpc("ops_act_on_report", {
+      p_report_id: reportId,
+      p_action: "turn_off",
+      p_staff_id: staff.id,
+      p_reason: REASON,
+    });
+    expect(acted.data).toMatchObject({ status: "ok" });
+    const { moderateAccount } = await import("@/lib/moderation/accounts");
+    const result = await moderateAccount({
+      userId: owner,
+      action: "timeout",
+      until: new Date(Date.now() + 86_400_000),
+      category: "spam",
+      reason: REASON,
+      staffId: staff.id,
+      email: true,
+    });
+    expect(result).toMatchObject({ started: true, emailed: false });
+    expect(await bannedUntil(owner)).not.toBeNull();
+    await endTimeout(owner);
+    const { data: endRow } = await admin
+      .from("moderation_actions")
+      .select("category, notice_withheld")
+      .eq("user_id", owner)
+      .eq("action", "timeout_ended")
+      .single();
+    // Withheld whatever the timeout's own category, decided as it ended.
+    expect(endRow).toEqual({ category: "spam", notice_withheld: true });
+
+    // The hold is gone before any notifier gets to the notice: the report's
+    // takedown undone and the report resolved as kept.
+    const on = await admin.rpc("ops_turn_on_for_report", {
+      p_report_id: reportId,
+      p_staff_id: staff.id,
+    });
+    expect(on.data).toMatchObject({ status: "ok" });
+    const kept = await admin.rpc("ops_resolve_endpoint_report", {
+      p_report_id: reportId,
+      p_staff_id: staff.id,
+      p_outcome: "kept",
+      p_note: "Nothing of the kind was found.",
+    });
+    expect(kept.data).toBe("ok");
+    expect((await admin.rpc("ops_child_abuse_hold", { p_user_id: owner })).data).toBe(false);
+
+    const { notifyEndedTimeouts } = await import("@/lib/moderation/timeouts");
+    sent.length = 0;
+    await notifyEndedTimeouts();
+    // Settled for good, never sent, while GoTrue's ban is still lifted.
+    expect(await settledNotice(owner)).toBe(false);
+    expect(sent.filter((message) => message.to === address("timeout-held"))).toEqual([]);
+    expect(await bannedUntil(owner)).toBeNull();
+    const { data: settled } = await admin
+      .from("moderation_actions")
+      .select("notice_sending_at")
+      .eq("user_id", owner)
+      .eq("action", "timeout_ended")
+      .single();
+    expect(settled!.notice_sending_at).toBeNull();
+  });
+
+  it("is not told of a timeout's end once a report of it was made since", async () => {
+    const owner = await createUser("timeout-held-since");
+    const endpoint = await createEndpoint(owner, "timeout-held-since");
+    // A notice of a timeout that ended with no hold, held by a claim of this
+    // test's (one in the future, so no notifier running alongside takes it).
+    const claimedUntil = new Date(Date.now() + 10 * 60_000).toISOString();
+    const { data: notice, error } = await admin
+      .from("moderation_actions")
+      .insert({
+        user_id: owner,
+        action: "timeout_ended",
+        category: "spam",
+        until: new Date().toISOString(),
+        owner_emailed: null,
+        notice_claimed_until: claimedUntil,
+      })
+      .select("id, notice_withheld")
+      .single();
+    if (error) throw error;
+    expect(notice.notice_withheld).toBe(false);
+    // A report of it opens before the send starts.
+    await csamReport(owner, endpoint);
+    const started = await admin.rpc("ops_start_timeout_notice", {
+      p_id: notice.id,
+      p_claimed_until: claimedUntil,
+    });
+    expect(started.error).toBeNull();
+    expect(started.data).toBe("held");
+    const { data: row } = await admin
+      .from("moderation_actions")
+      .select("owner_emailed, notice_sending_at")
+      .eq("id", notice.id)
+      .single();
+    expect(row).toEqual({ owner_emailed: false, notice_sending_at: null });
+    // Settled: a later start under the same claim finds nothing to send.
+    const again = await admin.rpc("ops_start_timeout_notice", {
+      p_id: notice.id,
+      p_claimed_until: claimedUntil,
+    });
+    expect(again.data).toBe("lost");
   });
 });
 
@@ -1837,23 +1966,7 @@ describe("statements about endpoints of an account restricted for child sexual a
   it("go again once a report of it was acted on, undone and resolved as kept", async () => {
     const owner = await createUser("csam-undone");
     const endpoint = await createEndpoint(owner, "csam-undone");
-    const { data: report, error } = await admin
-      .from("abuse_reports")
-      .insert({
-        source: "staff",
-        kind: "csam",
-        target: "endpoint",
-        url: `http://localhost:3001/w/${endpoint.slug}`,
-        slug: endpoint.slug,
-        endpoint_id: endpoint.id,
-        user_id: owner,
-        details: "Recorded for a test.",
-        good_faith: true,
-      })
-      .select("id")
-      .single();
-    if (error) throw error;
-    reportIds.push(report.id);
+    const report = { id: await csamReport(owner, endpoint) };
     const acted = await admin.rpc("ops_act_on_report", {
       p_report_id: report.id,
       p_action: "turn_off",
@@ -1895,9 +2008,24 @@ describe("statements about endpoints of an account restricted for child sexual a
       if (countError) throw countError;
       return count;
     };
-    // The turn-on and its log row are one transaction (migration 00121): a log
-    // row that cannot be written (a staff id that names nobody) leaves the
-    // endpoint off.
+    const deleteMark = async () => {
+      const { data: marked, error: markError } = await admin
+        .from("abuse_reports")
+        .select("endpoint_deleted_at")
+        .eq("id", report.id)
+        .single();
+      if (markError) throw markError;
+      return marked.endpoint_deleted_at as string | null;
+    };
+    // A delete that failed partway left its mark on the report.
+    const { error: markError } = await admin
+      .from("abuse_reports")
+      .update({ endpoint_deleted_at: new Date().toISOString() })
+      .eq("id", report.id);
+    if (markError) throw markError;
+    // The turn-on, the mark's clearing and the log row are one transaction
+    // (migration 00121): a log row that cannot be written (a staff id that
+    // names nobody) leaves the endpoint off and the mark where it was.
     const failed = await admin.rpc("ops_turn_on_for_report", {
       p_report_id: report.id,
       p_staff_id: crypto.randomUUID(),
@@ -1910,6 +2038,7 @@ describe("statements about endpoints of an account restricted for child sexual a
       .single();
     expect(stillOff!.disabled_reason).toBe("abuse");
     expect(await turnOns()).toBe(0);
+    expect(await deleteMark()).not.toBeNull();
 
     const on = await admin.rpc("ops_turn_on_for_report", {
       p_report_id: report.id,
@@ -1918,6 +2047,27 @@ describe("statements about endpoints of an account restricted for child sexual a
     expect(on.error).toBeNull();
     expect(on.data).toMatchObject({ status: "ok", held_by_suspension: false });
     expect(await turnOns()).toBe(1);
+    expect(await deleteMark()).toBeNull();
+    // A turn-on whose transaction began before the takedown's, and took the
+    // endpoint's lock after it, is logged with the earlier created_at (its
+    // transaction's start). It still undid the takedown, which its later id
+    // says: the hold goes by the order the endpoint changed in.
+    const { data: takedown, error: takedownError } = await admin
+      .from("moderation_actions")
+      .select("id, created_at")
+      .eq("report_id", report.id)
+      .eq("action", "turn_off")
+      .single();
+    if (takedownError) throw takedownError;
+    const { data: undo, error: undoError } = await admin
+      .from("moderation_actions")
+      .update({ created_at: new Date(Date.parse(takedown.created_at) - 1000).toISOString() })
+      .eq("report_id", report.id)
+      .eq("action", "turn_on")
+      .select("id")
+      .single();
+    if (undoError) throw undoError;
+    expect(undo.id).toBeGreaterThan(takedown.id);
     const resolved = await keep();
     expect(resolved.data).toBe("ok");
     expect(await hold()).toBe(false);
@@ -1980,6 +2130,61 @@ describe("statements about endpoints of an account restricted for child sexual a
     expect(del.status).toBe(200);
     expect((await del.json()).message).toContain("never told");
     expect(sent.filter((message) => message.to === address("csam-takedown"))).toEqual([]);
+  });
+
+  it("go again once staff's takedown for it was undone and replaced, whatever began first", async () => {
+    const owner = await createUser("csam-replaced");
+    const endpoint = await createEndpoint(owner, "csam-replaced");
+    const moderate = async (off: boolean, category: string | null) => {
+      const { data, error } = await admin.rpc("ops_moderate_endpoint", {
+        p_endpoint_id: endpoint.id,
+        p_off: off,
+        p_category: category,
+        p_reason: REASON,
+        p_staff_id: staff.id,
+      });
+      if (error) throw error;
+      expect(data).not.toBeNull();
+      return data as number;
+    };
+    const hold = async () =>
+      (await admin.rpc("ops_child_abuse_hold", { p_user_id: owner })).data as boolean;
+    const takedown = await moderate(true, "csam");
+    expect(await hold()).toBe(true);
+    await moderate(false, null);
+    expect(await hold()).toBe(false);
+    const replaced = await moderate(true, "spam");
+    expect(replaced).toBeGreaterThan(takedown);
+    // The second takedown's transaction began before the first one's and
+    // waited for the endpoint's lock: its created_at, and the endpoint's
+    // disabled_at it set, are both earlier than the first takedown's row.
+    const { data: first, error: firstError } = await admin
+      .from("moderation_actions")
+      .select("created_at")
+      .eq("id", takedown)
+      .single();
+    if (firstError) throw firstError;
+    const began = new Date(Date.parse(first.created_at) - 1000).toISOString();
+    const { error: logError } = await admin
+      .from("moderation_actions")
+      .update({ created_at: began })
+      .eq("id", replaced);
+    if (logError) throw logError;
+    const { error: endpointError } = await admin
+      .from("endpoints")
+      .update({ disabled_at: began })
+      .eq("id", endpoint.id);
+    if (endpointError) throw endpointError;
+    // The takedown in force is the one the endpoint changed to last.
+    expect(await hold()).toBe(false);
+    const { data: current, error: currentError } = await admin.rpc("ops_moderation_current", {
+      p_user_ids: [],
+      p_endpoint_ids: [endpoint.id],
+    });
+    if (currentError) throw currentError;
+    expect(current).toEqual([
+      expect.objectContaining({ endpoint_id: endpoint.id, log_id: replaced }),
+    ]);
   });
 });
 

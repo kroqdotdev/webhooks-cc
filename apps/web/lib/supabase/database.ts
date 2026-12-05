@@ -3047,6 +3047,8 @@ export interface Database {
           notice_claimed_until: string | null;
           /** When that notice's email started going out. */
           notice_sending_at: string | null;
+          /** A timeout-end notice withheld for child sexual abuse (migration 00121). */
+          notice_withheld: boolean;
           created_at: string;
         };
         Insert: {
@@ -4335,7 +4337,7 @@ export interface Database {
       };
       ops_start_timeout_notice: {
         Args: { p_id: number; p_claimed_until: string };
-        Returns: "ok" | "suspended" | "gone" | "lost";
+        Returns: "ok" | "suspended" | "held" | "gone" | "lost";
       };
       ops_lift_ban: {
         Args: { p_ban_id: string; p_reason: string | null; p_staff_id: string | null };
