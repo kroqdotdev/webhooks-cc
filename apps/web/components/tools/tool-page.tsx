@@ -2,7 +2,8 @@ import type { ReactNode } from "react";
 import Link from "next/link";
 import { ArrowRight, Lock } from "lucide-react";
 import { FAQAccordion } from "@/components/landing/faq-accordion";
-import { JsonLd, breadcrumbSchema, faqSchema, type FAQItem } from "@/lib/schemas";
+import { UpdatedDate } from "@/components/content/updated-date";
+import { JsonLd, breadcrumbSchema, faqSchema, webPageSchema, type FAQItem } from "@/lib/schemas";
 import { SITE_URL } from "@/lib/seo";
 import { TOOLS, TOOLS_PATH, toolPath, type ToolPage } from "@/lib/tools/catalog";
 import { Card } from "@/components/ui/card";
@@ -53,6 +54,14 @@ export function ToolPageFrame({
       />
       <JsonLd data={faqSchema(faq)} />
       <JsonLd
+        data={webPageSchema({
+          path,
+          name: heading,
+          description: page.description,
+          dateModified: page.updated,
+        })}
+      />
+      <JsonLd
         data={{
           "@context": "https://schema.org",
           "@type": "WebApplication",
@@ -82,6 +91,7 @@ export function ToolPageFrame({
         <header className="mb-8">
           <h1 className="mb-4 text-4xl font-bold tracking-tight md:text-5xl">{heading}</h1>
           <p className="max-w-3xl text-xl text-muted-foreground">{lead}</p>
+          <UpdatedDate date={page.updated} className="mt-4 text-sm text-muted-foreground" />
         </header>
 
         <section aria-label={page.name} className="mb-14">
@@ -246,6 +256,13 @@ function OtherTools({ current }: { current: string }) {
   return (
     <section>
       <h2 className="mb-4 text-2xl font-bold">More free tools</h2>
+      <p className="mb-6 text-muted-foreground">
+        To see what a service sends you, open the free{" "}
+        <Link href="/" className="font-bold text-primary hover:underline">
+          webhook tester
+        </Link>
+        : it gives you a URL that records every request, no account needed.
+      </p>
       <ul className="grid gap-4 sm:grid-cols-2">
         {others.map((tool) => (
           <li key={tool.slug}>

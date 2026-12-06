@@ -158,6 +158,43 @@ test.describe("Discord webhook tester", () => {
     await expect(verdict).toContainText("Wait 3 seconds and send again.");
   });
 
+  test("sends a new thread's name, an avatar and pasted JSON", async ({ page }) => {
+    const sent = await stub(page, "https://discord.com/**", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        headers: CORS,
+        body: JSON.stringify({ id: "111", channel_id: "222" }),
+      })
+    );
+    await page.goto("/tools/discord-webhook-tester");
+    await page.getByRole("textbox", { name: "Webhook URL" }).fill(DISCORD_URL);
+    await page.getByRole("textbox", { name: "Message", exact: true }).fill("Release notes");
+    await page.getByRole("textbox", { name: "Avatar URL" }).fill("https://example.com/avatar.png");
+    await page.getByRole("textbox", { name: "Thread name" }).fill("v2.0");
+    const send = page.getByRole("button", { name: "Send message" });
+    await send.click();
+    await expect(page.getByRole("status")).toContainText("Message posted");
+    expect(sent[0].postDataJSON()).toEqual({
+      content: "Release notes",
+      avatar_url: "https://example.com/avatar.png",
+      thread_name: "v2.0",
+      allowed_mentions: { parse: [] },
+    });
+
+    await page.getByRole("tab", { name: "JSON" }).click();
+    const json = page.getByRole("textbox", { name: "JSON body" });
+    await json.fill('{"username": "bot"}');
+    await send.click();
+    await expect(page.getByText(/needs "content", "embeds"/)).toBeVisible();
+    const body = { embeds: [{ title: "a" }, { title: "b" }], flags: 4096 };
+    await json.fill(JSON.stringify(body));
+    await send.click();
+    await expect(page.getByRole("status")).toContainText("Message posted");
+    expect(sent).toHaveLength(2);
+    expect(sent[1].postDataJSON()).toEqual(body);
+  });
+
   test("checks a URL without posting, and hides the token Discord sends back", async ({ page }) => {
     const sent = await stub(page, "https://discord.com/**", (route) =>
       route.fulfill({

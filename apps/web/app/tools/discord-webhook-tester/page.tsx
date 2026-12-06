@@ -31,7 +31,8 @@ export const metadata = createPageMetadata({
   ],
 });
 
-// Facts below are from Discord's developer documentation, read 2026-11-12.
+// Facts below are from Discord's developer documentation, read 2026-11-12;
+// the Execute Webhook fields again on 2026-12-04.
 const DOCS = {
   webhook: {
     label: "Discord: Webhook resource",
@@ -131,9 +132,11 @@ export default function DiscordWebhookTesterPage() {
           rows={[
             ["content", "The message text", "Up to 2,000 characters"],
             ["username", "Replaces the webhook's name for this one message", ""],
+            ["avatar_url", "Replaces the webhook's avatar for this one message", ""],
+            ["tts", "Sends the message as text-to-speech", ""],
             [
               "embeds",
-              "Rich blocks with a title, description, link and colour. The tester sends one.",
+              "Rich blocks with a title, description, link and colour. The Message tab sends one; the JSON tab sends as many as you write.",
               "Up to 10 per message; title 256 and description 4,096 characters; 6,000 characters across the text fields of all embeds",
             ],
             [
@@ -144,6 +147,21 @@ export default function DiscordWebhookTesterPage() {
             [
               "thread_id",
               "In the URL's query string: posts into a thread of the webhook's channel. Keep it on the URL you paste and the tester passes it on.",
+              "",
+            ],
+            [
+              "thread_name",
+              "Starts a thread with this name. Only for a webhook in a forum or media channel.",
+              "",
+            ],
+            [
+              "flags",
+              "Message flags; a webhook may set only SUPPRESS_EMBEDS, SUPPRESS_NOTIFICATIONS and IS_COMPONENTS_V2. Send them from the JSON tab.",
+              "",
+            ],
+            [
+              "components",
+              "Links, text and media laid out in the message. A webhook no application owns sends only non-interactive components (link buttons, text, media), and only with with_components=true on the URL, which the tester adds when the JSON has components; interactive components (buttons other than link buttons, select menus) need an application's webhook.",
               "",
             ],
           ]}
@@ -187,7 +205,8 @@ export default function DiscordWebhookTesterPage() {
           A webhook in a forum or media channel answers 400 (code 220001) unless the request names a
           thread: every message there belongs to one. Add <code>?thread_id=</code> and the
           thread&apos;s id to the webhook URL to post in an existing thread, or send a{" "}
-          <code>thread_name</code> in the body to start a new one (this tester does not).
+          <code>thread_name</code> in the body (the tester&apos;s Thread name field) to start a new
+          one.
         </p>
       </ToolSection>
 

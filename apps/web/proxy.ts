@@ -23,6 +23,7 @@ import {
   webhooksOrigin,
 } from "@/lib/site";
 import { withoutTrailingPunctuation } from "@/lib/link-punctuation";
+import { isMalformedBlogPostPath } from "@/lib/blog-slug";
 
 /**
  * Proxy: markdown twins, Supabase session refresh, security headers.
@@ -231,6 +232,18 @@ export async function proxy(request: NextRequest) {
     const response = malformedApiIdResponse();
     response.headers.set("X-Robots-Tag", "noindex, nofollow");
     return response;
+  }
+
+  // A blog post path whose slug no post can have: 404 before the page renders,
+  // because the page caches what it renders, a 404 included (lib/blog-slug.ts).
+  if (isMalformedBlogPostPath(pathname)) {
+    return new NextResponse("Not Found", {
+      status: 404,
+      headers: {
+        "Content-Type": "text/plain; charset=utf-8",
+        "X-Robots-Tag": "noindex, nofollow",
+      },
+    });
   }
 
   // --- Site ---

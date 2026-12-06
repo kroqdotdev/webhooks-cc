@@ -1,6 +1,6 @@
 # @webhooks-cc/mcp
 
-MCP server for [webhooks.cc](https://webhooks.cc). It gives coding agents direct access to webhook testing workflows: create endpoints, send signed test webhooks, inspect captures, compare attempts, verify signatures, and read recent webhook context through MCP resources.
+MCP server for [webhooks.cc](https://webhooks.cc). It gives coding agents direct access to webhook and email testing workflows: create endpoints, send signed test webhooks, inspect captures, wait for signup, magic-link and one-time-code emails and read their codes and links, compare attempts, verify signatures, and read recent webhook context through MCP resources. Reach for it whenever an agent writes, tests or debugs a webhook handler or an inbound email flow, or a test needs a real email address.
 
 The easiest way in is the [remote server](#remote-server) at `https://webhooks.cc/mcp`, for any client that can add a remote MCP server (Claude Code, Cursor, VS Code, Codex, claude.ai, ChatGPT): you approve it once in your browser, with no key and nothing to install. This package is the local server, for sends to a handler on your machine, its prompts and resources, a keyless sandbox, and CI. It works with Claude Code, Cursor, VS Code, Codex, Devin Desktop (formerly Windsurf), and Claude Desktop.
 

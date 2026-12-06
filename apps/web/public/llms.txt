@@ -10,6 +10,20 @@ Every endpoint on an account also receives email at its own address, so a signup
 
 Requests are captured by a Rust receiver, written directly to Postgres via a single stored procedure, and surfaced in the dashboard through Supabase Realtime.
 
+## When to use webhooks.cc
+
+Reach for webhooks.cc when:
+
+- You need a URL to see what a service sends (Stripe, GitHub, Shopify, Slack, a form tool): open https://webhooks.cc, copy the URL, no signup.
+- A provider must reach code on localhost: `whk tunnel <port>` forwards each captured webhook, with no public port and no ngrok.
+- An AI coding agent needs to receive a webhook or an email: the MCP server gives it an endpoint and `wait_for_request` / `wait_for_email` return what arrives, with nothing on the agent's machine exposed.
+- A test has to read a signup, one-time code, magic link or password reset email: a real address per test, `client.emails.waitFor()` and `extractCode()` / `extractLink()` in Playwright, Cypress, pytest or Go tests, in CI too.
+- You want to check a webhook signature: captured requests are verified for 32 providers and any HMAC header, and the free signature checker runs in the browser.
+- Inbound email should become a webhook, JSON, Google Sheets rows or a chat message: every endpoint on an account receives email at its own address and forwards it.
+- A local site needs a public link for a moment: `whk share <port>`.
+
+It is not the tool for sending your production email, or for delivering your own app's webhooks to your customers at scale; use a mail provider or a webhook delivery service for those.
+
 ## Core capabilities
 
 - Webhook capture: Send any HTTP request to https://go.webhooks.cc/w/<slug> and inspect it instantly
@@ -33,7 +47,7 @@ Requests are captured by a Rust receiver, written directly to Postgres via a sin
 ## Pricing
 
 - Guest (no signup): 25 requests per ephemeral endpoint, deleted after 12 hours, no email capture
-- Free: 50 requests per 24 hours, unlimited endpoints, 7-day retention, 20 parsed attachment pages a month, 2 layouts per endpoint, 5 AI assists every 30 days, every Pro feature including email capture, Google Sheets and chat destinations and full CLI/SDK/MCP access
+- Free: 50 requests per 24 hours, unlimited endpoints, 7-day retention, 20 parsed attachment pages a month, 2 layouts per endpoint, 5 AI assists every 30 days, every webhook and email feature of Pro including email capture, Google Sheets and chat destinations and full CLI/SDK/MCP access
 - Pro ($8/month): 100,000 requests a month, 31-day retention, 100 parsed attachment pages a month, 20 AI assists every 30 days, extra requests in blocks of 25,000
 - Business ($29/month or $290/year): 250,000 requests a month, 90-day retention, 2,000 parsed attachment pages a month (then page blocks or page overage), up to 50 layouts per endpoint, 250 AI assists every 30 days, one custom inbound domain (extra ones $3/month), file drops to SFTP, FTP/FTPS or S3, extra requests as on Pro; on annual billing requests and pages still reset every month
 - Teams ($12/seat/month, from 2 seats): a separate per-team subscription; each seat adds 100,000 requests a month to a pooled team quota, and requests on endpoints shared with the team are kept 31 days
@@ -76,6 +90,8 @@ Requests are captured by a Rust receiver, written directly to Postgres via a sin
 - Email testing overview (signup, magic link and password reset emails in Playwright, Cypress and CI): https://webhooks.cc/email-testing
 - Playwright email testing guide: https://webhooks.cc/docs/guides/test-signup-emails-playwright
 - Email testing tools compared (Mailtrap, Mailosaur, MailSlurp): https://webhooks.cc/compare#email-testing-tools
+- Webhook MCP servers compared (webhooks.cc, Hooklistener, Webhook.site's community server, requestbin.net, Webhook Relay): https://webhooks.cc/compare/webhook-mcp-servers
+- Email inboxes for AI agents compared (webhooks.cc, AgentMail, Mailtrap Agent Inbox, MailSlurp, receiver.email): https://webhooks.cc/compare/ai-agent-email-inboxes
 - Free browser tools (no account, nothing sent to webhooks.cc): https://webhooks.cc/tools, with a Discord webhook tester (https://webhooks.cc/tools/discord-webhook-tester), a Slack incoming webhook tester (https://webhooks.cc/tools/slack-webhook-tester) and a webhook signature checker with an HMAC calculator and provider presets (https://webhooks.cc/tools/webhook-signature-checker)
 - Localhost tunnels compared (ngrok, Cloudflare Tunnel, Pinggy, LocalTunnel): https://webhooks.cc/compare#localhost-tunnels
 - Two other tools compared with each other (ngrok vs Hookdeck, ngrok vs Webhook.site, Hookdeck vs Webhook.site, ngrok vs LocalTunnel, ngrok vs Cloudflare Tunnel, Webhook.site vs RequestBin, Mailtrap vs Mailosaur): https://webhooks.cc/compare#tool-against-tool
@@ -92,7 +108,7 @@ Requests are captured by a Rust receiver, written directly to Postgres via a sin
 - Agent Skills discovery: https://webhooks.cc/.well-known/agent-skills/index.json, serving the webhooks-cc skill
 - API catalog (RFC 9727): https://webhooks.cc/.well-known/api-catalog
 - OAuth metadata: https://webhooks.cc/.well-known/oauth-authorization-server and https://webhooks.cc/.well-known/oauth-protected-resource/mcp
-- Markdown versions: https://webhooks.cc/index.md and https://webhooks.cc/docs/<page>.md, or any of those pages with `Accept: text/markdown`
+- Markdown versions: https://webhooks.cc/index.md, https://webhooks.cc/docs/<page>.md, https://webhooks.cc/share/<framework>.md, https://webhooks.cc/pricing.md, https://webhooks.cc/email-testing.md, https://webhooks.cc/compare/<tool>.md, https://webhooks.cc/webhooks/<provider>.md and https://webhooks.cc/tools/<tool>.md, or any of those pages with `Accept: text/markdown`
 - PyPI (Python SDK): https://pypi.org/project/webhooks-cc/
 - GitHub: https://github.com/kroqdotdev/webhooks-cc
 - npm (SDK): https://www.npmjs.com/package/@webhooks-cc/sdk
@@ -102,7 +118,7 @@ Requests are captured by a Rust receiver, written directly to Postgres via a sin
 
 Take the first option that fits.
 
-1. Your client can add a remote MCP server, and a human is around: use the remote server. This is the default for coding agents (Claude Code, Cursor, VS Code, Codex) as much as for hosted ones (claude.ai, ChatGPT). The one exception is a task that sends to a handler on this machine (`send_to`, `replay_request`, `targetUrl`), which the remote server cannot reach: take option 2 for that, or send to a capture URL and forward it with `whk tunnel <port>`. The server is https://webhooks.cc/mcp (streamable HTTP, OAuth). Your human signs in, or signs up, and clicks Connect once in the browser: no code to type, nothing that expires after 24 hours, and their account's tools (mock responses, forwarding, signature checks, email). Suggest it with the line for your client:
+1. Your client can add a remote MCP server, and a human is around: use the remote server. This is the default for coding agents (Claude Code, Cursor, VS Code, Codex) as much as for hosted ones (claude.ai, ChatGPT). The one exception is a task that sends to a handler on this machine (`send_to`, `replay_request`, `targetUrl`), which the remote server cannot reach: take option 2 for that, or send to a capture URL and forward it with `whk tunnel <port> --endpoint <slug>`. The server is https://webhooks.cc/mcp (streamable HTTP, OAuth). Your human signs in, or signs up, and clicks Connect once in the browser: no code to type, nothing that expires after 24 hours, and their account's tools (mock responses, forwarding, signature checks, email). Suggest it with the line for your client:
    - Claude Code: `claude mcp add -s user --transport http webhooks-cc https://webhooks.cc/mcp`, then `/mcp` in Claude Code to sign in
    - Codex: `codex mcp add webhooks-cc --url https://webhooks.cc/mcp` (it opens the browser to sign in; if it does not, `codex mcp login webhooks-cc`)
    - Cursor, in `.cursor/mcp.json`: `{ "mcpServers": { "webhooks-cc": { "url": "https://webhooks.cc/mcp" } } }`

@@ -38,20 +38,35 @@ describe("prefersMarkdown", () => {
 });
 
 describe("negotiatesMarkdown", () => {
-  it.each(["/", "/docs", "/docs/agents", "/docs/mcp/tools", "/share/vite"])(
-    "answers %s with its twin for an agent",
-    (pathname) => {
-      expect(hasMarkdownTwin(pathname)).toBe(true);
-      expect(negotiatesMarkdown(pathname, "text/markdown, text/html;q=0.9")).toBe(true);
-      expect(negotiatesMarkdown(pathname, BROWSER)).toBe(false);
-      expect(negotiatesMarkdown(pathname, null)).toBe(false);
-    }
-  );
+  it.each([
+    "/",
+    "/docs",
+    "/docs/agents",
+    "/docs/mcp/tools",
+    "/share/vite",
+    "/pricing",
+    "/email-testing",
+    "/compare",
+    "/compare/ngrok",
+    "/webhooks",
+    "/webhooks/stripe",
+    "/tools/discord-webhook-tester",
+  ])("answers %s with its twin for an agent", (pathname) => {
+    expect(hasMarkdownTwin(pathname)).toBe(true);
+    expect(negotiatesMarkdown(pathname, "text/markdown, text/html;q=0.9")).toBe(true);
+    expect(negotiatesMarkdown(pathname, BROWSER)).toBe(false);
+    expect(negotiatesMarkdown(pathname, null)).toBe(false);
+  });
 
   it.each([
-    "/pricing",
-    "/webhooks/stripe",
     "/documentation",
+    "/compare/ngrok.md",
+    "/compare/opengraph-image",
+    "/compare/ngrok?x=1",
+    "/compare/Ngrok",
+    "/compare/ngrok%3Fx=1",
+    "/webhooks/stripe/extra",
+    "/blog/some-post",
     "/api/endpoints",
     "/auth.md",
     "/index.md",
@@ -74,6 +89,12 @@ describe("isMarkdownTwinPath", () => {
     "/docs/sdk/api.md",
     "/share.md/vite",
     "/share/vite.md",
+    "/page.md/compare/ngrok",
+    "/pricing.md",
+    "/compare.md",
+    "/compare/ngrok.md",
+    "/webhooks/stripe.md",
+    "/tools/webhook-signature-checker.md",
   ])("marks %s as a twin", (pathname) => expect(isMarkdownTwinPath(pathname)).toBe(true));
 
   it.each([
@@ -85,5 +106,9 @@ describe("isMarkdownTwinPath", () => {
     "/docs.mdx",
     "/share",
     "/share/vite",
+    "/pricing",
+    "/compare/ngrok",
+    "/blog.md",
+    "/compare/opengraph-image.md",
   ])("does not mark %s", (pathname) => expect(isMarkdownTwinPath(pathname)).toBe(false));
 });

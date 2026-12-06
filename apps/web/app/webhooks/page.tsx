@@ -47,7 +47,7 @@ export default function WebhooksHubPage() {
             correctly-signed sample payloads without touching a production account. Pick your
             provider for setup steps, signature details, and sample events.
           </p>
-          <StartFreeCTA goCta="get a guest URL without an account" />
+          <StartFreeCTA goCta="try the webhook tester without an account" />
           <p className="text-sm text-muted-foreground mt-4">
             Want the details first? Read the{" "}
             <Link

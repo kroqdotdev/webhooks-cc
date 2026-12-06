@@ -3,6 +3,7 @@ import { createPageMetadata } from "@/lib/seo";
 import { JsonLd, breadcrumbSchema, faqSchema } from "@/lib/schemas";
 import { ComparisonTable } from "@/components/compare/comparison-table";
 import { ComparisonCTA } from "@/components/compare/comparison-cta";
+import { CompareUpdated } from "@/components/compare/compare-updated";
 import { InlineCode } from "@/components/ui/code";
 import { Card } from "@/components/ui/card";
 import { PairLinks } from "@/components/compare/pair-links";
@@ -31,7 +32,7 @@ const FAQ_ITEMS = [
   {
     question: "Is webhooks.cc free?",
     answer:
-      "Yes. The free plan has every Pro feature: webhook and email capture, inspection, replay, mock responses, forwarding, CLI tunnel, SDKs, and MCP server, and it can share a local site within smaller limits. Paid plans raise request limits and retention, Business adds more parsed pages, more layouts, custom inbound domains and file drops, and Teams (invite members, share endpoints) is billed separately from $12/seat/mo. ngrok also has a free tier, but some features (like custom domains and IP restrictions) require paid plans.",
+      "Yes. The free plan has every Pro feature except buying extra requests, reserved preview names and passwords on previews: webhook and email capture, inspection, replay, mock responses, forwarding, CLI tunnel, SDKs, and MCP server, and it can share a local site within smaller limits. Paid plans raise request limits and retention, Business adds more parsed pages, more layouts, custom inbound domains and file drops, and Teams (invite members, share endpoints) is billed separately from $12/seat/mo. ngrok also has a free tier, but some features (like your own domain and TLS endpoints) require paid plans.",
   },
   {
     question: "Does ngrok have a webhook testing SDK?",
@@ -96,7 +97,11 @@ const ROWS = [
   ],
   ["TCP / non-HTTP tunneling", "No TCP tunnels; captures email too", "Yes"],
   ["Custom domains", "For inbound email, on Business", "Yes (Pay-as-you-go)"],
-  ["Edge computing / traffic policy", "Response rules for mock answers", "Yes (paid)"],
+  [
+    "Edge computing / traffic policy",
+    "Response rules for mock answers",
+    "Yes, on every plan (metered)",
+  ],
   ["Open source", "Yes (AGPL + MIT)", "Partially (agent SDKs)"],
   ["Team collaboration", "From $12/seat/mo, pooled quota", "$20/mo incl. 3 seats, then $5/seat"],
   [
@@ -139,10 +144,10 @@ export default function CompareNgrokPage() {
       <JsonLd data={faqSchema(FAQ_ITEMS)} />
 
       <article className="max-w-4xl mx-auto">
-        <p className="text-xs font-bold text-muted-foreground mb-3">
-          Comparison · Updated November 2026
-        </p>
-        <h1 className="text-4xl md:text-5xl font-bold mb-4">webhooks.cc vs ngrok</h1>
+        <CompareUpdated path="/compare/ngrok" name="ngrok alternative: webhooks.cc vs ngrok" />
+        <h1 className="text-4xl md:text-5xl font-bold mb-4">
+          ngrok alternative: webhooks.cc vs ngrok
+        </h1>
         <p className="text-lg text-muted-foreground mb-10">
           If you use ngrok mainly for webhook development, webhooks.cc is a purpose-built
           alternative that captures, inspects, replays, and forwards webhooks to localhost, with
@@ -222,6 +227,38 @@ export default function CompareNgrokPage() {
             </p>
           </Card>
         </div>
+
+        <p className="text-muted-foreground mb-10">
+          Weighing ngrok against another tool rather than against webhooks.cc? See{" "}
+          <Link
+            href="/compare/ngrok-vs-hookdeck"
+            className="font-semibold text-primary hover:underline"
+          >
+            ngrok vs Hookdeck
+          </Link>
+          ,{" "}
+          <Link
+            href="/compare/ngrok-vs-webhook-site"
+            className="font-semibold text-primary hover:underline"
+          >
+            ngrok vs Webhook.site
+          </Link>
+          ,{" "}
+          <Link
+            href="/compare/ngrok-vs-cloudflare-tunnel"
+            className="font-semibold text-primary hover:underline"
+          >
+            ngrok vs Cloudflare Tunnel
+          </Link>{" "}
+          and{" "}
+          <Link
+            href="/compare/ngrok-vs-localtunnel"
+            className="font-semibold text-primary hover:underline"
+          >
+            ngrok vs LocalTunnel
+          </Link>
+          .
+        </p>
 
         {/* When to choose */}
         <div className="grid md:grid-cols-2 gap-4 mb-10">

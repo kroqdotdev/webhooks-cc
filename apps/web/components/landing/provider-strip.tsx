@@ -3,6 +3,7 @@ import { ArrowRight } from "lucide-react";
 import { ProviderIcon } from "@/components/dashboard/provider-icon";
 import { getWebProviderInfo } from "@/lib/provider-catalog";
 import { getAllWebhookProviderPages } from "@/lib/webhook-provider-pages";
+import { TEMPLATE_PROVIDER_COUNT } from "@/lib/provider-count";
 
 export function ProviderStrip() {
   // The strip promises signed samples, so it lists SDK providers only.
@@ -12,7 +13,7 @@ export function ProviderStrip() {
     <section className="py-20 px-4 bg-muted">
       <div className="max-w-6xl mx-auto">
         <h2 className="text-3xl md:text-4xl font-bold mb-4">
-          Signed test webhooks for 30+ providers
+          Signed test webhooks for {TEMPLATE_PROVIDER_COUNT} providers
         </h2>
         <p className="text-xl text-muted-foreground mb-10 max-w-2xl">
           Realistic sample payloads with valid signature headers. Test your verification code

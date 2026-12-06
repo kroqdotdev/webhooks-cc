@@ -14,7 +14,7 @@ const PATH = "/email-to-webhook";
 export const metadata = createPageMetadata({
   title: "Email to Webhook: Inbound Email Parsed to Signed JSON",
   description:
-    "Receive inbound email as a webhook. webhooks.cc parses every email to JSON (sender, subject, text, reply, HTML, codes, links, your own fields, SPF, DKIM and DMARC) and posts it to your URL, signed and retried for a day, or in Postmark, SendGrid, Mailgun or CloudMailin's shape.",
+    "Receive inbound email as a webhook: each email parsed to JSON (sender, subject, codes, links, SPF, DKIM, DMARC) and posted to your URL, signed and retried.",
   path: PATH,
   keywords: [
     "email to webhook",
@@ -163,7 +163,7 @@ const FAQ_ITEMS: FAQItem[] = [
   {
     question: "Can I forward to localhost?",
     answer:
-      "Not as a destination: its URL must be https on a public host name, and IP addresses, localhost and private networks are refused. For local work, run whk tunnel with your port: the CLI posts every email the endpoint receives to your machine as the same JSON, or in a mail provider's shape with --email-format.",
+      "Not as a destination: its URL must be https on a public host name, and IP addresses, localhost and private networks are refused. For local work, run whk tunnel <port> --endpoint <slug>: the CLI posts every email that endpoint receives to your machine as the same JSON, or in a mail provider's shape with --email-format.",
   },
 ];
 

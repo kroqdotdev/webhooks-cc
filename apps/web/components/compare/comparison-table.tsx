@@ -34,21 +34,30 @@ export function ComparisonTable({
   tools,
   rows,
   dense = false,
+  firstColumn = "Feature",
+  minWidth,
   className,
 }: {
   tools: readonly ComparisonTool[];
   rows: readonly (readonly string[])[];
   dense?: boolean;
+  /** The heading over the row names: "Feature" unless the rows are something else (tools). */
+  firstColumn?: string;
+  /**
+   * A width the table keeps on a phone, scrolling sideways inside its box,
+   * for tables whose cells hold sentences rather than short answers.
+   */
+  minWidth?: string;
   className?: string;
 }) {
   const last = rows.length - 1;
   return (
     <CodeBox className={cn("overflow-x-auto", className)}>
-      <table className="w-full text-sm border-separate border-spacing-0">
+      <table className={cn("w-full text-sm border-separate border-spacing-0", minWidth)}>
         <thead>
           <tr>
             <th scope="col" className="text-left py-2.5 pr-3 font-bold border-b">
-              Feature
+              {firstColumn}
             </th>
             {tools.map((tool) => (
               <th

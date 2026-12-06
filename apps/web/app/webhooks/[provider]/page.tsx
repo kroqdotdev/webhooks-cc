@@ -3,7 +3,16 @@ import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { ArrowRight, Check, ShieldCheck } from "lucide-react";
 import { createPageMetadata } from "@/lib/seo";
-import { JsonLd, breadcrumbSchema, faqSchema, howToSchema, type FAQItem } from "@/lib/schemas";
+import {
+  JsonLd,
+  breadcrumbSchema,
+  faqSchema,
+  howToSchema,
+  webPageSchema,
+  type FAQItem,
+} from "@/lib/schemas";
+import { UpdatedDate } from "@/components/content/updated-date";
+import { CodeSample } from "@/components/content/code-sample";
 import { FAQAccordion } from "@/components/landing/faq-accordion";
 import { StartFreeCTA } from "@/components/landing/start-free-cta";
 import { PricingCTA } from "@/components/landing/pricing-cta";
@@ -45,6 +54,14 @@ const COMPARISON_BY_PROVIDER: Partial<Record<string, { href: string; label: stri
   "standard-webhooks": { href: "/compare/svix", label: "webhooks.cc vs Svix" },
 };
 
+/**
+ * "Stripe webhooks", but "Standard Webhooks" for a provider whose name
+ * already ends in the word.
+ */
+function webhooksOf(label: string, capital = false): string {
+  return /webhooks$/i.test(label) ? label : `${label} ${capital ? "Webhooks" : "webhooks"}`;
+}
+
 export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
   const { provider } = await params;
   const page = getWebhookProviderPage(provider);
@@ -56,13 +73,13 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
     title:
       page.seo?.title ??
       (page.inSdk
-        ? `${page.label} Webhooks: Free Tester, Signatures & Samples`
-        : `${page.label} Webhooks: Free Tester & Live Inspector`),
+        ? `${webhooksOf(page.label, true)}: Free Tester, Signatures & Samples`
+        : `${webhooksOf(page.label, true)}: Free Tester & Live Inspector`),
     description:
       page.seo?.description ??
       (page.inSdk
-        ? `Capture and inspect ${page.label} webhooks on a free endpoint, send signed sample payloads, and verify ${page.signatureHeader ?? "signature"} headers. No account required to start.`
-        : `Capture and inspect ${page.label} webhooks on a free endpoint, see every header and payload live, replay deliveries, and forward them to localhost. No account required to start.`),
+        ? `Capture and inspect ${webhooksOf(page.label)} on a free endpoint, send signed sample payloads, and verify ${page.signatureHeader ?? "signature"} headers. No account required to start.`
+        : `Capture and inspect ${webhooksOf(page.label)} on a free endpoint, see every header and payload live, replay deliveries, and forward them to localhost. No account required to start.`),
     path: `/webhooks/${page.slug}`,
     keywords: [
       `test ${page.label.toLowerCase()} webhooks`,
@@ -80,8 +97,8 @@ function buildFaq(page: WebhookProviderPage): FAQItem[] {
   const items: FAQItem[] = [
     ...(page.seo?.faq ?? []),
     {
-      question: `How do I test ${page.label} webhooks without deploying anything?`,
-      answer: `Create a free endpoint on webhooks.cc (sign in with GitHub, Google, or email, or use a guest endpoint without an account), then configure it as your webhook URL: ${page.configHint}. Every delivery shows up live in the dashboard with full headers, body, and query parameters. To hit a local server, run whk tunnel <port> and the CLI forwards each webhook to localhost.`,
+      question: `How do I test ${webhooksOf(page.label)} without deploying anything?`,
+      answer: `Create a free endpoint on webhooks.cc (sign in with GitHub, Google, or email, or use a guest endpoint without an account), then configure it as your webhook URL: ${page.configHint}. Every delivery shows up live in the dashboard with full headers, body, and query parameters. To hit a local server, run whk tunnel <port> --endpoint <slug> with that endpoint's slug and the CLI forwards each webhook to localhost (without --endpoint it makes a new endpoint).`,
     },
     page.inSdk
       ? {
@@ -93,7 +110,7 @@ function buildFaq(page: WebhookProviderPage): FAQItem[] {
         }
       : {
           question: `Can I replay ${indefiniteArticle(page.label)} ${page.label} webhook against my local server?`,
-          answer: `Yes. Capture one real delivery from ${page.label}, then replay it to any URL from the dashboard, or run whk tunnel <port> to forward live deliveries to localhost. webhooks.cc has no built-in ${page.label} sample templates, but the Send button posts any payload and headers you paste in.`,
+          answer: `Yes. Capture one real delivery from ${page.label}, then replay it to any URL from the dashboard, or run whk tunnel <port> --endpoint <slug> to forward live deliveries to that endpoint to localhost. webhooks.cc has no built-in ${page.label} sample templates, but the Send button posts any payload and headers you paste in.`,
         },
   ];
 
@@ -103,7 +120,7 @@ function buildFaq(page: WebhookProviderPage): FAQItem[] {
     // delivery carries the header when the provider makes it opt-in.
     const scheme = page.signatureAlgorithmLabel ? ` (${page.signatureAlgorithmLabel})` : "";
     items.push({
-      question: `How do I verify ${page.label} webhooks?`,
+      question: `How do I verify ${webhooksOf(page.label)}?`,
       answer: `${page.label} ${page.signatureOptional ? "can authenticate deliveries" : "authenticates each delivery"} with the ${page.signatureHeader} header${scheme}. ${page.signatureNote ? `${page.signatureNote} ` : ""}Capture a real delivery on webhooks.cc to inspect the exact header value, then implement the check in your handler.`,
     });
   } else if (page.signatureHeader) {
@@ -115,7 +132,7 @@ function buildFaq(page: WebhookProviderPage): FAQItem[] {
 
   items.push({
     question: page.seo?.tool
-      ? `Is capturing ${page.label} webhooks free?`
+      ? `Is capturing ${webhooksOf(page.label)} free?`
       : `Is the ${page.label} webhook tester free?`,
     answer: `Yes. A free account gets you persistent endpoints, 50 requests per day, 7-day retention, and full CLI, SDK, and MCP access, with no credit card. You can also try a guest endpoint without an account: up to 25 requests for 12 hours.`,
   });
@@ -155,7 +172,7 @@ export default async function ProviderWebhookPage({ params }: PageProps) {
     },
     {
       name: "Forward to localhost or assert in CI",
-      text: "Run whk tunnel <port> to forward webhooks to a local server, or use the TypeScript, Python or Go SDK to wait for and assert on deliveries in tests.",
+      text: "Run whk tunnel <port> --endpoint <slug> to forward that endpoint's webhooks to a local server, or use the TypeScript, Python or Go SDK to wait for and assert on deliveries in tests.",
     },
   ];
 
@@ -165,14 +182,22 @@ export default async function ProviderWebhookPage({ params }: PageProps) {
         data={breadcrumbSchema([
           { name: "Home", path: "/" },
           { name: "Webhook Providers", path: "/webhooks" },
-          { name: `${page.label} Webhooks`, path: `/webhooks/${page.slug}` },
+          { name: webhooksOf(page.label, true), path: `/webhooks/${page.slug}` },
         ])}
       />
       <JsonLd data={faqSchema(faqItems)} />
       <JsonLd
+        data={webPageSchema({
+          path: `/webhooks/${page.slug}`,
+          name: page.seo?.h1 ?? `Test ${webhooksOf(page.label)}`,
+          dateModified: page.lastModified,
+          type: "TechArticle",
+        })}
+      />
+      <JsonLd
         data={howToSchema({
-          name: `How to test ${page.label} webhooks`,
-          description: `Capture, inspect, and test ${page.label} webhooks with a free endpoint on webhooks.cc.`,
+          name: `How to test ${webhooksOf(page.label)}`,
+          description: `Capture, inspect, and test ${webhooksOf(page.label)} with a free endpoint on webhooks.cc.`,
           steps: howToSteps,
           totalTime: "PT2M",
         })}
@@ -195,9 +220,10 @@ export default async function ProviderWebhookPage({ params }: PageProps) {
               </span>
             )}
             <h1 className="text-4xl md:text-5xl font-bold tracking-tight">
-              {page.seo?.h1 ?? `Test ${page.label} webhooks`}
+              {page.seo?.h1 ?? `Test ${webhooksOf(page.label)}`}
             </h1>
           </div>
+          <UpdatedDate date={page.lastModified} className="-mt-2 mb-4" />
           <p className="text-xl text-muted-foreground mb-6">
             {page.blurb} Capture them on a free webhooks.cc endpoint to see exactly what{" "}
             {page.label} sends
@@ -222,7 +248,7 @@ export default async function ProviderWebhookPage({ params }: PageProps) {
               does it from your browser.
             </p>
           )}
-          <StartFreeCTA goCta="get a guest URL without an account" />
+          <StartFreeCTA goCta="try the webhook tester without an account" />
           <p className="text-sm text-muted-foreground mt-4">
             Prefer a walkthrough? Read the{" "}
             <Link
@@ -277,14 +303,19 @@ export default async function ProviderWebhookPage({ params }: PageProps) {
               </table>
             </Card>
             <p className="text-sm text-muted-foreground mt-3">
-              Source:{" "}
-              <a
-                href={reference.source.href}
-                className="text-primary font-bold hover:underline"
-                rel="noopener"
-              >
-                {reference.source.label}
-              </a>
+              {reference.alsoSources?.length ? "Sources" : "Source"}:{" "}
+              {[reference.source, ...(reference.alsoSources ?? [])].map((source, i) => (
+                <span key={source.href}>
+                  {i > 0 && ", "}
+                  <a
+                    href={source.href}
+                    className="text-primary font-bold hover:underline"
+                    rel="noopener"
+                  >
+                    {source.label}
+                  </a>
+                </span>
+              ))}
               .
             </p>
           </section>
@@ -292,7 +323,9 @@ export default async function ProviderWebhookPage({ params }: PageProps) {
 
         {/* How it works */}
         <section className="mb-12">
-          <h2 className="text-2xl md:text-3xl font-bold mb-6">How to test {page.label} webhooks</h2>
+          <h2 className="text-2xl md:text-3xl font-bold mb-6">
+            How to test {webhooksOf(page.label)}
+          </h2>
           <ol className="space-y-4">
             {howToSteps.map((step, i) => (
               <li key={step.name} className="flex gap-4">
@@ -371,6 +404,23 @@ export default async function ProviderWebhookPage({ params }: PageProps) {
               </Link>
               , which has the {page.label} scheme built in and runs in your browser.
             </p>
+          )}
+          {page.seo?.verifySnippet && (
+            <div className="mt-6">
+              <p className="text-sm text-muted-foreground mb-3">{page.seo.verifySnippet.intro}</p>
+              <CodeSample code={page.seo.verifySnippet.code} language="typescript" />
+              <p className="text-sm text-muted-foreground mt-3">
+                Source:{" "}
+                <a
+                  href={page.seo.verifySnippet.source.href}
+                  rel="noopener"
+                  className="text-primary font-bold hover:underline"
+                >
+                  {page.seo.verifySnippet.source.label}
+                </a>
+                .
+              </p>
+            </div>
           )}
           <p className="text-sm text-muted-foreground mt-3">
             New to signature verification? Read the{" "}
@@ -506,7 +556,7 @@ export default async function ProviderWebhookPage({ params }: PageProps) {
                 render={<Link href={`/webhooks/${p.slug}`} />}
               >
                 <h3 className="font-bold group-hover:text-primary transition-colors">
-                  {p.label} webhooks
+                  {webhooksOf(p.label)}
                 </h3>
                 <p className="text-xs text-muted-foreground mt-1">{p.category}</p>
               </Card>
@@ -534,7 +584,7 @@ export default async function ProviderWebhookPage({ params }: PageProps) {
           <p className="text-sm opacity-80 mt-6">
             No credit card &middot; or{" "}
             <Link href="/" className="font-bold underline hover:no-underline">
-              try without an account
+              try the webhook tester without an account
             </Link>
           </p>
         </Card>

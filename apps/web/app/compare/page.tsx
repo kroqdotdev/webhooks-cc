@@ -4,6 +4,8 @@ import { JsonLd, breadcrumbSchema, faqSchema, type FAQItem } from "@/lib/schemas
 import { FAQAccordion } from "@/components/landing/faq-accordion";
 import { ComparisonTable } from "@/components/compare/comparison-table";
 import { Card } from "@/components/ui/card";
+import { TEMPLATE_PROVIDER_COUNT } from "@/lib/provider-count";
+import { CompareUpdated } from "@/components/compare/compare-updated";
 import { COMPARE_PAIRS, comparePairName } from "@/lib/compare-pairs";
 
 export const metadata = createPageMetadata({
@@ -16,7 +18,6 @@ export const metadata = createPageMetadata({
     "webhook testing alternatives",
     "webhook.site alternative",
     "ngrok alternative",
-    "ngrok vs hookdeck",
     "svix alternative",
     "stripe cli alternative",
     "requestbin alternative",
@@ -40,7 +41,7 @@ const COMPARISONS = [
     href: "/compare/webhook-site",
     title: "webhooks.cc vs Webhook.site",
     summary:
-      "Both capture webhooks and email. webhooks.cc adds SDKs for CI assertions in TypeScript, Python and Go, MCP for AI agents, forwarding to up to 10 destinations with retries, email parsing, and every Pro feature on the free plan.",
+      "Both capture webhooks and email. webhooks.cc adds SDKs for CI assertions in TypeScript, Python and Go, MCP for AI agents, forwarding to up to 10 destinations with retries, email parsing, and Pro's webhook and email features on the free plan.",
   },
   {
     href: "/compare/ngrok",
@@ -57,20 +58,18 @@ const COMPARISONS = [
   {
     href: "/compare/svix",
     title: "webhooks.cc vs Svix",
-    summary:
-      "Svix is production webhook infrastructure (outbound delivery, Svix Ingest, and Svix Play). webhooks.cc tests inbound webhooks and emails across 32+ signed providers with SDK assertions and MCP.",
+    summary: `Svix is production webhook infrastructure (outbound delivery, Svix Ingest, and Svix Play). webhooks.cc tests inbound webhooks and emails across ${TEMPLATE_PROVIDER_COUNT} signed providers with SDK assertions and MCP.`,
   },
   {
     href: "/compare/stripe-cli",
     title: "webhooks.cc vs Stripe CLI",
-    summary:
-      "Stripe CLI forwards Stripe events to localhost. webhooks.cc brings that CLI tunnel workflow, persistent history, and CI SDK signing to 32+ webhook providers and inbound email.",
+    summary: `Stripe CLI forwards Stripe events to localhost. webhooks.cc brings that CLI tunnel workflow, persistent history, and CI SDK signing to ${TEMPLATE_PROVIDER_COUNT} webhook providers and inbound email.`,
   },
   {
     href: "/compare/requestbin",
     title: "webhooks.cc vs RequestBin (Pipedream)",
     summary:
-      "RequestBin became part of Pipedream Workflows, which takes no new signups and shuts down on March 31, 2027. webhooks.cc stays focused on webhook and email testing, and sends what arrives to Slack, Discord, Google Sheets, Zapier or Make without workflow code.",
+      "requestbin.com now redirects to Pipedream, whose Workflows platform takes no new signups and shuts down on March 31, 2027. webhooks.cc stays focused on webhook and email testing, and sends what arrives to Slack, Discord, Google Sheets, Zapier or Make without workflow code.",
   },
   {
     href: "/compare/beeceptor",
@@ -103,7 +102,7 @@ const TUNNEL_COMPARISONS = [
     href: "/compare/pinggy",
     title: "webhooks.cc vs Pinggy",
     summary:
-      "Pinggy opens HTTP, TCP and UDP tunnels from one ssh command, from $3 a month for a persistent address. webhooks.cc stores, replays and tests the webhooks, and its Pro plan keeps 3 share names.",
+      "Pinggy opens HTTP, TCP and TLS tunnels from one ssh command, and UDP ones with its CLI, from $3 a month for a persistent address. webhooks.cc stores, replays and tests the webhooks, and its Pro plan keeps 3 share names.",
   },
 ] as const;
 
@@ -182,6 +181,27 @@ const EMAIL_COMPARISONS = [
     summary:
       "MailSlurp is an email and SMS API whose inboxes send as well as receive. webhooks.cc only receives, on one endpoint that also catches webhooks, with 100,000 emails or webhooks a month for $8.",
   },
+  {
+    href: "/compare/ai-agent-email-inboxes",
+    title: "Email inboxes for AI agents",
+    summary:
+      "webhooks.cc, AgentMail, Mailtrap Agent Inbox, MailSlurp and receiver.email through their MCP servers: which ones send, which pick out codes and links, and what each costs.",
+  },
+] as const;
+
+const AGENT_COMPARISONS = [
+  {
+    href: "/compare/webhook-mcp-servers",
+    title: "Webhook MCP servers compared",
+    summary:
+      "The MCP servers that let an AI agent receive and test webhooks: webhooks.cc, Hooklistener, the community Webhook.site server, requestbin.net and Webhook Relay. Where each runs, whether it needs an account, and what it catches.",
+  },
+  {
+    href: "/compare/ai-agent-email-inboxes",
+    title: "Email inboxes for AI agents",
+    summary:
+      "Inboxes an agent can use over MCP, for testing your app's email or for an inbox of its own.",
+  },
 ] as const;
 
 const TOOLS = [
@@ -209,7 +229,7 @@ const MATRIX: readonly (readonly [string, ...string[]])[] = [
     "Event log",
     "Local inspector while running",
     "Svix Play / Cloud logs",
-    "In Stripe Dashboard only",
+    "In Stripe Workbench only",
     "Browser only",
     "No",
   ],
@@ -234,7 +254,7 @@ const MATRIX: readonly (readonly [string, ...string[]])[] = [
     "Yes, rule-based",
     "No",
     "No",
-    "Static in Play",
+    "Forced codes in Play",
     "No",
     "No",
     "No",
@@ -271,9 +291,9 @@ const MATRIX: readonly (readonly [string, ...string[]])[] = [
     "No",
     "App integrations only",
     "Mock rules and history",
-    "Gateway operations",
+    "Gateway and Outpost operations",
     "Account operations",
-    "App Portal, for end users",
+    "Dashboard and App Portal",
     "Stripe API ops",
     "No",
     "No",
@@ -312,7 +332,7 @@ const MATRIX: readonly (readonly [string, ...string[]])[] = [
     "Team $25/mo",
     "Team from $39/mo",
     "$20/mo incl. 3 seats",
-    "Cloud plans, from $20/mo",
+    "Unlimited members, every plan",
     "Via Stripe account",
     "None",
     "None",
@@ -353,7 +373,7 @@ const EMAIL_MATRIX: readonly (readonly [string, ...string[]])[] = [
     "JavaScript, Python, Java, C#, PHP, Ruby, Go and more",
   ],
   ["CLI", "Yes", "Yes", "Not documented", "No maintained CLI"],
-  ["MCP server", "Remote (OAuth) or local", "Local", "Core and up", "Hosted"],
+  ["MCP server", "Remote (OAuth) or local", "Local", "Core and up (Personal on request)", "Hosted"],
   [
     "Webhook when an email arrives",
     "Yes, with retries",
@@ -376,7 +396,7 @@ const FAQ_ITEMS: FAQItem[] = [
   {
     question: "Which email testing tools have a free plan?",
     answer:
-      "webhooks.cc takes 50 emails a day on its free plan, with real addresses, the SDKs, the CLI and the MCP server included. Mailtrap's free Email Sandbox takes 50 test emails a month in one sandbox, and MailSlurp's free plan receives 250 emails a month in temporary inboxes. Mailosaur has a 14-day trial and no free plan. Figures from each tool's pricing page in November 2026.",
+      "webhooks.cc takes 50 emails a day on its free plan, with real addresses, the SDKs, the CLI and the MCP server included. Mailtrap's free Email Sandbox takes 50 test emails a month in one sandbox, and MailSlurp's free plan receives 250 emails a month in temporary inboxes. Mailosaur has a 14-day trial and no free plan. Figures from each tool's pricing page in December 2026.",
   },
   {
     question: "Which webhook testing tools also capture email?",
@@ -387,12 +407,12 @@ const FAQ_ITEMS: FAQItem[] = [
     question:
       "What are the best alternatives to Webhook.site for capturing and inspecting webhook payloads?",
     answer:
-      "webhooks.cc works the same way (an instant URL and a live page of every request, and an email address for each account endpoint) and adds SDKs for assertions in CI in TypeScript, Python and Go, forwarding to up to 10 destinations, email parsing and an MCP server, with every Pro feature on the free plan. Beeceptor suits API mocking and Hookdeck is production delivery infrastructure. RequestBin's home, Pipedream Workflows, takes no new signups and shuts down in March 2027.",
+      "webhooks.cc works the same way (an instant URL and a live page of every request, and an email address for each account endpoint) and adds SDKs for assertions in CI in TypeScript, Python and Go, forwarding to up to 10 destinations, email parsing and an MCP server, with Pro's webhook and email features on the free plan. Beeceptor suits API mocking and Hookdeck is production delivery infrastructure. RequestBin's home, Pipedream Workflows, takes no new signups and shuts down in March 2027.",
   },
   {
     question: "Which webhook tools have a CLI tunnel to localhost and a free tier?",
     answer:
-      "webhooks.cc (whk tunnel, free plan with 50 requests a day and every Pro feature), Webhook.site (whcli forward), Beeceptor (beeceptor-cli, with tunnels that end with the session on its free plan), Hookdeck (hookdeck listen, free for one user), ngrok (free tier), Cloudflare Tunnel (Quick Tunnels, no account), Pinggy (free tunnels of 60 minutes), Stripe CLI (stripe listen, for Stripe events only), and the free, open-source Smee.io and LocalTunnel. Only webhooks.cc and Hookdeck also keep a stored cross-provider history of what arrived.",
+      "webhooks.cc (whk tunnel, free plan with 50 requests a day and every Pro feature except buying extra requests, reserved preview names and passwords on previews), Webhook.site (whcli forward), Beeceptor (beeceptor-cli, with tunnels that end with the session on its free plan), Hookdeck (hookdeck listen, free for one user), ngrok (free tier), Cloudflare Tunnel (Quick Tunnels, no account), Pinggy (free tunnels of 60 minutes), Stripe CLI (stripe listen, for Stripe events only), and the free, open-source Smee.io and LocalTunnel. Only webhooks.cc and Hookdeck also keep a stored cross-provider history of what arrived.",
   },
   {
     question: "What should I compare when choosing a paid webhook testing tool?",
@@ -422,7 +442,7 @@ export default function CompareIndexPage() {
       />
       <JsonLd data={faqSchema(FAQ_ITEMS)} />
       <div className="max-w-4xl mx-auto">
-        <p className="text-xs font-bold text-muted-foreground mb-3">Updated November 2026</p>
+        <CompareUpdated path="/compare" name="Webhook testing tools compared" />
         <h1 className="text-4xl md:text-5xl font-bold mb-4">Webhook testing tools compared</h1>
         <p className="text-lg text-muted-foreground mb-10">
           Honest, developer-focused comparisons against popular webhook testing alternatives, and
@@ -442,9 +462,9 @@ export default function CompareIndexPage() {
         <h2 className="text-2xl font-bold mb-4">Feature checklist</h2>
         <ComparisonTable tools={TOOLS} rows={MATRIX} dense className="mb-3" />
         <p className="text-sm text-muted-foreground mb-10">
-          Other tools as listed on their own sites when we compared in November 2026; check pricing
-          before you buy. RequestBin lives on Pipedream Workflows, which takes no new signups and
-          shuts down on March 31, 2027. Sharing with a team?{" "}
+          Other tools as listed on their own sites when we compared in December 2026; check pricing
+          before you buy. requestbin.com redirects to Pipedream, whose Workflows platform takes no
+          new signups and shuts down on March 31, 2027. Sharing with a team?{" "}
           <Link href="/for-teams" className="text-primary font-bold hover:underline">
             Webhook testing for teams
           </Link>
@@ -479,7 +499,7 @@ export default function CompareIndexPage() {
         </p>
         <ComparisonTable tools={TUNNEL_TOOLS} rows={TUNNEL_MATRIX} dense className="mb-3" />
         <p className="text-sm text-muted-foreground mb-6">
-          Other tools as listed on their own sites when we compared in November 2026; &quot;not
+          Other tools as listed on their own sites when we compared in December 2026; &quot;not
           documented&quot; means we did not find it there.
         </p>
         <div className="space-y-4">
@@ -508,11 +528,31 @@ export default function CompareIndexPage() {
         </p>
         <ComparisonTable tools={EMAIL_TOOLS} rows={EMAIL_MATRIX} dense className="mb-3" />
         <p className="text-sm text-muted-foreground mb-6">
-          Other tools as listed on their own sites when we compared in November 2026; &quot;not
+          Other tools as listed on their own sites when we compared in December 2026; &quot;not
           documented&quot; means we did not find it there.
         </p>
         <div className="space-y-4">
           {EMAIL_COMPARISONS.map((item) => (
+            <Card
+              key={item.href}
+              className="block transition-colors hover:bg-muted"
+              render={<Link href={item.href} />}
+            >
+              <h3 className="text-xl font-bold mb-2">{item.title}</h3>
+              <p className="text-muted-foreground">{item.summary}</p>
+            </Card>
+          ))}
+        </div>
+
+        <h2 id="ai-agents" className="text-2xl font-bold mt-12 mb-4 scroll-mt-24">
+          For AI agents
+        </h2>
+        <p className="text-muted-foreground mb-4">
+          Coding agents receive webhooks and read test email through MCP servers. These pages
+          compare the servers and inboxes they can use, webhooks.cc&apos;s among them.
+        </p>
+        <div className="space-y-4">
+          {AGENT_COMPARISONS.map((item) => (
             <Card
               key={item.href}
               className="block transition-colors hover:bg-muted"

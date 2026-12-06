@@ -3,7 +3,8 @@ import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { ArrowRight } from "lucide-react";
 import { createPageMetadata } from "@/lib/seo";
-import { JsonLd, breadcrumbSchema, faqSchema } from "@/lib/schemas";
+import { JsonLd, breadcrumbSchema, faqSchema, webPageSchema } from "@/lib/schemas";
+import { UpdatedDate } from "@/components/content/updated-date";
 import { FAQAccordion } from "@/components/landing/faq-accordion";
 import { StartFreeCTA } from "@/components/landing/start-free-cta";
 import { PricingCTA } from "@/components/landing/pricing-cta";
@@ -76,6 +77,15 @@ export default async function ShareFrameworkPageRoute({ params }: PageProps) {
         ])}
       />
       <JsonLd data={faqSchema(page.faq)} />
+      <JsonLd
+        data={webPageSchema({
+          path: `/share/${page.slug}`,
+          name: page.h1,
+          description: page.description,
+          dateModified: page.updated,
+          type: "TechArticle",
+        })}
+      />
 
       <div className="max-w-4xl mx-auto">
         <div className="mb-12">
@@ -85,7 +95,8 @@ export default async function ShareFrameworkPageRoute({ params }: PageProps) {
             </Link>{" "}
             / {page.label}
           </p>
-          <h1 className="text-4xl md:text-5xl font-bold tracking-tight mb-6">{page.h1}</h1>
+          <h1 className="text-4xl md:text-5xl font-bold tracking-tight mb-3">{page.h1}</h1>
+          <UpdatedDate date={page.updated} className="mb-6" />
           <p className="text-xl text-muted-foreground mb-6">
             <InlineCode text={page.intro} />
           </p>

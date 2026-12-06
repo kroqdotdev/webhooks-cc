@@ -17,7 +17,7 @@ const COPY = {
   webhooks: {
     title: "Start testing webhooks",
     text: "Free account. 50 requests/day. CLI, SDK, and MCP included.",
-    other: { href: "/", label: "try without an account", event: "try_live" },
+    other: { href: "/", label: "try the webhook tester without an account", event: "try_live" },
   },
   mailhooks: {
     title: "Start turning email into data",

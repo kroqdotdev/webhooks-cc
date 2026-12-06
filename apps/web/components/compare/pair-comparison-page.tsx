@@ -1,12 +1,13 @@
 import Link from "next/link";
-import { createPageMetadata } from "@/lib/seo";
+import { COMPARE_UPDATED, createPageMetadata, longDate } from "@/lib/seo";
 import { JsonLd, breadcrumbSchema, faqSchema } from "@/lib/schemas";
 import { ComparisonCTA } from "@/components/compare/comparison-cta";
+import { CompareUpdated } from "@/components/compare/compare-updated";
 import { ComparisonTable } from "@/components/compare/comparison-table";
 import { Card } from "@/components/ui/card";
+import { TEMPLATE_PROVIDER_COUNT } from "@/lib/provider-count";
 import {
   COMPARE_PAIRS,
-  PAIR_FACTS_CHECKED,
   comparePairName,
   type ComparePair,
   type ComparePairTool,
@@ -70,9 +71,7 @@ export function PairComparisonPage({ pair }: { pair: ComparePair }) {
       <JsonLd data={faqSchema([...pair.faq])} />
 
       <article className="max-w-4xl mx-auto">
-        <p className="text-xs font-bold text-muted-foreground mb-3">
-          Comparison · Updated {PAIR_FACTS_CHECKED}
-        </p>
+        <CompareUpdated path={`/compare/${pair.slug}`} name={name} />
         <h1 className="text-4xl md:text-5xl font-bold mb-4">{name}</h1>
         <p className="text-lg text-muted-foreground mb-10">{pair.intro}</p>
 
@@ -91,8 +90,8 @@ export function PairComparisonPage({ pair }: { pair: ComparePair }) {
           className="mb-3"
         />
         <p className="text-sm text-muted-foreground mb-10">
-          {pair.sources}, in {PAIR_FACTS_CHECKED}; &quot;not documented&quot; means we did not find
-          it there. Check their pricing before you buy.
+          {pair.sources}, on {longDate(COMPARE_UPDATED)}; &quot;not documented&quot; means we did
+          not find it there. Check their pricing before you buy.
         </p>
 
         {/* When to pick which */}
@@ -102,11 +101,27 @@ export function PairComparisonPage({ pair }: { pair: ComparePair }) {
           <PickCard tool={pair.b} />
         </div>
 
+        {/* Using them together, for pairs people combine */}
+        {pair.together && (
+          <>
+            <h2 className="text-2xl font-bold mb-4">
+              Using {pair.a.name} and {pair.b.name} together
+            </h2>
+            <div className="space-y-4 text-muted-foreground mb-10">
+              {pair.together.map((paragraph) => (
+                <p key={paragraph}>{paragraph}</p>
+              ))}
+            </div>
+          </>
+        )}
+
         {/* Where webhooks.cc fits */}
         <h2 className="text-2xl font-bold mb-4">Where webhooks.cc fits</h2>
         <div className="space-y-4 text-muted-foreground mb-4">
           {pair.fit.map((paragraph) => (
-            <p key={paragraph}>{paragraph}</p>
+            <p key={paragraph}>
+              {paragraph.replaceAll("{providers}", String(TEMPLATE_PROVIDER_COUNT))}
+            </p>
           ))}
         </div>
         <p className="text-sm text-muted-foreground mb-10">

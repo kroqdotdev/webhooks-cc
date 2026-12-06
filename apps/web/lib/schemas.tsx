@@ -1,4 +1,5 @@
-import { DEFAULT_OG_IMAGE_PATH, SITE_URL } from "./seo";
+import { DEFAULT_OG_IMAGE_PATH, SITE_NAME, SITE_URL, isoDate } from "./seo";
+import { TEMPLATE_PROVIDER_COUNT } from "./provider-count";
 import type { BlogPostData } from "@/components/blog/blog-post-shell";
 
 // --- JsonLd component ---
@@ -23,9 +24,63 @@ export function organizationSchema() {
     name: "webhooks.cc",
     url: SITE_URL,
     logo: `${SITE_URL}/icon.png`,
-    sameAs: ["https://github.com/kroqdotdev/webhooks-cc"],
+    // Profiles that exist and name the project, so search engines and
+    // assistants tie the packages they meet in registries to the site.
+    sameAs: [
+      "https://github.com/kroqdotdev/webhooks-cc",
+      "https://github.com/kroqdotdev",
+      "https://www.npmjs.com/package/@webhooks-cc/sdk",
+      "https://www.npmjs.com/package/@webhooks-cc/mcp",
+      "https://pypi.org/project/webhooks-cc/",
+      "https://pypi.org/project/pytest-webhooks-cc/",
+      "https://pkg.go.dev/webhooks.cc/go",
+      "https://glama.ai/mcp/servers/kroqdotdev/webhooks-cc",
+      "https://mailhooks.cc",
+    ],
     description:
       "Webhook and email testing tools for developers. Capture, inspect, forward, and test webhooks and email with a dashboard, CLI, SDKs for TypeScript, Python and Go, and an MCP server for AI agents.",
+  };
+}
+
+// --- WebSite ---
+
+/** The site itself, on the home page only: Google takes the site name in results from it. */
+export function websiteSchema() {
+  return {
+    "@context": "https://schema.org",
+    "@type": "WebSite",
+    name: SITE_NAME,
+    alternateName: ["Webhooks.cc", "webhooks cc"],
+    url: SITE_URL,
+  };
+}
+
+// --- WebPage / TechArticle ---
+
+/**
+ * A page with the date its content last changed or its facts were last
+ * checked, as dateModified. Pass only an honest date: the one the page also
+ * prints. TechArticle suits guides and references; WebPage the rest.
+ */
+export function webPageSchema(params: {
+  path: string;
+  name: string;
+  description?: string;
+  dateModified: Date | string;
+  type?: "WebPage" | "TechArticle";
+}) {
+  const url = params.path === "/" ? SITE_URL : `${SITE_URL}${params.path}`;
+  return {
+    "@context": "https://schema.org",
+    "@type": params.type ?? "WebPage",
+    ...(params.type === "TechArticle" ? { headline: params.name } : { name: params.name }),
+    ...(params.description && { description: params.description }),
+    url,
+    mainEntityOfPage: url,
+    dateModified: isoDate(params.dateModified),
+    inLanguage: "en-US",
+    isPartOf: { "@type": "WebSite", name: SITE_NAME, url: SITE_URL },
+    publisher: { "@type": "Organization", name: SITE_NAME, url: SITE_URL },
   };
 }
 
@@ -46,7 +101,7 @@ export function softwareApplicationSchema() {
       "Webhook capture and inspection",
       "Email capture at an address per endpoint",
       "Mock responses with rules and placeholders",
-      "Signed test webhooks for 34 providers",
+      `Signed test webhooks for ${TEMPLATE_PROVIDER_COUNT} providers`,
       "Signature verification",
       "CLI tunneling to localhost",
       "Forwarding to up to 10 destinations per endpoint",

@@ -1,7 +1,7 @@
-import { revalidatePath } from "next/cache";
 import { after } from "next/server";
 import { createBlogPostSchema } from "@/lib/blog-api-schema";
 import { verifyBlogSecret } from "@/lib/blog-api-auth";
+import { revalidateBlogPost } from "@/lib/blog-revalidate";
 import {
   createBlogPost,
   listAllBlogPosts,
@@ -35,9 +35,7 @@ export async function POST(request: Request) {
   try {
     const result = await createBlogPost(parsed.data);
     after(() => {
-      revalidatePath("/blog", "page");
-      // The share image may hold a 404 cached from before the post existed.
-      revalidatePath(`/blog/${parsed.data.slug}/opengraph-image`);
+      revalidateBlogPost(parsed.data.slug);
     });
     return Response.json(result, { status: 201 });
   } catch (error) {

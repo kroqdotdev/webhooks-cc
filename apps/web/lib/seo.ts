@@ -10,6 +10,26 @@ export const DEFAULT_PAGE_DESCRIPTION =
   "Capture and inspect webhooks and email in real time. Forward to localhost with the CLI, test in CI with the TypeScript, Python and Go SDKs, and automate workflows with the MCP server.";
 export const DEFAULT_OG_IMAGE_PATH = "/og-image.jpg";
 
+/**
+ * A date as YYYY-MM-DD, for dateModified and <time dateTime>. Accepts a Date
+ * or a string such as "2026-12-04" (the `updated` fields in the page data).
+ */
+export function isoDate(date: Date | string): string {
+  return (typeof date === "string" ? new Date(`${date.slice(0, 10)}T00:00:00Z`) : date)
+    .toISOString()
+    .slice(0, 10);
+}
+
+/** A date as people read it on a page: "4 December 2026". */
+export function longDate(date: Date | string): string {
+  return new Date(`${isoDate(date)}T00:00:00Z`).toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+}
+
 export const LAST_CONTENT_UPDATE = new Date("2026-07-05T00:00:00.000Z");
 
 // Privacy policy, terms, and the subprocessor list usually change together.
@@ -20,19 +40,16 @@ const PRIVACY_UPDATED = new Date("2026-11-10T00:00:00.000Z");
 // The staleness pass over the marketing pages: Python and Go SDKs, destinations,
 // stored attachments, mailhooks.cc links, Devin Desktop in the MCP setup.
 const MARKETING_PASS_UPDATED = new Date("2026-11-03T00:00:00.000Z");
-// Compare pages and their checklist, rechecked against each tool's own site.
-const COMPARE_UPDATED = new Date("2026-11-03T00:00:00.000Z");
-// The tunnel comparisons (ngrok, LocalTunnel, Cloudflare Tunnel, Pinggy), the
-// "X vs Y" pair pages in lib/compare-pairs.ts, and the pages that link to
-// them: every other tool's facts read on its own site on 2026-11-12.
-const TUNNEL_COMPARE_UPDATED = new Date("2026-11-12T00:00:00.000Z");
-// Titles and headings rewritten for the searches they get without clicks
-// (Search Console, 2026-12-02): smee.io, requestbin, webhook site. /compare/smee
-// (what smee.io is and how to use it, with gh webhook forward) was 2026-11-10.
-const SEARCH_INTENT_PASS_UPDATED = new Date("2026-12-02T00:00:00.000Z");
-// The mail comparisons (Mailtrap, Mailosaur, MailSlurp), the compare index's
-// email checklist, and the rewrite of /email-testing that links to them.
-const EMAIL_TESTING_UPDATED = new Date("2026-11-10T00:00:00.000Z");
+// The home page's guides and tools links and its webhook tester copy.
+const HOME_UPDATED = new Date("2026-12-04T00:00:00.000Z");
+// Every compare page (the single-tool pages, the "X vs Y" pairs in
+// lib/compare-pairs.ts and the index): each vendor fact rechecked on the
+// vendor's own site, and the headings, tables and dates reworked, on
+// 2026-12-04. The pages print this date and send it as dateModified
+// (components/compare/compare-updated.tsx), so move it only after a recheck.
+export const COMPARE_UPDATED = new Date("2026-12-04T00:00:00.000Z");
+// The rewrite of /email-testing that links to the mail comparisons.
+const EMAIL_TESTING_UPDATED = new Date("2026-12-04T00:00:00.000Z");
 // /pricing, its own page since it stopped redirecting to the landing page.
 const PRICING_PAGE_UPDATED = new Date("2026-11-10T00:00:00.000Z");
 
@@ -44,7 +61,7 @@ export interface SitemapPageDefinition {
 }
 
 export const PUBLIC_SITEMAP_PAGES: readonly SitemapPageDefinition[] = [
-  { path: "/", changeFrequency: "weekly", priority: 1, lastModified: MARKETING_PASS_UPDATED },
+  { path: "/", changeFrequency: "weekly", priority: 1, lastModified: HOME_UPDATED },
   // /go permanently redirects to / (the landing page is the guest dashboard now)
   // Individual /webhooks/[provider] pages are appended in app/sitemap.xml/route.ts
   { path: "/webhooks", changeFrequency: "monthly", priority: 0.8 },
@@ -80,19 +97,19 @@ export const PUBLIC_SITEMAP_PAGES: readonly SitemapPageDefinition[] = [
     path: "/compare",
     changeFrequency: "monthly",
     priority: 0.7,
-    lastModified: TUNNEL_COMPARE_UPDATED,
+    lastModified: COMPARE_UPDATED,
   },
   {
     path: "/compare/webhook-site",
     changeFrequency: "monthly",
     priority: 0.6,
-    lastModified: SEARCH_INTENT_PASS_UPDATED,
+    lastModified: COMPARE_UPDATED,
   },
   {
     path: "/compare/ngrok",
     changeFrequency: "monthly",
     priority: 0.6,
-    lastModified: TUNNEL_COMPARE_UPDATED,
+    lastModified: COMPARE_UPDATED,
   },
   {
     path: "/compare/beeceptor",
@@ -104,13 +121,13 @@ export const PUBLIC_SITEMAP_PAGES: readonly SitemapPageDefinition[] = [
     path: "/compare/requestbin",
     changeFrequency: "monthly",
     priority: 0.6,
-    lastModified: SEARCH_INTENT_PASS_UPDATED,
+    lastModified: COMPARE_UPDATED,
   },
   {
     path: "/compare/hookdeck",
     changeFrequency: "monthly",
     priority: 0.6,
-    lastModified: TUNNEL_COMPARE_UPDATED,
+    lastModified: COMPARE_UPDATED,
   },
   {
     path: "/compare/svix",
@@ -128,43 +145,56 @@ export const PUBLIC_SITEMAP_PAGES: readonly SitemapPageDefinition[] = [
     path: "/compare/smee",
     changeFrequency: "monthly",
     priority: 0.6,
-    lastModified: SEARCH_INTENT_PASS_UPDATED,
+    lastModified: COMPARE_UPDATED,
   },
   {
     path: "/compare/localtunnel",
     changeFrequency: "monthly",
     priority: 0.6,
-    lastModified: TUNNEL_COMPARE_UPDATED,
+    lastModified: COMPARE_UPDATED,
   },
   {
     path: "/compare/cloudflare-tunnel",
     changeFrequency: "monthly",
     priority: 0.6,
-    lastModified: TUNNEL_COMPARE_UPDATED,
+    lastModified: COMPARE_UPDATED,
   },
   {
     path: "/compare/pinggy",
     changeFrequency: "monthly",
     priority: 0.6,
-    lastModified: TUNNEL_COMPARE_UPDATED,
+    lastModified: COMPARE_UPDATED,
   },
   {
     path: "/compare/mailtrap",
     changeFrequency: "monthly",
     priority: 0.6,
-    lastModified: EMAIL_TESTING_UPDATED,
+    lastModified: COMPARE_UPDATED,
   },
   {
     path: "/compare/mailosaur",
     changeFrequency: "monthly",
     priority: 0.6,
-    lastModified: EMAIL_TESTING_UPDATED,
+    lastModified: COMPARE_UPDATED,
   },
   {
     path: "/compare/mailslurp",
     changeFrequency: "monthly",
     priority: 0.6,
-    lastModified: EMAIL_TESTING_UPDATED,
+    lastModified: COMPARE_UPDATED,
+  },
+  // Category pages: the servers and inboxes an AI agent can use.
+  {
+    path: "/compare/webhook-mcp-servers",
+    changeFrequency: "monthly",
+    priority: 0.6,
+    lastModified: COMPARE_UPDATED,
+  },
+  {
+    path: "/compare/ai-agent-email-inboxes",
+    changeFrequency: "monthly",
+    priority: 0.6,
+    lastModified: COMPARE_UPDATED,
   },
   // /tools and each tool page are appended from lib/tools/catalog.ts in lib/sitemap.ts
   // The "X vs Y" pages: two other tools compared (lib/compare-pairs.ts).
@@ -172,7 +202,7 @@ export const PUBLIC_SITEMAP_PAGES: readonly SitemapPageDefinition[] = [
     path: `/compare/${pair.slug}`,
     changeFrequency: "monthly",
     priority: 0.6,
-    lastModified: TUNNEL_COMPARE_UPDATED,
+    lastModified: COMPARE_UPDATED,
   })),
   // Blog pages are dynamically generated from Supabase in app/sitemap.xml/route.ts
   {

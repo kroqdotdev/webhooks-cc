@@ -3,6 +3,7 @@ import { createPageMetadata } from "@/lib/seo";
 import { JsonLd, breadcrumbSchema, faqSchema } from "@/lib/schemas";
 import { ComparisonTable } from "@/components/compare/comparison-table";
 import { ComparisonCTA } from "@/components/compare/comparison-cta";
+import { CompareUpdated } from "@/components/compare/compare-updated";
 import { InlineCode, CodeBox } from "@/components/ui/code";
 import { Card } from "@/components/ui/card";
 
@@ -67,6 +68,9 @@ gh webhook forward --repo=monalisa/octocat --events=issues,pull_request \\
 const WHK_USAGE = `# create an endpoint and forward it to localhost:3000
 whk tunnel 3000
 
+# later runs: forward the same endpoint, so the sender's URL stays the same
+whk tunnel 3000 --endpoint <slug>
+
 # send a stored request again later
 whk replay <request-id> --to http://localhost:3000/webhook`;
 
@@ -87,7 +91,11 @@ const ROWS = [
   ["Auth / user accounts", "Yes (optional)", "No, anonymous channels"],
   ["Open source", "Yes (AGPL + MIT)", "Yes (MIT server, ISC client)"],
   ["Team collaboration", "From $12/seat/mo, pooled quota", "None"],
-  ["Free tier features", "Every Pro feature", "Free (fully open)"],
+  [
+    "Free tier features",
+    "Every Pro feature but extra requests, reserved preview names, preview passwords",
+    "Free (fully open)",
+  ],
 ] as const;
 
 export const metadata = createPageMetadata({
@@ -126,9 +134,10 @@ export default function CompareSmeePage() {
       <JsonLd data={faqSchema(FAQ_ITEMS)} />
 
       <article className="max-w-4xl mx-auto">
-        <p className="text-xs font-bold text-muted-foreground mb-3">
-          Comparison · Updated December 2026
-        </p>
+        <CompareUpdated
+          path="/compare/smee"
+          name="Smee.io: what it is, how to use it, and how webhooks.cc compares"
+        />
         <h1 className="text-4xl md:text-5xl font-bold mb-4">
           Smee.io: what it is, how to use it, and how webhooks.cc compares
         </h1>
@@ -254,9 +263,11 @@ export default function CompareSmeePage() {
               whk tunnel
             </Link>{" "}
             creates an endpoint, prints its URL, and forwards every request to your local port, from
-            any sender. The difference from Smee is that the endpoint stores what it receives: a
-            webhook that arrives while your laptop is closed is in the dashboard when you come back,
-            and you can search it, replay it to any URL, or assert on it in a test.
+            any sender. Each run without <InlineCode>--endpoint</InlineCode> makes a new endpoint,
+            so pass the first one&apos;s slug with <InlineCode>--endpoint</InlineCode> to keep the
+            URL you gave the sender. The difference from Smee is that the endpoint stores what it
+            receives: a webhook that arrives while your laptop is closed is in the dashboard when
+            you come back, and you can search it, replay it to any URL, or assert on it in a test.
           </p>
           <CodeBox className="overflow-x-auto">
             <pre className="text-sm">

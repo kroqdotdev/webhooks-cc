@@ -3,6 +3,7 @@ import { createPageMetadata } from "@/lib/seo";
 import { JsonLd, breadcrumbSchema, faqSchema } from "@/lib/schemas";
 import { ComparisonTable } from "@/components/compare/comparison-table";
 import { ComparisonCTA } from "@/components/compare/comparison-cta";
+import { CompareUpdated } from "@/components/compare/compare-updated";
 import { InlineCode } from "@/components/ui/code";
 import { Card } from "@/components/ui/card";
 import { PairLinks } from "@/components/compare/pair-links";
@@ -11,7 +12,7 @@ const FAQ_ITEMS = [
   {
     question: "What is a good Cloudflare Tunnel alternative for webhook testing?",
     answer:
-      "webhooks.cc, when the job is testing webhooks rather than publishing a service. An endpoint has a fixed URL that captures and keeps every request, whk tunnel forwards each one to localhost, and whk tunnel --live returns your local app's answer to the sender. Cloudflare Tunnel is the better tool for putting a server on your own domain behind Cloudflare.",
+      "webhooks.cc, when the job is testing webhooks rather than publishing a service. An endpoint has a fixed URL that captures and keeps every request, whk tunnel --endpoint <slug> forwards each one to localhost, and whk tunnel --live returns your local app's answer to the sender. Cloudflare Tunnel is the better tool for putting a server on your own domain behind Cloudflare.",
   },
   {
     question: "What is the difference between webhooks.cc and Cloudflare Tunnel?",
@@ -36,7 +37,7 @@ const FAQ_ITEMS = [
   {
     question: "Is Cloudflare Tunnel free?",
     answer:
-      "Cloudflare's docs list Cloudflare Tunnel as available on all plans, and a Quick Tunnel needs no account. Publishing an application on a tunnel needs a Cloudflare account and a domain on Cloudflare. webhooks.cc has a free plan with 50 requests a day and every Pro feature, including whk tunnel and whk share.",
+      "Cloudflare's docs list Cloudflare Tunnel as available on all plans, and a Quick Tunnel needs no account. Publishing an application on a tunnel needs a Cloudflare account and a domain on Cloudflare. webhooks.cc has a free plan with 50 requests a day and every Pro feature except buying extra requests, reserved preview names and passwords on previews, so whk tunnel and whk share work on it.",
   },
 ];
 
@@ -131,10 +132,13 @@ export default function CompareCloudflareTunnelPage() {
       <JsonLd data={faqSchema(FAQ_ITEMS)} />
 
       <article className="max-w-4xl mx-auto">
-        <p className="text-xs font-bold text-muted-foreground mb-3">
-          Comparison · Updated November 2026
-        </p>
-        <h1 className="text-4xl md:text-5xl font-bold mb-4">webhooks.cc vs Cloudflare Tunnel</h1>
+        <CompareUpdated
+          path="/compare/cloudflare-tunnel"
+          name="Cloudflare Tunnel alternative: webhooks.cc vs Cloudflare Tunnel"
+        />
+        <h1 className="text-4xl md:text-5xl font-bold mb-4">
+          Cloudflare Tunnel alternative: webhooks.cc vs Cloudflare Tunnel
+        </h1>
         <p className="text-lg text-muted-foreground mb-10">
           Cloudflare Tunnel connects a service to Cloudflare&apos;s network and publishes it on your
           own domain; its Quick Tunnels give a throwaway trycloudflare.com address for testing. If
@@ -155,7 +159,7 @@ export default function CompareCloudflareTunnelPage() {
           className="mb-3"
         />
         <p className="text-sm text-muted-foreground mb-10">
-          Cloudflare Tunnel as described on developers.cloudflare.com/tunnel in November 2026;
+          Cloudflare Tunnel as described on developers.cloudflare.com/tunnel in December 2026;
           &quot;not documented&quot; means we did not find it there.
         </p>
 
@@ -171,7 +175,9 @@ export default function CompareCloudflareTunnelPage() {
               Tunnel docs describe no request inspector or replay, and a request sent while
               cloudflared is stopped has nowhere to go. webhooks.cc captures every webhook at a
               fixed URL first (headers, body, query, timing) and keeps it for 7 days on Free and 31
-              on Pro. <InlineCode>whk tunnel</InlineCode> then forwards each one to localhost, and{" "}
+              on Pro. <InlineCode>{"whk tunnel 3000 --endpoint <slug>"}</InlineCode> then forwards
+              each one to localhost (without <InlineCode>--endpoint</InlineCode>, each run makes a
+              new endpoint), and{" "}
               <Link href="/docs/live-tunnel" className="font-semibold hover:text-primary">
                 whk tunnel --live
               </Link>{" "}

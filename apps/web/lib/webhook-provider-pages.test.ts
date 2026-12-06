@@ -119,6 +119,7 @@ describe("webhook provider pages", () => {
     expect(withSeo.map((page) => page.slug).sort()).toEqual([
       "adyen",
       "bigcommerce",
+      "bitbucket",
       "cal",
       "chargebee",
       "checkout-com",
@@ -130,9 +131,12 @@ describe("webhook provider pages", () => {
       "intercom",
       "lemonsqueezy",
       "linear",
+      "mailchimp",
       "mollie",
       "mux",
       "paddle",
+      "plaid",
+      "postmark",
       "razorpay",
       "sendgrid",
       "slack",
@@ -163,6 +167,7 @@ describe("webhook provider pages", () => {
           "2026-11-23T00:00:00.000Z",
           "2026-11-30T00:00:00.000Z",
           "2026-12-02T00:00:00.000Z",
+          "2026-12-04T00:00:00.000Z",
           `${SHARED_COPY_CHANGED}T00:00:00.000Z`,
         ],
         page.slug

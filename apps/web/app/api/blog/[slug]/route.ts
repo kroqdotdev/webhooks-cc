@@ -1,7 +1,7 @@
-import { revalidatePath } from "next/cache";
 import { after } from "next/server";
 import { updateBlogPostSchema } from "@/lib/blog-api-schema";
 import { verifyBlogSecret } from "@/lib/blog-api-auth";
+import { revalidateBlogPost } from "@/lib/blog-revalidate";
 import {
   deleteBlogPostBySlug,
   getAnyBlogPostBySlug,
@@ -57,10 +57,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ sl
   try {
     const result = await updateBlogPostBySlug(slug, parsed.data);
     after(() => {
-      revalidatePath("/blog", "page");
-      revalidatePath(`/blog/${slug}`, "page");
-      // The share image may hold a 404 cached from before the post was live.
-      revalidatePath(`/blog/${slug}/opengraph-image`);
+      revalidateBlogPost(slug);
     });
     return Response.json(result);
   } catch (error) {
@@ -85,10 +82,7 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ s
   try {
     const result = await deleteBlogPostBySlug(slug);
     after(() => {
-      revalidatePath("/blog", "page");
-      revalidatePath(`/blog/${slug}`, "page");
-      // The share image may hold a 404 cached from before the post was live.
-      revalidatePath(`/blog/${slug}/opengraph-image`);
+      revalidateBlogPost(slug);
     });
     return Response.json(result);
   } catch (error) {

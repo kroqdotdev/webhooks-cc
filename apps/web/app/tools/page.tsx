@@ -9,7 +9,7 @@ import { Card } from "@/components/ui/card";
 export const metadata = createPageMetadata({
   title: "Free Webhook Tools: Discord & Slack Testers, Signature Checker",
   description:
-    "Free tools that run in your browser: send a test message to a Discord or Slack webhook and read the answer, or compute and check a webhook's HMAC signature. No account, nothing stored.",
+    "Free tools that run in your browser: send a test message to a Discord or Slack webhook and read the answer, or check a webhook's HMAC signature. Nothing stored.",
   path: TOOLS_PATH,
   keywords: [
     "webhook tools",
@@ -91,8 +91,8 @@ export default function ToolsPage() {
           <p className="mb-5 max-w-2xl leading-relaxed text-muted-foreground">
             webhooks.cc gives you a URL that captures every webhook sent to it: headers, body and
             signature, kept so you can read them, replay them, and forward them to your machine with{" "}
-            <code className="font-mono text-foreground">whk tunnel</code>. It is free to start,
-            without an account.
+            <code className="font-mono text-foreground">{"whk tunnel 3000 --endpoint <slug>"}</code>
+            . It is free to start, without an account.
           </p>
           <ul className="flex flex-wrap gap-x-6 gap-y-2 text-sm">
             {[
