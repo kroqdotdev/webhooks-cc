@@ -162,7 +162,7 @@ export class EndpointDeleteError extends Error {
   constructor(
     readonly cause: unknown,
     readonly turnedOff: boolean,
-    /** Whether its captured requests were deleted before it failed. */
+    /** Whether any of its captured requests were deleted before it failed. */
     readonly requestsDeleted: boolean
   ) {
     super("Deleting the endpoint failed after it was turned off.");
@@ -293,6 +293,9 @@ export async function deleteEndpointForAbuse(
   return finished.deleted;
 }
 
+/** Requests deleted per call while an endpoint is deleted. */
+const REQUEST_DELETE_BATCH = 5000;
+
 /**
  * Deletes a begun delete's requests, then the endpoint: whether it was
  * there, and for a staff delete the log row the database wrote with the
@@ -300,8 +303,8 @@ export async function deleteEndpointForAbuse(
  * 00121), naming `evidenceReportId` when evidence was kept under a report.
  * `stopped` when the endpoint is still there but this try no longer runs (it
  * stalled past 30 minutes, then was turned back on or followed by another
- * try): nothing was deleted but its requests. A failure marks the delete
- * stopped and throws `EndpointDeleteError`.
+ * try): from then on it deletes nothing, requests included. A failure marks
+ * the delete stopped and throws `EndpointDeleteError`.
  */
 export async function finishEndpointDelete(
   endpointId: string,
@@ -313,12 +316,20 @@ export async function finishEndpointDelete(
   let finished: { status: "deleted" | "gone" | "stopped"; log_id: number | null };
   let requestsDeleted = false;
   try {
-    const { error: requestsError } = await admin
-      .from("requests")
-      .delete()
-      .eq("endpoint_id", endpointId);
-    if (requestsError) throw requestsError;
-    requestsDeleted = true;
+    // In batches, each only while this try is still the one under way, so a
+    // try that stalled never deletes what the endpoint captured since it
+    // was turned back on, nor what a newer try keeps as evidence.
+    for (;;) {
+      const { data: gone, error: requestsError } = await admin.rpc("ops_delete_endpoint_requests", {
+        p_endpoint_id: endpointId,
+        p_attempt: deletion.attempt,
+        p_limit: REQUEST_DELETE_BATCH,
+      });
+      if (requestsError) throw requestsError;
+      if (gone < 0) return { deleted: false, stopped: true, logId: null };
+      if (gone > 0) requestsDeleted = true;
+      if (gone < REQUEST_DELETE_BATCH) break;
+    }
     const { data, error } = await admin.rpc("ops_finish_endpoint_delete", {
       p_endpoint_id: endpointId,
       p_attempt: deletion.attempt,

@@ -1,7 +1,7 @@
 -- A report's turn-on, logged in the same transaction; the child sexual
 -- abuse hold read from lock-ordered state, never timestamps; the
--- timeout-end notice withheld while that hold stands; and a report resolved
--- as removed only while its endpoint is gone or off.
+-- timeout-end notice withheld while that hold stands; and a report that
+-- took no action resolved as removed only while its endpoint is gone or off.
 --
 -- 1. The report route turned the endpoint back on (ops_set_endpoint_disabled)
 -- and wrote the moderation log row afterwards, best effort. A turn-on with
@@ -648,6 +648,48 @@ revoke all on function public.ops_fail_endpoint_delete(uuid, uuid) from public, 
 grant execute on function public.ops_fail_endpoint_delete(uuid, uuid) to service_role;
 commit;
 
+-- Deletes up to p_limit of the endpoint's requests for the delete p_attempt
+-- is, only while that try is still under way (not failed, not followed by
+-- another), checked under a share lock on the endpoint that turning it back
+-- on and beginning another try wait for: a try that stalled past 30 minutes
+-- never deletes what a live endpoint captured since, nor what a newer try
+-- is about to keep as evidence. The account's row is locked for key share
+-- first, as finishing locks it. Answers how many went (0 once none are
+-- left), or -1 when the try no longer runs. Called until it answers 0.
+create or replace function public.ops_delete_endpoint_requests(
+  p_endpoint_id uuid,
+  p_attempt     uuid,
+  p_limit       integer default 5000
+)
+returns integer
+language plpgsql
+security definer set search_path = ''
+as $$
+declare
+  v_count integer;
+begin
+  perform 1 from public.users
+   where id = (select user_id from public.endpoints where id = p_endpoint_id)
+     for key share;
+  perform 1 from public.endpoints where id = p_endpoint_id for share;
+  if not exists (select 1 from public.endpoint_deletions d
+                  where d.endpoint_id = p_endpoint_id
+                    and d.failed_at is null
+                    and d.attempt = p_attempt) then
+    return -1;
+  end if;
+  delete from public.requests r
+   where r.id in (select q.id from public.requests q
+                   where q.endpoint_id = p_endpoint_id
+                   limit greatest(1, least(coalesce(p_limit, 5000), 20000)));
+  get diagnostics v_count = row_count;
+  return v_count;
+end;
+$$;
+
+revoke all on function public.ops_delete_endpoint_requests(uuid, uuid, integer) from public, anon, authenticated;
+grant execute on function public.ops_delete_endpoint_requests(uuid, uuid, integer) to service_role;
+
 -- Deletes the endpoint whose delete p_attempt is (its requests already
 -- gone), and for a staff delete logs it in the same transaction, so the
 -- record that holds statements back for child sexual abuse
@@ -711,10 +753,13 @@ revoke all on function public.ops_finish_endpoint_delete(uuid, uuid, uuid) from 
 grant execute on function public.ops_finish_endpoint_delete(uuid, uuid, uuid) to service_role;
 commit;
 
--- 5. A report is resolved as removed only while that is so: its endpoint
--- gone or off. A delete that stopped after the endpoint was turned back on
+-- 5. A report that took no action of its own (acted_at) is resolved as
+-- removed only while its endpoint is gone or off: a staff delete whose
+-- evidence it holds and that stopped after the endpoint was turned back on
 -- removed nothing, and the hold reads a report resolved as removed for
--- child sexual abuse as standing for good. Otherwise as in 00116.
+-- child sexual abuse as standing for good. A report that took the endpoint
+-- down itself may still be resolved as removed once it is back on, as
+-- after the owner fixed it. Otherwise as in 00116.
 create or replace function public.ops_resolve_endpoint_report(
   p_report_id uuid,
   p_staff_id  uuid,
@@ -740,9 +785,9 @@ begin
   if v_report.status <> 'open' then
     return 'not_open';
   end if;
-  if p_outcome = 'removed' and exists (select 1 from public.endpoints e
-                                        where e.id = v_report.endpoint_id
-                                          and e.disabled_at is null) then
+  if p_outcome = 'removed' and v_report.acted_at is null
+     and exists (select 1 from public.endpoints e
+                  where e.id = v_report.endpoint_id and e.disabled_at is null) then
     return 'endpoint_on';
   end if;
   -- A delete stands while the endpoint is gone or still off; one that

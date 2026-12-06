@@ -440,7 +440,20 @@ export async function moderateEndpoint(input: EndpointActionInput): Promise<Endp
           .is("failed_at", null)
           .select("endpoint_id");
         if (recordError) throw recordError;
-        if (!recorded?.length) throw new Error("The delete stopped before its evidence was kept.");
+        if (!recorded?.length) {
+          // A newer try took over, or the endpoint was turned back on: the
+          // report this try just opened holds nothing, so it is closed.
+          const { error: closeError } = await admin.rpc("ops_resolve_endpoint_report", {
+            p_report_id: report.id,
+            p_staff_id: input.staffId,
+            p_outcome: "kept",
+            p_note: "The delete stopped before any evidence was kept.",
+          });
+          if (closeError)
+            reportError("[moderation] an empty evidence report stayed open", closeError);
+          reportId = null;
+          throw new Error("The delete stopped before its evidence was kept.");
+        }
       }
       // Copies only what the report does not hold yet; the count is all it holds.
       await keepEndpointEvidence(report, input.staffId);

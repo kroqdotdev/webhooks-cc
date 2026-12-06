@@ -341,7 +341,7 @@ export async function POST(request: Request, { params }: Params) {
         return opsJson(
           {
             error:
-              "The endpoint is still on, so nothing was taken down: turn it off or delete it first, or resolve it as kept.",
+              "Nothing was taken down for this report and the endpoint is still on: turn it off or delete it first, or resolve it as kept.",
           },
           { status: 409 }
         );

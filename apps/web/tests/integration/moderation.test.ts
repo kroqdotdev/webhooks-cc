@@ -1950,6 +1950,59 @@ describe("a delete's tries", () => {
     expect(row).toEqual({ action: "delete_endpoint", category: "csam", staff_id: otherStaff.id });
   });
 
+  it("never deletes what an endpoint captured after its stalled try was turned back on", async () => {
+    const owner = await createUser("ep-del-requests");
+    const endpoint = await createEndpoint(owner, "ep-del-requests");
+    const { beginEndpointDelete, finishEndpointDelete } = await import("@/lib/abuse/actions");
+    const stalled = await beginEndpointDelete(endpoint.id, "staff", {
+      category: "spam",
+      reason: REASON,
+      staffId: staff.id,
+    });
+    expect(stalled).not.toBeNull();
+    const { error: staleError } = await admin
+      .from("endpoint_deletions")
+      .update({ started_at: new Date(Date.now() - 31 * 60_000).toISOString() })
+      .eq("endpoint_id", endpoint.id);
+    if (staleError) throw staleError;
+    const on = await admin.rpc("ops_moderate_endpoint", {
+      p_endpoint_id: endpoint.id,
+      p_off: false,
+      p_category: null,
+      p_reason: "Checked again, a test page.",
+      p_staff_id: otherStaff.id,
+    });
+    expect(on.data).not.toBeNull();
+    expect((await capture(endpoint.slug)).status).toBe("ok");
+
+    // The stalled process comes back: it deletes nothing, requests included.
+    const late = await finishEndpointDelete(endpoint.id, stalled!);
+    expect(late).toEqual({ deleted: false, stopped: true, logId: null });
+    const { count } = await admin
+      .from("requests")
+      .select("id", { count: "exact", head: true })
+      .eq("endpoint_id", endpoint.id);
+    expect(count).toBe(1);
+
+    // Nor, once another try has begun, before that try keeps its evidence.
+    const next = await beginEndpointDelete(endpoint.id, "staff", {
+      category: "phishing",
+      reason: REASON,
+      staffId: otherStaff.id,
+    });
+    const stale = await admin.rpc("ops_delete_endpoint_requests", {
+      p_endpoint_id: endpoint.id,
+      p_attempt: stalled!.attempt,
+    });
+    expect(stale.data).toBe(-1);
+    const own = await admin.rpc("ops_delete_endpoint_requests", {
+      p_endpoint_id: endpoint.id,
+      p_attempt: next!.attempt,
+    });
+    expect(own.data).toBe(1);
+    await failDelete(endpoint.id, next!.attempt);
+  });
+
   it("leaves the evidence's report open when the delete stopped and the endpoint is still there", async () => {
     const owner = await createUser("ep-del-stopped");
     const endpoint = await createEndpoint(owner, "ep-del-stopped");

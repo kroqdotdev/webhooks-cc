@@ -3418,7 +3418,7 @@ export interface Database {
           p_outcome: "removed" | "kept";
           p_note: string;
         };
-        /** endpoint_on: removed refused while the endpoint is there and on (migration 00121). */
+        /** endpoint_on: removed refused while the endpoint is on and the report took no action (00121). */
         Returns: "ok" | "not_found" | "not_open" | "action_stands" | "endpoint_on";
       };
       ops_keep_evidence: {
@@ -4357,6 +4357,11 @@ export interface Database {
       ops_finish_endpoint_delete: {
         Args: { p_endpoint_id: string; p_attempt: string; p_report_id?: string | null };
         Returns: { status: "deleted" | "gone" | "stopped"; log_id: number | null };
+      };
+      /** Deletes a batch of a delete's requests while its try runs; -1 once it stopped (00121). */
+      ops_delete_endpoint_requests: {
+        Args: { p_endpoint_id: string; p_attempt: string; p_limit?: number };
+        Returns: number;
       };
       ops_fail_endpoint_delete: {
         Args: { p_endpoint_id: string; p_attempt: string };
