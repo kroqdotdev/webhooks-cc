@@ -176,6 +176,11 @@ export interface EndpointDeletion {
   turnedOff: boolean;
   /** The report holding evidence an earlier try kept, to keep using. */
   evidenceReportId: string | null;
+  /**
+   * This try (migration 00121): finishing or failing names it, so a try that
+   * stalled past 30 minutes cannot finish or fail the one that followed.
+   */
+  attempt: string;
 }
 
 /**
@@ -203,7 +208,12 @@ export async function beginEndpointDelete(
   if (data.status === "busy")
     throw new AbuseActionError("It is being deleted right now. Reload in a minute.", 409);
   if (data.status !== "ok") return null;
-  return { turnedOff: data.turned_off === true, evidenceReportId: data.evidence_report_id ?? null };
+  if (!data.attempt) throw new Error("ops_begin_endpoint_delete answered without an attempt");
+  return {
+    turnedOff: data.turned_off === true,
+    evidenceReportId: data.evidence_report_id ?? null,
+    attempt: data.attempt,
+  };
 }
 
 /** Whether a delete of the endpoint is under way, which holds it off. */
@@ -219,10 +229,18 @@ export async function endpointBeingDeleted(endpointId: string): Promise<boolean>
   return data !== null;
 }
 
-/** Marks a delete as stopped: the endpoint stays off, and turning it back on works again. */
-export async function failEndpointDelete(endpointId: string): Promise<void> {
+/**
+ * Marks a delete as stopped: the endpoint stays off, and turning it back on
+ * works again. Only while `deletion` is still the try under way: one that
+ * stalled and was followed by another changes nothing.
+ */
+export async function failEndpointDelete(
+  endpointId: string,
+  deletion: EndpointDeletion
+): Promise<void> {
   const { error } = await createAdminClient().rpc("ops_fail_endpoint_delete", {
     p_endpoint_id: endpointId,
+    p_attempt: deletion.attempt,
   });
   // Without it, turning on waits out the delete's 30 minutes.
   if (error) reportError("[abuse] a failed endpoint delete was not recorded", error);
@@ -255,7 +273,7 @@ export async function deleteEndpointForAbuse(
       await actOnReport(reportId, "delete");
     } catch (recordError) {
       if (deletion) {
-        await failEndpointDelete(endpointId);
+        await failEndpointDelete(endpointId, deletion);
         if (deletion.turnedOff) {
           await setEndpointTurnedOff(endpointId, false, takedown).catch((error) =>
             reportError("[abuse] an endpoint was left off after a refused delete", error)
@@ -266,7 +284,13 @@ export async function deleteEndpointForAbuse(
     }
   }
   if (!deletion) return false;
-  return (await finishEndpointDelete(endpointId, deletion)).deleted;
+  const finished = await finishEndpointDelete(endpointId, deletion);
+  if (finished.stopped)
+    throw new AbuseActionError(
+      "The delete stopped meanwhile and the endpoint is still there: try again.",
+      409
+    );
+  return finished.deleted;
 }
 
 /**
@@ -274,16 +298,19 @@ export async function deleteEndpointForAbuse(
  * there, and for a staff delete the log row the database wrote with the
  * delete, in its transaction (ops_finish_endpoint_delete(), migration
  * 00121), naming `evidenceReportId` when evidence was kept under a report.
- * A failure marks the delete stopped and throws `EndpointDeleteError`.
+ * `stopped` when the endpoint is still there but this try no longer runs (it
+ * stalled past 30 minutes, then was turned back on or followed by another
+ * try): nothing was deleted but its requests. A failure marks the delete
+ * stopped and throws `EndpointDeleteError`.
  */
 export async function finishEndpointDelete(
   endpointId: string,
   deletion: EndpointDeletion,
   evidenceReportId: string | null = null
-): Promise<{ deleted: boolean; logId: number | null }> {
+): Promise<{ deleted: boolean; stopped: boolean; logId: number | null }> {
   const admin = createAdminClient();
   const turnedOff = deletion.turnedOff;
-  let finished: { deleted: boolean; log_id: number | null };
+  let finished: { status: "deleted" | "gone" | "stopped"; log_id: number | null };
   let requestsDeleted = false;
   try {
     const { error: requestsError } = await admin
@@ -294,17 +321,19 @@ export async function finishEndpointDelete(
     requestsDeleted = true;
     const { data, error } = await admin.rpc("ops_finish_endpoint_delete", {
       p_endpoint_id: endpointId,
+      p_attempt: deletion.attempt,
       p_report_id: evidenceReportId,
     });
     if (error) throw error;
     finished = data;
   } catch (error) {
-    await failEndpointDelete(endpointId);
+    await failEndpointDelete(endpointId, deletion);
     throw new EndpointDeleteError(error, turnedOff, requestsDeleted);
   }
+  const deleted = finished.status === "deleted";
   // A live tunnel of the endpoint loses its access with it (never throws).
-  if (finished.deleted && tunnelConfig()) await closeRunsWithoutAccess();
-  return { deleted: finished.deleted, logId: finished.log_id ?? null };
+  if (deleted && tunnelConfig()) await closeRunsWithoutAccess();
+  return { deleted, stopped: finished.status === "stopped", logId: finished.log_id ?? null };
 }
 
 export interface SuspensionResult {

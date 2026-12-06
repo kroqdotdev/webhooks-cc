@@ -3017,6 +3017,8 @@ export interface Database {
           turned_off: boolean;
           /** Whether the latest try is a staff delete. */
           staff_delete: boolean;
+          /** The latest try, new with each begin (migration 00121). */
+          attempt: string;
         };
         Insert: {
           endpoint_id: string;
@@ -3416,7 +3418,8 @@ export interface Database {
           p_outcome: "removed" | "kept";
           p_note: string;
         };
-        Returns: "ok" | "not_found" | "not_open" | "action_stands";
+        /** endpoint_on: removed refused while the endpoint is there and on (migration 00121). */
+        Returns: "ok" | "not_found" | "not_open" | "action_stands" | "endpoint_on";
       };
       ops_keep_evidence: {
         Args: { p_report_id: string; p_request_ids: string[]; p_staff_id: string };
@@ -4346,15 +4349,17 @@ export interface Database {
           status: "ok" | "gone" | "busy";
           turned_off?: boolean;
           evidence_report_id?: string | null;
+          /** This try, which finishing or failing it names (migration 00121). */
+          attempt?: string;
         };
       };
       /** Deletes an endpoint whose delete is under way, logging a staff delete with it (00121). */
       ops_finish_endpoint_delete: {
-        Args: { p_endpoint_id: string; p_report_id?: string | null };
-        Returns: { deleted: boolean; log_id: number | null };
+        Args: { p_endpoint_id: string; p_attempt: string; p_report_id?: string | null };
+        Returns: { status: "deleted" | "gone" | "stopped"; log_id: number | null };
       };
       ops_fail_endpoint_delete: {
-        Args: { p_endpoint_id: string };
+        Args: { p_endpoint_id: string; p_attempt: string };
         Returns: undefined;
       };
       ops_start_timeout_notice: {

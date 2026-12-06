@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createClient } from "@supabase/supabase-js";
+import { spawn } from "node:child_process";
 import { createHmac } from "node:crypto";
 import type { EmailMessage } from "@/lib/email/mailer";
 
@@ -41,6 +42,10 @@ const reportIds: string[] = [];
 const domains: string[] = [];
 /** Bans that outlive their account, removed by id. */
 const banIds: string[] = [];
+/** What each timeout notice this process started was answered. */
+const noticeStarts: Array<{ id: unknown; answer: unknown }> = [];
+/** Runs once, just before the next delete this process finishes. */
+let beforeFinish: (() => Promise<void>) | null = null;
 
 function totp(secret: string): string {
   const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
@@ -207,6 +212,63 @@ async function csamReport(owner: string, endpoint: { id: string; slug: string })
   return report.id;
 }
 
+/** The endpoint's latest delete try (migration 00121), or a try that never ran. */
+async function deleteAttempt(endpointId: string): Promise<string> {
+  const { data, error } = await admin
+    .from("endpoint_deletions")
+    .select("attempt")
+    .eq("endpoint_id", endpointId)
+    .maybeSingle();
+  if (error) throw error;
+  return data?.attempt ?? crypto.randomUUID();
+}
+
+/** Marks the endpoint's latest delete try failed, as its process would. */
+async function failDelete(endpointId: string, attempt?: string) {
+  return admin.rpc("ops_fail_endpoint_delete", {
+    p_endpoint_id: endpointId,
+    p_attempt: attempt ?? (await deleteAttempt(endpointId)),
+  });
+}
+
+/** Finishes the endpoint's latest delete try, as its process would. */
+async function finishDelete(endpointId: string, attempt?: string, reportId: string | null = null) {
+  return admin.rpc("ops_finish_endpoint_delete", {
+    p_endpoint_id: endpointId,
+    p_attempt: attempt ?? (await deleteAttempt(endpointId)),
+    p_report_id: reportId,
+  });
+}
+
+/**
+ * Runs SQL in its own psql session, resolving `marked` once the output shows
+ * `marker`. Needs SUPABASE_DB_URL and psql on PATH, as the other
+ * held-transaction tests do.
+ */
+function psqlSession(sql: string, marker = "started") {
+  if (!process.env.SUPABASE_DB_URL) throw new Error("SUPABASE_DB_URL env var required");
+  const psql = spawn("psql", [process.env.SUPABASE_DB_URL, "-At", "-v", "ON_ERROR_STOP=1"], {
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  let output = "";
+  let errors = "";
+  psql.stderr.on("data", (chunk: Buffer) => (errors += chunk.toString()));
+  const done = new Promise<{ code: number | null; output: string; errors: string }>((resolve) =>
+    psql.on("close", (code) => resolve({ code, output, errors }))
+  );
+  const marked = new Promise<void>((resolve, reject) => {
+    psql.stdout.on("data", (chunk: Buffer) => {
+      output += chunk.toString();
+      if (output.includes(marker)) resolve();
+    });
+    void done.then(({ code }) => {
+      if (!output.includes(marker)) reject(new Error(`psql ended (${code}): ${errors}`));
+    });
+  });
+  psql.stdin.end(sql);
+  return { marked, done };
+}
+
 async function bannedUntil(id: string): Promise<string | null> {
   const { data, error } = await admin.rpc("ops_auth_banned_until", { p_user_id: id });
   if (error) throw error;
@@ -254,12 +316,26 @@ beforeAll(async () => {
     args?: Record<string, unknown>,
     options?: unknown
   ) => unknown;
-  (app as unknown as { rpc: typeof realRpc }).rpc = (name, args, options) =>
-    realRpc(
+  (app as unknown as { rpc: typeof realRpc }).rpc = (name, args, options) => {
+    if (name === "ops_start_timeout_notice") {
+      return Promise.resolve(realRpc(name, args, options) as PromiseLike<{ data: unknown }>).then(
+        (result) => {
+          noticeStarts.push({ id: args?.p_id, answer: result.data });
+          return result;
+        }
+      );
+    }
+    if (name === "ops_finish_endpoint_delete" && beforeFinish) {
+      const hook = beforeFinish;
+      beforeFinish = null;
+      return hook().then(() => realRpc(name, args, options));
+    }
+    return realRpc(
       name,
       name === "ops_claim_timeout_notices" ? { ...args, p_user_ids: userIds } : args,
       options
     );
+  };
   staff = await staffToken("staff");
   otherStaff = await staffToken("staff2");
   routes = {
@@ -730,6 +806,15 @@ describe("a timeout for child sexual abuse", () => {
       .single();
     // Withheld whatever the timeout's own category, decided as it ended.
     expect(endRow).toEqual({ category: "spam", notice_withheld: true });
+    const { data: pending } = await admin
+      .from("moderation_actions")
+      .select("id, owner_emailed, notice_sending_at")
+      .eq("user_id", owner)
+      .eq("action", "timeout_ended")
+      .single();
+    // Not taken yet: this test's notifier, run once the hold is gone, is the
+    // one that settles it (another notifier taking it first fails the test).
+    expect(pending).toMatchObject({ owner_emailed: null, notice_sending_at: null });
 
     // The hold is gone before any notifier gets to the notice: the report's
     // takedown undone and the report resolved as kept.
@@ -749,7 +834,13 @@ describe("a timeout for child sexual abuse", () => {
 
     const { notifyEndedTimeouts } = await import("@/lib/moderation/timeouts");
     sent.length = 0;
+    noticeStarts.length = 0;
     await notifyEndedTimeouts();
+    // Started by this pass after the hold cleared, and withheld by what was
+    // decided as the timeout ended.
+    expect(noticeStarts.filter((start) => start.id === pending!.id)).toEqual([
+      { id: pending!.id, answer: "held" },
+    ]);
     // Settled for good, never sent, while GoTrue's ban is still lifted.
     expect(await settledNotice(owner)).toBe(false);
     expect(sent.filter((message) => message.to === address("timeout-held"))).toEqual([]);
@@ -1667,7 +1758,7 @@ describe("an endpoint being deleted", () => {
       p_report_id: report.id,
       p_staff_id: staff.id,
     });
-    await admin.rpc("ops_fail_endpoint_delete", { p_endpoint_id: endpoint.id });
+    await failDelete(endpoint.id);
     expect((await turnOn()).status).toBe(200);
 
     const del = await call(
@@ -1713,9 +1804,9 @@ describe("an endpoint being deleted", () => {
     );
     expect(del.status).toBe(409);
     expect((await del.json()).error).toContain("being deleted");
-    await admin.rpc("ops_fail_endpoint_delete", { p_endpoint_id: endpoint.id });
+    await failDelete(endpoint.id);
     expect((await begin()).data).toMatchObject({ status: "ok" });
-    await admin.rpc("ops_fail_endpoint_delete", { p_endpoint_id: endpoint.id });
+    await failDelete(endpoint.id);
   });
 
   it("resolves the evidence an earlier try kept when a retry keeps none", async () => {
@@ -1751,7 +1842,7 @@ describe("an endpoint being deleted", () => {
       p_report_id: report.id,
       p_staff_id: staff.id,
     });
-    await admin.rpc("ops_fail_endpoint_delete", { p_endpoint_id: endpoint.id });
+    await failDelete(endpoint.id);
 
     const del = await call(
       routes.endpoint.POST,
@@ -1787,6 +1878,142 @@ describe("an endpoint being deleted", () => {
       await call(routes.endpoint.GET, staff.token, { slug: endpoint.slug })
     ).json();
     expect(read.endpoint).toMatchObject({ disabledReason: "staff", current: null });
+  });
+});
+
+describe("a delete's tries", () => {
+  it("lets only the try under way finish or fail it", async () => {
+    const owner = await createUser("ep-del-attempt");
+    const endpoint = await createEndpoint(owner, "ep-del-attempt");
+    const first = await admin.rpc("ops_begin_endpoint_delete", {
+      p_endpoint_id: endpoint.id,
+      p_reason: "staff",
+      p_category: "spam",
+      p_note: REASON,
+      p_staff_id: staff.id,
+    });
+    expect(first.data).toMatchObject({ status: "ok" });
+    const firstAttempt = (first.data as { attempt: string }).attempt;
+    // The first try stalls past 30 minutes, and a second begins.
+    const { error: staleError } = await admin
+      .from("endpoint_deletions")
+      .update({ started_at: new Date(Date.now() - 31 * 60_000).toISOString() })
+      .eq("endpoint_id", endpoint.id);
+    if (staleError) throw staleError;
+    const second = await admin.rpc("ops_begin_endpoint_delete", {
+      p_endpoint_id: endpoint.id,
+      p_reason: "staff",
+      p_category: "csam",
+      p_note: REASON,
+      p_staff_id: otherStaff.id,
+    });
+    expect(second.data).toMatchObject({ status: "ok" });
+    const secondAttempt = (second.data as { attempt: string }).attempt;
+    expect(secondAttempt).not.toBe(firstAttempt);
+
+    // The first try's process comes back: its fail and its finish change nothing.
+    expect((await failDelete(endpoint.id, firstAttempt)).error).toBeNull();
+    const late = await finishDelete(endpoint.id, firstAttempt);
+    expect(late.data).toEqual({ status: "stopped", log_id: null });
+    const { data: deletion } = await admin
+      .from("endpoint_deletions")
+      .select("failed_at, attempt, category, staff_id")
+      .eq("endpoint_id", endpoint.id)
+      .single();
+    expect(deletion).toEqual({
+      failed_at: null,
+      attempt: secondAttempt,
+      category: "csam",
+      staff_id: otherStaff.id,
+    });
+    const { count: logged } = await admin
+      .from("moderation_actions")
+      .select("id", { count: "exact", head: true })
+      .eq("slug", endpoint.slug);
+    expect(logged).toBe(0);
+    const { data: still } = await admin
+      .from("endpoints")
+      .select("id")
+      .eq("id", endpoint.id)
+      .maybeSingle();
+    expect(still).toEqual({ id: endpoint.id });
+    expect((await admin.rpc("ops_child_abuse_hold", { p_user_id: owner })).data).toBe(true);
+
+    // The second finishes its own, logged as its own.
+    const finished = await finishDelete(endpoint.id, secondAttempt);
+    expect(finished.data).toMatchObject({ status: "deleted" });
+    const { data: row } = await admin
+      .from("moderation_actions")
+      .select("action, category, staff_id")
+      .eq("id", (finished.data as { log_id: number }).log_id)
+      .single();
+    expect(row).toEqual({ action: "delete_endpoint", category: "csam", staff_id: otherStaff.id });
+  });
+
+  it("leaves the evidence's report open when the delete stopped and the endpoint is still there", async () => {
+    const owner = await createUser("ep-del-stopped");
+    const endpoint = await createEndpoint(owner, "ep-del-stopped");
+    await capture(endpoint.slug);
+    // The delete stalls past 30 minutes after keeping its evidence, and
+    // staff turn the endpoint back on before its process comes back.
+    beforeFinish = async () => {
+      const { error: staleError } = await admin
+        .from("endpoint_deletions")
+        .update({ started_at: new Date(Date.now() - 31 * 60_000).toISOString() })
+        .eq("endpoint_id", endpoint.id);
+      if (staleError) throw staleError;
+      const on = await admin.rpc("ops_moderate_endpoint", {
+        p_endpoint_id: endpoint.id,
+        p_off: false,
+        p_category: null,
+        p_reason: "Checked again, a test page.",
+        p_staff_id: otherStaff.id,
+      });
+      if (on.error || on.data === null) throw new Error("not turned back on");
+    };
+    const del = await call(
+      routes.endpoint.POST,
+      staff.token,
+      { slug: endpoint.slug },
+      {
+        json: {
+          action: "delete",
+          reason: REASON,
+          category: "phishing",
+          keepEvidence: true,
+          confirm: true,
+        },
+      }
+    );
+    expect(beforeFinish).toBeNull();
+    expect(del.status).toBe(409);
+    expect((await del.json()).error).toContain("still open");
+    const { data: still } = await admin
+      .from("endpoints")
+      .select("id, disabled_at")
+      .eq("id", endpoint.id)
+      .single();
+    expect(still).toEqual({ id: endpoint.id, disabled_at: null });
+    const { data: reports } = await admin
+      .from("abuse_reports")
+      .select("id, status, outcome")
+      .eq("slug", endpoint.slug);
+    expect(reports).toHaveLength(1);
+    reportIds.push(reports![0].id);
+    expect(reports![0]).toMatchObject({ status: "open", outcome: null });
+    const { count } = await admin
+      .from("abuse_evidence")
+      .select("id", { count: "exact", head: true })
+      .eq("report_id", reports![0].id);
+    expect(count).toBe(1);
+    // Nor can it be resolved as removed while the endpoint is on.
+    const removed = await admin.rpc("ops_resolve_endpoint_report", {
+      p_report_id: reports![0].id,
+      p_staff_id: staff.id,
+      p_outcome: "removed",
+      p_note: "Deleted, it said.",
+    });
+    expect(removed.data).toBe("endpoint_on");
   });
 });
 
@@ -1839,6 +2066,44 @@ describe("a timeout's end notice", () => {
     expect((await start(new Date().toISOString())).data).toBe("lost");
     expect((await start()).data).toBe("ok");
     await admin.from("moderation_actions").update({ owner_emailed: false }).eq("id", row!.id);
+  });
+  it("waits for a delete for child sexual abuse being begun, and is then withheld", async () => {
+    const owner = await createUser("timeout-delete-begun");
+    const endpoint = await createEndpoint(owner, "timeout-delete-begun");
+    // A notice of a timeout that ended with no hold, held by a claim of this
+    // test's (one in the future, so no notifier running alongside takes it).
+    const claimedUntil = new Date(Date.now() + 10 * 60_000).toISOString();
+    const { data: notice, error } = await admin
+      .from("moderation_actions")
+      .insert({
+        user_id: owner,
+        action: "timeout_ended",
+        category: "spam",
+        until: new Date().toISOString(),
+        owner_emailed: null,
+        notice_claimed_until: claimedUntil,
+      })
+      .select("id")
+      .single();
+    if (error) throw error;
+    // A staff delete for child sexual abuse begins and has not committed.
+    const begun = psqlSession(`begin;
+select public.ops_begin_endpoint_delete('${endpoint.id}', 'staff', 'csam', 'Held for a test.', '${staff.id}') ->> 'status';
+select 'started';
+select pg_sleep(1.5);
+commit;`);
+    await begun.marked;
+    const asked = Date.now();
+    const started = await admin.rpc("ops_start_timeout_notice", {
+      p_id: notice.id,
+      p_claimed_until: claimedUntil,
+    });
+    const finished = await begun.done;
+    expect(finished.code, finished.errors).toBe(0);
+    expect(finished.output).toContain("ok");
+    // It waited for the delete to commit, then read the hold it brings.
+    expect(Date.now() - asked).toBeGreaterThan(500);
+    expect(started.data).toBe("held");
   });
 });
 
@@ -2279,7 +2544,7 @@ describe("statements about endpoints of an account restricted for child sexual a
 
     // It fails: the takedown it leaves is logged by the database, under the
     // endpoint's lock, with the delete's category, reason and staff member.
-    const failed = await admin.rpc("ops_fail_endpoint_delete", { p_endpoint_id: endpoint.id });
+    const failed = await failDelete(endpoint.id);
     expect(failed.error).toBeNull();
     const { data: rows, error: rowsError } = await admin
       .from("moderation_actions")
@@ -2298,7 +2563,7 @@ describe("statements about endpoints of an account restricted for child sexual a
     expect(await state()).toEqual({ disabled_reason: "staff", disabled_log_id: rows![0].id });
     expect(await hold()).toBe(true);
     // Marking it failed again logs nothing more.
-    await admin.rpc("ops_fail_endpoint_delete", { p_endpoint_id: endpoint.id });
+    await failDelete(endpoint.id);
     const { count } = await admin
       .from("moderation_actions")
       .select("id", { count: "exact", head: true })
@@ -2350,8 +2615,7 @@ describe("statements about endpoints of an account restricted for child sexual a
         p_note: REASON,
         p_staff_id: staff.id,
       });
-    const fail = (endpointId: string) =>
-      admin.rpc("ops_fail_endpoint_delete", { p_endpoint_id: endpointId });
+    const fail = (endpointId: string) => failDelete(endpointId);
     const staffMove = (endpointId: string, off: boolean, category: string | null) =>
       admin.rpc("ops_moderate_endpoint", {
         p_endpoint_id: endpointId,
@@ -2491,7 +2755,7 @@ describe("statements about endpoints of an account restricted for child sexual a
       p_staff_id: staff.id,
     });
     expect(begun.data).toMatchObject({ status: "ok", turned_off: false });
-    await admin.rpc("ops_fail_endpoint_delete", { p_endpoint_id: endpoint.id });
+    await failDelete(endpoint.id);
     expect(await turnOffs()).toBe(1);
     const { data: off } = await admin
       .from("endpoints")
@@ -2505,13 +2769,11 @@ describe("statements about endpoints of an account restricted for child sexual a
     // takedown when it fails nor the delete when it succeeds: its report
     // records it.
     await admin.rpc("ops_begin_endpoint_delete", { p_endpoint_id: endpoint.id, p_reason: "abuse" });
-    await admin.rpc("ops_fail_endpoint_delete", { p_endpoint_id: endpoint.id });
+    await failDelete(endpoint.id);
     expect(await turnOffs()).toBe(1);
     await admin.rpc("ops_begin_endpoint_delete", { p_endpoint_id: endpoint.id, p_reason: "abuse" });
-    const finished = await admin.rpc("ops_finish_endpoint_delete", {
-      p_endpoint_id: endpoint.id,
-    });
-    expect(finished.data).toEqual({ deleted: true, log_id: null });
+    const finished = await finishDelete(endpoint.id);
+    expect(finished.data).toEqual({ status: "deleted", log_id: null });
     // Gone, its takedown for it never undone: still held.
     expect(await hold()).toBe(true);
   });
@@ -2540,8 +2802,8 @@ describe("statements about endpoints of an account restricted for child sexual a
     });
     expect(on.data).not.toBeNull();
     // The stalled process comes back and tries to finish: nothing happens.
-    const late = await admin.rpc("ops_finish_endpoint_delete", { p_endpoint_id: endpoint.id });
-    expect(late.data).toEqual({ deleted: false, log_id: null });
+    const late = await finishDelete(endpoint.id);
+    expect(late.data).toEqual({ status: "stopped", log_id: null });
     const { data: still } = await admin
       .from("endpoints")
       .select("id, disabled_at")
@@ -2561,11 +2823,9 @@ describe("statements about endpoints of an account restricted for child sexual a
       p_staff_id: staff.id,
     });
     expect(begun.data).toMatchObject({ status: "ok" });
-    const finished = await admin.rpc("ops_finish_endpoint_delete", {
-      p_endpoint_id: endpoint.id,
-    });
+    const finished = await finishDelete(endpoint.id);
     expect(finished.error).toBeNull();
-    expect(finished.data).toMatchObject({ deleted: true });
+    expect(finished.data).toMatchObject({ status: "deleted" });
     const logId = (finished.data as { log_id: number }).log_id;
     expect(logId).not.toBeNull();
     const { data: row } = await admin
@@ -2583,13 +2843,57 @@ describe("statements about endpoints of an account restricted for child sexual a
     });
     expect((await admin.rpc("ops_child_abuse_hold", { p_user_id: owner })).data).toBe(true);
     // Gone already: nothing more to delete or log.
-    const again = await admin.rpc("ops_finish_endpoint_delete", { p_endpoint_id: endpoint.id });
-    expect(again.data).toEqual({ deleted: false, log_id: null });
+    const again = await finishDelete(endpoint.id);
+    expect(again.data).toEqual({ status: "gone", log_id: null });
     // A report's delete is logged by its report, not here.
     const other = await createEndpoint(owner, "csam-deleted-report");
     await admin.rpc("ops_begin_endpoint_delete", { p_endpoint_id: other.id, p_reason: "abuse" });
-    const byReport = await admin.rpc("ops_finish_endpoint_delete", { p_endpoint_id: other.id });
-    expect(byReport.data).toEqual({ deleted: true, log_id: null });
+    const byReport = await finishDelete(other.id);
+    expect(byReport.data).toEqual({ status: "deleted", log_id: null });
+  });
+  it("are held once a report's delete finishes a staff delete for it that stalled", async () => {
+    const owner = await createUser("csam-delete-inherited");
+    const endpoint = await createEndpoint(owner, "csam-delete-inherited");
+    await admin.rpc("ops_begin_endpoint_delete", {
+      p_endpoint_id: endpoint.id,
+      p_reason: "staff",
+      p_category: "csam",
+      p_note: REASON,
+      p_staff_id: staff.id,
+    });
+    const { error: staleError } = await admin
+      .from("endpoint_deletions")
+      .update({ started_at: new Date(Date.now() - 31 * 60_000).toISOString() })
+      .eq("endpoint_id", endpoint.id);
+    if (staleError) throw staleError;
+    const byReport = await admin.rpc("ops_begin_endpoint_delete", {
+      p_endpoint_id: endpoint.id,
+      p_reason: "abuse",
+    });
+    expect(byReport.data).toMatchObject({ status: "ok" });
+    const { data: deletion } = await admin
+      .from("endpoint_deletions")
+      .select("category, staff_delete")
+      .eq("endpoint_id", endpoint.id)
+      .single();
+    expect(deletion).toEqual({ category: "csam", staff_delete: false });
+    const finished = await finishDelete(endpoint.id);
+    expect(finished.data).toMatchObject({ status: "deleted" });
+    const logId = (finished.data as { log_id: number | null }).log_id;
+    expect(logId).not.toBeNull();
+    const { data: row } = await admin
+      .from("moderation_actions")
+      .select("action, category, reason, staff_id, slug")
+      .eq("id", logId!)
+      .single();
+    expect(row).toEqual({
+      action: "delete_endpoint",
+      category: "csam",
+      reason: REASON,
+      staff_id: staff.id,
+      slug: endpoint.slug,
+    });
+    expect((await admin.rpc("ops_child_abuse_hold", { p_user_id: owner })).data).toBe(true);
   });
 });
 
@@ -2682,6 +2986,6 @@ describe("a report", () => {
       .eq("id", reportId)
       .single();
     expect(report).toEqual({ acted_at: null, endpoint_deleted_at: null });
-    await admin.rpc("ops_fail_endpoint_delete", { p_endpoint_id: endpoint.id });
+    await failDelete(endpoint.id);
   });
 });

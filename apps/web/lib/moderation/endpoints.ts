@@ -401,7 +401,7 @@ export async function moderateEndpoint(input: EndpointActionInput): Promise<Endp
         evidenceKept = await evidenceCount(earlier.id);
       }
     } catch (evidenceError) {
-      await failEndpointDelete(endpoint.id);
+      await failEndpointDelete(endpoint.id, deletion);
       throw failed(evidenceError, false);
     }
   }
@@ -431,29 +431,46 @@ export async function moderateEndpoint(input: EndpointActionInput): Promise<Endp
             });
       reportId = report.id;
       if (report !== earlier) {
-        const { error: recordError } = await admin
+        // On this try only: one that stalled never writes over the next's.
+        const { data: recorded, error: recordError } = await admin
           .from("endpoint_deletions")
           .update({ evidence_report_id: report.id })
-          .eq("endpoint_id", endpoint.id);
+          .eq("endpoint_id", endpoint.id)
+          .eq("attempt", deletion.attempt)
+          .is("failed_at", null)
+          .select("endpoint_id");
         if (recordError) throw recordError;
+        if (!recorded?.length) throw new Error("The delete stopped before its evidence was kept.");
       }
       // Copies only what the report does not hold yet; the count is all it holds.
       await keepEndpointEvidence(report, input.staffId);
       evidenceKept = await evidenceCount(report.id);
     } catch (evidenceError) {
-      await failEndpointDelete(endpoint.id);
+      await failEndpointDelete(endpoint.id, deletion);
       throw failed(evidenceError, false);
     }
   }
 
   let deleted: boolean;
+  let stopped: boolean;
   let logId: number | null;
   try {
-    ({ deleted, logId } = await finishEndpointDelete(endpoint.id, deletion, reportId));
+    ({ deleted, stopped, logId } = await finishEndpointDelete(endpoint.id, deletion, reportId));
   } catch (deleteError) {
     if (deleteError instanceof EndpointDeleteError)
       throw failed(deleteError.cause, deleteError.requestsDeleted);
     throw deleteError;
+  }
+  if (stopped) {
+    // The endpoint is still there (turned back on after this try stalled,
+    // or another try took over), so nothing was removed: the evidence's
+    // report stays open for staff to decide.
+    throw new AbuseActionError(
+      reportId
+        ? "The delete stopped meanwhile and the endpoint is still there. The evidence stays under its report, which is still open: resolve it under Reports."
+        : "The delete stopped meanwhile and the endpoint is still there.",
+      409
+    );
   }
   if (!deleted) {
     await resolveEvidence(

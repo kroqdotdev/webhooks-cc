@@ -1,6 +1,7 @@
 -- A report's turn-on, logged in the same transaction; the child sexual
--- abuse hold read from lock-ordered state, never timestamps; and the
--- timeout-end notice withheld while that hold stands.
+-- abuse hold read from lock-ordered state, never timestamps; the
+-- timeout-end notice withheld while that hold stands; and a report resolved
+-- as removed only while its endpoint is gone or off.
 --
 -- 1. The report route turned the endpoint back on (ops_set_endpoint_disabled)
 -- and wrote the moderation log row afterwards, best effort. A turn-on with
@@ -110,9 +111,15 @@ alter table public.endpoint_deletions
   add column if not exists note       text check (note is null or char_length(note) <= 2000),
   add column if not exists staff_id   uuid,
   add column if not exists turned_off boolean not null default false,
-  -- Whether the latest try is a staff delete (it named a category): only a
-  -- staff delete logs itself, never a report's that inherited a category.
-  add column if not exists staff_delete boolean not null default false;
+  -- Whether the latest try is a staff delete (it named a category): a
+  -- staff delete logs itself, and so does a report's that inherited child
+  -- sexual abuse from one (ops_finish_endpoint_delete()), never another
+  -- category.
+  add column if not exists staff_delete boolean not null default false,
+  -- Which try this is, new with each begin and returned by it: finishing
+  -- or failing names it, so a try that stalled past 30 minutes, after
+  -- which another may begin, cannot finish or fail the one that followed.
+  add column if not exists attempt uuid not null default gen_random_uuid();
 
 -- 2. Which takedown of an endpoint is in force, and whether a turn-on
 -- undid one, read from lock-ordered state rather than created_at, which is
@@ -328,7 +335,10 @@ commit;
 -- deleted, 'lost' when the claim is no longer this process's. The account
 -- is read under a share lock, which a suspension's lock waits for and which
 -- waits for a suspension under way, so a suspension either comes first (and
--- no notice starts) or after the notice started.
+-- no notice starts) or after the notice started. Turning an endpoint off and
+-- beginning a delete lock the account's row in a mode that conflicts with it
+-- too (section 4), so a takedown or delete for child sexual abuse either
+-- comes first (and the hold withholds the notice) or after it started.
 create or replace function public.ops_start_timeout_notice(p_id bigint, p_claimed_until timestamptz)
 returns text
 language plpgsql
@@ -415,7 +425,8 @@ create trigger moderation_actions_mark_takedown
   when (new.action = 'turn_off' and new.endpoint_id is not null)
   execute function public.moderation_actions_mark_takedown();
 
--- Turning off or on clears the takedown in force (the turn_off row that
+-- Turning off locks the account's row first (as turning on does), and
+-- turning off or on clears the takedown in force (the turn_off row that
 -- follows a takedown names itself, above), and turning on marks a delete
 -- left behind by a process that stopped (over 30 minutes old, which no
 -- longer holds it off) as failed and clears a failed delete's category, so
@@ -435,6 +446,13 @@ begin
     raise exception 'invalid reason: %', p_reason using errcode = '22023';
   end if;
   if p_disabled then
+    -- The account's row first, in a mode that waits for a timeout notice
+    -- being started under its share lock (ops_start_timeout_notice()), so a
+    -- takedown that brings on the child sexual abuse hold comes either
+    -- before the notice reads the hold or after it started.
+    perform 1 from public.users
+     where id = (select user_id from public.endpoints where id = p_endpoint_id)
+       for no key update;
     update public.endpoints
        set disabled_at = coalesce(disabled_at, now()), disabled_reason = p_reason,
            disabled_log_id = null
@@ -498,7 +516,10 @@ grant execute on function public.ops_set_endpoint_disabled(uuid, boolean, text) 
 -- Begins a delete as in 00116, and records what it is for: a staff delete
 -- passes its category, reason and staff member (p_category, p_note,
 -- p_staff_id), so a delete for child sexual abuse holds statements back from
--- the moment it begins and a failed one logs the takedown it leaves.
+-- the moment it begins and a failed one logs the takedown it leaves. Each
+-- try gets a new attempt id, returned as `attempt`, which finishing or
+-- failing it must name. The account's row is locked first, as turning off
+-- locks it, so a delete waits for a timeout notice being started.
 -- The old signature is dropped and the new one made in one transaction, so
 -- a stopped run never leaves deletes without either.
 begin;
@@ -515,12 +536,16 @@ language plpgsql
 security definer set search_path = ''
 as $$
 declare
-  v_report uuid;
-  v_off    boolean;
+  v_report  uuid;
+  v_off     boolean;
+  v_attempt uuid := gen_random_uuid();
 begin
   if p_reason not in ('abuse', 'staff') then
     raise exception 'invalid reason: %', p_reason using errcode = '22023';
   end if;
+  perform 1 from public.users
+   where id = (select user_id from public.endpoints where id = p_endpoint_id)
+     for no key update;
   perform 1 from public.endpoints where id = p_endpoint_id for no key update;
   if not found then
     return jsonb_build_object('status', 'gone');
@@ -532,14 +557,14 @@ begin
   end if;
   v_off := public.ops_set_endpoint_disabled(p_endpoint_id, true, p_reason);
   insert into public.endpoint_deletions
-    (endpoint_id, category, note, staff_id, turned_off, staff_delete)
+    (endpoint_id, category, note, staff_id, turned_off, staff_delete, attempt)
   values (p_endpoint_id, left(p_category, 32), left(p_note, 2000), p_staff_id, v_off,
-          p_category is not null)
+          p_category is not null, v_attempt)
   on conflict (endpoint_id) do update
-    set started_at = now(), failed_at = null,
+    set started_at = now(), failed_at = null, attempt = excluded.attempt,
         -- A failed delete for child sexual abuse whose endpoint was never
-        -- turned back on (which clears it) still stands.
-        -- with the reason and staff member that decided it.
+        -- turned back on (which clears it) still stands, with the reason
+        -- and staff member that decided it.
         category = case when public.endpoint_deletions.category = 'csam' then 'csam'
                         else excluded.category end,
         note = case when public.endpoint_deletions.category = 'csam'
@@ -549,7 +574,8 @@ begin
         turned_off = excluded.turned_off,
         staff_delete = excluded.staff_delete
   returning evidence_report_id into v_report;
-  return jsonb_build_object('status', 'ok', 'turned_off', v_off, 'evidence_report_id', v_report);
+  return jsonb_build_object('status', 'ok', 'turned_off', v_off, 'evidence_report_id', v_report,
+                            'attempt', v_attempt);
 end;
 $$;
 
@@ -569,8 +595,13 @@ commit;
 -- wrote that row itself after this, outside the lock, until 00121. The
 -- account's row is locked for key share first, as the log row's foreign key
 -- would, so an account deletion (which locks the account, then its
--- endpoints) waits rather than deadlocks.
-create or replace function public.ops_fail_endpoint_delete(p_endpoint_id uuid)
+-- endpoints) waits rather than deadlocks. Only the try p_attempt names
+-- (ops_begin_endpoint_delete()'s `attempt`) is marked: a try that stalled
+-- and was followed by another changes nothing. The 00116 signature, which
+-- named no try, is dropped in the same transaction.
+begin;
+drop function if exists public.ops_fail_endpoint_delete(uuid);
+create or replace function public.ops_fail_endpoint_delete(p_endpoint_id uuid, p_attempt uuid)
 returns void
 language plpgsql
 security definer set search_path = ''
@@ -591,7 +622,7 @@ begin
   v_there := found;
   update public.endpoint_deletions
      set failed_at = now()
-   where endpoint_id = p_endpoint_id and failed_at is null
+   where endpoint_id = p_endpoint_id and failed_at is null and attempt = p_attempt
   returning turned_off, category, note, staff_id, staff_delete into v_deletion;
   if not found or not v_there then
     return;
@@ -613,21 +644,28 @@ begin
 end;
 $$;
 
-revoke all on function public.ops_fail_endpoint_delete(uuid) from public, anon, authenticated;
-grant execute on function public.ops_fail_endpoint_delete(uuid) to service_role;
+revoke all on function public.ops_fail_endpoint_delete(uuid, uuid) from public, anon, authenticated;
+grant execute on function public.ops_fail_endpoint_delete(uuid, uuid) to service_role;
+commit;
 
--- Deletes the endpoint whose delete is under way (its requests already
+-- Deletes the endpoint whose delete p_attempt is (its requests already
 -- gone), and for a staff delete logs it in the same transaction, so the
 -- record that holds statements back for child sexual abuse
 -- (ops_child_abuse_hold()) replaces the delete row the moment it goes,
--- never a moment later or not at all. p_report_id is the report holding
--- evidence kept for it. Answers {deleted, log_id}: log_id is null for a
--- report's delete, which its report records; deleted is false when the
--- endpoint is gone or its delete is no longer under way (marked failed, as
--- turning it back on after a stalled delete does). Locks as
--- ops_fail_endpoint_delete() does.
+-- never a moment later or not at all. A report's delete that took over a
+-- staff delete for child sexual abuse (whose category a new try keeps) logs
+-- it too, since nothing else would hold once the delete row goes; a
+-- report's delete otherwise logs nothing, its report records it.
+-- p_report_id is the report holding evidence kept for it. Answers {status,
+-- log_id}: status 'deleted', 'gone' (the endpoint is gone already) or
+-- 'stopped' (the endpoint is there but this try is no longer under way:
+-- marked failed, as turning it back on after a stalled delete does, or
+-- followed by another try). Locks as ops_fail_endpoint_delete() does.
+begin;
+drop function if exists public.ops_finish_endpoint_delete(uuid, uuid);
 create or replace function public.ops_finish_endpoint_delete(
   p_endpoint_id uuid,
+  p_attempt     uuid,
   p_report_id   uuid default null
 )
 returns jsonb
@@ -645,16 +683,18 @@ begin
   select e.user_id, e.slug into v_endpoint
     from public.endpoints e where e.id = p_endpoint_id for update;
   if not found then
-    return jsonb_build_object('deleted', false, 'log_id', null);
+    return jsonb_build_object('status', 'gone', 'log_id', null);
   end if;
   select d.category, d.note, d.staff_id, d.staff_delete into v_deletion
     from public.endpoint_deletions d
-   where d.endpoint_id = p_endpoint_id and d.failed_at is null;
+   where d.endpoint_id = p_endpoint_id and d.failed_at is null
+     and d.attempt = p_attempt;
   if not found then
-    return jsonb_build_object('deleted', false, 'log_id', null);
+    return jsonb_build_object('status', 'stopped', 'log_id', null);
   end if;
   delete from public.endpoints where id = p_endpoint_id;
-  if v_deletion.staff_delete and v_deletion.category is not null then
+  if v_deletion.category = 'csam'
+     or (v_deletion.staff_delete and v_deletion.category is not null) then
     insert into public.moderation_actions
       (user_id, slug, action, category, reason, report_id, staff_id)
     values (v_endpoint.user_id, v_endpoint.slug, 'delete_endpoint', v_deletion.category,
@@ -663,12 +703,74 @@ begin
             (select u.id from public.users u where u.id = v_deletion.staff_id))
     returning id into v_log;
   end if;
-  return jsonb_build_object('deleted', true, 'log_id', v_log);
+  return jsonb_build_object('status', 'deleted', 'log_id', v_log);
 end;
 $$;
 
-revoke all on function public.ops_finish_endpoint_delete(uuid, uuid) from public, anon, authenticated;
-grant execute on function public.ops_finish_endpoint_delete(uuid, uuid) to service_role;
+revoke all on function public.ops_finish_endpoint_delete(uuid, uuid, uuid) from public, anon, authenticated;
+grant execute on function public.ops_finish_endpoint_delete(uuid, uuid, uuid) to service_role;
+commit;
+
+-- 5. A report is resolved as removed only while that is so: its endpoint
+-- gone or off. A delete that stopped after the endpoint was turned back on
+-- removed nothing, and the hold reads a report resolved as removed for
+-- child sexual abuse as standing for good. Otherwise as in 00116.
+create or replace function public.ops_resolve_endpoint_report(
+  p_report_id uuid,
+  p_staff_id  uuid,
+  p_outcome   text,
+  p_note      text
+)
+returns text
+language plpgsql
+security definer set search_path = ''
+as $$
+declare
+  v_report public.abuse_reports%rowtype;
+begin
+  if p_outcome not in ('removed', 'kept') then
+    raise exception 'invalid outcome: %', p_outcome using errcode = '22023';
+  end if;
+  select * into v_report from public.abuse_reports
+   where id = p_report_id and target = 'endpoint'
+     for update;
+  if not found then
+    return 'not_found';
+  end if;
+  if v_report.status <> 'open' then
+    return 'not_open';
+  end if;
+  if p_outcome = 'removed' and exists (select 1 from public.endpoints e
+                                        where e.id = v_report.endpoint_id
+                                          and e.disabled_at is null) then
+    return 'endpoint_on';
+  end if;
+  -- A delete stands while the endpoint is gone or still off; one that
+  -- failed and was turned back on does not.
+  if p_outcome = 'kept' and v_report.acted_at is not null and (
+       (v_report.endpoint_deleted_at is not null
+        and not exists (select 1 from public.endpoints e
+                         where e.id = v_report.endpoint_id and e.disabled_at is null))
+    or exists (select 1 from public.endpoints e
+                where e.id = v_report.endpoint_id and e.disabled_reason = 'abuse')
+    or exists (select 1 from public.users u
+                 join public.account_suspensions s on s.user_id = u.id
+                where u.id = v_report.user_id and u.suspended_at is not null
+                  and s.report_id = v_report.id)) then
+    return 'action_stands';
+  end if;
+  update public.abuse_reports
+     set status = 'resolved',
+         outcome = left(p_outcome || ': ' || p_note, 200),
+         resolved_by = p_staff_id,
+         resolved_at = now()
+   where id = p_report_id;
+  return 'ok';
+end;
+$$;
+
+revoke all on function public.ops_resolve_endpoint_report(uuid, uuid, text, text) from public, anon, authenticated;
+grant execute on function public.ops_resolve_endpoint_report(uuid, uuid, text, text) to service_role;
 
 -- Endpoints off for a takedown before this migration name it by 00116's
 -- rule: the newest turn_off for their current reason since they went off.

@@ -337,6 +337,14 @@ export async function POST(request: Request, { params }: Params) {
           },
           { status: 409 }
         );
+      if (state === "endpoint_on")
+        return opsJson(
+          {
+            error:
+              "The endpoint is still on, so nothing was taken down: turn it off or delete it first, or resolve it as kept.",
+          },
+          { status: 409 }
+        );
       const resolved = state === "ok" ? await endpointReportRow(id) : null;
       if (!resolved) return opsJson({ error: "It was resolved already." }, { status: 409 });
       await tellDecision(resolved);
