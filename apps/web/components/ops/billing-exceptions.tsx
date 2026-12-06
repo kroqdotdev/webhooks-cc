@@ -45,11 +45,11 @@ export function OpsBillingExceptions() {
   const [data, setData] = useState<BillingExceptionList | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  // A note a refused save left without its card, kept until dismissed so
-  // it can be copied back.
-  const [unsaved, setUnsaved] = useState<{ title: string; note: string; reopened: boolean } | null>(
-    null
-  );
+  // Notes refused saves left without their cards, one per case (by its
+  // key), each kept until dismissed so it can be copied back.
+  const [unsaved, setUnsaved] = useState<
+    { key: string; title: string; account: string | null; note: string; reopened: boolean }[]
+  >([]);
   const [kind, setKind] = useState<string>(ALL_KINDS);
   const loads = useRef(0);
 
@@ -129,19 +129,37 @@ export function OpsBillingExceptions() {
       </p>
       <div aria-live="polite">
         {notice && <p className="text-sm text-muted-foreground">{notice}</p>}
-        {unsaved && (
-          <div className="space-y-2 rounded-md border border-dashed px-3 py-2 text-sm">
-            <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-              <p>
-                {unsaved.title} happened again while you wrote
-                {unsaved.reopened ? ", so it is open again" : ""}. Your note was not saved:
-              </p>
-              <Button type="button" size="sm" variant="ghost" onClick={() => setUnsaved(null)}>
-                Dismiss
-              </Button>
-            </div>
-            <p className="ph-no-capture whitespace-pre-wrap break-words">{unsaved.note}</p>
-          </div>
+        {unsaved.length > 0 && (
+          <ul className="space-y-2">
+            {unsaved.map((entry) => {
+              const name = entry.account ? `${entry.title} (${entry.account})` : entry.title;
+              return (
+                <li
+                  key={entry.key}
+                  className="space-y-2 rounded-md border border-dashed px-3 py-2 text-sm"
+                >
+                  <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                    <p className="ph-no-capture">
+                      {name} happened again while you wrote
+                      {entry.reopened ? ", so it is open again" : ""}. Your note was not saved:
+                    </p>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      aria-label={`Dismiss the unsaved note: ${name}`}
+                      onClick={() =>
+                        setUnsaved((all) => all.filter((other) => other.key !== entry.key))
+                      }
+                    >
+                      Dismiss
+                    </Button>
+                  </div>
+                  <p className="ph-no-capture whitespace-pre-wrap break-words">{entry.note}</p>
+                </li>
+              );
+            })}
+          </ul>
         )}
       </div>
       <div role="alert">
@@ -222,11 +240,18 @@ export function OpsBillingExceptions() {
                   // reload that failed or gave way to another may not show
                   // the card either, so the draft is kept then too.
                   if (!shown || !shown.items.some((other) => other.key === item.key)) {
-                    setUnsaved({
-                      title: item.title,
-                      note: draft,
-                      reopened: item.handled !== null,
-                    });
+                    // A later refusal of the same case replaces its own
+                    // note, never another case's.
+                    setUnsaved((all) => [
+                      ...all.filter((other) => other.key !== item.key),
+                      {
+                        key: item.key,
+                        title: item.title,
+                        account: item.account?.label ?? null,
+                        note: draft,
+                        reopened: item.handled !== null,
+                      },
+                    ]);
                   }
                 }}
               />
@@ -264,13 +289,18 @@ function ExceptionCard({
   const moved = writing && seen !== item.at;
   // Saving is disabled while the repeat is unread, which would leave focus
   // nowhere: take it to the button that reads it, and once it is read (that
-  // button goes), to the save it was holding back.
+  // button goes), to the save it was holding back, or to the note when the
+  // save stays disabled for want of one.
   const readIt = useRef<HTMLElement>(null);
-  const submit = useRef<HTMLElement>(null);
+  const submit = useRef<HTMLButtonElement>(null);
+  const field = useRef<HTMLTextAreaElement>(null);
   const wasMoved = useRef(false);
   useEffect(() => {
     if (moved) readIt.current?.focus();
-    else if (wasMoved.current) submit.current?.focus();
+    else if (wasMoved.current) {
+      if (submit.current && !submit.current.disabled) submit.current.focus();
+      else field.current?.focus();
+    }
     wasMoved.current = moved;
   }, [moved]);
 
@@ -407,6 +437,7 @@ function ExceptionCard({
         >
           <Label htmlFor={noteId}>What you did</Label>
           <Textarea
+            ref={field}
             id={noteId}
             field
             value={note}

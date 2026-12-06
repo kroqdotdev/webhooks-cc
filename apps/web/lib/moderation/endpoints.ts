@@ -58,6 +58,12 @@ export interface EndpointModeration {
    * report that acted on it.
    */
   takedownReportId: string | null;
+  /**
+   * Whether statements to its owner are held back for child sexual abuse
+   * (ops_child_abuse_hold()), so the dialogs do not offer one; false without
+   * an owner, null when it could not be read (the server still decides).
+   */
+  childAbuseHold: boolean | null;
   history: ModerationEntry[];
   reports: { id: string; kind: string; status: string; createdAt: string }[];
 }
@@ -72,14 +78,14 @@ export async function endpointModeration(slug: string): Promise<EndpointModerati
   const { data: endpoint, error } = await admin
     .from("endpoints")
     .select(
-      "id, slug, name, user_id, agent_registration_id, created_at, expires_at, request_count, last_email_at, disabled_at, disabled_reason"
+      "id, slug, name, user_id, agent_registration_id, created_at, expires_at, request_count, last_email_at, disabled_at, disabled_reason, disabled_log_id"
     )
     .eq("slug", slug)
     .maybeSingle();
   if (error) throw error;
   if (!endpoint) return null;
   const since = new Date(Date.now() - 7 * 86_400_000).toISOString().slice(0, 10);
-  const [owner, log, stats, reports] = await Promise.all([
+  const [owner, log, stats, reports, hold] = await Promise.all([
     endpoint.user_id
       ? admin
           .from("users")
@@ -91,7 +97,9 @@ export async function endpointModeration(slug: string): Promise<EndpointModerati
       .from("moderation_actions")
       .select(LOG_COLUMNS)
       .eq("endpoint_id", endpoint.id)
-      .order("created_at", { ascending: false })
+      // In the order the endpoint changed: ids are drawn under its lock,
+      // while created_at is each transaction's start (migration 00121).
+      .order("id", { ascending: false })
       .limit(30),
     admin
       .from("endpoint_daily_stats")
@@ -104,25 +112,33 @@ export async function endpointModeration(slug: string): Promise<EndpointModerati
       .eq("endpoint_id", endpoint.id)
       .order("created_at", { ascending: false })
       .limit(20),
+    endpoint.user_id
+      ? admin.rpc("ops_child_abuse_hold", {
+          p_user_id: endpoint.user_id,
+          p_endpoint_id: endpoint.id,
+        })
+      : Promise.resolve({ data: false, error: null }),
   ]);
   if (owner.error) throw owner.error;
   if (log.error) throw log.error;
   if (reports.error) throw reports.error;
   // Shown as unknown, never as a measured zero.
   if (stats.error) reportError("[moderation] reading an endpoint's captures failed", stats.error);
+  if (hold.error)
+    reportError("[moderation] reading the child sexual abuse hold failed", hold.error);
   const rows = log.data ?? [];
   const staff = await staffEmails(rows.map((row) => row.staff_id));
   const history = rows.map((row) => toEntry(row, staff));
-  // Only a takedown made since it went off this time: an older one, undone
-  // since, is not this one, so none is named until its row is there.
+  // The takedown in force, which the endpoint names (migration 00121): an
+  // older one, undone since, is not this one, and none is named while a
+  // delete that turned it off has written no row yet.
   const current =
-    (endpoint.disabled_reason === "abuse" || endpoint.disabled_reason === "staff") &&
-    endpoint.disabled_at
+    endpoint.disabled_reason === "abuse" || endpoint.disabled_reason === "staff"
       ? (history.find(
           (entry) =>
+            entry.id === endpoint.disabled_log_id &&
             entry.action === "turn_off" &&
-            (endpoint.disabled_reason === "abuse") === (entry.reportId !== null) &&
-            Date.parse(entry.createdAt) >= Date.parse(endpoint.disabled_at!)
+            (endpoint.disabled_reason === "abuse") === (entry.reportId !== null)
         ) ?? null)
       : null;
   return {
@@ -148,6 +164,7 @@ export async function endpointModeration(slug: string): Promise<EndpointModerati
           (reports.data ?? []).find((report) => report.acted_at !== null)?.id ??
           null)
         : null,
+    childAbuseHold: hold.error ? null : hold.data === true,
     history,
     reports: (reports.data ?? []).map((report) => ({
       id: report.id,
@@ -324,24 +341,20 @@ export async function moderateEndpoint(input: EndpointActionInput): Promise<Endp
   // Deleting. Off first, as staff's takedown even with an evidence report, so
   // a delete that fails partway leaves it off in a way staff turn back on
   // from its page; marked as being deleted, so nothing turns it on meanwhile.
-  const deletion = await beginEndpointDelete(endpoint.id, "staff");
+  const deletion = await beginEndpointDelete(endpoint.id, "staff", {
+    category: input.category,
+    reason: input.reason,
+    staffId: input.staffId,
+  });
   if (!deletion) throw new AbuseActionError("The endpoint is gone already.", 409);
   let reportId: string | null = null;
   let evidenceKept = 0;
-  /** Left off as staff's takedown: logged like one, so its page says why. */
-  const failed = async (cause: unknown, requestsDeleted: boolean) => {
-    if (deletion.turnedOff) {
-      const { error: logOffError } = await admin.from("moderation_actions").insert({
-        user_id: endpoint.user_id,
-        endpoint_id: endpoint.id,
-        slug: endpoint.slug,
-        action: "turn_off",
-        category: input.category,
-        reason: input.reason,
-        staff_id: input.staffId,
-      });
-      if (logOffError) reportError("[moderation] endpoint turn off not logged", logOffError);
-    }
+  /**
+   * Left off as staff's takedown, which marking the delete failed
+   * (failEndpointDelete(), ops_fail_endpoint_delete()) logged like one under
+   * the endpoint's lock, so its page says why.
+   */
+  const failed = (cause: unknown, requestsDeleted: boolean) => {
     return new StaffEndpointDeleteError(
       cause,
       endpoint.id,
@@ -388,8 +401,8 @@ export async function moderateEndpoint(input: EndpointActionInput): Promise<Endp
         evidenceKept = await evidenceCount(earlier.id);
       }
     } catch (evidenceError) {
-      await failEndpointDelete(endpoint.id);
-      throw await failed(evidenceError, false);
+      await failEndpointDelete(endpoint.id, deletion);
+      throw failed(evidenceError, false);
     }
   }
   if (input.keepEvidence) {
@@ -418,28 +431,59 @@ export async function moderateEndpoint(input: EndpointActionInput): Promise<Endp
             });
       reportId = report.id;
       if (report !== earlier) {
-        const { error: recordError } = await admin
+        // On this try only: one that stalled never writes over the next's.
+        const { data: recorded, error: recordError } = await admin
           .from("endpoint_deletions")
           .update({ evidence_report_id: report.id })
-          .eq("endpoint_id", endpoint.id);
+          .eq("endpoint_id", endpoint.id)
+          .eq("attempt", deletion.attempt)
+          .is("failed_at", null)
+          .select("endpoint_id");
         if (recordError) throw recordError;
+        if (!recorded?.length) {
+          // A newer try took over, or the endpoint was turned back on: the
+          // report this try just opened holds nothing, so it is closed.
+          const { error: closeError } = await admin.rpc("ops_resolve_endpoint_report", {
+            p_report_id: report.id,
+            p_staff_id: input.staffId,
+            p_outcome: "kept",
+            p_note: "The delete stopped before any evidence was kept.",
+          });
+          if (closeError)
+            reportError("[moderation] an empty evidence report stayed open", closeError);
+          reportId = null;
+          throw new Error("The delete stopped before its evidence was kept.");
+        }
       }
       // Copies only what the report does not hold yet; the count is all it holds.
       await keepEndpointEvidence(report, input.staffId);
       evidenceKept = await evidenceCount(report.id);
     } catch (evidenceError) {
-      await failEndpointDelete(endpoint.id);
-      throw await failed(evidenceError, false);
+      await failEndpointDelete(endpoint.id, deletion);
+      throw failed(evidenceError, false);
     }
   }
 
   let deleted: boolean;
+  let stopped: boolean;
+  let logId: number | null;
   try {
-    deleted = await finishEndpointDelete(endpoint.id, deletion);
+    ({ deleted, stopped, logId } = await finishEndpointDelete(endpoint.id, deletion, reportId));
   } catch (deleteError) {
     if (deleteError instanceof EndpointDeleteError)
-      throw await failed(deleteError.cause, deleteError.requestsDeleted);
+      throw failed(deleteError.cause, deleteError.requestsDeleted);
     throw deleteError;
+  }
+  if (stopped) {
+    // The endpoint is still there (turned back on after this try stalled,
+    // or another try took over), so nothing was removed: the evidence's
+    // report stays open for staff to decide.
+    throw new AbuseActionError(
+      reportId
+        ? "The delete stopped meanwhile and the endpoint is still there. The evidence stays under its report, which is still open: resolve it under Reports."
+        : "The delete stopped meanwhile and the endpoint is still there.",
+      409
+    );
   }
   if (!deleted) {
     await resolveEvidence(
@@ -448,20 +492,9 @@ export async function moderateEndpoint(input: EndpointActionInput): Promise<Endp
     throw new AbuseActionError("The endpoint is gone already.", 409);
   }
 
-  const { data: logRow, error: logError } = await admin
-    .from("moderation_actions")
-    .insert({
-      user_id: endpoint.user_id,
-      slug: endpoint.slug,
-      action: "delete_endpoint",
-      category: input.category,
-      reason: input.reason,
-      report_id: reportId,
-      staff_id: input.staffId,
-    })
-    .select("id")
-    .single();
-  if (logError) reportError("[moderation] endpoint delete not logged", logError);
+  // Logged by the database with the delete itself (beginEndpointDelete()
+  // recorded the category, reason and staff member).
+  if (logId === null) reportError("[moderation] endpoint delete not logged");
 
   await resolveEvidence("Deleted from the operations center; latest requests kept as evidence.");
 
@@ -475,7 +508,7 @@ export async function moderateEndpoint(input: EndpointActionInput): Promise<Endp
       source: "staff",
       endpoint: { slug: endpoint.slug, name: endpoint.name },
     });
-    if (emailed && logRow) await markEmailed(logRow.id);
+    if (emailed && logId !== null) await markEmailed(logId);
   }
   return {
     message:

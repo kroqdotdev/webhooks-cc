@@ -229,29 +229,19 @@ beforeAll(async () => {
     }
     return realUpdateUserById(id, attributes);
   }) as typeof auth.updateUserById;
-  // The next delete of an endpoint row fails, as a lost connection would.
-  const realFrom = app.from.bind(app) as unknown as (table: string) => object;
-  (app as unknown as { from: (table: string) => object }).from = (table: string) => {
-    const builder = realFrom(table);
-    if (table !== "endpoints" || !failEndpointDelete) return builder;
-    return new Proxy(builder, {
-      get(target, key) {
-        if (key === "delete") {
-          failEndpointDelete = false;
-          const failed: Record<string, unknown> = {
-            then: (resolve: (value: unknown) => void) =>
-              resolve({ data: null, error: new Error("connection lost (test)") }),
-          };
-          for (const name of ["eq", "select", "maybeSingle", "single"]) failed[name] = () => failed;
-          return () => failed;
-        }
-        const value = Reflect.get(target, key);
-        return typeof value === "function" ? value.bind(target) : value;
-      },
-    });
-  };
   const realRpc = app.rpc.bind(app);
   app.rpc = ((name: string, args: Record<string, unknown>, options?: never) => {
+    // This suite's notifier passes claim only its own accounts' notices
+    // (p_user_ids, migration 00121), leaving the moderation suite's alone.
+    if (name === "ops_claim_timeout_notices") args = { ...args, p_user_ids: userIds };
+    // The next delete of an endpoint row fails, as a lost connection would.
+    if (name === "ops_finish_endpoint_delete" && failEndpointDelete) {
+      failEndpointDelete = false;
+      return {
+        then: (resolve: (value: unknown) => void) =>
+          resolve({ data: null, error: new Error("connection lost (test)") }),
+      };
+    }
     const index = rpcHooks.findIndex((hook) => hook.name === name && hook.when(args ?? {}));
     if (index < 0) return realRpc(name as never, args as never, options);
     const [hook] = rpcHooks.splice(index, 1);
@@ -321,6 +311,78 @@ describe("a report's turn on", () => {
       .eq("id", endpoint.id)
       .single();
     expect(data!.disabled_at).not.toBeNull();
+  });
+});
+
+describe("a report's turn on, logged", () => {
+  // The route's answers and what it records, through ops_turn_on_for_report
+  // (the hook below must run, so a route that went back to turning on and
+  // logging in two steps fails here). That the turn-on and its row are one
+  // transaction (a row that cannot be written leaves the endpoint off) is
+  // shown in moderation.test.ts, where the log row is made to fail.
+  it("writes its log row with the turn-on and clears a failed delete's mark", async () => {
+    const owner = await createUser("report-on");
+    const endpoint = await createEndpoint(owner, "report-on");
+    const report = await createReport(endpoint, owner);
+    const off = await call(
+      routes.report.POST,
+      staff.token,
+      { id: report },
+      { action: "turn_off", facts: REASON, confirm: true }
+    );
+    expect(off.status).toBe(200);
+    const { error: markError } = await admin
+      .from("abuse_reports")
+      .update({ endpoint_deleted_at: new Date().toISOString() })
+      .eq("id", report);
+    if (markError) throw markError;
+
+    rpcHooks.push({
+      name: "ops_turn_on_for_report",
+      when: (args) => args.p_report_id === report && args.p_staff_id === staff.id,
+      run: async () => {},
+    });
+    const on = await call(
+      routes.report.POST,
+      staff.token,
+      { id: report },
+      { action: "turn_on", confirm: true }
+    );
+    expect(on.status).toBe(200);
+    const { data: row } = await admin
+      .from("endpoints")
+      .select("disabled_at")
+      .eq("id", endpoint.id)
+      .single();
+    expect(row!.disabled_at).toBeNull();
+    const { data: logged, error } = await admin
+      .from("moderation_actions")
+      .select("action, staff_id, slug")
+      .eq("report_id", report)
+      .eq("action", "turn_on");
+    if (error) throw error;
+    expect(logged).toEqual([{ action: "turn_on", staff_id: staff.id, slug: endpoint.slug }]);
+    const { data: reportRow } = await admin
+      .from("abuse_reports")
+      .select("endpoint_deleted_at")
+      .eq("id", report)
+      .single();
+    expect(reportRow!.endpoint_deleted_at).toBeNull();
+
+    // Nothing left to turn on: refused, and nothing more is logged.
+    const again = await call(
+      routes.report.POST,
+      staff.token,
+      { id: report },
+      { action: "turn_on", confirm: true }
+    );
+    expect(again.status).toBe(409);
+    const { count } = await admin
+      .from("moderation_actions")
+      .select("id", { count: "exact", head: true })
+      .eq("report_id", report)
+      .eq("action", "turn_on");
+    expect(count).toBe(1);
   });
 });
 

@@ -17,8 +17,11 @@ import { sendAccessRestored } from "./notices";
  * of it; a retry again reads the account rather than lifting a ban blindly.
  * No email goes when the account was suspended again (checked under the
  * account's lock as the send starts, ops_start_timeout_notice(), so a
- * suspension comes either before it or after it started), or for a timeout
- * for child sexual abuse (the person was never told of it). An email is
+ * suspension comes either before it or after it started), or, for good,
+ * when it is withheld for child sexual abuse (migration 00121: the timeout
+ * was for it, or ops_child_abuse_hold() stood when it ended or stands as
+ * the send starts; the person is never told of a restriction for it, nor of
+ * what follows from it), which the database decides and settles. An email is
  * sent at most once: a claim that ran out
  * after its send started is settled as not sent and reported, never sent
  * again. Every write made under a claim names the claim's end, so a process
@@ -137,7 +140,8 @@ export async function notifyEndedTimeouts(): Promise<number> {
       reportError("[moderation] a timeout notice was not started", startError);
       continue;
     }
-    if (started === "suspended" || started === "gone") {
+    // Withheld ('held') is settled by the database under the claim already.
+    if (started === "suspended" || started === "gone" || started === "held") {
       await settle(row);
       continue;
     }

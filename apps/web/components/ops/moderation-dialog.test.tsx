@@ -44,3 +44,60 @@ describe("labels", () => {
     expect(timeLeft("2026-12-04T11:00:00Z", now)).toBe("ending now");
   });
 });
+
+describe("statements held for child sexual abuse", () => {
+  const noop = () => {};
+
+  it("are not offered on an endpoint's dialogs while the hold stands", async () => {
+    const { endpointSpecs } = await import("./moderation");
+    const held = endpointSpecs({
+      slug: "acme-test",
+      hasOwner: true,
+      token: null,
+      childAbuseHeld: true,
+      done: noop,
+      fail: noop,
+    });
+    for (const spec of [held.turnOff, held.remove]) {
+      expect(spec.email).toMatchObject({
+        unavailable: expect.stringContaining("child sexual abuse"),
+      });
+    }
+    const free = endpointSpecs({
+      slug: "acme-test",
+      hasOwner: true,
+      token: null,
+      childAbuseHeld: false,
+      done: noop,
+      fail: noop,
+    });
+    expect(free.turnOff.email).toMatchObject({ defaultOn: true });
+    // Unknown (the read failed): offered, and the server still decides.
+    const unknown = endpointSpecs({
+      slug: "acme-test",
+      hasOwner: true,
+      token: null,
+      childAbuseHeld: null,
+      done: noop,
+      fail: noop,
+    });
+    expect(unknown.remove.email).toMatchObject({ defaultOn: true });
+  });
+
+  it("are not offered on the account's suspend, timeout and ban dialogs", async () => {
+    const { accountSpecs } = await import("./moderation");
+    const specs = accountSpecs({
+      userId: "00000000-0000-4000-8000-000000000000",
+      email: "owner@example.com",
+      token: null,
+      childAbuseHeld: true,
+      done: noop,
+      fail: noop,
+    });
+    for (const spec of [specs.suspend, specs.timeout, specs.ban(null)]) {
+      expect(spec.email).toMatchObject({
+        unavailable: expect.stringContaining("child sexual abuse"),
+      });
+    }
+  });
+});

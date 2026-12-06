@@ -364,6 +364,8 @@ export function OpsModeration() {
                           reportId: account.reportId,
                           category: account.category,
                           deleting: account.deleting,
+                          // A lift's notice is never held by it (lib/moderation/accounts.ts).
+                          childAbuseHold: null,
                           authBannedUntil: null,
                           mismatch: null,
                           staff: false,
@@ -748,6 +750,7 @@ export function EndpointInspector({ slug }: { slug: string }) {
     slug: endpoint.slug,
     hasOwner: !!endpoint.owner,
     token,
+    childAbuseHeld: endpoint.childAbuseHold,
     done: (message, extra) => {
       setNotice({ ok: true, text: message });
       if (extra.deleted) setDeleted(true);

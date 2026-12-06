@@ -634,6 +634,8 @@ export interface Database {
            * (migration 00116), "suspended" with its account.
            */
           disabled_reason: "abuse" | "staff" | "suspended" | null;
+          /** The moderation_actions row of the takedown in force (migration 00121). */
+          disabled_log_id: number | null;
           site: string;
           /** Named fields picked out of every email (migration 00064). */
           email_fields: Json;
@@ -3007,6 +3009,16 @@ export interface Database {
           started_at: string;
           failed_at: string | null;
           evidence_report_id: string | null;
+          /** A staff delete's category, reason and staff member (migration 00121). */
+          category: string | null;
+          note: string | null;
+          staff_id: string | null;
+          /** Whether beginning it turned the endpoint off. */
+          turned_off: boolean;
+          /** Whether the latest try is a staff delete. */
+          staff_delete: boolean;
+          /** The latest try, new with each begin (migration 00121). */
+          attempt: string;
         };
         Insert: {
           endpoint_id: string;
@@ -3047,6 +3059,8 @@ export interface Database {
           notice_claimed_until: string | null;
           /** When that notice's email started going out. */
           notice_sending_at: string | null;
+          /** A timeout-end notice withheld for child sexual abuse (migration 00121). */
+          notice_withheld: boolean;
           created_at: string;
         };
         Insert: {
@@ -3381,6 +3395,17 @@ export interface Database {
           suspended_through?: string | null;
         };
       };
+      /** A report's turn-on with its log row, in one transaction (migration 00121). */
+      ops_turn_on_for_report: {
+        Args: { p_report_id: string; p_staff_id: string; p_reason?: string | null };
+        Returns: {
+          status: "ok" | "not_found" | "no_endpoint" | "unchanged";
+          log_id?: number;
+          held_by_suspension?: boolean;
+          disabled_reason?: string | null;
+          deleting?: boolean;
+        };
+      };
       /** Closes reports nobody decided in p_days days (migration 00115). */
       abuse_reports_close_stale: {
         Args: { p_days?: number; p_limit?: number };
@@ -3393,7 +3418,8 @@ export interface Database {
           p_outcome: "removed" | "kept";
           p_note: string;
         };
-        Returns: "ok" | "not_found" | "not_open" | "action_stands";
+        /** endpoint_on: removed refused while the endpoint is on and the report took no action (00121). */
+        Returns: "ok" | "not_found" | "not_open" | "action_stands" | "endpoint_on";
       };
       ops_keep_evidence: {
         Args: { p_report_id: string; p_request_ids: string[]; p_staff_id: string };
@@ -4311,20 +4337,39 @@ export interface Database {
         Returns: boolean;
       };
       ops_begin_endpoint_delete: {
-        Args: { p_endpoint_id: string; p_reason: "abuse" | "staff" };
+        Args: {
+          p_endpoint_id: string;
+          p_reason: "abuse" | "staff";
+          /** A staff delete's category, reason and staff member (migration 00121). */
+          p_category?: string | null;
+          p_note?: string | null;
+          p_staff_id?: string | null;
+        };
         Returns: {
           status: "ok" | "gone" | "busy";
           turned_off?: boolean;
           evidence_report_id?: string | null;
+          /** This try, which finishing or failing it names (migration 00121). */
+          attempt?: string;
         };
       };
+      /** Deletes an endpoint whose delete is under way, logging a staff delete with it (00121). */
+      ops_finish_endpoint_delete: {
+        Args: { p_endpoint_id: string; p_attempt: string; p_report_id?: string | null };
+        Returns: { status: "deleted" | "gone" | "stopped"; log_id: number | null };
+      };
+      /** Deletes a batch of a delete's requests while its try runs; -1 once it stopped (00121). */
+      ops_delete_endpoint_requests: {
+        Args: { p_endpoint_id: string; p_attempt: string; p_limit?: number };
+        Returns: number;
+      };
       ops_fail_endpoint_delete: {
-        Args: { p_endpoint_id: string };
+        Args: { p_endpoint_id: string; p_attempt: string };
         Returns: undefined;
       };
       ops_start_timeout_notice: {
         Args: { p_id: number; p_claimed_until: string };
-        Returns: "ok" | "suspended" | "gone" | "lost";
+        Returns: "ok" | "suspended" | "held" | "gone" | "lost";
       };
       ops_lift_ban: {
         Args: { p_ban_id: string; p_reason: string | null; p_staff_id: string | null };
@@ -4346,7 +4391,8 @@ export interface Database {
         Returns: string[];
       };
       ops_claim_timeout_notices: {
-        Args: { p_limit?: number; p_claim_seconds?: number };
+        /** p_user_ids only for tests: claims those accounts' notices only (00121). */
+        Args: { p_limit?: number; p_claim_seconds?: number; p_user_ids?: string[] | null };
         Returns: Array<{
           id: number;
           user_id: string | null;
