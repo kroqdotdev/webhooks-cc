@@ -326,7 +326,18 @@ export async function finishEndpointDelete(
         p_limit: REQUEST_DELETE_BATCH,
       });
       if (requestsError) throw requestsError;
-      if (gone < 0) return { deleted: false, stopped: true, logId: null };
+      if (gone < 0) {
+        // This try no longer runs. Either the endpoint is gone (another
+        // process deleted it, and its deletion row went with it) or it is
+        // still there and this try was stopped or followed by another.
+        const { data: still, error: readError } = await admin
+          .from("endpoints")
+          .select("id")
+          .eq("id", endpointId)
+          .maybeSingle();
+        if (readError) throw readError;
+        return { deleted: false, stopped: still !== null, logId: null };
+      }
       if (gone > 0) requestsDeleted = true;
       if (gone < REQUEST_DELETE_BATCH) break;
     }

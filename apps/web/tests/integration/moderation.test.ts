@@ -2003,6 +2003,25 @@ describe("a delete's tries", () => {
     await failDelete(endpoint.id, next!.attempt);
   });
 
+  it("reads a stalled try as gone, not stopped, when another process deleted the endpoint", async () => {
+    const owner = await createUser("ep-del-gone");
+    const endpoint = await createEndpoint(owner, "ep-del-gone");
+    const { beginEndpointDelete, finishEndpointDelete } = await import("@/lib/abuse/actions");
+    const stalled = await beginEndpointDelete(endpoint.id, "staff", {
+      category: "spam",
+      reason: REASON,
+      staffId: staff.id,
+    });
+    expect(stalled).not.toBeNull();
+    // Another process deletes the endpoint (its deletion row goes with it)
+    // before the stalled try's first batch of requests.
+    const { error: deleteError } = await admin.from("endpoints").delete().eq("id", endpoint.id);
+    if (deleteError) throw deleteError;
+
+    const late = await finishEndpointDelete(endpoint.id, stalled!);
+    expect(late).toEqual({ deleted: false, stopped: false, logId: null });
+  });
+
   it("leaves the evidence's report open when the delete stopped and the endpoint is still there", async () => {
     const owner = await createUser("ep-del-stopped");
     const endpoint = await createEndpoint(owner, "ep-del-stopped");
