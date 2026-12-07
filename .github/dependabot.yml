@@ -15,7 +15,8 @@ updates:
           - "patch"
       # Dependabot reads every version as major.minor.patch, so 0.x to 0.(x+1)
       # counts as minor although it may break; production 0.x packages stay
-      # out of the group and come as their own PRs.
+      # out of the group and come as their own PRs. Add a new 0.x production
+      # dependency here when you add it.
       production-dependencies:
         dependency-type: "production"
         update-types:
