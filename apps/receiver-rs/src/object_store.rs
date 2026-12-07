@@ -29,10 +29,15 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// Uploads are tried three times: a single stalled or refused connection, or
 /// a storage blip of a few seconds, otherwise sends the message back to the
 /// sender for a retry minutes later. The MX host waits up to two minutes for a
-/// delivery, which covers all three attempts (15 s each), both pauses and a
-/// cleanup delete after a failure, about 64 s at worst (the mail handler stops
-/// storing a message's further copies once one has failed). Deletes are tried
-/// once, since the bucket's lifecycle rule removes whatever one leaves behind.
+/// delivery. One copy of a message (its objects upload at once) takes at worst
+/// three attempts (15 s each) and both pauses, 48.5 s, plus a 15 s cleanup
+/// delete when it fails. The mail handler stops storing a message's further
+/// copies once one has failed, but a message for several endpoints stores one
+/// copy each, so copies that each succeed only on a late attempt can still
+/// outlast the wait; the MX host then answers 4xx, and the sender's retry is
+/// matched by the message hash, so copies already captured are not captured
+/// twice. Deletes are tried once, since the bucket's lifecycle rule removes
+/// whatever one leaves behind.
 const PUT_ATTEMPTS: u32 = 3;
 
 /// The pause before each further attempt: a short one for a dropped
