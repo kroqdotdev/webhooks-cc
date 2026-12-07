@@ -26,18 +26,21 @@ const ATTEMPT_TIMEOUT: Duration = Duration::from_secs(1);
 /// How long opening a connection may take, within the attempt.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Uploads are tried twice: a single stalled or refused connection otherwise
-/// sends the message back to the sender for a retry minutes later. The MX
-/// host waits up to two minutes for a delivery, which covers both attempts,
-/// the pause and a cleanup delete after a failure (the mail handler stops
+/// Uploads are tried three times: a single stalled or refused connection, or
+/// a storage blip of a few seconds, otherwise sends the message back to the
+/// sender for a retry minutes later. The MX host waits up to two minutes for a
+/// delivery, which covers all three attempts (15 s each), both pauses and a
+/// cleanup delete after a failure, about 64 s at worst (the mail handler stops
 /// storing a message's further copies once one has failed). Deletes are tried
 /// once, since the bucket's lifecycle rule removes whatever one leaves behind.
-const PUT_ATTEMPTS: u32 = 2;
+const PUT_ATTEMPTS: u32 = 3;
 
+/// The pause before each further attempt: a short one for a dropped
+/// connection, then a longer one so a brief storage hiccup has passed.
 #[cfg(not(test))]
-const RETRY_PAUSE: Duration = Duration::from_millis(500);
+const RETRY_PAUSES: [Duration; 2] = [Duration::from_millis(500), Duration::from_secs(3)];
 #[cfg(test)]
-const RETRY_PAUSE: Duration = Duration::from_millis(10);
+const RETRY_PAUSES: [Duration; 2] = [Duration::from_millis(10), Duration::from_millis(20)];
 
 #[derive(Clone)]
 pub struct ObjectStoreConfig {
@@ -143,8 +146,9 @@ impl ObjectStore {
                     {
                         tracing::warn!(error = %e, "an object storage upload failed; trying again");
                     }
+                    let pause = RETRY_PAUSES[(attempt as usize - 1).min(RETRY_PAUSES.len() - 1)];
                     attempt += 1;
-                    tokio::time::sleep(RETRY_PAUSE).await;
+                    tokio::time::sleep(pause).await;
                 }
                 outcome => return outcome,
             }
@@ -422,14 +426,24 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_upload_gives_up_after_two_attempts() {
+    async fn an_upload_that_fails_twice_is_tried_a_third_time() {
+        let (store, puts) = answering(vec![503, 502, 200]).await;
+        store
+            .put("m/x/raw.eml", Bytes::from_static(b"x"), "message/rfc822")
+            .await
+            .unwrap();
+        assert_eq!(puts.load(std::sync::atomic::Ordering::SeqCst), 3);
+    }
+
+    #[tokio::test]
+    async fn an_upload_gives_up_after_three_attempts() {
         let (store, puts) = answering(vec![503]).await;
         let error = store
             .put("m/x/raw.eml", Bytes::from_static(b"x"), "message/rfc822")
             .await
             .unwrap_err();
         assert_eq!(error.to_string(), "object storage answered 503");
-        assert_eq!(puts.load(std::sync::atomic::Ordering::SeqCst), 2);
+        assert_eq!(puts.load(std::sync::atomic::Ordering::SeqCst), 3);
     }
 
     #[tokio::test]
