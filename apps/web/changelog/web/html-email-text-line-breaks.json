@@ -1,0 +1,8 @@
+{
+  "title": "Line breaks in text from HTML email",
+  "items": [
+    "The text of an email that arrives as HTML only ends a line after each block, such as a div, a list item, a table row or a heading, and separates table cells with a space, where it used to run their words together. Patterns, layouts and searches written against the old run-together text may need a look for new captures",
+    "Text in ISO-2022-JP mail that switches character sets twice in a row decodes without a stray replacement character",
+    "Updated dependencies, among them Next.js 16.5"
+  ]
+}

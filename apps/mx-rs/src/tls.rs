@@ -47,6 +47,9 @@ pub fn acceptor_from_pem(cert_pem: &[u8], key_pem: &[u8]) -> io::Result<TlsAccep
     }
     let key = PrivateKeyDer::from_pem_slice(key_pem)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("private key: {e}")))?;
+    // rustls 0.23.48 deprecates ring's provider (no post-quantum key
+    // exchange); it still works, and the MX host keeps it for now.
+    #[allow(deprecated)]
     let config = ServerConfig::builder_with_provider(Arc::new(ring::default_provider()))
         .with_safe_default_protocol_versions()
         .map_err(io::Error::other)?
