@@ -63,7 +63,7 @@ func Signature(provider string, body []byte, headers Headers, opts Options) (boo
 func SignatureContext(ctx context.Context, provider string, body []byte, headers Headers, opts Options) (bool, error) {
 	switch provider {
 	case "sendgrid":
-		return false, errors.New("verify: SendGrid does not use signature verification; SendGrid webhooks are verified via IP allowlisting")
+		return false, errors.New("verify: SendGrid signs Event Webhooks with ECDSA (X-Twilio-Email-Event-Webhook-Signature), which this SDK does not verify yet")
 	case "plaid":
 		return false, errors.New("verify: Plaid webhook verification requires Plaid JWT/JWK lookup credentials and is not supported yet")
 	}

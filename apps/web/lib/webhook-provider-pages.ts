@@ -68,7 +68,7 @@ const PROVIDER_EDITORIAL: Record<TemplateProvider, ProviderEditorial> = {
   sendgrid: {
     blurb:
       "SendGrid sends event webhooks for email delivery, opens, clicks, bounces, and spam reports.",
-    configHint: "SendGrid → Settings → Mail Settings → Event Webhook",
+    configHint: "SendGrid → Settings → Mail Settings → Event Webhooks → Create new webhook",
     category: "Communication",
     updated: "2026-12-07",
   },
@@ -756,10 +756,11 @@ export interface ProviderSeo {
     source: { label: string; href: string };
   };
   /**
-   * Shown under the signature details of a provider whose SDK template has no
-   * signature header (SendGrid signs with ECDSA, which the endpoint check
-   * does not cover), in place of the generic "no conventional signature
-   * header" line.
+   * Shown under the signature details of a template provider (capture-only
+   * providers carry their own note) whose SDK template has no signature
+   * header, in place of the generic "no conventional signature header" line:
+   * SendGrid signs with ECDSA, which the endpoint check does not cover, and
+   * Adyen puts its HMAC in the body.
    */
   signatureNote?: string;
 }
@@ -773,7 +774,7 @@ interface NotificationRequestItem {
   originalReference?: string;
   merchantAccountCode: string;
   merchantReference: string;
-  amount: { value: number; currency: string };
+  amount?: { value: number; currency: string };
   eventCode: string;
   success: string;
   additionalData?: { hmacSignature?: string };
@@ -782,6 +783,8 @@ interface NotificationRequestItem {
 // item: one notificationItems[n].NotificationRequestItem of the parsed body.
 // hmacKey: the hexadecimal key generated for this webhook in the Customer Area.
 export function isAdyenNotification(item: NotificationRequestItem, hmacKey: string): boolean {
+  // A key that is not hex would silently become a shorter or empty key.
+  if (!/^(?:[0-9a-fA-F]{2})+$/.test(hmacKey)) throw new Error("Adyen HMAC key must be hex");
   const received = item.additionalData?.hmacSignature;
   if (typeof received !== "string") return false;
   const signed = [
@@ -789,8 +792,8 @@ export function isAdyenNotification(item: NotificationRequestItem, hmacKey: stri
     item.originalReference ?? "",
     item.merchantAccountCode,
     item.merchantReference,
-    item.amount.value,
-    item.amount.currency,
+    item.amount?.value,
+    item.amount?.currency,
     item.eventCode,
     item.success,
   ].join(":");
@@ -802,9 +805,10 @@ export function isAdyenNotification(item: NotificationRequestItem, hmacKey: stri
 }`;
 
 // SendGrid's docs give the steps in Go (SHA-256 over timestamp + payload, an
-// ASN.1 ECDSA signature in Base64); the verification key is a Base64 DER
-// public key, which its own helpers wrap in PEM markers (sendgrid-nodejs,
-// packages/eventwebhook). This returns true for that helper's test vector.
+// ASN.1 ECDSA signature in Base64). The verification key is a Base64 DER
+// (SPKI) public key: its Python helper wraps it in PEM markers, and its Node
+// helper (sendgrid-nodejs, packages/eventwebhook) hands it to a PEM reader as
+// it is. This returns true for the test vectors of the Node helper.
 const SENDGRID_VERIFY = `import { createPublicKey, createVerify } from "node:crypto";
 
 // The verification key shown in the webhook's settings, as copied.
@@ -1314,9 +1318,9 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
     title: "SendGrid Event Webhook: Events, Signature Check & Retries",
     h1: "SendGrid Event Webhook: event types, signature check and retries",
     description:
-      "Every SendGrid Event Webhook event type and payload field, the ECDSA signature check with code, batching, 24 hours of retries, and a free URL to capture them.",
+      "Every SendGrid Event Webhook event type, the main payload fields, the ECDSA signature check with code, batching, 24 hours of retries, and a free capture URL.",
     signatureNote:
-      "SendGrid signs an Event Webhook only once you turn on Signed Event Webhook for it. The ECDSA signature arrives Base64-encoded in X-Twilio-Email-Event-Webhook-Signature, and the timestamp it covers in X-Twilio-Email-Event-Webhook-Timestamp. webhooks.cc does not check this signature itself: capture a delivery to see both headers and the raw body they sign.",
+      "SendGrid signs an Event Webhook only once you turn on Signed Event Webhook for it. The ECDSA signature arrives Base64-encoded in X-Twilio-Email-Event-Webhook-Signature, and the timestamp it covers in X-Twilio-Email-Event-Webhook-Timestamp. webhooks.cc does not check this signature itself: capture a delivery to see both headers and the raw body they sign. The sample SendGrid events webhooks.cc sends are unsigned, so a handler with the check on rejects them.",
     reference: {
       heading: "SendGrid Event Webhook event types",
       intro:
@@ -1361,7 +1365,7 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
       {
         heading: "Fields in a SendGrid event",
         intro:
-          "Which fields an event carries depends on its type. Your own unique arguments and custom arguments can come back as extra fields on its events, and SendGrid warns against putting personal data in them or in categories.",
+          "Which fields an event carries depends on its type. Your own unique arguments and custom arguments can come back as extra fields on the message's events, and SendGrid warns against putting personal data in them or in categories.",
         columns: ["Field", "What it holds"],
         codeColumn: 0,
         rows: [
@@ -1464,7 +1468,7 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
       {
         question: "What is the difference between bounce, blocked, deferred and dropped?",
         answer:
-          'A bounce event with type "bounce" is a permanent refusal by the receiving server, a hard bounce. A bounce event with type "blocked" is a temporary refusal, a soft bounce, and the server may accept the message later. deferred means the receiving server rejected the message temporarily and reports the attempt count. dropped means SendGrid itself did not send the message, for example because the address had bounced, unsubscribed or reported spam before; the reason field says which.',
+          'A bounce event with type "bounce" is a permanent refusal by the receiving server, a hard bounce. A bounce event with type "blocked" is a temporary refusal, a soft bounce, and the server may accept the message later. deferred means the receiving server rejected the message temporarily; the event carries the attempt count. dropped means SendGrid itself did not send the message, for example because the address had bounced, unsubscribed or reported spam before; the reason field says which.',
       },
       {
         question: "Can the SendGrid Event Webhook use OAuth instead of a signature?",
@@ -1829,6 +1833,8 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
   adyen: {
     title: "Adyen Webhooks: HMAC Check, Test Cards & Retries",
     h1: "Adyen webhooks: HMAC verification, event codes, test cards and retries",
+    signatureNote:
+      "Adyen does not use a conventional signature header; the HMAC is embedded in the notification body. Capture a real delivery to inspect exactly what is sent.",
     description:
       "Adyen standard webhook eventCodes, the hmacSignature check with code, test card numbers and the values that force a refusal, and the 30-day retry schedule.",
     reference: {
@@ -1844,6 +1850,10 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
         ["CANCELLATION", "An authorised payment was cancelled"],
         ["REFUND", "A refund request was processed"],
         ["REFUND_FAILED", "A refund failed"],
+        [
+          "CANCEL_OR_REFUND",
+          "The outcome of a request to cancel or refund a payment; originalReference holds the payment's pspReference",
+        ],
         ["NOTIFICATION_OF_CHARGEBACK", "A dispute was opened"],
         ["CHARGEBACK", "The disputed amount was debited from your account"],
         ["REPORT_AVAILABLE", "A report is ready; the reason field holds its download URL"],
@@ -1878,7 +1888,7 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
       {
         heading: "Adyen test flows and the webhooks they send",
         intro:
-          "Adyen recommends starting each test with a payment of 100 and then testing every modification your integration uses. Each step below ends with a webhook on your server, so a test endpoint shows the whole sequence.",
+          "Adyen recommends starting each test with a test payment with the amount 100 and then testing every modification your integration uses. Each step below ends with a webhook on your server, so a test endpoint shows the whole sequence.",
         columns: ["Test", "Webhook to expect"],
         codeColumn: 1,
         rows: [
@@ -1930,7 +1940,7 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
       {
         heading: "Adyen 3D Secure 2 test cards",
         intro:
-          "These cards are enrolled in 3D Secure 2: expiry date 03/2030, security code 737 (7373 for American Express, none for Maestro). When a text challenge asks for a password, enter password in a web or mobile browser integration and 1234 in a native app; any other value fails the challenge.",
+          'These cards are enrolled in 3D Secure 2: expiry date 03/2030, security code 737 (7373 for American Express, none for Maestro). When a text challenge asks for a password, enter the word "password" in a web or mobile browser integration and "1234" in a native app; a wrong value fails the challenge.',
         columns: ["Card or scenario", "Number"],
         codeColumn: 1,
         rows: [
@@ -1952,7 +1962,7 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
       {
         heading: "Values that force an Adyen result code in test",
         intro:
-          "To get a chosen result from a test /payments request, set paymentMethod.holderName to the value below, or additionalData.RequestedTestAcquirerResponseCode to the number in brackets. Adyen's example: CARD_EXPIRED, or 6, returns resultCode Refused with refusalReason Expired Card and refusalReasonCode 6. These are the common ones; Adyen's page lists the rest.",
+          "To get a chosen result from a test /payments request, set paymentMethod.holderName to the value below, or additionalData.RequestedTestAcquirerResponseCode to the number in parentheses. Adyen's example: CARD_EXPIRED, or 6, returns resultCode Refused with refusalReason Expired Card and refusalReasonCode 6. These are the common ones; Adyen's page lists the rest.",
         columns: ["holderName (response code)", "resultCode and refusalReason"],
         codeColumn: 0,
         rows: [
@@ -1990,7 +2000,7 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
       {
         question: "What response does Adyen expect from a webhook endpoint?",
         answer:
-          "A 202 or 200 status within 10 seconds, and no redirects. Store the webhook first, answer, then process it. Without that answer Adyen marks the webhook Failing and puts it in a retry queue, together with every later webhook for that endpoint. Before fulfilling an AUTHORISATION, check the HMAC and that success is true.",
+          "A successful (2xx) status such as 200 or 202 within 10 seconds, and no redirects. Store the webhook first, answer, then process it. Without that answer Adyen marks the webhook Failing and puts it in a retry queue, together with every later webhook for that endpoint. Before fulfilling an AUTHORISATION, check the HMAC and that success is true.",
       },
       {
         question: "What is the Adyen webhook retry schedule?",
@@ -2010,22 +2020,22 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
       {
         question: "Which test card numbers does Adyen accept?",
         answer:
-          "Adyen publishes test cards for many card brands. 4111 1111 1111 1111 (Visa), 5555 5555 5555 4444 (Mastercard) and 3700 0000 0000 002 (American Express) are the usual ones, with expiry date 03/2030 and security code 737, or 7373 for American Express. They work only on Adyen's test platform. To call /payments from your server before your client side is ready, send the card details with a test_ prefix, for example encryptedCardNumber test_5555555555554444 and encryptedSecurityCode test_737.",
+          "Adyen publishes test cards for many card brands. 4111 1111 1111 1111 (Visa), 5555 5555 5555 4444 (Mastercard) and 3700 0000 0000 002 (American Express) are three of them, with expiry date 03/2030 and security code 737, or 7373 for American Express. They work only on Adyen's test platform. To call /payments from your server before your client side is ready, send the card details with a test_ prefix, for example encryptedCardNumber test_5555555555554444 and encryptedSecurityCode test_737.",
       },
       {
         question: "How do I test a declined payment with Adyen?",
         answer:
-          "With any test card, a field of the request picks the outcome. Set paymentMethod.holderName to a value such as DECLINED, CARD_EXPIRED or NOT_ENOUGH_BALANCE, or set additionalData.RequestedTestAcquirerResponseCode to its number (2, 6 or 12), and the /payments response carries resultCode Refused with the matching refusalReason. Payment methods that send you to a simulator to pick the result ignore the holder name. An AUTHORISATION webhook reports the outcome of a payment request in its success field, so a test endpoint shows you what a refusal looks like on your server.",
+          "With a test card, a field of the /payments request picks the outcome. Set paymentMethod.holderName to a value such as DECLINED, CARD_EXPIRED or NOT_ENOUGH_BALANCE, or set additionalData.RequestedTestAcquirerResponseCode to its number (2, 6 or 12), and the /payments response carries resultCode Refused with the matching refusalReason. Payment methods that send you to a simulator to pick the result ignore the holder name. An AUTHORISATION webhook reports the outcome of a payment request in its success field, so a test endpoint shows you what a refusal looks like on your server.",
       },
       {
         question: "How do I trigger CAPTURE_FAILED and REFUND_FAILED webhooks in test?",
         answer:
-          "Make a card payment with holderName set to capture failed, wait for its AUTHORISATION webhook, then capture it, automatically or by hand: Adyen sends CAPTURE_FAILED. For a failed refund, use holderName refund failed and then refund the payment from the Customer Area or with an API request: Adyen sends REFUND_FAILED. Adyen says either simulation can take up to 24 hours to finish, so leave the endpoint in place.",
+          'Make a card payment with holderName set to "capture failed", wait for its AUTHORISATION webhook, then capture it, automatically or by hand: Adyen sends CAPTURE_FAILED. For a failed refund, set holderName to "refund failed" and then refund the payment from the Customer Area or with an API request: Adyen sends REFUND_FAILED. Adyen says either simulation can take up to 24 hours to finish, so use an endpoint on a free account: a guest endpoint expires after 12 hours.',
       },
       {
         question: "How do I test 3D Secure 2 with Adyen?",
         answer:
-          "Pay with one of Adyen's 3D Secure 2 test cards, such as 4917 6100 0000 0000 (Visa) or 5454 5454 5454 5454 (Mastercard). At a text challenge enter password in a browser integration, or 1234 in a native app; anything else fails the authentication. If Dynamic 3D Secure is set to Prefer Not, set the default rule to Always, send authenticationData.attemptAuthentication, or use an amount that triggers authentication. The AUTHORISATION webhook's success field tells you how the payment ended.",
+          'Pay with one of Adyen\'s 3D Secure 2 test cards, such as 4917 6100 0000 0000 (Visa) or 5454 5454 5454 5454 (Mastercard). At a text challenge enter the word "password" in a browser integration, or "1234" in a native app; a wrong value fails the authentication. If Dynamic 3D Secure is set to Prefer Not, set the default rule to Always, send authenticationData.attemptAuthentication, or use an amount that triggers authentication. The AUTHORISATION webhook\'s success field tells you how the payment ended.',
       },
     ],
     verifySnippet: {

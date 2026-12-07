@@ -388,9 +388,8 @@ export default async function ProviderWebhookPage({ params }: PageProps) {
           ) : (
             !page.signatureHeader && (
               <p className="text-sm text-muted-foreground mt-3">
-                {page.label} does not use a conventional signature header
-                {page.slug === "adyen" ? "; the HMAC is embedded in the notification body" : ""}.
-                Capture a real delivery to inspect exactly what is sent.
+                {page.label} does not use a conventional signature header. Capture a real delivery
+                to inspect exactly what is sent.
               </p>
             )
           )}

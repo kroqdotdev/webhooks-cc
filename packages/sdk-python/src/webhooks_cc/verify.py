@@ -1211,8 +1211,8 @@ def verify_signature(
         return verify_typeform_signature(body, header("typeform-signature"), need_secret())
     if provider == "sendgrid":
         raise ValueError(
-            "SendGrid does not use signature verification. "
-            "SendGrid webhooks are verified via IP allowlisting."
+            "SendGrid signs Event Webhooks with ECDSA "
+            "(X-Twilio-Email-Event-Webhook-Signature), which this SDK does not verify yet."
         )
     if provider == "discord":
         return verify_discord_signature(body, headers, public_key)  # type: ignore[arg-type]
