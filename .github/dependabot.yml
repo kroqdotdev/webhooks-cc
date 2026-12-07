@@ -8,6 +8,10 @@ updates:
       day: "monday"
     open-pull-requests-limit: 10
     groups:
+      # Security fixes come as one PR, not one per package.
+      security:
+        applies-to: security-updates
+        patterns: ["*"]
       development-dependencies:
         dependency-type: "development"
         update-types:
