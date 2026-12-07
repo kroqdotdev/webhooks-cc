@@ -1365,9 +1365,9 @@ mod tests {
             .filter(|line| line.starts_with("PUT"))
             .cloned()
             .collect();
-        // One copy's message, tried twice; the second copy never uploads.
-        assert_eq!(puts.len(), 2, "{puts:?}");
-        assert_eq!(puts[0], puts[1]);
+        // One copy's message, tried three times; the second copy never uploads.
+        assert_eq!(puts.len(), 3, "{puts:?}");
+        assert!(puts.iter().all(|put| put == &puts[0]), "{puts:?}");
     }
 
     #[tokio::test]
