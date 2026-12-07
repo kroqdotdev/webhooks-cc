@@ -1245,6 +1245,7 @@ async fn upgrades_to_tls_discards_injected_plaintext_and_starts_over() {
     for cert in rustls_pki_types::CertificateDer::pem_slice_iter(cert_pem.as_bytes()) {
         roots.add(cert.unwrap()).unwrap();
     }
+    #[allow(deprecated)]
     let config = ClientConfig::builder_with_provider(Arc::new(ring::default_provider()))
         .with_safe_default_protocol_versions()
         .unwrap()

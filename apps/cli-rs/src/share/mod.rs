@@ -504,6 +504,10 @@ async fn once(
 }
 
 /// rustls needs a crypto provider; ring is the one reqwest uses too.
+/// rustls 0.23.48 deprecated ring's provider because ring has no
+/// post-quantum key exchange; it still works, and moving the CLI to
+/// aws-lc-rs is a separate decision for every release target.
+#[allow(deprecated)]
 fn ensure_crypto() {
     let _ = rustls::crypto::ring::default_provider().install_default();
 }
