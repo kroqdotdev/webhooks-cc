@@ -145,6 +145,11 @@ const nextConfig: NextConfig = {
     // simple-icons is a huge barrel package; rewrite named imports to direct
     // per-icon paths so client bundles only carry the icons actually used.
     optimizePackageImports: ["simple-icons"],
+    // Off: with it, `next dev` asks Next's advisory service on every start
+    // and writes a block into apps/web/AGENTS.md telling coding agents to
+    // follow its upgrade reminders. Upgrades go through Dependabot and a
+    // reviewed PR, and Dependabot alerts cover the advisories.
+    agentUpgrade: false,
   },
   async headers() {
     return [
