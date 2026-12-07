@@ -2,6 +2,6 @@
   "title": "Email storage rides out a short storage hiccup",
   "items": [
     "When storing a captured email in object storage fails twice, the receiver tries a third time after a three-second pause instead of sending the message back to the sender to retry minutes later",
-    "All three tries still fit inside the time the mail host waits for a delivery"
+    "All three tries of one copy still fit inside the time the mail host waits for a delivery; if a message for several endpoints runs past it, the sender's retry captures only the copies that were not captured yet"
   ]
 }
