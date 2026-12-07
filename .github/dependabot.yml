@@ -13,11 +13,22 @@ updates:
         update-types:
           - "minor"
           - "patch"
+      # Dependabot reads every version as major.minor.patch, so 0.x to 0.(x+1)
+      # counts as minor although it may break; production 0.x packages stay
+      # out of the group and come as their own PRs.
       production-dependencies:
         dependency-type: "production"
         update-types:
           - "minor"
           - "patch"
+        exclude-patterns:
+          - "@statoss/sdk"
+          - "@supabase/ssr"
+          - "class-variance-authority"
+          - "next-themes"
+          - "rehype-pretty-code"
+          - "source-map-support"
+          - "uqr"
     labels:
       - "dependencies"
       - "release: none"
@@ -30,9 +41,11 @@ updates:
       interval: "weekly"
       day: "monday"
     open-pull-requests-limit: 5
+    # Patch only: most of our crates are 0.x, where Dependabot's "minor"
+    # (0.x to 0.(x+1)) is a breaking release, so those come one per PR.
     groups:
-      rust-minor-and-patch:
-        update-types: ["minor", "patch"]
+      rust-patch:
+        update-types: ["patch"]
     labels:
       - "dependencies"
       - "release: none"
@@ -44,9 +57,11 @@ updates:
       interval: "weekly"
       day: "monday"
     open-pull-requests-limit: 5
+    # Patch only: most of our crates are 0.x, where Dependabot's "minor"
+    # (0.x to 0.(x+1)) is a breaking release, so those come one per PR.
     groups:
-      rust-minor-and-patch:
-        update-types: ["minor", "patch"]
+      rust-patch:
+        update-types: ["patch"]
     labels:
       - "dependencies"
       - "release: none"
@@ -63,9 +78,11 @@ updates:
       interval: "weekly"
       day: "monday"
     open-pull-requests-limit: 5
+    # Patch only: most of our crates are 0.x, where Dependabot's "minor"
+    # (0.x to 0.(x+1)) is a breaking release, so those come one per PR.
     groups:
-      rust-minor-and-patch:
-        update-types: ["minor", "patch"]
+      rust-patch:
+        update-types: ["patch"]
     labels:
       - "dependencies"
       - "release: none"
@@ -118,6 +135,7 @@ updates:
     groups:
       actions:
         patterns: ["*"]
+        update-types: ["minor", "patch"]
     labels:
       - "dependencies"
       - "release: none"
