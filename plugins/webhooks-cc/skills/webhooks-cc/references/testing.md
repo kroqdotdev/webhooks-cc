@@ -40,8 +40,8 @@ replay and clean-up in one call.
 ## Providers
 
 `list_provider_templates` lists every provider, its templates and how it
-signs. Signed providers need `secret`; the `sendgrid`, `discord` and `plaid`
-templates are unsigned.
+signs. Signed providers need `secret`; the `sendgrid`, `discord`, `paypal` and
+`plaid` templates are unsigned.
 
 ## Webhooks the app sends
 

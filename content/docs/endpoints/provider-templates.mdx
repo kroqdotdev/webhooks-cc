@@ -302,7 +302,7 @@ console.log(detected);
 ]
 ```
 
-**Headers:** `user-agent: SendGrid Event Webhook`
+**Headers:** `user-agent: SendGrid/1.0`
 
 ---
 
@@ -341,7 +341,7 @@ console.log(detected);
 
 ## Discord
 
-**Signature:** Ed25519 (not HMAC). Templates include placeholder signature headers but cannot generate valid Ed25519 signatures from a shared secret. Use the SDK's `verifyDiscordSignature(publicKey, request)` separately for verification testing.
+**Signature:** Ed25519 (not HMAC). The template carries no signature: it sends `x-signature-timestamp` but no `x-signature-ed25519`, since a valid one needs a private key only Discord holds. Use the SDK's `verifyDiscordSignature(publicKey, request)` separately for verification testing.
 
 | Event                | Description                    |
 | -------------------- | ------------------------------ |
