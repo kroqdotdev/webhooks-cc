@@ -3,6 +3,7 @@
   "items": [
     "The Adyen page adds test card numbers, 3D Secure 2 test cards, the values that force a refusal in test, which test flow sends which webhook, and a Node.js HMAC check",
     "The SendGrid page lists every Event Webhook event type, the main payload fields, batching, retries and duplicates, OAuth, how to send a test event, and a Node.js signature check",
+    "The Signature tab and the docs say that SendGrid signs Event Webhooks with ECDSA, which webhooks.cc does not verify yet; they used to say SendGrid relies on IP allowlisting",
     "Long field names and signing strings on the provider pages wrap on a phone instead of widening the page"
   ]
 }
