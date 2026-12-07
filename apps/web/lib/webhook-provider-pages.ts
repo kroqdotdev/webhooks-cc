@@ -1834,7 +1834,7 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
     title: "Adyen Webhooks: HMAC Check, Test Cards & Retries",
     h1: "Adyen webhooks: HMAC verification, event codes, test cards and retries",
     signatureNote:
-      "Adyen does not use a conventional signature header; the HMAC is embedded in the notification body. Capture a real delivery to inspect exactly what is sent.",
+      "Adyen's standard webhooks carry no signature header: the HMAC is in each item's additionalData.hmacSignature, inside the notification body. Capture a real delivery to inspect exactly what is sent.",
     description:
       "Adyen standard webhook eventCodes, the hmacSignature check with code, test card numbers and the values that force a refusal, and the 30-day retry schedule.",
     reference: {

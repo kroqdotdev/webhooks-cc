@@ -525,8 +525,9 @@ secret or public test key flow) for:
 
 `sendgrid`, `discord`, `paypal`, and `plaid` templates are intentionally not shared-secret signed
 and need no `secret` (`secretRequired: false`): SendGrid, Discord and PayPal
-sign with their own private keys, and Plaid verification uses Plaid JWT/JWK lookup. Their templates
-carry placeholder signatures that verify nowhere. Real PayPal deliveries verify against PayPal's
+sign with their own private keys, and Plaid verification uses Plaid JWT/JWK lookup. The PayPal and
+Plaid templates carry placeholder signatures that verify nowhere, and the SendGrid and Discord
+templates carry none. Real PayPal deliveries verify against PayPal's
 certificate (the `paypal-cert-url` header) with your webhook ID as `secret`:
 `verifySignature(request, { provider: "paypal", secret: webhookId })`.
 
