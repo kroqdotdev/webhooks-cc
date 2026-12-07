@@ -34,7 +34,7 @@
     "ioredis": "^6.1.0",
     "isbot": "^5.2.4",
     "jose": "^6.2.18",
-    "lucide-react": "^1.77.0",
+    "lucide-react": "^1.87.0",
     "nanoid": "^6.0.2",
     "next": "16.4.6",
     "next-mdx-remote": "^6.0.0",
