@@ -70,7 +70,7 @@ const PROVIDER_EDITORIAL: Record<TemplateProvider, ProviderEditorial> = {
       "SendGrid sends event webhooks for email delivery, opens, clicks, bounces, and spam reports.",
     configHint: "SendGrid → Settings → Mail Settings → Event Webhook",
     category: "Communication",
-    updated: "2026-10-20",
+    updated: "2026-12-07",
   },
   clerk: {
     blurb:
@@ -221,7 +221,7 @@ const PROVIDER_EDITORIAL: Record<TemplateProvider, ProviderEditorial> = {
       "Adyen sends standard notification webhooks for authorisations, captures, refunds, and chargebacks.",
     configHint: "Adyen Customer Area → Developers → Webhooks → Create webhook",
     category: "Payments & billing",
-    updated: "2026-12-04",
+    updated: "2026-12-07",
   },
   paypal: {
     blurb:
@@ -755,7 +755,81 @@ export interface ProviderSeo {
     code: string;
     source: { label: string; href: string };
   };
+  /**
+   * Shown under the signature details of a provider whose SDK template has no
+   * signature header (SendGrid signs with ECDSA, which the endpoint check
+   * does not cover), in place of the generic "no conventional signature
+   * header" line.
+   */
+  signatureNote?: string;
 }
+
+// Adyen documents the signing string and the steps; this follows them, and
+// returns true for the example notification and key on that page.
+const ADYEN_VERIFY = `import { createHmac, timingSafeEqual } from "node:crypto";
+
+interface NotificationRequestItem {
+  pspReference: string;
+  originalReference?: string;
+  merchantAccountCode: string;
+  merchantReference: string;
+  amount: { value: number; currency: string };
+  eventCode: string;
+  success: string;
+  additionalData?: { hmacSignature?: string };
+}
+
+// item: one notificationItems[n].NotificationRequestItem of the parsed body.
+// hmacKey: the hexadecimal key generated for this webhook in the Customer Area.
+export function isAdyenNotification(item: NotificationRequestItem, hmacKey: string): boolean {
+  const received = item.additionalData?.hmacSignature;
+  if (typeof received !== "string") return false;
+  const signed = [
+    item.pspReference,
+    item.originalReference ?? "",
+    item.merchantAccountCode,
+    item.merchantReference,
+    item.amount.value,
+    item.amount.currency,
+    item.eventCode,
+    item.success,
+  ].join(":");
+  const expected = createHmac("sha256", Buffer.from(hmacKey, "hex"))
+    .update(signed, "utf8")
+    .digest();
+  const given = Buffer.from(received, "base64");
+  return given.length === expected.length && timingSafeEqual(given, expected);
+}`;
+
+// SendGrid's docs give the steps in Go (SHA-256 over timestamp + payload, an
+// ASN.1 ECDSA signature in Base64); the verification key is a Base64 DER
+// public key, which its own helpers wrap in PEM markers (sendgrid-nodejs,
+// packages/eventwebhook). This returns true for that helper's test vector.
+const SENDGRID_VERIFY = `import { createPublicKey, createVerify } from "node:crypto";
+
+// The verification key shown in the webhook's settings, as copied.
+const publicKey = createPublicKey({
+  key: Buffer.from(process.env.SENDGRID_WEBHOOK_PUBLIC_KEY!, "base64"),
+  format: "der",
+  type: "spki",
+});
+
+// rawBody: the request body exactly as received, before any JSON parsing.
+export function isSendGridEventWebhook(
+  rawBody: Buffer,
+  signature: string | undefined, // X-Twilio-Email-Event-Webhook-Signature
+  timestamp: string | undefined, // X-Twilio-Email-Event-Webhook-Timestamp
+): boolean {
+  if (!signature || !timestamp) return false;
+  const verifier = createVerify("sha256");
+  verifier.update(timestamp);
+  verifier.update(rawBody);
+  try {
+    return verifier.verify(publicKey, signature, "base64");
+  } catch {
+    return false; // not a well-formed signature
+  }
+}`;
 
 // Checkout.com's docs name HMAC-SHA256 keyed with the webhook's signature key
 // but not the encoding; its own integrations compare lowercase hex (ckoHelper.js
@@ -1237,42 +1311,176 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
     },
   },
   sendgrid: {
-    title: "SendGrid Event Webhook: ECDSA Signatures, Events & Tester",
+    title: "SendGrid Event Webhook: Events, Signature Check & Retries",
+    h1: "SendGrid Event Webhook: event types, signature check and retries",
     description:
-      "Test SendGrid Event Webhook deliveries (delivered, open, bounce, spamreport), verify ECDSA signatures with x-twilio-email-event-webhook-signature, and replay.",
+      "Every SendGrid Event Webhook event type and payload field, the ECDSA signature check with code, batching, 24 hours of retries, and a free URL to capture them.",
+    signatureNote:
+      "SendGrid signs an Event Webhook only once you turn on Signed Event Webhook for it. The ECDSA signature arrives Base64-encoded in X-Twilio-Email-Event-Webhook-Signature, and the timestamp it covers in X-Twilio-Email-Event-Webhook-Timestamp. webhooks.cc does not check this signature itself: capture a delivery to see both headers and the raw body they sign.",
     reference: {
       heading: "SendGrid Event Webhook event types",
       intro:
-        "SendGrid batches email events into a JSON array POSTed to your Event Webhook URL. Every object in the array carries an event field and sg_event_id.",
-      columns: ["Event", "Meaning"],
+        "SendGrid POSTs a JSON array of event objects to your Post URL. Each object names what happened in its event field. Delivery events report what happened to the message on its way out, engagement events what the recipient did with it, and one event reports a change to your account. Under Actions to be posted you choose the event types a webhook receives.",
+      columns: ["event", "When SendGrid sends it"],
       codeColumn: 0,
       rows: [
-        ["processed", "Message received by SendGrid and ready for delivery"],
-        ["delivered", "Receiving mail server accepted the message"],
-        ["deferred", "Receiving server temporarily rejected the message; SendGrid will retry"],
-        ["bounce", "Receiving server permanently rejected the message"],
-        ["dropped", "SendGrid dropped the message (suppression list, invalid address)"],
-        ["open", "Recipient opened the HTML email (tracking pixel loaded)"],
-        ["click", "Recipient clicked a tracked link in the email"],
-        ["spamreport", "Recipient marked the email as spam"],
+        ["processed", "SendGrid accepted the message and can deliver it"],
+        ["delivered", "SendGrid delivered the message to the receiving server"],
+        [
+          "deferred",
+          "The receiving server rejected the message temporarily; attempt counts the delivery tries so far",
+        ],
+        [
+          "bounce",
+          'The receiving server refused the message: type is "bounce" for a permanent refusal (a hard bounce) and "blocked" for a temporary one (a soft bounce)',
+        ],
+        [
+          "dropped",
+          "SendGrid did not send the message; reason says why, for example Bounced Address, Unsubscribed Address, Spam Reporting Address or Invalid SMTPAPI header",
+        ],
+        ["open", "The recipient opened the HTML message (needs Open Tracking)"],
+        ["click", "The recipient clicked a link in the message (needs Click Tracking)"],
+        ["spamreport", "The recipient marked the message as spam"],
+        [
+          "unsubscribe",
+          "The recipient clicked the Opt Out of All Emails link (needs Subscription Tracking)",
+        ],
+        ["group_unsubscribe", "The recipient unsubscribed from one unsubscribe group"],
+        ["group_resubscribe", "The recipient resubscribed to one unsubscribe group"],
+        [
+          "account_status_change",
+          "SendGrid changed your account's status for compliance reasons; type is compliance_suspend, compliance_deactivate, compliance_ban or reactivate",
+        ],
       ],
       source: {
         label: "SendGrid Event Webhook reference",
         href: "https://www.twilio.com/docs/sendgrid/for-developers/tracking-events/event",
       },
     },
+    moreReferences: [
+      {
+        heading: "Fields in a SendGrid event",
+        intro:
+          "Which fields an event carries depends on its type. Your own unique arguments and custom arguments can come back as extra fields on its events, and SendGrid warns against putting personal data in them or in categories.",
+        columns: ["Field", "What it holds"],
+        codeColumn: 0,
+        rows: [
+          ["email", "The address the message was sent to"],
+          ["timestamp", "When the event happened, as a Unix timestamp"],
+          ["sg_event_id", "A unique, URL-safe id for this event: the value to deduplicate on"],
+          [
+            "sg_message_id",
+            "SendGrid's id for the message; missing on a delayed (asynchronous) bounce",
+          ],
+          ["smtp-id", "The id the originating system attached to the message"],
+          [
+            "category",
+            "The categories you set on the message: an array if you sent an array, a string if you sent a string",
+          ],
+          [
+            "reason",
+            "Why a message bounced, was deferred or was dropped: the receiving server's error response, or SendGrid's reason for the drop",
+          ],
+          ["status", "A bounce's status code as three digits, such as 5.0.0"],
+          ["response", "The full text of the receiving server's response"],
+          [
+            "bounce_classification",
+            "The bounce's group: Invalid Address, Technical, Content, Reputation, Frequency/Volume, Mailbox Unavailable or Unclassified",
+          ],
+          ["url", "The link the recipient clicked, on click"],
+          ["useragent", "The program that opened or clicked, usually a browser"],
+          ["ip", "The sending IP on delivered; the recipient's IP on open and click"],
+          [
+            "sg_machine_open",
+            "On open: true when a recipient with Apple Mail Privacy Protection turned on triggered the open, false for a conventional open",
+          ],
+          ["asm_group_id", "The id of the unsubscribe group that includes the recipient's address"],
+        ],
+        source: {
+          label: "SendGrid Event Webhook reference",
+          href: "https://www.twilio.com/docs/sendgrid/for-developers/tracking-events/event",
+        },
+      },
+      {
+        heading: "SendGrid Event Webhook batching, retries and duplicates",
+        intro:
+          "What SendGrid documents about how the Event Webhook delivers, and so what a receiving endpoint has to cope with.",
+        columns: ["Detail", "What SendGrid documents"],
+        rows: [
+          [
+            "Batching",
+            "Events post within approximately 30 seconds, or when the batch reaches 768 kilobytes. That is per SendGrid server, so a high-volume sender can see tens or even hundreds of posts a second",
+          ],
+          ["Success", "Any 2xx response"],
+          [
+            "Retries",
+            "After any other response SendGrid retries the POST at increasing intervals for up to 24 hours after the event occurred. The 24 hours roll: each new failing event gets its own",
+          ],
+          ["Redirects", "The Event Webhook does not follow redirects"],
+          ["Duplicates", "The same event can be posted more than once; deduplicate on sg_event_id"],
+          ["TLS", "To receive encrypted posts, the Post URL must support TLS 1.2"],
+          [
+            "Source addresses",
+            "SendGrid says its IP addresses often change because it constantly adds machines; make sure you are not blocking them",
+          ],
+          [
+            "Test events",
+            "Test Your Integration, in the webhook's settings, posts a JSON array of example events to the Post URL; it carries no data from your own mail",
+          ],
+        ],
+        source: {
+          label: "Twilio SendGrid Event Webhook overview",
+          href: "https://www.twilio.com/docs/sendgrid/for-developers/tracking-events/twilio-sendgrid-event-webhook-overview",
+        },
+        alsoSources: [
+          {
+            label: "Getting started with the Event Webhook",
+            href: "https://www.twilio.com/docs/sendgrid/for-developers/tracking-events/getting-started-event-webhook",
+          },
+        ],
+      },
+    ],
     faq: [
       {
-        question: "How do I verify SendGrid's x-twilio-email-event-webhook-signature header?",
+        question: "How do I verify SendGrid's X-Twilio-Email-Event-Webhook-Signature header?",
         answer:
-          "SendGrid signs Event Webhooks with ECDSA over SHA-256 rather than HMAC. Concatenate the x-twilio-email-event-webhook-timestamp header value and the raw request body bytes, then verify the base64 signature in x-twilio-email-event-webhook-signature using the ECDSA public key from SendGrid Settings -> Mail Settings -> Event Webhook.",
+          "Turn on Signed Event Webhook for the webhook (Settings, Mail Settings, Event Webhooks, edit the webhook, Security features) and save: SendGrid makes an ECDSA key pair and shows the public verification key when you open the webhook again. Each POST then carries a Base64 signature in X-Twilio-Email-Event-Webhook-Signature and a timestamp in X-Twilio-Email-Event-Webhook-Timestamp. Verify the signature with the public key over the SHA-256 hash of the timestamp followed by the request body. Use the body's raw bytes: SendGrid warns that turning them into a JSON string first can remove characters the signature covers.",
+      },
+      {
+        question: "How do I send a test event from SendGrid?",
+        answer:
+          "Create a free webhooks.cc endpoint, enter its URL as the Post URL of an Event Webhook (Settings, Mail Settings, Event Webhooks, Create new webhook), and click Test Your Integration: SendGrid posts a JSON array of example events, which shows up on the endpoint with its headers and body. To see a signed test, save the webhook with Signed Event Webhook on first, because the key pair is made only when the webhook is saved. To reach code on your machine, run whk tunnel <port> --endpoint <slug>: every POST is forwarded to localhost and kept on the endpoint.",
+      },
+      {
+        question: "What is the SendGrid Event Webhook retry policy?",
+        answer:
+          "SendGrid treats any 2xx response as success. After anything else it retries the POST at increasing intervals until it gets a 2xx or 24 hours have passed since the event occurred; the docs do not give the intervals. The window rolls, so each new failing event gets its own 24 hours. The Event Webhook does not follow redirects, so give it the final address as the Post URL.",
       },
       {
         question: "Why does SendGrid send an array of events instead of a single JSON object?",
         answer:
-          "SendGrid batches deliveries for throughput, posting a JSON array of event objects every few seconds or when the batch fills. Iterate over the array in your handler and deduplicate each item by its unique sg_event_id.",
+          "SendGrid batches events: a POST goes out within approximately 30 seconds, or sooner when the batch reaches 768 kilobytes, and its body is a JSON array with one object per event. Loop over the array in your handler, and skip any object whose sg_event_id you have already processed, because SendGrid says duplicates are possible.",
+      },
+      {
+        question: "What is the difference between bounce, blocked, deferred and dropped?",
+        answer:
+          'A bounce event with type "bounce" is a permanent refusal by the receiving server, a hard bounce. A bounce event with type "blocked" is a temporary refusal, a soft bounce, and the server may accept the message later. deferred means the receiving server rejected the message temporarily and reports the attempt count. dropped means SendGrid itself did not send the message, for example because the address had bounced, unsubscribed or reported spam before; the reason field says which.',
+      },
+      {
+        question: "Can the SendGrid Event Webhook use OAuth instead of a signature?",
+        answer:
+          "Yes, and the two can be on together. With OAuth 2.0 on, SendGrid gets an access token from your Token URL with the client credentials grant, using the Client ID and Client Secret you enter, and sends it in the Authorization header of every POST; checking the token is your job. When your endpoint finds a token expired or invalid, answer with a 4xx status and a body containing invalid_request, invalid_token or insufficient_scope: SendGrid then requests a new token and retries the webhook.",
       },
     ],
+    verifySnippet: {
+      intro:
+        "In a Node.js handler, load the verification key once, then check each request's signature over the timestamp header followed by the raw body:",
+      code: SENDGRID_VERIFY,
+      source: {
+        label: "SendGrid: Event Webhook security features",
+        href: "https://www.twilio.com/docs/sendgrid/for-developers/tracking-events/getting-started-event-webhook-security-features",
+      },
+    },
   },
   paddle: {
     title: "Paddle Webhooks: paddle-signature & p_signature Guide",
@@ -1619,10 +1827,10 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
     ],
   },
   adyen: {
-    title: "Adyen Webhooks: HMAC Check, Event Codes & Retries",
-    h1: "Adyen webhooks: HMAC verification, event codes and retries",
+    title: "Adyen Webhooks: HMAC Check, Test Cards & Retries",
+    h1: "Adyen webhooks: HMAC verification, event codes, test cards and retries",
     description:
-      "Adyen standard webhook eventCodes, the hmacSignature check step by step, the 10-second answer and 30 days of retries, and a free endpoint that captures them.",
+      "Adyen standard webhook eventCodes, the hmacSignature check with code, test card numbers and the values that force a refusal, and the 30-day retry schedule.",
     reference: {
       heading: "Common Adyen standard webhook eventCodes",
       intro:
@@ -1667,6 +1875,111 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
           href: "https://docs.adyen.com/development-resources/webhooks/secure-webhooks/verify-hmac-signatures",
         },
       },
+      {
+        heading: "Adyen test flows and the webhooks they send",
+        intro:
+          "Adyen recommends starting each test with a payment of 100 and then testing every modification your integration uses. Each step below ends with a webhook on your server, so a test endpoint shows the whole sequence.",
+        columns: ["Test", "Webhook to expect"],
+        codeColumn: 1,
+        rows: [
+          ["Make a test payment", "AUTHORISATION"],
+          ["Capture the payment manually, in full or in part", "CAPTURE"],
+          ['Pay by card with holderName "capture failed", then capture it', "CAPTURE_FAILED"],
+          [
+            "Cancel an authorised payment (one set for delayed automatic or manual capture)",
+            "CANCELLATION",
+          ],
+          ["Refund the payment, in full or in part", "REFUND"],
+          ['Pay by card with holderName "refund failed", then refund it', "REFUND_FAILED"],
+          ["Reverse the payment", "CANCEL_OR_REFUND"],
+        ],
+        source: {
+          label: "Adyen: testing payments and modifications",
+          href: "https://docs.adyen.com/development-resources/testing/payments-and-modifications",
+        },
+      },
+      {
+        heading: "Adyen test card numbers",
+        intro:
+          "A selection of Adyen's test cards for online payments. Use expiry date 03/2030 and security code 737, or 7373 for American Express. They work only on Adyen's test platform, and if you use RevenueProtect a test payment that looks fraudulent can still be blocked. For online Maestro payments 3D Secure is mandatory.",
+        columns: ["Card", "Number"],
+        codeColumn: 1,
+        rows: [
+          ["Visa consumer (NL)", "4111 1111 1111 1111"],
+          ["Visa credit (US)", "4000 0200 0000 0000"],
+          ["Visa debit (US)", "4400 0000 0000 0008"],
+          ["Visa corporate (GB)", "4444 3333 2222 1111"],
+          ["Mastercard credit (GB)", "5555 5555 5555 4444"],
+          ["Mastercard consumer (GB)", "5555 4444 3333 1111"],
+          ["Mastercard credit (CA)", "2222 4000 1000 0008"],
+          ["Mastercard debit (NL)", "2223 5204 4356 0010"],
+          ["American Express (NL)", "3700 0000 0000 002"],
+          ["Discover (US)", "6011 6011 6011 6611"],
+          ["Diners (US)", "3600 6666 3333 44"],
+          ["JCB consumer (US)", "3569 9900 1009 5841"],
+          ["Maestro (US)", "6771 7980 2100 0008"],
+          ["Cartes Bancaires (FR)", "4360 0000 0100 0005"],
+          ["Dankort (DK)", "5019 5555 4444 5555"],
+          ["Elo (BR)", "5066 9911 1111 1118"],
+        ],
+        source: {
+          label: "Adyen test card numbers",
+          href: "https://docs.adyen.com/development-resources/test-cards-and-credentials/test-card-numbers",
+        },
+      },
+      {
+        heading: "Adyen 3D Secure 2 test cards",
+        intro:
+          "These cards are enrolled in 3D Secure 2: expiry date 03/2030, security code 737 (7373 for American Express, none for Maestro). When a text challenge asks for a password, enter password in a web or mobile browser integration and 1234 in a native app; any other value fails the challenge.",
+        columns: ["Card or scenario", "Number"],
+        codeColumn: 1,
+        rows: [
+          ["Visa", "4917 6100 0000 0000"],
+          ["Mastercard", "5454 5454 5454 5454"],
+          ["American Express", "3714 4963 5398 431"],
+          ["Discover", "6011 1111 1111 1117"],
+          ["Diners", "3056 9309 0259 04"],
+          ["Maestro", "5000 5500 0000 0029"],
+          ["Challenge action, Advanced flow (Visa)", "4212 3456 7891 0006"],
+          ["Frictionless flow, Advanced flow (Mastercard)", "5201 2815 0512 9736"],
+          ["Authentication response with transStatus N (Mastercard)", "5201 2812 6243 5268"],
+        ],
+        source: {
+          label: "Adyen: test 3D Secure 2 authentication",
+          href: "https://docs.adyen.com/development-resources/testing/3d-secure-2-authentication",
+        },
+      },
+      {
+        heading: "Values that force an Adyen result code in test",
+        intro:
+          "To get a chosen result from a test /payments request, set paymentMethod.holderName to the value below, or additionalData.RequestedTestAcquirerResponseCode to the number in brackets. Adyen's example: CARD_EXPIRED, or 6, returns resultCode Refused with refusalReason Expired Card and refusalReasonCode 6. These are the common ones; Adyen's page lists the rest.",
+        columns: ["holderName (response code)", "resultCode and refusalReason"],
+        codeColumn: 0,
+        rows: [
+          ["APPROVED (1)", "Authorised"],
+          ["DECLINED (2)", "Refused: Refused"],
+          ["REFERRAL (3)", "Refused: Referral"],
+          ["ERROR (4)", "Error: Acquirer Error"],
+          ["BLOCK_CARD (5)", "Refused: Blocked Card"],
+          ["CARD_EXPIRED (6)", "Refused: Expired Card"],
+          ["INVALID_AMOUNT (7)", "Refused: Invalid Amount"],
+          ["INVALID_CARD_NUMBER (8)", "Refused: Invalid Card Number"],
+          ["ISSUER_UNAVAILABLE (9)", "Refused: Issuer Unavailable"],
+          ["NOT_3D_AUTHENTICATED (11)", "Refused: 3D Not Authenticated"],
+          ["NOT_ENOUGH_BALANCE (12)", "Refused: Not enough balance"],
+          ["PENDING (13)", "Received"],
+          ["FRAUD (20)", "Refused: FRAUD"],
+          ["TRANSACTION_NOT_PERMITTED (23)", "Refused: Transaction Not Permitted"],
+          ["CVC_DECLINED (24)", "Refused: CVC Declined"],
+          ["RESTRICTED_CARD (25)", "Refused: Restricted Card"],
+          ["ISSUER_SUSPECTED_FRAUD (31)", "Refused: Issuer Suspected Fraud"],
+          ["AUTHENTICATION_REQUIRED (38)", "Refused: Authentication required"],
+        ],
+        source: {
+          label: "Adyen: testing result codes and refusal reasons",
+          href: "https://docs.adyen.com/development-resources/testing/result-codes",
+        },
+      },
     ],
     faq: [
       {
@@ -1694,7 +2007,36 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
         answer:
           "Duplicates carry the same eventCode and pspReference. Use the most recent one, and check eventDate to put events in order. Adyen also notes it sends no webhook when a payment settles successfully.",
       },
+      {
+        question: "Which test card numbers does Adyen accept?",
+        answer:
+          "Adyen publishes test cards for many card brands. 4111 1111 1111 1111 (Visa), 5555 5555 5555 4444 (Mastercard) and 3700 0000 0000 002 (American Express) are the usual ones, with expiry date 03/2030 and security code 737, or 7373 for American Express. They work only on Adyen's test platform. To call /payments from your server before your client side is ready, send the card details with a test_ prefix, for example encryptedCardNumber test_5555555555554444 and encryptedSecurityCode test_737.",
+      },
+      {
+        question: "How do I test a declined payment with Adyen?",
+        answer:
+          "With any test card, a field of the request picks the outcome. Set paymentMethod.holderName to a value such as DECLINED, CARD_EXPIRED or NOT_ENOUGH_BALANCE, or set additionalData.RequestedTestAcquirerResponseCode to its number (2, 6 or 12), and the /payments response carries resultCode Refused with the matching refusalReason. Payment methods that send you to a simulator to pick the result ignore the holder name. An AUTHORISATION webhook reports the outcome of a payment request in its success field, so a test endpoint shows you what a refusal looks like on your server.",
+      },
+      {
+        question: "How do I trigger CAPTURE_FAILED and REFUND_FAILED webhooks in test?",
+        answer:
+          "Make a card payment with holderName set to capture failed, wait for its AUTHORISATION webhook, then capture it, automatically or by hand: Adyen sends CAPTURE_FAILED. For a failed refund, use holderName refund failed and then refund the payment from the Customer Area or with an API request: Adyen sends REFUND_FAILED. Adyen says either simulation can take up to 24 hours to finish, so leave the endpoint in place.",
+      },
+      {
+        question: "How do I test 3D Secure 2 with Adyen?",
+        answer:
+          "Pay with one of Adyen's 3D Secure 2 test cards, such as 4917 6100 0000 0000 (Visa) or 5454 5454 5454 5454 (Mastercard). At a text challenge enter password in a browser integration, or 1234 in a native app; anything else fails the authentication. If Dynamic 3D Secure is set to Prefer Not, set the default rule to Always, send authenticationData.attemptAuthentication, or use an amount that triggers authentication. The AUTHORISATION webhook's success field tells you how the payment ended.",
+      },
     ],
+    verifySnippet: {
+      intro:
+        "In a Node.js handler, check every NotificationRequestItem of the body before acting on it. This follows Adyen's documented steps; its server libraries ship a validator that does the same:",
+      code: ADYEN_VERIFY,
+      source: {
+        label: "Adyen: verify HMAC signatures",
+        href: "https://docs.adyen.com/development-resources/webhooks/secure-webhooks/verify-hmac-signatures",
+      },
+    },
   },
   bigcommerce: {
     title: "BigCommerce Webhooks: Scopes, Payloads, Retries & Setup",
@@ -2773,7 +3115,7 @@ function buildWebhookProviderPage(provider: TemplateProvider): WebhookProviderPa
     secretRequired: meta.secretRequired,
     verifySupported: info?.verificationMode === "secret" || info?.verificationMode === "publicKey",
     credentialLabel: getWebProviderCredentialLabel(provider),
-    signatureNote: null,
+    signatureNote: PROVIDER_SEO[provider]?.signatureNote ?? null,
     inSdk: true,
     signatureOptional: false,
     signatureChecker,
