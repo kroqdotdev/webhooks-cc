@@ -132,7 +132,8 @@ const SIGNATURE_HEADERS: Record<SignedProvider, readonly string[]> = {
 
 /** Providers sendTo() does not sign, and why. They have no signing vectors. */
 const NOT_SIGNED: Record<Exclude<TemplateProvider, SignedProvider>, string> = {
-  sendgrid: "SendGrid does not sign its event webhooks.",
+  sendgrid:
+    "SendGrid signs with its own ECDSA private key, which a test does not hold; templates are unsigned.",
   discord: "Discord signs with the application's Ed25519 private key, which a test does not hold.",
   plaid: "Plaid signs a JWT with its own key; templates carry a placeholder.",
   paypal: "PayPal signs with its RSA private key; templates carry a placeholder.",

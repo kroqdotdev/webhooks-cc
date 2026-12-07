@@ -1,3 +1,5 @@
+import { createRequire } from "node:module";
+import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { TEMPLATE_PROVIDERS } from "@webhooks-cc/sdk";
 import { getTool } from "./tools/catalog";
@@ -148,7 +150,10 @@ describe("webhook provider pages", () => {
       if (seo.title) expect(seo.title.length, page.slug).toBeLessThanOrEqual(60);
       const copy = [
         seo.title ?? "",
+        seo.h1 ?? "",
         seo.description ?? "",
+        seo.signatureNote ?? "",
+        seo.verifySnippet?.intro ?? "",
         ...(seo.faq ?? []).flatMap((item) => [item.question, item.answer]),
         ...[...(seo.reference ? [seo.reference] : []), ...(seo.moreReferences ?? [])].flatMap(
           (table) => [table.heading, table.intro, ...table.rows.flat()]
@@ -168,10 +173,98 @@ describe("webhook provider pages", () => {
           "2026-11-30T00:00:00.000Z",
           "2026-12-02T00:00:00.000Z",
           "2026-12-04T00:00:00.000Z",
+          "2026-12-07T00:00:00.000Z",
           `${SHARED_COPY_CHANGED}T00:00:00.000Z`,
         ],
         page.slug
       ).toContain(page.lastModified.toISOString());
+    }
+  });
+
+  it("says how an SDK provider without a signature header signs", () => {
+    expect(getWebhookProviderPage("adyen")?.signatureHeader).toBeNull();
+    expect(getWebhookProviderPage("sendgrid")?.signatureHeader).toBeNull();
+    expect(getWebhookProviderPage("adyen")?.signatureNote).toContain("notification body");
+    const sendgrid = getWebhookProviderPage("sendgrid")?.signatureNote;
+    expect(sendgrid).toContain("ECDSA");
+    expect(sendgrid).not.toMatch(/allowlist/i);
+  });
+
+  // The samples are copied into handlers, so they are run here against the
+  // providers' own published examples: Adyen's from its HMAC documentation,
+  // SendGrid's from the tests of its Node helper (sendgrid-nodejs,
+  // packages/eventwebhook).
+  function runSample(slug: string): Record<string, (...args: never[]) => boolean> {
+    const code = getWebhookProviderPage(slug)?.seo?.verifySnippet?.code;
+    if (!code) throw new Error(`no sample on ${slug}`);
+    const js = ts.transpileModule(code, {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+    }).outputText;
+    const exports = {};
+    new Function("require", "exports", js)(createRequire(import.meta.url), exports);
+    return exports;
+  }
+
+  it("ships an Adyen sample that accepts Adyen's documented example", () => {
+    const check = runSample("adyen").isAdyenNotification as unknown as (
+      item: Record<string, unknown>,
+      hmacKey: string
+    ) => boolean;
+    const key = "44782DEF547AAA06C910C43932B1EB0C71FC68D9D0C057550C48EC2ACF6BA056";
+    const item = {
+      additionalData: { hmacSignature: "coqCmt/IZ4E3CzPvMY8zTjQVL5hYJUiBRg8UU+iCWo0=" },
+      amount: { value: 1130, currency: "EUR" },
+      pspReference: "7914073381342284",
+      eventCode: "AUTHORISATION",
+      merchantAccountCode: "TestMerchant",
+      merchantReference: "TestPayment-1407325143704",
+      success: "true",
+    };
+    expect(check(item, key)).toBe(true);
+    expect(check(item, key.toLowerCase())).toBe(true);
+    expect(check({ ...item, success: "false" }, key)).toBe(false);
+    expect(check({ ...item, additionalData: {} }, key)).toBe(false);
+    expect(check({ ...item, additionalData: { hmacSignature: "AAAA" } }, key)).toBe(false);
+    expect(() => check(item, "not a hex key")).toThrow();
+    expect(() => check(item, "")).toThrow();
+  });
+
+  it("ships a SendGrid sample that accepts the vector of SendGrid's own helper", () => {
+    const before = process.env.SENDGRID_WEBHOOK_PUBLIC_KEY;
+    process.env.SENDGRID_WEBHOOK_PUBLIC_KEY =
+      "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE83T4O/n84iotIvIW4mdBgQ/7dAfSmpqIM8kF9mN1flpVKS3GRqe62gw+2fNNRaINXvVpiglSI8eNEc6wEA3F+g==";
+    try {
+      const check = runSample("sendgrid").isSendGridEventWebhook as unknown as (
+        rawBody: Buffer,
+        signature: string | undefined,
+        timestamp: string | undefined
+      ) => boolean;
+      const signature =
+        "MEUCIGHQVtGj+Y3LkG9fLcxf3qfI10QysgDWmMOVmxG0u6ZUAiEAyBiXDWzM+uOe5W0JuG+luQAbPIqHh89M15TluLtEZtM=";
+      const payload =
+        JSON.stringify([
+          {
+            email: "hello@world.com",
+            event: "dropped",
+            reason: "Bounced Address",
+            sg_event_id: "ZHJvcC0xMDk5NDkxOS1MUnpYbF9OSFN0T0doUTRrb2ZTbV9BLTA",
+            sg_message_id:
+              "LRzXl_NHStOGhQ4kofSm_A.filterdrecv-p3mdw1-756b745b58-kmzbl-18-5F5FC76C-9.0",
+            "smtp-id": "<LRzXl_NHStOGhQ4kofSm_A@ismtpd0039p1iad1.sendgrid.net>",
+            timestamp: 1600112492,
+          },
+        ]) + "\r\n";
+      expect(check(Buffer.from(payload), signature, "1600112502")).toBe(true);
+      expect(check(Buffer.from(payload.replace("dropped", "open")), signature, "1600112502")).toBe(
+        false
+      );
+      expect(check(Buffer.from(payload), signature, "1600112503")).toBe(false);
+      expect(check(Buffer.from(payload), "zz", "1600112502")).toBe(false);
+      expect(check(Buffer.from(payload), undefined, "1600112502")).toBe(false);
+      expect(check(Buffer.from(payload), signature, undefined)).toBe(false);
+    } finally {
+      if (before === undefined) delete process.env.SENDGRID_WEBHOOK_PUBLIC_KEY;
+      else process.env.SENDGRID_WEBHOOK_PUBLIC_KEY = before;
     }
   });
 

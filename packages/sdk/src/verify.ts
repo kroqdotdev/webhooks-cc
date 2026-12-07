@@ -1617,7 +1617,7 @@ export async function verifySignature(
 
   if (options.provider === "sendgrid") {
     throw new Error(
-      "SendGrid does not use signature verification. SendGrid webhooks are verified via IP allowlisting."
+      "SendGrid signs Event Webhooks with ECDSA (X-Twilio-Email-Event-Webhook-Signature), which this SDK does not verify yet."
     );
   }
 

@@ -524,9 +524,10 @@ secret or public test key flow) for:
 - `workos`
 
 `sendgrid`, `discord`, `paypal`, and `plaid` templates are intentionally not shared-secret signed
-and need no `secret` (`secretRequired: false`): SendGrid uses IP allowlisting, Discord and PayPal
-sign with their own private keys, and Plaid verification uses Plaid JWT/JWK lookup. Their templates
-carry placeholder signatures that verify nowhere. Real PayPal deliveries verify against PayPal's
+and need no `secret` (`secretRequired: false`): SendGrid, Discord and PayPal
+sign with their own private keys, and Plaid verification uses Plaid JWT/JWK lookup. The PayPal and
+Plaid templates carry placeholder signatures that verify nowhere, and the SendGrid and Discord
+templates carry none. Real PayPal deliveries verify against PayPal's
 certificate (the `paypal-cert-url` header) with your webhook ID as `secret`:
 `verifySignature(request, { provider: "paypal", secret: webhookId })`.
 
@@ -612,8 +613,8 @@ Supported verification providers:
 - `resend`
 - `workos`
 
-`sendgrid` and `plaid` are template-only for verification: SendGrid uses IP allowlisting, and Plaid
-JWT/JWK verification requires Plaid API credentials.
+`sendgrid` and `plaid` are template-only for verification: SendGrid signs Event Webhooks with ECDSA, which
+the SDK does not verify yet, and Plaid JWT/JWK verification requires Plaid API credentials.
 
 ```typescript
 import { isDiscordWebhook, verifySignature } from "@webhooks-cc/sdk";
@@ -653,7 +654,7 @@ An unknown provider throws an error naming the supported ones rather than answer
 
 Mailgun is the exception with no signature header: it embeds `signature.{timestamp,token,signature}` in the request body, so `verifyMailgunSignature` reads the body directly and never throws on malformed input.
 
-SendGrid uses IP allowlisting rather than cryptographic signature verification.
+SendGrid signs Event Webhooks with ECDSA (`X-Twilio-Email-Event-Webhook-Signature`), which the SDK does not verify yet.
 
 Request detection helpers are exported for every supported provider:
 

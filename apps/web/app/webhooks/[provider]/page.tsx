@@ -203,7 +203,8 @@ export default async function ProviderWebhookPage({ params }: PageProps) {
         })}
       />
 
-      <div className="max-w-4xl mx-auto">
+      {/* Long field names and signing strings in the copy must wrap on a phone. */}
+      <div className="max-w-4xl mx-auto wrap-break-word">
         {/* Header */}
         <div className="mb-12">
           <div className="flex items-center gap-4 mb-6">
@@ -387,9 +388,8 @@ export default async function ProviderWebhookPage({ params }: PageProps) {
           ) : (
             !page.signatureHeader && (
               <p className="text-sm text-muted-foreground mt-3">
-                {page.label} does not use a conventional signature header
-                {page.slug === "adyen" ? "; the HMAC is embedded in the notification body" : ""}.
-                Capture a real delivery to inspect exactly what is sent.
+                {page.label} does not use a conventional signature header. Capture a real delivery
+                to inspect exactly what is sent.
               </p>
             )
           )}

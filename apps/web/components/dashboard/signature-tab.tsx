@@ -426,7 +426,7 @@ function ClientSideVerification({
           <p className="text-xs text-muted-foreground">
             {provider === "plaid"
               ? "Plaid verification requires Plaid JWT/JWK lookup credentials, so browser verification is not available yet."
-              : "SendGrid uses IP allowlisting, not signatures. Signature verification is not applicable."}
+              : "SendGrid signs Event Webhooks with ECDSA (X-Twilio-Email-Event-Webhook-Signature), which webhooks.cc does not verify yet."}
           </p>
         )}
 

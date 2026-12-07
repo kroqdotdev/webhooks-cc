@@ -273,7 +273,7 @@ Provider template and signing support includes:
 
 Signature verification also supports:
 
-- all template providers except `sendgrid` (IP allowlisting) and `plaid` (JWT/JWK verification requires Plaid API credentials)
+- all template providers except `sendgrid` (ECDSA, not verified yet) and `plaid` (JWT/JWK verification requires Plaid API credentials)
 
 Use `list_provider_templates` to inspect templates, default events, signature headers, and signing requirements from the agent.
 

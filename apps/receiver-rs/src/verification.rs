@@ -421,7 +421,7 @@ pub fn verify_signature(
             timestamp: None,
             header: None,
             message: Some(
-                "SendGrid uses IP allowlisting, not signatures. Signature verification is not applicable."
+                "SendGrid signs Event Webhooks with ECDSA (X-Twilio-Email-Event-Webhook-Signature), which webhooks.cc does not verify yet."
                     .to_string(),
             ),
         }),

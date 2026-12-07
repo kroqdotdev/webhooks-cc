@@ -1,7 +1,7 @@
 {
   "version": 1,
   "generatedBy": "packages/sdk/src/__tests__/conformance.test.ts",
-  "description": "Signed requests a port must produce. Give the provider, secret, method, URL, body, timestamp (seconds) and, where present, messageId to the port's request builder; it must set every header in expected.headers to exactly that value and send expected.body. Mailgun and Adyen sign inside the body. Providers without vectors: sendgrid (SendGrid does not sign its event webhooks.) discord (Discord signs with the application's Ed25519 private key, which a test does not hold.) plaid (Plaid signs a JWT with its own key; templates carry a placeholder.) paypal (PayPal signs with its RSA private key; templates carry a placeholder.)",
+  "description": "Signed requests a port must produce. Give the provider, secret, method, URL, body, timestamp (seconds) and, where present, messageId to the port's request builder; it must set every header in expected.headers to exactly that value and send expected.body. Mailgun and Adyen sign inside the body. Providers without vectors: sendgrid (SendGrid signs with its own ECDSA private key, which a test does not hold; templates are unsigned.) discord (Discord signs with the application's Ed25519 private key, which a test does not hold.) plaid (Plaid signs a JWT with its own key; templates carry a placeholder.) paypal (PayPal signs with its RSA private key; templates carry a placeholder.)",
   "vectors": [
     {
       "name": "stripe",
