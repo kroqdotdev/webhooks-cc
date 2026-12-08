@@ -218,6 +218,18 @@ describe("sendForward, through the proxy", () => {
     expect(lastRequest).toBe(before);
   });
 
+  it("says so when the proxy itself cannot be reached, never blaming the target", async () => {
+    // Port 9 on loopback: nothing listens, so the connection is refused.
+    const result = await sendForward(jsonForward("https://api.example.com/hook", headers, "{}"), {
+      ...local,
+      proxy: { url: "http://127.0.0.1:9/proxy", secret: "s" },
+    });
+    expect(result).toMatchObject({
+      status: null,
+      error: expect.stringMatching(/^The forwarding proxy could not be reached: /),
+    });
+  });
+
   it("reads the destination's status and body start from the proxy's answer", async () => {
     const result = await sendForward(jsonForward("https://api.example.com/hook", headers, "{}"), {
       ...local,

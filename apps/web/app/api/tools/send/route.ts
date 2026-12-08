@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { sendOptions } from "@/lib/forwarding/config";
 import { sendForward } from "@/lib/forwarding/send";
 import { networkBlockFor } from "@/lib/network-blocks";
@@ -5,6 +6,7 @@ import { reportError } from "@/lib/observability";
 import { switchedOff } from "@/lib/ops/switches";
 import { checkRateLimitByKeyWithInfo, getClientIp, peekRateLimitByKey } from "@/lib/rate-limit";
 import { mailhooksOrigin, webhooksOrigin } from "@/lib/site";
+import { createAdminClient } from "@/lib/supabase/admin";
 import { handleToolSend } from "@/lib/tools/send-server";
 
 /**
@@ -27,6 +29,8 @@ export async function POST(request: Request) {
       requireProxy: () => process.env.NODE_ENV === "production",
       siteOrigins: () => [webhooksOrigin(), mailhooksOrigin()].filter((o): o is string => !!o),
       receiverUrl: () => process.env.NEXT_PUBLIC_WEBHOOK_URL,
+      isGuestEndpoint,
+      targetKeySecret,
       reportError,
     });
   } catch (error) {
@@ -51,4 +55,23 @@ export async function GET() {
     reportError("[tools/send] reading the switch failed", error);
   }
   return Response.json({ paused }, { headers: { "cache-control": "no-store" } });
+}
+
+/** A guest endpoint or an unclaimed agent sandbox: one without an account. */
+async function isGuestEndpoint(slug: string): Promise<boolean> {
+  const { data, error } = await createAdminClient()
+    .from("endpoints")
+    .select("user_id")
+    .eq("slug", slug)
+    .maybeSingle();
+  if (error) throw error;
+  // No such endpoint: the receiver refuses the send itself.
+  return data !== null && data.user_id === null;
+}
+
+/** A key of its own for the per-target hashes, derived from a secret every server has. */
+function targetKeySecret(): string {
+  const secret = process.env.CAPTURE_SHARED_SECRET;
+  if (!secret) throw new Error("CAPTURE_SHARED_SECRET is not set");
+  return createHmac("sha256", secret).update("tools-send-target-key").digest("hex");
 }

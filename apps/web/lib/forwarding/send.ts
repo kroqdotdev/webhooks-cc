@@ -207,14 +207,27 @@ async function viaProxy(
   if (outgoing.mode !== "relay") proxyHeaders["x-target-url"] = outgoing.url;
   proxyHeaders["x-auth"] = options.proxy.secret;
   proxyHeaders["x-proxy-mode"] = outgoing.mode;
-  const response = await fetch(options.proxy.url, {
-    method: "POST",
-    headers: proxyHeaders,
-    body,
-    redirect: "manual",
-    signal: AbortSignal.timeout(options.timeoutMs + 5000),
-  });
-  const text = await response.text();
+  let response: Response;
+  let text: string;
+  try {
+    response = await fetch(options.proxy.url, {
+      method: "POST",
+      headers: proxyHeaders,
+      body,
+      redirect: "manual",
+      signal: AbortSignal.timeout(options.timeoutMs + 5000),
+    });
+    text = await response.text();
+  } catch (error) {
+    // The Worker answers within the target's timeout, so a failure to reach
+    // it or to read its answer is ours, never the target's: said as such,
+    // so a caller never blames the URL it was given.
+    return {
+      status: null,
+      excerpt: null,
+      error: `The forwarding proxy could not be reached: ${describeError(error, options.timeoutMs + 5000)}`,
+    };
+  }
   if (response.status !== 200) {
     return {
       status: null,

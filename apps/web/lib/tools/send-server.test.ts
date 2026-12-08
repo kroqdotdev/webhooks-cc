@@ -36,11 +36,14 @@ function counter() {
   return { counts, limit };
 }
 
+const SECRET = "target-key-secret";
+
 function deps(overrides: Partial<ToolSendDeps> = {}) {
   const sent: { outgoing: Outgoing; options: SendOptions }[] = [];
   const limits = counter();
   const reportError = vi.fn();
   const blocked = vi.fn<ToolSendDeps["networkBlocked"]>(async () => false);
+  const isGuestEndpoint = vi.fn<ToolSendDeps["isGuestEndpoint"]>(async () => true);
   const result: SendResult = {
     status: 200,
     durationMs: 42,
@@ -68,11 +71,13 @@ function deps(overrides: Partial<ToolSendDeps> = {}) {
     requireProxy: () => false,
     siteOrigins: () => [SITE, "https://mailhooks.cc"],
     receiverUrl: () => RECEIVER,
+    isGuestEndpoint,
+    targetKeySecret: () => SECRET,
     reportError,
     now: () => 1_000_000,
     ...overrides,
   };
-  return { d, sent, limits, reportError, blocked };
+  return { d, sent, limits, reportError, blocked, isGuestEndpoint };
 }
 
 function post(body: unknown, headers: Record<string, string> = {}): Request {
@@ -183,7 +188,8 @@ describe("handleToolSend", () => {
     expect((await handleToolSend(post("{not json"), d)).status).toBe(400);
     const refused = await handleToolSend(post({ ...send, method: "TRACE" }), d);
     expect(await refused.json()).toMatchObject({ code: "invalid", field: "method" });
-    expect(limits.limit).not.toHaveBeenCalled();
+    // Looked at (peek), never counted.
+    expect(limits.limit.mock.calls.filter((call) => call[3] === false)).toEqual([]);
     expect(sent).toHaveLength(0);
   });
 
@@ -273,6 +279,26 @@ describe("handleToolSend", () => {
       "guest_captures",
       "tools_send",
     ]);
+    expect(guest.isGuestEndpoint).toHaveBeenCalledWith("acme-test");
+  });
+
+  it("lets a guest-captures block refuse only sends to guest endpoints", async () => {
+    const owned = deps();
+    owned.blocked.mockImplementation(async (_request, surface) => surface === "guest_captures");
+    owned.isGuestEndpoint.mockResolvedValue(false);
+    const capture = post({ ...send, url: "https://go.webhooks.cc/w/acme-owned" });
+    expect((await handleToolSend(capture, owned.d)).status).toBe(200);
+
+    // When the endpoint cannot be looked up, the block's refusal stands.
+    const unknown = deps();
+    unknown.blocked.mockImplementation(async (_request, surface) => surface === "guest_captures");
+    unknown.isGuestEndpoint.mockRejectedValue(new Error("db down"));
+    const refused = await handleToolSend(
+      post({ ...send, url: "https://go.webhooks.cc/w/acme-owned" }),
+      unknown.d
+    );
+    expect(refused.status).toBe(403);
+    expect(unknown.sent).toHaveLength(0);
   });
 
   it("refuses private and plain-http targets, and our own app", async () => {
@@ -410,7 +436,7 @@ describe("handleToolSend", () => {
   it("looks at every limit, then counts each, in order", async () => {
     const { d, limits } = deps();
     await handleToolSend(post(send), d);
-    const target = targetKey(new URL(send.url), RECEIVER).key;
+    const target = targetKey(new URL(send.url), RECEIVER, SECRET).key;
     const keys = [
       ["ip:tools-send-minute:203.0.113.7", 10, 60_000],
       ["ip:tools-send-day:203.0.113.7", 100, 86_400_000],
@@ -419,6 +445,8 @@ describe("handleToolSend", () => {
       ["tools-send-global", 2000, 3_600_000],
     ];
     expect(limits.limit.mock.calls).toEqual([
+      // The address's own limits before the body is read, then all of them.
+      ...keys.slice(0, 3).map((key) => [...key, true]),
       ...keys.map((key) => [...key, true]),
       ...keys.map((key) => [...key, false]),
     ]);
@@ -482,7 +510,7 @@ describe("handleToolSend", () => {
 });
 
 describe("targetKey", () => {
-  const key = (url: string) => targetKey(new URL(url), RECEIVER);
+  const key = (url: string) => targetKey(new URL(url), RECEIVER, SECRET);
 
   it("counts our capture URLs per endpoint and Zapier per hook, as hashes", () => {
     expect(key("https://go.webhooks.cc/w/abc/x")).toEqual({
@@ -528,6 +556,35 @@ describe("targetKey", () => {
     expect(key("https://chat.googleapis.com/v1/spaces/AAA/messages?key=1").key).toBe(
       key("https://chat.googleapis.com/v1/spaces/AAA/messages?key=2").key
     );
+  });
+
+  it("folds other spellings of the same webhook into one target", () => {
+    const same = (a: string, b: string) => expect(key(a).key, `${a} ~ ${b}`).toBe(key(b).key);
+    same(
+      "https://hooks.zapier.com/hooks/catch/12/ab/",
+      "https://hooks.zapier.com/hooks/catch/12/ab,ab"
+    );
+    same(
+      "https://hooks.zapier.com/hooks/catch/12/ab,cd",
+      "https://hooks.zapier.com/hooks/catch/12/cd,ab"
+    );
+    same("https://discord.com/api/webhooks/1/a", "https://discord.com/api/v10/webhooks/1/a");
+    same("https://discord.com/api/webhooks/1/a", "https://discord.com/api/webhooks/1/a/slack");
+    same(
+      "https://api.telegram.org/bot123:abc/sendMessage",
+      "https://api.telegram.org/bot123:abc/getMe"
+    );
+    same("https://webhook.site/0b0c9a1e", "https://webhook.site/0b0c9a1e/any/path");
+    same("https://acme.m.pipedream.net/", "https://acme.m.pipedream.net/x/y");
+    same("https://hooks.slack.com/services/T/B/X", "https://hooks.slack.com//services/T/B/X/");
+    expect(key("https://hooks.zapier.com/hooks/catch/12/ab").key).not.toBe(
+      key("https://hooks.zapier.com/hooks/catch/13/ab").key
+    );
+  });
+
+  it("keys the hashes with the secret", () => {
+    const url = new URL("https://hooks.zapier.com/hooks/catch/12/ab");
+    expect(targetKey(url, RECEIVER, "one").key).not.toBe(targetKey(url, RECEIVER, "two").key);
   });
 });
 

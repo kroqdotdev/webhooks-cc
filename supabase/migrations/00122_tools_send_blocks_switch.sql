@@ -7,8 +7,9 @@
 --
 -- 1. A network-block surface, `tools_send`: a block with it refuses the
 --    sender to its network. (A send to one of our capture URLs is refused
---    too when the network is blocked from `guest_captures`, which the
---    receiver cannot apply itself, because it only sees the proxy.) Live
+--    too when the network is blocked from `guest_captures` and the endpoint
+--    has no account, which the receiver cannot apply itself, because it
+--    only sees the proxy.) Live
 --    blocks that refuse every entry point 00119 offered were meant to stop
 --    a network's anonymous use altogether, so they gain the new surface;
 --    every other block keeps exactly the surfaces staff chose.
@@ -18,8 +19,9 @@
 -- The web app works before this migration: until the CHECKs below allow the
 -- new names, no block row can hold `tools_send` and no switch row can be
 -- named `tools_send`, so the route reads them as no block and as on (a
--- missing switch row reads as on). Turning the switch off from /ops fails
--- until the migration is applied.
+-- missing switch row reads as on). The ops pages do not: turning the
+-- switch off fails, and so does adding any block, since a new block's
+-- default surfaces include `tools_send`. Apply this before the release.
 --
 -- Service-role only, as before. Re-runnable. Apply in autocommit mode.
 -- ============================================================================

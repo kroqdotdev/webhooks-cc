@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHmac } from "node:crypto";
 import { isbot } from "isbot";
 import type { SendOptions, SendResult } from "@/lib/forwarding/send";
 import type { Outgoing } from "@/lib/forwarding/relay";
@@ -74,6 +74,14 @@ export interface ToolSendDeps {
   siteOrigins: () => string[];
   /** The receiver's public URL (NEXT_PUBLIC_WEBHOOK_URL). */
   receiverUrl: () => string | undefined;
+  /**
+   * Whether the endpoint with this slug has no account (a guest endpoint or
+   * an unclaimed agent sandbox), which is all a `guest_captures` block
+   * covers. Throws when it cannot tell.
+   */
+  isGuestEndpoint: (slug: string) => Promise<boolean>;
+  /** The key the per-target limit's hashes are made with (an HMAC), so a short hook id cannot be guessed back. */
+  targetKeySecret: () => string;
   reportError: (where: string, error?: unknown) => void;
   now?: () => number;
 }
@@ -130,10 +138,11 @@ function parseUrl(value: string | undefined): URL | null {
 
 /**
  * Hosts where each webhook URL belongs to someone else, so the per-target
- * limit counts each URL's path on its own rather than the host: one
- * visitor's tests must never use up everyone's Slack or Discord. The path
- * is what names the webhook on each of these (the query is left out, so
- * adding one does not make a fresh target).
+ * limit counts each webhook on its own rather than the host: one visitor's
+ * tests must never use up everyone's Slack or Discord. The path is what
+ * names the webhook on most of these (the query is left out, so adding one
+ * does not make a fresh target); `webhookId` folds the spellings that reach
+ * the same webhook on the rest.
  */
 const SHARED_WEBHOOK_HOSTS = new Set([
   "hooks.slack.com",
@@ -161,9 +170,39 @@ function isSharedWebhookHost(host: string): boolean {
   );
 }
 
-/** 32 hex characters of SHA-256: enough to tell targets apart, nothing to read back. */
-function hashed(value: string): string {
-  return createHash("sha256").update(value).digest("hex").slice(0, 32);
+/**
+ * 32 hex characters of an HMAC-SHA256: enough to tell targets apart, and
+ * nothing to read back. Keyed, because a Zapier hook id is a few characters
+ * and a plain hash of it could be guessed back from the limiter's store.
+ */
+function hashed(value: string, secret: string): string {
+  return createHmac("sha256", secret).update(value).digest("hex").slice(0, 32);
+}
+
+/**
+ * What names one webhook on a shared host, so another spelling of the same
+ * URL is not a fresh target: Discord's webhook id (with or without an API
+ * version, the token, or a /slack or /github suffix), a Telegram bot's token
+ * whatever method is called, a webhook.site token whatever path follows it,
+ * and a Pipedream source by its host. Elsewhere the path, with repeated and
+ * trailing slashes folded.
+ */
+function webhookId(host: string, pathname: string): string {
+  const path = pathname.replace(/\/{2,}/g, "/").replace(/\/+$/, "");
+  if (/(^|\.)discord(app)?\.com$/.test(host)) {
+    const id = /^\/api(?:\/v\d+)?\/webhooks\/(\d+)/.exec(path)?.[1];
+    if (id) return `discord:${id}`;
+  }
+  if (host === "api.telegram.org") {
+    const bot = /^\/(bot[^/]+)/.exec(path)?.[1];
+    if (bot) return `telegram:${bot}`;
+  }
+  if (host === "webhook.site") {
+    const token = /^\/([^/]+)/.exec(path)?.[1];
+    if (token) return `webhook.site:${token}`;
+  }
+  if (host.endsWith(".m.pipedream.net")) return `pipedream:${host}`;
+  return path ? `path:${host}${path}` : "";
 }
 
 export interface Target {
@@ -179,10 +218,10 @@ export interface Target {
  * Hashed, because a webhook URL is a credential and the limiter keeps its
  * key (in Redis or memory) for the window.
  */
-export function targetKey(url: URL, receiverUrl: string | undefined): Target {
+export function targetKey(url: URL, receiverUrl: string | undefined, secret: string): Target {
   const target = (scope: Target["scope"], id: string): Target => ({
     scope,
-    key: `${scope}:${hashed(id)}`,
+    key: `${scope}:${hashed(id, secret)}`,
   });
   const host = hostKey(url);
   const receiver = parseUrl(receiverUrl);
@@ -191,12 +230,17 @@ export function targetKey(url: URL, receiverUrl: string | undefined): Target {
     return slug ? target("url", `receiver:${slug}`) : target("host", `host:${host}`);
   }
   if (host === "hooks.zapier.com" || host === "zapier.com") {
-    const hook = /^\/hooks\/catch\/(\d+\/[A-Za-z0-9,]+)/.exec(url.pathname)?.[1];
-    if (hook) return target("url", `zapier:${hook}`);
+    const hook = /^\/hooks\/catch\/(\d+)\/([A-Za-z0-9,]+)/.exec(url.pathname);
+    if (hook) {
+      // One URL can name several hooks ("a,b"), each fired once: the same set
+      // in another order, or with a repeat, is the same target.
+      const ids = [...new Set(hook[2].split(",").filter(Boolean))].sort().join(",");
+      if (ids) return target("url", `zapier:${hook[1]}/${ids}`);
+    }
   }
   if (isSharedWebhookHost(host)) {
-    const path = url.pathname.replace(/\/+$/, "");
-    if (path) return target("url", `path:${host}${path}`);
+    const id = webhookId(host, url.pathname);
+    if (id) return target("url", id);
   }
   return target("host", `host:${host}`);
 }
@@ -276,8 +320,8 @@ interface Limit {
   message: string;
 }
 
-/** Every limit one send counts against, in the order a refusal names them. */
-function limitsFor(clientIp: string, target: Target): Limit[] {
+/** The limits on the sender's own address and network, in the order a refusal names them. */
+function addressLimits(clientIp: string): Limit[] {
   const ip = rateLimitIpBucket(clientIp);
   const wide = rateLimitWideIpBucket(clientIp);
   return [
@@ -296,6 +340,13 @@ function limitsFor(clientIp: string, target: Target): Limit[] {
       ...LIMITS.perNetworkDay,
       message: `Your network has sent ${LIMITS.perNetworkDay.max} requests today, the most this free tool sends for one network in a day.`,
     },
+  ];
+}
+
+/** Every limit one send counts against, in the order a refusal names them. */
+function limitsFor(clientIp: string, target: Target): Limit[] {
+  return [
+    ...addressLimits(clientIp),
     {
       key: `tools-send-target:${target.key}`,
       ...LIMITS.perTarget,
@@ -310,6 +361,14 @@ function limitsFor(clientIp: string, target: Target): Limit[] {
       message: "The free sender is busy. Try again in a few minutes.",
     },
   ];
+}
+
+async function guestEndpointOrUnknown(deps: ToolSendDeps, slug: string): Promise<boolean> {
+  try {
+    return await deps.isGuestEndpoint(slug);
+  } catch {
+    return true;
+  }
 }
 
 function rateLimited(limit: Limit, info: RateLimitInfo, now: number): Response {
@@ -349,6 +408,14 @@ export async function handleToolSend(request: Request, deps: ToolSendDeps): Prom
     return refuse("network_blocked", NETWORK_BLOCKED);
   }
 
+  // An address past its own limits is refused before its body is read, so a
+  // flood of large bodies costs no parsing. Nothing is counted yet.
+  const clientIp = deps.clientIp(request);
+  for (const limit of addressLimits(clientIp)) {
+    const info = await deps.limit(limit.key, limit.max, limit.windowMs, true);
+    if (!info.allowed) return rateLimited(limit, info, now());
+  }
+
   const read = await readCapped(request, MAX_REQUEST_BYTES);
   if (!read.ok) {
     return read.reason === "too_large"
@@ -381,25 +448,33 @@ export async function handleToolSend(request: Request, deps: ToolSendDeps): Prom
       { field: "url" }
     );
   }
-  // The receiver sees the proxy, not the visitor, so a network blocked from
-  // guest captures is refused here before its send reaches a capture URL.
-  if (
-    isReceiverUrl(check.url, receiverUrl) &&
-    (await deps.networkBlocked(request, "guest_captures"))
-  ) {
-    return refuse("network_blocked", NETWORK_BLOCKED);
-  }
-
   // Look at every limit first and count only when all allow the send, so a
   // send one limit refuses never uses up the others (a person's own
   // allowance, a target's hour, the total).
-  const limits = limitsFor(deps.clientIp(request), targetKey(check.url, receiverUrl));
+  const limits = limitsFor(clientIp, targetKey(check.url, receiverUrl, deps.targetKeySecret()));
   for (const limit of limits) {
     const info = await deps.limit(limit.key, limit.max, limit.windowMs, true);
     if (!info.allowed) return rateLimited(limit, info, now());
   }
+
+  // The receiver sees the proxy, not the visitor, so a network blocked from
+  // guest captures is refused here before its send reaches a guest capture
+  // URL. Only a guest endpoint, as at the receiver: a block never refuses
+  // what is sent to an account's endpoint. When the endpoint cannot be
+  // looked up, the refusal stands.
+  const slug = isReceiverUrl(check.url, receiverUrl)
+    ? /^\/w\/([^/]+)/.exec(check.url.pathname)?.[1]
+    : undefined;
+  if (slug && (await guestEndpointOrUnknown(deps, slug))) {
+    if (await deps.networkBlocked(request, "guest_captures")) {
+      return refuse("network_blocked", NETWORK_BLOCKED);
+    }
+  }
+
   for (const limit of limits) {
-    // Another send may have counted between the look and here.
+    // Another send may have counted between the look and here. A refusal
+    // now leaves the limits before it counted: rare, and only ever errs
+    // toward fewer sends.
     const info = await deps.limit(limit.key, limit.max, limit.windowMs, false);
     if (!info.allowed) return rateLimited(limit, info, now());
   }

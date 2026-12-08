@@ -560,15 +560,37 @@ describe("the free webhook sender (migration 00122)", () => {
     expect(await hits(id)).toEqual({ tools_send: 1 });
   });
 
-  it("refuses a send to a capture URL from a network blocked from guest captures", async () => {
-    const id = await block(`${V6}:8::/64`, { surfaces: ["guest_captures"] });
-    forgetNetworkBlocks();
-    const receiver = process.env.NEXT_PUBLIC_WEBHOOK_URL ?? "https://go.webhooks.cc";
-    const refused = await toolSend(`${V6}:8::9`, `${receiver}/w/acme-test`);
-    expect(refused.status).toBe(403);
-    expect(await refused.json()).toMatchObject({ code: "network_blocked" });
-    expect(await hits(id)).toEqual({ guest_captures: 1 });
-  });
+  it("refuses a send to a guest capture URL from a network blocked from guest captures, never an account's", async () => {
+    const guestSlug = `nb-send-guest-${ts}`;
+    const ownedSlug = `nb-send-owned-${ts}`;
+    const owner = await createUser();
+    const { error: guestError } = await admin.from("endpoints").insert({
+      slug: guestSlug,
+      name: "guest",
+      is_ephemeral: true,
+      expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+    });
+    if (guestError) throw guestError;
+    const { error: ownedError } = await admin
+      .from("endpoints")
+      .insert({ slug: ownedSlug, user_id: owner, name: "owned" });
+    if (ownedError) throw ownedError;
+    try {
+      const id = await block(`${V6}:8::/64`, { surfaces: ["guest_captures"] });
+      forgetNetworkBlocks();
+      const receiver = process.env.NEXT_PUBLIC_WEBHOOK_URL ?? "https://go.webhooks.cc";
+      const refused = await toolSend(`${V6}:8::9`, `${receiver}/w/${guestSlug}`);
+      expect(refused.status).toBe(403);
+      expect(await refused.json()).toMatchObject({ code: "network_blocked" });
+      expect(await hits(id)).toEqual({ guest_captures: 1 });
+      // An account's endpoint is never refused by a block; the send goes out
+      // (whatever the receiver then answers).
+      const owned = await toolSend(`${V6}:8::9`, `${receiver}/w/${ownedSlug}`);
+      expect((await owned.json()).code).not.toBe("network_blocked");
+    } finally {
+      await admin.from("endpoints").delete().in("slug", [guestSlug, ownedSlug]);
+    }
+  }, 30_000);
 
   it("is among the surfaces a new block refuses by default", async () => {
     const id = await block(`${V6}:9::/64`);
