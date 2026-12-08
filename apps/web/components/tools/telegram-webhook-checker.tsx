@@ -182,7 +182,8 @@ export function TelegramWebhookChecker() {
   async function check() {
     // A check posts nothing, so the page's own limit leaves it alone, but
     // Telegram's 429 covers every call: wait as long as it asked.
-    if (limit.held > 0) return;
+    // Read again: another tab may have recorded Telegram's hold meanwhile.
+    if (limit.heldNow() > 0) return;
     const bot = readToken();
     setProblems([]);
     if (!bot) return;
@@ -312,7 +313,7 @@ export function TelegramWebhookChecker() {
         // Telegram may have made the change and only its answer was lost.
         setResult({
           ...base,
-          explanation: answer ? explainChangeUnread(request.action) : explainTelegramFailure(),
+          explanation: explainChangeUnread(request.action, answer ? "cut" : "none"),
           answers: [],
         });
         trackToolUsed(SLUG, request.action, "unreadable");

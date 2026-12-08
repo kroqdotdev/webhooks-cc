@@ -20,6 +20,8 @@ export interface SendLimit {
    * refuses it too.
    */
   held: number;
+  /** The provider's hold read again now, from every tab's record (and shown). */
+  heldNow: () => number;
   /**
    * Call before a send: records it and returns true, or returns false (and
    * counts the hold for analytics) while the page must wait.
@@ -46,7 +48,20 @@ export function useSendLimit(tool: string): SendLimit {
 
   useEffect(() => {
     refresh();
+    // Another tab's send or a provider's hold it recorded shows here at once.
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === null || event.key.startsWith("webhooks_tool_sends:")) refresh();
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
   }, [refresh]);
+
+  const heldNow = useCallback(() => {
+    const now = Date.now();
+    const state = loadSendLimit(tool);
+    show(state, now);
+    return Math.max(0, state.heldUntil - now);
+  }, [tool, show]);
 
   useEffect(() => {
     if (wait <= 0) return;
@@ -80,5 +95,5 @@ export function useSendLimit(tool: string): SendLimit {
     [tool, show]
   );
 
-  return { wait, held, take, hold };
+  return { wait, held, heldNow, take, hold };
 }

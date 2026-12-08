@@ -166,15 +166,24 @@ export function telegramCurl(
   return lines.join(" \\\n  ");
 }
 
-/** The spellings of the token a URL may hold: as is, and percent-encoded. */
-function tokenSpellings(token: string): string[] {
-  if (!token) return [];
-  const encoded = encodeURIComponent(token);
-  return encoded === token ? [token] : [token, encoded, encoded.toLowerCase()];
+/**
+ * The token as a URL may hold it: as is, or with any of its characters
+ * percent-encoded in either case of hex digit (a colon as %3A or %3a), the
+ * token's own letters keeping their case.
+ */
+function tokenPattern(token: string): RegExp | null {
+  if (!token) return null;
+  const parts = [...token].map((char) => {
+    const literal = char.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const hex = char.charCodeAt(0).toString(16).padStart(2, "0");
+    return `(?:${literal}|%${hex.toUpperCase()}|%${hex.toLowerCase()}|%${hex[0].toUpperCase()}${hex[1].toLowerCase()}|%${hex[0].toLowerCase()}${hex[1].toUpperCase()})`;
+  });
+  return new RegExp(parts.join(""), "g");
 }
 
 function containsToken(text: string, token: string): boolean {
-  return tokenSpellings(token).some((spelling) => text.includes(spelling));
+  const pattern = tokenPattern(token);
+  return pattern !== null && pattern.test(text);
 }
 
 /**
@@ -186,8 +195,8 @@ function withTokenVariable(text: string, token: string): string {
   // A marker no URL or parameter holds stands in for the token while the
   // rest is escaped for double quotes.
   const MARK = "\u0000";
-  let marked = text;
-  for (const spelling of tokenSpellings(token)) marked = marked.split(spelling).join(MARK);
+  const pattern = tokenPattern(token);
+  const marked = pattern ? text.replace(pattern, MARK) : text;
   const escaped = marked
     .split(MARK)
     .map((part) => part.replace(/[\\"$`]/g, "\\$&"))
@@ -685,14 +694,23 @@ export function explainTelegramFailure(): AnswerExplanation {
 }
 
 /**
- * A setWebhook or deleteWebhook whose status arrived but whose answer could
- * not be read: Telegram may have made the change.
+ * A setWebhook or deleteWebhook whose answer was lost: cut off after its
+ * status (`cut`), or no answer at all (`none`). Either way Telegram may have
+ * made the change, so the outcome is unknown.
  */
-export function explainChangeUnread(action: "set" | "delete"): AnswerExplanation {
+export function explainChangeUnread(
+  action: "set" | "delete",
+  lost: "cut" | "none" = "cut"
+): AnswerExplanation {
+  const done = action === "set" ? "set" : "deleted";
   return {
     outcome: "unreadable",
-    title: "Telegram's answer could not be read",
-    detail: `The request reached Telegram, but its answer was cut off, so the webhook may already be ${action === "set" ? "set" : "deleted"}. Check the webhook before you ${action === "set" ? "set" : "delete"} it again.`,
+    title: lost === "cut" ? "Telegram's answer could not be read" : "No answer from Telegram",
+    detail: `${
+      lost === "cut"
+        ? "The request reached Telegram, but its answer was cut off"
+        : "The request may not have got through (you may be offline, or an extension, firewall or network filter is blocking api.telegram.org), or Telegram made the change and its answer was lost"
+    }, so the webhook may already be ${done}. Check the webhook before you ${action} it again.`,
   };
 }
 
@@ -703,12 +721,13 @@ export function explainChangeUnread(action: "set" | "delete"): AnswerExplanation
  */
 export function displayTelegramBody(body: string, token: string, reveal: boolean): string {
   const formatted = formatAnswerBody(body);
-  return reveal || !token ? formatted : formatted.split(token).join("[bot token]");
+  return hideToken(formatted, token, reveal);
 }
 
 /** Text that may hold the token (a webhook URL), with it hidden unless revealed. */
 export function hideToken(text: string, token: string, reveal: boolean): string {
-  return reveal || !token ? text : text.split(token).join("[bot token]");
+  const pattern = tokenPattern(token);
+  return reveal || !pattern ? text : text.replace(pattern, "[bot token]");
 }
 
 /** The retry_after Telegram sent with a 429, in ms, or null. */

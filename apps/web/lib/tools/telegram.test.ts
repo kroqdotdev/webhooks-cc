@@ -13,6 +13,7 @@ import {
   explainLastError,
   generateSecretToken,
   parseAllowedUpdates,
+  hideToken,
   parseTelegramToken,
   readBot,
   readTelegramAnswer,
@@ -175,6 +176,19 @@ describe("requests", () => {
       false
     );
     expect(encoded).not.toContain(encodeURIComponent(TOKEN));
+    // A lower-case escape, the token's own letters unchanged.
+    const lower = TOKEN.replace(":", "%3a");
+    const lowerCurl = telegramCurl(
+      TOKEN,
+      "setWebhook",
+      [["url", `https://example.com/${lower}`]],
+      false
+    );
+    expect(lowerCurl).not.toContain(lower);
+    expect(lowerCurl).toContain("${TELEGRAM_BOT_TOKEN}");
+    expect(hideToken(`https://example.com/${lower}`, TOKEN, false)).toBe(
+      "https://example.com/[bot token]"
+    );
     expect(telegramCurl(TOKEN, "setWebhook", params, true)).toContain(TOKEN);
   });
 
