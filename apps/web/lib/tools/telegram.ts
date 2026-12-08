@@ -192,16 +192,32 @@ function containsToken(text: string, token: string): boolean {
  * as written.
  */
 function withTokenVariable(text: string, token: string): string {
-  // A marker no URL or parameter holds stands in for the token while the
-  // rest is escaped for double quotes.
+  // Markers no URL or parameter holds stand in for each spelling of the
+  // token while the rest is escaped for double quotes.
   const MARK = "\u0000";
   const pattern = tokenPattern(token);
-  const marked = pattern ? text.replace(pattern, MARK) : text;
-  const escaped = marked
-    .split(MARK)
-    .map((part) => part.replace(/[\\"$`]/g, "\\$&"))
-    .join("${TELEGRAM_BOT_TOKEN}");
-  return `"${escaped}"`;
+  const spellings: string[] = [];
+  const marked = pattern
+    ? text.replace(pattern, (found) => {
+        spellings.push(found);
+        return MARK;
+      })
+    : text;
+  const parts = marked.split(MARK).map((part) => part.replace(/[\\"$`]/g, "\\$&"));
+  return `"${parts.reduce((out, part, index) => out + tokenVariable(spellings[index - 1] ?? "", token) + part)}"`;
+}
+
+/**
+ * The variable for one spelling of the token, written so the shell gives
+ * back that very spelling: the token as is, or (a bot token's only
+ * character a URL encodes being its colon) with the colon escaped the way
+ * the text has it, through bash and zsh's ${name/pattern/string}.
+ */
+function tokenVariable(spelling: string, token: string): string {
+  for (const escape of ["%3A", "%3a"]) {
+    if (spelling === token.replace(":", escape)) return `\${TELEGRAM_BOT_TOKEN/:/${escape}}`;
+  }
+  return "${TELEGRAM_BOT_TOKEN}";
 }
 
 /** The names `telegramCurl` uses for what it hides, for the line above it. */

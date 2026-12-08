@@ -185,7 +185,17 @@ describe("requests", () => {
       false
     );
     expect(lowerCurl).not.toContain(lower);
-    expect(lowerCurl).toContain("${TELEGRAM_BOT_TOKEN}");
+    // The shell gives back the URL as written, its escape's case included.
+    expect(lowerCurl).toContain(
+      '--data-urlencode "url=https://example.com/${TELEGRAM_BOT_TOKEN/:/%3a}"'
+    );
+    const upper = telegramCurl(
+      TOKEN,
+      "setWebhook",
+      [["url", `https://example.com/${TOKEN.replace(":", "%3A")}/x`]],
+      false
+    );
+    expect(upper).toContain('"url=https://example.com/${TELEGRAM_BOT_TOKEN/:/%3A}/x"');
     expect(hideToken(`https://example.com/${lower}`, TOKEN, false)).toBe(
       "https://example.com/[bot token]"
     );
