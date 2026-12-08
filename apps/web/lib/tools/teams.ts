@@ -384,16 +384,12 @@ const RUN_HISTORY =
   "open the workflow's run history (in Teams: the Workflows app, the workflow, its runs; or Power Automate, My flows) and read the step that failed";
 
 /**
- * Whether anything was posted, said only as far as the answer shows it: an
- * error with a code is the platform refusing before the workflow ran, while
- * a bare status may come from the workflow's own Response action, after
- * steps that posted.
+ * A refusal is most often the platform's, before the workflow ran, but a
+ * workflow's own Response action can set any status and body (an error code
+ * included) after steps that posted, so no answer proves nothing was posted.
  */
-function postedNote(code: string | null): string {
-  return code
-    ? "Nothing was posted."
-    : "If the workflow answers for itself (a Response action), steps before it may have run, so look in the channel too.";
-}
+const MAY_HAVE_RUN =
+  "If the workflow answers for itself (a Response action), steps before it may have run, so look in the channel too.";
 
 /** What the workflow's answer to a send means. */
 export function explainTeamsAnswer(answer: ProviderAnswer): AnswerExplanation {
@@ -429,8 +425,7 @@ export function explainTeamsAnswer(answer: ProviderAnswer): AnswerExplanation {
       return {
         outcome: "failed",
         title: `Workflow not found (${status})`,
-        detail:
-          "No workflow has the id in this URL: it was deleted, the URL is mistyped, or it is an old logic.azure.com URL whose flow moved to a powerplatform.com one. Copy the URL again from the workflow. Nothing was posted.",
+        detail: `No workflow has the id in this URL: it was deleted, the URL is mistyped, or it is an old logic.azure.com URL whose flow moved to a powerplatform.com one. Copy the URL again from the workflow. ${MAY_HAVE_RUN}`,
       };
     }
     return {
@@ -440,7 +435,7 @@ export function explainTeamsAnswer(answer: ProviderAnswer): AnswerExplanation {
         : status === 401
           ? "Unauthorized (401)"
           : "Forbidden (403)",
-      detail: `The workflow refused the caller. Either the signature in the URL (sig=) is wrong or missing, so copy the whole URL again, or the trigger only accepts people in your organisation, who must send a Microsoft sign-in token: the template you picked decides who may call it. ${postedNote(code)}`,
+      detail: `The workflow refused the caller. Either the signature in the URL (sig=) is wrong or missing, so copy the whole URL again, or the trigger only accepts people in your organisation, who must send a Microsoft sign-in token: the template you picked decides who may call it. ${MAY_HAVE_RUN}`,
     };
   }
 
@@ -448,7 +443,7 @@ export function explainTeamsAnswer(answer: ProviderAnswer): AnswerExplanation {
     return {
       outcome: "failed",
       title: code ? `${code} (404)` : "Not found (404)",
-      detail: `There is no workflow trigger at this address. Copy the URL again from the workflow; if the workflow was deleted, create a new one. ${postedNote(code)}`,
+      detail: `Most often there is no workflow trigger at this address. Copy the URL again from the workflow; if the workflow was deleted, create a new one. ${MAY_HAVE_RUN}`,
     };
   }
 
@@ -456,7 +451,7 @@ export function explainTeamsAnswer(answer: ProviderAnswer): AnswerExplanation {
     return {
       outcome: "failed",
       title: "Too large (413)",
-      detail: `The body is too large. Teams' limit for a webhook message is 28 KB; trim the card. ${postedNote(code)}`,
+      detail: `The body is too large. Teams' limit for a webhook message is 28 KB; trim the card. ${MAY_HAVE_RUN}`,
     };
   }
 
@@ -464,7 +459,7 @@ export function explainTeamsAnswer(answer: ProviderAnswer): AnswerExplanation {
     return {
       outcome: "failed",
       title: "Throttled (429)",
-      detail: `Power Automate is limiting calls to this workflow. Its documented limits include 4,500 trigger calls per 5 minutes on the Low plan, and 25 Flow bot posts per 5 minutes per connection. Wait and send again; the button is held for a while. ${postedNote(code)}`,
+      detail: `Power Automate is limiting calls to this workflow. Its documented limits include 4,500 trigger calls per 5 minutes on the Low plan, and 25 Flow bot posts per 5 minutes per connection. Wait and send again; the button is held for a while. ${MAY_HAVE_RUN}`,
     };
   }
 

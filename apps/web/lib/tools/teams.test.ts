@@ -259,20 +259,17 @@ describe("readTeamsError and retryAfterMs", () => {
 });
 
 describe("explainTeamsAnswer", () => {
-  it("says nothing was posted only when the platform's error code shows it refused", () => {
-    const platform = JSON.stringify({
-      error: { code: "DirectApiAuthorizationRequired", message: "x" },
-    });
-    for (const status of [401, 403, 404, 413, 429]) {
-      expect(explainTeamsAnswer({ status, body: platform }).detail, String(status)).toMatch(
-        /Nothing was posted\./
-      );
-      // A bare status may come from the workflow's own Response action.
-      const custom = explainTeamsAnswer({ status, body: "" }).detail;
-      expect(custom, String(status)).not.toMatch(/Nothing was posted/);
-      expect(custom, String(status)).toMatch(/steps before it may have run/);
+  it("never says nothing was posted, since a workflow can answer any status and body itself", () => {
+    const coded = JSON.stringify({ error: { code: "CustomFailure", message: "x" } });
+    const notFound = JSON.stringify({ error: { code: "WorkflowNotFound", message: "x" } });
+    for (const status of [400, 401, 403, 404, 413, 429]) {
+      for (const body of ["", coded, notFound]) {
+        const detail = explainTeamsAnswer({ status, body }).detail;
+        expect(detail, `${status} ${body}`).not.toMatch(/Nothing was posted/);
+        if (status !== 400)
+          expect(detail, `${status} ${body}`).toMatch(/steps before it may have run/);
+      }
     }
-    expect(explainTeamsAnswer({ status: 400, body: "" }).detail).not.toMatch(/Nothing was posted/);
   });
 
   it("reads 202 as accepted, not as proof of a post", () => {
