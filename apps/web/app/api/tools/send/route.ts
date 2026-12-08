@@ -57,7 +57,7 @@ export async function GET() {
   return Response.json({ paused }, { headers: { "cache-control": "no-store" } });
 }
 
-/** A guest endpoint or an unclaimed agent sandbox: one without an account. */
+/** A guest endpoint or an unclaimed agent sandbox: one without an account, or none found. */
 async function isGuestEndpoint(slug: string): Promise<boolean> {
   const { data, error } = await createAdminClient()
     .from("endpoints")
@@ -65,8 +65,10 @@ async function isGuestEndpoint(slug: string): Promise<boolean> {
     .eq("slug", slug)
     .maybeSingle();
   if (error) throw error;
-  // No such endpoint: the receiver refuses the send itself.
-  return data !== null && data.user_id === null;
+  // Only an endpoint known to have an account escapes a guest-captures
+  // block; one not found is treated as a guest's (the receiver refuses it
+  // anyway when it does not exist).
+  return data === null || data.user_id === null;
 }
 
 /** A key of its own for the per-target hashes, derived from a secret every server has. */

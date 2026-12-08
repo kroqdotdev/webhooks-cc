@@ -363,7 +363,12 @@ function limitsFor(clientIp: string, target: Target): Limit[] {
   ];
 }
 
+/** The receiver's slug rule (is_valid_slug in apps/receiver-rs). */
+const SLUG = /^[a-zA-Z0-9_-]{1,50}$/;
+
+/** True unless the slug names an endpoint that is known to have an account. */
 async function guestEndpointOrUnknown(deps: ToolSendDeps, slug: string): Promise<boolean> {
+  if (!SLUG.test(slug)) return true;
   try {
     return await deps.isGuestEndpoint(slug);
   } catch {
@@ -461,11 +466,13 @@ export async function handleToolSend(request: Request, deps: ToolSendDeps): Prom
   // guest captures is refused here before its send reaches a guest capture
   // URL. Only a guest endpoint, as at the receiver: a block never refuses
   // what is sent to an account's endpoint. When the endpoint cannot be
-  // looked up, the refusal stands.
+  // looked up, the refusal stands, and so it does for any capture URL that
+  // does not name an endpoint we can find as written (an encoded or odd
+  // slug the receiver might still read as a guest's).
   const slug = isReceiverUrl(check.url, receiverUrl)
-    ? /^\/w\/([^/]+)/.exec(check.url.pathname)?.[1]
-    : undefined;
-  if (slug && (await guestEndpointOrUnknown(deps, slug))) {
+    ? (/^\/w\/([^/]*)/.exec(check.url.pathname)?.[1] ?? "")
+    : null;
+  if (slug !== null && (await guestEndpointOrUnknown(deps, slug))) {
     if (await deps.networkBlocked(request, "guest_captures")) {
       return refuse("network_blocked", NETWORK_BLOCKED);
     }

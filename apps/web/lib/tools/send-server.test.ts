@@ -299,6 +299,16 @@ describe("handleToolSend", () => {
     );
     expect(refused.status).toBe(403);
     expect(unknown.sent).toHaveLength(0);
+
+    // A slug the receiver's rule would not take as written is never looked
+    // up, and the block applies.
+    const odd = deps();
+    odd.blocked.mockImplementation(async (_request, surface) => surface === "guest_captures");
+    odd.isGuestEndpoint.mockResolvedValue(false);
+    for (const url of ["https://go.webhooks.cc/w/acme%2Downed", "https://go.webhooks.cc/w/"]) {
+      expect((await handleToolSend(post({ ...send, url }), odd.d)).status, url).toBe(403);
+    }
+    expect(odd.isGuestEndpoint).not.toHaveBeenCalled();
   });
 
   it("refuses private and plain-http targets, and our own app", async () => {
