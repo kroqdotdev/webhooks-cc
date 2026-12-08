@@ -96,7 +96,12 @@ describe("webhook provider pages", () => {
 
   it("leaves the tester searches to the free tools, and links to them", () => {
     const withTool = pages.filter((page) => page.seo?.tool);
-    expect(withTool.map((page) => page.slug).sort()).toEqual(["discord", "slack", "telegram", "zapier"]);
+    expect(withTool.map((page) => page.slug).sort()).toEqual([
+      "discord",
+      "slack",
+      "telegram",
+      "zapier",
+    ]);
     for (const page of withTool) {
       const seo = page.seo!;
       // The tool page's title names what it is ("Tester", "Checker"); this
