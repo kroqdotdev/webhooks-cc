@@ -175,7 +175,7 @@ pub(crate) fn name_of(doc: &Document, obj: Option<&Object>) -> Option<Vec<u8>> {
 pub(crate) fn number_of(doc: &Document, obj: Option<&Object>) -> Option<f64> {
     match resolve(doc, obj)? {
         Object::Integer(i) => Some(*i as f64),
-        Object::Real(r) => Some(f64::from(*r)).filter(|v| v.is_finite()),
+        Object::Real(r) => Some(*r).filter(|v| v.is_finite()),
         _ => None,
     }
 }
