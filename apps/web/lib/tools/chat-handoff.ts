@@ -88,6 +88,20 @@ export function readChatHandoff(now = Date.now()): ChatHandoff | null {
   }
 }
 
+/**
+ * Puts back a hand-off taken for a connect that then made nothing, with the
+ * expiry it had, so the hour still counts from the tester. False when the
+ * browser keeps no storage.
+ */
+export function restoreChatHandoff(handoff: ChatHandoff): boolean {
+  try {
+    window.localStorage.setItem(KEY, JSON.stringify(handoff));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function clearChatHandoff(): void {
   try {
     window.localStorage.removeItem(KEY);

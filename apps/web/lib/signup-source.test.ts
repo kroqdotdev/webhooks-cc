@@ -52,6 +52,8 @@ describe("pageSignupSource", () => {
     expect(pageSignupSource("/support/1234")).toBe("page:/support");
     expect(pageSignupSource("/blog/preview/draft-slug")).toBe("page:/blog");
     expect(pageSignupSource("/approve")).toBe("page:/approve");
+    // The 404 page's fixed name (components/nav/site-header.tsx) keeps its own label.
+    expect(parseSignupSource("page:/404")).toBe("page:/404");
     // A link that names such a page gets the same treatment.
     expect(parseSignupSource("page:/s/AbCdEfGhIjKlMnOpQrStUv")).toBe("page:/s");
   });

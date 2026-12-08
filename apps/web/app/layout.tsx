@@ -13,6 +13,7 @@ import { JsonLd, organizationSchema } from "@/lib/schemas";
 import { ThemeProvider } from "@/components/providers/theme-provider";
 import { PostHogProvider } from "@/components/providers/posthog-provider";
 import { MaintenanceBanner } from "@/components/maintenance-banner";
+import { ChatHandoffSweep } from "@/components/tools/chat-handoff-sweep";
 import { AnnouncementBanner } from "@/components/announcement-banner";
 import { ANNOUNCEMENTS, BANNER_HEIGHT, NO_BANNER_PATH_SOURCE } from "@/lib/announcements";
 import { buildAuthMdUrl } from "@/lib/agent/metadata";
@@ -166,6 +167,7 @@ export default function RootLayout({
                 .
               </div>
             </noscript>
+            <ChatHandoffSweep />
             <MaintenanceBanner />
             <AnnouncementBanner />
             {/* The skip link's target is rendered right after the site header (SiteHeader). */}

@@ -1,5 +1,12 @@
-import { describe, expect, it } from "vitest";
-import { isChatWebhookUrl, parseChatHandoff } from "./chat-handoff";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  clearChatHandoff,
+  isChatWebhookUrl,
+  parseChatHandoff,
+  readChatHandoff,
+  restoreChatHandoff,
+  saveChatHandoff,
+} from "./chat-handoff";
 
 const DISCORD = "https://discord.com/api/webhooks/123456789012345678/abcDEF_-123";
 const SLACK = "https://hooks.slack.com/services/T000/B000/XXXX";
@@ -46,5 +53,42 @@ describe("parseChatHandoff", () => {
     expect(
       parseChatHandoff(JSON.stringify({ ...entry, tool: "<x>", expiresAt: now + 1 }), now)
     ).toBeNull();
+  });
+});
+
+describe("hand-off storage", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function stubStorage() {
+    const items = new Map<string, string>();
+    vi.stubGlobal("window", {
+      localStorage: {
+        getItem: (key: string) => items.get(key) ?? null,
+        setItem: (key: string, value: string) => void items.set(key, value),
+        removeItem: (key: string) => void items.delete(key),
+      },
+    });
+    return items;
+  }
+
+  it("removes an expired hand-off when it is read", () => {
+    const items = stubStorage();
+    expect(saveChatHandoff({ provider: "discord", url: DISCORD, tool: "t" }, 0)).toBe("saved");
+    expect(readChatHandoff(60 * 60 * 1000 + 1)).toBeNull();
+    expect(items.size).toBe(0);
+  });
+
+  it("puts a taken hand-off back with its own expiry", () => {
+    stubStorage();
+    saveChatHandoff({ provider: "slack", url: SLACK, tool: "t" }, 1_000);
+    const taken = readChatHandoff(2_000);
+    expect(taken).not.toBeNull();
+    clearChatHandoff();
+    expect(readChatHandoff(2_000)).toBeNull();
+    expect(restoreChatHandoff(taken!)).toBe(true);
+    expect(readChatHandoff(2_000)).toEqual(taken);
+    expect(readChatHandoff(1_000 + 60 * 60 * 1000 + 1)).toBeNull();
   });
 });

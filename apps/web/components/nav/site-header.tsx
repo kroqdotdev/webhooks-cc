@@ -118,7 +118,7 @@ export function SiteHeader({
   // The path the links are chosen by: none on the 404 page (see notFound).
   const navPath = notFound ? "" : pathname;
   // The page a sign-up starts on (lib/signup-source.ts); one fixed name on the 404 page.
-  const signUp = signUpHref(notFound ? "page:404" : pageSignupSource(pathname));
+  const signUp = signUpHref(notFound ? "page:/404" : pageSignupSource(pathname));
   const { onAuthPage, inApp } = headerPlace(navPath);
   // Every signed-in app page (dashboard, account, teams) gets the same short set,
   // so the header does not change as people move around the app.

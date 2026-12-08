@@ -188,7 +188,7 @@ test.describe("Microsoft Teams webhook tester", () => {
     await page.getByRole("button", { name: "Send message" }).click();
     await expect(page.getByRole("status")).toContainText("Throttled (429)");
     await expect(page.getByRole("button", { name: "Send message" })).toBeDisabled();
-    await expect(page.getByText(/Wait \d+ seconds before sending again/)).toBeVisible();
+    await expect(page.getByTestId("tool-send-wait")).toContainText(/send again in \d+ seconds/);
   });
 
   test("sends pasted JSON as written, and flags a bare card", async ({ page }) => {

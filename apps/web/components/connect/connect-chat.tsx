@@ -24,7 +24,12 @@ import {
 import { getWebhookUrl } from "@/lib/constants";
 import { twoSites } from "@/lib/site";
 import { toolPath } from "@/lib/tools/catalog";
-import { clearChatHandoff, readChatHandoff, type ChatHandoff } from "@/lib/tools/chat-handoff";
+import {
+  clearChatHandoff,
+  readChatHandoff,
+  restoreChatHandoff,
+  type ChatHandoff,
+} from "@/lib/tools/chat-handoff";
 import { cn } from "@/lib/utils";
 import {
   PROVIDER_NAMES,
@@ -93,6 +98,9 @@ function Connect({ handoff }: { handoff: ChatHandoff }) {
       return;
     }
     inFlight.current = true;
+    // Taken now, before anything is made, so a click in another tab finds it
+    // gone; put back below when nothing was made.
+    clearChatHandoff();
     setPhase({ kind: "working" });
     // The endpoint as the API returned it, for the page that follows.
     const made: { endpoint?: DashboardEndpoint } = {};
@@ -112,7 +120,6 @@ function Connect({ handoff }: { handoff: ChatHandoff }) {
       name
     );
     if (outcome.ok && made.endpoint) {
-      clearChatHandoff();
       emitDashboardEndpointsChanged();
       trackChatConnectCompleted(handoff.tool, handoff.provider);
       setPhase({ kind: "done", endpoint: made.endpoint, destinationId: outcome.destinationId });
@@ -120,6 +127,7 @@ function Connect({ handoff }: { handoff: ChatHandoff }) {
       emitDashboardEndpointsChanged();
       setPhase({ kind: "stuck", problem: outcome.message, slug: outcome.leftEndpoint });
     } else if (!outcome.ok) {
+      restoreChatHandoff(current);
       setPhase({
         kind: "form",
         problem:

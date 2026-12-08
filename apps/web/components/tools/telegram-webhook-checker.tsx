@@ -471,10 +471,14 @@ export function TelegramWebhookChecker() {
           />
 
           <div className="flex flex-wrap items-center gap-3">
-            <Button type="submit" disabled={busy !== null || waiting}>
+            <Button
+              type="submit"
+              disabled={busy !== null || waiting}
+              aria-describedby={waiting ? "telegram-set-wait" : undefined}
+            >
               {busy === "set" ? "Setting" : "Set webhook"}
             </Button>
-            <WaitNote wait={limit.wait} />
+            <WaitNote id="telegram-set-wait" wait={limit.wait} />
           </div>
         </TabsPanel>
 
@@ -490,10 +494,15 @@ export function TelegramWebhookChecker() {
             note="Off, the updates still waiting stay for getUpdates or the next webhook (Telegram keeps them up to 24 hours)."
           />
           <div className="flex flex-wrap items-center gap-3">
-            <Button type="submit" variant="destructive" disabled={busy !== null || waiting}>
+            <Button
+              type="submit"
+              variant="destructive"
+              disabled={busy !== null || waiting}
+              aria-describedby={waiting ? "telegram-delete-wait" : undefined}
+            >
               {busy === "delete" ? "Deleting" : "Delete webhook"}
             </Button>
-            <WaitNote wait={limit.wait} />
+            <WaitNote id="telegram-delete-wait" wait={limit.wait} />
           </div>
         </TabsPanel>
       </Tabs>
@@ -632,10 +641,12 @@ function curlText(result: Result, reveal: boolean): string {
   return `# Set ${names.join(" and ")} first.\n${command}`;
 }
 
-function WaitNote({ wait }: { wait: number }) {
+// Not a live region: the countdown changes every second, and a screen reader
+// would read each one out. The disabled button points at it instead.
+function WaitNote({ id, wait }: { id: string; wait: number }) {
   if (wait <= 0) return null;
   return (
-    <p className="text-sm text-muted-foreground" role="status">
+    <p id={id} className="text-sm text-muted-foreground">
       Wait {describeWait(wait)} before changing the webhook again.
     </p>
   );

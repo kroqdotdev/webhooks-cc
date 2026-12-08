@@ -11,7 +11,6 @@ import { trackToolUsed } from "@/lib/analytics";
 import { formatAnswerBody, type AnswerExplanation } from "@/lib/tools/answer";
 import { toolPath } from "@/lib/tools/catalog";
 import { useOwnDocument } from "@/lib/tools/own-document";
-import { describeWait } from "@/lib/tools/send-limit";
 import {
   TEAMS_DEFAULT_HOLD_MS,
   TEAMS_URL_EXAMPLE,
@@ -27,6 +26,7 @@ import {
   type TeamsPayload,
 } from "@/lib/tools/teams";
 import { useSendLimit } from "@/lib/tools/use-send-limit";
+import { SendWait } from "./send-wait";
 import { cn } from "@/lib/utils";
 import {
   CodeSample,
@@ -332,15 +332,20 @@ export function MicrosoftTeamsWebhookTester() {
       </Tabs>
 
       <div className="flex flex-wrap items-center gap-3">
-        <Button type="submit" disabled={busy || waiting}>
+        <Button
+          type="submit"
+          disabled={busy || waiting}
+          aria-describedby={waiting ? "teams-send-wait" : undefined}
+        >
           {busy ? "Sending" : "Send message"}
         </Button>
-        <p className="text-sm text-muted-foreground" aria-live="polite">
-          {waiting
-            ? `Wait ${describeWait(limit.wait)} before sending again.`
-            : "Sent from your browser straight to the workflow."}
-        </p>
+        {!waiting && (
+          <p className="text-sm text-muted-foreground">
+            Sent from your browser straight to the workflow.
+          </p>
+        )}
       </div>
+      {waiting && <SendWait id="teams-send-wait" wait={limit.wait} />}
 
       {result && (
         <div className={`${PRIVATE_INPUT} space-y-4 border-t border-border pt-5`}>
