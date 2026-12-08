@@ -177,7 +177,7 @@ describe("requests", () => {
     );
     expect(encoded).not.toContain(encodeURIComponent(TOKEN));
     // A lower-case escape, the token's own letters unchanged.
-    const lower = TOKEN.replace(":", "%3a");
+    const lower = TOKEN.replaceAll(":", "%3a");
     const lowerCurl = telegramCurl(
       TOKEN,
       "setWebhook",
@@ -187,15 +187,15 @@ describe("requests", () => {
     expect(lowerCurl).not.toContain(lower);
     // The shell gives back the URL as written, its escape's case included.
     expect(lowerCurl).toContain(
-      '--data-urlencode "url=https://example.com/${TELEGRAM_BOT_TOKEN/:/%3a}"'
+      '--data-urlencode "url=https://example.com/${TELEGRAM_BOT_TOKEN//:/%3a}"'
     );
     const upper = telegramCurl(
       TOKEN,
       "setWebhook",
-      [["url", `https://example.com/${TOKEN.replace(":", "%3A")}/x`]],
+      [["url", `https://example.com/${TOKEN.replaceAll(":", "%3A")}/x`]],
       false
     );
-    expect(upper).toContain('"url=https://example.com/${TELEGRAM_BOT_TOKEN/:/%3A}/x"');
+    expect(upper).toContain('"url=https://example.com/${TELEGRAM_BOT_TOKEN//:/%3A}/x"');
     expect(hideToken(`https://example.com/${lower}`, TOKEN, false)).toBe(
       "https://example.com/[bot token]"
     );

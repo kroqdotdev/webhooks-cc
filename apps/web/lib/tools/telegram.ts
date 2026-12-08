@@ -211,11 +211,11 @@ function withTokenVariable(text: string, token: string): string {
  * The variable for one spelling of the token, written so the shell gives
  * back that very spelling: the token as is, or (a bot token's only
  * character a URL encodes being its colon) with the colon escaped the way
- * the text has it, through bash and zsh's ${name/pattern/string}.
+ * the text has it, through bash and zsh's ${name//pattern/string}.
  */
 function tokenVariable(spelling: string, token: string): string {
   for (const escape of ["%3A", "%3a"]) {
-    if (spelling === token.replace(":", escape)) return `\${TELEGRAM_BOT_TOKEN/:/${escape}}`;
+    if (spelling === token.replaceAll(":", escape)) return `\${TELEGRAM_BOT_TOKEN//:/${escape}}`;
   }
   return "${TELEGRAM_BOT_TOKEN}";
 }
