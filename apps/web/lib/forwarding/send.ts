@@ -29,12 +29,62 @@ export interface SendResult {
   error: string | null;
   /** Seconds the destination asked us to wait (a 429's Retry-After), when it said. */
   retryAfterSeconds?: number | null;
+  /** The whole answer, when `SendOptions.answer` asked for it and a response arrived. */
+  answer?: SendAnswer;
+}
+
+/**
+ * A response as the free webhook sender shows it: its headers and its body
+ * as text, up to a limit.
+ */
+export interface SendAnswer {
+  /**
+   * The response headers in the order they came, without Set-Cookie. Null
+   * when the notify proxy is older than this field and did not pass them.
+   */
+  headers: [string, string][] | null;
+  /** The body as UTF-8 text (invalid bytes replaced, NUL removed), at most `maxBytes` of it. */
+  body: string;
+  /** True when the body went on past `maxBytes`, or (headers null) may have. */
+  truncated: boolean;
 }
 
 export interface SendOptions {
   timeoutMs: number;
   proxy: { url: string; secret: string } | null;
   allowPrivate: boolean;
+  /**
+   * Read the response's headers and up to this many bytes of its body
+   * (`SendResult.answer`), rather than only the excerpt. Relay mode only
+   * through the proxy.
+   */
+  answer?: { maxBytes: number };
+  /** Let the URL be the receiver's own (see checkForwardUrl). */
+  allowOwnReceiver?: boolean;
+}
+
+/** The most a caller may ask `answer` to read; the notify proxy holds the same cap. */
+export const ANSWER_MAX_BYTES = 64 * 1024;
+
+/** Response headers never handed back: they set cookies for the target's own site. */
+const ANSWER_DROPPED_HEADERS = new Set(["set-cookie", "set-cookie2"]);
+/** At most this many response headers, each value cut at ANSWER_HEADER_VALUE_MAX characters. */
+const ANSWER_MAX_HEADERS = 100;
+const ANSWER_HEADER_VALUE_MAX = 2048;
+
+/** Response header pairs as the sender hands them back: no cookies, bounded. */
+export function answerHeaders(pairs: Iterable<readonly [string, string]>): [string, string][] {
+  const kept: [string, string][] = [];
+  for (const [name, value] of pairs) {
+    if (ANSWER_DROPPED_HEADERS.has(name.toLowerCase())) continue;
+    kept.push([name.toLowerCase(), value.slice(0, ANSWER_HEADER_VALUE_MAX)]);
+    if (kept.length >= ANSWER_MAX_HEADERS) break;
+  }
+  return kept;
+}
+
+function answerText(bytes: Buffer): string {
+  return bytes.toString("utf8").replaceAll("\u0000", "");
 }
 
 export const EXCERPT_BYTES = 1024;
@@ -127,6 +177,14 @@ async function viaProxy(
       method: outgoing.method,
       headers: outgoing.headers,
       body: outgoing.body ? outgoing.body.toString("base64") : null,
+      // A Worker from before these fields ignores them: it answers with the
+      // excerpt and no headers, which the answer below reports as such.
+      ...(options.answer
+        ? {
+            answer: { maxBytes: Math.min(options.answer.maxBytes, ANSWER_MAX_BYTES) },
+            timeoutMs: options.timeoutMs,
+          }
+        : {}),
     });
   } else {
     // The Worker passes the content type and webhook headers through; the
@@ -173,6 +231,8 @@ async function viaProxy(
     error?: string;
     durationMs?: number;
     retryAfter?: string | null;
+    headers?: unknown;
+    truncated?: boolean;
   };
   try {
     result = JSON.parse(text);
@@ -190,11 +250,13 @@ async function viaProxy(
   if (result.error) return { status: null, excerpt: null, error: result.error.slice(0, 300) };
   const edgeError = cloudflareEdgeError(result.status, result.body);
   if (edgeError) return { status: null, excerpt: null, error: edgeError };
+  const answer = options.answer ? proxyAnswer(result) : undefined;
   return {
     status: result.status ?? null,
-    excerpt: result.body || null,
+    excerpt: result.body ? result.body.slice(0, EXCERPT_BYTES) : null,
     error: null,
     retryAfterSeconds: parseRetryAfter(result.retryAfter),
+    ...(answer ? { answer } : {}),
     // The destination's own time, measured by the Worker, when it says.
     ...(typeof result.durationMs === "number" && result.durationMs >= 0
       ? { durationMs: Math.round(result.durationMs) }
@@ -202,11 +264,37 @@ async function viaProxy(
   };
 }
 
+/** The answer from the proxy's JSON; headers null when the Worker predates them. */
+function proxyAnswer(result: {
+  body?: string | null;
+  headers?: unknown;
+  truncated?: boolean;
+}): SendAnswer {
+  const body = typeof result.body === "string" ? result.body : "";
+  const pairs = Array.isArray(result.headers)
+    ? result.headers.filter(
+        (pair): pair is [string, string] =>
+          Array.isArray(pair) &&
+          pair.length === 2 &&
+          typeof pair[0] === "string" &&
+          typeof pair[1] === "string"
+      )
+    : null;
+  if (!pairs) {
+    // An older Worker sends only its 1 KB excerpt, so a body that long may go on.
+    return { headers: null, body, truncated: Buffer.byteLength(body) >= EXCERPT_BYTES };
+  }
+  return { headers: answerHeaders(pairs), body, truncated: result.truncated === true };
+}
+
 async function direct(
   outgoing: Outgoing,
   options: SendOptions
 ): Promise<Omit<SendResult, "durationMs">> {
-  const check = checkForwardUrl(outgoing.url, { allowPrivate: options.allowPrivate });
+  const check = checkForwardUrl(outgoing.url, {
+    allowPrivate: options.allowPrivate,
+    allowOwnReceiver: options.allowOwnReceiver,
+  });
   if (!check.ok) return { status: null, excerpt: null, error: check.reason };
   const addresses = await resolveForwardTarget(check.url, { allowPrivate: options.allowPrivate });
 
@@ -218,6 +306,11 @@ async function direct(
   const client = check.url.protocol === "https:" ? https : http;
 
   return new Promise((resolve, reject) => {
+    // Answer mode only (the tools' sender), once the answer has started: from
+    // then on the timeout or a dropped connection ends the read with what
+    // arrived, marked as cut short. A forwarded delivery keeps failing on
+    // them, so the worker retries it as before.
+    let finishEarly: (() => void) | null = null;
     // An object, not raw pairs, so Node still sets Host; a repeated name
     // becomes a list.
     const headers: Record<string, string | string[]> = {};
@@ -242,37 +335,76 @@ async function direct(
         const chunks: Buffer[] = [];
         let size = 0;
         let settled = false;
+        // Whether the whole body arrived, or this side stopped reading on purpose.
+        let ended = false;
+        let stopped = false;
+        // One byte past the limit tells a body that ends there from one that goes on.
+        const wanted = options.answer
+          ? Math.min(options.answer.maxBytes, ANSWER_MAX_BYTES) + 1
+          : EXCERPT_BYTES;
         const finish = () => {
           if (settled) return;
           settled = true;
           clearTimeout(timer);
           const retryAfter = response.headers["retry-after"];
+          const bytes = Buffer.concat(chunks);
+          let answer: SendAnswer | undefined;
+          if (options.answer) {
+            const limit = wanted - 1;
+            const pairs: [string, string][] = [];
+            for (let i = 0; i + 1 < response.rawHeaders.length; i += 2) {
+              pairs.push([response.rawHeaders[i], response.rawHeaders[i + 1]]);
+            }
+            answer = {
+              headers: answerHeaders(pairs),
+              body: answerText(bytes.subarray(0, limit)),
+              // Cut at the limit, or cut short: the timeout, a dropped connection.
+              truncated: bytes.length > limit || (!ended && !stopped),
+            };
+          }
           resolve({
             status: response.statusCode ?? null,
-            excerpt: excerptOf(Buffer.concat(chunks)),
+            excerpt: excerptOf(bytes),
             error: null,
             retryAfterSeconds: parseRetryAfter(
               Array.isArray(retryAfter) ? retryAfter[0] : retryAfter
             ),
+            ...(answer ? { answer } : {}),
           });
         };
         response.on("data", (chunk: Buffer) => {
-          if (size < EXCERPT_BYTES) {
+          if (size < wanted) {
             chunks.push(chunk);
             size += chunk.length;
           }
-          // Nothing past the excerpt is needed.
-          if (size >= EXCERPT_BYTES) response.destroy();
+          // Nothing past what was asked for is needed.
+          if (size >= wanted) {
+            stopped = true;
+            response.destroy();
+          }
         });
-        response.on("end", finish);
+        if (options.answer) {
+          finishEarly = () => {
+            finish();
+            response.destroy();
+          };
+        }
+        response.on("end", () => {
+          ended = true;
+          finish();
+        });
         response.on("close", finish);
         response.on("error", finish);
       }
     );
-    const timer = setTimeout(() => request.destroy(new Error("timeout")), options.timeoutMs);
+    const timer = setTimeout(() => {
+      if (finishEarly) finishEarly();
+      else request.destroy(new Error("timeout"));
+    }, options.timeoutMs);
     request.on("error", (error) => {
       clearTimeout(timer);
-      reject(error);
+      if (finishEarly) finishEarly();
+      else reject(error);
     });
     request.end(outgoing.body ?? undefined);
   });

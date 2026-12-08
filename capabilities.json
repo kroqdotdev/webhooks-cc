@@ -1115,6 +1115,7 @@
     "/api/report": "the report form on preview pages",
     "/api/site-switch": "carries a browser session between webhooks.cc and mailhooks.cc",
     "/api/go/*": "guest endpoints on the landing page",
+    "/api/tools/*": "the free tools under /tools, which only their own pages may call",
     "/api/auth/*": "the device login behind `whk auth login`",
     "/api/oauth2/*": "the OAuth server behind the remote MCP server and `whk auth login`",
     "/api/agent/auth/*": "agent registration (/auth.md)",

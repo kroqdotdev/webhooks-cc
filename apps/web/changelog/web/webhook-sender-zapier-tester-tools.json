@@ -1,0 +1,8 @@
+{
+  "title": "Send a webhook online, and test a Zapier catch hook",
+  "items": [
+    "New free tool at /tools/webhook-sender: send one request to any public https URL with the method, headers and body you choose, signed like Stripe, GitHub, Standard Webhooks or with your own HMAC (computed in the browser), and read the status, time, headers and body that came back, with the curl command for the same request",
+    "New free tool at /tools/zapier-webhook-tester: send JSON or form fields to a Zapier Catch Hook URL and read Zapier's answer explained, from its success receipt to 404 for a Zap that is off",
+    "Both send through webhooks.cc's server because a browser cannot read those answers; nothing sent is stored or logged, and sends are rate limited per address, per target URL and overall"
+  ]
+}

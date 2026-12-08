@@ -7,14 +7,16 @@ import { TOOLS, TOOLS_PATH, toolPath } from "@/lib/tools/catalog";
 import { Card } from "@/components/ui/card";
 
 export const metadata = createPageMetadata({
-  title: "Free Webhook Tools: Discord & Slack Testers, Signature Checker",
+  title: "Free Webhook Tools: Send Webhooks Online, Test Zapier & Slack",
   description:
-    "Free tools that run in your browser: send a test message to a Discord or Slack webhook and read the answer, or check a webhook's HMAC signature. Nothing stored.",
+    "Free webhook tools: send a test webhook to any URL, test a Zapier catch hook, post to a Discord or Slack webhook, or check an HMAC signature. Nothing stored.",
   path: TOOLS_PATH,
   keywords: [
     "webhook tools",
     "free webhook tools",
     "webhook tester",
+    "send webhook online",
+    "zapier webhook tester",
     "discord webhook tester",
     "slack webhook tester",
     "webhook signature checker",
@@ -48,8 +50,8 @@ export default function ToolsPage() {
         <header className="mb-10">
           <h1 className="mb-4 text-4xl font-bold tracking-tight md:text-5xl">Free webhook tools</h1>
           <p className="max-w-3xl text-xl text-muted-foreground">
-            Small tools for the moments between writing a webhook and trusting it. Each one runs in
-            your browser: what you type goes to the provider you are testing, or nowhere at all.
+            Small tools for the moments between writing a webhook and trusting it. Free, no account,
+            and nothing you type is kept.
           </p>
         </header>
 
@@ -75,13 +77,21 @@ export default function ToolsPage() {
         </ul>
 
         <section className="mb-12">
-          <h2 className="mb-4 text-2xl font-bold md:text-3xl">What stays in your browser</h2>
+          <h2 className="mb-4 text-2xl font-bold md:text-3xl">Where what you type goes</h2>
           <div className="max-w-3xl space-y-4 leading-relaxed text-muted-foreground">
             <p>
-              A webhook URL and a signing secret are credentials, so these tools have no server
-              behind them. The Discord and Slack testers send your message from your browser
-              straight to Discord or Slack. The signature checker makes no request at all. Nothing
-              you type is stored, put in the page&apos;s address, or recorded by analytics.
+              A webhook URL and a signing secret are credentials, so the tools keep them in your
+              browser wherever they can. The Discord and Slack testers send your message from your
+              browser straight to Discord or Slack. The signature checker makes no request at all.
+            </p>
+            <p>
+              The webhook sender and the Zapier webhook tester call URLs whose answers a web page
+              cannot read, so webhooks.cc&apos;s server makes that one request for you and passes
+              the answer back. The URL, headers and body go through it and are not stored or logged;
+              a signing secret still stays in your browser, and only the signature is sent.
+            </p>
+            <p>
+              Nothing you type is stored, put in the page&apos;s address, or recorded by analytics.
             </p>
           </div>
         </section>

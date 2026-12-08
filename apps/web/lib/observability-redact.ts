@@ -27,6 +27,8 @@ export const REDACTED_SLACK_WEBHOOK = "[webhook]";
 // Telegram: the bot token rides in the path of every Bot API call, /bot{id}:{secret}/{method}.
 const TELEGRAM_BOT_TOKEN = /\/bot\d{5,}:[A-Za-z0-9_-]{20,}/g;
 export const REDACTED_TELEGRAM_BOT = "/bot[token]";
+// Zapier: catch hooks at /hooks/catch/{user id}/{hook ids}, on hooks.zapier.com or zapier.com.
+const ZAPIER_CATCH_HOOK = /(\/hooks\/catch)\/\d+\/[A-Za-z0-9,]+(?:\/silent)?/g;
 
 export function redactEmails(text: string): string {
   return text.replace(EMAIL, "[email]");
@@ -37,15 +39,16 @@ export function redactSharePaths(text: string): string {
 }
 
 /**
- * Discord and Slack webhook URLs and Telegram bot tokens with the parts that
- * grant access removed. Google Chat's key and token and a Teams workflow's
- * signature ride in the query, which both redactions drop.
+ * Discord, Slack and Zapier webhook URLs and Telegram bot tokens with the
+ * parts that grant access removed. Google Chat's key and token and a Teams
+ * workflow's signature ride in the query, which both redactions drop.
  */
 export function redactWebhookUrls(text: string): string {
   return text
     .replace(DISCORD_WEBHOOK_PATH, REDACTED_DISCORD_WEBHOOK_PATH)
     .replace(SLACK_WEBHOOK_URL, `$1/${REDACTED_SLACK_WEBHOOK}`)
-    .replace(TELEGRAM_BOT_TOKEN, REDACTED_TELEGRAM_BOT);
+    .replace(TELEGRAM_BOT_TOKEN, REDACTED_TELEGRAM_BOT)
+    .replace(ZAPIER_CATCH_HOOK, `$1/${REDACTED_SLACK_WEBHOOK}`);
 }
 
 export function redactText(text: string): string {

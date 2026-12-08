@@ -87,7 +87,7 @@ describe("webhook provider pages", () => {
         true
       );
     }
-    expect(getWebhookProviderPage("zapier")?.lastModified.toISOString()).toBe(
+    expect(getWebhookProviderPage("zoom")?.lastModified.toISOString()).toBe(
       `${SHARED_COPY_CHANGED}T00:00:00.000Z`
     );
     const newest = Math.max(...pages.map((page) => page.lastModified.getTime()));
@@ -96,7 +96,7 @@ describe("webhook provider pages", () => {
 
   it("leaves the tester searches to the free tools, and links to them", () => {
     const withTool = pages.filter((page) => page.seo?.tool);
-    expect(withTool.map((page) => page.slug).sort()).toEqual(["discord", "slack", "telegram"]);
+    expect(withTool.map((page) => page.slug).sort()).toEqual(["discord", "slack", "telegram", "zapier"]);
     for (const page of withTool) {
       const seo = page.seo!;
       // The tool page's title names what it is ("Tester", "Checker"); this
@@ -149,6 +149,7 @@ describe("webhook provider pages", () => {
       "slack",
       "square",
       "telegram",
+      "zapier",
     ]);
     for (const page of withSeo) {
       const seo = page.seo!;

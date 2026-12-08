@@ -123,6 +123,30 @@ describe("webhook URLs", () => {
   });
 });
 
+describe("Zapier catch hook URLs", () => {
+  it("keeps the user and hook ids out", () => {
+    // Made up, in the shapes Zapier's help center shows.
+    const event = redactAnalyticsEvent({
+      event: "$exception",
+      properties: {
+        $exception_message:
+          "fetch https://hooks.zapier.com/hooks/catch/1234567/f8f22dgg/silent/ failed",
+        other: "https://zapier.com/hooks/catch/123456/zbB61,kzXC4",
+        $current_url: "https://webhooks.cc/tools/zapier-webhook-tester",
+      },
+    });
+    const text = JSON.stringify(event);
+    for (const secret of ["1234567", "f8f22dgg", "123456", "zbB61", "kzXC4"]) {
+      expect(text).not.toContain(secret);
+    }
+    expect(event.properties.$exception_message).toBe(
+      "fetch https://hooks.zapier.com/hooks/catch/[webhook]/ failed"
+    );
+    expect(event.properties.other).toBe("https://zapier.com/hooks/catch/[webhook]");
+    expect(event.properties.$current_url).toBe("https://webhooks.cc/tools/zapier-webhook-tester");
+  });
+});
+
 describe("staff pages", () => {
   it("sends nothing from the operations center", async () => {
     const { analyticsBeforeSend, isUntrackedPath } = await import("./analytics-redact");

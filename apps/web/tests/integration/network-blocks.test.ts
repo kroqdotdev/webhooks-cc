@@ -141,6 +141,7 @@ beforeAll(async () => {
     oauth: await import("@/app/api/oauth2/register/route"),
     report: await import("@/app/api/report/route"),
     favorite: await import("@/app/api/endpoints/[slug]/favorite/route"),
+    toolSend: await import("@/app/api/tools/send/route"),
   } as unknown as Record<string, Route>;
   ({ flushHits, forgetNetworkBlocks } = await import("@/lib/network-blocks"));
   staffId = await createUser();
@@ -529,6 +530,76 @@ describe("guest captures through the receiver", () => {
       await admin.from("endpoints").delete().in("slug", [guestSlug, probeSlug, ownedSlug]);
     }
   }, 60_000);
+});
+
+describe("the free webhook sender (migration 00122)", () => {
+  /** A send the route would make, from `ip`, posted from our own page. */
+  async function toolSend(ip: string, url: string) {
+    const { webhooksOrigin } = await import("@/lib/site");
+    return routes.toolSend.POST!(
+      from(ip, "https://webhooks.cc/api/tools/send", {
+        headers: { origin: webhooksOrigin() },
+        body: JSON.stringify({
+          tool: "webhook-sender",
+          method: "POST",
+          url,
+          headers: [],
+          body: "{}",
+        }),
+      }),
+      { params: Promise.resolve({}) }
+    );
+  }
+
+  it("refuses a network blocked from it, and counts the refusal", async () => {
+    const id = await block(`${V6}:7::/64`, { surfaces: ["tools_send"] });
+    forgetNetworkBlocks();
+    const refused = await toolSend(`${V6}:7::9`, "https://example.com/hook");
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toMatchObject({ code: "network_blocked" });
+    expect(await hits(id)).toEqual({ tools_send: 1 });
+  });
+
+  it("refuses a send to a capture URL from a network blocked from guest captures", async () => {
+    const id = await block(`${V6}:8::/64`, { surfaces: ["guest_captures"] });
+    forgetNetworkBlocks();
+    const receiver = process.env.NEXT_PUBLIC_WEBHOOK_URL ?? "https://go.webhooks.cc";
+    const refused = await toolSend(`${V6}:8::9`, `${receiver}/w/acme-test`);
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toMatchObject({ code: "network_blocked" });
+    expect(await hits(id)).toEqual({ guest_captures: 1 });
+  });
+
+  it("is among the surfaces a new block refuses by default", async () => {
+    const id = await block(`${V6}:9::/64`);
+    const { data } = await admin.from("network_blocks").select("surfaces").eq("id", id).single();
+    expect(data?.surfaces).toContain("tools_send");
+  });
+
+  it("pauses for everyone behind its switch, and says so", async () => {
+    const { resetSwitchCache } = await import("@/lib/ops/switches");
+    const set = async (off: boolean) => {
+      const { error } = await admin.from("ops_switches").update({ off }).eq("name", "tools_send");
+      if (error) throw error;
+      resetSwitchCache();
+    };
+    try {
+      await set(true);
+      const paused = await toolSend(`${V6}:a::9`, "https://example.com/hook");
+      expect(paused.status).toBe(503);
+      expect(await paused.json()).toMatchObject({ code: "paused" });
+      const status = await routes.toolSend.GET!(new Request("https://webhooks.cc/api/tools/send"), {
+        params: Promise.resolve({}),
+      });
+      expect(await status.json()).toEqual({ paused: true });
+    } finally {
+      await set(false);
+    }
+    const status = await routes.toolSend.GET!(new Request("https://webhooks.cc/api/tools/send"), {
+      params: Promise.resolve({}),
+    });
+    expect(await status.json()).toEqual({ paused: false });
+  });
 });
 
 describe("the network block functions", () => {

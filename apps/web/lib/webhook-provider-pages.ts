@@ -674,7 +674,7 @@ const CAPTURE_ONLY_PROVIDERS: Record<string, CaptureOnlyProvider> = {
       "Zapier sends webhooks from Zap actions: Webhooks by Zapier POST, PUT, and Custom Request steps deliver data from earlier Zap steps to any URL.",
     configHint: "Zap editor → Action → Webhooks by Zapier → POST, PUT, or Custom Request",
     category: "Commerce & SaaS",
-    updated: "2026-10-02",
+    updated: "2026-12-08",
     signatureHeader: "authorization",
     signatureAlgorithm: "Basic auth",
     signatureNote:
@@ -1040,6 +1040,18 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
           "Call getWebhookInfo with the bot token. Its pending_update_count says how many updates are waiting, and last_error_date and last_error_message say when and why the last delivery failed. The free Telegram webhook checker at webhooks.cc/tools/telegram-webhook-checker reads them from your browser and explains the error.",
       },
     ],
+  },
+  zapier: {
+    // "Zapier webhook tester" belongs to /tools/zapier-webhook-tester, which
+    // sends to a catch hook; this page is about what a Zap's webhook actions send.
+    title: "Zapier Webhooks: Capture & Inspect What Your Zaps Send",
+    h1: "Capture and inspect Zapier webhooks",
+    tool: {
+      slug: "zapier-webhook-tester",
+      label: "Zapier webhook tester",
+      pitch:
+        "Have a Catch Hook URL and want to see what Zapier answers when something posts to it?",
+    },
   },
   mux: {
     title: "Mux Webhooks: Events, mux-signature & Free Tester",

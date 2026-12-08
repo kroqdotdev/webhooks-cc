@@ -88,10 +88,14 @@ function isOwnReceiver(url: URL, receiverUrl: string | undefined): boolean {
   }
 }
 
-/** The checks that need no DNS: scheme, host and port. */
+/**
+ * The checks that need no DNS: scheme, host and port. `allowOwnReceiver` is
+ * for a single send a person asks for (the free webhook sender), which cannot
+ * loop: a capture URL is where most of those tests go.
+ */
 export function checkForwardUrl(
   raw: string,
-  options: { allowPrivate: boolean; receiverUrl?: string }
+  options: { allowPrivate: boolean; receiverUrl?: string; allowOwnReceiver?: boolean }
 ): UrlCheck {
   let url: URL;
   try {
@@ -114,7 +118,10 @@ export function checkForwardUrl(
   if (BLOCKED_PORTS.has(port)) {
     return { ok: false, reason: `Port ${port} is not allowed.` };
   }
-  if (isOwnReceiver(url, options.receiverUrl ?? process.env.NEXT_PUBLIC_WEBHOOK_URL)) {
+  if (
+    !options.allowOwnReceiver &&
+    isOwnReceiver(url, options.receiverUrl ?? process.env.NEXT_PUBLIC_WEBHOOK_URL)
+  ) {
     return {
       ok: false,
       reason:

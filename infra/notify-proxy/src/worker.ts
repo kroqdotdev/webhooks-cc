@@ -22,6 +22,11 @@
  *   `{ url, method, headers, body }` with the body in base64 and the target
  *   inside (no X-Target-URL), and the request goes out with that method, those headers (minus
  *   hop-by-hop ones) and those exact bytes. Answers like forward mode.
+ *   An envelope may also carry `answer: { maxBytes }` (the free webhook
+ *   sender, apps/web/app/api/tools/send): the answer then adds the response
+ *   headers (without Set-Cookie) and up to maxBytes (64 KB at most) of the body
+ *   as text with a `truncated` flag; and `timeoutMs`, which can only shorten
+ *   the 15 s wait.
  */
 
 interface Env {
@@ -61,6 +66,10 @@ const RELAY_DROPPED_HEADERS = new Set([
 ]);
 const FORWARD_TIMEOUT_MS = 15_000;
 const EXCERPT_BYTES = 1024;
+/** The most an envelope's `answer.maxBytes` can ask for. */
+const ANSWER_MAX_BYTES = 64 * 1024;
+const ANSWER_MAX_HEADERS = 100;
+const ANSWER_HEADER_VALUE_MAX = 2048;
 
 function isBlockedUrl(url: string): boolean {
   let parsed: URL;
@@ -111,19 +120,30 @@ function retryAfter(response: Response): string | null {
 
 /** The first EXCERPT_BYTES of a response body, as text. */
 async function excerpt(response: Response): Promise<string | null> {
-  if (!response.body) return null;
+  return (await readText(response, EXCERPT_BYTES)).text;
+}
+
+/**
+ * Up to `limit` bytes of a response body as text, and whether it went on.
+ * One byte past the limit is read to tell the two apart.
+ */
+async function readText(
+  response: Response,
+  limit: number
+): Promise<{ text: string | null; truncated: boolean }> {
+  if (!response.body) return { text: null, truncated: false };
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
   let size = 0;
-  while (size < EXCERPT_BYTES) {
+  while (size <= limit) {
     const { done, value } = await reader.read();
     if (done || !value) break;
     chunks.push(value);
     size += value.length;
   }
   await reader.cancel().catch(() => {});
-  if (size === 0) return null;
-  const bytes = new Uint8Array(Math.min(size, EXCERPT_BYTES));
+  if (size === 0) return { text: null, truncated: false };
+  const bytes = new Uint8Array(Math.min(size, limit));
   let offset = 0;
   for (const chunk of chunks) {
     const part = chunk.subarray(0, bytes.length - offset);
@@ -132,7 +152,21 @@ async function excerpt(response: Response): Promise<string | null> {
     if (offset >= bytes.length) break;
   }
   // Postgres text cannot hold NUL, and the web app stores this excerpt.
-  return new TextDecoder().decode(bytes).replaceAll("\u0000", "");
+  return {
+    text: new TextDecoder().decode(bytes).replaceAll("\u0000", ""),
+    truncated: size > limit,
+  };
+}
+
+/** Response headers for the webhook sender: no cookies, bounded. */
+function answerHeaders(response: Response): [string, string][] {
+  const pairs: [string, string][] = [];
+  for (const [name, value] of response.headers) {
+    if (name === "set-cookie" || name === "set-cookie2") continue;
+    pairs.push([name, value.slice(0, ANSWER_HEADER_VALUE_MAX)]);
+    if (pairs.length >= ANSWER_MAX_HEADERS) break;
+  }
+  return pairs;
 }
 
 async function forward(request: Request, targetUrl: string): Promise<Response> {
@@ -179,6 +213,9 @@ interface RelayEnvelope {
   method: string;
   headers: [string, string][];
   body: string | null;
+  /** Bytes of the response body to hand back, with its headers; null for the excerpt only. */
+  answerBytes: number | null;
+  timeoutMs: number;
 }
 
 function parseRelayEnvelope(raw: string): RelayEnvelope | null {
@@ -189,7 +226,7 @@ function parseRelayEnvelope(raw: string): RelayEnvelope | null {
     return null;
   }
   if (typeof data !== "object" || data === null) return null;
-  const { url, method, headers, body } = data as Record<string, unknown>;
+  const { url, method, headers, body, answer, timeoutMs } = data as Record<string, unknown>;
   if (typeof url !== "string" || url.length === 0 || url.length > 4096) return null;
   if (typeof method !== "string" || !RELAY_METHODS.has(method)) return null;
   if (!Array.isArray(headers)) return null;
@@ -206,7 +243,18 @@ function parseRelayEnvelope(raw: string): RelayEnvelope | null {
     pairs.push([pair[0], pair[1]]);
   }
   if (body !== null && typeof body !== "string") return null;
-  return { url, method, headers: pairs, body: body ?? null };
+  let answerBytes: number | null = null;
+  if (answer !== undefined) {
+    const maxBytes = (answer as { maxBytes?: unknown } | null)?.maxBytes;
+    if (typeof maxBytes !== "number" || !Number.isInteger(maxBytes) || maxBytes < 1) return null;
+    answerBytes = Math.min(maxBytes, ANSWER_MAX_BYTES);
+  }
+  let timeout = FORWARD_TIMEOUT_MS;
+  if (timeoutMs !== undefined) {
+    if (typeof timeoutMs !== "number" || !Number.isFinite(timeoutMs) || timeoutMs < 1) return null;
+    timeout = Math.min(Math.ceil(timeoutMs), FORWARD_TIMEOUT_MS);
+  }
+  return { url, method, headers: pairs, body: body ?? null, answerBytes, timeoutMs: timeout };
 }
 
 function fromBase64(value: string): Uint8Array<ArrayBuffer> | null {
@@ -262,9 +310,20 @@ async function relay(request: Request): Promise<Response> {
       headers,
       body: envelope.method === "GET" || envelope.method === "HEAD" ? null : body,
       redirect: "manual",
-      signal: AbortSignal.timeout(FORWARD_TIMEOUT_MS),
+      signal: AbortSignal.timeout(envelope.timeoutMs),
     });
     const durationMs = Date.now() - started;
+    if (envelope.answerBytes !== null) {
+      const read = await readText(response, envelope.answerBytes);
+      return json({
+        status: response.status,
+        body: read.text,
+        truncated: read.truncated,
+        headers: answerHeaders(response),
+        durationMs,
+        retryAfter: retryAfter(response),
+      });
+    }
     return json({
       status: response.status,
       body: await excerpt(response),
@@ -275,7 +334,7 @@ async function relay(request: Request): Promise<Response> {
     const timedOut = error instanceof Error && error.name === "TimeoutError";
     return json({
       error: timedOut
-        ? `No answer within ${FORWARD_TIMEOUT_MS / 1000} s.`
+        ? `No answer within ${Math.round(envelope.timeoutMs / 1000)} s.`
         : "The connection failed.",
     });
   }

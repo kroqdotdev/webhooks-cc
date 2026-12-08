@@ -22,6 +22,11 @@ export const OPS_SWITCHES: readonly {
     label: "AI assists",
     off: "AI setup and repair are hidden everywhere, new asks are refused, and approvals agents asked for earlier are refused when approved (they can be approved again once it is back on, until they expire). No new ask starts; one already under way may finish its first request to Anthropic, but is not sent a second, and an ask cut short that way is given back. Allowances are kept.",
   },
+  {
+    name: "tools_send",
+    label: "Free webhook sender",
+    off: "The webhook sender and Zapier webhook tester under /tools stop sending: POST /api/tools/send answers 503 and both pages say the sender is paused. Every other tool keeps working, since they run in the browser. A send already under way finishes.",
+  },
 ];
 
 export interface OpsSwitch {
