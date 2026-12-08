@@ -39,8 +39,10 @@ export function trackSignInStarted(
   /** Where the sign-up started (lib/signup-source.ts); null when unknown. */
   source?: string | null
 ) {
-  // OAuth leaves for the provider at once.
-  capture("sign_in_started", source ? { provider, source } : { provider }, { leaving: true });
+  // OAuth leaves for the provider at once; an email sign-in or sign-up stays on the page.
+  capture("sign_in_started", source ? { provider, source } : { provider }, {
+    leaving: provider !== "email",
+  });
 }
 
 // ── Dashboard ───────────────────────────────────────────────────

@@ -184,7 +184,7 @@ test.describe("Discord webhook tester", () => {
     const wait = page.getByTestId("tool-send-wait");
     await expect(wait).toContainText(/Slow down: you can send again in \d+ seconds?\./);
     await expect(wait).toContainText("Each message lands in a real channel");
-    // A reload keeps the count: it lives in this tab's sessionStorage.
+    // A reload keeps the count: it lives in this browser's localStorage.
     await page.reload();
     await page.getByRole("textbox", { name: "Webhook URL" }).fill(DISCORD_URL);
     await expect(page.getByRole("button", { name: "Send message" })).toBeDisabled();

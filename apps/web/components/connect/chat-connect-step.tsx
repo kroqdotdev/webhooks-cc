@@ -27,14 +27,16 @@ interface ChatConnectStepProps {
 export function ChatConnectStep({ tool, provider, url, docs, note }: ChatConnectStepProps) {
   const signedIn = useIsAuthenticated();
   const [leaving, setLeaving] = useState(false);
-  const [notCarried, setNotCarried] = useState(false);
+  const [notCarried, setNotCarried] = useState<"invalid_url" | "no_storage" | null>(null);
   const name = PROVIDER_NAMES[provider];
 
   function connect() {
-    if (!saveChatHandoff({ provider, url, tool })) {
-      // Storage off (a private window, blocked site data): the plain sign-up
-      // link takes over, and the URL is added by hand afterwards.
-      setNotCarried(true);
+    const saved = saveChatHandoff({ provider, url, tool });
+    if (saved !== "saved") {
+      // Storage off (a private window, blocked site data), or a URL the
+      // connect page would refuse: the plain sign-up link takes over, and the
+      // URL is added by hand afterwards.
+      setNotCarried(saved);
       return;
     }
     setLeaving(true);
@@ -64,8 +66,10 @@ export function ChatConnectStep({ tool, provider, url, docs, note }: ChatConnect
       </ResultNextStep>
       {notCarried && (
         <p role="alert" className="text-sm text-destructive-ink">
-          This browser would not let the page keep the webhook URL for the next step, so it was not
-          carried over. Sign up, then add it to an endpoint under Settings, Forwarding.
+          {notCarried === "no_storage"
+            ? "This browser would not let the page keep the webhook URL for the next step, so it was not carried over."
+            : `This URL is not in the form ${name} gives webhooks, so it was not carried over.`}{" "}
+          Sign up, then add it to an endpoint under Settings, Forwarding.
         </p>
       )}
     </div>

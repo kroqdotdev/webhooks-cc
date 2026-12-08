@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { CircleCheck } from "lucide-react";
@@ -76,11 +76,23 @@ function Connect({ handoff }: { handoff: ChatHandoff }) {
   const provider = PROVIDER_NAMES[handoff.provider];
   const [name, setName] = useState(() => defaultEndpointName(handoff.provider));
   const [phase, setPhase] = useState<Phase>({ kind: "form", problem: null });
+  // One connect at a time: a second click before the re-render would make a second endpoint.
+  const inFlight = useRef(false);
 
   async function connect(event: React.FormEvent) {
     event.preventDefault();
     const token = session?.access_token;
-    if (!token) return;
+    if (!token || inFlight.current) return;
+    // Another tab (an email sign-up leaves two open) may have used the hand-off already.
+    const current = readChatHandoff();
+    if (!current || current.url !== handoff.url) {
+      setPhase({
+        kind: "form",
+        problem: `This ${provider} channel was already connected, or the link expired. Open your dashboard to find the endpoint, or test the webhook again.`,
+      });
+      return;
+    }
+    inFlight.current = true;
     setPhase({ kind: "working" });
     // The endpoint as the API returned it, for the page that follows.
     const made: { endpoint?: DashboardEndpoint } = {};
@@ -116,6 +128,7 @@ function Connect({ handoff }: { handoff: ChatHandoff }) {
             : `The ${provider} channel could not be added, so nothing was made: ${outcome.message}`,
       });
     }
+    inFlight.current = false;
   }
 
   function cancel() {
@@ -183,7 +196,7 @@ function Connect({ handoff }: { handoff: ChatHandoff }) {
           <Label htmlFor="connect-name">Endpoint name</Label>
           <FieldControl
             id="connect-name"
-            className="w-full text-sm"
+            className="ph-no-capture w-full text-sm"
             value={name}
             maxLength={100}
             onChange={(event) => setName(event.target.value)}

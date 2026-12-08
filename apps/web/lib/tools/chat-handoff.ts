@@ -56,20 +56,23 @@ export function parseChatHandoff(raw: string | null, now = Date.now()): ChatHand
   }
 }
 
-/** Stores the hand-off; false when the browser keeps no storage. */
+/**
+ * Stores the hand-off: "saved", "invalid_url" for a URL the connect page
+ * would refuse, or "no_storage" when the browser keeps no storage.
+ */
 export function saveChatHandoff(
   handoff: Omit<ChatHandoff, "expiresAt">,
   now = Date.now()
-): boolean {
-  if (!isChatWebhookUrl(handoff.provider, handoff.url)) return false;
+): "saved" | "invalid_url" | "no_storage" {
+  if (!isChatWebhookUrl(handoff.provider, handoff.url)) return "invalid_url";
   try {
     window.localStorage.setItem(
       KEY,
       JSON.stringify({ ...handoff, expiresAt: now + CHAT_HANDOFF_TTL_MS })
     );
-    return true;
+    return "saved";
   } catch {
-    return false;
+    return "no_storage";
   }
 }
 

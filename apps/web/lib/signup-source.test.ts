@@ -41,6 +41,19 @@ describe("pageSignupSource", () => {
     expect(pageSignupSource("/webhooks/stripe/")).toBe("page:/webhooks/stripe");
     expect(pageSignupSource("/")).toBe("page:/");
     expect(pageSignupSource("")).toBe("page:/");
+    expect(pageSignupSource("/docs/cli/tunnel")).toBe("page:/docs/cli/tunnel");
+  });
+
+  it("keeps only the route's name where a path can carry a token or an id", () => {
+    expect(pageSignupSource("/s/AbCdEfGhIjKlMnOpQrStUv")).toBe("page:/s");
+    expect(pageSignupSource("/checkout/3f1c2b7e-1111-4222-8333-944455556666")).toBe(
+      "page:/checkout"
+    );
+    expect(pageSignupSource("/support/1234")).toBe("page:/support");
+    expect(pageSignupSource("/blog/preview/draft-slug")).toBe("page:/blog");
+    expect(pageSignupSource("/approve")).toBe("page:/approve");
+    // A link that names such a page gets the same treatment.
+    expect(parseSignupSource("page:/s/AbCdEfGhIjKlMnOpQrStUv")).toBe("page:/s");
   });
 });
 

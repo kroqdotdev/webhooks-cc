@@ -23,13 +23,58 @@ export function parseSignupSource(raw: string | null | undefined): string | null
   if (!SOURCE_PATTERN.test(value)) return null;
   // A path segment of dots, or a double slash, is never one of our pages.
   if (value.includes("..") || value.includes("//")) return null;
+  // A page source from a link is held to the same rule as one made here.
+  if (value.startsWith("page:")) return `page:${publicPath(value.slice("page:".length))}`;
   return value;
 }
 
-/** The source for a public page: `page:` and its path, without a trailing slash. */
-export function pageSignupSource(pathname: string): string | null {
+/**
+ * The sections whose pages are public and named by their path alone, so the
+ * whole path is a fair label: the marketing, SEO and docs pages on both
+ * sites. Any other route (a share link /s/{token}, a checkout link, a support
+ * ticket, a blog preview) can carry an id or a token in its path, so only its
+ * first segment, the route's name, is kept.
+ */
+const PUBLIC_SECTIONS: ReadonlySet<string> = new Set([
+  "ai-setup",
+  "blog",
+  "changelog",
+  "cli",
+  "compare",
+  "custom-domains",
+  "docs",
+  "email-testing",
+  "email-to-webhook",
+  "file-drops",
+  "for-teams",
+  "google-sheets",
+  "guides",
+  "installation",
+  "integrations",
+  "parse",
+  "pricing",
+  "privacy",
+  "share",
+  "subprocessors",
+  "terms",
+  "tools",
+  "webhooks",
+]);
+
+/** The path itself for a public page, otherwise only its route's name. */
+function publicPath(pathname: string): string {
   const path = pathname.replace(/\/+$/, "") || "/";
-  return parseSignupSource(`page:${path}`);
+  const segments = path.split("/");
+  const section = segments[1] ?? "";
+  const isPublic =
+    path === "/" ||
+    (PUBLIC_SECTIONS.has(section) && !(section === "blog" && segments[2] === "preview"));
+  return isPublic ? path : `/${section}`;
+}
+
+/** The source for a page: `page:` and its path, or only its route's name when the path is not a public page's. */
+export function pageSignupSource(pathname: string): string | null {
+  return parseSignupSource(`page:${pathname}`);
 }
 
 /** The source for a free tool under /tools. */

@@ -5,8 +5,9 @@
  * URL gets flooded, and a page that does that for anyone is one a provider or
  * a search engine flags. A person testing never meets these limits.
  *
- * The limit is kept per tool in sessionStorage, so a reload does not reset
- * it, and a provider's own "slow down" (Discord's 429 with retry_after,
+ * The limit is kept per tool in localStorage, so neither a reload nor a new
+ * tab resets it, and in memory as well, so a browser that keeps no storage
+ * is held too; a provider's own "slow down" (Discord's 429 with retry_after,
  * Slack's Retry-After) holds the button for as long as the provider asks.
  * It runs in the browser like the tools themselves; nothing is sent to us.
  */
@@ -76,11 +77,12 @@ function storageKey(tool: string): string {
   return `webhooks_tool_sends:${tool}`;
 }
 
-/** The tool's state from sessionStorage; empty when storage is off or holds nonsense. */
-export function loadSendLimit(tool: string): SendLimitState {
+/** The state as last saved in this page, for a browser whose storage is off. */
+const memory = new Map<string, SendLimitState>();
+
+function parseState(raw: string | null): SendLimitState | null {
+  if (!raw) return null;
   try {
-    const raw = window.sessionStorage.getItem(storageKey(tool));
-    if (!raw) return EMPTY;
     const parsed = JSON.parse(raw) as Partial<SendLimitState>;
     const sent = Array.isArray(parsed.sent)
       ? parsed.sent.filter((at): at is number => typeof at === "number" && Number.isFinite(at))
@@ -91,15 +93,40 @@ export function loadSendLimit(tool: string): SendLimitState {
         : 0;
     return { sent: sent.slice(-100), heldUntil };
   } catch {
-    return EMPTY;
+    return null;
   }
 }
 
-export function saveSendLimit(tool: string, state: SendLimitState): void {
+/** Both states in one: every send either knows of, and the later hold. */
+function merge(a: SendLimitState, b: SendLimitState): SendLimitState {
+  return {
+    sent: [...new Set([...a.sent, ...b.sent])].sort((x, y) => x - y).slice(-100),
+    heldUntil: Math.max(a.heldUntil, b.heldUntil),
+  };
+}
+
+/**
+ * The tool's state: what this browser's tabs saved in localStorage, joined
+ * with what this page remembers, so clearing or blocking storage does not
+ * lift the limit for the page that is open.
+ */
+export function loadSendLimit(tool: string): SendLimitState {
+  const inMemory = memory.get(tool) ?? EMPTY;
+  let stored: SendLimitState | null = null;
   try {
-    window.sessionStorage.setItem(storageKey(tool), JSON.stringify(state));
+    stored = parseState(window.localStorage.getItem(storageKey(tool)));
   } catch {
-    // Storage off (a private window, blocked site data): the limit still holds in memory.
+    // Storage off (a private window, blocked site data): memory alone holds the limit.
+  }
+  return stored ? merge(stored, inMemory) : inMemory;
+}
+
+export function saveSendLimit(tool: string, state: SendLimitState): void {
+  memory.set(tool, state);
+  try {
+    window.localStorage.setItem(storageKey(tool), JSON.stringify(state));
+  } catch {
+    // Storage off: the limit still holds in memory for this page.
   }
 }
 
