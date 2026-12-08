@@ -5,6 +5,8 @@ import { resolveRedirectBase, sanitizeNextPath } from "@/lib/auth-redirect";
 import { siteForHost } from "@/lib/site";
 import { signupRefusalLoginCode } from "@/lib/auth-errors";
 import { rememberHomeSite } from "@/lib/supabase/home-site";
+import { recordSignupSource } from "@/lib/supabase/signup-source";
+import { parseSignupSource } from "@/lib/signup-source";
 
 /**
  * The login page with one of our error codes. GoTrue puts its error in the
@@ -47,7 +49,12 @@ export async function GET(request: Request) {
     const supabase = await createClient();
     const { data, error } = await supabase.auth.exchangeCodeForSession(code);
     if (!error) {
-      if (data.user) await rememberHomeSite(data.user.id, siteForHost(new URL(base).host));
+      if (data.user) {
+        await rememberHomeSite(data.user.id, siteForHost(new URL(base).host));
+        // Where an account this sign-in just made came from (lib/signup-source.ts).
+        const source = parseSignupSource(searchParams.get("from"));
+        if (source) await recordSignupSource(data.user, source);
+      }
       return NextResponse.redirect(`${base}${next}`);
     }
   }

@@ -1,6 +1,6 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import { CircleAlert, CircleCheck, CircleHelp, TriangleAlert } from "lucide-react";
 import { CopyButton } from "@/components/ui/copy-button";
 import { Label } from "@/components/ui/label";
@@ -9,7 +9,8 @@ import type { AnswerExplanation } from "@/lib/tools/answer";
 import { cn } from "@/lib/utils";
 import { CodeBox } from "@/components/ui/code";
 import { Button } from "@/components/ui/button";
-import { trackToolNextStep } from "@/lib/analytics";
+import { trackToolNextStep, trackToolNextStepShown } from "@/lib/analytics";
+import { signUpHref, toolSignupSource } from "@/lib/signup-source";
 
 /**
  * The parts the free tools share (lib/tools). What a person types into a tool
@@ -181,12 +182,18 @@ export function ModeTabs<Mode extends string>({ label, modes }: ModeTabsProps<Mo
 }
 
 interface ResultNextStepProps {
-  /** The tool's slug, for analytics. */
+  /** The tool's slug, for analytics and the sign-up's source. */
   tool: string;
   title: string;
   children: ReactNode;
   /** The docs page that explains the feature. */
   docs: { href: string; label: string };
+  /**
+   * The step's own button in place of "Sign up free", for a step that does
+   * something with what was just tested (the chat testers' connect button).
+   * It handles signing up itself.
+   */
+  action?: { label: string; onClick: () => void; busy?: boolean };
 }
 
 /**
@@ -198,9 +205,15 @@ interface ResultNextStepProps {
  * provider's answer. The links are plain anchors: a sender page's policy
  * allows its provider's origin, so leaving it loads a fresh document anyway
  * (lib/tools/own-document.ts), and a client-side navigation would only add a
- * fetch before that reload.
+ * fetch before that reload. Its sign-up link names the tool as the account's
+ * source (lib/signup-source.ts), and showing it is an event of its own, so
+ * clicks can be read against views.
  */
-export function ResultNextStep({ tool, title, children, docs }: ResultNextStepProps) {
+export function ResultNextStep({ tool, title, children, docs, action }: ResultNextStepProps) {
+  useEffect(() => {
+    trackToolNextStepShown(tool);
+  }, [tool]);
+
   return (
     <section
       aria-label="Next step"
@@ -210,12 +223,25 @@ export function ResultNextStep({ tool, title, children, docs }: ResultNextStepPr
       <h2 className="font-bold">{title}</h2>
       <p className="mt-1 max-w-2xl text-sm leading-relaxed text-muted-foreground">{children}</p>
       <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-3">
-        <Button
-          render={<a href="/login?mode=sign-up" />}
-          onClick={() => trackToolNextStep(tool, "sign_up")}
-        >
-          Sign up free
-        </Button>
+        {action ? (
+          <Button
+            type="button"
+            disabled={action.busy}
+            onClick={() => {
+              trackToolNextStep(tool, "connect");
+              action.onClick();
+            }}
+          >
+            {action.label}
+          </Button>
+        ) : (
+          <Button
+            render={<a href={signUpHref(toolSignupSource(tool))} />}
+            onClick={() => trackToolNextStep(tool, "sign_up")}
+          >
+            Sign up free
+          </Button>
+        )}
         <a
           href={docs.href}
           className="text-sm font-bold text-primary hover:underline"

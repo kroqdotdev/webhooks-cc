@@ -1,5 +1,6 @@
 "use client";
 
+import { pageSignupSource, signUpHref } from "@/lib/signup-source";
 import { SkipTarget } from "@/components/nav/skip-target";
 import { useAnnouncedRouter } from "@/lib/announced-router";
 import { useEffect, useRef, useState } from "react";
@@ -103,6 +104,7 @@ export function SiteHeader({
   mobileLinks = [],
 }: SiteHeaderProps) {
   const pathname = useSitePathname();
+  const signUp = signUpHref(pageSignupSource(pathname));
   const router = useAnnouncedRouter();
   const isAuthenticated = useIsAuthenticated();
   const site = useSite();
@@ -157,7 +159,7 @@ export function SiteHeader({
           <Button
             variant="primary"
             className="py-1.5! px-3.5! text-sm"
-            render={<Link href="/login?mode=sign-up" />}
+            render={<Link href={signUp} />}
           >
             Sign up free
           </Button>
@@ -373,9 +375,7 @@ export function SiteHeader({
                           <Button
                             variant="primary"
                             className="inline-block text-sm ml-2"
-                            render={
-                              <Link href="/login?mode=sign-up" onClick={() => setOpen(false)} />
-                            }
+                            render={<Link href={signUp} onClick={() => setOpen(false)} />}
                           >
                             Sign up free
                           </Button>

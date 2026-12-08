@@ -1,3 +1,4 @@
+import { signUpHref } from "@/lib/signup-source";
 import { GITHUB_REPO_URL, STARS_FLOOR } from "@/lib/github";
 import { GitHubIcon } from "@/components/ui/icons";
 import Link from "next/link";
@@ -318,7 +319,7 @@ export default async function Home() {
             webhooks.cc is a free webhook tester: point any service at the URL below and watch each
             request arrive. No signup, no credit card.{" "}
             <Link
-              href="/login?mode=sign-up"
+              href={signUpHref("page:/")}
               className="font-bold text-foreground hover:text-primary"
             >
               Sign up free

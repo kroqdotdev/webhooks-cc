@@ -1,5 +1,6 @@
 "use client";
 
+import { usePageSignUpHref } from "@/lib/use-sign-up-href";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { OAuthSignInButtons } from "@/components/auth/oauth-signin-buttons";
@@ -36,6 +37,7 @@ function PricingCTAInner({
   quietWhenSignedIn = false,
 }: PricingCTAProps) {
   const isAuthenticated = useIsAuthenticated();
+  const signUp = usePageSignUpHref();
 
   // Signed-out is the default branch so the CTA is part of the prerendered
   // HTML; authenticated visitors see it swap to the dashboard link.
@@ -68,7 +70,7 @@ function PricingCTAInner({
         }
       />
       <Link
-        href="/login?mode=sign-up"
+        href={signUp}
         className={cn(
           "block text-sm underline underline-offset-4 py-2",
           emailAlign === "start" ? "text-left" : "text-center",
@@ -104,15 +106,12 @@ export function PaidPlanCTA({
 
 function PaidPlanCTAInner({ plan, primary }: { plan: "Pro" | "Business"; primary: boolean }) {
   const isAuthenticated = useIsAuthenticated();
+  const signUp = usePageSignUpHref("/account/plan");
   return (
     <Button
       variant={primary ? "primary" : "surface"}
       className="mt-auto block text-center"
-      render={
-        <Link
-          href={isAuthenticated ? "/account/plan" : "/login?mode=sign-up&redirect=/account/plan"}
-        />
-      }
+      render={<Link href={isAuthenticated ? "/account/plan" : signUp} />}
     >
       {isAuthenticated ? `Upgrade to ${plan}` : `Start free, then go ${plan}`}
     </Button>

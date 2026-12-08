@@ -1,5 +1,6 @@
 "use client";
 
+import { usePageSignUpHref } from "@/lib/use-sign-up-href";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { ArrowRight } from "lucide-react";
@@ -31,6 +32,7 @@ function StartFreeCTAInner({
   goCta = "try the webhook tester without an account",
 }: StartFreeCTAProps) {
   const isAuthenticated = useIsAuthenticated();
+  const signUp = usePageSignUpHref();
   const alignClass = align === "center" ? "items-center text-center" : "items-start";
   // The sign-in buttons are outline controls filled in the primary colour.
   const primaryOverride =
@@ -68,7 +70,7 @@ function StartFreeCTAInner({
           buttonClassName={buttonClass}
         />
         <Link
-          href="/login?mode=sign-up"
+          href={signUp}
           className="text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground"
         >
           or sign up with email

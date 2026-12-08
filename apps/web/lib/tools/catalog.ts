@@ -20,10 +20,12 @@ export interface ToolPage {
   /** The line under the title on the Open Graph image. */
   ogSubtitle: string;
   /**
-   * The one other origin the page's script may call, added to connect-src on
-   * that page only (lib/tools/csp.ts). Null for a tool that makes no requests.
+   * The provider origins the page's script may call, added to connect-src on
+   * that page only (lib/tools/csp.ts). Empty for a tool that makes no
+   * requests to another site. A `https://*.` source is allowed only where the
+   * provider hands out webhook URLs on many subdomains of its own domain.
    */
-  connectSource: string | null;
+  connectSources: readonly string[];
   /** When the page's content last changed (YYYY-MM-DD); the sitemap lastmod. */
   updated: string;
 }
@@ -40,7 +42,7 @@ export const TOOLS: readonly ToolPage[] = [
     summary:
       "Post a message or an embed to a Discord webhook URL, or check that the URL still works without posting anything.",
     ogSubtitle: "Send a test message, read Discord's answer",
-    connectSource: "https://discord.com",
+    connectSources: ["https://discord.com"],
     updated: "2026-12-04",
   },
   {
@@ -52,7 +54,7 @@ export const TOOLS: readonly ToolPage[] = [
     summary:
       "Post text or Block Kit JSON to a Slack incoming webhook and read what Slack answers, with the matching curl command.",
     ogSubtitle: "Send a test message, read Slack's answer",
-    connectSource: "https://hooks.slack.com",
+    connectSources: ["https://hooks.slack.com"],
     updated: "2026-11-12",
   },
   {
@@ -64,8 +66,44 @@ export const TOOLS: readonly ToolPage[] = [
     summary:
       "Compute an HMAC signature, or check a request's signature headers the way Stripe, GitHub, Shopify, DocuSign and other providers sign them.",
     ogSubtitle: "HMAC in your browser, with provider presets",
-    connectSource: null,
+    connectSources: [],
     updated: "2026-11-12",
+  },
+  {
+    slug: "telegram-webhook-checker",
+    name: "Telegram webhook checker",
+    title: "Telegram Bot Webhook Checker: getWebhookInfo Online",
+    description:
+      "Check a Telegram bot's webhook from your browser: the URL Telegram posts to, pending updates and the last delivery error, then set or delete the webhook.",
+    summary:
+      "See where a Telegram bot's updates go and why they fail, then set or delete its webhook with a secret token.",
+    ogSubtitle: "getWebhookInfo, setWebhook and deleteWebhook",
+    connectSources: ["https://api.telegram.org"],
+    updated: "2026-12-08",
+  },
+  {
+    slug: "microsoft-teams-webhook-tester",
+    name: "Microsoft Teams webhook tester",
+    title: "Microsoft Teams Webhook Tester: Send an Adaptive Card",
+    description:
+      "Send a test message or Adaptive Card to a Microsoft Teams Workflows webhook URL from your browser, and read what Teams answered.",
+    summary:
+      "Post a test message or an Adaptive Card to a Teams Workflows webhook and read the answer, with the matching curl command.",
+    ogSubtitle: "Send an Adaptive Card, read Teams' answer",
+    connectSources: ["https://*.logic.azure.com", "https://*.environment.api.powerplatform.com"],
+    updated: "2026-12-08",
+  },
+  {
+    slug: "google-chat-webhook-tester",
+    name: "Google Chat webhook tester",
+    title: "Google Chat Webhook Tester: Send a Test Message",
+    description:
+      "Send a text message or a card to a Google Chat incoming webhook from your browser, start or reply in a thread, and read Google's answer explained.",
+    summary:
+      "Post a message or a card to a Google Chat space through its incoming webhook and read what Google answers.",
+    ogSubtitle: "Send a test message, read Google's answer",
+    connectSources: ["https://chat.googleapis.com"],
+    updated: "2026-12-08",
   },
 ];
 

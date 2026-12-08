@@ -22,8 +22,12 @@ export function trackCTAClick(
 }
 
 // ── Auth ────────────────────────────────────────────────────────
-export function trackSignInStarted(provider: "github" | "google" | "email") {
-  capture("sign_in_started", { provider });
+export function trackSignInStarted(
+  provider: "github" | "google" | "email",
+  /** Where the sign-up started (lib/signup-source.ts); null when unknown. */
+  source?: string | null
+) {
+  capture("sign_in_started", source ? { provider, source } : { provider });
 }
 
 // ── Dashboard ───────────────────────────────────────────────────
@@ -143,9 +147,27 @@ export function trackToolUsed(tool: string, action: string, outcome: string) {
   capture("tool_used", { tool, action, outcome });
 }
 
+/** The next step a free tool shows after a result came into view. */
+export function trackToolNextStepShown(tool: string) {
+  capture("tool_next_step_shown", { tool });
+}
+
 /** A link in the next step a free tool shows once a webhook URL works. */
-export function trackToolNextStep(tool: string, link: "sign_up" | "docs") {
+export function trackToolNextStep(tool: string, link: "sign_up" | "docs" | "connect" | "endpoint") {
   capture("tool_next_step_clicked", { tool, link });
+}
+
+/**
+ * A free tool held a send: `ours` is the page's own limit (lib/tools/send-limit.ts),
+ * `provider` the provider asking to slow down.
+ */
+export function trackToolRateLimited(tool: string, by: "ours" | "provider") {
+  capture("tool_rate_limited", { tool, by });
+}
+
+/** /connect/chat made an endpoint that posts to the channel a chat tester checked. */
+export function trackChatConnectCompleted(tool: string, provider: "discord" | "slack") {
+  capture("tool_connect_completed", { tool, provider });
 }
 
 // ── Teams ───────────────────────────────────────────────────────

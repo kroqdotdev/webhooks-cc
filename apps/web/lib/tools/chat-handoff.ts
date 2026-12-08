@@ -1,0 +1,93 @@
+/**
+ * The hand-off from a chat tester to /connect/chat. A person who has just
+ * posted to a working Discord or Slack webhook can ask for a webhooks.cc
+ * endpoint that posts every webhook and email it captures to that channel.
+ * The webhook URL is a credential, and the tester otherwise keeps it in the
+ * page, so it is handed over only when the person clicks that button (which
+ * says the URL will be saved on their endpoint), and only through this
+ * browser's storage: it reaches our server when the signed-in person
+ * confirms on /connect/chat, as a destination of their own endpoint.
+ *
+ * localStorage, not sessionStorage, because an email sign-up finishes in the
+ * tab the confirmation link opens. The entry lasts an hour and is removed
+ * once used or refused.
+ */
+
+export type ChatProvider = "discord" | "slack";
+
+export interface ChatHandoff {
+  provider: ChatProvider;
+  url: string;
+  /** The tool it came from, for analytics. */
+  tool: string;
+  expiresAt: number;
+}
+
+const KEY = "webhooks_chat_handoff";
+export const CHAT_HANDOFF_TTL_MS = 60 * 60 * 1000;
+export const CONNECT_CHAT_PATH = "/connect/chat";
+
+const DISCORD_URL =
+  /^https:\/\/(?:(?:canary|ptb)\.)?(?:discord\.com|discordapp\.com)\/api(?:\/v\d+)?\/webhooks\/\d+\/[\w-]+\/?$/;
+const SLACK_URL = /^https:\/\/hooks\.slack\.com\/(?:services|triggers|workflows)\/[\w/-]+$/;
+
+/** Whether the URL is a webhook of the provider it claims to be. */
+export function isChatWebhookUrl(provider: ChatProvider, url: string): boolean {
+  return provider === "discord" ? DISCORD_URL.test(url) : SLACK_URL.test(url);
+}
+
+export function parseChatHandoff(raw: string | null, now = Date.now()): ChatHandoff | null {
+  if (!raw) return null;
+  try {
+    const value = JSON.parse(raw) as Partial<ChatHandoff>;
+    if (value.provider !== "discord" && value.provider !== "slack") return null;
+    if (typeof value.url !== "string" || !isChatWebhookUrl(value.provider, value.url)) return null;
+    if (typeof value.tool !== "string" || !/^[a-z0-9-]{1,60}$/.test(value.tool)) return null;
+    if (typeof value.expiresAt !== "number" || value.expiresAt <= now) return null;
+    return {
+      provider: value.provider,
+      url: value.url,
+      tool: value.tool,
+      expiresAt: value.expiresAt,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Stores the hand-off; false when the browser keeps no storage. */
+export function saveChatHandoff(
+  handoff: Omit<ChatHandoff, "expiresAt">,
+  now = Date.now()
+): boolean {
+  if (!isChatWebhookUrl(handoff.provider, handoff.url)) return false;
+  try {
+    window.localStorage.setItem(
+      KEY,
+      JSON.stringify({ ...handoff, expiresAt: now + CHAT_HANDOFF_TTL_MS })
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The hand-off waiting in this browser, if any; an expired or broken one is removed. */
+export function readChatHandoff(now = Date.now()): ChatHandoff | null {
+  try {
+    const raw = window.localStorage.getItem(KEY);
+    const handoff = parseChatHandoff(raw, now);
+    if (raw && !handoff) window.localStorage.removeItem(KEY);
+    return handoff;
+  } catch {
+    return null;
+  }
+}
+
+export function clearChatHandoff(): void {
+  try {
+    window.localStorage.removeItem(KEY);
+  } catch {
+    // Nothing stored, or storage off.
+  }
+}

@@ -6,6 +6,7 @@ import { useIsAuthenticated } from "@/components/providers/supabase-auth-provide
 import { Button } from "@/components/ui/button";
 import { trackSignInStarted } from "@/lib/analytics";
 import { GitHubIcon, GoogleIcon } from "@/components/ui/icons";
+import { pageSignupSource, parseSignupSource } from "@/lib/signup-source";
 
 type Provider = "github" | "google";
 
@@ -16,8 +17,14 @@ export function OAuthSignInButtons({
   verb,
   firstButtonClassName,
   raised = false,
+  signupSource,
 }: {
   redirectTo?: string;
+  /**
+   * Where a new account came from (lib/signup-source.ts). Left out, it is the
+   * page the buttons are on, read at the click.
+   */
+  signupSource?: string | null;
   buttonClassName?: string;
   layout?: "vertical" | "horizontal";
   /** Words before the provider in the horizontal layout, e.g. "Sign up with". */
@@ -36,15 +43,18 @@ export function OAuthSignInButtons({
   const handleSignIn = async (provider: Provider) => {
     setSigningIn(provider);
     setError(null);
-    trackSignInStarted(provider);
+    const source = parseSignupSource(signupSource) ?? pageSignupSource(window.location.pathname);
+    trackSignInStarted(provider, source);
 
     try {
       const supabase = createClient();
+      const callback = new URL("/auth/callback", window.location.origin);
+      callback.searchParams.set("next", redirectTo);
+      // Recorded only when this sign-in makes the account (app/auth/callback).
+      if (source) callback.searchParams.set("from", source);
       const { error } = await supabase.auth.signInWithOAuth({
         provider,
-        options: {
-          redirectTo: `${window.location.origin}/auth/callback?next=${encodeURIComponent(redirectTo)}`,
-        },
+        options: { redirectTo: callback.toString() },
       });
       if (error) {
         setError("Sign in failed. Please try again.");
