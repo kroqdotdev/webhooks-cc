@@ -37,10 +37,11 @@ describe("parseChatHandoff", () => {
   const entry = { provider: "discord", url: DISCORD, tool: "discord-webhook-tester" };
 
   it("reads a live hand-off", () => {
-    expect(parseChatHandoff(JSON.stringify({ ...entry, expiresAt: now + 1 }), now)).toEqual({
-      ...entry,
-      expiresAt: now + 1,
-    });
+    expect(
+      parseChatHandoff(JSON.stringify({ ...entry, id: "a-1", expiresAt: now + 1 }), now)
+    ).toEqual({ ...entry, id: "a-1", expiresAt: now + 1 });
+    // One saved before hand-offs had an id still reads, with none.
+    expect(parseChatHandoff(JSON.stringify({ ...entry, expiresAt: now + 1 }), now)?.id).toBe("");
   });
 
   it("drops an expired, broken or mismatched one", () => {
@@ -100,11 +101,25 @@ describe("hand-off storage", () => {
     // Another tab saves a Discord hand-off meanwhile.
     clearChatHandoff();
     saveChatHandoff({ provider: "discord", url: DISCORD, tool: "t" }, now);
-    clearChatHandoff(SLACK);
+    clearChatHandoff(taken);
     expect(readChatHandoff(now)?.url).toBe(DISCORD);
     expect(restoreChatHandoff(taken)).toBe(false);
     expect(readChatHandoff(now)?.url).toBe(DISCORD);
-    clearChatHandoff(DISCORD);
+    clearChatHandoff(readChatHandoff(now)!);
+    expect(readChatHandoff(now)).toBeNull();
+  });
+
+  it("tells two hand-offs for the same URL apart", () => {
+    stubStorage();
+    const now = Date.now();
+    saveChatHandoff({ provider: "slack", url: SLACK, tool: "t" }, now);
+    const older = readChatHandoff(now)!;
+    saveChatHandoff({ provider: "slack", url: SLACK, tool: "t" }, now);
+    const newer = readChatHandoff(now)!;
+    expect(newer.id).not.toBe(older.id);
+    clearChatHandoff(older);
+    expect(readChatHandoff(now)).toEqual(newer);
+    clearChatHandoff(newer);
     expect(readChatHandoff(now)).toBeNull();
   });
 });

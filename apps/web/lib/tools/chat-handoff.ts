@@ -16,6 +16,8 @@
 export type ChatProvider = "discord" | "slack";
 
 export interface ChatHandoff {
+  /** This hand-off's own identity, so a page removes only the one it took, even when another names the same URL. */
+  id: string;
   provider: ChatProvider;
   url: string;
   /** The tool it came from, for analytics. */
@@ -46,6 +48,7 @@ export function parseChatHandoff(raw: string | null, now = Date.now()): ChatHand
     if (typeof value.tool !== "string" || !/^[a-z0-9-]{1,60}$/.test(value.tool)) return null;
     if (typeof value.expiresAt !== "number" || value.expiresAt <= now) return null;
     return {
+      id: typeof value.id === "string" && /^[\w-]{1,64}$/.test(value.id) ? value.id : "",
       provider: value.provider,
       url: value.url,
       tool: value.tool,
@@ -61,14 +64,18 @@ export function parseChatHandoff(raw: string | null, now = Date.now()): ChatHand
  * would refuse, or "no_storage" when the browser keeps no storage.
  */
 export function saveChatHandoff(
-  handoff: Omit<ChatHandoff, "expiresAt">,
+  handoff: Omit<ChatHandoff, "expiresAt" | "id">,
   now = Date.now()
 ): "saved" | "invalid_url" | "no_storage" {
   if (!isChatWebhookUrl(handoff.provider, handoff.url)) return "invalid_url";
   try {
     window.localStorage.setItem(
       KEY,
-      JSON.stringify({ ...handoff, expiresAt: now + CHAT_HANDOFF_TTL_MS })
+      JSON.stringify({
+        ...handoff,
+        id: crypto.randomUUID(),
+        expiresAt: now + CHAT_HANDOFF_TTL_MS,
+      })
     );
     return "saved";
   } catch {
@@ -105,14 +112,15 @@ export function restoreChatHandoff(handoff: ChatHandoff): boolean {
 }
 
 /**
- * Removes the hand-off; given a URL, only when the stored one is for it, so
- * a page never removes a newer hand-off another tester saved meanwhile.
+ * Removes the hand-off; given one, only when the stored one is that very
+ * hand-off, so a page never removes a newer one another tester saved
+ * meanwhile, even for the same URL.
  */
-export function clearChatHandoff(url?: string): void {
+export function clearChatHandoff(taken?: ChatHandoff): void {
   try {
-    if (url !== undefined) {
+    if (taken !== undefined) {
       const stored = parseChatHandoff(window.localStorage.getItem(KEY), Date.now());
-      if (stored && stored.url !== url) return;
+      if (stored && (stored.id !== taken.id || stored.url !== taken.url)) return;
     }
     window.localStorage.removeItem(KEY);
   } catch {

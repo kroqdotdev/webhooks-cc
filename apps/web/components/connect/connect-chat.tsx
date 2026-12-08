@@ -90,7 +90,7 @@ function Connect({ handoff }: { handoff: ChatHandoff }) {
     if (!token || inFlight.current) return;
     // Another tab (an email sign-up leaves two open) may have used the hand-off already.
     const current = readChatHandoff();
-    if (!current || current.url !== handoff.url) {
+    if (!current || current.id !== handoff.id || current.url !== handoff.url) {
       setPhase({
         kind: "form",
         problem: `This ${provider} channel was already connected, or the link expired. Open your dashboard to find the endpoint, or test the webhook again.`,
@@ -100,7 +100,7 @@ function Connect({ handoff }: { handoff: ChatHandoff }) {
     inFlight.current = true;
     // Taken now, before anything is made, so a click in another tab finds it
     // gone; put back below when nothing was made.
-    clearChatHandoff(handoff.url);
+    clearChatHandoff(handoff);
     setPhase({ kind: "working" });
     // The endpoint as the API returned it, for the page that follows.
     const made: { endpoint?: DashboardEndpoint } = {};
@@ -141,7 +141,7 @@ function Connect({ handoff }: { handoff: ChatHandoff }) {
 
   function cancel() {
     // A refusal: the URL is not kept for later.
-    clearChatHandoff(handoff.url);
+    clearChatHandoff(handoff);
     router.push("/dashboard");
   }
 
