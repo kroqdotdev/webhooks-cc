@@ -98,11 +98,9 @@ test.describe("Discord webhook tester", () => {
     await expect(page.getByTestId("tool-curl")).toContainText("curl -i -X POST");
     // A message that went through gets the next step: send captures to this channel.
     const next = page.getByTestId("tool-next-step");
-    await expect(next).toContainText("Post your webhooks and emails to this channel");
-    await expect(next.getByRole("link", { name: "Sign up free" })).toHaveAttribute(
-      "href",
-      "/login?mode=sign-up"
-    );
+    await expect(next).toContainText("Get your webhooks and emails in this Discord channel");
+    await expect(next).toContainText("saves this webhook URL on your new endpoint");
+    await expect(next.getByRole("button", { name: "Post my webhooks here" })).toBeVisible();
     await expect(
       next.getByRole("link", { name: "How Discord notifications work" })
     ).toHaveAttribute("href", "/docs/notification-webhooks");
@@ -156,6 +154,77 @@ test.describe("Discord webhook tester", () => {
     await send.click();
     await expect(verdict).toContainText("Rate limited (429)");
     await expect(verdict).toContainText("Wait 3 seconds and send again.");
+    // Discord's retry_after holds Send, then lets it go again.
+    await expect(verdict).toContainText("The tester holds Send for 3 seconds");
+    await expect(send).toBeDisabled();
+    await expect(page.getByTestId("tool-send-wait")).toContainText("Slow down");
+    await expect(send).toBeEnabled({ timeout: 5_000 });
+    await expect(page.getByTestId("tool-send-wait")).toHaveCount(0);
+  });
+
+  test("holds Send after a burst, before anything reaches Discord", async ({ page }) => {
+    const sent = await stub(page, "https://discord.com/**", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        headers: CORS,
+        body: JSON.stringify({ id: "111", channel_id: "222" }),
+      })
+    );
+    await page.goto("/tools/discord-webhook-tester");
+    await page.getByRole("textbox", { name: "Webhook URL" }).fill(DISCORD_URL);
+    const send = page.getByRole("button", { name: "Send message" });
+    // Five in ten seconds go (lib/tools/send-limit.ts); the sixth waits.
+    for (let i = 0; i < 5; i++) {
+      await expect(send).toBeEnabled();
+      await send.click();
+      await expect(page.getByRole("status")).toContainText("Message posted");
+    }
+    await expect(send).toBeDisabled();
+    const wait = page.getByTestId("tool-send-wait");
+    await expect(wait).toContainText(/Slow down: you can send again in \d+ seconds?\./);
+    await expect(wait).toContainText("Each message lands in a real channel");
+    // A reload keeps the count: it lives in this browser's localStorage.
+    await page.reload();
+    await page.getByRole("textbox", { name: "Webhook URL" }).fill(DISCORD_URL);
+    await expect(page.getByRole("button", { name: "Send message" })).toBeDisabled();
+    // Checking the URL posts nothing, so it is not held.
+    await page.getByRole("button", { name: "Check URL" }).click();
+    await expect(page.getByRole("status")).toContainText("The URL works");
+    expect(sent.filter((request) => request.method() === "POST")).toHaveLength(5);
+  });
+
+  test("the connect step saves the URL in this browser and goes to sign up", async ({ page }) => {
+    const requests = watchRequests(page);
+    await stub(page, "https://discord.com/**", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        headers: CORS,
+        body: JSON.stringify({ id: "111", channel_id: "222" }),
+      })
+    );
+    await page.goto("/tools/discord-webhook-tester");
+    await page.getByRole("textbox", { name: "Webhook URL" }).fill(`${DISCORD_URL}/`);
+    await page.getByRole("button", { name: "Send message" }).click();
+    await expect(page.getByRole("status")).toContainText("Message posted");
+    await page.getByRole("button", { name: "Post my webhooks here" }).click();
+
+    // Signed out: the sign-up page, naming the tool and coming back to /connect/chat.
+    await expect(page).toHaveURL(/\/login\?/);
+    const url = new URL(page.url());
+    expect(url.searchParams.get("mode")).toBe("sign-up");
+    expect(url.searchParams.get("from")).toBe("tool:discord-webhook-tester");
+    expect(url.searchParams.get("redirect")).toBe("/connect/chat");
+    const handoff = await page.evaluate(() => localStorage.getItem("webhooks_chat_handoff"));
+    expect(JSON.parse(handoff ?? "{}")).toMatchObject({
+      provider: "discord",
+      // The URL as Discord's own form, whatever was pasted.
+      url: DISCORD_URL,
+      tool: "discord-webhook-tester",
+    });
+    // Saved in this browser, never sent: nothing reached our server with it.
+    expectNothingLeaked(requests, "https://discord.com");
   });
 
   test("sends a new thread's name, an avatar and pasted JSON", async ({ page }) => {
@@ -319,7 +388,9 @@ test.describe("Slack webhook tester", () => {
     );
 
     await page.goto("/tools/slack-webhook-tester");
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Slack webhook tester");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+      "Slack incoming webhook tester"
+    );
     await page.getByRole("textbox", { name: "Webhook URL" }).fill(SLACK_URL);
     await page
       .getByRole("textbox", { name: "Message", exact: true })
@@ -328,7 +399,9 @@ test.describe("Slack webhook tester", () => {
 
     await expect(page.getByRole("status")).toContainText("Message posted");
     await expect(page.getByTestId("tool-answer")).toHaveText("ok");
-    await expect(page.getByTestId("tool-next-step")).toContainText("Slack incoming webhook");
+    await expect(page.getByTestId("tool-next-step")).toContainText(
+      "Get your webhooks and emails in this Slack channel"
+    );
     // The curl command is the request as Slack documents it.
     const curl = page.getByTestId("tool-curl");
     await expect(curl).toContainText("-H 'Content-type: application/json'");
@@ -385,6 +458,29 @@ test.describe("Slack webhook tester", () => {
       blocks: [{ type: "divider" }],
       unknown_field: true,
     });
+  });
+
+  test("holds Send when Slack answers 429", async ({ page }) => {
+    const sent = await stub(page, "https://hooks.slack.com/**", (route) =>
+      route.fulfill({
+        status: 429,
+        contentType: "text/html",
+        headers: { ...CORS, "retry-after": "2", "access-control-expose-headers": "Retry-After" },
+        body: "rate_limited",
+      })
+    );
+    await page.goto("/tools/slack-webhook-tester");
+    await page.getByRole("textbox", { name: "Webhook URL" }).fill(SLACK_URL);
+    const send = page.getByRole("button", { name: "Send message" });
+    await send.click();
+    const verdict = page.getByRole("status");
+    await expect(verdict).toContainText("Rate limited (429)");
+    // Read from Retry-After, which this stub lets the page see.
+    await expect(verdict).toContainText("The tester holds Send for 2 seconds");
+    await expect(send).toBeDisabled();
+    await expect(page.getByTestId("tool-send-wait")).toContainText("Slow down");
+    await expect(send).toBeEnabled({ timeout: 5_000 });
+    expect(sent).toHaveLength(1);
   });
 
   test("says plainly when the browser cannot read Slack's answer, with the curl command", async ({

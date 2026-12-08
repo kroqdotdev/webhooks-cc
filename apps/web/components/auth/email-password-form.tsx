@@ -27,8 +27,11 @@ export function EmailPasswordForm({
   initialMode = "sign-in",
   redirectTo = "/dashboard",
   onModeChange,
+  signupSource,
 }: {
   initialMode?: EmailPasswordMode;
+  /** Where a new account came from (lib/signup-source.ts), kept on the account it makes. */
+  signupSource?: string | null;
   /** Told when the form switches mode, so the page heading can follow it. */
   onModeChange?: (mode: EmailPasswordMode) => void;
   /** Sanitized same-origin path the login page will land on after sign-in. */
@@ -136,10 +139,15 @@ export function EmailPasswordForm({
       }
 
       if (mode === "sign-up") {
+        trackSignInStarted("email", signupSource);
         const { error } = await supabase.auth.signUp({
           email: trimmedEmail,
           password,
-          options: { emailRedirectTo: emailRedirectTo() },
+          options: {
+            emailRedirectTo: emailRedirectTo(),
+            // Read by the hourly signup report (lib/analytics-reporter.ts).
+            ...(signupSource ? { data: { signup_source: signupSource } } : {}),
+          },
         });
         if (error) {
           setError(mapAuthError(error));

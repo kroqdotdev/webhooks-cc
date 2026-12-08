@@ -5,10 +5,22 @@ import posthog from "posthog-js";
  * All calls are safe to make even if PostHog is not initialized: they no-op.
  */
 
-function capture(event: string, properties?: Record<string, unknown>) {
+function capture(
+  event: string,
+  properties?: Record<string, unknown>,
+  options: { leaving?: boolean } = {}
+) {
   if (typeof window === "undefined") return;
   try {
-    posthog.capture(event, properties);
+    posthog.capture(
+      event,
+      properties,
+      // posthog-js queues events and sends them in batches. A click that
+      // navigates away (a link, a redirect to sign up) can unload the page
+      // before the queue is flushed, and the event is lost: send it at once,
+      // with sendBeacon, which outlives the page. before_send still runs.
+      options.leaving ? { transport: "sendBeacon", send_instantly: true } : undefined
+    );
   } catch {
     // PostHog not initialized: silently ignore
   }
@@ -22,8 +34,15 @@ export function trackCTAClick(
 }
 
 // ── Auth ────────────────────────────────────────────────────────
-export function trackSignInStarted(provider: "github" | "google" | "email") {
-  capture("sign_in_started", { provider });
+export function trackSignInStarted(
+  provider: "github" | "google" | "email",
+  /** Where the sign-up started (lib/signup-source.ts); null when unknown. */
+  source?: string | null
+) {
+  // OAuth leaves for the provider at once; an email sign-in or sign-up stays on the page.
+  capture("sign_in_started", source ? { provider, source } : { provider }, {
+    leaving: provider !== "email",
+  });
 }
 
 // ── Dashboard ───────────────────────────────────────────────────
@@ -143,9 +162,28 @@ export function trackToolUsed(tool: string, action: string, outcome: string) {
   capture("tool_used", { tool, action, outcome });
 }
 
+/** The next step a free tool shows after a result came into view. */
+export function trackToolNextStepShown(tool: string) {
+  capture("tool_next_step_shown", { tool });
+}
+
 /** A link in the next step a free tool shows once a webhook URL works. */
-export function trackToolNextStep(tool: string, link: "sign_up" | "docs") {
-  capture("tool_next_step_clicked", { tool, link });
+export function trackToolNextStep(tool: string, link: "sign_up" | "docs" | "connect" | "endpoint") {
+  // Every one of them leaves the page: a link, or the connect step's redirect.
+  capture("tool_next_step_clicked", { tool, link }, { leaving: true });
+}
+
+/**
+ * A free tool held a send: `ours` is the page's own limit (lib/tools/send-limit.ts),
+ * `provider` the provider asking to slow down.
+ */
+export function trackToolRateLimited(tool: string, by: "ours" | "provider") {
+  capture("tool_rate_limited", { tool, by });
+}
+
+/** /connect/chat made an endpoint that posts to the channel a chat tester checked. */
+export function trackChatConnectCompleted(tool: string, provider: "discord" | "slack") {
+  capture("tool_connect_completed", { tool, provider });
 }
 
 // ── Teams ───────────────────────────────────────────────────────

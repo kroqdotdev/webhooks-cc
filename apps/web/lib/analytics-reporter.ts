@@ -8,6 +8,8 @@ import {
 import { createAdminClient } from "@/lib/supabase/admin";
 import { reportError } from "@/lib/observability";
 import { flushApiReads } from "@/lib/analytics-reads";
+import { parseSignupSource } from "@/lib/signup-source";
+import { signupSourceOf } from "@/lib/supabase/signup-source";
 
 /**
  * Server-side analytics reports (migration 00080): the accounts created in
@@ -86,14 +88,20 @@ async function sendSignups(hourStart: Date): Promise<number> {
       // How they signed up (github, google, email); a failed lookup only loses that.
       const { data: auth } = await admin.auth.admin.getUserById(user.id);
       const provider = auth?.user?.app_metadata?.provider ?? "unknown";
+      // The page or tool the sign-up started on (lib/signup-source.ts), when known.
+      const source = parseSignupSource(auth?.user ? signupSourceOf(auth.user) : null);
       events.push({
         distinctId: user.id,
         event: "account_signed_up",
         timestamp: new Date(user.created_at),
         uuid: stableEventUuid(`signup:${user.id}`),
-        properties: { site: user.home_site, provider },
+        properties: { site: user.home_site, provider, signup_source: source ?? "unknown" },
         set: { plan: user.plan },
-        setOnce: { signed_up_at: user.created_at, signup_site: user.home_site },
+        setOnce: {
+          signed_up_at: user.created_at,
+          signup_site: user.home_site,
+          signup_source: source ?? "unknown",
+        },
       });
     }
     await sendServerEventsOrThrow(events);

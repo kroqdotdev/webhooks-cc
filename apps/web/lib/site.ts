@@ -201,6 +201,7 @@ export const WEBHOOKS_TOP_LEVEL = [
   "checkout",
   "cli",
   "compare",
+  "connect",
   "dashboard",
   "docs",
   "docs.md",

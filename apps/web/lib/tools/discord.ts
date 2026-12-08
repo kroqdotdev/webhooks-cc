@@ -5,6 +5,8 @@ import {
   type ProviderAnswer,
 } from "./answer";
 import { curlCommand, shellQuote } from "./curl";
+import { isChatWebhookUrl } from "./chat-handoff";
+import { describeWait } from "./send-limit";
 
 /**
  * The Discord webhook tester's logic: reading a webhook URL, building the
@@ -147,6 +149,38 @@ export function discordExecuteUrl(webhook: DiscordWebhook, payload?: DiscordPayl
   if (webhook.threadId) params.set("thread_id", webhook.threadId);
   if (payload && discordSendsComponents(payload)) params.set("with_components", "true");
   return `${webhook.url}?${params.toString()}`;
+}
+
+/**
+ * The URL a webhooks.cc endpoint would post to after the tester's connect
+ * step, and what to tell the person about threads. Forwarding keeps a
+ * destination URL's own query (lib/forwarding/relay.ts), so a `thread_id`
+ * there posts into the thread; the hand-off carries it only if it accepts
+ * such a URL (lib/tools/chat-handoff.ts), and otherwise the base URL goes,
+ * and the page says the messages land in the channel instead.
+ */
+export function discordConnectTarget(
+  webhook: DiscordWebhook,
+  payload?: DiscordPayload
+): { url: string; note: string | null } {
+  const later = "add ?thread_id= to the endpoint's Discord URL under Settings, Forwarding";
+  if (webhook.threadId) {
+    const inThread = `${webhook.url}?thread_id=${webhook.threadId}`;
+    if (isChatWebhookUrl("discord", inThread)) {
+      return { url: inThread, note: "Messages go to the same thread." };
+    }
+    return {
+      url: webhook.url,
+      note: `Messages go to the channel, not this thread: to change that, ${later}.`,
+    };
+  }
+  if (typeof payload?.thread_name === "string" && payload.thread_name.trim()) {
+    return {
+      url: webhook.url,
+      note: `A forum or media channel needs a thread for every message: after connecting, ${later}, or Discord refuses them.`,
+    };
+  }
+  return { url: webhook.url, note: null };
 }
 
 export interface DiscordEmbedInput {
@@ -347,13 +381,44 @@ const COPY_AGAIN =
   "Copy the URL again from the channel's settings (Integrations, Webhooks, Copy Webhook URL).";
 
 /**
+ * How long the tester holds Send after a 429 that says nothing it can read.
+ * Discord's body always carries retry_after, so this is a fallback.
+ */
+export const DISCORD_RATE_LIMIT_FALLBACK_MS = 5_000;
+
+/**
+ * How long Discord asked to wait after a 429, in ms: the body's
+ * `retry_after` (seconds, with a fraction), else the Retry-After or
+ * X-RateLimit-Reset-After header (also seconds). A page reads only the
+ * headers Discord exposes to it, so the body comes first. Null when none of
+ * them says.
+ */
+export function discordRetryAfterMs(
+  body: string,
+  header: (name: string) => string | null = () => null
+): number | null {
+  const parsed = parseBody(body);
+  const fromBody = parsed?.retry_after;
+  if (typeof fromBody === "number" && Number.isFinite(fromBody) && fromBody >= 0) {
+    return Math.ceil(fromBody * 1000);
+  }
+  for (const name of ["Retry-After", "X-RateLimit-Reset-After"]) {
+    const value = Number.parseFloat(header(name) ?? "");
+    if (Number.isFinite(value) && value >= 0) return Math.ceil(value * 1000);
+  }
+  return null;
+}
+
+/**
  * What Discord's answer to a send (or to a check of the URL) means.
  * `action` is "send" for Execute Webhook and "check" for the GET that reads
- * the webhook without posting.
+ * the webhook without posting. `holdMs` is how long the page holds its Send
+ * button after a 429, said in the explanation.
  */
 export function explainDiscordAnswer(
   answer: ProviderAnswer,
-  action: "send" | "check"
+  action: "send" | "check",
+  options: { holdMs?: number } = {}
 ): AnswerExplanation {
   const { status } = answer;
   const body = (parseBody(answer.body) ?? {}) as DiscordErrorBody & Record<string, unknown>;
@@ -382,10 +447,13 @@ export function explainDiscordAnswer(
 
   if (status === 429) {
     const wait = typeof body.retry_after === "number" ? body.retry_after : null;
+    const held = options.holdMs
+      ? ` The tester holds Send for ${describeWait(options.holdMs)}, so it does not add to the limit.`
+      : "";
     return {
       outcome: "failed",
       title: "Rate limited (429)",
-      detail: `Discord is limiting how fast ${body.global === true ? "this address may call its API" : "this webhook may be used"}. ${wait !== null ? `Wait ${seconds(wait)} and send again.` : "Wait a few seconds and send again."} Nothing was posted.`,
+      detail: `Discord is limiting how fast ${body.global === true ? "this address may call its API" : "this webhook may be used"}. ${wait !== null ? `Wait ${seconds(wait)} and send again.` : "Wait a few seconds and send again."} Nothing was posted.${held}`,
     };
   }
 

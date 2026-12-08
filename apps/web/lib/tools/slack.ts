@@ -1,5 +1,6 @@
 import type { AnswerExplanation, ProviderAnswer } from "./answer";
 import { curlCommand, shellQuote } from "./curl";
+import { describeWait } from "./send-limit";
 
 /**
  * The Slack webhook tester's logic: reading an incoming webhook URL,
@@ -176,8 +177,27 @@ const SLACK_ERRORS: Readonly<Record<string, string>> = {
 /** Errors about the message's body, where the way the browser sends it could matter. */
 const FORM_SENSITIVE: ReadonlySet<string> = new Set(["invalid_payload", "no_text"]);
 
-/** What Slack's answer to a send means. */
-export function explainSlackAnswer(answer: ProviderAnswer): AnswerExplanation {
+/**
+ * How long the tester holds Send after a 429 whose Retry-After it cannot
+ * read. Slack names the wait in that header, and a page reads it only when
+ * Slack exposes it (CORS); a person testing never needs to send faster.
+ */
+export const SLACK_RATE_LIMIT_FALLBACK_MS = 30_000;
+
+/** Slack's Retry-After (seconds) in ms, or null when the page cannot read it. */
+export function slackRetryAfterMs(header: string | null): number | null {
+  const value = Number.parseFloat(header ?? "");
+  return Number.isFinite(value) && value >= 0 ? Math.ceil(value * 1000) : null;
+}
+
+/**
+ * What Slack's answer to a send means. `holdMs` is how long the page holds
+ * its Send button after a 429, said in the explanation.
+ */
+export function explainSlackAnswer(
+  answer: ProviderAnswer,
+  options: { holdMs?: number } = {}
+): AnswerExplanation {
   const { status } = answer;
   const word = answer.body.trim();
 
@@ -196,8 +216,11 @@ export function explainSlackAnswer(answer: ProviderAnswer): AnswerExplanation {
     return {
       outcome: "failed",
       title: "Rate limited (429)",
-      detail:
-        "Slack takes about one message a second from an incoming webhook, with short bursts allowed. Wait a few seconds and send again. Nothing was posted.",
+      detail: `Slack takes about one message a second from an incoming webhook, with short bursts allowed, and asks for a pause past that. Nothing was posted.${
+        options.holdMs
+          ? ` The tester holds Send for ${describeWait(options.holdMs)}, so it does not add to the limit.`
+          : " Wait a few seconds and send again."
+      }`,
     };
   }
 

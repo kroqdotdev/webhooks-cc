@@ -53,6 +53,16 @@ describe("toolConnectSources", () => {
     expect(toolConnectSources("/tools/discord-webhook-tester")).toEqual(["https://discord.com"]);
     expect(toolConnectSources("/tools/discord-webhook-tester/")).toEqual(["https://discord.com"]);
     expect(toolConnectSources("/tools/slack-webhook-tester")).toEqual(["https://hooks.slack.com"]);
+    expect(toolConnectSources("/tools/telegram-webhook-checker")).toEqual([
+      "https://api.telegram.org",
+    ]);
+    expect(toolConnectSources("/tools/google-chat-webhook-tester")).toEqual([
+      "https://chat.googleapis.com",
+    ]);
+    expect(toolConnectSources("/tools/microsoft-teams-webhook-tester")).toEqual([
+      "https://*.logic.azure.com",
+      "https://*.environment.api.powerplatform.com",
+    ]);
   });
 
   it("adds nothing anywhere else", () => {
@@ -70,11 +80,18 @@ describe("toolConnectSources", () => {
     }
   });
 
-  it("only ever names an https origin, never a wildcard", () => {
+  it("only ever names an https origin, or every subdomain of one provider domain", () => {
     for (const tool of TOOLS) {
-      if (tool.connectSource === null) continue;
-      expect(tool.connectSource).toMatch(/^https:\/\/[a-z0-9.-]+$/);
-      expect(new URL(tool.connectSource).origin).toBe(tool.connectSource);
+      for (const source of tool.connectSources) {
+        if (source.startsWith("https://*.")) {
+          // A provider domain of at least two labels: never a wildcard over a public suffix.
+          expect(source, tool.slug).toMatch(/^https:\/\/\*\.[a-z0-9-]+(?:\.[a-z0-9-]+)+$/);
+          expect(source.split(".").length, tool.slug).toBeGreaterThanOrEqual(3);
+          continue;
+        }
+        expect(source, tool.slug).toMatch(/^https:\/\/[a-z0-9.-]+$/);
+        expect(new URL(source).origin).toBe(source);
+      }
     }
   });
 });

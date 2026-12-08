@@ -11,6 +11,7 @@ import { SupabaseAuthProvider, useAuth } from "@/components/providers/supabase-a
 import { useSite } from "@/components/providers/site-provider";
 import { sanitizeNextPath } from "@/lib/auth-redirect";
 import { describeLoginError } from "@/lib/auth-errors";
+import { parseSignupSource } from "@/lib/signup-source";
 
 export default function LoginPage() {
   return (
@@ -42,6 +43,9 @@ function LoginContent() {
   const initialMode: EmailPasswordMode =
     searchParams.get("mode") === "sign-up" ? "sign-up" : "sign-in";
   const [mode, setMode] = useState<EmailPasswordMode>(initialMode);
+  // Where the sign-up link came from (lib/signup-source.ts); "login" for a
+  // visit to the page itself.
+  const signupSource = parseSignupSource(searchParams.get("from")) ?? "login";
 
   useEffect(() => {
     if (!isLoading && isAuthenticated) {
@@ -71,7 +75,7 @@ function LoginContent() {
         </div>
       ) : null}
 
-      <OAuthSignInButtons redirectTo={redirectTo} />
+      <OAuthSignInButtons redirectTo={redirectTo} signupSource={signupSource} />
 
       <div className="flex items-center gap-3 my-6" aria-hidden="true">
         <div className="h-px flex-1 bg-border" />
@@ -82,6 +86,7 @@ function LoginContent() {
       <EmailPasswordForm
         redirectTo={redirectTo}
         initialMode={initialMode}
+        signupSource={signupSource}
         onModeChange={(next) => {
           setMode(next);
           // The address says which form is open, so it can be shared or reloaded.

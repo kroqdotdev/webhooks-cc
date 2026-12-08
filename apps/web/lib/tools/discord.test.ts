@@ -2,9 +2,11 @@ import { describe, expect, it } from "vitest";
 import {
   buildDiscordJsonPayload,
   buildDiscordPayload,
+  discordConnectTarget,
   discordCurl,
   discordExecuteUrl,
   discordFieldErrors,
+  discordRetryAfterMs,
   displayDiscordBody,
   explainDiscordAnswer,
   explainDiscordFailure,
@@ -299,6 +301,30 @@ describe("explainDiscordAnswer", () => {
       "this address may call its API"
     );
     expect(send(429, "<html>").detail).toContain("Wait a few seconds");
+    expect(send(429, "<html>").detail).not.toContain("holds Send");
+  });
+
+  it("says how long the tester holds Send after a 429", () => {
+    const held = explainDiscordAnswer(
+      { status: 429, body: JSON.stringify({ retry_after: 1.37 }) },
+      "send",
+      { holdMs: 1370 }
+    );
+    expect(held.detail).toContain("The tester holds Send for 2 seconds");
+  });
+
+  it("reads how long Discord asked to wait", () => {
+    expect(discordRetryAfterMs(JSON.stringify({ retry_after: 1.37, global: false }))).toBe(1370);
+    expect(discordRetryAfterMs(JSON.stringify({ retry_after: 0 }))).toBe(0);
+    // The body first; the headers only when it says nothing.
+    const headers = (values: Record<string, string>) => (name: string) => values[name] ?? null;
+    expect(
+      discordRetryAfterMs(JSON.stringify({ retry_after: 2 }), headers({ "Retry-After": "9" }))
+    ).toBe(2000);
+    expect(discordRetryAfterMs("<html>", headers({ "Retry-After": "3" }))).toBe(3000);
+    expect(discordRetryAfterMs("", headers({ "X-RateLimit-Reset-After": "0.5" }))).toBe(500);
+    expect(discordRetryAfterMs(JSON.stringify({ retry_after: "soon" }))).toBeNull();
+    expect(discordRetryAfterMs("", headers({ "Retry-After": "-1" }))).toBeNull();
   });
 
   it("names the field Discord rejected", () => {
@@ -362,5 +388,31 @@ describe("displayDiscordBody", () => {
       url: "[hidden]",
     });
     expect(displayDiscordBody("not json")).toBe("not json");
+  });
+});
+
+describe("discordConnectTarget", () => {
+  it("carries the webhook's own URL to the connect step", () => {
+    expect(discordConnectTarget(parsed(URL_OK))).toEqual({ url: URL_OK, note: null });
+    expect(
+      discordConnectTarget(parsed(`https://ptb.discordapp.com/api/v10/webhooks/${ID}/${TOKEN}`))
+    ).toEqual({ url: URL_OK, note: null });
+  });
+
+  it("says where messages go when the tested URL names a thread", () => {
+    const target = discordConnectTarget(parsed(`${URL_OK}?thread_id=223456789012345678`));
+    // Whichever URL the hand-off takes, the note matches it.
+    if (target.url === URL_OK) {
+      expect(target.note).toMatch(/channel, not this thread/);
+    } else {
+      expect(target.url).toBe(`${URL_OK}?thread_id=223456789012345678`);
+      expect(target.note).toBe("Messages go to the same thread.");
+    }
+  });
+
+  it("warns that a forum channel needs a thread", () => {
+    const target = discordConnectTarget(parsed(URL_OK), { content: "x", thread_name: "Deploys" });
+    expect(target.url).toBe(URL_OK);
+    expect(target.note).toMatch(/forum or media channel/);
   });
 });

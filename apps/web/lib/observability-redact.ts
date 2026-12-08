@@ -5,7 +5,7 @@
  * error message or a Referer can quote either, and a query can carry a guest
  * endpoint's slug or a token. A share link's path is its capability, so
  * /s/{token} keeps only the route. The free tools (lib/tools) call Discord and
- * Slack webhook URLs from the browser, and those are credentials in a path
+ * Slack webhook URLs and the Telegram Bot API from the browser, and those are credentials in a path
  * too, so a breadcrumb or an error message that quotes one keeps only the
  * host and route. No Node imports, so the browser bundle can use it.
  */
@@ -24,6 +24,9 @@ export const REDACTED_DISCORD_WEBHOOK_PATH = "/api/webhooks/[webhook]";
 const SLACK_WEBHOOK_URL =
   /(hooks\.slack(?:-gov)?\.com\/(?:services|triggers|workflows))\/[A-Za-z0-9_/-]+/g;
 export const REDACTED_SLACK_WEBHOOK = "[webhook]";
+// Telegram: the bot token rides in the path of every Bot API call, /bot{id}:{secret}/{method}.
+const TELEGRAM_BOT_TOKEN = /\/bot\d{5,}:[A-Za-z0-9_-]{20,}/g;
+export const REDACTED_TELEGRAM_BOT = "/bot[token]";
 
 export function redactEmails(text: string): string {
   return text.replace(EMAIL, "[email]");
@@ -33,11 +36,16 @@ export function redactSharePaths(text: string): string {
   return text.replace(SHARE_TOKEN_IN_URL, REDACTED_SHARE_PATH);
 }
 
-/** Discord and Slack webhook URLs with the parts that grant access to them removed. */
+/**
+ * Discord and Slack webhook URLs and Telegram bot tokens with the parts that
+ * grant access removed. Google Chat's key and token and a Teams workflow's
+ * signature ride in the query, which both redactions drop.
+ */
 export function redactWebhookUrls(text: string): string {
   return text
     .replace(DISCORD_WEBHOOK_PATH, REDACTED_DISCORD_WEBHOOK_PATH)
-    .replace(SLACK_WEBHOOK_URL, `$1/${REDACTED_SLACK_WEBHOOK}`);
+    .replace(SLACK_WEBHOOK_URL, `$1/${REDACTED_SLACK_WEBHOOK}`)
+    .replace(TELEGRAM_BOT_TOKEN, REDACTED_TELEGRAM_BOT);
 }
 
 export function redactText(text: string): string {

@@ -9,7 +9,11 @@ import { trackToolUsed } from "@/lib/analytics";
 import { characterCount, type AnswerExplanation } from "@/lib/tools/answer";
 import { toolPath } from "@/lib/tools/catalog";
 import { useOwnDocument } from "@/lib/tools/own-document";
+import { useSendLimit } from "@/lib/tools/use-send-limit";
+import { ChatConnectStep } from "@/components/connect/chat-connect-step";
+import { SendWait, SendWaitStatus } from "./send-wait";
 import {
+  SLACK_RATE_LIMIT_FALLBACK_MS,
   SLACK_TEXT_ADVISED_MAX,
   SLACK_URL_EXAMPLE,
   buildSlackJsonPayload,
@@ -19,6 +23,7 @@ import {
   parseSlackWebhookUrl,
   slackCurl,
   slackFormBody,
+  slackRetryAfterMs,
 } from "@/lib/tools/slack";
 import {
   CodeSample,
@@ -27,7 +32,6 @@ import {
   ModeTabs,
   NO_MEMORY,
   PRIVATE_INPUT,
-  ResultNextStep,
   Verdict,
   fieldNote,
 } from "./tool-parts";
@@ -58,13 +62,18 @@ interface Result {
   status: number | null;
   body: string;
   curl: string;
+  /** The webhook URL the message went to, for the connect step. */
+  url: string;
 }
 
 /**
  * Posts a message to a Slack incoming webhook from the browser. The URL is a
  * credential: the only request made goes to hooks.slack.com, and nothing
- * typed here is sent to webhooks.cc or kept. How it is sent, and why not as
- * the JSON request Slack documents, is in lib/tools/slack.ts.
+ * typed here is sent to webhooks.cc or kept, unless the person asks for an
+ * endpoint that posts to the channel (the connect step after a working
+ * answer), which saves the URL on it. How it is sent, and why not as the JSON
+ * request Slack documents, is in lib/tools/slack.ts. Sends are paced
+ * (lib/tools/send-limit.ts), and a 429 holds Send for as long as Slack asks.
  */
 export function SlackWebhookTester() {
   useOwnDocument(toolPath(SLUG));
@@ -79,6 +88,7 @@ export function SlackWebhookTester() {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<Result | null>(null);
   const urlRef = useRef<HTMLInputElement>(null);
+  const limit = useSendLimit(SLUG);
 
   async function send() {
     const webhook = parseSlackWebhookUrl(url);
@@ -87,6 +97,8 @@ export function SlackWebhookTester() {
     const built = mode === "text" ? buildSlackTextPayload(text) : buildSlackJsonPayload(json);
     setProblem(built.ok ? null : built.problem);
     if (!webhook.ok || !built.ok) return;
+    // Counted only once the message would go: a typo costs nothing.
+    if (!limit.take()) return;
 
     const curl = slackCurl(webhook.url, built.payload);
     setBusy(true);
@@ -102,15 +114,29 @@ export function SlackWebhookTester() {
         cache: "no-store",
       });
       const body = await response.text();
+      let holdMs: number | undefined;
+      if (response.status === 429) {
+        // Retry-After is readable only if Slack exposes it to pages.
+        holdMs =
+          slackRetryAfterMs(response.headers.get("Retry-After")) ?? SLACK_RATE_LIMIT_FALLBACK_MS;
+        limit.hold(holdMs);
+      }
       setResult({
-        explanation: explainSlackAnswer({ status: response.status, body }),
+        explanation: explainSlackAnswer({ status: response.status, body }, { holdMs }),
         status: response.status,
         body,
         curl,
+        url: webhook.url,
       });
       trackToolUsed(SLUG, "send", String(response.status));
     } catch {
-      setResult({ explanation: explainSlackFailure(), status: null, body: "", curl });
+      setResult({
+        explanation: explainSlackFailure(),
+        status: null,
+        body: "",
+        curl,
+        url: webhook.url,
+      });
       trackToolUsed(SLUG, "send", "unreadable");
     } finally {
       setBusy(false);
@@ -210,7 +236,11 @@ export function SlackWebhookTester() {
       </Tabs>
 
       <div className="flex flex-wrap items-center gap-3">
-        <Button type="submit" disabled={busy}>
+        <Button
+          type="submit"
+          disabled={busy || limit.wait > 0}
+          aria-describedby={limit.wait > 0 ? "slack-send-wait" : undefined}
+        >
           {busy ? "Sending" : "Send message"}
         </Button>
         <p className="text-sm text-muted-foreground">
@@ -221,20 +251,19 @@ export function SlackWebhookTester() {
           </a>
         </p>
       </div>
+      {limit.wait > 0 && <SendWait id="slack-send-wait" wait={limit.wait} />}
+      <SendWaitStatus waiting={limit.wait > 0} />
 
       {result && (
         <div className={`${PRIVATE_INPUT} space-y-4 border-t border-border pt-5`}>
           <Verdict explanation={result.explanation} />
           {result.explanation.outcome === "ok" && (
-            <ResultNextStep
+            <ChatConnectStep
               tool={SLUG}
-              title="Post your webhooks and emails to this channel"
+              provider="slack"
+              url={result.url}
               docs={{ href: "/docs/notification-webhooks", label: "How Slack notifications work" }}
-            >
-              A webhooks.cc endpoint can send each webhook or email it captures to a Slack incoming
-              webhook as a message: Stripe payments, GitHub pushes, form submissions. Conditions
-              pick which ones, and you can write the message yourself.
-            </ResultNextStep>
+            />
           )}
           {result.status !== null && (
             <CodeSample

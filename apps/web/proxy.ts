@@ -76,6 +76,8 @@ function shouldNoIndexPath(pathname: string): boolean {
     "/report",
     // Where Polar sends a person after paying a checkout link.
     "/checkout",
+    // The step a free chat tester hands a signed-in person to.
+    "/connect",
   ];
   return privatePrefixes.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import { usePageSignUpHref } from "@/lib/use-sign-up-href";
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import { useIsAuthenticated } from "@/components/providers/supabase-auth-provider";
@@ -13,10 +14,9 @@ import { Button } from "@/components/ui/button";
 export function UseTemplateButton({ templateId }: { templateId: string }) {
   const isAuthenticated = useIsAuthenticated();
   const target = `/dashboard?template=${encodeURIComponent(templateId)}`;
+  const signUp = usePageSignUpHref(target);
   // Gallery pages are where new visitors arrive, so signed out it opens sign-up.
-  const href = isAuthenticated
-    ? target
-    : `/login?mode=sign-up&redirect=${encodeURIComponent(target)}`;
+  const href = isAuthenticated ? target : signUp;
   return (
     <Button
       variant="primary"

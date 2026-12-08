@@ -8,18 +8,24 @@ import { Textarea } from "@/components/ui/textarea";
 import { trackToolUsed } from "@/lib/analytics";
 import { characterCount, type AnswerExplanation } from "@/lib/tools/answer";
 import { toolPath } from "@/lib/tools/catalog";
+import { useSendLimit } from "@/lib/tools/use-send-limit";
+import { ChatConnectStep } from "@/components/connect/chat-connect-step";
+import { SendWait, SendWaitStatus } from "./send-wait";
 import {
   DISCORD_CONTENT_MAX,
   DISCORD_EMBED_DESCRIPTION_MAX,
   DISCORD_EMBED_TITLE_MAX,
+  DISCORD_RATE_LIMIT_FALLBACK_MS,
   DISCORD_URL_EXAMPLE,
   buildDiscordJsonPayload,
   buildDiscordPayload,
+  discordConnectTarget,
   discordCurl,
   discordExecuteUrl,
   displayDiscordBody,
   explainDiscordAnswer,
   explainDiscordFailure,
+  discordRetryAfterMs,
   parseDiscordWebhookUrl,
 } from "@/lib/tools/discord";
 import { useOwnDocument } from "@/lib/tools/own-document";
@@ -30,7 +36,6 @@ import {
   ModeTabs,
   NO_MEMORY,
   PRIVATE_INPUT,
-  ResultNextStep,
   Verdict,
   fieldNote,
 } from "./tool-parts";
@@ -67,12 +72,17 @@ interface Result {
   body: string;
   /** The same request for a terminal; absent for a check of the URL. */
   curl: string | null;
+  /** What the connect step would save on an endpoint, once the URL works. */
+  connect: { url: string; note: string | null };
 }
 
 /**
  * Posts a message to a Discord webhook from the browser, or reads the webhook
  * without posting. The URL is a credential: the only request made goes to
- * discord.com, and nothing typed here is sent to webhooks.cc or kept.
+ * discord.com, and nothing typed here is sent to webhooks.cc or kept, unless
+ * the person asks for an endpoint that posts to the channel (the connect step
+ * after a working answer), which saves the URL on it. Sends are paced
+ * (lib/tools/send-limit.ts), and a 429 holds Send for as long as Discord asks.
  */
 export function DiscordWebhookTester() {
   useOwnDocument(toolPath(SLUG));
@@ -97,6 +107,7 @@ export function DiscordWebhookTester() {
   const [busy, setBusy] = useState<"send" | "check" | null>(null);
   const [result, setResult] = useState<Result | null>(null);
   const urlRef = useRef<HTMLInputElement>(null);
+  const limit = useSendLimit(SLUG);
 
   function readUrl() {
     const webhook = parseDiscordWebhookUrl(url);
@@ -113,7 +124,8 @@ export function DiscordWebhookTester() {
     action: "send" | "check",
     target: string,
     init: RequestInit,
-    curl: string | null
+    curl: string | null,
+    connect: Result["connect"]
   ) {
     setBusy(action);
     setResult(null);
@@ -126,11 +138,19 @@ export function DiscordWebhookTester() {
         cache: "no-store",
       });
       const body = await response.text();
+      let holdMs: number | undefined;
+      if (response.status === 429) {
+        holdMs =
+          discordRetryAfterMs(body, (name) => response.headers.get(name)) ??
+          DISCORD_RATE_LIMIT_FALLBACK_MS;
+        limit.hold(holdMs);
+      }
       setResult({
-        explanation: explainDiscordAnswer({ status: response.status, body }, action),
+        explanation: explainDiscordAnswer({ status: response.status, body }, action, { holdMs }),
         status: response.status,
         body: displayDiscordBody(body),
         curl,
+        connect,
       });
       trackToolUsed(SLUG, action, String(response.status));
     } catch {
@@ -139,6 +159,7 @@ export function DiscordWebhookTester() {
         status: null,
         body: "",
         curl,
+        connect,
       });
       trackToolUsed(SLUG, action, "unreadable");
     } finally {
@@ -169,6 +190,8 @@ export function DiscordWebhookTester() {
           });
     setProblems(built.ok ? [] : built.problems);
     if (!webhook || !built.ok) return;
+    // Counted only once the message would go: a typo costs nothing.
+    if (!limit.take()) return;
     await request(
       "send",
       discordExecuteUrl(webhook, built.payload),
@@ -177,7 +200,8 @@ export function DiscordWebhookTester() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(built.payload),
       },
-      discordCurl(webhook, built.payload)
+      discordCurl(webhook, built.payload),
+      discordConnectTarget(webhook, built.payload)
     );
   }
 
@@ -185,7 +209,8 @@ export function DiscordWebhookTester() {
     const webhook = readUrl();
     setProblems([]);
     if (!webhook) return;
-    await request("check", webhook.url, { method: "GET" }, null);
+    // A check posts nothing, so it is not counted against the pace.
+    await request("check", webhook.url, { method: "GET" }, null, discordConnectTarget(webhook));
   }
 
   return (
@@ -438,7 +463,11 @@ export function DiscordWebhookTester() {
       )}
 
       <div className="flex flex-wrap items-center gap-3">
-        <Button type="submit" disabled={busy !== null}>
+        <Button
+          type="submit"
+          disabled={busy !== null || limit.wait > 0}
+          aria-describedby={limit.wait > 0 ? "discord-send-wait" : undefined}
+        >
           {busy === "send" ? "Sending" : "Send message"}
         </Button>
         <Button
@@ -451,23 +480,23 @@ export function DiscordWebhookTester() {
         </Button>
         <p className="text-sm text-muted-foreground">Check URL posts nothing to the channel.</p>
       </div>
+      {limit.wait > 0 && <SendWait id="discord-send-wait" wait={limit.wait} />}
+      <SendWaitStatus waiting={limit.wait > 0} />
 
       {result && (
         <div className={`${PRIVATE_INPUT} space-y-4 border-t border-border pt-5`}>
           <Verdict explanation={result.explanation} />
           {result.explanation.outcome === "ok" && (
-            <ResultNextStep
+            <ChatConnectStep
               tool={SLUG}
-              title="Post your webhooks and emails to this channel"
+              provider="discord"
+              url={result.connect.url}
+              note={result.connect.note}
               docs={{
                 href: "/docs/notification-webhooks",
                 label: "How Discord notifications work",
               }}
-            >
-              A webhooks.cc endpoint can send each webhook or email it captures to a Discord webhook
-              as a message: Stripe payments, GitHub pushes, form submissions. Conditions pick which
-              ones, and you can write the message yourself.
-            </ResultNextStep>
+            />
           )}
           {result.status !== null && (
             <CodeSample
