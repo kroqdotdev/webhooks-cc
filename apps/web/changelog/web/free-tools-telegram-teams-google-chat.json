@@ -1,0 +1,11 @@
+{
+  "title": "Three new free tools, and testers that connect",
+  "items": [
+    "A Telegram bot webhook checker: getWebhookInfo with the last error explained, and setWebhook or deleteWebhook with a secret token generator",
+    "A Microsoft Teams webhook tester for Workflows URLs, with Adaptive Cards and Teams' answer explained",
+    "A Google Chat webhook tester with text, cards and threads",
+    "The Discord and Slack testers offer an endpoint that posts every captured webhook and email to the channel just tested",
+    "The testers limit how fast they post and wait as long as the provider asks after a 429",
+    "The Slack tester page answers the searches for testing an incoming webhook"
+  ]
+}

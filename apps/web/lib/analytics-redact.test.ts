@@ -97,6 +97,30 @@ describe("webhook URLs", () => {
     expect(event.properties.workflow).toBe("https://hooks.slack.com/triggers/[webhook]");
     expect(event.properties.$current_url).toBe("https://webhooks.cc/tools/slack-webhook-tester");
   });
+
+  it("keeps a Telegram bot token, a Google Chat key and token, and a Teams signature out", () => {
+    // Made up, in the shapes the Telegram, Google Chat and Teams tools call.
+    const telegram =
+      "https://api.telegram.org/bot123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw/getMe";
+    const chat =
+      "https://chat.googleapis.com/v1/spaces/AAAAxyz/messages?key=AIzaSyFakeFakeFake&token=fakeTok3n";
+    const teams =
+      "https://prod-00.westus.logic.azure.com/workflows/abc/triggers/manual/paths/invoke?api-version=2016-06-01&sig=fakeSig123";
+    const event = redactAnalyticsEvent({
+      event: "$exception",
+      properties: { $exception_message: `fetch ${telegram} failed; ${chat}; ${teams}` },
+    });
+    const text = JSON.stringify(event);
+    for (const secret of [
+      "AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw",
+      "AIzaSyFakeFakeFake",
+      "fakeTok3n",
+      "fakeSig123",
+    ]) {
+      expect(text).not.toContain(secret);
+    }
+    expect(text).toContain("https://api.telegram.org/bot[token]/getMe");
+  });
 });
 
 describe("staff pages", () => {

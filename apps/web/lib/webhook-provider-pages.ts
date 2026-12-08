@@ -161,7 +161,7 @@ const PROVIDER_EDITORIAL: Record<TemplateProvider, ProviderEditorial> = {
       "Telegram bots receive updates (messages, callback queries, edits) via a webhook URL registered with setWebhook.",
     configHint: "Bot API → call setWebhook with your endpoint URL",
     category: "Communication",
-    updated: "2026-08-21",
+    updated: "2026-12-08",
   },
   square: {
     blurb: "Square sends webhooks for payments, refunds, orders, inventory, and catalog changes.",
@@ -1009,6 +1009,35 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
         question: "What is the difference between a Slack incoming webhook and the Events API?",
         answer:
           "An incoming webhook is a URL you post messages to, and Slack shows them in a channel. The Events API, slash commands and interactive components go the other way: Slack sends a request to a URL on your server, signed with your signing secret in the x-slack-signature header. This page is about capturing those requests; to post a test message to an incoming webhook URL, use the free Slack webhook tester at webhooks.cc/tools/slack-webhook-tester.",
+      },
+    ],
+  },
+  telegram: {
+    // "Telegram webhook checker" and getWebhookInfo belong to
+    // /tools/telegram-webhook-checker, which reads and sets a bot's webhook
+    // with its token; this page is about capturing the updates Telegram sends.
+    // Facts from core.telegram.org/bots/api (setWebhook, getWebhookInfo),
+    // read 2026-12-08.
+    tool: {
+      slug: "telegram-webhook-checker",
+      label: "Telegram webhook checker",
+      pitch: "Have a bot token and want to see where its webhook points, or why deliveries fail?",
+    },
+    faq: [
+      {
+        question: "How do I see the updates Telegram sends to my bot's webhook?",
+        answer:
+          "Call setWebhook with a webhooks.cc endpoint URL as the url. Telegram then POSTs each update to the endpoint as JSON, and every one is captured with its headers and body. Run whk tunnel <port> --endpoint <slug> to forward the updates on to your bot on localhost.",
+      },
+      {
+        question: "What is the X-Telegram-Bot-Api-Secret-Token header?",
+        answer:
+          "When a webhook is set with a secret_token, Telegram sends that value in the X-Telegram-Bot-Api-Secret-Token header of every webhook request, so your handler can check that a request comes from the webhook you set. The token is 1 to 256 characters, using only A-Z, a-z, 0-9, _ and -. On webhooks.cc, add the same token to the endpoint and each captured update is marked valid or invalid.",
+      },
+      {
+        question: "How do I check why my Telegram webhook is failing?",
+        answer:
+          "Call getWebhookInfo with the bot token. Its pending_update_count says how many updates are waiting, and last_error_date and last_error_message say when and why the last delivery failed. The free Telegram webhook checker at webhooks.cc/tools/telegram-webhook-checker reads them from your browser and explains the error.",
       },
     ],
   },

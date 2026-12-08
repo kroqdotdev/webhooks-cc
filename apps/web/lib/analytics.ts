@@ -5,10 +5,22 @@ import posthog from "posthog-js";
  * All calls are safe to make even if PostHog is not initialized: they no-op.
  */
 
-function capture(event: string, properties?: Record<string, unknown>) {
+function capture(
+  event: string,
+  properties?: Record<string, unknown>,
+  options: { leaving?: boolean } = {}
+) {
   if (typeof window === "undefined") return;
   try {
-    posthog.capture(event, properties);
+    posthog.capture(
+      event,
+      properties,
+      // posthog-js queues events and sends them in batches. A click that
+      // navigates away (a link, a redirect to sign up) can unload the page
+      // before the queue is flushed, and the event is lost: send it at once,
+      // with sendBeacon, which outlives the page. before_send still runs.
+      options.leaving ? { transport: "sendBeacon", send_instantly: true } : undefined
+    );
   } catch {
     // PostHog not initialized: silently ignore
   }
@@ -27,7 +39,8 @@ export function trackSignInStarted(
   /** Where the sign-up started (lib/signup-source.ts); null when unknown. */
   source?: string | null
 ) {
-  capture("sign_in_started", source ? { provider, source } : { provider });
+  // OAuth leaves for the provider at once.
+  capture("sign_in_started", source ? { provider, source } : { provider }, { leaving: true });
 }
 
 // ── Dashboard ───────────────────────────────────────────────────
@@ -154,7 +167,8 @@ export function trackToolNextStepShown(tool: string) {
 
 /** A link in the next step a free tool shows once a webhook URL works. */
 export function trackToolNextStep(tool: string, link: "sign_up" | "docs" | "connect" | "endpoint") {
-  capture("tool_next_step_clicked", { tool, link });
+  // Every one of them leaves the page: a link, or the connect step's redirect.
+  capture("tool_next_step_clicked", { tool, link }, { leaving: true });
 }
 
 /**

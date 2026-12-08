@@ -6,6 +6,7 @@ import { UpdatedDate } from "@/components/content/updated-date";
 import { JsonLd, breadcrumbSchema, faqSchema, webPageSchema, type FAQItem } from "@/lib/schemas";
 import { SITE_URL } from "@/lib/seo";
 import { TOOLS, TOOLS_PATH, toolPath, type ToolPage } from "@/lib/tools/catalog";
+import { signUpHref, toolSignupSource } from "@/lib/signup-source";
 import { Card } from "@/components/ui/card";
 
 /**
@@ -203,27 +204,47 @@ export function TextLink({ href, children }: { href: string; children: ReactNode
   );
 }
 
+type NextStepLink =
+  | { href: string; label: string }
+  /** The sign-up page, with the tool as the account's source (lib/signup-source.ts). */
+  | { signUp: true; label: string };
+
 interface NextStepProps {
+  /** The tool's slug, named as the source of a sign-up from this block. */
+  tool?: string;
   title: string;
   children: ReactNode;
-  links: readonly { href: string; label: string }[];
+  links: readonly NextStepLink[];
 }
 
 /** The closing block: what webhooks.cc itself does for the same job. */
-export function NextStep({ title, children, links }: NextStepProps) {
+export function NextStep({ tool, title, children, links }: NextStepProps) {
+  const className = "font-bold text-primary hover:underline";
+  const arrow = <ArrowRight aria-hidden className="ml-1 inline-block h-4 w-4" />;
   return (
     <Card className="mb-12" render={<section />}>
       <h2 className="mb-2 text-2xl font-bold">{title}</h2>
       <p className="mb-5 max-w-2xl leading-relaxed text-muted-foreground">{children}</p>
       <ul className="flex flex-wrap gap-x-6 gap-y-2 text-sm">
-        {links.map((link) => (
-          <li key={link.href}>
-            <Link href={link.href} className="font-bold text-primary hover:underline">
-              {link.label}
-              <ArrowRight aria-hidden className="ml-1 inline-block h-4 w-4" />
-            </Link>
-          </li>
-        ))}
+        {links.map((link) =>
+          "signUp" in link ? (
+            <li key="sign-up">
+              {/* A plain anchor: a sender page's policy allows its provider's
+                  origin, which the sign-up page should not inherit. */}
+              <a href={signUpHref(tool ? toolSignupSource(tool) : null)} className={className}>
+                {link.label}
+                {arrow}
+              </a>
+            </li>
+          ) : (
+            <li key={link.href}>
+              <Link href={link.href} className={className}>
+                {link.label}
+                {arrow}
+              </Link>
+            </li>
+          )
+        )}
       </ul>
     </Card>
   );
@@ -261,7 +282,14 @@ function OtherTools({ current }: { current: string }) {
         <Link href="/" className="font-bold text-primary hover:underline">
           webhook tester
         </Link>
-        : it gives you a URL that records every request, no account needed.
+        : it gives you a URL that records every request, no account needed. A{" "}
+        <a
+          href={signUpHref(toolSignupSource(current))}
+          className="font-bold text-primary hover:underline"
+        >
+          free account
+        </a>{" "}
+        keeps your endpoints and forwards what they capture.
       </p>
       <ul className="grid gap-4 sm:grid-cols-2">
         {others.map((tool) => (

@@ -96,16 +96,21 @@ describe("webhook provider pages", () => {
 
   it("leaves the tester searches to the free tools, and links to them", () => {
     const withTool = pages.filter((page) => page.seo?.tool);
-    expect(withTool.map((page) => page.slug).sort()).toEqual(["discord", "slack"]);
+    expect(withTool.map((page) => page.slug).sort()).toEqual(["discord", "slack", "telegram"]);
     for (const page of withTool) {
       const seo = page.seo!;
-      // The tool page's title says "Tester"; this page's must not compete for it.
-      expect(getTool(seo.tool!.slug)?.title, page.slug).toMatch(
-        new RegExp(`^${page.label} Webhook Tester`)
-      );
-      expect(`${seo.title} ${seo.h1}`, page.slug).not.toMatch(/tester/i);
-      expect(seo.title, page.slug).toBeTruthy();
-      expect(seo.h1, page.slug).toBeTruthy();
+      // The tool page's title names what it is ("Tester", "Checker"); this
+      // page's must not compete for that word.
+      const title = getTool(seo.tool!.slug)?.title ?? "";
+      const match = new RegExp(`^${page.label} Webhook (Tester|Checker)`).exec(title);
+      expect(match, page.slug).not.toBeNull();
+      const word = new RegExp(match![1], "i");
+      expect(`${seo.title ?? ""} ${seo.h1 ?? ""}`, page.slug).not.toMatch(word);
+      if (match![1] === "Tester") {
+        // The generated title says "Free Tester", so a tester's page brings its own.
+        expect(seo.title, page.slug).toBeTruthy();
+        expect(seo.h1, page.slug).toBeTruthy();
+      }
     }
   });
 
@@ -143,6 +148,7 @@ describe("webhook provider pages", () => {
       "sendgrid",
       "slack",
       "square",
+      "telegram",
     ]);
     for (const page of withSeo) {
       const seo = page.seo!;
@@ -174,6 +180,7 @@ describe("webhook provider pages", () => {
           "2026-12-02T00:00:00.000Z",
           "2026-12-04T00:00:00.000Z",
           "2026-12-07T00:00:00.000Z",
+          "2026-12-08T00:00:00.000Z",
           `${SHARED_COPY_CHANGED}T00:00:00.000Z`,
         ],
         page.slug

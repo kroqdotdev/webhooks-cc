@@ -7,6 +7,7 @@ import {
   parseSlackWebhookUrl,
   slackCurl,
   slackFormBody,
+  slackRetryAfterMs,
 } from "./slack";
 
 // Slack's own placeholder shape: no workspace or webhook has these ids.
@@ -118,6 +119,10 @@ describe("explainSlackAnswer", () => {
   it("explains a rate limit, a server error and an answer it does not know", () => {
     const explain = (status: number, body: string) => explainSlackAnswer({ status, body });
     expect(explain(429, "").detail).toMatch(/one message a second/);
+    expect(explain(429, "").detail).toContain("Wait a few seconds");
+    expect(explainSlackAnswer({ status: 429, body: "" }, { holdMs: 30_000 }).detail).toContain(
+      "The tester holds Send for 30 seconds"
+    );
     expect(explain(503, "<html>down</html>").title).toBe("Slack had a problem (503)");
     expect(explain(400, "something_new")).toEqual({
       outcome: "failed",
@@ -132,5 +137,15 @@ describe("explainSlackAnswer", () => {
     const failure = explainSlackFailure();
     expect(failure.outcome).toBe("unreadable");
     expect(failure.detail).toMatch(/may still have been posted/);
+  });
+});
+
+describe("slackRetryAfterMs", () => {
+  it("reads Slack's Retry-After when the page can see it", () => {
+    expect(slackRetryAfterMs("30")).toBe(30_000);
+    expect(slackRetryAfterMs("1.5")).toBe(1500);
+    expect(slackRetryAfterMs(null)).toBeNull();
+    expect(slackRetryAfterMs("later")).toBeNull();
+    expect(slackRetryAfterMs("-2")).toBeNull();
   });
 });

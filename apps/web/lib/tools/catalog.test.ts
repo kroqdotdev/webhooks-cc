@@ -53,6 +53,16 @@ describe("toolConnectSources", () => {
     expect(toolConnectSources("/tools/discord-webhook-tester")).toEqual(["https://discord.com"]);
     expect(toolConnectSources("/tools/discord-webhook-tester/")).toEqual(["https://discord.com"]);
     expect(toolConnectSources("/tools/slack-webhook-tester")).toEqual(["https://hooks.slack.com"]);
+    expect(toolConnectSources("/tools/telegram-webhook-checker")).toEqual([
+      "https://api.telegram.org",
+    ]);
+    expect(toolConnectSources("/tools/google-chat-webhook-tester")).toEqual([
+      "https://chat.googleapis.com",
+    ]);
+    expect(toolConnectSources("/tools/microsoft-teams-webhook-tester")).toEqual([
+      "https://*.logic.azure.com",
+      "https://*.environment.api.powerplatform.com",
+    ]);
   });
 
   it("adds nothing anywhere else", () => {

@@ -72,12 +72,17 @@ const FAQ: FAQItem[] = [
   {
     question: "What does 429 mean on a Discord webhook?",
     answer:
-      "You are being rate limited: the webhook has been used faster than Discord allows. The JSON answer carries retry_after, the number of seconds to wait before the next request, and the response headers X-RateLimit-Remaining and X-RateLimit-Reset-After say how many requests are left and when the limit resets. Wait that long and send again. Clients that keep sending into 401, 403 or 429 answers can be blocked for a while: Discord counts 10,000 such requests in 10 minutes as the limit.",
+      "You are being rate limited: the webhook has been used faster than Discord allows. The JSON answer carries retry_after, the number of seconds to wait before the next request, and the response headers X-RateLimit-Remaining and X-RateLimit-Reset-After say how many requests are left and when the limit resets. Wait that long and send again; the tester holds its Send button for as long as Discord asks. Clients that keep sending into 401, 403 or 429 answers can be blocked for a while: Discord counts 10,000 such requests in 10 minutes as the limit.",
   },
   {
     question: "Is it safe to paste my Discord webhook URL here?",
     answer:
-      "The URL is a credential: anyone who has it can post to the channel. This page sends it to discord.com from your browser and nowhere else. There is no webhooks.cc server behind the tool, the page does not store what you type, and its analytics never record the fields. You can confirm this in your browser's network tab, which shows one request, to discord.com. If a webhook URL has leaked, delete the webhook in Discord and create a new one.",
+      "The URL is a credential: anyone who has it can post to the channel. A test sends it to discord.com from your browser and nowhere else. There is no webhooks.cc server behind the tool, the page does not store what you type, and its analytics never record the fields. You can confirm this in your browser's network tab, which shows one request, to discord.com. The URL reaches webhooks.cc only if, after a test, you choose Post my webhooks here: it is then saved on an endpoint in your own account, which posts to the channel. If a webhook URL has leaked, delete the webhook in Discord and create a new one.",
+  },
+  {
+    question: "Can webhooks.cc post my webhooks and emails to a Discord channel?",
+    answer:
+      "Yes. After a test that works, choose Post my webhooks here. With a free account, webhooks.cc makes an endpoint with its own URL and email address and saves your Discord webhook URL on it; every webhook or email the endpoint receives, such as a Stripe payment, a GitHub push or a form, is then posted to the channel as a message. You can pick which ones with conditions, write the message yourself, or remove the channel under the endpoint's settings.",
   },
   {
     question: "How do I see what my own app sends to a Discord webhook?",
@@ -93,16 +98,18 @@ export default function DiscordWebhookTesterPage() {
       heading="Discord webhook tester"
       lead="Paste a webhook URL, write a message, and send it. The request goes from your browser straight to Discord, and the answer is explained in plain words."
       tool={<DiscordWebhookTester />}
-      privacy="A webhook URL is a credential. This tool sends it to discord.com and nowhere else: nothing you type reaches webhooks.cc, and nothing is stored."
+      privacy="A webhook URL is a credential. A test sends it to discord.com and nowhere else, and nothing is stored. It reaches webhooks.cc only if you choose to post your webhooks to this channel, which saves it on your own endpoint."
       faq={FAQ}
       faqHeading="Discord webhook questions"
       footer={
         <NextStep
+          tool={page.slug}
           title="See what your app sends before Discord does"
           links={[
             { href: "/webhooks/discord", label: "Capture Discord webhooks" },
             { href: "/docs/cli/tunnel", label: "Forward to localhost with whk tunnel" },
             { href: "/", label: "Get a free endpoint" },
+            { signUp: true, label: "Create a free account" },
           ]}
         >
           This tester posts a message you write. To test the messages your code writes, point it at

@@ -13,25 +13,30 @@ import { requireTool, toolPath } from "@/lib/tools/catalog";
 
 const page = requireTool("slack-webhook-tester");
 
-// This page owns "slack webhook tester": someone with an incoming webhook URL
-// who wants to see a message post. /webhooks/slack is about the events Slack
-// sends to an app, and its title does not say "tester".
+// This page owns "slack webhook tester", "test slack webhook" and "slack
+// incoming webhook test": someone with an incoming webhook URL who wants to
+// see a message post. /webhooks/slack is about the events Slack sends to an
+// app, and its title does not say "tester" (lib/webhook-provider-pages.ts).
 export const metadata = createPageMetadata({
   title: page.title,
   description: page.description,
   path: toolPath(page.slug),
   keywords: [
     "slack webhook tester",
+    "test slack webhook",
     "slack webhook test",
+    "slack incoming webhook test",
     "test slack incoming webhook",
     "slack incoming webhook tester",
+    "slack webhook test online",
     "slack webhook invalid_payload",
     "slack webhook no_service",
     "slack webhook cors",
   ],
 });
 
-// Facts below are from Slack's documentation, read 2026-11-12.
+// Facts below are from Slack's documentation, read 2026-11-12; no new facts
+// were added with the 2026-12-08 copy changes.
 const DOCS = {
   sending: {
     label: "Slack: Sending messages using incoming webhooks",
@@ -58,6 +63,11 @@ const FAQ: FAQItem[] = [
       'Paste the webhook URL into the tester above, write a message and press Send message. Slack answers 200 with the text "ok" when the message was posted to the channel the webhook was made for, and an error word such as invalid_payload or no_service when it was not. From a terminal the same test is one POST request with a JSON body and a Content-type: application/json header; the tester shows that curl command after each send.',
   },
   {
+    question: "How do I test a Slack webhook without writing code?",
+    answer:
+      'Use this page: paste the incoming webhook URL, keep or change the test message, and press Send message. Nothing needs installing, and the request goes from your browser to Slack. A message in the channel and Slack\'s answer "ok" mean the webhook works.',
+  },
+  {
     question: "Why can my own web page not post to a Slack webhook (a CORS error)?",
     answer:
       "Slack documents the request as JSON with a Content-type: application/json header. Before a browser sends that header to another site, it asks the site for permission with a preflight request, and hooks.slack.com does not grant it, so the browser never sends the message and reports a CORS error. The usual answer is to post from your server, which also keeps the webhook URL out of the page's source where any visitor could read it. A request with a form body needs no preflight, which is how this tester sends from your browser: the same JSON in a form field named payload, which Slack accepts although its current documentation shows only the JSON request.",
@@ -80,7 +90,12 @@ const FAQ: FAQItem[] = [
   {
     question: "Is it safe to paste my Slack webhook URL here?",
     answer:
-      "The URL contains a secret: anyone who has it can post to the channel. This page sends it to hooks.slack.com from your browser and nowhere else. There is no webhooks.cc server behind the tool, the page does not store what you type, and its analytics never record the fields. Your browser's network tab shows the one request, to hooks.slack.com.",
+      "The URL contains a secret: anyone who has it can post to the channel. A test sends it to hooks.slack.com from your browser and nowhere else. There is no webhooks.cc server behind the tool, the page does not store what you type, and its analytics never record the fields. Your browser's network tab shows the one request, to hooks.slack.com. The URL reaches webhooks.cc only if, after a test, you choose Post my webhooks here: it is then saved on an endpoint in your own account, which posts to the channel.",
+  },
+  {
+    question: "Can webhooks.cc post my webhooks and emails to a Slack channel?",
+    answer:
+      "Yes. After a test that works, choose Post my webhooks here. With a free account, webhooks.cc makes an endpoint with its own URL and email address and saves your incoming webhook URL on it; every webhook or email the endpoint receives, such as a Stripe payment, a GitHub push or a form, is then posted to the channel as a message. You can pick which ones with conditions, write the message yourself, or remove the channel under the endpoint's settings.",
   },
   {
     question: "How do I test the events Slack sends to my app?",
@@ -93,19 +108,21 @@ export default function SlackWebhookTesterPage() {
   return (
     <ToolPageFrame
       page={page}
-      heading="Slack webhook tester"
-      lead="Paste an incoming webhook URL, write a message or Block Kit JSON, and send it. The request goes from your browser straight to Slack, and the answer is explained in plain words."
+      heading="Slack incoming webhook tester"
+      lead="Test a Slack webhook in your browser: paste the incoming webhook URL, send a test message or Block Kit JSON, and see what Slack answered, explained in plain words."
       tool={<SlackWebhookTester />}
-      privacy="A webhook URL contains a secret. This tool sends it to hooks.slack.com and nowhere else: nothing you type reaches webhooks.cc, and nothing is stored."
+      privacy="A webhook URL contains a secret. A test sends it to hooks.slack.com and nowhere else, and nothing is stored. It reaches webhooks.cc only if you choose to post your webhooks to this channel, which saves it on your own endpoint."
       faq={FAQ}
       faqHeading="Slack webhook questions"
       footer={
         <NextStep
+          tool={page.slug}
           title="Testing what Slack sends to you"
           links={[
             { href: "/webhooks/slack", label: "Capture Slack webhooks" },
             { href: "/docs/cli/tunnel", label: "Forward to localhost with whk tunnel" },
             { href: "/", label: "Get a free endpoint" },
+            { signUp: true, label: "Create a free account" },
           ]}
         >
           An incoming webhook posts into Slack. Events, slash commands and button presses come out
@@ -212,7 +229,8 @@ export default function SlackWebhookTesterPage() {
         <p>
           An incoming webhook takes about <strong>one message a second</strong>, with short bursts
           allowed. Past that Slack answers <code>429 Too Many Requests</code> with a{" "}
-          <code>Retry-After</code> header giving the seconds to wait.
+          <code>Retry-After</code> header giving the seconds to wait. The tester then holds its Send
+          button for that long, or for 30 seconds when the browser cannot read the header.
         </p>
       </ToolSection>
 

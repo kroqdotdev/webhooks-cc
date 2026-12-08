@@ -10,6 +10,7 @@ describe("isChatWebhookUrl", () => {
     expect(isChatWebhookUrl("discord", "https://discordapp.com/api/v10/webhooks/1/x")).toBe(true);
     expect(isChatWebhookUrl("discord", "https://canary.discord.com/api/webhooks/1/x")).toBe(true);
     expect(isChatWebhookUrl("slack", SLACK)).toBe(true);
+    expect(isChatWebhookUrl("discord", `${DISCORD}?thread_id=123456789012345678`)).toBe(true);
   });
 
   it("refuses anything else", () => {
@@ -20,6 +21,7 @@ describe("isChatWebhookUrl", () => {
       false
     );
     expect(isChatWebhookUrl("discord", `${DISCORD}?wait=true`)).toBe(false);
+    expect(isChatWebhookUrl("discord", `${DISCORD}?thread_id=1&wait=true`)).toBe(false);
   });
 });
 

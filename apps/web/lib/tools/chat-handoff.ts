@@ -27,8 +27,9 @@ const KEY = "webhooks_chat_handoff";
 export const CHAT_HANDOFF_TTL_MS = 60 * 60 * 1000;
 export const CONNECT_CHAT_PATH = "/connect/chat";
 
+// A forum or thread post keeps its `thread_id`, which forwarding sends on with the URL.
 const DISCORD_URL =
-  /^https:\/\/(?:(?:canary|ptb)\.)?(?:discord\.com|discordapp\.com)\/api(?:\/v\d+)?\/webhooks\/\d+\/[\w-]+\/?$/;
+  /^https:\/\/(?:(?:canary|ptb)\.)?(?:discord\.com|discordapp\.com)\/api(?:\/v\d+)?\/webhooks\/\d+\/[\w-]+\/?(?:\?thread_id=\d{15,22})?$/;
 const SLACK_URL = /^https:\/\/hooks\.slack\.com\/(?:services|triggers|workflows)\/[\w/-]+$/;
 
 /** Whether the URL is a webhook of the provider it claims to be. */

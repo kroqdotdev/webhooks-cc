@@ -43,19 +43,19 @@ export const TOOLS: readonly ToolPage[] = [
       "Post a message or an embed to a Discord webhook URL, or check that the URL still works without posting anything.",
     ogSubtitle: "Send a test message, read Discord's answer",
     connectSources: ["https://discord.com"],
-    updated: "2026-12-04",
+    updated: "2026-12-08",
   },
   {
     slug: "slack-webhook-tester",
     name: "Slack webhook tester",
-    title: "Slack Webhook Tester: Send a Test Message",
+    title: "Slack Webhook Tester: Test an Incoming Webhook Online",
     description:
-      "Send a message or Block Kit JSON to a Slack incoming webhook from your browser, and read Slack's answer explained, from invalid_payload to channel_not_found.",
+      "Test a Slack incoming webhook URL online: send a test message or Block Kit JSON from your browser and see Slack's answer explained, from invalid_payload to no_service.",
     summary:
-      "Post text or Block Kit JSON to a Slack incoming webhook and read what Slack answers, with the matching curl command.",
-    ogSubtitle: "Send a test message, read Slack's answer",
+      "Test a Slack incoming webhook: post a message or Block Kit JSON and read what Slack answers, with the matching curl command.",
+    ogSubtitle: "Test an incoming webhook, read Slack's answer",
     connectSources: ["https://hooks.slack.com"],
-    updated: "2026-11-12",
+    updated: "2026-12-08",
   },
   {
     slug: "webhook-signature-checker",
@@ -72,9 +72,9 @@ export const TOOLS: readonly ToolPage[] = [
   {
     slug: "telegram-webhook-checker",
     name: "Telegram webhook checker",
-    title: "Telegram Bot Webhook Checker: getWebhookInfo Online",
+    title: "Telegram Webhook Checker: getWebhookInfo & setWebhook Online",
     description:
-      "Check a Telegram bot's webhook from your browser: the URL Telegram posts to, pending updates and the last delivery error, then set or delete the webhook.",
+      "Check a Telegram bot's webhook with getWebhookInfo from your browser: its URL, pending updates and the last error explained. Set or delete it, with a secret token generator.",
     summary:
       "See where a Telegram bot's updates go and why they fail, then set or delete its webhook with a secret token.",
     ogSubtitle: "getWebhookInfo, setWebhook and deleteWebhook",
@@ -96,12 +96,12 @@ export const TOOLS: readonly ToolPage[] = [
   {
     slug: "google-chat-webhook-tester",
     name: "Google Chat webhook tester",
-    title: "Google Chat Webhook Tester: Send a Test Message",
+    title: "Google Chat Webhook Tester: Send a Message or Card",
     description:
-      "Send a text message or a card to a Google Chat incoming webhook from your browser, start or reply in a thread, and read Google's answer explained.",
+      "Test a Google Chat webhook from your browser: send a message or a card, start or reply in a thread with threadKey, and read Google's answer explained, from 403 to 429.",
     summary:
-      "Post a message or a card to a Google Chat space through its incoming webhook and read what Google answers.",
-    ogSubtitle: "Send a test message, read Google's answer",
+      "Post a message or a card to a Google Chat space through its incoming webhook, reply in a thread, and read what Google answers.",
+    ogSubtitle: "Send a message or card, read Google's answer",
     connectSources: ["https://chat.googleapis.com"],
     updated: "2026-12-08",
   },
