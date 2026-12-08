@@ -79,7 +79,13 @@ export function parseTelegramToken(input: string): ParsedTelegramToken {
     }
     const match = /^\/bot([^/]+)/.exec(url.pathname);
     if (!match) return refuse("This Bot API URL has no token in it.");
-    text = decodeURIComponent(match[1]);
+    try {
+      text = decodeURIComponent(match[1]);
+    } catch {
+      return refuse(
+        "The token in this URL has a broken % escape. Copy the token again from @BotFather."
+      );
+    }
   } else if (/^bot\d/i.test(text)) {
     text = text.slice(3);
   }
@@ -147,13 +153,46 @@ export function telegramCurl(
   const lines = [params.length > 0 ? `curl -i -G ${url}` : `curl -i ${url}`];
   for (const [key, value] of params) {
     const variable = HIDDEN_PARAMS[key];
-    lines.push(
-      !reveal && variable
-        ? `--data-urlencode "${key}=$${variable}"`
-        : `--data-urlencode ${shellQuote(`${key}=${value}`)}`
-    );
+    if (!reveal && variable) {
+      lines.push(`--data-urlencode "${key}=$${variable}"`);
+    } else if (!reveal && containsToken(value, token)) {
+      // A webhook URL may carry the token as its secret path (Telegram's FAQ
+      // suggests it): name it by the variable here too.
+      lines.push(`--data-urlencode ${withTokenVariable(`${key}=${value}`, token)}`);
+    } else {
+      lines.push(`--data-urlencode ${shellQuote(`${key}=${value}`)}`);
+    }
   }
   return lines.join(" \\\n  ");
+}
+
+/** The spellings of the token a URL may hold: as is, and percent-encoded. */
+function tokenSpellings(token: string): string[] {
+  if (!token) return [];
+  const encoded = encodeURIComponent(token);
+  return encoded === token ? [token] : [token, encoded, encoded.toLowerCase()];
+}
+
+function containsToken(text: string, token: string): boolean {
+  return tokenSpellings(token).some((spelling) => text.includes(spelling));
+}
+
+/**
+ * The text as a double-quoted shell word with every spelling of the token
+ * replaced by $TELEGRAM_BOT_TOKEN, the rest escaped so the shell reads it
+ * as written.
+ */
+function withTokenVariable(text: string, token: string): string {
+  // A marker no URL or parameter holds stands in for the token while the
+  // rest is escaped for double quotes.
+  const MARK = "\u0000";
+  let marked = text;
+  for (const spelling of tokenSpellings(token)) marked = marked.split(spelling).join(MARK);
+  const escaped = marked
+    .split(MARK)
+    .map((part) => part.replace(/[\\"$`]/g, "\\$&"))
+    .join("${TELEGRAM_BOT_TOKEN}");
+  return `"${escaped}"`;
 }
 
 /** The names `telegramCurl` uses for what it hides, for the line above it. */
@@ -230,9 +269,9 @@ export function webhookUrlProblem(input: string): string | null {
 /** The update types in a list typed with commas or spaces, or a JSON array. */
 export function parseAllowedUpdates(
   input: string
-): { ok: true; types: string[] } | { ok: false; problem: string } {
+): { ok: true; types: string[]; explicit: boolean } | { ok: false; problem: string } {
   const text = input.trim();
-  if (!text) return { ok: true, types: [] };
+  if (!text) return { ok: true, types: [], explicit: false };
   let items: string[];
   if (text.startsWith("[")) {
     try {
@@ -257,7 +296,7 @@ export function parseAllowedUpdates(
       problem: `"${bad}" is not an update type name. Names are lower case with underscores, such as message or callback_query.`,
     };
   }
-  return { ok: true, types: [...new Set(items)] };
+  return { ok: true, types: [...new Set(items)], explicit: true };
 }
 
 /** The setWebhook parameters, or what stops them being sent. */
@@ -291,7 +330,9 @@ export function buildSetWebhook(input: SetWebhookInput): BuiltSetWebhook {
 
   const allowed = parseAllowedUpdates(input.allowedUpdates);
   if (!allowed.ok) problems.push(allowed.problem);
-  else if (allowed.types.length > 0) {
+  else if (allowed.types.length > 0 || allowed.explicit) {
+    // An empty list written as [] is sent: Telegram reads it as "back to
+    // the default types", while leaving the field out keeps the last list.
     params.push(["allowed_updates", JSON.stringify(allowed.types)]);
   }
 
@@ -640,6 +681,18 @@ export function explainTelegramFailure(): AnswerExplanation {
     title: "No answer from Telegram",
     detail:
       "The request did not get through: you may be offline, or a browser extension, firewall or network filter is blocking api.telegram.org. Nothing here was sent to webhooks.cc either. The curl command below makes the same request from a terminal.",
+  };
+}
+
+/**
+ * A setWebhook or deleteWebhook whose status arrived but whose answer could
+ * not be read: Telegram may have made the change.
+ */
+export function explainChangeUnread(action: "set" | "delete"): AnswerExplanation {
+  return {
+    outcome: "unreadable",
+    title: "Telegram's answer could not be read",
+    detail: `The request reached Telegram, but its answer was cut off, so the webhook may already be ${action === "set" ? "set" : "deleted"}. Check the webhook before you ${action === "set" ? "set" : "delete"} it again.`,
   };
 }
 

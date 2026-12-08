@@ -8,11 +8,18 @@ import {
   recordSend,
   saveSendLimit,
   waitBeforeSend,
+  type SendLimitState,
 } from "@/lib/tools/send-limit";
 
 export interface SendLimit {
   /** How long until the next send may go, in ms; 0 when it may go now. Ticks down. */
   wait: number;
+  /**
+   * How long a provider's own hold (its 429) has left, in ms: part of `wait`,
+   * and what a check that posts nothing still waits for, since the provider
+   * refuses it too.
+   */
+  held: number;
   /**
    * Call before a send: records it and returns true, or returns false (and
    * counts the hold for analytics) while the page must wait.
@@ -28,11 +35,14 @@ export interface SendLimit {
  * long with `describeWait(wait)`. A check that posts nothing need not take.
  */
 export function useSendLimit(tool: string): SendLimit {
-  const [wait, setWait] = useState(0);
+  const [{ wait, held }, setTimes] = useState({ wait: 0, held: 0 });
+  const show = useCallback((state: SendLimitState, now: number) => {
+    setTimes({ wait: waitBeforeSend(state, now), held: Math.max(0, state.heldUntil - now) });
+  }, []);
 
   const refresh = useCallback(() => {
-    setWait(waitBeforeSend(loadSendLimit(tool), Date.now()));
-  }, [tool]);
+    show(loadSendLimit(tool), Date.now());
+  }, [tool, show]);
 
   useEffect(() => {
     refresh();
@@ -49,26 +59,26 @@ export function useSendLimit(tool: string): SendLimit {
     const state = loadSendLimit(tool);
     const pending = waitBeforeSend(state, now);
     if (pending > 0) {
-      setWait(pending);
+      show(state, now);
       trackToolRateLimited(tool, "ours");
       return false;
     }
     const next = recordSend(state, now);
     saveSendLimit(tool, next);
-    setWait(waitBeforeSend(next, now));
+    show(next, now);
     return true;
-  }, [tool]);
+  }, [tool, show]);
 
   const hold = useCallback(
     (ms: number) => {
       const now = Date.now();
       const next = holdFor(loadSendLimit(tool), now, ms);
       saveSendLimit(tool, next);
-      setWait(waitBeforeSend(next, now));
+      show(next, now);
       trackToolRateLimited(tool, "provider");
     },
-    [tool]
+    [tool, show]
   );
 
-  return { wait, take, hold };
+  return { wait, held, take, hold };
 }

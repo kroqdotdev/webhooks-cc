@@ -126,11 +126,14 @@ describe("requests", () => {
   });
 
   it("reads allowed_updates as a list or as JSON", () => {
-    expect(parseAllowedUpdates("")).toEqual({ ok: true, types: [] });
+    expect(parseAllowedUpdates("")).toEqual({ ok: true, types: [], explicit: false });
     expect(parseAllowedUpdates('["message", "poll"]')).toEqual({
       ok: true,
       types: ["message", "poll"],
+      explicit: true,
     });
+    // An explicit empty list is sent, so Telegram goes back to its default types.
+    expect(parseAllowedUpdates("[]")).toEqual({ ok: true, types: [], explicit: true });
     expect(parseAllowedUpdates("[1]").ok).toBe(false);
     expect(parseAllowedUpdates("[oops").ok).toBe(false);
   });
@@ -156,6 +159,29 @@ describe("requests", () => {
     expect(telegramCurl(TOKEN, "getWebhookInfo", [], false)).toBe(
       'curl -i "https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/getWebhookInfo"'
     );
+  });
+
+  it("names the token by its variable inside a parameter too, as is or encoded", () => {
+    const params = [["url", `https://example.com/$x/${TOKEN}/hook`]] as const;
+    const hidden = telegramCurl(TOKEN, "setWebhook", params, false);
+    expect(hidden).not.toContain(TOKEN);
+    expect(hidden).toContain(
+      '--data-urlencode "url=https://example.com/\\$x/${TELEGRAM_BOT_TOKEN}/hook"'
+    );
+    const encoded = telegramCurl(
+      TOKEN,
+      "setWebhook",
+      [["url", `https://example.com/${encodeURIComponent(TOKEN)}`]],
+      false
+    );
+    expect(encoded).not.toContain(encodeURIComponent(TOKEN));
+    expect(telegramCurl(TOKEN, "setWebhook", params, true)).toContain(TOKEN);
+  });
+
+  it("refuses a token URL with a broken escape instead of throwing", () => {
+    expect(parseTelegramToken("https://api.telegram.org/bot110201543:abc%ZZ/getMe")).toMatchObject({
+      ok: false,
+    });
   });
 });
 

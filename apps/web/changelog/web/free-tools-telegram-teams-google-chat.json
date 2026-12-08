@@ -5,7 +5,7 @@
     "A Microsoft Teams webhook tester for Workflows URLs, with Adaptive Cards and Teams' answer explained",
     "A Google Chat webhook tester with text, cards and threads",
     "The Discord and Slack testers offer an endpoint that posts every captured webhook and email to the channel just tested",
-    "The testers limit how fast they post and wait as long as the provider asks after a 429",
+    "The testers limit how fast they post, and after a 429 they wait as long as the provider asks (up to a day), or a short default when the browser cannot read how long",
     "The Slack tester page answers the searches for testing an incoming webhook"
   ]
 }

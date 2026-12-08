@@ -100,7 +100,7 @@ function Connect({ handoff }: { handoff: ChatHandoff }) {
     inFlight.current = true;
     // Taken now, before anything is made, so a click in another tab finds it
     // gone; put back below when nothing was made.
-    clearChatHandoff();
+    clearChatHandoff(handoff.url);
     setPhase({ kind: "working" });
     // The endpoint as the API returned it, for the page that follows.
     const made: { endpoint?: DashboardEndpoint } = {};
@@ -141,7 +141,7 @@ function Connect({ handoff }: { handoff: ChatHandoff }) {
 
   function cancel() {
     // A refusal: the URL is not kept for later.
-    clearChatHandoff();
+    clearChatHandoff(handoff.url);
     router.push("/dashboard");
   }
 

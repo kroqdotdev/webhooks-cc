@@ -95,6 +95,8 @@ export function readChatHandoff(now = Date.now()): ChatHandoff | null {
  */
 export function restoreChatHandoff(handoff: ChatHandoff): boolean {
   try {
+    // A hand-off saved meanwhile from another tester is the newer one: keep it.
+    if (window.localStorage.getItem(KEY) !== null) return false;
     window.localStorage.setItem(KEY, JSON.stringify(handoff));
     return true;
   } catch {
@@ -102,8 +104,16 @@ export function restoreChatHandoff(handoff: ChatHandoff): boolean {
   }
 }
 
-export function clearChatHandoff(): void {
+/**
+ * Removes the hand-off; given a URL, only when the stored one is for it, so
+ * a page never removes a newer hand-off another tester saved meanwhile.
+ */
+export function clearChatHandoff(url?: string): void {
   try {
+    if (url !== undefined) {
+      const stored = parseChatHandoff(window.localStorage.getItem(KEY), Date.now());
+      if (stored && stored.url !== url) return;
+    }
     window.localStorage.removeItem(KEY);
   } catch {
     // Nothing stored, or storage off.

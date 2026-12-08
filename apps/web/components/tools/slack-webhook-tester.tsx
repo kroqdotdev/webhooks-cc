@@ -11,7 +11,7 @@ import { toolPath } from "@/lib/tools/catalog";
 import { useOwnDocument } from "@/lib/tools/own-document";
 import { useSendLimit } from "@/lib/tools/use-send-limit";
 import { ChatConnectStep } from "@/components/connect/chat-connect-step";
-import { SendWait } from "./send-wait";
+import { SendWait, SendWaitStatus } from "./send-wait";
 import {
   SLACK_RATE_LIMIT_FALLBACK_MS,
   SLACK_TEXT_ADVISED_MAX,
@@ -252,6 +252,7 @@ export function SlackWebhookTester() {
         </p>
       </div>
       {limit.wait > 0 && <SendWait id="slack-send-wait" wait={limit.wait} />}
+      <SendWaitStatus waiting={limit.wait > 0} />
 
       {result && (
         <div className={`${PRIVATE_INPUT} space-y-4 border-t border-border pt-5`}>

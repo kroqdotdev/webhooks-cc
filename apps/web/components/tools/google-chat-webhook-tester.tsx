@@ -31,7 +31,7 @@ import {
 } from "@/lib/tools/google-chat";
 import { useOwnDocument } from "@/lib/tools/own-document";
 import { useSendLimit } from "@/lib/tools/use-send-limit";
-import { SendWait } from "./send-wait";
+import { SendWait, SendWaitStatus } from "./send-wait";
 import {
   CodeSample,
   Field,
@@ -440,6 +440,7 @@ export function GoogleChatWebhookTester() {
         </p>
       </div>
       {waiting && <SendWait id="gchat-send-wait" wait={limit.wait} />}
+      <SendWaitStatus waiting={limit.wait > 0} />
 
       {result && (
         <div className={`${PRIVATE_INPUT} space-y-4 border-t border-border pt-5`}>

@@ -166,9 +166,32 @@ export function parseTeamsWebhookUrl(input: string): ParsedTeamsWebhook {
   return { ok: true, url: url.href, host: kind, warnings };
 }
 
-/** The URL with its signature hidden, for showing on screen. */
+/**
+ * The URL with its signature hidden, for showing on screen: every query
+ * parameter whose name reads as `sig` once decoded (sig=, %73ig=, a repeat),
+ * the rest left as written.
+ */
 export function maskTeamsUrl(url: string): string {
-  return url.replace(/([?&]sig=)[^&#]*/i, "$1[hidden]");
+  const query = url.indexOf("?");
+  if (query === -1) return url;
+  const hash = url.indexOf("#", query);
+  const end = hash === -1 ? url.length : hash;
+  const masked = url
+    .slice(query + 1, end)
+    .split("&")
+    .map((pair) => {
+      const equals = pair.indexOf("=");
+      const name = equals === -1 ? pair : pair.slice(0, equals);
+      let decoded: string;
+      try {
+        decoded = decodeURIComponent(name.replace(/\+/g, " "));
+      } catch {
+        decoded = name;
+      }
+      return decoded.toLowerCase() === "sig" ? `${name}=[hidden]` : pair;
+    })
+    .join("&");
+  return `${url.slice(0, query + 1)}${masked}${url.slice(end)}`;
 }
 
 export type TeamsPayload = Record<string, unknown>;
@@ -385,8 +408,7 @@ export function explainTeamsAnswer(answer: ProviderAnswer): AnswerExplanation {
     return {
       outcome: "failed",
       title: code ? `${code} (400)` : "Bad request (400)",
-      detail:
-        'The workflow refused the body before running it: a trigger that validates its schema answers 400 to a body that does not match. Check the envelope: "type": "message", and "attachments" with "contentType": "application/vnd.microsoft.card.adaptive" and the card in "content". Nothing was posted.',
+      detail: `The workflow answered 400. Most often its trigger refused the body before running, because a trigger that validates its schema answers 400 to a body that does not match: check the envelope, "type": "message", and "attachments" with "contentType": "application/vnd.microsoft.card.adaptive" and the card in "content". A workflow with its own Response action can also answer 400 after earlier steps ran, so look in the channel too, and ${RUN_HISTORY} if a message appeared.`,
     };
   }
 

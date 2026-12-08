@@ -20,6 +20,7 @@ import type { AnswerExplanation } from "@/lib/tools/answer";
 import { toolPath } from "@/lib/tools/catalog";
 import { useOwnDocument } from "@/lib/tools/own-document";
 import { describeWait } from "@/lib/tools/send-limit";
+import { SendWaitStatus } from "./send-wait";
 import {
   TELEGRAM_MAX_CONNECTIONS_DEFAULT,
   TELEGRAM_TOKEN_EXAMPLE,
@@ -31,6 +32,7 @@ import {
   explainCheck,
   explainCheckFailure,
   explainLastError,
+  explainChangeUnread,
   explainTelegramFailure,
   generateSecretToken,
   hideToken,
@@ -98,7 +100,12 @@ interface Pending {
   url: string;
 }
 
-type Answer = { status: number; body: string } | null;
+/**
+ * Telegram's answer, null when the request failed before one arrived, or
+ * `unread` when the status came but the body could not be read (the
+ * request may then have done what it asked).
+ */
+type Answer = { status: number; body: string; unread?: boolean } | null;
 
 /** One GET to the Bot API: no cookies, no referrer, no custom headers (so no preflight). */
 async function callTelegram(
@@ -113,7 +120,11 @@ async function callTelegram(
       referrerPolicy: "no-referrer",
       cache: "no-store",
     });
-    return { status: response.status, body: await response.text() };
+    try {
+      return { status: response.status, body: await response.text() };
+    } catch {
+      return { status: response.status, body: "", unread: true };
+    }
   } catch {
     return null;
   }
@@ -169,6 +180,9 @@ export function TelegramWebhookChecker() {
   }
 
   async function check() {
+    // A check posts nothing, so the page's own limit leaves it alone, but
+    // Telegram's 429 covers every call: wait as long as it asked.
+    if (limit.held > 0) return;
     const bot = readToken();
     setProblems([]);
     if (!bot) return;
@@ -294,8 +308,13 @@ export function TelegramWebhookChecker() {
         info: null,
         at: Date.now(),
       };
-      if (!answer) {
-        setResult({ ...base, explanation: explainTelegramFailure(), answers: [] });
+      if (!answer || answer.unread) {
+        // Telegram may have made the change and only its answer was lost.
+        setResult({
+          ...base,
+          explanation: answer ? explainChangeUnread(request.action) : explainTelegramFailure(),
+          answers: [],
+        });
         trackToolUsed(SLUG, request.action, "unreadable");
         return;
       }
@@ -373,9 +392,20 @@ export function TelegramWebhookChecker() {
             Reads the bot (getMe) and its webhook (getWebhookInfo): where updates go, how many are
             waiting, and the last delivery error. Changes nothing.
           </p>
-          <Button type="submit" disabled={busy !== null}>
-            {busy === "check" ? "Checking" : "Check webhook"}
-          </Button>
+          <div className="flex flex-wrap items-center gap-3">
+            <Button
+              type="submit"
+              disabled={busy !== null || limit.held > 0}
+              aria-describedby={limit.held > 0 ? "telegram-check-wait" : undefined}
+            >
+              {busy === "check" ? "Checking" : "Check webhook"}
+            </Button>
+            {limit.held > 0 && (
+              <p id="telegram-check-wait" className="text-sm text-muted-foreground">
+                Telegram asked to wait {describeWait(limit.held)} before the next call.
+              </p>
+            )}
+          </div>
         </TabsPanel>
 
         <TabsPanel value="set" className="space-y-5">
@@ -506,6 +536,7 @@ export function TelegramWebhookChecker() {
           </div>
         </TabsPanel>
       </Tabs>
+      <SendWaitStatus waiting={limit.wait > 0} />
 
       {problems.length > 0 && (
         <ul role="alert" className={`${PRIVATE_INPUT} space-y-1 text-sm text-destructive-ink`}>

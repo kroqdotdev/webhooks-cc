@@ -357,7 +357,7 @@ export function buildGoogleChatJsonPayload(
   if (thread && thread.key) {
     if ("thread" in payload) {
       problems.push(
-        'The JSON has its own "thread" and a thread key is set below. Keep one of the two, so it is clear which thread is meant.'
+        'The JSON has its own "thread" and a thread key is set below. Remove "thread" from the JSON and keep the key: Google replies in a thread only when the URL carries a reply option, which the key below adds.'
       );
     } else {
       payload.thread = { threadKey: thread.key };

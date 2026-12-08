@@ -10,7 +10,7 @@ import { characterCount, type AnswerExplanation } from "@/lib/tools/answer";
 import { toolPath } from "@/lib/tools/catalog";
 import { useSendLimit } from "@/lib/tools/use-send-limit";
 import { ChatConnectStep } from "@/components/connect/chat-connect-step";
-import { SendWait } from "./send-wait";
+import { SendWait, SendWaitStatus } from "./send-wait";
 import {
   DISCORD_CONTENT_MAX,
   DISCORD_EMBED_DESCRIPTION_MAX,
@@ -481,6 +481,7 @@ export function DiscordWebhookTester() {
         <p className="text-sm text-muted-foreground">Check URL posts nothing to the channel.</p>
       </div>
       {limit.wait > 0 && <SendWait id="discord-send-wait" wait={limit.wait} />}
+      <SendWaitStatus waiting={limit.wait > 0} />
 
       {result && (
         <div className={`${PRIVATE_INPUT} space-y-4 border-t border-border pt-5`}>

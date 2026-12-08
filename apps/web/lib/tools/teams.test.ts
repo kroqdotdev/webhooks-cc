@@ -104,6 +104,10 @@ describe("maskTeamsUrl", () => {
     expect(masked).toContain("&sig=[hidden]");
     expect(masked).toContain("api-version=1");
     expect(maskTeamsUrl("https://x.test/a?b=1")).toBe("https://x.test/a?b=1");
+    // An encoded name and a repeat are hidden too; other parameters stay as written.
+    expect(maskTeamsUrl("https://x.test/a?api-version=1&%73ig=SECRET&sig=TWO&b=%20#f")).toBe(
+      "https://x.test/a?api-version=1&%73ig=[hidden]&sig=[hidden]&b=%20#f"
+    );
   });
 });
 

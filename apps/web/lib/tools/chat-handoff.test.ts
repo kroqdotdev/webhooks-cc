@@ -91,4 +91,20 @@ describe("hand-off storage", () => {
     expect(readChatHandoff(2_000)).toEqual(taken);
     expect(readChatHandoff(1_000 + 60 * 60 * 1000 + 1)).toBeNull();
   });
+
+  it("never removes or overwrites a newer hand-off from another tester", () => {
+    stubStorage();
+    const now = Date.now();
+    saveChatHandoff({ provider: "slack", url: SLACK, tool: "t" }, now);
+    const taken = readChatHandoff(now)!;
+    // Another tab saves a Discord hand-off meanwhile.
+    clearChatHandoff();
+    saveChatHandoff({ provider: "discord", url: DISCORD, tool: "t" }, now);
+    clearChatHandoff(SLACK);
+    expect(readChatHandoff(now)?.url).toBe(DISCORD);
+    expect(restoreChatHandoff(taken)).toBe(false);
+    expect(readChatHandoff(now)?.url).toBe(DISCORD);
+    clearChatHandoff(DISCORD);
+    expect(readChatHandoff(now)).toBeNull();
+  });
 });

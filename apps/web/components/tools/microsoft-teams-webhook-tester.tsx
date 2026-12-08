@@ -26,7 +26,7 @@ import {
   type TeamsPayload,
 } from "@/lib/tools/teams";
 import { useSendLimit } from "@/lib/tools/use-send-limit";
-import { SendWait } from "./send-wait";
+import { SendWait, SendWaitStatus } from "./send-wait";
 import { cn } from "@/lib/utils";
 import {
   CodeSample,
@@ -143,6 +143,12 @@ export function MicrosoftTeamsWebhookTester() {
     [mode, json]
   );
   const jsonNotes = jsonBuilt?.ok ? jsonBuilt.warnings : [];
+  // The card's own warnings (its size), shown as it is written.
+  const cardBuilt = useMemo(
+    () => (mode === "card" ? buildTeamsCardPayload({ title, text }) : null),
+    [mode, title, text]
+  );
+  const cardNotes = cardBuilt?.ok ? cardBuilt.warnings : [];
   const bareCard = useMemo(() => {
     if (!jsonBuilt?.ok || jsonBuilt.payload.type !== "AdaptiveCard") return null;
     return jsonBuilt.payload;
@@ -293,6 +299,7 @@ export function MicrosoftTeamsWebhookTester() {
               spellCheck
             />
           </Field>
+          <Notes notes={cardNotes} />
         </TabsPanel>
         <TabsPanel value="json" className="space-y-3">
           <Field
@@ -346,6 +353,7 @@ export function MicrosoftTeamsWebhookTester() {
         )}
       </div>
       {waiting && <SendWait id="teams-send-wait" wait={limit.wait} />}
+      <SendWaitStatus waiting={limit.wait > 0} />
 
       {result && (
         <div className={`${PRIVATE_INPUT} space-y-4 border-t border-border pt-5`}>
