@@ -13,7 +13,7 @@ import {
 import { hashPassword, passwordProblem, runPasswordVersion } from "@/lib/tunnels/password-hash";
 import { gateOf } from "@/lib/tunnels/passwords";
 import { tunnelPlanOf, type TunnelPlan } from "@/lib/tunnels/plan";
-import { openShare, runName, someoneElseSharing, stoppedRun } from "@/lib/tunnels/shares";
+import { hadRun, openShare, runName, someoneElseSharing, stoppedRun } from "@/lib/tunnels/shares";
 import { tellFor } from "@/lib/tunnels/stops";
 import { overMessage, usageOf } from "@/lib/tunnels/usage";
 import { parseJsonBodyWith } from "@/lib/request-validation";
@@ -29,9 +29,18 @@ import { z } from "zod";
  */
 /**
  * Who opens a share through the edge: always `whk` (the SDKs and MCP server
- * run it too), so the audit row names the CLI rather than the edge.
+ * run it too), so the audit row names the CLI rather than the edge. The edge
+ * passes on the CLI's own User-Agent, which carries its version; an edge
+ * from before it did, or anything else, is named as this.
  */
 const EDGE_CLIENT_AGENT = "whk-cli/edge";
+
+function cliAgent(raw: unknown): string {
+  if (typeof raw !== "string" || !/^whk-cli\/[0-9A-Za-z.+-]{1,32}$/.test(raw)) {
+    return EDGE_CLIENT_AGENT;
+  }
+  return raw;
+}
 
 const openBody = z.object({
   apiKey: z.unknown().optional(),
@@ -42,6 +51,7 @@ const openBody = z.object({
   password: z.unknown().optional(),
   kind: z.unknown().optional(),
   endpoint: z.unknown().optional(),
+  userAgent: z.unknown().optional(),
 });
 
 export async function POST(request: Request) {
@@ -70,6 +80,32 @@ export async function POST(request: Request) {
   const plan = await tunnelPlanOf(userId);
   if (!plan) return Response.json({ error: "That account is gone." }, { status: 401 });
 
+  const kind = body.kind === "live" ? "live" : "share";
+  // A run reconnecting after its tunnel fell is not a new share: only the
+  // first open of a run (and its refusals) goes in the audit trail. The
+  // lookup is for the audit alone, so a failed one never fails the open: it
+  // counts as a first open, at worst one audit row too many.
+  const reconnect = instance ? await hadRun(userId, instance).catch(() => false) : false;
+  const via = account.agentRegistrationId ? ("agent_token" as const) : ("api_key" as const);
+  const userAgent = cliAgent(body.userAgent);
+  /**
+   * Records a share or live session that opened, or one refused with a 403:
+   * how often people share, and how often something stops them. `refusal`
+   * says what did; only `name_refused` (a blocked or drawn-looking name) is
+   * not a plan's limit. Never the name, which can identify a customer.
+   */
+  const auditOpen = async (status: number, metadata: Record<string, unknown>, shareId?: string) => {
+    if (reconnect || (status >= 300 && status !== 403)) return;
+    await auditUserAction(request, userId, {
+      action: "tunnel.share_started",
+      status,
+      targetId: shareId ?? null,
+      metadata: { kind, plan: plan.key, ...metadata },
+      via,
+      userAgent,
+    });
+  };
+
   const common = {
     userId,
     plan,
@@ -80,20 +116,25 @@ export async function POST(request: Request) {
     clientAddress: typeof body.address === "string" ? body.address.slice(0, 64) : null,
   };
 
-  if (body.kind === "live") return openLive(common, body.endpoint);
+  if (body.kind === "live") return openLive(common, body.endpoint, auditOpen);
   if (body.kind !== undefined && body.kind !== "share")
     return Response.json({ error: "Unknown kind." }, { status: 400 });
 
   // Past the plan's data for the month, previews are paused.
   const month = await usageOf(plan, userId);
-  if (month.over) return Response.json({ error: overMessage(month) }, { status: 403 });
+  if (month.over) {
+    await auditOpen(403, { refusal: "data_limit" });
+    return Response.json({ error: overMessage(month) }, { status: 403 });
+  }
 
   const password = typeof body.password === "string" && body.password ? body.password : null;
-  if (password && !plan.limits.sharePasswords)
+  if (password && !plan.limits.sharePasswords) {
+    await auditOpen(403, { refusal: "password_plan" });
     return Response.json(
       { error: "Passwords on links come with Pro and Business." },
       { status: 403 }
     );
+  }
   if (password) {
     const problem = passwordProblem(password);
     if (problem) return Response.json({ error: `Password: ${problem}` }, { status: 400 });
@@ -108,7 +149,16 @@ export async function POST(request: Request) {
   const named = kept
     ? { name: kept, reserved: false }
     : await nameForShare(userId, plan, requested);
-  if ("error" in named) return Response.json({ error: named.error }, { status: named.status });
+  if ("error" in named) {
+    // `name_limit` only for a plan's or a team's limit on names; a blocked or
+    // drawn-looking name is `name_refused` (and a taken one, a 409, is never
+    // audited).
+    await auditOpen(named.status, {
+      refusal: named.planLimit ? "name_limit" : "name_refused",
+      named: true,
+    });
+    return Response.json({ error: named.error }, { status: named.status });
+  }
   // A name `whk share --name` reserved just now is kept only if the share
   // opens: a refused share must not use up one of the plan's names.
   const refuse = async (error: string, status: number) => {
@@ -144,7 +194,15 @@ export async function POST(request: Request) {
   // A random name drawn by two runs at once: draw again.
   if ("taken" in opened.result && !requested) opened = await open(await randomName(free));
   const { result, name, runPassword } = opened;
-  if ("error" in result) return refuse(result.error, result.status);
+  if ("error" in result) {
+    await auditOpen(result.status, { refusal: "slots", named: requested !== null });
+    return refuse(result.error, result.status);
+  }
+  await auditOpen(
+    201,
+    { named: requested !== null, password: password !== null, notice: plan.notice },
+    result.shareId
+  );
 
   // `whk share --name` kept a new name like the reserve route does: audit it
   // the same way, as the user's key and the CLI (this request is the edge's).
@@ -154,8 +212,8 @@ export async function POST(request: Request) {
       status: 201,
       targetId: named.name,
       metadata: { source: "share" },
-      via: account.agentRegistrationId ? "agent_token" : "api_key",
-      userAgent: EDGE_CLIENT_AGENT,
+      via,
+      userAgent,
     });
 
   const gate = await gateOf({
@@ -210,7 +268,8 @@ async function openLive(
     instance: string | null;
     clientAddress: string | null;
   },
-  endpoint: unknown
+  endpoint: unknown,
+  auditOpen: (status: number, metadata: Record<string, unknown>, shareId?: string) => Promise<void>
 ): Promise<Response> {
   if (typeof endpoint !== "string" || !/^[a-zA-Z0-9_-]{1,50}$/.test(endpoint))
     return Response.json({ error: "Name the endpoint to relay." }, { status: 400 });
@@ -235,8 +294,10 @@ async function openLive(
     const status = "taken" in result ? 409 : result.status;
     const message =
       "taken" in result ? "Someone else is relaying this endpoint right now." : result.error;
+    await auditOpen(status, { refusal: "slots" });
     return Response.json({ error: message }, { status });
   }
+  await auditOpen(201, {}, result.shareId);
   return Response.json({
     shareId: result.shareId,
     userId: common.userId,

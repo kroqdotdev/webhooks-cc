@@ -148,6 +148,19 @@ export async function runName(userId: string, instance: string): Promise<string 
   return data?.name ?? null;
 }
 
+/** Whether the account opened a run under this run id before: a reconnect. */
+export async function hadRun(userId: string, instance: string): Promise<boolean> {
+  const { data, error } = await createAdminClient()
+    .from("tunnel_shares")
+    .select("id")
+    .eq("user_id", userId)
+    .eq("instance", instance)
+    .limit(1)
+    .maybeSingle();
+  if (error) throw error;
+  return data !== null;
+}
+
 /** Why a run was ended for good, if it was. */
 export async function stoppedRun(userId: string, instance: string): Promise<string | null> {
   const { data, error } = await createAdminClient()

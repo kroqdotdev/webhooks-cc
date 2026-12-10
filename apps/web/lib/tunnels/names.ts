@@ -203,7 +203,14 @@ export async function randomNameFree(
   return !open || open.user_id === userId;
 }
 
-export type NameStanding = { name: string; yours: boolean } | { error: string; status: number };
+/**
+ * A refused name. `planLimit` marks the refusals a plan or a team's seats
+ * caused (the analytics count how often a limit stops a share), as against a
+ * blocked, drawn, taken or lapsed name.
+ */
+export type NameRefusal = { error: string; status: number; planLimit?: true };
+
+export type NameStanding = { name: string; yours: boolean } | NameRefusal;
 
 /**
  * Whether the account may keep a name, without keeping it: `yours` when it
@@ -219,7 +226,8 @@ export async function nameStanding(
   const shape = nameShapeProblem(name);
   if (shape) return { error: shape, status: 400 };
   if (await isBlocked(name)) return { error: UNAVAILABLE, status: 403 };
-  if (plan.limits.reservedNames === 0) return { error: namesUpsell(plan), status: 403 };
+  if (plan.limits.reservedNames === 0)
+    return { error: namesUpsell(plan), status: 403, planLimit: true };
   const { data: held, error } = await createAdminClient()
     .from("tunnel_names")
     .select("user_id, team_id")
@@ -231,7 +239,7 @@ export async function nameStanding(
     if (held.team_id !== null) {
       if (plan.activeTeamIds.includes(held.team_id)) {
         if (!(await coveredTeamNames(held.team_id)).has(name))
-          return { error: PAST_TEAM_COUNT, status: 403 };
+          return { error: PAST_TEAM_COUNT, status: 403, planLimit: true };
         return { name, yours: true };
       }
       if (plan.teamIds.includes(held.team_id)) return { error: LAPSED_TEAM_NAME, status: 403 };
@@ -240,7 +248,7 @@ export async function nameStanding(
     if (held.user_id !== userId) return { error: "That name is taken.", status: 409 };
     // One's own name, while the plan covers it.
     if (!(await coveredOwnNames(userId, plan.limits.reservedNames)).has(name))
-      return { error: pastCountMessage(plan), status: 403 };
+      return { error: pastCountMessage(plan), status: 403, planLimit: true };
     return { name, yours: true };
   }
   // Random names are drawn for previews and handed back on reconnects; one
@@ -259,9 +267,10 @@ const TEAM_FULL = {
   error:
     "That team keeps as many names as its seats cover. Release a team name with whk names release <name>, or add seats, first.",
   status: 403,
+  planLimit: true,
 } as const;
 
-export type ReserveResult = { name: string; reserved: boolean } | { error: string; status: number };
+export type ReserveResult = { name: string; reserved: boolean } | NameRefusal;
 
 /**
  * Keeps a name for the account the first time it asks, when nameStanding
@@ -300,6 +309,7 @@ export async function reserveName(
     return {
       error: `You have ${plan.limits.reservedNames} reserved ${plan.limits.reservedNames === 1 ? "name" : "names"}, the most on ${plan.label}. Release one with whk names release <name> first.`,
       status: 403,
+      planLimit: true,
     };
   if (data === "team_limit") return TEAM_FULL;
   if (data === "taken") return { error: "That name is taken.", status: 409 };
@@ -364,7 +374,7 @@ export async function nameForShare(
   userId: string,
   plan: TunnelPlan,
   requested: string | null
-): Promise<{ name: string; reserved: boolean } | { error: string; status: number }> {
+): Promise<ReserveResult> {
   if (!requested) return { name: await randomName(plan.key === "free"), reserved: false };
   return reserveName(userId, plan, requested);
 }
@@ -468,8 +478,6 @@ export async function namesView(userId: string, plan: TunnelPlan): Promise<Names
 /** What an account is told about a name it neither keeps nor shares a team with. */
 export const NAME_NOT_FOUND =
   "No name like that is yours or your team's. List them with whk names ls.";
-
-export type NameRefusal = { error: string; status: number };
 
 /**
  * Who may release a name or change its password: its keeper for an own name;

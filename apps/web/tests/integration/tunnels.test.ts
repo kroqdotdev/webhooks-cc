@@ -1574,6 +1574,63 @@ describe("pre-merge: sync input, refused shares and audit rows", () => {
     expect(data?.[0].metadata).not.toHaveProperty("via");
     await edge("close", { shareId: opened.body.shareId, reason: "closed" });
   });
+
+  it("audits a run's first open with the CLI's version, and a plan limit's refusal, never a reconnect", async () => {
+    const free = await createUser();
+    const instance = `run-${Math.random().toString(36).slice(2)}`;
+    const opened = await open(free.key, { instance, userAgent: "whk-cli/1.11.0" });
+    expect(opened.status).toBe(200);
+    // The tunnel fell and the CLI came back under the same run id.
+    const again = await open(free.key, { instance, userAgent: "whk-cli/1.11.0" });
+    expect(again.status).toBe(200);
+    // A password is a paid feature: a refusal worth counting.
+    const refused = await open(free.key, { password: "a long run password", userAgent: "curl/8" });
+    expect(refused.status).toBe(403);
+
+    const { data } = await admin
+      .from("audit_events")
+      .select("outcome, via, user_agent, target_id, metadata")
+      .eq("action", "tunnel.share_started")
+      .eq("actor_user_id", free.id)
+      .order("occurred_at");
+    expect(data).toHaveLength(2);
+    expect(data?.[0]).toMatchObject({
+      outcome: "ok",
+      via: "api_key",
+      user_agent: "whk-cli/1.11.0",
+      target_id: opened.body.shareId,
+    });
+    expect(data?.[0].metadata).toMatchObject({
+      kind: "share",
+      plan: "free",
+      named: false,
+      password: false,
+    });
+    // Nothing that is not the CLI's own User-Agent is kept.
+    expect(data?.[1]).toMatchObject({ outcome: "refused", user_agent: "whk-cli/edge" });
+    expect(data?.[1].metadata).toMatchObject({ refusal: "password_plan" });
+    await edge("close", { shareId: again.body.shareId, reason: "closed" });
+  });
+
+  it("tells a plan's limit on names apart from a name refused for what it is", async () => {
+    // Free keeps no names: a plan limit.
+    const free = await createUser();
+    expect((await open(free.key, { name: "acme-preview" })).status).toBe(403);
+    // A name shaped like a drawn one is refused on any plan: not a limit.
+    const pro = await createUser({ plan: "pro", request_limit: 100_000 });
+    expect((await open(pro.key, { name: "amber-badger-0042" })).status).toBe(403);
+
+    const refusals = async (userId: string) => {
+      const { data } = await admin
+        .from("audit_events")
+        .select("outcome, metadata")
+        .eq("action", "tunnel.share_started")
+        .eq("actor_user_id", userId);
+      return data?.map((row) => [row.outcome, (row.metadata as { refusal?: string }).refusal]);
+    };
+    expect(await refusals(free.id)).toEqual([["refused", "name_limit"]]);
+    expect(await refusals(pro.id)).toEqual([["refused", "name_refused"]]);
+  });
 });
 
 describe("review: big syncs, plan refusals and reconnects", () => {
