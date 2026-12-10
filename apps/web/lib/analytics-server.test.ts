@@ -4,6 +4,7 @@ import { reportError } from "@/lib/observability";
 import {
   auditAnalyticsEvent,
   clientFromUserAgent,
+  clientVersionFromUserAgent,
   deliverOrThrow,
   stableEventUuid,
 } from "./analytics-server";
@@ -32,7 +33,14 @@ describe("auditAnalyticsEvent", () => {
     expect(auditAnalyticsEvent(row)).toEqual({
       distinctId: "user-1",
       event: "endpoint.created",
-      properties: { outcome: "ok", via: "api_key", client: "cli", status: 201, kind: "email" },
+      properties: {
+        outcome: "ok",
+        via: "api_key",
+        client: "cli",
+        client_version: "1.7.0",
+        status: 201,
+        kind: "email",
+      },
       groups: undefined,
       personless: false,
     });
@@ -57,6 +65,7 @@ describe("auditAnalyticsEvent", () => {
       outcome: "ok",
       via: "api_key",
       client: "cli",
+      client_version: "1.7.0",
       team_id: "team-1",
       fields: ["name", "mock_response"],
       seats: 3,
@@ -131,6 +140,23 @@ describe("clientFromUserAgent", () => {
     [null, "unknown"],
   ])("%s is %s", (userAgent, client) => {
     expect(clientFromUserAgent(userAgent)).toBe(client);
+  });
+});
+
+describe("clientVersionFromUserAgent", () => {
+  it.each([
+    ["whk-cli/1.11.0", "1.11.0"],
+    ["whk-cli/edge", null],
+    ["webhooks-cc-python/0.6.0", "0.6.0"],
+    ["webhooks-cc-go/0.6.0", "0.6.0"],
+    ["acme-tool/2.0 webhooks-cc-sdk/1.22.0", "1.22.0"],
+    ["webhooks-cc-mcp/1.18.0 webhooks-cc-sdk/1.22.0", "1.18.0"],
+    ["webhooks-cc-mcp-remote/0.85.0 webhooks-cc-sdk/1.22.0", "0.85.0"],
+    ["Mozilla/5.0 (X11; Linux x86_64)", null],
+    ["curl/8.5.0", null],
+    [null, null],
+  ])("%s is %s", (userAgent, version) => {
+    expect(clientVersionFromUserAgent(userAgent)).toBe(version);
   });
 });
 

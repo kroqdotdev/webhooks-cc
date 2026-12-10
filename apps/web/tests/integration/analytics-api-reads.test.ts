@@ -50,16 +50,19 @@ describe("API read counts", () => {
     await flushApiReads();
     countApiRead({ ...read, userAgent: "webhooks-cc-python/0.5.0" });
     await flushApiReads();
+    // A client that names no version keeps the one already stored.
+    countApiRead({ ...read, userAgent: "whk-cli/edge" });
+    await flushApiReads();
 
     const { data: rows, error } = await admin
       .from("analytics_api_reads")
-      .select("user_id, client, reads")
+      .select("user_id, client, reads, client_version")
       .eq("day", DAY)
       .order("client");
     expect(error).toBeNull();
     expect(rows).toEqual([
-      { user_id: userId, client: "cli", reads: 1 },
-      { user_id: userId, client: "python_sdk", reads: 2 },
+      { user_id: userId, client: "cli", reads: 2, client_version: "1.8.0" },
+      { user_id: userId, client: "python_sdk", reads: 2, client_version: "0.5.0" },
     ]);
 
     const { data: report, error: reportError } = await admin.rpc("analytics_daily_accounts", {
@@ -67,10 +70,16 @@ describe("API read counts", () => {
     });
     expect(reportError).toBeNull();
     const mine = (
-      report as { user_id: string; api_reads: number; api_reads_by_client: object }[]
+      report as {
+        user_id: string;
+        api_reads: number;
+        api_reads_by_client: object;
+        api_read_versions: object;
+      }[]
     ).filter((row) => row.user_id === userId);
     expect(mine).toHaveLength(1);
-    expect(Number(mine[0].api_reads)).toBe(3);
-    expect(mine[0].api_reads_by_client).toEqual({ cli: 1, python_sdk: 2 });
+    expect(Number(mine[0].api_reads)).toBe(4);
+    expect(mine[0].api_reads_by_client).toEqual({ cli: 2, python_sdk: 2 });
+    expect(mine[0].api_read_versions).toEqual({ cli: "1.8.0", python_sdk: "0.5.0" });
   });
 });

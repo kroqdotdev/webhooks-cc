@@ -2,6 +2,7 @@ import { checkRateLimit } from "@/lib/rate-limit";
 import { parseJsonBody } from "@/lib/request-validation";
 import { claimDeviceCode } from "@/lib/supabase/device-auth";
 import { reportError } from "@/lib/observability";
+import { auditUserAction } from "@/lib/audit";
 
 export async function POST(request: Request) {
   const rateLimited = await checkRateLimit(request, "device-claim", 10);
@@ -17,6 +18,13 @@ export async function POST(request: Request) {
 
   try {
     const result = await claimDeviceCode(body.deviceCode);
+    // A sign-in from `whk auth login`: the request is the CLI's own, so its
+    // User-Agent names the CLI and its version. The new key is its channel.
+    await auditUserAction(request, result.userId, {
+      action: "account.cli_login",
+      status: 200,
+      via: "api_key",
+    });
 
     return Response.json({
       apiKey: result.apiKey,

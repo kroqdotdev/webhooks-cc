@@ -2279,6 +2279,7 @@ export interface Database {
           day: string;
           client: string;
           reads: number;
+          client_version: string | null;
         };
         Insert: Record<string, never>;
         Update: Record<string, never>;

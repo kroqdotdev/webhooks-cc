@@ -221,6 +221,30 @@ export function clientFromUserAgent(userAgent: string | null | undefined): strin
   return "other";
 }
 
+/** The product token each of our own clients puts in its User-Agent, by client name. */
+const OWN_CLIENT_TOKENS: Record<string, string> = {
+  mcp_remote: "webhooks-cc-mcp-remote",
+  mcp: "webhooks-cc-mcp",
+  cli: "whk-cli",
+  python_sdk: "webhooks-cc-python",
+  go_sdk: "webhooks-cc-go",
+  typescript_sdk: "webhooks-cc-sdk",
+};
+
+/**
+ * The version of one of our own clients, from its User-Agent ("1.11.0" from
+ * `whk-cli/1.11.0`), or null for anyone else's and for a token that carries
+ * no version (`whk-cli/edge`). Tools built on the TypeScript SDK put their own
+ * token first, so the SDK's is looked for anywhere in the header.
+ */
+export function clientVersionFromUserAgent(userAgent: string | null | undefined): string | null {
+  if (!userAgent) return null;
+  const token = OWN_CLIENT_TOKENS[clientFromUserAgent(userAgent)];
+  if (!token) return null;
+  const match = new RegExp(`(?:^|\\s)${token}/(\\d+\\.\\d+[0-9A-Za-z.+-]*)`).exec(userAgent);
+  return match ? match[1].slice(0, 32) : null;
+}
+
 /** Clients that name themselves; an agent token used through one is counted as that client. */
 const OWN_CLIENTS = new Set(["mcp_remote", "mcp", "cli", "python_sdk", "go_sdk", "typescript_sdk"]);
 
@@ -300,6 +324,8 @@ export function auditAnalyticsEvent(row: AuditRowForAnalytics): ServerEvent | nu
     via: row.via ?? "agent",
     client: requestClient(row.via, row.user_agent),
   };
+  const version = clientVersionFromUserAgent(row.user_agent);
+  if (version) properties.client_version = version;
   if (row.team_id) properties.team_id = row.team_id;
   for (const [key, value] of Object.entries(row.metadata)) {
     if (AUDIT_METADATA_DENYLIST.has(key)) continue;

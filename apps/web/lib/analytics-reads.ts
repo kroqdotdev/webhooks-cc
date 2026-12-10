@@ -1,4 +1,8 @@
-import { serverAnalyticsEnabled, requestClient } from "@/lib/analytics-server";
+import {
+  clientVersionFromUserAgent,
+  requestClient,
+  serverAnalyticsEnabled,
+} from "@/lib/analytics-server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { reportError } from "@/lib/observability";
 import type { Json } from "@/lib/supabase/database";
@@ -30,6 +34,8 @@ type Via = "api_key" | "agent_token";
 const globalForReads = globalThis as unknown as {
   __apiReads?: {
     counts: Map<string, number>;
+    /** The client version last seen under each key, when the client sent one. */
+    versions: Map<string, string>;
     /** Keys taken by a flush still running; they come back if it fails. */
     inFlight: number;
     timer: NodeJS.Timeout | null;
@@ -38,7 +44,13 @@ const globalForReads = globalThis as unknown as {
 };
 
 function state() {
-  globalForReads.__apiReads ??= { counts: new Map(), inFlight: 0, timer: null, flushing: false };
+  globalForReads.__apiReads ??= {
+    counts: new Map(),
+    versions: new Map(),
+    inFlight: 0,
+    timer: null,
+    flushing: false,
+  };
   return globalForReads.__apiReads;
 }
 
@@ -67,6 +79,8 @@ export function countApiRead(input: {
   // Keys a running flush holds count too, so a failed write can put them all back.
   if (current === undefined && s.counts.size + s.inFlight >= MAX_KEYS) return;
   s.counts.set(key, (current ?? 0) + 1);
+  const version = clientVersionFromUserAgent(input.userAgent);
+  if (version) s.versions.set(key, version);
   if (!s.timer) {
     s.timer = setInterval(() => void flushApiReads(), FLUSH_MS);
     s.timer.unref();
@@ -78,6 +92,8 @@ export interface ApiReadRow {
   day: string;
   client: string;
   reads: number;
+  /** The version of the client this process saw last that day, if it names one. */
+  client_version: string | null;
 }
 
 /** Takes what has been counted so far, leaving the counter empty. */
@@ -86,9 +102,10 @@ export function takeApiReads(): ApiReadRow[] {
   const rows: ApiReadRow[] = [];
   for (const [key, reads] of s.counts) {
     const [user_id, day, client] = key.split("\t");
-    rows.push({ user_id, day, client, reads });
+    rows.push({ user_id, day, client, reads, client_version: s.versions.get(key) ?? null });
   }
   s.counts.clear();
+  s.versions.clear();
   return rows;
 }
 
@@ -101,6 +118,8 @@ function restore(rows: ApiReadRow[]): void {
   for (const row of rows) {
     const key = `${row.user_id}\t${row.day}\t${row.client}`;
     s.counts.set(key, (s.counts.get(key) ?? 0) + row.reads);
+    // A version seen since the failed write is newer and stays.
+    if (row.client_version && !s.versions.has(key)) s.versions.set(key, row.client_version);
   }
 }
 

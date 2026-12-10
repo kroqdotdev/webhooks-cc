@@ -121,6 +121,8 @@ export interface DailyAccountRow {
   requests_used: number;
   overage_active: boolean;
   captured: number;
+  /** Of `captured`, the emails (migration 00123). */
+  emails_captured?: number;
   quota_rejected: number;
   bytes: number;
   endpoints_with_traffic: number;
@@ -129,6 +131,17 @@ export interface DailyAccountRow {
   api_reads: number;
   /** Reads per client name, from analytics_api_reads. */
   api_reads_by_client: Record<string, number> | null;
+  /** The client's version per client name, where the client sent one (migration 00123). */
+  api_read_versions?: Record<string, string> | null;
+  /**
+   * `whk share` previews and `whk tunnel --live` sessions started that day
+   * (reconnects of one run count once), and what the previews served
+   * (migration 00123).
+   */
+  shares_started?: number;
+  live_started?: number;
+  share_requests?: number;
+  share_bytes?: number;
   endpoints_count: number;
   email_endpoints_count: number;
   layout_endpoints_count: number;
@@ -137,6 +150,8 @@ export interface DailyAccountRow {
   api_keys_count: number;
   connected_agents_count: number;
   teams_count: number;
+  /** Live `whk auth login` keys (migration 00123). */
+  cli_logins_count?: number;
 }
 
 /**
@@ -154,11 +169,16 @@ export function dailyAccountEvents(day: string, row: DailyAccountRow): ServerEve
     properties: {
       day,
       captured: counts(row.captured),
+      emails_captured: counts(row.emails_captured ?? 0),
       quota_rejected: counts(row.quota_rejected),
       bytes: counts(row.bytes),
       endpoints_with_traffic: counts(row.endpoints_with_traffic),
       audited_actions: counts(row.audited_actions),
       api_reads: counts(row.api_reads ?? 0),
+      shares_started: counts(row.shares_started ?? 0),
+      live_tunnels_started: counts(row.live_started ?? 0),
+      share_requests: counts(row.share_requests ?? 0),
+      share_bytes: counts(row.share_bytes ?? 0),
     },
     set: {
       plan: row.plan,
@@ -176,6 +196,7 @@ export function dailyAccountEvents(day: string, row: DailyAccountRow): ServerEve
       api_keys_count: counts(row.api_keys_count),
       connected_agents_count: counts(row.connected_agents_count),
       teams_count: counts(row.teams_count),
+      cli_logins_count: counts(row.cli_logins_count ?? 0),
     },
     setOnce: { signed_up_at: row.signed_up_at },
   };
@@ -189,7 +210,14 @@ export function dailyAccountEvents(day: string, row: DailyAccountRow): ServerEve
       event: "api_reads_daily",
       timestamp,
       uuid: stableEventUuid(`api-reads:${row.user_id}:${day}:${client}`),
-      properties: { day, client, reads: counts(reads) },
+      properties: {
+        day,
+        client,
+        reads: counts(reads),
+        ...(row.api_read_versions?.[client]
+          ? { client_version: row.api_read_versions[client] }
+          : {}),
+      },
     });
   }
   if (row.first_capture) {

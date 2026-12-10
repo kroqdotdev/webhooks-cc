@@ -87,6 +87,41 @@ describe("dailyAccountEvents", () => {
     expect(new Set(events.map((e) => e.uuid)).size).toBe(4);
   });
 
+  it("reports shares, emails and client versions when the database sends them", () => {
+    const events = dailyAccountEvents("2026-11-01", {
+      ...row,
+      emails_captured: 4,
+      shares_started: 2,
+      live_started: 1,
+      share_requests: "310" as unknown as number,
+      share_bytes: 900000,
+      cli_logins_count: 1,
+      api_reads: 3,
+      api_reads_by_client: { cli: 2, node: 1 },
+      api_read_versions: { cli: "1.11.0" },
+    });
+    expect(events[0].properties).toMatchObject({
+      emails_captured: 4,
+      shares_started: 2,
+      live_tunnels_started: 1,
+      share_requests: 310,
+      share_bytes: 900000,
+    });
+    expect(events[0].set).toMatchObject({ cli_logins_count: 1 });
+    expect(events[1].properties).toEqual({
+      day: "2026-11-01",
+      client: "cli",
+      reads: 2,
+      client_version: "1.11.0",
+    });
+    expect(events[2].properties).toEqual({ day: "2026-11-01", client: "node", reads: 1 });
+  });
+
+  it("reports zeros while the database is a release behind", () => {
+    const [usage] = dailyAccountEvents("2026-11-01", row);
+    expect(usage.properties).toMatchObject({ shares_started: 0, emails_captured: 0 });
+  });
+
   it("reads bigint counts that arrive as strings", () => {
     const [usage] = dailyAccountEvents("2026-11-01", {
       ...row,

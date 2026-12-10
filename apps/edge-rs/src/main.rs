@@ -449,6 +449,11 @@ async fn connect(state: State, mut req: Request<Incoming>, remote: SocketAddr) -
     let Some(instance) = header_str(headers, HEADER_INSTANCE).map(str::to_string) else {
         return pages::refused(426, "This version of whk is too old. Run `whk update`.");
     };
+    // Only a short one that looks like the CLI's: the web app keeps it in
+    // the audit trail.
+    let user_agent = header_str(headers, "user-agent")
+        .filter(|ua| ua.len() <= 64 && ua.starts_with("whk-cli/"))
+        .map(str::to_string);
     let client = header_str(headers, HEADER_CLIENT)
         .unwrap_or("an unnamed computer")
         .to_string();
@@ -479,6 +484,7 @@ async fn connect(state: State, mut req: Request<Incoming>, remote: SocketAddr) -
             password: password.as_deref(),
             kind: if live { "live" } else { "share" },
             endpoint: endpoint.as_deref(),
+            user_agent: user_agent.as_deref(),
         })
         .await
     {

@@ -1,0 +1,8 @@
+{
+  "title": "Usage counts for shares, CLI sign-ins and client versions",
+  "items": [
+    "Starting a `whk share` preview or a `whk tunnel --live` session is recorded in the account's audit trail, as is a share a plan limit turned away",
+    "Signing in with `whk auth login` is recorded in the audit trail",
+    "Account analytics name the version of the CLI, SDK or MCP server behind each action and each day's API reads, and the daily usage counts include shares started, what they served, and emails captured; the privacy policy says so"
+  ]
+}

@@ -120,6 +120,10 @@ pub struct OpenRequest<'a> {
     /// The endpoint's slug, for a live session.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub endpoint: Option<&'a str>,
+    /// The CLI's User-Agent (`whk-cli/<version>`), so the web app's audit
+    /// trail and analytics name the version that opened the run.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub user_agent: Option<&'a str>,
 }
 
 #[derive(Deserialize)]

@@ -24,8 +24,14 @@ describe("countApiRead", () => {
     countApiRead({ ...read, userAgent: "whk-cli/1.8.0" });
     countApiRead({ ...read, method: "HEAD", userAgent: "whk-cli/1.8.0" });
     expect(takeApiReads()).toEqual([
-      { user_id: "user-1", day: "2026-11-04", client: "python_sdk", reads: 2 },
-      { user_id: "user-1", day: "2026-11-04", client: "cli", reads: 2 },
+      {
+        user_id: "user-1",
+        day: "2026-11-04",
+        client: "python_sdk",
+        reads: 2,
+        client_version: "0.5.0",
+      },
+      { user_id: "user-1", day: "2026-11-04", client: "cli", reads: 2, client_version: "1.8.0" },
     ]);
     expect(takeApiReads()).toEqual([]);
   });
@@ -61,7 +67,9 @@ describe("flushApiReads", () => {
     await flushApiReads();
     expect(rpc).toHaveBeenCalledTimes(1);
     expect(rpc).toHaveBeenCalledWith("analytics_add_api_reads", {
-      p_rows: [{ user_id: "user-1", day: "2026-11-04", client: "node", reads: 1 }],
+      p_rows: [
+        { user_id: "user-1", day: "2026-11-04", client: "node", reads: 1, client_version: null },
+      ],
     });
     await flushApiReads();
     expect(rpc).toHaveBeenCalledTimes(1);
@@ -88,7 +96,26 @@ describe("flushApiReads", () => {
     await flushApiReads();
     countApiRead({ method: "GET", userId: "user-1", via: "api_key", userAgent: "node", now });
     expect(takeApiReads()).toEqual([
-      { user_id: "user-1", day: "2026-11-04", client: "node", reads: 2 },
+      { user_id: "user-1", day: "2026-11-04", client: "node", reads: 2, client_version: null },
+    ]);
+  });
+
+  it("keeps the client's version through a failed write, unless a newer read named another", async () => {
+    rpc.mockResolvedValueOnce({ error: { message: "down" } });
+    const read = { method: "GET", userId: "user-1", via: "api_key" as const, now };
+    countApiRead({ ...read, userAgent: "whk-cli/1.10.0" });
+    countApiRead({ ...read, userAgent: "webhooks-cc-go/0.6.0" });
+    await flushApiReads();
+    countApiRead({ ...read, userAgent: "whk-cli/1.11.0" });
+    expect(takeApiReads()).toEqual([
+      { user_id: "user-1", day: "2026-11-04", client: "cli", reads: 2, client_version: "1.11.0" },
+      {
+        user_id: "user-1",
+        day: "2026-11-04",
+        client: "go_sdk",
+        reads: 1,
+        client_version: "0.6.0",
+      },
     ]);
   });
 });
