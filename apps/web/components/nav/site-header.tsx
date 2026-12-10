@@ -61,12 +61,6 @@ interface SiteHeaderProps {
    */
   compact?: boolean;
   /**
-   * Where the header sticks. By default it clears the fixed banners; inside a
-   * scroll frame that already starts below them (the dashboard) pass "0px",
-   * since a sticky offset counts from the frame, not the viewport.
-   */
-  top?: string;
-  /**
    * The 404 page. It is prerendered once for every missing URL, so the header
    * must not read the URL there: the browser's path would differ from the
    * prerendered one and fail hydration.
@@ -99,7 +93,6 @@ export function headerPlace(pathname: string): { onAuthPage: boolean; inApp: boo
 export function SiteHeader({
   children,
   compact = false,
-  top,
   notFound = false,
   mobileLinks = [],
 }: SiteHeaderProps) {
@@ -173,7 +166,7 @@ export function SiteHeader({
         <header
           ref={headerRef}
           className="sticky z-50 shrink-0 border-b bg-card"
-          style={{ top: top ?? siteHeaderTop() }}
+          style={{ top: siteHeaderTop() }}
         >
           <div
             className={cn(
