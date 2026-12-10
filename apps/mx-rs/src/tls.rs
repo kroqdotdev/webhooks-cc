@@ -1,8 +1,19 @@
-//! The STARTTLS certificate.
+//! The STARTTLS certificate, and the key exchange each sender gets.
 //!
 //! Loaded from PEM files and reloaded when they change, so a renewal on the
 //! host is picked up without a restart. A reload that fails keeps the
 //! certificate already in use.
+//!
+//! A sender that supports the hybrid post-quantum key exchange
+//! X25519MLKEM768 gets it, whatever order it lists its groups in, so mail
+//! it hands over cannot be decrypted later by an attack on X25519 alone; any
+//! other sender gets the classic groups. A TLS 1.3 server otherwise takes
+//! the client's order, and many senders still list X25519 first.
+//!
+//! Every config here names its crypto provider (aws-lc-rs). The build has
+//! ring too (mail-auth's DKIM, ARC and DNSSEC checks, the HTTP clients), so
+//! rustls has no single default and `ServerConfig::builder()` without a
+//! provider would panic.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -11,8 +22,13 @@ use std::time::{Duration, Instant, SystemTime};
 
 use rustls_pki_types::pem::PemObject;
 use rustls_pki_types::{CertificateDer, PrivateKeyDer};
-use tokio_rustls::TlsAcceptor;
-use tokio_rustls::rustls::{ServerConfig, crypto::aws_lc_rs};
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio_rustls::LazyConfigAcceptor;
+use tokio_rustls::rustls::crypto::{CryptoProvider, aws_lc_rs};
+use tokio_rustls::rustls::server::Acceptor as HelloReader;
+use tokio_rustls::rustls::version::TLS13;
+use tokio_rustls::rustls::{NamedGroup, ServerConfig};
+use tokio_rustls::server::TlsStream;
 
 /// How often the files' modification times are looked at.
 const RECHECK: Duration = Duration::from_secs(60);
@@ -35,6 +51,58 @@ fn modified(path: &Path) -> Option<SystemTime> {
     std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
 
+/// Accepts STARTTLS with the loaded certificate. Two configs share it: one
+/// that offers every group aws-lc-rs supports, and one that allows only
+/// X25519MLKEM768 (TLS 1.3), for a sender whose ClientHello lists it. A
+/// sender that lists it without sending a key share for it gets one
+/// HelloRetryRequest, a round trip, and then the hybrid exchange.
+#[derive(Clone)]
+pub struct TlsAcceptor {
+    any: Arc<ServerConfig>,
+    hybrid: Arc<ServerConfig>,
+}
+
+impl TlsAcceptor {
+    pub async fn accept<IO>(&self, io: IO) -> io::Result<TlsStream<IO>>
+    where
+        IO: AsyncRead + AsyncWrite + Unpin,
+    {
+        let start = LazyConfigAcceptor::new(HelloReader::default(), io).await?;
+        let hello = start.client_hello();
+        let config = if offers_hybrid(hello.named_groups(), hello.cipher_suites()) {
+            self.hybrid.clone()
+        } else {
+            self.any.clone()
+        };
+        start.into_stream(config).await
+    }
+
+    /// The config for senders without the hybrid group.
+    #[cfg(test)]
+    pub fn config(&self) -> &Arc<ServerConfig> {
+        &self.any
+    }
+}
+
+/// The sender lists X25519MLKEM768 and can speak TLS 1.3 (the group exists
+/// only there; a TLS 1.3 cipher suite in the hello says the client offers
+/// 1.3, since rustls does not expose supported_versions here).
+fn offers_hybrid(
+    groups: Option<&[NamedGroup]>,
+    suites: &[tokio_rustls::rustls::CipherSuite],
+) -> bool {
+    use tokio_rustls::rustls::CipherSuite::*;
+    groups.is_some_and(|g| g.contains(&NamedGroup::X25519MLKEM768))
+        && suites.iter().any(|s| {
+            matches!(
+                s,
+                TLS13_AES_128_GCM_SHA256
+                    | TLS13_AES_256_GCM_SHA384
+                    | TLS13_CHACHA20_POLY1305_SHA256
+            )
+        })
+}
+
 pub fn acceptor_from_pem(cert_pem: &[u8], key_pem: &[u8]) -> io::Result<TlsAcceptor> {
     let certs: Vec<CertificateDer<'static>> = CertificateDer::pem_slice_iter(cert_pem)
         .collect::<Result<_, _>>()
@@ -47,17 +115,26 @@ pub fn acceptor_from_pem(cert_pem: &[u8], key_pem: &[u8]) -> io::Result<TlsAccep
     }
     let key = PrivateKeyDer::from_pem_slice(key_pem)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("private key: {e}")))?;
-    // aws-lc-rs prefers the hybrid X25519MLKEM768 key exchange, so a sender
-    // that offers it gets post-quantum protection for the mail it hands
-    // over; one that does not falls back to the classic groups. ring has
-    // no post-quantum key exchange.
-    let config = ServerConfig::builder_with_provider(Arc::new(aws_lc_rs::default_provider()))
+    let any = ServerConfig::builder_with_provider(Arc::new(aws_lc_rs::default_provider()))
         .with_safe_default_protocol_versions()
+        .map_err(io::Error::other)?
+        .with_no_client_auth()
+        .with_single_cert(certs.clone(), key.clone_key())
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    let hybrid_only = CryptoProvider {
+        kx_groups: vec![aws_lc_rs::kx_group::X25519MLKEM768],
+        ..aws_lc_rs::default_provider()
+    };
+    let hybrid = ServerConfig::builder_with_provider(Arc::new(hybrid_only))
+        .with_protocol_versions(&[&TLS13])
         .map_err(io::Error::other)?
         .with_no_client_auth()
         .with_single_cert(certs, key)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-    Ok(TlsAcceptor::from(Arc::new(config)))
+    Ok(TlsAcceptor {
+        any: Arc::new(any),
+        hybrid: Arc::new(hybrid),
+    })
 }
 
 impl TlsProvider {
@@ -163,6 +240,96 @@ mod tests {
         assert!(acceptor_from_pem(cert.as_bytes(), key.as_bytes()).is_ok());
         assert!(acceptor_from_pem(b"", key.as_bytes()).is_err());
         assert!(acceptor_from_pem(cert.as_bytes(), b"not a key").is_err());
+    }
+
+    /// Handshakes a client offering `groups` (in that order) and `versions`
+    /// with the acceptor, and returns the group they agreed on.
+    async fn negotiated(
+        groups: Vec<&'static dyn tokio_rustls::rustls::crypto::SupportedKxGroup>,
+        versions: &[&'static tokio_rustls::rustls::SupportedProtocolVersion],
+    ) -> Option<NamedGroup> {
+        use tokio_rustls::TlsConnector;
+        use tokio_rustls::rustls::{ClientConfig, RootCertStore};
+
+        let (cert, key) = test_cert::self_signed();
+        let acceptor = acceptor_from_pem(cert.as_bytes(), key.as_bytes()).unwrap();
+        let mut roots = RootCertStore::empty();
+        for c in CertificateDer::pem_slice_iter(cert.as_bytes()) {
+            roots.add(c.unwrap()).unwrap();
+        }
+        let provider = CryptoProvider {
+            kx_groups: groups,
+            ..aws_lc_rs::default_provider()
+        };
+        let client = ClientConfig::builder_with_provider(Arc::new(provider))
+            .with_protocol_versions(versions)
+            .unwrap()
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        let (a, b) = tokio::io::duplex(1 << 16);
+        let server = tokio::spawn(async move { acceptor.accept(b).await.map(|_| ()) });
+        let tls = TlsConnector::from(Arc::new(client))
+            .connect("mx.test".try_into().unwrap(), a)
+            .await
+            .unwrap();
+        server.await.unwrap().unwrap();
+        tls.get_ref()
+            .1
+            .negotiated_key_exchange_group()
+            .map(|g| g.name())
+    }
+
+    #[tokio::test]
+    async fn a_sender_that_supports_the_hybrid_group_gets_it_in_any_order() {
+        use aws_lc_rs::kx_group::{SECP256R1, X25519, X25519MLKEM768};
+        use tokio_rustls::rustls::version::{TLS12, TLS13};
+        let both = &[&TLS13, &TLS12][..];
+        assert_eq!(
+            negotiated(vec![X25519MLKEM768, X25519], both).await,
+            Some(NamedGroup::X25519MLKEM768),
+            "listed first"
+        );
+        assert_eq!(
+            negotiated(vec![X25519, X25519MLKEM768], both).await,
+            Some(NamedGroup::X25519MLKEM768),
+            "listed second: a HelloRetryRequest moves it to the hybrid group"
+        );
+        assert_eq!(
+            negotiated(vec![X25519, SECP256R1], both).await,
+            Some(NamedGroup::X25519),
+            "a classic sender keeps its own choice"
+        );
+        assert_eq!(
+            negotiated(vec![SECP256R1], both).await,
+            Some(NamedGroup::secp256r1)
+        );
+        assert_eq!(
+            negotiated(vec![X25519], &[&TLS12]).await,
+            Some(NamedGroup::X25519),
+            "TLS 1.2 still works"
+        );
+    }
+
+    #[test]
+    fn hybrid_needs_tls13() {
+        use tokio_rustls::rustls::CipherSuite;
+        let groups = [NamedGroup::X25519, NamedGroup::X25519MLKEM768];
+        assert!(offers_hybrid(
+            Some(&groups),
+            &[CipherSuite::TLS13_AES_128_GCM_SHA256]
+        ));
+        assert!(!offers_hybrid(
+            Some(&groups),
+            &[CipherSuite::TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256]
+        ));
+        assert!(!offers_hybrid(
+            Some(&[NamedGroup::X25519]),
+            &[CipherSuite::TLS13_AES_128_GCM_SHA256]
+        ));
+        assert!(!offers_hybrid(
+            None,
+            &[CipherSuite::TLS13_AES_128_GCM_SHA256]
+        ));
     }
 
     fn write_pair(dir: &Path, cert: &str, key: &str, when: SystemTime) {

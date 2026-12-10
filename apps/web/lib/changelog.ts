@@ -30,7 +30,7 @@ export const TRACK_LABELS: Record<ChangelogTrack, string> = {
 const RELEASE = release as { version: string | null; entries: ChangelogEntry[] };
 
 export const APP_VERSION: string = RELEASE.version ?? "dev";
-export const CLI_VERSION = "1.20.4";
+export const CLI_VERSION = "1.20.5";
 export const SDK_VERSION = "1.34.0";
 export const PYTHON_SDK_VERSION = "0.12.0";
 export const GO_SDK_VERSION = "0.12.0";
@@ -2144,6 +2144,15 @@ export const CHANGELOG: ChangelogEntry[] = [
   },
 
   // ─── CLI ────────────────────────────────────────────────────────────
+  {
+    version: "1.20.5",
+    date: "2026-12-10",
+    title: "Post-Quantum Key Exchange",
+    track: "cli",
+    items: [
+      "Every connection whk makes (the API, live streams, updates, `whk share`, `whk tunnel --live`, and `whk replay` and tunnel targets on https) offers the hybrid post-quantum key exchange X25519MLKEM768 first, so what it sends and receives cannot be decrypted later by a quantum or new mathematical attack on X25519. Servers without it get the classic X25519 as before",
+    ],
+  },
   {
     version: "1.20.4",
     date: "2026-11-16",

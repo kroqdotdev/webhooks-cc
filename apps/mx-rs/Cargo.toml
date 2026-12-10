@@ -24,9 +24,6 @@ tokio = { version = "1.53.2", features = ["full"] }
 # mail-auth keeps ring for DKIM, ARC and DNSSEC: signature checks, where a
 # change of backend could change which keys verify.
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["logging", "tls12", "aws_lc_rs"] }
-# Puts X25519MLKEM768 first among aws-lc-rs's key exchange groups; without
-# it a client offering both gets classic X25519.
-rustls = { version = "0.23.46", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 

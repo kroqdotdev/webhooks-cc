@@ -1260,7 +1260,7 @@ async fn upgrades_to_tls_discards_injected_plaintext_and_starts_over() {
             .negotiated_key_exchange_group()
             .map(|g| g.name()),
         Some(NamedGroup::X25519MLKEM768),
-        "a client that offers it gets the hybrid post-quantum key exchange"
+        "a client that supports it gets the hybrid post-quantum key exchange"
     );
     let mut client = SmtpClient::new(tls);
 

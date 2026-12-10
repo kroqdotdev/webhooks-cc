@@ -8,8 +8,7 @@
 # 25 as a non-root user; keep NET_BIND_SERVICE in the container's capability
 # set (with `cap_drop: [ALL]`, add `cap_add: [NET_BIND_SERVICE]`), or the
 # binary cannot even start. TLS is rustls with aws-lc-rs (built from C here,
-# linked statically), so the runtime needs only
-# CA certificates.
+# linked statically), so the runtime needs only CA certificates.
 
 FROM rust:1.100-slim-trixie AS builder
 RUN apt-get update && apt-get install -y --no-install-recommends libcap2-bin \

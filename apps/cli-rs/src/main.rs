@@ -36,6 +36,8 @@ fn exit_quietly_on_a_closed_pipe() {
 #[tokio::main]
 async fn main() -> ExitCode {
     exit_quietly_on_a_closed_pipe();
+    // Post-quantum TLS for every connection (whk::tls).
+    whk::tls::install_provider();
     let args = match Cli::try_parse() {
         Ok(args) => args,
         Err(error) => return argument_error(error),
