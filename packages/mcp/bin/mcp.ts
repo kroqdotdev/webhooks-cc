@@ -1,6 +1,7 @@
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { createServer } from "../src/index";
 import { runSetup } from "../src/setup";
+import { namingToolCalls } from "../src/tool-calls";
 
 const args = process.argv.slice(2);
 const command = args[0];
@@ -48,6 +49,12 @@ Get your API key at https://webhooks.cc/account/api-keys
   console.error(`Unknown command: "${command}". Run with --help for usage.`);
   process.exit(1);
 } else {
+  // This process is the server alone: its calls to the API name the tool
+  // they were made for, which webhooks.cc counts per day (src/tool-calls.ts).
+  globalThis.fetch = namingToolCalls(
+    globalThis.fetch.bind(globalThis),
+    process.env.WHK_BASE_URL || "https://webhooks.cc"
+  );
   // Default: serve stdio, to 2026-07-28 clients and to clients that still
   // open with initialize: one server per connection, from the factory.
   serveStdio(() => createServer(), {

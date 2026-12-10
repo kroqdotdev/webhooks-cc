@@ -10,6 +10,8 @@ import { markAgentTokenRequest } from "./agent/token-requests";
 import { reportError } from "@/lib/observability";
 import { owesSecondFactor } from "@/lib/mfa-session";
 import { countApiRead } from "@/lib/analytics-reads";
+import { countDaily } from "@/lib/analytics-counts";
+import { requestClient } from "@/lib/analytics-server";
 
 export type { UserPlan } from "./entitlements";
 import type { UserPlan } from "./entitlements";
@@ -100,16 +102,24 @@ export function extractBearerToken(request: Request): string | null {
 
 /**
  * Counts a read made with an API key or agent token for the daily analytics
- * report (lib/analytics-reads.ts); browser sessions are not counted.
+ * report (lib/analytics-reads.ts); browser sessions are not counted. A call
+ * the stdio MCP server makes for a tool names the tool (its first call per
+ * tool call, packages/mcp/src/tool-calls.ts), which counts as one use of it.
  */
 export function countBearerRead(request: Request, token: string, result: ApiKeyValidation): void {
   if (!token.startsWith("whcc_")) return;
-  countApiRead({
-    method: request.method,
-    userAgent: request.headers.get("user-agent"),
-    userId: result.userId,
-    via: result.isAgentIssued ? "agent_token" : "api_key",
-  });
+  const userAgent = request.headers.get("user-agent");
+  const via = result.isAgentIssued ? "agent_token" : "api_key";
+  countApiRead({ method: request.method, userAgent, userId: result.userId, via });
+  const tool = request.headers.get("x-webhooks-cc-tool");
+  if (tool) {
+    countDaily({
+      userId: result.userId,
+      metric: "mcp_tool",
+      client: requestClient(via, userAgent),
+      key: tool,
+    });
+  }
 }
 
 /** Validate an API key. Returns userId or null. */
@@ -268,6 +278,7 @@ export async function authenticateSessionRequest(request: Request): Promise<Sess
   }
 
   if (token.startsWith("whcc_")) {
+    await countSessionOnlyRefusal(request, token);
     return {
       success: false,
       response: new Response(
@@ -294,4 +305,28 @@ export async function authenticateSessionRequest(request: Request): Promise<Sess
   }
 
   return { success: true, userId: result.userId };
+}
+
+/**
+ * Counts an API key or agent token turned away by a route that needs a
+ * browser session, per account and client: where an agent gets stuck. Only a
+ * key that is valid is counted; the lookup runs on the refusal alone, which
+ * is rare, and never changes the answer.
+ */
+async function countSessionOnlyRefusal(request: Request, token: string): Promise<void> {
+  try {
+    const result = await validateApiKeyWithMetadata(token);
+    if (!result?.userId) return;
+    countDaily({
+      userId: result.userId,
+      metric: "refused",
+      client: requestClient(
+        result.isAgentIssued ? "agent_token" : "api_key",
+        request.headers.get("user-agent")
+      ),
+      key: "session_only",
+    });
+  } catch {
+    // A count is never worth failing the request over.
+  }
 }

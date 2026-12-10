@@ -1,0 +1,7 @@
+{
+  "title": "Usage counts for MCP tools, refusals, forwarding and parsing",
+  "items": [
+    "Account analytics count how often each MCP tool is used, how often an API key is turned away by a route that needs a browser session or by a rate limit, and how many deliveries and parsed pages each account had a day",
+    "The site's own daily counts cover guest endpoints, captures without an account, claims, and downloads of the SDKs, the MCP server and the CLI; the privacy policy describes the new counts"
+  ]
+}

@@ -1,5 +1,6 @@
 import { checkRateLimitByKeyWithInfo, type RateLimitInfo } from "@/lib/rate-limit";
 import { reportError } from "@/lib/observability";
+import { countDaily } from "@/lib/analytics-counts";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { withDeadline, withSupabaseCallTimeout } from "@/lib/supabase/call-timeout";
 import type { RateLimitFamily } from "@/lib/supabase/database";
@@ -205,7 +206,10 @@ export async function checkAccountRateLimit(
 ): Promise<RateLimitInfo> {
   const multiplier = await accountMultiplier(userId, family);
   const max = multiplier === 1 ? maxRequests : scaledLimit(maxRequests, multiplier);
-  return checkRateLimitByKeyWithInfo(key, max, windowMs);
+  const info = await checkRateLimitByKeyWithInfo(key, max, windowMs);
+  // How often an account runs into its own limits, per family (analytics).
+  if (info.response) countDaily({ userId, metric: "rate_limited", client: "any", key: family });
+  return info;
 }
 
 /** Like {@link checkAccountRateLimit}, answering only the 429 response or null. */
