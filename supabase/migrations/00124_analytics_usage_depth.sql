@@ -38,7 +38,9 @@
 --
 -- analytics_site_daily(day): the site's own day: guest endpoints created per
 --   site, captures to endpoints without an account (guests and agent
---   sandboxes), and guest endpoints claimed into accounts.
+--   sandboxes; an account deleted before the day is reported leaves its
+--   day's captures without one too, since endpoint_daily_stats keeps them
+--   with user_id set to null), and guest endpoints claimed into accounts.
 --
 -- analytics_report_runs: two more reports, `site_daily` and
 --   `package_downloads`.

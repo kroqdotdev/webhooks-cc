@@ -121,6 +121,11 @@ export async function pypiDownloads(
   });
 }
 
+/** A `whk` archive, under either of the names each release gives it; never a checksum or signature. */
+function isCliArchive(name: string | undefined): boolean {
+  return !!name && name.startsWith("whk") && /\.(tar\.gz|tgz|zip)$/.test(name);
+}
+
 /**
  * The running total of `whk` archive downloads over every release (the
  * checksum files left out). GitHub gives only totals, so the report takes a
@@ -135,7 +140,7 @@ export async function cliDownloadsTotal(fetchImpl: Fetch): Promise<number> {
     )) as { tag_name?: string; assets?: { name?: string; download_count?: number }[] }[];
     for (const release of releases) {
       for (const asset of release.assets ?? []) {
-        if (asset.name?.startsWith("whk") && typeof asset.download_count === "number") {
+        if (isCliArchive(asset.name) && typeof asset.download_count === "number") {
           total += asset.download_count;
         }
       }

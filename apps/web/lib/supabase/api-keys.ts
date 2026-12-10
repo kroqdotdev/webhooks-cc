@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { alphanumericToken } from "@/lib/ids";
 import { createAdminClient } from "./admin";
+import { withSupabaseCallTimeout } from "./call-timeout";
 import { reportError } from "@/lib/observability";
 
 import { isUserPlan, type UserPlan } from "@/lib/entitlements";
@@ -121,11 +122,13 @@ function isExpired(timestamp: string | null): boolean {
 export async function apiKeyOwner(
   apiKey: string
 ): Promise<{ userId: string; isAgentIssued: boolean } | null> {
-  const { data, error } = await createAdminClient()
-    .from("api_keys")
-    .select("user_id, expires_at, is_agent_issued")
-    .eq("key_hash", hashApiKey(apiKey))
-    .maybeSingle();
+  const { data, error } = await withSupabaseCallTimeout(5_000, async () =>
+    createAdminClient()
+      .from("api_keys")
+      .select("user_id, expires_at, is_agent_issued")
+      .eq("key_hash", hashApiKey(apiKey))
+      .maybeSingle()
+  );
   if (error) throw error;
   if (!data?.user_id || isExpired(data.expires_at)) return null;
   return { userId: data.user_id, isAgentIssued: data.is_agent_issued ?? false };

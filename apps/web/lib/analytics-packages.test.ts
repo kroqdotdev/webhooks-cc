@@ -86,7 +86,7 @@ describe("pypiDownloads", () => {
 });
 
 describe("cliDownloadsTotal", () => {
-  it("adds the whk archives over every release and leaves the checksums out", async () => {
+  it("adds the whk archives over every release and leaves checksums and signatures out", async () => {
     const fetchImpl = answering({
       "https://api.github.com/repos/kroqdotdev/webhooks-cc/releases": [
         {
@@ -95,11 +95,13 @@ describe("cliDownloadsTotal", () => {
             { name: "checksums.txt", download_count: 31 },
             { name: "whk-v1.20.4-x86_64-unknown-linux-gnu.tar.gz", download_count: 13 },
             { name: "whk_darwin_arm64.tar.gz", download_count: 1 },
+            { name: "whk_windows_amd64.zip", download_count: 2 },
+            { name: "whk-v1.20.4-x86_64-unknown-linux-gnu.tar.gz.sha256", download_count: 9 },
           ],
         },
         { tag_name: "sdk-v1.22.0", assets: [] },
       ],
     });
-    expect(await cliDownloadsTotal(fetchImpl)).toBe(14);
+    expect(await cliDownloadsTotal(fetchImpl)).toBe(16);
   });
 });
