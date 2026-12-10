@@ -17,7 +17,8 @@
 --   api_read_versions client name to version, where one is known
 --   shares_started    previews started that day, a run's reconnects once
 --   live_started      live sessions started that day, the same way
---   share_requests    requests the previews started that day served
+--   share_requests    requests the previews started that day served, their
+--                     reconnects after midnight included
 --   share_bytes       bytes they served, both ways
 --   cli_logins_count  the account's live `whk auth login` keys
 -- and lists accounts whose only activity that day was a tunnel. A run is
@@ -48,7 +49,8 @@ set search_path = ''
 as $$
   insert into public.analytics_api_reads as t (user_id, day, client, reads, client_version)
   select r.user_id, r.day, left(r.client, 32), sum(r.reads),
-         max(nullif(left(r.client_version, 32), ''))
+         (array_agg(nullif(left(r.client_version, 32), ''))
+            filter (where nullif(r.client_version, '') is not null))[1]
     from jsonb_to_recordset(p_rows)
          as r(user_id uuid, day date, client text, reads bigint, client_version text)
    where r.reads > 0
@@ -144,19 +146,48 @@ as $$
      where r.day = p_day
      group by r.user_id
   ),
-  -- Every reconnect of a run is a row of its own with the same instance.
-  tunnels as (
-    select s.user_id,
-           count(distinct coalesce(s.instance, s.id::text))
-             filter (where s.kind = 'share')::bigint as shares_started,
-           count(distinct coalesce(s.instance, s.id::text))
-             filter (where s.kind = 'live')::bigint as live_started,
-           coalesce(sum(s.requests) filter (where s.kind = 'share'), 0)::bigint as share_requests,
-           coalesce(sum(s.bytes) filter (where s.kind = 'share'), 0)::bigint as share_bytes
+  -- Every reconnect of a run is a row of its own with the same instance, so
+  -- a run is the instance (a row without one is a run of its own), and it
+  -- started that day when its first row did: a run that reconnects after
+  -- midnight is not started again the next day.
+  day_runs as (
+    select s.user_id, s.kind, s.instance, s.id
       from public.tunnel_shares s, day_bounds b
      where s.started_at >= b.day_start and s.started_at < b.day_end
        and s.user_id is not null
-     group by s.user_id
+       and s.instance is null
+    union all
+    select distinct on (s.user_id, s.instance) s.user_id, s.kind, s.instance, null::uuid
+      from public.tunnel_shares s, day_bounds b
+     where s.started_at >= b.day_start and s.started_at < b.day_end
+       and s.user_id is not null
+       and s.instance is not null
+       and not exists (
+         select 1 from public.tunnel_shares p
+          where p.user_id = s.user_id and p.instance = s.instance
+            and p.started_at < b.day_start
+       )
+  ),
+  -- What each run served, its later reconnects' rows included.
+  run_totals as (
+    select r.user_id, r.kind,
+           coalesce(sum(s.requests), 0)::bigint as requests,
+           coalesce(sum(s.bytes), 0)::bigint as bytes
+      from day_runs r
+      join public.tunnel_shares s
+        on s.user_id = r.user_id
+       and (case when r.instance is null then s.id = r.id
+                 else s.instance = r.instance end)
+     group by r.user_id, r.kind, r.instance, r.id
+  ),
+  tunnels as (
+    select t.user_id,
+           count(*) filter (where t.kind = 'share')::bigint as shares_started,
+           count(*) filter (where t.kind = 'live')::bigint as live_started,
+           coalesce(sum(t.requests) filter (where t.kind = 'share'), 0)::bigint as share_requests,
+           coalesce(sum(t.bytes) filter (where t.kind = 'share'), 0)::bigint as share_bytes
+      from run_totals t
+     group by t.user_id
   ),
   active as (
     select t.user_id from traffic t

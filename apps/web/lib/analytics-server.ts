@@ -241,8 +241,12 @@ export function clientVersionFromUserAgent(userAgent: string | null | undefined)
   if (!userAgent) return null;
   const token = OWN_CLIENT_TOKENS[clientFromUserAgent(userAgent)];
   if (!token) return null;
-  const match = new RegExp(`(?:^|\\s)${token}/(\\d+\\.\\d+[0-9A-Za-z.+-]*)`).exec(userAgent);
-  return match ? match[1].slice(0, 32) : null;
+  // A version and nothing glued to it: `1.2.3`, `1.2.3-rc.1`, `0.6.0rc1`,
+  // ending where the product token does (a space, a comment or the end).
+  const match = new RegExp(
+    `(?:^|\\s)${token}/(\\d{1,6}\\.\\d{1,6}[0-9A-Za-z.+-]{0,24})(?=$|[\\s;(])`
+  ).exec(userAgent);
+  return match ? match[1] : null;
 }
 
 /** Clients that name themselves; an agent token used through one is counted as that client. */

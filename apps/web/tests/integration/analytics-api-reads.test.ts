@@ -83,3 +83,81 @@ describe("API read counts", () => {
     expect(mine[0].api_read_versions).toEqual({ cli: "1.8.0", python_sdk: "0.5.0" });
   });
 });
+
+describe("Tunnel runs in the daily report (migration 00123)", () => {
+  type TunnelRow = {
+    user_id: string;
+    shares_started: number;
+    live_started: number;
+    share_requests: number;
+    share_bytes: number;
+  };
+
+  it("counts a run once, on the day it started, with its later reconnects", async () => {
+    const { data: created, error: createError } = await admin.auth.admin.createUser({
+      email: `test-tunnel-report-${Date.now()}@webhooks-test.local`,
+      password: "TestPassword123!",
+      email_confirm: true,
+    });
+    if (createError) throw createError;
+    const tunnelUser = created.user!.id;
+    try {
+      const run = (
+        kind: "share" | "live",
+        instance: string | null,
+        start: string,
+        requests: number
+      ) => ({
+        kind,
+        user_id: tunnelUser,
+        name: kind === "share" ? `acme-${instance ?? "solo"}` : null,
+        instance,
+        started_at: start,
+        ended_at: new Date(Date.parse(start) + 30 * 60_000).toISOString(),
+        requests,
+        bytes: requests * 100,
+      });
+      const { error } = await admin.from("tunnel_shares").insert([
+        // Started the day before, reconnected on the day: the day before's.
+        run("share", "run-b", "2099-03-01T22:00:00Z", 1),
+        run("share", "run-b", "2099-03-02T02:00:00Z", 2),
+        // Started on the day, reconnected after midnight: the day's, with both.
+        run("share", "run-a", "2099-03-02T23:00:00Z", 5),
+        run("share", "run-a", "2099-03-03T01:00:00Z", 7),
+        // A row without an instance is a run of its own.
+        run("share", null, "2099-03-02T05:00:00Z", 3),
+        // A live session that reconnected on the same day.
+        run("live", "run-l", "2099-03-02T04:00:00Z", 9),
+        run("live", "run-l", "2099-03-02T04:20:00Z", 9),
+      ]);
+      expect(error).toBeNull();
+
+      const reportFor = async (day: string) => {
+        const { data, error: reportError } = await admin.rpc("analytics_daily_accounts", {
+          p_day: day,
+        });
+        expect(reportError).toBeNull();
+        return (data as TunnelRow[])
+          .filter((row) => row.user_id === tunnelUser)
+          .map((row) => ({
+            shares: Number(row.shares_started),
+            live: Number(row.live_started),
+            requests: Number(row.share_requests),
+            bytes: Number(row.share_bytes),
+          }));
+      };
+      // An account whose only activity was a tunnel is listed.
+      expect(await reportFor("2099-03-01")).toEqual([
+        { shares: 1, live: 0, requests: 3, bytes: 300 },
+      ]);
+      expect(await reportFor("2099-03-02")).toEqual([
+        { shares: 2, live: 1, requests: 15, bytes: 1500 },
+      ]);
+      // The reconnect after midnight starts nothing that day.
+      expect(await reportFor("2099-03-03")).toEqual([]);
+    } finally {
+      await admin.from("tunnel_shares").delete().eq("user_id", tunnelUser);
+      await admin.auth.admin.deleteUser(tunnelUser);
+    }
+  });
+});

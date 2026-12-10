@@ -154,6 +154,10 @@ describe("clientVersionFromUserAgent", () => {
     ["webhooks-cc-mcp-remote/0.85.0 webhooks-cc-sdk/1.22.0", "0.85.0"],
     ["Mozilla/5.0 (X11; Linux x86_64)", null],
     ["curl/8.5.0", null],
+    ["whk-cli/1.11.0 (linux; x86_64)", "1.11.0"],
+    ["webhooks-cc-python/0.6.0rc1", "0.6.0rc1"],
+    ["whk-cli/1.0.0@evil.example", null],
+    ["whk-cli/1.0.0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", null],
     [null, null],
   ])("%s is %s", (userAgent, version) => {
     expect(clientVersionFromUserAgent(userAgent)).toBe(version);

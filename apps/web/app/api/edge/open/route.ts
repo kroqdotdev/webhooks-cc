@@ -147,7 +147,12 @@ export async function POST(request: Request) {
     ? { name: kept, reserved: false }
     : await nameForShare(userId, plan, requested);
   if ("error" in named) {
-    await auditOpen(named.status, { refusal: "name_limit", named: true });
+    // Only a plan's or a team's limit on names; a blocked, drawn or taken
+    // name is not a limit stopping a share (and a 409 is never audited).
+    await auditOpen(named.status, {
+      refusal: named.planLimit ? "name_limit" : "name_refused",
+      named: true,
+    });
     return Response.json({ error: named.error }, { status: named.status });
   }
   // A name `whk share --name` reserved just now is kept only if the share

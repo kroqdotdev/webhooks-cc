@@ -1611,6 +1611,26 @@ describe("pre-merge: sync input, refused shares and audit rows", () => {
     expect(data?.[1].metadata).toMatchObject({ refusal: "password_plan" });
     await edge("close", { shareId: again.body.shareId, reason: "closed" });
   });
+
+  it("tells a plan's limit on names apart from a name refused for what it is", async () => {
+    // Free keeps no names: a plan limit.
+    const free = await createUser();
+    expect((await open(free.key, { name: "acme-preview" })).status).toBe(403);
+    // A name shaped like a drawn one is refused on any plan: not a limit.
+    const pro = await createUser({ plan: "pro", request_limit: 100_000 });
+    expect((await open(pro.key, { name: "amber-badger-0042" })).status).toBe(403);
+
+    const refusals = async (userId: string) => {
+      const { data } = await admin
+        .from("audit_events")
+        .select("outcome, metadata")
+        .eq("action", "tunnel.share_started")
+        .eq("actor_user_id", userId);
+      return data?.map((row) => [row.outcome, (row.metadata as { refusal?: string }).refusal]);
+    };
+    expect(await refusals(free.id)).toEqual([["refused", "name_limit"]]);
+    expect(await refusals(pro.id)).toEqual([["refused", "name_refused"]]);
+  });
 });
 
 describe("review: big syncs, plan refusals and reconnects", () => {
