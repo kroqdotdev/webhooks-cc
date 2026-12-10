@@ -82,14 +82,17 @@ export async function POST(request: Request) {
 
   const kind = body.kind === "live" ? "live" : "share";
   // A run reconnecting after its tunnel fell is not a new share: only the
-  // first open of a run (and its refusals) goes in the audit trail.
-  const reconnect = instance ? await hadRun(userId, instance) : false;
+  // first open of a run (and its refusals) goes in the audit trail. The
+  // lookup is for the audit alone, so a failed one never fails the open: it
+  // counts as a first open, at worst one audit row too many.
+  const reconnect = instance ? await hadRun(userId, instance).catch(() => false) : false;
   const via = account.agentRegistrationId ? ("agent_token" as const) : ("api_key" as const);
   const userAgent = cliAgent(body.userAgent);
   /**
-   * Records a share or live session that opened, or one a plan limit refused
-   * (403): how often people share, and how often a limit stops them. Never
-   * the name, which can identify a customer.
+   * Records a share or live session that opened, or one refused with a 403:
+   * how often people share, and how often something stops them. `refusal`
+   * says what did; only `name_refused` (a blocked or drawn-looking name) is
+   * not a plan's limit. Never the name, which can identify a customer.
    */
   const auditOpen = async (status: number, metadata: Record<string, unknown>, shareId?: string) => {
     if (reconnect || (status >= 300 && status !== 403)) return;
@@ -147,8 +150,9 @@ export async function POST(request: Request) {
     ? { name: kept, reserved: false }
     : await nameForShare(userId, plan, requested);
   if ("error" in named) {
-    // Only a plan's or a team's limit on names; a blocked, drawn or taken
-    // name is not a limit stopping a share (and a 409 is never audited).
+    // `name_limit` only for a plan's or a team's limit on names; a blocked or
+    // drawn-looking name is `name_refused` (and a taken one, a 409, is never
+    // audited).
     await auditOpen(named.status, {
       refusal: named.planLimit ? "name_limit" : "name_refused",
       named: true,
