@@ -430,7 +430,8 @@ async fn once(
         }
     }
 
-    ensure_crypto();
+    // The WebSocket's TLS (tokio-tungstenite) uses the installed provider.
+    crate::tls::install_provider();
     // A network that swallows packets would otherwise hold the connect
     // until the kernel gives up, minutes later, with no retry meanwhile.
     let connecting = tokio::time::timeout(
@@ -501,15 +502,6 @@ async fn once(
             _ = &mut mux_task => return Ok(Ended::Dropped),
         }
     }
-}
-
-/// rustls needs a crypto provider; ring is the one reqwest uses too.
-/// rustls 0.23.48 deprecated ring's provider because ring has no
-/// post-quantum key exchange; it still works, and moving the CLI to
-/// aws-lc-rs is a separate decision for every release target.
-#[allow(deprecated)]
-fn ensure_crypto() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
 }
 
 /// Connects to the local server: the address given, or for `localhost`

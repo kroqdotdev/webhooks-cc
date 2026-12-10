@@ -1207,7 +1207,7 @@ async fn read_plain_reply(stream: &mut DuplexStream) -> String {
 #[tokio::test]
 async fn upgrades_to_tls_discards_injected_plaintext_and_starts_over() {
     use tokio_rustls::TlsConnector;
-    use tokio_rustls::rustls::{ClientConfig, RootCertStore, crypto::ring};
+    use tokio_rustls::rustls::{ClientConfig, NamedGroup, RootCertStore, crypto::aws_lc_rs};
 
     let (tls, cert_pem) = tls_provider();
     let shared = shared_with(
@@ -1245,8 +1245,7 @@ async fn upgrades_to_tls_discards_injected_plaintext_and_starts_over() {
     for cert in rustls_pki_types::CertificateDer::pem_slice_iter(cert_pem.as_bytes()) {
         roots.add(cert.unwrap()).unwrap();
     }
-    #[allow(deprecated)]
-    let config = ClientConfig::builder_with_provider(Arc::new(ring::default_provider()))
+    let config = ClientConfig::builder_with_provider(Arc::new(aws_lc_rs::default_provider()))
         .with_safe_default_protocol_versions()
         .unwrap()
         .with_root_certificates(roots)
@@ -1255,6 +1254,14 @@ async fn upgrades_to_tls_discards_injected_plaintext_and_starts_over() {
         .connect("mx.test".try_into().unwrap(), plain)
         .await
         .unwrap();
+    assert_eq!(
+        tls.get_ref()
+            .1
+            .negotiated_key_exchange_group()
+            .map(|g| g.name()),
+        Some(NamedGroup::X25519MLKEM768),
+        "a client that supports it gets the hybrid post-quantum key exchange"
+    );
     let mut client = SmtpClient::new(tls);
 
     client.send("NOOP\r\n").await;

@@ -202,11 +202,11 @@ impl ApiClient {
             .trim_end_matches('/')
             .to_string();
 
-        let http = reqwest::Client::builder()
+        let http = crate::tls::http_client()
             .timeout(REQUEST_TIMEOUT)
             .build()
             .context("failed to create HTTP client")?;
-        let agent_http = reqwest::Client::builder()
+        let agent_http = crate::tls::http_client()
             .timeout(REQUEST_TIMEOUT)
             .redirect(reqwest::redirect::Policy::none())
             .build()

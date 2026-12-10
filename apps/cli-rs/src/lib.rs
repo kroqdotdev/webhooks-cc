@@ -60,6 +60,7 @@ pub mod auth;
 pub mod cli;
 pub mod error;
 pub mod share;
+pub mod tls;
 pub mod tunnel;
 pub mod types;
 pub mod util;

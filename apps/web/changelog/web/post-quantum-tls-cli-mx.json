@@ -1,0 +1,7 @@
+{
+  "title": "Post-quantum key exchange for mail, and whk 1.20.5",
+  "items": [
+    "The mailhooks.cc mail server's STARTTLS uses the hybrid X25519MLKEM768 key exchange with every sender that supports it, whatever order the sender lists it in, so mail handed over today cannot be decrypted later by a quantum or new mathematical attack on X25519; other senders keep the classic key exchange",
+    "The changelog lists whk 1.20.5, which uses the same key exchange for every connection it makes"
+  ]
+}
