@@ -34,13 +34,19 @@ export default async function DashboardLayout({ children }: { children: React.Re
         {/* One list of endpoints for the header's switcher and the page. */}
         <DashboardEndpointsProvider>
           {/* The fixed banners leave a spacer above this frame, so the frame gives up
-          their height rather than pushing its own header under them. The header
-          sticks to the frame's top edge, which is already below the banners. */}
+          their height rather than pushing its own header under them, and its
+          header is its first child, so it starts below the banners.
+          Positioned and clipped, the frame holds absolutely placed elements in
+          its panes that have no nearer positioned ancestor, such as sr-only
+          labels, which would otherwise stretch the page and let it scroll.
+          Clipped rather than hidden: an overflow-hidden box is still a scroll
+          container, which scrollIntoView (the settings nav) would scroll, with
+          no way for a person to scroll it back. */}
           <div
-            className="flex flex-col overflow-hidden"
+            className="relative flex flex-col overflow-clip"
             style={{ height: `calc(100vh - ${siteHeaderTop()})` }}
           >
-            <SiteHeader compact top="0px">
+            <SiteHeader compact>
               <EndpointSwitcher />
               <NewEndpointDialog />
             </SiteHeader>

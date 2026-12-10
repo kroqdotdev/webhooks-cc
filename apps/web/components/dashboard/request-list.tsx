@@ -615,8 +615,9 @@ export function RequestList({
           </div>
         )}
 
-        {/* Request rows */}
-        <div className="flex-1 overflow-y-auto">
+        {/* Request rows. Positioned so this scroller, not the frame, holds each
+        row's sr-only answer label, and the label scrolls with its row. */}
+        <div className="relative flex-1 overflow-y-auto">
           {viewMode === "timeline" && timelineSlot ? (
             <>
               {timelineSlot}

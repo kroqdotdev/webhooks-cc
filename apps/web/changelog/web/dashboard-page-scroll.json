@@ -1,0 +1,6 @@
+{
+  "title": "Dashboard no longer scrolls as a page",
+  "items": [
+    "The dashboard stays put in the window: hidden labels for screen readers in its panes no longer stretch the page, which let the whole dashboard scroll and hid its header, and jumping to a section in an endpoint's settings no longer moves the header and endpoint bar"
+  ]
+}
