@@ -7,7 +7,8 @@
 # binary carries the cap_net_bind_service file capability, so it binds port
 # 25 as a non-root user; keep NET_BIND_SERVICE in the container's capability
 # set (with `cap_drop: [ALL]`, add `cap_add: [NET_BIND_SERVICE]`), or the
-# binary cannot even start. TLS is rustls with ring, so the runtime needs only
+# binary cannot even start. TLS is rustls with aws-lc-rs (built from C here,
+# linked statically), so the runtime needs only
 # CA certificates.
 
 FROM rust:1.100-slim-trixie AS builder

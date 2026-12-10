@@ -1,0 +1,7 @@
+{
+  "title": "Post-quantum key exchange for mail and the CLI",
+  "items": [
+    "The mailhooks.cc mail server's STARTTLS prefers the hybrid X25519MLKEM768 key exchange, so mail from a sender that offers it is protected against later decryption by a quantum or new mathematical attack on X25519",
+    "The `whk` CLI uses the same key exchange for the API, live streams, updates, `whk share` and `whk tunnel --live` (in the next CLI release)"
+  ]
+}

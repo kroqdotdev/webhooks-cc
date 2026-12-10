@@ -79,7 +79,7 @@ impl ApiClient {
     ) -> Result<()> {
         self.require_auth()?;
 
-        let sse_client = reqwest::Client::builder()
+        let sse_client = crate::tls::http_client()
             .connect_timeout(CONNECT_TIMEOUT)
             .build()
             .context("failed to create SSE client")?;

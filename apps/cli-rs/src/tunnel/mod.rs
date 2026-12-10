@@ -87,7 +87,7 @@ impl Tunnel {
         target_base: String,
         extra_headers: HashMap<String, String>,
     ) -> anyhow::Result<Self> {
-        let http = reqwest::Client::builder()
+        let http = crate::tls::http_client()
             .timeout(std::time::Duration::from_secs(30))
             .build()?;
 

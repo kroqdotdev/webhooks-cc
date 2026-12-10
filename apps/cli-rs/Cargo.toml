@@ -24,13 +24,15 @@ tokio = { version = "1", features = ["full"] }
 futures = "0.3"
 
 # HTTP
-reqwest = { version = "0.12", features = ["json", "stream", "rustls-tls"], default-features = false }
+# rustls with aws-lc-rs for hybrid post-quantum key exchange (src/tls.rs);
+# reqwest brings no provider of its own.
+reqwest = { version = "0.12", features = ["json", "stream", "rustls-tls-webpki-roots-no-provider"], default-features = false }
 
 # Sharing (`whk share`, `whk tunnel --live`): the tunnel protocol shared
-# with the edge, over a WebSocket on rustls (ring, as reqwest uses).
+# with the edge, over a WebSocket on rustls (aws-lc-rs, as reqwest uses).
 whk-tunnel = { path = "../../crates/tunnel" }
 tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
 yamux = "0.14"
 gethostname = "1"
 rpassword = "7"
@@ -67,6 +69,12 @@ libc = "0.2"
 # Windows: unread console input is dropped after a hidden prompt.
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_System_Console"] }
+
+# Windows x86_64: aws-lc's assembly is built with NASM, which the GitHub
+# runners lack, so its prebuilt NASM objects stand in (used only when NASM
+# is not found).
+[target.'cfg(all(windows, target_arch = "x86_64"))'.dependencies]
+aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
 
 [dev-dependencies]
 axum = "0.8"

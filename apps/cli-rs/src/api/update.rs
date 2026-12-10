@@ -24,7 +24,7 @@ pub async fn check(current_version: &str) -> Result<Option<Release>> {
         return Ok(None);
     }
 
-    let client = reqwest::Client::builder()
+    let client = crate::tls::http_client()
         .timeout(Duration::from_secs(30))
         .build()?;
 
@@ -129,7 +129,7 @@ pub async fn apply(release: &Release) -> Result<()> {
     // time and bandwidth on the download.
     let current_exe = check_install_writability()?;
 
-    let client = reqwest::Client::builder()
+    let client = crate::tls::http_client()
         .timeout(Duration::from_secs(300))
         .build()?;
 

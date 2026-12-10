@@ -12,7 +12,7 @@ use std::time::{Duration, Instant, SystemTime};
 use rustls_pki_types::pem::PemObject;
 use rustls_pki_types::{CertificateDer, PrivateKeyDer};
 use tokio_rustls::TlsAcceptor;
-use tokio_rustls::rustls::{ServerConfig, crypto::ring};
+use tokio_rustls::rustls::{ServerConfig, crypto::aws_lc_rs};
 
 /// How often the files' modification times are looked at.
 const RECHECK: Duration = Duration::from_secs(60);
@@ -47,10 +47,11 @@ pub fn acceptor_from_pem(cert_pem: &[u8], key_pem: &[u8]) -> io::Result<TlsAccep
     }
     let key = PrivateKeyDer::from_pem_slice(key_pem)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("private key: {e}")))?;
-    // rustls 0.23.48 deprecates ring's provider (no post-quantum key
-    // exchange); it still works, and the MX host keeps it for now.
-    #[allow(deprecated)]
-    let config = ServerConfig::builder_with_provider(Arc::new(ring::default_provider()))
+    // aws-lc-rs prefers the hybrid X25519MLKEM768 key exchange, so a sender
+    // that offers it gets post-quantum protection for the mail it hands
+    // over; one that does not falls back to the classic groups. ring has
+    // no post-quantum key exchange.
+    let config = ServerConfig::builder_with_provider(Arc::new(aws_lc_rs::default_provider()))
         .with_safe_default_protocol_versions()
         .map_err(io::Error::other)?
         .with_no_client_auth()

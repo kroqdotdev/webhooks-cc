@@ -2905,6 +2905,7 @@ dependencies = [
  "mail-auth",
  "rcgen",
  "reqwest 0.12.28",
+ "rustls",
  "rustls-pki-types",
  "serde",
  "serde_json",

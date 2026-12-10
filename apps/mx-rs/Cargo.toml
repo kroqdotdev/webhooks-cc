@@ -20,7 +20,13 @@ smtp-proto = "0.2.5"
 # keeps a second reqwest major out of the build.
 statoss = { version = "0.2", default-features = false, features = ["ureq", "tracing"] }
 tokio = { version = "1.53.2", features = ["full"] }
-tokio-rustls = { version = "0.26.6", default-features = false, features = ["logging", "tls12", "ring"] }
+# STARTTLS on aws-lc-rs for hybrid post-quantum key exchange (tls.rs).
+# mail-auth keeps ring for DKIM, ARC and DNSSEC: signature checks, where a
+# change of backend could change which keys verify.
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["logging", "tls12", "aws_lc_rs"] }
+# Puts X25519MLKEM768 first among aws-lc-rs's key exchange groups; without
+# it a client offering both gets classic X25519.
+rustls = { version = "0.23.46", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 

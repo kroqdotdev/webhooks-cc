@@ -62,7 +62,7 @@ pub async fn run(client: &ApiClient, request_id: &str, target_url: &str, json: b
         }
     }
 
-    let http = reqwest::Client::builder()
+    let http = crate::tls::http_client()
         .timeout(std::time::Duration::from_secs(30))
         .build()?;
 
