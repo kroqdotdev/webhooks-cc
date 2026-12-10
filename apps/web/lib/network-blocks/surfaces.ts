@@ -55,6 +55,12 @@ export const NETWORK_BLOCK_SURFACES: readonly {
       "Abuse reports from the /report form. The form tells them to email support@webhooks.cc instead, so a real notice always has a way in.",
   },
   {
+    surface: "tools_send",
+    label: "Free webhook sender",
+    refuses:
+      "Sends from the webhook sender and Zapier webhook tester under /tools (POST /api/tools/send). A send to one of our capture URLs is also refused when the network is blocked from guest captures, since the receiver only sees the proxy.",
+  },
+  {
     surface: "signups",
     label: "Sign-ups",
     refuses:

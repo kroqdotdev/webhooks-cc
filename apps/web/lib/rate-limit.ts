@@ -116,17 +116,19 @@ function bucketKey(key: string, windowMs: number): string {
 }
 
 // Lua script for atomic sliding window rate limiting via sorted set.
-// Returns [count_before_add, earliest_score].
+// Returns [count_before_add, earliest_score]. ARGV[5] = "1" only looks: it
+// counts nothing (peekRateLimitByKey).
 const SLIDING_WINDOW_SCRIPT = `
 local key = KEYS[1]
 local window = tonumber(ARGV[1])
 local max = tonumber(ARGV[2])
 local now = tonumber(ARGV[3])
 local member = ARGV[4]
+local peek = ARGV[5] == '1'
 redis.call('ZREMRANGEBYSCORE', key, '-inf', now - window)
 local count = redis.call('ZCARD', key)
 local earliest = redis.call('ZRANGE', key, 0, 0, 'WITHSCORES')
-if count < max then
+if count < max and not peek then
   redis.call('ZADD', key, now, member)
 end
 redis.call('PEXPIRE', key, window + 1000)
@@ -227,7 +229,8 @@ function noteRedisTimeout(err: RedisEvalTimeout): void {
 async function tryRedisRateLimit(
   key: string,
   maxRequests: number,
-  windowMs: number
+  windowMs: number,
+  peek = false
 ): Promise<RateLimitInfo | null> {
   if (!isRedisAvailable()) return null;
   const redis = getRedisClient();
@@ -245,7 +248,8 @@ async function tryRedisRateLimit(
       String(windowMs),
       String(maxRequests),
       String(now),
-      member
+      member,
+      peek ? "1" : "0"
     ) as Promise<[number, number]>;
     const result = await withRedisTimeout(evalPromise, REDIS_EVAL_TIMEOUT_MS);
     consecutiveRedisTimeouts = 0;
@@ -279,7 +283,7 @@ async function tryRedisRateLimit(
       allowed: true,
       response: null,
       limit: maxRequests,
-      remaining: maxRequests - count - 1,
+      remaining: maxRequests - count - (peek ? 0 : 1),
       reset,
     };
   } catch (err) {
@@ -295,7 +299,12 @@ async function tryRedisRateLimit(
 /**
  * In-memory sliding window fallback, used when Redis is unset or down.
  */
-function inMemoryRateLimit(key: string, maxRequests: number, windowMs: number): RateLimitInfo {
+function inMemoryRateLimit(
+  key: string,
+  maxRequests: number,
+  windowMs: number,
+  peek = false
+): RateLimitInfo {
   const now = Date.now();
   const storeKey = bucketKey(key, windowMs);
 
@@ -339,6 +348,15 @@ function inMemoryRateLimit(key: string, maxRequests: number, windowMs: number): 
     };
   }
 
+  if (peek) {
+    return {
+      allowed: true,
+      response: null,
+      limit: maxRequests,
+      remaining: maxRequests - valid.length,
+      reset,
+    };
+  }
   valid.push(now);
   store.set(storeKey, { windowMs, timestamps: valid });
 
@@ -393,7 +411,31 @@ export async function checkRateLimitByKeyWithInfo(
   maxRequests: number,
   windowMs: number = 60_000
 ): Promise<RateLimitInfo> {
-  const redisResult = await tryRedisRateLimit(key, maxRequests, windowMs);
+  return limitByKey(key, maxRequests, windowMs, false);
+}
+
+/**
+ * Whether a key's limit would allow one more request now, without counting
+ * it. For a route with several limits: look at every one first, so a
+ * request refused by one never uses up the others, then count each with
+ * {@link checkRateLimitByKeyWithInfo}. Two requests can both look before
+ * either counts; the count still refuses past the limit.
+ */
+export async function peekRateLimitByKey(
+  key: string,
+  maxRequests: number,
+  windowMs: number = 60_000
+): Promise<RateLimitInfo> {
+  return limitByKey(key, maxRequests, windowMs, true);
+}
+
+async function limitByKey(
+  key: string,
+  maxRequests: number,
+  windowMs: number,
+  peek: boolean
+): Promise<RateLimitInfo> {
+  const redisResult = await tryRedisRateLimit(key, maxRequests, windowMs, peek);
   if (redisResult) return redisResult;
   if (getRedisClient()) {
     const now = Date.now();
@@ -402,7 +444,7 @@ export async function checkRateLimitByKeyWithInfo(
       console.warn("[rate-limit] Redis unavailable, falling back to in-memory");
     }
   }
-  return inMemoryRateLimit(key, maxRequests, windowMs);
+  return inMemoryRateLimit(key, maxRequests, windowMs, peek);
 }
 
 /**

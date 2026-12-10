@@ -8,16 +8,17 @@ export type BillingCheckoutStatus = "open" | "paid" | "expired" | "superseded";
 /** Why an opened link expired unpaid while Polar never said it was not paid (migration 00104). */
 export type BillingCheckoutExpiredReason = "unsettled";
 
-/** A feature staff can turn off from /ops (migration 00113). */
-export type OpsSwitchName = "ai_assists";
-/** The entry points a network block refuses (migration 00119). */
+/** A feature staff can turn off from /ops (migrations 00113, 00122). */
+export type OpsSwitchName = "ai_assists" | "tools_send";
+/** The entry points a network block refuses (migrations 00119, 00120, 00122). */
 export type NetworkBlockSurface =
   | "guest_endpoints"
   | "agent_registration"
   | "oauth_registration"
   | "reports"
   | "guest_captures"
-  | "signups";
+  | "signups"
+  | "tools_send";
 /** The per-account limit families staff can scale (migration 00119). */
 export type RateLimitFamily =
   "endpoints" | "search" | "sharing" | "teams" | "domains" | "ai" | "mcp" | "support";

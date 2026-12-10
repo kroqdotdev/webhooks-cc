@@ -19,6 +19,7 @@ import { PricingCTA } from "@/components/landing/pricing-cta";
 import { ProviderIcon } from "@/components/dashboard/provider-icon";
 import { CopyButton } from "@/components/ui/copy-button";
 import { ToolLink } from "@/components/tools/tool-page";
+import { getTool } from "@/lib/tools/catalog";
 import { highlightCode } from "@/lib/highlight";
 import { getWebProviderInfo } from "@/lib/provider-catalog";
 import { providerSecretEnv, providerTestSnippet } from "@/lib/provider-test-snippet";
@@ -246,7 +247,9 @@ export default async function ProviderWebhookPage({ params }: PageProps) {
               >
                 {page.seo.tool.label}
               </ToolLink>{" "}
-              does it from your browser.
+              {getTool(page.seo.tool.slug)?.throughServer
+                ? "sends one for you and explains the answer."
+                : "does it from your browser."}
             </p>
           )}
           <StartFreeCTA goCta="try the webhook tester without an account" />

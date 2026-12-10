@@ -8,7 +8,7 @@ export function GET() {
   return ogImageResponse({
     kind: "Free tools",
     title: "Free webhook tools",
-    subtitle: "Discord and Slack testers, signature checker",
+    subtitle: "Webhook sender, Zapier, Discord and Slack testers",
     path: TOOLS_PATH,
   });
 }

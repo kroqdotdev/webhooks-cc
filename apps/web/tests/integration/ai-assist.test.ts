@@ -840,7 +840,7 @@ describe("the AI assists switch in /ops", () => {
       const listed = (await (await opsCall("GET", staff.userId)).json()) as {
         switches: Record<string, unknown>[];
       };
-      expect(listed.switches).toEqual([
+      expect(listed.switches.find((entry) => entry.name === "ai_assists")).toEqual(
         expect.objectContaining({
           name: "ai_assists",
           label: "AI assists",
@@ -849,8 +849,8 @@ describe("the AI assists switch in /ops", () => {
           changedBy: staff.userId,
           changedByEmail: expect.stringContaining("@webhooks-test.local"),
           configured: true,
-        }),
-      ]);
+        })
+      );
       // The assist route in this process sees it at once.
       expect((await (await call("GET", staff.slug, staff.token)).json()).offered).toBe(false);
     } finally {

@@ -80,6 +80,14 @@ describe("toolConnectSources", () => {
     }
   });
 
+  it("gives a tool that sends through our server no other origin", () => {
+    for (const tool of TOOLS) {
+      if (tool.throughServer) expect(tool.connectSources, tool.slug).toEqual([]);
+    }
+    expect(toolConnectSources("/tools/webhook-sender")).toEqual([]);
+    expect(toolConnectSources("/tools/zapier-webhook-tester")).toEqual([]);
+  });
+
   it("only ever names an https origin, or every subdomain of one provider domain", () => {
     for (const tool of TOOLS) {
       for (const source of tool.connectSources) {

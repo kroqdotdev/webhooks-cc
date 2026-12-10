@@ -23,7 +23,7 @@ describe("parseBlockInput", () => {
     const input = parseBlockInput({ network: " 192.0.2.77/24 " }, NOW);
     if ("problem" in input) throw new Error(input.problem);
     expect(formatNetwork(input.network)).toBe("192.0.2.0/24");
-    expect(input.surfaces).toHaveLength(5);
+    expect(input.surfaces).toHaveLength(6);
     expect(input.surfaces).not.toContain("signups");
     expect(input.expiresAt).toBeNull();
   });

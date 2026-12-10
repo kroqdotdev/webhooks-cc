@@ -1,7 +1,9 @@
 import { createServer, type IncomingMessage, type Server } from "node:http";
+import type { Outgoing } from "./relay";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
+  answerHeaders,
   cloudflareEdgeError,
   isDelivered,
   jsonForward,
@@ -24,8 +26,21 @@ beforeAll(async () => {
         res.writeHead(200, { "content-type": "application/json" }).end('{"received":true}');
       } else if (req.url === "/redirect") {
         res.writeHead(302, { location: "/ok" }).end();
+      } else if (req.url === "/answer") {
+        res.writeHead(201, {
+          "content-type": "text/plain",
+          "set-cookie": "session=secret",
+          "x-request-id": "r1",
+        });
+        res.end("y".repeat(70 * 1024));
+      } else if (req.url === "/answer-small") {
+        res.writeHead(200, { "content-type": "application/json" }).end('{"small":true}');
       } else if (req.url === "/big") {
         res.writeHead(500).end("x".repeat(10_000));
+      } else if (req.url === "/stall") {
+        // Starts the body and never finishes it.
+        res.writeHead(200, { "content-type": "text/plain" });
+        res.write("partial");
       } else if (req.url === "/hang") {
         // Never answers.
       } else if (req.url === "/proxy") {
@@ -107,6 +122,91 @@ describe("sendForward, direct", () => {
   });
 });
 
+describe("sendForward, reading the whole answer", () => {
+  const relay = (url: string): Outgoing => ({
+    method: "GET",
+    url,
+    headers: [],
+    body: null,
+    mode: "relay",
+  });
+
+  it("returns the headers without cookies and the body up to the limit", async () => {
+    const result = await sendForward(relay(`${base}/answer`), {
+      ...local,
+      answer: { maxBytes: 64 * 1024 },
+    });
+    expect(result.status).toBe(201);
+    expect(result.excerpt).toHaveLength(1024);
+    expect(result.answer?.body).toHaveLength(64 * 1024);
+    expect(result.answer?.truncated).toBe(true);
+    const names = result.answer?.headers?.map(([name]) => name);
+    expect(names).toContain("x-request-id");
+    expect(names).not.toContain("set-cookie");
+  });
+
+  it("says a body that fits is whole", async () => {
+    const result = await sendForward(relay(`${base}/answer-small`), {
+      ...local,
+      answer: { maxBytes: 64 * 1024 },
+    });
+    expect(result.answer).toMatchObject({ body: '{"small":true}', truncated: false });
+  });
+
+  it("says a body cut short by the timeout is not whole", async () => {
+    const result = await sendForward(relay(`${base}/stall`), {
+      ...local,
+      timeoutMs: 300,
+      answer: { maxBytes: 64 * 1024 },
+    });
+    expect(result.status).toBe(200);
+    expect(result.answer).toMatchObject({ body: "partial", truncated: true });
+  });
+
+  it("refuses the receiver's own URL unless allowed", async () => {
+    const receiverUrl = process.env.NEXT_PUBLIC_WEBHOOK_URL;
+    process.env.NEXT_PUBLIC_WEBHOOK_URL = base;
+    try {
+      const refused = await sendForward(relay(`${base}/answer-small`), local);
+      expect(refused.error).toMatch(/capture URL/);
+      const sent = await sendForward(relay(`${base}/answer-small`), {
+        ...local,
+        allowOwnReceiver: true,
+      });
+      expect(sent.status).toBe(200);
+    } finally {
+      if (receiverUrl === undefined) delete process.env.NEXT_PUBLIC_WEBHOOK_URL;
+      else process.env.NEXT_PUBLIC_WEBHOOK_URL = receiverUrl;
+    }
+  });
+
+  it("asks the proxy for the answer and reads an older proxy's excerpt as possibly cut", async () => {
+    const result = await sendForward(relay("https://api.example.com/hook"), {
+      ...local,
+      timeoutMs: 10_000,
+      proxy: { url: `${base}/proxy`, secret: "s" },
+      answer: { maxBytes: 64 * 1024 },
+    });
+    expect(JSON.parse(lastRequest!.body)).toMatchObject({
+      answer: { maxBytes: 64 * 1024 },
+      timeoutMs: 10_000,
+    });
+    // The stand-in answers like a Worker from before `answer`: no headers.
+    expect(result.answer).toEqual({
+      headers: null,
+      body: "to undefined",
+      truncated: false,
+    });
+  });
+
+  it("bounds the headers it hands back", () => {
+    const many = Array.from({ length: 150 }, (_, i) => [`X-H${i}`, "v".repeat(3000)] as const);
+    const kept = answerHeaders([["Set-Cookie", "a=b"], ...many]);
+    expect(kept).toHaveLength(100);
+    expect(kept[0]).toEqual(["x-h0", "v".repeat(2048)]);
+  });
+});
+
 describe("sendForward, through the proxy", () => {
   it("fails rather than sending directly when the proxy has no secret", async () => {
     const before = lastRequest;
@@ -116,6 +216,18 @@ describe("sendForward, through the proxy", () => {
     });
     expect(result).toMatchObject({ status: null, error: expect.stringMatching(/NOTIFY_SECRET/) });
     expect(lastRequest).toBe(before);
+  });
+
+  it("says so when the proxy itself cannot be reached, never blaming the target", async () => {
+    // Port 9 on loopback: nothing listens, so the connection is refused.
+    const result = await sendForward(jsonForward("https://api.example.com/hook", headers, "{}"), {
+      ...local,
+      proxy: { url: "http://127.0.0.1:9/proxy", secret: "s" },
+    });
+    expect(result).toMatchObject({
+      status: null,
+      error: expect.stringMatching(/^The forwarding proxy could not be reached: /),
+    });
   });
 
   it("reads the destination's status and body start from the proxy's answer", async () => {

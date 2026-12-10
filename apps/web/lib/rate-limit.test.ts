@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   checkRateLimitByKeyWithInfo,
   checkRateLimitWithInfo,
+  peekRateLimitByKey,
   rateLimitIpBucket,
   rateLimitWideIpBucket,
 } from "./rate-limit";
@@ -81,6 +82,19 @@ describe("rate limit buckets", () => {
     // A one-minute limit on the same key used to trim the shared history to a minute.
     expect((await checkRateLimitByKeyWithInfo(key, 100, 60_000)).allowed).toBe(true);
     expect((await checkRateLimitByKeyWithInfo(key, 2, hour)).allowed).toBe(false);
+  });
+
+  it("looks without counting when peeking", async () => {
+    const key = "peek-key";
+    for (let i = 0; i < 5; i += 1) {
+      expect((await peekRateLimitByKey(key, 1, 60_000)).allowed).toBe(true);
+    }
+    expect((await checkRateLimitByKeyWithInfo(key, 1, 60_000)).allowed).toBe(true);
+    const full = await peekRateLimitByKey(key, 1, 60_000);
+    expect(full.allowed).toBe(false);
+    expect(full.remaining).toBe(0);
+    vi.advanceTimersByTime(61_000);
+    expect((await peekRateLimitByKey(key, 1, 60_000)).allowed).toBe(true);
   });
 
   it("cleans each bucket by its own window", async () => {

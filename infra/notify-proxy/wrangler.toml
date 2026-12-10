@@ -9,4 +9,9 @@ compatibility_date = "2024-12-01"
 # No plain-text secrets here — use `wrangler secret put`
 
 # Optional: custom domain (add DNS record in Cloudflare dashboard)
+# Keep the Worker off our own zones (webhooks.cc, mailhooks.cc). The free
+# sender (/api/tools/send) relays visitors' requests to our capture URLs
+# through it, and a request from a Worker to a hostname in the Worker's own
+# zone can reach the origin with the calling server's address in
+# CF-Connecting-IP, which every guest capture would then show.
 # routes = [{ pattern = "notify.webhooks.cc", custom_domain = true }]

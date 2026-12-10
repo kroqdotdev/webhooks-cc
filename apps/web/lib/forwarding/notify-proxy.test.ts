@@ -78,11 +78,19 @@ beforeAll(async () => {
       headers: request.headers,
       body: Buffer.from(await request.arrayBuffer()),
     };
-    return new Response("accepted", { status: 202 });
+    return workerReply(init?.signal ?? null);
   });
 });
 
+/**
+ * What the destination answers the Worker, given the signal the Worker's
+ * fetch carries; set by a test, reset after each.
+ */
+let workerReply: (signal: AbortSignal | null) => Response | Promise<Response> = () =>
+  new Response("accepted", { status: 202 });
+
 afterEach(() => {
+  workerReply = () => new Response("accepted", { status: 202 });
   workerSent = null;
   directSeen = null;
 });
@@ -213,5 +221,83 @@ describe("a form with a binary file, through the notify-proxy Worker", () => {
     expect(JSON.parse(workerSent!.body.toString("utf8")).Attachments[0].Content).toBe(
       PDF.toString("base64")
     );
+  });
+});
+
+describe("the webhook sender's whole answer, through the notify-proxy Worker", () => {
+  const outgoing = {
+    method: "PUT",
+    url: "https://api.acme.example/hook",
+    headers: [["content-type", "application/json"]] as [string, string][],
+    body: Buffer.from('{"a":1}'),
+    mode: "relay" as const,
+  };
+
+  it("hands back the headers without cookies and the body up to the limit", async () => {
+    workerReply = () =>
+      new Response("z".repeat(70 * 1024), {
+        status: 418,
+        headers: { "x-request-id": "r1", "set-cookie": "s=1", location: "/elsewhere" },
+      });
+    const result = await sendForward(outgoing, {
+      ...viaProxy,
+      proxy: { url: proxyUrl, secret: PROXY_SECRET },
+      answer: { maxBytes: 64 * 1024 },
+    });
+    expect(workerSent?.method).toBe("PUT");
+    expect(result.status).toBe(418);
+    expect(result.excerpt).toHaveLength(1024);
+    expect(result.answer?.body).toHaveLength(64 * 1024);
+    expect(result.answer?.truncated).toBe(true);
+    const headers = Object.fromEntries(result.answer?.headers ?? []);
+    expect(headers["x-request-id"]).toBe("r1");
+    expect(headers.location).toBe("/elsewhere");
+    expect(headers["set-cookie"]).toBeUndefined();
+  });
+
+  it("says a short body is whole", async () => {
+    workerReply = () => new Response('{"ok":true}', { status: 200 });
+    const result = await sendForward(outgoing, {
+      ...viaProxy,
+      proxy: { url: proxyUrl, secret: PROXY_SECRET },
+      answer: { maxBytes: 64 * 1024 },
+    });
+    expect(result.answer).toMatchObject({ body: '{"ok":true}', truncated: false });
+  });
+
+  it("gives up at the shorter timeout the envelope names", async () => {
+    // A destination that never answers: it only learns when the Worker gives up.
+    let abortedAfter: number | null = null;
+    workerReply = (signal) => {
+      const started = performance.now();
+      return new Promise<Response>((_, reject) => {
+        signal?.addEventListener("abort", () => {
+          abortedAfter = performance.now() - started;
+          reject(signal.reason);
+        });
+      });
+    };
+    const result = await sendForward(outgoing, {
+      ...viaProxy,
+      timeoutMs: 1000,
+      proxy: { url: proxyUrl, secret: PROXY_SECRET },
+      answer: { maxBytes: 64 * 1024 },
+    });
+    expect(result).toMatchObject({ status: null, error: "No answer within 1 s." });
+    // The Worker's own limit is 15 s and the web side waits 5 s past the
+    // envelope's: an abort near 1 s is the envelope's timeout at work.
+    expect(abortedAfter).not.toBeNull();
+    expect(abortedAfter!).toBeGreaterThanOrEqual(900);
+    expect(abortedAfter!).toBeLessThan(3000);
+  });
+
+  it("keeps the excerpt-only answer for deliveries that do not ask", async () => {
+    workerReply = () => new Response("z".repeat(5000), { status: 200 });
+    const result = await sendForward(outgoing, {
+      ...viaProxy,
+      proxy: { url: proxyUrl, secret: PROXY_SECRET },
+    });
+    expect(result.excerpt).toHaveLength(1024);
+    expect(result.answer).toBeUndefined();
   });
 });
