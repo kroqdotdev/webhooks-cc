@@ -86,7 +86,11 @@ impl TlsAcceptor {
 
 /// The sender lists X25519MLKEM768 and can speak TLS 1.3 (the group exists
 /// only there; a TLS 1.3 cipher suite in the hello says the client offers
-/// 1.3, since rustls does not expose supported_versions here).
+/// 1.3, since rustls does not expose supported_versions here). A client
+/// that listed both yet left TLS 1.3 out of supported_versions would fail
+/// the handshake instead of falling back to TLS 1.2; OpenSSL, BoringSSL,
+/// Go and rustls drop the group when they cannot offer 1.3, so only a
+/// non-conforming client could.
 fn offers_hybrid(
     groups: Option<&[NamedGroup]>,
     suites: &[tokio_rustls::rustls::CipherSuite],
@@ -307,6 +311,11 @@ mod tests {
             negotiated(vec![X25519], &[&TLS12]).await,
             Some(NamedGroup::X25519),
             "TLS 1.2 still works"
+        );
+        assert_eq!(
+            negotiated(vec![X25519MLKEM768, X25519], &[&TLS12]).await,
+            Some(NamedGroup::X25519),
+            "a TLS 1.2-only client that knows the hybrid group still gets TLS 1.2"
         );
     }
 
