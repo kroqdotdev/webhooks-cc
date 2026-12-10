@@ -57,6 +57,7 @@ macro_rules! errln {
 pub mod agent;
 pub mod api;
 pub mod auth;
+pub mod autoupdate;
 pub mod cli;
 pub mod error;
 pub mod share;

@@ -58,6 +58,11 @@ chrono = { version = "0.4", features = ["serde"] }
 semver = "1"
 flate2 = "1"
 tar = "0.4"
+# The Windows release archive (`whk update`).
+zip = { version = "9", default-features = false, features = ["deflate"] }
+# Checks the release signature before an update is installed: the crypto
+# library rustls already uses here (src/tls.rs), so nothing new is built.
+aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }
 unicode-width = "0.2"
 percent-encoding = "2"
 

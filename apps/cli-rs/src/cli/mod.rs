@@ -33,6 +33,13 @@ use clap::{Parser, Subcommand};
 
 use crate::types::EmailFormat;
 
+/// `on` or `off`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum Toggle {
+    On,
+    Off,
+}
+
 #[derive(Parser, Debug)]
 #[command(
     name = "whk",
@@ -544,8 +551,16 @@ deletion) refuse API keys.")]
     /// Show usage and quota info, including team pools
     Usage,
 
-    /// Update whk to the latest version
-    Update,
+    /// Update whk to the latest version, or turn automatic updates on or off
+    Update {
+        /// Turn automatic updates on or off (on by default; WHK_NO_AUTO_UPDATE=1 turns them off too)
+        #[arg(long, value_enum, value_name = "on|off")]
+        auto: Option<Toggle>,
+    },
+
+    /// Checks for and installs an update; whk starts it in the background by itself
+    #[command(name = "update-background", hide = true)]
+    UpdateBackground,
 
     /// Generate shell completions
     Completions {

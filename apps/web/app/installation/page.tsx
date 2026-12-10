@@ -123,14 +123,23 @@ export default function InstallationPage() {
                 </section>
 
                 <section>
+                  <h2 className="text-lg font-bold mb-3">Updates</h2>
+                  <p className="text-sm text-muted-foreground">
+                    <code className="font-mono font-bold">whk</code> keeps itself up to date: it
+                    checks once a day in the background and installs a signed release of the same
+                    major version a day after it is published. A Homebrew install is left to{" "}
+                    <code className="font-mono font-bold">brew upgrade whk</code>. Run{" "}
+                    <code className="font-mono font-bold">whk update</code> to update now, or{" "}
+                    <code className="font-mono font-bold">whk update --auto off</code> to turn it
+                    off.
+                  </p>
+                </section>
+
+                <section>
                   <h2 className="text-lg font-bold mb-3">Get started</h2>
                   <p className="text-sm text-muted-foreground mb-3">
-                    Run <code className="font-mono font-bold">whk</code> to open the interactive TUI
-                    with tunneling, live request streaming, and endpoint management:
-                  </p>
-                  <CodeBlock>{`whk`}</CodeBlock>
-                  <p className="text-sm text-muted-foreground mt-4 mb-3">
-                    Or use subcommands directly:
+                    Run <code className="font-mono font-bold">whk</code> on its own to list its
+                    commands, or start with these:
                   </p>
                   <CodeBlock copyText="whk auth login">{`whk auth login      # authenticate via browser
 whk tunnel 3000     # forward webhooks to localhost:3000`}</CodeBlock>
