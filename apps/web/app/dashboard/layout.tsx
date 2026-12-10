@@ -35,9 +35,12 @@ export default async function DashboardLayout({ children }: { children: React.Re
         <DashboardEndpointsProvider>
           {/* The fixed banners leave a spacer above this frame, so the frame gives up
           their height rather than pushing its own header under them. The header
-          sticks to the frame's top edge, which is already below the banners. */}
+          sticks to the frame's top edge, which is already below the banners.
+          It is positioned so that it also clips absolutely placed elements in
+          its panes that have no nearer positioned ancestor, such as sr-only
+          labels; otherwise they stretch the page and let it scroll. */}
           <div
-            className="flex flex-col overflow-hidden"
+            className="relative flex flex-col overflow-hidden"
             style={{ height: `calc(100vh - ${siteHeaderTop()})` }}
           >
             <SiteHeader compact top="0px">

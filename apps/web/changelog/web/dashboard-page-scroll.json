@@ -1,0 +1,6 @@
+{
+  "title": "Dashboard no longer scrolls as a page",
+  "items": [
+    "The dashboard stays put in the window: hidden labels for screen readers in the request list no longer stretch the page below it, which let the whole dashboard scroll and hid its header"
+  ]
+}
