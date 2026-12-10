@@ -19,7 +19,11 @@
 --   they finish, by statement triggers on email_deliveries and
 --   request_parses: a delivery that leaves `pending` for `succeeded`,
 --   `failed` or `skipped`, a parse that leaves `pending` for `done` or
---   `failed`, with its pages. A table of its own rather than more columns on
+--   `failed`, with the pages it added (`pages` is a running total that a
+--   redo keeps, so a replay counts as a parse but never counts its pages
+--   twice). A delivery queued already `failed` (too many waiting for one
+--   URL) never leaves `pending` and is not counted; one settled `skipped`
+--   by a staff takedown is. A table of its own rather than more columns on
 --   endpoint_daily_stats, which every capture updates: a worker settling
 --   deliveries never waits on a capture's row lock. Rows are upserted in
 --   endpoint order, so two settling statements cannot deadlock on them. Kept
@@ -44,9 +48,14 @@
 --   source, package and day, so a day's downloads are the difference.
 --
 -- All service-role only.
+--
+-- No transaction around the whole file: each trigger, and the report's
+-- function swap, runs in a short transaction of its own, so applying it never
+-- holds a lock on users (the foreign key), email_deliveries and
+-- request_parses at once while captures and the workers wait on them. Every
+-- statement can run again, so a file stopped halfway is applied by running it
+-- again.
 -- ============================================================================
-
-begin;
 
 -- ---------------------------------------------------------------------------
 -- Counts kept in memory by the web app
@@ -148,11 +157,13 @@ $$;
 
 revoke all on function public.count_finished_deliveries() from public, anon, authenticated;
 
+begin;
 drop trigger if exists email_deliveries_count_finished on public.email_deliveries;
 create trigger email_deliveries_count_finished
   after update on public.email_deliveries
   referencing old table as finished_old new table as finished_new
   for each statement execute function public.count_finished_deliveries();
+commit;
 
 create or replace function public.count_finished_parses()
 returns trigger
@@ -166,7 +177,7 @@ begin
     from (
       select n.endpoint_id,
              count(*)::integer as parses,
-             least(sum(n.pages), 2147483647)::integer as pages
+             least(sum(greatest(n.pages - o.pages, 0)), 2147483647)::integer as pages
         from finished_new n
         join finished_old o on o.request_id = n.request_id
        where o.status = 'pending' and n.status in ('done', 'failed')
@@ -184,11 +195,13 @@ $$;
 
 revoke all on function public.count_finished_parses() from public, anon, authenticated;
 
+begin;
 drop trigger if exists request_parses_count_finished on public.request_parses;
 create trigger request_parses_count_finished
   after update on public.request_parses
   referencing old table as finished_old new table as finished_new
   for each statement execute function public.count_finished_parses();
+commit;
 
 -- ---------------------------------------------------------------------------
 -- Package downloads that come only as running totals
@@ -210,12 +223,15 @@ revoke all on table public.package_download_snapshots from anon, authenticated;
 -- ---------------------------------------------------------------------------
 
 -- Two more reports claim their periods: the site's day and package downloads.
+begin;
 alter table public.analytics_report_runs
   drop constraint if exists analytics_report_runs_report;
 alter table public.analytics_report_runs
   add constraint analytics_report_runs_report
   check (report in ('signups', 'daily_usage', 'site_daily', 'package_downloads'));
+commit;
 
+begin;
 drop function if exists public.analytics_daily_accounts(date);
 
 create function public.analytics_daily_accounts(p_day date)
@@ -442,6 +458,7 @@ $$;
 
 revoke all on function public.analytics_daily_accounts(date) from public, anon, authenticated;
 grant execute on function public.analytics_daily_accounts(date) to service_role;
+commit;
 
 create or replace function public.analytics_site_daily(p_day date)
 returns jsonb
@@ -487,7 +504,5 @@ select cron.schedule(
   '43 3 * * *',
   $$delete from public.analytics_counts where day < current_date - 35$$
 );
-
-commit;
 
 notify pgrst, 'reload schema';

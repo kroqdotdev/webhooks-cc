@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: vi.fn() }));
 
-const { cliDownloadsTotal, npmDownloads, pypiDownloads } = await import("./analytics-packages");
+const { cliDownloadsTotal, npmDownloads, PackageSourceError, pypiDownloads } =
+  await import("./analytics-packages");
 
 function answering(bodies: Record<string, unknown>): typeof fetch {
   return (async (input: Parameters<typeof fetch>[0]) => {
@@ -14,43 +15,73 @@ function answering(bodies: Record<string, unknown>): typeof fetch {
 }
 
 describe("npmDownloads", () => {
-  it("reads one day's count", async () => {
+  const PACKAGES = ["@webhooks-cc/sdk", "@webhooks-cc/mcp"];
+
+  it("reads each package's count once npm has counted the day", async () => {
     const fetchImpl = answering({
+      "https://api.npmjs.org/downloads/point/last-day/@webhooks-cc/sdk": { end: "2026-12-09" },
       "https://api.npmjs.org/downloads/point/2026-12-08/@webhooks-cc/sdk": { downloads: 11 },
+      "https://api.npmjs.org/downloads/point/2026-12-08/@webhooks-cc/mcp": { downloads: 4 },
     });
-    expect(await npmDownloads(fetchImpl, "@webhooks-cc/sdk", "2026-12-08")).toBe(11);
+    expect(await npmDownloads(fetchImpl, PACKAGES, "2026-12-08")).toEqual([
+      { source: "npm", package: "@webhooks-cc/sdk", downloads: 11 },
+      { source: "npm", package: "@webhooks-cc/mcp", downloads: 4 },
+    ]);
   });
 
-  it("fails on an answer without a count, so the day is tried again", async () => {
-    await expect(npmDownloads(answering({}), "@webhooks-cc/sdk", "2026-12-08")).rejects.toThrow(
-      "answered 404"
+  it("waits for a day npm has not counted, whose count it would give as 0", async () => {
+    const fetchImpl = answering({
+      "https://api.npmjs.org/downloads/point/last-day/@webhooks-cc/sdk": { end: "2026-12-07" },
+      "https://api.npmjs.org/downloads/point/2026-12-08/": { downloads: 0 },
+    });
+    await expect(npmDownloads(fetchImpl, PACKAGES, "2026-12-08")).rejects.toThrow(
+      PackageSourceError
+    );
+  });
+
+  it("calls an error answer the source's, not ours", async () => {
+    await expect(npmDownloads(answering({}), PACKAGES, "2026-12-08")).rejects.toThrow(
+      PackageSourceError
     );
   });
 });
 
 describe("pypiDownloads", () => {
-  const stats = (rows: { date: string; downloads: number }[]) =>
-    answering({
-      "https://pypistats.org/api/packages/webhooks-cc/overall": {
-        data: rows.map((row) => ({ category: "without_mirrors", ...row })),
-      },
-    });
+  const stats = (rows: Record<string, { date: string; downloads: number }[]>) =>
+    answering(
+      Object.fromEntries(
+        Object.entries(rows).map(([pkg, data]) => [
+          `https://pypistats.org/api/packages/${pkg}/overall`,
+          { data: data.map((row) => ({ category: "without_mirrors", ...row })) },
+        ])
+      )
+    );
 
-  it("reads the day's row", async () => {
-    const fetchImpl = stats([
-      { date: "2026-12-07", downloads: 85 },
-      { date: "2026-12-08", downloads: 44 },
+  it("reads the day's rows, and a package without one had none that day", async () => {
+    const fetchImpl = stats({
+      "webhooks-cc": [
+        { date: "2026-12-07", downloads: 85 },
+        { date: "2026-12-08", downloads: 44 },
+      ],
+      // A little-used package has no row for a day pypistats has counted.
+      "pytest-webhooks-cc": [{ date: "2026-12-06", downloads: 2 }],
+    });
+    expect(
+      await pypiDownloads(fetchImpl, ["webhooks-cc", "pytest-webhooks-cc"], "2026-12-08")
+    ).toEqual([
+      { source: "pypi", package: "webhooks-cc", downloads: 44 },
+      { source: "pypi", package: "pytest-webhooks-cc", downloads: 0 },
     ]);
-    expect(await pypiDownloads(fetchImpl, "webhooks-cc", "2026-12-08")).toBe(44);
   });
 
-  it("reads a missing day before the newest as none, and a later one as not counted yet", async () => {
-    const fetchImpl = stats([
-      { date: "2026-12-06", downloads: 3 },
-      { date: "2026-12-08", downloads: 44 },
-    ]);
-    expect(await pypiDownloads(fetchImpl, "webhooks-cc", "2026-12-07")).toBe(0);
-    await expect(pypiDownloads(fetchImpl, "webhooks-cc", "2026-12-09")).rejects.toThrow("no count");
+  it("waits for a day after the newest any package has", async () => {
+    const fetchImpl = stats({
+      "webhooks-cc": [{ date: "2026-12-08", downloads: 44 }],
+      "pytest-webhooks-cc": [],
+    });
+    await expect(
+      pypiDownloads(fetchImpl, ["webhooks-cc", "pytest-webhooks-cc"], "2026-12-09")
+    ).rejects.toThrow(PackageSourceError);
   });
 });
 

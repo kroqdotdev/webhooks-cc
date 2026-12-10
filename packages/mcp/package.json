@@ -19,6 +19,11 @@
       "types": "./dist/tools.d.ts",
       "import": "./dist/tools.mjs",
       "require": "./dist/tools.js"
+    },
+    "./catalog": {
+      "types": "./dist/catalog.d.ts",
+      "import": "./dist/catalog.mjs",
+      "require": "./dist/catalog.js"
     }
   },
   "files": [

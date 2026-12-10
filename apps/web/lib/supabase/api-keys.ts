@@ -114,6 +114,23 @@ function isExpired(timestamp: string | null): boolean {
   return new Date(timestamp).getTime() < Date.now();
 }
 
+/**
+ * The account and kind of a live key, read only: no `last_used_at`, no plan.
+ * For counting a key a route refused, which must not look like a use.
+ */
+export async function apiKeyOwner(
+  apiKey: string
+): Promise<{ userId: string; isAgentIssued: boolean } | null> {
+  const { data, error } = await createAdminClient()
+    .from("api_keys")
+    .select("user_id, expires_at, is_agent_issued")
+    .eq("key_hash", hashApiKey(apiKey))
+    .maybeSingle();
+  if (error) throw error;
+  if (!data?.user_id || isExpired(data.expires_at)) return null;
+  return { userId: data.user_id, isAgentIssued: data.is_agent_issued ?? false };
+}
+
 export async function validateApiKeyWithMetadata(
   apiKey: string
 ): Promise<ApiKeyValidationResult | null> {

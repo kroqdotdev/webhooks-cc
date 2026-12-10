@@ -5,13 +5,14 @@
  */
 import { publicEnv } from "./env";
 import { createAdminClient } from "./supabase/admin";
-import { validateApiKeyWithMetadata } from "./supabase/api-keys";
+import { apiKeyOwner, validateApiKeyWithMetadata } from "./supabase/api-keys";
 import { markAgentTokenRequest } from "./agent/token-requests";
 import { reportError } from "@/lib/observability";
 import { owesSecondFactor } from "@/lib/mfa-session";
 import { countApiRead } from "@/lib/analytics-reads";
 import { countDaily } from "@/lib/analytics-counts";
 import { requestClient } from "@/lib/analytics-server";
+import { TOOL_CATALOG } from "@webhooks-cc/mcp/catalog";
 
 export type { UserPlan } from "./entitlements";
 import type { UserPlan } from "./entitlements";
@@ -112,13 +113,13 @@ export function countBearerRead(request: Request, token: string, result: ApiKeyV
   const via = result.isAgentIssued ? "agent_token" : "api_key";
   countApiRead({ method: request.method, userAgent, userId: result.userId, via });
   const tool = request.headers.get("x-webhooks-cc-tool");
-  if (tool) {
-    countDaily({
-      userId: result.userId,
-      metric: "mcp_tool",
-      client: requestClient(via, userAgent),
-      key: tool,
-    });
+  // Only the stdio server's own calls, and only tools it has: anyone can send
+  // the header, and each value would otherwise be a row and an event.
+  if (tool && Object.hasOwn(TOOL_CATALOG, tool)) {
+    const client = requestClient(via, userAgent);
+    if (client === "mcp") {
+      countDaily({ userId: result.userId, metric: "mcp_tool", client, key: tool });
+    }
   }
 }
 
@@ -278,7 +279,7 @@ export async function authenticateSessionRequest(request: Request): Promise<Sess
   }
 
   if (token.startsWith("whcc_")) {
-    await countSessionOnlyRefusal(request, token);
+    void countSessionOnlyRefusal(request, token);
     return {
       success: false,
       response: new Response(
@@ -310,13 +311,14 @@ export async function authenticateSessionRequest(request: Request): Promise<Sess
 /**
  * Counts an API key or agent token turned away by a route that needs a
  * browser session, per account and client: where an agent gets stuck. Only a
- * key that is valid is counted; the lookup runs on the refusal alone, which
- * is rare, and never changes the answer.
+ * live key is counted. The lookup only reads (a refused key is not a use of
+ * it), runs on the refusal alone, and is not awaited, so the answer never
+ * waits on it.
  */
 async function countSessionOnlyRefusal(request: Request, token: string): Promise<void> {
   try {
-    const result = await validateApiKeyWithMetadata(token);
-    if (!result?.userId) return;
+    const result = await apiKeyOwner(token);
+    if (!result) return;
     countDaily({
       userId: result.userId,
       metric: "refused",

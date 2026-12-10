@@ -25,6 +25,8 @@ export type CountMetric = "mcp_tool" | "refused" | "rate_limited" | "guest";
 
 /** Keys are our own codes and tool names: short, lower case, nothing a caller chose freely. */
 const KEY = /^[a-z0-9][a-z0-9_.-]{0,47}$/;
+/** An account id; anything else would fail the whole batch it is flushed in. */
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 const globalForCounts = globalThis as unknown as {
   __analyticsCounts?: {
@@ -60,8 +62,8 @@ function keyOf(row: Omit<CountRow, "count">): string {
 
 /**
  * Counts one occurrence. `userId` is the account, or {@link SITE_SUBJECT} for
- * the site's own counts; a null one (an agent with no account yet) and a key
- * that is not one of our codes are left out. Never throws: it runs inside
+ * the site's own counts; a null one (an agent with no account yet), one that
+ * is not an id, and a key that is not one of our codes are left out. Never throws: it runs inside
  * authentication and rate limiting, which a count must not fail.
  */
 export function countDaily(input: {
@@ -79,7 +81,8 @@ export function countDaily(input: {
 }
 
 function count(input: Parameters<typeof countDaily>[0]): void {
-  if (!input.userId || !KEY.test(input.key) || !serverAnalyticsEnabled()) return;
+  if (!input.userId || !UUID.test(input.userId) || !KEY.test(input.key)) return;
+  if (!serverAnalyticsEnabled()) return;
   const day = (input.now ?? new Date()).toISOString().slice(0, 10);
   const key = keyOf({
     user_id: input.userId,

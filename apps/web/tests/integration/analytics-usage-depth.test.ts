@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createClient } from "@supabase/supabase-js";
+import { hashApiKey } from "@/lib/supabase/api-keys";
 
 /**
  * Migration 00124's daily counts against the dev stack: an MCP tool call
@@ -73,20 +74,49 @@ describe("counts the web app keeps", () => {
     expect((await authenticateRequest(call({ "x-webhooks-cc-tool": "get_request" }))).success).toBe(
       true
     );
-    // Later calls of the same tool call carry no header and count nothing.
+    // Later calls of the same tool call carry no header and count nothing,
+    // and neither does a name that is not a tool, nor a tool named by a
+    // client that is not the stdio server.
     expect((await authenticateRequest(call())).success).toBe(true);
+    expect(
+      (await authenticateRequest(call({ "x-webhooks-cc-tool": "made_up_tool" }))).success
+    ).toBe(true);
+    expect(
+      (
+        await authenticateRequest(
+          call({ "x-webhooks-cc-tool": "get_request", "user-agent": "curl/8.0" })
+        )
+      ).success
+    ).toBe(true);
+    const { data: before } = await admin
+      .from("api_keys")
+      .select("last_used_at")
+      .eq("key_hash", hashApiKey(apiKey))
+      .single();
     const refused = await authenticateSessionRequest(call());
     expect(refused.success).toBe(false);
-    await flushDailyCounts();
 
-    const { data, error } = await admin
-      .from("analytics_counts")
-      .select("metric, client, key, count")
-      .eq("user_id", userId)
-      .eq("day", today())
-      .order("metric");
-    expect(error).toBeNull();
-    expect(data).toEqual([
+    // The refusal is counted after the answer, without waiting on it.
+    const read = async () => {
+      await flushDailyCounts();
+      const { data, error } = await admin
+        .from("analytics_counts")
+        .select("metric, client, key, count")
+        .eq("user_id", userId)
+        .eq("day", today())
+        .order("metric");
+      expect(error).toBeNull();
+      return data;
+    };
+    await vi.waitFor(async () => expect(await read()).toHaveLength(2), { timeout: 5000 });
+    // A refused key is not a use of it.
+    const { data: after } = await admin
+      .from("api_keys")
+      .select("last_used_at")
+      .eq("key_hash", hashApiKey(apiKey))
+      .single();
+    expect(after?.last_used_at).toBe(before?.last_used_at);
+    expect(await read()).toEqual([
       { metric: "mcp_tool", client: "mcp", key: "get_request", count: 1 },
       { metric: "refused", client: "mcp", key: "session_only", count: 1 },
     ]);
@@ -138,6 +168,12 @@ describe("deliveries and parses, counted as they finish", () => {
           .eq("request_id", requestId)
       ).error
     ).toBeNull();
+    // A redo (a replay, a changed layout) keeps the running total of pages:
+    // it is another parse, but only the pages it added are new.
+    const redo = (status: string, pages: number) =>
+      admin.from("request_parses").update({ status, pages }).eq("request_id", requestId);
+    expect((await redo("pending", 3)).error).toBeNull();
+    expect((await redo("done", 5)).error).toBeNull();
 
     const { data: work } = await admin
       .from("endpoint_daily_work" as never)
@@ -151,8 +187,8 @@ describe("deliveries and parses, counted as they finish", () => {
         deliveries_succeeded: 2,
         deliveries_failed: 1,
         deliveries_skipped: 0,
-        parses: 1,
-        pages_parsed: 3,
+        parses: 2,
+        pages_parsed: 5,
       },
     ]);
 
@@ -163,7 +199,7 @@ describe("deliveries and parses, counted as they finish", () => {
     const mine = (report as { user_id: string; deliveries_succeeded: number; parses: number }[])
       .filter((row) => row.user_id === userId)
       .map((row) => [Number(row.deliveries_succeeded), Number(row.parses)]);
-    expect(mine).toEqual([[2, 1]]);
+    expect(mine).toEqual([[2, 2]]);
   });
 
   it("returns the site's day", async () => {

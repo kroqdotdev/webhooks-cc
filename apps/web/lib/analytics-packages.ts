@@ -27,49 +27,98 @@ const USER_AGENT = "webhooks.cc analytics";
 
 type Fetch = typeof fetch;
 
-async function getJson(fetchImpl: Fetch, url: string): Promise<unknown> {
-  const response = await fetchImpl(url, {
-    headers: { accept: "application/json", "user-agent": USER_AGENT },
-    signal: AbortSignal.timeout(TIMEOUT_MS),
-  });
-  if (!response.ok) throw new Error(`${new URL(url).host} answered ${response.status}`);
-  return response.json();
-}
+/**
+ * A download source that has not counted the day yet, or did not answer:
+ * not ours to fix, so the reporter logs it and tries the day again rather
+ * than reporting an error.
+ */
+export class PackageSourceError extends Error {}
 
-/** npm's count for one package and UTC day. */
-export async function npmDownloads(fetchImpl: Fetch, pkg: string, day: string): Promise<number> {
-  const body = (await getJson(
-    fetchImpl,
-    `https://api.npmjs.org/downloads/point/${day}/${pkg}`
-  )) as { downloads?: unknown };
-  if (typeof body.downloads !== "number") throw new Error(`npm has no count for ${day}`);
-  return body.downloads;
+async function getJson(fetchImpl: Fetch, url: string): Promise<unknown> {
+  const host = new URL(url).host;
+  let response: Response;
+  try {
+    response = await fetchImpl(url, {
+      headers: { accept: "application/json", "user-agent": USER_AGENT },
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+  } catch (error) {
+    throw new PackageSourceError(
+      `${host} did not answer: ${error instanceof Error ? error.message : String(error)}`
+    );
+  }
+  if (!response.ok) throw new PackageSourceError(`${host} answered ${response.status}`);
+  try {
+    return await response.json();
+  } catch {
+    throw new PackageSourceError(`${host} answered something other than JSON`);
+  }
 }
 
 /**
- * PyPI's count for one package and UTC day, from pypistats.org, without
- * mirrors (which download everything and say nothing about use). A day
- * pypistats has not counted yet is an error, so the period is tried again.
+ * npm's counts for one UTC day. npm answers 0 for a day it has not counted
+ * yet, so the newest day it has counted is read first (`last-day`, whose
+ * `end` is that day) and an earlier one is not ready.
  */
-export async function pypiDownloads(fetchImpl: Fetch, pkg: string, day: string): Promise<number> {
-  const body = (await getJson(
+export async function npmDownloads(
+  fetchImpl: Fetch,
+  packages: readonly string[],
+  day: string
+): Promise<PackageDownloads[]> {
+  const latest = (await getJson(
     fetchImpl,
-    `https://pypistats.org/api/packages/${pkg}/overall?mirrors=false`
-  )) as { data?: { category?: string; date?: string; downloads?: number }[] };
-  const row = (body.data ?? []).find(
-    (entry) => entry.date === day && entry.category === "without_mirrors"
-  );
-  if (!row) {
-    // pypistats lists only days with downloads: a day before its newest one
-    // with no row had none.
-    const newest = (body.data ?? []).reduce(
-      (latest, entry) => (entry.date && entry.date > latest ? entry.date : latest),
-      ""
-    );
-    if (newest > day) return 0;
-    throw new Error(`pypistats has no count for ${day} yet`);
+    `https://api.npmjs.org/downloads/point/last-day/${packages[0]}`
+  )) as { end?: unknown };
+  if (typeof latest.end !== "string" || latest.end < day) {
+    throw new PackageSourceError(`npm has not counted ${day} yet`);
   }
-  return typeof row.downloads === "number" ? row.downloads : 0;
+  const rows: PackageDownloads[] = [];
+  for (const pkg of packages) {
+    const body = (await getJson(
+      fetchImpl,
+      `https://api.npmjs.org/downloads/point/${day}/${pkg}`
+    )) as { downloads?: unknown };
+    if (typeof body.downloads !== "number") {
+      throw new PackageSourceError(`npm has no count for ${pkg} on ${day}`);
+    }
+    rows.push({ source: "npm", package: pkg, downloads: body.downloads });
+  }
+  return rows;
+}
+
+/**
+ * PyPI's counts for one UTC day, from pypistats.org, without mirrors (which
+ * download everything and say nothing about use). pypistats lists only days
+ * with downloads, so a package with no row for a day pypistats has counted
+ * had none; whether it has counted the day is read from the newest day over
+ * every package, since a little-used one can go days without a row.
+ */
+export async function pypiDownloads(
+  fetchImpl: Fetch,
+  packages: readonly string[],
+  day: string
+): Promise<PackageDownloads[]> {
+  const stats: { pkg: string; data: { category?: string; date?: string; downloads?: number }[] }[] =
+    [];
+  for (const pkg of packages) {
+    const body = (await getJson(
+      fetchImpl,
+      `https://pypistats.org/api/packages/${pkg}/overall?mirrors=false`
+    )) as { data?: { category?: string; date?: string; downloads?: number }[] };
+    stats.push({ pkg, data: body.data ?? [] });
+  }
+  const newest = stats
+    .flatMap((entry) => entry.data)
+    .reduce((latest, row) => (row.date && row.date > latest ? row.date : latest), "");
+  if (newest < day) throw new PackageSourceError(`pypistats has not counted ${day} yet`);
+  return stats.map(({ pkg, data }) => {
+    const row = data.find((entry) => entry.date === day && entry.category === "without_mirrors");
+    return {
+      source: "pypi" as const,
+      package: pkg,
+      downloads: typeof row?.downloads === "number" ? row.downloads : 0,
+    };
+  });
 }
 
 /**
@@ -144,20 +193,30 @@ export async function cliDownloadsOn(day: string): Promise<number | null> {
   return Math.max(0, Number(end) - Number(start));
 }
 
-/** Every package's downloads on a UTC day; throws when a source has no answer yet. */
-export async function downloadsOn(fetchImpl: Fetch, day: string): Promise<PackageDownloads[]> {
+/**
+ * Every package's downloads on a UTC day, each source on its own: `rows`
+ * from the sources that have counted the day, `pending` for those that have
+ * not or did not answer, so one late source never holds back the others.
+ */
+export async function downloadsOn(
+  fetchImpl: Fetch,
+  day: string
+): Promise<{ rows: PackageDownloads[]; pending: PackageSourceError[] }> {
   const rows: PackageDownloads[] = [];
-  for (const pkg of NPM_PACKAGES) {
-    rows.push({ source: "npm", package: pkg, downloads: await npmDownloads(fetchImpl, pkg, day) });
-  }
-  for (const pkg of PYPI_PACKAGES) {
-    rows.push({
-      source: "pypi",
-      package: pkg,
-      downloads: await pypiDownloads(fetchImpl, pkg, day),
-    });
+  const pending: PackageSourceError[] = [];
+  const sources = [
+    () => npmDownloads(fetchImpl, NPM_PACKAGES, day),
+    () => pypiDownloads(fetchImpl, PYPI_PACKAGES, day),
+  ];
+  for (const source of sources) {
+    try {
+      rows.push(...(await source()));
+    } catch (error) {
+      if (!(error instanceof PackageSourceError)) throw error;
+      pending.push(error);
+    }
   }
   const cli = await cliDownloadsOn(day);
   if (cli !== null) rows.push({ source: "github", package: CLI_PACKAGE, downloads: cli });
-  return rows;
+  return { rows, pending };
 }

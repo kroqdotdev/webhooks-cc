@@ -9,7 +9,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { reportError } from "@/lib/observability";
 import { flushApiReads } from "@/lib/analytics-reads";
 import { flushDailyCounts } from "@/lib/analytics-counts";
-import { downloadsOn, snapshotCliDownloads } from "@/lib/analytics-packages";
+import { downloadsOn, PackageSourceError, snapshotCliDownloads } from "@/lib/analytics-packages";
 import { parseSignupSource } from "@/lib/signup-source";
 import { signupSourceOf } from "@/lib/supabase/signup-source";
 
@@ -23,9 +23,9 @@ import { signupSourceOf } from "@/lib/supabase/signup-source";
  * person properties up to date. Webhook traffic and API calls reach PostHog
  * only as these daily counts. The site's own day (`site_daily`: guest
  * endpoints, captures without an account, claims) and the downloads of what
- * we publish (`package_downloads_daily`, lib/analytics-packages.ts, two days
- * late because npm counts a day only after it ends) go under the site, with
- * no person (migration 00124).
+ * we publish (`package_downloads_daily`, lib/analytics-packages.ts, from a
+ * day after the day ends, since npm and pypistats count it some hours later)
+ * go under the site, with no person (migration 00124).
  *
  * Each period is claimed in analytics_report_runs before it is sent, so
  * several processes never send it twice, and released again when reading it
@@ -367,7 +367,7 @@ async function sendSiteDay(dayStart: Date): Promise<number> {
 
 async function sendPackageDownloads(dayStart: Date): Promise<number> {
   const day = dayStart.toISOString().slice(0, 10);
-  const rows = await downloadsOn(fetch, day);
+  const { rows, pending } = await downloadsOn(fetch, day);
   const timestamp = new Date(`${day}T23:59:59.000Z`);
   await sendServerEventsOrThrow(
     rows.map((row) => ({
@@ -379,6 +379,11 @@ async function sendPackageDownloads(dayStart: Date): Promise<number> {
       properties: { day, source: row.source, package: row.package, downloads: row.downloads },
     }))
   );
+  // What was sent goes again with the same ids when the day is tried again,
+  // and PostHog drops the repeats.
+  if (pending.length) {
+    throw new PackageSourceError(pending.map((error) => error.message).join("; "));
+  }
   return rows.length;
 }
 
@@ -439,18 +444,19 @@ export function startAnalyticsReporter(): void {
       try {
         await snapshotCliDownloads(fetch, now.toISOString().slice(0, 10));
       } catch (error) {
-        console.warn(
-          "[analytics] could not read the CLI's download total:",
-          error instanceof Error ? error.message : error
-        );
+        if (error instanceof PackageSourceError) {
+          console.warn("[analytics] could not read the CLI's download total:", error.message);
+        } else {
+          reportError("[analytics] could not store the CLI's download total", error);
+        }
       }
       for (const report of REPORTS) {
         try {
           await runReport(report, now);
         } catch (error) {
-          // A download source that has not counted the day yet is not ours
-          // to fix: it is tried again on the next tick.
-          if (report === "package_downloads") {
+          // A download source that has not counted the day yet, or did not
+          // answer, is not ours to fix: it is tried again on the next tick.
+          if (error instanceof PackageSourceError) {
             console.warn(
               "[analytics] package downloads not ready:",
               error instanceof Error ? error.message : error
