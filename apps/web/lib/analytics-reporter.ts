@@ -8,6 +8,8 @@ import {
 import { createAdminClient } from "@/lib/supabase/admin";
 import { reportError } from "@/lib/observability";
 import { flushApiReads } from "@/lib/analytics-reads";
+import { flushDailyCounts } from "@/lib/analytics-counts";
+import { downloadsOn, PackageSourceError, snapshotCliDownloads } from "@/lib/analytics-packages";
 import { parseSignupSource } from "@/lib/signup-source";
 import { signupSourceOf } from "@/lib/supabase/signup-source";
 
@@ -15,9 +17,15 @@ import { signupSourceOf } from "@/lib/supabase/signup-source";
  * Server-side analytics reports (migration 00080): the accounts created in
  * each hour (`account_signed_up`) and, for each UTC day, a usage snapshot per
  * account (`usage_daily`, plus `first_request_captured` on an account's first
- * day with captures, and `api_reads_daily` for each client it read through,
- * from lib/analytics-reads.ts) that also brings its person properties up to
- * date. Webhook traffic and API calls reach PostHog only as these daily counts.
+ * day with captures, `api_reads_daily` for each client it read through, from
+ * lib/analytics-reads.ts, and `mcp_tools_daily`, `api_refusals_daily` and
+ * `rate_limited_daily` from lib/analytics-counts.ts) that also brings its
+ * person properties up to date. Webhook traffic and API calls reach PostHog
+ * only as these daily counts. The site's own day (`site_daily`: guest
+ * endpoints, captures without an account, claims) and the downloads of what
+ * we publish (`package_downloads_daily`, lib/analytics-packages.ts, from a
+ * day after the day ends, since npm and pypistats count it some hours later)
+ * go under the site, with no person (migration 00124).
  *
  * Each period is claimed in analytics_report_runs before it is sent, so
  * several processes never send it twice, and released again when reading it
@@ -37,13 +45,21 @@ const DAILY_LOOKBACK_DAYS = 3;
 /** Rows per page: below PostgREST's row cap, and a page's events fit posthog-node's queue. */
 const PAGE_SIZE = 500;
 
-type Report = "signups" | "daily_usage";
+type Report = "signups" | "daily_usage" | "site_daily" | "package_downloads";
+
+const REPORTS: readonly Report[] = ["signups", "daily_usage", "site_daily", "package_downloads"];
+
+/** The distinct id of the site's own events, which have no person. */
+export const SITE_DISTINCT_ID = "site:webhooks.cc";
+/** npm counts a day some hours after it ends: its days are reported this much later. */
+const PACKAGE_DELAY_MS = DAY_MS;
 
 /** The finished periods in the lookback, oldest first. */
 export function duePeriods(now: Date, report: Report): Date[] {
   const size = report === "signups" ? HOUR_MS : DAY_MS;
   const count = report === "signups" ? SIGNUP_LOOKBACK_HOURS : DAILY_LOOKBACK_DAYS;
-  const lastStart = Math.floor((now.getTime() - SETTLE_MS) / size) * size - size;
+  const delay = report === "package_downloads" ? PACKAGE_DELAY_MS : 0;
+  const lastStart = Math.floor((now.getTime() - SETTLE_MS - delay) / size) * size - size;
   const periods: Date[] = [];
   for (let i = count - 1; i >= 0; i--) periods.push(new Date(lastStart - i * size));
   return periods;
@@ -110,6 +126,20 @@ async function sendSignups(hourStart: Date): Promise<number> {
   }
 }
 
+export interface DailyCountRow {
+  metric: string;
+  client: string;
+  key: string;
+  count: number;
+}
+
+/** The event each kind of daily count becomes, and what its key is called there. */
+const COUNT_EVENTS: Record<string, { event: string; key: string; count: string }> = {
+  mcp_tool: { event: "mcp_tools_daily", key: "tool", count: "calls" },
+  refused: { event: "api_refusals_daily", key: "reason", count: "refusals" },
+  rate_limited: { event: "rate_limited_daily", key: "family", count: "refusals" },
+};
+
 export interface DailyAccountRow {
   user_id: string;
   plan: string;
@@ -142,6 +172,14 @@ export interface DailyAccountRow {
   live_started?: number;
   share_requests?: number;
   share_bytes?: number;
+  /** Deliveries and parses that finished that day (migration 00124). */
+  deliveries_succeeded?: number;
+  deliveries_failed?: number;
+  deliveries_skipped?: number;
+  parses?: number;
+  pages_parsed?: number;
+  /** The account's counts from lib/analytics-counts.ts (migration 00124). */
+  daily_counts?: DailyCountRow[] | null;
   endpoints_count: number;
   email_endpoints_count: number;
   layout_endpoints_count: number;
@@ -179,6 +217,11 @@ export function dailyAccountEvents(day: string, row: DailyAccountRow): ServerEve
       live_tunnels_started: counts(row.live_started ?? 0),
       share_requests: counts(row.share_requests ?? 0),
       share_bytes: counts(row.share_bytes ?? 0),
+      deliveries_succeeded: counts(row.deliveries_succeeded ?? 0),
+      deliveries_failed: counts(row.deliveries_failed ?? 0),
+      deliveries_skipped: counts(row.deliveries_skipped ?? 0),
+      parses: counts(row.parses ?? 0),
+      pages_parsed: counts(row.pages_parsed ?? 0),
     },
     set: {
       plan: row.plan,
@@ -220,6 +263,26 @@ export function dailyAccountEvents(day: string, row: DailyAccountRow): ServerEve
       },
     });
   }
+  // One event per tool, refusal reason or rate-limit family and client, so
+  // charts can break them down the way api_reads_daily is.
+  for (const count of row.daily_counts ?? []) {
+    const shape = COUNT_EVENTS[count.metric];
+    if (!shape || !(counts(count.count) > 0)) continue;
+    events.push({
+      distinctId: row.user_id,
+      event: shape.event,
+      timestamp,
+      uuid: stableEventUuid(
+        `counts:${row.user_id}:${day}:${count.metric}:${count.client}:${count.key}`
+      ),
+      properties: {
+        day,
+        ...(count.client === "any" ? {} : { client: count.client }),
+        [shape.key]: count.key,
+        [shape.count]: counts(count.count),
+      },
+    });
+  }
   if (row.first_capture) {
     events.push({
       distinctId: row.user_id,
@@ -235,8 +298,9 @@ export function dailyAccountEvents(day: string, row: DailyAccountRow): ServerEve
 
 async function sendDailyUsage(dayStart: Date): Promise<number> {
   const day = dayStart.toISOString().slice(0, 10);
-  // This process's read counts go in first, so the day is read with them.
+  // This process's counts go in first, so the day is read with them.
   await flushApiReads();
+  await flushDailyCounts();
   const admin = createAdminClient();
   // Internal accounts (users.internal: tests, the status page's canary) are
   // not customers; their usage stays out of the reports.
@@ -267,6 +331,69 @@ async function sendDailyUsage(dayStart: Date): Promise<number> {
   }
 }
 
+export interface SiteDay {
+  guest_endpoints_created?: Record<string, number> | null;
+  ownerless_captures?: number | string | null;
+  endpoints_claimed?: number | string | null;
+}
+
+/** The site's own day, as one event with no person. */
+export function siteDayEvent(day: string, site: SiteDay): ServerEvent {
+  const guests = site.guest_endpoints_created ?? {};
+  return {
+    distinctId: SITE_DISTINCT_ID,
+    event: "site_daily",
+    timestamp: new Date(`${day}T23:59:59.000Z`),
+    uuid: stableEventUuid(`site:${day}`),
+    personless: true,
+    properties: {
+      day,
+      guest_endpoints_created: Object.values(guests).reduce((sum, n) => sum + Number(n), 0),
+      guest_endpoints_created_mailhooks: Number(guests.mailhooks ?? 0),
+      ownerless_captures: Number(site.ownerless_captures ?? 0),
+      endpoints_claimed: Number(site.endpoints_claimed ?? 0),
+    },
+  };
+}
+
+async function sendSiteDay(dayStart: Date): Promise<number> {
+  const day = dayStart.toISOString().slice(0, 10);
+  await flushDailyCounts();
+  const { data, error } = await createAdminClient().rpc("analytics_site_daily", { p_day: day });
+  if (error) throw new Error(error.message);
+  await sendServerEventsOrThrow([siteDayEvent(day, (data ?? {}) as SiteDay)]);
+  return 1;
+}
+
+async function sendPackageDownloads(dayStart: Date): Promise<number> {
+  const day = dayStart.toISOString().slice(0, 10);
+  const { rows, pending } = await downloadsOn(fetch, day);
+  const timestamp = new Date(`${day}T23:59:59.000Z`);
+  await sendServerEventsOrThrow(
+    rows.map((row) => ({
+      distinctId: SITE_DISTINCT_ID,
+      event: "package_downloads_daily",
+      timestamp,
+      uuid: stableEventUuid(`downloads:${row.source}:${row.package}:${day}`),
+      personless: true,
+      properties: { day, source: row.source, package: row.package, downloads: row.downloads },
+    }))
+  );
+  // What was sent goes again with the same ids when the day is tried again,
+  // and PostHog drops the repeats.
+  if (pending.length) {
+    throw new PackageSourceError(pending.map((error) => error.message).join("; "));
+  }
+  return rows.length;
+}
+
+const SENDERS: Record<Report, (period: Date) => Promise<number>> = {
+  signups: sendSignups,
+  daily_usage: sendDailyUsage,
+  site_daily: sendSiteDay,
+  package_downloads: sendPackageDownloads,
+};
+
 /** Gives a period back after a failed read or send, so the next tick tries it again. */
 async function release(report: Report, periodStart: Date): Promise<void> {
   const { error } = await createAdminClient()
@@ -291,7 +418,7 @@ async function runReport(report: Report, now: Date): Promise<void> {
     if (!(await claim(report, period))) continue;
     let sent: number;
     try {
-      sent = report === "signups" ? await sendSignups(period) : await sendDailyUsage(period);
+      sent = await SENDERS[report](period);
     } catch (error) {
       // Tried again whole on the next tick. Pages already sent go again
       // with the same ids and timestamps, so PostHog drops the repeats.
@@ -312,11 +439,31 @@ export function startAnalyticsReporter(): void {
     if (running) return;
     running = true;
     try {
-      for (const report of ["signups", "daily_usage"] as const) {
+      const now = new Date();
+      // The CLI's downloads come only as a running total: one snapshot a day.
+      try {
+        await snapshotCliDownloads(fetch, now.toISOString().slice(0, 10));
+      } catch (error) {
+        if (error instanceof PackageSourceError) {
+          console.warn("[analytics] could not read the CLI's download total:", error.message);
+        } else {
+          reportError("[analytics] could not store the CLI's download total", error);
+        }
+      }
+      for (const report of REPORTS) {
         try {
-          await runReport(report, new Date());
+          await runReport(report, now);
         } catch (error) {
-          reportError("[analytics] report failed", error, { report });
+          // A download source that has not counted the day yet, or did not
+          // answer, is not ours to fix: it is tried again on the next tick.
+          if (error instanceof PackageSourceError) {
+            console.warn(
+              "[analytics] package downloads not ready:",
+              error instanceof Error ? error.message : error
+            );
+          } else {
+            reportError("[analytics] report failed", error, { report });
+          }
         }
       }
       await flushServerAnalytics();

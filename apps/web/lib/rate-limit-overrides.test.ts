@@ -52,6 +52,8 @@ vi.mock("@/lib/supabase/admin", () => ({
   }),
 }));
 vi.mock("@/lib/observability", () => ({ reportError: vi.fn() }));
+const countDaily = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/analytics-counts", () => ({ countDaily }));
 
 import {
   accountMultiplier,
@@ -200,6 +202,20 @@ describe("checkAccountRateLimit", () => {
     const third = await checkAccountRateLimit("support", "u-scale", key, 4, 60_000);
     expect(third.allowed).toBe(false);
     expect(third.response?.status).toBe(429);
+  });
+
+  it("counts a refusal for the account's analytics, and nothing while allowed", async () => {
+    countDaily.mockClear();
+    const key = `search:test:${Math.random()}`;
+    await checkAccountRateLimit("search", "u-count", key, 1, 60_000);
+    expect(countDaily).not.toHaveBeenCalled();
+    await checkAccountRateLimit("search", "u-count", key, 1, 60_000);
+    expect(countDaily).toHaveBeenCalledWith({
+      userId: "u-count",
+      metric: "rate_limited",
+      client: "any",
+      key: "search",
+    });
   });
 });
 

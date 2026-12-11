@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: vi.fn() }));
 
-const { dailyAccountEvents, duePeriods } = await import("./analytics-reporter");
+const { SITE_DISTINCT_ID, dailyAccountEvents, duePeriods, siteDayEvent } =
+  await import("./analytics-reporter");
 
 describe("duePeriods", () => {
   it("lists finished hours, oldest first, once they have settled", () => {
@@ -14,6 +15,14 @@ describe("duePeriods", () => {
     expect(duePeriods(new Date("2026-11-02T14:15:00Z"), "signups").at(-1)?.toISOString()).toBe(
       "2026-11-02T13:00:00.000Z"
     );
+  });
+
+  it("reports package downloads a day later than the rest, once npm has counted the day", () => {
+    expect(
+      duePeriods(new Date("2026-12-10T00:20:00Z"), "package_downloads").map((d) =>
+        d.toISOString().slice(0, 10)
+      )
+    ).toEqual(["2026-12-06", "2026-12-07", "2026-12-08"]);
   });
 
   it("lists the last three finished days", () => {
@@ -122,11 +131,75 @@ describe("dailyAccountEvents", () => {
     expect(usage.properties).toMatchObject({ shares_started: 0, emails_captured: 0 });
   });
 
+  it("sends tool calls, refusals and rate limits as events of their own", () => {
+    const events = dailyAccountEvents("2026-12-09", {
+      ...row,
+      deliveries_succeeded: 5,
+      deliveries_failed: 1,
+      parses: 2,
+      pages_parsed: "7" as unknown as number,
+      daily_counts: [
+        { metric: "mcp_tool", client: "mcp", key: "get_request", count: 4 },
+        { metric: "mcp_tool", client: "mcp_remote", key: "list_endpoints", count: 1 },
+        { metric: "refused", client: "cli", key: "session_only", count: 2 },
+        { metric: "rate_limited", client: "any", key: "search", count: 3 },
+        { metric: "guest", client: "webhooks", key: "endpoint_created", count: 9 },
+        { metric: "mcp_tool", client: "mcp", key: "zero", count: 0 },
+      ],
+    });
+    expect(events[0].properties).toMatchObject({
+      deliveries_succeeded: 5,
+      deliveries_failed: 1,
+      deliveries_skipped: 0,
+      parses: 2,
+      pages_parsed: 7,
+    });
+    expect(events.slice(1).map((e) => [e.event, e.properties])).toEqual([
+      ["mcp_tools_daily", { day: "2026-12-09", client: "mcp", tool: "get_request", calls: 4 }],
+      [
+        "mcp_tools_daily",
+        { day: "2026-12-09", client: "mcp_remote", tool: "list_endpoints", calls: 1 },
+      ],
+      [
+        "api_refusals_daily",
+        { day: "2026-12-09", client: "cli", reason: "session_only", refusals: 2 },
+      ],
+      ["rate_limited_daily", { day: "2026-12-09", family: "search", refusals: 3 }],
+    ]);
+    expect(new Set(events.map((e) => e.uuid)).size).toBe(events.length);
+  });
+
   it("reads bigint counts that arrive as strings", () => {
     const [usage] = dailyAccountEvents("2026-11-01", {
       ...row,
       captured: "12" as unknown as number,
     });
     expect(usage.properties?.captured).toBe(12);
+  });
+});
+
+describe("siteDayEvent", () => {
+  it("sends the site's day with no person", () => {
+    const event = siteDayEvent("2026-12-09", {
+      guest_endpoints_created: { webhooks: 7, mailhooks: 2 },
+      ownerless_captures: "31",
+      endpoints_claimed: 1,
+    });
+    expect(event).toMatchObject({
+      distinctId: SITE_DISTINCT_ID,
+      event: "site_daily",
+      personless: true,
+      properties: {
+        day: "2026-12-09",
+        guest_endpoints_created: 9,
+        guest_endpoints_created_mailhooks: 2,
+        ownerless_captures: 31,
+        endpoints_claimed: 1,
+      },
+    });
+    expect(siteDayEvent("2026-12-09", {}).properties).toMatchObject({
+      guest_endpoints_created: 0,
+      ownerless_captures: 0,
+    });
   });
 });

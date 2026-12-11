@@ -5,6 +5,7 @@ import {
   type ServerContext,
   type StandardSchemaWithJSON,
 } from "@modelcontextprotocol/server";
+import { countDaily } from "@/lib/analytics-counts";
 import { z } from "zod";
 import { WebhooksCC } from "@webhooks-cc/sdk";
 import {
@@ -192,6 +193,11 @@ function toolServer(server: McpServer, account: string, note: string | null): To
             );
           }
           running.set(account, busy + 1);
+          // One use of the tool, for the daily analytics counts; an agent's
+          // sandbox has no account and is not counted.
+          if (account !== "anonymous") {
+            countDaily({ userId: account, metric: "mcp_tool", client: "mcp_remote", key: name });
+          }
           try {
             const result = sdkToolResult(
               await handler(args as Parameters<typeof handler>[0], toolCallFrom(server, ctx))

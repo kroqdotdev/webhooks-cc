@@ -2023,12 +2023,12 @@ export interface Database {
       // Claimed analytics report periods (migration 00080).
       analytics_report_runs: {
         Row: {
-          report: "signups" | "daily_usage";
+          report: "signups" | "daily_usage" | "site_daily" | "package_downloads";
           period_start: string;
           claimed_at: string;
         };
         Insert: {
-          report: "signups" | "daily_usage";
+          report: "signups" | "daily_usage" | "site_daily" | "package_downloads";
           period_start: string;
         };
         Update: Record<string, never>;
@@ -2283,6 +2283,37 @@ export interface Database {
         };
         Insert: Record<string, never>;
         Update: Record<string, never>;
+        Relationships: [];
+      };
+      analytics_counts: {
+        Row: {
+          user_id: string;
+          day: string;
+          metric: string;
+          client: string;
+          key: string;
+          count: number;
+        };
+        Insert: Record<string, never>;
+        Update: Record<string, never>;
+        Relationships: [];
+      };
+      package_download_snapshots: {
+        Row: {
+          source: string;
+          package: string;
+          day: string;
+          total: number;
+        };
+        Insert: {
+          source: string;
+          package: string;
+          day: string;
+          total: number;
+        };
+        Update: {
+          total?: number;
+        };
         Relationships: [];
       };
       storage_deletions: {
@@ -3478,6 +3509,14 @@ export interface Database {
       analytics_add_api_reads: {
         Args: { p_rows: Json };
         Returns: undefined;
+      };
+      analytics_add_counts: {
+        Args: { p_rows: Json };
+        Returns: undefined;
+      };
+      analytics_site_daily: {
+        Args: { p_day: string };
+        Returns: Json;
       };
       append_endpoint_layout: {
         Args: { p_endpoint_id: string; p_layout: Json; p_expected_count: number };

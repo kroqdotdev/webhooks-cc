@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { runAsTool } from "./tool-calls";
 import {
   diffRequests,
   extractJsonField,
@@ -1967,11 +1968,14 @@ function toolTarget(
             return handler(bounded as unknown as typeof args, call);
           }
         : handler;
+      // Every call runs as this tool, so the stdio server can name it to the
+      // API on its first request (tool-calls.ts).
+      const named: typeof handler = (args, call) => runAsTool(name, () => wrapped(args, call));
       const handle = target.tool(
         name,
         description,
         shape,
-        wrapped,
+        named,
         toolAnnotations(name),
         appToolMeta(name)
       );
