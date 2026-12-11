@@ -30,7 +30,7 @@ export const TRACK_LABELS: Record<ChangelogTrack, string> = {
 const RELEASE = release as { version: string | null; entries: ChangelogEntry[] };
 
 export const APP_VERSION: string = RELEASE.version ?? "dev";
-export const CLI_VERSION = "1.20.5";
+export const CLI_VERSION = "1.21.0";
 export const SDK_VERSION = "1.34.0";
 export const PYTHON_SDK_VERSION = "0.12.0";
 export const GO_SDK_VERSION = "0.12.0";
@@ -2144,6 +2144,20 @@ export const CHANGELOG: ChangelogEntry[] = [
   },
 
   // ─── CLI ────────────────────────────────────────────────────────────
+  {
+    version: "1.21.0",
+    date: "2026-12-10",
+    title: "whk Keeps Itself Up To Date",
+    track: "cli",
+    items: [
+      "whk updates itself: once a day a command checks for a new release in the background (the command never waits), and a release of the same major version is installed one day after it is published, once the new binary has been run to check that it starts. Your next command runs it and says once what it updated from. A new major version is only announced, since `--json` output and exit statuses can change there; `whk update` installs it. Prereleases are never installed by themselves",
+      "Every update, automatic or by `whk update`, is installed only when webhooks.cc's release key signed it, as well as matching its checksum",
+      "A Homebrew install is left to Homebrew: `whk update` and the notices name `brew upgrade whk`. A binary in a directory you cannot write to gets a notice at a terminal, once a day, instead of an install. In CI (`CI` set) whk neither checks nor updates",
+      "`whk update --auto off` turns automatic installs off for your user account (`--auto on` turns them back on), as does `WHK_NO_AUTO_UPDATE=1`; `WHK_NO_UPDATE_CHECK=1` turns off the checks too. With `--json` nothing about updates is ever printed",
+      "A `whk` older than the oldest version the API supports (`X-Whk-Cli-Minimum`) updates at once and warns with every command until it is current",
+      "`whk update` works on Windows: the zip release is unpacked instead of refused",
+    ],
+  },
   {
     version: "1.20.5",
     date: "2026-12-10",

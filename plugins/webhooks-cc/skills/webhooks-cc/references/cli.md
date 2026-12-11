@@ -12,6 +12,10 @@
   wait or approval timed out, 9 not confirmed or refused.
 - Nothing reads stdin without a terminal: destructive commands need
   `--yes`.
+- `whk` updates itself in the background to newer releases of the same
+  major version, whose `--json` shapes and exit statuses stay the same, and
+  prints nothing about it with `--json`. To pin a version for a run, set
+  `WHK_NO_AUTO_UPDATE=1`.
 - Sign in with `whk auth login` (the person approves in a browser), or
   without an account use `whk sandbox create` and later
   `whk sandbox connect --email <address>`.

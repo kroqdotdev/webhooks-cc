@@ -50,7 +50,22 @@ async fn main() -> ExitCode {
             || !std::io::IsTerminal::is_terminal(&std::io::stdout()),
     );
 
-    match run(args).await {
+    // whk keeps itself current (src/autoupdate.rs): notices and a background
+    // check before the command, a minimum the API named after it. Not for
+    // the commands that update.
+    let updates = !matches!(
+        args.command,
+        None | Some(Command::Update { .. }) | Some(Command::UpdateBackground)
+    );
+    if updates {
+        whk::autoupdate::before_command(json);
+    }
+    let result = run(args).await;
+    if updates {
+        whk::autoupdate::after_command(json);
+    }
+
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         // A write to a pipe whose reader has gone, through `write!` rather
         // than `println!`: the same quiet exit.
@@ -130,6 +145,12 @@ async fn run(args: Cli) -> Result<()> {
         use clap::CommandFactory;
         // A closed pipe (`whk | head`) is not a failure.
         let _ = Cli::command().print_help();
+        return Ok(());
+    }
+
+    // The background update reads no credentials either.
+    if matches!(args.command, Some(Command::UpdateBackground)) {
+        whk::autoupdate::run_background().await;
         return Ok(());
     }
 
@@ -1064,9 +1085,12 @@ async fn run(args: Cli) -> Result<()> {
             cli::usage::run(&client, args.json).await?;
         }
 
-        Some(Command::Update) => {
-            cli::update::run(args.json).await?;
-        }
+        Some(Command::Update { auto }) => match auto {
+            Some(toggle) => cli::update::set_auto(toggle, args.json)?,
+            None => cli::update::run(args.json).await?,
+        },
+
+        Some(Command::UpdateBackground) => unreachable!("handled above"),
 
         Some(Command::Completions { shell }) => {
             use clap::CommandFactory;

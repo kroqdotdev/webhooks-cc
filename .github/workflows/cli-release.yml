@@ -5,9 +5,11 @@ on:
     tags:
       - "v*"
 
+# Read only by default: the build runs every crate's build script, and a
+# write token there could change the assets of earlier releases. Only the
+# release job writes.
 permissions:
-  contents: write
-  id-token: write
+  contents: read
 
 jobs:
   build:
@@ -78,10 +80,12 @@ jobs:
           name: whk-${{ matrix.target }}
           path: whk-${{ github.ref_name }}-${{ matrix.target }}.*
 
-  release:
-    name: Create Release
+  checksums:
+    name: Checksums
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - name: Download all artifacts
         uses: actions/download-artifact@v8
@@ -105,6 +109,90 @@ jobs:
       - name: Generate checksums
         run: sha256sum whk-* whk_* > checksums.txt
 
+      - name: Keep the release files
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-files
+          path: |
+            whk-*
+            whk_*
+
+      - name: Keep checksums for signing and the tap
+        uses: actions/upload-artifact@v7
+        with:
+          name: checksums
+          path: checksums.txt
+
+  # whk installs an update (by hand or by itself) only when it is signed by a
+  # key the CLI trusts (TRUSTED_RELEASE_KEYS in apps/cli-rs/src/api/update.rs).
+  # The private key is a secret of the cli-release environment, which only
+  # v* tags may deploy to (and only admins may create v* tags, by ruleset), so
+  # a pushed branch or another tag never sees it. This job runs GitHub's own
+  # actions only: nothing third-party shares a runner with the key. The
+  # public key below is the CLI's first, pinned so a wrong secret fails the
+  # release instead of shipping a signature no install accepts; a unit test
+  # keeps the two equal. The signature is base64 Ed25519 over checksums.txt.
+  sign:
+    name: Sign checksums
+    needs: checksums
+    runs-on: ubuntu-latest
+    environment: cli-release
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: checksums
+
+      - name: Sign checksums for whk's updater
+        env:
+          WHK_RELEASE_SIGNING_KEY: ${{ secrets.WHK_RELEASE_SIGNING_KEY }}
+          WHK_RELEASE_PUBLIC_KEY: "e+QRZGKuMSTe57WHzid818aOrE70ZYWsl3vIuOucSb0="
+        run: |
+          if [ -z "$WHK_RELEASE_SIGNING_KEY" ]; then
+            echo "::error::WHK_RELEASE_SIGNING_KEY is not set in the cli-release environment; an unsigned release would never reach installed CLIs."
+            exit 1
+          fi
+          key="$RUNNER_TEMP/whk-release-signing.pem"
+          ( umask 077 && printf '%s\n' "$WHK_RELEASE_SIGNING_KEY" > "$key" )
+          trap 'rm -f "$key"' EXIT
+          public="$(/usr/bin/openssl pkey -in "$key" -pubout -outform DER | tail -c 32 | base64 -w0)"
+          if [ "$public" != "$WHK_RELEASE_PUBLIC_KEY" ]; then
+            echo "::error::WHK_RELEASE_SIGNING_KEY is not the key the CLI trusts."
+            exit 1
+          fi
+          /usr/bin/openssl pkeyutl -sign -rawin -inkey "$key" -in checksums.txt | base64 -w0 > checksums.txt.sig
+          # Checked as the CLI checks it before it is published.
+          /usr/bin/openssl pkey -in "$key" -pubout -out "$RUNNER_TEMP/whk-release-public.pem"
+          base64 -d checksums.txt.sig > "$RUNNER_TEMP/checksums.sig.bin"
+          /usr/bin/openssl pkeyutl -verify -rawin -pubin -inkey "$RUNNER_TEMP/whk-release-public.pem" \
+            -in checksums.txt -sigfile "$RUNNER_TEMP/checksums.sig.bin"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: checksums-signature
+          path: checksums.txt.sig
+
+  release:
+    name: Create Release
+    needs: sign
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-files
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: checksums
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: checksums-signature
+
       - name: Install cosign
         uses: sigstore/cosign-installer@v3
 
@@ -118,14 +206,12 @@ jobs:
             whk-*
             whk_*
             checksums.txt
+            checksums.txt.sig
             checksums.txt.sigstore.json
           generate_release_notes: true
-
-      - name: Keep checksums for the tap
-        uses: actions/upload-artifact@v7
-        with:
-          name: checksums
-          path: checksums.txt
+          # A tag like v1.22.0-rc.1 must not become GitHub's "latest", which
+          # is what installed CLIs update to.
+          prerelease: ${{ contains(github.ref_name, '-') }}
 
   # Points the Homebrew tap (kroqdotdev/homebrew-tap, whk.rb) at this release,
   # so `brew install kroqdotdev/tap/whk` never falls behind. Pushes with the

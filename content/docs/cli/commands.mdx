@@ -3,7 +3,7 @@ title: "Command Reference"
 description: "Complete command reference for the webhooks.cc CLI, including authentication, endpoint management, tunneling, replay, the agent sandbox, and updates."
 section: cli
 order: 2
-lastUpdated: 2026-11-15
+lastUpdated: 2026-12-10
 schema: none
 keywords: ["whk commands", "CLI reference", "webhook CLI commands"]
 seo:
@@ -743,11 +743,29 @@ The local server needs no sign-in, so `whk setup agent --local` adds it to Codex
 
 ## update
 
-Update whk to the latest version.
+Update whk to the latest version now, or turn automatic updates off and on.
 
 ```bash
 whk update
+whk update --auto off
+whk update --auto on
 ```
+
+`whk` keeps itself current. At most once a day, a command starts a check in the background, and the command itself never waits for it. A newer release of the same major version is installed one day after it is published, so a faulty release can be pulled before it reaches you; prereleases are never installed by themselves. Before it replaces anything, `whk` runs the new binary once to make sure it starts on your system. A command that is already running keeps its version; your next command runs the new one and prints one line at a terminal to say what it updated from. Within a major version, `--json` output and exit statuses stay the same, so scripts and coding agents are not broken by an update. A new major version is never installed by itself: `whk` tells you, and `whk update` installs it.
+
+Every update, by hand or automatic, is installed only when it is signed by webhooks.cc's release key, and its checksum must match the archive's.
+
+`whk` does not replace itself when it was installed with Homebrew or sits in a directory you cannot write to. Instead, at a terminal, it says once a day that a release is out and gives the command that installs it: `brew upgrade whk`, or `sudo whk update` (on Windows, `whk update` run as administrator). `whk update` gives Homebrew's command too, rather than replacing a binary Homebrew manages. In CI (`CI` is set) `whk` neither checks nor updates.
+
+The API sends the oldest `whk` version it supports in the `X-Whk-Cli-Minimum` header. A `whk` older than that updates at once, without waiting for the daily check or the one-day delay, and prints a warning with every command until it is current, unless `--json` is set.
+
+| Setting                 | Effect                                                                                                                               |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `whk update --auto off` | No automatic installs for your user account; `whk` still says when a release is out                                                  |
+| `WHK_NO_AUTO_UPDATE=1`  | The same, for one shell or job                                                                                                       |
+| `WHK_NO_UPDATE_CHECK=1` | No checks and no notices that a release is out; the warning below the oldest supported version still prints, and `whk update` works |
+
+The state lives in `update.json` beside `token.json`. With `--json`, `whk update` prints `current`, `latest`, `update_available` and `updated`; when Homebrew installed `whk`, it also prints `installed_by` and `command`, and the binary is not replaced.
 
 ## api
 

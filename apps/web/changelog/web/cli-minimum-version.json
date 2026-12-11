@@ -1,0 +1,7 @@
+{
+  "title": "The Oldest Supported CLI",
+  "items": [
+    "API responses name the oldest `whk` version webhooks.cc supports in `X-Whk-Cli-Minimum`; a `whk` older than that updates itself at once",
+    "The installation page says how `whk` keeps itself up to date, and no longer mentions the retired full-screen interface"
+  ]
+}

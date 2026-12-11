@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import type { NextConfig } from "next";
+import { CLI_MINIMUM_HEADER, CLI_MINIMUM_VERSION } from "./lib/cli-minimum-version";
 import {
   MALFORMED_ROUTER_STATE,
   ROUTER_STATE_HEADER,
@@ -158,6 +159,11 @@ const nextConfig: NextConfig = {
         // <link> elements and the RFC 9728 WWW-Authenticate challenge on 401s.
         source: "/:path*",
         headers: [{ key: "Link", value: linkHeader() }],
+      },
+      {
+        // The oldest whk the API supports; a CLI below it updates itself.
+        source: "/api/:path*",
+        headers: [{ key: CLI_MINIMUM_HEADER, value: CLI_MINIMUM_VERSION }],
       },
       {
         // Pages with a markdown twin (proxy.ts) point to it and vary on Accept.

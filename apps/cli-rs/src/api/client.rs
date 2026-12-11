@@ -237,7 +237,9 @@ impl ApiClient {
         if let Some(body) = body {
             request = request.body(body);
         }
-        read_response(request.send().await.context("request failed")?).await
+        let resp = request.send().await.context("request failed")?;
+        crate::autoupdate::observe_headers(resp.headers());
+        read_response(resp).await
     }
 
     /// Sends a request. With an agent connection, a 401 (the cached token
@@ -319,7 +321,9 @@ impl ApiClient {
         if let Some(timeout) = timeout {
             request = request.timeout(timeout);
         }
-        request.send().await.context("request failed")
+        let resp = request.send().await.context("request failed")?;
+        crate::autoupdate::observe_headers(resp.headers());
+        Ok(resp)
     }
 }
 
