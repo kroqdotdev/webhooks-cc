@@ -39,6 +39,14 @@ type Options struct {
 	// Secret. When set, it wins over one written after the key
 	// (whpk_<key>:<endpoint id>).
 	EndpointID string
+	// HubSpotLegacy accepts HubSpot's v1 and v2 signatures
+	// (X-HubSpot-Signature) when a request carries no X-HubSpot-Signature-v3.
+	// It is off by default because v1 and v2 carry no timestamp: a captured
+	// request that carried both could be replayed for good with its v3
+	// headers removed. Turn it on for requests HubSpot signs with v2 alone
+	// (workflow webhook actions, CRM and app cards). A request with v3 is
+	// checked with v3 either way.
+	HubSpotLegacy bool
 }
 
 var providers = []string{
@@ -160,11 +168,14 @@ func SignatureContext(ctx context.Context, provider string, body []byte, headers
 		v3, hasV3 := lookupHeader(headers, "x-hubspot-signature-v3")
 		legacy, hasLegacy := lookupHeader(headers, "x-hubspot-signature")
 		version := h("x-hubspot-signature-version")
+		// v1 and v2 have no timestamp, so they are read only when the caller
+		// asks: otherwise removing v3 from a captured request would replay it.
+		useLegacy := opts.HubSpotLegacy && !hasV3 && hasLegacy
 		// v1 signs the body alone; v3 and v2 sign the URL too.
-		if opts.URL == "" && (hasV3 || !hasLegacy || !hubspotV1(version)) {
+		if opts.URL == "" && (!useLegacy || !hubspotV1(version)) {
 			return false, errors.New(`verify: provider "hubspot" requires Options.URL`)
 		}
-		if hasV3 || !hasLegacy {
+		if !useLegacy {
 			now := opts.Now
 			if now.IsZero() {
 				now = time.Now()

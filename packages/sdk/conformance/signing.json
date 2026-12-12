@@ -498,6 +498,21 @@
       }
     },
     {
+      "name": "twilio, a repeated name and value is signed once",
+      "provider": "twilio",
+      "secret": "conformance_twilio_secret",
+      "method": "POST",
+      "url": "https://example.com/webhooks/acme?source=conformance",
+      "body": "Digits=1&Digits=2&Digits=1&To=%2B14155559876",
+      "timestamp": 1767225600,
+      "expected": {
+        "headers": {
+          "x-twilio-signature": "uoYT8AJcnzXJ8wNDSeiOCwVUg+I="
+        },
+        "body": "Digits=1&Digits=2&Digits=1&To=%2B14155559876"
+      }
+    },
+    {
       "name": "hubspot, reserved characters in the URL are decoded before signing",
       "provider": "hubspot",
       "secret": "conformance_hubspot_secret",

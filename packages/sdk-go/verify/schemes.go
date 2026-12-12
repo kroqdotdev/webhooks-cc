@@ -95,9 +95,9 @@ func twilioHash(algorithm string) (func() hash.Hash, bool) {
 
 var twilioURLPrefix = regexp.MustCompile(`(?i)^([a-z][a-z0-9+.-]*://)([^/?#]*)`)
 
-// twilioURLCandidates is the signed URL as given, then with the default port
-// removed (:443 on https, :80 on http) or added when it has none: Twilio may
-// sign either form. The URL is split as text, never reparsed, so the rest of
+// twilioURLCandidates is the signed URL as given, then without its port, or
+// with the default port added (:443 on https, :80 on http) when it has none,
+// as twilio-node tries them: Twilio may sign any of these forms. The URL is split as text, never reparsed, so the rest of
 // it keeps the exact characters Twilio signed.
 func twilioURLCandidates(url string) []string {
 	match := twilioURLPrefix.FindStringSubmatch(url)
@@ -124,13 +124,10 @@ func twilioURLCandidates(url string) []string {
 	default:
 		return []string{url}
 	}
-	switch port {
-	case "":
+	if port == "" {
 		return []string{url, scheme + userInfo + host + ":" + defaultPort + rest}
-	case defaultPort:
-		return []string{url, scheme + userInfo + host + rest}
 	}
-	return []string{url}
+	return []string{url, scheme + userInfo + host + rest}
 }
 
 // twilioBodyHash is the bodySHA256 query parameter of a signed URL, when it
@@ -153,10 +150,11 @@ func twilioBodyHash(url string) (string, bool) {
 }
 
 // twilio checks X-Twilio-Signature. A form post signs the URL followed by
-// every form parameter, sorted by name and then value. A JSON post signs the
-// URL alone, whose bodySHA256 query parameter carries the hex SHA-256 of the
-// raw body, which must match too. The URL is tried as given and with its
-// default port removed or added.
+// every form parameter, sorted by name and then value, a repeated name and
+// value counted once as twilio-node counts it. A JSON post signs the URL
+// alone, whose bodySHA256 query parameter carries the hex SHA-256 of the raw
+// body, which must match too. The URL is tried as given, without its port,
+// and with the default port added when it has none.
 func twilio(url string, body []byte, signatureHeader, algorithm, secret string) bool {
 	if signatureHeader == "" {
 		return false
@@ -203,7 +201,9 @@ func hubspotV1(version string) bool { return hubspotVersion(version) == "v1" }
 // (a plain hash, not an HMAC) of the client secret and the body; v2 is the
 // hex SHA-256 of the client secret, method, URL (as given, not decoded as v3
 // decodes it) and body. Neither has a timestamp, so neither has an age
-// limit; any other version fails.
+// limit, and a request that carried v3 as well verifies here for good once
+// its v3 headers are removed: Signature reads them only with
+// Options.HubSpotLegacy. Any other version fails.
 func hubspotLegacy(method, url string, body []byte, signatureHeader, version, secret string) bool {
 	if signatureHeader == "" {
 		return false

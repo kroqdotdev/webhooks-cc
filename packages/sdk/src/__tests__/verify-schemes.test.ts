@@ -130,11 +130,24 @@ describe("Twilio", () => {
     expect(await verifyTwilioSignature(http, "", signedHttp, token)).toBe(true);
   });
 
-  it("leaves a port other than the default alone", async () => {
+  it("drops a port other than the default, as twilio-node does, but never adds one", async () => {
     const signed = hmac("sha1", token, "https://example.com/twilio", "base64");
     expect(await verifyTwilioSignature("https://example.com:8443/twilio", "", signed, token)).toBe(
-      false
+      true
     );
+    const signedWithPort = hmac("sha1", token, "https://example.com:8443/twilio", "base64");
+    expect(
+      await verifyTwilioSignature("https://example.com/twilio", "", signedWithPort, token)
+    ).toBe(false);
+  });
+
+  it("counts a repeated name and value once, as twilio-node does", async () => {
+    const url = "https://example.com/twilio";
+    const body = "Digits=1&Digits=2&Digits=1";
+    const once = hmac("sha1", token, `${url}Digits1Digits2`, "base64");
+    const twice = hmac("sha1", token, `${url}Digits1Digits1Digits2`, "base64");
+    expect(await verifyTwilioSignature(url, body, once, token)).toBe(true);
+    expect(await verifyTwilioSignature(url, body, twice, token)).toBe(false);
   });
 });
 
@@ -478,7 +491,7 @@ describe("HubSpot v1 and v2", () => {
       (
         await verifySignature(
           { ...base, headers: { "x-hubspot-signature": legacy } },
-          { provider: "hubspot", secret }
+          { provider: "hubspot", secret, hubspotLegacy: true }
         )
       ).valid
     ).toBe(true);
@@ -507,7 +520,7 @@ describe("HubSpot v1 and v2", () => {
     const check = (headers: Record<string, string>, withUrl = true) =>
       verifySignature(
         { body, headers },
-        { provider: "hubspot", secret, ...(withUrl ? { url } : {}) }
+        { provider: "hubspot", secret, hubspotLegacy: true, ...(withUrl ? { url } : {}) }
       );
     expect((await check({ "X-HubSpot-Signature": v1 }, false)).valid).toBe(true);
     expect(
@@ -517,6 +530,27 @@ describe("HubSpot v1 and v2", () => {
       check({ "x-hubspot-signature": v2, "x-hubspot-signature-version": "v2" }, false)
     ).rejects.toThrow(/options\.url/);
     await expect(check({}, false)).rejects.toThrow(/options\.url/);
+  });
+
+  it("reads v1 and v2 only when legacy signatures are allowed", async () => {
+    // v1 and v2 have no timestamp: a captured request that carried v3 as
+    // well must not verify for good once its v3 headers are removed.
+    const options = { provider: "hubspot" as const, secret, url };
+    for (const headers of [
+      { "x-hubspot-signature": v1 } as Record<string, string>,
+      { "x-hubspot-signature": v2, "x-hubspot-signature-version": "v2" },
+    ]) {
+      expect((await verifySignature({ body, headers }, options)).valid).toBe(false);
+      expect(
+        (await verifySignature({ body, headers }, { ...options, hubspotLegacy: true })).valid
+      ).toBe(true);
+    }
+    await expect(
+      verifySignature(
+        { body, headers: { "x-hubspot-signature": v1 } },
+        { provider: "hubspot", secret }
+      )
+    ).rejects.toThrow(/options\.url/);
   });
 
   it("prefers v3 when the request carries it", async () => {
@@ -534,7 +568,7 @@ describe("HubSpot v1 and v2", () => {
           "x-hubspot-signature": v1,
         },
       },
-      { provider: "hubspot", secret, url, now }
+      { provider: "hubspot", secret, url, now, hubspotLegacy: true }
     );
     expect(valid).toBe(false);
   });

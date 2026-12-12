@@ -209,6 +209,10 @@ const SIGNING_CASES: SigningCase[] = [
     name: "twilio, repeated parameters sort by name, then value",
     body: "To=%2B14155559876&MediaUrl0=b&MediaUrl0=a&AccountSid=AC123",
   }),
+  signingCase("twilio", {
+    name: "twilio, a repeated name and value is signed once",
+    body: "Digits=1&Digits=2&Digits=1&To=%2B14155559876",
+  }),
   signingCase("hubspot", {
     name: "hubspot, reserved characters in the URL are decoded before signing",
     url: "https://example.com/webhooks/hub%3Aspot?next=https%3A%2F%2Fexample.com%2Fdone%40home&q=%7Bx%7D",
@@ -324,6 +328,8 @@ interface VerifyVector {
   now: number;
   body: string;
   headers: Record<string, string>;
+  /** HubSpot: accept v1 and v2 signatures when no v3 one is sent. */
+  hubspotLegacy?: boolean;
   expected: boolean;
 }
 
@@ -767,11 +773,44 @@ function buildSchemeCases(): VerifyVector[] {
     true
   );
   twilio(
-    "twilio, a port other than the default is never dropped",
+    "twilio, a port other than the default is dropped, as twilio-node drops it",
     "https://example.com:8443/webhooks/acme?source=conformance",
     twilioForm,
     { "x-twilio-signature": twilioSig("sha1", `${URL_SIGNED}${twilioFormSigned}`) },
+    true
+  );
+  twilio(
+    "twilio, a port other than the default is never added",
+    URL_SIGNED,
+    twilioForm,
+    {
+      "x-twilio-signature": twilioSig(
+        "sha1",
+        `https://example.com:8443/webhooks/acme?source=conformance${twilioFormSigned}`
+      ),
+    },
     false
+  );
+  twilio(
+    "twilio, a repeated name and value is counted once",
+    URL_SIGNED,
+    "Digits=1&Digits=2&Digits=1",
+    { "x-twilio-signature": twilioSig("sha1", `${URL_SIGNED}Digits1Digits2`) },
+    true
+  );
+  twilio(
+    "twilio, a repeated name and value is not signed twice",
+    URL_SIGNED,
+    "Digits=1&Digits=2&Digits=1",
+    { "x-twilio-signature": twilioSig("sha1", `${URL_SIGNED}Digits1Digits1Digits2`) },
+    false
+  );
+  twilio(
+    "twilio, a leading question mark on a form body is not part of the first name",
+    URL_SIGNED,
+    `?${twilioForm}`,
+    { "x-twilio-signature": twilioSig("sha1", `${URL_SIGNED}${twilioFormSigned}`) },
+    true
   );
 
   // GitLab signing tokens
@@ -884,6 +923,12 @@ function buildSchemeCases(): VerifyVector[] {
     "standard-webhooks, folded headers: a v1 entry followed by a comma",
     asymSecret,
     `${asymV1}, v1,AAAA`,
+    true
+  );
+  standard(
+    "standard-webhooks, a lone entry: the signature ends at the next comma",
+    asymSecret,
+    `${asymV1.replace("v1,", "v1, ")},junk`,
     true
   );
   standard(
@@ -1059,8 +1104,19 @@ function buildSchemeCases(): VerifyVector[] {
       secret: hubspotSecret,
       url: hubspotUrl,
       body: hubspotBody,
+      hubspotLegacy: true,
       ...changes,
     });
+  hubspot("hubspot, v1 is not read unless legacy signatures are allowed", {
+    hubspotLegacy: undefined,
+    headers: { "x-hubspot-signature": v1, "x-hubspot-signature-version": "v1" },
+    expected: false,
+  });
+  hubspot("hubspot, v2 is not read unless legacy signatures are allowed", {
+    hubspotLegacy: undefined,
+    headers: { "x-hubspot-signature": v2, "x-hubspot-signature-version": "v2" },
+    expected: false,
+  });
   hubspot("hubspot, v1: the SHA-256 of the secret and body", {
     headers: { "x-hubspot-signature": v1, "x-hubspot-signature-version": "v1" },
     expected: true,
@@ -1126,6 +1182,11 @@ function buildSchemeCases(): VerifyVector[] {
     true
   );
   mailgun(
+    "mailgun, a leading question mark on a form body is not part of the first name",
+    `?${new URLSearchParams({ ...formFields, recipient: "orders@example.com" }).toString()}`,
+    true
+  );
+  mailgun(
     "mailgun, a form-encoded post with a changed token",
     new URLSearchParams({
       recipient: "orders@example.com",
@@ -1150,6 +1211,7 @@ async function runVerify(vector: VerifyVector): Promise<boolean> {
           url: vector.url,
           method: vector.method,
           now: vector.now,
+          ...(vector.hubspotLegacy ? { hubspotLegacy: true } : {}),
           ...(vector.certificate
             ? { fetchCertificate: async () => vector.certificate as string }
             : {}),
@@ -2701,7 +2763,7 @@ describe("conformance vectors", () => {
     }
     await expect(
       file(
-        "Signature checks a port must agree with. Verify body and headers for the provider with secret (the webhook id for PayPal), publicKey (Discord), url and method, and a clock frozen at now (milliseconds); for PayPal, the certificate URL serves certificate. The result must equal expected. Header names match in any case. Only HubSpot v3 limits the signature's age. Not verifiable: sendgrid (no signatures), plaid (needs Plaid's API).",
+        "Signature checks a port must agree with. Verify body and headers for the provider with secret (the webhook id for PayPal), publicKey (Discord), url and method, and a clock frozen at now (milliseconds); for PayPal, the certificate URL serves certificate. The result must equal expected. Header names match in any case. Only HubSpot v3 limits the signature's age; HubSpot v1 and v2 are read only when hubspotLegacy is true (and no v3 is sent). Not verifiable: sendgrid (no signatures), plaid (needs Plaid's API).",
         vectors
       )
     ).toMatchFileSnapshot("../../conformance/verify.json");

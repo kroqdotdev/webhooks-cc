@@ -1,7 +1,7 @@
 {
   "version": 1,
   "generatedBy": "packages/sdk/src/__tests__/conformance.test.ts",
-  "description": "Signature checks a port must agree with. Verify body and headers for the provider with secret (the webhook id for PayPal), publicKey (Discord), url and method, and a clock frozen at now (milliseconds); for PayPal, the certificate URL serves certificate. The result must equal expected. Header names match in any case. Only HubSpot v3 limits the signature's age. Not verifiable: sendgrid (no signatures), plaid (needs Plaid's API).",
+  "description": "Signature checks a port must agree with. Verify body and headers for the provider with secret (the webhook id for PayPal), publicKey (Discord), url and method, and a clock frozen at now (milliseconds); for PayPal, the certificate URL serves certificate. The result must equal expected. Header names match in any case. Only HubSpot v3 limits the signature's age; HubSpot v1 and v2 are read only when hubspotLegacy is true (and no v3 is sent). Not verifiable: sendgrid (no signatures), plaid (needs Plaid's API).",
   "vectors": [
     {
       "name": "stripe",
@@ -1593,6 +1593,19 @@
       "expected": true
     },
     {
+      "name": "twilio, a repeated name and value is signed once",
+      "provider": "twilio",
+      "secret": "conformance_twilio_secret",
+      "url": "https://example.com/webhooks/acme?source=conformance",
+      "method": "POST",
+      "now": 1767225660000,
+      "body": "Digits=1&Digits=2&Digits=1&To=%2B14155559876",
+      "headers": {
+        "x-twilio-signature": "uoYT8AJcnzXJ8wNDSeiOCwVUg+I="
+      },
+      "expected": true
+    },
+    {
       "name": "hubspot, reserved characters in the URL are decoded before signing",
       "provider": "hubspot",
       "secret": "conformance_hubspot_secret",
@@ -2183,14 +2196,66 @@
       "url": "https://example.com:8443/webhooks/acme?source=conformance",
       "method": "POST",
       "now": 1767225660000,
-      "name": "twilio, a port other than the default is never dropped",
+      "name": "twilio, a port other than the default is dropped, as twilio-node drops it",
       "provider": "twilio",
       "secret": "conformance_twilio_secret",
       "body": "CallSid=CA1234567890ABCDE&From=%2B14155550123",
       "headers": {
         "x-twilio-signature": "+v/SBNAAMDAkYvhBAWJKXDQOcDA="
       },
+      "expected": true
+    },
+    {
+      "url": "https://example.com/webhooks/acme?source=conformance",
+      "method": "POST",
+      "now": 1767225660000,
+      "name": "twilio, a port other than the default is never added",
+      "provider": "twilio",
+      "secret": "conformance_twilio_secret",
+      "body": "CallSid=CA1234567890ABCDE&From=%2B14155550123",
+      "headers": {
+        "x-twilio-signature": "N3MQfeftyZRD2R2eeEyRxzZNTFQ="
+      },
       "expected": false
+    },
+    {
+      "url": "https://example.com/webhooks/acme?source=conformance",
+      "method": "POST",
+      "now": 1767225660000,
+      "name": "twilio, a repeated name and value is counted once",
+      "provider": "twilio",
+      "secret": "conformance_twilio_secret",
+      "body": "Digits=1&Digits=2&Digits=1",
+      "headers": {
+        "x-twilio-signature": "60cuyn4S8CTV9eWubWep+ur6BWo="
+      },
+      "expected": true
+    },
+    {
+      "url": "https://example.com/webhooks/acme?source=conformance",
+      "method": "POST",
+      "now": 1767225660000,
+      "name": "twilio, a repeated name and value is not signed twice",
+      "provider": "twilio",
+      "secret": "conformance_twilio_secret",
+      "body": "Digits=1&Digits=2&Digits=1",
+      "headers": {
+        "x-twilio-signature": "NZaRzFFjme4x6vHFkbNm8fsprW8="
+      },
+      "expected": false
+    },
+    {
+      "url": "https://example.com/webhooks/acme?source=conformance",
+      "method": "POST",
+      "now": 1767225660000,
+      "name": "twilio, a leading question mark on a form body is not part of the first name",
+      "provider": "twilio",
+      "secret": "conformance_twilio_secret",
+      "body": "?CallSid=CA1234567890ABCDE&From=%2B14155550123",
+      "headers": {
+        "x-twilio-signature": "+v/SBNAAMDAkYvhBAWJKXDQOcDA="
+      },
+      "expected": true
     },
     {
       "url": "https://example.com/webhooks/acme?source=conformance",
@@ -2372,6 +2437,21 @@
         "webhook-id": "msg_2KWPBgLlAfxdpx2AI54pPJ85f4W",
         "webhook-timestamp": "1674087231",
         "webhook-signature": "v1,ARw42xaAApl/nxRo+iPGYwSaMQaOwMo2eyH5JBRA+bQ=, v1,AAAA"
+      },
+      "expected": true
+    },
+    {
+      "url": "https://example.com/webhooks/acme?source=conformance",
+      "method": "POST",
+      "now": 1767225660000,
+      "name": "standard-webhooks, a lone entry: the signature ends at the next comma",
+      "provider": "standard-webhooks",
+      "secret": "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw",
+      "body": "{\"type\":\"contact.created\",\"timestamp\":\"2022-11-03T20:26:10.344522Z\",\"data\":{\"id\":\"1f81eb52-5198-4599-803e-771906343485\"}}",
+      "headers": {
+        "webhook-id": "msg_2KWPBgLlAfxdpx2AI54pPJ85f4W",
+        "webhook-timestamp": "1674087231",
+        "webhook-signature": "v1, ARw42xaAApl/nxRo+iPGYwSaMQaOwMo2eyH5JBRA+bQ=,junk"
       },
       "expected": true
     },
@@ -2672,10 +2752,39 @@
       "url": "https://example.com/webhooks/hub%3Aspot?next=%2Fdone",
       "method": "POST",
       "now": 1767225660000,
+      "name": "hubspot, v1 is not read unless legacy signatures are allowed",
+      "provider": "hubspot",
+      "secret": "conformance_hubspot_secret",
+      "body": "[{\"eventId\":1,\"subscriptionType\":\"contact.creation\",\"objectId\":101}]",
+      "headers": {
+        "x-hubspot-signature": "91f0a2dfe7d45d71e8fbf5da34b6f319bb6f807563708d8b51c929b65f9e688a",
+        "x-hubspot-signature-version": "v1"
+      },
+      "expected": false
+    },
+    {
+      "url": "https://example.com/webhooks/hub%3Aspot?next=%2Fdone",
+      "method": "POST",
+      "now": 1767225660000,
+      "name": "hubspot, v2 is not read unless legacy signatures are allowed",
+      "provider": "hubspot",
+      "secret": "conformance_hubspot_secret",
+      "body": "[{\"eventId\":1,\"subscriptionType\":\"contact.creation\",\"objectId\":101}]",
+      "headers": {
+        "x-hubspot-signature": "a6574f556f70add1089decc084142d7c395d0589d69c67f0d996f65eb2925371",
+        "x-hubspot-signature-version": "v2"
+      },
+      "expected": false
+    },
+    {
+      "url": "https://example.com/webhooks/hub%3Aspot?next=%2Fdone",
+      "method": "POST",
+      "now": 1767225660000,
       "name": "hubspot, v1: the SHA-256 of the secret and body",
       "provider": "hubspot",
       "secret": "conformance_hubspot_secret",
       "body": "[{\"eventId\":1,\"subscriptionType\":\"contact.creation\",\"objectId\":101}]",
+      "hubspotLegacy": true,
       "headers": {
         "x-hubspot-signature": "91f0a2dfe7d45d71e8fbf5da34b6f319bb6f807563708d8b51c929b65f9e688a",
         "x-hubspot-signature-version": "v1"
@@ -2690,6 +2799,7 @@
       "provider": "hubspot",
       "secret": "conformance_hubspot_secret",
       "body": "[{\"eventId\":1,\"subscriptionType\":\"contact.creation\",\"objectId\":101}]",
+      "hubspotLegacy": true,
       "headers": {
         "x-hubspot-signature": "91F0A2DFE7D45D71E8FBF5DA34B6F319BB6F807563708D8B51C929B65F9E688A"
       },
@@ -2703,6 +2813,7 @@
       "provider": "hubspot",
       "secret": "conformance_hubspot_secret",
       "body": "[{\"eventId\":1,\"subscriptionType\":\"contact.creation\",\"objectId\":101}] ",
+      "hubspotLegacy": true,
       "headers": {
         "x-hubspot-signature": "91f0a2dfe7d45d71e8fbf5da34b6f319bb6f807563708d8b51c929b65f9e688a",
         "x-hubspot-signature-version": "v1"
@@ -2717,6 +2828,7 @@
       "provider": "hubspot",
       "secret": "conformance_hubspot_secret",
       "body": "[{\"eventId\":1,\"subscriptionType\":\"contact.creation\",\"objectId\":101}]",
+      "hubspotLegacy": true,
       "headers": {
         "x-hubspot-signature": "a6574f556f70add1089decc084142d7c395d0589d69c67f0d996f65eb2925371",
         "x-hubspot-signature-version": "V2"
@@ -2731,6 +2843,7 @@
       "provider": "hubspot",
       "secret": "conformance_hubspot_secret",
       "body": "[{\"eventId\":1,\"subscriptionType\":\"contact.creation\",\"objectId\":101}]",
+      "hubspotLegacy": true,
       "headers": {
         "x-hubspot-signature": "a6574f556f70add1089decc084142d7c395d0589d69c67f0d996f65eb2925371",
         "x-hubspot-signature-version": "v2"
@@ -2745,6 +2858,7 @@
       "provider": "hubspot",
       "secret": "conformance_hubspot_secret",
       "body": "[{\"eventId\":1,\"subscriptionType\":\"contact.creation\",\"objectId\":101}]",
+      "hubspotLegacy": true,
       "headers": {
         "x-hubspot-signature": "91f0a2dfe7d45d71e8fbf5da34b6f319bb6f807563708d8b51c929b65f9e688a",
         "x-hubspot-signature-version": "v9"
@@ -2770,6 +2884,17 @@
       "provider": "mailgun",
       "secret": "conformance_mailgun_secret",
       "body": "recipient=orders%40example.com&subject=Order+1001&timestamp=1767225600&token=cccccccccccccccccccccccccccccccccccccccccccccccccc&signature=8d593398e5f900f1351128ea959aa3c695e84d647acd3b8909e127fd527397dd",
+      "headers": {},
+      "expected": true
+    },
+    {
+      "url": "https://example.com/webhooks/acme?source=conformance",
+      "method": "POST",
+      "now": 1767225660000,
+      "name": "mailgun, a leading question mark on a form body is not part of the first name",
+      "provider": "mailgun",
+      "secret": "conformance_mailgun_secret",
+      "body": "?timestamp=1767225600&token=cccccccccccccccccccccccccccccccccccccccccccccccccc&signature=8d593398e5f900f1351128ea959aa3c695e84d647acd3b8909e127fd527397dd&recipient=orders%40example.com",
       "headers": {},
       "expected": true
     },

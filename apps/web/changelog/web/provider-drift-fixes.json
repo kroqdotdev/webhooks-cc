@@ -1,7 +1,7 @@
 {
   "title": "Provider signatures and templates brought up to date",
   "items": [
-    "Twilio signature checks cover JSON webhooks (the bodySHA256 parameter, with the body's hash checked too) and SharedKey signing with HMAC-SHA256 or HMAC-SHA1, and try the URL with and without its default port",
+    "Twilio signature checks cover JSON webhooks (the bodySHA256 parameter, with the body's hash checked too) and SharedKey signing with HMAC-SHA256 or HMAC-SHA1, try the URL with and without its port, and sign a repeated field once, as Twilio's own SDK does",
     "GitLab signing tokens (GitLab 19.0 and later, generally available in 19.1) are checked: a whsec_ secret verifies the webhook-signature header, any other secret is compared with X-Gitlab-Token",
     "Standard Webhooks checks asymmetric v1a and v2a signatures when the secret is the sender's whpk_ public key, with the endpoint id after a colon for v2a",
     "DocuSign deliveries are checked against every X-DocuSign-Signature header, so a key that signs the second or a later header verifies",

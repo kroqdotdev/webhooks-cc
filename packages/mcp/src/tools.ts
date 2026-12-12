@@ -3176,7 +3176,14 @@ export function registerTools(
         url,
         method,
       });
-      const result = await verifySignature(request, verificationOptions);
+      // Inspecting a capture, not guarding a route: HubSpot's v1 and v2
+      // signatures (workflow actions, CRM cards) are read too.
+      const result = await verifySignature(
+        request,
+        verificationOptions.provider === "hubspot"
+          ? { ...verificationOptions, hubspotLegacy: true }
+          : verificationOptions
+      );
       return jsonContent({
         valid: result.valid,
         details: result.valid ? "Signature is valid." : "Signature did not match.",

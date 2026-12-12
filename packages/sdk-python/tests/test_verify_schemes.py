@@ -141,9 +141,22 @@ def test_twilio_tries_the_url_with_the_default_port_removed_or_added() -> None:
     assert verify_twilio_signature(ipv6, "", signed_ipv6, TWILIO_TOKEN)
 
 
-def test_twilio_leaves_a_port_other_than_the_default_alone() -> None:
+def test_twilio_drops_a_port_other_than_the_default_but_never_adds_one() -> None:
     signed = _hmac("sha1", TWILIO_TOKEN, "https://example.com/twilio", "base64")
-    assert not verify_twilio_signature("https://example.com:8443/twilio", "", signed, TWILIO_TOKEN)
+    assert verify_twilio_signature("https://example.com:8443/twilio", "", signed, TWILIO_TOKEN)
+    signed_with_port = _hmac("sha1", TWILIO_TOKEN, "https://example.com:8443/twilio", "base64")
+    assert not verify_twilio_signature(
+        "https://example.com/twilio", "", signed_with_port, TWILIO_TOKEN
+    )
+
+
+def test_twilio_counts_a_repeated_name_and_value_once() -> None:
+    url = "https://example.com/twilio"
+    body = "Digits=1&Digits=2&Digits=1"
+    once = _hmac("sha1", TWILIO_TOKEN, f"{url}Digits1Digits2", "base64")
+    twice = _hmac("sha1", TWILIO_TOKEN, f"{url}Digits1Digits1Digits2", "base64")
+    assert verify_twilio_signature(url, body, once, TWILIO_TOKEN)
+    assert not verify_twilio_signature(url, body, twice, TWILIO_TOKEN)
 
 
 # --- GitLab signing tokens ------------------------------------------------------------
@@ -443,7 +456,12 @@ def test_hubspot_refuses_any_other_version() -> None:
 def test_hubspot_reads_the_version_header_and_needs_no_url_for_v1() -> None:
     def check(headers: dict[str, str], url: str | None = HUBSPOT_URL) -> bool:
         return verify_signature(
-            "hubspot", body=HUBSPOT_BODY, headers=headers, secret=HUBSPOT_SECRET, url=url
+            "hubspot",
+            body=HUBSPOT_BODY,
+            headers=headers,
+            secret=HUBSPOT_SECRET,
+            url=url,
+            hubspot_legacy=True,
         )
 
     assert check({"X-HubSpot-Signature": HUBSPOT_V1}, None)
@@ -452,6 +470,25 @@ def test_hubspot_reads_the_version_header_and_needs_no_url_for_v1() -> None:
         check({"x-hubspot-signature": HUBSPOT_V2, "x-hubspot-signature-version": "v2"}, None)
     with pytest.raises(ValueError, match="requires url"):
         check({}, None)
+
+
+def test_hubspot_reads_v1_and_v2_only_when_legacy_signatures_are_allowed() -> None:
+    # v1 and v2 have no timestamp: a captured request that carried v3 as well
+    # must not verify for good once its v3 headers are removed.
+    for headers in (
+        {"x-hubspot-signature": HUBSPOT_V1},
+        {"x-hubspot-signature": HUBSPOT_V2, "x-hubspot-signature-version": "v2"},
+    ):
+        common = {"body": HUBSPOT_BODY, "headers": headers, "secret": HUBSPOT_SECRET}
+        assert not verify_signature("hubspot", url=HUBSPOT_URL, **common)
+        assert verify_signature("hubspot", url=HUBSPOT_URL, hubspot_legacy=True, **common)
+    with pytest.raises(ValueError, match="requires url"):
+        verify_signature(
+            "hubspot",
+            body=HUBSPOT_BODY,
+            headers={"x-hubspot-signature": HUBSPOT_V1},
+            secret=HUBSPOT_SECRET,
+        )
 
 
 def test_hubspot_prefers_v3_when_the_request_carries_it() -> None:
@@ -476,6 +513,7 @@ def test_hubspot_prefers_v3_when_the_request_carries_it() -> None:
         secret=HUBSPOT_SECRET,
         url=HUBSPOT_URL,
         now=now,
+        hubspot_legacy=True,
     )
 
 

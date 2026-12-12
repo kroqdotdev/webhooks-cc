@@ -483,7 +483,11 @@ pub(crate) fn verify_signature_at(
         "telegram" => verify_telegram(secret, headers),
         // ── Tier-2 ──
         "square" => verify_square(secret, headers, body, request_url),
-        "hubspot" => verify_hubspot_at(secret, headers, body, request_url, method, now_ms),
+        // The receiver records a result for the owner to read and decides
+        // nothing on it, so HubSpot's v1 and v2 (workflow actions and CRM
+        // cards send nothing else) are read too; the SDKs read them only
+        // when asked, since without a timestamp they can be replayed.
+        "hubspot" => verify_hubspot_at(secret, headers, body, request_url, method, now_ms, true),
         // Mailgun signs body fields (no header); it is owner-selected only and
         // is intentionally NOT auto-detected (no distinctive header to key on).
         "mailgun" => verify_mailgun(secret, headers, body),
@@ -1077,9 +1081,9 @@ fn twilio_signature_algorithm(settings: Option<&str>) -> &str {
     "HMAC_SHA1"
 }
 
-/// The signed URL as given, then with the default port removed (`:443` on
-/// https, `:80` on http) or added when it has none: Twilio may sign either
-/// form. Split as text, never reparsed, so the rest of the URL keeps the
+/// The signed URL as given, then with its port removed, or with the default
+/// port added (`:443` on https, `:80` on http) when it has none, as
+/// twilio-node tries them: Twilio may sign any of these forms. Split as text, never reparsed, so the rest of the URL keeps the
 /// exact characters Twilio signed.
 fn twilio_url_candidates(url: &str) -> Vec<String> {
     let as_given = vec![url.to_string()];
@@ -1119,10 +1123,8 @@ fn twilio_url_candidates(url: &str) -> Vec<String> {
             url.to_string(),
             format!("{prefix}{user_info}{host}:{default_port}{rest}"),
         ]
-    } else if port == default_port {
-        vec![url.to_string(), format!("{prefix}{user_info}{host}{rest}")]
     } else {
-        as_given
+        vec![url.to_string(), format!("{prefix}{user_info}{host}{rest}")]
     }
 }
 
@@ -1139,9 +1141,10 @@ fn twilio_body_hash(url: &str) -> Option<String> {
 /// The parameters of a Twilio form post, sorted by name and then value as
 /// the SDKs sort them: by UTF-16 code units, as JavaScript compares strings,
 /// which puts a character outside the Basic Multilingual Plane before U+E000
-/// to U+FFFF (byte order would put it after).
+/// to U+FFFF (byte order would put it after). A repeated name and value is
+/// kept once, as twilio-node signs it.
 fn twilio_sorted_params(body: &[u8]) -> Vec<(String, String)> {
-    let mut params: Vec<(String, String)> = url::form_urlencoded::parse(body)
+    let mut params: Vec<(String, String)> = url::form_urlencoded::parse(form_body(body))
         .map(|(k, v)| (k.into_owned(), v.into_owned()))
         .collect();
     params.sort_by(|a, b| {
@@ -1149,7 +1152,14 @@ fn twilio_sorted_params(body: &[u8]) -> Vec<(String, String)> {
             .cmp(b.0.encode_utf16())
             .then_with(|| a.1.encode_utf16().cmp(b.1.encode_utf16()))
     });
+    params.dedup();
     params
+}
+
+/// A form body without one leading `?`, which the SDKs' URLSearchParams
+/// reading skips.
+fn form_body(body: &[u8]) -> &[u8] {
+    body.strip_prefix(b"?").unwrap_or(body)
 }
 
 /// Twilio: base64 HMAC over the URL and the body, keyed by the Auth Token (or
@@ -1795,10 +1805,14 @@ fn parse_standard_signatures(header: &str) -> Vec<String> {
         return signatures;
     }
 
-    // Fallback: split on comma, first part is version
-    let parts: Vec<&str> = header.splitn(2, ',').collect();
-    if parts.len() == 2 && parts[0].trim() == "v1" && !parts[1].trim().is_empty() {
-        signatures.push(parts[1].trim().to_string());
+    // Fallback: the version before the first comma, the signature up to the
+    // next one, as the SDKs read it.
+    let mut parts = header.split(',');
+    if let (Some(version), Some(signature)) = (parts.next(), parts.next())
+        && version.trim() == "v1"
+        && !signature.trim().is_empty()
+    {
+        signatures.push(signature.trim().to_string());
     }
 
     signatures
@@ -2002,23 +2016,26 @@ fn verify_hubspot(
     request_url: Option<&str>,
     method: Option<&str>,
 ) -> VerificationResult {
-    verify_hubspot_at(secret, headers, body, request_url, method, now_ms())
+    verify_hubspot_at(secret, headers, body, request_url, method, now_ms(), true)
 }
 
-/// HubSpot at the given clock (milliseconds). A request without
-/// `x-hubspot-signature-v3` but with `x-hubspot-signature` is checked as v1
-/// or v2 (see [`verify_hubspot_legacy`]).
-fn verify_hubspot_at(
+/// HubSpot at the given clock (milliseconds). With `allow_legacy`, a request
+/// without `x-hubspot-signature-v3` but with `x-hubspot-signature` is checked
+/// as v1 or v2 (see [`verify_hubspot_legacy`]), as the SDKs do with
+/// `hubspotLegacy`.
+pub(crate) fn verify_hubspot_at(
     secret: &[u8],
     headers: &HashMap<String, String>,
     body: &[u8],
     request_url: Option<&str>,
     method: Option<&str>,
     now_ms: i64,
+    allow_legacy: bool,
 ) -> VerificationResult {
     use base64::Engine;
     let sig_header_name = "x-hubspot-signature-v3";
-    if get_header(headers, sig_header_name).is_none()
+    if allow_legacy
+        && get_header(headers, sig_header_name).is_none()
         && let Some(legacy) = get_header(headers, "x-hubspot-signature")
     {
         return verify_hubspot_legacy(secret, headers, body, legacy, request_url, method);
@@ -2399,7 +2416,7 @@ fn verify_mailgun(
         ],
         Err(_) => {
             let first = |name: &str| {
-                url::form_urlencoded::parse(body)
+                url::form_urlencoded::parse(form_body(body))
                     .find(|(key, _)| key == name)
                     .map(|(_, value)| value.into_owned())
             };

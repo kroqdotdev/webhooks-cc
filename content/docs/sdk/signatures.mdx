@@ -140,7 +140,7 @@ The SDK also includes client-side verification functions that work without serve
 | Intercom          | `x-hub-signature`                                                                           | HMAC-SHA1                                 | Client secret                                 |
 | Telegram          | `x-telegram-bot-api-secret-token`                                                           | Token comparison                          | Raw secret token                              |
 | Square            | `x-square-hmacsha256-signature`                                                             | HMAC-SHA256 (base64)                      | Signature key; needs `url`                    |
-| HubSpot           | `x-hubspot-signature-v3` + `x-hubspot-request-timestamp`, or `x-hubspot-signature` (v1, v2) | HMAC-SHA256 (base64), or SHA-256 (hex)    | Client secret; v3 and v2 need `url`, `method` |
+| HubSpot           | `x-hubspot-signature-v3` + `x-hubspot-request-timestamp`, or `x-hubspot-signature` (v1, v2) | HMAC-SHA256 (base64), or SHA-256 (hex)    | Client secret; v3 and v2 need `url`, `method`; v1 and v2 need `hubspotLegacy: true` |
 | Mailgun           | _(body fields, JSON or form)_                                                               | HMAC-SHA256 (hex)                         | HTTP webhook signing key                      |
 | Calendly          | `calendly-webhook-signature`                                                                | HMAC-SHA256                               | Webhook signing key                           |
 | Mux               | `mux-signature`                                                                             | HMAC-SHA256                               | Webhook signing secret                        |
@@ -197,7 +197,8 @@ Twilio signs the full callback URL and sends the base64 signature in `x-twilio-s
 - **Form posts** (`application/x-www-form-urlencoded`): the signed string is the URL followed by every POST parameter, name then value, sorted by name.
 - **JSON bodies**: Twilio adds a `bodySHA256` query parameter to the URL, the hex SHA-256 of the body. The signed string is the URL alone, and the SDK also checks that `bodySHA256` matches the raw body. Pass the body as received (a string or bytes); a body already parsed into an object cannot be hashed, so it fails verification.
 - **Keys and algorithms**: by default Twilio signs with HMAC-SHA1 keyed with your auth token. Webhooks signed with a [SharedKey](https://www.twilio.com/docs/usage/webhooks/webhook-shared-keys) carry `x-twilio-webhooks-signature-settings: key=<id>,algorithm=<algorithm>`; pass the SharedKey's secret as `secret`, and `verifySignature` reads the algorithm (`HMAC_SHA1` or `HMAC_SHA256`) from that header. Without the header it uses HMAC-SHA1. Any other algorithm fails verification. When you call `verifyTwilioSignature` directly, pass it as `{ algorithm: "HMAC_SHA256" }`, the fifth argument.
-- **Ports**: Twilio keeps the port in the signed URL for some callbacks and drops it for others, so the SDK also tries the URL with the default port (`:443` for https, `:80` for http) added or removed.
+- **Ports**: Twilio keeps the port in the signed URL for some callbacks and drops it for others, so the SDK also tries the URL without its port, or with the default port (`:443` for https, `:80` for http) added when it has none, as Twilio's own SDK does.
+- **Repeated fields**: a name sent twice with the same value is signed once, as Twilio's own SDK signs it.
 
 ```ts
 const result = await verifySignature(request, {
@@ -404,7 +405,9 @@ const result = await verifySignature(request, {
 
 HubSpot computes a base64 HMAC-SHA256 over `{method}{url}{body}{timestamp}` (the timestamp, in milliseconds, is sent in `x-hubspot-request-timestamp`) and signs it in `x-hubspot-signature-v3`. `method` defaults to `"POST"` when omitted.
 
-Requests without `x-hubspot-signature-v3` are checked against the older schemes in `x-hubspot-signature`, picked by `x-hubspot-signature-version` (`v1` when it is missing): v1 is the hex SHA-256 of `{client secret}{body}`, and v2 the hex SHA-256 of `{client secret}{method}{url}{body}`, with the URL as given. These are plain hashes, not HMACs, and they carry no timestamp: the five-minute limit applies only when the v3 header is present, so a request with only the older signature can be replayed. HubSpot's webhooks guide describes the v1 hash for webhook subscription deliveries, and its request validation guide v2 for workflow actions and app cards. `verifySignature` picks the scheme from the headers; to check v1 or v2 directly, call `verifyHubSpotLegacySignature(method, url, body, signature, version, secret)`.
+HubSpot also sends older schemes in `x-hubspot-signature`, picked by `x-hubspot-signature-version` (`v1` when it is missing): v1 is the hex SHA-256 of `{client secret}{body}`, and v2 the hex SHA-256 of `{client secret}{method}{url}{body}`, with the URL as given. These are plain hashes, not HMACs, and they carry no timestamp. HubSpot's webhooks guide describes the v1 hash for webhook subscription deliveries, which carry v3 too, and its request validation guide v2 for workflow actions and app cards.
+
+`verifySignature` reads v1 and v2 only with `hubspotLegacy: true`, and only for a request without `x-hubspot-signature-v3`. It is off by default because a request that carried both signatures could otherwise be replayed for good with its v3 headers removed; turn it on for endpoints that receive v2-only requests. To check v1 or v2 directly, call `verifyHubSpotLegacySignature(method, url, body, signature, version, secret)`. The Python SDK's option is `hubspot_legacy=True` and the Go SDK's `Options.HubSpotLegacy`. The dashboard, the receiver and the MCP server, which inspect captured requests rather than guard a route, read v1 and v2 whenever v3 is absent.
 
 ```ts
 const result = await verifySignature(request, {
@@ -412,6 +415,7 @@ const result = await verifySignature(request, {
   secret: process.env.HUBSPOT_CLIENT_SECRET!,
   url: "https://example.com/webhooks/hubspot",
   method: "POST",
+  hubspotLegacy: true, // a workflow action, signed with v2 alone
 });
 ```
 

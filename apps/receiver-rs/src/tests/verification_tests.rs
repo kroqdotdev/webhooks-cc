@@ -682,6 +682,17 @@ fn matches_the_sdk_verify_vectors() {
                 body,
                 vector["certificate"].as_str().unwrap(),
             ),
+            // The receiver reads HubSpot's v1 and v2 always; the vectors say
+            // when the SDKs are told to.
+            "hubspot" => verify_hubspot_at(
+                secret,
+                &h,
+                body,
+                vector["url"].as_str(),
+                vector["method"].as_str(),
+                vector["now"].as_i64().unwrap(),
+                vector["hubspotLegacy"].as_bool().unwrap_or(false),
+            ),
             "discord" => verify_signature_at(
                 provider,
                 vector["publicKey"].as_str().unwrap().as_bytes(),
@@ -2680,7 +2691,7 @@ fn gitlab_picks_the_scheme_from_the_secret() {
 }
 
 #[test]
-fn twilio_url_candidates_add_or_drop_only_the_default_port() {
+fn twilio_url_candidates_add_the_default_port_or_drop_any() {
     assert_eq!(
         twilio_url_candidates("https://example.com/a?b=1"),
         ["https://example.com/a?b=1", "https://example.com:443/a?b=1"]
@@ -2702,7 +2713,7 @@ fn twilio_url_candidates_add_or_drop_only_the_default_port() {
     );
     assert_eq!(
         twilio_url_candidates("https://example.com:8443/hook"),
-        ["https://example.com:8443/hook"]
+        ["https://example.com:8443/hook", "https://example.com/hook"]
     );
     assert_eq!(
         twilio_url_candidates("ftp://example.com/hook"),

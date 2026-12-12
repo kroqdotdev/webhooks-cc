@@ -569,9 +569,9 @@ function twilioHash(algorithm: string | null | undefined): "SHA-1" | "SHA-256" |
 }
 
 /**
- * The signed URL as given, then with the default port removed (`:443` on
- * https, `:80` on http) or added when it has none: Twilio may sign either
- * form. Split as text, never reparsed, so the rest of the URL keeps the exact
+ * The signed URL as given, then with its port removed, or with the default
+ * port added (`:443` on https, `:80` on http) when it has none, as
+ * twilio-node tries them: Twilio may sign any of these forms. Split as text, never reparsed, so the rest of the URL keeps the exact
  * characters Twilio signed.
  */
 function twilioUrlCandidates(url: string): string[] {
@@ -591,8 +591,7 @@ function twilioUrlCandidates(url: string): string[] {
     lowerScheme === "https://" ? "443" : lowerScheme === "http://" ? "80" : undefined;
   if (!defaultPort) return [url];
   if (port === "") return [url, `${scheme}${userInfo}${host}:${defaultPort}${rest}`];
-  if (port === defaultPort) return [url, `${scheme}${userInfo}${host}${rest}`];
-  return [url];
+  return [url, `${scheme}${userInfo}${host}${rest}`];
 }
 
 /** The `bodySHA256` query parameter of a signed URL, when it has one. */
@@ -617,13 +616,14 @@ async function sha256Hex(bytes: Uint8Array): Promise<string> {
  * Verify a Twilio webhook signature against the signed URL and body.
  *
  * A form post (the usual case) signs the URL followed by every form
- * parameter, sorted by name and then value. A JSON post signs the URL alone,
+ * parameter, sorted by name and then value, a repeated name and value
+ * counted once as twilio-node counts it. A JSON post signs the URL alone,
  * whose `bodySHA256` query parameter carries the hex SHA-256 of the raw
  * body, which must match too; for such a URL pass the raw body (text or
  * bytes), since a parsed body cannot be hashed and fails.
  *
- * The URL is tried as given and with its default port removed or added, as
- * Twilio may sign either. The secret is the Auth Token, or the SharedKey
+ * The URL is tried as given, without its port, and with the default port
+ * added when it has none, as Twilio may sign any of these. The secret is the Auth Token, or the SharedKey
  * secret when Twilio signs with one; `options.algorithm` takes the
  * algorithm from the `X-Twilio-Webhooks-Signature-Settings` header (see
  * {@link twilioSignatureAlgorithm}), HMAC-SHA1 when absent.
@@ -943,9 +943,11 @@ export async function verifyHubSpotSignature(
  * `clientSecret + rawBody`; v2 is the hex SHA-256 of
  * `clientSecret + method + url + rawBody`, with the URL exactly as given (v2
  * does not decode it as v3 does). Neither carries a timestamp, so neither has
- * an age limit. The body may be text or its bytes. Any other version fails. HubSpot sends v1 on webhook
- * subscription deliveries and v2 on workflow and CRM card requests; a request
- * with `x-hubspot-signature-v3` is checked with {@link verifyHubSpotSignature}.
+ * an age limit, and a request that carried v3 as well verifies here for good
+ * once its v3 headers are removed: prefer v3 whenever a request has it. The
+ * body may be text or its bytes. Any other version fails. HubSpot sends v1 on
+ * webhook subscription deliveries (beside v3) and v2 on workflow and CRM card
+ * requests; `verifySignature` reads them only with `hubspotLegacy: true`.
  */
 export async function verifyHubSpotLegacySignature(
   method: string,
@@ -2241,34 +2243,33 @@ export async function verifySignature(
     const v3 = getHeader(request.headers, "x-hubspot-signature-v3");
     const legacy = getHeader(request.headers, "x-hubspot-signature");
     const version = getHeader(request.headers, "x-hubspot-signature-version");
+    // v1 and v2 have no timestamp, so they are read only when the caller
+    // asks: otherwise removing v3 from a captured request would replay it.
+    const useLegacy = options.hubspotLegacy === true && v3 === undefined && legacy !== undefined;
     // v1 signs the body alone; v3 and v2 sign the URL too.
-    const v1 =
-      v3 === undefined &&
-      legacy !== undefined &&
-      ["", "v1"].includes((version ?? "").trim().toLowerCase());
+    const v1 = useLegacy && ["", "v1"].includes((version ?? "").trim().toLowerCase());
     if (!v1 && !options.url) {
       throw new Error('verifySignature for provider "hubspot" requires options.url');
     }
-    valid =
-      v3 !== undefined || legacy === undefined
-        ? await verifyHubSpotSignature(
-            options.method ?? "POST",
-            options.url ?? "",
-            rawBodyOf(request),
-            v3,
-            getHeader(request.headers, "x-hubspot-request-timestamp"),
-            options.secret,
-            undefined,
-            options.now
-          )
-        : await verifyHubSpotLegacySignature(
-            options.method ?? "POST",
-            options.url ?? "",
-            rawBodyOf(request),
-            legacy,
-            version,
-            options.secret
-          );
+    valid = !useLegacy
+      ? await verifyHubSpotSignature(
+          options.method ?? "POST",
+          options.url ?? "",
+          rawBodyOf(request),
+          v3,
+          getHeader(request.headers, "x-hubspot-request-timestamp"),
+          options.secret,
+          undefined,
+          options.now
+        )
+      : await verifyHubSpotLegacySignature(
+          options.method ?? "POST",
+          options.url ?? "",
+          rawBodyOf(request),
+          legacy,
+          version,
+          options.secret
+        );
   }
 
   if (options.provider === "mailgun") {

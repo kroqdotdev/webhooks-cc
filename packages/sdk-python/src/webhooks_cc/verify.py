@@ -356,10 +356,12 @@ _URL_AUTHORITY = re.compile(r"([a-z][a-z0-9+.-]*://)([^/?#]*)", re.IGNORECASE)
 
 
 def _twilio_url_candidates(url: str) -> list[str]:
-    """The URL as given, then with the default port removed or added.
+    """The URL as given, then without its port, or with the default port added.
 
-    Twilio may sign either form (``:443`` on https, ``:80`` on http). The URL is
-    split as text, never reparsed, so the rest keeps the exact characters signed.
+    twilio-node tries these forms, and Twilio may sign any of them (the
+    default is ``:443`` on https, ``:80`` on http, added only when the URL has
+    no port). The URL is split as text, never reparsed, so the rest keeps the
+    exact characters signed.
     """
     match = _URL_AUTHORITY.match(url)
     if not match:
@@ -378,9 +380,7 @@ def _twilio_url_candidates(url: str) -> list[str]:
         return [url]
     if port == "":
         return [url, f"{scheme}{user_info}{host}:{default_port}{rest}"]
-    if port == default_port:
-        return [url, f"{scheme}{user_info}{host}{rest}"]
-    return [url]
+    return [url, f"{scheme}{user_info}{host}{rest}"]
 
 
 def _twilio_body_hash(url: str) -> str | None:
@@ -404,14 +404,16 @@ def verify_twilio_signature(
     """Twilio: base64 HMAC of the URL followed by the form parameters, sorted.
 
     A form post (the usual case) signs the URL followed by every form
-    parameter, sorted by name and then value. A JSON post signs the URL alone,
+    parameter, sorted by name and then value, a repeated name and value
+    counted once as twilio-node counts it. A JSON post signs the URL alone,
     whose ``bodySHA256`` query parameter carries the hex SHA-256 of the raw
     body, which must match too; for such a URL pass the raw body (text or
     bytes), since a parsed mapping cannot be hashed and fails.
 
-    The URL is tried as given and with its default port removed or added, as
-    Twilio may sign either. The secret is the Auth Token, or the SharedKey
-    secret when Twilio signs with one; ``algorithm`` is the one named in the
+    The URL is tried as given, without its port, and with the default port
+    added when it has none, as Twilio may sign any of these. The secret is the
+    Auth Token, or the SharedKey secret when Twilio signs with one;
+    ``algorithm`` is the one named in the
     ``X-Twilio-Webhooks-Signature-Settings`` header (see
     :func:`twilio_signature_algorithm`): ``HMAC_SHA1`` when absent,
     ``HMAC_SHA256``, in any case, and any other name fails.
@@ -614,10 +616,11 @@ def verify_hubspot_legacy_signature(
     plain hash, not an HMAC) of ``client_secret + raw_body``; v2 is the hex
     SHA-256 of ``client_secret + method + url + raw_body``, with the URL
     exactly as given (v2 does not decode it as v3 does). Neither carries a
-    timestamp, so neither has an age limit. Any other version fails. HubSpot
-    sends v1 on webhook subscription deliveries and v2 on workflow and CRM card
-    requests; a request with ``x-hubspot-signature-v3`` is checked with
-    :func:`verify_hubspot_signature`.
+    timestamp, so neither has an age limit, and a request that carried v3 as
+    well verifies here for good once its v3 headers are removed: prefer v3
+    whenever a request has it. Any other version fails. HubSpot sends v1 on
+    webhook subscription deliveries (beside v3) and v2 on workflow and CRM card
+    requests; :func:`verify_signature` reads them only with ``hubspot_legacy=True``.
     """
     _require_secret(secret, "verify_hubspot_legacy_signature")
     if not signature_header:
@@ -1544,6 +1547,7 @@ def verify_signature(
     now: float | None = None,
     fetch_certificate: CertificateFetcher | None = None,
     endpoint_id: str | None = None,
+    hubspot_legacy: bool = False,
 ) -> bool:
     """Check a request's signature with the provider's scheme.
 
@@ -1557,8 +1561,12 @@ def verify_signature(
     Read from the request beside the signature: Twilio's
     ``x-twilio-webhooks-signature-settings`` (the algorithm), every
     ``x-docusign-signature-<n>``, Adyen's ``hmacsignature`` and ``protocol``,
-    and HubSpot's ``x-hubspot-signature`` and ``x-hubspot-signature-version``
-    when there is no ``x-hubspot-signature-v3``. GitLab is checked as Standard
+    and, with ``hubspot_legacy=True``, HubSpot's ``x-hubspot-signature`` and
+    ``x-hubspot-signature-version`` when there is no ``x-hubspot-signature-v3``.
+    ``hubspot_legacy`` is off by default because v1 and v2 carry no timestamp:
+    a captured request that carried both could be replayed for good with its
+    v3 headers removed. Turn it on for requests HubSpot signs with v2 alone
+    (workflow webhook actions, CRM and app cards). GitLab is checked as Standard
     Webhooks when the secret is a ``whsec_`` signing token, and Standard
     Webhooks as asymmetric when it is a ``whpk_`` public key
     (``whpk_<key>:<endpoint id>`` for ``v2a`` signatures, or ``endpoint_id``,
@@ -1643,11 +1651,14 @@ def verify_signature(
         v3 = header("x-hubspot-signature-v3")
         legacy = header("x-hubspot-signature")
         version = header("x-hubspot-signature-version")
+        # v1 and v2 have no timestamp, so they are read only when the caller
+        # asks: otherwise removing v3 from a captured request would replay it.
+        use_legacy = hubspot_legacy and v3 is None and legacy is not None
         # v1 signs the body alone; v3 and v2 sign the URL too.
-        v1 = v3 is None and legacy is not None and js_trim(version or "").lower() in ("", "v1")
+        v1 = use_legacy and js_trim(version or "").lower() in ("", "v1")
         if not v1 and not url:
             raise ValueError('verify_signature for provider "hubspot" requires url')
-        if v3 is not None or legacy is None:
+        if not use_legacy:
             return verify_hubspot_signature(
                 method or "POST",
                 url or "",

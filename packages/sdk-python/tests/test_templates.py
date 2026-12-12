@@ -330,7 +330,12 @@ def test_hubspot_sends_the_v1_signature_beside_v3_and_real_property_changes() ->
         "hubspot", body=built.body, headers=built.headers, secret=SECRET, url=built.url
     )
     legacy = {key: value for key, value in built.headers.items() if key != "x-hubspot-signature-v3"}
-    assert verify_signature("hubspot", body=built.body, headers=legacy, secret=SECRET)
+    assert verify_signature(
+        "hubspot", body=built.body, headers=legacy, secret=SECRET, hubspot_legacy=True
+    )
+    assert not verify_signature(
+        "hubspot", body=built.body, headers=legacy, secret=SECRET, url=built.url
+    )
     creation = _build("hubspot", "contact.creation")[1][0]
     assert "propertyName" not in creation and "propertyValue" not in creation
     assert creation["changeFlag"] == "NEW"

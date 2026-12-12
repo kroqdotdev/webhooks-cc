@@ -101,7 +101,7 @@ func TestTwilioURLCandidates(t *testing.T) {
 		"https://example.com/sms":                {"https://example.com/sms", "https://example.com:443/sms"},
 		"https://example.com:443/sms?a=1":        {"https://example.com:443/sms?a=1", "https://example.com/sms?a=1"},
 		"HTTP://example.com":                     {"HTTP://example.com", "HTTP://example.com:80"},
-		"http://example.com:8080/x":              {"http://example.com:8080/x"},
+		"http://example.com:8080/x":              {"http://example.com:8080/x", "http://example.com/x"},
 		"https://user:pw@example.com/x":          {"https://user:pw@example.com/x", "https://user:pw@example.com:443/x"},
 		"https://[2001:db8::1]/x":                {"https://[2001:db8::1]/x", "https://[2001:db8::1]:443/x"},
 		"https://[2001:db8::1]:443/x":            {"https://[2001:db8::1]:443/x", "https://[2001:db8::1]/x"},
@@ -137,20 +137,57 @@ func TestHubSpotNeedsTheURLOnlyWhenItIsSigned(t *testing.T) {
 	body := []byte(`[{"eventId":1}]`)
 	sum := sha256.Sum256(append([]byte("secret"), body...))
 	v1 := Map{"x-hubspot-signature": sigutil.Hex(sum[:])}
-	if valid, err := Signature("hubspot", body, v1, Options{Secret: "secret"}); err != nil || !valid {
+	legacy := Options{Secret: "secret", HubSpotLegacy: true}
+	if valid, err := Signature("hubspot", body, v1, legacy); err != nil || !valid {
 		t.Errorf("v1 without a URL: valid = %v, %v", valid, err)
 	}
 	v2 := Map{"x-hubspot-signature": sigutil.Hex(sum[:]), "x-hubspot-signature-version": "V2"}
-	if _, err := Signature("hubspot", body, v2, Options{Secret: "secret"}); err == nil {
+	if _, err := Signature("hubspot", body, v2, legacy); err == nil {
 		t.Error("v2 without a URL did not fail")
 	}
-	if _, err := Signature("hubspot", body, Map{}, Options{Secret: "secret"}); err == nil {
+	if _, err := Signature("hubspot", body, Map{}, legacy); err == nil {
 		t.Error("no signature and no URL did not fail")
 	}
 	// v3 takes precedence whenever it is sent.
 	v1["x-hubspot-signature-v3"] = "forged"
-	if valid, err := Signature("hubspot", body, v1, Options{Secret: "secret", URL: "https://example.com/"}); err != nil || valid {
+	if valid, err := Signature("hubspot", body, v1, Options{Secret: "secret", URL: "https://example.com/", HubSpotLegacy: true}); err != nil || valid {
 		t.Errorf("with a bad v3 beside a good v1: valid = %v, %v", valid, err)
+	}
+}
+
+func TestHubSpotReadsV1AndV2OnlyWhenAsked(t *testing.T) {
+	// v1 and v2 have no timestamp: a captured request that carried v3 as well
+	// must not verify for good once its v3 headers are removed.
+	body := []byte(`[{"eventId":1}]`)
+	url := "https://example.com/hubspot"
+	v1 := sha256.Sum256(append([]byte("secret"), body...))
+	v2 := sha256.Sum256(append([]byte("secretPOST"+url), body...))
+	for _, headers := range []Map{
+		{"x-hubspot-signature": sigutil.Hex(v1[:])},
+		{"x-hubspot-signature": sigutil.Hex(v2[:]), "x-hubspot-signature-version": "v2"},
+	} {
+		if valid, err := Signature("hubspot", body, headers, Options{Secret: "secret", URL: url}); err != nil || valid {
+			t.Errorf("%v by default: valid = %v, %v", headers, valid, err)
+		}
+		if valid, err := Signature("hubspot", body, headers, Options{Secret: "secret", URL: url, HubSpotLegacy: true}); err != nil || !valid {
+			t.Errorf("%v with HubSpotLegacy: valid = %v, %v", headers, valid, err)
+		}
+	}
+	if _, err := Signature("hubspot", body, Map{"x-hubspot-signature": sigutil.Hex(v1[:])}, Options{Secret: "secret"}); err == nil {
+		t.Error("v1 without HubSpotLegacy or a URL did not ask for the URL")
+	}
+}
+
+func TestTwilioCountsARepeatedNameAndValueOnce(t *testing.T) {
+	url := "https://example.com/twilio"
+	body := []byte("Digits=1&Digits=2&Digits=1")
+	once := sigutil.Base64(sigutil.HMACSHA1([]byte("token"), []byte(url+"Digits1Digits2")))
+	twice := sigutil.Base64(sigutil.HMACSHA1([]byte("token"), []byte(url+"Digits1Digits1Digits2")))
+	if valid, err := Signature("twilio", body, Map{"x-twilio-signature": once}, Options{Secret: "token", URL: url}); err != nil || !valid {
+		t.Errorf("signed once: valid = %v, %v", valid, err)
+	}
+	if valid, _ := Signature("twilio", body, Map{"x-twilio-signature": twice}, Options{Secret: "token", URL: url}); valid {
+		t.Error("signed twice verified")
 	}
 }
 

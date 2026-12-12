@@ -26,7 +26,9 @@ type verifyVector struct {
 	Body        string            `json:"body"`
 	Headers     map[string]string `json:"headers"`
 	Certificate string            `json:"certificate"`
-	Expected    bool              `json:"expected"`
+	// HubSpotLegacy: accept HubSpot v1 and v2 when no v3 is sent.
+	HubSpotLegacy bool `json:"hubspotLegacy"`
+	Expected      bool `json:"expected"`
 }
 
 type forwardingFile struct {
@@ -88,6 +90,8 @@ func (v verifyVector) options(t *testing.T) Options {
 		URL:       v.URL,
 		Method:    v.Method,
 		Now:       time.UnixMilli(int64(v.Now)),
+		// Set only by HubSpot vectors.
+		HubSpotLegacy: v.HubSpotLegacy,
 	}
 	certificate := v.Certificate
 	opts.FetchCertificate = func(context.Context, string) (string, error) {

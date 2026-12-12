@@ -3115,8 +3115,12 @@ export function buildTwilioSignaturePayload(
       a.key < b.key ? -1 : a.key > b.key ? 1 : a.value < b.value ? -1 : a.value > b.value ? 1 : 0
     );
   let payload = endpointUrl;
+  let previous: { key: string; value: string } | undefined;
   for (const { key, value } of sortedParams) {
+    // twilio-node signs each value of a repeated name once.
+    if (previous && previous.key === key && previous.value === value) continue;
     payload += `${key}${value}`;
+    previous = { key, value };
   }
   return payload;
 }

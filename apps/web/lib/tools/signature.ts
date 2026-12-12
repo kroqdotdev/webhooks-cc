@@ -416,7 +416,9 @@ export async function checkProviderSignature(
   try {
     const { valid } = await verifySignature(
       { body: input.payload, headers: parsed.headers },
-      { provider: input.preset.id, secret: input.secret, url }
+      // A checker, not a guard: HubSpot's v1 and v2 (workflow actions, CRM
+      // cards) are read when no v3 is pasted.
+      { provider: input.preset.id, secret: input.secret, url, hubspotLegacy: true }
     );
     // Named only when nothing pasted looks like a signature at all: a scheme
     // may accept more than one header name (Svix's and Standard Webhooks').
