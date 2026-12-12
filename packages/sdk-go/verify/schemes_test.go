@@ -61,14 +61,22 @@ func TestStandardWebhooksRefuseABadPublicKey(t *testing.T) {
 	}
 }
 
-func TestStandardSignaturesOf(t *testing.T) {
-	got := standardSignaturesOf(" v1,a  v2a,b\tv1a,c v2a, v2a,d,e x", "v2a")
-	if want := []string{"b", "d,e"}; !slices.Equal(got, want) {
-		t.Errorf("v2a = %q, want %q", got, want)
+func TestAsymmetricStandardSignatures(t *testing.T) {
+	got := asymmetricStandardSignatures(" v1,a  v2a,b\tv1a,c v2a, v2a,d,e x", true)
+	want := []asymmetricSignature{{"v2a", "b"}, {"v1a", "c"}, {"v2a", "d,e"}}
+	if !slices.Equal(got, want) {
+		t.Errorf("with v2a = %q, want %q", got, want)
+	}
+	if got, want := asymmetricStandardSignatures(" v1,a  v2a,b\tv1a,c", false), []asymmetricSignature{{"v1a", "c"}}; !slices.Equal(got, want) {
+		t.Errorf("without v2a = %q, want %q", got, want)
 	}
 	// Repeated headers folded with ", " leave a trailing comma on each entry but the last.
-	if got, want := standardSignaturesOf("v1a,b,, v1a,c", "v1a"), []string{"b", "c"}; !slices.Equal(got, want) {
+	if got, want := asymmetricStandardSignatures("v1a,b,, v1a,c", false), []asymmetricSignature{{"v1a", "b"}, {"v1a", "c"}}; !slices.Equal(got, want) {
 		t.Errorf("folded v1a = %q, want %q", got, want)
+	}
+	// Only the first eight are kept.
+	if got := asymmetricStandardSignatures(strings.Repeat("v1a,x ", 20), false); len(got) != maxAsymmetricSignatures {
+		t.Errorf("kept %d, want %d", len(got), maxAsymmetricSignatures)
 	}
 }
 
@@ -193,14 +201,18 @@ func TestAdyenProtocolHeaderSentEmptyFails(t *testing.T) {
 		t.Error("a key that is not hex verified")
 	}
 	// A body that is not strict UTF-8 JSON (a BOM, a bad byte) is no standard
-	// notification, as in the receiver and the other SDKs.
+	// notification, as in the receiver and the other SDKs, and, not being a
+	// JSON object, no header-signed webhook either; nor is an array or one
+	// item's colon-joined fields.
 	for _, raw := range [][]byte{
 		append([]byte{0xEF, 0xBB, 0xBF}, `{"notificationItems":[]}`...),
 		[]byte("{\"live\":\"\xff\",\"notificationItems\":[]}"),
+		[]byte("[]"),
+		[]byte("7914073381342284::AcmeECOM:order-1001:2000:EUR:AUTHORISATION:true"),
 	} {
 		sig := sigutil.Base64(sigutil.HMACSHA256(hexKey, raw))
-		if valid, _ := Signature("adyen", raw, Map{"hmacsignature": sig}, Options{Secret: key}); !valid {
-			t.Errorf("%q was not checked by its header", raw)
+		if valid, _ := Signature("adyen", raw, Map{"hmacsignature": sig}, Options{Secret: key}); valid {
+			t.Errorf("%q verified by its header", raw)
 		}
 	}
 	// A standard notification ignores the header.

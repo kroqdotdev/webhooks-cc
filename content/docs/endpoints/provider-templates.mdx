@@ -517,7 +517,7 @@ Discord calls your app in two ways, both signed this way: interactions (slash co
 
 **Signature:** One of two, chosen by the secret:
 
-- **Signing token** (a secret starting with `whsec_`; GitLab 19.0 and later (generally available in 19.1), and recommended by GitLab for new webhooks): the template signs the Standard Webhooks way, an HMAC-SHA256 of `{webhook-id}.{webhook-timestamp}.{body}`, base64-encoded as `v1,<signature>` in `webhook-signature`, and sends no `x-gitlab-token`.
+- **Signing token** (a secret starting with `whsec_`, available from GitLab 19.0, generally available in 19.1, and recommended by GitLab for new webhooks): the template signs the Standard Webhooks way, an HMAC-SHA256 of `{webhook-id}.{webhook-timestamp}.{body}`, base64-encoded as `v1,<signature>` in `webhook-signature`, and sends no `x-gitlab-token`.
 - **Secret token** (any other secret): the raw token in the `x-gitlab-token` header, compared as a string, not an HMAC.
 
 | Event           | Description         |
@@ -784,7 +784,7 @@ WhatsApp contacts and messages carry the business-scoped user ID (`user_id`, `fr
         "method": "card",
         "fee": 118,
         "tax": 18,
-        "notes": {},
+        "notes": [],
         "created_at": 1700000000
       }
     }
@@ -1096,7 +1096,8 @@ Webhooks are on every Calendly plan, Free included, and are created through the 
   "object": { "type": "asset", "id": "..." },
   "id": "uuid",
   "created_at": "2026-05-31T12:00:00.000Z",
-  "environment": { "name": "Development", "id": "..." },
+  "environment": { "name": "Production", "id": "..." },
+  "attempts": [],
   "accessor_source": null,
   "accessor": null,
   "request_id": null,
@@ -1189,7 +1190,7 @@ Webhooks come from an integration made under Organization Settings, Integrations
 }
 ```
 
-**Headers:** `x-hub-signature` (`sha256=...`), `x-event-key`, `x-hook-uuid`, `x-request-uuid`, `x-attempt-number`, `user-agent: Bitbucket-Webhooks/1.0`
+**Headers:** `x-hub-signature` (`sha256=...`), `x-event-key`, `x-hook-uuid`, `x-request-uuid`, `x-attempt-number`, `user-agent: Bitbucket-Webhooks/2.0`
 
 ---
 
@@ -1211,6 +1212,8 @@ Webhooks come from an integration made under Organization Settings, Integrations
   "apiVersion": "v2.1",
   "uri": "/restapi/v2.1/accounts/account-id/envelopes/envelope-id",
   "retryCount": 0,
+  "configurationId": 12345678,
+  "generatedDateTime": "2026-05-31T12:00:00.000Z",
   "data": {
     "accountId": "...",
     "userId": "...",
@@ -1220,7 +1223,7 @@ Webhooks come from an integration made under Organization Settings, Integrations
 }
 ```
 
-**Headers:** `x-docusign-signature-1`, `user-agent: DocuSign Connect`
+**Headers:** `x-docusign-signature-1`, `x-authorization-digest: HMACSHA256`, `user-agent: DocuSign Connect`
 
 ---
 

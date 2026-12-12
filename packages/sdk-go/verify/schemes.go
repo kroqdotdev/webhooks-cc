@@ -337,23 +337,28 @@ func mailgun(body []byte, secret string) bool {
 // verify: one genuine item must not vouch for forged or unsigned ones in the
 // batch. Other webhooks (Balance Platform, Management API) carry the base64
 // HMAC-SHA256 of the raw body in the hmacsignature header, with protocol
-// HmacSHA256 beside it; a protocol other than that (in any case) fails, and
-// such a body without the header fails as unsigned.
+// HmacSHA256 beside it; a protocol other than that (in any case) fails,
+// such a body without the header fails as unsigned, and a body that is not a
+// JSON object fails.
 func adyen(body []byte, hexKey, signatureHeader, protocol string, hasProtocol bool) bool {
 	var items any
-	standard := false
-	// A body that is not UTF-8 or starts with a BOM is not read as a standard
-	// notification, as in the receiver and the TypeScript and Python SDKs
-	// (parseJSON would drop the BOM and replace bad bytes).
+	standard, isObject := false, false
+	// A body that is not UTF-8 or starts with a BOM is not read as JSON, as in
+	// the receiver and the TypeScript and Python SDKs (parseJSON would drop
+	// the BOM and replace bad bytes).
 	if utf8.Valid(body) && !bytes.HasPrefix(body, utf8BOM) {
 		if parsed, ok := parseJSON(body); ok {
 			if object, ok := parsed.(jsonx.Object); ok {
+				isObject = true
 				items, standard = object.Get("notificationItems")
 			}
 		}
 	}
 	if !standard {
-		if signatureHeader == "" {
+		// The header carries an HMAC of the raw body, which is always a JSON
+		// object. Anything else (one item's colon-joined fields, say, which
+		// its own hmacSignature signs) is not such a webhook.
+		if signatureHeader == "" || !isObject {
 			return false
 		}
 		if hasProtocol && strings.ToLower(jsTrim(protocol)) != "hmacsha256" {
@@ -417,16 +422,29 @@ func standardWebhookPublicKey(secret string) (ed25519.PublicKey, string, error) 
 // isJSSpace is what a JavaScript \s matches.
 func isJSSpace(r rune) bool { return strings.ContainsRune(webtext.JSWhitespace, r) }
 
-// standardSignaturesOf returns the signatures in a webhook-signature header
-// with the given version (v1a, v2a), in order. Trailing commas are dropped
-// from each entry first: repeated headers folded with ", " leave one on every
-// entry but the last.
-func standardSignaturesOf(value, version string) []string {
-	var signatures []string
+// maxAsymmetricSignatures is how many asymmetric signatures (v1a, v2a) of a
+// request are checked at most: each costs an Ed25519 verify, v1a over the
+// whole body.
+const maxAsymmetricSignatures = 8
+
+// asymmetricSignature is one v1a or v2a entry of a webhook-signature header.
+type asymmetricSignature struct{ version, signature string }
+
+// asymmetricStandardSignatures returns the asymmetric entries of a
+// webhook-signature header that apply: every v1a, and every v2a when withV2a
+// (there is an endpoint ID to check it with), in header order, the first
+// maxAsymmetricSignatures only. Trailing commas are dropped from each entry
+// first: repeated headers folded with ", " leave one on every entry but the
+// last.
+func asymmetricStandardSignatures(value string, withV2a bool) []asymmetricSignature {
+	var signatures []asymmetricSignature
 	for _, entry := range strings.FieldsFunc(value, isJSSpace) {
+		if len(signatures) == maxAsymmetricSignatures {
+			break
+		}
 		name, signature, found := strings.Cut(strings.TrimRight(entry, ","), ",")
-		if found && name == version && signature != "" {
-			signatures = append(signatures, signature)
+		if found && signature != "" && (name == "v1a" || (withV2a && name == "v2a")) {
+			signatures = append(signatures, asymmetricSignature{name, signature})
 		}
 	}
 	return signatures
@@ -455,7 +473,8 @@ func ed25519Verifies(publicKey ed25519.PublicKey, signature string, message []by
 // id.timestamp.body. A whpk_ key that is not 32 bytes of base64 is an error.
 //
 // Signatures of the other scheme are ignored, and any applicable one
-// matching is enough.
+// matching is enough; only the first 8 applicable v1a/v2a signatures (each
+// an Ed25519 verify) or 32 v1 ones are checked, in header order.
 func standardWebhook(body []byte, headers Headers, secret, endpointID string) (bool, error) {
 	if strings.HasPrefix(secret, "whpk_") {
 		publicKey, suffixID, err := standardWebhookPublicKey(secret)
@@ -470,21 +489,21 @@ func standardWebhook(body []byte, headers Headers, secret, endpointID string) (b
 			return false, nil
 		}
 		content := concat([]byte(messageID+"."+timestamp+"."), body)
-		valid := false
-		if endpointID != "" {
-			digest := sha256.Sum256(concat([]byte(endpointID+"."), content))
-			for _, signature := range standardSignaturesOf(signatureHeader, "v2a") {
-				if ed25519Verifies(publicKey, signature, digest[:]) {
-					valid = true
+		var digest []byte
+		for _, entry := range asymmetricStandardSignatures(signatureHeader, endpointID != "") {
+			message := content
+			if entry.version == "v2a" {
+				if digest == nil {
+					sum := sha256.Sum256(concat([]byte(endpointID+"."), content))
+					digest = sum[:]
 				}
+				message = digest
+			}
+			if ed25519Verifies(publicKey, entry.signature, message) {
+				return true, nil
 			}
 		}
-		for _, signature := range standardSignaturesOf(signatureHeader, "v1a") {
-			if ed25519Verifies(publicKey, signature, content) {
-				valid = true
-			}
-		}
-		return valid, nil
+		return false, nil
 	}
 
 	key, err := sigutil.StandardWebhookKey(secret)

@@ -386,13 +386,17 @@ def test_adyen_reads_the_headers_from_a_request(headers: dict[str, str], expecte
     [
         b'\xef\xbb\xbf{"live":"false","notificationItems":[]}',
         b'{"live":"\xff","notificationItems":[]}',
+        b"[]",
+        b"7914073381342284::AcmeECOM:order-1001:2000:EUR:AUTHORISATION:true",
     ],
-    ids=["bom", "invalid-utf8"],
+    ids=["bom", "invalid-utf8", "array", "item-fields"],
 )
-def test_adyen_reads_a_body_that_is_not_strict_utf8_json_by_the_header(body: bytes) -> None:
-    # A BOM or bad bytes make it no JSON, as in the receiver and the other SDKs.
+def test_adyen_header_signs_only_a_json_object(body: bytes) -> None:
+    # A BOM or bad bytes make it no JSON, as in the receiver and the other
+    # SDKs, so it is neither a standard notification nor a header-signed
+    # webhook, which is always a JSON object.
     signature = _hmac("sha256", bytes.fromhex(ADYEN_KEY), body, "base64")
-    assert verify_adyen_signature(body, ADYEN_KEY, signature)
+    assert not verify_adyen_signature(body, ADYEN_KEY, signature)
 
 
 def test_adyen_checks_a_standard_notification_by_its_items_not_the_header() -> None:

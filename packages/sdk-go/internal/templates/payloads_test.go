@@ -112,6 +112,17 @@ func jsonNumber(value any) string {
 	return strconv.FormatFloat(number, 'f', -1, 64)
 }
 
+func TestSquareDataIDIsTheAffectedObjectsID(t *testing.T) {
+	for _, template := range []string{"payment.created", "payment.updated", "refund.created"} {
+		body, _ := buildSample(t, "square", template, "")
+		kind, _ := dig(body, "data", "type").(string)
+		id, _ := dig(body, "data", "id").(string)
+		if id == "" || id != dig(body, "data", "object", kind, "id") {
+			t.Errorf("%s data.id = %q, object id = %v", template, id, dig(body, "data", "object", kind, "id"))
+		}
+	}
+}
+
 func TestHeaderOnlyChanges(t *testing.T) {
 	_, out := buildSample(t, "shopify", "orders/create", "")
 	if out.headers["x-shopify-api-version"] != "2026-10" {

@@ -1467,6 +1467,14 @@ describe("tier-2 Square templates produce verifiable signed requests", () => {
       );
       expect(verification.valid).toBe(true);
     });
+
+    it(`square/${template} names the affected object's id as data.id`, async () => {
+      const result = await buildTemplate("square", { template });
+      const data = JSON.parse(result.body).data;
+      const object = data.object[data.type];
+      expect(typeof data.id).toBe("string");
+      expect(data.id).toBe(object.id);
+    });
   }
 });
 

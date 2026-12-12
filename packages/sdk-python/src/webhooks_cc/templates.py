@@ -1267,6 +1267,8 @@ def _telegram(template: str, now_sec: int, override: Any) -> _Built:
 
 
 def _square(template: str, now_iso: str, override: Any) -> _Built:
+    # data.id is the id of the object the event is about.
+    object_id = _random_hex(22)
     payloads = {
         "payment.created": {
             "merchant_id": _random_hex(13).upper(),
@@ -1275,10 +1277,10 @@ def _square(template: str, now_iso: str, override: Any) -> _Built:
             "created_at": now_iso,
             "data": {
                 "type": "payment",
-                "id": _random_hex(22),
+                "id": object_id,
                 "object": {
                     "payment": {
-                        "id": _random_hex(22),
+                        "id": object_id,
                         "amount_money": {"amount": 2000, "currency": "USD"},
                         "status": "APPROVED",
                     }
@@ -1292,8 +1294,8 @@ def _square(template: str, now_iso: str, override: Any) -> _Built:
             "created_at": now_iso,
             "data": {
                 "type": "payment",
-                "id": _random_hex(22),
-                "object": {"payment": {"id": _random_hex(22), "status": "COMPLETED"}},
+                "id": object_id,
+                "object": {"payment": {"id": object_id, "status": "COMPLETED"}},
             },
         },
         "refund.created": {
@@ -1303,10 +1305,10 @@ def _square(template: str, now_iso: str, override: Any) -> _Built:
             "created_at": now_iso,
             "data": {
                 "type": "refund",
-                "id": _random_hex(22),
+                "id": object_id,
                 "object": {
                     "refund": {
-                        "id": _random_hex(22),
+                        "id": object_id,
                         "amount_money": {"amount": 500, "currency": "USD"},
                         "status": "PENDING",
                     }

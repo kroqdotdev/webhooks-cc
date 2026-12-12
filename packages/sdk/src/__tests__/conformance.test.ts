@@ -892,6 +892,47 @@ function buildSchemeCases(): VerifyVector[] {
     `${asym.v2a} ${v1a}`,
     false
   );
+  // Each asymmetric signature costs an Ed25519 verify, so only the first 8
+  // that apply are checked; v1 signatures are compared up to 32.
+  const badV1a = `v1a,${"A".repeat(86)}==`;
+  const badV2a = `v2a,${"A".repeat(86)}==`;
+  const repeat = (entry: string, count: number) => Array(count).fill(entry).join(" ");
+  standard(
+    "standard-webhooks, at most 8 asymmetric signatures: the 8th matches",
+    asym.publicKey,
+    `${repeat(badV1a, 7)} ${v1a}`,
+    true
+  );
+  standard(
+    "standard-webhooks, at most 8 asymmetric signatures: the 9th is not checked",
+    asym.publicKey,
+    `${repeat(badV1a, 8)} ${v1a}`,
+    false
+  );
+  standard(
+    "standard-webhooks, at most 8 asymmetric signatures: v2a entries count with an endpoint ID",
+    withEndpoint,
+    `${repeat(badV2a, 8)} ${v1a}`,
+    false
+  );
+  standard(
+    "standard-webhooks, at most 8 asymmetric signatures: v2a entries without an endpoint ID do not count",
+    asym.publicKey,
+    `${repeat(badV2a, 8)} ${v1a}`,
+    true
+  );
+  standard(
+    "standard-webhooks, at most 32 v1 signatures: the 32nd matches",
+    asymSecret,
+    `${repeat("v1,AAAA", 31)} ${asymV1}`,
+    true
+  );
+  standard(
+    "standard-webhooks, at most 32 v1 signatures: the 33rd is not compared",
+    asymSecret,
+    `${repeat("v1,AAAA", 32)} ${asymV1}`,
+    false
+  );
 
   // DocuSign
   const docusignSecret = "conformance_docusign_secret";
@@ -956,13 +997,30 @@ function buildSchemeCases(): VerifyVector[] {
   );
   adyen("adyen, no notificationItems and no hmacsignature header", adyenBody, {}, false);
   // A body that starts with a BOM is not JSON a strict parser reads, so its
-  // notificationItems do not make it a standard notification.
+  // notificationItems do not make it a standard notification, and, not being
+  // a JSON object, it is not a header-signed webhook either.
   const adyenBomBody = `\uFEFF${ADYEN_BODY}`;
   adyen(
-    "adyen, a body with a BOM is checked by its hmacsignature header",
+    "adyen, a body with a BOM is neither a standard notification nor header-signed",
     adyenBomBody,
     { hmacsignature: hmacBase64(Buffer.from(adyenKey, "hex"), adyenBomBody) },
-    true
+    false
+  );
+  // An item's own hmacSignature signs its colon-joined fields, so that text
+  // sent as the body with the item's signature in the header must not pass:
+  // the header signs only JSON objects.
+  const adyenItemFields = "7914073381342284::AcmeECOM:order-1001:2000:EUR:AUTHORISATION:true";
+  adyen(
+    "adyen, an item's colon-joined fields as the body with its hmacSignature in the header",
+    adyenItemFields,
+    { hmacsignature: hmacBase64(Buffer.from(adyenKey, "hex"), adyenItemFields) },
+    false
+  );
+  adyen(
+    "adyen, a JSON array body signed in the hmacsignature header",
+    "[]",
+    { hmacsignature: hmacBase64(Buffer.from(adyenKey, "hex"), "[]") },
+    false
   );
 
   // HubSpot v1 and v2
