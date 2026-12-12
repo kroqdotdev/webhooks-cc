@@ -3,7 +3,7 @@ title: "Provider Template Reference"
 description: "Detailed reference for all 34 webhook provider templates. Payload shapes, signature methods, headers, and event types for Stripe, GitHub, Shopify, Twilio, Slack, Paddle, Linear, SendGrid, Clerk, Discord, Vercel, GitLab, Typeform, Standard Webhooks, Meta (WhatsApp/Messenger/Instagram), Lemon Squeezy, Coinbase Commerce, Razorpay, Cal.com, Intercom, Telegram, Square, HubSpot, Mailgun, Calendly, Mux, Sentry, Bitbucket, DocuSign, Adyen, PayPal, Plaid, Resend, and WorkOS."
 section: dashboard
 order: 3
-lastUpdated: 2026-10-02
+lastUpdated: 2026-12-12
 schema: none
 keywords:
   [
@@ -100,25 +100,43 @@ console.log(detected);
 
 **Signature:** HMAC-SHA256 over `{timestamp}.{body}` in `stripe-signature` header.
 
-| Event                        | Description               |
-| ---------------------------- | ------------------------- |
-| `payment_intent.succeeded`   | Payment completed         |
-| `checkout.session.completed` | Checkout session paid     |
-| `invoice.paid`               | Invoice payment succeeded |
+| Event                                     | Description                                       |
+| ----------------------------------------- | ------------------------------------------------- |
+| `payment_intent.succeeded`                | Payment completed                                 |
+| `checkout.session.completed`              | Checkout session paid                             |
+| `invoice.paid`                            | Invoice payment succeeded                         |
+| `v1.billing.meter.error_report_triggered` | Thin event: a meter received invalid usage events |
 
-**Payload shape:**
+**Payload shape (snapshot event):**
 
 ```json
 {
   "id": "evt_...",
   "object": "event",
-  "api_version": "2025-01-27.acacia",
+  "api_version": "2026-11-18.endive",
   "created": 1700000000,
   "data": {
     "object": { "id": "pi_...", "amount": 2000, "currency": "usd", "status": "succeeded" }
   },
   "type": "payment_intent.succeeded",
   "livemode": false
+}
+```
+
+Since API version 2025-03-31.basil an invoice has no `paid` field: the `invoice.paid` template's invoice says `status: "paid"` and carries `amount_paid`.
+
+**Payload shape (thin event):** a thin event names the object it is about and leaves the rest to an API call (`fetchRelatedObject()` in Stripe's SDKs). It is signed with the same `stripe-signature` scheme.
+
+```json
+{
+  "id": "evt_...",
+  "object": "v2.core.event",
+  "type": "v1.billing.meter.error_report_triggered",
+  "created": "2026-12-12T12:00:00.000Z",
+  "livemode": false,
+  "related_object": { "id": "mtr_...", "type": "billing.meter", "url": "/v1/billing/meters/mtr_..." },
+  "reason": null,
+  "context": null
 }
 ```
 
@@ -149,7 +167,7 @@ console.log(detected);
 }
 ```
 
-**Headers:** `x-github-event`, `x-github-delivery`, `x-hub-signature-256`
+**Headers:** `x-github-event`, `x-github-delivery`, `x-github-hook-id`, `x-github-hook-installation-target-type`, `x-github-hook-installation-target-id`, `x-hub-signature-256`, and `x-hub-signature` (the legacy `sha1=` HMAC-SHA1, which GitHub still sends for compatibility)
 
 ---
 
@@ -176,13 +194,17 @@ console.log(detected);
 }
 ```
 
-**Headers:** `x-shopify-topic`, `x-shopify-hmac-sha256`, `x-shopify-shop-domain`, `x-shopify-api-version`, `x-shopify-webhook-id`
+**Headers:** `x-shopify-topic`, `x-shopify-hmac-sha256`, `x-shopify-shop-domain`, `x-shopify-api-version` (`2026-10`), `x-shopify-webhook-id`
+
+Shopify signs app webhooks with the app's client secret. Webhooks made in the store admin (Settings, Notifications, Webhooks) show their own signing key on that page.
 
 ---
 
 ## Twilio
 
-**Signature:** HMAC-SHA1 over URL + sorted form params, base64-encoded in `x-twilio-signature` header.
+**Signature:** HMAC-SHA1 over URL + sorted form params, base64-encoded in `x-twilio-signature` header. The templates sign this way, with the secret as the auth token.
+
+Verification also covers Twilio's other forms: JSON bodies, where the URL carries a `bodySHA256` parameter (the hex SHA-256 of the body) and the URL alone is signed, and webhooks signed with a SharedKey, whose algorithm (`HMAC_SHA1` or `HMAC_SHA256`) is named in `x-twilio-webhooks-signature-settings`. The URL is tried with and without its default port. See [Twilio](/docs/sdk/signatures#twilio) in the signature reference.
 
 | Event                       | Description             |
 | --------------------------- | ----------------------- |
@@ -212,16 +234,32 @@ console.log(detected);
 
 ```json
 {
+  "token": "...",
   "type": "event_callback",
   "team_id": "T...",
   "api_app_id": "A...",
   "event": { "type": "app_mention", "user": "U...", "text": "hello", "channel": "C..." },
   "event_id": "Ev...",
-  "event_time": 1700000000
+  "event_time": 1700000000,
+  "event_context": "4-...",
+  "authorizations": [
+    {
+      "enterprise_id": null,
+      "team_id": "T...",
+      "user_id": "U...",
+      "is_bot": true,
+      "is_enterprise_install": false
+    }
+  ],
+  "is_ext_shared_channel": false,
+  "context_team_id": "T...",
+  "context_enterprise_id": null
 }
 ```
 
 **Headers:** `x-slack-signature`, `x-slack-request-timestamp`
+
+Slack expects an answer within three seconds and retries a failed delivery almost at once, then after one minute and after five minutes. Slack asks your handler to reject a `x-slack-request-timestamp` more than five minutes old; webhooks.cc checks the signature only, so a captured request verifies at any time.
 
 ---
 
@@ -243,17 +281,37 @@ console.log(detected);
   "event_type": "transaction.completed",
   "occurred_at": "2026-03-20T...",
   "notification_id": "uuid",
-  "data": { "id": "txn_...", "status": "completed", "customer_id": "ctm_...", "total": "49.00" }
+  "data": {
+    "id": "txn_...",
+    "status": "completed",
+    "customer_id": "ctm_...",
+    "currency_code": "USD",
+    "origin": "web",
+    "items": [{ "price": { "id": "pri_..." }, "quantity": 1 }],
+    "details": {
+      "totals": {
+        "subtotal": "4900",
+        "tax": "0",
+        "total": "4900",
+        "grand_total": "4900",
+        "fee": "295",
+        "earnings": "4605",
+        "currency_code": "USD"
+      }
+    }
+  }
 }
 ```
 
-**Headers:** `paddle-signature`
+Paddle writes amounts as strings in the currency's lowest unit (cents for USD).
+
+**Headers:** `paddle-signature`. During a secret rotation the header can carry more than one `h1` value; any one matching is enough. Paddle's own SDKs reject a `ts` more than five seconds old; webhooks.cc does not, so captured requests verify later.
 
 ---
 
 ## Linear
 
-**Signature:** HMAC-SHA256 over raw body in `linear-signature` header (prefixed `sha256=`).
+**Signature:** HMAC-SHA256 over raw body, hex-encoded with no prefix in the `linear-signature` header.
 
 | Event            | Description   |
 | ---------------- | ------------- |
@@ -267,12 +325,19 @@ console.log(detected);
 {
   "action": "create",
   "type": "Issue",
-  "webhookTimestamp": "2026-03-20T...",
-  "data": { "id": "uuid", "identifier": "ENG-42", "title": "..." }
+  "actor": { "id": "uuid", "name": "Ada", "type": "user" },
+  "createdAt": "2026-03-20T12:00:00.000Z",
+  "data": { "id": "uuid", "identifier": "ENG-42", "title": "..." },
+  "url": "https://linear.app/acme/issue/ENG-42",
+  "organizationId": "uuid",
+  "webhookId": "uuid",
+  "webhookTimestamp": 1774008000000
 }
 ```
 
-**Headers:** `linear-signature`
+`webhookTimestamp` is Unix time in milliseconds. The `issue.update` template also carries `updatedFrom`, the previous values of the fields that changed.
+
+**Headers:** `linear-signature`, `linear-delivery` (a UUID per delivery), `linear-event` (such as `Issue` or `Comment`), `linear-timestamp` (Unix milliseconds), `user-agent: Linear-Webhook`
 
 ---
 
@@ -295,6 +360,7 @@ console.log(detected);
     "email": "customer@example.com",
     "timestamp": 1700000000,
     "event": "delivered",
+    "smtp-id": "<...@example.com>",
     "sg_event_id": "...",
     "sg_message_id": "...",
     "category": ["webhooks-cc-demo"]
@@ -302,20 +368,23 @@ console.log(detected);
 ]
 ```
 
+Every event that carries it has `smtp-id` (with a hyphen); `bounce` adds `bounce_classification`, and `open` adds `sg_machine_open`.
+
 **Headers:** `user-agent: SendGrid/1.0`
 
 ---
 
 ## Clerk
 
-**Signature:** Standard Webhooks (Svix): HMAC-SHA256 over `{msgId}.{timestamp}.{body}`, base64-encoded. Both `webhook-*` and `svix-*` headers are sent.
+**Signature:** Clerk delivers through Svix: HMAC-SHA256 over `{svix-id}.{svix-timestamp}.{body}`, base64-encoded as `v1,<signature>` in the `svix-signature` header (the Standard Webhooks scheme under Svix's header names).
 
-| Event             | Description          |
-| ----------------- | -------------------- |
-| `user.created`    | New user signed up   |
-| `user.updated`    | User profile changed |
-| `user.deleted`    | User deleted         |
-| `session.created` | New session started  |
+| Event                  | Description          |
+| ---------------------- | -------------------- |
+| `user.created`         | New user signed up   |
+| `user.updated`         | User profile changed |
+| `user.deleted`         | User deleted         |
+| `session.created`      | New session started  |
+| `organization.created` | Organization created |
 
 **Payload shape (user.created):**
 
@@ -331,11 +400,15 @@ console.log(detected);
   },
   "object": "event",
   "type": "user.created",
-  "timestamp": 1700000000000
+  "instance_id": "ins_...",
+  "timestamp": 1700000000000,
+  "event_attributes": {
+    "http_request": { "client_ip": "203.0.113.10", "user_agent": "Mozilla/5.0 ..." }
+  }
 }
 ```
 
-**Headers:** `webhook-id`, `webhook-timestamp`, `webhook-signature`, `svix-id`, `svix-timestamp`, `svix-signature`
+**Headers:** `svix-id`, `svix-timestamp`, `svix-signature`
 
 ---
 
@@ -343,28 +416,58 @@ console.log(detected);
 
 **Signature:** Ed25519 (not HMAC). The template carries no signature: it sends `x-signature-timestamp` but no `x-signature-ed25519`, since a valid one needs a private key only Discord holds. Use the SDK's `verifyDiscordSignature(publicKey, request)` separately for verification testing.
 
-| Event                | Description                    |
-| -------------------- | ------------------------------ |
-| `interaction_create` | Slash command invocation       |
-| `message_component`  | Button/select menu interaction |
-| `ping`               | Discord verification ping      |
+Discord calls your app in two ways, both signed this way: interactions (slash commands, buttons), sent to the Interactions Endpoint URL, and Webhook Events (such as `APPLICATION_AUTHORIZED` when someone adds your app), sent to the Endpoint on the app's Webhooks page in the developer portal. Webhook Events expect a `204` with an empty body within three seconds, and Discord removes the URL if it fails Discord's checks that send invalid signatures on purpose.
+
+| Event                    | Description                                    |
+| ------------------------ | ---------------------------------------------- |
+| `interaction_create`     | Slash command invocation                       |
+| `message_component`      | Button/select menu interaction                 |
+| `ping`                   | Discord verification ping                      |
+| `application_authorized` | Webhook Event: a user or server added your app |
 
 **Payload shape (interaction_create):**
 
 ```json
 {
-  "id": "...",
-  "application_id": "...",
+  "id": "1300000000000000001",
+  "application_id": "1300000000000000002",
   "type": 2,
-  "data": { "id": "...", "name": "webhook-test", "type": 1 },
-  "guild_id": "...",
-  "channel_id": "...",
-  "member": { "user": { "username": "webhooks-cc-bot" } },
+  "data": { "id": "1300000000000000003", "name": "webhook-test", "type": 1 },
+  "guild_id": "1300000000000000004",
+  "channel_id": "1300000000000000005",
+  "member": { "user": { "id": "1300000000000000006", "username": "acme-user" } },
+  "app_permissions": "...",
+  "entitlements": [],
+  "authorizing_integration_owners": { "0": "1300000000000000004" },
+  "context": 0,
+  "locale": "en-US",
+  "attachment_size_limit": 10485760,
   "token": "..."
 }
 ```
 
-**Interaction types:** `1` = Ping, `2` = Application Command, `3` = Message Component
+**Interaction types:** `1` = Ping, `2` = Application Command, `3` = Message Component. Snowflake ids are decimal strings, and a `message_component` interaction also carries the `message` its component belongs to.
+
+**Payload shape (application_authorized):**
+
+```json
+{
+  "version": 1,
+  "application_id": "1300000000000000002",
+  "type": 1,
+  "event": {
+    "type": "APPLICATION_AUTHORIZED",
+    "timestamp": "2026-12-12T12:00:00.000000+00:00",
+    "data": {
+      "integration_type": 0,
+      "scopes": ["applications.commands", "bot"],
+      "user": { "id": "1300000000000000006", "username": "acme-user" }
+    }
+  }
+}
+```
+
+`type: 1` marks an event; the `type: 0` ping Discord sends when you save the URL needs a `204` too.
 
 **Headers:** `x-signature-timestamp` (informational)
 
@@ -387,21 +490,30 @@ console.log(detected);
   "id": "uuid",
   "type": "deployment.created",
   "createdAt": 1700000000000,
+  "region": "iad1",
   "payload": {
+    "team": { "id": "team_..." },
+    "user": { "id": "..." },
     "deployment": { "id": "dpl_...", "name": "my-project", "url": "my-project-abc.vercel.app" },
-    "project": { "id": "prj_...", "name": "my-project" },
-    "team": { "id": "team_...", "name": "my-team" }
+    "links": { "deployment": "https://vercel.com/...", "project": "https://vercel.com/..." },
+    "target": "production",
+    "project": { "id": "prj_..." },
+    "plan": "pro",
+    "regions": ["iad1"]
   }
 }
 ```
 
-**Headers:** `x-vercel-signature`
+**Headers:** `x-vercel-signature`. Account webhooks need a Pro or Enterprise team (up to 20 per team) and are keyed with the secret shown when the webhook is created; integration webhooks use the integration's client secret.
 
 ---
 
 ## GitLab
 
-**Signature:** Raw secret token in `x-gitlab-token` header (string comparison, not HMAC).
+**Signature:** One of two, chosen by the secret:
+
+- **Signing token** (a secret starting with `whsec_`; GitLab 19.0 behind a feature flag, generally available in 19.1, and recommended by GitLab for new webhooks): the template signs the Standard Webhooks way, an HMAC-SHA256 of `{webhook-id}.{webhook-timestamp}.{body}`, base64-encoded as `v1,<signature>` in `webhook-signature`, and sends no `x-gitlab-token`.
+- **Secret token** (any other secret): the raw token in the `x-gitlab-token` header, compared as a string, not an HMAC.
 
 | Event           | Description         |
 | --------------- | ------------------- |
@@ -415,13 +527,25 @@ console.log(detected);
   "object_kind": "push",
   "event_name": "push",
   "ref": "refs/heads/main",
-  "project": { "id": 12345, "name": "demo-repo", "web_url": "https://gitlab.com/..." },
+  "user_username": "ada",
+  "project": {
+    "id": 12345,
+    "name": "demo-repo",
+    "path_with_namespace": "acme/demo-repo",
+    "web_url": "https://gitlab.com/acme/demo-repo",
+    "git_http_url": "https://gitlab.com/acme/demo-repo.git",
+    "git_ssh_url": "git@gitlab.com:acme/demo-repo.git"
+  },
   "commits": [{ "id": "abc...", "message": "...", "timestamp": "..." }],
-  "total_commits_count": 1
+  "total_commits_count": 1,
+  "push_options": {},
+  "repository": { "name": "demo-repo" }
 }
 ```
 
-**Headers:** `x-gitlab-token`, `x-gitlab-event` (`Push Hook` or `Merge Request Hook`)
+The `merge_request` template also carries `labels`, `changes`, `assignees` and `reviewers`.
+
+**Headers:** `x-gitlab-event` (`Push Hook` or `Merge Request Hook`), `x-gitlab-instance`, `x-gitlab-webhook-uuid`, `x-gitlab-event-uuid`, `idempotency-key`, `webhook-id`, `webhook-timestamp`, `user-agent: GitLab/<version>`, plus `webhook-signature` with a signing token or `x-gitlab-token` with a secret token
 
 ---
 
@@ -429,11 +553,13 @@ console.log(detected);
 
 **Signature:** HMAC-SHA256 over the raw JSON body, base64-encoded in `typeform-signature` header with a `sha256=` prefix.
 
-| Event              | Description                 |
-| ------------------ | --------------------------- |
-| `form_response`    | Completed form submission   |
-| `partial_response` | Partial response submission |
-| `payment`          | Form response with payment  |
+| Event                   | Description                 |
+| ----------------------- | --------------------------- |
+| `form_response`         | Completed form submission   |
+| `form_response_partial` | Partial response submission |
+| `payment`               | Form response with payment  |
+
+The partial template was called `partial_response` before; that name still works and sends `form_response_partial`, the `event_type` Typeform uses.
 
 **Payload shape (form_response):**
 
@@ -462,15 +588,13 @@ console.log(detected);
 
 ## Standard Webhooks
 
-**Signature:** HMAC-SHA256 over `{msgId}.{timestamp}.{body}`, base64-encoded in `webhook-signature` header. Used by Polar.sh, Svix, Resend, Liveblocks, and Novu.
+**Signature:** HMAC-SHA256 over `{msgId}.{timestamp}.{body}`, base64-encoded as `v1,<signature>` in the `webhook-signature` header. Used by Polar.sh, Svix, Resend, Liveblocks, Novu, and GitLab's signing tokens.
 
-| Event                 | Description            |
-| --------------------- | ---------------------- |
-| `order.created`       | New order placed       |
-| `invoice.paid`        | Invoice paid           |
-| `subscription.active` | Subscription activated |
+Standard Webhooks has no event templates: the body is whatever you send (an empty JSON object `{}` when you send none), and webhooks.cc signs it with the three headers.
 
-**Payload shape:**
+Verification also accepts the specification's asymmetric signatures, which templates do not make: with a `whpk_` Ed25519 public key as the secret, `v1a` entries are checked, and `v2a` entries too when the endpoint ID follows the key after a colon (`whpk_<base64 key>:<endpoint id>`). See [Standard Webhooks](/docs/sdk/signatures#standard-webhooks) in the signature reference.
+
+**Example body:**
 
 ```json
 {
@@ -530,6 +654,8 @@ console.log(detected);
 }
 ```
 
+WhatsApp contacts and messages carry the business-scoped user ID (`user_id`, `from_user_id`) beside `wa_id` and `from`, and the Instagram comment template carries `from` and `media`.
+
 **Headers:** `x-hub-signature-256`, `user-agent: facebookplatform/1.0`
 
 ---
@@ -537,6 +663,12 @@ console.log(detected);
 ## Lemon Squeezy
 
 **Signature:** HMAC-SHA256 over the raw body, hex-encoded in `x-signature` header.
+
+<Callout type="warning">
+  Lemon Squeezy stopped accepting new sign-ups on 16 November 2026 and stops processing
+  transactions, subscription renewals included, on 31 March 2027. It points merchants to Stripe
+  Managed Payments. The templates stay for existing stores until then.
+</Callout>
 
 | Template                       | Description                 |
 | ------------------------------ | --------------------------- |
@@ -548,27 +680,44 @@ console.log(detected);
 
 ```json
 {
-  "meta": { "event_name": "order_created", "custom_data": {} },
+  "meta": {
+    "test_mode": true,
+    "event_name": "order_created",
+    "custom_data": {},
+    "webhook_id": "uuid"
+  },
   "data": {
     "type": "orders",
     "id": "123456",
     "attributes": {
+      "store_id": 12345,
+      "order_number": 1001,
       "status": "paid",
       "total": 1999,
       "currency": "USD",
-      "user_email": "customer@example.com"
-    }
+      "user_email": "customer@example.com",
+      "test_mode": true
+    },
+    "relationships": { "store": { "links": { "related": "...", "self": "..." } } },
+    "links": { "self": "https://api.lemonsqueezy.com/v1/orders/123456" }
   }
 }
 ```
 
-**Headers:** `x-signature`, `user-agent: Lemon Squeezy Webhooks`
+**Headers:** `x-signature`, `x-event-name` (the event, such as `order_created`), `user-agent: Lemon Squeezy Webhooks`
 
 ---
 
 ## Coinbase Commerce
 
 **Signature:** HMAC-SHA256 over the raw body, hex-encoded in `x-cc-webhook-signature` header.
+
+<Callout type="info">
+  Coinbase Commerce is Coinbase's legacy product. Its webhooks keep working for the Charge API,
+  which these templates follow. Coinbase recommends moving to Coinbase Business Checkouts, whose
+  `checkout.*` webhooks are signed differently (`X-Webhook-Signature`) and are not covered by
+  this provider.
+</Callout>
 
 | Template           | Description           |
 | ------------------ | --------------------- |
@@ -580,11 +729,16 @@ console.log(detected);
 
 ```json
 {
+  "id": 123456,
+  "scheduled_for": "2026-12-12T12:00:00Z",
+  "attempt_number": 1,
   "event": {
     "id": "uuid",
+    "resource": "event",
     "type": "charge:confirmed",
     "api_version": "2018-03-22",
     "data": {
+      "id": "uuid",
       "code": "ABC123",
       "name": "Order",
       "pricing": { "local": { "amount": "19.99", "currency": "USD" } }
@@ -622,14 +776,21 @@ console.log(detected);
         "amount": 5000,
         "currency": "INR",
         "status": "captured",
-        "method": "card"
+        "captured": true,
+        "method": "card",
+        "fee": 118,
+        "tax": 18,
+        "notes": {},
+        "created_at": 1700000000
       }
     }
   }
 }
 ```
 
-**Headers:** `x-razorpay-signature`, `user-agent: Razorpay-Webhook/1.0`
+`payment.failed` has `status: "failed"`, `captured: false` and the `error_code`, `error_description` and `error_reason` fields; `order.paid` lists `["payment", "order"]` in `contains` and carries `payload.order.entity` too.
+
+**Headers:** `x-razorpay-signature`, `x-razorpay-event-id`, `user-agent: Razorpay-Webhook/1.0`
 
 ---
 
@@ -654,12 +815,19 @@ console.log(detected);
     "title": "30min between Ada and webhooks.cc",
     "startTime": "2026-05-31T12:00:00.000Z",
     "endTime": "2026-05-31T12:30:00.000Z",
-    "attendees": [{ "email": "guest@example.com", "name": "Guest", "timeZone": "UTC" }]
+    "attendees": [{ "email": "guest@example.com", "name": "Guest", "timeZone": "UTC" }],
+    "bookingId": 101,
+    "eventTypeId": 1,
+    "status": "ACCEPTED",
+    "responses": {},
+    "metadata": {},
+    "location": "integrations:daily",
+    "iCalUID": "...@Cal.com"
   }
 }
 ```
 
-**Headers:** `x-cal-signature-256`, `user-agent: Cal.com Webhook`
+**Headers:** `x-cal-signature-256`, `x-cal-webhook-version` (the payload version, `2021-10-20`), `user-agent: Cal.com Webhook`
 
 ---
 
@@ -671,7 +839,9 @@ console.log(detected);
 | ---------------------------- | --------------------------- |
 | `conversation.user.created`  | User started a conversation |
 | `conversation.admin.replied` | Admin replied               |
-| `contact.created`            | New contact created         |
+| `contact.user.created`       | New user contact created    |
+
+The contact template was called `contact.created` before; that name still works and sends `contact.user.created`, Intercom's topic for a new user.
 
 **Payload shape:**
 
@@ -680,12 +850,19 @@ console.log(detected);
   "type": "notification_event",
   "id": "notif_...",
   "topic": "conversation.user.created",
+  "delivery_status": "pending",
+  "delivery_attempts": 1,
+  "first_sent_at": 1700000000,
+  "links": {},
+  "self": null,
   "data": {
     "type": "notification_event_data",
     "item": { "type": "conversation", "id": "1234567890" }
   }
 }
 ```
+
+`data.item` is a `conversation` for conversation topics and a `contact` with `role: "user"` for `contact.user.created`.
 
 **Headers:** `x-hub-signature` (`sha1=...`), `user-agent: Intercom-Webhook/1.1`
 
@@ -758,7 +935,7 @@ console.log(detected);
 }
 ```
 
-**Headers:** `x-square-hmacsha256-signature`, `user-agent: Square-Webhooks/1.0`
+**Headers:** `x-square-hmacsha256-signature`, `square-environment`, `square-initial-delivery-timestamp`, `user-agent: Square-Webhooks/1.0`
 
 ---
 
@@ -767,11 +944,13 @@ console.log(detected);
 **Signature:** HMAC-SHA256 (v3) over `{method}{requestUri}{body}{timestamp}`, base64-encoded in the `x-hubspot-signature-v3` header. The timestamp (in **milliseconds**) is sent in `x-hubspot-request-timestamp`.
 
 <Callout type="info">
-  HubSpot v3 signs the HTTP method and request URI alongside the body, and rejects signatures whose
-  timestamp is more than 5 minutes old. When verifying with the SDK, pass both the `url` and
-  `method` options (see the [signature
-  guide](/docs/guides/verify-webhook-signatures#step-by-step-verification)).
+  HubSpot v3 signs the HTTP method and request URI alongside the body, and a v3 timestamp more than
+  5 minutes old is rejected, by webhooks.cc and the SDK alike (pass `now` to the SDK to check a
+  stored request). When verifying with the SDK, pass both the `url` and `method` options (see the
+  [signature guide](/docs/guides/verify-webhook-signatures#step-by-step-verification)).
 </Callout>
+
+The templates also send HubSpot's v1 signature: `x-hubspot-signature`, the hex SHA-256 of the client secret followed by the body, with `x-hubspot-signature-version: v1`. Verification falls back to `x-hubspot-signature` (v1, or v2 over secret, method, URL and body) when a request has no `x-hubspot-signature-v3`.
 
 | Template                 | Description              |
 | ------------------------ | ------------------------ |
@@ -791,24 +970,30 @@ console.log(detected);
     "subscriptionType": "contact.creation",
     "attemptNumber": 0,
     "objectId": 1,
-    "propertyName": null,
-    "propertyValue": null
+    "appId": 1,
+    "changeSource": "CRM"
   }
 ]
 ```
 
-**Headers:** `x-hubspot-signature-v3`, `x-hubspot-request-timestamp`, `user-agent: HubSpot-Webhooks/1.0`
+`contact.propertyChange` adds the `propertyName` and `propertyValue` that changed.
+
+**Headers:** `x-hubspot-signature-v3`, `x-hubspot-request-timestamp`, `x-hubspot-signature`, `x-hubspot-signature-version: v1`, `user-agent: HubSpot-Webhooks/1.0`
+
+HubSpot retries a failed delivery up to 10 times over 24 hours, and counts an answer slower than five seconds as failed. Legacy public apps set the webhook URL on the app's Webhooks page in the developer account; apps on HubSpot's developer platform configure webhooks in the project's files.
 
 ---
 
 ## Mailgun
 
-**Signature:** HMAC-SHA256 over `{timestamp}{token}`, hex-encoded. Mailgun has **no signature header**: the values live in the request body under `signature.{timestamp,token,signature}`.
+**Signature:** HMAC-SHA256 over `{timestamp}{token}`, hex-encoded, keyed with the account-wide HTTP webhook signing key. Mailgun has **no signature header**: event webhooks put the values in the JSON body under `signature.{timestamp,token,signature}`, and Routes that forward or store a message post the same three as top-level form fields. Events on a subaccount also carry `parent-signature` with the same fields; a request is valid when either verifies.
 
 <Callout type="info">
-  Because Mailgun signs body fields rather than a header, auto-detection keys on the presence of
-  `signature.token` and `signature.timestamp` in the body. The SDK's `verifyMailgunSignature` reads
-  the body directly and returns `false` (never throws) on malformed input.
+  Because Mailgun signs body fields rather than a header, the SDK's `detectWebhookInfo` keys on
+  `signature.token` and `signature.timestamp` in the body. The receiver does not detect Mailgun on
+  its own: choose `mailgun` as the endpoint's provider to have captures verified. The SDK's
+  `verifyMailgunSignature` reads the body (JSON, then form) and returns `false` (never throws) on
+  malformed input.
 </Callout>
 
 | Template    | Description       |
@@ -825,12 +1010,20 @@ console.log(detected);
   "event-data": {
     "event": "delivered",
     "id": "...",
-    "timestamp": 1700000000,
+    "timestamp": 1700000000.123456,
+    "log-level": "info",
     "recipient": "user@example.com",
+    "recipient-domain": "example.com",
+    "envelope": { "sender": "...@example.com", "targets": "user@example.com" },
+    "flags": {},
+    "tags": [],
+    "user-variables": {},
     "message": { "headers": { "message-id": "...@example.com" } }
   }
 }
 ```
+
+`event-data.timestamp` is a float. The `failed` template adds `severity: "permanent"`, `reason: "bounce"` and `delivery-status`.
 
 **Headers:** `user-agent: Mailgun-Webhooks/1.0` (no signature header)
 
@@ -839,6 +1032,8 @@ console.log(detected);
 ## Calendly
 
 **Signature:** HMAC-SHA256 over `{timestamp}.{body}`, hex-encoded in the `calendly-webhook-signature` header using the Stripe-style `t=<unix>,v1=<hex>` format.
+
+Webhooks are on every Calendly plan, Free included, and are created through the API (`POST /webhook_subscriptions`); an event can only be subscribed to when the organization owner's plan includes its feature.
 
 | Template                          | Description            |
 | --------------------------------- | ---------------------- |
@@ -852,9 +1047,19 @@ console.log(detected);
 {
   "event": "invitee.created",
   "created_at": "2026-05-31T12:00:00.000Z",
+  "created_by": "https://api.calendly.com/users/...",
   "payload": {
+    "uri": "https://api.calendly.com/scheduled_events/.../invitees/...",
     "email": "ada@example.com",
     "name": "Ada",
+    "status": "active",
+    "timezone": "UTC",
+    "rescheduled": false,
+    "questions_and_answers": [],
+    "tracking": {},
+    "event": "https://api.calendly.com/scheduled_events/...",
+    "cancel_url": "https://calendly.com/cancellations/...",
+    "reschedule_url": "https://calendly.com/reschedulings/...",
     "scheduled_event": {
       "start_time": "2026-05-31T12:00:00.000Z",
       "end_time": "2026-05-31T12:30:00.000Z",
@@ -886,9 +1091,15 @@ console.log(detected);
   "object": { "type": "asset", "id": "..." },
   "id": "uuid",
   "created_at": "2026-05-31T12:00:00.000Z",
+  "environment": { "name": "Development", "id": "..." },
+  "accessor_source": null,
+  "accessor": null,
+  "request_id": null,
   "data": { "status": "preparing", "id": "..." }
 }
 ```
+
+`data.id` is the same as `object.id`. The `video.upload.asset_created` template describes an upload (`object.type: "upload"`) whose data names the new `asset_id`.
 
 **Headers:** `mux-signature` (`t=...,v1=...`), `user-agent: Mux-Webhooks/1.0`
 
@@ -922,7 +1133,11 @@ console.log(detected);
 }
 ```
 
-**Headers:** `sentry-hook-signature`, `sentry-hook-resource`, `user-agent: Sentry-Webhooks/1.0`
+The `issue` object also carries `url`, `web_url`, `project`, `status` and `shortId`, and the `error.created` template's error carries `issue_id`, `url`, `web_url`, `issue_url` and `project`.
+
+Webhooks come from an integration made under Organization Settings, Integrations, Custom Integrations. Error webhooks (`error.created`) need a Business or Enterprise plan.
+
+**Headers:** `sentry-hook-signature`, `sentry-hook-resource`, `sentry-hook-timestamp`, `request-id`, `user-agent: Sentry-Webhooks/1.0`
 
 ---
 
@@ -946,19 +1161,36 @@ console.log(detected);
 
 ```json
 {
-  "push": { "changes": [{ "new": { "name": "main", "type": "branch" } }] },
-  "repository": { "name": "demo-repo", "full_name": "webhooks-cc/demo-repo" },
-  "actor": { "display_name": "webhooks-cc-bot" }
+  "push": {
+    "changes": [
+      {
+        "new": {
+          "name": "main",
+          "type": "branch",
+          "target": { "hash": "abc...", "type": "commit", "message": "...", "date": "..." }
+        },
+        "old": { "name": "main", "type": "branch", "target": { "hash": "def..." } },
+        "created": false,
+        "closed": false,
+        "forced": false,
+        "truncated": false,
+        "commits": [{ "hash": "abc...", "message": "..." }],
+        "links": {}
+      }
+    ]
+  },
+  "repository": { "type": "repository", "uuid": "{...}", "name": "demo-repo", "full_name": "acme/demo-repo" },
+  "actor": { "type": "user", "uuid": "{...}", "display_name": "Ada" }
 }
 ```
 
-**Headers:** `x-hub-signature` (`sha256=...`), `x-event-key`, `user-agent: Bitbucket-Webhooks/1.0`
+**Headers:** `x-hub-signature` (`sha256=...`), `x-event-key`, `x-hook-uuid`, `x-request-uuid`, `x-attempt-number`, `user-agent: Bitbucket-Webhooks/1.0`
 
 ---
 
 ## DocuSign
 
-**Signature:** HMAC-SHA256 over the raw body, Base64-encoded in `x-docusign-signature-1`.
+**Signature:** HMAC-SHA256 over the raw body, Base64-encoded in `x-docusign-signature-1`. An account with more than one HMAC key gets one header per key (`x-docusign-signature-2` and so on); verification checks every `x-docusign-signature-<n>` and passes when any matches.
 
 | Template              | Description         |
 | --------------------- | ------------------- |
@@ -976,6 +1208,7 @@ console.log(detected);
   "retryCount": 0,
   "data": {
     "accountId": "...",
+    "userId": "...",
     "envelopeId": "...",
     "envelopeSummary": { "status": "completed" }
   }
@@ -989,6 +1222,8 @@ console.log(detected);
 ## Adyen
 
 **Signature:** HMAC-SHA256 with a hex HMAC key, Base64-encoded into the body field `notificationItems[].NotificationRequestItem.additionalData.hmacSignature`.
+
+Adyen's rarer non-standard webhooks have no `notificationItems` and sign in headers instead: `hmacsignature` is the Base64 HMAC-SHA256 of the raw body with the same key, and `protocol` is `HmacSHA256`. Verification checks that form when the body has no `notificationItems`; the templates send standard notifications only.
 
 | Template        | Description        |
 | --------------- | ------------------ |
@@ -1039,15 +1274,22 @@ console.log(detected);
   "event_version": "1.0",
   "create_time": "2026-05-31T12:00:00.000Z",
   "resource_type": "capture",
+  "resource_version": "2.0",
   "event_type": "PAYMENT.CAPTURE.COMPLETED",
   "summary": "Payment completed for $20.00 USD",
   "resource": {
     "id": "...",
     "amount": { "currency_code": "USD", "value": "20.00" },
     "status": "COMPLETED"
-  }
+  },
+  "links": [
+    { "href": "https://api.paypal.com/v1/notifications/webhooks-events/WH-...", "rel": "self", "method": "GET" },
+    { "href": "https://api.paypal.com/v1/notifications/webhooks-events/WH-.../resend", "rel": "resend", "method": "POST" }
+  ]
 }
 ```
+
+The `CHECKOUT.ORDER.APPROVED` resource is an order (`intent`, `status: "APPROVED"`, `purchase_units`, `payer`) with no top-level amount, and the `BILLING.SUBSCRIPTION.CREATED` resource a subscription (`plan_id`, `status: "APPROVAL_PENDING"`, `start_time`, `quantity`, `subscriber`).
 
 **Headers:** `paypal-transmission-id`, `paypal-transmission-time`, `paypal-transmission-sig`, `paypal-cert-url`, `paypal-auth-algo`
 
@@ -1057,23 +1299,26 @@ console.log(detected);
 
 **Signature:** Template-only. Real Plaid webhooks include a `plaid-verification` JWT that must be verified with a Plaid verification key fetched through Plaid credentials. webhooks.cc emits a placeholder JWT-shaped header for detection and handler-shape tests, but automatic verification is deferred.
 
-| Template       | Description         |
-| -------------- | ------------------- |
-| `TRANSACTIONS` | Transactions update |
-| `ITEM`         | Item update         |
-| `AUTH`         | Auth update         |
+| Template       | Description                                        |
+| -------------- | -------------------------------------------------- |
+| `TRANSACTIONS` | `SYNC_UPDATES_AVAILABLE`: new transactions to sync |
+| `ITEM`         | `ERROR`: the Item needs the user to log in again   |
+| `AUTH`         | `AUTOMATICALLY_VERIFIED`: account numbers verified |
 
-**Payload shape:**
+**Payload shape (TRANSACTIONS):**
 
 ```json
 {
   "webhook_type": "TRANSACTIONS",
-  "webhook_code": "DEFAULT_UPDATE",
+  "webhook_code": "SYNC_UPDATES_AVAILABLE",
   "item_id": "...",
-  "new_transactions": 3,
+  "initial_update_complete": true,
+  "historical_update_complete": false,
   "environment": "sandbox"
 }
 ```
+
+Every template carries `environment`. The `ITEM` template's `error` is an `ITEM_ERROR` with `error_code: "ITEM_LOGIN_REQUIRED"`.
 
 **Headers:** `plaid-verification`
 

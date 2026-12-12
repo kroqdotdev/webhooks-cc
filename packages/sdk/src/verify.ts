@@ -39,6 +39,8 @@ const PAYPAL_CERTIFICATE_CACHE = new Map<string, string>();
 const PAYPAL_CERTIFICATE_CACHE_MAX = 16;
 // Abort a stalled certificate download instead of hanging verification.
 const PAYPAL_CERTIFICATE_FETCH_TIMEOUT_MS = 10_000;
+// Redirects followed, each only to another of PayPal's certificate URLs.
+const PAYPAL_CERTIFICATE_MAX_REDIRECTS = 5;
 const PAYPAL_CERTIFICATE_HOSTS = new Set([
   "api.paypal.com",
   "api-m.paypal.com",
@@ -262,11 +264,46 @@ function describeError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/**
+ * Downloads a certificate without letting fetch follow redirects: a
+ * certificate is trusted by where it comes from, so only a redirect to
+ * another of PayPal's certificate URLs is followed, at most five times.
+ */
+async function downloadPayPalCertificate(certUrl: string, signal: AbortSignal): Promise<string> {
+  let url = certUrl;
+  for (let hop = 0; hop <= PAYPAL_CERTIFICATE_MAX_REDIRECTS; hop++) {
+    const response = await fetch(url, { signal, redirect: "manual" });
+    if (response.type === "opaqueredirect") {
+      // A browser hides where a manual redirect goes, so it cannot be checked.
+      throw new Error("redirected, and the browser does not say where");
+    }
+    const location = response.headers.get("location");
+    if (response.status >= 300 && response.status < 400 && location) {
+      let target: string;
+      try {
+        target = new URL(location, url).href;
+      } catch {
+        throw new Error(`redirected to an unreadable location ${location}`);
+      }
+      if (!isAllowedPayPalCertificateUrl(target)) {
+        throw new Error(`redirected outside PayPal's certificate URLs to ${target}`);
+      }
+      url = target;
+      continue;
+    }
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`);
+    }
+    return await response.text();
+  }
+  throw new Error("too many redirects");
+}
+
 async function fetchPayPalCertificate(
   certUrl: string,
   fetchCertificate?: (url: string) => Promise<string>
 ): Promise<string> {
-  // A custom fetcher owns its own transport and caching — sharing the module
+  // A custom fetcher owns its own transport and caching: sharing the module
   // cache across fetchers would let one fetcher's result leak into another's.
   if (fetchCertificate) {
     try {
@@ -292,11 +329,7 @@ async function fetchPayPalCertificate(
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), PAYPAL_CERTIFICATE_FETCH_TIMEOUT_MS);
   try {
-    const response = await fetch(certUrl, { signal: controller.signal });
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status}`);
-    }
-    cert = await response.text();
+    cert = await downloadPayPalCertificate(certUrl, controller.signal);
   } catch (error) {
     throw new Error(
       `Unable to download the PayPal certificate from ${certUrl}: ${describeError(error)}. ` +
@@ -493,14 +526,107 @@ export async function verifyShopifySignature(
   return timingSafeEqual(signatureHeader.trim(), expected);
 }
 
+/** Options for `verifyTwilioSignature()`. */
+export interface TwilioSignatureOptions {
+  /**
+   * The signing algorithm, as Twilio names it in the
+   * `X-Twilio-Webhooks-Signature-Settings` header (`HMAC_SHA1` or
+   * `HMAC_SHA256`, in any case). Missing or empty means `HMAC_SHA1`, the
+   * Auth Token signature; any other name fails verification.
+   */
+  algorithm?: string | null;
+}
+
 /**
- * Verify a Twilio webhook signature against the signed URL and form body.
+ * The algorithm named in Twilio's `X-Twilio-Webhooks-Signature-Settings`
+ * header (`key=<id>,algorithm=<ALG>`), read as twilio-node reads it: the
+ * first `algorithm=` part with a value, both sides trimmed. A missing header,
+ * or one without an algorithm, means `HMAC_SHA1`.
+ */
+export function twilioSignatureAlgorithm(settingsHeader: string | null | undefined): string {
+  for (const part of (settingsHeader ?? "").split(",")) {
+    const separator = part.indexOf("=");
+    if (separator !== -1 && part.slice(0, separator).trim() === "algorithm") {
+      const algorithm = part.slice(separator + 1).trim();
+      if (algorithm) return algorithm;
+    }
+  }
+  return "HMAC_SHA1";
+}
+
+function twilioHash(algorithm: string | null | undefined): "SHA-1" | "SHA-256" | null {
+  const name = (algorithm ?? "").trim().toUpperCase();
+  if (name === "" || name === "HMAC_SHA1") return "SHA-1";
+  if (name === "HMAC_SHA256") return "SHA-256";
+  return null;
+}
+
+/**
+ * The signed URL as given, then with the default port removed (`:443` on
+ * https, `:80` on http) or added when it has none: Twilio may sign either
+ * form. Split as text, never reparsed, so the rest of the URL keeps the exact
+ * characters Twilio signed.
+ */
+function twilioUrlCandidates(url: string): string[] {
+  const match = /^([a-z][a-z0-9+.-]*:\/\/)([^/?#]*)/i.exec(url);
+  if (!match) return [url];
+  const [prefix, scheme, authority] = match;
+  const userInfoEnd = authority.lastIndexOf("@");
+  const userInfo = authority.slice(0, userInfoEnd + 1);
+  const hostAndPort = authority.slice(userInfoEnd + 1);
+  // A colon only starts the port after the closing bracket of an IPv6 literal.
+  const portStart = hostAndPort.indexOf(":", hostAndPort.lastIndexOf("]") + 1);
+  const host = portStart === -1 ? hostAndPort : hostAndPort.slice(0, portStart);
+  const port = portStart === -1 ? "" : hostAndPort.slice(portStart + 1);
+  const rest = url.slice(prefix.length);
+  const lowerScheme = scheme.toLowerCase();
+  const defaultPort =
+    lowerScheme === "https://" ? "443" : lowerScheme === "http://" ? "80" : undefined;
+  if (!defaultPort) return [url];
+  if (port === "") return [url, `${scheme}${userInfo}${host}:${defaultPort}${rest}`];
+  if (port === defaultPort) return [url, `${scheme}${userInfo}${host}${rest}`];
+  return [url];
+}
+
+/** The `bodySHA256` query parameter of a signed URL, when it has one. */
+function twilioBodyHash(url: string): string | null {
+  const queryStart = url.indexOf("?");
+  if (queryStart === -1) return null;
+  const fragment = url.indexOf("#", queryStart);
+  const query = url.slice(queryStart + 1, fragment === -1 ? undefined : fragment);
+  return new URLSearchParams(query).get("bodySHA256");
+}
+
+async function sha256Hex(bytes: Uint8Array): Promise<string> {
+  if (!globalThis.crypto?.subtle) {
+    throw new Error("crypto.subtle is required for signature verification");
+  }
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  return toHex(new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256", copy)));
+}
+
+/**
+ * Verify a Twilio webhook signature against the signed URL and body.
+ *
+ * A form post (the usual case) signs the URL followed by every form
+ * parameter, sorted by name and then value. A JSON post signs the URL alone,
+ * whose `bodySHA256` query parameter carries the hex SHA-256 of the raw
+ * body, which must match too; for such a URL pass the raw body (text or
+ * bytes), since a parsed body cannot be hashed and fails.
+ *
+ * The URL is tried as given and with its default port removed or added, as
+ * Twilio may sign either. The secret is the Auth Token, or the SharedKey
+ * secret when Twilio signs with one; `options.algorithm` takes the
+ * algorithm from the `X-Twilio-Webhooks-Signature-Settings` header (see
+ * {@link twilioSignatureAlgorithm}), HMAC-SHA1 when absent.
  */
 export async function verifyTwilioSignature(
   url: string,
-  body: string | Record<string, string> | undefined,
+  body: string | Uint8Array | ArrayBuffer | Record<string, string> | undefined,
   signatureHeader: string | null | undefined,
-  secret: string
+  secret: string,
+  options: TwilioSignatureOptions = {}
 ): Promise<boolean> {
   requireSecret(secret, "verifyTwilioSignature");
   if (!url) {
@@ -509,11 +635,42 @@ export async function verifyTwilioSignature(
   if (!signatureHeader) {
     return false;
   }
+  const hash = twilioHash(options.algorithm);
+  if (!hash) {
+    return false;
+  }
 
-  const expected = toBase64(
-    await hmacSign("SHA-1", secret, buildTwilioSignaturePayload(url, toTwilioParams(body)))
-  );
-  return timingSafeEqual(signatureHeader.trim(), expected);
+  const raw = isRawBody(body) ? body : null;
+  const bodyHash = twilioBodyHash(url);
+  let params: [string, string][] = [];
+  if (bodyHash !== null) {
+    // A JSON post: the URL alone is signed, and the body is checked by its hash.
+    if (raw === null) {
+      return false;
+    }
+    const actual = await sha256Hex(bodyBytes(raw ?? ""));
+    if (!timingSafeEqual(bodyHash.trim().toLowerCase(), actual)) {
+      return false;
+    }
+  } else {
+    params = toTwilioParams(
+      raw === null
+        ? (body as Record<string, string>)
+        : raw === undefined
+          ? undefined
+          : bodyText(raw)
+    );
+  }
+
+  const received = signatureHeader.trim();
+  let valid = false;
+  for (const candidate of twilioUrlCandidates(url)) {
+    const expected = toBase64(
+      await hmacSign(hash, secret, buildTwilioSignaturePayload(candidate, params))
+    );
+    if (timingSafeEqual(received, expected)) valid = true;
+  }
+  return valid;
 }
 
 /**
@@ -605,7 +762,7 @@ async function hmacSha256HexMatches(
 }
 
 /**
- * Verify a Meta (WhatsApp/Messenger/Instagram) webhook — identical scheme to GitHub
+ * Verify a Meta (WhatsApp/Messenger/Instagram) webhook: identical scheme to GitHub
  * (`sha256=` hex HMAC-SHA256 over the raw body, keyed by the Meta app secret).
  */
 export function verifyMetaSignature(
@@ -690,7 +847,7 @@ export async function verifyIntercomSignature(
 /**
  * Verify a Telegram webhook secret token against the
  * `X-Telegram-Bot-Api-Secret-Token` header. Telegram sends the raw secret in
- * the header — no HMAC involved (same scheme as GitLab).
+ * the header, with no HMAC involved (same scheme as GitLab).
  */
 export async function verifyTelegramSignature(
   _body: string | undefined,
@@ -740,7 +897,8 @@ export async function verifySquareSignature(
  * with HubSpot's reserved-character map (see {@link decodeHubSpotUri}) before
  * signing, so URLs containing characters like `%2F`/`%40` verify correctly.
  * Signatures with a timestamp older than `maxAgeMs` (5 minutes by default) are
- * rejected to defeat replay attacks.
+ * rejected to defeat replay attacks. The older `x-hubspot-signature` (v1 and
+ * v2) is checked by {@link verifyHubSpotLegacySignature}.
  */
 export async function verifyHubSpotSignature(
   method: string,
@@ -766,35 +924,50 @@ export async function verifyHubSpotSignature(
 }
 
 /**
- * Verify a Mailgun webhook signature. Mailgun does not send a signature header —
- * the `timestamp`, `token`, and `signature` fields live inside the JSON body
- * under `signature`. The signature is the hex HMAC-SHA256 of `timestamp + token`
- * keyed by the HTTP webhook signing key. Malformed or non-JSON bodies, or bodies
- * missing the signature fields, return `false` (this function never throws on
- * bad input).
+ * Verify a HubSpot v1 or v2 signature, sent in `x-hubspot-signature` with
+ * the version in `x-hubspot-signature-version` (`v1` when absent, in any
+ * case). v1 is the hex SHA-256 (a plain hash, not an HMAC) of
+ * `clientSecret + rawBody`; v2 is the hex SHA-256 of
+ * `clientSecret + method + url + rawBody`, with the URL exactly as given (v2
+ * does not decode it as v3 does). Neither carries a timestamp, so neither has
+ * an age limit. Any other version fails. HubSpot sends v1 on webhook
+ * subscription deliveries and v2 on workflow and CRM card requests; a request
+ * with `x-hubspot-signature-v3` is checked with {@link verifyHubSpotSignature}.
  */
-export async function verifyMailgunSignature(
+export async function verifyHubSpotLegacySignature(
+  method: string,
+  url: string,
   body: string | undefined,
+  signatureHeader: string | null | undefined,
+  version: string | null | undefined,
   secret: string
 ): Promise<boolean> {
-  requireSecret(secret, "verifyMailgunSignature");
-  if (!body) {
+  requireSecret(secret, "verifyHubSpotLegacySignature");
+  if (!signatureHeader) {
     return false;
   }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(body);
-  } catch {
+  const name = (version ?? "").trim().toLowerCase() || "v1";
+  let source: string;
+  if (name === "v1") {
+    source = `${secret}${normalizeBody(body)}`;
+  } else if (name === "v2") {
+    if (!url) {
+      throw new Error("verifyHubSpotLegacySignature requires the request URL for v2 signatures");
+    }
+    source = `${secret}${method.toUpperCase()}${url}${normalizeBody(body)}`;
+  } else {
     return false;
   }
-  if (!parsed || typeof parsed !== "object") {
+  const expected = await sha256Hex(new TextEncoder().encode(source));
+  return timingSafeEqual(signatureHeader.trim().toLowerCase(), expected);
+}
+
+/** The hex HMAC-SHA256 of `timestamp + token`, compared with `signature`. */
+async function mailgunFieldsMatch(fields: unknown, secret: string): Promise<boolean> {
+  if (!fields || typeof fields !== "object") {
     return false;
   }
-  const sig = (parsed as { signature?: unknown }).signature;
-  if (!sig || typeof sig !== "object") {
-    return false;
-  }
-  const { timestamp, token, signature } = sig as {
+  const { timestamp, token, signature } = fields as {
     timestamp?: unknown;
     token?: unknown;
     signature?: unknown;
@@ -811,6 +984,52 @@ export async function verifyMailgunSignature(
   }
   const expected = toHex(await hmacSign("SHA-256", secret, `${timestamp}${token}`)).toLowerCase();
   return timingSafeEqual(signature.toLowerCase(), expected);
+}
+
+/**
+ * Verify a Mailgun webhook signature. Mailgun sends no signature header: the
+ * `timestamp`, `token` and `signature` fields travel in the body, and the
+ * signature is the hex HMAC-SHA256 of `timestamp + token` keyed by the HTTP
+ * webhook signing key.
+ *
+ * A JSON body (event webhooks) carries them in `signature`; one for a
+ * subaccount also carries `parent-signature`, made with the parent account's
+ * key, and either one verifying is enough. A body that is not JSON is read
+ * as a form (`application/x-www-form-urlencoded`, as Routes forward and
+ * store posts arrive), with the three as top-level fields. Malformed bodies,
+ * or bodies missing the fields, return `false` (this function never throws on
+ * bad input).
+ */
+export async function verifyMailgunSignature(
+  body: string | undefined,
+  secret: string
+): Promise<boolean> {
+  requireSecret(secret, "verifyMailgunSignature");
+  if (!body) {
+    return false;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    const form = new URLSearchParams(body);
+    return mailgunFieldsMatch(
+      {
+        timestamp: form.get("timestamp") ?? undefined,
+        token: form.get("token") ?? undefined,
+        signature: form.get("signature") ?? undefined,
+      },
+      secret
+    );
+  }
+  if (!parsed || typeof parsed !== "object") {
+    return false;
+  }
+  const record = parsed as { signature?: unknown; "parent-signature"?: unknown };
+  return (
+    (await mailgunFieldsMatch(record.signature, secret)) ||
+    (await mailgunFieldsMatch(record["parent-signature"], secret))
+  );
 }
 
 /**
@@ -908,45 +1127,107 @@ export function verifyBitbucketSignature(
 
 /**
  * Verify a Docusign Connect HMAC signature. Docusign signs the exact raw body
- * with HMAC-SHA256 and sends the Base64 result in `X-DocuSign-Signature-1`.
+ * with HMAC-SHA256 under each HMAC key the Connect configuration has (up to
+ * 100) and sends the Base64 results in `X-DocuSign-Signature-1`,
+ * `X-DocuSign-Signature-2` and so on, in no fixed order. Pass every such
+ * header (or just one); the signature is valid when any of them matches the
+ * secret.
  */
 export async function verifyDocuSignSignature(
   body: string | undefined,
-  signatureHeader: string | null | undefined,
+  signatureHeader: string | readonly string[] | null | undefined,
   secret: string
 ): Promise<boolean> {
   requireSecret(secret, "verifyDocuSignSignature");
-  if (!signatureHeader) {
+  const received = (
+    typeof signatureHeader === "string" ? [signatureHeader] : (signatureHeader ?? [])
+  )
+    .map((value) => value.trim())
+    .filter((value) => value.length > 0);
+  if (received.length === 0) {
     return false;
   }
   const expected = toBase64(await hmacSign("SHA-256", secret, normalizeBody(body)));
-  return timingSafeEqual(signatureHeader.trim(), expected);
+  let valid = false;
+  for (const value of received) {
+    if (timingSafeEqual(value, expected)) valid = true;
+  }
+  return valid;
+}
+
+/** Every `x-docusign-signature-<n>` header (n from 1 to 100) a request carries. */
+function docuSignSignatureHeaders(headers: HeadersInput): string[] {
+  const values: string[] = [];
+  for (const [name, value] of headerEntries(headers)) {
+    const match = /^x-docusign-signature-(\d{1,3})$/i.exec(name);
+    if (!match) continue;
+    const index = Number(match[1]);
+    if (index < 1 || index > 100) continue;
+    if (Array.isArray(value)) {
+      for (const item of value) if (typeof item === "string") values.push(item);
+    } else if (typeof value === "string") {
+      values.push(value);
+    }
+  }
+  return values;
 }
 
 /**
- * Verify an Adyen standard notification HMAC signature. The signature is stored
- * in `notificationItems[].NotificationRequestItem.additionalData.hmacSignature`
- * and covers the documented eight-field colon-delimited payload, keyed by the
- * hex HMAC key from the Adyen Customer Area.
+ * Verify an Adyen webhook HMAC signature, keyed by the hex HMAC key from the
+ * Adyen Customer Area.
+ *
+ * A standard notification (a body with `notificationItems`) carries a
+ * signature in each item's `additionalData.hmacSignature`, over the
+ * documented eight-field colon-delimited payload; every item must verify.
+ *
+ * Other webhooks (Balance Platform, Management API and the like) have no
+ * `notificationItems`; they carry the Base64 HMAC-SHA256 of the raw body in
+ * the `hmacsignature` header, and `protocol: HmacSHA256` beside it. Pass
+ * those headers as `hmacSignatureHeader` and `protocolHeader`: a protocol
+ * other than HmacSHA256 (in any case) fails, and without a signature header
+ * such a body fails as unsigned.
  */
 export async function verifyAdyenSignature(
-  body: string | undefined,
-  hmacKey: string
+  body: string | Uint8Array | ArrayBuffer | undefined,
+  hmacKey: string,
+  hmacSignatureHeader?: string | null,
+  protocolHeader?: string | null
 ): Promise<boolean> {
   requireSecret(hmacKey, "verifyAdyenSignature");
-  if (!body) {
-    return false;
-  }
-  let parsed: unknown;
+  const text = body === undefined ? "" : bodyText(body);
+  let parsed: unknown = null;
   try {
-    parsed = JSON.parse(body);
+    parsed = JSON.parse(text);
   } catch {
-    return false;
+    parsed = null;
   }
-  if (!parsed || typeof parsed !== "object") {
-    return false;
+  const notificationItems =
+    parsed && typeof parsed === "object"
+      ? (parsed as { notificationItems?: unknown }).notificationItems
+      : undefined;
+
+  if (notificationItems === undefined) {
+    // Not a standard notification: the header carries an HMAC of the raw body.
+    if (!hmacSignatureHeader) {
+      return false;
+    }
+    if (
+      protocolHeader !== undefined &&
+      protocolHeader !== null &&
+      protocolHeader.trim().toLowerCase() !== "hmacsha256"
+    ) {
+      return false;
+    }
+    let key: Uint8Array;
+    try {
+      key = hexToBytes(hmacKey);
+    } catch {
+      return false;
+    }
+    const expected = toBase64(await hmacSignRaw("SHA-256", key, bodyBytes(body ?? "")));
+    return timingSafeEqual(hmacSignatureHeader.trim(), expected);
   }
-  const notificationItems = (parsed as { notificationItems?: unknown }).notificationItems;
+
   if (!Array.isArray(notificationItems) || notificationItems.length === 0) {
     return false;
   }
@@ -987,7 +1268,7 @@ export async function verifyAdyenSignature(
  * publishes the public key in the certificate URL from `paypal-cert-url`.
  *
  * Returns `false` for invalid or missing signature material. Throws when the
- * certificate cannot be downloaded — a transport failure is not a signature
+ * certificate cannot be downloaded: a transport failure is not a signature
  * verdict. In browsers, cross-origin restrictions usually block the PayPal
  * certificate download; pass `options.fetchCertificate` or verify server-side.
  */
@@ -1068,8 +1349,13 @@ export async function verifyVercelSignature(
 }
 
 /**
- * Verify a GitLab webhook token against the x-gitlab-token header.
- * GitLab sends the raw secret in the header — no HMAC involved.
+ * Verify a GitLab webhook secret token against the x-gitlab-token header.
+ * GitLab sends the raw secret in the header, with no HMAC involved.
+ *
+ * A GitLab signing token (GitLab 19.0 and later, a `whsec_` secret) signs
+ * the request with Standard Webhooks headers instead; check those with
+ * {@link verifyStandardWebhookSignature}. `verifySignature()` with provider
+ * `gitlab` picks the scheme from the secret.
  */
 export async function verifyGitLabSignature(
   _body: string | undefined,
@@ -1192,20 +1478,119 @@ export async function verifyDiscordSignature(
   }
 }
 
+/** Options for `verifyStandardWebhookSignature()`. */
+export interface StandardWebhookSignatureOptions {
+  /**
+   * The endpoint ID the producer gave with its public key, for asymmetric
+   * (`v2a`) signatures with a `whpk_` key. It wins over one written after the
+   * key (`whpk_<key>:<endpoint id>`).
+   */
+  endpointId?: string;
+}
+
+/** A `whpk_` public key and the endpoint ID written after it, if any. */
+function parseStandardWebhookPublicKey(secret: string): {
+  publicKey: Uint8Array;
+  endpointId: string | undefined;
+} {
+  const rest = secret.slice("whpk_".length);
+  const separator = rest.indexOf(":");
+  const encoded = separator === -1 ? rest : rest.slice(0, separator);
+  const endpointId = separator === -1 ? undefined : rest.slice(separator + 1);
+  let publicKey: Uint8Array | null = null;
+  if (/^[A-Za-z0-9+/]+={0,2}$/.test(encoded) && encoded.length % 4 === 0) {
+    try {
+      publicKey = bytesFromBase64(encoded);
+    } catch {
+      publicKey = null;
+    }
+  }
+  if (!publicKey || publicKey.byteLength !== 32) {
+    throw new Error("A whpk_ public key must be the base64 of a 32-byte Ed25519 key");
+  }
+  return { publicKey, endpointId };
+}
+
+/** The signatures in a `webhook-signature` header with the given version, in order. */
+function standardSignaturesOf(signatureHeader: string, version: string): string[] {
+  const out: string[] = [];
+  for (const entry of signatureHeader.split(/\s+/)) {
+    const comma = entry.indexOf(",");
+    if (comma === -1) continue;
+    if (entry.slice(0, comma) === version && entry.length > comma + 1) {
+      out.push(entry.slice(comma + 1));
+    }
+  }
+  return out;
+}
+
+function concatBytes(parts: Uint8Array[]): Uint8Array {
+  const length = parts.reduce((sum, part) => sum + part.byteLength, 0);
+  const out = new Uint8Array(length);
+  let offset = 0;
+  for (const part of parts) {
+    out.set(part, offset);
+    offset += part.byteLength;
+  }
+  return out;
+}
+
+async function ed25519Verifies(
+  publicKey: Uint8Array,
+  signature: string,
+  message: Uint8Array
+): Promise<boolean> {
+  try {
+    const signatureBytes = bytesFromBase64(signature);
+    if (signatureBytes.byteLength !== 64) return false;
+    const keyData = new Uint8Array(publicKey.byteLength);
+    keyData.set(publicKey);
+    const key = await globalThis.crypto.subtle.importKey(
+      "raw",
+      keyData,
+      { name: "Ed25519" },
+      false,
+      ["verify"]
+    );
+    const signatureData = new Uint8Array(signatureBytes.byteLength);
+    signatureData.set(signatureBytes);
+    const messageData = new Uint8Array(message.byteLength);
+    messageData.set(message);
+    return await globalThis.crypto.subtle.verify("Ed25519", key, signatureData, messageData);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Verify a Standard Webhooks signature from webhook-id/timestamp/signature headers.
  * The body is the raw body: a string (as UTF-8), or its bytes, which a body
  * that is not UTF-8 text needs (a forwarded SendGrid or Mailgun form with a
  * binary file); decoding such a body as text changes it and fails the check.
+ *
+ * The secret picks the scheme. A `whsec_` secret (or a bare base64 one)
+ * checks the symmetric `v1` signatures, HMAC-SHA256 over
+ * `msg_id.timestamp.body`. A `whpk_` public key checks the asymmetric ones:
+ * `v2a`, Ed25519 over the SHA-256 of `endpoint_id.msg_id.timestamp.body`,
+ * which needs the endpoint ID (`options.endpointId`, or written after the key
+ * as `whpk_<key>:<endpoint id>`; without one `v2a` signatures are not
+ * checked), and the deprecated `v1a`, Ed25519 over `msg_id.timestamp.body`.
+ * Signatures of the other scheme are ignored, and any applicable one matching
+ * is enough. No age limit is applied to `webhook-timestamp`.
+ *
+ * @throws Error when the secret decodes to an empty key ("whsec_") or a
+ *   `whpk_` key is not 32 bytes of base64.
  */
 export async function verifyStandardWebhookSignature(
   body: string | Uint8Array | ArrayBuffer | undefined,
   headers: HeadersInput,
-  secret: string
+  secret: string,
+  options: StandardWebhookSignatureOptions = {}
 ): Promise<boolean> {
   requireSecret(secret, "verifyStandardWebhookSignature");
   // Decoded first, so a secret with no key throws whatever the request carries.
-  const key = decodeStandardWebhookSecret(secret);
+  const asymmetric = secret.startsWith("whpk_") ? parseStandardWebhookPublicKey(secret) : null;
+  const key = asymmetric ? null : decodeStandardWebhookSecret(secret);
   const messageId = getHeader(headers, "webhook-id");
   const timestamp = getHeader(headers, "webhook-timestamp");
   const signatureHeader = getHeader(headers, "webhook-signature");
@@ -1214,18 +1599,38 @@ export async function verifyStandardWebhookSignature(
     return false;
   }
 
-  const prefix = `${messageId}.${timestamp}.`;
-  let signed: string | Uint8Array;
-  if (body === undefined || typeof body === "string") {
-    signed = `${prefix}${normalizeBody(body)}`;
-  } else {
-    const head = new TextEncoder().encode(prefix);
-    const bytes = bodyBytes(body);
-    signed = new Uint8Array(head.length + bytes.length);
-    signed.set(head);
-    signed.set(bytes, head.length);
+  const content = concatBytes([
+    new TextEncoder().encode(`${messageId}.${timestamp}.`),
+    bodyBytes(body ?? ""),
+  ]);
+
+  if (asymmetric) {
+    if (!globalThis.crypto?.subtle) {
+      throw new Error("crypto.subtle is required for Standard Webhooks signature verification");
+    }
+    const endpointId = options.endpointId ?? asymmetric.endpointId;
+    let valid = false;
+    if (endpointId) {
+      const digest = new Uint8Array(
+        await globalThis.crypto.subtle.digest(
+          "SHA-256",
+          concatBytes([
+            new TextEncoder().encode(`${endpointId}.`),
+            content,
+          ]) as Uint8Array<ArrayBuffer>
+        )
+      );
+      for (const signature of standardSignaturesOf(signatureHeader, "v2a")) {
+        if (await ed25519Verifies(asymmetric.publicKey, signature, digest)) valid = true;
+      }
+    }
+    for (const signature of standardSignaturesOf(signatureHeader, "v1a")) {
+      if (await ed25519Verifies(asymmetric.publicKey, signature, content)) valid = true;
+    }
+    return valid;
   }
-  const expected = toBase64(await hmacSignRaw("SHA-256", key, signed));
+
+  const expected = toBase64(await hmacSignRaw("SHA-256", key as Uint8Array, content));
   return parseStandardSignatures(signatureHeader).some((signature) =>
     timingSafeEqual(signature, expected)
   );
@@ -1286,6 +1691,16 @@ function bodyBytes(body: string | Uint8Array | ArrayBuffer): Uint8Array {
     return new Uint8Array(body.buffer, body.byteOffset, body.byteLength);
   }
   return new Uint8Array(body);
+}
+
+/** Whether a body is raw (text, bytes or absent) rather than parsed fields. */
+function isRawBody(body: unknown): body is string | Uint8Array | ArrayBuffer | undefined {
+  return (
+    body === undefined ||
+    typeof body === "string" ||
+    ArrayBuffer.isView(body) ||
+    Object.prototype.toString.call(body) === "[object ArrayBuffer]"
+  );
 }
 
 function bodyText(body: string | Uint8Array | ArrayBuffer): string {
@@ -1516,8 +1931,22 @@ export async function verifyRelayedRequest(
   };
 }
 
+/** A captured request's exact body: its bytes when it was not UTF-8 text, else its text. */
+function rawBodyOf(request: VerifyableRequest): string | Uint8Array | undefined {
+  return request.bodyRaw ? bytesFromBase64(request.bodyRaw) : request.body;
+}
+
 /**
  * Verify a captured request using the provider-specific signature scheme.
+ *
+ * Read from the request beside the signature: Twilio's
+ * `x-twilio-webhooks-signature-settings` (the algorithm), every
+ * `x-docusign-signature-<n>`, Adyen's `hmacsignature` and `protocol`, and
+ * HubSpot's `x-hubspot-signature` and `x-hubspot-signature-version` when
+ * there is no `x-hubspot-signature-v3`. GitLab is checked as Standard
+ * Webhooks when the secret is a `whsec_` signing token, and Standard Webhooks
+ * as asymmetric when it is a `whpk_` public key (`whpk_<key>:<endpoint id>`
+ * for `v2a` signatures).
  */
 export async function verifySignature(
   request: VerifyableRequest,
@@ -1561,9 +1990,14 @@ export async function verifySignature(
     }
     valid = await verifyTwilioSignature(
       options.url,
-      request.body,
+      rawBodyOf(request),
       getHeader(request.headers, "x-twilio-signature"),
-      options.secret
+      options.secret,
+      {
+        algorithm: twilioSignatureAlgorithm(
+          getHeader(request.headers, "x-twilio-webhooks-signature-settings")
+        ),
+      }
     );
   }
 
@@ -1600,11 +2034,15 @@ export async function verifySignature(
   }
 
   if (options.provider === "gitlab") {
-    valid = await verifyGitLabSignature(
-      request.body,
-      getHeader(request.headers, "x-gitlab-token"),
-      options.secret
-    );
+    // A signing token (whsec_) signs with Standard Webhooks; a secret token
+    // is sent as it is.
+    valid = options.secret.startsWith("whsec_")
+      ? await verifyStandardWebhookSignature(rawBodyOf(request), request.headers, options.secret)
+      : await verifyGitLabSignature(
+          request.body,
+          getHeader(request.headers, "x-gitlab-token"),
+          options.secret
+        );
   }
 
   if (options.provider === "typeform") {
@@ -1627,8 +2065,11 @@ export async function verifySignature(
 
   if (options.provider === "standard-webhooks") {
     // A binary body (a forwarded form with a file) is captured only as bodyRaw.
-    const body = request.bodyRaw ? bytesFromBase64(request.bodyRaw) : request.body;
-    valid = await verifyStandardWebhookSignature(body, request.headers, options.secret);
+    valid = await verifyStandardWebhookSignature(
+      rawBodyOf(request),
+      request.headers,
+      options.secret
+    );
   }
 
   if (options.provider === "meta") {
@@ -1700,19 +2141,37 @@ export async function verifySignature(
   }
 
   if (options.provider === "hubspot") {
-    if (!options.url) {
+    const v3 = getHeader(request.headers, "x-hubspot-signature-v3");
+    const legacy = getHeader(request.headers, "x-hubspot-signature");
+    const version = getHeader(request.headers, "x-hubspot-signature-version");
+    // v1 signs the body alone; v3 and v2 sign the URL too.
+    const v1 =
+      v3 === undefined &&
+      legacy !== undefined &&
+      ["", "v1"].includes((version ?? "").trim().toLowerCase());
+    if (!v1 && !options.url) {
       throw new Error('verifySignature for provider "hubspot" requires options.url');
     }
-    valid = await verifyHubSpotSignature(
-      options.method ?? "POST",
-      options.url,
-      request.body,
-      getHeader(request.headers, "x-hubspot-signature-v3"),
-      getHeader(request.headers, "x-hubspot-request-timestamp"),
-      options.secret,
-      undefined,
-      options.now
-    );
+    valid =
+      v3 !== undefined || legacy === undefined
+        ? await verifyHubSpotSignature(
+            options.method ?? "POST",
+            options.url ?? "",
+            request.body,
+            v3,
+            getHeader(request.headers, "x-hubspot-request-timestamp"),
+            options.secret,
+            undefined,
+            options.now
+          )
+        : await verifyHubSpotLegacySignature(
+            options.method ?? "POST",
+            options.url ?? "",
+            request.body,
+            legacy,
+            version,
+            options.secret
+          );
   }
 
   if (options.provider === "mailgun") {
@@ -1754,13 +2213,18 @@ export async function verifySignature(
   if (options.provider === "docusign") {
     valid = await verifyDocuSignSignature(
       request.body,
-      getHeader(request.headers, "x-docusign-signature-1"),
+      docuSignSignatureHeaders(request.headers),
       options.secret
     );
   }
 
   if (options.provider === "adyen") {
-    valid = await verifyAdyenSignature(request.body, options.secret);
+    valid = await verifyAdyenSignature(
+      rawBodyOf(request),
+      options.secret,
+      getHeader(request.headers, "hmacsignature"),
+      getHeader(request.headers, "protocol")
+    );
   }
 
   if (options.provider === "paypal") {

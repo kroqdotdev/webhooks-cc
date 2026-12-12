@@ -10,13 +10,14 @@ httpx), or a list of name and value pairs; names match in any case.
 
 from __future__ import annotations
 
+import hashlib
 import hmac
 import math
 import re
 import threading
 import time
 import zlib
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, TypeAlias
 from urllib.parse import unquote, urljoin, urlsplit, urlunsplit
@@ -29,6 +30,7 @@ from ._crypto import (
     decode_hubspot_uri,
     decode_standard_webhook_secret,
     from_base64,
+    hex_to_bytes,
     hmac_digest,
     js_string,
     to_base64,
@@ -53,6 +55,7 @@ __all__ = [
     "HeadersInput",
     "RelayedRequestInfo",
     "build_paypal_transmission_message",
+    "twilio_signature_algorithm",
     "verify_adyen_signature",
     "verify_bitbucket_signature",
     "verify_cal_signature",
@@ -66,6 +69,7 @@ __all__ = [
     "verify_forwarded_request",
     "verify_github_signature",
     "verify_gitlab_signature",
+    "verify_hubspot_legacy_signature",
     "verify_hubspot_signature",
     "verify_intercom_signature",
     "verify_lemon_squeezy_signature",
@@ -93,7 +97,8 @@ __all__ = [
 ]
 
 _CRYPTO_MISSING = (
-    'Discord and PayPal signatures need the cryptography package: pip install "webhooks-cc[crypto]"'
+    "Discord, PayPal and asymmetric Standard Webhooks signatures need the cryptography "
+    'package: pip install "webhooks-cc[crypto]"'
 )
 
 _PAYPAL_CERTIFICATE_CACHE: dict[str, str] = {}
@@ -313,21 +318,124 @@ def verify_shopify_signature(body: BodyInput, signature_header: str | None, secr
     return _safe_equal(js_trim(signature_header), expected)
 
 
+def twilio_signature_algorithm(settings_header: str | None) -> str:
+    """The algorithm named in Twilio's ``X-Twilio-Webhooks-Signature-Settings`` header.
+
+    The header is ``key=<id>,algorithm=<ALG>``, read as twilio-node reads it:
+    the first ``algorithm=`` part with a value, both sides trimmed. A missing
+    header, or one without an algorithm, means ``HMAC_SHA1``.
+    """
+    for part in (settings_header or "").split(","):
+        name, separator, value = part.partition("=")
+        if separator and js_trim(name) == "algorithm":
+            algorithm = js_trim(value)
+            if algorithm:
+                return algorithm
+    return "HMAC_SHA1"
+
+
+def _twilio_hash(algorithm: str | None) -> str | None:
+    name = js_trim(algorithm or "").upper()
+    if name in ("", "HMAC_SHA1"):
+        return "sha1"
+    if name == "HMAC_SHA256":
+        return "sha256"
+    return None
+
+
+_URL_AUTHORITY = re.compile(r"([a-z][a-z0-9+.-]*://)([^/?#]*)", re.IGNORECASE)
+
+
+def _twilio_url_candidates(url: str) -> list[str]:
+    """The URL as given, then with the default port removed or added.
+
+    Twilio may sign either form (``:443`` on https, ``:80`` on http). The URL is
+    split as text, never reparsed, so the rest keeps the exact characters signed.
+    """
+    match = _URL_AUTHORITY.match(url)
+    if not match:
+        return [url]
+    scheme, authority = match.group(1), match.group(2)
+    user_info_end = authority.rfind("@")
+    user_info = authority[: user_info_end + 1]
+    host_and_port = authority[user_info_end + 1 :]
+    # A colon only starts the port after the closing bracket of an IPv6 literal.
+    port_start = host_and_port.find(":", host_and_port.rfind("]") + 1)
+    host = host_and_port if port_start == -1 else host_and_port[:port_start]
+    port = "" if port_start == -1 else host_and_port[port_start + 1 :]
+    rest = url[match.end() :]
+    default_port = {"https://": "443", "http://": "80"}.get(scheme.lower())
+    if default_port is None:
+        return [url]
+    if port == "":
+        return [url, f"{scheme}{user_info}{host}:{default_port}{rest}"]
+    if port == default_port:
+        return [url, f"{scheme}{user_info}{host}{rest}"]
+    return [url]
+
+
+def _twilio_body_hash(url: str) -> str | None:
+    """The ``bodySHA256`` query parameter of a signed URL, when it has one."""
+    query_start = url.find("?")
+    if query_start == -1:
+        return None
+    fragment = url.find("#", query_start)
+    query = url[query_start + 1 : None if fragment == -1 else fragment]
+    return next((value for name, value in _url_search_params(query) if name == "bodySHA256"), None)
+
+
 def verify_twilio_signature(
     url: str,
     body: BodyInput | Mapping[str, Any],
     signature_header: str | None,
     secret: str,
+    *,
+    algorithm: str | None = None,
 ) -> bool:
-    """Twilio: base64 HMAC-SHA1 of the URL followed by the form parameters, sorted."""
+    """Twilio: base64 HMAC of the URL followed by the form parameters, sorted.
+
+    A form post (the usual case) signs the URL followed by every form
+    parameter, sorted by name and then value. A JSON post signs the URL alone,
+    whose ``bodySHA256`` query parameter carries the hex SHA-256 of the raw
+    body, which must match too; for such a URL pass the raw body (text or
+    bytes), since a parsed mapping cannot be hashed and fails.
+
+    The URL is tried as given and with its default port removed or added, as
+    Twilio may sign either. The secret is the Auth Token, or the SharedKey
+    secret when Twilio signs with one; ``algorithm`` is the one named in the
+    ``X-Twilio-Webhooks-Signature-Settings`` header (see
+    :func:`twilio_signature_algorithm`): ``HMAC_SHA1`` when absent,
+    ``HMAC_SHA256``, in any case, and any other name fails.
+    """
     _require_secret(secret, "verify_twilio_signature")
     if not url:
         raise ValueError("verify_twilio_signature requires the signed URL")
     if not signature_header:
         return False
-    payload = build_twilio_signature_payload(url, _twilio_params(body))
-    expected = _hmac_base64("sha1", secret, _encode_text(payload))
-    return _safe_equal(js_trim(signature_header), expected)
+    hash_name = _twilio_hash(algorithm)
+    if hash_name is None:
+        return False
+
+    body_hash = _twilio_body_hash(url)
+    params: list[tuple[str, str]] = []
+    if body_hash is not None:
+        # A JSON post: the URL alone is signed, and the body is checked by its hash.
+        if isinstance(body, Mapping):
+            return False
+        actual = hashlib.sha256(_body_bytes(body)).hexdigest()
+        if not _safe_equal(js_trim(body_hash).lower(), actual):
+            return False
+    else:
+        params = _twilio_params(body)
+
+    received = js_trim(signature_header)
+    valid = False
+    for candidate in _twilio_url_candidates(url):
+        payload = build_twilio_signature_payload(candidate, params)
+        expected = _hmac_base64(hash_name, secret, _encode_text(payload))
+        if _safe_equal(received, expected):
+            valid = True
+    return valid
 
 
 def verify_slack_signature(body: BodyInput, headers: HeadersInput, secret: str) -> bool:
@@ -464,6 +572,8 @@ def verify_hubspot_signature(
 
     The URL has HubSpot's reserved escapes decoded first. A timestamp more
     than ``max_age_ms`` from ``now`` (milliseconds, default the clock) fails.
+    The older ``x-hubspot-signature`` (v1 and v2) is checked by
+    :func:`verify_hubspot_legacy_signature`.
     """
     _require_secret(secret, "verify_hubspot_signature")
     if not signature_header or not timestamp:
@@ -481,26 +591,50 @@ def verify_hubspot_signature(
     return _safe_equal(js_trim(signature_header), expected)
 
 
-def verify_mailgun_signature(body: BodyInput, secret: str) -> bool:
-    """Mailgun: the body's ``signature`` object signs its ``timestamp`` and ``token``.
+def verify_hubspot_legacy_signature(
+    method: str,
+    url: str,
+    body: BodyInput,
+    signature_header: str | None,
+    version: str | None,
+    secret: str,
+) -> bool:
+    """HubSpot v1 and v2: ``x-hubspot-signature``, versioned by ``x-hubspot-signature-version``.
 
-    Malformed bodies return ``False``; this never raises on bad input.
+    The version is ``v1`` when absent, in any case. v1 is the hex SHA-256 (a
+    plain hash, not an HMAC) of ``client_secret + raw_body``; v2 is the hex
+    SHA-256 of ``client_secret + method + url + raw_body``, with the URL
+    exactly as given (v2 does not decode it as v3 does). Neither carries a
+    timestamp, so neither has an age limit. Any other version fails. HubSpot
+    sends v1 on webhook subscription deliveries and v2 on workflow and CRM card
+    requests; a request with ``x-hubspot-signature-v3`` is checked with
+    :func:`verify_hubspot_signature`.
     """
-    _require_secret(secret, "verify_mailgun_signature")
-    if not body:
+    _require_secret(secret, "verify_hubspot_legacy_signature")
+    if not signature_header:
         return False
-    try:
-        parsed = _parse_json(_body_text(body))
-    except ValueError:
+    name = js_trim(version or "").lower() or "v1"
+    if name == "v1":
+        source = _encode_text(secret) + _body_bytes(body)
+    elif name == "v2":
+        if not url:
+            raise ValueError(
+                "verify_hubspot_legacy_signature requires the request URL for v2 signatures"
+            )
+        source = _encode_text(secret + method.upper() + url) + _body_bytes(body)
+    else:
         return False
-    if not isinstance(parsed, dict):
+    expected = hashlib.sha256(source).hexdigest()
+    return _safe_equal(js_trim(signature_header).lower(), expected)
+
+
+def _mailgun_fields_match(fields: Any, secret: str) -> bool:
+    """The hex HMAC-SHA256 of ``timestamp + token``, compared with ``signature``."""
+    if not isinstance(fields, dict):
         return False
-    signature_object = parsed.get("signature")
-    if not isinstance(signature_object, dict):
-        return False
-    timestamp = signature_object.get("timestamp")
-    token = signature_object.get("token")
-    signature = signature_object.get("signature")
+    timestamp = fields.get("timestamp")
+    token = fields.get("token")
+    signature = fields.get("signature")
     if not (
         isinstance(timestamp, str)
         and isinstance(token, str)
@@ -512,6 +646,38 @@ def verify_mailgun_signature(body: BodyInput, secret: str) -> bool:
         return False
     expected = _hmac_hex("sha256", secret, _encode_text(timestamp + token))
     return _safe_equal(signature.lower(), expected)
+
+
+def verify_mailgun_signature(body: BodyInput, secret: str) -> bool:
+    """Mailgun: ``signature`` signs ``timestamp + token``, carried in the body.
+
+    The signature is the hex HMAC-SHA256 of ``timestamp + token`` keyed by the
+    HTTP webhook signing key. A JSON body (event webhooks) carries the three in
+    ``signature``; one for a subaccount also carries ``parent-signature``, made
+    with the parent account's key, and either one verifying is enough. A body
+    that is not JSON is read as a form (``application/x-www-form-urlencoded``,
+    as Routes forward and store posts arrive), with the three as top-level
+    fields. Malformed bodies return ``False``; this never raises on bad input.
+    """
+    _require_secret(secret, "verify_mailgun_signature")
+    if not body:
+        return False
+    text = _body_text(body)
+    try:
+        parsed = _parse_json(text)
+    except ValueError:
+        form: dict[str, str] = {}
+        for name, value in _url_search_params(text):
+            form.setdefault(name, value)
+        return _mailgun_fields_match(
+            {key: form[key] for key in ("timestamp", "token", "signature") if key in form},
+            secret,
+        )
+    if not isinstance(parsed, dict):
+        return False
+    return _mailgun_fields_match(parsed.get("signature"), secret) or _mailgun_fields_match(
+        parsed.get("parent-signature"), secret
+    )
 
 
 def verify_calendly_signature(body: BodyInput, signature_header: str | None, secret: str) -> bool:
@@ -542,27 +708,87 @@ def verify_bitbucket_signature(body: BodyInput, signature_header: str | None, se
     return verify_github_signature(body, signature_header, secret)
 
 
-def verify_docusign_signature(body: BodyInput, signature_header: str | None, secret: str) -> bool:
-    """Docusign Connect: ``x-docusign-signature-1`` is the base64 HMAC-SHA256 of the body."""
+def verify_docusign_signature(
+    body: BodyInput, signature_header: str | Sequence[str] | None, secret: str
+) -> bool:
+    """Docusign Connect: base64 HMAC-SHA256 of the body in ``x-docusign-signature-<n>``.
+
+    Docusign signs the exact raw body under each HMAC key the Connect
+    configuration has (up to 100) and sends the results in
+    ``X-DocuSign-Signature-1``, ``X-DocuSign-Signature-2`` and so on, in no
+    fixed order. Pass every such header (or just one); the signature is valid
+    when any of them matches the secret.
+    """
     _require_secret(secret, "verify_docusign_signature")
-    if not signature_header:
+    values = [signature_header] if isinstance(signature_header, str) else (signature_header or [])
+    received = [js_trim(value) for value in values if isinstance(value, str)]
+    received = [value for value in received if value]
+    if not received:
         return False
     expected = _hmac_base64("sha256", secret, _body_bytes(body))
-    return _safe_equal(js_trim(signature_header), expected)
+    valid = False
+    for value in received:
+        if _safe_equal(value, expected):
+            valid = True
+    return valid
 
 
-def verify_adyen_signature(body: BodyInput, hmac_key: str) -> bool:
-    """Adyen: every notification item carries a valid ``additionalData.hmacSignature``."""
+_DOCUSIGN_SIGNATURE_HEADER = re.compile(r"x-docusign-signature-([0-9]{1,3})", re.IGNORECASE)
+
+
+def _docusign_signature_headers(headers: HeadersInput) -> list[str]:
+    """Every ``x-docusign-signature-<n>`` header (n from 1 to 100) a request carries."""
+    values: list[str] = []
+    for key, value in _header_entries(headers):
+        name = _header_text(key)
+        match = _DOCUSIGN_SIGNATURE_HEADER.fullmatch(name) if name is not None else None
+        if not match or not 1 <= int(match.group(1)) <= 100:
+            continue
+        for item in value if isinstance(value, (list, tuple)) else (value,):
+            text = _header_text(item)
+            if text is not None:
+                values.append(text)
+    return values
+
+
+def verify_adyen_signature(
+    body: BodyInput,
+    hmac_key: str,
+    hmac_signature: str | None = None,
+    protocol: str | None = None,
+) -> bool:
+    """Adyen: an HMAC-SHA256 keyed by the hex HMAC key from the Adyen Customer Area.
+
+    A standard notification (a body with ``notificationItems``) carries a
+    signature in each item's ``additionalData.hmacSignature``, over the
+    documented eight-field colon-delimited payload; every item must verify.
+
+    Other webhooks (Balance Platform, Management API and the like) have no
+    ``notificationItems``; they carry the base64 HMAC-SHA256 of the raw body in
+    the ``hmacsignature`` header, and ``protocol: HmacSHA256`` beside it. Pass
+    those headers as ``hmac_signature`` and ``protocol``: a protocol other than
+    HmacSHA256 (in any case) fails, and without a signature header such a body
+    fails as unsigned.
+    """
     _require_secret(hmac_key, "verify_adyen_signature")
-    if not body:
-        return False
     try:
         parsed = _parse_json(_body_text(body))
     except ValueError:
-        return False
-    if not isinstance(parsed, dict):
-        return False
-    notification_items = parsed.get("notificationItems")
+        parsed = None
+    if not isinstance(parsed, dict) or "notificationItems" not in parsed:
+        # Not a standard notification: the header carries an HMAC of the raw body.
+        if not hmac_signature:
+            return False
+        if protocol is not None and js_trim(protocol).lower() != "hmacsha256":
+            return False
+        try:
+            key = hex_to_bytes(hmac_key)
+        except ValueError:
+            return False
+        expected = _hmac_base64("sha256", key, _body_bytes(body))
+        return _safe_equal(js_trim(hmac_signature), expected)
+
+    notification_items = parsed["notificationItems"]
     if not isinstance(notification_items, list) or not notification_items:
         return False
 
@@ -867,7 +1093,13 @@ def verify_vercel_signature(body: BodyInput, signature_header: str | None, secre
 
 
 def verify_gitlab_signature(body: BodyInput, token_header: str | None, secret: str) -> bool:
-    """GitLab: ``x-gitlab-token`` carries the secret itself."""
+    """GitLab: ``x-gitlab-token`` carries the secret token itself, with no HMAC.
+
+    A GitLab signing token (GitLab 19.0 and later, a ``whsec_`` secret) signs
+    the request with Standard Webhooks headers instead; check those with
+    :func:`verify_standard_webhook_signature`. :func:`verify_signature` with
+    provider ``gitlab`` picks the scheme from the secret.
+    """
     _require_secret(secret, "verify_gitlab_signature")
     if not token_header:
         return False
@@ -932,21 +1164,101 @@ def verify_discord_signature(body: BodyInput, headers: HeadersInput, public_key:
         return False
 
 
-def verify_standard_webhook_signature(body: BodyInput, headers: HeadersInput, secret: str) -> bool:
-    """Standard Webhooks: ``webhook-signature`` lists ``v1,<base64>`` signatures.
+_WHPK_BASE64 = re.compile(r"[A-Za-z0-9+/]+={0,2}")
 
-    Each is the HMAC-SHA256 of ``id.timestamp.body``.
 
-    The key is the ``whsec_`` secret decoded from base64, or its UTF-8 bytes when it is not base64.
+def _parse_standard_webhook_public_key(secret: str) -> tuple[bytes, str | None]:
+    """A ``whpk_`` public key and the endpoint ID written after it, if any."""
+    rest = secret[len("whpk_") :]
+    encoded, separator, endpoint_id = rest.partition(":")
+    public_key: bytes | None = None
+    if _WHPK_BASE64.fullmatch(encoded) and len(encoded) % 4 == 0:
+        try:
+            public_key = from_base64(encoded)
+        except ValueError:
+            public_key = None
+    if public_key is None or len(public_key) != 32:
+        raise ValueError("A whpk_ public key must be the base64 of a 32-byte Ed25519 key")
+    return public_key, endpoint_id if separator else None
+
+
+def _standard_signatures_of(signature_header: str, version: str) -> list[str]:
+    """The signatures in a ``webhook-signature`` header with the given version, in order."""
+    out: list[str] = []
+    for entry in re.split(f"{JS_SPACE}+", signature_header):
+        name, comma, signature = entry.partition(",")
+        if comma and name == version and signature:
+            out.append(signature)
+    return out
+
+
+def _ed25519_verifies(public_key: bytes, signature: str, message: bytes) -> bool:
+    try:
+        from cryptography.exceptions import InvalidSignature
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+    except ImportError as error:  # pragma: no cover - the dev environment has it
+        raise ImportError(_CRYPTO_MISSING) from error
+
+    try:
+        signature_bytes = from_base64(signature)
+        if len(signature_bytes) != 64:
+            return False
+        Ed25519PublicKey.from_public_bytes(public_key).verify(signature_bytes, message)
+        return True
+    except (InvalidSignature, ValueError, TypeError):
+        return False
+
+
+def verify_standard_webhook_signature(
+    body: BodyInput,
+    headers: HeadersInput,
+    secret: str,
+    *,
+    endpoint_id: str | None = None,
+) -> bool:
+    """Standard Webhooks: ``webhook-signature`` lists signatures, separated by spaces.
+
+    The secret picks the scheme. A ``whsec_`` secret (or a bare base64 one)
+    checks the symmetric ``v1`` signatures, the HMAC-SHA256 of
+    ``id.timestamp.body``, keyed by the secret decoded from base64, or by its
+    UTF-8 bytes when it is not base64. A ``whpk_`` public key checks the
+    asymmetric ones: ``v2a``, Ed25519 over the SHA-256 of
+    ``endpoint_id.id.timestamp.body``, which needs the endpoint ID
+    (``endpoint_id``, or written after the key as ``whpk_<key>:<endpoint id>``;
+    without one ``v2a`` signatures are not checked), and the deprecated
+    ``v1a``, Ed25519 over ``id.timestamp.body``. Signatures of the other
+    scheme are ignored, and any applicable one matching is enough. No age limit
+    is applied to ``webhook-timestamp``.
+
+    Raises ``ValueError`` when the secret decodes to an empty key (``whsec_``)
+    or a ``whpk_`` key is not 32 bytes of base64.
     """
     _require_secret(secret, "verify_standard_webhook_signature")
-    key = decode_standard_webhook_secret(secret)
+    # Decoded first, so a secret with no key raises whatever the request carries.
+    asymmetric = _parse_standard_webhook_public_key(secret) if secret.startswith("whpk_") else None
+    key = None if asymmetric else decode_standard_webhook_secret(secret)
     message_id = _get_header(headers, "webhook-id")
     timestamp = _get_header(headers, "webhook-timestamp")
     signature_header = _get_header(headers, "webhook-signature")
     if not message_id or not timestamp or not signature_header:
         return False
     payload = _encode_text(f"{message_id}.{timestamp}.") + _body_bytes(body)
+
+    if asymmetric is not None:
+        public_key, key_endpoint_id = asymmetric
+        endpoint = endpoint_id if endpoint_id is not None else key_endpoint_id
+        valid = False
+        if endpoint:
+            digest = hashlib.sha256(_encode_text(f"{endpoint}.") + payload).digest()
+            for signature in _standard_signatures_of(signature_header, "v2a"):
+                if _ed25519_verifies(public_key, signature, digest):
+                    valid = True
+        for signature in _standard_signatures_of(signature_header, "v1a"):
+            if _ed25519_verifies(public_key, signature, payload):
+                valid = True
+        return valid
+
+    assert key is not None
     expected = _hmac_base64("sha256", key, payload)
     return any(
         _safe_equal(signature, expected)
@@ -1173,10 +1485,19 @@ def verify_signature(
 
     ``secret`` is the signing secret (the webhook id for PayPal);
     ``public_key`` the application's hex Ed25519 key for Discord. Twilio,
-    Square and HubSpot sign the URL, so they need ``url``; HubSpot also signs
-    ``method`` (default POST) and is the only provider whose signatures expire
-    (five minutes from ``now``, in milliseconds). ``fetch_certificate`` supplies
-    PayPal's certificate instead of downloading it.
+    Square and HubSpot sign the URL, so they need ``url`` (HubSpot v1 does
+    not); HubSpot also signs ``method`` (default POST), and its v3 is the only
+    signature that expires (five minutes from ``now``, in milliseconds).
+    ``fetch_certificate`` supplies PayPal's certificate instead of downloading it.
+
+    Read from the request beside the signature: Twilio's
+    ``x-twilio-webhooks-signature-settings`` (the algorithm), every
+    ``x-docusign-signature-<n>``, Adyen's ``hmacsignature`` and ``protocol``,
+    and HubSpot's ``x-hubspot-signature`` and ``x-hubspot-signature-version``
+    when there is no ``x-hubspot-signature-v3``. GitLab is checked as Standard
+    Webhooks when the secret is a ``whsec_`` signing token, and Standard
+    Webhooks as asymmetric when it is a ``whpk_`` public key
+    (``whpk_<key>:<endpoint id>`` for ``v2a`` signatures).
     """
 
     def header(name: str) -> str | None:
@@ -1194,7 +1515,13 @@ def verify_signature(
     if provider == "twilio":
         if not url:
             raise ValueError('verify_signature for provider "twilio" requires url')
-        return verify_twilio_signature(url, body, header("x-twilio-signature"), need_secret())
+        return verify_twilio_signature(
+            url,
+            body,
+            header("x-twilio-signature"),
+            need_secret(),
+            algorithm=twilio_signature_algorithm(header("x-twilio-webhooks-signature-settings")),
+        )
     if provider == "slack":
         return verify_slack_signature(body, headers, need_secret())
     if provider == "paddle":
@@ -1206,6 +1533,9 @@ def verify_signature(
     if provider == "vercel":
         return verify_vercel_signature(body, header("x-vercel-signature"), need_secret())
     if provider == "gitlab":
+        # A signing token (whsec_) signs with Standard Webhooks; a secret token is sent as it is.
+        if isinstance(secret, str) and secret.startswith("whsec_"):
+            return verify_standard_webhook_signature(body, headers, secret)
         return verify_gitlab_signature(body, header("x-gitlab-token"), need_secret())
     if provider == "typeform":
         return verify_typeform_signature(body, header("typeform-signature"), need_secret())
@@ -1243,16 +1573,25 @@ def verify_signature(
             url, body, header("x-square-hmacsha256-signature"), need_secret()
         )
     if provider == "hubspot":
-        if not url:
+        v3 = header("x-hubspot-signature-v3")
+        legacy = header("x-hubspot-signature")
+        version = header("x-hubspot-signature-version")
+        # v1 signs the body alone; v3 and v2 sign the URL too.
+        v1 = v3 is None and legacy is not None and js_trim(version or "").lower() in ("", "v1")
+        if not v1 and not url:
             raise ValueError('verify_signature for provider "hubspot" requires url')
-        return verify_hubspot_signature(
-            method or "POST",
-            url,
-            body,
-            header("x-hubspot-signature-v3"),
-            header("x-hubspot-request-timestamp"),
-            need_secret(),
-            now=now,
+        if v3 is not None or legacy is None:
+            return verify_hubspot_signature(
+                method or "POST",
+                url or "",
+                body,
+                v3,
+                header("x-hubspot-request-timestamp"),
+                need_secret(),
+                now=now,
+            )
+        return verify_hubspot_legacy_signature(
+            method or "POST", url or "", body, legacy, version, need_secret()
         )
     if provider == "mailgun":
         return verify_mailgun_signature(body, need_secret())
@@ -1265,9 +1604,11 @@ def verify_signature(
     if provider == "bitbucket":
         return verify_bitbucket_signature(body, header("x-hub-signature"), need_secret())
     if provider == "docusign":
-        return verify_docusign_signature(body, header("x-docusign-signature-1"), need_secret())
+        return verify_docusign_signature(body, _docusign_signature_headers(headers), need_secret())
     if provider == "adyen":
-        return verify_adyen_signature(body, need_secret())
+        return verify_adyen_signature(
+            body, need_secret(), header("hmacsignature"), header("protocol")
+        )
     if provider == "paypal":
         return verify_paypal_signature(
             body, headers, need_secret(), fetch_certificate=fetch_certificate

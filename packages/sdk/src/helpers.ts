@@ -447,7 +447,16 @@ function extractDiscordEvent(request: Pick<WebhookLike, "body">): string | null 
     return null;
   }
 
+  // A Webhook Event ({ version, application_id, type: 1, event }) names its
+  // event in event.type (APPLICATION_AUTHORIZED); its PING is type 0.
+  const webhookEvent = body.event;
+  if (webhookEvent && typeof webhookEvent === "object" && !Array.isArray(webhookEvent)) {
+    const name = getEventString((webhookEvent as Record<string, unknown>).type);
+    if (name) return name.toLowerCase();
+  }
+
   if (typeof body.type === "number") {
+    if (body.type === 0 && body.version !== undefined) return "ping";
     if (body.type === 1) return "ping";
     if (body.type === 2) return "interaction_create";
     if (body.type === 3) return "message_component";
@@ -518,6 +527,14 @@ const DETECTORS: readonly Detector[] = [
     event: (request) => getEventString(extractJsonField(request, "0.subscriptionType")),
   },
   {
+    // HubSpot's v1 and v2 signatures, on requests without a v3 one.
+    provider: "hubspot",
+    via: "header",
+    matchedOn: "x-hubspot-signature",
+    matches: (request) => getHeaderValue(request.headers, "x-hubspot-signature") !== undefined,
+    event: (request) => getEventString(extractJsonField(request, "0.subscriptionType")),
+  },
+  {
     // Mailgun has no signature header — the signature fields live in the body.
     // Detection is body-based on the presence of both signature.token and
     // signature.timestamp. extractJsonField never throws on non-JSON bodies.
@@ -528,6 +545,18 @@ const DETECTORS: readonly Detector[] = [
       extractJsonField(request, "signature.token") !== undefined &&
       extractJsonField(request, "signature.timestamp") !== undefined,
     event: (request) => getEventString(extractJsonField(request, "event-data.event")),
+  },
+  {
+    // Mailgun Routes forward and store posts as a form, with the signature
+    // fields at the top level.
+    provider: "mailgun",
+    via: "body",
+    matchedOn: "form.signature",
+    matches: (request) =>
+      getFormFieldValue(request, "signature") !== null &&
+      getFormFieldValue(request, "token") !== null &&
+      getFormFieldValue(request, "timestamp") !== null,
+    event: (request) => getFormFieldValue(request, "event"),
   },
   {
     provider: "adyen",
@@ -542,6 +571,15 @@ const DETECTORS: readonly Detector[] = [
       getEventString(
         extractJsonField(request, "notificationItems.0.NotificationRequestItem.eventCode")
       ),
+  },
+  {
+    // Adyen's webhooks other than standard notifications (Balance Platform,
+    // Management API) sign the raw body in the hmacsignature header.
+    provider: "adyen",
+    via: "header",
+    matchedOn: "hmacsignature",
+    matches: (request) => getHeaderValue(request.headers, "hmacsignature") !== undefined,
+    event: (request) => getEventString(extractJsonField(request, "type")),
   },
   {
     provider: "calendly",

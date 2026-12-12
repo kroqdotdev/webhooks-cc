@@ -3,7 +3,7 @@ title: "How to Test Shopify Webhooks"
 description: "Test Shopify webhook handlers with HMAC-SHA256 signed payloads for orders, products, and app events. Verify signatures locally without a Shopify admin account."
 section: guides
 order: 4
-lastUpdated: 2026-11-03
+lastUpdated: 2026-12-12
 schema: howto
 keywords:
   [
@@ -26,7 +26,7 @@ A test suite that sends signed Shopify webhook events to your local handler, cov
 ## Prerequisites
 
 - A [webhooks.cc account](https://webhooks.cc/login) and API key (generate one at [Account > API keys](https://webhooks.cc/account/api-keys))
-- Your Shopify webhook secret (from your app's partner dashboard, under **Webhooks > Signing secret**)
+- Your Shopify webhook secret: for an app's webhooks, the app's client secret (apps are managed in Shopify's Dev Dashboard); for a webhook made in the store admin under **Settings > Notifications > Webhooks**, the signing key shown on that page
 - Node.js 18 or later
 - A local webhook handler running on localhost (e.g., `http://localhost:3000/api/webhooks/shopify`)
 
@@ -200,7 +200,7 @@ Shopify also sends additional headers with every webhook delivery:
 | `x-shopify-hmac-sha256` | Base64-encoded HMAC-SHA256 of the body       | `XGh5N2tPJ3R5bXB...`               |
 | `x-shopify-topic`       | The event type                               | `orders/create`, `products/update` |
 | `x-shopify-shop-domain` | The shop that sent the webhook               | `your-store.myshopify.com`         |
-| `x-shopify-api-version` | The API version used to generate the payload | `2024-01`                          |
+| `x-shopify-api-version` | The API version used to generate the payload | `2026-10`                          |
 
 Your handler should:
 
@@ -212,6 +212,10 @@ Your handler should:
 ## Shopify-specific notes
 
 **Base64 encoding, not hex.** Most webhook providers (GitHub, Stripe, Linear) encode their HMAC signatures as hexadecimal strings. Shopify uses base64. If you copy verification code from a GitHub webhook handler, you will get mismatches because the encoding differs.
+
+**Delivery limits.** Shopify allows one second to connect and five seconds for the whole request. Without a successful answer it retries 8 times over 4 hours, and after 8 consecutive failures it deletes a subscription made through the Admin API. Answer quickly and do the work afterwards.
+
+**Rotating the client secret.** After you rotate an app's client secret, Shopify can take up to an hour to sign with the new one, so accept both secrets for that hour.
 
 **Payloads use snake_case field names.** Shopify sends all fields in snake_case (`line_items`, `created_at`, `financial_status`). If your handler maps these to camelCase internally, make sure the mapping happens after signature verification.
 

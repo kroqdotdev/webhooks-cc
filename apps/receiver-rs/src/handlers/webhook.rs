@@ -293,6 +293,9 @@ struct WebhookTarget {
     raw_query: Option<String>,
     /// The path after `/w/<slug>` as sent, still encoded, for a live relay.
     raw_rest: String,
+    /// The whole path as sent (`/w/<slug>...`), still encoded and with any
+    /// trailing slash, which URL-bound signatures cover.
+    raw_path: String,
 }
 
 #[derive(Debug, Deserialize, Clone)]
@@ -407,15 +410,14 @@ fn build_mock_response(mock: &MockResponse) -> Response {
         })
 }
 
-fn build_verification_request_url(
-    base: &str,
-    slug: &str,
-    req_path: &str,
-    raw_query: Option<&str>,
-) -> String {
-    let path_part = if req_path == "/" { "" } else { req_path };
-    let mut url = format!("{base}/w/{slug}{path_part}");
-    if let Some(query) = raw_query.filter(|query| !query.is_empty()) {
+/// The URL a sender signed, for the providers that sign it (Twilio, Square,
+/// HubSpot): the public base, then the path and query exactly as received.
+/// Percent-escapes stay as sent, the slug keeps its case and a trailing
+/// slash stays (`/w/{slug}/` is not `/w/{slug}`), because the provider signs
+/// the URL it was given character for character.
+fn build_verification_request_url(base: &str, raw_path: &str, raw_query: Option<&str>) -> String {
+    let mut url = format!("{}{raw_path}", base.trim_end_matches('/'));
+    if let Some(query) = raw_query {
         url.push('?');
         url.push_str(query);
     }
@@ -610,6 +612,7 @@ pub async fn handle_webhook(
             path,
             raw_query: uri.query().map(str::to_string),
             raw_rest: super::live::path_after_slug(uri.path()).to_string(),
+            raw_path: uri.path().to_string(),
         },
         headers,
         query,
@@ -636,6 +639,7 @@ pub async fn handle_webhook_no_path(
             path: String::new(),
             raw_query: uri.query().map(str::to_string),
             raw_rest: "/".to_string(),
+            raw_path: uri.path().to_string(),
         },
         headers,
         query,
@@ -666,6 +670,7 @@ async fn handle_webhook_inner(
     let path = target.path;
     let raw_query = target.raw_query;
     let raw_rest = target.raw_rest;
+    let raw_path = target.raw_path;
     let req_path = if path.is_empty() {
         "/".to_string()
     } else if path.starts_with('/') {
@@ -858,12 +863,12 @@ async fn handle_webhook_inner(
                             let verify_body = body.to_vec();
                             // HTTP method is needed by HubSpot (signs method + uri + body + ts).
                             let verify_method = method.as_str().to_string();
-                            // Construct full URL for Twilio verification (signs URL + params)
+                            // The URL as received, for the providers that sign it
+                            // (Twilio, Square, HubSpot).
                             let request_url = state.config.webhook_base_url.as_ref().map(|base| {
                                 build_verification_request_url(
                                     base,
-                                    &slug,
-                                    &req_path,
+                                    &raw_path,
                                     raw_query.as_deref(),
                                 )
                             });
@@ -1950,8 +1955,7 @@ mod tests {
     fn verification_url_preserves_raw_query_string() {
         let url = build_verification_request_url(
             "https://go.webhooks.cc",
-            "abc123",
-            "/twilio",
+            "/w/abc123/twilio",
             Some("Digits=1&Digits=2&Body=a%2Bb"),
         );
 
@@ -1962,8 +1966,65 @@ mod tests {
     }
 
     #[test]
-    fn verification_url_omits_root_path_and_empty_query() {
-        let url = build_verification_request_url("https://go.webhooks.cc", "abc123", "/", Some(""));
-        assert_eq!(url, "https://go.webhooks.cc/w/abc123");
+    fn verification_url_is_the_path_as_received() {
+        // No trailing slash, no query: nothing is added.
+        assert_eq!(
+            build_verification_request_url("https://go.webhooks.cc", "/w/abc123", None),
+            "https://go.webhooks.cc/w/abc123"
+        );
+        // A trailing slash is part of the URL the provider signed.
+        assert_eq!(
+            build_verification_request_url("https://go.webhooks.cc", "/w/abc123/", None),
+            "https://go.webhooks.cc/w/abc123/"
+        );
+        assert_eq!(
+            build_verification_request_url("https://go.webhooks.cc", "/w/abc123/hooks/", None),
+            "https://go.webhooks.cc/w/abc123/hooks/"
+        );
+        // Percent-escapes and the slug's case stay as sent.
+        assert_eq!(
+            build_verification_request_url(
+                "https://go.webhooks.cc/",
+                "/w/Abc123/hub%3Aspot/a%20b",
+                Some("next=%2Fdone")
+            ),
+            "https://go.webhooks.cc/w/Abc123/hub%3Aspot/a%20b?next=%2Fdone"
+        );
+        // A bare `?` was sent, so it was signed.
+        assert_eq!(
+            build_verification_request_url("https://go.webhooks.cc", "/w/abc123", Some("")),
+            "https://go.webhooks.cc/w/abc123?"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_handlers_see_the_raw_path_for_the_verification_url() {
+        use axum::body::Body;
+        use axum::http::Request;
+        use axum::routing::any;
+        use tower::ServiceExt;
+
+        // What handle_webhook and handle_webhook_no_path build the URL from.
+        async fn echo(OriginalUri(uri): OriginalUri) -> String {
+            build_verification_request_url("https://go.webhooks.cc", uri.path(), uri.query())
+        }
+        let app = capture_routes(any(echo), any(echo));
+        for uri in [
+            "/w/acme",
+            "/w/acme/",
+            "/w/acme/?a=1",
+            "/w/acme/hooks/a%20b/",
+            "/w/acme/hub%3Aspot?next=%2Fdone",
+        ] {
+            let response = app
+                .clone()
+                .oneshot(Request::post(uri).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            let body = axum::body::to_bytes(response.into_body(), 256)
+                .await
+                .unwrap();
+            assert_eq!(body, format!("https://go.webhooks.cc{uri}"), "{uri}");
+        }
     }
 }

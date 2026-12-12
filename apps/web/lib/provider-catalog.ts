@@ -67,7 +67,7 @@ const SECRET_PLACEHOLDERS: Record<TemplateProvider, string> = {
   stripe: "whsec_...",
   github: "your webhook secret",
   shopify: "your Shopify secret",
-  twilio: "your auth token",
+  twilio: "your auth token or SharedKey secret",
   slack: "your signing secret",
   paddle: "your webhook secret",
   linear: "your webhook secret",
@@ -75,9 +75,9 @@ const SECRET_PLACEHOLDERS: Record<TemplateProvider, string> = {
   clerk: "whsec_...",
   discord: "your application public key",
   vercel: "your webhook secret",
-  gitlab: "your secret token",
+  gitlab: "your secret token or whsec_ signing token",
   typeform: "your webhook secret",
-  "standard-webhooks": "whsec_...",
+  "standard-webhooks": "whsec_... or whpk_...",
   meta: "your app secret",
   lemonsqueezy: "your signing secret",
   "coinbase-commerce": "your shared webhook secret",
@@ -351,6 +351,7 @@ function formatAlgorithm(value: string | undefined): string {
   if (value === "rsa-sha256") return "RSA-SHA256";
   if (value === "jwt-es256") return "JWT ES256";
   if (value === "token") return "Token";
+  if (value === "token-or-hmac-sha256") return "Token or HMAC-SHA256";
   return value;
 }
 
@@ -359,7 +360,8 @@ export function getWebProviderCredentialLabel(provider: string | null | undefine
   if (provider === "paypal") return "Webhook ID";
   if (provider === "adyen") return "HMAC key";
   if (provider === "docusign") return "HMAC secret";
-  if (provider === "gitlab" || provider === "telegram") return "Secret token";
+  if (provider === "gitlab") return "Secret or signing token";
+  if (provider === "telegram") return "Secret token";
   if (provider === "generic-hmac") return "Shared secret";
   return "Signing secret";
 }

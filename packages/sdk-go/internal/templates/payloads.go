@@ -38,6 +38,7 @@ type payloadContext struct {
 	template string
 	event    string
 	nowSec   int64
+	nowMS    int64
 	nowISO   string
 	body     override
 }
@@ -65,13 +66,15 @@ func userAgent(value string) map[string]string { return map[string]string{"user-
 func buildPayload(c payloadContext) (built, error) {
 	switch c.provider {
 	case "stripe":
-		return c.json(stripePayload(c), userAgent("Stripe/1.0 (+https://stripe.com/docs/webhooks)"))
+		out, err := c.json(stripePayload(c), userAgent("Stripe/1.0 (+https://stripe.com/docs/webhooks)"))
+		out.contentType = contentJSONUTF8
+		return out, err
 	case "github":
-		return c.json(githubPayload(c), userAgent("GitHub-Hookshot/8f03f6d"))
+		return githubPayload(c)
 	case "shopify":
 		return c.json(shopifyPayload(c), map[string]string{
 			"x-shopify-shop-domain":  "demo-shop.myshopify.com",
-			"x-shopify-api-version":  "2025-10",
+			"x-shopify-api-version":  "2026-10",
 			"x-shopify-webhook-id":   randomUUID(),
 			"x-shopify-event-id":     randomUUID(),
 			"x-shopify-triggered-at": c.nowISO,
@@ -79,19 +82,26 @@ func buildPayload(c payloadContext) (built, error) {
 	case "meta":
 		return c.json(metaPayload(c), userAgent("facebookplatform/1.0 (+http://www.facebook.com/platform)"))
 	case "lemonsqueezy":
-		return c.json(lemonSqueezyPayload(c), userAgent("Lemon Squeezy Webhooks"))
+		return c.json(lemonSqueezyPayload(c), map[string]string{"user-agent": "Lemon Squeezy Webhooks", "x-event-name": c.event})
 	case "coinbase-commerce":
 		return c.json(coinbasePayload(c), userAgent("weipay-webhooks"))
 	case "razorpay":
-		return c.json(razorpayPayload(c), userAgent("Razorpay-Webhook/1.0"))
+		return c.json(razorpayPayload(c), map[string]string{
+			"user-agent":          "Razorpay-Webhook/1.0",
+			"x-razorpay-event-id": "evt_" + randomHex(14),
+		})
 	case "cal":
-		return c.json(calPayload(c), userAgent("Cal.com Webhook"))
+		return c.json(calPayload(c), map[string]string{"user-agent": "Cal.com Webhook", "x-cal-webhook-version": "2021-10-20"})
 	case "intercom":
 		return c.json(intercomPayload(c), userAgent("Intercom-Webhook/1.1"))
 	case "telegram":
 		return c.json(telegramPayload(c), nil)
 	case "square":
-		return c.json(squarePayload(c), userAgent("Square-Webhooks/1.0"))
+		return c.json(squarePayload(c), map[string]string{
+			"user-agent":                        "Square-Webhooks/1.0",
+			"square-environment":                "Sandbox",
+			"square-initial-delivery-timestamp": c.nowISO,
+		})
 	case "hubspot":
 		return c.json(hubspotPayload(c), userAgent("HubSpot-Webhooks/1.0"))
 	case "mailgun":
@@ -105,9 +115,18 @@ func buildPayload(c payloadContext) (built, error) {
 	case "workos":
 		return c.json(workosPayload(c), nil)
 	case "sentry":
-		return c.json(sentryPayload(c), userAgent("Sentry-Webhooks/1.0"))
+		return c.json(sentryPayload(c), map[string]string{
+			"user-agent":            "Sentry-Webhooks/1.0",
+			"sentry-hook-timestamp": strconv.FormatInt(c.nowSec, 10),
+			"request-id":            randomUUID(),
+		})
 	case "bitbucket":
-		return c.json(bitbucketPayload(c), userAgent("Bitbucket-Webhooks/1.0"))
+		return c.json(bitbucketPayload(c), map[string]string{
+			"user-agent":       "Bitbucket-Webhooks/2.0",
+			"x-hook-uuid":      randomUUID(),
+			"x-request-uuid":   randomUUID(),
+			"x-attempt-number": "1",
+		})
 	case "docusign":
 		return c.json(docusignPayload(c), userAgent("DocuSign Connect"))
 	case "adyen":
@@ -119,7 +138,7 @@ func buildPayload(c payloadContext) (built, error) {
 	case "paddle":
 		return c.json(paddlePayload(c), userAgent("Paddle/1.0"))
 	case "linear":
-		return c.json(linearPayload(c), userAgent("Linear/1.0"))
+		return linearRequest(c)
 	case "clerk":
 		return c.json(clerkPayload(c), userAgent("Svix-Webhooks/1.0"))
 	case "vercel":
@@ -129,7 +148,13 @@ func buildPayload(c payloadContext) (built, error) {
 		if c.template == "merge_request" {
 			event = "Merge Request Hook"
 		}
-		return c.json(gitlabPayload(c), map[string]string{"x-gitlab-event": event, "user-agent": "GitLab/1.0"})
+		return c.json(gitlabPayload(c), map[string]string{
+			"x-gitlab-event":        event,
+			"x-gitlab-instance":     "https://gitlab.com",
+			"x-gitlab-webhook-uuid": randomUUID(),
+			"x-gitlab-event-uuid":   randomUUID(),
+			"user-agent":            "GitLab/19.6.0",
+		})
 	case "typeform":
 		return c.json(typeformPayload(c), userAgent("Typeform Webhooks"))
 	case "twilio":
@@ -140,11 +165,14 @@ func buildPayload(c payloadContext) (built, error) {
 
 func stripePayload(c payloadContext) any {
 	paymentIntentID := randomToken("pi")
+	// Snapshot events carry the endpoint's API version. Since Basil
+	// (2025-03-31) an invoice has no paid flag: status says it is paid, and
+	// its subscription sits under parent.
 	envelope := func(object jsonx.Object) jsonx.Object {
 		return o(
 			"id", randomToken("evt"),
 			"object", "event",
-			"api_version", "2025-01-27.acacia",
+			"api_version", "2026-11-18.endive",
 			"created", c.nowSec,
 			"data", o("object", object),
 			"livemode", false,
@@ -153,6 +181,8 @@ func stripePayload(c payloadContext) any {
 			"type", c.event,
 		)
 	}
+	customerID := "cus_" + randomHex(14)
+	subscriptionID := "sub_" + randomHex(14)
 	switch c.template {
 	case "payment_intent.succeeded":
 		return envelope(o(
@@ -174,7 +204,7 @@ func stripePayload(c payloadContext) any {
 			"amount_total", 2000,
 			"amount_subtotal", 2000,
 			"currency", "usd",
-			"customer", "cus_"+randomHex(14),
+			"customer", customerID,
 			"payment_intent", paymentIntentID,
 			"status", "complete",
 			"success_url", "https://example.com/success",
@@ -186,18 +216,51 @@ func stripePayload(c payloadContext) any {
 			"id", "in_"+randomHex(14),
 			"object", "invoice",
 			"account_country", "US",
-			"account_name", "webhooks.cc demo",
+			"account_name", "Acme Inc.",
 			"amount_due", 2000,
 			"amount_paid", 2000,
 			"amount_remaining", 0,
 			"billing_reason", "subscription_cycle",
+			"collection_method", "charge_automatically",
 			"currency", "usd",
-			"customer", "cus_"+randomHex(14),
-			"paid", true,
+			"customer", customerID,
+			"number", "ACME-"+randomDigits(4),
+			"parent", o(
+				"type", "subscription_details",
+				"quote_details", nil,
+				"subscription_details", o("metadata", o(), "subscription", subscriptionID),
+			),
 			"status", "paid",
+			"status_transitions", o(
+				"finalized_at", c.nowSec,
+				"marked_uncollectible_at", nil,
+				"paid_at", c.nowSec,
+				"voided_at", nil,
+			),
+			"subtotal", 2000,
+			"total", 2000,
 			"hosted_invoice_url", "https://invoice.stripe.com/demo",
+			"period_start", c.nowSec-30*86400,
+			"period_end", c.nowSec,
 			"created", c.nowSec,
 		))
+	case "v1.billing.meter.error_report_triggered":
+		// A thin event (event destinations, payload format "Thin"): only a
+		// reference to the object that changed, which a handler fetches.
+		return o(
+			"id", "evt_test_"+randomHex(32),
+			"object", "v2.core.event",
+			"type", c.event,
+			"created", c.nowISO,
+			"livemode", false,
+			"related_object", o(
+				"id", "mtr_test_"+randomHex(24),
+				"type", "billing.meter",
+				"url", "/v1/billing/meters/mtr_test_acme",
+			),
+			"reason", nil,
+			"context", nil,
+		)
 	}
 	return nil
 }
@@ -217,9 +280,20 @@ func githubSender() jsonx.Object {
 	return o("login", "webhooks-cc-bot", "id", 987654, "type", "Bot")
 }
 
-func githubPayload(c payloadContext) any {
-	before, after := randomHex(40), randomHex(40)
+func githubPayload(c payloadContext) (built, error) {
 	repo := githubRepository()
+	repoID, _ := repo.Get("id")
+	hookID := randomNumber(9)
+	return c.json(githubSample(c, repo, hookID), map[string]string{
+		"user-agent":                             "GitHub-Hookshot/8f03f6d",
+		"x-github-hook-id":                       strconv.FormatInt(hookID, 10),
+		"x-github-hook-installation-target-type": "repository",
+		"x-github-hook-installation-target-id":   jsonx.String(repoID),
+	})
+}
+
+func githubSample(c payloadContext, repo jsonx.Object, hookID int64) any {
+	before, after := randomHex(40), randomHex(40)
 	fullName := "webhooks-cc/demo-repo"
 	commit := func() jsonx.Object {
 		return o(
@@ -284,10 +358,10 @@ func githubPayload(c payloadContext) any {
 	case "ping":
 		return o(
 			"zen", "Keep it logically awesome.",
-			"hook_id", randomNumber(7),
+			"hook_id", hookID,
 			"hook", o(
 				"type", "Repository",
-				"id", randomNumber(7),
+				"id", hookID,
 				"name", "web",
 				"active", true,
 				"events", list{"push", "pull_request"},
@@ -375,6 +449,9 @@ func shopifyPayload(c payloadContext) any {
 }
 
 func metaPayload(c payloadContext) any {
+	// WhatsApp names a user by a business-scoped user id (BSUID) in user_id
+	// and from_user_id; the phone number fields may be left out.
+	bsuid := "US." + randomDigits(20)
 	switch c.template {
 	case "whatsapp.messages":
 		return o(
@@ -389,9 +466,10 @@ func metaPayload(c payloadContext) any {
 							"display_phone_number", "15550100",
 							"phone_number_id", randomDigits(15),
 						),
-						"contacts", list{o("profile", o("name", "Ada"), "wa_id", "15551234567")},
+						"contacts", list{o("profile", o("name", "Ada"), "wa_id", "15551234567", "user_id", bsuid)},
 						"messages", list{o(
 							"from", "15551234567",
+							"from_user_id", bsuid,
 							"id", "wamid."+randomHex(20),
 							"timestamp", strconv.FormatInt(c.nowSec, 10),
 							"type", "text",
@@ -421,7 +499,15 @@ func metaPayload(c payloadContext) any {
 			"entry", list{o(
 				"id", randomDigits(15),
 				"time", c.nowSec,
-				"changes", list{o("field", "comments", "value", o("id", randomDigits(15), "text", "nice!"))},
+				"changes", list{o(
+					"field", "comments",
+					"value", o(
+						"from", o("id", randomDigits(17), "username", "acme_fan"),
+						"media", o("id", randomDigits(17), "media_product_type", "FEED"),
+						"id", randomDigits(17),
+						"text", "nice!",
+					),
+				)},
 			)},
 		)
 	}
@@ -429,110 +515,244 @@ func metaPayload(c payloadContext) any {
 }
 
 func lemonSqueezyPayload(c payloadContext) any {
+	// A JSON:API resource: attributes, then relationships and links that point
+	// back at the Lemon Squeezy API.
+	const apiBase = "https://api.lemonsqueezy.com/v1"
+	storeID := randomNumber(5)
+	resource := func(kind string, attributes jsonx.Object, related ...string) jsonx.Object {
+		id := randomDigits(6)
+		attrs := o("store_id", storeID)
+		for _, member := range attributes {
+			attrs.Set(member.Key, member.Value)
+		}
+		attrs.Set("test_mode", true)
+		relationships := jsonx.Object{}
+		for _, name := range related {
+			relationships.Set(name, o("links", o(
+				"related", apiBase+"/"+kind+"/"+id+"/"+name,
+				"self", apiBase+"/"+kind+"/"+id+"/relationships/"+name,
+			)))
+		}
+		return o(
+			"type", kind,
+			"id", id,
+			"attributes", attrs,
+			"relationships", relationships,
+			"links", o("self", apiBase+"/"+kind+"/"+id),
+		)
+	}
+	orderNumber := randomNumber(5)
 	var data jsonx.Object
 	switch c.template {
 	case "subscription_created":
-		data = o(
-			"type", "subscriptions",
-			"id", randomDigits(6),
-			"attributes", o(
-				"status", "active",
-				"product_name", "Pro Plan",
-				"variant_name", "Monthly",
-				"user_email", "customer@example.com",
-			),
-		)
+		data = resource("subscriptions", o(
+			"order_id", randomNumber(6),
+			"status", "active",
+			"product_name", "Pro Plan",
+			"variant_name", "Monthly",
+			"user_email", "customer@example.com",
+			"created_at", c.nowISO,
+			"updated_at", c.nowISO,
+		), "store", "customer", "order", "order-item", "product", "variant")
 	case "subscription_payment_success":
-		data = o(
-			"type", "subscription-invoices",
-			"id", randomDigits(6),
-			"attributes", o(
-				"status", "paid",
-				"total", 1999,
-				"currency", "USD",
-				"billing_reason", "renewal",
-			),
-		)
+		data = resource("subscription-invoices", o(
+			"subscription_id", randomNumber(6),
+			"status", "paid",
+			"total", 1999,
+			"currency", "USD",
+			"billing_reason", "renewal",
+			"created_at", c.nowISO,
+			"updated_at", c.nowISO,
+		), "store", "subscription", "customer")
 	default:
-		data = o(
-			"type", "orders",
-			"id", randomDigits(6),
-			"attributes", o(
-				"status", "paid",
-				"total", 1999,
-				"currency", "USD",
-				"user_email", "customer@example.com",
-				"product_name", "Pro Plan",
-			),
-		)
+		data = resource("orders", o(
+			"order_number", orderNumber,
+			"status", "paid",
+			"total", 1999,
+			"currency", "USD",
+			"user_email", "customer@example.com",
+			"product_name", "Pro Plan",
+			"created_at", c.nowISO,
+			"updated_at", c.nowISO,
+		), "store", "customer", "order-items", "subscriptions", "license-keys")
 	}
-	return o("meta", o("event_name", c.event, "custom_data", o()), "data", data)
+	return o(
+		"meta", o(
+			"test_mode", true,
+			"event_name", c.event,
+			"custom_data", o(),
+			"webhook_id", randomUUID(),
+		),
+		"data", data,
+	)
 }
 
 func coinbasePayload(c payloadContext) any {
-	return o("event", o(
-		"id", randomUUID(),
-		"type", c.event,
-		"api_version", "2018-03-22",
-		"created_at", c.nowISO,
-		"data", o(
-			"code", strings.ToUpper(randomHex(8)),
-			"name", "Order",
-			"description", "webhooks.cc test charge",
-			"pricing", o("local", o("amount", "19.99", "currency", "USD")),
-			"metadata", o(),
-			"timeline", list{o("time", c.nowISO, "status", "NEW")},
+	// The legacy Commerce (Charge API) envelope: delivery fields around an
+	// event whose data is the charge.
+	return o(
+		"id", randomNumber(6),
+		"scheduled_for", c.nowISO,
+		"attempt_number", 1,
+		"event", o(
+			"id", randomUUID(),
+			"resource", "event",
+			"type", c.event,
+			"api_version", "2018-03-22",
+			"created_at", c.nowISO,
+			"data", o(
+				"id", randomUUID(),
+				"resource", "charge",
+				"code", strings.ToUpper(randomHex(8)),
+				"name", "Order",
+				"description", "webhooks.cc test charge",
+				"hosted_url", "https://commerce.coinbase.com/charges/ACME",
+				"created_at", c.nowISO,
+				"expires_at", c.nowISO,
+				"pricing_type", "fixed_price",
+				"pricing", o("local", o("amount", "19.99", "currency", "USD")),
+				"metadata", o(),
+				"timeline", list{o("time", c.nowISO, "status", "NEW")},
+			),
 		),
-	))
+	)
 }
 
 func razorpayPayload(c payloadContext) any {
+	orderID := "order_" + randomHex(14)
+	failed := c.template == "payment.failed"
+	// ifFailed picks the failure value or the success one.
+	ifFailed := func(onFailure, onSuccess any) any {
+		if failed {
+			return onFailure
+		}
+		return onSuccess
+	}
+	paymentEntity := o(
+		"id", "pay_"+randomHex(14),
+		"entity", "payment",
+		"amount", 5000,
+		"currency", "INR",
+		"status", ifFailed("failed", "captured"),
+		"order_id", orderID,
+		"invoice_id", nil,
+		"international", false,
+		"method", "card",
+		"amount_refunded", 0,
+		"refund_status", nil,
+		"captured", !failed,
+		"description", "Acme order",
+		"email", "customer@example.com",
+		"contact", "+919876543210",
+		"notes", list{},
+		"fee", ifFailed(nil, 118),
+		"tax", ifFailed(nil, 18),
+		"error_code", ifFailed("BAD_REQUEST_ERROR", nil),
+		"error_description", ifFailed("Your payment could not be completed as the card was declined.", nil),
+		"error_source", ifFailed("customer", nil),
+		"error_step", ifFailed("payment_authorization", nil),
+		"error_reason", ifFailed("card_declined", nil),
+		"created_at", c.nowSec,
+	)
+	contains := list{"payment"}
+	payload := o("payment", o("entity", paymentEntity))
+	if c.template == "order.paid" {
+		contains = list{"payment", "order"}
+		payload.Set("order", o("entity", o(
+			"id", orderID,
+			"entity", "order",
+			"amount", 5000,
+			"amount_paid", 5000,
+			"amount_due", 0,
+			"currency", "INR",
+			"receipt", "receipt_"+randomDigits(4),
+			"offer_id", nil,
+			"status", "paid",
+			"attempts", 1,
+			"notes", list{},
+			"created_at", c.nowSec,
+		)))
+	}
 	return o(
 		"entity", "event",
 		"account_id", "acc_"+randomHex(14),
 		"event", c.event,
-		"contains", list{"payment"},
-		"payload", o("payment", o("entity", o(
-			"id", "pay_"+randomHex(14),
-			"entity", "payment",
-			"amount", 5000,
-			"currency", "INR",
-			"status", "captured",
-			"order_id", "order_"+randomHex(14),
-			"method", "card",
-			"email", "customer@example.com",
-		))),
+		"contains", contains,
+		"payload", payload,
 		"created_at", c.nowSec,
 	)
 }
 
 func calPayload(c payloadContext) any {
+	status := "ACCEPTED"
+	if c.template == "BOOKING_CANCELLED" {
+		status = "CANCELLED"
+	}
+	uid := randomHex(16)
 	return o(
 		"triggerEvent", c.event,
 		"createdAt", c.nowISO,
 		"payload", o(
+			"bookingId", randomNumber(6),
+			"eventTypeId", randomNumber(6),
 			"type", "30min",
 			"title", "30min between Ada and webhooks.cc",
 			"startTime", c.nowISO,
 			"endTime", c.nowISO,
 			"organizer", o("email", "ada@example.com", "name", "Ada", "timeZone", "UTC"),
 			"attendees", list{o("email", "guest@example.com", "name", "Guest", "timeZone", "UTC")},
-			"uid", randomHex(16),
+			"responses", o(
+				"name", o("label", "your_name", "value", "Guest"),
+				"email", o("label", "email_address", "value", "guest@example.com"),
+			),
+			"location", "integrations:daily",
+			"metadata", o(),
+			"status", status,
+			"uid", uid,
+			"iCalUID", uid+"@Cal.com",
 		),
 	)
 }
 
 func intercomPayload(c payloadContext) any {
+	// The notified object follows the topic: a conversation for conversation.*
+	// topics, a contact with role "user" for contact.user.* topics.
+	var item jsonx.Object
+	if strings.HasPrefix(c.event, "contact.") {
+		item = o(
+			"type", "contact",
+			"id", randomHex(24),
+			"workspace_id", randomHex(8),
+			"external_id", nil,
+			"role", "user",
+			"email", "ada@example.com",
+			"name", "Ada",
+			"created_at", c.nowSec,
+			"updated_at", c.nowSec,
+		)
+	} else {
+		item = o(
+			"type", "conversation",
+			"id", randomDigits(10),
+			"created_at", c.nowSec,
+			"updated_at", c.nowSec,
+			"state", "open",
+			"open", true,
+		)
+	}
 	return o(
 		"type", "notification_event",
-		"id", "notif_"+randomHex(12),
-		"topic", c.event,
 		"app_id", randomHex(8),
+		"data", o("type", "notification_event_data", "item", item),
+		"links", o(),
+		"id", "notif_"+randomUUID(),
+		"topic", c.event,
+		"delivery_status", "pending",
+		"delivery_attempts", 1,
+		"delivered_at", 0,
+		"first_sent_at", c.nowSec,
 		"created_at", c.nowSec,
-		"data", o(
-			"type", "notification_event_data",
-			"item", o("type", "conversation", "id", randomDigits(10), "created_at", c.nowSec),
-		),
+		"self", nil,
 	)
 }
 
@@ -620,58 +840,253 @@ func squarePayload(c payloadContext) any {
 }
 
 func hubspotPayload(c payloadContext) any {
-	// HubSpot delivers an array of subscription notifications.
-	return list{o(
+	// HubSpot delivers an array of subscription notifications. Creation events
+	// carry changeFlag "NEW"; property changes name the property and its value.
+	notification := o(
 		"eventId", randomNumber(9),
-		"subscriptionId", 1,
-		"portalId", 123,
+		"subscriptionId", randomNumber(6),
+		"portalId", randomNumber(8),
+		"appId", randomNumber(7),
 		"occurredAt", c.nowSec*1000,
 		"subscriptionType", c.event,
 		"attemptNumber", 0,
-		"objectId", 1,
-		"propertyName", nil,
-		"propertyValue", nil,
-	)}
+		"objectId", randomNumber(9),
+		"changeSource", "CRM",
+	)
+	if strings.HasSuffix(c.event, ".propertyChange") {
+		notification.Set("propertyName", "lifecyclestage")
+		notification.Set("propertyValue", "customer")
+	} else if strings.HasSuffix(c.event, ".creation") {
+		notification.Set("changeFlag", "NEW")
+	}
+	return list{notification}
 }
 
 func mailgunPayload(c payloadContext) any {
 	// The signature is a placeholder; Build signs timestamp + token and patches
 	// the body's signature object.
-	return o(
-		"signature", o("timestamp", strconv.FormatInt(c.nowSec, 10), "token", randomHex(50), "signature", ""),
-		"event-data", o(
-			"event", c.event,
-			"id", randomHex(22),
-			"timestamp", c.nowSec,
-			"recipient", "user@example.com",
-			"message", o("headers", o("message-id", randomHex(20)+"@example.com")),
+	const domain = "mg.example.com"
+	timestamp := strconv.FormatInt(c.nowSec, 10)
+	token := randomHex(50)
+	// event-data.timestamp is a float: seconds with a fraction.
+	fraction, _ := strconv.ParseFloat("0."+randomDigits(5)+"1", 64)
+	eventTimestamp := float64(c.nowSec) + fraction
+	messageID := randomHex(20) + "@" + domain
+	common := o(
+		"id", randomHex(22),
+		"timestamp", eventTimestamp,
+		"log-level", "info",
+		"event", c.event,
+		"recipient", "user@example.com",
+		"recipient-domain", "example.com",
+		"envelope", o(
+			"transport", "smtp",
+			"sender", "postmaster@"+domain,
+			"sending-ip", "192.0.2.10",
+			"targets", "user@example.com",
 		),
+		"flags", o(
+			"is-routed", false,
+			"is-authenticated", true,
+			"is-system-test", false,
+			"is-test-mode", false,
+		),
+		"message", o(
+			"headers", o(
+				"to", "user@example.com",
+				"message-id", messageID,
+				"from", "Acme <hello@"+domain+">",
+				"subject", "Your Acme order",
+			),
+			"attachments", list{},
+			"size", 2048,
+		),
+		"tags", list{"webhooks-cc-test"},
+		"user-variables", o(),
+		"campaigns", list{},
+	)
+	var eventData jsonx.Object
+	switch c.template {
+	case "failed":
+		eventData = with(common,
+			"log-level", "error",
+			"severity", "permanent",
+			"reason", "bounce",
+			"delivery-status", o(
+				"code", 550,
+				"message", "5.1.1 The email account that you tried to reach does not exist.",
+				"description", "",
+				"attempt-no", 1,
+			),
+		)
+	case "opened":
+		eventData = with(common,
+			"ip", "192.0.2.44",
+			"geolocation", o("country", "US", "region", "CA", "city", "San Francisco"),
+			"client-info", o(
+				"client-type", "browser",
+				"client-os", "OS X",
+				"device-type", "desktop",
+				"client-name", "Chrome",
+				"user-agent", "Mozilla/5.0",
+			),
+		)
+	default:
+		eventData = with(common, "delivery-status", o(
+			"tls", true,
+			"mx-host", "mx.example.com",
+			"code", 250,
+			"description", "",
+			"attempt-no", 1,
+			"message", "OK",
+			"certificate-verified", true,
+		))
+	}
+	return o(
+		"signature", o("timestamp", timestamp, "token", token, "signature", ""),
+		"event-data", eventData,
 	)
 }
 
 func calendlyPayload(c payloadContext) any {
-	return o(
-		"event", c.event,
-		"created_at", c.nowISO,
-		"payload", o(
+	const api = "https://api.calendly.com"
+	eventURI := api + "/scheduled_events/" + randomUUID()
+	tracking := o(
+		"utm_campaign", nil,
+		"utm_source", nil,
+		"utm_medium", nil,
+		"utm_content", nil,
+		"utm_term", nil,
+		"salesforce_uuid", nil,
+	)
+	questionsAndAnswers := list{o(
+		"question", "What would you like to discuss?",
+		"answer", "Webhook testing",
+		"position", 0,
+	)}
+	invitee := func(canceled bool) jsonx.Object {
+		inviteeID := randomUUID()
+		status := "active"
+		if canceled {
+			status = "canceled"
+		}
+		out := o(
+			"uri", eventURI+"/invitees/"+inviteeID,
 			"email", "ada@example.com",
 			"name", "Ada",
+			"first_name", nil,
+			"last_name", nil,
+			"status", status,
+			"timezone", "Europe/Copenhagen",
+			"event", eventURI,
+			"created_at", c.nowISO,
+			"updated_at", c.nowISO,
+			"cancel_url", "https://calendly.com/cancellations/"+inviteeID,
+			"reschedule_url", "https://calendly.com/reschedulings/"+inviteeID,
+			"rescheduled", false,
+			"old_invitee", nil,
+			"new_invitee", nil,
+			"questions_and_answers", questionsAndAnswers,
+			"tracking", tracking,
+			"text_reminder_number", nil,
 			"scheduled_event", o(
+				"uri", eventURI,
+				"name", "30 Minute Meeting",
+				"status", status,
 				"start_time", c.nowISO,
 				"end_time", c.nowISO,
-				"name", "30 Minute Meeting",
 			),
-		),
+		)
+		if canceled {
+			out.Set("cancellation", o(
+				"canceled_by", "Ada",
+				"reason", "Something came up",
+				"canceler_type", "invitee",
+				"created_at", c.nowISO,
+			))
+		}
+		return out
+	}
+	var payload jsonx.Object
+	switch c.template {
+	case "invitee.canceled":
+		payload = invitee(true)
+	case "routing_form_submission.created":
+		payload = o(
+			"uri", api+"/routing_form_submissions/"+randomUUID(),
+			"routing_form", api+"/routing_forms/"+randomUUID(),
+			"submitter", eventURI+"/invitees/"+randomUUID(),
+			"submitter_type", "Invitee",
+			"questions_and_answers", list{o(
+				"question_uuid", randomUUID(),
+				"question", "What is your team size?",
+				"answer", "11-50",
+			)},
+			"tracking", tracking,
+			"result", o("type", "event_type", "value", api+"/event_types/"+randomUUID()),
+			"created_at", c.nowISO,
+			"updated_at", c.nowISO,
+		)
+	default:
+		payload = invitee(false)
+	}
+	return o(
+		"created_at", c.nowISO,
+		"created_by", api+"/users/"+strings.ToUpper(randomHex(16)),
+		"event", c.event,
+		"payload", payload,
 	)
 }
 
 func muxPayload(c payloadContext) any {
+	// object names what the event is about and data is that object, so
+	// data.id equals object.id. Upload events carry the direct upload.
+	isUpload := c.template == "video.upload.asset_created"
+	objectID := randomHex(20)
+	assetID := randomHex(20)
+	objectType := "asset"
+	var data jsonx.Object
+	if isUpload {
+		objectType = "upload"
+		data = o(
+			"id", objectID,
+			"status", "asset_created",
+			"asset_id", assetID,
+			"timeout", 3600,
+			"cors_origin", "*",
+			"new_asset_settings", o("playback_policies", list{"public"}),
+		)
+	} else {
+		status := "preparing"
+		if c.template == "video.asset.ready" {
+			status = "ready"
+		}
+		data = o(
+			"id", objectID,
+			"status", status,
+			"playback_ids", list{o("id", randomHex(20), "policy", "public")},
+			"mp4_support", "none",
+			"master_access", "none",
+			"encoding_tier", "smart",
+			"created_at", strconv.FormatInt(c.nowSec, 10),
+		)
+		if status == "ready" {
+			data.Set("duration", 23.84)
+			data.Set("aspect_ratio", "16:9")
+			data.Set("max_stored_frame_rate", 29.97)
+		}
+	}
 	return o(
 		"type", c.event,
-		"object", o("type", "asset", "id", randomHex(20)),
+		"object", o("type", objectType, "id", objectID),
 		"id", randomUUID(),
+		"environment", o("name", "Production", "id", randomHex(6)),
+		"data", data,
 		"created_at", c.nowISO,
-		"data", o("status", "preparing", "id", randomHex(20)),
+		"attempts", list{},
+		"accessor_source", nil,
+		"accessor", nil,
+		"request_id", nil,
 	)
 }
 
@@ -735,9 +1150,11 @@ func workosPayload(c payloadContext) any {
 			"email", "todd@example.com",
 			"first_name", "Todd",
 			"last_name", "Rundgren",
+			"name", "Todd Rundgren",
 			"email_verified", false,
 			"profile_picture_url", nil,
 			"last_sign_in_at", nil,
+			"locale", "en-US",
 			"external_id", nil,
 			"metadata", o(),
 			"created_at", c.nowISO,
@@ -752,6 +1169,7 @@ func workosPayload(c payloadContext) any {
 			"email", "lela.block@example.com",
 			"first_name", "Lela",
 			"last_name", "Block",
+			"name", "Lela Block",
 			"state", "active",
 			"created_at", c.nowISO,
 			"updated_at", c.nowISO,
@@ -806,71 +1224,139 @@ func workosPayload(c payloadContext) any {
 				"created_at", c.nowISO,
 				"updated_at", c.nowISO,
 			)},
+			"metadata", o(),
+			"stripe_customer_id", nil,
 			"created_at", c.nowISO,
 			"updated_at", c.nowISO,
 		)
+	}
+	// Events from AuthKit (users and sessions) name the client in context.
+	context := o()
+	if strings.HasPrefix(c.event, "user.") || strings.HasPrefix(c.event, "session.") {
+		context = o("client_id", "client_"+ulid())
 	}
 	return o(
 		"event", c.event,
 		"id", "event_"+ulid(),
 		"data", data,
 		"created_at", c.nowISO,
-		"context", o(),
+		"context", context,
 	)
 }
 
 func sentryPayload(c payloadContext) any {
 	// The body's resource (issue or error) and action must agree with the
 	// sentry-hook-resource header and the selected template.
-	issueData := o("issue", o(
-		"id", randomDigits(10),
-		"title", "TypeError: undefined is not a function",
-		"culprit", "app/main",
-		"level", "error",
-	))
+	const org = "acme"
+	projectID := randomDigits(7)
+	project := o("id", projectID, "name", "acme-web", "slug", "acme-web")
+	issueID := randomDigits(10)
+	const apiBase = "https://sentry.io/api/0"
+	issueURL := apiBase + "/organizations/" + org + "/issues/" + issueID + "/"
+	issueWebURL := "https://" + org + ".sentry.io/issues/" + issueID + "/"
+	issueData := func(status string) jsonx.Object {
+		return o("issue", o(
+			"id", issueID,
+			"shortId", "ACME-WEB-1A",
+			"title", "TypeError: undefined is not a function",
+			"culprit", "app/main",
+			"level", "error",
+			"status", status,
+			"url", issueURL,
+			"web_url", issueWebURL,
+			"project_url", "https://"+org+".sentry.io/issues/?project="+projectID,
+			"project", project,
+			"firstSeen", c.nowISO,
+			"lastSeen", c.nowISO,
+		))
+	}
+	eventID := randomHex(32)
+	sentryApp := o("type", "application", "id", "sentry", "name", "Sentry")
 	switch c.template {
 	case "issue.resolved":
 		return o(
 			"action", "resolved",
 			"installation", o("uuid", randomUUID()),
-			"data", issueData,
+			"data", issueData("resolved"),
 			"actor", o("type", "user", "id", randomDigits(7), "name", "webhooks-cc-bot"),
 		)
 	case "error.created":
+		projectNumber, _ := strconv.ParseInt(projectID, 10, 64)
 		return o(
 			"action", "created",
 			"installation", o("uuid", randomUUID()),
 			"data", o("error", o(
-				"event_id", randomHex(32),
+				"event_id", eventID,
+				"issue_id", issueID,
+				"project", projectNumber,
 				"title", "TypeError: undefined is not a function",
 				"level", "error",
 				"culprit", "app/main",
+				"url", apiBase+"/projects/"+org+"/acme-web/events/"+eventID+"/",
+				"web_url", issueWebURL+"events/"+eventID+"/",
+				"issue_url", apiBase+"/issues/"+issueID+"/",
+				"datetime", c.nowISO,
 			)),
-			"actor", o("type", "application", "id", "sentry"),
+			"actor", sentryApp,
 		)
 	}
 	return o(
 		"action", "created",
 		"installation", o("uuid", randomUUID()),
-		"data", issueData,
-		"actor", o("type", "application", "id", "sentry"),
+		"data", issueData("unresolved"),
+		"actor", sentryApp,
 	)
 }
 
 func bitbucketPayload(c payloadContext) any {
 	// repo:push and pullrequest:* events have different shapes; emit the one
 	// the template names so PR consumers get a pullrequest object.
-	repository := o("name", "demo-repo", "full_name", "webhooks-cc/demo-repo")
-	actor := o("display_name", "webhooks-cc-bot")
+	const fullName = "webhooks-cc/demo-repo"
+	const web = "https://bitbucket.org/" + fullName
+	const api = "https://api.bitbucket.org/2.0/repositories/" + fullName
+	braced := func() string { return "{" + randomUUID() + "}" }
+	href := func(url string) jsonx.Object { return o("href", url) }
+	repository := o(
+		"type", "repository",
+		"name", "demo-repo",
+		"full_name", fullName,
+		"uuid", braced(),
+		"is_private", true,
+		"links", o("html", href(web), "self", href(api)),
+	)
+	actor := o(
+		"type", "user",
+		"display_name", "webhooks-cc-bot",
+		"uuid", braced(),
+		"account_id", randomHex(24),
+		"nickname", "webhooks-cc-bot",
+		"links", o("html", href("https://bitbucket.org/%7Bwebhooks-cc-bot%7D/")),
+	)
+	commit := func(hash, message string) jsonx.Object {
+		return o(
+			"type", "commit",
+			"hash", hash,
+			"message", message,
+			"date", c.nowISO,
+			"author", o("type", "author", "raw", "webhooks-cc-bot <bot@webhooks.cc>", "user", actor),
+			"links", o("html", href(web+"/commits/"+hash), "self", href(api+"/commit/"+hash)),
+		)
+	}
+	oldHash := randomHex(40)
+	newHash := randomHex(40)
+	newCommit := commit(newHash, "Update webhook integration tests\n")
 	pullRequest := func(state string) jsonx.Object {
 		return o(
 			"pullrequest", o(
+				"type", "pullrequest",
 				"id", randomNumber(4),
 				"title", "Add tier-2 webhook providers",
 				"state", state,
 				"source", o("branch", o("name", "feature/tier-2")),
 				"destination", o("branch", o("name", "main")),
 				"author", actor,
+				"created_on", c.nowISO,
+				"updated_on", c.nowISO,
 			),
 			"repository", repository,
 			"actor", actor,
@@ -883,32 +1369,78 @@ func bitbucketPayload(c payloadContext) any {
 		return pullRequest("MERGED")
 	}
 	return o(
-		"push", o("changes", list{o("new", o("name", "main", "type", "branch"))}),
+		"push", o("changes", list{o(
+			"new", o(
+				"type", "branch",
+				"name", "main",
+				"target", newCommit,
+				"links", o("html", href(web+"/branch/main")),
+			),
+			"old", o(
+				"type", "branch",
+				"name", "main",
+				"target", commit(oldHash, "Add webhook retries\n"),
+				"links", o("html", href(web+"/branch/main")),
+			),
+			"links", o(
+				"html", href(web+"/branches/compare/"+newHash+".."+oldHash),
+				"diff", href(api+"/diff/"+newHash+".."+oldHash),
+				"commits", href(api+"/commits?include="+newHash+"&exclude="+oldHash),
+			),
+			"created", false,
+			"closed", false,
+			"forced", false,
+			"truncated", false,
+			"commits", list{newCommit},
+		)}),
 		"repository", repository,
 		"actor", actor,
 	)
 }
 
 func docusignPayload(c payloadContext) any {
-	status := "completed"
-	if c.template == "envelope-declined" {
-		status = "declined"
+	// Connect JSON (SIM): the envelope's state is in data.envelopeSummary.
+	status := map[string]string{
+		"envelope-completed":  "completed",
+		"envelope-declined":   "declined",
+		"recipient-completed": "sent",
+	}[c.template]
+	if status == "" {
+		status = "completed"
 	}
-	data := o(
-		"accountId", randomDigits(8),
-		"envelopeId", randomUUID(),
-		"status", status,
-		"statusChangedDateTime", c.nowISO,
-	)
+	accountID := randomUUID()
+	userID := randomUUID()
+	envelopeID := randomUUID()
+	data := o("accountId", accountID, "userId", userID, "envelopeId", envelopeID)
 	if c.template == "recipient-completed" {
 		data.Set("recipientId", "1")
 	}
+	summary := o(
+		"status", status,
+		"emailSubject", "Please sign: Acme service agreement",
+		"envelopeId", envelopeID,
+		"sender", o(
+			"userName", "Acme Sales",
+			"userId", userID,
+			"accountId", accountID,
+			"email", "sales@example.com",
+		),
+		"sentDateTime", c.nowISO,
+		"statusChangedDateTime", c.nowISO,
+	)
+	switch status {
+	case "completed":
+		summary.Set("completedDateTime", c.nowISO)
+	case "declined":
+		summary.Set("declinedDateTime", c.nowISO)
+	}
+	data.Set("envelopeSummary", summary)
 	return o(
 		"event", c.event,
 		"apiVersion", "v2.1",
-		"uri", "/restapi/v2.1/accounts/"+randomDigits(8)+"/envelopes/"+randomUUID(),
+		"uri", "/restapi/v2.1/accounts/"+accountID+"/envelopes/"+envelopeID,
 		"retryCount", 0,
-		"configurationId", randomUUID(),
+		"configurationId", randomNumber(8),
 		"generatedDateTime", c.nowISO,
 		"data", data,
 	)
@@ -946,23 +1478,81 @@ func paypalPayload(c payloadContext) any {
 	if resourceType == "" {
 		resourceType = "resource"
 	}
-	status := "APPROVED"
-	if strings.HasSuffix(c.event, "COMPLETED") {
-		status = "COMPLETED"
+	const api = "https://api.sandbox.paypal.com"
+	upperHex := func(n int) string { return strings.ToUpper(randomHex(n)) }
+	link := func(href, rel, method string) jsonx.Object { return o("href", href, "rel", rel, "method", method) }
+	eventID := "WH-" + upperHex(8) + "-" + upperHex(16)
+	orderID := upperHex(17)
+	payerName := o("given_name", "Ada", "surname", "Lovelace")
+	payer := o(
+		"name", payerName,
+		"email_address", "ada@example.com",
+		"payer_id", upperHex(13),
+	)
+	captureID := upperHex(17)
+	capture := o(
+		"id", captureID,
+		"amount", o("currency_code", "USD", "value", "10.00"),
+		"final_capture", true,
+		"status", "COMPLETED",
+		"supplementary_data", o("related_ids", o("order_id", orderID)),
+		"create_time", c.nowISO,
+		"update_time", c.nowISO,
+		"links", list{
+			link(api+"/v2/payments/captures/"+captureID, "self", "GET"),
+			link(api+"/v2/payments/captures/"+captureID+"/refund", "refund", "POST"),
+			link(api+"/v2/checkout/orders/"+orderID, "up", "GET"),
+		},
+	)
+	var resource jsonx.Object
+	switch c.template {
+	case "CHECKOUT.ORDER.APPROVED":
+		resource = o(
+			"id", orderID,
+			"intent", "CAPTURE",
+			"status", "APPROVED",
+			"purchase_units", list{o(
+				"reference_id", "default",
+				"amount", o("currency_code", "USD", "value", "10.00"),
+			)},
+			"payer", payer,
+			"create_time", c.nowISO,
+			"links", list{
+				link(api+"/v2/checkout/orders/"+orderID, "self", "GET"),
+				link(api+"/v2/checkout/orders/"+orderID+"/capture", "capture", "POST"),
+			},
+		)
+	case "BILLING.SUBSCRIPTION.CREATED":
+		id := "I-" + upperHex(12)
+		resource = o(
+			"id", id,
+			"plan_id", "P-"+upperHex(24),
+			"status", "APPROVAL_PENDING",
+			"start_time", c.nowISO,
+			"quantity", "1",
+			"subscriber", o("name", payerName, "email_address", "ada@example.com"),
+			"create_time", c.nowISO,
+			"links", list{
+				link("https://www.sandbox.paypal.com/webapps/billing/subscriptions?ba_token=BA-"+upperHex(17), "approve", "GET"),
+				link(api+"/v1/billing/subscriptions/"+id, "self", "GET"),
+			},
+		)
+	default:
+		resource = capture
 	}
 	return o(
-		"id", "WH-"+strings.ToUpper(randomHex(8)),
+		"id", eventID,
 		"event_version", "1.0",
 		"create_time", c.nowISO,
 		"resource_type", resourceType,
+		"resource_version", "2.0",
 		"event_type", c.event,
 		"summary", "Mock PayPal "+c.event+" event",
-		"resource", o(
-			"id", strings.ToUpper(randomHex(16)),
-			"status", status,
-			"amount", o("currency_code", "USD", "value", "10.00"),
-		),
-		"links", list{},
+		"resource", resource,
+		"links", list{
+			link(api+"/v1/notifications/webhooks-events/"+eventID, "self", "GET"),
+			link(api+"/v1/notifications/webhooks-events/"+eventID+"/resend", "resend", "POST"),
+		},
 	)
 }
 
@@ -1004,11 +1594,13 @@ func slackPayload(c payloadContext) (built, error) {
 		), headers)
 	}
 	ts := strconv.FormatInt(c.nowSec, 10) + ".000100"
+	teamID := "T" + strings.ToUpper(randomHex(8))
 	return c.json(o(
 		"token", randomHex(24),
-		"team_id", "T"+strings.ToUpper(randomHex(8)),
+		"team_id", teamID,
+		"context_team_id", teamID,
+		"context_enterprise_id", nil,
 		"api_app_id", "A"+strings.ToUpper(randomHex(8)),
-		"type", "event_callback",
 		"event", o(
 			"type", "app_mention",
 			"user", "U"+strings.ToUpper(randomHex(8)),
@@ -1017,71 +1609,135 @@ func slackPayload(c payloadContext) (built, error) {
 			"channel", "C"+strings.ToUpper(randomHex(8)),
 			"event_ts", ts,
 		),
-		"event_id", "Ev"+randomHex(12),
+		"type", "event_callback",
+		"event_id", "Ev"+strings.ToUpper(randomHex(12)),
 		"event_time", c.nowSec,
-		"authed_users", list{"U" + strings.ToUpper(randomHex(8))},
+		// Slack replaced authed_users with authorizations: the installation
+		// the event is delivered for.
+		"authorizations", list{o(
+			"enterprise_id", nil,
+			"team_id", teamID,
+			"user_id", "U"+strings.ToUpper(randomHex(8)),
+			"is_bot", true,
+			"is_enterprise_install", false,
+		)},
+		"is_ext_shared_channel", false,
+		"event_context", "4-"+randomHex(48),
 	), headers)
 }
 
 func paddlePayload(c payloadContext) any {
 	event := func(kind string, data jsonx.Object) jsonx.Object {
 		return o(
-			"event_id", randomUUID(),
+			"event_id", "evt_"+randomHex(26),
 			"event_type", kind,
 			"occurred_at", c.nowISO,
-			"notification_id", randomUUID(),
+			"notification_id", "ntf_"+randomHex(26),
 			"data", data,
 		)
 	}
 	switch c.template {
 	case "transaction.completed":
+		productID := "pro_" + randomHex(26)
+		priceID := "pri_" + randomHex(26)
+		// Paddle has no top-level total: amounts are strings in the lowest unit
+		// of the currency, under details.totals.
 		return event("transaction.completed", o(
-			"id", "txn_"+randomHex(12),
+			"id", "txn_"+randomHex(26),
 			"status", "completed",
-			"customer_id", "ctm_"+randomHex(12),
+			"customer_id", "ctm_"+randomHex(26),
+			"subscription_id", nil,
+			"origin", "web",
+			"collection_mode", "automatic",
 			"currency_code", "USD",
-			"total", "49.00",
+			"items", list{o(
+				"price", o(
+					"id", priceID,
+					"product_id", productID,
+					"description", "Acme Pro, monthly",
+					"unit_price", o("amount", "4900", "currency_code", "USD"),
+					"billing_cycle", o("interval", "month", "frequency", 1),
+					"status", "active",
+				),
+				"quantity", 1,
+			)},
+			"details", o("totals", o(
+				"subtotal", "4900",
+				"tax", "0",
+				"total", "4900",
+				"grand_total", "4900",
+				"fee", "295",
+				"earnings", "4605",
+				"currency_code", "USD",
+			)),
+			"created_at", c.nowISO,
+			"updated_at", c.nowISO,
+			"billed_at", c.nowISO,
 		))
 	case "subscription.created":
 		return event("subscription.created", o(
-			"id", "sub_"+randomHex(12),
+			"id", "sub_"+randomHex(26),
 			"status", "active",
-			"customer_id", "ctm_"+randomHex(12),
+			"customer_id", "ctm_"+randomHex(26),
+			"currency_code", "USD",
 			"next_billed_at", c.nowISO,
 		))
 	case "subscription.updated":
 		return event("subscription.updated", o(
-			"id", "sub_"+randomHex(12),
+			"id", "sub_"+randomHex(26),
 			"status", "past_due",
-			"customer_id", "ctm_"+randomHex(12),
+			"customer_id", "ctm_"+randomHex(26),
+			"currency_code", "USD",
 			"next_billed_at", c.nowISO,
 		))
 	}
 	return nil
 }
 
-func linearPayload(c payloadContext) any {
+func linearRequest(c payloadContext) (built, error) {
+	nowMS := c.nowMS
+	event := "Issue"
+	if strings.HasPrefix(c.template, "comment.") {
+		event = "Comment"
+	}
+	b, err := c.json(linearPayload(c, nowMS), map[string]string{
+		"user-agent":       "Linear-Webhook",
+		"linear-delivery":  randomUUID(),
+		"linear-event":     event,
+		"linear-timestamp": strconv.FormatInt(nowMS, 10),
+	})
+	b.contentType = contentJSONUTF8
+	return b, err
+}
+
+func linearPayload(c payloadContext, nowMS int64) any {
+	// Linear's envelope: who acted, when, the entity's URL and the webhook
+	// that delivered it. webhookTimestamp is Unix milliseconds, a number.
 	issueID := randomUUID()
-	issueURL := "https://linear.app/webhooks-cc/issue/ENG-42/" + issueID
+	const issueURL = "https://linear.app/acme/issue/ENG-42/investigate-webhook-retry-regression"
+	envelope := func(kind, action, url string, pairs ...any) jsonx.Object {
+		return append(o(
+			"action", action,
+			"actor", o("id", randomUUID(), "name", "Ada Lovelace", "type", "user"),
+			"createdAt", c.nowISO,
+			"type", kind,
+			"url", url,
+			"organizationId", randomUUID(),
+			"webhookTimestamp", nowMS,
+			"webhookId", randomUUID(),
+		), o(pairs...)...)
+	}
 	switch c.template {
 	case "issue.create":
-		return o(
-			"action", "create",
-			"type", "Issue",
-			"webhookTimestamp", c.nowISO,
-			"data", o(
-				"id", issueID,
-				"identifier", "ENG-42",
-				"title", "Investigate webhook retry regression",
-				"description", "Created from the webhooks.cc Linear template",
-				"url", issueURL,
-			),
-		)
+		return envelope("Issue", "create", issueURL, "data", o(
+			"id", issueID,
+			"identifier", "ENG-42",
+			"title", "Investigate webhook retry regression",
+			"description", "Created from the webhooks.cc Linear template",
+			"url", issueURL,
+		))
 	case "issue.update":
-		return o(
-			"action", "update",
-			"type", "Issue",
-			"webhookTimestamp", c.nowISO,
+		return envelope("Issue", "update", issueURL,
 			"data", o(
 				"id", issueID,
 				"identifier", "ENG-42",
@@ -1089,23 +1745,20 @@ func linearPayload(c payloadContext) any {
 				"state", o("name", "In Progress"),
 				"url", issueURL,
 			),
+			// The previous values of the fields that changed.
+			"updatedFrom", o("updatedAt", c.nowISO, "stateId", randomUUID()),
 		)
 	case "comment.create":
-		return o(
-			"action", "create",
-			"type", "Comment",
-			"webhookTimestamp", c.nowISO,
-			"data", o(
-				"id", randomUUID(),
-				"body", "Looks good from the webhook sandbox.",
-				"issue", o(
-					"id", issueID,
-					"identifier", "ENG-42",
-					"title", "Investigate webhook retry regression",
-				),
-				"user", o("id", randomUUID(), "name", "webhooks.cc bot"),
+		return envelope("Comment", "create", issueURL+"#comment-"+randomHex(8), "data", o(
+			"id", randomUUID(),
+			"body", "Looks good from the webhook sandbox.",
+			"issue", o(
+				"id", issueID,
+				"identifier", "ENG-42",
+				"title", "Investigate webhook retry regression",
 			),
-		)
+			"user", o("id", randomUUID(), "name", "webhooks.cc bot"),
+		))
 	}
 	return nil
 }
@@ -1113,23 +1766,38 @@ func linearPayload(c payloadContext) any {
 func clerkPayload(c payloadContext) any {
 	userID := "user_" + randomHex(24)
 	nowMS := c.nowSec * 1000
+	// Every Clerk event names the instance and, when a request caused it, the
+	// client's address and user agent.
+	event := func(kind string, data jsonx.Object) jsonx.Object {
+		return o(
+			"data", data,
+			"event_attributes", o("http_request", o(
+				"client_ip", "192.0.2.1",
+				"user_agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+			)),
+			"instance_id", "ins_"+randomHex(24),
+			"object", "event",
+			"timestamp", nowMS,
+			"type", kind,
+		)
+	}
+	emailID := "idn_" + randomHex(24)
 	user := func(lastName string) jsonx.Object {
 		return o(
 			"id", userID,
 			"object", "user",
 			"email_addresses", list{o(
-				"id", "idn_"+randomHex(24),
+				"id", emailID,
+				"object", "email_address",
 				"email_address", "user@example.com",
 				"verification", o("status", "verified", "strategy", "email_code"),
 			)},
+			"primary_email_address_id", emailID,
 			"first_name", "Jane",
 			"last_name", lastName,
 			"created_at", nowMS,
 			"updated_at", nowMS,
 		)
-	}
-	event := func(kind string, data jsonx.Object) jsonx.Object {
-		return o("data", data, "object", "event", "type", kind, "timestamp", nowMS)
 	}
 	switch c.template {
 	case "user.created":
@@ -1143,105 +1811,162 @@ func clerkPayload(c payloadContext) any {
 			"id", "sess_"+randomHex(24),
 			"object", "session",
 			"user_id", userID,
+			"client_id", "client_"+randomHex(24),
 			"status", "active",
 			"created_at", nowMS,
 			"updated_at", nowMS,
-			"expire_at", (c.nowSec+86400)*1000,
+			"last_active_at", nowMS,
+			"expire_at", (c.nowSec+7*86400)*1000,
+			"abandon_at", (c.nowSec+30*86400)*1000,
+		))
+	case "organization.created":
+		return event("organization.created", o(
+			"id", "org_"+randomHex(24),
+			"object", "organization",
+			"name", "Acme Inc",
+			"slug", "acme-inc",
+			"image_url", "https://img.clerk.com/acme",
+			"has_image", false,
+			"created_by", userID,
+			"max_allowed_memberships", 5,
+			"admin_delete_enabled", true,
+			"public_metadata", o(),
+			"private_metadata", o(),
+			"created_at", nowMS,
+			"updated_at", nowMS,
 		))
 	}
 	return nil
 }
 
 func vercelPayload(c payloadContext) any {
+	// Vercel's payloads carry ids for the team, user and project, links to the
+	// dashboard, and the deployment's target, plan and regions.
 	deploymentID := "dpl_" + randomHex(20)
-	project := o("id", "prj_"+randomHex(20), "name", "webhooks-cc-web")
-	team := o("id", "team_"+randomHex(20), "name", "webhooks-cc")
-	event := func(kind string, deployment jsonx.Object) jsonx.Object {
+	projectID := "prj_" + randomHex(20)
+	teamID := "team_" + randomHex(20)
+	userID := randomHex(24)
+	event := func(kind string, extra ...any) jsonx.Object {
+		payload := o(
+			"team", o("id", teamID),
+			"user", o("id", userID),
+			"deployment", o(
+				"id", deploymentID,
+				"meta", o(
+					"githubCommitRef", "main",
+					"githubCommitSha", randomHex(40),
+					"githubCommitMessage", "Update webhook templates",
+				),
+				"url", "acme-web-"+randomHex(8)+"-acme.vercel.app",
+				"name", "acme-web",
+			),
+			"links", o(
+				"deployment", "https://vercel.com/acme/acme-web/"+strings.TrimPrefix(deploymentID, "dpl_"),
+				"project", "https://vercel.com/acme/acme-web",
+			),
+			"target", "production",
+			"project", o("id", projectID),
+			"plan", "pro",
+			"regions", list{"iad1"},
+		)
+		payload = with(payload, extra...)
 		return o(
 			"id", randomUUID(),
 			"type", kind,
 			"createdAt", c.nowSec*1000,
-			"payload", o("deployment", deployment, "project", project, "team", team),
+			"region", "iad1",
+			"payload", payload,
 		)
 	}
-	deploymentURL := func() string { return "webhooks-cc-web-" + randomHex(8) + ".vercel.app" }
 	switch c.template {
 	case "deployment.created":
-		return event("deployment.created", o(
-			"id", deploymentID,
-			"name", "webhooks-cc-web",
-			"url", deploymentURL(),
-			"meta", o(
-				"githubCommitRef", "main",
-				"githubCommitSha", randomHex(40),
-				"githubCommitMessage", "Update webhook templates",
-			),
-		))
+		return event("deployment.created", "alias", list{"acme-web.vercel.app"})
 	case "deployment.succeeded":
-		return event("deployment.succeeded", o(
-			"id", deploymentID,
-			"name", "webhooks-cc-web",
-			"url", deploymentURL(),
-			"readyState", "READY",
-		))
+		return event("deployment.succeeded")
 	case "deployment.error":
-		return event("deployment.error", o(
-			"id", deploymentID,
-			"name", "webhooks-cc-web",
-			"url", deploymentURL(),
-			"readyState", "ERROR",
-			"errorMessage", "Build failed: exit code 1",
-		))
+		return event("deployment.error")
 	}
 	return nil
 }
 
 func gitlabPayload(c payloadContext) any {
 	projectID := randomNumber(7)
+	userID := randomNumber(5)
+	const web = "https://gitlab.com/webhooks-cc/demo-repo"
+	const sshURL = "git@gitlab.com:webhooks-cc/demo-repo.git"
 	project := o(
 		"id", projectID,
 		"name", "demo-repo",
-		"web_url", "https://gitlab.com/webhooks-cc/demo-repo",
+		"description", "",
+		"web_url", web,
+		"avatar_url", nil,
+		"git_ssh_url", sshURL,
+		"git_http_url", web+".git",
 		"namespace", "webhooks-cc",
+		"visibility_level", 0,
+		"path_with_namespace", "webhooks-cc/demo-repo",
 		"default_branch", "main",
+		"homepage", web,
+		"url", sshURL,
+		"ssh_url", sshURL,
+		"http_url", web+".git",
+	)
+	before := randomHex(40)
+	after := randomHex(40)
+	const avatarURL = "https://gitlab.com/uploads/-/system/user/avatar/1/avatar.png"
+	user := o(
+		"id", userID,
+		"name", "webhooks-cc-bot",
+		"username", "webhooks-cc-bot",
+		"avatar_url", avatarURL,
+		"email", "[REDACTED]",
 	)
 	switch c.template {
 	case "push":
 		return o(
 			"object_kind", "push",
 			"event_name", "push",
-			"before", randomHex(40),
-			"after", randomHex(40),
+			"before", before,
+			"after", after,
 			"ref", "refs/heads/main",
-			"checkout_sha", randomHex(40),
-			"user_id", randomNumber(5),
+			"ref_protected", true,
+			"checkout_sha", after,
+			"message", nil,
+			"user_id", userID,
 			"user_name", "webhooks-cc-bot",
+			"user_username", "webhooks-cc-bot",
 			"user_email", "bot@webhooks.cc",
+			"user_avatar", avatarURL,
 			"project_id", projectID,
 			"project", project,
 			"commits", list{o(
-				"id", randomHex(40),
-				"message", "Update webhook integration tests",
+				"id", after,
+				"message", "Update webhook integration tests\n",
 				"title", "Update webhook integration tests",
 				"timestamp", c.nowISO,
-				"url", "https://gitlab.com/webhooks-cc/demo-repo/-/commit/"+randomHex(40),
+				"url", web+"/-/commit/"+after,
 				"author", o("name", "webhooks-cc-bot", "email", "bot@webhooks.cc"),
 				"added", list{},
 				"modified", list{"src/webhooks.ts"},
 				"removed", list{},
 			)},
 			"total_commits_count", 1,
+			"push_options", o(),
+			"repository", o(
+				"name", "demo-repo",
+				"url", sshURL,
+				"description", "",
+				"homepage", web,
+				"git_http_url", web+".git",
+				"git_ssh_url", sshURL,
+				"visibility_level", 0,
+			),
 		)
 	case "merge_request":
 		return o(
 			"object_kind", "merge_request",
 			"event_type", "merge_request",
-			"user", o(
-				"id", randomNumber(5),
-				"name", "webhooks-cc-bot",
-				"username", "webhooks-cc-bot",
-				"email", "bot@webhooks.cc",
-			),
+			"user", user,
 			"project", project,
 			"object_attributes", o(
 				"id", randomNumber(7),
@@ -1252,10 +1977,21 @@ func gitlabPayload(c payloadContext) any {
 				"action", "open",
 				"source_branch", "feature/webhook-retries",
 				"target_branch", "main",
+				"author_id", userID,
 				"created_at", c.nowISO,
 				"updated_at", c.nowISO,
-				"url", "https://gitlab.com/webhooks-cc/demo-repo/-/merge_requests/42",
+				"url", web+"/-/merge_requests/42",
 			),
+			"labels", list{},
+			"changes", o(),
+			"repository", o(
+				"name", "demo-repo",
+				"url", sshURL,
+				"description", "",
+				"homepage", web,
+			),
+			"assignees", list{user},
+			"reviewers", list{},
 		)
 	}
 	return nil
@@ -1263,20 +1999,30 @@ func gitlabPayload(c payloadContext) any {
 
 func typeformPayload(c payloadContext) any {
 	formID := strings.ToUpper(randomHex(6))
-	token := randomToken("token")
+	token := randomHex(32)
 	eventType := c.event
 	if c.template == "payment" {
 		eventType = "form_response"
 	}
 	field := func(id, ref, kind string) jsonx.Object { return o("id", id, "ref", ref, "type", kind) }
+	// Fields a completed response carries beside its answers.
+	completed := func() []any {
+		return []any{
+			"response_url", "https://admin.typeform.com/form/" + formID + "/results?responseId=" + token + "#responses",
+			"calculated", o("score", 0),
+			"variables", list{o("key", "score", "type", "number", "number", 0)},
+		}
+	}
+	ending := o("id", randomHex(12), "ref", randomUUID())
+	response := func(head []any, rest ...any) jsonx.Object {
+		return o(append(append([]any{"form_id", formID, "token", token}, head...), rest...)...)
+	}
 	switch c.template {
 	case "form_response":
 		return o(
 			"event_id", randomUUID(),
 			"event_type", eventType,
-			"form_response", o(
-				"form_id", formID,
-				"token", token,
+			"form_response", response(completed(),
 				"landed_at", c.nowISO,
 				"submitted_at", c.nowISO,
 				"hidden", o("source", "webhooks-cc"),
@@ -1292,15 +2038,14 @@ func typeformPayload(c payloadContext) any {
 					o("type", "text", "text", "Ada Lovelace", "field", field("field_name", "name", "short_text")),
 					o("type", "email", "email", "ada@example.com", "field", field("field_email", "email", "email")),
 				},
+				"ending", ending,
 			),
 		)
-	case "partial_response":
+	case "form_response_partial":
 		return o(
 			"event_id", randomUUID(),
 			"event_type", eventType,
-			"form_response", o(
-				"form_id", formID,
-				"token", token,
+			"form_response", response(nil,
 				"landed_at", c.nowISO,
 				"submitted_at", nil,
 				"definition", o(
@@ -1317,9 +2062,7 @@ func typeformPayload(c payloadContext) any {
 		return o(
 			"event_id", randomUUID(),
 			"event_type", eventType,
-			"form_response", o(
-				"form_id", formID,
-				"token", token,
+			"form_response", response(completed(),
 				"landed_at", c.nowISO,
 				"submitted_at", c.nowISO,
 				"definition", o(
@@ -1332,6 +2075,7 @@ func typeformPayload(c payloadContext) any {
 					"payment", o("amount", "1999", "last4", "4242", "name", "Ada Lovelace", "success", true),
 					"field", field("field_payment", "payment", "payment"),
 				)},
+				"ending", ending,
 			),
 		)
 	}
@@ -1423,91 +2167,209 @@ func sendgridPayload(template string, nowSec int64) any {
 			"event", kind,
 		), fields...)}
 	}
+	smtpID := func() string { return "<" + randomHex(20) + "@example.com>" }
 	switch template {
 	case "delivered":
 		return event("recipient@example.com", "delivered",
-			"smtp_id", "<"+randomHex(20)+"@example.com>",
+			"smtp-id", smtpID(),
 			"ip", "168.1.1.1",
 			"response", "250 OK",
 			"category", list{"webhooks-cc-test"},
 		)
 	case "open":
 		return event("recipient@example.com", "open",
+			"sg_machine_open", false,
 			"ip", "72.14.199.28",
 			"useragent", "Mozilla/5.0",
 			"category", list{"webhooks-cc-test"},
 		)
 	case "bounce":
 		return event("bounced@example.com", "bounce",
+			"smtp-id", smtpID(),
 			"type", "bounce",
+			"bounce_classification", "Invalid Address",
 			"status", "5.1.1",
 			"reason", "550 5.1.1 The email account does not exist.",
 			"ip", "168.1.1.1",
 			"category", list{"webhooks-cc-test"},
 		)
 	case "spam_report":
-		return event("complainant@example.com", "spamreport", "category", list{"webhooks-cc-test"})
+		return event("complainant@example.com", "spamreport",
+			"smtp-id", smtpID(),
+			"category", list{"webhooks-cc-test"},
+		)
 	}
 	return nil
 }
 
-func discordPayload(template string) any {
+// snowflake is a Discord id: a decimal string.
+func snowflake() string { return "1" + randomDigits(18) }
+
+// discordPayload builds Discord template bodies. Interactions follow the
+// Interaction object (ids are decimal strings); application_authorized is a
+// Webhook Event, which wraps the event in { version, application_id, type: 1,
+// event }.
+func discordPayload(template string, timestampSec int64) any {
+	applicationID := snowflake()
+	guildID := snowflake()
+	channelID := snowflake()
+	iso := isoTime(timestampSec * 1000)
+	user := o(
+		"id", snowflake(),
+		"username", "ada",
+		"global_name", "Ada",
+		"avatar", nil,
+		"discriminator", "0",
+		"public_flags", 0,
+	)
+	member := o(
+		"user", user,
+		"roles", list{},
+		"nick", nil,
+		"avatar", nil,
+		"joined_at", iso,
+		"premium_since", nil,
+		"deaf", false,
+		"mute", false,
+		"flags", 0,
+		"pending", false,
+		"permissions", "2248473465835073",
+	)
+	// What every interaction from a server carries beside its own data.
+	guildInteraction := func(kind int, pairs ...any) jsonx.Object {
+		return append(o(
+			"id", snowflake(),
+			"application_id", applicationID,
+			"type", kind,
+			"guild", o("id", guildID, "locale", "en-US", "features", list{}),
+			"guild_id", guildID,
+			"guild_locale", "en-US",
+			"channel_id", channelID,
+			"member", member,
+			"token", randomHex(40),
+			"version", 1,
+			"app_permissions", "2248473465835073",
+			"locale", "en-US",
+			"entitlements", list{},
+			"authorizing_integration_owners", o("0", guildID),
+			"context", 0,
+			"attachment_size_limit", 10485760,
+		), o(pairs...)...)
+	}
 	switch template {
 	case "interaction_create":
-		return o(
-			"id", randomHex(18),
-			"application_id", randomHex(18),
-			"type", 2,
-			"data", o("id", randomHex(18), "name", "webhook-test", "type", 1),
-			"guild_id", randomHex(18),
-			"channel_id", randomHex(18),
-			"token", randomHex(40),
-			"version", 1,
-		)
+		return guildInteraction(2, "data", o(
+			"id", snowflake(),
+			"name", "webhook-test",
+			"type", 1,
+			"guild_id", guildID,
+		))
 	case "message_component":
-		return o(
-			"id", randomHex(18),
-			"application_id", randomHex(18),
-			"type", 3,
+		return guildInteraction(3,
 			"data", o("custom_id", "click_me", "component_type", 2),
-			"guild_id", randomHex(18),
-			"channel_id", randomHex(18),
-			"token", randomHex(40),
-			"version", 1,
+			"message", o(
+				"id", snowflake(),
+				"channel_id", channelID,
+				"type", 0,
+				"content", "Click the button to test the webhook.",
+				"author", o(
+					"id", applicationID,
+					"username", "Acme Bot",
+					"global_name", nil,
+					"avatar", nil,
+					"discriminator", "0",
+					"public_flags", 0,
+					"bot", true,
+				),
+				"components", list{o(
+					"type", 1,
+					"components", list{o("type", 2, "style", 1, "label", "Click me", "custom_id", "click_me")},
+				)},
+				"timestamp", iso,
+				"edited_timestamp", nil,
+				"flags", 0,
+			),
 		)
 	case "ping":
 		return o(
-			"id", randomHex(18),
-			"application_id", randomHex(18),
+			"id", snowflake(),
+			"application_id", applicationID,
 			"type", 1,
+			"token", randomHex(40),
 			"version", 1,
+		)
+	case "application_authorized":
+		userID, _ := user.Get("id")
+		return o(
+			"version", 1,
+			"application_id", applicationID,
+			"type", 1,
+			"event", o(
+				"type", "APPLICATION_AUTHORIZED",
+				"timestamp", iso,
+				"data", o(
+					"integration_type", 0,
+					"scopes", list{"applications.commands", "bot"},
+					"user", user,
+					"guild", o("id", guildID, "name", "Acme", "icon", nil, "owner_id", userID, "features", list{}),
+				),
+			),
 		)
 	}
 	return nil
 }
 
+// randomPlaidID is a Plaid-style id: 37 base62 characters.
+func randomPlaidID() string {
+	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+	out := make([]byte, 37)
+	for i, b := range randomBytes(37) {
+		out[i] = alphabet[int(b)%len(alphabet)]
+	}
+	return string(out)
+}
+
+// plaidPayload follows the examples in Plaid's webhook reference.
 func plaidPayload(template string) any {
 	switch template {
 	case "TRANSACTIONS":
 		return o(
 			"webhook_type", "TRANSACTIONS",
-			"webhook_code", "DEFAULT_UPDATE",
-			"item_id", "item_"+randomHex(8),
-			"new_transactions", 1,
+			"webhook_code", "SYNC_UPDATES_AVAILABLE",
+			"item_id", randomPlaidID(),
+			"user_id", "usr_"+randomPlaidID()[:14],
+			"initial_update_complete", true,
+			"historical_update_complete", false,
+			"environment", "sandbox",
 		)
 	case "ITEM":
 		return o(
 			"webhook_type", "ITEM",
 			"webhook_code", "ERROR",
-			"item_id", "item_"+randomHex(8),
-			"error", o("error_type", "ITEM_ERROR", "error_code", "WEBHOOK_UPDATE_ACKNOWLEDGED"),
+			"item_id", randomPlaidID(),
+			"user_id", "usr_"+randomPlaidID()[:14],
+			"error", o(
+				"error_type", "ITEM_ERROR",
+				"error_code", "ITEM_LOGIN_REQUIRED",
+				"error_code_reason", nil,
+				"error_message", "the login details of this item have changed (credentials, MFA, or required user action) and a user login is required to update this information. use Link's update mode to restore the item to a good state",
+				"display_message", "The given credentials are no longer valid. Please update the credentials to continue.",
+				"request_id", randomPlaidID()[:15],
+				"causes", list{},
+				"status", 400,
+				"documentation_url", "https://plaid.com/docs/errors/item/#item_login_required",
+				"suggested_action", nil,
+			),
+			"environment", "sandbox",
 		)
 	case "AUTH":
 		return o(
 			"webhook_type", "AUTH",
 			"webhook_code", "AUTOMATICALLY_VERIFIED",
-			"item_id", "item_"+randomHex(8),
-			"account_id", "account_"+randomHex(8),
+			"item_id", randomPlaidID(),
+			"account_id", randomPlaidID(),
+			"environment", "sandbox",
+			"error", nil,
 		)
 	}
 	return nil

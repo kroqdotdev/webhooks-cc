@@ -8,6 +8,7 @@ vectors in ``packages/sdk/conformance/signing.json`` check the signatures.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import secrets
@@ -84,7 +85,12 @@ DEFAULT_TEMPLATE_BY_PROVIDER: Mapping[str, str] = MappingProxyType(
 
 PROVIDER_TEMPLATES: Mapping[str, tuple[str, ...]] = MappingProxyType(
     {
-        "stripe": ("payment_intent.succeeded", "checkout.session.completed", "invoice.paid"),
+        "stripe": (
+            "payment_intent.succeeded",
+            "checkout.session.completed",
+            "invoice.paid",
+            "v1.billing.meter.error_report_triggered",
+        ),
         "github": ("push", "pull_request.opened", "ping"),
         "shopify": ("orders/create", "orders/paid", "products/update", "app/uninstalled"),
         "twilio": ("messaging.inbound", "messaging.status_callback", "voice.incoming_call"),
@@ -92,17 +98,27 @@ PROVIDER_TEMPLATES: Mapping[str, tuple[str, ...]] = MappingProxyType(
         "paddle": ("transaction.completed", "subscription.created", "subscription.updated"),
         "linear": ("issue.create", "issue.update", "comment.create"),
         "sendgrid": ("delivered", "open", "bounce", "spam_report"),
-        "clerk": ("user.created", "user.updated", "user.deleted", "session.created"),
-        "discord": ("interaction_create", "message_component", "ping"),
+        "clerk": (
+            "user.created",
+            "user.updated",
+            "user.deleted",
+            "session.created",
+            "organization.created",
+        ),
+        "discord": ("interaction_create", "message_component", "ping", "application_authorized"),
         "vercel": ("deployment.created", "deployment.succeeded", "deployment.error"),
         "gitlab": ("push", "merge_request"),
-        "typeform": ("form_response", "partial_response", "payment"),
+        "typeform": ("form_response", "form_response_partial", "payment"),
         "meta": ("whatsapp.messages", "page.messages", "instagram.comments"),
         "lemonsqueezy": ("order_created", "subscription_created", "subscription_payment_success"),
         "coinbase-commerce": ("charge:confirmed", "charge:failed", "charge:pending"),
         "razorpay": ("payment.captured", "payment.failed", "order.paid"),
         "cal": ("BOOKING_CREATED", "BOOKING_CANCELLED", "BOOKING_RESCHEDULED"),
-        "intercom": ("conversation.user.created", "conversation.admin.replied", "contact.created"),
+        "intercom": (
+            "conversation.user.created",
+            "conversation.admin.replied",
+            "contact.user.created",
+        ),
         "telegram": ("message", "callback_query", "edited_message"),
         "square": ("payment.created", "payment.updated", "refund.created"),
         "hubspot": ("contact.creation", "contact.propertyChange", "deal.creation"),
@@ -268,14 +284,19 @@ TEMPLATE_METADATA: Mapping[str, TemplateProviderInfo] = MappingProxyType(
             "linear", signature_header="linear-signature", signature_algorithm="hmac-sha256"
         ),
         "sendgrid": _info("sendgrid", secret_required=False),
+        # Clerk delivers through Svix and sends only the svix-* headers.
         "clerk": _info(
-            "clerk", signature_header="webhook-signature", signature_algorithm="hmac-sha256"
+            "clerk", signature_header="svix-signature", signature_algorithm="hmac-sha256"
         ),
         "discord": _info("discord", secret_required=False),
         "vercel": _info(
             "vercel", signature_header="x-vercel-signature", signature_algorithm="hmac-sha1"
         ),
-        "gitlab": _info("gitlab", signature_header="x-gitlab-token", signature_algorithm="token"),
+        # A secret token is sent as is in x-gitlab-token; a signing token (whsec_,
+        # GitLab 19.0+) signs Standard Webhooks headers (webhook-signature) instead.
+        "gitlab": _info(
+            "gitlab", signature_header="x-gitlab-token", signature_algorithm="token-or-hmac-sha256"
+        ),
         "typeform": _info(
             "typeform", signature_header="typeform-signature", signature_algorithm="hmac-sha256"
         ),
@@ -388,6 +409,14 @@ def _random_number(digits: int) -> int:
     return int(_random_digits(digits))
 
 
+_PLAID_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+
+
+def _random_plaid_id() -> str:
+    """A Plaid-style id: 37 base62 characters."""
+    return "".join(_PLAID_ALPHABET[byte % 62] for byte in secrets.token_bytes(37))
+
+
 def _random_sid(prefix: str) -> str:
     return f"{prefix}{_random_hex(32)}"
 
@@ -497,8 +526,29 @@ def _github_sender() -> dict[str, Any]:
     return {"login": "webhooks-cc-bot", "id": 987654, "type": "Bot"}
 
 
+# Old template names that still work, mapped to the name that replaced them, so
+# callers written against an earlier release keep working. They are not listed
+# in TEMPLATE_METADATA; the request carries the new name.
+_TEMPLATE_ALIASES: Mapping[str, Mapping[str, str]] = MappingProxyType(
+    {
+        # Typeform names partial-response deliveries `form_response_partial`.
+        "typeform": MappingProxyType({"partial_response": "form_response_partial"}),
+        # Intercom has no `contact.created` topic; a new user is `contact.user.created`.
+        "intercom": MappingProxyType({"contact.created": "contact.user.created"}),
+    }
+)
+
+
+def _resolve_template_alias(provider: str, template: str) -> str:
+    return _TEMPLATE_ALIASES.get(provider, {}).get(template, template)
+
+
 def _ensure_template(provider: str, template: str | None) -> str:
-    resolved = template if template is not None else DEFAULT_TEMPLATE_BY_PROVIDER[provider]
+    resolved = (
+        _resolve_template_alias(provider, template)
+        if template is not None
+        else DEFAULT_TEMPLATE_BY_PROVIDER[provider]
+    )
     supported = PROVIDER_TEMPLATES[provider]
     if resolved not in supported:
         raise ValueError(
@@ -516,15 +566,19 @@ def _default_event(provider: str, template: str) -> str:
     return template
 
 
-def _stripe(template: str, event: str, now_sec: int, override: Any) -> _Built:
+def _stripe(template: str, event: str, now_sec: int, now_iso: str, override: Any) -> _Built:
     payment_intent_id = _random_token("pi")
     checkout_session_id = f"cs_test_{_random_hex(24)}"
+    # Snapshot events carry the endpoint's API version. Since Basil (2025-03-31)
+    # an invoice has no `paid` flag: `status` says it is paid, and its
+    # subscription sits under `parent`.
+    api_version = "2026-11-18.endive"
 
     def envelope(obj: dict[str, Any]) -> dict[str, Any]:
         return {
             "id": _random_token("evt"),
             "object": "event",
-            "api_version": "2025-01-27.acacia",
+            "api_version": api_version,
             "created": now_sec,
             "data": {"object": obj},
             "livemode": False,
@@ -533,6 +587,8 @@ def _stripe(template: str, event: str, now_sec: int, override: Any) -> _Built:
             "type": event,
         }
 
+    customer_id = f"cus_{_random_hex(14)}"
+    subscription_id = f"sub_{_random_hex(14)}"
     payloads = {
         "payment_intent.succeeded": envelope(
             {
@@ -555,7 +611,7 @@ def _stripe(template: str, event: str, now_sec: int, override: Any) -> _Built:
                 "amount_total": 2000,
                 "amount_subtotal": 2000,
                 "currency": "usd",
-                "customer": f"cus_{_random_hex(14)}",
+                "customer": customer_id,
                 "payment_intent": payment_intent_id,
                 "status": "complete",
                 "success_url": "https://example.com/success",
@@ -568,23 +624,55 @@ def _stripe(template: str, event: str, now_sec: int, override: Any) -> _Built:
                 "id": f"in_{_random_hex(14)}",
                 "object": "invoice",
                 "account_country": "US",
-                "account_name": "webhooks.cc demo",
+                "account_name": "Acme Inc.",
                 "amount_due": 2000,
                 "amount_paid": 2000,
                 "amount_remaining": 0,
                 "billing_reason": "subscription_cycle",
+                "collection_method": "charge_automatically",
                 "currency": "usd",
-                "customer": f"cus_{_random_hex(14)}",
-                "paid": True,
+                "customer": customer_id,
+                "number": f"ACME-{_random_digits(4)}",
+                "parent": {
+                    "type": "subscription_details",
+                    "quote_details": None,
+                    "subscription_details": {"metadata": {}, "subscription": subscription_id},
+                },
                 "status": "paid",
+                "status_transitions": {
+                    "finalized_at": now_sec,
+                    "marked_uncollectible_at": None,
+                    "paid_at": now_sec,
+                    "voided_at": None,
+                },
+                "subtotal": 2000,
+                "total": 2000,
                 "hosted_invoice_url": "https://invoice.stripe.com/demo",
+                "period_start": now_sec - 30 * 86400,
+                "period_end": now_sec,
                 "created": now_sec,
             }
         ),
+        # A thin event (event destinations, payload format "Thin"): only a
+        # reference to the object that changed, which a handler fetches.
+        "v1.billing.meter.error_report_triggered": {
+            "id": f"evt_test_{_random_hex(32)}",
+            "object": "v2.core.event",
+            "type": event,
+            "created": now_iso,
+            "livemode": False,
+            "related_object": {
+                "id": f"mtr_test_{_random_hex(24)}",
+                "type": "billing.meter",
+                "url": "/v1/billing/meters/mtr_test_acme",
+            },
+            "reason": None,
+            "context": None,
+        },
     }
     return _Built(
         body=_payload(override, payloads.get(template)),
-        content_type=_JSON,
+        content_type="application/json; charset=utf-8",
         headers={"user-agent": "Stripe/1.0 (+https://stripe.com/docs/webhooks)"},
     )
 
@@ -593,6 +681,7 @@ def _github(template: str, now_iso: str, override: Any) -> _Built:
     before = _random_hex(40)
     after = _random_hex(40)
     repo = _repository()
+    hook_id = _random_number(9)
     full_name = repo["full_name"]
 
     def commit() -> dict[str, Any]:
@@ -655,10 +744,10 @@ def _github(template: str, now_iso: str, override: Any) -> _Built:
         },
         "ping": {
             "zen": "Keep it logically awesome.",
-            "hook_id": _random_number(7),
+            "hook_id": hook_id,
             "hook": {
                 "type": "Repository",
-                "id": _random_number(7),
+                "id": hook_id,
                 "name": "web",
                 "active": True,
                 "events": ["push", "pull_request"],
@@ -675,7 +764,12 @@ def _github(template: str, now_iso: str, override: Any) -> _Built:
     return _Built(
         body=_payload(override, payloads.get(template)),
         content_type=_JSON,
-        headers={"user-agent": "GitHub-Hookshot/8f03f6d"},
+        headers={
+            "user-agent": "GitHub-Hookshot/8f03f6d",
+            "x-github-hook-id": str(hook_id),
+            "x-github-hook-installation-target-type": "repository",
+            "x-github-hook-installation-target-id": str(repo["id"]),
+        },
     )
 
 
@@ -751,7 +845,7 @@ def _shopify(template: str, now_iso: str, override: Any) -> _Built:
         content_type=_JSON,
         headers={
             "x-shopify-shop-domain": "demo-shop.myshopify.com",
-            "x-shopify-api-version": "2025-10",
+            "x-shopify-api-version": "2026-10",
             "x-shopify-webhook-id": _random_uuid(),
             "x-shopify-event-id": _random_uuid(),
             "x-shopify-triggered-at": now_iso,
@@ -760,6 +854,9 @@ def _shopify(template: str, now_iso: str, override: Any) -> _Built:
 
 
 def _meta(template: str, now_sec: int, override: Any) -> _Built:
+    # WhatsApp names a user by a business-scoped user id (BSUID) in `user_id`
+    # and `from_user_id`; the phone number fields may be left out.
+    bsuid = f"US.{_random_digits(20)}"
     payloads = {
         "whatsapp.messages": {
             "object": "whatsapp_business_account",
@@ -775,10 +872,17 @@ def _meta(template: str, now_sec: int, override: Any) -> _Built:
                                     "display_phone_number": "15550100",
                                     "phone_number_id": _random_digits(15),
                                 },
-                                "contacts": [{"profile": {"name": "Ada"}, "wa_id": "15551234567"}],
+                                "contacts": [
+                                    {
+                                        "profile": {"name": "Ada"},
+                                        "wa_id": "15551234567",
+                                        "user_id": bsuid,
+                                    }
+                                ],
                                 "messages": [
                                     {
                                         "from": "15551234567",
+                                        "from_user_id": bsuid,
                                         "id": f"wamid.{_random_hex(20)}",
                                         "timestamp": str(now_sec),
                                         "type": "text",
@@ -815,7 +919,18 @@ def _meta(template: str, now_sec: int, override: Any) -> _Built:
                     "id": _random_digits(15),
                     "time": now_sec,
                     "changes": [
-                        {"field": "comments", "value": {"id": _random_digits(15), "text": "nice!"}}
+                        {
+                            "field": "comments",
+                            "value": {
+                                "from": {"id": _random_digits(17), "username": "acme_fan"},
+                                "media": {
+                                    "id": _random_digits(17),
+                                    "media_product_type": "FEED",
+                                },
+                                "id": _random_digits(17),
+                                "text": "nice!",
+                            },
+                        }
                     ],
                 }
             ],
@@ -828,67 +943,117 @@ def _meta(template: str, now_sec: int, override: Any) -> _Built:
     )
 
 
-def _lemonsqueezy(template: str, event: str, override: Any) -> _Built:
+def _lemonsqueezy(template: str, event: str, now_iso: str, override: Any) -> _Built:
+    # A JSON:API resource: attributes, then relationships and links that point
+    # back at the Lemon Squeezy API.
+    api_base = "https://api.lemonsqueezy.com/v1"
+    store_id = _random_number(5)
+
+    def resource(kind: str, attributes: dict[str, Any], related: list[str]) -> dict[str, Any]:
+        resource_id = _random_digits(6)
+        return {
+            "type": kind,
+            "id": resource_id,
+            "attributes": {"store_id": store_id, **attributes, "test_mode": True},
+            "relationships": {
+                name: {
+                    "links": {
+                        "related": f"{api_base}/{kind}/{resource_id}/{name}",
+                        "self": f"{api_base}/{kind}/{resource_id}/relationships/{name}",
+                    }
+                }
+                for name in related
+            },
+            "links": {"self": f"{api_base}/{kind}/{resource_id}"},
+        }
+
+    order_number = _random_number(5)
     data_by_template: dict[str, dict[str, Any]] = {
-        "order_created": {
-            "type": "orders",
-            "id": _random_digits(6),
-            "attributes": {
+        "order_created": resource(
+            "orders",
+            {
+                "order_number": order_number,
                 "status": "paid",
                 "total": 1999,
                 "currency": "USD",
                 "user_email": "customer@example.com",
                 "product_name": "Pro Plan",
+                "created_at": now_iso,
+                "updated_at": now_iso,
             },
-        },
-        "subscription_created": {
-            "type": "subscriptions",
-            "id": _random_digits(6),
-            "attributes": {
+            ["store", "customer", "order-items", "subscriptions", "license-keys"],
+        ),
+        "subscription_created": resource(
+            "subscriptions",
+            {
+                "order_id": _random_number(6),
                 "status": "active",
                 "product_name": "Pro Plan",
                 "variant_name": "Monthly",
                 "user_email": "customer@example.com",
+                "created_at": now_iso,
+                "updated_at": now_iso,
             },
-        },
-        "subscription_payment_success": {
-            "type": "subscription-invoices",
-            "id": _random_digits(6),
-            "attributes": {
+            ["store", "customer", "order", "order-item", "product", "variant"],
+        ),
+        "subscription_payment_success": resource(
+            "subscription-invoices",
+            {
+                "subscription_id": _random_number(6),
                 "status": "paid",
                 "total": 1999,
                 "currency": "USD",
                 "billing_reason": "renewal",
+                "created_at": now_iso,
+                "updated_at": now_iso,
             },
-        },
+            ["store", "subscription", "customer"],
+        ),
     }
     default = {
-        "meta": {"event_name": event, "custom_data": {}},
+        "meta": {
+            "test_mode": True,
+            "event_name": event,
+            "custom_data": {},
+            "webhook_id": _random_uuid(),
+        },
         "data": data_by_template.get(template, data_by_template["order_created"]),
     }
     return _Built(
         body=_payload(override, default),
         content_type=_JSON,
-        headers={"user-agent": "Lemon Squeezy Webhooks"},
+        headers={"user-agent": "Lemon Squeezy Webhooks", "x-event-name": event},
     )
 
 
 def _coinbase(event: str, now_iso: str, override: Any) -> _Built:
+    # The legacy Commerce (Charge API) envelope: delivery fields around an
+    # `event` whose `data` is the charge.
     default = {
+        "id": _random_number(6),
+        "scheduled_for": now_iso,
+        "attempt_number": 1,
         "event": {
             "id": _random_uuid(),
+            "resource": "event",
             "type": event,
             "api_version": "2018-03-22",
             "created_at": now_iso,
             "data": {
+                "id": _random_uuid(),
+                "resource": "charge",
                 "code": _random_hex(8).upper(),
                 "name": "Order",
                 "description": "webhooks.cc test charge",
+                "hosted_url": "https://commerce.coinbase.com/charges/ACME",
+                "created_at": now_iso,
+                "expires_at": now_iso,
+                "pricing_type": "fixed_price",
                 "pricing": {"local": {"amount": "19.99", "currency": "USD"}},
                 "metadata": {},
                 "timeline": [{"time": now_iso, "status": "NEW"}],
             },
-        }
+        },
     }
     return _Built(
         body=_payload(override, default),
@@ -897,67 +1062,161 @@ def _coinbase(event: str, now_iso: str, override: Any) -> _Built:
     )
 
 
-def _razorpay(event: str, now_sec: int, override: Any) -> _Built:
+def _razorpay(template: str, event: str, now_sec: int, override: Any) -> _Built:
+    order_id = f"order_{_random_hex(14)}"
+    failed = template == "payment.failed"
+    payment_entity = {
+        "id": f"pay_{_random_hex(14)}",
+        "entity": "payment",
+        "amount": 5000,
+        "currency": "INR",
+        "status": "failed" if failed else "captured",
+        "order_id": order_id,
+        "invoice_id": None,
+        "international": False,
+        "method": "card",
+        "amount_refunded": 0,
+        "refund_status": None,
+        "captured": not failed,
+        "description": "Acme order",
+        "email": "customer@example.com",
+        "contact": "+919876543210",
+        "notes": [],
+        "fee": None if failed else 118,
+        "tax": None if failed else 18,
+        "error_code": "BAD_REQUEST_ERROR" if failed else None,
+        "error_description": (
+            "Your payment could not be completed as the card was declined." if failed else None
+        ),
+        "error_source": "customer" if failed else None,
+        "error_step": "payment_authorization" if failed else None,
+        "error_reason": "card_declined" if failed else None,
+        "created_at": now_sec,
+    }
+    payloads: dict[str, dict[str, Any]] = {
+        "payment.captured": {
+            "contains": ["payment"],
+            "payload": {"payment": {"entity": payment_entity}},
+        },
+        "payment.failed": {
+            "contains": ["payment"],
+            "payload": {"payment": {"entity": payment_entity}},
+        },
+        "order.paid": {
+            "contains": ["payment", "order"],
+            "payload": {
+                "payment": {"entity": payment_entity},
+                "order": {
+                    "entity": {
+                        "id": order_id,
+                        "entity": "order",
+                        "amount": 5000,
+                        "amount_paid": 5000,
+                        "amount_due": 0,
+                        "currency": "INR",
+                        "receipt": f"receipt_{_random_digits(4)}",
+                        "offer_id": None,
+                        "status": "paid",
+                        "attempts": 1,
+                        "notes": [],
+                        "created_at": now_sec,
+                    }
+                },
+            },
+        },
+    }
     default = {
         "entity": "event",
         "account_id": f"acc_{_random_hex(14)}",
         "event": event,
-        "contains": ["payment"],
-        "payload": {
-            "payment": {
-                "entity": {
-                    "id": f"pay_{_random_hex(14)}",
-                    "entity": "payment",
-                    "amount": 5000,
-                    "currency": "INR",
-                    "status": "captured",
-                    "order_id": f"order_{_random_hex(14)}",
-                    "method": "card",
-                    "email": "customer@example.com",
-                }
-            }
-        },
+        **payloads.get(template, {}),
         "created_at": now_sec,
     }
     return _Built(
         body=_payload(override, default),
         content_type=_JSON,
-        headers={"user-agent": "Razorpay-Webhook/1.0"},
+        headers={
+            "user-agent": "Razorpay-Webhook/1.0",
+            "x-razorpay-event-id": f"evt_{_random_hex(14)}",
+        },
     )
 
 
-def _cal(event: str, now_iso: str, override: Any) -> _Built:
+def _cal(template: str, event: str, now_iso: str, override: Any) -> _Built:
+    status_by_template = {
+        "BOOKING_CREATED": "ACCEPTED",
+        "BOOKING_CANCELLED": "CANCELLED",
+        "BOOKING_RESCHEDULED": "ACCEPTED",
+    }
+    uid = _random_hex(16)
     default = {
         "triggerEvent": event,
         "createdAt": now_iso,
         "payload": {
+            "bookingId": _random_number(6),
+            "eventTypeId": _random_number(6),
             "type": "30min",
             "title": "30min between Ada and webhooks.cc",
             "startTime": now_iso,
             "endTime": now_iso,
             "organizer": {"email": "ada@example.com", "name": "Ada", "timeZone": "UTC"},
             "attendees": [{"email": "guest@example.com", "name": "Guest", "timeZone": "UTC"}],
-            "uid": _random_hex(16),
+            "responses": {
+                "name": {"label": "your_name", "value": "Guest"},
+                "email": {"label": "email_address", "value": "guest@example.com"},
+            },
+            "location": "integrations:daily",
+            "metadata": {},
+            "status": status_by_template.get(template, "ACCEPTED"),
+            "uid": uid,
+            "iCalUID": f"{uid}@Cal.com",
         },
     }
     return _Built(
         body=_payload(override, default),
         content_type=_JSON,
-        headers={"user-agent": "Cal.com Webhook"},
+        headers={"user-agent": "Cal.com Webhook", "x-cal-webhook-version": "2021-10-20"},
     )
 
 
 def _intercom(event: str, now_sec: int, override: Any) -> _Built:
+    # The notified object follows the topic: a conversation for conversation.*
+    # topics, a contact with role "user" for contact.user.* topics.
+    item: dict[str, Any] = (
+        {
+            "type": "contact",
+            "id": _random_hex(24),
+            "workspace_id": _random_hex(8),
+            "external_id": None,
+            "role": "user",
+            "email": "ada@example.com",
+            "name": "Ada",
+            "created_at": now_sec,
+            "updated_at": now_sec,
+        }
+        if event.startswith("contact.")
+        else {
+            "type": "conversation",
+            "id": _random_digits(10),
+            "created_at": now_sec,
+            "updated_at": now_sec,
+            "state": "open",
+            "open": True,
+        }
+    )
     default = {
         "type": "notification_event",
-        "id": f"notif_{_random_hex(12)}",
-        "topic": event,
         "app_id": _random_hex(8),
+        "data": {"type": "notification_event_data", "item": item},
+        "links": {},
+        "id": f"notif_{_random_uuid()}",
+        "topic": event,
+        "delivery_status": "pending",
+        "delivery_attempts": 1,
+        "delivered_at": 0,
+        "first_sent_at": now_sec,
         "created_at": now_sec,
-        "data": {
-            "type": "notification_event_data",
-            "item": {"type": "conversation", "id": _random_digits(10), "created_at": now_sec},
-        },
+        "self": None,
     }
     return _Built(
         body=_payload(override, default),
@@ -1056,44 +1315,124 @@ def _square(template: str, now_iso: str, override: Any) -> _Built:
     return _Built(
         body=_payload(override, payloads.get(template)),
         content_type=_JSON,
-        headers={"user-agent": "Square-Webhooks/1.0"},
+        headers={
+            "user-agent": "Square-Webhooks/1.0",
+            "square-environment": "Sandbox",
+            "square-initial-delivery-timestamp": now_iso,
+        },
     )
 
 
 def _hubspot(event: str, now_sec: int, override: Any) -> _Built:
-    # HubSpot delivers an array of subscription notifications.
-    default = [
-        {
-            "eventId": _random_number(9),
-            "subscriptionId": 1,
-            "portalId": 123,
-            "occurredAt": now_sec * 1000,
-            "subscriptionType": event,
-            "attemptNumber": 0,
-            "objectId": 1,
-            "propertyName": None,
-            "propertyValue": None,
-        }
-    ]
+    # HubSpot delivers an array of subscription notifications. Creation events
+    # carry changeFlag "NEW"; property changes name the property and its value.
+    notification: dict[str, Any] = {
+        "eventId": _random_number(9),
+        "subscriptionId": _random_number(6),
+        "portalId": _random_number(8),
+        "appId": _random_number(7),
+        "occurredAt": now_sec * 1000,
+        "subscriptionType": event,
+        "attemptNumber": 0,
+        "objectId": _random_number(9),
+        "changeSource": "CRM",
+    }
+    if event.endswith(".propertyChange"):
+        notification["propertyName"] = "lifecyclestage"
+        notification["propertyValue"] = "customer"
+    elif event.endswith(".creation"):
+        notification["changeFlag"] = "NEW"
     return _Built(
-        body=_payload(override, default),
+        body=_payload(override, [notification]),
         content_type=_JSON,
         headers={"user-agent": "HubSpot-Webhooks/1.0"},
     )
 
 
-def _mailgun(event: str, now_sec: int, override: Any) -> _Built:
-    # The signature is a placeholder; build_template_request() signs timestamp + token
-    # and patches the body's signature object.
-    default = {
-        "signature": {"timestamp": str(now_sec), "token": _random_hex(50), "signature": ""},
-        "event-data": {
-            "event": event,
-            "id": _random_hex(22),
-            "timestamp": now_sec,
-            "recipient": "user@example.com",
-            "message": {"headers": {"message-id": f"{_random_hex(20)}@example.com"}},
+def _mailgun(template: str, event: str, now_sec: int, override: Any) -> _Built:
+    # Mailgun signs body fields rather than a header. The signature value here is
+    # a placeholder; build_template_request recomputes it over `timestamp + token`
+    # and patches the body before sending.
+    timestamp = str(now_sec)
+    token = _random_hex(50)
+    domain = "mg.example.com"
+    # event-data.timestamp is a float: seconds with a fraction.
+    event_timestamp = now_sec + float(f"0.{_random_digits(5)}1")
+    message_id = f"{_random_hex(20)}@{domain}"
+    common: dict[str, Any] = {
+        "id": _random_hex(22),
+        "timestamp": event_timestamp,
+        "log-level": "info",
+        "event": event,
+        "recipient": "user@example.com",
+        "recipient-domain": "example.com",
+        "envelope": {
+            "transport": "smtp",
+            "sender": f"postmaster@{domain}",
+            "sending-ip": "192.0.2.10",
+            "targets": "user@example.com",
         },
+        "flags": {
+            "is-routed": False,
+            "is-authenticated": True,
+            "is-system-test": False,
+            "is-test-mode": False,
+        },
+        "message": {
+            "headers": {
+                "to": "user@example.com",
+                "message-id": message_id,
+                "from": f"Acme <hello@{domain}>",
+                "subject": "Your Acme order",
+            },
+            "attachments": [],
+            "size": 2048,
+        },
+        "tags": ["webhooks-cc-test"],
+        "user-variables": {},
+        "campaigns": [],
+    }
+    event_data_by_template: dict[str, dict[str, Any]] = {
+        "delivered": {
+            **common,
+            "delivery-status": {
+                "tls": True,
+                "mx-host": "mx.example.com",
+                "code": 250,
+                "description": "",
+                "attempt-no": 1,
+                "message": "OK",
+                "certificate-verified": True,
+            },
+        },
+        "failed": {
+            **common,
+            "log-level": "error",
+            "severity": "permanent",
+            "reason": "bounce",
+            "delivery-status": {
+                "code": 550,
+                "message": "5.1.1 The email account that you tried to reach does not exist.",
+                "description": "",
+                "attempt-no": 1,
+            },
+        },
+        "opened": {
+            **common,
+            "ip": "192.0.2.44",
+            "geolocation": {"country": "US", "region": "CA", "city": "San Francisco"},
+            "client-info": {
+                "client-type": "browser",
+                "client-os": "OS X",
+                "device-type": "desktop",
+                "client-name": "Chrome",
+                "user-agent": "Mozilla/5.0",
+            },
+        },
+    }
+    default = {
+        "signature": {"timestamp": timestamp, "token": token, "signature": ""},
+        "event-data": event_data_by_template.get(template, event_data_by_template["delivered"]),
     }
     return _Built(
         body=_payload(override, default),
@@ -1102,19 +1441,86 @@ def _mailgun(event: str, now_sec: int, override: Any) -> _Built:
     )
 
 
-def _calendly(event: str, now_iso: str, override: Any) -> _Built:
-    default = {
-        "event": event,
-        "created_at": now_iso,
-        "payload": {
+def _calendly(template: str, event: str, now_iso: str, override: Any) -> _Built:
+    api = "https://api.calendly.com"
+    event_uri = f"{api}/scheduled_events/{_random_uuid()}"
+    tracking = {
+        "utm_campaign": None,
+        "utm_source": None,
+        "utm_medium": None,
+        "utm_content": None,
+        "utm_term": None,
+        "salesforce_uuid": None,
+    }
+    questions_and_answers = [
+        {"question": "What would you like to discuss?", "answer": "Webhook testing", "position": 0}
+    ]
+
+    def invitee(canceled: bool) -> dict[str, Any]:
+        invitee_id = _random_uuid()
+        status = "canceled" if canceled else "active"
+        out: dict[str, Any] = {
+            "uri": f"{event_uri}/invitees/{invitee_id}",
             "email": "ada@example.com",
             "name": "Ada",
+            "first_name": None,
+            "last_name": None,
+            "status": status,
+            "timezone": "Europe/Copenhagen",
+            "event": event_uri,
+            "created_at": now_iso,
+            "updated_at": now_iso,
+            "cancel_url": f"https://calendly.com/cancellations/{invitee_id}",
+            "reschedule_url": f"https://calendly.com/reschedulings/{invitee_id}",
+            "rescheduled": False,
+            "old_invitee": None,
+            "new_invitee": None,
+            "questions_and_answers": questions_and_answers,
+            "tracking": tracking,
+            "text_reminder_number": None,
             "scheduled_event": {
+                "uri": event_uri,
+                "name": "30 Minute Meeting",
+                "status": status,
                 "start_time": now_iso,
                 "end_time": now_iso,
-                "name": "30 Minute Meeting",
             },
+        }
+        if canceled:
+            out["cancellation"] = {
+                "canceled_by": "Ada",
+                "reason": "Something came up",
+                "canceler_type": "invitee",
+                "created_at": now_iso,
+            }
+        return out
+
+    payloads: dict[str, Any] = {
+        "invitee.created": invitee(False),
+        "invitee.canceled": invitee(True),
+        "routing_form_submission.created": {
+            "uri": f"{api}/routing_form_submissions/{_random_uuid()}",
+            "routing_form": f"{api}/routing_forms/{_random_uuid()}",
+            "submitter": f"{event_uri}/invitees/{_random_uuid()}",
+            "submitter_type": "Invitee",
+            "questions_and_answers": [
+                {
+                    "question_uuid": _random_uuid(),
+                    "question": "What is your team size?",
+                    "answer": "11-50",
+                }
+            ],
+            "tracking": tracking,
+            "result": {"type": "event_type", "value": f"{api}/event_types/{_random_uuid()}"},
+            "created_at": now_iso,
+            "updated_at": now_iso,
         },
+    }
+    default = {
+        "created_at": now_iso,
+        "created_by": f"{api}/users/{_random_hex(16).upper()}",
+        "event": event,
+        "payload": payloads.get(template, payloads["invitee.created"]),
     }
     return _Built(
         body=_payload(override, default),
@@ -1123,13 +1529,47 @@ def _calendly(event: str, now_iso: str, override: Any) -> _Built:
     )
 
 
-def _mux(event: str, now_iso: str, override: Any) -> _Built:
-    default = {
+def _mux(template: str, event: str, now_sec: int, now_iso: str, override: Any) -> _Built:
+    # `object` names what the event is about and `data` is that object, so
+    # data.id equals object.id. Upload events carry the direct upload.
+    is_upload = template == "video.upload.asset_created"
+    object_id = _random_hex(20)
+    asset_id = _random_hex(20)
+
+    def asset_data(status: str) -> dict[str, Any]:
+        data: dict[str, Any] = {
+            "id": object_id,
+            "status": status,
+            "playback_ids": [{"id": _random_hex(20), "policy": "public"}],
+            "mp4_support": "none",
+            "master_access": "none",
+            "encoding_tier": "smart",
+            "created_at": str(now_sec),
+        }
+        if status == "ready":
+            data.update({"duration": 23.84, "aspect_ratio": "16:9", "max_stored_frame_rate": 29.97})
+        return data
+
+    default: dict[str, Any] = {
         "type": event,
-        "object": {"type": "asset", "id": _random_hex(20)},
+        "object": {"type": "upload" if is_upload else "asset", "id": object_id},
         "id": _random_uuid(),
+        "environment": {"name": "Production", "id": _random_hex(6)},
+        "data": {
+            "id": object_id,
+            "status": "asset_created",
+            "asset_id": asset_id,
+            "timeout": 3600,
+            "cors_origin": "*",
+            "new_asset_settings": {"playback_policies": ["public"]},
+        }
+        if is_upload
+        else asset_data("ready" if template == "video.asset.ready" else "preparing"),
         "created_at": now_iso,
-        "data": {"status": "preparing", "id": _random_hex(20)},
+        "attempts": [],
+        "accessor_source": None,
+        "accessor": None,
+        "request_id": None,
     }
     return _Built(
         body=_payload(override, default),
@@ -1215,9 +1655,11 @@ def _workos(template: str, event: str, now_iso: str, override: Any) -> _Built:
             "email": "todd@example.com",
             "first_name": "Todd",
             "last_name": "Rundgren",
+            "name": "Todd Rundgren",
             "email_verified": False,
             "profile_picture_url": None,
             "last_sign_in_at": None,
+            "locale": "en-US",
             "external_id": None,
             "metadata": {},
             "created_at": now_iso,
@@ -1231,6 +1673,7 @@ def _workos(template: str, event: str, now_iso: str, override: Any) -> _Built:
             "email": "lela.block@example.com",
             "first_name": "Lela",
             "last_name": "Block",
+            "name": "Lela Block",
             "state": "active",
             "created_at": now_iso,
             "updated_at": now_iso,
@@ -1286,42 +1729,69 @@ def _workos(template: str, event: str, now_iso: str, override: Any) -> _Built:
                     "updated_at": now_iso,
                 }
             ],
+            "metadata": {},
+            "stripe_customer_id": None,
             "created_at": now_iso,
             "updated_at": now_iso,
         },
     }
+    # Events from AuthKit (users and sessions) name the client in `context`.
+    context = (
+        {"client_id": f"client_{ulid()}"}
+        if event.startswith("user.") or event.startswith("session.")
+        else {}
+    )
     default: dict[str, Any] = {
         "event": event,
         "id": f"event_{ulid()}",
         "data": data_by_template.get(template),
         "created_at": now_iso,
-        "context": {},
+        "context": context,
     }
     return _Built(body=_payload(override, default), content_type=_JSON, headers={})
 
 
-def _sentry(template: str, override: Any) -> _Built:
+def _sentry(template: str, now_sec: int, now_iso: str, override: Any) -> _Built:
     # The body's resource (issue or error) and action must agree with the
     # sentry-hook-resource header and the selected template.
-    issue_data = {
-        "issue": {
-            "id": _random_digits(10),
-            "title": "TypeError: undefined is not a function",
-            "culprit": "app/main",
-            "level": "error",
+    org = "acme"
+    project = {"id": _random_digits(7), "name": "acme-web", "slug": "acme-web"}
+    issue_id = _random_digits(10)
+    api_base = "https://sentry.io/api/0"
+    issue_url = f"{api_base}/organizations/{org}/issues/{issue_id}/"
+    issue_web_url = f"https://{org}.sentry.io/issues/{issue_id}/"
+
+    def issue_data(status: str) -> dict[str, Any]:
+        return {
+            "issue": {
+                "id": issue_id,
+                "shortId": "ACME-WEB-1A",
+                "title": "TypeError: undefined is not a function",
+                "culprit": "app/main",
+                "level": "error",
+                "status": status,
+                "url": issue_url,
+                "web_url": issue_web_url,
+                "project_url": f"https://{org}.sentry.io/issues/?project={project['id']}",
+                "project": project,
+                "firstSeen": now_iso,
+                "lastSeen": now_iso,
+            }
         }
-    }
+
+    event_id = _random_hex(32)
+    sentry_app = {"type": "application", "id": "sentry", "name": "Sentry"}
     payloads = {
         "issue.created": {
             "action": "created",
             "installation": {"uuid": _random_uuid()},
-            "data": issue_data,
-            "actor": {"type": "application", "id": "sentry"},
+            "data": issue_data("unresolved"),
+            "actor": sentry_app,
         },
         "issue.resolved": {
             "action": "resolved",
             "installation": {"uuid": _random_uuid()},
-            "data": issue_data,
+            "data": issue_data("resolved"),
             "actor": {"type": "user", "id": _random_digits(7), "name": "webhooks-cc-bot"},
         },
         "error.created": {
@@ -1329,37 +1799,89 @@ def _sentry(template: str, override: Any) -> _Built:
             "installation": {"uuid": _random_uuid()},
             "data": {
                 "error": {
-                    "event_id": _random_hex(32),
+                    "event_id": event_id,
+                    "issue_id": issue_id,
+                    "project": int(project["id"]),
                     "title": "TypeError: undefined is not a function",
                     "level": "error",
                     "culprit": "app/main",
+                    "url": f"{api_base}/projects/{org}/{project['slug']}/events/{event_id}/",
+                    "web_url": f"{issue_web_url}events/{event_id}/",
+                    "issue_url": f"{api_base}/issues/{issue_id}/",
+                    "datetime": now_iso,
                 }
             },
-            "actor": {"type": "application", "id": "sentry"},
+            "actor": sentry_app,
         },
     }
     return _Built(
         body=_payload(override, payloads.get(template, payloads["issue.created"])),
         content_type=_JSON,
-        headers={"user-agent": "Sentry-Webhooks/1.0"},
+        headers={
+            "user-agent": "Sentry-Webhooks/1.0",
+            "sentry-hook-timestamp": str(now_sec),
+            "request-id": _random_uuid(),
+        },
     )
 
 
-def _bitbucket(template: str, override: Any) -> _Built:
-    # repo:push and pullrequest:* events have different shapes; emit the one the
-    # template names so PR consumers get a pullrequest object.
-    repository = {"name": "demo-repo", "full_name": "webhooks-cc/demo-repo"}
-    actor = {"display_name": "webhooks-cc-bot"}
+def _bitbucket(template: str, now_iso: str, override: Any) -> _Built:
+    # `repo:push` and `pullrequest:*` events have entirely different payload
+    # shapes; emit the one matching the selected template so PR consumers get a
+    # `pullrequest` object rather than a misleading `push.changes` body.
+    full_name = "webhooks-cc/demo-repo"
+    web = f"https://bitbucket.org/{full_name}"
+    api = f"https://api.bitbucket.org/2.0/repositories/{full_name}"
+
+    def braced() -> str:
+        return f"{{{_random_uuid()}}}"
+
+    repository = {
+        "type": "repository",
+        "name": "demo-repo",
+        "full_name": full_name,
+        "uuid": braced(),
+        "is_private": True,
+        "links": {"html": {"href": web}, "self": {"href": api}},
+    }
+    actor = {
+        "type": "user",
+        "display_name": "webhooks-cc-bot",
+        "uuid": braced(),
+        "account_id": _random_hex(24),
+        "nickname": "webhooks-cc-bot",
+        "links": {"html": {"href": "https://bitbucket.org/%7Bwebhooks-cc-bot%7D/"}},
+    }
+
+    def commit(commit_hash: str, message: str) -> dict[str, Any]:
+        return {
+            "type": "commit",
+            "hash": commit_hash,
+            "message": message,
+            "date": now_iso,
+            "author": {"type": "author", "raw": "webhooks-cc-bot <bot@webhooks.cc>", "user": actor},
+            "links": {
+                "html": {"href": f"{web}/commits/{commit_hash}"},
+                "self": {"href": f"{api}/commit/{commit_hash}"},
+            },
+        }
+
+    old_hash = _random_hex(40)
+    new_hash = _random_hex(40)
+    new_commit = commit(new_hash, "Update webhook integration tests\n")
 
     def pull_request(state: str) -> dict[str, Any]:
         return {
             "pullrequest": {
+                "type": "pullrequest",
                 "id": _random_number(4),
                 "title": "Add tier-2 webhook providers",
                 "state": state,
                 "source": {"branch": {"name": "feature/tier-2"}},
                 "destination": {"branch": {"name": "main"}},
                 "author": actor,
+                "created_on": now_iso,
+                "updated_on": now_iso,
             },
             "repository": repository,
             "actor": actor,
@@ -1367,7 +1889,36 @@ def _bitbucket(template: str, override: Any) -> _Built:
 
     payloads = {
         "repo:push": {
-            "push": {"changes": [{"new": {"name": "main", "type": "branch"}}]},
+            "push": {
+                "changes": [
+                    {
+                        "new": {
+                            "type": "branch",
+                            "name": "main",
+                            "target": new_commit,
+                            "links": {"html": {"href": f"{web}/branch/main"}},
+                        },
+                        "old": {
+                            "type": "branch",
+                            "name": "main",
+                            "target": commit(old_hash, "Add webhook retries\n"),
+                            "links": {"html": {"href": f"{web}/branch/main"}},
+                        },
+                        "links": {
+                            "html": {"href": f"{web}/branches/compare/{new_hash}..{old_hash}"},
+                            "diff": {"href": f"{api}/diff/{new_hash}..{old_hash}"},
+                            "commits": {
+                                "href": f"{api}/commits?include={new_hash}&exclude={old_hash}"
+                            },
+                        },
+                        "created": False,
+                        "closed": False,
+                        "forced": False,
+                        "truncated": False,
+                        "commits": [new_commit],
+                    }
+                ]
+            },
             "repository": repository,
             "actor": actor,
         },
@@ -1377,30 +1928,53 @@ def _bitbucket(template: str, override: Any) -> _Built:
     return _Built(
         body=_payload(override, payloads.get(template, payloads["repo:push"])),
         content_type=_JSON,
-        headers={"user-agent": "Bitbucket-Webhooks/1.0"},
+        headers={
+            "user-agent": "Bitbucket-Webhooks/2.0",
+            "x-hook-uuid": _random_uuid(),
+            "x-request-uuid": _random_uuid(),
+            "x-attempt-number": "1",
+        },
     )
 
 
 def _docusign(template: str, event: str, now_iso: str, override: Any) -> _Built:
+    # Connect JSON (SIM): the envelope's state is in data.envelopeSummary.
     status_by_template = {
         "envelope-completed": "completed",
         "envelope-declined": "declined",
-        "recipient-completed": "completed",
+        "recipient-completed": "sent",
     }
-    data: dict[str, Any] = {
-        "accountId": _random_digits(8),
-        "envelopeId": _random_uuid(),
-        "status": status_by_template.get(template, "completed"),
+    account_id = _random_uuid()
+    user_id = _random_uuid()
+    envelope_id = _random_uuid()
+    status = status_by_template.get(template, "completed")
+    summary: dict[str, Any] = {
+        "status": status,
+        "emailSubject": "Please sign: Acme service agreement",
+        "envelopeId": envelope_id,
+        "sender": {
+            "userName": "Acme Sales",
+            "userId": user_id,
+            "accountId": account_id,
+            "email": "sales@example.com",
+        },
+        "sentDateTime": now_iso,
         "statusChangedDateTime": now_iso,
     }
+    if status == "completed":
+        summary["completedDateTime"] = now_iso
+    if status == "declined":
+        summary["declinedDateTime"] = now_iso
+    data: dict[str, Any] = {"accountId": account_id, "userId": user_id, "envelopeId": envelope_id}
     if template == "recipient-completed":
         data["recipientId"] = "1"
+    data["envelopeSummary"] = summary
     default = {
         "event": event,
         "apiVersion": "v2.1",
-        "uri": f"/restapi/v2.1/accounts/{_random_digits(8)}/envelopes/{_random_uuid()}",
+        "uri": f"/restapi/v2.1/accounts/{account_id}/envelopes/{envelope_id}",
         "retryCount": 0,
-        "configurationId": _random_uuid(),
+        "configurationId": _random_number(8),
         "generatedDateTime": now_iso,
         "data": data,
     }
@@ -1432,25 +2006,107 @@ def _adyen(event: str, now_iso: str, override: Any) -> _Built:
     )
 
 
-def _paypal(event: str, now_iso: str, override: Any) -> _Built:
+def _paypal(template: str, event: str, now_iso: str, override: Any) -> _Built:
     resource_type_by_template = {
         "PAYMENT.CAPTURE.COMPLETED": "capture",
         "CHECKOUT.ORDER.APPROVED": "checkout-order",
         "BILLING.SUBSCRIPTION.CREATED": "subscription",
     }
+    api = "https://api.sandbox.paypal.com"
+    event_id = f"WH-{_random_hex(8).upper()}-{_random_hex(16).upper()}"
+    order_id = _random_hex(17).upper()
+    payer = {
+        "name": {"given_name": "Ada", "surname": "Lovelace"},
+        "email_address": "ada@example.com",
+        "payer_id": _random_hex(13).upper(),
+    }
+    capture_id = _random_hex(17).upper()
+    subscription_id = f"I-{_random_hex(12).upper()}"
+    resources: dict[str, dict[str, Any]] = {
+        "PAYMENT.CAPTURE.COMPLETED": {
+            "id": capture_id,
+            "amount": {"currency_code": "USD", "value": "10.00"},
+            "final_capture": True,
+            "status": "COMPLETED",
+            "supplementary_data": {"related_ids": {"order_id": order_id}},
+            "create_time": now_iso,
+            "update_time": now_iso,
+            "links": [
+                {
+                    "href": f"{api}/v2/payments/captures/{capture_id}",
+                    "rel": "self",
+                    "method": "GET",
+                },
+                {
+                    "href": f"{api}/v2/payments/captures/{capture_id}/refund",
+                    "rel": "refund",
+                    "method": "POST",
+                },
+                {"href": f"{api}/v2/checkout/orders/{order_id}", "rel": "up", "method": "GET"},
+            ],
+        },
+        "CHECKOUT.ORDER.APPROVED": {
+            "id": order_id,
+            "intent": "CAPTURE",
+            "status": "APPROVED",
+            "purchase_units": [
+                {"reference_id": "default", "amount": {"currency_code": "USD", "value": "10.00"}}
+            ],
+            "payer": payer,
+            "create_time": now_iso,
+            "links": [
+                {"href": f"{api}/v2/checkout/orders/{order_id}", "rel": "self", "method": "GET"},
+                {
+                    "href": f"{api}/v2/checkout/orders/{order_id}/capture",
+                    "rel": "capture",
+                    "method": "POST",
+                },
+            ],
+        },
+        "BILLING.SUBSCRIPTION.CREATED": {
+            "id": subscription_id,
+            "plan_id": f"P-{_random_hex(24).upper()}",
+            "status": "APPROVAL_PENDING",
+            "start_time": now_iso,
+            "quantity": "1",
+            "subscriber": {"name": payer["name"], "email_address": payer["email_address"]},
+            "create_time": now_iso,
+            "links": [
+                {
+                    "href": "https://www.sandbox.paypal.com/webapps/billing/subscriptions"
+                    f"?ba_token=BA-{_random_hex(17).upper()}",
+                    "rel": "approve",
+                    "method": "GET",
+                },
+                {
+                    "href": f"{api}/v1/billing/subscriptions/{subscription_id}",
+                    "rel": "self",
+                    "method": "GET",
+                },
+            ],
+        },
+    }
     default = {
-        "id": f"WH-{_random_hex(8).upper()}",
+        "id": event_id,
         "event_version": "1.0",
         "create_time": now_iso,
         "resource_type": resource_type_by_template.get(event, "resource"),
+        "resource_version": "2.0",
         "event_type": event,
         "summary": f"Mock PayPal {event} event",
-        "resource": {
-            "id": _random_hex(16).upper(),
-            "status": "COMPLETED" if event.endswith("COMPLETED") else "APPROVED",
-            "amount": {"currency_code": "USD", "value": "10.00"},
-        },
-        "links": [],
+        "resource": resources.get(template, resources["PAYMENT.CAPTURE.COMPLETED"]),
+        "links": [
+            {
+                "href": f"{api}/v1/notifications/webhooks-events/{event_id}",
+                "rel": "self",
+                "method": "GET",
+            },
+            {
+                "href": f"{api}/v1/notifications/webhooks-events/{event_id}/resend",
+                "rel": "resend",
+                "method": "POST",
+            },
+        ],
     }
     return _Built(
         body=_payload(override, default),
@@ -1461,11 +2117,13 @@ def _paypal(event: str, now_iso: str, override: Any) -> _Built:
 
 def _slack(template: str, now_sec: int, override: Any) -> _Built:
     user_agent = {"user-agent": "Slackbot 1.0 (+https://api.slack.com/robots)"}
+    team_id = f"T{_random_hex(8).upper()}"
     event_callback = {
         "token": _random_hex(24),
-        "team_id": f"T{_random_hex(8).upper()}",
+        "team_id": team_id,
+        "context_team_id": team_id,
+        "context_enterprise_id": None,
         "api_app_id": f"A{_random_hex(8).upper()}",
-        "type": "event_callback",
         "event": {
             "type": "app_mention",
             "user": f"U{_random_hex(8).upper()}",
@@ -1474,9 +2132,22 @@ def _slack(template: str, now_sec: int, override: Any) -> _Built:
             "channel": f"C{_random_hex(8).upper()}",
             "event_ts": f"{now_sec}.000100",
         },
-        "event_id": f"Ev{_random_hex(12)}",
+        "type": "event_callback",
+        "event_id": f"Ev{_random_hex(12).upper()}",
         "event_time": now_sec,
-        "authed_users": [f"U{_random_hex(8).upper()}"],
+        # Slack replaced `authed_users` with `authorizations`: the installation
+        # the event is delivered for.
+        "authorizations": [
+            {
+                "enterprise_id": None,
+                "team_id": team_id,
+                "user_id": f"U{_random_hex(8).upper()}",
+                "is_bot": True,
+                "is_enterprise_install": False,
+            }
+        ],
+        "is_ext_shared_channel": False,
+        "event_context": f"4-{_random_hex(48)}",
     }
     verification = {
         "token": _random_hex(24),
@@ -1514,12 +2185,15 @@ def _slack(template: str, now_sec: int, override: Any) -> _Built:
 
 
 def _paddle(template: str, now_iso: str, override: Any) -> _Built:
+    product_id = f"pro_{_random_hex(26)}"
+    price_id = f"pri_{_random_hex(26)}"
+
     def event(kind: str, data: dict[str, Any]) -> dict[str, Any]:
         return {
-            "event_id": _random_uuid(),
+            "event_id": f"evt_{_random_hex(26)}",
             "event_type": kind,
             "occurred_at": now_iso,
-            "notification_id": _random_uuid(),
+            "notification_id": f"ntf_{_random_hex(26)}",
             "data": data,
         }
 
@@ -1527,28 +2201,61 @@ def _paddle(template: str, now_iso: str, override: Any) -> _Built:
         "transaction.completed": event(
             "transaction.completed",
             {
-                "id": f"txn_{_random_hex(12)}",
+                "id": f"txn_{_random_hex(26)}",
                 "status": "completed",
-                "customer_id": f"ctm_{_random_hex(12)}",
+                "customer_id": f"ctm_{_random_hex(26)}",
+                "subscription_id": None,
+                "origin": "web",
+                "collection_mode": "automatic",
                 "currency_code": "USD",
-                "total": "49.00",
+                # Paddle has no top-level total: amounts are strings in the lowest
+                # unit of the currency, under details.totals.
+                "items": [
+                    {
+                        "price": {
+                            "id": price_id,
+                            "product_id": product_id,
+                            "description": "Acme Pro, monthly",
+                            "unit_price": {"amount": "4900", "currency_code": "USD"},
+                            "billing_cycle": {"interval": "month", "frequency": 1},
+                            "status": "active",
+                        },
+                        "quantity": 1,
+                    }
+                ],
+                "details": {
+                    "totals": {
+                        "subtotal": "4900",
+                        "tax": "0",
+                        "total": "4900",
+                        "grand_total": "4900",
+                        "fee": "295",
+                        "earnings": "4605",
+                        "currency_code": "USD",
+                    }
+                },
+                "created_at": now_iso,
+                "updated_at": now_iso,
+                "billed_at": now_iso,
             },
         ),
         "subscription.created": event(
             "subscription.created",
             {
-                "id": f"sub_{_random_hex(12)}",
+                "id": f"sub_{_random_hex(26)}",
                 "status": "active",
-                "customer_id": f"ctm_{_random_hex(12)}",
+                "customer_id": f"ctm_{_random_hex(26)}",
+                "currency_code": "USD",
                 "next_billed_at": now_iso,
             },
         ),
         "subscription.updated": event(
             "subscription.updated",
             {
-                "id": f"sub_{_random_hex(12)}",
+                "id": f"sub_{_random_hex(26)}",
                 "status": "past_due",
-                "customer_id": f"ctm_{_random_hex(12)}",
+                "customer_id": f"ctm_{_random_hex(26)}",
+                "currency_code": "USD",
                 "next_billed_at": now_iso,
             },
         ),
@@ -1560,14 +2267,27 @@ def _paddle(template: str, now_iso: str, override: Any) -> _Built:
     )
 
 
-def _linear(template: str, now_iso: str, override: Any) -> _Built:
+def _linear(template: str, now_ms: int, now_iso: str, override: Any) -> _Built:
+    # Linear's envelope: who acted, when, the entity's URL and the webhook that
+    # delivered it. webhookTimestamp is Unix milliseconds, a number.
     issue_id = _random_uuid()
-    issue_url = f"https://linear.app/webhooks-cc/issue/ENG-42/{issue_id}"
+    issue_url = "https://linear.app/acme/issue/ENG-42/investigate-webhook-retry-regression"
+
+    def envelope(kind: str, action: str, url: str) -> dict[str, Any]:
+        return {
+            "action": action,
+            "actor": {"id": _random_uuid(), "name": "Ada Lovelace", "type": "user"},
+            "createdAt": now_iso,
+            "type": kind,
+            "url": url,
+            "organizationId": _random_uuid(),
+            "webhookTimestamp": now_ms,
+            "webhookId": _random_uuid(),
+        }
+
     payloads = {
         "issue.create": {
-            "action": "create",
-            "type": "Issue",
-            "webhookTimestamp": now_iso,
+            **envelope("Issue", "create", issue_url),
             "data": {
                 "id": issue_id,
                 "identifier": "ENG-42",
@@ -1577,9 +2297,7 @@ def _linear(template: str, now_iso: str, override: Any) -> _Built:
             },
         },
         "issue.update": {
-            "action": "update",
-            "type": "Issue",
-            "webhookTimestamp": now_iso,
+            **envelope("Issue", "update", issue_url),
             "data": {
                 "id": issue_id,
                 "identifier": "ENG-42",
@@ -1587,11 +2305,11 @@ def _linear(template: str, now_iso: str, override: Any) -> _Built:
                 "state": {"name": "In Progress"},
                 "url": issue_url,
             },
+            # The previous values of the fields that changed.
+            "updatedFrom": {"updatedAt": now_iso, "stateId": _random_uuid()},
         },
         "comment.create": {
-            "action": "create",
-            "type": "Comment",
-            "webhookTimestamp": now_iso,
+            **envelope("Comment", "create", f"{issue_url}#comment-{_random_hex(8)}"),
             "data": {
                 "id": _random_uuid(),
                 "body": "Looks good from the webhook sandbox.",
@@ -1606,8 +2324,13 @@ def _linear(template: str, now_iso: str, override: Any) -> _Built:
     }
     return _Built(
         body=_payload(override, payloads.get(template)),
-        content_type=_JSON,
-        headers={"user-agent": "Linear/1.0"},
+        content_type="application/json; charset=utf-8",
+        headers={
+            "user-agent": "Linear-Webhook",
+            "linear-delivery": _random_uuid(),
+            "linear-event": "Comment" if template.startswith("comment.") else "Issue",
+            "linear-timestamp": str(now_ms),
+        },
     )
 
 
@@ -1615,40 +2338,82 @@ def _clerk(template: str, now_sec: int, override: Any) -> _Built:
     user_id = f"user_{_random_hex(24)}"
     now_ms = now_sec * 1000
 
+    def envelope(kind: str, data: dict[str, Any]) -> dict[str, Any]:
+        # Every Clerk event names the instance and, when a request caused it, the
+        # client's address and user agent.
+        return {
+            "data": data,
+            "event_attributes": {
+                "http_request": {
+                    "client_ip": "192.0.2.1",
+                    "user_agent": (
+                        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
+                        "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+                    ),
+                }
+            },
+            "instance_id": f"ins_{_random_hex(24)}",
+            "object": "event",
+            "timestamp": now_ms,
+            "type": kind,
+        }
+
+    email_address = {
+        "id": f"idn_{_random_hex(24)}",
+        "object": "email_address",
+        "email_address": "user@example.com",
+        "verification": {"status": "verified", "strategy": "email_code"},
+    }
+
     def user(last_name: str) -> dict[str, Any]:
         return {
             "id": user_id,
             "object": "user",
-            "email_addresses": [
-                {
-                    "id": f"idn_{_random_hex(24)}",
-                    "email_address": "user@example.com",
-                    "verification": {"status": "verified", "strategy": "email_code"},
-                }
-            ],
+            "email_addresses": [email_address],
+            "primary_email_address_id": email_address["id"],
             "first_name": "Jane",
             "last_name": last_name,
             "created_at": now_ms,
             "updated_at": now_ms,
         }
 
-    def event(kind: str, data: dict[str, Any]) -> dict[str, Any]:
-        return {"data": data, "object": "event", "type": kind, "timestamp": now_ms}
-
     payloads = {
-        "user.created": event("user.created", user("Doe")),
-        "user.updated": event("user.updated", user("Smith")),
-        "user.deleted": event("user.deleted", {"id": user_id, "object": "user", "deleted": True}),
-        "session.created": event(
+        "user.created": envelope("user.created", user("Doe")),
+        "user.updated": envelope("user.updated", user("Smith")),
+        "user.deleted": envelope(
+            "user.deleted", {"id": user_id, "object": "user", "deleted": True}
+        ),
+        "session.created": envelope(
             "session.created",
             {
                 "id": f"sess_{_random_hex(24)}",
                 "object": "session",
                 "user_id": user_id,
+                "client_id": f"client_{_random_hex(24)}",
                 "status": "active",
                 "created_at": now_ms,
                 "updated_at": now_ms,
-                "expire_at": (now_sec + 86400) * 1000,
+                "last_active_at": now_ms,
+                "expire_at": (now_sec + 7 * 86400) * 1000,
+                "abandon_at": (now_sec + 30 * 86400) * 1000,
+            },
+        ),
+        "organization.created": envelope(
+            "organization.created",
+            {
+                "id": f"org_{_random_hex(24)}",
+                "object": "organization",
+                "name": "Acme Inc",
+                "slug": "acme-inc",
+                "image_url": "https://img.clerk.com/acme",
+                "has_image": False,
+                "created_by": user_id,
+                "max_allowed_memberships": 5,
+                "admin_delete_enabled": True,
+                "public_metadata": {},
+                "private_metadata": {},
+                "created_at": now_ms,
+                "updated_at": now_ms,
             },
         ),
     }
@@ -1660,54 +2425,50 @@ def _clerk(template: str, now_sec: int, override: Any) -> _Built:
 
 
 def _vercel(template: str, now_sec: int, override: Any) -> _Built:
+    # Vercel's payloads carry ids for the team, user and project, links to the
+    # dashboard, and the deployment's target, plan and regions.
     deployment_id = f"dpl_{_random_hex(20)}"
-    project = {"id": f"prj_{_random_hex(20)}", "name": "webhooks-cc-web"}
-    team = {"id": f"team_{_random_hex(20)}", "name": "webhooks-cc"}
+    project_id = f"prj_{_random_hex(20)}"
+    team_id = f"team_{_random_hex(20)}"
+    user_id = _random_hex(24)
 
-    def event(kind: str, deployment: dict[str, Any]) -> dict[str, Any]:
+    def deployment_payload(kind: str, **extra: Any) -> dict[str, Any]:
         return {
             "id": _random_uuid(),
             "type": kind,
             "createdAt": now_sec * 1000,
-            "payload": {"deployment": deployment, "project": project, "team": team},
+            "region": "iad1",
+            "payload": {
+                "team": {"id": team_id},
+                "user": {"id": user_id},
+                "deployment": {
+                    "id": deployment_id,
+                    "meta": {
+                        "githubCommitRef": "main",
+                        "githubCommitSha": _random_hex(40),
+                        "githubCommitMessage": "Update webhook templates",
+                    },
+                    "url": f"acme-web-{_random_hex(8)}-acme.vercel.app",
+                    "name": "acme-web",
+                },
+                "links": {
+                    "deployment": f"https://vercel.com/acme/acme-web/{deployment_id[4:]}",
+                    "project": "https://vercel.com/acme/acme-web",
+                },
+                "target": "production",
+                "project": {"id": project_id},
+                "plan": "pro",
+                "regions": ["iad1"],
+                **extra,
+            },
         }
 
-    def deployment_url() -> str:
-        return f"webhooks-cc-web-{_random_hex(8)}.vercel.app"
-
     payloads = {
-        "deployment.created": event(
-            "deployment.created",
-            {
-                "id": deployment_id,
-                "name": "webhooks-cc-web",
-                "url": deployment_url(),
-                "meta": {
-                    "githubCommitRef": "main",
-                    "githubCommitSha": _random_hex(40),
-                    "githubCommitMessage": "Update webhook templates",
-                },
-            },
+        "deployment.created": deployment_payload(
+            "deployment.created", alias=["acme-web.vercel.app"]
         ),
-        "deployment.succeeded": event(
-            "deployment.succeeded",
-            {
-                "id": deployment_id,
-                "name": "webhooks-cc-web",
-                "url": deployment_url(),
-                "readyState": "READY",
-            },
-        ),
-        "deployment.error": event(
-            "deployment.error",
-            {
-                "id": deployment_id,
-                "name": "webhooks-cc-web",
-                "url": deployment_url(),
-                "readyState": "ERROR",
-                "errorMessage": "Build failed: exit code 1",
-            },
-        ),
+        "deployment.succeeded": deployment_payload("deployment.succeeded"),
+        "deployment.error": deployment_payload("deployment.error"),
     }
     return _Built(
         body=_payload(override, payloads.get(template)),
@@ -1718,33 +2479,59 @@ def _vercel(template: str, now_sec: int, override: Any) -> _Built:
 
 def _gitlab(template: str, now_iso: str, override: Any) -> _Built:
     project_id = _random_number(7)
+    user_id = _random_number(5)
+    web = "https://gitlab.com/webhooks-cc/demo-repo"
+    ssh = "git@gitlab.com:webhooks-cc/demo-repo.git"
     project = {
         "id": project_id,
         "name": "demo-repo",
-        "web_url": "https://gitlab.com/webhooks-cc/demo-repo",
+        "description": "",
+        "web_url": web,
+        "avatar_url": None,
+        "git_ssh_url": ssh,
+        "git_http_url": f"{web}.git",
         "namespace": "webhooks-cc",
+        "visibility_level": 0,
+        "path_with_namespace": "webhooks-cc/demo-repo",
         "default_branch": "main",
+        "homepage": web,
+        "url": ssh,
+        "ssh_url": ssh,
+        "http_url": f"{web}.git",
+    }
+    before = _random_hex(40)
+    after = _random_hex(40)
+    user = {
+        "id": user_id,
+        "name": "webhooks-cc-bot",
+        "username": "webhooks-cc-bot",
+        "avatar_url": "https://gitlab.com/uploads/-/system/user/avatar/1/avatar.png",
+        "email": "[REDACTED]",
     }
     payloads = {
         "push": {
             "object_kind": "push",
             "event_name": "push",
-            "before": _random_hex(40),
-            "after": _random_hex(40),
+            "before": before,
+            "after": after,
             "ref": "refs/heads/main",
-            "checkout_sha": _random_hex(40),
-            "user_id": _random_number(5),
+            "ref_protected": True,
+            "checkout_sha": after,
+            "message": None,
+            "user_id": user_id,
             "user_name": "webhooks-cc-bot",
+            "user_username": "webhooks-cc-bot",
             "user_email": "bot@webhooks.cc",
+            "user_avatar": user["avatar_url"],
             "project_id": project_id,
             "project": project,
             "commits": [
                 {
-                    "id": _random_hex(40),
-                    "message": "Update webhook integration tests",
+                    "id": after,
+                    "message": "Update webhook integration tests\n",
                     "title": "Update webhook integration tests",
                     "timestamp": now_iso,
-                    "url": f"https://gitlab.com/webhooks-cc/demo-repo/-/commit/{_random_hex(40)}",
+                    "url": f"{web}/-/commit/{after}",
                     "author": {"name": "webhooks-cc-bot", "email": "bot@webhooks.cc"},
                     "added": [],
                     "modified": ["src/webhooks.ts"],
@@ -1752,16 +2539,21 @@ def _gitlab(template: str, now_iso: str, override: Any) -> _Built:
                 }
             ],
             "total_commits_count": 1,
+            "push_options": {},
+            "repository": {
+                "name": "demo-repo",
+                "url": project["url"],
+                "description": "",
+                "homepage": web,
+                "git_http_url": project["git_http_url"],
+                "git_ssh_url": project["git_ssh_url"],
+                "visibility_level": 0,
+            },
         },
         "merge_request": {
             "object_kind": "merge_request",
             "event_type": "merge_request",
-            "user": {
-                "id": _random_number(5),
-                "name": "webhooks-cc-bot",
-                "username": "webhooks-cc-bot",
-                "email": "bot@webhooks.cc",
-            },
+            "user": user,
             "project": project,
             "object_attributes": {
                 "id": _random_number(7),
@@ -1772,10 +2564,21 @@ def _gitlab(template: str, now_iso: str, override: Any) -> _Built:
                 "action": "open",
                 "source_branch": "feature/webhook-retries",
                 "target_branch": "main",
+                "author_id": user_id,
                 "created_at": now_iso,
                 "updated_at": now_iso,
-                "url": "https://gitlab.com/webhooks-cc/demo-repo/-/merge_requests/42",
+                "url": f"{web}/-/merge_requests/42",
             },
+            "labels": [],
+            "changes": {},
+            "repository": {
+                "name": "demo-repo",
+                "url": project["url"],
+                "description": "",
+                "homepage": web,
+            },
+            "assignees": [user],
+            "reviewers": [],
         },
     }
     return _Built(
@@ -1783,15 +2586,27 @@ def _gitlab(template: str, now_iso: str, override: Any) -> _Built:
         content_type=_JSON,
         headers={
             "x-gitlab-event": "Merge Request Hook" if template == "merge_request" else "Push Hook",
-            "user-agent": "GitLab/1.0",
+            "x-gitlab-instance": "https://gitlab.com",
+            "x-gitlab-webhook-uuid": _random_uuid(),
+            "x-gitlab-event-uuid": _random_uuid(),
+            "user-agent": "GitLab/19.6.0",
         },
     )
 
 
 def _typeform(template: str, event: str, now_iso: str, override: Any) -> _Built:
     form_id = _random_hex(6).upper()
-    token = _random_token("token")
+    token = _random_hex(32)
     event_type = "form_response" if template == "payment" else event
+    # Fields a completed response carries beside its answers.
+    completed = {
+        "response_url": (
+            f"https://admin.typeform.com/form/{form_id}/results?responseId={token}#responses"
+        ),
+        "calculated": {"score": 0},
+        "variables": [{"key": "score", "type": "number", "number": 0}],
+    }
+    ending = {"id": _random_hex(12), "ref": _random_uuid()}
 
     def field(field_id: str, ref: str, kind: str) -> dict[str, Any]:
         return {"id": field_id, "ref": ref, "type": kind}
@@ -1803,6 +2618,7 @@ def _typeform(template: str, event: str, now_iso: str, override: Any) -> _Built:
             "form_response": {
                 "form_id": form_id,
                 "token": token,
+                **completed,
                 "landed_at": now_iso,
                 "submitted_at": now_iso,
                 "hidden": {"source": "webhooks-cc"},
@@ -1829,9 +2645,10 @@ def _typeform(template: str, event: str, now_iso: str, override: Any) -> _Built:
                         "field": field("field_email", "email", "email"),
                     },
                 ],
+                "ending": ending,
             },
         },
-        "partial_response": {
+        "form_response_partial": {
             "event_id": _random_uuid(),
             "event_type": event_type,
             "form_response": {
@@ -1861,6 +2678,7 @@ def _typeform(template: str, event: str, now_iso: str, override: Any) -> _Built:
             "form_response": {
                 "form_id": form_id,
                 "token": token,
+                **completed,
                 "landed_at": now_iso,
                 "submitted_at": now_iso,
                 "definition": {
@@ -1882,6 +2700,7 @@ def _typeform(template: str, event: str, now_iso: str, override: Any) -> _Built:
                         "field": field("field_payment", "payment", "payment"),
                     }
                 ],
+                "ending": ending,
             },
         },
     }
@@ -1974,7 +2793,7 @@ def _build_payload(provider: str, template: str, event: str, now_ms: int, overri
     now_sec = now_ms // 1000
     now_iso = _iso(now_ms)
     if provider == "stripe":
-        return _stripe(template, event, now_sec, override)
+        return _stripe(template, event, now_sec, now_iso, override)
     if provider == "github":
         return _github(template, now_iso, override)
     if provider == "shopify":
@@ -1982,13 +2801,13 @@ def _build_payload(provider: str, template: str, event: str, now_ms: int, overri
     if provider == "meta":
         return _meta(template, now_sec, override)
     if provider == "lemonsqueezy":
-        return _lemonsqueezy(template, event, override)
+        return _lemonsqueezy(template, event, now_iso, override)
     if provider == "coinbase-commerce":
         return _coinbase(event, now_iso, override)
     if provider == "razorpay":
-        return _razorpay(event, now_sec, override)
+        return _razorpay(template, event, now_sec, override)
     if provider == "cal":
-        return _cal(event, now_iso, override)
+        return _cal(template, event, now_iso, override)
     if provider == "intercom":
         return _intercom(event, now_sec, override)
     if provider == "telegram":
@@ -1998,31 +2817,31 @@ def _build_payload(provider: str, template: str, event: str, now_ms: int, overri
     if provider == "hubspot":
         return _hubspot(event, now_sec, override)
     if provider == "mailgun":
-        return _mailgun(event, now_sec, override)
+        return _mailgun(template, event, now_sec, override)
     if provider == "calendly":
-        return _calendly(event, now_iso, override)
+        return _calendly(template, event, now_iso, override)
     if provider == "mux":
-        return _mux(event, now_iso, override)
+        return _mux(template, event, now_sec, now_iso, override)
     if provider == "resend":
         return _resend(template, event, now_iso, override)
     if provider == "workos":
         return _workos(template, event, now_iso, override)
     if provider == "sentry":
-        return _sentry(template, override)
+        return _sentry(template, now_sec, now_iso, override)
     if provider == "bitbucket":
-        return _bitbucket(template, override)
+        return _bitbucket(template, now_iso, override)
     if provider == "docusign":
         return _docusign(template, event, now_iso, override)
     if provider == "adyen":
         return _adyen(event, now_iso, override)
     if provider == "paypal":
-        return _paypal(event, now_iso, override)
+        return _paypal(template, event, now_iso, override)
     if provider == "slack":
         return _slack(template, now_sec, override)
     if provider == "paddle":
         return _paddle(template, now_iso, override)
     if provider == "linear":
-        return _linear(template, now_iso, override)
+        return _linear(template, now_ms, now_iso, override)
     if provider == "clerk":
         return _clerk(template, now_sec, override)
     if provider == "vercel":
@@ -2103,6 +2922,131 @@ def _sign_adyen(body: str, secret: str) -> str:
         item["additionalData"] = {**_spread(item.get("additionalData")), "hmacSignature": signature}
         signed_any = True
     return js_json(parsed) if signed_any else body
+
+
+def _snowflake() -> str:
+    """A Discord snowflake: a 64-bit id written as a decimal string."""
+    return f"1{_random_digits(18)}"
+
+
+def _discord_payloads(timestamp_sec: float) -> dict[str, Any]:
+    """Discord template bodies.
+
+    Interactions follow the Interaction object (ids are decimal strings);
+    ``application_authorized`` is a Webhook Event, which wraps the event in
+    ``{version, application_id, type: 1, event}``.
+    """
+    application_id = _snowflake()
+    guild_id = _snowflake()
+    channel_id = _snowflake()
+    iso = _iso(math.trunc(timestamp_sec * 1000))
+    user = {
+        "id": _snowflake(),
+        "username": "ada",
+        "global_name": "Ada",
+        "avatar": None,
+        "discriminator": "0",
+        "public_flags": 0,
+    }
+    member: dict[str, Any] = {
+        "user": user,
+        "roles": [],
+        "nick": None,
+        "avatar": None,
+        "joined_at": iso,
+        "premium_since": None,
+        "deaf": False,
+        "mute": False,
+        "flags": 0,
+        "pending": False,
+        "permissions": "2248473465835073",
+    }
+
+    def guild_interaction(kind: int) -> dict[str, Any]:
+        # What every interaction from a server carries beside its own data.
+        return {
+            "id": _snowflake(),
+            "application_id": application_id,
+            "type": kind,
+            "guild": {"id": guild_id, "locale": "en-US", "features": []},
+            "guild_id": guild_id,
+            "guild_locale": "en-US",
+            "channel_id": channel_id,
+            "member": member,
+            "token": _random_hex(40),
+            "version": 1,
+            "app_permissions": "2248473465835073",
+            "locale": "en-US",
+            "entitlements": [],
+            "authorizing_integration_owners": {"0": guild_id},
+            "context": 0,
+            "attachment_size_limit": 10485760,
+        }
+
+    return {
+        "interaction_create": {
+            **guild_interaction(2),
+            "data": {"id": _snowflake(), "name": "webhook-test", "type": 1, "guild_id": guild_id},
+        },
+        "message_component": {
+            **guild_interaction(3),
+            "data": {"custom_id": "click_me", "component_type": 2},
+            "message": {
+                "id": _snowflake(),
+                "channel_id": channel_id,
+                "type": 0,
+                "content": "Click the button to test the webhook.",
+                "author": {
+                    "id": application_id,
+                    "username": "Acme Bot",
+                    "global_name": None,
+                    "avatar": None,
+                    "discriminator": "0",
+                    "public_flags": 0,
+                    "bot": True,
+                },
+                "components": [
+                    {
+                        "type": 1,
+                        "components": [
+                            {"type": 2, "style": 1, "label": "Click me", "custom_id": "click_me"}
+                        ],
+                    }
+                ],
+                "timestamp": iso,
+                "edited_timestamp": None,
+                "flags": 0,
+            },
+        },
+        "ping": {
+            "id": _snowflake(),
+            "application_id": application_id,
+            "type": 1,
+            "token": _random_hex(40),
+            "version": 1,
+        },
+        "application_authorized": {
+            "version": 1,
+            "application_id": application_id,
+            "type": 1,
+            "event": {
+                "type": "APPLICATION_AUTHORIZED",
+                "timestamp": iso,
+                "data": {
+                    "integration_type": 0,
+                    "scopes": ["applications.commands", "bot"],
+                    "user": user,
+                    "guild": {
+                        "id": guild_id,
+                        "name": "Acme",
+                        "icon": None,
+                        "owner_id": user["id"],
+                        "features": [],
+                    },
+                },
+            },
+        },
+    }
 
 
 def _paypal_time(timestamp: float | None) -> str:
@@ -2194,7 +3138,7 @@ def build_template_request(
             "delivered": sendgrid_event(
                 "recipient@example.com",
                 "delivered",
-                smtp_id=f"<{_random_hex(20)}@example.com>",
+                **{"smtp-id": f"<{_random_hex(20)}@example.com>"},
                 ip="168.1.1.1",
                 response="250 OK",
                 category=["webhooks-cc-test"],
@@ -2202,6 +3146,7 @@ def build_template_request(
             "open": sendgrid_event(
                 "recipient@example.com",
                 "open",
+                sg_machine_open=False,
                 ip="72.14.199.28",
                 useragent="Mozilla/5.0",
                 category=["webhooks-cc-test"],
@@ -2209,14 +3154,19 @@ def build_template_request(
             "bounce": sendgrid_event(
                 "bounced@example.com",
                 "bounce",
+                **{"smtp-id": f"<{_random_hex(20)}@example.com>"},
                 type="bounce",
+                bounce_classification="Invalid Address",
                 status="5.1.1",
                 reason="550 5.1.1 The email account does not exist.",
                 ip="168.1.1.1",
                 category=["webhooks-cc-test"],
             ),
             "spam_report": sendgrid_event(
-                "complainant@example.com", "spamreport", category=["webhooks-cc-test"]
+                "complainant@example.com",
+                "spamreport",
+                **{"smtp-id": f"<{_random_hex(20)}@example.com>"},
+                category=["webhooks-cc-test"],
             ),
         }
         return BuiltRequest(
@@ -2234,34 +3184,7 @@ def build_template_request(
     if provider == "discord":
         resolved_template = _ensure_template(provider, template)
         ts = js_string(seconds())
-        discord_payloads = {
-            "interaction_create": {
-                "id": _random_hex(18),
-                "application_id": _random_hex(18),
-                "type": 2,
-                "data": {"id": _random_hex(18), "name": "webhook-test", "type": 1},
-                "guild_id": _random_hex(18),
-                "channel_id": _random_hex(18),
-                "token": _random_hex(40),
-                "version": 1,
-            },
-            "message_component": {
-                "id": _random_hex(18),
-                "application_id": _random_hex(18),
-                "type": 3,
-                "data": {"custom_id": "click_me", "component_type": 2},
-                "guild_id": _random_hex(18),
-                "channel_id": _random_hex(18),
-                "token": _random_hex(40),
-                "version": 1,
-            },
-            "ping": {
-                "id": _random_hex(18),
-                "application_id": _random_hex(18),
-                "type": 1,
-                "version": 1,
-            },
-        }
+        discord_payloads = _discord_payloads(seconds())
         return BuiltRequest(
             method=resolved_method,
             url=url,
@@ -2279,26 +3202,49 @@ def build_template_request(
         # generated payloads carry a JWT-shaped placeholder and are not signed.
         resolved_template = _ensure_template(provider, template)
         plaid_payloads = {
+            # Shapes follow the examples in Plaid's webhook reference.
             "TRANSACTIONS": {
                 "webhook_type": "TRANSACTIONS",
-                "webhook_code": "DEFAULT_UPDATE",
-                "item_id": f"item_{_random_hex(8)}",
-                "new_transactions": 1,
+                "webhook_code": "SYNC_UPDATES_AVAILABLE",
+                "item_id": _random_plaid_id(),
+                "user_id": f"usr_{_random_plaid_id()[:14]}",
+                "initial_update_complete": True,
+                "historical_update_complete": False,
+                "environment": "sandbox",
             },
             "ITEM": {
                 "webhook_type": "ITEM",
                 "webhook_code": "ERROR",
-                "item_id": f"item_{_random_hex(8)}",
+                "item_id": _random_plaid_id(),
+                "user_id": f"usr_{_random_plaid_id()[:14]}",
                 "error": {
                     "error_type": "ITEM_ERROR",
-                    "error_code": "WEBHOOK_UPDATE_ACKNOWLEDGED",
+                    "error_code": "ITEM_LOGIN_REQUIRED",
+                    "error_code_reason": None,
+                    "error_message": (
+                        "the login details of this item have changed (credentials, MFA, or "
+                        "required user action) and a user login is required to update this "
+                        "information. use Link's update mode to restore the item to a good state"
+                    ),
+                    "display_message": (
+                        "The given credentials are no longer valid. "
+                        "Please update the credentials to continue."
+                    ),
+                    "request_id": _random_plaid_id()[:15],
+                    "causes": [],
+                    "status": 400,
+                    "documentation_url": "https://plaid.com/docs/errors/item/#item_login_required",
+                    "suggested_action": None,
                 },
+                "environment": "sandbox",
             },
             "AUTH": {
                 "webhook_type": "AUTH",
                 "webhook_code": "AUTOMATICALLY_VERIFIED",
-                "item_id": f"item_{_random_hex(8)}",
-                "account_id": f"account_{_random_hex(8)}",
+                "item_id": _random_plaid_id(),
+                "account_id": _random_plaid_id(),
+                "environment": "sandbox",
+                "error": None,
             },
         }
         payload = _payload(body, plaid_payloads[resolved_template])
@@ -2343,6 +3289,8 @@ def build_template_request(
         out["x-github-event"] = resolved_event
         out["x-github-delivery"] = _random_uuid()
         out["x-hub-signature-256"] = f"sha256={to_hex(_hmac('sha256', signing_secret, built.body))}"
+        # GitHub still sends the legacy SHA-1 signature beside the SHA-256 one.
+        out["x-hub-signature"] = f"sha1={to_hex(_hmac('sha1', signing_secret, built.body))}"
 
     if provider == "shopify":
         out["x-shopify-topic"] = resolved_event
@@ -2368,16 +3316,15 @@ def build_template_request(
         out["paddle-signature"] = f"ts={ts};h1={digest}"
 
     if provider == "linear":
-        out["linear-signature"] = f"sha256={to_hex(_hmac('sha256', signing_secret, built.body))}"
+        # Linear sends bare hex, with no `sha256=` prefix.
+        out["linear-signature"] = to_hex(_hmac("sha256", signing_secret, built.body))
 
     if provider == "clerk":
         msg_id = message_id if message_id is not None else f"msg_{_random_hex(16)}"
         ts = js_string(seconds())
         key = decode_standard_webhook_secret(signing_secret)
         signature = f"v1,{to_base64(hmac_digest('sha256', key, f'{msg_id}.{ts}.{built.body}'))}"
-        out["webhook-id"] = msg_id
-        out["webhook-timestamp"] = ts
-        out["webhook-signature"] = signature
+        # Clerk delivers through Svix, which sends only the svix-* headers.
         out["svix-id"] = msg_id
         out["svix-timestamp"] = ts
         out["svix-signature"] = signature
@@ -2386,10 +3333,20 @@ def build_template_request(
         out["x-vercel-signature"] = to_hex(_hmac("sha1", signing_secret, built.body))
 
     if provider == "gitlab":
-        out["x-gitlab-token"] = signing_secret
-        out["x-gitlab-event"] = (
-            "Merge Request Hook" if resolved_template == "merge_request" else "Push Hook"
-        )
+        # Every GitLab delivery carries webhook-id (also sent as Idempotency-Key)
+        # and webhook-timestamp. A signing token (whsec_, GitLab 19.0+) signs them
+        # with the body the Standard Webhooks way; a secret token is sent as is.
+        msg_id = message_id if message_id is not None else _random_uuid()
+        ts = js_string(seconds())
+        out["webhook-id"] = msg_id
+        out["idempotency-key"] = msg_id
+        out["webhook-timestamp"] = ts
+        if signing_secret.startswith("whsec_"):
+            key = decode_standard_webhook_secret(signing_secret)
+            digest = to_base64(hmac_digest("sha256", key, f"{msg_id}.{ts}.{built.body}"))
+            out["webhook-signature"] = f"v1,{digest}"
+        else:
+            out["x-gitlab-token"] = signing_secret
 
     if provider == "typeform":
         out["typeform-signature"] = (
@@ -2429,6 +3386,12 @@ def build_template_request(
         base = f"{resolved_method}{decode_hubspot_uri(url)}{built.body}{ts}"
         out["x-hubspot-request-timestamp"] = ts
         out["x-hubspot-signature-v3"] = to_base64(_hmac("sha256", signing_secret, base))
+        # HubSpot also sends the v1 signature on subscription deliveries: the hex
+        # SHA-256 (a plain hash, not an HMAC) of the client secret and the body.
+        out["x-hubspot-signature"] = hashlib.sha256(
+            utf8(f"{signing_secret}{built.body}")
+        ).hexdigest()
+        out["x-hubspot-signature-version"] = "v1"
 
     if provider == "mailgun":
         built.body = _sign_mailgun(built.body, signing_secret, timestamp)
