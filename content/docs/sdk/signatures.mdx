@@ -270,7 +270,7 @@ const result = await verifySignature(request, {
 
 GitLab offers two ways to authenticate a webhook, and the SDK picks one by the secret you pass:
 
-- **Signing token** (GitLab 19.0 behind a feature flag, generally available in 19.1, and what GitLab recommends for new webhooks): GitLab signs with the Standard Webhooks scheme. Every request carries `webhook-id` and `webhook-timestamp`, and `webhook-signature` holds `v1,<base64>` entries, each an HMAC-SHA256 of `{webhook-id}.{webhook-timestamp}.{body}`. Pass the signing token, which starts with `whsec_`, and the SDK verifies `webhook-signature`.
+- **Signing token** (GitLab 19.0 and later, generally available in 19.1, and what GitLab recommends for new webhooks): GitLab signs with the Standard Webhooks scheme. Every request carries `webhook-id` and `webhook-timestamp`, and `webhook-signature` holds `v1,<base64>` entries, each an HMAC-SHA256 of `{webhook-id}.{webhook-timestamp}.{body}`. Pass the signing token, which starts with `whsec_`, and the SDK verifies `webhook-signature`.
 - **Secret token**: the token you configure is sent verbatim in the `x-gitlab-token` header. Pass any secret that does not start with `whsec_`, and the SDK compares the header with it in constant time.
 
 A webhook can have both while you move to a signing token; verify with whichever one you pass.
@@ -317,7 +317,7 @@ Secrets can include the `whsec_` prefix (base64-encoded key after the prefix) or
 
 The specification also defines asymmetric signatures with Ed25519, which the SDK verifies when the secret is a public key in the form `whpk_<base64 key>`:
 
-- `v2a,<signature>` entries sign the SHA-256 of `{endpointId}.{messageId}.{timestamp}.{body}`, so they need the endpoint ID the sender gave you. Append it to the key after a colon, `whpk_<base64 key>:<endpoint id>`, or pass `{ endpointId }` as the fourth argument of `verifyStandardWebhookSignature` (the option wins over the suffix). Without an endpoint ID, `v2a` entries are not checked.
+- `v2a,<signature>` entries sign the SHA-256 of `{endpointId}.{messageId}.{timestamp}.{body}`, so they need the endpoint ID the sender gave you. Append it to the key after a colon, `whpk_<base64 key>:<endpoint id>`, or pass `{ endpointId }` as the fourth argument of `verifyStandardWebhookSignature` or as an option of `verifySignature` (the option wins over the suffix, and an empty one counts as not given). Without an endpoint ID, `v2a` entries are not checked.
 - `v1a,<signature>` entries (deprecated by the specification, still accepted) sign `{messageId}.{timestamp}.{body}` directly.
 
 With a `whpk_` key only `v1a` and `v2a` entries count; with a `whsec_` or raw secret only `v1` entries do. A `whpk_` key that is not a 32-byte Ed25519 public key throws.
@@ -346,7 +346,7 @@ const result = await verifySignature(request, {
 
 These four providers each send a raw hex HMAC-SHA256 of the body in their own header: `x-signature` (Lemon Squeezy), `x-cc-webhook-signature` (Coinbase Commerce), `x-razorpay-signature` (Razorpay), and `x-cal-signature-256` (Cal.com).
 
-Coinbase Commerce is Coinbase's legacy product: its webhooks keep working for the Charge API, while Coinbase now points merchants to Coinbase Business Checkouts, whose `checkout.*` webhooks use a different signature that the `coinbase-commerce` provider does not verify. Lemon Squeezy stopped taking new sign-ups on 16 November 2026 and stops processing transactions on 31 March 2027.
+Coinbase recommends moving from the Commerce Charge API to Coinbase Business Checkouts (existing Charge API webhooks keep working). Checkouts' `checkout.*` webhooks use a different signature that the `coinbase-commerce` provider does not verify. Lemon Squeezy stopped taking new sign-ups on 16 November 2026 and stops processing transactions on 31 March 2027.
 
 ```ts
 const result = await verifySignature(request, {
@@ -404,7 +404,7 @@ const result = await verifySignature(request, {
 
 HubSpot computes a base64 HMAC-SHA256 over `{method}{url}{body}{timestamp}` (the timestamp, in milliseconds, is sent in `x-hubspot-request-timestamp`) and signs it in `x-hubspot-signature-v3`. `method` defaults to `"POST"` when omitted.
 
-Requests without `x-hubspot-signature-v3` are checked against the older schemes in `x-hubspot-signature`, picked by `x-hubspot-signature-version` (`v1` when it is missing): v1 is the hex SHA-256 of `{client secret}{body}`, and v2 the hex SHA-256 of `{client secret}{method}{url}{body}`, with the URL as given. These are plain hashes, not HMACs. HubSpot's webhooks guide describes the v1 hash for webhook subscription deliveries, and its request validation guide v2 for workflow actions and app cards. `verifySignature` picks the scheme from the headers; to check v1 or v2 directly, call `verifyHubSpotLegacySignature(method, url, body, signature, version, secret)`.
+Requests without `x-hubspot-signature-v3` are checked against the older schemes in `x-hubspot-signature`, picked by `x-hubspot-signature-version` (`v1` when it is missing): v1 is the hex SHA-256 of `{client secret}{body}`, and v2 the hex SHA-256 of `{client secret}{method}{url}{body}`, with the URL as given. These are plain hashes, not HMACs, and they carry no timestamp: the five-minute limit applies only when the v3 header is present, so a request with only the older signature can be replayed. HubSpot's webhooks guide describes the v1 hash for webhook subscription deliveries, and its request validation guide v2 for workflow actions and app cards. `verifySignature` picks the scheme from the headers; to check v1 or v2 directly, call `verifyHubSpotLegacySignature(method, url, body, signature, version, secret)`.
 
 ```ts
 const result = await verifySignature(request, {
@@ -417,7 +417,7 @@ const result = await verifySignature(request, {
 
 ### Mailgun
 
-Mailgun has no signature header. Its event webhooks embed `signature.{timestamp,token,signature}` in the JSON body, and Routes that forward or store a message post the same `timestamp`, `token` and `signature` as top-level form fields. Either way the signature is the hex HMAC-SHA256 of `{timestamp}{token}`, keyed with the account's HTTP webhook signing key. Events that happen on a subaccount also carry a `parent-signature` object with the same fields; the request is valid when either `signature` or `parent-signature` verifies with your key. The SDK reads the body as JSON, then as a form, and returns `false` (never throws) on anything else.
+Mailgun has no signature header. Its event webhooks embed `signature.{timestamp,token,signature}` in the JSON body, and Routes that forward or store a message post the same `timestamp`, `token` and `signature` as top-level form fields. The SDK checks Routes posts sent as `application/x-www-form-urlencoded` (messages without attachments); Routes posts with attachments arrive as `multipart/form-data`, and a `forward()` to a URL ending in `json` sends JSON with `X-Mailgun-Signature` headers, and neither of those is checked. Either way the signature is the hex HMAC-SHA256 of `{timestamp}{token}`, keyed with the account's HTTP webhook signing key. Events that happen on a subaccount also carry a `parent-signature` object with the same fields; the request is valid when either `signature` or `parent-signature` verifies with your key. The SDK reads the body as JSON, then as a form, and returns `false` (never throws) on anything else.
 
 ```ts
 const result = await verifySignature(request, {

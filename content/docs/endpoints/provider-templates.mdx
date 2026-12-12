@@ -291,9 +291,14 @@ Slack expects an answer within three seconds and retries a failed delivery almos
     "details": {
       "totals": {
         "subtotal": "4900",
+        "discount": "0",
         "tax": "0",
         "total": "4900",
+        "credit": "0",
+        "credit_to_balance": "0",
+        "balance": "0",
         "grand_total": "4900",
+        "grand_total_tax": "0",
         "fee": "295",
         "earnings": "4605",
         "currency_code": "USD"
@@ -512,7 +517,7 @@ Discord calls your app in two ways, both signed this way: interactions (slash co
 
 **Signature:** One of two, chosen by the secret:
 
-- **Signing token** (a secret starting with `whsec_`; GitLab 19.0 behind a feature flag, generally available in 19.1, and recommended by GitLab for new webhooks): the template signs the Standard Webhooks way, an HMAC-SHA256 of `{webhook-id}.{webhook-timestamp}.{body}`, base64-encoded as `v1,<signature>` in `webhook-signature`, and sends no `x-gitlab-token`.
+- **Signing token** (a secret starting with `whsec_`; GitLab 19.0 and later (generally available in 19.1), and recommended by GitLab for new webhooks): the template signs the Standard Webhooks way, an HMAC-SHA256 of `{webhook-id}.{webhook-timestamp}.{body}`, base64-encoded as `v1,<signature>` in `webhook-signature`, and sends no `x-gitlab-token`.
 - **Secret token** (any other secret): the raw token in the `x-gitlab-token` header, compared as a string, not an HMAC.
 
 | Event           | Description         |
@@ -713,10 +718,9 @@ WhatsApp contacts and messages carry the business-scoped user ID (`user_id`, `fr
 **Signature:** HMAC-SHA256 over the raw body, hex-encoded in `x-cc-webhook-signature` header.
 
 <Callout type="info">
-  Coinbase Commerce is Coinbase's legacy product. Its webhooks keep working for the Charge API,
-  which these templates follow. Coinbase recommends moving to Coinbase Business Checkouts, whose
-  `checkout.*` webhooks are signed differently (`X-Webhook-Signature`) and are not covered by
-  this provider.
+  Coinbase recommends moving from the Commerce Charge API to Coinbase Business Checkouts. Existing
+  Charge API webhooks keep working, and these templates follow them. Checkouts' `checkout.*`
+  webhooks are signed differently (`X-Webhook-Signature`) and are not covered by this provider.
 </Callout>
 
 | Template           | Description           |
@@ -946,7 +950,8 @@ The contact template was called `contact.created` before; that name still works 
 <Callout type="info">
   HubSpot v3 signs the HTTP method and request URI alongside the body, and a v3 timestamp more than
   5 minutes old is rejected, by webhooks.cc and the SDK alike (pass `now` to the SDK to check a
-  stored request). When verifying with the SDK, pass both the `url` and `method` options (see the
+  stored request). The limit only holds when the v3 header is present: v1 and v2 carry no timestamp,
+  so a request with only the older signature can be replayed. When verifying with the SDK, pass both the `url` and `method` options (see the
   [signature guide](/docs/guides/verify-webhook-signatures#step-by-step-verification)).
 </Callout>
 
@@ -986,7 +991,7 @@ HubSpot retries a failed delivery up to 10 times over 24 hours, and counts an an
 
 ## Mailgun
 
-**Signature:** HMAC-SHA256 over `{timestamp}{token}`, hex-encoded, keyed with the account-wide HTTP webhook signing key. Mailgun has **no signature header**: event webhooks put the values in the JSON body under `signature.{timestamp,token,signature}`, and Routes that forward or store a message post the same three as top-level form fields. Events on a subaccount also carry `parent-signature` with the same fields; a request is valid when either verifies.
+**Signature:** HMAC-SHA256 over `{timestamp}{token}`, hex-encoded, keyed with the account-wide HTTP webhook signing key. Mailgun has **no signature header**: event webhooks put the values in the JSON body under `signature.{timestamp,token,signature}`, and Routes that forward or store a message post the same three as top-level form fields. Routes posts sent as `application/x-www-form-urlencoded` (messages without attachments) are checked; multipart Routes posts (messages with attachments) and JSON `forward()` posts to a URL ending in `json` are not. Events on a subaccount also carry `parent-signature` with the same fields; a request is valid when either verifies.
 
 <Callout type="info">
   Because Mailgun signs body fields rather than a header, the SDK's `detectWebhookInfo` keys on

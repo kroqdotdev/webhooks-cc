@@ -148,7 +148,8 @@ var signingByProvider = map[string]signing{
 	"discord": {false, "", ""},
 	"vercel":  {true, "x-vercel-signature", "hmac-sha1"},
 	// A secret token is sent as is in x-gitlab-token; a signing token (whsec_,
-	// GitLab 19.0+) signs Standard Webhooks headers (webhook-signature) instead.
+	// GitLab 19.0 and later, generally available in 19.1) signs Standard
+	// Webhooks headers (webhook-signature) instead.
 	"gitlab":            {true, "x-gitlab-token", "token-or-hmac-sha256"},
 	"typeform":          {true, "typeform-signature", "hmac-sha256"},
 	"standard-webhooks": {true, "webhook-signature", "hmac-sha256"},
@@ -475,7 +476,8 @@ func Build(url string, p Params) (*Request, error) {
 		out["x-vercel-signature"] = sigutil.Hex(sigutil.HMACSHA1(key, []byte(payload)))
 	case "gitlab":
 		// Every GitLab delivery carries webhook-id (also sent as Idempotency-Key)
-		// and webhook-timestamp. A signing token (whsec_, GitLab 19.0+) signs them
+		// and webhook-timestamp. A signing token (whsec_, GitLab 19.0 and later,
+		// generally available in 19.1) signs them
 		// with the body the Standard Webhooks way; a secret token is sent as is.
 		messageID := p.MessageID
 		if messageID == "" {

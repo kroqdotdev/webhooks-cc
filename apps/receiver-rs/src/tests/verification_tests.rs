@@ -2398,6 +2398,24 @@ fn an_empty_secret_never_verifies() {
     }
 }
 
+#[tokio::test]
+async fn an_empty_secret_never_verifies_paypal() {
+    // PayPal goes through the async path; an empty webhook ID is refused
+    // before any certificate is fetched.
+    let h = headers(&[
+        (
+            "paypal-cert-url",
+            "https://api.paypal.com/v1/notifications/certs/CERT-1",
+        ),
+        ("paypal-transmission-id", "tx-1"),
+        ("paypal-transmission-time", "2026-01-01T00:00:00Z"),
+        ("paypal-transmission-sig", "c2lnbmF0dXJl"),
+        ("paypal-auth-algo", "SHA256withRSA"),
+    ]);
+    let result = verify_signature_async("paypal", b"", &h, b"{}", None, None, None).await;
+    assert_eq!(skipped_code(&result), Some("missing_secret"));
+}
+
 #[test]
 fn a_whsec_secret_with_no_key_never_verifies() {
     // "whsec_" decodes to zero bytes; signing with the empty key must not pass.

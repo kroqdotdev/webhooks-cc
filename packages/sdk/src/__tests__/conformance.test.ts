@@ -866,6 +866,26 @@ function buildSchemeCases(): VerifyVector[] {
   const asymSecret = "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw";
   const asymV1 = `v1,${hmacBase64(whsecKey(asymSecret), `${asym.messageId}.${asym.timestamp}.${asym.body}`)}`;
   standard("standard-webhooks, a whpk_ key ignores v1 signatures", withEndpoint, asymV1, false);
+  // Repeated webhook-signature headers folded with ", " leave a trailing
+  // comma on every entry but the last.
+  standard(
+    "standard-webhooks, folded headers: a v1a entry followed by a comma",
+    asym.publicKey,
+    `${v1a}, v1a,AAAA`,
+    true
+  );
+  standard(
+    "standard-webhooks, folded headers: a v2a entry followed by a comma",
+    withEndpoint,
+    `${asym.v2a}, v1a,AAAA`,
+    true
+  );
+  standard(
+    "standard-webhooks, folded headers: a v1 entry followed by a comma",
+    asymSecret,
+    `${asymV1}, v1,AAAA`,
+    true
+  );
   standard(
     "standard-webhooks, a whsec_ secret ignores v2a and v1a signatures",
     asymSecret,
@@ -935,6 +955,15 @@ function buildSchemeCases(): VerifyVector[] {
     false
   );
   adyen("adyen, no notificationItems and no hmacsignature header", adyenBody, {}, false);
+  // A body that starts with a BOM is not JSON a strict parser reads, so its
+  // notificationItems do not make it a standard notification.
+  const adyenBomBody = `\uFEFF${ADYEN_BODY}`;
+  adyen(
+    "adyen, a body with a BOM is checked by its hmacsignature header",
+    adyenBomBody,
+    { hmacsignature: hmacBase64(Buffer.from(adyenKey, "hex"), adyenBomBody) },
+    true
+  );
 
   // HubSpot v1 and v2
   const hubspotSecret = "conformance_hubspot_secret";

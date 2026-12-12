@@ -302,7 +302,8 @@ export const TEMPLATE_METADATA = Object.freeze({
     defaultTemplate: DEFAULT_TEMPLATE_BY_PROVIDER.gitlab,
     secretRequired: true,
     // A secret token is sent as is in x-gitlab-token; a signing token (whsec_,
-    // GitLab 19.0+) signs Standard Webhooks headers (webhook-signature) instead.
+    // GitLab 19.0 and later, generally available in 19.1) signs Standard
+    // Webhooks headers (webhook-signature) instead.
     signatureHeader: "x-gitlab-token",
     signatureAlgorithm: "token-or-hmac-sha256",
   }),
@@ -648,6 +649,7 @@ function buildTemplatePayload(
     });
     const customerId = `cus_${randomHex(14)}`;
     const subscriptionId = `sub_${randomHex(14)}`;
+    const meterId = `mtr_test_${randomHex(24)}`;
 
     const payloadByTemplate: Record<string, unknown> = {
       "payment_intent.succeeded": snapshotEvent({
@@ -718,9 +720,9 @@ function buildTemplatePayload(
         created: nowIso,
         livemode: false,
         related_object: {
-          id: `mtr_test_${randomHex(24)}`,
+          id: meterId,
           type: "billing.meter",
-          url: "/v1/billing/meters/mtr_test_acme",
+          url: `/v1/billing/meters/${meterId}`,
         },
         reason: null,
         context: null,
@@ -2336,9 +2338,14 @@ function buildTemplatePayload(
             details: {
               totals: {
                 subtotal: "4900",
+                discount: "0",
                 tax: "0",
                 total: "4900",
+                credit: "0",
+                credit_to_balance: "0",
+                balance: "0",
                 grand_total: "4900",
+                grand_total_tax: "0",
                 fee: "295",
                 earnings: "4605",
                 currency_code: "USD",
@@ -3648,8 +3655,8 @@ export async function buildTemplateSendOptions(
 
   if (provider === "gitlab") {
     // Every GitLab delivery carries webhook-id (also sent as Idempotency-Key)
-    // and webhook-timestamp. A signing token (whsec_, GitLab 19.0+) signs them
-    // with the body the Standard Webhooks way; a secret token is sent as is.
+    // and webhook-timestamp. A signing token (whsec_, GitLab 19.0 and later,
+    // generally available in 19.1) signs them with the body the Standard Webhooks way; a secret token is sent as is.
     const msgId = options.messageId ?? randomUuid();
     const timestamp = options.timestamp ?? Math.floor(Date.now() / 1000);
     headers["webhook-id"] = msgId;

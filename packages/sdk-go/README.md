@@ -117,7 +117,7 @@ response, err := client.SendTo(ctx, "http://localhost:8080/webhooks/stripe", web
 })
 ```
 
-Adyen's `Secret` is your HMAC key in hex, as Adyen shows it. PayPal templates need no `Secret`: PayPal signs with its own RSA key, so a template carries a placeholder signature that verifies nowhere; real PayPal deliveries verify against PayPal's certificate with your webhook ID (`verify.Verify` with provider `paypal`). A GitLab `Secret` that starts with `whsec_` is a signing token (GitLab 19.0 and later): the request is signed with Standard Webhooks headers instead of carrying `X-Gitlab-Token`. The old template names `partial_response` (Typeform) and `contact.created` (Intercom) still build `form_response_partial` and `contact.user.created`.
+Adyen's `Secret` is your HMAC key in hex, as Adyen shows it. PayPal templates need no `Secret`: PayPal signs with its own RSA key, so a template carries a placeholder signature that verifies nowhere; real PayPal deliveries verify against PayPal's certificate with your webhook ID (`verify.Signature` with provider `paypal`). A GitLab `Secret` that starts with `whsec_` is a signing token (GitLab 19.0 and later, generally available in 19.1): the request is signed with Standard Webhooks headers instead of carrying `X-Gitlab-Token`. The old template names `partial_response` (Typeform) and `contact.created` (Intercom) still build `form_response_partial` and `contact.user.created`.
 
 ## Mock responses and response rules
 
@@ -214,7 +214,7 @@ paid, err := verify.ForwardedJSON(body, r.Header, destinationSecret) // a destin
 
 The `verify` package needs no client or API key, so it fits production handlers too.
 
-`Signature` reads whatever else a provider sends beside its signature: Twilio's `X-Twilio-Webhooks-Signature-Settings` (HMAC-SHA1 or HMAC-SHA256) and `bodySHA256` for JSON posts, every `X-DocuSign-Signature-N`, Adyen's `hmacsignature` for webhooks without `notificationItems`, HubSpot's v1 and v2 `X-HubSpot-Signature` when there is no v3 one, and Mailgun's `parent-signature` and form posts. A GitLab `whsec_` signing token is checked as Standard Webhooks, and a Standard Webhooks `whpk_` public key checks the asymmetric `v2a` and `v1a` signatures (give the endpoint ID as `whpk_<key>:<endpoint id>` or `Options.EndpointID`).
+`Signature` reads whatever else a provider sends beside its signature: Twilio's `X-Twilio-Webhooks-Signature-Settings` (HMAC-SHA1 or HMAC-SHA256) and `bodySHA256` for JSON posts, every `X-DocuSign-Signature-N`, Adyen's `hmacsignature` for webhooks without `notificationItems`, HubSpot's v1 and v2 `X-HubSpot-Signature` when there is no v3 one, and Mailgun's `parent-signature` and Routes form posts sent as `application/x-www-form-urlencoded` (messages without attachments; multipart Routes posts and JSON forwards to a URL ending in `json` are not checked). A GitLab `whsec_` signing token is checked as Standard Webhooks, and a Standard Webhooks `whpk_` public key checks the asymmetric `v2a` and `v1a` signatures (give the endpoint ID as `whpk_<key>:<endpoint id>` or `Options.EndpointID`).
 
 ## Documentation
 

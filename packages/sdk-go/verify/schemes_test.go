@@ -29,6 +29,7 @@ func TestStandardWebhooksEndpointIDOption(t *testing.T) {
 		{"the option wins over the suffix", key + ":ep_acme", endpointID, true},
 		{"a wrong option wins over the right suffix", vector.Secret, "ep_acme", false},
 		{"no endpoint ID at all", key, "", false},
+		{"an empty option leaves the suffix", vector.Secret, "", true},
 	}
 	for _, c := range cases {
 		valid, err := Signature("standard-webhooks", body, headers, Options{Secret: c.secret, EndpointID: c.endpointID})
@@ -64,6 +65,10 @@ func TestStandardSignaturesOf(t *testing.T) {
 	got := standardSignaturesOf(" v1,a  v2a,b\tv1a,c v2a, v2a,d,e x", "v2a")
 	if want := []string{"b", "d,e"}; !slices.Equal(got, want) {
 		t.Errorf("v2a = %q, want %q", got, want)
+	}
+	// Repeated headers folded with ", " leave a trailing comma on each entry but the last.
+	if got, want := standardSignaturesOf("v1a,b,, v1a,c", "v1a"), []string{"b", "c"}; !slices.Equal(got, want) {
+		t.Errorf("folded v1a = %q, want %q", got, want)
 	}
 }
 
@@ -186,6 +191,17 @@ func TestAdyenProtocolHeaderSentEmptyFails(t *testing.T) {
 	}
 	if valid, _ := Signature("adyen", body, Map{"hmacsignature": signature}, Options{Secret: "not-hex"}); valid {
 		t.Error("a key that is not hex verified")
+	}
+	// A body that is not strict UTF-8 JSON (a BOM, a bad byte) is no standard
+	// notification, as in the receiver and the other SDKs.
+	for _, raw := range [][]byte{
+		append([]byte{0xEF, 0xBB, 0xBF}, `{"notificationItems":[]}`...),
+		[]byte("{\"live\":\"\xff\",\"notificationItems\":[]}"),
+	} {
+		sig := sigutil.Base64(sigutil.HMACSHA256(hexKey, raw))
+		if valid, _ := Signature("adyen", raw, Map{"hmacsignature": sig}, Options{Secret: key}); !valid {
+			t.Errorf("%q was not checked by its header", raw)
+		}
 	}
 	// A standard notification ignores the header.
 	if valid, _ := Signature("adyen", []byte(`{"notificationItems":[]}`), Map{"hmacsignature": signature}, Options{Secret: key}); valid {

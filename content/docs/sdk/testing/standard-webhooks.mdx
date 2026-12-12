@@ -165,15 +165,15 @@ const res = await client.sendTo("http://localhost:3000/api/webhooks", {
 
 ## Services using Standard Webhooks
 
-| Service        | Secret format        | Notes                                                                 |
-| -------------- | -------------------- | --------------------------------------------------------------------- |
-| **Polar.sh**   | `whsec_<raw-string>` | Secret is raw UTF-8, not base64 after prefix                          |
-| **Svix**       | `whsec_<base64>`     | Spec-compliant base64 after prefix                                    |
-| **Clerk**      | `whsec_<base64>`     | Spec-compliant                                                        |
-| **Resend**     | `whsec_<base64>`     | Spec-compliant                                                        |
-| **Liveblocks** | `whsec_<base64>`     | Spec-compliant                                                        |
-| **Novu**       | `whsec_<base64>`     | Spec-compliant                                                        |
-| **GitLab**     | `whsec_<base64>`     | Signing tokens (GitLab 19.1 and later); verify with provider `gitlab` |
+| Service        | Secret format        | Notes                                                                                              |
+| -------------- | -------------------- | -------------------------------------------------------------------------------------------------- |
+| **Polar.sh**   | `whsec_<raw-string>` | Secret is raw UTF-8, not base64 after prefix                                                       |
+| **Svix**       | `whsec_<base64>`     | Spec-compliant base64 after prefix                                                                 |
+| **Clerk**      | `whsec_<base64>`     | Spec-compliant                                                                                     |
+| **Resend**     | `whsec_<base64>`     | Spec-compliant                                                                                     |
+| **Liveblocks** | `whsec_<base64>`     | Spec-compliant                                                                                     |
+| **Novu**       | `whsec_<base64>`     | Spec-compliant                                                                                     |
+| **GitLab**     | `whsec_<base64>`     | Signing tokens (GitLab 19.0 and later, generally available in 19.1); verify with provider `gitlab` |
 
 The SDK auto-detects the format. If the part after `whsec_` isn't valid base64, it falls back to raw UTF-8 bytes.
 

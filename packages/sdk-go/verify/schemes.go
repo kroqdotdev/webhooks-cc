@@ -1,6 +1,7 @@
 package verify
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/hmac"
 	"crypto/sha1"
@@ -13,6 +14,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"webhooks.cc/go/internal/jsonx"
 	"webhooks.cc/go/internal/sigutil"
@@ -289,8 +291,11 @@ func mailgunFields(timestamp, tokenValue, signature, secret string) bool {
 // mailgun checks Mailgun's signature fields, which travel in the body. A
 // JSON body (event webhooks) carries them in signature; one for a subaccount
 // also carries parent-signature, made with the parent account's key, and
-// either verifying is enough. A body that is not JSON is read as a form (as
-// Routes forward and store posts arrive), with the fields at the top level.
+// either verifying is enough. A body that is not JSON is read as a
+// urlencoded form (as Routes forward and store posts of messages without
+// attachments arrive), with the fields at the top level. Routes posts with
+// attachments (multipart/form-data) and JSON forwards with
+// X-Mailgun-Signature headers are not checked.
 func mailgun(body []byte, secret string) bool {
 	if len(body) == 0 {
 		return false
@@ -337,9 +342,14 @@ func mailgun(body []byte, secret string) bool {
 func adyen(body []byte, hexKey, signatureHeader, protocol string, hasProtocol bool) bool {
 	var items any
 	standard := false
-	if parsed, ok := parseJSON(body); ok {
-		if object, ok := parsed.(jsonx.Object); ok {
-			items, standard = object.Get("notificationItems")
+	// A body that is not UTF-8 or starts with a BOM is not read as a standard
+	// notification, as in the receiver and the TypeScript and Python SDKs
+	// (parseJSON would drop the BOM and replace bad bytes).
+	if utf8.Valid(body) && !bytes.HasPrefix(body, utf8BOM) {
+		if parsed, ok := parseJSON(body); ok {
+			if object, ok := parsed.(jsonx.Object); ok {
+				items, standard = object.Get("notificationItems")
+			}
 		}
 	}
 	if !standard {
@@ -408,11 +418,13 @@ func standardWebhookPublicKey(secret string) (ed25519.PublicKey, string, error) 
 func isJSSpace(r rune) bool { return strings.ContainsRune(webtext.JSWhitespace, r) }
 
 // standardSignaturesOf returns the signatures in a webhook-signature header
-// with the given version (v1a, v2a), in order.
+// with the given version (v1a, v2a), in order. Trailing commas are dropped
+// from each entry first: repeated headers folded with ", " leave one on every
+// entry but the last.
 func standardSignaturesOf(value, version string) []string {
 	var signatures []string
 	for _, entry := range strings.FieldsFunc(value, isJSSpace) {
-		name, signature, found := strings.Cut(entry, ",")
+		name, signature, found := strings.Cut(strings.TrimRight(entry, ","), ",")
 		if found && name == version && signature != "" {
 			signatures = append(signatures, signature)
 		}

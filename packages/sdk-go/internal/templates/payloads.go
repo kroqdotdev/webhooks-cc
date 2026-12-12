@@ -247,6 +247,7 @@ func stripePayload(c payloadContext) any {
 	case "v1.billing.meter.error_report_triggered":
 		// A thin event (event destinations, payload format "Thin"): only a
 		// reference to the object that changed, which a handler fetches.
+		meterID := "mtr_test_" + randomHex(24)
 		return o(
 			"id", "evt_test_"+randomHex(32),
 			"object", "v2.core.event",
@@ -254,9 +255,9 @@ func stripePayload(c payloadContext) any {
 			"created", c.nowISO,
 			"livemode", false,
 			"related_object", o(
-				"id", "mtr_test_"+randomHex(24),
+				"id", meterID,
 				"type", "billing.meter",
-				"url", "/v1/billing/meters/mtr_test_acme",
+				"url", "/v1/billing/meters/"+meterID,
 			),
 			"reason", nil,
 			"context", nil,
@@ -1663,9 +1664,14 @@ func paddlePayload(c payloadContext) any {
 			)},
 			"details", o("totals", o(
 				"subtotal", "4900",
+				"discount", "0",
 				"tax", "0",
 				"total", "4900",
+				"credit", "0",
+				"credit_to_balance", "0",
+				"balance", "0",
 				"grand_total", "4900",
+				"grand_total_tax", "0",
 				"fee", "295",
 				"earnings", "4605",
 				"currency_code", "USD",

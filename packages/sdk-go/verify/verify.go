@@ -135,7 +135,8 @@ func SignatureContext(ctx context.Context, provider string, body []byte, headers
 	case "vercel":
 		return vercel(body, h("x-vercel-signature"), secret), nil
 	case "gitlab":
-		// A signing token (whsec_, GitLab 19.0+) signs Standard Webhooks
+		// A signing token (whsec_, GitLab 19.0 and later, generally
+		// available in 19.1) signs Standard Webhooks
 		// headers; a secret token is sent as it is.
 		if strings.HasPrefix(secret, "whsec_") {
 			return standardWebhook(body, headers, secret, opts.EndpointID)

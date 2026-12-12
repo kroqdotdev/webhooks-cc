@@ -547,8 +547,8 @@ const DETECTORS: readonly Detector[] = [
     event: (request) => getEventString(extractJsonField(request, "event-data.event")),
   },
   {
-    // Mailgun Routes forward and store posts as a form, with the signature
-    // fields at the top level.
+    // Mailgun Routes forward and store posts as a urlencoded form (messages
+    // without attachments), with the signature fields at the top level.
     provider: "mailgun",
     via: "body",
     matchedOn: "form.signature",

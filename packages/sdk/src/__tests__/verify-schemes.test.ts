@@ -260,6 +260,48 @@ describe("asymmetric Standard Webhooks", () => {
     ).toBe(false);
   });
 
+  it("takes the endpoint ID from verifySignature's options; empty means the suffix", async () => {
+    const request = { body: spec.body, headers: headers(spec.v2a) };
+    const check = async (secret: string, endpointId?: string) =>
+      (await verifySignature(request, { provider: "standard-webhooks", secret, endpointId })).valid;
+    expect(await check(spec.publicKey, spec.endpointId)).toBe(true);
+    expect(await check(`${spec.publicKey}:ep_other`, spec.endpointId)).toBe(true);
+    expect(await check(`${spec.publicKey}:${spec.endpointId}`, "ep_other")).toBe(false);
+    expect(await check(`${spec.publicKey}:${spec.endpointId}`, "")).toBe(true);
+    expect(await check(spec.publicKey, "")).toBe(false);
+    expect(
+      await verifyStandardWebhookSignature(
+        spec.body,
+        headers(spec.v2a),
+        `${spec.publicKey}:${spec.endpointId}`,
+        { endpointId: "" }
+      )
+    ).toBe(true);
+  });
+
+  it("reads entries of folded headers, each but the last ending in a comma", async () => {
+    expect(
+      await verifyStandardWebhookSignature(
+        spec.body,
+        headers(`${spec.v2a}, v1a,AAAA`),
+        `${spec.publicKey}:${spec.endpointId}`
+      )
+    ).toBe(true);
+  });
+
+  it("throws when the runtime cannot import an Ed25519 key", async () => {
+    vi.spyOn(globalThis.crypto.subtle, "importKey").mockRejectedValue(
+      new DOMException("Unrecognized name.", "NotSupportedError")
+    );
+    await expect(
+      verifyStandardWebhookSignature(
+        spec.body,
+        headers(spec.v2a),
+        `${spec.publicKey}:${spec.endpointId}`
+      )
+    ).rejects.toThrow(/Ed25519/);
+  });
+
   it("refuses a changed body", async () => {
     expect(
       await verifyStandardWebhookSignature(
@@ -340,6 +382,18 @@ describe("DocuSign", () => {
     expect(await check({ "x-docusign-signature-101": good })).toBe(false);
     expect(await check({ "x-docusign-signature-0": good })).toBe(false);
   });
+
+  it("signs the raw bytes of a body that is not UTF-8", async () => {
+    const raw = Buffer.from([0x7b, 0x22, 0x61, 0x22, 0x3a, 0x22, 0xff, 0xfe, 0x22, 0x7d]);
+    const signature = hmac("sha256", secret, raw, "base64");
+    expect(await verifyDocuSignSignature(new Uint8Array(raw), signature, secret)).toBe(true);
+    const request = {
+      body: raw.toString("utf8"),
+      bodyRaw: raw.toString("base64"),
+      headers: { "x-docusign-signature-1": signature },
+    };
+    expect((await verifySignature(request, { provider: "docusign", secret })).valid).toBe(true);
+  });
 });
 
 describe("Adyen header HMAC", () => {
@@ -405,6 +459,39 @@ describe("HubSpot v1 and v2", () => {
 
   it("refuses any other version", async () => {
     expect(await verifyHubSpotLegacySignature("POST", url, body, v1, "v3", secret)).toBe(false);
+  });
+
+  it("hashes the raw bytes of a body that is not UTF-8, v1 to v3", async () => {
+    const raw = Buffer.from([0x5b, 0x22, 0xff, 0xfe, 0x22, 0x5d]);
+    const base = { body: raw.toString("utf8"), bodyRaw: raw.toString("base64") };
+    const legacy = sha256Hex(Buffer.concat([Buffer.from(secret), raw]));
+    expect(
+      (
+        await verifySignature(
+          { ...base, headers: { "x-hubspot-signature": legacy } },
+          { provider: "hubspot", secret }
+        )
+      ).valid
+    ).toBe(true);
+    const timestamp = "1767225600000";
+    const plainUrl = "https://example.com/hubspot";
+    const v3 = hmac(
+      "sha256",
+      secret,
+      Buffer.concat([Buffer.from(`POST${plainUrl}`), raw, Buffer.from(timestamp)]),
+      "base64"
+    );
+    expect(
+      (
+        await verifySignature(
+          {
+            ...base,
+            headers: { "x-hubspot-signature-v3": v3, "x-hubspot-request-timestamp": timestamp },
+          },
+          { provider: "hubspot", secret, url: plainUrl, method: "POST", now: Number(timestamp) }
+        )
+      ).valid
+    ).toBe(true);
   });
 
   it("reads the version header, and needs no URL for v1", async () => {

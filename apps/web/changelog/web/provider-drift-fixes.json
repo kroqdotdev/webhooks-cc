@@ -2,15 +2,15 @@
   "title": "Provider signatures and templates brought up to date",
   "items": [
     "Twilio signature checks cover JSON webhooks (the bodySHA256 parameter, with the body's hash checked too) and SharedKey signing with HMAC-SHA256 or HMAC-SHA1, and try the URL with and without its default port",
-    "GitLab signing tokens (GitLab 19.1 and later) are checked: a whsec_ secret verifies the webhook-signature header, any other secret is compared with X-Gitlab-Token",
+    "GitLab signing tokens (GitLab 19.0 and later, generally available in 19.1) are checked: a whsec_ secret verifies the webhook-signature header, any other secret is compared with X-Gitlab-Token",
     "Standard Webhooks checks asymmetric v1a and v2a signatures when the secret is the sender's whpk_ public key, with the endpoint id after a colon for v2a",
     "DocuSign deliveries are checked against every X-DocuSign-Signature header, so a key that signs the second or a later header verifies",
     "Adyen webhooks other than standard notifications, signed in the hmacsignature header, are checked",
     "HubSpot requests that carry only the older X-HubSpot-Signature header are checked as v1 or v2",
-    "Mailgun checks accept parent-signature on subaccount events and the form posts that Routes send",
+    "Mailgun checks accept parent-signature on subaccount events and the Routes posts sent as application/x-www-form-urlencoded (messages without attachments); multipart Routes posts and JSON forwards are not checked",
     "New templates: a Stripe thin event (v1.billing.meter.error_report_triggered), Clerk organization.created and Discord's application_authorized Webhook Event",
     "Typeform's partial response template is now form_response_partial and Intercom's contact template contact.user.created, the names the providers send; the old names still work",
     "Several provider templates now carry the fields and headers the providers send today, including GitHub, GitLab, Linear, Slack, Paddle, Lemon Squeezy, Coinbase Commerce and HubSpot",
-    "Provider pages and docs describe current setup paths, retries and signing schemes, including Stripe Workbench event destinations, Discord Webhook Events, GitLab signing tokens, Lemon Squeezy's wind-down and Coinbase Commerce as a legacy product"
+    "Provider pages and docs describe current setup paths, retries and signing schemes, including Stripe Workbench event destinations, Discord Webhook Events, GitLab signing tokens, Lemon Squeezy's wind-down and Coinbase's recommendation to move from the Commerce Charge API to Coinbase Business Checkouts"
   ]
 }

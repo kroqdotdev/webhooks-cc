@@ -231,7 +231,7 @@ const result = await verifySignature(request, {
 </Step>
 <Step title="Handle GitLab (signing token or secret token)">
 
-GitLab recommends a signing token for new webhooks (GitLab 19.0 behind a feature flag, generally available in 19.1). It signs with the Standard Webhooks scheme: `webhook-id`, `webhook-timestamp`, and `webhook-signature` with `v1,<base64>` HMAC-SHA256 entries. The older secret token is sent verbatim in the `x-gitlab-token` header. Pass whichever you use: a secret starting with `whsec_` is treated as a signing token and checks `webhook-signature`, and any other secret is compared with `x-gitlab-token` in constant time.
+GitLab recommends a signing token for new webhooks (GitLab 19.0 and later, generally available in 19.1). It signs with the Standard Webhooks scheme: `webhook-id`, `webhook-timestamp`, and `webhook-signature` with `v1,<base64>` HMAC-SHA256 entries. The older secret token is sent verbatim in the `x-gitlab-token` header. Pass whichever you use: a secret starting with `whsec_` is treated as a signing token and checks `webhook-signature`, and any other secret is compared with `x-gitlab-token` in constant time.
 
 ```ts
 const result = await verifySignature(request, {
@@ -285,7 +285,7 @@ const result = await verifySignature(request, {
 </Step>
 <Step title="Handle hex HMAC-SHA256 providers (Lemon Squeezy, Coinbase Commerce, Razorpay, Cal.com)">
 
-These providers each send a raw hex HMAC-SHA256 of the body in their own header: `x-signature` (Lemon Squeezy), `x-cc-webhook-signature` (Coinbase Commerce), `x-razorpay-signature` (Razorpay), and `x-cal-signature-256` (Cal.com). Coinbase Commerce is Coinbase's legacy product, whose webhooks keep working for the Charge API; Coinbase Business Checkouts sign differently and are not covered by this provider. Lemon Squeezy stops processing transactions on 31 March 2027. Pass the matching provider id:
+These providers each send a raw hex HMAC-SHA256 of the body in their own header: `x-signature` (Lemon Squeezy), `x-cc-webhook-signature` (Coinbase Commerce), `x-razorpay-signature` (Razorpay), and `x-cal-signature-256` (Cal.com). Coinbase recommends moving from the Commerce Charge API to Coinbase Business Checkouts (existing Charge API webhooks keep working); Checkouts sign differently and are not covered by this provider. Lemon Squeezy stops processing transactions on 31 March 2027. Pass the matching provider id:
 
 ```ts
 const result = await verifySignature(request, {
@@ -333,7 +333,7 @@ const result = await verifySignature(request, {
 });
 ```
 
-**HubSpot** v3 signs `{method}{url}{body}{timestamp}` (base64 HMAC-SHA256 in `x-hubspot-signature-v3`, with the millisecond timestamp in `x-hubspot-request-timestamp`). Pass both `url` and `method`. The SDK rejects a v3 timestamp more than five minutes from now, as HubSpot recommends; pass `now` (milliseconds) to check a stored request against the time it arrived. Requests that carry `x-hubspot-signature` instead are checked as v1 (hex SHA-256 of client secret and body) or v2 (hex SHA-256 of client secret, method, URL and body), as `x-hubspot-signature-version` says:
+**HubSpot** v3 signs `{method}{url}{body}{timestamp}` (base64 HMAC-SHA256 in `x-hubspot-signature-v3`, with the millisecond timestamp in `x-hubspot-request-timestamp`). Pass both `url` and `method`. The SDK rejects a v3 timestamp more than five minutes from now, as HubSpot recommends; pass `now` (milliseconds) to check a stored request against the time it arrived. The limit only holds when the v3 header is present: v1 and v2 carry no timestamp, so a request with only the older signature can be replayed. Requests that carry `x-hubspot-signature` instead are checked as v1 (hex SHA-256 of client secret and body) or v2 (hex SHA-256 of client secret, method, URL and body), as `x-hubspot-signature-version` says:
 
 ```ts
 const result = await verifySignature(request, {
@@ -349,7 +349,7 @@ Without the required `url` option, verification throws an error for Square and f
 </Step>
 <Step title="Handle Mailgun (body-embedded signature)">
 
-Mailgun has **no signature header**. Event webhooks embed the signature in the JSON body under `signature.{timestamp,token,signature}`, and Routes that forward or store a message post the same three as form fields. Either way the signature is the hex HMAC-SHA256 of `{timestamp}{token}`, keyed with the account's HTTP webhook signing key. Events on a subaccount also carry `parent-signature`, and either one verifying is enough. The SDK reads the body directly and returns `false` (never throws) on malformed input:
+Mailgun has **no signature header**. Event webhooks embed the signature in the JSON body under `signature.{timestamp,token,signature}`, and Routes that forward or store a message post the same three as form fields. Routes posts sent as `application/x-www-form-urlencoded` (messages without attachments) are checked; Routes posts with attachments (`multipart/form-data`) and a `forward()` to a URL ending in `json` (JSON with `X-Mailgun-Signature` headers) are not. Either way the signature is the hex HMAC-SHA256 of `{timestamp}{token}`, keyed with the account's HTTP webhook signing key. Events on a subaccount also carry `parent-signature`, and either one verifying is enough. The SDK reads the body directly and returns `false` (never throws) on malformed input:
 
 ```ts
 const result = await verifySignature(request, {
@@ -443,14 +443,14 @@ const paypal = await verifySignature(request, {
 | Standard Webhooks | `webhook-id` + `webhook-timestamp` + `webhook-signature`                           | HMAC-SHA256, or Ed25519          | Used by Polar and other senders; `whpk_` keys check `v1a` and `v2a`                                                     |
 | Meta              | `x-hub-signature-256`                                                              | HMAC-SHA256                      | `sha256=hash`, keyed by app secret                                                                                      |
 | Lemon Squeezy     | `x-signature`                                                                      | HMAC-SHA256                      | Raw hex hash                                                                                                            |
-| Coinbase Commerce | `x-cc-webhook-signature`                                                           | HMAC-SHA256                      | Raw hex hash; legacy Charge API webhooks                                                                                |
+| Coinbase Commerce | `x-cc-webhook-signature`                                                           | HMAC-SHA256                      | Raw hex hash; Charge API webhooks                                                                                       |
 | Razorpay          | `x-razorpay-signature`                                                             | HMAC-SHA256                      | Raw hex hash                                                                                                            |
 | Cal.com           | `x-cal-signature-256`                                                              | HMAC-SHA256                      | Raw hex hash                                                                                                            |
 | Intercom          | `x-hub-signature`                                                                  | HMAC-SHA1                        | `sha1=hash` hex-encoded                                                                                                 |
 | Telegram          | `x-telegram-bot-api-secret-token`                                                  | Token comparison                 | Raw secret token sent in header                                                                                         |
 | Square            | `x-square-hmacsha256-signature`                                                    | HMAC-SHA256                      | base64 over URL + body; needs `url`                                                                                     |
 | HubSpot           | `x-hubspot-signature-v3` + `x-hubspot-request-timestamp`, or `x-hubspot-signature` | HMAC-SHA256, or SHA-256          | v3: base64 over method+url+body+ts, needs `url`, `method`; v1 and v2: hex hash                                          |
-| Mailgun           | _(body fields)_ `signature.{timestamp,token,signature}`                            | HMAC-SHA256                      | hex over timestamp+token; no header; `parent-signature` and Routes form posts too                                       |
+| Mailgun           | _(body fields)_ `signature.{timestamp,token,signature}`                            | HMAC-SHA256                      | hex over timestamp+token; no header; `parent-signature` and urlencoded Routes posts too                                 |
 | Calendly          | `calendly-webhook-signature`                                                       | HMAC-SHA256                      | Stripe-style `t=,v1=` hex                                                                                               |
 | Mux               | `mux-signature`                                                                    | HMAC-SHA256                      | Stripe-style `t=,v1=` hex                                                                                               |
 | Sentry            | `sentry-hook-signature`                                                            | HMAC-SHA256                      | Raw hex hash over body                                                                                                  |

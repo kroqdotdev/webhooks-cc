@@ -1162,6 +1162,12 @@ export type VerifySignatureOptions =
        * Pass a fixed clock to verify a stored request or a test vector.
        */
       now?: number;
+      /**
+       * The endpoint ID a Standard Webhooks producer gave with its `whpk_`
+       * public key, for asymmetric `v2a` signatures. It wins over one written
+       * after the key (`whpk_<key>:<endpoint id>`); empty counts as not given.
+       */
+      endpointId?: string;
     }
   | {
       /** Discord interaction verification */

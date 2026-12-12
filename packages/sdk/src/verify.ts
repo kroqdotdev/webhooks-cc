@@ -903,7 +903,7 @@ export async function verifySquareSignature(
 export async function verifyHubSpotSignature(
   method: string,
   url: string,
-  body: string | undefined,
+  body: string | Uint8Array | ArrayBuffer | undefined,
   signatureHeader: string | null | undefined,
   timestamp: string | null | undefined,
   secret: string,
@@ -918,8 +918,14 @@ export async function verifyHubSpotSignature(
   if (!Number.isFinite(ts) || Math.abs(now - ts) > maxAgeMs) {
     return false;
   }
-  const base = `${method.toUpperCase()}${decodeHubSpotUri(url)}${normalizeBody(body)}${timestamp}`;
-  const expected = toBase64(await hmacSign("SHA-256", secret, base));
+  const encoder = new TextEncoder();
+  const expected = toBase64(
+    await hmacSha256(encoder.encode(secret), [
+      encoder.encode(`${method.toUpperCase()}${decodeHubSpotUri(url)}`),
+      bodyBytes(body ?? ""),
+      encoder.encode(timestamp),
+    ])
+  );
   return timingSafeEqual(signatureHeader.trim(), expected);
 }
 
@@ -930,14 +936,14 @@ export async function verifyHubSpotSignature(
  * `clientSecret + rawBody`; v2 is the hex SHA-256 of
  * `clientSecret + method + url + rawBody`, with the URL exactly as given (v2
  * does not decode it as v3 does). Neither carries a timestamp, so neither has
- * an age limit. Any other version fails. HubSpot sends v1 on webhook
+ * an age limit. The body may be text or its bytes. Any other version fails. HubSpot sends v1 on webhook
  * subscription deliveries and v2 on workflow and CRM card requests; a request
  * with `x-hubspot-signature-v3` is checked with {@link verifyHubSpotSignature}.
  */
 export async function verifyHubSpotLegacySignature(
   method: string,
   url: string,
-  body: string | undefined,
+  body: string | Uint8Array | ArrayBuffer | undefined,
   signatureHeader: string | null | undefined,
   version: string | null | undefined,
   secret: string
@@ -947,18 +953,20 @@ export async function verifyHubSpotLegacySignature(
     return false;
   }
   const name = (version ?? "").trim().toLowerCase() || "v1";
-  let source: string;
+  let prefix: string;
   if (name === "v1") {
-    source = `${secret}${normalizeBody(body)}`;
+    prefix = secret;
   } else if (name === "v2") {
     if (!url) {
       throw new Error("verifyHubSpotLegacySignature requires the request URL for v2 signatures");
     }
-    source = `${secret}${method.toUpperCase()}${url}${normalizeBody(body)}`;
+    prefix = `${secret}${method.toUpperCase()}${url}`;
   } else {
     return false;
   }
-  const expected = await sha256Hex(new TextEncoder().encode(source));
+  const expected = await sha256Hex(
+    concatBytes([new TextEncoder().encode(prefix), bodyBytes(body ?? "")])
+  );
   return timingSafeEqual(signatureHeader.trim().toLowerCase(), expected);
 }
 
@@ -996,7 +1004,9 @@ async function mailgunFieldsMatch(fields: unknown, secret: string): Promise<bool
  * subaccount also carries `parent-signature`, made with the parent account's
  * key, and either one verifying is enough. A body that is not JSON is read
  * as a form (`application/x-www-form-urlencoded`, as Routes forward and
- * store posts arrive), with the three as top-level fields. Malformed bodies,
+ * store posts of messages without attachments arrive), with the three as
+ * top-level fields. Routes posts with attachments (`multipart/form-data`) and
+ * JSON forwards with `X-Mailgun-Signature` headers are not checked. Malformed bodies,
  * or bodies missing the fields, return `false` (this function never throws on
  * bad input).
  */
@@ -1131,10 +1141,11 @@ export function verifyBitbucketSignature(
  * 100) and sends the Base64 results in `X-DocuSign-Signature-1`,
  * `X-DocuSign-Signature-2` and so on, in no fixed order. Pass every such
  * header (or just one); the signature is valid when any of them matches the
- * secret.
+ * secret. The body is the raw body, as text or as its bytes (which a body that
+ * is not UTF-8 needs).
  */
 export async function verifyDocuSignSignature(
-  body: string | undefined,
+  body: string | Uint8Array | ArrayBuffer | undefined,
   signatureHeader: string | readonly string[] | null | undefined,
   secret: string
 ): Promise<boolean> {
@@ -1147,7 +1158,9 @@ export async function verifyDocuSignSignature(
   if (received.length === 0) {
     return false;
   }
-  const expected = toBase64(await hmacSign("SHA-256", secret, normalizeBody(body)));
+  const expected = toBase64(
+    await hmacSha256(new TextEncoder().encode(secret), [bodyBytes(body ?? "")])
+  );
   let valid = false;
   for (const value of received) {
     if (timingSafeEqual(value, expected)) valid = true;
@@ -1194,9 +1207,17 @@ export async function verifyAdyenSignature(
   protocolHeader?: string | null
 ): Promise<boolean> {
   requireSecret(hmacKey, "verifyAdyenSignature");
-  const text = body === undefined ? "" : bodyText(body);
+  // Bytes are decoded strictly, keeping a BOM, so a body that is not UTF-8
+  // or starts with a BOM is not read as a standard notification, as in the
+  // receiver, the Python SDK and the Go SDK.
   let parsed: unknown = null;
   try {
+    const text =
+      body === undefined
+        ? ""
+        : typeof body === "string"
+          ? body
+          : new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bodyBytes(body));
     parsed = JSON.parse(text);
   } catch {
     parsed = null;
@@ -1352,7 +1373,8 @@ export async function verifyVercelSignature(
  * Verify a GitLab webhook secret token against the x-gitlab-token header.
  * GitLab sends the raw secret in the header, with no HMAC involved.
  *
- * A GitLab signing token (GitLab 19.0 and later, a `whsec_` secret) signs
+ * A GitLab signing token (GitLab 19.0 and later, generally available in
+ * 19.1; a `whsec_` secret) signs
  * the request with Standard Webhooks headers instead; check those with
  * {@link verifyStandardWebhookSignature}. `verifySignature()` with provider
  * `gitlab` picks the scheme from the secret.
@@ -1401,7 +1423,8 @@ export async function verifyTypeformSignature(
 export async function verifyClerkSignature(
   body: string | undefined,
   headers: Record<string, string>,
-  secret: string
+  secret: string,
+  options: StandardWebhookSignatureOptions = {}
 ): Promise<boolean> {
   // Clerk sends both svix-* and webhook-* headers via Svix. Normalize
   // svix-* to webhook-* so verifyStandardWebhookSignature can find them
@@ -1414,7 +1437,7 @@ export async function verifyClerkSignature(
   if (svixTs && !getHeader(headers, "webhook-timestamp")) normalized["webhook-timestamp"] = svixTs;
   if (svixSig && !getHeader(headers, "webhook-signature"))
     normalized["webhook-signature"] = svixSig;
-  return verifyStandardWebhookSignature(body, normalized, secret);
+  return verifyStandardWebhookSignature(body, normalized, secret, options);
 }
 
 /**
@@ -1426,9 +1449,10 @@ export async function verifyClerkSignature(
 export function verifyResendSignature(
   body: string | undefined,
   headers: Record<string, string>,
-  secret: string
+  secret: string,
+  options: StandardWebhookSignatureOptions = {}
 ): Promise<boolean> {
-  return verifyClerkSignature(body, headers, secret);
+  return verifyClerkSignature(body, headers, secret, options);
 }
 
 /**
@@ -1483,7 +1507,7 @@ export interface StandardWebhookSignatureOptions {
   /**
    * The endpoint ID the producer gave with its public key, for asymmetric
    * (`v2a`) signatures with a `whpk_` key. It wins over one written after the
-   * key (`whpk_<key>:<endpoint id>`).
+   * key (`whpk_<key>:<endpoint id>`); an empty string counts as not given.
    */
   endpointId?: string;
 }
@@ -1511,10 +1535,15 @@ function parseStandardWebhookPublicKey(secret: string): {
   return { publicKey, endpointId };
 }
 
-/** The signatures in a `webhook-signature` header with the given version, in order. */
+/**
+ * The signatures in a `webhook-signature` header with the given version, in
+ * order. Trailing commas are dropped from each entry first: repeated headers
+ * folded with ", " leave one on every entry but the last.
+ */
 function standardSignaturesOf(signatureHeader: string, version: string): string[] {
   const out: string[] = [];
-  for (const entry of signatureHeader.split(/\s+/)) {
+  for (const raw of signatureHeader.split(/\s+/)) {
+    const entry = raw.replace(/,+$/, "");
     const comma = entry.indexOf(",");
     if (comma === -1) continue;
     if (entry.slice(0, comma) === version && entry.length > comma + 1) {
@@ -1535,23 +1564,35 @@ function concatBytes(parts: Uint8Array[]): Uint8Array {
   return out;
 }
 
+/**
+ * Import a `whpk_` key for Ed25519. A failure here means the runtime's
+ * `crypto.subtle` has no Ed25519 (the key is already checked to be 32 bytes),
+ * which is not a signature mismatch, so it throws rather than answer `false`.
+ */
+async function importEd25519PublicKey(publicKey: Uint8Array): Promise<CryptoKey> {
+  const keyData = new Uint8Array(publicKey.byteLength);
+  keyData.set(publicKey);
+  try {
+    return await globalThis.crypto.subtle.importKey("raw", keyData, { name: "Ed25519" }, false, [
+      "verify",
+    ]);
+  } catch (error) {
+    const reason = error instanceof Error ? `: ${error.message}` : "";
+    throw new Error(
+      `This runtime's crypto.subtle cannot import an Ed25519 key, which Standard Webhooks whpk_ keys need${reason}`
+    );
+  }
+}
+
+/** Whether `signature` (base64 of 64 bytes) is an Ed25519 signature of `message`. */
 async function ed25519Verifies(
-  publicKey: Uint8Array,
+  key: CryptoKey,
   signature: string,
   message: Uint8Array
 ): Promise<boolean> {
   try {
     const signatureBytes = bytesFromBase64(signature);
     if (signatureBytes.byteLength !== 64) return false;
-    const keyData = new Uint8Array(publicKey.byteLength);
-    keyData.set(publicKey);
-    const key = await globalThis.crypto.subtle.importKey(
-      "raw",
-      keyData,
-      { name: "Ed25519" },
-      false,
-      ["verify"]
-    );
     const signatureData = new Uint8Array(signatureBytes.byteLength);
     signatureData.set(signatureBytes);
     const messageData = new Uint8Array(message.byteLength);
@@ -1578,8 +1619,9 @@ async function ed25519Verifies(
  * Signatures of the other scheme are ignored, and any applicable one matching
  * is enough. No age limit is applied to `webhook-timestamp`.
  *
- * @throws Error when the secret decodes to an empty key ("whsec_") or a
- *   `whpk_` key is not 32 bytes of base64.
+ * @throws Error when the secret decodes to an empty key ("whsec_"), a
+ *   `whpk_` key is not 32 bytes of base64, or a `v1a`/`v2a` signature needs
+ *   checking and the runtime's `crypto.subtle` has no Ed25519.
  */
 export async function verifyStandardWebhookSignature(
   body: string | Uint8Array | ArrayBuffer | undefined,
@@ -1608,8 +1650,13 @@ export async function verifyStandardWebhookSignature(
     if (!globalThis.crypto?.subtle) {
       throw new Error("crypto.subtle is required for Standard Webhooks signature verification");
     }
-    const endpointId = options.endpointId ?? asymmetric.endpointId;
+    // An empty endpointId counts as not given, as in the Python and Go SDKs.
+    const endpointId = options.endpointId || asymmetric.endpointId;
     let valid = false;
+    // Imported only when there is an asymmetric signature to check, so a
+    // runtime without Ed25519 throws only when it would need it.
+    let cryptoKey: CryptoKey | undefined;
+    const keyOf = async () => (cryptoKey ??= await importEd25519PublicKey(asymmetric.publicKey));
     if (endpointId) {
       const digest = new Uint8Array(
         await globalThis.crypto.subtle.digest(
@@ -1621,11 +1668,11 @@ export async function verifyStandardWebhookSignature(
         )
       );
       for (const signature of standardSignaturesOf(signatureHeader, "v2a")) {
-        if (await ed25519Verifies(asymmetric.publicKey, signature, digest)) valid = true;
+        if (await ed25519Verifies(await keyOf(), signature, digest)) valid = true;
       }
     }
     for (const signature of standardSignaturesOf(signatureHeader, "v1a")) {
-      if (await ed25519Verifies(asymmetric.publicKey, signature, content)) valid = true;
+      if (await ed25519Verifies(await keyOf(), signature, content)) valid = true;
     }
     return valid;
   }
@@ -1946,7 +1993,7 @@ function rawBodyOf(request: VerifyableRequest): string | Uint8Array | undefined 
  * there is no `x-hubspot-signature-v3`. GitLab is checked as Standard
  * Webhooks when the secret is a `whsec_` signing token, and Standard Webhooks
  * as asymmetric when it is a `whpk_` public key (`whpk_<key>:<endpoint id>`
- * for `v2a` signatures).
+ * for `v2a` signatures, or `options.endpointId`, which wins over the suffix).
  */
 export async function verifySignature(
   request: VerifyableRequest,
@@ -2022,7 +2069,9 @@ export async function verifySignature(
   }
 
   if (options.provider === "clerk") {
-    valid = await verifyClerkSignature(request.body, request.headers, options.secret);
+    valid = await verifyClerkSignature(request.body, request.headers, options.secret, {
+      endpointId: options.endpointId,
+    });
   }
 
   if (options.provider === "vercel") {
@@ -2037,7 +2086,9 @@ export async function verifySignature(
     // A signing token (whsec_) signs with Standard Webhooks; a secret token
     // is sent as it is.
     valid = options.secret.startsWith("whsec_")
-      ? await verifyStandardWebhookSignature(rawBodyOf(request), request.headers, options.secret)
+      ? await verifyStandardWebhookSignature(rawBodyOf(request), request.headers, options.secret, {
+          endpointId: options.endpointId,
+        })
       : await verifyGitLabSignature(
           request.body,
           getHeader(request.headers, "x-gitlab-token"),
@@ -2068,7 +2119,10 @@ export async function verifySignature(
     valid = await verifyStandardWebhookSignature(
       rawBodyOf(request),
       request.headers,
-      options.secret
+      options.secret,
+      {
+        endpointId: options.endpointId,
+      }
     );
   }
 
@@ -2157,7 +2211,7 @@ export async function verifySignature(
         ? await verifyHubSpotSignature(
             options.method ?? "POST",
             options.url ?? "",
-            request.body,
+            rawBodyOf(request),
             v3,
             getHeader(request.headers, "x-hubspot-request-timestamp"),
             options.secret,
@@ -2167,7 +2221,7 @@ export async function verifySignature(
         : await verifyHubSpotLegacySignature(
             options.method ?? "POST",
             options.url ?? "",
-            request.body,
+            rawBodyOf(request),
             legacy,
             version,
             options.secret
@@ -2212,7 +2266,7 @@ export async function verifySignature(
 
   if (options.provider === "docusign") {
     valid = await verifyDocuSignSignature(
-      request.body,
+      rawBodyOf(request),
       docuSignSignatureHeaders(request.headers),
       options.secret
     );
@@ -2240,7 +2294,9 @@ export async function verifySignature(
   }
 
   if (options.provider === "resend") {
-    valid = await verifyResendSignature(request.body, request.headers, options.secret);
+    valid = await verifyResendSignature(request.body, request.headers, options.secret, {
+      endpointId: options.endpointId,
+    });
   }
 
   if (options.provider === "workos") {

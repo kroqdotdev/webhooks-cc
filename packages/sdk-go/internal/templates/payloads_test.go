@@ -78,6 +78,10 @@ func TestStripePayloadShapes(t *testing.T) {
 		thin["created"] != "2026-01-01T00:00:00.000Z" || dig(thin, "related_object", "type") != "billing.meter" {
 		t.Errorf("thin event = %v", thin)
 	}
+	if id, _ := dig(thin, "related_object", "id").(string); !strings.HasPrefix(id, "mtr_test_") ||
+		dig(thin, "related_object", "url") != "/v1/billing/meters/"+id {
+		t.Errorf("thin related_object = %v", thin["related_object"])
+	}
 	if _, ok := thin["context"]; !ok || thin["context"] != nil || thin["reason"] != nil {
 		t.Errorf("thin event reason/context = %v / %v", thin["reason"], thin["context"])
 	}
