@@ -1377,6 +1377,9 @@ function buildTemplatePayload(
   }
 
   if (provider === "square") {
+    // data.id is the id of the object the event is about.
+    const paymentId = randomHex(22);
+    const refundId = randomHex(22);
     const payloadByTemplate: Record<string, unknown> = {
       "payment.created": {
         merchant_id: randomHex(13).toUpperCase(),
@@ -1385,10 +1388,10 @@ function buildTemplatePayload(
         created_at: nowIso,
         data: {
           type: "payment",
-          id: randomHex(22),
+          id: paymentId,
           object: {
             payment: {
-              id: randomHex(22),
+              id: paymentId,
               amount_money: { amount: 2000, currency: "USD" },
               status: "APPROVED",
             },
@@ -1402,8 +1405,8 @@ function buildTemplatePayload(
         created_at: nowIso,
         data: {
           type: "payment",
-          id: randomHex(22),
-          object: { payment: { id: randomHex(22), status: "COMPLETED" } },
+          id: paymentId,
+          object: { payment: { id: paymentId, status: "COMPLETED" } },
         },
       },
       "refund.created": {
@@ -1413,10 +1416,10 @@ function buildTemplatePayload(
         created_at: nowIso,
         data: {
           type: "refund",
-          id: randomHex(22),
+          id: refundId,
           object: {
             refund: {
-              id: randomHex(22),
+              id: refundId,
               amount_money: { amount: 500, currency: "USD" },
               status: "PENDING",
             },

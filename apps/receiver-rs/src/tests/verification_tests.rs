@@ -334,6 +334,64 @@ fn twilio_missing_url() {
     ));
 }
 
+#[test]
+fn twilio_params_sort_by_utf16_code_units() {
+    // U+1F600 is D83D DE00 in UTF-16, before U+FF41; in UTF-8 bytes it is after.
+    let body = b"a=%EF%BD%81&a=%F0%9F%98%80";
+    let sorted: Vec<(String, String)> = twilio_sorted_params(body);
+    assert_eq!(
+        sorted,
+        vec![
+            ("a".to_string(), "\u{1F600}".to_string()),
+            ("a".to_string(), "\u{FF41}".to_string()),
+        ]
+    );
+
+    let secret = "twilio_auth_token";
+    let url = "https://example.com/webhook";
+    let sig = make_hmac_sha1_b64(secret, &format!("{url}a\u{1F600}a\u{FF41}"));
+    let h = headers(&[("x-twilio-signature", &sig)]);
+    assert!(matches!(
+        verify_twilio(
+            secret.as_bytes(),
+            &h,
+            b"a=%F0%9F%98%80&a=%EF%BD%81",
+            Some(url)
+        ),
+        VerificationResult::Valid
+    ));
+}
+
+// ── DocuSign ──
+
+#[test]
+fn docusign_repeated_signature_headers_are_split() {
+    let secret = "docusign_secret";
+    let body = r#"{"event":"envelope-sent"}"#;
+    let good = make_hmac_sha256_b64(secret.as_bytes(), body);
+    let other = make_hmac_sha256_b64(b"another_key", body);
+    // A header sent twice arrives folded as "a, b".
+    for folded in [format!("{other}, {good}"), format!("{good}, {other}")] {
+        let h = headers(&[("x-docusign-signature-1", &folded)]);
+        assert_eq!(
+            docusign_signature_headers(&h),
+            folded
+                .split(", ")
+                .map(|value| (1, value))
+                .collect::<Vec<_>>()
+        );
+        assert!(matches!(
+            verify_docusign(secret.as_bytes(), &h, body.as_bytes()),
+            VerificationResult::Valid
+        ));
+    }
+    let h = headers(&[("x-docusign-signature-2", &format!("{other}, {other}"))]);
+    assert!(matches!(
+        verify_docusign(secret.as_bytes(), &h, body.as_bytes()),
+        VerificationResult::Invalid(_)
+    ));
+}
+
 // ── Slack ──
 
 #[test]
@@ -2770,14 +2828,34 @@ fn detect_docusign_hubspot_v1_and_adyen_header() {
 fn adyen_header_hmac_covers_the_raw_body() {
     let key_hex = "44782DEF547AAA06C910C43932B1EB0C71FC68D9D0C057550C48EC2ACF6BA056";
     let key = hex::decode(key_hex).unwrap();
-    // Not JSON, so not a standard notification: the header path applies.
-    let body: &[u8] = b"\xffbalance platform\x00";
+    // No notificationItems, so not a standard notification: the header path applies.
+    let body: &[u8] = br#"{"type":"balancePlatform.accountHolder.created"}"#;
     let sig = base64::engine::general_purpose::STANDARD.encode(hmac_sha256(&key, body));
     let h = headers(&[("hmacsignature", &sig), ("protocol", " hmacsha256 ")]);
     assert!(matches!(
         verify_adyen(key_hex.as_bytes(), &h, body),
         VerificationResult::Valid
     ));
+    // A body that is not a JSON object is no header-signed webhook, whatever
+    // the header says: not JSON, not strict UTF-8, a BOM, an array, or one
+    // item's colon-joined fields, which that item's hmacSignature signs.
+    for other in [
+        &b"\xffbalance platform\x00"[..],
+        &b"{\"live\":\"\xff\"}"[..],
+        &b"\xef\xbb\xbf{\"type\":\"balance\"}"[..],
+        &b"[]"[..],
+        &b"7914073381342284::AcmeECOM:order-1001:2000:EUR:AUTHORISATION:true"[..],
+    ] {
+        let sig = base64::engine::general_purpose::STANDARD.encode(hmac_sha256(&key, other));
+        match verify_adyen(
+            key_hex.as_bytes(),
+            &headers(&[("hmacsignature", &sig)]),
+            other,
+        ) {
+            VerificationResult::Skipped(err) => assert_eq!(err.code, "unsupported"),
+            result => panic!("{result:?}"),
+        }
+    }
     let other_protocol = headers(&[("hmacsignature", &sig), ("protocol", "HmacSHA512")]);
     match verify_adyen(key_hex.as_bytes(), &other_protocol, body) {
         VerificationResult::Invalid(err) => assert_eq!(err.code, "unsupported"),

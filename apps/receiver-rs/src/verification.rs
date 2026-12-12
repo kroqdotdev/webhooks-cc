@@ -971,8 +971,10 @@ fn verify_github_with_header(
     }
 }
 
-/// Every non-empty `x-docusign-signature-<n>` header (n from 1 to 100), in
-/// the order of n, as (n, trimmed value).
+/// Every non-empty signature in the `x-docusign-signature-<n>` headers (n
+/// from 1 to 100), in the order of n, as (n, trimmed value). A header sent
+/// more than once arrives folded as "a, b", and each of its values counts:
+/// base64 has no commas.
 fn docusign_signature_headers(headers: &HashMap<String, String>) -> Vec<(u32, &str)> {
     const PREFIX: &str = "x-docusign-signature-";
     let mut found: Vec<(u32, &str)> = headers
@@ -987,8 +989,14 @@ fn docusign_signature_headers(headers: &HashMap<String, String>) -> Vec<(u32, &s
                 return None;
             }
             let index: u32 = suffix.parse().ok()?;
-            let value = value.trim();
-            ((1..=100).contains(&index) && !value.is_empty()).then_some((index, value))
+            (1..=100).contains(&index).then_some((index, value))
+        })
+        .flat_map(|(index, value)| {
+            value
+                .split(',')
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(move |value| (index, value))
         })
         .collect();
     found.sort_by_key(|(index, _)| *index);
@@ -1128,6 +1136,22 @@ fn twilio_body_hash(url: &str) -> Option<String> {
         .map(|(_, value)| value.into_owned())
 }
 
+/// The parameters of a Twilio form post, sorted by name and then value as
+/// the SDKs sort them: by UTF-16 code units, as JavaScript compares strings,
+/// which puts a character outside the Basic Multilingual Plane before U+E000
+/// to U+FFFF (byte order would put it after).
+fn twilio_sorted_params(body: &[u8]) -> Vec<(String, String)> {
+    let mut params: Vec<(String, String)> = url::form_urlencoded::parse(body)
+        .map(|(k, v)| (k.into_owned(), v.into_owned()))
+        .collect();
+    params.sort_by(|a, b| {
+        a.0.encode_utf16()
+            .cmp(b.0.encode_utf16())
+            .then_with(|| a.1.encode_utf16().cmp(b.1.encode_utf16()))
+    });
+    params
+}
+
 /// Twilio: base64 HMAC over the URL and the body, keyed by the Auth Token (or
 /// the SharedKey secret), HMAC-SHA1 unless `x-twilio-webhooks-signature-settings`
 /// names HMAC_SHA256. A form post signs the URL followed by every form
@@ -1193,11 +1217,7 @@ fn verify_twilio(
         }
         Vec::new()
     } else {
-        let mut params: Vec<(String, String)> = url::form_urlencoded::parse(body)
-            .map(|(k, v)| (k.into_owned(), v.into_owned()))
-            .collect();
-        params.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
-        params
+        twilio_sorted_params(body)
     };
 
     let received = sig_header.trim();
@@ -1612,18 +1632,31 @@ fn standard_webhook_key(secret: &[u8]) -> Result<StandardWebhookKey, SignatureEr
     Ok(StandardWebhookKey::Symmetric(key))
 }
 
+/// At most this many asymmetric signatures (`v1a`, `v2a`) of a request are
+/// checked: each costs an Ed25519 verify, `v1a` over the whole body.
+const MAX_ASYMMETRIC_SIGNATURES: usize = 8;
+
+/// At most this many `v1` signatures of a `webhook-signature` header are
+/// compared, so a header listing thousands costs no more than a few.
+const MAX_STANDARD_SIGNATURES: usize = 32;
+
 /// The signatures in a `webhook-signature` header with exactly the given
 /// version (`v1a`, `v2a`), in order.
 fn standard_signatures_of<'a>(header: &'a str, version: &str) -> Vec<&'a str> {
-    header
-        .split_whitespace()
-        .filter_map(|entry| {
-            // Repeated headers folded with ", " leave a trailing comma on
-            // every entry but the last.
-            let (entry_version, signature) = entry.trim_end_matches(',').split_once(',')?;
-            (entry_version == version && !signature.is_empty()).then_some(signature)
-        })
+    standard_entries(header)
+        .filter_map(|(entry_version, signature)| (entry_version == version).then_some(signature))
         .collect()
+}
+
+/// The `(version, signature)` entries of a `webhook-signature` header, in
+/// order, those with an empty signature left out.
+fn standard_entries(header: &str) -> impl Iterator<Item = (&str, &str)> {
+    header.split_whitespace().filter_map(|entry| {
+        // Repeated headers folded with ", " leave a trailing comma on every
+        // entry but the last.
+        let (version, signature) = entry.trim_end_matches(',').split_once(',')?;
+        (!signature.is_empty()).then_some((version, signature))
+    })
 }
 
 /// Whether `signature` (base64 of 64 bytes) is an Ed25519 signature of `message`.
@@ -1642,8 +1675,9 @@ fn ed25519_verifies(public_key: &[u8; 32], signature: &str, message: &[u8]) -> b
 /// SHA-256 of `{endpoint_id}.{msg_id}.{timestamp}.{body}` (only with an
 /// endpoint ID, `whpk_<key>:<endpoint id>`), and the deprecated `v1a`,
 /// Ed25519 over `{msg_id}.{timestamp}.{body}`. Signatures of the other kind
-/// are ignored; any applicable one matching is enough. The body is signed as
-/// its exact bytes.
+/// are ignored; any applicable one matching is enough, and only the first 8
+/// applicable `v1a`/`v2a` signatures (each an Ed25519 verify) or 32 `v1` ones
+/// are checked, in header order. The body is signed as its exact bytes.
 fn verify_standard_webhooks(
     secret: &[u8],
     headers: &HashMap<String, String>,
@@ -1700,25 +1734,24 @@ fn verify_standard_webhooks(
         } => (public_key, endpoint_id),
     };
 
-    let v2a = standard_signatures_of(sig_header, "v2a");
-    let v1a = standard_signatures_of(sig_header, "v1a");
-    let mut valid = false;
-    if let Some(endpoint_id) = &endpoint_id {
-        let digest = sha256(&prefixed_body(&format!("{endpoint_id}."), &content));
-        for signature in &v2a {
-            if ed25519_verifies(&public_key, signature, &digest) {
-                valid = true;
-            }
-        }
-    }
-    for signature in &v1a {
-        if ed25519_verifies(&public_key, signature, &content) {
-            valid = true;
-        }
-    }
+    // The first MAX_ASYMMETRIC_SIGNATURES that apply, in header order: v2a
+    // only with an endpoint ID to check it with.
+    let digest = endpoint_id
+        .as_ref()
+        .map(|endpoint_id| sha256(&prefixed_body(&format!("{endpoint_id}."), &content)));
+    let valid = standard_entries(sig_header)
+        .filter_map(|(version, signature)| match version {
+            "v2a" => digest.as_deref().map(|digest| (signature, digest)),
+            "v1a" => Some((signature, content.as_slice())),
+            _ => None,
+        })
+        .take(MAX_ASYMMETRIC_SIGNATURES)
+        .any(|(signature, message)| ed25519_verifies(&public_key, signature, message));
     if valid {
         return VerificationResult::Valid;
     }
+    let v2a = standard_signatures_of(sig_header, "v2a");
+    let v1a = standard_signatures_of(sig_header, "v1a");
     let received = v2a.first().or(v1a.first()).copied().unwrap_or("");
     if v2a.is_empty() && v1a.is_empty() {
         return mismatch(
@@ -1751,6 +1784,9 @@ fn parse_standard_signatures(header: &str) -> Vec<String> {
             .unwrap_or(after.len());
         if len > 0 {
             signatures.push(after[..len].to_string());
+            if signatures.len() == MAX_STANDARD_SIGNATURES {
+                break;
+            }
         }
         rest = &after[len..];
     }
@@ -2173,7 +2209,7 @@ fn adyen_data_to_sign(item: &serde_json::Value) -> String {
 /// at `additionalData.hmacSignature` inside each notification item, and every
 /// item must verify. Other webhooks (Balance Platform, Management API) carry
 /// the base64 HMAC-SHA256 of the raw body in the `hmacsignature` header, with
-/// `protocol: HmacSHA256` beside it.
+/// `protocol: HmacSHA256` beside it, and are always JSON objects.
 fn verify_adyen(
     secret: &[u8],
     headers: &HashMap<String, String>,
@@ -2192,6 +2228,20 @@ fn verify_adyen(
         let Some(sig_header) = get_header(headers, header_name) else {
             return VerificationResult::Skipped(SignatureError::missing_header(header_name));
         };
+        // Adyen's header-signed webhooks are always JSON objects. Anything
+        // else (one item's colon-joined fields, say, which its own
+        // hmacSignature signs) is not such a webhook.
+        if !parsed.as_ref().is_some_and(serde_json::Value::is_object) {
+            return VerificationResult::Skipped(SignatureError {
+                code: "unsupported",
+                received: None,
+                timestamp: None,
+                header: Some(header_name.to_string()),
+                message: Some(
+                    "Adyen signs the body in hmacsignature only for a JSON object".to_string(),
+                ),
+            });
+        }
         if let Some(protocol) = get_header(headers, "protocol")
             && !protocol.trim().eq_ignore_ascii_case("HmacSHA256")
         {

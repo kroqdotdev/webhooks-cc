@@ -182,6 +182,15 @@ describe("GitLab signing tokens", () => {
     ).toBe(true);
     expect(await verifyGitLabSignature(body, "acme-token", "acme-token")).toBe(true);
   });
+
+  it("reports a missing secret as missing, not as a TypeError", async () => {
+    await expect(
+      verifySignature(
+        { body, headers: { "x-gitlab-token": "acme-token" } },
+        { provider: "gitlab", secret: undefined as unknown as string }
+      )
+    ).rejects.toThrow("requires a non-empty secret");
+  });
 });
 
 describe("asymmetric Standard Webhooks", () => {

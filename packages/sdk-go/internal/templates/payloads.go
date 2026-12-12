@@ -791,6 +791,8 @@ func telegramPayload(c payloadContext) any {
 }
 
 func squarePayload(c payloadContext) any {
+	// data.id is the id of the object the event is about.
+	id := randomHex(22)
 	switch c.template {
 	case "payment.created":
 		return o(
@@ -800,9 +802,9 @@ func squarePayload(c payloadContext) any {
 			"created_at", c.nowISO,
 			"data", o(
 				"type", "payment",
-				"id", randomHex(22),
+				"id", id,
 				"object", o("payment", o(
-					"id", randomHex(22),
+					"id", id,
 					"amount_money", o("amount", 2000, "currency", "USD"),
 					"status", "APPROVED",
 				)),
@@ -816,8 +818,8 @@ func squarePayload(c payloadContext) any {
 			"created_at", c.nowISO,
 			"data", o(
 				"type", "payment",
-				"id", randomHex(22),
-				"object", o("payment", o("id", randomHex(22), "status", "COMPLETED")),
+				"id", id,
+				"object", o("payment", o("id", id, "status", "COMPLETED")),
 			),
 		)
 	case "refund.created":
@@ -828,9 +830,9 @@ func squarePayload(c payloadContext) any {
 			"created_at", c.nowISO,
 			"data", o(
 				"type", "refund",
-				"id", randomHex(22),
+				"id", id,
 				"object", o("refund", o(
-					"id", randomHex(22),
+					"id", id,
 					"amount_money", o("amount", 500, "currency", "USD"),
 					"status", "PENDING",
 				)),

@@ -901,16 +901,43 @@ async fn handle_webhook_inner(
                                     }
                                 };
 
-                                let result = crate::verification::verify_signature_async(
-                                    &provider,
-                                    &secret,
-                                    &verify_headers,
-                                    &verify_body,
-                                    signing_header.as_deref(),
-                                    request_url.as_deref(),
-                                    Some(verify_method.as_str()),
-                                )
-                                .await;
+                                let result = if provider == "paypal" {
+                                    // PayPal fetches its certificate: async I/O.
+                                    crate::verification::verify_signature_async(
+                                        &provider,
+                                        &secret,
+                                        &verify_headers,
+                                        &verify_body,
+                                        signing_header.as_deref(),
+                                        request_url.as_deref(),
+                                        Some(verify_method.as_str()),
+                                    )
+                                    .await
+                                } else {
+                                    // The rest is CPU only (HMACs over the body, up
+                                    // to 8 Ed25519 verifies), kept off the async
+                                    // workers that serve captures.
+                                    let blocking_provider = provider.clone();
+                                    let verified = tokio::task::spawn_blocking(move || {
+                                        crate::verification::verify_signature(
+                                            &blocking_provider,
+                                            &secret,
+                                            &verify_headers,
+                                            &verify_body,
+                                            signing_header.as_deref(),
+                                            request_url.as_deref(),
+                                            Some(verify_method.as_str()),
+                                        )
+                                    })
+                                    .await;
+                                    match verified {
+                                        Ok(result) => result,
+                                        Err(e) => {
+                                            tracing::error!(request_id, error = %e, "signature verification task failed");
+                                            return;
+                                        }
+                                    }
+                                };
 
                                 let (verified, error_json, error_provider) = match &result {
                                     crate::verification::VerificationResult::Valid => {

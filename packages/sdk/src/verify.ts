@@ -391,15 +391,22 @@ function parseStripeHeader(
   return { timestamp, signatures };
 }
 
+/**
+ * At most this many `v1` signatures of a `webhook-signature` header are
+ * compared, so a header listing thousands costs no more than a few.
+ */
+const MAX_STANDARD_SIGNATURES = 32;
+
 function parseStandardSignatures(signatureHeader: string | null | undefined): string[] {
   if (!signatureHeader) {
     return [];
   }
 
-  const matches = Array.from(
-    signatureHeader.matchAll(/v1,([A-Za-z0-9+/=]+)/g),
-    (match) => match[1]
-  );
+  const matches: string[] = [];
+  for (const match of signatureHeader.matchAll(/v1,([A-Za-z0-9+/=]+)/g)) {
+    if (matches.length === MAX_STANDARD_SIGNATURES) break;
+    matches.push(match[1]);
+  }
   if (matches.length > 0) {
     return matches;
   }
@@ -1197,8 +1204,8 @@ function docuSignSignatureHeaders(headers: HeadersInput): string[] {
  * `notificationItems`; they carry the Base64 HMAC-SHA256 of the raw body in
  * the `hmacsignature` header, and `protocol: HmacSHA256` beside it. Pass
  * those headers as `hmacSignatureHeader` and `protocolHeader`: a protocol
- * other than HmacSHA256 (in any case) fails, and without a signature header
- * such a body fails as unsigned.
+ * other than HmacSHA256 (in any case) fails, without a signature header such
+ * a body fails as unsigned, and a body that is not a JSON object fails.
  */
 export async function verifyAdyenSignature(
   body: string | Uint8Array | ArrayBuffer | undefined,
@@ -1228,8 +1235,10 @@ export async function verifyAdyenSignature(
       : undefined;
 
   if (notificationItems === undefined) {
-    // Not a standard notification: the header carries an HMAC of the raw body.
-    if (!hmacSignatureHeader) {
+    // Not a standard notification: the header carries an HMAC of the raw body,
+    // which is always a JSON object. Anything else (one item's colon-joined
+    // fields, say, which its own hmacSignature signs) is not such a webhook.
+    if (!hmacSignatureHeader || !parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
       return false;
     }
     if (
@@ -1536,18 +1545,32 @@ function parseStandardWebhookPublicKey(secret: string): {
 }
 
 /**
- * The signatures in a `webhook-signature` header with the given version, in
- * order. Trailing commas are dropped from each entry first: repeated headers
- * folded with ", " leave one on every entry but the last.
+ * At most this many asymmetric signatures (`v1a`, `v2a`) of a request are
+ * checked: each costs an Ed25519 verify, `v1a` over the whole body.
  */
-function standardSignaturesOf(signatureHeader: string, version: string): string[] {
-  const out: string[] = [];
+const MAX_ASYMMETRIC_SIGNATURES = 8;
+
+/**
+ * The asymmetric signatures in a `webhook-signature` header that apply, in
+ * header order: every `v1a`, and every `v2a` when `withV2a` (there is an
+ * endpoint ID to check it with). Only the first
+ * `MAX_ASYMMETRIC_SIGNATURES` are returned. Trailing commas are dropped from
+ * each entry first: repeated headers folded with ", " leave one on every
+ * entry but the last.
+ */
+function asymmetricStandardSignatures(
+  signatureHeader: string,
+  withV2a: boolean
+): Array<{ version: "v1a" | "v2a"; signature: string }> {
+  const out: Array<{ version: "v1a" | "v2a"; signature: string }> = [];
   for (const raw of signatureHeader.split(/\s+/)) {
+    if (out.length === MAX_ASYMMETRIC_SIGNATURES) break;
     const entry = raw.replace(/,+$/, "");
     const comma = entry.indexOf(",");
-    if (comma === -1) continue;
-    if (entry.slice(0, comma) === version && entry.length > comma + 1) {
-      out.push(entry.slice(comma + 1));
+    if (comma === -1 || entry.length === comma + 1) continue;
+    const version = entry.slice(0, comma);
+    if (version === "v1a" || (withV2a && version === "v2a")) {
+      out.push({ version, signature: entry.slice(comma + 1) });
     }
   }
   return out;
@@ -1617,7 +1640,9 @@ async function ed25519Verifies(
  * as `whpk_<key>:<endpoint id>`; without one `v2a` signatures are not
  * checked), and the deprecated `v1a`, Ed25519 over `msg_id.timestamp.body`.
  * Signatures of the other scheme are ignored, and any applicable one matching
- * is enough. No age limit is applied to `webhook-timestamp`.
+ * is enough; only the first 8 applicable `v1a`/`v2a` signatures (each an
+ * Ed25519 verify) or 32 `v1` ones are checked, in header order. No age limit
+ * is applied to `webhook-timestamp`.
  *
  * @throws Error when the secret decodes to an empty key ("whsec_"), a
  *   `whpk_` key is not 32 bytes of base64, or a `v1a`/`v2a` signature needs
@@ -1652,29 +1677,29 @@ export async function verifyStandardWebhookSignature(
     }
     // An empty endpointId counts as not given, as in the Python and Go SDKs.
     const endpointId = options.endpointId || asymmetric.endpointId;
-    let valid = false;
+    const signatures = asymmetricStandardSignatures(signatureHeader, !!endpointId);
+    if (signatures.length === 0) return false;
     // Imported only when there is an asymmetric signature to check, so a
     // runtime without Ed25519 throws only when it would need it.
-    let cryptoKey: CryptoKey | undefined;
-    const keyOf = async () => (cryptoKey ??= await importEd25519PublicKey(asymmetric.publicKey));
-    if (endpointId) {
-      const digest = new Uint8Array(
-        await globalThis.crypto.subtle.digest(
-          "SHA-256",
-          concatBytes([
-            new TextEncoder().encode(`${endpointId}.`),
-            content,
-          ]) as Uint8Array<ArrayBuffer>
-        )
-      );
-      for (const signature of standardSignaturesOf(signatureHeader, "v2a")) {
-        if (await ed25519Verifies(await keyOf(), signature, digest)) valid = true;
+    const cryptoKey = await importEd25519PublicKey(asymmetric.publicKey);
+    let digest: Uint8Array | undefined;
+    for (const { version, signature } of signatures) {
+      let message = content;
+      if (version === "v2a") {
+        digest ??= new Uint8Array(
+          await globalThis.crypto.subtle.digest(
+            "SHA-256",
+            concatBytes([
+              new TextEncoder().encode(`${endpointId}.`),
+              content,
+            ]) as Uint8Array<ArrayBuffer>
+          )
+        );
+        message = digest;
       }
+      if (await ed25519Verifies(cryptoKey, signature, message)) return true;
     }
-    for (const signature of standardSignaturesOf(signatureHeader, "v1a")) {
-      if (await ed25519Verifies(await keyOf(), signature, content)) valid = true;
-    }
-    return valid;
+    return false;
   }
 
   const expected = toBase64(await hmacSignRaw("SHA-256", key as Uint8Array, content));
@@ -2085,15 +2110,21 @@ export async function verifySignature(
   if (options.provider === "gitlab") {
     // A signing token (whsec_) signs with Standard Webhooks; a secret token
     // is sent as it is.
-    valid = options.secret.startsWith("whsec_")
-      ? await verifyStandardWebhookSignature(rawBodyOf(request), request.headers, options.secret, {
-          endpointId: options.endpointId,
-        })
-      : await verifyGitLabSignature(
-          request.body,
-          getHeader(request.headers, "x-gitlab-token"),
-          options.secret
-        );
+    valid =
+      typeof options.secret === "string" && options.secret.startsWith("whsec_")
+        ? await verifyStandardWebhookSignature(
+            rawBodyOf(request),
+            request.headers,
+            options.secret,
+            {
+              endpointId: options.endpointId,
+            }
+          )
+        : await verifyGitLabSignature(
+            request.body,
+            getHeader(request.headers, "x-gitlab-token"),
+            options.secret
+          );
   }
 
   if (options.provider === "typeform") {

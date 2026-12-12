@@ -385,14 +385,18 @@ func discord(body []byte, headers Headers, publicKey string) bool {
 
 var standardSignature = regexp.MustCompile(`v1,([A-Za-z0-9+/=]+)`)
 
+// maxStandardSignatures is how many v1 signatures of a header are compared
+// at most, so a header listing thousands costs no more than a few.
+const maxStandardSignatures = 32
+
 // standardSignatures returns the base64 signatures of a space-separated
-// v1,<base64> list.
+// v1,<base64> list, the first maxStandardSignatures only.
 func standardSignatures(value string) []string {
 	if value == "" {
 		return nil
 	}
 	var signatures []string
-	for _, match := range standardSignature.FindAllStringSubmatch(value, -1) {
+	for _, match := range standardSignature.FindAllStringSubmatch(value, maxStandardSignatures) {
 		signatures = append(signatures, match[1])
 	}
 	if len(signatures) > 0 {

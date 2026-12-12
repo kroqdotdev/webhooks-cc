@@ -310,6 +310,13 @@ def test_square_sends_its_environment_and_first_delivery_time() -> None:
     assert re.match(r"\d{4}-", built.headers["square-initial-delivery-timestamp"])
 
 
+@pytest.mark.parametrize("template", ["payment.created", "payment.updated", "refund.created"])
+def test_square_data_id_is_the_affected_objects_id(template: str) -> None:
+    data = _build("square", template)[1]["data"]
+    assert isinstance(data["id"], str)
+    assert data["id"] == data["object"][data["type"]]["id"]
+
+
 def test_hubspot_sends_the_v1_signature_beside_v3_and_real_property_changes() -> None:
     built, body = _build("hubspot", "contact.propertyChange")
     assert body[0]["propertyName"] == "lifecyclestage"

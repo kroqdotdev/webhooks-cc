@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import itertools
 import math
 import re
 import threading
@@ -214,13 +215,21 @@ def _parse_stripe_header(header: str | None) -> tuple[str, list[str]] | None:
 
 
 _STANDARD_SIGNATURE = re.compile(r"v1,([A-Za-z0-9+/=]+)")
+# At most this many ``v1`` signatures of a header are compared, so a header
+# listing thousands costs no more than a few.
+_MAX_STANDARD_SIGNATURES = 32
 
 
 def _parse_standard_signatures(header: str | None) -> list[str]:
-    """The base64 signatures of a space-separated ``v1,<base64>`` list."""
+    """The base64 signatures of a space-separated ``v1,<base64>`` list (the first 32)."""
     if not header:
         return []
-    matches = _STANDARD_SIGNATURE.findall(header)
+    matches = [
+        match.group(1)
+        for match in itertools.islice(
+            _STANDARD_SIGNATURE.finditer(header), _MAX_STANDARD_SIGNATURES
+        )
+    ]
     if matches:
         return matches
     parts = header.split(",")[:2]
@@ -770,8 +779,8 @@ def verify_adyen_signature(
     ``notificationItems``; they carry the base64 HMAC-SHA256 of the raw body in
     the ``hmacsignature`` header, and ``protocol: HmacSHA256`` beside it. Pass
     those headers as ``hmac_signature`` and ``protocol``: a protocol other than
-    HmacSHA256 (in any case) fails, and without a signature header such a body
-    fails as unsigned.
+    HmacSHA256 (in any case) fails, without a signature header such a body
+    fails as unsigned, and a body that is not a JSON object fails.
     """
     _require_secret(hmac_key, "verify_adyen_signature")
     # Bytes are decoded strictly, keeping a BOM, so a body that is not UTF-8
@@ -786,8 +795,11 @@ def verify_adyen_signature(
     except ValueError:
         parsed = None
     if not isinstance(parsed, dict) or "notificationItems" not in parsed:
-        # Not a standard notification: the header carries an HMAC of the raw body.
-        if not hmac_signature:
+        # Not a standard notification: the header carries an HMAC of the raw
+        # body, which is always a JSON object. Anything else (one item's
+        # colon-joined fields, say, which its own hmacSignature signs) is not
+        # such a webhook.
+        if not hmac_signature or not isinstance(parsed, dict):
             return False
         if protocol is not None and js_trim(protocol).lower() != "hmacsha256":
             return False
@@ -1208,17 +1220,26 @@ def _parse_standard_webhook_public_key(secret: str) -> tuple[bytes, str | None]:
     return public_key, endpoint_id if separator else None
 
 
-def _standard_signatures_of(signature_header: str, version: str) -> list[str]:
-    """The signatures in a ``webhook-signature`` header with the given version, in order.
+# At most this many asymmetric signatures (``v1a``, ``v2a``) of a request are
+# checked: each costs an Ed25519 verify, ``v1a`` over the whole body.
+_MAX_ASYMMETRIC_SIGNATURES = 8
 
-    Trailing commas are dropped from each entry first: repeated headers folded
-    with ", " leave one on every entry but the last.
+
+def _asymmetric_standard_signatures(signature_header: str, with_v2a: bool) -> list[tuple[str, str]]:
+    """The asymmetric ``(version, signature)`` entries of a ``webhook-signature`` header that apply.
+
+    Every ``v1a``, and every ``v2a`` when ``with_v2a`` (there is an endpoint ID
+    to check it with), in header order, the first 8 only. Trailing commas are
+    dropped from each entry first: repeated headers folded with ", " leave one
+    on every entry but the last.
     """
-    out: list[str] = []
+    out: list[tuple[str, str]] = []
     for entry in re.split(f"{JS_SPACE}+", signature_header):
+        if len(out) == _MAX_ASYMMETRIC_SIGNATURES:
+            break
         name, comma, signature = entry.rstrip(",").partition(",")
-        if comma and name == version and signature:
-            out.append(signature)
+        if comma and signature and (name == "v1a" or (with_v2a and name == "v2a")):
+            out.append((name, signature))
     return out
 
 
@@ -1258,8 +1279,10 @@ def verify_standard_webhook_signature(
     ``whpk_<key>:<endpoint id>``; an empty ``endpoint_id`` counts as not given,
     and without either ``v2a`` signatures are not checked), and the deprecated
     ``v1a``, Ed25519 over ``id.timestamp.body``. Signatures of the other
-    scheme are ignored, and any applicable one matching is enough. No age limit
-    is applied to ``webhook-timestamp``.
+    scheme are ignored, and any applicable one matching is enough; only the
+    first 8 applicable ``v1a``/``v2a`` signatures (each an Ed25519 verify) or
+    32 ``v1`` ones are checked, in header order. No age limit is applied to
+    ``webhook-timestamp``.
 
     Raises ``ValueError`` when the secret decodes to an empty key (``whsec_``)
     or a ``whpk_`` key is not 32 bytes of base64.
@@ -1279,16 +1302,16 @@ def verify_standard_webhook_signature(
         public_key, key_endpoint_id = asymmetric
         # An empty endpoint_id counts as not given, as in the TypeScript and Go SDKs.
         endpoint = endpoint_id or key_endpoint_id
-        valid = False
-        if endpoint:
-            digest = hashlib.sha256(_encode_text(f"{endpoint}.") + payload).digest()
-            for signature in _standard_signatures_of(signature_header, "v2a"):
-                if _ed25519_verifies(public_key, signature, digest):
-                    valid = True
-        for signature in _standard_signatures_of(signature_header, "v1a"):
-            if _ed25519_verifies(public_key, signature, payload):
-                valid = True
-        return valid
+        digest: bytes | None = None
+        for version, signature in _asymmetric_standard_signatures(signature_header, bool(endpoint)):
+            message = payload
+            if version == "v2a":
+                if digest is None:
+                    digest = hashlib.sha256(_encode_text(f"{endpoint}.") + payload).digest()
+                message = digest
+            if _ed25519_verifies(public_key, signature, message):
+                return True
+        return False
 
     assert key is not None
     expected = _hmac_base64("sha256", key, payload)
