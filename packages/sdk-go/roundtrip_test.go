@@ -63,3 +63,33 @@ func TestSignedTemplatesVerify(t *testing.T) {
 		t.Error("sendgrid templates are missing")
 	}
 }
+
+// The signatures templates add beside the main one verify on their own:
+// GitLab's Standard Webhooks headers with a signing token, and HubSpot's v1
+// signature, which needs no URL.
+func TestAlternativeSignaturesVerify(t *testing.T) {
+	const target = "https://example.com/hooks/acme"
+	const signingToken = "whsec_cm91bmR0cmlwLXNlY3JldA=="
+	built, err := webhookscc.BuildRequest(target, webhookscc.SendOptions{Provider: "gitlab", Secret: signingToken})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := built.Headers["x-gitlab-token"]; ok {
+		t.Error("a signing token travels in x-gitlab-token")
+	}
+	if valid, err := verify.Signature("gitlab", built.Body, verify.Map(built.Headers), verify.Options{Secret: signingToken}); err != nil || !valid {
+		t.Errorf("gitlab with a signing token: valid = %v, %v", valid, err)
+	}
+
+	built, err = webhookscc.BuildRequest(target, webhookscc.SendOptions{Provider: "hubspot", Secret: "roundtrip_secret"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	headers := verify.Map{
+		"x-hubspot-signature":         built.Headers["x-hubspot-signature"],
+		"x-hubspot-signature-version": built.Headers["x-hubspot-signature-version"],
+	}
+	if valid, err := verify.Signature("hubspot", built.Body, headers, verify.Options{Secret: "roundtrip_secret"}); err != nil || !valid {
+		t.Errorf("hubspot v1: valid = %v, %v", valid, err)
+	}
+}

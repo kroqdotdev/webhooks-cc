@@ -57,6 +57,15 @@ describe("template-send error handling", () => {
 // provider list (the cause of "Unsupported template \"custom\"" send failures).
 // ---------------------------------------------------------------------------
 describe("template-send provider coverage", () => {
+  test("hand-written presets list exactly the SDK's templates", () => {
+    for (const provider of TEMPLATE_PROVIDERS) {
+      const supported = TEMPLATE_METADATA[provider].templates;
+      if (supported.length === 0) continue;
+      const ids = getTemplatePresets(provider).map((preset) => preset.id);
+      expect([...ids].sort(), `presets for "${provider}"`).toEqual([...supported].sort());
+    }
+  });
+
   test("every SDK provider has selectable presets with a valid default template", () => {
     for (const provider of TEMPLATE_PROVIDERS) {
       const presets = getTemplatePresets(provider);
@@ -154,7 +163,7 @@ describe("template-send provider signing", () => {
       targetUrl: TARGET_URL,
     });
     expect(req.method).toBe("POST");
-    expect(req.headers["content-type"]).toBe("application/json");
+    expect(req.headers["content-type"]).toBe("application/json; charset=utf-8");
     expect(req.headers["stripe-signature"]).toMatch(/^t=\d+,v1=[a-f0-9]+$/);
     expect(req.body).toContain('"type":"payment_intent.succeeded"');
   });
@@ -231,13 +240,13 @@ describe("template-send provider signing", () => {
     expect(req.headers["paddle-signature"]).toMatch(/^ts=\d+;h1=[a-f0-9]+$/);
   });
 
-  test("linear: sha256=hex signature", async () => {
+  test("linear: bare hex signature, as Linear sends it", async () => {
     const req = await buildTemplateRequest({
       provider: "linear",
       secret: SECRET,
       targetUrl: TARGET_URL,
     });
-    expect(req.headers["linear-signature"]).toMatch(/^sha256=[a-f0-9]+$/);
+    expect(req.headers["linear-signature"]).toMatch(/^[a-f0-9]{64}$/);
     expect(req.body).toContain('"action"');
   });
 
@@ -253,19 +262,16 @@ describe("template-send provider signing", () => {
     expect(req.body).toContain('"event"');
   });
 
-  test("clerk: standard-webhooks signing with svix compatibility", async () => {
+  test("clerk: Svix signing with only the svix-* headers, as Clerk sends them", async () => {
     const req = await buildTemplateRequest({
       provider: "clerk",
       secret: "whsec_dGVzdF9zZWNyZXQ=",
       targetUrl: TARGET_URL,
     });
-    expect(req.headers["webhook-id"]).toMatch(/^msg_/);
-    expect(req.headers["webhook-timestamp"]).toMatch(/^\d+$/);
-    expect(req.headers["webhook-signature"]).toMatch(/^v1,/);
-    // Svix compatibility headers
-    expect(req.headers["svix-id"]).toBe(req.headers["webhook-id"]);
-    expect(req.headers["svix-timestamp"]).toBe(req.headers["webhook-timestamp"]);
-    expect(req.headers["svix-signature"]).toBe(req.headers["webhook-signature"]);
+    expect(req.headers["svix-id"]).toMatch(/^msg_/);
+    expect(req.headers["svix-timestamp"]).toMatch(/^\d+$/);
+    expect(req.headers["svix-signature"]).toMatch(/^v1,/);
+    expect(req.headers["webhook-signature"]).toBeUndefined();
   });
 
   test("discord: no signing (Ed25519), JSON body", async () => {
@@ -296,6 +302,17 @@ describe("template-send provider signing", () => {
     });
     expect(req.headers["x-gitlab-token"]).toBe(SECRET);
     expect(req.headers["x-gitlab-event"]).toBe("Push Hook");
+  });
+
+  test("gitlab: a whsec_ signing token signs webhook-signature and is not sent", async () => {
+    const req = await buildTemplateRequest({
+      provider: "gitlab",
+      secret: "whsec_dGVzdF9zZWNyZXQ=",
+      targetUrl: TARGET_URL,
+    });
+    expect(req.headers["x-gitlab-token"]).toBeUndefined();
+    expect(req.headers["webhook-signature"]).toMatch(/^v1,/);
+    expect(req.headers["webhook-id"]).toBe(req.headers["idempotency-key"]);
   });
 
   test("typeform: typeform-signature base64", async () => {

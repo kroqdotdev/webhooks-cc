@@ -9,7 +9,7 @@
  * `pnpm --filter @webhooks-cc/sdk exec vitest run conformance -u` and port the
  * change to every SDK. See conformance/README.md for the format.
  */
-import { createHmac } from "node:crypto";
+import { createHash, createHmac, createPrivateKey, sign } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ERROR_CODE_SENTENCES, WebhooksCC } from "../client";
 import { WebhookVerificationError, WebhooksCCError } from "../errors";
@@ -92,22 +92,18 @@ type SignedProvider = Exclude<TemplateProvider, "sendgrid" | "discord" | "plaid"
  */
 const SIGNATURE_HEADERS: Record<SignedProvider, readonly string[]> = {
   stripe: ["stripe-signature"],
-  github: ["x-hub-signature-256"],
+  // GitHub sends the legacy SHA-1 signature beside the SHA-256 one.
+  github: ["x-hub-signature-256", "x-hub-signature"],
   shopify: ["x-shopify-hmac-sha256"],
   twilio: ["x-twilio-signature"],
   slack: ["x-slack-request-timestamp", "x-slack-signature"],
   paddle: ["paddle-signature"],
   linear: ["linear-signature"],
-  clerk: [
-    "webhook-id",
-    "webhook-timestamp",
-    "webhook-signature",
-    "svix-id",
-    "svix-timestamp",
-    "svix-signature",
-  ],
+  clerk: ["svix-id", "svix-timestamp", "svix-signature"],
   vercel: ["x-vercel-signature"],
-  gitlab: ["x-gitlab-token"],
+  // GitLab sends webhook-id and webhook-timestamp on every delivery; a secret
+  // token goes as is in x-gitlab-token. See the signing-token case below.
+  gitlab: ["webhook-id", "webhook-timestamp", "x-gitlab-token"],
   typeform: ["typeform-signature"],
   "standard-webhooks": ["webhook-id", "webhook-timestamp", "webhook-signature"],
   meta: ["x-hub-signature-256"],
@@ -118,7 +114,13 @@ const SIGNATURE_HEADERS: Record<SignedProvider, readonly string[]> = {
   intercom: ["x-hub-signature"],
   telegram: ["x-telegram-bot-api-secret-token"],
   square: ["x-square-hmacsha256-signature"],
-  hubspot: ["x-hubspot-request-timestamp", "x-hubspot-signature-v3"],
+  // v3, plus the v1 signature (hex SHA-256 of secret + body) and its version.
+  hubspot: [
+    "x-hubspot-request-timestamp",
+    "x-hubspot-signature-v3",
+    "x-hubspot-signature",
+    "x-hubspot-signature-version",
+  ],
   mailgun: [],
   calendly: ["calendly-webhook-signature"],
   mux: ["mux-signature"],
@@ -140,7 +142,12 @@ const NOT_SIGNED: Record<Exclude<TemplateProvider, SignedProvider>, string> = {
 };
 
 /** Providers that sign a message id; the vector gives it as `messageId`. */
-const SIGNS_MESSAGE_ID = new Set<TemplateProvider>(["standard-webhooks", "clerk", "resend"]);
+const SIGNS_MESSAGE_ID = new Set<TemplateProvider>([
+  "standard-webhooks",
+  "clerk",
+  "resend",
+  "gitlab",
+]);
 
 const SECRETS: Partial<Record<SignedProvider, string>> = {
   clerk: "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw",
@@ -177,6 +184,8 @@ interface SigningCase {
   source?: string;
   /** Published headers this SDK must reproduce. */
   published?: Record<string, string>;
+  /** The headers the vector pins, when not the provider's SIGNATURE_HEADERS. */
+  headers?: readonly string[];
 }
 
 function signingCase(provider: SignedProvider, overrides: Partial<SigningCase> = {}): SigningCase {
@@ -236,6 +245,12 @@ const SIGNING_CASES: SigningCase[] = [
         "sha256=757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17",
     },
   }),
+  signingCase("gitlab", {
+    name: "gitlab, a whsec_ signing token signs Standard Webhooks headers and is not sent",
+    secret: "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw",
+    messageId: "f5e5f430-f57b-4e6e-9fac-d9128cd7232f",
+    headers: ["webhook-id", "webhook-timestamp", "webhook-signature", "idempotency-key"],
+  }),
   signingCase("standard-webhooks", {
     name: "standard-webhooks, Svix's documented example",
     secret: "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw",
@@ -270,7 +285,7 @@ interface SigningVector extends Omit<SigningCase, "published"> {
 
 async function buildSigningVectors(): Promise<SigningVector[]> {
   const vectors: SigningVector[] = [];
-  for (const { published, ...input } of SIGNING_CASES) {
+  for (const { published, headers: names, ...input } of SIGNING_CASES) {
     const built = await buildTemplateSendOptions(input.url, {
       provider: input.provider,
       secret: input.secret,
@@ -279,8 +294,12 @@ async function buildSigningVectors(): Promise<SigningVector[]> {
       timestamp: input.timestamp,
       messageId: input.messageId,
     });
-    const headers = pick(built.headers ?? {}, SIGNATURE_HEADERS[input.provider]);
-    if (published) expect(headers, input.name).toEqual(published);
+    const headers = pick(built.headers ?? {}, names ?? SIGNATURE_HEADERS[input.provider]);
+    if (published) expect(headers, input.name).toMatchObject(published);
+    if (input.provider === "gitlab" && input.secret.startsWith("whsec_")) {
+      // A signing token signs; it is never sent.
+      expect(built.headers?.["x-gitlab-token"], input.name).toBeUndefined();
+    }
     vectors.push({ ...input, expected: { headers, body: built.body as string } });
   }
   return vectors;
@@ -503,26 +522,20 @@ function buildVerifyCases(signing: SigningVector[]): VerifyVector[] {
   });
 
   const clerk = byName("clerk");
-  fromSigning(clerk, "clerk, only the svix-* headers, as Clerk sends them", {
-    headers: withoutHeaders(clerk.expected.headers, [
-      "webhook-id",
-      "webhook-timestamp",
-      "webhook-signature",
-    ]),
-    expected: true,
-  });
-  fromSigning(clerk, "clerk, only the webhook-* headers", {
-    headers: withoutHeaders(clerk.expected.headers, [
-      "svix-id",
-      "svix-timestamp",
-      "svix-signature",
-    ]),
+  fromSigning(clerk, "clerk, the same signature under the webhook-* names", {
+    headers: {
+      "webhook-id": clerk.expected.headers["svix-id"],
+      "webhook-timestamp": clerk.expected.headers["svix-timestamp"],
+      "webhook-signature": clerk.expected.headers["svix-signature"],
+    },
     expected: true,
   });
 
   const linear = byName("linear");
   fromSigning(linear, "linear, bare hex without sha256=, as Linear sends it", {
-    headers: { "linear-signature": linear.expected.headers["linear-signature"].slice(7) },
+    headers: {
+      "linear-signature": linear.expected.headers["linear-signature"].replace(/^sha256=/, ""),
+    },
     expected: true,
   });
 
@@ -612,6 +625,515 @@ function buildVerifyCases(signing: SigningVector[]): VerifyVector[] {
     headers: paypalHeaders({ "paypal-auth-algo": "SHA1withRSA" }),
     expected: false,
   });
+
+  cases.push(...buildSchemeCases());
+  return cases;
+}
+
+/**
+ * The Standard Webhooks specification's asymmetric example
+ * (spec/standard-webhooks.md, "Asymmetric signatures"): its published secret
+ * key signs the v1a case, and its v2a signature is checked as published.
+ */
+const STANDARD_ASYMMETRIC = {
+  source:
+    "https://github.com/standard-webhooks/standard-webhooks/blob/main/spec/standard-webhooks.md",
+  endpointId: "ep_2fVZdC8Kx9TR4ZoCqHWt3NnLgRb",
+  secretKeySeed: "4uKPjji/dhB8w6GW3YYDnIMYvXcdHrvH6lidTr4Z+EY=",
+  publicKey: "whpk_uWKK13PfwqyOgrqT0OrWKcS2uVD7e89+oUKnkoPjx7w=",
+  messageId: "msg_2KWPBgLlAfxdpx2AI54pPJ85f4W",
+  timestamp: "1674087231",
+  body: '{"type":"contact.created","timestamp":"2022-11-03T20:26:10.344522Z","data":{"id":"1f81eb52-5198-4599-803e-771906343485"}}',
+  v2a: "v2a,kG9XaxZjAEpKB8KeQQb5G1Xp73YH5Rf5gxoWe7cg1kYMiyspdtZXe9w+dAwKeOurAwxfqmlOG/QR4m9s37DzAg==",
+};
+
+function sha256Hex(data: string): string {
+  return createHash("sha256").update(data).digest("hex");
+}
+
+/**
+ * Cases for the schemes the signing vectors do not reach: Twilio's JSON
+ * bodies, SharedKey algorithm and port variants, GitLab signing tokens,
+ * asymmetric Standard Webhooks, DocuSign's further signature headers, Adyen's
+ * header HMAC, HubSpot v1 and v2, and Mailgun's parent signature and forms.
+ */
+function buildSchemeCases(): VerifyVector[] {
+  const cases: VerifyVector[] = [];
+  const base = { url: URL_SIGNED, method: "POST", now: NOW };
+
+  // Twilio
+  const twilioToken = "conformance_twilio_secret";
+  const twilioJson = '{"event":"message.sent","note":"café ✓"}';
+  const hashedUrl = `https://example.com/webhooks/acme?bodySHA256=${sha256Hex(twilioJson)}`;
+  const twilio = (
+    name: string,
+    url: string,
+    body: string,
+    headers: Record<string, string>,
+    expected: boolean
+  ) =>
+    cases.push({
+      ...base,
+      name,
+      provider: "twilio",
+      secret: twilioToken,
+      url,
+      body,
+      headers,
+      expected,
+    });
+  const twilioSig = (algorithm: "sha1" | "sha256", data: string) =>
+    createHmac(algorithm, twilioToken).update(data).digest("base64");
+  twilio(
+    "twilio, a JSON body: the URL alone is signed and bodySHA256 is the body's hash",
+    hashedUrl,
+    twilioJson,
+    { "x-twilio-signature": twilioSig("sha1", hashedUrl) },
+    true
+  );
+  twilio(
+    "twilio, a JSON body that does not match bodySHA256",
+    hashedUrl,
+    `${twilioJson} `,
+    { "x-twilio-signature": twilioSig("sha1", hashedUrl) },
+    false
+  );
+  const upperUrl = `https://example.com/webhooks/acme?bodySHA256=${sha256Hex(twilioJson).toUpperCase()}`;
+  twilio(
+    "twilio, bodySHA256 compares in any case",
+    upperUrl,
+    twilioJson,
+    { "x-twilio-signature": twilioSig("sha1", upperUrl) },
+    true
+  );
+  const twilioForm = "CallSid=CA1234567890ABCDE&From=%2B14155550123";
+  const twilioFormSigned = "CallSidCA1234567890ABCDEFrom+14155550123";
+  twilio(
+    "twilio, HMAC-SHA256 named in the signature settings header",
+    URL_SIGNED,
+    twilioForm,
+    {
+      "x-twilio-signature": twilioSig("sha256", `${URL_SIGNED}${twilioFormSigned}`),
+      "x-twilio-webhooks-signature-settings": "key=webhooks_sharedkey_acme, algorithm=hmac_sha256",
+    },
+    true
+  );
+  twilio(
+    "twilio, an HMAC-SHA256 signature without the settings header",
+    URL_SIGNED,
+    twilioForm,
+    { "x-twilio-signature": twilioSig("sha256", `${URL_SIGNED}${twilioFormSigned}`) },
+    false
+  );
+  twilio(
+    "twilio, an algorithm Twilio does not define",
+    URL_SIGNED,
+    twilioForm,
+    {
+      "x-twilio-signature": twilioSig("sha1", `${URL_SIGNED}${twilioFormSigned}`),
+      "x-twilio-webhooks-signature-settings": "key=webhooks_sharedkey_acme,algorithm=HMAC_SHA512",
+    },
+    false
+  );
+  twilio(
+    "twilio, signed with :443, checked without the port",
+    "https://example.com/webhooks/acme?source=conformance",
+    twilioForm,
+    {
+      "x-twilio-signature": twilioSig(
+        "sha1",
+        `https://example.com:443/webhooks/acme?source=conformance${twilioFormSigned}`
+      ),
+    },
+    true
+  );
+  twilio(
+    "twilio, signed without the port, checked with :443",
+    "https://example.com:443/webhooks/acme?source=conformance",
+    twilioForm,
+    { "x-twilio-signature": twilioSig("sha1", `${URL_SIGNED}${twilioFormSigned}`) },
+    true
+  );
+  twilio(
+    "twilio, http signed with :80, checked without the port",
+    "http://example.com/webhooks/acme",
+    twilioForm,
+    {
+      "x-twilio-signature": twilioSig(
+        "sha1",
+        `http://example.com:80/webhooks/acme${twilioFormSigned}`
+      ),
+    },
+    true
+  );
+  twilio(
+    "twilio, a port other than the default is never dropped",
+    "https://example.com:8443/webhooks/acme?source=conformance",
+    twilioForm,
+    { "x-twilio-signature": twilioSig("sha1", `${URL_SIGNED}${twilioFormSigned}`) },
+    false
+  );
+
+  // GitLab signing tokens
+  const gitlabSecret = "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw";
+  const gitlabHeaders = {
+    "x-gitlab-event": "Push Hook",
+    "webhook-id": "msg_2LJJbVBoPJyDAfGDSaxj6XQkPNy",
+    "webhook-timestamp": String(TIMESTAMP),
+    "webhook-signature": `v1,${hmacBase64(whsecKey(gitlabSecret), `msg_2LJJbVBoPJyDAfGDSaxj6XQkPNy.${TIMESTAMP}.${JSON_BODY}`)}`,
+  };
+  const gitlab = (name: string, body: string, headers: Record<string, string>, expected: boolean) =>
+    cases.push({
+      ...base,
+      name,
+      provider: "gitlab",
+      secret: gitlabSecret,
+      body,
+      headers,
+      expected,
+    });
+  gitlab(
+    "gitlab, a whsec_ signing token checks Standard Webhooks headers",
+    JSON_BODY,
+    gitlabHeaders,
+    true
+  );
+  gitlab("gitlab, signing token, changed body", `${JSON_BODY} `, gitlabHeaders, false);
+  gitlab(
+    "gitlab, signing token, no webhook-signature even with the token in x-gitlab-token",
+    JSON_BODY,
+    { ...withoutHeaders(gitlabHeaders, ["webhook-signature"]), "x-gitlab-token": gitlabSecret },
+    false
+  );
+
+  // Asymmetric Standard Webhooks
+  const asym = STANDARD_ASYMMETRIC;
+  const asymHeaders = (signature: string) => ({
+    "webhook-id": asym.messageId,
+    "webhook-timestamp": asym.timestamp,
+    "webhook-signature": signature,
+  });
+  const standard = (name: string, secret: string, signature: string, expected: boolean) =>
+    cases.push({
+      ...base,
+      name,
+      provider: "standard-webhooks",
+      secret,
+      body: asym.body,
+      headers: asymHeaders(signature),
+      expected,
+    });
+  const withEndpoint = `${asym.publicKey}:${asym.endpointId}`;
+  standard(
+    "standard-webhooks, the specification's v2a example (whpk_<key>:<endpoint id>)",
+    withEndpoint,
+    asym.v2a,
+    true
+  );
+  standard(
+    "standard-webhooks, v2a is not checked without an endpoint ID",
+    asym.publicKey,
+    asym.v2a,
+    false
+  );
+  standard(
+    "standard-webhooks, v2a signed for another endpoint ID",
+    `${asym.publicKey}:ep_acme_other`,
+    asym.v2a,
+    false
+  );
+  const privateKey = createPrivateKey({
+    key: Buffer.concat([
+      Buffer.from("302e020100300506032b657004220420", "hex"),
+      Buffer.from(asym.secretKeySeed, "base64"),
+    ]),
+    format: "der",
+    type: "pkcs8",
+  });
+  const v1a = `v1a,${sign(null, Buffer.from(`${asym.messageId}.${asym.timestamp}.${asym.body}`), privateKey).toString("base64")}`;
+  standard(
+    "standard-webhooks, v1a (deprecated) signs without an endpoint ID",
+    asym.publicKey,
+    v1a,
+    true
+  );
+  standard(
+    "standard-webhooks, any applicable signature in the list may match",
+    withEndpoint,
+    `v1,b2xkLXNlY3JldC1zaWduYXR1cmU= v1a,${"A".repeat(86)}== ${asym.v2a}`,
+    true
+  );
+  const asymSecret = "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw";
+  const asymV1 = `v1,${hmacBase64(whsecKey(asymSecret), `${asym.messageId}.${asym.timestamp}.${asym.body}`)}`;
+  standard("standard-webhooks, a whpk_ key ignores v1 signatures", withEndpoint, asymV1, false);
+  // Repeated webhook-signature headers folded with ", " leave a trailing
+  // comma on every entry but the last.
+  standard(
+    "standard-webhooks, folded headers: a v1a entry followed by a comma",
+    asym.publicKey,
+    `${v1a}, v1a,AAAA`,
+    true
+  );
+  standard(
+    "standard-webhooks, folded headers: a v2a entry followed by a comma",
+    withEndpoint,
+    `${asym.v2a}, v1a,AAAA`,
+    true
+  );
+  standard(
+    "standard-webhooks, folded headers: a v1 entry followed by a comma",
+    asymSecret,
+    `${asymV1}, v1,AAAA`,
+    true
+  );
+  standard(
+    "standard-webhooks, a whsec_ secret ignores v2a and v1a signatures",
+    asymSecret,
+    `${asym.v2a} ${v1a}`,
+    false
+  );
+  // Each asymmetric signature costs an Ed25519 verify, so only the first 8
+  // that apply are checked; v1 signatures are compared up to 32.
+  const badV1a = `v1a,${"A".repeat(86)}==`;
+  const badV2a = `v2a,${"A".repeat(86)}==`;
+  const repeat = (entry: string, count: number) => Array(count).fill(entry).join(" ");
+  standard(
+    "standard-webhooks, at most 8 asymmetric signatures: the 8th matches",
+    asym.publicKey,
+    `${repeat(badV1a, 7)} ${v1a}`,
+    true
+  );
+  standard(
+    "standard-webhooks, at most 8 asymmetric signatures: the 9th is not checked",
+    asym.publicKey,
+    `${repeat(badV1a, 8)} ${v1a}`,
+    false
+  );
+  // An asymmetric entry with no signature takes no slot; one whose signature
+  // is not valid base64 takes one, as a wrong signature does.
+  standard(
+    "standard-webhooks, at most 8 asymmetric signatures: empty v1a entries take no slot",
+    asym.publicKey,
+    `${repeat("v1a,", 8)} ${v1a}`,
+    true
+  );
+  standard(
+    "standard-webhooks, at most 8 asymmetric signatures: v1a entries that are not base64 take a slot",
+    asym.publicKey,
+    `${repeat("v1a,!!!!", 8)} ${v1a}`,
+    false
+  );
+  standard(
+    "standard-webhooks, at most 8 asymmetric signatures: v2a entries count with an endpoint ID",
+    withEndpoint,
+    `${repeat(badV2a, 8)} ${v1a}`,
+    false
+  );
+  standard(
+    "standard-webhooks, at most 8 asymmetric signatures: v2a entries without an endpoint ID do not count",
+    asym.publicKey,
+    `${repeat(badV2a, 8)} ${v1a}`,
+    true
+  );
+  standard(
+    "standard-webhooks, at most 32 v1 signatures: the 32nd matches",
+    asymSecret,
+    `${repeat("v1,AAAA", 31)} ${asymV1}`,
+    true
+  );
+  standard(
+    "standard-webhooks, at most 32 v1 signatures: the 33rd is not compared",
+    asymSecret,
+    `${repeat("v1,AAAA", 32)} ${asymV1}`,
+    false
+  );
+
+  // DocuSign
+  const docusignSecret = "conformance_docusign_secret";
+  const docusignGood = hmacBase64(Buffer.from(docusignSecret), JSON_BODY);
+  const docusignOther = hmacBase64(Buffer.from("conformance_docusign_other_key"), JSON_BODY);
+  const docusign = (name: string, headers: Record<string, string>, expected: boolean) =>
+    cases.push({
+      ...base,
+      name,
+      provider: "docusign",
+      secret: docusignSecret,
+      body: JSON_BODY,
+      headers,
+      expected,
+    });
+  docusign(
+    "docusign, any X-DocuSign-Signature-N header may match",
+    { "x-docusign-signature-1": docusignOther, "x-docusign-signature-2": docusignGood },
+    true
+  );
+  docusign(
+    "docusign, X-DocuSign-Signature-100 is read",
+    { "x-docusign-signature-100": docusignGood },
+    true
+  );
+  docusign(
+    'docusign, a repeated header folded as "a, b" counts each value',
+    { "x-docusign-signature-1": `${docusignOther}, ${docusignGood}` },
+    true
+  );
+  docusign(
+    "docusign, no signature header matches",
+    { "x-docusign-signature-1": docusignOther, "x-docusign-signature-2": docusignOther },
+    false
+  );
+
+  // Adyen's header HMAC
+  const adyenKey = SECRETS.adyen as string;
+  const adyenBody =
+    '{"data":{"balancePlatform":"AcmeBalancePlatform","accountHolder":{"id":"AH00000000000000000000001","status":"active"}},"environment":"test","type":"balancePlatform.accountHolder.created"}';
+  const adyenSig = hmacBase64(Buffer.from(adyenKey, "hex"), adyenBody);
+  const adyen = (name: string, body: string, headers: Record<string, string>, expected: boolean) =>
+    cases.push({ ...base, name, provider: "adyen", secret: adyenKey, body, headers, expected });
+  adyen(
+    "adyen, a webhook without notificationItems signed in the hmacsignature header",
+    adyenBody,
+    { hmacsignature: adyenSig, protocol: "HmacSHA256" },
+    true
+  );
+  adyen(
+    "adyen, hmacsignature without a protocol header",
+    adyenBody,
+    { hmacsignature: adyenSig },
+    true
+  );
+  adyen(
+    "adyen, hmacsignature header, changed body",
+    `${adyenBody} `,
+    { hmacsignature: adyenSig },
+    false
+  );
+  adyen(
+    "adyen, a protocol other than HmacSHA256",
+    adyenBody,
+    { hmacsignature: adyenSig, protocol: "HmacSHA1" },
+    false
+  );
+  adyen("adyen, no notificationItems and no hmacsignature header", adyenBody, {}, false);
+  // A body that starts with a BOM is not JSON a strict parser reads, so its
+  // notificationItems do not make it a standard notification, and, not being
+  // a JSON object, it is not a header-signed webhook either.
+  const adyenBomBody = `\uFEFF${ADYEN_BODY}`;
+  adyen(
+    "adyen, a body with a BOM is neither a standard notification nor header-signed",
+    adyenBomBody,
+    { hmacsignature: hmacBase64(Buffer.from(adyenKey, "hex"), adyenBomBody) },
+    false
+  );
+  // An item's own hmacSignature signs its colon-joined fields, so that text
+  // sent as the body with the item's signature in the header must not pass:
+  // the header signs only JSON objects.
+  const adyenItemFields = "7914073381342284::AcmeECOM:order-1001:2000:EUR:AUTHORISATION:true";
+  adyen(
+    "adyen, an item's colon-joined fields as the body with its hmacSignature in the header",
+    adyenItemFields,
+    { hmacsignature: hmacBase64(Buffer.from(adyenKey, "hex"), adyenItemFields) },
+    false
+  );
+  adyen(
+    "adyen, a JSON array body signed in the hmacsignature header",
+    "[]",
+    { hmacsignature: hmacBase64(Buffer.from(adyenKey, "hex"), "[]") },
+    false
+  );
+
+  // HubSpot v1 and v2
+  const hubspotSecret = "conformance_hubspot_secret";
+  const hubspotBody = '[{"eventId":1,"subscriptionType":"contact.creation","objectId":101}]';
+  const hubspotUrl = "https://example.com/webhooks/hub%3Aspot?next=%2Fdone";
+  const v1 = sha256Hex(`${hubspotSecret}${hubspotBody}`);
+  const v2 = sha256Hex(`${hubspotSecret}POST${hubspotUrl}${hubspotBody}`);
+  const hubspot = (
+    name: string,
+    changes: Partial<VerifyVector> & { headers: Record<string, string>; expected: boolean }
+  ) =>
+    cases.push({
+      ...base,
+      name,
+      provider: "hubspot",
+      secret: hubspotSecret,
+      url: hubspotUrl,
+      body: hubspotBody,
+      ...changes,
+    });
+  hubspot("hubspot, v1: the SHA-256 of the secret and body", {
+    headers: { "x-hubspot-signature": v1, "x-hubspot-signature-version": "v1" },
+    expected: true,
+  });
+  hubspot("hubspot, v1 when no version header is sent, and no age limit", {
+    headers: { "x-hubspot-signature": v1.toUpperCase() },
+    now: NOW + 86_400_000,
+    expected: true,
+  });
+  hubspot("hubspot, v1 with a changed body", {
+    body: `${hubspotBody} `,
+    headers: { "x-hubspot-signature": v1, "x-hubspot-signature-version": "v1" },
+    expected: false,
+  });
+  hubspot("hubspot, v2: secret, method, the URL as given (not decoded) and body", {
+    headers: { "x-hubspot-signature": v2, "x-hubspot-signature-version": "V2" },
+    expected: true,
+  });
+  hubspot("hubspot, v2 with another method", {
+    method: "PUT",
+    headers: { "x-hubspot-signature": v2, "x-hubspot-signature-version": "v2" },
+    expected: false,
+  });
+  hubspot("hubspot, an unknown signature version", {
+    headers: { "x-hubspot-signature": v1, "x-hubspot-signature-version": "v9" },
+    expected: false,
+  });
+
+  // Mailgun
+  const mailgunSecret = "conformance_mailgun_secret";
+  const mailgunFields = (key: string, token: string) => ({
+    timestamp: String(TIMESTAMP),
+    token,
+    signature: createHmac("sha256", key).update(`${TIMESTAMP}${token}`).digest("hex"),
+  });
+  const mailgun = (name: string, body: string, expected: boolean) =>
+    cases.push({
+      ...base,
+      name,
+      provider: "mailgun",
+      secret: mailgunSecret,
+      body,
+      headers: {},
+      expected,
+    });
+  mailgun(
+    "mailgun, the parent-signature of a subaccount event",
+    JSON.stringify({
+      signature: mailgunFields("conformance_mailgun_subaccount_key", "a".repeat(50)),
+      "parent-signature": mailgunFields(mailgunSecret, "b".repeat(50)),
+      "event-data": { event: "delivered", id: "CPgfbmQMTCKtHW6uIWtuVe" },
+    }),
+    true
+  );
+  const formFields = mailgunFields(mailgunSecret, "c".repeat(50));
+  mailgun(
+    "mailgun, a form-encoded Routes post",
+    new URLSearchParams({
+      recipient: "orders@example.com",
+      subject: "Order 1001",
+      ...formFields,
+    }).toString(),
+    true
+  );
+  mailgun(
+    "mailgun, a form-encoded post with a changed token",
+    new URLSearchParams({
+      recipient: "orders@example.com",
+      ...formFields,
+      token: "d".repeat(50),
+    }).toString(),
+    false
+  );
 
   return cases;
 }
@@ -2179,7 +2701,7 @@ describe("conformance vectors", () => {
     }
     await expect(
       file(
-        "Signature checks a port must agree with. Verify body and headers for the provider with secret (the webhook id for PayPal), publicKey (Discord), url and method, and a clock frozen at now (milliseconds); for PayPal, the certificate URL serves certificate. The result must equal expected. Header names match in any case. Only HubSpot limits the signature's age. Not verifiable: sendgrid (no signatures), plaid (needs Plaid's API).",
+        "Signature checks a port must agree with. Verify body and headers for the provider with secret (the webhook id for PayPal), publicKey (Discord), url and method, and a clock frozen at now (milliseconds); for PayPal, the certificate URL serves certificate. The result must equal expected. Header names match in any case. Only HubSpot v3 limits the signature's age. Not verifiable: sendgrid (no signatures), plaid (needs Plaid's API).",
         vectors
       )
     ).toMatchFileSnapshot("../../conformance/verify.json");

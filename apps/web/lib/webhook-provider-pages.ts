@@ -20,9 +20,10 @@ const PROVIDER_EDITORIAL: Record<TemplateProvider, ProviderEditorial> = {
   stripe: {
     blurb:
       "Stripe sends webhooks for payments, checkout sessions, invoices, subscriptions, and disputes; they are the backbone of most billing integrations.",
-    configHint: "Stripe Dashboard → Developers → Webhooks → Add endpoint",
+    configHint:
+      "Stripe Workbench → Webhooks tab → Create an event destination → choose Snapshot or Thin events → Webhook endpoint",
     category: "Payments & billing",
-    updated: "2026-08-21",
+    updated: "2026-12-12",
   },
   github: {
     blurb:
@@ -34,16 +35,17 @@ const PROVIDER_EDITORIAL: Record<TemplateProvider, ProviderEditorial> = {
   shopify: {
     blurb:
       "Shopify sends webhooks for orders, products, inventory, customers, and app lifecycle events in your store.",
-    configHint: "Shopify Admin → Settings → Notifications → Webhooks (or via the Admin API)",
+    configHint:
+      "Shopify Admin → Settings → Notifications → Webhooks for store webhooks; for an app, its configuration or the Admin API (signed with the app's client secret)",
     category: "Commerce & SaaS",
-    updated: "2026-08-21",
+    updated: "2026-12-12",
   },
   twilio: {
     blurb:
       "Twilio sends webhooks for inbound SMS, message status callbacks, and incoming voice calls.",
     configHint: "Twilio Console → Phone Numbers → your number → Messaging/Voice webhook URL",
     category: "Communication",
-    updated: "2026-08-21",
+    updated: "2026-12-12",
   },
   slack: {
     blurb:
@@ -55,85 +57,88 @@ const PROVIDER_EDITORIAL: Record<TemplateProvider, ProviderEditorial> = {
   paddle: {
     blurb:
       "Paddle sends webhooks for transactions, subscriptions, customers, and adjustments in Paddle Billing.",
-    configHint: "Paddle Dashboard → Developer Tools → Notifications → New destination",
+    configHint: "Paddle → Events → Notifications → New destination",
     category: "Payments & billing",
-    updated: "2026-10-20",
+    updated: "2026-12-12",
   },
   linear: {
     blurb: "Linear sends webhooks for issue, comment, project, and cycle changes in a workspace.",
     configHint: "Linear → Settings → API → Webhooks → New webhook",
     category: "Commerce & SaaS",
-    updated: "2026-10-20",
+    updated: "2026-12-12",
   },
   sendgrid: {
     blurb:
       "SendGrid sends event webhooks for email delivery, opens, clicks, bounces, and spam reports.",
-    configHint: "SendGrid → Settings → Mail Settings → Event Webhooks → Create new webhook",
+    configHint: "SendGrid → Settings → Mail Settings → Webhook Settings → Event Webhooks",
     category: "Communication",
-    updated: "2026-12-07",
+    updated: "2026-12-12",
   },
   clerk: {
     blurb:
       "Clerk sends webhooks for user, session, and organization lifecycle events, signed with Svix-style headers.",
     configHint: "Clerk Dashboard → Webhooks → Add endpoint",
     category: "Identity & data",
-    updated: "2026-10-13",
+    updated: "2026-12-12",
   },
   discord: {
     blurb:
-      "Discord sends interaction webhooks for slash commands and message components to your interactions endpoint URL.",
+      "Discord sends interaction webhooks for slash commands and message components to your interactions endpoint URL, and Webhook Events such as APPLICATION_AUTHORIZED and ENTITLEMENT_CREATE to the events URL on your app's Webhooks page.",
     configHint:
-      "Discord Developer Portal → your app → General Information → Interactions Endpoint URL",
+      "Discord Developer Portal → your app → General Information → Interactions Endpoint URL (interactions), or Webhooks → Endpoint with Events turned on (Webhook Events)",
     category: "Communication",
-    updated: "2026-11-12",
+    updated: "2026-12-12",
   },
   vercel: {
     blurb:
       "Vercel sends webhooks for deployment lifecycle events (created, succeeded, failed) across your projects.",
-    configHint: "Vercel Dashboard → Team Settings → Webhooks",
+    configHint:
+      "Vercel Dashboard → your team → Settings → Webhooks (Pro and Enterprise teams, up to 20 per team)",
     category: "Dev & deploy",
-    updated: "2026-08-21",
+    updated: "2026-12-12",
   },
   gitlab: {
     blurb:
       "GitLab sends webhooks for pushes, merge requests, pipelines, issues, and tag events on projects and groups.",
-    configHint: "Project → Settings → Webhooks",
+    configHint: "Project or group → Settings → Webhooks",
     category: "Dev & deploy",
-    updated: "2026-08-21",
+    updated: "2026-12-12",
   },
   typeform: {
     blurb: "Typeform sends webhooks each time someone submits (or partially completes) a form.",
     configHint: "Typeform → your form → Connect → Webhooks",
     category: "Commerce & SaaS",
-    updated: "2026-08-21",
+    updated: "2026-12-12",
   },
   "standard-webhooks": {
     blurb:
       "Standard Webhooks is an open specification for webhook signing and delivery adopted by providers like Svix, Clerk, and Resend.",
     configHint: "Any provider implementing the Standard Webhooks spec",
     category: "Identity & data",
-    updated: "2026-08-21",
+    updated: "2026-12-12",
   },
   meta: {
     blurb:
       "Meta sends webhooks for WhatsApp messages, Facebook Page events, and Instagram comments through the Graph API.",
-    configHint: "Meta for Developers → your app → Webhooks → Edit subscription",
+    configHint:
+      "Meta App Dashboard → your app → its use case → Customize → Webhooks settings (endpoint URL, verify token, fields), or the Graph API's /app/subscriptions",
     category: "Communication",
-    updated: "2026-08-21",
+    updated: "2026-12-12",
   },
   lemonsqueezy: {
     blurb:
-      "Lemon Squeezy sends webhooks for orders, subscriptions, and license key events in your store.",
+      "Lemon Squeezy sends webhooks for orders, subscriptions, and license key events in your store. It stopped taking new sign-ups on 16 November 2026 and stops processing transactions on 31 March 2027.",
     configHint: "Lemon Squeezy → Settings → Webhooks",
     category: "Payments & billing",
-    updated: "2026-10-13",
+    updated: "2026-12-12",
   },
   "coinbase-commerce": {
     blurb:
-      "Coinbase Commerce sends webhooks as crypto charges are created, pending, confirmed, or failed.",
-    configHint: "Coinbase Commerce → Settings → Webhook subscriptions",
+      "Coinbase Commerce sends webhooks as Charge API charges are created, pending, confirmed, or failed. Coinbase recommends moving from the Commerce Charge API to Coinbase Business Checkouts; existing Charge API webhooks keep working.",
+    configHint:
+      "Existing Commerce webhook subscriptions keep working for the Charge API; Checkouts webhooks are set up separately with checkout.* events",
     category: "Payments & billing",
-    updated: "2026-10-20",
+    updated: "2026-12-12",
   },
   razorpay: {
     blurb:
@@ -147,14 +152,14 @@ const PROVIDER_EDITORIAL: Record<TemplateProvider, ProviderEditorial> = {
       "Cal.com sends webhooks when bookings are created, cancelled, rescheduled, or completed.",
     configHint: "Cal.com → Settings → Developer → Webhooks",
     category: "Commerce & SaaS",
-    updated: "2026-10-20",
+    updated: "2026-12-12",
   },
   intercom: {
     blurb:
       "Intercom sends webhooks for conversations, contacts, and admin replies in your workspace.",
     configHint: "Intercom Developer Hub → your app → Webhooks",
     category: "Communication",
-    updated: "2026-10-20",
+    updated: "2026-12-12",
   },
   telegram: {
     blurb:
@@ -172,21 +177,23 @@ const PROVIDER_EDITORIAL: Record<TemplateProvider, ProviderEditorial> = {
   hubspot: {
     blurb:
       "HubSpot sends webhooks for CRM object changes: contact creation, property changes, deal updates.",
-    configHint: "HubSpot developer account → your app → Webhooks",
+    configHint:
+      "Legacy public apps: developer account → your app → Webhooks; apps on the developer platform: the webhooks configuration in the app's project",
     category: "Commerce & SaaS",
-    updated: "2026-08-21",
+    updated: "2026-12-12",
   },
   mailgun: {
     blurb: "Mailgun sends webhooks for email delivery, failures, opens, clicks, and unsubscribes.",
-    configHint: "Mailgun → Sending → Webhooks",
+    configHint: "Mailgun → Sending → Webhooks, at the account level or for one domain",
     category: "Communication",
-    updated: "2026-08-21",
+    updated: "2026-12-12",
   },
   calendly: {
     blurb: "Calendly sends webhooks when invitees schedule, cancel, or submit routing forms.",
-    configHint: "Calendly API → create a webhook subscription (or Integrations page on paid plans)",
+    configHint:
+      "Calendly API → POST /webhook_subscriptions (webhooks are on every plan, Free included)",
     category: "Commerce & SaaS",
-    updated: "2026-08-21",
+    updated: "2026-12-12",
   },
   mux: {
     blurb:
@@ -197,10 +204,11 @@ const PROVIDER_EDITORIAL: Record<TemplateProvider, ProviderEditorial> = {
   },
   sentry: {
     blurb:
-      "Sentry sends webhooks for issues, errors, and alert rule triggers via internal integrations.",
-    configHint: "Sentry → Settings → Developer Settings → your integration → Webhook URL",
+      "Sentry sends webhooks for issues, errors, and alert rule triggers via custom integrations; error webhooks need a Business or Enterprise plan.",
+    configHint:
+      "Sentry → Organization Settings → Integrations → Custom Integrations → your integration → Webhook URL",
     category: "Dev & deploy",
-    updated: "2026-08-21",
+    updated: "2026-12-12",
   },
   bitbucket: {
     blurb:
@@ -214,14 +222,14 @@ const PROVIDER_EDITORIAL: Record<TemplateProvider, ProviderEditorial> = {
       "DocuSign Connect sends webhooks as envelopes are sent, viewed, signed, completed, or declined.",
     configHint: "DocuSign Admin → Integrations → Connect → Add Configuration → Custom",
     category: "Identity & data",
-    updated: "2026-12-04",
+    updated: "2026-12-12",
   },
   adyen: {
     blurb:
       "Adyen sends standard notification webhooks for authorisations, captures, refunds, and chargebacks.",
     configHint: "Adyen Customer Area → Developers → Webhooks → Create webhook",
     category: "Payments & billing",
-    updated: "2026-12-07",
+    updated: "2026-12-12",
   },
   paypal: {
     blurb:
@@ -264,6 +272,8 @@ const ALGORITHM_LABELS: Record<string, string> = {
   "JWT ES256": "JWT (ES256)",
   token: "Shared token comparison",
   Token: "Shared token comparison",
+  "token-or-hmac-sha256": "Secret token comparison, or HMAC-SHA256 with a signing token",
+  "Token or HMAC-SHA256": "Secret token comparison, or HMAC-SHA256 with a signing token",
 };
 
 /**
@@ -757,10 +767,12 @@ export interface ProviderSeo {
   };
   /**
    * Shown under the signature details of a template provider (capture-only
-   * providers carry their own note) whose SDK template has no signature
-   * header, in place of the generic "no conventional signature header" line:
+   * providers carry their own note). Where the SDK template has no signature
+   * header it replaces the generic "no conventional signature header" line:
    * SendGrid signs with ECDSA, which the endpoint check does not cover, and
-   * Adyen puts its HMAC in the body.
+   * Adyen puts its HMAC in the body. Elsewhere it names the schemes the one
+   * header in the table does not show (GitLab signing tokens, Twilio's JSON
+   * and SharedKey signatures, HubSpot's older versions).
    */
   signatureNote?: string;
 }
@@ -913,7 +925,7 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
     reference: {
       heading: "Lemon Squeezy test cards",
       intro:
-        "Use these in test mode with any future expiry date (such as 12/35), any three-digit CVC and any value in the other fields. Each test purchase fires the same webhooks a live one does.",
+        "Use these in test mode with any future expiry date (such as 12/35), any three-digit CVC and any value in the other fields. Each test purchase fires the same webhooks a live one does. Lemon Squeezy is winding down: it stopped taking new sign-ups on 16 November 2026 and stops processing transactions on 31 March 2027.",
       columns: ["Card", "Number"],
       codeColumn: 1,
       rows: [
@@ -928,6 +940,9 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
         label: "Lemon Squeezy test mode docs",
         href: "https://docs.lemonsqueezy.com/help/getting-started/test-mode",
       },
+      alsoSources: [
+        { label: "Lemon Squeezy migration guide", href: "https://docs.lemonsqueezy.com/migration" },
+      ],
     },
     faq: [
       {
@@ -938,7 +953,12 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
       {
         question: "Do Lemon Squeezy test purchases send webhooks?",
         answer:
-          "Yes. In test mode webhooks fire for every event, as in live mode, and you can also simulate subscription webhooks from the Lemon Squeezy dashboard. Test and live webhooks are configured separately, so point the test-mode webhook at a webhooks.cc endpoint to see each payload, then add a live webhook for production.",
+          "Yes. In test mode webhooks fire for every event, as in live mode, and you can also simulate subscription webhooks from the Lemon Squeezy dashboard. Test and live webhooks are configured separately, so point the test-mode webhook at a webhooks.cc endpoint to see each payload, then add a live webhook for production. Existing stores keep working this way until Lemon Squeezy stops processing transactions on 31 March 2027.",
+      },
+      {
+        question: "Is Lemon Squeezy shutting down?",
+        answer:
+          "Yes. Lemon Squeezy stopped accepting new users and store sign-ups on 16 November 2026, and on 31 March 2027 it stops processing transactions, subscription renewals included. Until then existing stores keep working as usual. Lemon Squeezy recommends moving to Stripe Managed Payments, whose webhooks are Stripe events, so a handler for Lemon Squeezy's events has to be rewritten for the new provider.",
       },
     ],
   },
@@ -991,6 +1011,11 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
         question: "What is the difference between a Discord webhook and an interactions endpoint?",
         answer:
           "A channel webhook is a URL you post messages to. An interactions endpoint is a URL on your server that Discord calls for slash commands and buttons, signed with Ed25519 in the x-signature-ed25519 header. webhooks.cc can capture both: the messages your app posts, and the interactions Discord sends.",
+      },
+      {
+        question: "What are Discord Webhook Events?",
+        answer:
+          "Webhook Events are app events Discord posts to a URL you set on your app's Webhooks page in the developer portal, with Events turned on: APPLICATION_AUTHORIZED and APPLICATION_DEAUTHORIZED when someone adds or removes your app, ENTITLEMENT_CREATE, ENTITLEMENT_UPDATE and ENTITLEMENT_DELETE for purchases, and lobby and game direct message events. They are signed like interactions, with x-signature-ed25519 and x-signature-timestamp. Answer each with a 204 and an empty body within three seconds, including the type 0 ping sent when you save the URL. Discord also sends requests with invalid signatures on purpose and removes the URL if your endpoint accepts them, so answer those with a 401.",
       },
     ],
   },
@@ -1097,13 +1122,14 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
     reference: {
       heading: "Linear webhook events and headers",
       intro:
-        "Linear sends a JSON body with action (create, update, remove), type, data, and webhookTimestamp, plus three identifying headers on every delivery.",
+        "Linear sends a JSON body with action (create, update, remove), type, data, url, actor, and webhookTimestamp (Unix milliseconds), plus four headers on every delivery.",
       columns: ["Header or resource type", "Purpose"],
       codeColumn: 0,
       rows: [
-        ["linear-signature", "Hex HMAC-SHA256 digest of the raw request body"],
+        ["linear-signature", "Hex HMAC-SHA256 digest of the raw request body, with no prefix"],
         ["linear-delivery", "UUID v4 unique to each webhook delivery attempt"],
         ["linear-event", "Entity type that changed (such as Issue or Comment)"],
+        ["linear-timestamp", "When the delivery was sent, in Unix milliseconds"],
         ["Issue", "Issue created, updated (state, assignee, priority), or removed"],
         ["Comment", "Comment posted, edited, or deleted on an issue"],
         ["Project", "Project or ProjectUpdate created, modified, or archived"],
@@ -1291,7 +1317,7 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
       {
         question: "How do I verify the DocuSign webhook HMAC signature?",
         answer:
-          "Add a secret key under Connect Keys in DocuSign Admin and tick Include HMAC Signature on the Connect configuration. For each delivery, compute HMAC-SHA256 over the entire raw request body with that key, Base64-encode the result, and compare it in constant time with the X-DocuSign-Signature-1 header (X-DocuSign-Signature-2 for a second key, and so on). One match is enough. On webhooks.cc, add your first key to the endpoint and every captured delivery is marked valid or invalid against X-DocuSign-Signature-1.",
+          "Add a secret key under Connect Keys in DocuSign Admin and tick Include HMAC Signature on the Connect configuration. For each delivery, compute HMAC-SHA256 over the entire raw request body with that key, Base64-encode the result, and compare it in constant time with the X-DocuSign-Signature-1 header (X-DocuSign-Signature-2 for a second key, and so on). One match is enough. On webhooks.cc, add one of your keys to the endpoint and every captured delivery is marked valid when any of its X-DocuSign-Signature headers matches that key.",
       },
       {
         question: "How many DocuSign HMAC keys can I have, and how do I rotate them?",
@@ -1555,7 +1581,7 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
       {
         question: "How do I verify paddle-signature in Paddle Billing?",
         answer:
-          "Split the paddle-signature header on ';' to extract ts and h1. Build the signed payload string `${ts}:${rawBody}` using the exact raw request body, compute its hex HMAC-SHA256 digest with your endpoint's secret key (pdl_ntfset_...), and compare it to h1.",
+          "Split the paddle-signature header on ';' to extract ts and h1. Build the signed payload string `${ts}:${rawBody}` using the exact raw request body, compute its hex HMAC-SHA256 digest with your endpoint's secret key (pdl_ntfset_...), and compare it to h1. While a secret is being rotated the header can carry more than one h1, and one match is enough. Paddle's SDKs reject a ts more than five seconds old to stop replays; webhooks.cc checks only the signature, so a captured delivery still verifies later. The secret key is on the destination under Paddle > Events > Notifications (Edit destination).",
       },
       {
         question: "How do I verify p_signature in Paddle Classic?",
@@ -1586,6 +1612,12 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
         label: "Intercom webhooks documentation",
         href: "https://developers.intercom.com/docs/webhooks",
       },
+      alsoSources: [
+        {
+          label: "Intercom: webhook notifications",
+          href: "https://developers.intercom.com/docs/webhooks/webhook-notifications",
+        },
+      ],
     },
     faq: [
       {
@@ -1596,7 +1628,7 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
       {
         question: "What happens if an Intercom webhook endpoint times out?",
         answer:
-          "Your endpoint must return a 2xx status within 5 seconds. Failed or timed-out deliveries are retried with exponential backoff, and Intercom temporarily suspends the webhook subscription if failures persist.",
+          "If Intercom gets no HTTP 200 within 5 seconds, it resends the notification. A 429 answer throttles further notifications with a delay that starts at 1 minute and grows to 2 hours, and throttled notifications without a successful answer by then are dropped. More than 1,000 consecutive error codes in 15 minutes pause the topic's notifications for 15 minutes, and after more than seven days of errors Intercom suspends the subscription, though only for private apps.",
       },
     ],
   },
@@ -1808,7 +1840,7 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
     reference: {
       heading: "Cal.com webhook trigger events",
       intro:
-        "Cal.com webhooks send triggerEvent, createdAt, and payload with booking details, attendee emails, and custom responses.",
+        "Cal.com webhooks send triggerEvent, createdAt, and payload with booking details, attendee emails, and custom responses. The x-cal-webhook-version header names the payload version, such as 2021-10-20.",
       columns: ["triggerEvent", "When it fires"],
       codeColumn: 0,
       rows: [
@@ -1821,7 +1853,7 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
       ],
       source: {
         label: "Cal.com webhooks guide",
-        href: "https://cal.com/docs/developing/guides/automation/webhooks",
+        href: "https://cal.com/help/webhooks",
       },
     },
     faq: [
@@ -1839,7 +1871,7 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
     reference: {
       heading: "Coinbase Commerce webhook events",
       intro:
-        "Coinbase Commerce wraps each notification in an event object with id, type, api_version, created_at, and data holding the charge resource.",
+        "Coinbase Commerce wraps each Charge API notification in an event object with id, type, api_version, created_at, and data holding the charge resource.",
       columns: ["Event type", "When it fires"],
       codeColumn: 0,
       rows: [
@@ -1862,7 +1894,12 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
       {
         question: "How do I verify the x-cc-webhook-signature header?",
         answer:
-          "Copy your Webhook Shared Secret from Coinbase Commerce Settings -> Notifications. Compute a lowercase hex HMAC-SHA256 digest over the raw request body using that shared secret and compare it in constant time with the x-cc-webhook-signature header.",
+          "Use the shared secret of your existing Commerce webhook subscription. Compute a lowercase hex HMAC-SHA256 digest over the raw request body using that shared secret and compare it in constant time with the x-cc-webhook-signature header.",
+      },
+      {
+        question: "Is Coinbase Commerce still supported?",
+        answer:
+          "Coinbase recommends moving from the Commerce Charge API to Coinbase Business Checkouts, and existing Charge API webhooks keep working. Checkouts webhooks are new subscriptions with checkout.* event types (checkout.payment.success is the signal to fulfil). Checkouts webhooks are signed differently, in an X-Webhook-Signature header that covers a timestamp and chosen headers as well as the body, so the Coinbase Commerce check on webhooks.cc does not apply to them; capture them to inspect the payloads.",
       },
       {
         question: "Should I fulfill orders on charge:pending or charge:confirmed?",
@@ -1875,7 +1912,7 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
     title: "Adyen Webhooks: HMAC Check, Test Cards & Retries",
     h1: "Adyen webhooks: HMAC verification, event codes, test cards and retries",
     signatureNote:
-      "Adyen's standard webhooks carry no signature header: the HMAC is in each item's additionalData.hmacSignature, inside the notification body. Capture a real delivery to inspect exactly what is sent.",
+      "Adyen's standard webhooks carry no signature header: the HMAC is in each item's additionalData.hmacSignature, inside the notification body. Its rarer non-standard webhooks, such as the recurring tokens life cycle events, sign the raw body instead and send the Base64 HMAC-SHA256 in an hmacsignature header, with protocol: HmacSHA256 beside it. webhooks.cc checks both forms with the same hex HMAC key.",
     description:
       "Adyen standard webhook eventCodes, the hmacSignature check with code, test card numbers and the values that force a refusal, and the 30-day retry schedule.",
     reference: {
@@ -3032,6 +3069,26 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
           "The parsed email as JSON: From, FromFull, To, ToFull, Cc, Subject, MessageID, Date, TextBody, HtmlBody, StrippedTextReply (only the reply when Postmark can strip the quoted text), MailboxHash (the part after + in user+12345@example.com), Headers (with SpamAssassin's X-Spam-Status and X-Spam-Score) and Attachments.",
       },
     ],
+  },
+  twilio: {
+    signatureNote:
+      "Twilio signs a form-encoded webhook with HMAC-SHA1 over the full URL followed by each POST field and its value, sorted by name. A JSON webhook is signed over the URL alone, which carries a bodySHA256 query parameter holding the hex SHA-256 of the body. Both are keyed with your auth token unless the webhook uses a SharedKey: then an X-Twilio-Webhooks-Signature-Settings header names the key and its algorithm (HMAC_SHA256 or HMAC_SHA1) and the SharedKey's secret signs instead. webhooks.cc checks all of these, against the URL with and without its port, since Twilio's own libraries try both.",
+  },
+  gitlab: {
+    signatureNote:
+      "GitLab has two ways to authenticate a webhook. A secret token is sent as written in X-Gitlab-Token. A signing token (GitLab 19.0 and later, generally available in 19.1) signs each delivery the Standard Webhooks way: webhook-id, webhook-timestamp and webhook-signature (v1, then a Base64 HMAC-SHA256) headers, keyed with the whsec_ token. A webhook can have both. On webhooks.cc, a secret that starts with whsec_ is checked as a signing token, and any other secret against X-Gitlab-Token.",
+  },
+  "standard-webhooks": {
+    signatureNote:
+      "Standard Webhooks signs id.timestamp.body. A whsec_ secret makes the symmetric v1 signature, a Base64 HMAC-SHA256. A whpk_ public key checks the asymmetric v1a (Ed25519) signature, and v2a as well when the endpoint's id follows the key as whpk_<key>:<endpoint_id>. A webhook-signature header can carry several signatures separated by spaces, and one match is enough.",
+  },
+  hubspot: {
+    signatureNote:
+      "X-HubSpot-Signature-v3 is a Base64 HMAC-SHA256 of the method, the full URL, the body and X-HubSpot-Request-Timestamp, keyed with the app's client secret, and a timestamp more than five minutes old is rejected. Requests also carry the older signatures for backward compatibility, in X-HubSpot-Signature with X-HubSpot-Signature-Version: v1 (SHA-256 of the secret and body) for webhook subscriptions and legacy formats, and v2 (SHA-256 of the secret, method, URI and body) for workflow actions and app cards. webhooks.cc checks v3 and falls back to v1 or v2 when only the older header is present. The five-minute limit only holds when the v3 header is present: v1 and v2 carry no timestamp, so a request with only the older signature can be replayed.",
+  },
+  mailgun: {
+    signatureNote:
+      "Mailgun signs inside the body, not in a header: the signature object holds timestamp, token and signature, a hex HMAC-SHA256 of timestamp and token keyed with your account's HTTP webhook signing key. Events for a subaccount can also carry a parent-signature made with the parent account's key. Routes that forward() or store() a message post a form instead, with timestamp, token and signature as form fields and the same algorithm. webhooks.cc checks event webhooks and Routes posts sent as application/x-www-form-urlencoded (messages without attachments), and a delivery verifies when either signature matches the key you store. Routes posts for messages with attachments arrive as multipart/form-data, and a forward() to a URL ending in json sends JSON with X-Mailgun-Signature headers; neither of those is checked.",
   },
 };
 

@@ -210,6 +210,8 @@ export {
   verifyTelegramSignature,
   verifySquareSignature,
   verifyHubSpotSignature,
+  verifyHubSpotLegacySignature,
+  twilioSignatureAlgorithm,
   verifyMailgunSignature,
   verifyCalendlySignature,
   verifyMuxSignature,
@@ -227,7 +229,12 @@ export {
   buildPayPalTransmissionMessage,
 } from "./verify";
 export { REQUEST_RECEIVED } from "./types";
-export type { HeadersInput, VerifyForwardedEmailOptions } from "./verify";
+export type {
+  HeadersInput,
+  StandardWebhookSignatureOptions,
+  TwilioSignatureOptions,
+  VerifyForwardedEmailOptions,
+} from "./verify";
 export type { SSEFrame, ParseSSEOptions } from "./sse";
 export type {
   DiffResult,

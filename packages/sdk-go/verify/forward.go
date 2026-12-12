@@ -170,7 +170,7 @@ func signedForward(body []byte, headers Headers, secret string, opts []ForwardOp
 	if math.IsNaN(timestamp) || math.IsInf(timestamp, 0) || math.Abs(clock-timestamp) > tolerance {
 		return "", nil, nil, &Error{CodeTimestampOutOfRange, "webhook-timestamp is more than " + strconv.FormatFloat(tolerance, 'f', -1, 64) + " seconds from now"}
 	}
-	if valid, err := standardWebhook(body, headers, secret); err != nil {
+	if valid, err := standardWebhook(body, headers, secret, ""); err != nil {
 		return "", nil, nil, err
 	} else if !valid {
 		return "", nil, nil, &Error{CodeInvalidSignature, "the webhook-signature does not match the body and secret"}

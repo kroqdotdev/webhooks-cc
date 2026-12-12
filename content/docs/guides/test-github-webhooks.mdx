@@ -3,7 +3,7 @@ title: "How to Test GitHub Webhooks"
 description: "Test GitHub webhook handlers with HMAC-SHA256 signed push, PR, and ping events. Send realistic payloads to your localhost handler and verify signatures end-to-end."
 section: guides
 order: 3
-lastUpdated: 2026-11-03
+lastUpdated: 2026-12-12
 schema: howto
 keywords:
   [
@@ -175,13 +175,20 @@ This confirms the full round-trip: the SDK signs the payload, webhooks.cc captur
 
 GitHub computes HMAC-SHA256 of the raw request body using your webhook secret. The resulting hex digest goes in the `x-hub-signature-256` header as `sha256=<hex>`. The SDK replicates this exact process when you set `provider: "github"`.
 
-GitHub sends three headers with every webhook delivery:
+GitHub sends these headers with every webhook delivery (the two signature headers only when the webhook has a secret):
 
-| Header                | Purpose                                    | Example value                          |
-| --------------------- | ------------------------------------------ | -------------------------------------- |
-| `x-hub-signature-256` | HMAC-SHA256 hex digest of the body         | `sha256=a1b2c3...`                     |
-| `x-github-event`      | The event type that triggered the delivery | `push`, `pull_request`                 |
-| `x-github-delivery`   | A unique UUID for this delivery            | `72d3162e-cc78-11e3-81ab-4c9367dc0958` |
+| Header                                   | Purpose                                                  | Example value                          |
+| ---------------------------------------- | -------------------------------------------------------- | -------------------------------------- |
+| `x-github-hook-id`                       | The ID of the webhook                                    | `292430182`                            |
+| `x-github-event`                         | The event type that triggered the delivery               | `push`, `pull_request`                 |
+| `x-github-delivery`                      | A unique GUID for this delivery                          | `72d3162e-cc78-11e3-81ab-4c9367dc0958` |
+| `x-hub-signature`                        | HMAC-SHA1 hex digest of the body, kept for compatibility | `sha1=7d38cd...`                       |
+| `x-hub-signature-256`                    | HMAC-SHA256 hex digest of the body                       | `sha256=a1b2c3...`                     |
+| `user-agent`                             | Always starts with `GitHub-Hookshot/`                    | `GitHub-Hookshot/044aadd`              |
+| `x-github-hook-installation-target-type` | The kind of resource the webhook was created on          | `repository`                           |
+| `x-github-hook-installation-target-id`   | The ID of that resource                                  | `79929171`                             |
+
+Verify `x-hub-signature-256`; GitHub keeps the SHA-1 header only for older integrations. The SDK's GitHub template sends all of them.
 
 The signature format is `sha256=` followed by 64 hex characters. GitHub uses the raw bytes of the request body -- before any JSON parsing or transformation -- as input to the HMAC function. This is why your handler must read the body as a raw string or buffer before any middleware processes it.
 
