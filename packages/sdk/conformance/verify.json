@@ -1,7 +1,7 @@
 {
   "version": 1,
   "generatedBy": "packages/sdk/src/__tests__/conformance.test.ts",
-  "description": "Signature checks a port must agree with. Verify body and headers for the provider with secret (the webhook id for PayPal), publicKey (Discord), url and method, and a clock frozen at now (milliseconds); for PayPal, the certificate URL serves certificate. The result must equal expected. Header names match in any case. Only HubSpot limits the signature's age. Not verifiable: sendgrid (no signatures), plaid (needs Plaid's API).",
+  "description": "Signature checks a port must agree with. Verify body and headers for the provider with secret (the webhook id for PayPal), publicKey (Discord), url and method, and a clock frozen at now (milliseconds); for PayPal, the certificate URL serves certificate. The result must equal expected. Header names match in any case. Only HubSpot v3 limits the signature's age. Not verifiable: sendgrid (no signatures), plaid (needs Plaid's API).",
   "vectors": [
     {
       "name": "stripe",
@@ -62,7 +62,8 @@
       "now": 1767225660000,
       "body": "{\"id\":\"evt_conformance_1\",\"type\":\"order.paid\",\"data\":{\"amount\":2000,\"currency\":\"eur\",\"note\":\"café ✓\"}}",
       "headers": {
-        "x-hub-signature-256": "sha256=a8405b1d20244c84f39b3573f2199ec8eac25527e5a1ca66393e337a013c9c27"
+        "x-hub-signature-256": "sha256=a8405b1d20244c84f39b3573f2199ec8eac25527e5a1ca66393e337a013c9c27",
+        "x-hub-signature": "sha1=7b54b8b948409c9cfddcdded21748e269acbcdb2"
       },
       "expected": true
     },
@@ -75,7 +76,8 @@
       "now": 1767225660000,
       "body": "{\"id\":\"evt_conformance_1\",\"type\":\"order.paid\",\"data\":{\"amount\":2000,\"currency\":\"eur\",\"note\":\"café ✓\"}}",
       "headers": {
-        "x-hub-signature-256": "sha256=a8405b1d20244c84f39b3573f2199ec8eac25527e5a1ca66393e337a013c9c27"
+        "x-hub-signature-256": "sha256=a8405b1d20244c84f39b3573f2199ec8eac25527e5a1ca66393e337a013c9c27",
+        "x-hub-signature": "sha1=7b54b8b948409c9cfddcdded21748e269acbcdb2"
       },
       "expected": false
     },
@@ -88,7 +90,8 @@
       "now": 1767225660000,
       "body": "{\"id\":\"evt_conformance_1\",\"type\":\"order.paid\",\"data\":{\"amount\":2000,\"currency\":\"eur\",\"note\":\"café ✓\"}} ",
       "headers": {
-        "x-hub-signature-256": "sha256=a8405b1d20244c84f39b3573f2199ec8eac25527e5a1ca66393e337a013c9c27"
+        "x-hub-signature-256": "sha256=a8405b1d20244c84f39b3573f2199ec8eac25527e5a1ca66393e337a013c9c27",
+        "x-hub-signature": "sha1=7b54b8b948409c9cfddcdded21748e269acbcdb2"
       },
       "expected": false
     },
@@ -315,7 +318,7 @@
       "now": 1767225660000,
       "body": "{\"id\":\"evt_conformance_1\",\"type\":\"order.paid\",\"data\":{\"amount\":2000,\"currency\":\"eur\",\"note\":\"café ✓\"}}",
       "headers": {
-        "linear-signature": "sha256=5b8972750bd4ac7eaf4b3c9c030be27d6ab09a53658ba8723e3c240a5974b688"
+        "linear-signature": "5b8972750bd4ac7eaf4b3c9c030be27d6ab09a53658ba8723e3c240a5974b688"
       },
       "expected": true
     },
@@ -328,7 +331,7 @@
       "now": 1767225660000,
       "body": "{\"id\":\"evt_conformance_1\",\"type\":\"order.paid\",\"data\":{\"amount\":2000,\"currency\":\"eur\",\"note\":\"café ✓\"}}",
       "headers": {
-        "linear-signature": "sha256=5b8972750bd4ac7eaf4b3c9c030be27d6ab09a53658ba8723e3c240a5974b688"
+        "linear-signature": "5b8972750bd4ac7eaf4b3c9c030be27d6ab09a53658ba8723e3c240a5974b688"
       },
       "expected": false
     },
@@ -341,7 +344,7 @@
       "now": 1767225660000,
       "body": "{\"id\":\"evt_conformance_1\",\"type\":\"order.paid\",\"data\":{\"amount\":2000,\"currency\":\"eur\",\"note\":\"café ✓\"}} ",
       "headers": {
-        "linear-signature": "sha256=5b8972750bd4ac7eaf4b3c9c030be27d6ab09a53658ba8723e3c240a5974b688"
+        "linear-signature": "5b8972750bd4ac7eaf4b3c9c030be27d6ab09a53658ba8723e3c240a5974b688"
       },
       "expected": false
     },
@@ -365,9 +368,6 @@
       "now": 1767225660000,
       "body": "{\"id\":\"evt_conformance_1\",\"type\":\"order.paid\",\"data\":{\"amount\":2000,\"currency\":\"eur\",\"note\":\"café ✓\"}}",
       "headers": {
-        "webhook-id": "msg_2LJJbVBoPJyDAfGDSaxj6XQkPNy",
-        "webhook-timestamp": "1767225600",
-        "webhook-signature": "v1,ISBRI1DZZ5VQxXYxx//62vRaExRE90cH6HSCH2fY2Z4=",
         "svix-id": "msg_2LJJbVBoPJyDAfGDSaxj6XQkPNy",
         "svix-timestamp": "1767225600",
         "svix-signature": "v1,ISBRI1DZZ5VQxXYxx//62vRaExRE90cH6HSCH2fY2Z4="
@@ -383,9 +383,6 @@
       "now": 1767225660000,
       "body": "{\"id\":\"evt_conformance_1\",\"type\":\"order.paid\",\"data\":{\"amount\":2000,\"currency\":\"eur\",\"note\":\"café ✓\"}}",
       "headers": {
-        "webhook-id": "msg_2LJJbVBoPJyDAfGDSaxj6XQkPNy",
-        "webhook-timestamp": "1767225600",
-        "webhook-signature": "v1,ISBRI1DZZ5VQxXYxx//62vRaExRE90cH6HSCH2fY2Z4=",
         "svix-id": "msg_2LJJbVBoPJyDAfGDSaxj6XQkPNy",
         "svix-timestamp": "1767225600",
         "svix-signature": "v1,ISBRI1DZZ5VQxXYxx//62vRaExRE90cH6HSCH2fY2Z4="
@@ -401,9 +398,6 @@
       "now": 1767225660000,
       "body": "{\"id\":\"evt_conformance_1\",\"type\":\"order.paid\",\"data\":{\"amount\":2000,\"currency\":\"eur\",\"note\":\"café ✓\"}} ",
       "headers": {
-        "webhook-id": "msg_2LJJbVBoPJyDAfGDSaxj6XQkPNy",
-        "webhook-timestamp": "1767225600",
-        "webhook-signature": "v1,ISBRI1DZZ5VQxXYxx//62vRaExRE90cH6HSCH2fY2Z4=",
         "svix-id": "msg_2LJJbVBoPJyDAfGDSaxj6XQkPNy",
         "svix-timestamp": "1767225600",
         "svix-signature": "v1,ISBRI1DZZ5VQxXYxx//62vRaExRE90cH6HSCH2fY2Z4="
@@ -480,6 +474,8 @@
       "now": 1767225660000,
       "body": "{\"id\":\"evt_conformance_1\",\"type\":\"order.paid\",\"data\":{\"amount\":2000,\"currency\":\"eur\",\"note\":\"café ✓\"}}",
       "headers": {
+        "webhook-id": "msg_2LJJbVBoPJyDAfGDSaxj6XQkPNy",
+        "webhook-timestamp": "1767225600",
         "x-gitlab-token": "conformance_gitlab_secret"
       },
       "expected": true
@@ -493,6 +489,8 @@
       "now": 1767225660000,
       "body": "{\"id\":\"evt_conformance_1\",\"type\":\"order.paid\",\"data\":{\"amount\":2000,\"currency\":\"eur\",\"note\":\"café ✓\"}}",
       "headers": {
+        "webhook-id": "msg_2LJJbVBoPJyDAfGDSaxj6XQkPNy",
+        "webhook-timestamp": "1767225600",
         "x-gitlab-token": "conformance_gitlab_secret"
       },
       "expected": false
@@ -506,6 +504,8 @@
       "now": 1767225660000,
       "body": "{\"id\":\"evt_conformance_1\",\"type\":\"order.paid\",\"data\":{\"amount\":2000,\"currency\":\"eur\",\"note\":\"café ✓\"}} ",
       "headers": {
+        "webhook-id": "msg_2LJJbVBoPJyDAfGDSaxj6XQkPNy",
+        "webhook-timestamp": "1767225600",
         "x-gitlab-token": "conformance_gitlab_secret"
       },
       "expected": true
@@ -1037,7 +1037,9 @@
       "body": "{\"id\":\"evt_conformance_1\",\"type\":\"order.paid\",\"data\":{\"amount\":2000,\"currency\":\"eur\",\"note\":\"café ✓\"}}",
       "headers": {
         "x-hubspot-request-timestamp": "1767225600000",
-        "x-hubspot-signature-v3": "1HJY2HAEk9MYfY/flFnibX5bvULtMQmXEQtb9O0Zmd4="
+        "x-hubspot-signature-v3": "1HJY2HAEk9MYfY/flFnibX5bvULtMQmXEQtb9O0Zmd4=",
+        "x-hubspot-signature": "d5daa675109fde9e4e10d67c9614f3c92fa5c87408af0f6b4ac9332b3945edd2",
+        "x-hubspot-signature-version": "v1"
       },
       "expected": true
     },
@@ -1051,7 +1053,9 @@
       "body": "{\"id\":\"evt_conformance_1\",\"type\":\"order.paid\",\"data\":{\"amount\":2000,\"currency\":\"eur\",\"note\":\"café ✓\"}}",
       "headers": {
         "x-hubspot-request-timestamp": "1767225600000",
-        "x-hubspot-signature-v3": "1HJY2HAEk9MYfY/flFnibX5bvULtMQmXEQtb9O0Zmd4="
+        "x-hubspot-signature-v3": "1HJY2HAEk9MYfY/flFnibX5bvULtMQmXEQtb9O0Zmd4=",
+        "x-hubspot-signature": "d5daa675109fde9e4e10d67c9614f3c92fa5c87408af0f6b4ac9332b3945edd2",
+        "x-hubspot-signature-version": "v1"
       },
       "expected": false
     },
@@ -1065,7 +1069,9 @@
       "body": "{\"id\":\"evt_conformance_1\",\"type\":\"order.paid\",\"data\":{\"amount\":2000,\"currency\":\"eur\",\"note\":\"café ✓\"}} ",
       "headers": {
         "x-hubspot-request-timestamp": "1767225600000",
-        "x-hubspot-signature-v3": "1HJY2HAEk9MYfY/flFnibX5bvULtMQmXEQtb9O0Zmd4="
+        "x-hubspot-signature-v3": "1HJY2HAEk9MYfY/flFnibX5bvULtMQmXEQtb9O0Zmd4=",
+        "x-hubspot-signature": "d5daa675109fde9e4e10d67c9614f3c92fa5c87408af0f6b4ac9332b3945edd2",
+        "x-hubspot-signature-version": "v1"
       },
       "expected": false
     },
@@ -1596,7 +1602,9 @@
       "body": "{\"id\":\"evt_conformance_1\",\"type\":\"order.paid\",\"data\":{\"amount\":2000,\"currency\":\"eur\",\"note\":\"café ✓\"}}",
       "headers": {
         "x-hubspot-request-timestamp": "1767225600000",
-        "x-hubspot-signature-v3": "8WMujrP3DVkqyUGqU9PigU5Mq9ehljIfsFll4W+5cp8="
+        "x-hubspot-signature-v3": "8WMujrP3DVkqyUGqU9PigU5Mq9ehljIfsFll4W+5cp8=",
+        "x-hubspot-signature": "d5daa675109fde9e4e10d67c9614f3c92fa5c87408af0f6b4ac9332b3945edd2",
+        "x-hubspot-signature-version": "v1"
       },
       "expected": true
     },
@@ -1610,7 +1618,9 @@
       "body": "{\"id\":\"evt_conformance_1\",\"type\":\"order.paid\",\"data\":{\"amount\":2000,\"currency\":\"eur\",\"note\":\"café ✓\"}}",
       "headers": {
         "x-hubspot-request-timestamp": "1767225600000",
-        "x-hubspot-signature-v3": "vPHAP8Z72rbSiL7WV9zTzPdeLCkR49AE2bGbpyteDQU="
+        "x-hubspot-signature-v3": "vPHAP8Z72rbSiL7WV9zTzPdeLCkR49AE2bGbpyteDQU=",
+        "x-hubspot-signature": "d5daa675109fde9e4e10d67c9614f3c92fa5c87408af0f6b4ac9332b3945edd2",
+        "x-hubspot-signature-version": "v1"
       },
       "expected": true
     },
@@ -1624,7 +1634,9 @@
       "body": "{\"id\":\"evt_conformance_1\",\"type\":\"order.paid\",\"data\":{\"amount\":2000,\"currency\":\"eur\",\"note\":\"café ✓\"}}",
       "headers": {
         "x-hubspot-request-timestamp": "1767225600000",
-        "x-hubspot-signature-v3": "LTH0N1hqEtxh8MrBbK3BeTkj+1R5K49Ttrk2+TtNE1Y="
+        "x-hubspot-signature-v3": "LTH0N1hqEtxh8MrBbK3BeTkj+1R5K49Ttrk2+TtNE1Y=",
+        "x-hubspot-signature": "d5daa675109fde9e4e10d67c9614f3c92fa5c87408af0f6b4ac9332b3945edd2",
+        "x-hubspot-signature-version": "v1"
       },
       "expected": true
     },
@@ -1693,7 +1705,24 @@
       "now": 1767225660000,
       "body": "Hello, World!",
       "headers": {
-        "x-hub-signature-256": "sha256=757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17"
+        "x-hub-signature-256": "sha256=757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17",
+        "x-hub-signature": "sha1=01dc10d0c83e72ed246219cdd91669667fe2ca59"
+      },
+      "expected": true
+    },
+    {
+      "name": "gitlab, a whsec_ signing token signs Standard Webhooks headers and is not sent",
+      "provider": "gitlab",
+      "secret": "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw",
+      "url": "https://example.com/webhooks/acme?source=conformance",
+      "method": "POST",
+      "now": 1767225660000,
+      "body": "{\"id\":\"evt_conformance_1\",\"type\":\"order.paid\",\"data\":{\"amount\":2000,\"currency\":\"eur\",\"note\":\"café ✓\"}}",
+      "headers": {
+        "webhook-id": "f5e5f430-f57b-4e6e-9fac-d9128cd7232f",
+        "webhook-timestamp": "1767225600",
+        "webhook-signature": "v1,uXgiyrBztxz8bHa+edjNVO4mfruiDLOv9KAjT4beVc4=",
+        "idempotency-key": "f5e5f430-f57b-4e6e-9fac-d9128cd7232f"
       },
       "expected": true
     },
@@ -1795,22 +1824,7 @@
       "expected": true
     },
     {
-      "name": "clerk, only the svix-* headers, as Clerk sends them",
-      "provider": "clerk",
-      "secret": "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw",
-      "url": "https://example.com/webhooks/acme?source=conformance",
-      "method": "POST",
-      "now": 1767225660000,
-      "body": "{\"id\":\"evt_conformance_1\",\"type\":\"order.paid\",\"data\":{\"amount\":2000,\"currency\":\"eur\",\"note\":\"café ✓\"}}",
-      "headers": {
-        "svix-id": "msg_2LJJbVBoPJyDAfGDSaxj6XQkPNy",
-        "svix-timestamp": "1767225600",
-        "svix-signature": "v1,ISBRI1DZZ5VQxXYxx//62vRaExRE90cH6HSCH2fY2Z4="
-      },
-      "expected": true
-    },
-    {
-      "name": "clerk, only the webhook-* headers",
+      "name": "clerk, the same signature under the webhook-* names",
       "provider": "clerk",
       "secret": "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw",
       "url": "https://example.com/webhooks/acme?source=conformance",
@@ -1860,7 +1874,9 @@
       "body": "{\"id\":\"evt_conformance_1\",\"type\":\"order.paid\",\"data\":{\"amount\":2000,\"currency\":\"eur\",\"note\":\"café ✓\"}}",
       "headers": {
         "x-hubspot-request-timestamp": "1767225600000",
-        "x-hubspot-signature-v3": "1HJY2HAEk9MYfY/flFnibX5bvULtMQmXEQtb9O0Zmd4="
+        "x-hubspot-signature-v3": "1HJY2HAEk9MYfY/flFnibX5bvULtMQmXEQtb9O0Zmd4=",
+        "x-hubspot-signature": "d5daa675109fde9e4e10d67c9614f3c92fa5c87408af0f6b4ac9332b3945edd2",
+        "x-hubspot-signature-version": "v1"
       },
       "expected": false
     },
@@ -1874,7 +1890,9 @@
       "body": "{\"id\":\"evt_conformance_1\",\"type\":\"order.paid\",\"data\":{\"amount\":2000,\"currency\":\"eur\",\"note\":\"café ✓\"}}",
       "headers": {
         "x-hubspot-request-timestamp": "1767225600000",
-        "x-hubspot-signature-v3": "1HJY2HAEk9MYfY/flFnibX5bvULtMQmXEQtb9O0Zmd4="
+        "x-hubspot-signature-v3": "1HJY2HAEk9MYfY/flFnibX5bvULtMQmXEQtb9O0Zmd4=",
+        "x-hubspot-signature": "d5daa675109fde9e4e10d67c9614f3c92fa5c87408af0f6b4ac9332b3945edd2",
+        "x-hubspot-signature-version": "v1"
       },
       "expected": false
     },
@@ -2040,6 +2058,513 @@
         "paypal-auth-algo": "SHA1withRSA",
         "paypal-transmission-sig": "SYEldQX06SEqfGQQQLV+6MZjUtAEEfvbAc5xyDIMrgi/7nrJkZt/M0IW8vroXclfXGvag6odo64mnwE2QQtq+trWsdtNONN/bNr/6s4YVKLzQz6vsmJ3U8BHtA0/ux/Fno4rFwX0kKMW3xCXj9+nGotTOru3QPDYAEl+lw3rHCecSh6KHa08Q9z7NLEodrSkU9foDuYolqeocRXF7KXKYhnmcc6BiM22LXW396OA7WquGqP1hFcuQ8b/jJC1cMQuejIYn1wAgId5akmoLzcYDa9WhtoODuYpNletuiCZtrlRtGeCA9/eM3rBWpx1YbxY2ta0cUMT10hi7ud1uT4mew=="
       },
+      "expected": false
+    },
+    {
+      "url": "https://example.com/webhooks/acme?bodySHA256=78d1aebff7a7c4faa002c1fc86645319f7d41cea1d83dfa693d4fc3c149c7d0b",
+      "method": "POST",
+      "now": 1767225660000,
+      "name": "twilio, a JSON body: the URL alone is signed and bodySHA256 is the body's hash",
+      "provider": "twilio",
+      "secret": "conformance_twilio_secret",
+      "body": "{\"event\":\"message.sent\",\"note\":\"café ✓\"}",
+      "headers": {
+        "x-twilio-signature": "SPurTnHl5RxZiS3pJsc432u3z/4="
+      },
+      "expected": true
+    },
+    {
+      "url": "https://example.com/webhooks/acme?bodySHA256=78d1aebff7a7c4faa002c1fc86645319f7d41cea1d83dfa693d4fc3c149c7d0b",
+      "method": "POST",
+      "now": 1767225660000,
+      "name": "twilio, a JSON body that does not match bodySHA256",
+      "provider": "twilio",
+      "secret": "conformance_twilio_secret",
+      "body": "{\"event\":\"message.sent\",\"note\":\"café ✓\"} ",
+      "headers": {
+        "x-twilio-signature": "SPurTnHl5RxZiS3pJsc432u3z/4="
+      },
+      "expected": false
+    },
+    {
+      "url": "https://example.com/webhooks/acme?bodySHA256=78D1AEBFF7A7C4FAA002C1FC86645319F7D41CEA1D83DFA693D4FC3C149C7D0B",
+      "method": "POST",
+      "now": 1767225660000,
+      "name": "twilio, bodySHA256 compares in any case",
+      "provider": "twilio",
+      "secret": "conformance_twilio_secret",
+      "body": "{\"event\":\"message.sent\",\"note\":\"café ✓\"}",
+      "headers": {
+        "x-twilio-signature": "ekvIjbxychgi9JCEhWULf/meKSI="
+      },
+      "expected": true
+    },
+    {
+      "url": "https://example.com/webhooks/acme?source=conformance",
+      "method": "POST",
+      "now": 1767225660000,
+      "name": "twilio, HMAC-SHA256 named in the signature settings header",
+      "provider": "twilio",
+      "secret": "conformance_twilio_secret",
+      "body": "CallSid=CA1234567890ABCDE&From=%2B14155550123",
+      "headers": {
+        "x-twilio-signature": "syLs8MTkZu53xL6lOLnJRYV5E+cwbNBmMfODBGET/1c=",
+        "x-twilio-webhooks-signature-settings": "key=webhooks_sharedkey_acme, algorithm=hmac_sha256"
+      },
+      "expected": true
+    },
+    {
+      "url": "https://example.com/webhooks/acme?source=conformance",
+      "method": "POST",
+      "now": 1767225660000,
+      "name": "twilio, an HMAC-SHA256 signature without the settings header",
+      "provider": "twilio",
+      "secret": "conformance_twilio_secret",
+      "body": "CallSid=CA1234567890ABCDE&From=%2B14155550123",
+      "headers": {
+        "x-twilio-signature": "syLs8MTkZu53xL6lOLnJRYV5E+cwbNBmMfODBGET/1c="
+      },
+      "expected": false
+    },
+    {
+      "url": "https://example.com/webhooks/acme?source=conformance",
+      "method": "POST",
+      "now": 1767225660000,
+      "name": "twilio, an algorithm Twilio does not define",
+      "provider": "twilio",
+      "secret": "conformance_twilio_secret",
+      "body": "CallSid=CA1234567890ABCDE&From=%2B14155550123",
+      "headers": {
+        "x-twilio-signature": "+v/SBNAAMDAkYvhBAWJKXDQOcDA=",
+        "x-twilio-webhooks-signature-settings": "key=webhooks_sharedkey_acme,algorithm=HMAC_SHA512"
+      },
+      "expected": false
+    },
+    {
+      "url": "https://example.com/webhooks/acme?source=conformance",
+      "method": "POST",
+      "now": 1767225660000,
+      "name": "twilio, signed with :443, checked without the port",
+      "provider": "twilio",
+      "secret": "conformance_twilio_secret",
+      "body": "CallSid=CA1234567890ABCDE&From=%2B14155550123",
+      "headers": {
+        "x-twilio-signature": "dSsSd2IkyXEbICVGdlX+zRbEmg0="
+      },
+      "expected": true
+    },
+    {
+      "url": "https://example.com:443/webhooks/acme?source=conformance",
+      "method": "POST",
+      "now": 1767225660000,
+      "name": "twilio, signed without the port, checked with :443",
+      "provider": "twilio",
+      "secret": "conformance_twilio_secret",
+      "body": "CallSid=CA1234567890ABCDE&From=%2B14155550123",
+      "headers": {
+        "x-twilio-signature": "+v/SBNAAMDAkYvhBAWJKXDQOcDA="
+      },
+      "expected": true
+    },
+    {
+      "url": "http://example.com/webhooks/acme",
+      "method": "POST",
+      "now": 1767225660000,
+      "name": "twilio, http signed with :80, checked without the port",
+      "provider": "twilio",
+      "secret": "conformance_twilio_secret",
+      "body": "CallSid=CA1234567890ABCDE&From=%2B14155550123",
+      "headers": {
+        "x-twilio-signature": "lRXEVy0nAAyIVBi+AJC8d709ubU="
+      },
+      "expected": true
+    },
+    {
+      "url": "https://example.com:8443/webhooks/acme?source=conformance",
+      "method": "POST",
+      "now": 1767225660000,
+      "name": "twilio, a port other than the default is never dropped",
+      "provider": "twilio",
+      "secret": "conformance_twilio_secret",
+      "body": "CallSid=CA1234567890ABCDE&From=%2B14155550123",
+      "headers": {
+        "x-twilio-signature": "+v/SBNAAMDAkYvhBAWJKXDQOcDA="
+      },
+      "expected": false
+    },
+    {
+      "url": "https://example.com/webhooks/acme?source=conformance",
+      "method": "POST",
+      "now": 1767225660000,
+      "name": "gitlab, a whsec_ signing token checks Standard Webhooks headers",
+      "provider": "gitlab",
+      "secret": "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw",
+      "body": "{\"id\":\"evt_conformance_1\",\"type\":\"order.paid\",\"data\":{\"amount\":2000,\"currency\":\"eur\",\"note\":\"café ✓\"}}",
+      "headers": {
+        "x-gitlab-event": "Push Hook",
+        "webhook-id": "msg_2LJJbVBoPJyDAfGDSaxj6XQkPNy",
+        "webhook-timestamp": "1767225600",
+        "webhook-signature": "v1,ISBRI1DZZ5VQxXYxx//62vRaExRE90cH6HSCH2fY2Z4="
+      },
+      "expected": true
+    },
+    {
+      "url": "https://example.com/webhooks/acme?source=conformance",
+      "method": "POST",
+      "now": 1767225660000,
+      "name": "gitlab, signing token, changed body",
+      "provider": "gitlab",
+      "secret": "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw",
+      "body": "{\"id\":\"evt_conformance_1\",\"type\":\"order.paid\",\"data\":{\"amount\":2000,\"currency\":\"eur\",\"note\":\"café ✓\"}} ",
+      "headers": {
+        "x-gitlab-event": "Push Hook",
+        "webhook-id": "msg_2LJJbVBoPJyDAfGDSaxj6XQkPNy",
+        "webhook-timestamp": "1767225600",
+        "webhook-signature": "v1,ISBRI1DZZ5VQxXYxx//62vRaExRE90cH6HSCH2fY2Z4="
+      },
+      "expected": false
+    },
+    {
+      "url": "https://example.com/webhooks/acme?source=conformance",
+      "method": "POST",
+      "now": 1767225660000,
+      "name": "gitlab, signing token, no webhook-signature even with the token in x-gitlab-token",
+      "provider": "gitlab",
+      "secret": "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw",
+      "body": "{\"id\":\"evt_conformance_1\",\"type\":\"order.paid\",\"data\":{\"amount\":2000,\"currency\":\"eur\",\"note\":\"café ✓\"}}",
+      "headers": {
+        "x-gitlab-event": "Push Hook",
+        "webhook-id": "msg_2LJJbVBoPJyDAfGDSaxj6XQkPNy",
+        "webhook-timestamp": "1767225600",
+        "x-gitlab-token": "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"
+      },
+      "expected": false
+    },
+    {
+      "url": "https://example.com/webhooks/acme?source=conformance",
+      "method": "POST",
+      "now": 1767225660000,
+      "name": "standard-webhooks, the specification's v2a example (whpk_<key>:<endpoint id>)",
+      "provider": "standard-webhooks",
+      "secret": "whpk_uWKK13PfwqyOgrqT0OrWKcS2uVD7e89+oUKnkoPjx7w=:ep_2fVZdC8Kx9TR4ZoCqHWt3NnLgRb",
+      "body": "{\"type\":\"contact.created\",\"timestamp\":\"2022-11-03T20:26:10.344522Z\",\"data\":{\"id\":\"1f81eb52-5198-4599-803e-771906343485\"}}",
+      "headers": {
+        "webhook-id": "msg_2KWPBgLlAfxdpx2AI54pPJ85f4W",
+        "webhook-timestamp": "1674087231",
+        "webhook-signature": "v2a,kG9XaxZjAEpKB8KeQQb5G1Xp73YH5Rf5gxoWe7cg1kYMiyspdtZXe9w+dAwKeOurAwxfqmlOG/QR4m9s37DzAg=="
+      },
+      "expected": true
+    },
+    {
+      "url": "https://example.com/webhooks/acme?source=conformance",
+      "method": "POST",
+      "now": 1767225660000,
+      "name": "standard-webhooks, v2a is not checked without an endpoint ID",
+      "provider": "standard-webhooks",
+      "secret": "whpk_uWKK13PfwqyOgrqT0OrWKcS2uVD7e89+oUKnkoPjx7w=",
+      "body": "{\"type\":\"contact.created\",\"timestamp\":\"2022-11-03T20:26:10.344522Z\",\"data\":{\"id\":\"1f81eb52-5198-4599-803e-771906343485\"}}",
+      "headers": {
+        "webhook-id": "msg_2KWPBgLlAfxdpx2AI54pPJ85f4W",
+        "webhook-timestamp": "1674087231",
+        "webhook-signature": "v2a,kG9XaxZjAEpKB8KeQQb5G1Xp73YH5Rf5gxoWe7cg1kYMiyspdtZXe9w+dAwKeOurAwxfqmlOG/QR4m9s37DzAg=="
+      },
+      "expected": false
+    },
+    {
+      "url": "https://example.com/webhooks/acme?source=conformance",
+      "method": "POST",
+      "now": 1767225660000,
+      "name": "standard-webhooks, v2a signed for another endpoint ID",
+      "provider": "standard-webhooks",
+      "secret": "whpk_uWKK13PfwqyOgrqT0OrWKcS2uVD7e89+oUKnkoPjx7w=:ep_acme_other",
+      "body": "{\"type\":\"contact.created\",\"timestamp\":\"2022-11-03T20:26:10.344522Z\",\"data\":{\"id\":\"1f81eb52-5198-4599-803e-771906343485\"}}",
+      "headers": {
+        "webhook-id": "msg_2KWPBgLlAfxdpx2AI54pPJ85f4W",
+        "webhook-timestamp": "1674087231",
+        "webhook-signature": "v2a,kG9XaxZjAEpKB8KeQQb5G1Xp73YH5Rf5gxoWe7cg1kYMiyspdtZXe9w+dAwKeOurAwxfqmlOG/QR4m9s37DzAg=="
+      },
+      "expected": false
+    },
+    {
+      "url": "https://example.com/webhooks/acme?source=conformance",
+      "method": "POST",
+      "now": 1767225660000,
+      "name": "standard-webhooks, v1a (deprecated) signs without an endpoint ID",
+      "provider": "standard-webhooks",
+      "secret": "whpk_uWKK13PfwqyOgrqT0OrWKcS2uVD7e89+oUKnkoPjx7w=",
+      "body": "{\"type\":\"contact.created\",\"timestamp\":\"2022-11-03T20:26:10.344522Z\",\"data\":{\"id\":\"1f81eb52-5198-4599-803e-771906343485\"}}",
+      "headers": {
+        "webhook-id": "msg_2KWPBgLlAfxdpx2AI54pPJ85f4W",
+        "webhook-timestamp": "1674087231",
+        "webhook-signature": "v1a,O+qY05cGx/g9tENPI6IHE6bkGObQaynAHp06mlB8I9lLEzakV85aAZDDppMtpr4qVvpACO4Qclg66Cc4gbJYCw=="
+      },
+      "expected": true
+    },
+    {
+      "url": "https://example.com/webhooks/acme?source=conformance",
+      "method": "POST",
+      "now": 1767225660000,
+      "name": "standard-webhooks, any applicable signature in the list may match",
+      "provider": "standard-webhooks",
+      "secret": "whpk_uWKK13PfwqyOgrqT0OrWKcS2uVD7e89+oUKnkoPjx7w=:ep_2fVZdC8Kx9TR4ZoCqHWt3NnLgRb",
+      "body": "{\"type\":\"contact.created\",\"timestamp\":\"2022-11-03T20:26:10.344522Z\",\"data\":{\"id\":\"1f81eb52-5198-4599-803e-771906343485\"}}",
+      "headers": {
+        "webhook-id": "msg_2KWPBgLlAfxdpx2AI54pPJ85f4W",
+        "webhook-timestamp": "1674087231",
+        "webhook-signature": "v1,b2xkLXNlY3JldC1zaWduYXR1cmU= v1a,AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA== v2a,kG9XaxZjAEpKB8KeQQb5G1Xp73YH5Rf5gxoWe7cg1kYMiyspdtZXe9w+dAwKeOurAwxfqmlOG/QR4m9s37DzAg=="
+      },
+      "expected": true
+    },
+    {
+      "url": "https://example.com/webhooks/acme?source=conformance",
+      "method": "POST",
+      "now": 1767225660000,
+      "name": "standard-webhooks, a whpk_ key ignores v1 signatures",
+      "provider": "standard-webhooks",
+      "secret": "whpk_uWKK13PfwqyOgrqT0OrWKcS2uVD7e89+oUKnkoPjx7w=:ep_2fVZdC8Kx9TR4ZoCqHWt3NnLgRb",
+      "body": "{\"type\":\"contact.created\",\"timestamp\":\"2022-11-03T20:26:10.344522Z\",\"data\":{\"id\":\"1f81eb52-5198-4599-803e-771906343485\"}}",
+      "headers": {
+        "webhook-id": "msg_2KWPBgLlAfxdpx2AI54pPJ85f4W",
+        "webhook-timestamp": "1674087231",
+        "webhook-signature": "v1,ARw42xaAApl/nxRo+iPGYwSaMQaOwMo2eyH5JBRA+bQ="
+      },
+      "expected": false
+    },
+    {
+      "url": "https://example.com/webhooks/acme?source=conformance",
+      "method": "POST",
+      "now": 1767225660000,
+      "name": "standard-webhooks, a whsec_ secret ignores v2a and v1a signatures",
+      "provider": "standard-webhooks",
+      "secret": "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw",
+      "body": "{\"type\":\"contact.created\",\"timestamp\":\"2022-11-03T20:26:10.344522Z\",\"data\":{\"id\":\"1f81eb52-5198-4599-803e-771906343485\"}}",
+      "headers": {
+        "webhook-id": "msg_2KWPBgLlAfxdpx2AI54pPJ85f4W",
+        "webhook-timestamp": "1674087231",
+        "webhook-signature": "v2a,kG9XaxZjAEpKB8KeQQb5G1Xp73YH5Rf5gxoWe7cg1kYMiyspdtZXe9w+dAwKeOurAwxfqmlOG/QR4m9s37DzAg== v1a,O+qY05cGx/g9tENPI6IHE6bkGObQaynAHp06mlB8I9lLEzakV85aAZDDppMtpr4qVvpACO4Qclg66Cc4gbJYCw=="
+      },
+      "expected": false
+    },
+    {
+      "url": "https://example.com/webhooks/acme?source=conformance",
+      "method": "POST",
+      "now": 1767225660000,
+      "name": "docusign, any X-DocuSign-Signature-N header may match",
+      "provider": "docusign",
+      "secret": "conformance_docusign_secret",
+      "body": "{\"id\":\"evt_conformance_1\",\"type\":\"order.paid\",\"data\":{\"amount\":2000,\"currency\":\"eur\",\"note\":\"café ✓\"}}",
+      "headers": {
+        "x-docusign-signature-1": "d/lmkC3pJ2UVmF4pLf4dhUhesPsDZQgGCau9us87Ts0=",
+        "x-docusign-signature-2": "kpxbJdmJaim4lIhzIoUlINk2rkf8vORav6hq+WLhCzg="
+      },
+      "expected": true
+    },
+    {
+      "url": "https://example.com/webhooks/acme?source=conformance",
+      "method": "POST",
+      "now": 1767225660000,
+      "name": "docusign, X-DocuSign-Signature-100 is read",
+      "provider": "docusign",
+      "secret": "conformance_docusign_secret",
+      "body": "{\"id\":\"evt_conformance_1\",\"type\":\"order.paid\",\"data\":{\"amount\":2000,\"currency\":\"eur\",\"note\":\"café ✓\"}}",
+      "headers": {
+        "x-docusign-signature-100": "kpxbJdmJaim4lIhzIoUlINk2rkf8vORav6hq+WLhCzg="
+      },
+      "expected": true
+    },
+    {
+      "url": "https://example.com/webhooks/acme?source=conformance",
+      "method": "POST",
+      "now": 1767225660000,
+      "name": "docusign, no signature header matches",
+      "provider": "docusign",
+      "secret": "conformance_docusign_secret",
+      "body": "{\"id\":\"evt_conformance_1\",\"type\":\"order.paid\",\"data\":{\"amount\":2000,\"currency\":\"eur\",\"note\":\"café ✓\"}}",
+      "headers": {
+        "x-docusign-signature-1": "d/lmkC3pJ2UVmF4pLf4dhUhesPsDZQgGCau9us87Ts0=",
+        "x-docusign-signature-2": "d/lmkC3pJ2UVmF4pLf4dhUhesPsDZQgGCau9us87Ts0="
+      },
+      "expected": false
+    },
+    {
+      "url": "https://example.com/webhooks/acme?source=conformance",
+      "method": "POST",
+      "now": 1767225660000,
+      "name": "adyen, a webhook without notificationItems signed in the hmacsignature header",
+      "provider": "adyen",
+      "secret": "44782DEF547AAA06C910C43932B1EB0C71FC68D9D0C057550C48EC2ACF6BA056",
+      "body": "{\"data\":{\"balancePlatform\":\"AcmeBalancePlatform\",\"accountHolder\":{\"id\":\"AH00000000000000000000001\",\"status\":\"active\"}},\"environment\":\"test\",\"type\":\"balancePlatform.accountHolder.created\"}",
+      "headers": {
+        "hmacsignature": "XaWEyf3ByCQfmIXidq+bFp2YrHfeZL/vhtDQ8wLj/18=",
+        "protocol": "HmacSHA256"
+      },
+      "expected": true
+    },
+    {
+      "url": "https://example.com/webhooks/acme?source=conformance",
+      "method": "POST",
+      "now": 1767225660000,
+      "name": "adyen, hmacsignature without a protocol header",
+      "provider": "adyen",
+      "secret": "44782DEF547AAA06C910C43932B1EB0C71FC68D9D0C057550C48EC2ACF6BA056",
+      "body": "{\"data\":{\"balancePlatform\":\"AcmeBalancePlatform\",\"accountHolder\":{\"id\":\"AH00000000000000000000001\",\"status\":\"active\"}},\"environment\":\"test\",\"type\":\"balancePlatform.accountHolder.created\"}",
+      "headers": {
+        "hmacsignature": "XaWEyf3ByCQfmIXidq+bFp2YrHfeZL/vhtDQ8wLj/18="
+      },
+      "expected": true
+    },
+    {
+      "url": "https://example.com/webhooks/acme?source=conformance",
+      "method": "POST",
+      "now": 1767225660000,
+      "name": "adyen, hmacsignature header, changed body",
+      "provider": "adyen",
+      "secret": "44782DEF547AAA06C910C43932B1EB0C71FC68D9D0C057550C48EC2ACF6BA056",
+      "body": "{\"data\":{\"balancePlatform\":\"AcmeBalancePlatform\",\"accountHolder\":{\"id\":\"AH00000000000000000000001\",\"status\":\"active\"}},\"environment\":\"test\",\"type\":\"balancePlatform.accountHolder.created\"} ",
+      "headers": {
+        "hmacsignature": "XaWEyf3ByCQfmIXidq+bFp2YrHfeZL/vhtDQ8wLj/18="
+      },
+      "expected": false
+    },
+    {
+      "url": "https://example.com/webhooks/acme?source=conformance",
+      "method": "POST",
+      "now": 1767225660000,
+      "name": "adyen, a protocol other than HmacSHA256",
+      "provider": "adyen",
+      "secret": "44782DEF547AAA06C910C43932B1EB0C71FC68D9D0C057550C48EC2ACF6BA056",
+      "body": "{\"data\":{\"balancePlatform\":\"AcmeBalancePlatform\",\"accountHolder\":{\"id\":\"AH00000000000000000000001\",\"status\":\"active\"}},\"environment\":\"test\",\"type\":\"balancePlatform.accountHolder.created\"}",
+      "headers": {
+        "hmacsignature": "XaWEyf3ByCQfmIXidq+bFp2YrHfeZL/vhtDQ8wLj/18=",
+        "protocol": "HmacSHA1"
+      },
+      "expected": false
+    },
+    {
+      "url": "https://example.com/webhooks/acme?source=conformance",
+      "method": "POST",
+      "now": 1767225660000,
+      "name": "adyen, no notificationItems and no hmacsignature header",
+      "provider": "adyen",
+      "secret": "44782DEF547AAA06C910C43932B1EB0C71FC68D9D0C057550C48EC2ACF6BA056",
+      "body": "{\"data\":{\"balancePlatform\":\"AcmeBalancePlatform\",\"accountHolder\":{\"id\":\"AH00000000000000000000001\",\"status\":\"active\"}},\"environment\":\"test\",\"type\":\"balancePlatform.accountHolder.created\"}",
+      "headers": {},
+      "expected": false
+    },
+    {
+      "url": "https://example.com/webhooks/hub%3Aspot?next=%2Fdone",
+      "method": "POST",
+      "now": 1767225660000,
+      "name": "hubspot, v1: the SHA-256 of the secret and body",
+      "provider": "hubspot",
+      "secret": "conformance_hubspot_secret",
+      "body": "[{\"eventId\":1,\"subscriptionType\":\"contact.creation\",\"objectId\":101}]",
+      "headers": {
+        "x-hubspot-signature": "91f0a2dfe7d45d71e8fbf5da34b6f319bb6f807563708d8b51c929b65f9e688a",
+        "x-hubspot-signature-version": "v1"
+      },
+      "expected": true
+    },
+    {
+      "url": "https://example.com/webhooks/hub%3Aspot?next=%2Fdone",
+      "method": "POST",
+      "now": 1767312060000,
+      "name": "hubspot, v1 when no version header is sent, and no age limit",
+      "provider": "hubspot",
+      "secret": "conformance_hubspot_secret",
+      "body": "[{\"eventId\":1,\"subscriptionType\":\"contact.creation\",\"objectId\":101}]",
+      "headers": {
+        "x-hubspot-signature": "91F0A2DFE7D45D71E8FBF5DA34B6F319BB6F807563708D8B51C929B65F9E688A"
+      },
+      "expected": true
+    },
+    {
+      "url": "https://example.com/webhooks/hub%3Aspot?next=%2Fdone",
+      "method": "POST",
+      "now": 1767225660000,
+      "name": "hubspot, v1 with a changed body",
+      "provider": "hubspot",
+      "secret": "conformance_hubspot_secret",
+      "body": "[{\"eventId\":1,\"subscriptionType\":\"contact.creation\",\"objectId\":101}] ",
+      "headers": {
+        "x-hubspot-signature": "91f0a2dfe7d45d71e8fbf5da34b6f319bb6f807563708d8b51c929b65f9e688a",
+        "x-hubspot-signature-version": "v1"
+      },
+      "expected": false
+    },
+    {
+      "url": "https://example.com/webhooks/hub%3Aspot?next=%2Fdone",
+      "method": "POST",
+      "now": 1767225660000,
+      "name": "hubspot, v2: secret, method, the URL as given (not decoded) and body",
+      "provider": "hubspot",
+      "secret": "conformance_hubspot_secret",
+      "body": "[{\"eventId\":1,\"subscriptionType\":\"contact.creation\",\"objectId\":101}]",
+      "headers": {
+        "x-hubspot-signature": "a6574f556f70add1089decc084142d7c395d0589d69c67f0d996f65eb2925371",
+        "x-hubspot-signature-version": "V2"
+      },
+      "expected": true
+    },
+    {
+      "url": "https://example.com/webhooks/hub%3Aspot?next=%2Fdone",
+      "method": "PUT",
+      "now": 1767225660000,
+      "name": "hubspot, v2 with another method",
+      "provider": "hubspot",
+      "secret": "conformance_hubspot_secret",
+      "body": "[{\"eventId\":1,\"subscriptionType\":\"contact.creation\",\"objectId\":101}]",
+      "headers": {
+        "x-hubspot-signature": "a6574f556f70add1089decc084142d7c395d0589d69c67f0d996f65eb2925371",
+        "x-hubspot-signature-version": "v2"
+      },
+      "expected": false
+    },
+    {
+      "url": "https://example.com/webhooks/hub%3Aspot?next=%2Fdone",
+      "method": "POST",
+      "now": 1767225660000,
+      "name": "hubspot, an unknown signature version",
+      "provider": "hubspot",
+      "secret": "conformance_hubspot_secret",
+      "body": "[{\"eventId\":1,\"subscriptionType\":\"contact.creation\",\"objectId\":101}]",
+      "headers": {
+        "x-hubspot-signature": "91f0a2dfe7d45d71e8fbf5da34b6f319bb6f807563708d8b51c929b65f9e688a",
+        "x-hubspot-signature-version": "v9"
+      },
+      "expected": false
+    },
+    {
+      "url": "https://example.com/webhooks/acme?source=conformance",
+      "method": "POST",
+      "now": 1767225660000,
+      "name": "mailgun, the parent-signature of a subaccount event",
+      "provider": "mailgun",
+      "secret": "conformance_mailgun_secret",
+      "body": "{\"signature\":{\"timestamp\":\"1767225600\",\"token\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"signature\":\"880f666ad05e99a8ae217487de2532df499098bd2554bbe0a257855da41913ba\"},\"parent-signature\":{\"timestamp\":\"1767225600\",\"token\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"signature\":\"fff6986ed8dfd25ab99e8f719db1a3bd9ec068cf728245742f9d98d965d85e06\"},\"event-data\":{\"event\":\"delivered\",\"id\":\"CPgfbmQMTCKtHW6uIWtuVe\"}}",
+      "headers": {},
+      "expected": true
+    },
+    {
+      "url": "https://example.com/webhooks/acme?source=conformance",
+      "method": "POST",
+      "now": 1767225660000,
+      "name": "mailgun, a form-encoded Routes post",
+      "provider": "mailgun",
+      "secret": "conformance_mailgun_secret",
+      "body": "recipient=orders%40example.com&subject=Order+1001&timestamp=1767225600&token=cccccccccccccccccccccccccccccccccccccccccccccccccc&signature=8d593398e5f900f1351128ea959aa3c695e84d647acd3b8909e127fd527397dd",
+      "headers": {},
+      "expected": true
+    },
+    {
+      "url": "https://example.com/webhooks/acme?source=conformance",
+      "method": "POST",
+      "now": 1767225660000,
+      "name": "mailgun, a form-encoded post with a changed token",
+      "provider": "mailgun",
+      "secret": "conformance_mailgun_secret",
+      "body": "recipient=orders%40example.com&timestamp=1767225600&token=dddddddddddddddddddddddddddddddddddddddddddddddddd&signature=8d593398e5f900f1351128ea959aa3c695e84d647acd3b8909e127fd527397dd",
+      "headers": {},
       "expected": false
     }
   ]

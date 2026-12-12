@@ -14,7 +14,6 @@ import (
 
 	"webhooks.cc/go/internal/jsonx"
 	"webhooks.cc/go/internal/sigutil"
-	"webhooks.cc/go/internal/webtext"
 )
 
 // Options carries what a provider's check needs besides the body and headers.
@@ -24,16 +23,22 @@ type Options struct {
 	// PublicKey is the application's hex Ed25519 public key, for Discord.
 	PublicKey string
 	// URL is the URL the request was sent to. Twilio, Square and HubSpot
-	// sign it, so they need it.
+	// sign it, so they need it (HubSpot's v1 signature, which signs the body
+	// alone, does not).
 	URL string
 	// Method is the request's method, which HubSpot signs. The default is POST.
 	Method string
-	// Now is HubSpot's clock (its signatures expire after five minutes). The
+	// Now is HubSpot's clock (its v3 signatures expire after five minutes). The
 	// zero value means time.Now().
 	Now time.Time
 	// FetchCertificate returns the PEM a PayPal certificate URL serves,
 	// instead of downloading it (and skips the download cache).
 	FetchCertificate func(ctx context.Context, url string) (string, error)
+	// EndpointID is the endpoint ID a Standard Webhooks producer gave with
+	// its public key, for asymmetric v2a signatures checked with a whpk_
+	// Secret. When set, it wins over one written after the key
+	// (whpk_<key>:<endpoint id>).
+	EndpointID string
 }
 
 var providers = []string{
@@ -52,8 +57,10 @@ func Providers() []string { return slices.Clone(providers) }
 //
 // Pass the body as the exact bytes received, before any JSON parsing. A
 // missing or invalid signature is (false, nil); an error means the check
-// could not run: an unknown provider, a missing option, or a PayPal
-// certificate that could not be downloaded.
+// could not run: an unknown provider, a missing option, a Standard Webhooks
+// secret that decodes to no key (ErrEmptyKey) or a whpk_ secret that is not
+// an Ed25519 public key (ErrInvalidPublicKey), or a PayPal certificate that
+// could not be downloaded.
 func Signature(provider string, body []byte, headers Headers, opts Options) (bool, error) {
 	return SignatureContext(context.Background(), provider, body, headers, opts)
 }
@@ -71,7 +78,7 @@ func SignatureContext(ctx context.Context, provider string, body []byte, headers
 		return false, fmt.Errorf("verify: unknown provider %q", provider)
 	}
 	switch provider {
-	case "twilio", "square", "hubspot":
+	case "twilio", "square":
 		if opts.URL == "" {
 			return false, fmt.Errorf("verify: provider %q requires Options.URL", provider)
 		}
@@ -105,9 +112,10 @@ func SignatureContext(ctx context.Context, provider string, body []byte, headers
 	case "shopify":
 		return bodyBase64(body, h("x-shopify-hmac-sha256"), secret), nil
 	case "docusign":
-		return bodyBase64(body, h("x-docusign-signature-1"), secret), nil
+		return docusign(body, docuSignSignatures(headers), secret), nil
 	case "twilio":
-		return twilio(opts.URL, body, h("x-twilio-signature"), secret), nil
+		algorithm := TwilioSignatureAlgorithm(h("x-twilio-webhooks-signature-settings"))
+		return twilio(opts.URL, body, h("x-twilio-signature"), algorithm, secret), nil
 	case "slack":
 		return slack(body, h("x-slack-signature"), h("x-slack-request-timestamp"), secret), nil
 	case "paddle":
@@ -127,15 +135,20 @@ func SignatureContext(ctx context.Context, provider string, body []byte, headers
 	case "vercel":
 		return vercel(body, h("x-vercel-signature"), secret), nil
 	case "gitlab":
+		// A signing token (whsec_, GitLab 19.0+) signs Standard Webhooks
+		// headers; a secret token is sent as it is.
+		if strings.HasPrefix(secret, "whsec_") {
+			return standardWebhook(body, headers, secret, opts.EndpointID)
+		}
 		return token(h("x-gitlab-token"), secret), nil
 	case "telegram":
 		return token(h("x-telegram-bot-api-secret-token"), secret), nil
 	case "typeform":
 		return typeform(body, h("typeform-signature"), secret), nil
 	case "standard-webhooks":
-		return standardWebhook(body, headers, secret)
+		return standardWebhook(body, headers, secret, opts.EndpointID)
 	case "clerk", "resend":
-		return standardWebhook(body, svixHeaders{headers}, secret)
+		return standardWebhook(body, svixHeaders{headers}, secret, opts.EndpointID)
 	case "square":
 		return square(opts.URL, body, h("x-square-hmacsha256-signature"), secret), nil
 	case "hubspot":
@@ -143,15 +156,27 @@ func SignatureContext(ctx context.Context, provider string, body []byte, headers
 		if method == "" {
 			method = "POST"
 		}
-		now := opts.Now
-		if now.IsZero() {
-			now = time.Now()
+		v3, hasV3 := lookupHeader(headers, "x-hubspot-signature-v3")
+		legacy, hasLegacy := lookupHeader(headers, "x-hubspot-signature")
+		version := h("x-hubspot-signature-version")
+		// v1 signs the body alone; v3 and v2 sign the URL too.
+		if opts.URL == "" && (hasV3 || !hasLegacy || !hubspotV1(version)) {
+			return false, errors.New(`verify: provider "hubspot" requires Options.URL`)
 		}
-		return hubspot(method, opts.URL, body, h("x-hubspot-signature-v3"), h("x-hubspot-request-timestamp"), secret, now), nil
+		if hasV3 || !hasLegacy {
+			now := opts.Now
+			if now.IsZero() {
+				now = time.Now()
+			}
+			return hubspot(method, opts.URL, body, v3, h("x-hubspot-request-timestamp"), secret, now), nil
+		}
+		return hubspotLegacy(method, opts.URL, body, legacy, version, secret), nil
 	case "mailgun":
 		return mailgun(body, secret), nil
 	case "adyen":
-		return adyen(body, secret), nil
+		signature, _ := lookupHeader(headers, "hmacsignature")
+		protocol, hasProtocol := lookupHeader(headers, "protocol")
+		return adyen(body, secret, signature, protocol, hasProtocol), nil
 	case "paypal":
 		return paypal(ctx, body, headers, secret, opts.FetchCertificate)
 	}
@@ -208,7 +233,7 @@ func prefixedHex(body []byte, signatureHeader, prefix, secret string) bool {
 	return safeEqual(strings.ToLower(signature), expected)
 }
 
-// bodyBase64 checks the base64 HMAC-SHA256 of the body: Shopify, Docusign.
+// bodyBase64 checks the base64 HMAC-SHA256 of the body: Shopify.
 func bodyBase64(body []byte, signatureHeader, secret string) bool {
 	if signatureHeader == "" {
 		return false
@@ -226,15 +251,6 @@ func hexMatches(body []byte, signatureHeader, secret string) bool {
 		return false
 	}
 	return safeEqual(strings.ToLower(received), hmacSHA256Hex(secret, body))
-}
-
-func twilio(url string, body []byte, signatureHeader, secret string) bool {
-	if signatureHeader == "" {
-		return false
-	}
-	payload := sigutil.TwilioPayload(url, webtext.FormParams(bodyText(body)))
-	expected := sigutil.Base64(sigutil.HMACSHA1([]byte(secret), []byte(payload)))
-	return safeEqual(jsTrim(signatureHeader), expected)
 }
 
 func slack(body []byte, signatureHeader, timestamp, secret string) bool {
@@ -339,75 +355,6 @@ func parseJSON(body []byte) (any, bool) {
 	return value, err == nil
 }
 
-func mailgun(body []byte, secret string) bool {
-	if len(body) == 0 {
-		return false
-	}
-	parsed, ok := parseJSON(body)
-	if !ok {
-		return false
-	}
-	object, _ := parsed.(jsonx.Object)
-	signatureValue, _ := object.Get("signature")
-	signatureObject, ok := signatureValue.(jsonx.Object)
-	if !ok {
-		return false
-	}
-	text := func(key string) string {
-		value, _ := signatureObject.Get(key)
-		s, _ := value.(string)
-		return s
-	}
-	timestamp, tokenValue, signature := text("timestamp"), text("token"), text("signature")
-	if timestamp == "" || tokenValue == "" || signature == "" {
-		return false
-	}
-	return safeEqual(strings.ToLower(signature), hmacSHA256Hex(secret, []byte(timestamp+tokenValue)))
-}
-
-// adyen requires every notification item to carry its own valid signature:
-// one genuine item must not vouch for forged or unsigned ones in the batch.
-func adyen(body []byte, hexKey string) bool {
-	if len(body) == 0 {
-		return false
-	}
-	parsed, ok := parseJSON(body)
-	if !ok {
-		return false
-	}
-	object, _ := parsed.(jsonx.Object)
-	itemsValue, _ := object.Get("notificationItems")
-	items, ok := itemsValue.([]any)
-	if !ok || len(items) == 0 {
-		return false
-	}
-	signed := 0
-	for _, notification := range items {
-		notificationObject, _ := notification.(jsonx.Object)
-		itemValue, _ := notificationObject.Get("NotificationRequestItem")
-		if _, isArray := itemValue.([]any); isArray {
-			return false // an object, but without the signature
-		}
-		item, ok := itemValue.(jsonx.Object)
-		if !ok {
-			continue
-		}
-		additional, _ := item.Get("additionalData")
-		additionalObject, _ := additional.(jsonx.Object)
-		signatureValue, _ := additionalObject.Get("hmacSignature")
-		signature, _ := signatureValue.(string)
-		if signature == "" {
-			return false
-		}
-		expected, err := sigutil.AdyenHMAC(item, hexKey)
-		if err != nil || !safeEqual(signature, expected) {
-			return false
-		}
-		signed++
-	}
-	return signed > 0
-}
-
 func discordHex(value string) ([]byte, bool) {
 	normalized := strings.ToLower(jsTrim(value))
 	if normalized == "" || len(normalized)%2 != 0 || strings.Trim(normalized, "0123456789abcdef") != "" {
@@ -455,22 +402,4 @@ func standardSignatures(value string) []string {
 		return []string{jsTrim(parts[1])}
 	}
 	return nil
-}
-
-// standardWebhook checks Standard Webhooks: each v1 signature is the base64
-// HMAC-SHA256 of id.timestamp.body, keyed with the decoded whsec_ secret.
-// A secret that decodes to an empty key is an error, never a verdict.
-func standardWebhook(body []byte, headers Headers, secret string) (bool, error) {
-	key, err := sigutil.StandardWebhookKey(secret)
-	if err != nil {
-		return false, fmt.Errorf("verify: %w", err)
-	}
-	messageID := header(headers, "webhook-id")
-	timestamp := header(headers, "webhook-timestamp")
-	signatureHeader := header(headers, "webhook-signature")
-	if messageID == "" || timestamp == "" || signatureHeader == "" {
-		return false, nil
-	}
-	expected := hmacSHA256Base64(key, concat([]byte(messageID+"."+timestamp+"."), body))
-	return slices.ContainsFunc(standardSignatures(signatureHeader), func(signature string) bool { return safeEqual(signature, expected) }), nil
 }

@@ -3,7 +3,7 @@ title: "verifySignature() API Reference (@webhooks-cc/sdk)"
 description: "API reference for verifySignature(), verifyRelayedRequest(), verifyForwardedEmail(), and 32 provider-specific verifier functions in the @webhooks-cc/sdk TypeScript package."
 section: sdk
 order: 5
-lastUpdated: 2026-11-03
+lastUpdated: 2026-12-12
 schema: faq
 keywords:
   [
@@ -56,6 +56,7 @@ import {
   verifyTelegramSignature,
   verifySquareSignature,
   verifyHubSpotSignature,
+  verifyHubSpotLegacySignature,
   verifyMailgunSignature,
   verifyCalendlySignature,
   verifyMuxSignature,
@@ -116,40 +117,40 @@ The SDK also includes client-side verification functions that work without serve
 
 ## Provider reference
 
-| Provider          | Header                                                   | Algorithm            | Secret format                        |
-| ----------------- | -------------------------------------------------------- | -------------------- | ------------------------------------ |
-| Stripe            | `stripe-signature`                                       | HMAC-SHA256          | `whsec_...` string                   |
-| GitHub            | `x-hub-signature-256`                                    | HMAC-SHA256          | Hex string                           |
-| Shopify           | `x-shopify-hmac-sha256`                                  | HMAC-SHA256 (base64) | Hex string                           |
-| Twilio            | `x-twilio-signature`                                     | HMAC-SHA1            | Auth token                           |
-| Slack             | `x-slack-signature` + `x-slack-request-timestamp`        | HMAC-SHA256          | Signing secret                       |
-| Paddle            | `paddle-signature` (ts + h1)                             | HMAC-SHA256          | Hex string                           |
-| Linear            | `linear-signature`                                       | HMAC-SHA256          | Hex string                           |
-| Clerk             | `webhook-signature` (Standard Webhooks / Svix)           | HMAC-SHA256          | Svix signing secret                  |
-| Discord           | `x-signature-ed25519` + `x-signature-timestamp`          | Ed25519              | Hex public key                       |
-| Vercel            | `x-vercel-signature`                                     | HMAC-SHA1            | Hex string                           |
-| GitLab            | `x-gitlab-token`                                         | Token comparison     | Raw secret token                     |
-| Typeform          | `typeform-signature`                                     | HMAC-SHA256          | Raw secret                           |
-| Standard Webhooks | `webhook-id` + `webhook-timestamp` + `webhook-signature` | HMAC-SHA256          | `whsec_...` or raw                   |
-| Meta              | `x-hub-signature-256`                                    | HMAC-SHA256          | App secret                           |
-| Lemon Squeezy     | `x-signature`                                            | HMAC-SHA256          | Signing secret                       |
-| Coinbase Commerce | `x-cc-webhook-signature`                                 | HMAC-SHA256          | Shared secret                        |
-| Razorpay          | `x-razorpay-signature`                                   | HMAC-SHA256          | Webhook secret                       |
-| Cal.com           | `x-cal-signature-256`                                    | HMAC-SHA256          | Webhook secret                       |
-| Intercom          | `x-hub-signature`                                        | HMAC-SHA1            | Client secret                        |
-| Telegram          | `x-telegram-bot-api-secret-token`                        | Token comparison     | Raw secret token                     |
-| Square            | `x-square-hmacsha256-signature`                          | HMAC-SHA256 (base64) | Signature key; needs `url`           |
-| HubSpot           | `x-hubspot-signature-v3` + `x-hubspot-request-timestamp` | HMAC-SHA256 (base64) | Client secret; needs `url`, `method` |
-| Mailgun           | _(body fields)_                                          | HMAC-SHA256          | HTTP signing key                     |
-| Calendly          | `calendly-webhook-signature`                             | HMAC-SHA256          | Webhook signing key                  |
-| Mux               | `mux-signature`                                          | HMAC-SHA256          | Webhook signing secret               |
-| Sentry            | `sentry-hook-signature`                                  | HMAC-SHA256          | Client secret                        |
-| Bitbucket         | `x-hub-signature`                                        | HMAC-SHA256          | Webhook secret                       |
-| DocuSign          | `x-docusign-signature-1`                                 | HMAC-SHA256 (base64) | HMAC secret                          |
-| Adyen             | _(body field)_ `additionalData.hmacSignature`            | HMAC-SHA256 (base64) | Hex HMAC key                         |
-| PayPal            | `paypal-transmission-sig` + `paypal-cert-url`            | RSA-SHA256           | Webhook ID                           |
-| Resend            | `svix-id` + `svix-timestamp` + `svix-signature`          | HMAC-SHA256 (base64) | `whsec_...` signing secret           |
-| WorkOS            | `workos-signature`                                       | HMAC-SHA256          | Signing secret, used as-is           |
+| Provider          | Header                                                                                      | Algorithm                                 | Secret format                                 |
+| ----------------- | ------------------------------------------------------------------------------------------- | ----------------------------------------- | --------------------------------------------- |
+| Stripe            | `stripe-signature`                                                                          | HMAC-SHA256                               | `whsec_...` string                            |
+| GitHub            | `x-hub-signature-256`                                                                       | HMAC-SHA256                               | Hex string                                    |
+| Shopify           | `x-shopify-hmac-sha256`                                                                     | HMAC-SHA256 (base64)                      | Hex string                                    |
+| Twilio            | `x-twilio-signature` (+ `x-twilio-webhooks-signature-settings` for SharedKeys)              | HMAC-SHA1 or HMAC-SHA256 (base64)         | Auth token or SharedKey secret; needs `url`   |
+| Slack             | `x-slack-signature` + `x-slack-request-timestamp`                                           | HMAC-SHA256                               | Signing secret                                |
+| Paddle            | `paddle-signature` (ts + h1)                                                                | HMAC-SHA256                               | Hex string                                    |
+| Linear            | `linear-signature`                                                                          | HMAC-SHA256 (hex)                         | Signing secret                                |
+| Clerk             | `svix-id` + `svix-timestamp` + `svix-signature`                                             | HMAC-SHA256 (base64)                      | `whsec_...` signing secret                    |
+| Discord           | `x-signature-ed25519` + `x-signature-timestamp`                                             | Ed25519                                   | Hex public key                                |
+| Vercel            | `x-vercel-signature`                                                                        | HMAC-SHA1                                 | Hex string                                    |
+| GitLab            | `x-gitlab-token`, or `webhook-id` + `webhook-timestamp` + `webhook-signature`               | Token comparison, or HMAC-SHA256 (base64) | Secret token, or `whsec_...` signing token    |
+| Typeform          | `typeform-signature`                                                                        | HMAC-SHA256                               | Raw secret                                    |
+| Standard Webhooks | `webhook-id` + `webhook-timestamp` + `webhook-signature`                                    | HMAC-SHA256, or Ed25519 (`v1a`, `v2a`)    | `whsec_...` or raw; `whpk_...` public key     |
+| Meta              | `x-hub-signature-256`                                                                       | HMAC-SHA256                               | App secret                                    |
+| Lemon Squeezy     | `x-signature`                                                                               | HMAC-SHA256                               | Signing secret                                |
+| Coinbase Commerce | `x-cc-webhook-signature`                                                                    | HMAC-SHA256                               | Shared secret                                 |
+| Razorpay          | `x-razorpay-signature`                                                                      | HMAC-SHA256                               | Webhook secret                                |
+| Cal.com           | `x-cal-signature-256`                                                                       | HMAC-SHA256                               | Webhook secret                                |
+| Intercom          | `x-hub-signature`                                                                           | HMAC-SHA1                                 | Client secret                                 |
+| Telegram          | `x-telegram-bot-api-secret-token`                                                           | Token comparison                          | Raw secret token                              |
+| Square            | `x-square-hmacsha256-signature`                                                             | HMAC-SHA256 (base64)                      | Signature key; needs `url`                    |
+| HubSpot           | `x-hubspot-signature-v3` + `x-hubspot-request-timestamp`, or `x-hubspot-signature` (v1, v2) | HMAC-SHA256 (base64), or SHA-256 (hex)    | Client secret; v3 and v2 need `url`, `method` |
+| Mailgun           | _(body fields, JSON or form)_                                                               | HMAC-SHA256 (hex)                         | HTTP webhook signing key                      |
+| Calendly          | `calendly-webhook-signature`                                                                | HMAC-SHA256                               | Webhook signing key                           |
+| Mux               | `mux-signature`                                                                             | HMAC-SHA256                               | Webhook signing secret                        |
+| Sentry            | `sentry-hook-signature`                                                                     | HMAC-SHA256                               | Client secret                                 |
+| Bitbucket         | `x-hub-signature`                                                                           | HMAC-SHA256                               | Webhook secret                                |
+| DocuSign          | `x-docusign-signature-1`, `-2`, ...                                                         | HMAC-SHA256 (base64)                      | HMAC secret                                   |
+| Adyen             | _(body field)_ `additionalData.hmacSignature`, or `hmacsignature`                           | HMAC-SHA256 (base64)                      | Hex HMAC key                                  |
+| PayPal            | `paypal-transmission-sig` + `paypal-cert-url`                                               | RSA-SHA256                                | Webhook ID                                    |
+| Resend            | `svix-id` + `svix-timestamp` + `svix-signature`                                             | HMAC-SHA256 (base64)                      | `whsec_...` signing secret                    |
+| WorkOS            | `workos-signature`                                                                          | HMAC-SHA256                               | Signing secret, used as-is                    |
 
 ### Stripe
 
@@ -191,7 +192,12 @@ const result = await verifySignature(request, {
   at, not just the request body. Pass it as the `url` option.
 </Callout>
 
-Twilio signs using HMAC-SHA1 over the full callback URL concatenated with sorted form parameters. The signature is base64-encoded and sent in `x-twilio-signature`.
+Twilio signs the full callback URL and sends the base64 signature in `x-twilio-signature`:
+
+- **Form posts** (`application/x-www-form-urlencoded`): the signed string is the URL followed by every POST parameter, name then value, sorted by name.
+- **JSON bodies**: Twilio adds a `bodySHA256` query parameter to the URL, the hex SHA-256 of the body. The signed string is the URL alone, and the SDK also checks that `bodySHA256` matches the raw body. Pass the body as received (a string or bytes); a body already parsed into an object cannot be hashed, so it fails verification.
+- **Keys and algorithms**: by default Twilio signs with HMAC-SHA1 keyed with your auth token. Webhooks signed with a [SharedKey](https://www.twilio.com/docs/usage/webhooks/webhook-shared-keys) carry `x-twilio-webhooks-signature-settings: key=<id>,algorithm=<algorithm>`; pass the SharedKey's secret as `secret`, and `verifySignature` reads the algorithm (`HMAC_SHA1` or `HMAC_SHA256`) from that header. Without the header it uses HMAC-SHA1. Any other algorithm fails verification. When you call `verifyTwilioSignature` directly, pass it as `{ algorithm: "HMAC_SHA256" }`, the fifth argument.
+- **Ports**: Twilio keeps the port in the signed URL for some callbacks and drops it for others, so the SDK also tries the URL with the default port (`:443` for https, `:80` for http) added or removed.
 
 ```ts
 const result = await verifySignature(request, {
@@ -207,7 +213,7 @@ Without the `url` option, verification throws an error.
 
 Slack sends two headers: `x-slack-signature` (format `v0=hash`) and `x-slack-request-timestamp`. The SDK constructs the base string as `v0:{timestamp}:{body}` and computes HMAC-SHA256.
 
-Slack rejects signatures when the timestamp is older than 5 minutes, so verify promptly after capture.
+Slack recommends that your own handler reject requests whose `x-slack-request-timestamp` is more than five minutes old, to stop replays. The SDK checks the signature only and does not enforce an age limit, so a captured request still verifies later; add the timestamp check in your handler.
 
 ```ts
 const result = await verifySignature(request, {
@@ -229,7 +235,7 @@ const result = await verifySignature(request, {
 
 ### Linear
 
-Linear sends an HMAC-SHA256 hash in the `linear-signature` header, optionally prefixed with `sha256=`. The SDK handles both formats.
+Linear sends the hex HMAC-SHA256 of the raw body in the `linear-signature` header, with no prefix. The SDK also accepts a value prefixed with `sha256=`.
 
 ```ts
 const result = await verifySignature(request, {
@@ -240,7 +246,7 @@ const result = await verifySignature(request, {
 
 ### Clerk
 
-Clerk uses the Standard Webhooks (Svix) signing format. The SDK provides a dedicated `verifyClerkSignature` that delegates to Standard Webhooks verification using the Clerk-specific headers.
+Clerk delivers webhooks through Svix: every request carries `svix-id`, `svix-timestamp` and `svix-signature`, and the signature follows the Standard Webhooks scheme (space-separated `v1,<base64>` entries, each an HMAC-SHA256 of `{svix-id}.{svix-timestamp}.{body}` keyed with the base64-decoded `whsec_` secret). The SDK provides a dedicated `verifyClerkSignature` that delegates to Standard Webhooks verification using those headers.
 
 ```ts
 const result = await verifySignature(request, {
@@ -251,7 +257,7 @@ const result = await verifySignature(request, {
 
 ### Vercel
 
-Vercel signs deploy hook payloads with HMAC-SHA1 and sends the hex-encoded signature in `x-vercel-signature`.
+Vercel signs webhook payloads with HMAC-SHA1 and sends the hex-encoded signature in `x-vercel-signature`. For account webhooks (Pro and Enterprise teams, up to 20 per team) the key is the secret shown once when the webhook is created; for integration webhooks it is the integration's client secret. Deploy Hooks are a different feature: URLs you call to start a deployment, which Vercel does not sign.
 
 ```ts
 const result = await verifySignature(request, {
@@ -262,7 +268,12 @@ const result = await verifySignature(request, {
 
 ### GitLab
 
-GitLab uses raw token comparison rather than HMAC. The token you configure in GitLab's webhook settings is sent verbatim in the `x-gitlab-token` header. The SDK compares the header value against your secret using constant-time comparison.
+GitLab offers two ways to authenticate a webhook, and the SDK picks one by the secret you pass:
+
+- **Signing token** (GitLab 19.0 behind a feature flag, generally available in 19.1, and what GitLab recommends for new webhooks): GitLab signs with the Standard Webhooks scheme. Every request carries `webhook-id` and `webhook-timestamp`, and `webhook-signature` holds `v1,<base64>` entries, each an HMAC-SHA256 of `{webhook-id}.{webhook-timestamp}.{body}`. Pass the signing token, which starts with `whsec_`, and the SDK verifies `webhook-signature`.
+- **Secret token**: the token you configure is sent verbatim in the `x-gitlab-token` header. Pass any secret that does not start with `whsec_`, and the SDK compares the header with it in constant time.
+
+A webhook can have both while you move to a signing token; verify with whichever one you pass.
 
 ```ts
 const result = await verifySignature(request, {
@@ -300,9 +311,16 @@ const result = await verifySignature(request, {
 
 ### Standard Webhooks
 
-Standard Webhooks is used by Polar, Svix, Resend, Liveblocks, and Novu. It sends three headers: `webhook-id`, `webhook-timestamp`, and `webhook-signature`. The signed payload is `{messageId}.{timestamp}.{body}`, hashed with HMAC-SHA256 and base64-encoded. Clerk also uses Standard Webhooks signing but has its own dedicated `verifyClerkSignature` function and `"clerk"` provider name.
+Standard Webhooks is used by Polar, Svix, Resend, Liveblocks, Novu, and GitLab's signing tokens. It sends three headers: `webhook-id`, `webhook-timestamp`, and `webhook-signature`. The signed payload is `{messageId}.{timestamp}.{body}`, hashed with HMAC-SHA256 and base64-encoded, and `webhook-signature` holds space-separated `v1,<signature>` entries. Clerk also uses Standard Webhooks signing but has its own dedicated `verifyClerkSignature` function and `"clerk"` provider name.
 
-Secrets can include the `whsec_` prefix (base64-encoded key after the prefix) or be passed as raw base64.
+Secrets can include the `whsec_` prefix (base64-encoded key after the prefix) or be passed as raw base64. A secret that decodes to an empty key throws.
+
+The specification also defines asymmetric signatures with Ed25519, which the SDK verifies when the secret is a public key in the form `whpk_<base64 key>`:
+
+- `v2a,<signature>` entries sign the SHA-256 of `{endpointId}.{messageId}.{timestamp}.{body}`, so they need the endpoint ID the sender gave you. Append it to the key after a colon, `whpk_<base64 key>:<endpoint id>`, or pass `{ endpointId }` as the fourth argument of `verifyStandardWebhookSignature` (the option wins over the suffix). Without an endpoint ID, `v2a` entries are not checked.
+- `v1a,<signature>` entries (deprecated by the specification, still accepted) sign `{messageId}.{timestamp}.{body}` directly.
+
+With a `whpk_` key only `v1a` and `v2a` entries count; with a `whsec_` or raw secret only `v1` entries do. A `whpk_` key that is not a 32-byte Ed25519 public key throws.
 
 `verifyStandardWebhookSignature(body, headers, secret)` takes the body as a string or as its raw bytes (`Uint8Array`, a Node `Buffer` or `ArrayBuffer`; pass the bytes when the body may not be UTF-8 text, such as a forwarded SendGrid or Mailgun form with a binary file), and the headers as a Fetch `Headers`, a plain object such as Node's `req.headers`, or name and value pairs. It checks the signature only; check `webhook-timestamp` yourself if you need replay protection.
 
@@ -327,6 +345,8 @@ const result = await verifySignature(request, {
 ### Lemon Squeezy, Coinbase Commerce, Razorpay, Cal.com
 
 These four providers each send a raw hex HMAC-SHA256 of the body in their own header: `x-signature` (Lemon Squeezy), `x-cc-webhook-signature` (Coinbase Commerce), `x-razorpay-signature` (Razorpay), and `x-cal-signature-256` (Cal.com).
+
+Coinbase Commerce is Coinbase's legacy product: its webhooks keep working for the Charge API, while Coinbase now points merchants to Coinbase Business Checkouts, whose `checkout.*` webhooks use a different signature that the `coinbase-commerce` provider does not verify. Lemon Squeezy stopped taking new sign-ups on 16 November 2026 and stops processing transactions on 31 March 2027.
 
 ```ts
 const result = await verifySignature(request, {
@@ -384,6 +404,8 @@ const result = await verifySignature(request, {
 
 HubSpot computes a base64 HMAC-SHA256 over `{method}{url}{body}{timestamp}` (the timestamp, in milliseconds, is sent in `x-hubspot-request-timestamp`) and signs it in `x-hubspot-signature-v3`. `method` defaults to `"POST"` when omitted.
 
+Requests without `x-hubspot-signature-v3` are checked against the older schemes in `x-hubspot-signature`, picked by `x-hubspot-signature-version` (`v1` when it is missing): v1 is the hex SHA-256 of `{client secret}{body}`, and v2 the hex SHA-256 of `{client secret}{method}{url}{body}`, with the URL as given. These are plain hashes, not HMACs. HubSpot's webhooks guide describes the v1 hash for webhook subscription deliveries, and its request validation guide v2 for workflow actions and app cards. `verifySignature` picks the scheme from the headers; to check v1 or v2 directly, call `verifyHubSpotLegacySignature(method, url, body, signature, version, secret)`.
+
 ```ts
 const result = await verifySignature(request, {
   provider: "hubspot",
@@ -395,7 +417,7 @@ const result = await verifySignature(request, {
 
 ### Mailgun
 
-Mailgun has no signature header. It embeds `signature.{timestamp,token,signature}` in the request body and signs `{timestamp}{token}` with HMAC-SHA256 (hex). The SDK reads the body directly and returns `false` (never throws) on malformed or non-JSON input.
+Mailgun has no signature header. Its event webhooks embed `signature.{timestamp,token,signature}` in the JSON body, and Routes that forward or store a message post the same `timestamp`, `token` and `signature` as top-level form fields. Either way the signature is the hex HMAC-SHA256 of `{timestamp}{token}`, keyed with the account's HTTP webhook signing key. Events that happen on a subaccount also carry a `parent-signature` object with the same fields; the request is valid when either `signature` or `parent-signature` verifies with your key. The SDK reads the body as JSON, then as a form, and returns `false` (never throws) on anything else.
 
 ```ts
 const result = await verifySignature(request, {
@@ -444,7 +466,7 @@ const result = await verifySignature(request, {
 
 ### DocuSign
 
-DocuSign Connect signs the raw body with HMAC-SHA256 and sends the Base64 result in `x-docusign-signature-1`.
+DocuSign Connect signs the raw body with HMAC-SHA256 and sends the Base64 result in `x-docusign-signature-1`, plus `x-docusign-signature-2` and so on when the account has more than one HMAC key. The SDK checks every `x-docusign-signature-<n>` header, and the request is valid when any of them matches your key.
 
 ```ts
 const result = await verifySignature(request, {
@@ -456,6 +478,8 @@ const result = await verifySignature(request, {
 ### Adyen
 
 Adyen standard notifications store the signature in `notificationItems[].NotificationRequestItem.additionalData.hmacSignature`. The SDK verifies every notification item in the batch using the hex HMAC key from your Adyen Customer Area. The batch only counts as valid when each item carries its own correct signature.
+
+Other Adyen webhooks (rare; Adyen's example is the recurring tokens life cycle webhook) carry no `notificationItems` and sign in headers instead: `hmacsignature` holds the base64 HMAC-SHA256 of the raw body, keyed with the same hex key, and `protocol` names the algorithm (`HmacSHA256`). `verifySignature` checks the header form when the body has no `notificationItems`; a `protocol` other than `HmacSHA256` fails, and a body with neither form is treated as missing its signature. Called directly, `verifyAdyenSignature(body, hmacKey, hmacSignatureHeader, protocolHeader)` takes the two headers as optional third and fourth arguments.
 
 ```ts
 const result = await verifySignature(request, {
@@ -732,7 +756,7 @@ Yes. webhooks.cc preserves the original headers and raw body exactly as received
 </FAQItem>
 <FAQItem question="Why does Twilio verification need a URL?">
 
-Twilio's signature algorithm covers the full callback URL concatenated with sorted form parameters, not just the body. Without the URL, the SDK cannot reconstruct the signed payload. Pass the URL your endpoint was configured at in Twilio's dashboard using the `url` option.
+Twilio's signature covers the full callback URL: for form posts the URL followed by the sorted form parameters, and for JSON bodies the URL with its `bodySHA256` parameter. Without the URL, the SDK cannot reconstruct the signed string. Pass the URL your endpoint was configured at in Twilio using the `url` option.
 
 </FAQItem>
 <FAQItem question="Does Discord use HMAC?">

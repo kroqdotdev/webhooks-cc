@@ -3110,7 +3110,7 @@ export function registerTools(
         .string()
         .optional()
         .describe(
-          "Provider credential for client-side verification (for example a shared signing secret, Adyen hex HMAC key, or PayPal webhook ID). Required for non-Discord providers."
+          "Provider credential for client-side verification (for example a shared signing secret, Adyen hex HMAC key, or PayPal webhook ID). Required for non-Discord providers. For GitLab, a whsec_ signing token is checked as Standard Webhooks and any other value as the secret token; for Standard Webhooks, a whpk_ public key checks asymmetric signatures (write whpk_<key>:<endpoint id> for v2a)."
         ),
       publicKey: z
         .string()
@@ -3118,12 +3118,14 @@ export function registerTools(
         .describe("Discord application public key. Required for provider=discord."),
       url: httpUrlSchema
         .optional()
-        .describe("Original signed URL. Required for Twilio, Square, and HubSpot verification."),
+        .describe(
+          "Original signed URL. Required for Twilio, Square, and HubSpot v3 and v2 verification."
+        ),
       method: z
         .string()
         .optional()
         .describe(
-          "Original HTTP method used when the signature was generated. Used by HubSpot v3 verification; the SDK assumes POST when omitted."
+          "Original HTTP method used when the signature was generated. Used by HubSpot v3 and v2 verification; the SDK assumes POST when omitted."
         ),
     },
     withErrorHandling(async ({ requestId, provider, secret, publicKey, url, method }) => {

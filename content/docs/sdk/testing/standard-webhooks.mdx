@@ -3,7 +3,7 @@ title: "Standard Webhooks + Vitest"
 description: "Test Standard Webhooks handlers (Polar, Svix, Clerk, Resend) locally using @webhooks-cc/sdk sendTo with signed payloads and Vitest assertions."
 section: sdk
 order: 4
-lastUpdated: 2026-03-10
+lastUpdated: 2026-12-12
 schema: none
 keywords: ["standard webhooks", "polar webhooks", "svix testing", "webhook signature testing"]
 seo:
@@ -165,16 +165,19 @@ const res = await client.sendTo("http://localhost:3000/api/webhooks", {
 
 ## Services using Standard Webhooks
 
-| Service        | Secret format        | Notes                                        |
-| -------------- | -------------------- | -------------------------------------------- |
-| **Polar.sh**   | `whsec_<raw-string>` | Secret is raw UTF-8, not base64 after prefix |
-| **Svix**       | `whsec_<base64>`     | Spec-compliant base64 after prefix           |
-| **Clerk**      | `whsec_<base64>`     | Spec-compliant                               |
-| **Resend**     | `whsec_<base64>`     | Spec-compliant                               |
-| **Liveblocks** | `whsec_<base64>`     | Spec-compliant                               |
-| **Novu**       | `whsec_<base64>`     | Spec-compliant                               |
+| Service        | Secret format        | Notes                                                                 |
+| -------------- | -------------------- | --------------------------------------------------------------------- |
+| **Polar.sh**   | `whsec_<raw-string>` | Secret is raw UTF-8, not base64 after prefix                          |
+| **Svix**       | `whsec_<base64>`     | Spec-compliant base64 after prefix                                    |
+| **Clerk**      | `whsec_<base64>`     | Spec-compliant                                                        |
+| **Resend**     | `whsec_<base64>`     | Spec-compliant                                                        |
+| **Liveblocks** | `whsec_<base64>`     | Spec-compliant                                                        |
+| **Novu**       | `whsec_<base64>`     | Spec-compliant                                                        |
+| **GitLab**     | `whsec_<base64>`     | Signing tokens (GitLab 19.1 and later); verify with provider `gitlab` |
 
 The SDK auto-detects the format. If the part after `whsec_` isn't valid base64, it falls back to raw UTF-8 bytes.
+
+The spec also defines asymmetric signatures, signed with an Ed25519 key: `v1a` over the same content, and `v2a` over the SHA-256 of the endpoint id, message id, timestamp and body. Templates sign `v1` only, but `verifySignature` with provider `standard-webhooks` checks asymmetric deliveries when you pass the sender's public key as the secret: `whpk_<base64 key>` for `v1a`, or `whpk_<base64 key>:<endpoint id>` for `v2a` as well. See [Signature Verification](/docs/sdk/signatures#standard-webhooks).
 
 ## More examples
 

@@ -5,6 +5,7 @@
 package templates
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -31,8 +32,9 @@ type Info struct {
 	SecretRequired bool
 	// SignatureHeader carries the signature ("" when it travels in the body).
 	SignatureHeader string
-	// SignatureAlgorithm is hmac-sha256, hmac-sha1, token, rsa-sha256 or
-	// jwt-es256 ("" when the provider does not sign).
+	// SignatureAlgorithm is hmac-sha256, hmac-sha1, token,
+	// token-or-hmac-sha256 (GitLab), rsa-sha256 or jwt-es256 ("" when the
+	// provider does not sign).
 	SignatureAlgorithm string
 }
 
@@ -81,7 +83,7 @@ var defaultTemplates = map[string]string{
 }
 
 var providerTemplates = map[string][]string{
-	"stripe":            {"payment_intent.succeeded", "checkout.session.completed", "invoice.paid"},
+	"stripe":            {"payment_intent.succeeded", "checkout.session.completed", "invoice.paid", "v1.billing.meter.error_report_triggered"},
 	"github":            {"push", "pull_request.opened", "ping"},
 	"shopify":           {"orders/create", "orders/paid", "products/update", "app/uninstalled"},
 	"twilio":            {"messaging.inbound", "messaging.status_callback", "voice.incoming_call"},
@@ -89,17 +91,17 @@ var providerTemplates = map[string][]string{
 	"paddle":            {"transaction.completed", "subscription.created", "subscription.updated"},
 	"linear":            {"issue.create", "issue.update", "comment.create"},
 	"sendgrid":          {"delivered", "open", "bounce", "spam_report"},
-	"clerk":             {"user.created", "user.updated", "user.deleted", "session.created"},
-	"discord":           {"interaction_create", "message_component", "ping"},
+	"clerk":             {"user.created", "user.updated", "user.deleted", "session.created", "organization.created"},
+	"discord":           {"interaction_create", "message_component", "ping", "application_authorized"},
 	"vercel":            {"deployment.created", "deployment.succeeded", "deployment.error"},
 	"gitlab":            {"push", "merge_request"},
-	"typeform":          {"form_response", "partial_response", "payment"},
+	"typeform":          {"form_response", "form_response_partial", "payment"},
 	"meta":              {"whatsapp.messages", "page.messages", "instagram.comments"},
 	"lemonsqueezy":      {"order_created", "subscription_created", "subscription_payment_success"},
 	"coinbase-commerce": {"charge:confirmed", "charge:failed", "charge:pending"},
 	"razorpay":          {"payment.captured", "payment.failed", "order.paid"},
 	"cal":               {"BOOKING_CREATED", "BOOKING_CANCELLED", "BOOKING_RESCHEDULED"},
-	"intercom":          {"conversation.user.created", "conversation.admin.replied", "contact.created"},
+	"intercom":          {"conversation.user.created", "conversation.admin.replied", "contact.user.created"},
 	"telegram":          {"message", "callback_query", "edited_message"},
 	"square":            {"payment.created", "payment.updated", "refund.created"},
 	"hubspot":           {"contact.creation", "contact.propertyChange", "deal.creation"},
@@ -116,6 +118,16 @@ var providerTemplates = map[string][]string{
 	"workos":            {"user.created", "dsync.user.created", "connection.activated", "session.created", "organization.created"},
 }
 
+// templateAliases maps old template names that still work to the names that
+// replaced them, so callers written against an earlier release keep working.
+// They are not listed in Info.Templates; the request carries the new name.
+var templateAliases = map[string]map[string]string{
+	// Typeform names partial-response deliveries form_response_partial.
+	"typeform": {"partial_response": "form_response_partial"},
+	// Intercom has no contact.created topic; a new user is contact.user.created.
+	"intercom": {"contact.created": "contact.user.created"},
+}
+
 type signing struct {
 	secretRequired bool
 	header         string
@@ -123,18 +135,21 @@ type signing struct {
 }
 
 var signingByProvider = map[string]signing{
-	"stripe":            {true, "stripe-signature", "hmac-sha256"},
-	"github":            {true, "x-hub-signature-256", "hmac-sha256"},
-	"shopify":           {true, "x-shopify-hmac-sha256", "hmac-sha256"},
-	"twilio":            {true, "x-twilio-signature", "hmac-sha1"},
-	"slack":             {true, "x-slack-signature", "hmac-sha256"},
-	"paddle":            {true, "paddle-signature", "hmac-sha256"},
-	"linear":            {true, "linear-signature", "hmac-sha256"},
-	"sendgrid":          {false, "", ""},
-	"clerk":             {true, "webhook-signature", "hmac-sha256"},
-	"discord":           {false, "", ""},
-	"vercel":            {true, "x-vercel-signature", "hmac-sha1"},
-	"gitlab":            {true, "x-gitlab-token", "token"},
+	"stripe":   {true, "stripe-signature", "hmac-sha256"},
+	"github":   {true, "x-hub-signature-256", "hmac-sha256"},
+	"shopify":  {true, "x-shopify-hmac-sha256", "hmac-sha256"},
+	"twilio":   {true, "x-twilio-signature", "hmac-sha1"},
+	"slack":    {true, "x-slack-signature", "hmac-sha256"},
+	"paddle":   {true, "paddle-signature", "hmac-sha256"},
+	"linear":   {true, "linear-signature", "hmac-sha256"},
+	"sendgrid": {false, "", ""},
+	// Clerk delivers through Svix and sends only the svix-* headers.
+	"clerk":   {true, "svix-signature", "hmac-sha256"},
+	"discord": {false, "", ""},
+	"vercel":  {true, "x-vercel-signature", "hmac-sha1"},
+	// A secret token is sent as is in x-gitlab-token; a signing token (whsec_,
+	// GitLab 19.0+) signs Standard Webhooks headers (webhook-signature) instead.
+	"gitlab":            {true, "x-gitlab-token", "token-or-hmac-sha256"},
 	"typeform":          {true, "typeform-signature", "hmac-sha256"},
 	"standard-webhooks": {true, "webhook-signature", "hmac-sha256"},
 	"meta":              {true, "x-hub-signature-256", "hmac-sha256"},
@@ -189,7 +204,9 @@ type Params struct {
 	Provider string
 	// Secret signs the request; providers that do not sign ignore it.
 	Secret string
-	// Template picks a sample payload ("" for the provider's default).
+	// Template picks a sample payload ("" for the provider's default). The
+	// old names partial_response (Typeform) and contact.created (Intercom)
+	// still work and build the templates that replaced them.
 	Template string
 	// Event overrides the event name the template implies.
 	Event string
@@ -202,7 +219,8 @@ type Params struct {
 	Headers map[string]string
 	// Timestamp signs with a fixed time (Unix seconds); zero means now.
 	Timestamp time.Time
-	// MessageID fixes the message id of Standard Webhooks, Clerk and Resend.
+	// MessageID fixes the message id of Standard Webhooks, Clerk, Resend and
+	// GitLab (its webhook-id and Idempotency-Key).
 	MessageID string
 }
 
@@ -216,7 +234,9 @@ type Request struct {
 
 const (
 	contentJSON = "application/json"
-	contentForm = "application/x-www-form-urlencoded"
+	// contentJSONUTF8 is what Stripe and Linear send.
+	contentJSONUTF8 = "application/json; charset=utf-8"
+	contentForm     = "application/x-www-form-urlencoded"
 )
 
 // override is a caller's body: text sent as it is, or a value sent as JSON.
@@ -343,8 +363,9 @@ func Build(url string, p Params) (*Request, error) {
 			headers["user-agent"] = "SendGrid/1.0"
 			sample = sendgridPayload(template, time.Now().Unix())
 		case "discord":
-			headers["x-signature-timestamp"] = strconv.FormatInt(seconds(), 10)
-			sample = discordPayload(template)
+			timestamp := seconds()
+			headers["x-signature-timestamp"] = strconv.FormatInt(timestamp, 10)
+			sample = discordPayload(template, timestamp)
 		case "plaid":
 			sample = plaidPayload(template)
 		}
@@ -383,6 +404,7 @@ func Build(url string, p Params) (*Request, error) {
 		template: template,
 		event:    event,
 		nowSec:   nowMS / 1000,
+		nowMS:    nowMS,
 		nowISO:   isoTime(nowMS),
 		body:     body,
 	})
@@ -413,6 +435,8 @@ func Build(url string, p Params) (*Request, error) {
 		out["x-github-event"] = event
 		out["x-github-delivery"] = randomUUID()
 		out["x-hub-signature-256"] = "sha256=" + hexSHA256(payload)
+		// GitHub still sends the legacy SHA-1 signature beside the SHA-256 one.
+		out["x-hub-signature"] = "sha1=" + sigutil.Hex(sigutil.HMACSHA1(key, []byte(payload)))
 	case "shopify":
 		out["x-shopify-topic"] = event
 		out["x-shopify-hmac-sha256"] = b64SHA256(payload)
@@ -430,7 +454,8 @@ func Build(url string, p Params) (*Request, error) {
 		t := ts()
 		out["paddle-signature"] = "ts=" + t + ";h1=" + hexSHA256(t+":"+payload)
 	case "linear":
-		out["linear-signature"] = "sha256=" + hexSHA256(payload)
+		// Linear sends bare hex, with no sha256= prefix.
+		out["linear-signature"] = hexSHA256(payload)
 	case "clerk":
 		messageID := p.MessageID
 		if messageID == "" {
@@ -442,20 +467,32 @@ func Build(url string, p Params) (*Request, error) {
 			return nil, fmt.Errorf("provider %q: %w", p.Provider, err)
 		}
 		signature := "v1," + sigutil.Base64(sigutil.HMACSHA256(standardKey, []byte(messageID+"."+t+"."+payload)))
-		out["webhook-id"] = messageID
-		out["webhook-timestamp"] = t
-		out["webhook-signature"] = signature
+		// Clerk delivers through Svix, which sends only the svix-* headers.
 		out["svix-id"] = messageID
 		out["svix-timestamp"] = t
 		out["svix-signature"] = signature
 	case "vercel":
 		out["x-vercel-signature"] = sigutil.Hex(sigutil.HMACSHA1(key, []byte(payload)))
 	case "gitlab":
-		out["x-gitlab-token"] = secret
-		if template == "merge_request" {
-			out["x-gitlab-event"] = "Merge Request Hook"
+		// Every GitLab delivery carries webhook-id (also sent as Idempotency-Key)
+		// and webhook-timestamp. A signing token (whsec_, GitLab 19.0+) signs them
+		// with the body the Standard Webhooks way; a secret token is sent as is.
+		messageID := p.MessageID
+		if messageID == "" {
+			messageID = randomUUID()
+		}
+		t := ts()
+		out["webhook-id"] = messageID
+		out["idempotency-key"] = messageID
+		out["webhook-timestamp"] = t
+		if strings.HasPrefix(secret, "whsec_") {
+			standardKey, err := sigutil.StandardWebhookKey(secret)
+			if err != nil {
+				return nil, fmt.Errorf("provider %q: %w", p.Provider, err)
+			}
+			out["webhook-signature"] = "v1," + sigutil.Base64(sigutil.HMACSHA256(standardKey, []byte(messageID+"."+t+"."+payload)))
 		} else {
-			out["x-gitlab-event"] = "Push Hook"
+			out["x-gitlab-token"] = secret
 		}
 	case "typeform":
 		out["typeform-signature"] = "sha256=" + b64SHA256(payload)
@@ -481,6 +518,11 @@ func Build(url string, p Params) (*Request, error) {
 		t := strconv.FormatInt(seconds()*1000, 10)
 		out["x-hubspot-request-timestamp"] = t
 		out["x-hubspot-signature-v3"] = b64SHA256(method + sigutil.HubSpotDecodeURI(url) + payload + t)
+		// HubSpot also sends the v1 signature on subscription deliveries: the hex
+		// SHA-256 (a plain hash, not an HMAC) of the client secret and the body.
+		v1 := sha256.Sum256([]byte(secret + payload))
+		out["x-hubspot-signature"] = sigutil.Hex(v1[:])
+		out["x-hubspot-signature-version"] = "v1"
 	case "mailgun":
 		payload, err = signMailgun(payload, key, seconds)
 		if err != nil {
@@ -550,6 +592,8 @@ func Build(url string, p Params) (*Request, error) {
 func ensureTemplate(provider, template string) (string, error) {
 	if template == "" {
 		template = defaultTemplates[provider]
+	} else if replacement, ok := templateAliases[provider][template]; ok {
+		template = replacement
 	}
 	supported := providerTemplates[provider]
 	if !slices.Contains(supported, template) {

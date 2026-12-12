@@ -1,6 +1,7 @@
 package templates
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -192,7 +193,7 @@ func TestEveryTemplateBuilds(t *testing.T) {
 					t.Fatal("empty body")
 				}
 				switch contentType := built.Headers["content-type"]; contentType {
-				case contentJSON:
+				case contentJSON, contentJSONUTF8:
 					if !json.Valid(built.Body) {
 						t.Errorf("body is not JSON: %s", built.Body)
 					}
@@ -596,5 +597,94 @@ func TestStandardWebhooksRefuseAnEmptyKey(t *testing.T) {
 		if _, err := Build("https://example.com/hook", Params{Provider: provider, Secret: "whsec_"}); !errors.Is(err, sigutil.ErrEmptyKey) {
 			t.Errorf("%s: %v", provider, err)
 		}
+	}
+}
+
+func TestOldTemplateNamesStillWork(t *testing.T) {
+	for _, c := range []struct{ provider, old, current string }{
+		{"typeform", "partial_response", "form_response_partial"},
+		{"intercom", "contact.created", "contact.user.created"},
+	} {
+		built, err := Build("https://example.com/", Params{Provider: c.provider, Secret: "s", Template: c.old})
+		if err != nil {
+			t.Fatalf("%s %s: %v", c.provider, c.old, err)
+		}
+		if got := built.Headers["x-webhooks-cc-template-template"]; got != c.current {
+			t.Errorf("%s %s: template header = %q, want %q", c.provider, c.old, got, c.current)
+		}
+		info, _ := Lookup(c.provider)
+		if slices.Contains(info.Templates, c.old) || !slices.Contains(info.Templates, c.current) {
+			t.Errorf("%s templates = %v", c.provider, info.Templates)
+		}
+	}
+	// An alias belongs to its provider only.
+	if _, err := Build("https://example.com/", Params{Provider: "resend", Secret: "whsec_dGVzdA==", Template: "partial_response"}); err == nil {
+		t.Error("resend accepted typeform's old template name")
+	}
+}
+
+func TestSigningHeadersFollowTheProviders(t *testing.T) {
+	at := time.Unix(1767225600, 0)
+
+	built, _ := Build("https://example.com/", Params{Provider: "github", Secret: "s", Timestamp: at})
+	if want := "sha1=" + sigutil.Hex(sigutil.HMACSHA1([]byte("s"), built.Body)); built.Headers["x-hub-signature"] != want {
+		t.Errorf("github x-hub-signature = %q, want %q", built.Headers["x-hub-signature"], want)
+	}
+
+	built, _ = Build("https://example.com/", Params{Provider: "linear", Secret: "s", Timestamp: at})
+	if want := sigutil.Hex(sigutil.HMACSHA256([]byte("s"), built.Body)); built.Headers["linear-signature"] != want {
+		t.Errorf("linear-signature = %q, want bare hex %q", built.Headers["linear-signature"], want)
+	}
+
+	built, _ = Build("https://example.com/", Params{Provider: "clerk", Secret: "whsec_dGVzdA==", Timestamp: at, MessageID: "msg_1"})
+	for _, name := range []string{"webhook-id", "webhook-timestamp", "webhook-signature"} {
+		if _, ok := built.Headers[name]; ok {
+			t.Errorf("clerk sends %s", name)
+		}
+	}
+	if built.Headers["svix-id"] != "msg_1" || built.Headers["svix-timestamp"] != "1767225600" || !strings.HasPrefix(built.Headers["svix-signature"], "v1,") {
+		t.Errorf("clerk headers = %v", built.Headers)
+	}
+
+	built, _ = Build("https://example.com/", Params{Provider: "hubspot", Secret: "s", Timestamp: at})
+	digest := sha256.Sum256(append([]byte("s"), built.Body...))
+	if built.Headers["x-hubspot-signature"] != sigutil.Hex(digest[:]) || built.Headers["x-hubspot-signature-version"] != "v1" {
+		t.Errorf("hubspot v1 headers = %q, %q", built.Headers["x-hubspot-signature"], built.Headers["x-hubspot-signature-version"])
+	}
+	if built.Headers["x-hubspot-signature-v3"] == "" {
+		t.Error("hubspot lost its v3 signature")
+	}
+}
+
+func TestGitLabSignsWithASigningToken(t *testing.T) {
+	at := time.Unix(1767225600, 0)
+	built, err := Build("https://example.com/", Params{Provider: "gitlab", Secret: "whsec_dGVzdA==", Timestamp: at, MessageID: "6f1c-acme"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := built.Headers["x-gitlab-token"]; ok {
+		t.Error("a signing token was sent as x-gitlab-token")
+	}
+	signature := sigutil.Base64(sigutil.HMACSHA256([]byte("test"), append([]byte("6f1c-acme.1767225600."), built.Body...)))
+	if built.Headers["webhook-signature"] != "v1,"+signature {
+		t.Errorf("webhook-signature = %q, want %q", built.Headers["webhook-signature"], "v1,"+signature)
+	}
+	if built.Headers["webhook-id"] != "6f1c-acme" || built.Headers["idempotency-key"] != "6f1c-acme" || built.Headers["webhook-timestamp"] != "1767225600" {
+		t.Errorf("headers = %v", built.Headers)
+	}
+
+	built, _ = Build("https://example.com/", Params{Provider: "gitlab", Secret: "plain-token", Timestamp: at})
+	if built.Headers["x-gitlab-token"] != "plain-token" {
+		t.Errorf("x-gitlab-token = %q", built.Headers["x-gitlab-token"])
+	}
+	if _, ok := built.Headers["webhook-signature"]; ok {
+		t.Error("a secret token signed webhook-signature")
+	}
+	if !regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`).MatchString(built.Headers["webhook-id"]) || built.Headers["idempotency-key"] != built.Headers["webhook-id"] {
+		t.Errorf("webhook-id = %q, idempotency-key = %q", built.Headers["webhook-id"], built.Headers["idempotency-key"])
+	}
+
+	if _, err := Build("https://example.com/", Params{Provider: "gitlab", Secret: "whsec_"}); !errors.Is(err, sigutil.ErrEmptyKey) {
+		t.Errorf("whsec_ alone: %v", err)
 	}
 }

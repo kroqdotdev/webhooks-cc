@@ -447,7 +447,7 @@ fn gitlab_valid() {
     let h = headers(&[("x-gitlab-token", secret)]);
 
     assert!(matches!(
-        verify_gitlab(secret.as_bytes(), &h),
+        verify_gitlab(secret.as_bytes(), &h, b""),
         VerificationResult::Valid
     ));
 }
@@ -456,7 +456,7 @@ fn gitlab_valid() {
 fn gitlab_wrong_token() {
     let h = headers(&[("x-gitlab-token", "wrong_token")]);
     assert!(matches!(
-        verify_gitlab(b"correct_token", &h),
+        verify_gitlab(b"correct_token", &h, b""),
         VerificationResult::Invalid(_)
     ));
 }
@@ -583,39 +583,83 @@ fn discord_wrong_key() {
     ));
 }
 
+/// Every vector in `packages/sdk/conformance/verify.json`, the checks the
+/// SDK and every port agree on, through the receiver's own entry points:
+/// `verify_signature_at` with the vector's secret, headers, body, URL, method
+/// and frozen clock (`now`, which only HubSpot v3 reads); Discord's
+/// `publicKey` is the secret, as the receiver stores it; PayPal goes through
+/// `verify_paypal_with_certificate` with the vector's certificate, in place
+/// of the download. A vector that expects `true` must be `Valid`; one that
+/// expects `false` may be `Invalid` or `Skipped` (a request without a
+/// signature is skipped, one with a wrong signature invalid, and the SDK
+/// answers `false` for both). The file has no vectors for SendGrid or Plaid,
+/// which nothing verifies; they would be skipped if it did.
 #[test]
-fn discord_matches_the_sdk_vectors() {
-    // packages/sdk/conformance/verify.json: the SDK and every port agree on these.
+fn matches_the_sdk_verify_vectors() {
     let file: serde_json::Value = serde_json::from_str(include_str!(
         "../../../../packages/sdk/conformance/verify.json"
     ))
     .unwrap();
-    let vectors: Vec<&serde_json::Value> = file["vectors"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|v| v["provider"] == "discord")
-        .collect();
-    assert!(vectors.len() >= 4, "the Discord vectors went missing");
+    let vectors = file["vectors"].as_array().unwrap();
+    let mut failures = Vec::new();
+    let mut checked = 0usize;
+    let mut providers = std::collections::BTreeSet::new();
     for vector in vectors {
+        let provider = vector["provider"].as_str().unwrap();
+        let name = vector["name"].as_str().unwrap();
+        let expected = vector["expected"].as_bool().unwrap();
         let h: HashMap<String, String> = vector["headers"]
             .as_object()
             .unwrap()
             .iter()
             .map(|(k, v)| (k.clone(), v.as_str().unwrap().to_string()))
             .collect();
-        let result = verify_discord(
-            vector["publicKey"].as_str().unwrap().as_bytes(),
-            &h,
-            vector["body"].as_str().unwrap().as_bytes(),
-        );
-        assert_eq!(
-            matches!(result, VerificationResult::Valid),
-            vector["expected"].as_bool().unwrap(),
-            "{}",
-            vector["name"]
-        );
+        let body = vector["body"].as_str().unwrap_or("").as_bytes();
+        let secret = vector["secret"].as_str().unwrap_or("").as_bytes();
+        let result = match provider {
+            "sendgrid" | "plaid" => continue,
+            "paypal" => verify_paypal_with_certificate(
+                secret,
+                &h,
+                body,
+                vector["certificate"].as_str().unwrap(),
+            ),
+            "discord" => verify_signature_at(
+                provider,
+                vector["publicKey"].as_str().unwrap().as_bytes(),
+                &h,
+                body,
+                None,
+                vector["url"].as_str(),
+                vector["method"].as_str(),
+                vector["now"].as_i64().unwrap(),
+            ),
+            _ => verify_signature_at(
+                provider,
+                secret,
+                &h,
+                body,
+                None,
+                vector["url"].as_str(),
+                vector["method"].as_str(),
+                vector["now"].as_i64().unwrap(),
+            ),
+        };
+        let agrees = match &result {
+            VerificationResult::Valid => expected,
+            VerificationResult::Invalid(_) | VerificationResult::Skipped(_) => !expected,
+        };
+        if !agrees {
+            failures.push(format!("{name}: expected {expected}, got {result:?}"));
+        }
+        checked += 1;
+        providers.insert(provider.to_string());
     }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    // The file covers every provider the receiver verifies (all but
+    // generic-hmac, which has no fixed scheme, SendGrid and Plaid).
+    assert_eq!(providers.len(), 32, "{providers:?}");
+    assert!(checked >= 190, "only {checked} vectors ran");
 }
 
 // ── Typeform ──
@@ -2305,4 +2349,530 @@ fn verify_workos_missing_and_malformed_header() {
         verify_signature("workos", b"workos_secret", &h, body, None, None, None),
         VerificationResult::Invalid(_)
     ));
+}
+
+// ── Provider drift fixes (2026-12): what the shared vectors cannot express ──
+
+fn standard_signature(key: &[u8], msg_id: &str, timestamp: &str, body: &[u8]) -> String {
+    let payload = prefixed_body(&format!("{msg_id}.{timestamp}."), body);
+    format!(
+        "v1,{}",
+        base64::engine::general_purpose::STANDARD.encode(hmac_sha256(key, &payload))
+    )
+}
+
+fn skipped_code(result: &VerificationResult) -> Option<&'static str> {
+    match result {
+        VerificationResult::Skipped(err) => Some(err.code),
+        _ => None,
+    }
+}
+
+#[test]
+fn an_empty_secret_never_verifies() {
+    // An HMAC with an empty key is one anybody can make.
+    let body = b"{}";
+    let github_sig = format!("sha256={}", hex::encode(hmac_sha256(b"", body)));
+    let h = headers(&[
+        ("x-hub-signature-256", &github_sig),
+        ("x-gitlab-token", ""),
+        ("x-telegram-bot-api-secret-token", ""),
+    ]);
+    for provider in [
+        "github",
+        "gitlab",
+        "telegram",
+        "standard-webhooks",
+        "generic-hmac",
+    ] {
+        let result = verify_signature(
+            provider,
+            b"",
+            &h,
+            body,
+            Some("x-hub-signature-256"),
+            None,
+            None,
+        );
+        assert_eq!(skipped_code(&result), Some("missing_secret"), "{provider}");
+    }
+}
+
+#[test]
+fn a_whsec_secret_with_no_key_never_verifies() {
+    // "whsec_" decodes to zero bytes; signing with the empty key must not pass.
+    let body = br#"{"type":"user.created"}"#;
+    let sig = standard_signature(b"", "msg_1", "1767225600", body);
+    let standard = headers(&[
+        ("webhook-id", "msg_1"),
+        ("webhook-timestamp", "1767225600"),
+        ("webhook-signature", &sig),
+    ]);
+    let svix = headers(&[
+        ("svix-id", "msg_1"),
+        ("svix-timestamp", "1767225600"),
+        ("svix-signature", &sig),
+    ]);
+    for (provider, h) in [
+        ("standard-webhooks", &standard),
+        ("clerk", &svix),
+        ("resend", &svix),
+        ("gitlab", &standard),
+    ] {
+        let result = verify_signature(provider, b"whsec_", h, body, None, None, None);
+        assert_eq!(skipped_code(&result), Some("missing_secret"), "{provider}");
+    }
+}
+
+#[test]
+fn standard_webhooks_sign_the_raw_body_bytes() {
+    // A body that is not UTF-8 (a forwarded form with a binary file).
+    let key = b"conformance-key-0123456789";
+    let secret = format!(
+        "whsec_{}",
+        base64::engine::general_purpose::STANDARD.encode(key)
+    );
+    let body: &[u8] = b"file=\xff\xfe\x00binary";
+    let h = headers(&[
+        ("webhook-id", "msg_raw"),
+        ("webhook-timestamp", "1767225600"),
+        (
+            "webhook-signature",
+            &standard_signature(key, "msg_raw", "1767225600", body),
+        ),
+    ]);
+    assert!(matches!(
+        verify_standard_webhooks(secret.as_bytes(), &h, body),
+        VerificationResult::Valid
+    ));
+}
+
+#[test]
+fn t_v1_providers_sign_the_raw_body_bytes() {
+    let body: &[u8] = b"\xff\xfe not utf-8";
+    let secret = b"raw_bytes_secret";
+    let sig = hex::encode(hmac_sha256(secret, &prefixed_body("1767225600.", body)));
+    let header = format!("t=1767225600,v1={sig}");
+    for (provider, name) in [
+        ("stripe", "stripe-signature"),
+        ("workos", "workos-signature"),
+        ("calendly", "calendly-webhook-signature"),
+        ("mux", "mux-signature"),
+    ] {
+        let h = headers(&[(name, &header)]);
+        assert!(
+            matches!(
+                verify_signature(provider, secret, &h, body, None, None, None),
+                VerificationResult::Valid
+            ),
+            "{provider}"
+        );
+    }
+    let slack_sig = hex::encode(hmac_sha256(secret, &prefixed_body("v0:1767225600:", body)));
+    let h = headers(&[
+        ("x-slack-signature", &format!("v0={slack_sig}")),
+        ("x-slack-request-timestamp", "1767225600"),
+    ]);
+    assert!(matches!(
+        verify_slack(secret, &h, body),
+        VerificationResult::Valid
+    ));
+    let paddle_sig = hex::encode(hmac_sha256(secret, &prefixed_body("1767225600:", body)));
+    let h = headers(&[(
+        "paddle-signature",
+        &format!("ts=1767225600;h1={paddle_sig}"),
+    )]);
+    assert!(matches!(
+        verify_paddle(secret, &h, body),
+        VerificationResult::Valid
+    ));
+}
+
+#[test]
+fn a_whpk_key_that_is_not_32_bytes_is_skipped() {
+    let h = headers(&[
+        ("webhook-id", "msg_1"),
+        ("webhook-timestamp", "1767225600"),
+        ("webhook-signature", "v1a,AAAA"),
+    ]);
+    for secret in [
+        "whpk_",
+        "whpk_AAAA",
+        "whpk_not base64!",
+        // 32 bytes, but without its padding.
+        "whpk_uWKK13PfwqyOgrqT0OrWKcS2uVD7e89+oUKnkoPjx7w",
+    ] {
+        let result = verify_standard_webhooks(secret.as_bytes(), &h, b"{}");
+        match result {
+            VerificationResult::Skipped(err) => {
+                assert_eq!(err.code, "invalid_encoding", "{secret}");
+                assert!(err.message.unwrap().contains("32-byte"), "{secret}");
+            }
+            other => panic!("{secret}: {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn a_whpk_key_checks_v1a_and_says_why_v2a_was_not_checked() {
+    use ring::signature::{Ed25519KeyPair, KeyPair};
+    let pair = Ed25519KeyPair::from_seed_unchecked(&[7u8; 32]).unwrap();
+    let public = base64::engine::general_purpose::STANDARD.encode(pair.public_key().as_ref());
+    let body = br#"{"type":"invoice.paid"}"#;
+    let content = prefixed_body("msg_a.1767225600.", body);
+    let v1a = base64::engine::general_purpose::STANDARD.encode(pair.sign(&content).as_ref());
+    let digest = sha256(&prefixed_body("ep_acme.", &content));
+    let v2a = base64::engine::general_purpose::STANDARD.encode(pair.sign(&digest).as_ref());
+    let with = |signature: &str| {
+        headers(&[
+            ("webhook-id", "msg_a"),
+            ("webhook-timestamp", "1767225600"),
+            ("webhook-signature", signature),
+        ])
+    };
+
+    let bare = format!("whpk_{public}");
+    let with_endpoint = format!("whpk_{public}:ep_acme");
+    assert!(matches!(
+        verify_standard_webhooks(bare.as_bytes(), &with(&format!("v1a,{v1a}")), body),
+        VerificationResult::Valid
+    ));
+    assert!(matches!(
+        verify_standard_webhooks(with_endpoint.as_bytes(), &with(&format!("v2a,{v2a}")), body),
+        VerificationResult::Valid
+    ));
+    // The same v2a signature without the endpoint ID cannot be checked.
+    match verify_standard_webhooks(bare.as_bytes(), &with(&format!("v2a,{v2a}")), body) {
+        VerificationResult::Invalid(err) => {
+            assert!(err.message.unwrap().contains("endpoint ID"));
+        }
+        other => panic!("{other:?}"),
+    }
+    // An endpoint ID may hold a colon after the first one.
+    let colon_digest = sha256(&prefixed_body("ep:acme.", &content));
+    let colon_sig =
+        base64::engine::general_purpose::STANDARD.encode(pair.sign(&colon_digest).as_ref());
+    assert!(matches!(
+        verify_standard_webhooks(
+            format!("whpk_{public}:ep:acme").as_bytes(),
+            &with(&format!("v2a,{colon_sig}")),
+            body
+        ),
+        VerificationResult::Valid
+    ));
+}
+
+#[test]
+fn gitlab_picks_the_scheme_from_the_secret() {
+    let key = b"gitlab-signing-key-0123456789";
+    let secret = format!(
+        "whsec_{}",
+        base64::engine::general_purpose::STANDARD.encode(key)
+    );
+    let body = br#"{"object_kind":"push"}"#;
+    let signed = headers(&[
+        ("x-gitlab-event", "Push Hook"),
+        ("webhook-id", "msg_g"),
+        ("webhook-timestamp", "1767225600"),
+        (
+            "webhook-signature",
+            &standard_signature(key, "msg_g", "1767225600", body),
+        ),
+    ]);
+    assert_eq!(detect_provider(&signed), Some("gitlab"));
+    assert!(matches!(
+        verify_gitlab(secret.as_bytes(), &signed, body),
+        VerificationResult::Valid
+    ));
+    // A signing token sent as a secret token is not a signature.
+    let token_only = headers(&[("x-gitlab-token", &secret)]);
+    match verify_gitlab(secret.as_bytes(), &token_only, body) {
+        VerificationResult::Skipped(err) => {
+            assert_eq!(err.header.as_deref(), Some("webhook-id"));
+        }
+        other => panic!("{other:?}"),
+    }
+    // A secret token keeps the plain comparison.
+    assert!(matches!(
+        verify_gitlab(
+            b"plain-token",
+            &headers(&[("x-gitlab-token", "plain-token")]),
+            body
+        ),
+        VerificationResult::Valid
+    ));
+}
+
+#[test]
+fn twilio_url_candidates_add_or_drop_only_the_default_port() {
+    assert_eq!(
+        twilio_url_candidates("https://example.com/a?b=1"),
+        ["https://example.com/a?b=1", "https://example.com:443/a?b=1"]
+    );
+    assert_eq!(
+        twilio_url_candidates("HTTP://user:pw@example.com:80"),
+        [
+            "HTTP://user:pw@example.com:80",
+            "HTTP://user:pw@example.com"
+        ]
+    );
+    assert_eq!(
+        twilio_url_candidates("https://[::1]/hook"),
+        ["https://[::1]/hook", "https://[::1]:443/hook"]
+    );
+    assert_eq!(
+        twilio_url_candidates("https://[::1]:443/hook"),
+        ["https://[::1]:443/hook", "https://[::1]/hook"]
+    );
+    assert_eq!(
+        twilio_url_candidates("https://example.com:8443/hook"),
+        ["https://example.com:8443/hook"]
+    );
+    assert_eq!(
+        twilio_url_candidates("ftp://example.com/hook"),
+        ["ftp://example.com/hook"]
+    );
+    assert_eq!(twilio_url_candidates("not a url"), ["not a url"]);
+}
+
+#[test]
+fn twilio_reads_the_algorithm_like_twilio_node() {
+    assert_eq!(twilio_signature_algorithm(None), "HMAC_SHA1");
+    assert_eq!(twilio_signature_algorithm(Some("")), "HMAC_SHA1");
+    assert_eq!(twilio_signature_algorithm(Some("key=KS1")), "HMAC_SHA1");
+    assert_eq!(
+        twilio_signature_algorithm(Some("key=KS1, algorithm = HMAC_SHA256 ")),
+        "HMAC_SHA256"
+    );
+    assert_eq!(
+        twilio_signature_algorithm(Some("algorithm=,algorithm=hmac_sha256")),
+        "hmac_sha256"
+    );
+}
+
+#[test]
+fn twilio_refuses_an_algorithm_it_does_not_define() {
+    let h = headers(&[
+        ("x-twilio-signature", "AAAA"),
+        (
+            "x-twilio-webhooks-signature-settings",
+            "key=KS1,algorithm=HMAC_SHA512",
+        ),
+    ]);
+    match verify_twilio(b"token", &h, b"", Some("https://example.com/hook")) {
+        VerificationResult::Invalid(err) => {
+            assert_eq!(err.code, "unsupported");
+            assert!(err.message.unwrap().contains("HMAC_SHA512"));
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn twilio_says_when_the_body_hash_does_not_match() {
+    let url = format!(
+        "https://example.com/hook?bodySHA256={}",
+        hex::encode(sha256(b"{\"a\":1}"))
+    );
+    let sig = make_hmac_sha1_b64("token", &url);
+    let h = headers(&[("x-twilio-signature", &sig)]);
+    assert!(matches!(
+        verify_twilio(b"token", &h, b"{\"a\":1}", Some(&url)),
+        VerificationResult::Valid
+    ));
+    match verify_twilio(b"token", &h, b"{\"a\":2}", Some(&url)) {
+        VerificationResult::Invalid(err) => {
+            assert_eq!(err.header.as_deref(), Some("bodySHA256"));
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn docusign_reads_signature_headers_one_to_one_hundred_in_any_case() {
+    let secret = b"docusign-hmac-key";
+    let body = br#"{"event":"envelope-completed"}"#;
+    let good = base64::engine::general_purpose::STANDARD.encode(hmac_sha256(secret, body));
+    let only = |name: &str| headers(&[(name, &good), ("x-docusign-signature-1", "c3RhbGU=")]);
+    for name in [
+        "X-DocuSign-Signature-2",
+        "x-docusign-signature-100",
+        "X-DOCUSIGN-SIGNATURE-007",
+    ] {
+        assert!(
+            matches!(
+                verify_docusign(secret, &only(name), body),
+                VerificationResult::Valid
+            ),
+            "{name}"
+        );
+    }
+    for name in [
+        "x-docusign-signature-0",
+        "x-docusign-signature-101",
+        "x-docusign-signature-1000",
+        "x-docusign-signature-x",
+    ] {
+        assert!(
+            matches!(
+                verify_docusign(secret, &only(name), body),
+                VerificationResult::Invalid(_)
+            ),
+            "{name}"
+        );
+    }
+    match verify_docusign(secret, &headers(&[("x-docusign-signature-0", &good)]), body) {
+        VerificationResult::Skipped(err) => {
+            assert_eq!(err.header.as_deref(), Some("x-docusign-signature-1"));
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn detect_docusign_hubspot_v1_and_adyen_header() {
+    assert_eq!(
+        detect_provider(&headers(&[("x-hubspot-signature", "abc")])),
+        Some("hubspot")
+    );
+    assert_eq!(
+        detect_provider(&headers(&[
+            ("HmacSignature", "abc"),
+            ("Protocol", "HmacSHA256")
+        ])),
+        Some("adyen")
+    );
+    assert_eq!(
+        detect_provider(&headers(&[("x-docusign-signature-1", "abc")])),
+        Some("docusign")
+    );
+}
+
+#[test]
+fn adyen_header_hmac_covers_the_raw_body() {
+    let key_hex = "44782DEF547AAA06C910C43932B1EB0C71FC68D9D0C057550C48EC2ACF6BA056";
+    let key = hex::decode(key_hex).unwrap();
+    // Not JSON, so not a standard notification: the header path applies.
+    let body: &[u8] = b"\xffbalance platform\x00";
+    let sig = base64::engine::general_purpose::STANDARD.encode(hmac_sha256(&key, body));
+    let h = headers(&[("hmacsignature", &sig), ("protocol", " hmacsha256 ")]);
+    assert!(matches!(
+        verify_adyen(key_hex.as_bytes(), &h, body),
+        VerificationResult::Valid
+    ));
+    let other_protocol = headers(&[("hmacsignature", &sig), ("protocol", "HmacSHA512")]);
+    match verify_adyen(key_hex.as_bytes(), &other_protocol, body) {
+        VerificationResult::Invalid(err) => assert_eq!(err.code, "unsupported"),
+        other => panic!("{other:?}"),
+    }
+    // A key of only whitespace decodes to nothing, which must not sign.
+    let empty_key_sig = base64::engine::general_purpose::STANDARD.encode(hmac_sha256(b"", body));
+    assert!(matches!(
+        verify_adyen(b"  ", &headers(&[("hmacsignature", &empty_key_sig)]), body),
+        VerificationResult::Invalid(_)
+    ));
+    match verify_adyen(key_hex.as_bytes(), &headers(&[]), br#"{"type":"balance"}"#) {
+        VerificationResult::Skipped(err) => {
+            assert_eq!(err.header.as_deref(), Some("hmacsignature"));
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn hubspot_v1_needs_no_url_and_v2_does() {
+    let secret = b"hubspot-client-secret";
+    let body = br#"[{"subscriptionType":"contact.creation"}]"#;
+    let mut v1_source = secret.to_vec();
+    v1_source.extend_from_slice(body);
+    let v1 = hex::encode(sha256(&v1_source)).to_uppercase();
+    let h = headers(&[("x-hubspot-signature", &v1)]);
+    assert!(matches!(
+        verify_hubspot(secret, &h, body, None, None),
+        VerificationResult::Valid
+    ));
+    let v2 = headers(&[
+        ("x-hubspot-signature", &v1),
+        ("x-hubspot-signature-version", "V2"),
+    ]);
+    match verify_hubspot(secret, &v2, body, None, Some("POST")) {
+        VerificationResult::Skipped(err) => {
+            assert!(err.message.unwrap().contains("request URL"));
+        }
+        other => panic!("{other:?}"),
+    }
+    let v9 = headers(&[
+        ("x-hubspot-signature", &v1),
+        ("x-hubspot-signature-version", "v9"),
+    ]);
+    match verify_hubspot(secret, &v9, body, None, None) {
+        VerificationResult::Invalid(err) => assert_eq!(err.code, "unsupported"),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn mailgun_parent_signature_and_form_posts() {
+    let secret = "mailgun-signing-key";
+    let sign = |ts: &str, token: &str| make_hmac_sha256(secret, &format!("{ts}{token}"));
+    // The account's own signature is wrong, the parent's is right: valid.
+    let body = serde_json::json!({
+        "signature": {"timestamp": "1767225600", "token": "tok", "signature": "00"},
+        "parent-signature": {
+            "timestamp": "1767225600",
+            "token": "tok",
+            "signature": sign("1767225600", "tok"),
+        },
+        "event-data": {"event": "delivered"},
+    })
+    .to_string();
+    assert!(matches!(
+        verify_mailgun(secret.as_bytes(), &headers(&[]), body.as_bytes()),
+        VerificationResult::Valid
+    ));
+    // Only a wrong parent-signature: invalid, not skipped.
+    let body = serde_json::json!({
+        "parent-signature": {"timestamp": "1767225600", "token": "tok", "signature": "00"},
+    })
+    .to_string();
+    assert!(matches!(
+        verify_mailgun(secret.as_bytes(), &headers(&[]), body.as_bytes()),
+        VerificationResult::Invalid(_)
+    ));
+    // A Routes form post, fields in any order, the first value of each.
+    let form = format!(
+        "recipient=a%40example.com&token=tok&timestamp=1767225600&signature={}&token=other",
+        sign("1767225600", "tok")
+    );
+    assert!(matches!(
+        verify_mailgun(secret.as_bytes(), &headers(&[]), form.as_bytes()),
+        VerificationResult::Valid
+    ));
+    assert!(matches!(
+        verify_mailgun(
+            secret.as_bytes(),
+            &headers(&[]),
+            b"recipient=a%40example.com"
+        ),
+        VerificationResult::Skipped(_)
+    ));
+    assert!(matches!(
+        verify_mailgun(secret.as_bytes(), &headers(&[]), b"[1,2]"),
+        VerificationResult::Skipped(_)
+    ));
+}
+
+#[test]
+fn standard_secrets_decode_as_forgiving_base64() {
+    // atob accepts missing padding and drops trailing bits; the SDK uses it.
+    assert_eq!(forgiving_base64_decode("YWJj"), Some(b"abc".to_vec()));
+    assert_eq!(forgiving_base64_decode("YWI"), Some(b"ab".to_vec()));
+    assert_eq!(forgiving_base64_decode("YWI="), Some(b"ab".to_vec()));
+    assert_eq!(forgiving_base64_decode("YWJ"), Some(b"ab".to_vec()));
+    assert_eq!(forgiving_base64_decode(" YW Jj\n"), Some(b"abc".to_vec()));
+    assert_eq!(forgiving_base64_decode(""), Some(Vec::new()));
+    assert_eq!(forgiving_base64_decode("Y"), None);
+    assert_eq!(forgiving_base64_decode("YW=J"), None);
+    assert_eq!(forgiving_base64_decode("YWJj==="), None);
+    assert_eq!(forgiving_base64_decode("not_base64"), None);
 }
