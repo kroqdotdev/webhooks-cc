@@ -216,6 +216,9 @@ func TestDocumentedShapes(t *testing.T) {
 		t.Error("paddle data has a top-level total")
 	}
 	eq(t, at(t, paddle, "data.details.totals.grand_total"), "4900", "grand_total")
+	for _, key := range []string{"discount", "credit", "credit_to_balance", "balance", "grand_total_tax"} {
+		eq(t, at(t, paddle, "data.details.totals."+key), "0", key)
+	}
 	eq(t, at(t, paddle, "data.items.0.quantity"), 1, "quantity")
 
 	_, bounce := buildTemplate(t, "sendgrid", "bounce")

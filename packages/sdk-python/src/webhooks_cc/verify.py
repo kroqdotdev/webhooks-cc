@@ -656,8 +656,11 @@ def verify_mailgun_signature(body: BodyInput, secret: str) -> bool:
     ``signature``; one for a subaccount also carries ``parent-signature``, made
     with the parent account's key, and either one verifying is enough. A body
     that is not JSON is read as a form (``application/x-www-form-urlencoded``,
-    as Routes forward and store posts arrive), with the three as top-level
-    fields. Malformed bodies return ``False``; this never raises on bad input.
+    as Routes forward and store posts of messages without attachments
+    arrive), with the three as top-level fields. Routes posts with attachments
+    (``multipart/form-data``) and JSON forwards with ``X-Mailgun-Signature``
+    headers are not checked. Malformed bodies return ``False``; this never
+    raises on bad input.
     """
     _require_secret(secret, "verify_mailgun_signature")
     if not body:
@@ -771,8 +774,15 @@ def verify_adyen_signature(
     fails as unsigned.
     """
     _require_secret(hmac_key, "verify_adyen_signature")
+    # Bytes are decoded strictly, keeping a BOM, so a body that is not UTF-8
+    # or starts with a BOM is not read as a standard notification, as in the
+    # receiver and the TypeScript and Go SDKs. (UnicodeDecodeError and
+    # json.JSONDecodeError are both ValueErrors.)
     try:
-        parsed = _parse_json(_body_text(body))
+        text = (
+            "" if body is None else body if isinstance(body, str) else bytes(body).decode("utf-8")
+        )
+        parsed = _parse_json(text)
     except ValueError:
         parsed = None
     if not isinstance(parsed, dict) or "notificationItems" not in parsed:
@@ -1095,7 +1105,8 @@ def verify_vercel_signature(body: BodyInput, signature_header: str | None, secre
 def verify_gitlab_signature(body: BodyInput, token_header: str | None, secret: str) -> bool:
     """GitLab: ``x-gitlab-token`` carries the secret token itself, with no HMAC.
 
-    A GitLab signing token (GitLab 19.0 and later, a ``whsec_`` secret) signs
+    A GitLab signing token (GitLab 19.0 and later, generally available in
+    19.1; a ``whsec_`` secret) signs
     the request with Standard Webhooks headers instead; check those with
     :func:`verify_standard_webhook_signature`. :func:`verify_signature` with
     provider ``gitlab`` picks the scheme from the secret.
@@ -1119,19 +1130,34 @@ def verify_typeform_signature(body: BodyInput, signature_header: str | None, sec
     return _safe_equal(signature, expected)
 
 
-def verify_clerk_signature(body: BodyInput, headers: HeadersInput, secret: str) -> bool:
-    """Clerk: Standard Webhooks through Svix; ``svix-*`` headers stand in for ``webhook-*``."""
+def verify_clerk_signature(
+    body: BodyInput,
+    headers: HeadersInput,
+    secret: str,
+    *,
+    endpoint_id: str | None = None,
+) -> bool:
+    """Clerk: Standard Webhooks through Svix; ``svix-*`` headers stand in for ``webhook-*``.
+
+    ``endpoint_id`` is passed on to :func:`verify_standard_webhook_signature`.
+    """
     normalized: list[tuple[Any, Any]] = list(_header_entries(headers))
     for name in ("id", "timestamp", "signature"):
         svix = _get_header(headers, f"svix-{name}")
         if svix and not _get_header(headers, f"webhook-{name}"):
             normalized.append((f"webhook-{name}", svix))
-    return verify_standard_webhook_signature(body, normalized, secret)
+    return verify_standard_webhook_signature(body, normalized, secret, endpoint_id=endpoint_id)
 
 
-def verify_resend_signature(body: BodyInput, headers: HeadersInput, secret: str) -> bool:
+def verify_resend_signature(
+    body: BodyInput,
+    headers: HeadersInput,
+    secret: str,
+    *,
+    endpoint_id: str | None = None,
+) -> bool:
     """Resend: delivered through Svix, verified like Clerk."""
-    return verify_clerk_signature(body, headers, secret)
+    return verify_clerk_signature(body, headers, secret, endpoint_id=endpoint_id)
 
 
 def _discord_hex(value: str) -> bytes:
@@ -1183,10 +1209,14 @@ def _parse_standard_webhook_public_key(secret: str) -> tuple[bytes, str | None]:
 
 
 def _standard_signatures_of(signature_header: str, version: str) -> list[str]:
-    """The signatures in a ``webhook-signature`` header with the given version, in order."""
+    """The signatures in a ``webhook-signature`` header with the given version, in order.
+
+    Trailing commas are dropped from each entry first: repeated headers folded
+    with ", " leave one on every entry but the last.
+    """
     out: list[str] = []
     for entry in re.split(f"{JS_SPACE}+", signature_header):
-        name, comma, signature = entry.partition(",")
+        name, comma, signature = entry.rstrip(",").partition(",")
         if comma and name == version and signature:
             out.append(signature)
     return out
@@ -1224,8 +1254,9 @@ def verify_standard_webhook_signature(
     UTF-8 bytes when it is not base64. A ``whpk_`` public key checks the
     asymmetric ones: ``v2a``, Ed25519 over the SHA-256 of
     ``endpoint_id.id.timestamp.body``, which needs the endpoint ID
-    (``endpoint_id``, or written after the key as ``whpk_<key>:<endpoint id>``;
-    without one ``v2a`` signatures are not checked), and the deprecated
+    (``endpoint_id``, else one written after the key as
+    ``whpk_<key>:<endpoint id>``; an empty ``endpoint_id`` counts as not given,
+    and without either ``v2a`` signatures are not checked), and the deprecated
     ``v1a``, Ed25519 over ``id.timestamp.body``. Signatures of the other
     scheme are ignored, and any applicable one matching is enough. No age limit
     is applied to ``webhook-timestamp``.
@@ -1246,7 +1277,8 @@ def verify_standard_webhook_signature(
 
     if asymmetric is not None:
         public_key, key_endpoint_id = asymmetric
-        endpoint = endpoint_id if endpoint_id is not None else key_endpoint_id
+        # An empty endpoint_id counts as not given, as in the TypeScript and Go SDKs.
+        endpoint = endpoint_id or key_endpoint_id
         valid = False
         if endpoint:
             digest = hashlib.sha256(_encode_text(f"{endpoint}.") + payload).digest()
@@ -1480,6 +1512,7 @@ def verify_signature(
     method: str | None = None,
     now: float | None = None,
     fetch_certificate: CertificateFetcher | None = None,
+    endpoint_id: str | None = None,
 ) -> bool:
     """Check a request's signature with the provider's scheme.
 
@@ -1497,7 +1530,8 @@ def verify_signature(
     when there is no ``x-hubspot-signature-v3``. GitLab is checked as Standard
     Webhooks when the secret is a ``whsec_`` signing token, and Standard
     Webhooks as asymmetric when it is a ``whpk_`` public key
-    (``whpk_<key>:<endpoint id>`` for ``v2a`` signatures).
+    (``whpk_<key>:<endpoint id>`` for ``v2a`` signatures, or ``endpoint_id``,
+    which wins over the suffix; empty counts as not given).
     """
 
     def header(name: str) -> str | None:
@@ -1529,13 +1563,13 @@ def verify_signature(
     if provider == "linear":
         return verify_linear_signature(body, header("linear-signature"), need_secret())
     if provider == "clerk":
-        return verify_clerk_signature(body, headers, need_secret())
+        return verify_clerk_signature(body, headers, need_secret(), endpoint_id=endpoint_id)
     if provider == "vercel":
         return verify_vercel_signature(body, header("x-vercel-signature"), need_secret())
     if provider == "gitlab":
         # A signing token (whsec_) signs with Standard Webhooks; a secret token is sent as it is.
         if isinstance(secret, str) and secret.startswith("whsec_"):
-            return verify_standard_webhook_signature(body, headers, secret)
+            return verify_standard_webhook_signature(body, headers, secret, endpoint_id=endpoint_id)
         return verify_gitlab_signature(body, header("x-gitlab-token"), need_secret())
     if provider == "typeform":
         return verify_typeform_signature(body, header("typeform-signature"), need_secret())
@@ -1547,7 +1581,9 @@ def verify_signature(
     if provider == "discord":
         return verify_discord_signature(body, headers, public_key)  # type: ignore[arg-type]
     if provider == "standard-webhooks":
-        return verify_standard_webhook_signature(body, headers, need_secret())
+        return verify_standard_webhook_signature(
+            body, headers, need_secret(), endpoint_id=endpoint_id
+        )
     if provider == "meta":
         return verify_meta_signature(body, header("x-hub-signature-256"), need_secret())
     if provider == "lemonsqueezy":
@@ -1619,7 +1655,7 @@ def verify_signature(
             "and is not supported by verify_signature yet."
         )
     if provider == "resend":
-        return verify_resend_signature(body, headers, need_secret())
+        return verify_resend_signature(body, headers, need_secret(), endpoint_id=endpoint_id)
     if provider == "workos":
         return verify_workos_signature(body, header("workos-signature"), need_secret())
     raise ValueError(f'Unknown provider "{provider}"')

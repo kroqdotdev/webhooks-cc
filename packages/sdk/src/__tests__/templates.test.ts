@@ -195,6 +195,9 @@ describe("Stripe templates", () => {
     expect(typeof body.created).toBe("string");
     expect(body.livemode).toBe(false);
     expect(body.related_object).toMatchObject({ type: "billing.meter" });
+    const related = body.related_object as { id: string; url: string };
+    expect(related.id).toMatch(/^mtr_test_/);
+    expect(related.url).toBe(`/v1/billing/meters/${related.id}`);
     expect(body).toHaveProperty("reason");
     expect(body.context).toBeNull();
     expect(body).not.toHaveProperty("data");
@@ -2143,7 +2146,20 @@ describe("templates follow each provider's current documentation", () => {
     expect(body.data.origin).toBe("web");
     expect(body.data.items[0]).toMatchObject({ price: { id: expect.any(String) }, quantity: 1 });
     expect(Object.keys(body.data.details.totals).sort()).toEqual(
-      ["currency_code", "earnings", "fee", "grand_total", "subtotal", "tax", "total"].sort()
+      [
+        "balance",
+        "credit",
+        "credit_to_balance",
+        "currency_code",
+        "discount",
+        "earnings",
+        "fee",
+        "grand_total",
+        "grand_total_tax",
+        "subtotal",
+        "tax",
+        "total",
+      ].sort()
     );
     for (const [key, value] of Object.entries(body.data.details.totals)) {
       if (key !== "currency_code") expect(value).toMatch(/^\d+$/);

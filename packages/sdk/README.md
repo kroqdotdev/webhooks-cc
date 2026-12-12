@@ -647,7 +647,8 @@ const hubspot = await verifySignature(request, {
 });
 ```
 
-HubSpot is the one provider whose signatures expire (after five minutes). Pass `now` (milliseconds)
+HubSpot v3 is the one signature that expires (after five minutes); a request that carries only the
+older v1 or v2 signature has no timestamp, so it can be replayed. Pass `now` (milliseconds)
 to check a stored request or a test vector against a fixed clock:
 `verifySignature(request, { provider: "hubspot", secret, url, method: "POST", now: receivedAt })`.
 An unknown provider throws an error naming the supported ones rather than answering invalid.
@@ -656,7 +657,7 @@ HubSpot requests without `x-hubspot-signature-v3` are checked against the older 
 (v1 or v2, as `x-hubspot-signature-version` says); `verifyHubSpotLegacySignature()` checks those
 directly.
 
-Mailgun is the exception with no signature header: it embeds `signature.{timestamp,token,signature}` in the request body, so `verifyMailgunSignature` reads the body directly and never throws on malformed input. Routes that forward or store a message post the same fields as a form, which it reads too, and an event on a subaccount verifies through either `signature` or `parent-signature`.
+Mailgun is the exception with no signature header: it embeds `signature.{timestamp,token,signature}` in the request body, so `verifyMailgunSignature` reads the body directly and never throws on malformed input. Routes that forward or store a message post the same fields as a form, which it reads too when the form is `application/x-www-form-urlencoded` (messages without attachments; multipart Routes posts with attachments and JSON forwards to a URL ending in `json` are not checked), and an event on a subaccount verifies through either `signature` or `parent-signature`.
 
 A few providers sign more than one way, and `verifySignature()` picks the scheme from the request or
 the secret:
@@ -669,7 +670,8 @@ the secret:
   any other secret is compared with `x-gitlab-token`.
 - Standard Webhooks: a `whsec_` secret checks `v1` (HMAC) signatures; a `whpk_` public key checks
   `v1a` (Ed25519), and `v2a` when the endpoint id follows the key (`whpk_<key>:<endpoint_id>`) or is
-  passed to `verifyStandardWebhookSignature()` as `{ endpointId }`.
+  passed as `endpointId` to `verifyStandardWebhookSignature()` (its options) or `verifySignature()`
+  (it wins over the suffix; an empty one counts as not given).
 - DocuSign: every `x-docusign-signature-<n>` header is checked; one match is enough.
 - Adyen: standard notifications carry the HMAC in each item; other webhooks sign the raw body in the
   `hmacsignature` header (protocol `HmacSHA256`), which `verifyAdyenSignature()` takes as its third

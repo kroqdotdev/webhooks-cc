@@ -293,7 +293,8 @@ TEMPLATE_METADATA: Mapping[str, TemplateProviderInfo] = MappingProxyType(
             "vercel", signature_header="x-vercel-signature", signature_algorithm="hmac-sha1"
         ),
         # A secret token is sent as is in x-gitlab-token; a signing token (whsec_,
-        # GitLab 19.0+) signs Standard Webhooks headers (webhook-signature) instead.
+        # GitLab 19.0 and later, generally available in 19.1) signs Standard
+        # Webhooks headers (webhook-signature) instead.
         "gitlab": _info(
             "gitlab", signature_header="x-gitlab-token", signature_algorithm="token-or-hmac-sha256"
         ),
@@ -589,6 +590,7 @@ def _stripe(template: str, event: str, now_sec: int, now_iso: str, override: Any
 
     customer_id = f"cus_{_random_hex(14)}"
     subscription_id = f"sub_{_random_hex(14)}"
+    meter_id = f"mtr_test_{_random_hex(24)}"
     payloads = {
         "payment_intent.succeeded": envelope(
             {
@@ -662,9 +664,9 @@ def _stripe(template: str, event: str, now_sec: int, now_iso: str, override: Any
             "created": now_iso,
             "livemode": False,
             "related_object": {
-                "id": f"mtr_test_{_random_hex(24)}",
+                "id": meter_id,
                 "type": "billing.meter",
-                "url": "/v1/billing/meters/mtr_test_acme",
+                "url": f"/v1/billing/meters/{meter_id}",
             },
             "reason": None,
             "context": None,
@@ -2226,9 +2228,14 @@ def _paddle(template: str, now_iso: str, override: Any) -> _Built:
                 "details": {
                     "totals": {
                         "subtotal": "4900",
+                        "discount": "0",
                         "tax": "0",
                         "total": "4900",
+                        "credit": "0",
+                        "credit_to_balance": "0",
+                        "balance": "0",
                         "grand_total": "4900",
+                        "grand_total_tax": "0",
                         "fee": "295",
                         "earnings": "4605",
                         "currency_code": "USD",
@@ -3334,7 +3341,8 @@ def build_template_request(
 
     if provider == "gitlab":
         # Every GitLab delivery carries webhook-id (also sent as Idempotency-Key)
-        # and webhook-timestamp. A signing token (whsec_, GitLab 19.0+) signs them
+        # and webhook-timestamp. A signing token (whsec_, GitLab 19.0 and later,
+        # generally available in 19.1) signs them
         # with the body the Standard Webhooks way; a secret token is sent as is.
         msg_id = message_id if message_id is not None else _random_uuid()
         ts = js_string(seconds())

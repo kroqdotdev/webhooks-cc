@@ -134,7 +134,7 @@ const PROVIDER_EDITORIAL: Record<TemplateProvider, ProviderEditorial> = {
   },
   "coinbase-commerce": {
     blurb:
-      "Coinbase Commerce, now Coinbase's legacy product, sends webhooks as Charge API charges are created, pending, confirmed, or failed; Coinbase points new integrations to Coinbase Business Checkouts.",
+      "Coinbase Commerce sends webhooks as Charge API charges are created, pending, confirmed, or failed. Coinbase recommends moving from the Commerce Charge API to Coinbase Business Checkouts; existing Charge API webhooks keep working.",
     configHint:
       "Existing Commerce webhook subscriptions keep working for the Charge API; Checkouts webhooks are set up separately with checkout.* events",
     category: "Payments & billing",
@@ -1871,7 +1871,7 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
     reference: {
       heading: "Coinbase Commerce webhook events",
       intro:
-        "Coinbase Commerce, now Coinbase's legacy product, wraps each Charge API notification in an event object with id, type, api_version, created_at, and data holding the charge resource.",
+        "Coinbase Commerce wraps each Charge API notification in an event object with id, type, api_version, created_at, and data holding the charge resource.",
       columns: ["Event type", "When it fires"],
       codeColumn: 0,
       rows: [
@@ -1899,7 +1899,7 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
       {
         question: "Is Coinbase Commerce still supported?",
         answer:
-          "Coinbase Commerce is Coinbase's legacy product. Coinbase says existing Commerce webhooks continue to work for the Charge API, and recommends migrating to the Checkouts API of Coinbase Business, whose webhooks are new subscriptions with checkout.* event types (checkout.payment.success is the signal to fulfil). Checkouts webhooks are signed differently, in an X-Webhook-Signature header that covers a timestamp and chosen headers as well as the body, so the Coinbase Commerce check on webhooks.cc does not apply to them; capture them to inspect the payloads.",
+          "Coinbase recommends moving from the Commerce Charge API to Coinbase Business Checkouts, and existing Charge API webhooks keep working. Checkouts webhooks are new subscriptions with checkout.* event types (checkout.payment.success is the signal to fulfil). Checkouts webhooks are signed differently, in an X-Webhook-Signature header that covers a timestamp and chosen headers as well as the body, so the Coinbase Commerce check on webhooks.cc does not apply to them; capture them to inspect the payloads.",
       },
       {
         question: "Should I fulfill orders on charge:pending or charge:confirmed?",
@@ -3072,11 +3072,11 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
   },
   twilio: {
     signatureNote:
-      "Twilio signs a form-encoded webhook with HMAC-SHA1 over the full URL followed by each POST field and its value, sorted by name. A JSON webhook is signed over the URL alone, which carries a bodySHA256 query parameter holding the hex SHA-256 of the body. Both are keyed with your auth token unless the webhook uses a SharedKey: then an X-Twilio-Webhooks-Signature-Settings header names the key and its algorithm (HMAC_SHA256 or HMAC_SHA1) and the SharedKey's secret signs instead. webhooks.cc checks all of these, against the URL with and without its port, since some Twilio products sign one and some the other.",
+      "Twilio signs a form-encoded webhook with HMAC-SHA1 over the full URL followed by each POST field and its value, sorted by name. A JSON webhook is signed over the URL alone, which carries a bodySHA256 query parameter holding the hex SHA-256 of the body. Both are keyed with your auth token unless the webhook uses a SharedKey: then an X-Twilio-Webhooks-Signature-Settings header names the key and its algorithm (HMAC_SHA256 or HMAC_SHA1) and the SharedKey's secret signs instead. webhooks.cc checks all of these, against the URL with and without its port, since Twilio's own libraries try both.",
   },
   gitlab: {
     signatureNote:
-      "GitLab has two ways to authenticate a webhook. A secret token is sent as written in X-Gitlab-Token. A signing token (GitLab 19.1 and later; 19.0 behind a feature flag) signs each delivery the Standard Webhooks way: webhook-id, webhook-timestamp and webhook-signature (v1, then a Base64 HMAC-SHA256) headers, keyed with the whsec_ token. A webhook can have both. On webhooks.cc, a secret that starts with whsec_ is checked as a signing token, and any other secret against X-Gitlab-Token.",
+      "GitLab has two ways to authenticate a webhook. A secret token is sent as written in X-Gitlab-Token. A signing token (GitLab 19.0 and later, generally available in 19.1) signs each delivery the Standard Webhooks way: webhook-id, webhook-timestamp and webhook-signature (v1, then a Base64 HMAC-SHA256) headers, keyed with the whsec_ token. A webhook can have both. On webhooks.cc, a secret that starts with whsec_ is checked as a signing token, and any other secret against X-Gitlab-Token.",
   },
   "standard-webhooks": {
     signatureNote:
@@ -3084,11 +3084,11 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
   },
   hubspot: {
     signatureNote:
-      "X-HubSpot-Signature-v3 is a Base64 HMAC-SHA256 of the method, the full URL, the body and X-HubSpot-Request-Timestamp, keyed with the app's client secret, and a timestamp more than five minutes old is rejected. Older apps and some features still send X-HubSpot-Signature with X-HubSpot-Signature-Version v1 (SHA-256 of the secret and body) or v2 (SHA-256 of the secret, method, URI and body). webhooks.cc checks v3 and falls back to v1 or v2 when only the older header is present.",
+      "X-HubSpot-Signature-v3 is a Base64 HMAC-SHA256 of the method, the full URL, the body and X-HubSpot-Request-Timestamp, keyed with the app's client secret, and a timestamp more than five minutes old is rejected. Requests also carry the older signatures for backward compatibility, in X-HubSpot-Signature with X-HubSpot-Signature-Version: v1 (SHA-256 of the secret and body) for webhook subscriptions and legacy formats, and v2 (SHA-256 of the secret, method, URI and body) for workflow actions and app cards. webhooks.cc checks v3 and falls back to v1 or v2 when only the older header is present. The five-minute limit only holds when the v3 header is present: v1 and v2 carry no timestamp, so a request with only the older signature can be replayed.",
   },
   mailgun: {
     signatureNote:
-      "Mailgun signs inside the body, not in a header: the signature object holds timestamp, token and signature, a hex HMAC-SHA256 of timestamp and token keyed with your account's HTTP webhook signing key. Events for a subaccount can also carry a parent-signature made with the parent account's key. Routes that forward() or store() a message post a form instead, with timestamp, token and signature as form fields and the same algorithm. webhooks.cc checks both shapes, and a delivery verifies when either signature matches the key you store.",
+      "Mailgun signs inside the body, not in a header: the signature object holds timestamp, token and signature, a hex HMAC-SHA256 of timestamp and token keyed with your account's HTTP webhook signing key. Events for a subaccount can also carry a parent-signature made with the parent account's key. Routes that forward() or store() a message post a form instead, with timestamp, token and signature as form fields and the same algorithm. webhooks.cc checks event webhooks and Routes posts sent as application/x-www-form-urlencoded (messages without attachments), and a delivery verifies when either signature matches the key you store. Routes posts for messages with attachments arrive as multipart/form-data, and a forward() to a URL ending in json sends JSON with X-Mailgun-Signature headers; neither of those is checked.",
   },
 };
 

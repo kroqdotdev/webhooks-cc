@@ -427,6 +427,19 @@ fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
+/// An empty secret signs nothing anyone could not sign too (an HMAC with an
+/// empty key, an empty token, or PayPal's verification with no webhook ID),
+/// so it never verifies; the SDK refuses it outright.
+fn empty_secret() -> VerificationResult {
+    VerificationResult::Skipped(SignatureError {
+        code: "missing_secret",
+        received: None,
+        timestamp: None,
+        header: None,
+        message: Some("The endpoint's signing secret is empty".to_string()),
+    })
+}
+
 /// [`verify_signature`] with the clock given (milliseconds), which only
 /// HubSpot v3's age limit reads; the SDK's conformance vectors freeze it.
 #[allow(clippy::too_many_arguments)]
@@ -440,17 +453,8 @@ pub(crate) fn verify_signature_at(
     method: Option<&str>,
     now_ms: i64,
 ) -> VerificationResult {
-    // An empty secret signs nothing anyone could not sign too (an HMAC with
-    // an empty key, or an empty token), so it never verifies; the SDK
-    // refuses it outright.
     if secret.is_empty() {
-        return VerificationResult::Skipped(SignatureError {
-            code: "missing_secret",
-            received: None,
-            timestamp: None,
-            header: None,
-            message: Some("The endpoint's signing secret is empty".to_string()),
-        });
+        return empty_secret();
     }
     match provider {
         "stripe" => verify_stripe(secret, headers, body),
@@ -700,6 +704,9 @@ pub async fn verify_signature_async(
     request_url: Option<&str>,
     method: Option<&str>,
 ) -> VerificationResult {
+    if secret.is_empty() {
+        return empty_secret();
+    }
     match provider {
         "paypal" => verify_paypal(secret, headers, body).await,
         _ => verify_signature(
@@ -1375,8 +1382,8 @@ fn verify_vercel(
 }
 
 /// GitLab: a secret token is sent as it is in `x-gitlab-token` and compared in
-/// constant time (no HMAC). A signing token (GitLab 19.0 and later, a
-/// `whsec_` secret) signs with Standard Webhooks headers instead, so the
+/// constant time (no HMAC). A signing token (GitLab 19.0 and later,
+/// generally available in 19.1; a `whsec_` secret) signs with Standard Webhooks headers instead, so the
 /// secret picks the scheme; with one, a missing `webhook-signature` is a
 /// missing signature even when `x-gitlab-token` is sent.
 fn verify_gitlab(
@@ -1611,7 +1618,9 @@ fn standard_signatures_of<'a>(header: &'a str, version: &str) -> Vec<&'a str> {
     header
         .split_whitespace()
         .filter_map(|entry| {
-            let (entry_version, signature) = entry.split_once(',')?;
+            // Repeated headers folded with ", " leave a trailing comma on
+            // every entry but the last.
+            let (entry_version, signature) = entry.trim_end_matches(',').split_once(',')?;
             (entry_version == version && !signature.is_empty()).then_some(signature)
         })
         .collect()
@@ -2326,8 +2335,11 @@ fn mailgun_json_check(secret: &[u8], fields: &serde_json::Value, field: &str) ->
 /// `token` and `signature` fields travel in the body. A JSON body (event
 /// webhooks) carries them in `signature`, and one for a subaccount also in
 /// `parent-signature`, made with the parent account's key; either verifying
-/// is enough. A body that is not JSON is read as a form (Routes forward and
-/// store posts), with the three as top-level fields. Bodies missing the
+/// is enough. A body that is not JSON is read as a urlencoded form (Routes
+/// forward and store posts of messages without attachments), with the three
+/// as top-level fields; multipart Routes posts (messages with attachments)
+/// and JSON forwards with `X-Mailgun-Signature` headers are not checked.
+/// Bodies missing the
 /// fields are `Skipped` (this function never panics on bad input).
 fn verify_mailgun(
     secret: &[u8],

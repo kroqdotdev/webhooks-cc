@@ -57,6 +57,8 @@ def test_stripe_thin_event_is_signed() -> None:
     assert body["type"] == "v1.billing.meter.error_report_triggered"
     assert re.fullmatch(r"\d{4}-\d\d-\d\dT.*Z", body["created"])
     assert body["related_object"]["type"] == "billing.meter"
+    related = body["related_object"]
+    assert related["url"] == f"/v1/billing/meters/{related['id']}"
     assert body["reason"] is None and body["context"] is None
     assert verify_stripe_signature(built.body, built.headers["stripe-signature"], SECRET)
 
@@ -99,7 +101,20 @@ def test_paddle_transaction_completed_puts_its_amounts_under_details_totals() ->
     assert data["items"][0]["quantity"] == 1
     totals = data["details"]["totals"]
     assert sorted(totals) == sorted(
-        ["currency_code", "earnings", "fee", "grand_total", "subtotal", "tax", "total"]
+        [
+            "balance",
+            "credit",
+            "credit_to_balance",
+            "currency_code",
+            "discount",
+            "earnings",
+            "fee",
+            "grand_total",
+            "grand_total_tax",
+            "subtotal",
+            "tax",
+            "total",
+        ]
     )
     assert all(value.isdigit() for key, value in totals.items() if key != "currency_code")
 

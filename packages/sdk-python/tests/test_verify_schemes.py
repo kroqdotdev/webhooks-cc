@@ -243,6 +243,32 @@ def test_v2a_needs_the_endpoint_id_and_the_keyword_wins_over_the_suffix() -> Non
     )
 
 
+def test_verify_signature_takes_endpoint_id_and_empty_means_the_suffix() -> None:
+    def check(secret: str, endpoint_id: str | None) -> bool:
+        return verify_signature(
+            "standard-webhooks",
+            body=SPEC["body"],
+            headers=_spec_headers(SPEC["v2a"]),
+            secret=secret,
+            endpoint_id=endpoint_id,
+        )
+
+    assert check(SPEC["public_key"], SPEC["endpoint_id"])
+    assert check(f"{SPEC['public_key']}:ep_other", SPEC["endpoint_id"])
+    assert not check(PUBLIC_WITH_ENDPOINT, "ep_other")
+    assert check(PUBLIC_WITH_ENDPOINT, "")
+    assert not check(SPEC["public_key"], "")
+    assert verify_standard_webhook_signature(
+        SPEC["body"], _spec_headers(SPEC["v2a"]), PUBLIC_WITH_ENDPOINT, endpoint_id=""
+    )
+
+
+def test_reads_entries_of_folded_headers_ending_in_a_comma() -> None:
+    assert verify_standard_webhook_signature(
+        SPEC["body"], _spec_headers(f"{SPEC['v2a']}, v1a,AAAA"), PUBLIC_WITH_ENDPOINT
+    )
+
+
 def test_asymmetric_refuses_a_changed_body() -> None:
     assert not verify_standard_webhook_signature(
         f"{SPEC['body']} ", _spec_headers(SPEC["v2a"]), PUBLIC_WITH_ENDPOINT
@@ -353,6 +379,20 @@ def test_adyen_refuses_another_protocol_and_a_missing_signature() -> None:
 )
 def test_adyen_reads_the_headers_from_a_request(headers: dict[str, str], expected: bool) -> None:
     assert verify_signature("adyen", body=ADYEN_BODY, headers=headers, secret=ADYEN_KEY) is expected
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b'\xef\xbb\xbf{"live":"false","notificationItems":[]}',
+        b'{"live":"\xff","notificationItems":[]}',
+    ],
+    ids=["bom", "invalid-utf8"],
+)
+def test_adyen_reads_a_body_that_is_not_strict_utf8_json_by_the_header(body: bytes) -> None:
+    # A BOM or bad bytes make it no JSON, as in the receiver and the other SDKs.
+    signature = _hmac("sha256", bytes.fromhex(ADYEN_KEY), body, "base64")
+    assert verify_adyen_signature(body, ADYEN_KEY, signature)
 
 
 def test_adyen_checks_a_standard_notification_by_its_items_not_the_header() -> None:
