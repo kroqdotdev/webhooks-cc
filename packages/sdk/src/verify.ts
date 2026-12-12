@@ -1175,18 +1175,28 @@ export async function verifyDocuSignSignature(
   return valid;
 }
 
-/** Every `x-docusign-signature-<n>` header (n from 1 to 100) a request carries. */
+/**
+ * Every `x-docusign-signature-<n>` value (n from 1 to 100) a request carries.
+ * A header sent more than once may arrive folded as "a, b", and each of its
+ * values counts: base64 has no commas.
+ */
 function docuSignSignatureHeaders(headers: HeadersInput): string[] {
   const values: string[] = [];
+  const add = (item: string) => {
+    for (const piece of item.split(",")) {
+      const trimmed = piece.trim();
+      if (trimmed.length > 0) values.push(trimmed);
+    }
+  };
   for (const [name, value] of headerEntries(headers)) {
     const match = /^x-docusign-signature-(\d{1,3})$/i.exec(name);
     if (!match) continue;
     const index = Number(match[1]);
     if (index < 1 || index > 100) continue;
     if (Array.isArray(value)) {
-      for (const item of value) if (typeof item === "string") values.push(item);
+      for (const item of value) if (typeof item === "string") add(item);
     } else if (typeof value === "string") {
-      values.push(value);
+      add(value);
     }
   }
   return values;

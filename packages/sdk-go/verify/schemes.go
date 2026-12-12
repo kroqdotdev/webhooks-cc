@@ -235,29 +235,37 @@ func docuSignIndex(name string) bool {
 }
 
 // docuSignSignatures returns every X-DocuSign-Signature-<n> value (n from 1
-// to 100) a request carries. A Headers other than http.Header and Map is
-// asked for each name in turn.
+// to 100) a request carries. A header sent more than once may arrive folded
+// as "a, b", and each of its values counts: base64 has no commas. A Headers
+// other than http.Header and Map is asked for each name in turn.
 func docuSignSignatures(headers Headers) []string {
 	var values []string
+	add := func(value string) {
+		for _, piece := range strings.Split(value, ",") {
+			if trimmed := jsTrim(piece); trimmed != "" {
+				values = append(values, trimmed)
+			}
+		}
+	}
 	switch h := headers.(type) {
 	case nil:
 	case http.Header:
 		for name, list := range h {
 			if docuSignIndex(name) {
-				values = append(values, list...)
+				for _, value := range list {
+					add(value)
+				}
 			}
 		}
 	case Map:
 		for name, value := range h {
 			if docuSignIndex(name) {
-				values = append(values, value)
+				add(value)
 			}
 		}
 	default:
 		for n := 1; n <= 100; n++ {
-			if value := h.Get("x-docusign-signature-" + strconv.Itoa(n)); value != "" {
-				values = append(values, value)
-			}
+			add(h.Get("x-docusign-signature-" + strconv.Itoa(n)))
 		}
 	}
 	return values

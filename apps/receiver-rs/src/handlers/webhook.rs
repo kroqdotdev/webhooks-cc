@@ -934,7 +934,20 @@ async fn handle_webhook_inner(
                                         Ok(result) => result,
                                         Err(e) => {
                                             tracing::error!(request_id, error = %e, "signature verification task failed");
-                                            return;
+                                            // Still record a result, so the row never
+                                            // reads as waiting for one.
+                                            crate::verification::VerificationResult::Invalid(
+                                                crate::verification::SignatureError {
+                                                    code: "internal_error",
+                                                    received: None,
+                                                    timestamp: None,
+                                                    header: None,
+                                                    message: Some(
+                                                        "Signature verification failed on the server."
+                                                            .to_string(),
+                                                    ),
+                                                },
+                                            )
                                         }
                                     }
                                 };

@@ -2838,7 +2838,8 @@ fn adyen_header_hmac_covers_the_raw_body() {
     ));
     // A body that is not a JSON object is no header-signed webhook, whatever
     // the header says: not JSON, not strict UTF-8, a BOM, an array, or one
-    // item's colon-joined fields, which that item's hmacSignature signs.
+    // item's colon-joined fields, which that item's hmacSignature signs. A
+    // signature was sent and does not verify, so it is a mismatch.
     for other in [
         &b"\xffbalance platform\x00"[..],
         &b"{\"live\":\"\xff\"}"[..],
@@ -2852,7 +2853,10 @@ fn adyen_header_hmac_covers_the_raw_body() {
             &headers(&[("hmacsignature", &sig)]),
             other,
         ) {
-            VerificationResult::Skipped(err) => assert_eq!(err.code, "unsupported"),
+            VerificationResult::Invalid(err) => {
+                assert_eq!(err.code, "mismatch");
+                assert_eq!(err.header.as_deref(), Some("hmacsignature"));
+            }
             result => panic!("{result:?}"),
         }
     }

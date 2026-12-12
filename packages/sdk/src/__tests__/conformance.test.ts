@@ -909,6 +909,20 @@ function buildSchemeCases(): VerifyVector[] {
     `${repeat(badV1a, 8)} ${v1a}`,
     false
   );
+  // An asymmetric entry with no signature takes no slot; one whose signature
+  // is not valid base64 takes one, as a wrong signature does.
+  standard(
+    "standard-webhooks, at most 8 asymmetric signatures: empty v1a entries take no slot",
+    asym.publicKey,
+    `${repeat("v1a,", 8)} ${v1a}`,
+    true
+  );
+  standard(
+    "standard-webhooks, at most 8 asymmetric signatures: v1a entries that are not base64 take a slot",
+    asym.publicKey,
+    `${repeat("v1a,!!!!", 8)} ${v1a}`,
+    false
+  );
   standard(
     "standard-webhooks, at most 8 asymmetric signatures: v2a entries count with an endpoint ID",
     withEndpoint,
@@ -956,6 +970,11 @@ function buildSchemeCases(): VerifyVector[] {
   docusign(
     "docusign, X-DocuSign-Signature-100 is read",
     { "x-docusign-signature-100": docusignGood },
+    true
+  );
+  docusign(
+    'docusign, a repeated header folded as "a, b" counts each value',
+    { "x-docusign-signature-1": `${docusignOther}, ${docusignGood}` },
     true
   );
   docusign(

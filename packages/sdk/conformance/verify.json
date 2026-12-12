@@ -2424,6 +2424,36 @@
       "url": "https://example.com/webhooks/acme?source=conformance",
       "method": "POST",
       "now": 1767225660000,
+      "name": "standard-webhooks, at most 8 asymmetric signatures: empty v1a entries take no slot",
+      "provider": "standard-webhooks",
+      "secret": "whpk_uWKK13PfwqyOgrqT0OrWKcS2uVD7e89+oUKnkoPjx7w=",
+      "body": "{\"type\":\"contact.created\",\"timestamp\":\"2022-11-03T20:26:10.344522Z\",\"data\":{\"id\":\"1f81eb52-5198-4599-803e-771906343485\"}}",
+      "headers": {
+        "webhook-id": "msg_2KWPBgLlAfxdpx2AI54pPJ85f4W",
+        "webhook-timestamp": "1674087231",
+        "webhook-signature": "v1a, v1a, v1a, v1a, v1a, v1a, v1a, v1a, v1a,O+qY05cGx/g9tENPI6IHE6bkGObQaynAHp06mlB8I9lLEzakV85aAZDDppMtpr4qVvpACO4Qclg66Cc4gbJYCw=="
+      },
+      "expected": true
+    },
+    {
+      "url": "https://example.com/webhooks/acme?source=conformance",
+      "method": "POST",
+      "now": 1767225660000,
+      "name": "standard-webhooks, at most 8 asymmetric signatures: v1a entries that are not base64 take a slot",
+      "provider": "standard-webhooks",
+      "secret": "whpk_uWKK13PfwqyOgrqT0OrWKcS2uVD7e89+oUKnkoPjx7w=",
+      "body": "{\"type\":\"contact.created\",\"timestamp\":\"2022-11-03T20:26:10.344522Z\",\"data\":{\"id\":\"1f81eb52-5198-4599-803e-771906343485\"}}",
+      "headers": {
+        "webhook-id": "msg_2KWPBgLlAfxdpx2AI54pPJ85f4W",
+        "webhook-timestamp": "1674087231",
+        "webhook-signature": "v1a,!!!! v1a,!!!! v1a,!!!! v1a,!!!! v1a,!!!! v1a,!!!! v1a,!!!! v1a,!!!! v1a,O+qY05cGx/g9tENPI6IHE6bkGObQaynAHp06mlB8I9lLEzakV85aAZDDppMtpr4qVvpACO4Qclg66Cc4gbJYCw=="
+      },
+      "expected": false
+    },
+    {
+      "url": "https://example.com/webhooks/acme?source=conformance",
+      "method": "POST",
+      "now": 1767225660000,
       "name": "standard-webhooks, at most 8 asymmetric signatures: v2a entries count with an endpoint ID",
       "provider": "standard-webhooks",
       "secret": "whpk_uWKK13PfwqyOgrqT0OrWKcS2uVD7e89+oUKnkoPjx7w=:ep_2fVZdC8Kx9TR4ZoCqHWt3NnLgRb",
@@ -2504,6 +2534,19 @@
       "body": "{\"id\":\"evt_conformance_1\",\"type\":\"order.paid\",\"data\":{\"amount\":2000,\"currency\":\"eur\",\"note\":\"café ✓\"}}",
       "headers": {
         "x-docusign-signature-100": "kpxbJdmJaim4lIhzIoUlINk2rkf8vORav6hq+WLhCzg="
+      },
+      "expected": true
+    },
+    {
+      "url": "https://example.com/webhooks/acme?source=conformance",
+      "method": "POST",
+      "now": 1767225660000,
+      "name": "docusign, a repeated header folded as \"a, b\" counts each value",
+      "provider": "docusign",
+      "secret": "conformance_docusign_secret",
+      "body": "{\"id\":\"evt_conformance_1\",\"type\":\"order.paid\",\"data\":{\"amount\":2000,\"currency\":\"eur\",\"note\":\"café ✓\"}}",
+      "headers": {
+        "x-docusign-signature-1": "d/lmkC3pJ2UVmF4pLf4dhUhesPsDZQgGCau9us87Ts0=, kpxbJdmJaim4lIhzIoUlINk2rkf8vORav6hq+WLhCzg="
       },
       "expected": true
     },
