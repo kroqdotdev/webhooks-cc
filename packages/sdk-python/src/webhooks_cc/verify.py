@@ -749,7 +749,11 @@ _DOCUSIGN_SIGNATURE_HEADER = re.compile(r"x-docusign-signature-([0-9]{1,3})", re
 
 
 def _docusign_signature_headers(headers: HeadersInput) -> list[str]:
-    """Every ``x-docusign-signature-<n>`` header (n from 1 to 100) a request carries."""
+    """Every ``x-docusign-signature-<n>`` value (n from 1 to 100) a request carries.
+
+    A header sent more than once may arrive folded as ``"a, b"``, and each of
+    its values counts: base64 has no commas.
+    """
     values: list[str] = []
     for key, value in _header_entries(headers):
         name = _header_text(key)
@@ -758,8 +762,12 @@ def _docusign_signature_headers(headers: HeadersInput) -> list[str]:
             continue
         for item in value if isinstance(value, (list, tuple)) else (value,):
             text = _header_text(item)
-            if text is not None:
-                values.append(text)
+            if text is None:
+                continue
+            for piece in text.split(","):
+                trimmed = js_trim(piece)
+                if trimmed:
+                    values.append(trimmed)
     return values
 
 

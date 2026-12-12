@@ -2230,17 +2230,12 @@ fn verify_adyen(
         };
         // Adyen's header-signed webhooks are always JSON objects. Anything
         // else (one item's colon-joined fields, say, which its own
-        // hmacSignature signs) is not such a webhook.
+        // hmacSignature signs) is not such a webhook, so the signature that
+        // came with it does not verify.
         if !parsed.as_ref().is_some_and(serde_json::Value::is_object) {
-            return VerificationResult::Skipped(SignatureError {
-                code: "unsupported",
-                received: None,
-                timestamp: None,
-                header: Some(header_name.to_string()),
-                message: Some(
-                    "Adyen signs the body in hmacsignature only for a JSON object".to_string(),
-                ),
-            });
+            let mut err = SignatureError::mismatch(sig_header.trim());
+            err.header = Some(header_name.to_string());
+            return VerificationResult::Invalid(err);
         }
         if let Some(protocol) = get_header(headers, "protocol")
             && !protocol.trim().eq_ignore_ascii_case("HmacSHA256")
