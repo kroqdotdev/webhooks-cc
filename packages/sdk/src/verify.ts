@@ -1575,7 +1575,9 @@ function asymmetricStandardSignatures(
   const out: Array<{ version: "v1a" | "v2a"; signature: string }> = [];
   for (const raw of signatureHeader.split(/\s+/)) {
     if (out.length === MAX_ASYMMETRIC_SIGNATURES) break;
-    const entry = raw.replace(/,+$/, "");
+    let end = raw.length;
+    while (end > 0 && raw.charCodeAt(end - 1) === 44 /* , */) end--;
+    const entry = raw.slice(0, end);
     const comma = entry.indexOf(",");
     if (comma === -1 || entry.length === comma + 1) continue;
     const version = entry.slice(0, comma);

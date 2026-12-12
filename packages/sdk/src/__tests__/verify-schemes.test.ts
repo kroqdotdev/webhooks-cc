@@ -521,7 +521,7 @@ describe("HubSpot v1 and v2", () => {
 
   it("prefers v3 when the request carries it", async () => {
     const now = 1767225600000;
-    const v3 = hmac("sha256", secret, `POST${url.replace("%2F", "/")}${body}${now}`, "base64");
+    const v3 = hmac("sha256", secret, `POST${url.split("%2F").join("/")}${body}${now}`, "base64");
     expect(
       await verifyHubSpotSignature("POST", url, body, v3, String(now), secret, undefined, now)
     ).toBe(true);
