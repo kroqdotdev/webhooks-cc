@@ -3181,7 +3181,7 @@ export function registerTools(
       const result = await verifySignature(
         request,
         verificationOptions.provider === "hubspot"
-          ? { ...verificationOptions, hubspotLegacy: true }
+          ? { ...verificationOptions, hubspotLegacy: "any" as const }
           : verificationOptions
       );
       return jsonContent({

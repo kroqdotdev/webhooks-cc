@@ -533,6 +533,8 @@ export async function verifyShopifySignature(
   return timingSafeEqual(signatureHeader.trim(), expected);
 }
 
+const HUBSPOT_LEGACY_MODES: readonly string[] = ["v1", "v2", "any"];
+
 /** Options for `verifyTwilioSignature()`. */
 export interface TwilioSignatureOptions {
   /**
@@ -947,7 +949,7 @@ export async function verifyHubSpotSignature(
  * once its v3 headers are removed: prefer v3 whenever a request has it. The
  * body may be text or its bytes. Any other version fails. HubSpot sends v1 on
  * webhook subscription deliveries (beside v3) and v2 on workflow and CRM card
- * requests; `verifySignature` reads them only with `hubspotLegacy: true`.
+ * requests; `verifySignature` reads them only with `hubspotLegacy`.
  */
 export async function verifyHubSpotLegacySignature(
   method: string,
@@ -2244,32 +2246,42 @@ export async function verifySignature(
     const legacy = getHeader(request.headers, "x-hubspot-signature");
     const version = getHeader(request.headers, "x-hubspot-signature-version");
     // v1 and v2 have no timestamp, so they are read only when the caller
-    // asks: otherwise removing v3 from a captured request would replay it.
-    const useLegacy = options.hubspotLegacy === true && v3 === undefined && legacy !== undefined;
+    // asks, and only the version asked for: otherwise removing v3 from a
+    // captured request would replay it, and a v1 signature, which covers the
+    // body alone, would pass on an endpoint that expects v2.
+    const mode = options.hubspotLegacy;
+    if (mode !== undefined && !HUBSPOT_LEGACY_MODES.includes(mode)) {
+      throw new Error('verifySignature: hubspotLegacy must be "v1", "v2" or "any"');
+    }
+    const useLegacy = mode !== undefined && v3 === undefined && legacy !== undefined;
+    const legacyVersion = (version ?? "").trim().toLowerCase() || "v1";
+    const refused = useLegacy && mode !== "any" && legacyVersion !== mode;
     // v1 signs the body alone; v3 and v2 sign the URL too.
-    const v1 = useLegacy && ["", "v1"].includes((version ?? "").trim().toLowerCase());
-    if (!v1 && !options.url) {
+    const v1 = useLegacy && !refused && legacyVersion === "v1";
+    if (!refused && !v1 && !options.url) {
       throw new Error('verifySignature for provider "hubspot" requires options.url');
     }
-    valid = !useLegacy
-      ? await verifyHubSpotSignature(
-          options.method ?? "POST",
-          options.url ?? "",
-          rawBodyOf(request),
-          v3,
-          getHeader(request.headers, "x-hubspot-request-timestamp"),
-          options.secret,
-          undefined,
-          options.now
-        )
-      : await verifyHubSpotLegacySignature(
-          options.method ?? "POST",
-          options.url ?? "",
-          rawBodyOf(request),
-          legacy,
-          version,
-          options.secret
-        );
+    valid = refused
+      ? false
+      : !useLegacy
+        ? await verifyHubSpotSignature(
+            options.method ?? "POST",
+            options.url ?? "",
+            rawBodyOf(request),
+            v3,
+            getHeader(request.headers, "x-hubspot-request-timestamp"),
+            options.secret,
+            undefined,
+            options.now
+          )
+        : await verifyHubSpotLegacySignature(
+            options.method ?? "POST",
+            options.url ?? "",
+            rawBodyOf(request),
+            legacy,
+            version,
+            options.secret
+          );
   }
 
   if (options.provider === "mailgun") {

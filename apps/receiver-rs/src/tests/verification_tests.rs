@@ -691,7 +691,7 @@ fn matches_the_sdk_verify_vectors() {
                 vector["url"].as_str(),
                 vector["method"].as_str(),
                 vector["now"].as_i64().unwrap(),
-                vector["hubspotLegacy"].as_bool().unwrap_or(false),
+                vector["hubspotLegacy"].as_str(),
             ),
             "discord" => verify_signature_at(
                 provider,
@@ -2688,6 +2688,13 @@ fn gitlab_picks_the_scheme_from_the_secret() {
         ),
         VerificationResult::Valid
     ));
+}
+
+#[test]
+fn js_trim_trims_as_javascript_does() {
+    assert_eq!("\u{FEFF} \t\u{3000}v1\u{2028}\n".js_trim(), "v1");
+    // U+0085 is white space to Rust but not to JavaScript.
+    assert_eq!("\u{0085}v1\u{0085}".js_trim(), "\u{0085}v1\u{0085}");
 }
 
 #[test]

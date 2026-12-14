@@ -12,7 +12,7 @@ import base64
 import hashlib
 import hmac
 import json
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlencode
 
 import pytest
@@ -461,7 +461,7 @@ def test_hubspot_reads_the_version_header_and_needs_no_url_for_v1() -> None:
             headers=headers,
             secret=HUBSPOT_SECRET,
             url=url,
-            hubspot_legacy=True,
+            hubspot_legacy="any",
         )
 
     assert check({"X-HubSpot-Signature": HUBSPOT_V1}, None)
@@ -481,7 +481,7 @@ def test_hubspot_reads_v1_and_v2_only_when_legacy_signatures_are_allowed() -> No
     ):
         common = {"body": HUBSPOT_BODY, "headers": headers, "secret": HUBSPOT_SECRET}
         assert not verify_signature("hubspot", url=HUBSPOT_URL, **common)
-        assert verify_signature("hubspot", url=HUBSPOT_URL, hubspot_legacy=True, **common)
+        assert verify_signature("hubspot", url=HUBSPOT_URL, hubspot_legacy="any", **common)
     with pytest.raises(ValueError, match="requires url"):
         verify_signature(
             "hubspot",
@@ -489,6 +489,32 @@ def test_hubspot_reads_v1_and_v2_only_when_legacy_signatures_are_allowed() -> No
             headers={"x-hubspot-signature": HUBSPOT_V1},
             secret=HUBSPOT_SECRET,
         )
+
+
+def test_hubspot_reads_only_the_legacy_version_asked_for() -> None:
+    # v1 covers the body alone: a v1 request captured from another of the
+    # app's endpoints must not pass where v2 is expected.
+    v1 = {"x-hubspot-signature": HUBSPOT_V1}
+    v2 = {"x-hubspot-signature": HUBSPOT_V2, "x-hubspot-signature-version": "v2"}
+
+    def check(headers: dict[str, str], mode: Literal["v1", "v2"], url: str | None) -> bool:
+        return verify_signature(
+            "hubspot",
+            body=HUBSPOT_BODY,
+            headers=headers,
+            secret=HUBSPOT_SECRET,
+            url=url,
+            hubspot_legacy=mode,
+        )
+
+    assert check(v2, "v2", HUBSPOT_URL)
+    assert not check(v1, "v2", HUBSPOT_URL)
+    assert check(v1, "v1", HUBSPOT_URL)
+    assert not check(v2, "v1", HUBSPOT_URL)
+    # A refused version is answered without the URL it would not use.
+    assert not check(v1, "v2", None)
+    with pytest.raises(ValueError, match="hubspot_legacy"):
+        check(v1, True, HUBSPOT_URL)  # type: ignore[arg-type]
 
 
 def test_hubspot_prefers_v3_when_the_request_carries_it() -> None:
@@ -513,7 +539,7 @@ def test_hubspot_prefers_v3_when_the_request_carries_it() -> None:
         secret=HUBSPOT_SECRET,
         url=HUBSPOT_URL,
         now=now,
-        hubspot_legacy=True,
+        hubspot_legacy="any",
     )
 
 

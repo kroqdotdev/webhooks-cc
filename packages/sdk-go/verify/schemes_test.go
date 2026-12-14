@@ -137,7 +137,7 @@ func TestHubSpotNeedsTheURLOnlyWhenItIsSigned(t *testing.T) {
 	body := []byte(`[{"eventId":1}]`)
 	sum := sha256.Sum256(append([]byte("secret"), body...))
 	v1 := Map{"x-hubspot-signature": sigutil.Hex(sum[:])}
-	legacy := Options{Secret: "secret", HubSpotLegacy: true}
+	legacy := Options{Secret: "secret", HubSpotLegacy: "any"}
 	if valid, err := Signature("hubspot", body, v1, legacy); err != nil || !valid {
 		t.Errorf("v1 without a URL: valid = %v, %v", valid, err)
 	}
@@ -150,7 +150,7 @@ func TestHubSpotNeedsTheURLOnlyWhenItIsSigned(t *testing.T) {
 	}
 	// v3 takes precedence whenever it is sent.
 	v1["x-hubspot-signature-v3"] = "forged"
-	if valid, err := Signature("hubspot", body, v1, Options{Secret: "secret", URL: "https://example.com/", HubSpotLegacy: true}); err != nil || valid {
+	if valid, err := Signature("hubspot", body, v1, Options{Secret: "secret", URL: "https://example.com/", HubSpotLegacy: "any"}); err != nil || valid {
 		t.Errorf("with a bad v3 beside a good v1: valid = %v, %v", valid, err)
 	}
 }
@@ -169,12 +169,44 @@ func TestHubSpotReadsV1AndV2OnlyWhenAsked(t *testing.T) {
 		if valid, err := Signature("hubspot", body, headers, Options{Secret: "secret", URL: url}); err != nil || valid {
 			t.Errorf("%v by default: valid = %v, %v", headers, valid, err)
 		}
-		if valid, err := Signature("hubspot", body, headers, Options{Secret: "secret", URL: url, HubSpotLegacy: true}); err != nil || !valid {
+		if valid, err := Signature("hubspot", body, headers, Options{Secret: "secret", URL: url, HubSpotLegacy: "any"}); err != nil || !valid {
 			t.Errorf("%v with HubSpotLegacy: valid = %v, %v", headers, valid, err)
 		}
 	}
 	if _, err := Signature("hubspot", body, Map{"x-hubspot-signature": sigutil.Hex(v1[:])}, Options{Secret: "secret"}); err == nil {
 		t.Error("v1 without HubSpotLegacy or a URL did not ask for the URL")
+	}
+}
+
+func TestHubSpotReadsOnlyTheLegacyVersionAskedFor(t *testing.T) {
+	// v1 covers the body alone: a v1 request captured from another of the
+	// app's endpoints must not pass where v2 is expected.
+	body := []byte(`[{"eventId":1}]`)
+	url := "https://example.com/hubspot"
+	sum1 := sha256.Sum256(append([]byte("secret"), body...))
+	sum2 := sha256.Sum256(append([]byte("secretPOST"+url), body...))
+	v1 := Map{"x-hubspot-signature": sigutil.Hex(sum1[:])}
+	v2 := Map{"x-hubspot-signature": sigutil.Hex(sum2[:]), "x-hubspot-signature-version": "v2"}
+	for _, c := range []struct {
+		headers Map
+		mode    string
+		url     string
+		want    bool
+	}{
+		{v2, "v2", url, true},
+		{v1, "v2", url, false},
+		{v1, "v1", url, true},
+		{v2, "v1", url, false},
+		// A refused version is answered without the URL it would not use.
+		{v1, "v2", "", false},
+	} {
+		valid, err := Signature("hubspot", body, c.headers, Options{Secret: "secret", URL: c.url, HubSpotLegacy: c.mode})
+		if err != nil || valid != c.want {
+			t.Errorf("%v with %q: valid = %v, %v; want %v", c.headers, c.mode, valid, err, c.want)
+		}
+	}
+	if _, err := Signature("hubspot", body, v1, Options{Secret: "secret", URL: url, HubSpotLegacy: "true"}); err == nil {
+		t.Error("an unknown HubSpotLegacy value did not fail")
 	}
 }
 

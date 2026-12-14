@@ -653,11 +653,12 @@ to check a stored request or a test vector against a fixed clock:
 `verifySignature(request, { provider: "hubspot", secret, url, method: "POST", now: receivedAt })`.
 An unknown provider throws an error naming the supported ones rather than answering invalid.
 
-With `hubspotLegacy: true`, HubSpot requests without `x-hubspot-signature-v3` are checked against the
-older `x-hubspot-signature` (v1 or v2, as `x-hubspot-signature-version` says). It is off by default,
-because a request that carried both could be replayed with its v3 headers removed; turn it on for
-workflow actions and CRM cards, which HubSpot signs with v2 alone. `verifyHubSpotLegacySignature()`
-checks those directly.
+With `hubspotLegacy` (`"v2"`, `"v1"` or `"any"`), HubSpot requests without `x-hubspot-signature-v3`
+are checked against the older `x-hubspot-signature` when it is the version named. It is off by
+default, because a request that carried both could be replayed with its v3 headers removed. Pass
+`"v2"` for workflow actions and CRM cards, which HubSpot signs with v2 alone, rather than `"any"`:
+v1 covers the body alone, so a v1 request captured from another endpoint would pass.
+`verifyHubSpotLegacySignature()` checks those directly.
 
 Mailgun is the exception with no signature header: it embeds `signature.{timestamp,token,signature}` in the request body, so `verifyMailgunSignature` reads the body directly and never throws on malformed input. Routes that forward or store a message post the same fields as a form, which it reads too when the form is `application/x-www-form-urlencoded` (messages without attachments; multipart Routes posts with attachments and JSON forwards to a URL ending in `json` are not checked), and an event on a subaccount verifies through either `signature` or `parent-signature`.
 
@@ -667,8 +668,8 @@ the secret:
 - Twilio: form posts are signed over the URL and the sorted fields, JSON posts over the URL with its
   `bodySHA256` parameter (the body's hash is checked too). With a SharedKey, the
   `x-twilio-webhooks-signature-settings` header names `HMAC_SHA1` or `HMAC_SHA256`; pass the
-  SharedKey's secret. The URL is tried as given, without its port, and with the default port added,
-  and a field repeated with the same value is signed once, as Twilio's own SDK does both.
+  SharedKey's secret. The URL is tried as given, without its port, and with the default port added
+  when it has none, and a field repeated with the same value is signed once, as Twilio's own SDK does both.
 - GitLab: a `whsec_` secret is a signing token, checked as Standard Webhooks (`webhook-signature`);
   any other secret is compared with `x-gitlab-token`.
 - Standard Webhooks: a `whsec_` secret checks `v1` (HMAC) signatures; a `whpk_` public key checks

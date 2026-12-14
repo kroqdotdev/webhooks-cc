@@ -1,7 +1,7 @@
 {
   "version": 1,
   "generatedBy": "packages/sdk/src/__tests__/conformance.test.ts",
-  "description": "Signature checks a port must agree with. Verify body and headers for the provider with secret (the webhook id for PayPal), publicKey (Discord), url and method, and a clock frozen at now (milliseconds); for PayPal, the certificate URL serves certificate. The result must equal expected. Header names match in any case. Only HubSpot v3 limits the signature's age; HubSpot v1 and v2 are read only when hubspotLegacy is true (and no v3 is sent). Not verifiable: sendgrid (no signatures), plaid (needs Plaid's API).",
+  "description": "Signature checks a port must agree with. Verify body and headers for the provider with secret (the webhook id for PayPal), publicKey (Discord), url and method, and a clock frozen at now (milliseconds); for PayPal, the certificate URL serves certificate. The result must equal expected. Header names match in any case. Only HubSpot v3 limits the signature's age; HubSpot v1 and v2 are read only when no v3 is sent and hubspotLegacy names that version or any. Not verifiable: sendgrid (no signatures), plaid (needs Plaid's API).",
   "vectors": [
     {
       "name": "stripe",
@@ -2100,6 +2100,19 @@
       "expected": false
     },
     {
+      "url": "https://example.com/webhooks/acme??bodySHA256=78d1aebff7a7c4faa002c1fc86645319f7d41cea1d83dfa693d4fc3c149c7d0b",
+      "method": "POST",
+      "now": 1767225660000,
+      "name": "twilio, a query that starts with another question mark still names bodySHA256",
+      "provider": "twilio",
+      "secret": "conformance_twilio_secret",
+      "body": "{\"event\":\"message.sent\",\"note\":\"café ✓\"}",
+      "headers": {
+        "x-twilio-signature": "efDEVvUeauiS/QjpQeXiIStjhYo="
+      },
+      "expected": true
+    },
+    {
       "url": "https://example.com/webhooks/acme?bodySHA256=78D1AEBFF7A7C4FAA002C1FC86645319F7D41CEA1D83DFA693D4FC3C149C7D0B",
       "method": "POST",
       "now": 1767225660000,
@@ -2459,6 +2472,21 @@
       "url": "https://example.com/webhooks/acme?source=conformance",
       "method": "POST",
       "now": 1767225660000,
+      "name": "standard-webhooks, a lone entry is trimmed as JavaScript trims, byte order mark included",
+      "provider": "standard-webhooks",
+      "secret": "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw",
+      "body": "{\"type\":\"contact.created\",\"timestamp\":\"2022-11-03T20:26:10.344522Z\",\"data\":{\"id\":\"1f81eb52-5198-4599-803e-771906343485\"}}",
+      "headers": {
+        "webhook-id": "msg_2KWPBgLlAfxdpx2AI54pPJ85f4W",
+        "webhook-timestamp": "1674087231",
+        "webhook-signature": "v1, ﻿ARw42xaAApl/nxRo+iPGYwSaMQaOwMo2eyH5JBRA+bQ=,junk"
+      },
+      "expected": true
+    },
+    {
+      "url": "https://example.com/webhooks/acme?source=conformance",
+      "method": "POST",
+      "now": 1767225660000,
       "name": "standard-webhooks, a whsec_ secret ignores v2a and v1a signatures",
       "provider": "standard-webhooks",
       "secret": "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw",
@@ -2780,11 +2808,84 @@
       "url": "https://example.com/webhooks/hub%3Aspot?next=%2Fdone",
       "method": "POST",
       "now": 1767225660000,
+      "name": "hubspot, v2 when v2 is the legacy version allowed",
+      "provider": "hubspot",
+      "secret": "conformance_hubspot_secret",
+      "body": "[{\"eventId\":1,\"subscriptionType\":\"contact.creation\",\"objectId\":101}]",
+      "hubspotLegacy": "v2",
+      "headers": {
+        "x-hubspot-signature": "a6574f556f70add1089decc084142d7c395d0589d69c67f0d996f65eb2925371",
+        "x-hubspot-signature-version": "v2"
+      },
+      "expected": true
+    },
+    {
+      "url": "https://example.com/webhooks/hub%3Aspot?next=%2Fdone",
+      "method": "POST",
+      "now": 1767225660000,
+      "name": "hubspot, v1 is refused where only v2 is allowed",
+      "provider": "hubspot",
+      "secret": "conformance_hubspot_secret",
+      "body": "[{\"eventId\":1,\"subscriptionType\":\"contact.creation\",\"objectId\":101}]",
+      "hubspotLegacy": "v2",
+      "headers": {
+        "x-hubspot-signature": "91f0a2dfe7d45d71e8fbf5da34b6f319bb6f807563708d8b51c929b65f9e688a",
+        "x-hubspot-signature-version": "v1"
+      },
+      "expected": false
+    },
+    {
+      "url": "https://example.com/webhooks/hub%3Aspot?next=%2Fdone",
+      "method": "POST",
+      "now": 1767225660000,
+      "name": "hubspot, v1 without a version header is refused where only v2 is allowed",
+      "provider": "hubspot",
+      "secret": "conformance_hubspot_secret",
+      "body": "[{\"eventId\":1,\"subscriptionType\":\"contact.creation\",\"objectId\":101}]",
+      "hubspotLegacy": "v2",
+      "headers": {
+        "x-hubspot-signature": "91f0a2dfe7d45d71e8fbf5da34b6f319bb6f807563708d8b51c929b65f9e688a"
+      },
+      "expected": false
+    },
+    {
+      "url": "https://example.com/webhooks/hub%3Aspot?next=%2Fdone",
+      "method": "POST",
+      "now": 1767225660000,
+      "name": "hubspot, v1 when v1 is the legacy version allowed",
+      "provider": "hubspot",
+      "secret": "conformance_hubspot_secret",
+      "body": "[{\"eventId\":1,\"subscriptionType\":\"contact.creation\",\"objectId\":101}]",
+      "hubspotLegacy": "v1",
+      "headers": {
+        "x-hubspot-signature": "91f0a2dfe7d45d71e8fbf5da34b6f319bb6f807563708d8b51c929b65f9e688a"
+      },
+      "expected": true
+    },
+    {
+      "url": "https://example.com/webhooks/hub%3Aspot?next=%2Fdone",
+      "method": "POST",
+      "now": 1767225660000,
+      "name": "hubspot, v2 is refused where only v1 is allowed",
+      "provider": "hubspot",
+      "secret": "conformance_hubspot_secret",
+      "body": "[{\"eventId\":1,\"subscriptionType\":\"contact.creation\",\"objectId\":101}]",
+      "hubspotLegacy": "v1",
+      "headers": {
+        "x-hubspot-signature": "a6574f556f70add1089decc084142d7c395d0589d69c67f0d996f65eb2925371",
+        "x-hubspot-signature-version": "v2"
+      },
+      "expected": false
+    },
+    {
+      "url": "https://example.com/webhooks/hub%3Aspot?next=%2Fdone",
+      "method": "POST",
+      "now": 1767225660000,
       "name": "hubspot, v1: the SHA-256 of the secret and body",
       "provider": "hubspot",
       "secret": "conformance_hubspot_secret",
       "body": "[{\"eventId\":1,\"subscriptionType\":\"contact.creation\",\"objectId\":101}]",
-      "hubspotLegacy": true,
+      "hubspotLegacy": "any",
       "headers": {
         "x-hubspot-signature": "91f0a2dfe7d45d71e8fbf5da34b6f319bb6f807563708d8b51c929b65f9e688a",
         "x-hubspot-signature-version": "v1"
@@ -2799,7 +2900,7 @@
       "provider": "hubspot",
       "secret": "conformance_hubspot_secret",
       "body": "[{\"eventId\":1,\"subscriptionType\":\"contact.creation\",\"objectId\":101}]",
-      "hubspotLegacy": true,
+      "hubspotLegacy": "any",
       "headers": {
         "x-hubspot-signature": "91F0A2DFE7D45D71E8FBF5DA34B6F319BB6F807563708D8B51C929B65F9E688A"
       },
@@ -2813,7 +2914,7 @@
       "provider": "hubspot",
       "secret": "conformance_hubspot_secret",
       "body": "[{\"eventId\":1,\"subscriptionType\":\"contact.creation\",\"objectId\":101}] ",
-      "hubspotLegacy": true,
+      "hubspotLegacy": "any",
       "headers": {
         "x-hubspot-signature": "91f0a2dfe7d45d71e8fbf5da34b6f319bb6f807563708d8b51c929b65f9e688a",
         "x-hubspot-signature-version": "v1"
@@ -2828,7 +2929,7 @@
       "provider": "hubspot",
       "secret": "conformance_hubspot_secret",
       "body": "[{\"eventId\":1,\"subscriptionType\":\"contact.creation\",\"objectId\":101}]",
-      "hubspotLegacy": true,
+      "hubspotLegacy": "any",
       "headers": {
         "x-hubspot-signature": "a6574f556f70add1089decc084142d7c395d0589d69c67f0d996f65eb2925371",
         "x-hubspot-signature-version": "V2"
@@ -2843,7 +2944,7 @@
       "provider": "hubspot",
       "secret": "conformance_hubspot_secret",
       "body": "[{\"eventId\":1,\"subscriptionType\":\"contact.creation\",\"objectId\":101}]",
-      "hubspotLegacy": true,
+      "hubspotLegacy": "any",
       "headers": {
         "x-hubspot-signature": "a6574f556f70add1089decc084142d7c395d0589d69c67f0d996f65eb2925371",
         "x-hubspot-signature-version": "v2"
@@ -2858,7 +2959,7 @@
       "provider": "hubspot",
       "secret": "conformance_hubspot_secret",
       "body": "[{\"eventId\":1,\"subscriptionType\":\"contact.creation\",\"objectId\":101}]",
-      "hubspotLegacy": true,
+      "hubspotLegacy": "any",
       "headers": {
         "x-hubspot-signature": "91f0a2dfe7d45d71e8fbf5da34b6f319bb6f807563708d8b51c929b65f9e688a",
         "x-hubspot-signature-version": "v9"

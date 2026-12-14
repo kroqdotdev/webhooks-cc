@@ -26,9 +26,9 @@ type verifyVector struct {
 	Body        string            `json:"body"`
 	Headers     map[string]string `json:"headers"`
 	Certificate string            `json:"certificate"`
-	// HubSpotLegacy: accept HubSpot v1 and v2 when no v3 is sent.
-	HubSpotLegacy bool `json:"hubspotLegacy"`
-	Expected      bool `json:"expected"`
+	// HubSpotLegacy: which older HubSpot signature to accept when no v3 is sent.
+	HubSpotLegacy string `json:"hubspotLegacy"`
+	Expected      bool   `json:"expected"`
 }
 
 type forwardingFile struct {

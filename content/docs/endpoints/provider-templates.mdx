@@ -204,7 +204,7 @@ Shopify signs app webhooks with the app's client secret. Webhooks made in the st
 
 **Signature:** HMAC-SHA1 over URL + sorted form params, base64-encoded in `x-twilio-signature` header. The templates sign this way, with the secret as the auth token.
 
-Verification also covers Twilio's other forms: JSON bodies, where the URL carries a `bodySHA256` parameter (the hex SHA-256 of the body) and the URL alone is signed, and webhooks signed with a SharedKey, whose algorithm (`HMAC_SHA1` or `HMAC_SHA256`) is named in `x-twilio-webhooks-signature-settings`. The URL is tried as given, without its port, and with the default port added. See [Twilio](/docs/sdk/signatures#twilio) in the signature reference.
+Verification also covers Twilio's other forms: JSON bodies, where the URL carries a `bodySHA256` parameter (the hex SHA-256 of the body) and the URL alone is signed, and webhooks signed with a SharedKey, whose algorithm (`HMAC_SHA1` or `HMAC_SHA256`) is named in `x-twilio-webhooks-signature-settings`. The URL is tried as given, without its port, and with the default port added when it has none. See [Twilio](/docs/sdk/signatures#twilio) in the signature reference.
 
 | Event                       | Description             |
 | --------------------------- | ----------------------- |
@@ -955,7 +955,7 @@ The contact template was called `contact.created` before; that name still works 
   [signature guide](/docs/guides/verify-webhook-signatures#step-by-step-verification)).
 </Callout>
 
-The templates also send HubSpot's v1 signature: `x-hubspot-signature`, the hex SHA-256 of the client secret followed by the body, with `x-hubspot-signature-version: v1`. The dashboard and receiver fall back to `x-hubspot-signature` (v1, or v2 over secret, method, URL and body) when a request has no `x-hubspot-signature-v3`; the SDKs do so only when asked (`hubspotLegacy: true`), since without a timestamp a request could be replayed with its v3 headers removed.
+The templates also send HubSpot's v1 signature: `x-hubspot-signature`, the hex SHA-256 of the client secret followed by the body, with `x-hubspot-signature-version: v1`. The dashboard and receiver fall back to `x-hubspot-signature` (v1, or v2 over secret, method, URL and body) when a request has no `x-hubspot-signature-v3`; the SDKs do so only for the version named in `hubspotLegacy` (`"v2"`, `"v1"` or `"any"`), since without a timestamp a request could be replayed with its v3 headers removed.
 
 | Template                 | Description              |
 | ------------------------ | ------------------------ |

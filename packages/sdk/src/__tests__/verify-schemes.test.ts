@@ -491,7 +491,7 @@ describe("HubSpot v1 and v2", () => {
       (
         await verifySignature(
           { ...base, headers: { "x-hubspot-signature": legacy } },
-          { provider: "hubspot", secret, hubspotLegacy: true }
+          { provider: "hubspot", secret, hubspotLegacy: "any" }
         )
       ).valid
     ).toBe(true);
@@ -520,7 +520,7 @@ describe("HubSpot v1 and v2", () => {
     const check = (headers: Record<string, string>, withUrl = true) =>
       verifySignature(
         { body, headers },
-        { provider: "hubspot", secret, hubspotLegacy: true, ...(withUrl ? { url } : {}) }
+        { provider: "hubspot", secret, hubspotLegacy: "any", ...(withUrl ? { url } : {}) }
       );
     expect((await check({ "X-HubSpot-Signature": v1 }, false)).valid).toBe(true);
     expect(
@@ -542,7 +542,7 @@ describe("HubSpot v1 and v2", () => {
     ]) {
       expect((await verifySignature({ body, headers }, options)).valid).toBe(false);
       expect(
-        (await verifySignature({ body, headers }, { ...options, hubspotLegacy: true })).valid
+        (await verifySignature({ body, headers }, { ...options, hubspotLegacy: "any" })).valid
       ).toBe(true);
     }
     await expect(
@@ -551,6 +551,41 @@ describe("HubSpot v1 and v2", () => {
         { provider: "hubspot", secret }
       )
     ).rejects.toThrow(/options\.url/);
+  });
+
+  it("reads only the legacy version asked for", async () => {
+    // v1 covers the body alone: a v1 request captured from another of the
+    // app's endpoints must not pass where v2 is expected.
+    const v1Request = { body, headers: { "x-hubspot-signature": v1 } };
+    const v2Request = {
+      body,
+      headers: { "x-hubspot-signature": v2, "x-hubspot-signature-version": "v2" },
+    };
+    const check = async (request: typeof v1Request, mode: "v1" | "v2") =>
+      (await verifySignature(request, { provider: "hubspot", secret, url, hubspotLegacy: mode }))
+        .valid;
+    expect(await check(v2Request, "v2")).toBe(true);
+    expect(await check(v1Request, "v2")).toBe(false);
+    expect(await check(v1Request, "v1")).toBe(true);
+    expect(await check(v2Request, "v1")).toBe(false);
+    // A refused version is answered without the URL it would not use.
+    expect(
+      (
+        await verifySignature(v1Request, {
+          provider: "hubspot",
+          secret,
+          hubspotLegacy: "v2",
+        })
+      ).valid
+    ).toBe(false);
+    await expect(
+      verifySignature(v1Request, {
+        provider: "hubspot",
+        secret,
+        url,
+        hubspotLegacy: true as unknown as "any",
+      })
+    ).rejects.toThrow(/hubspotLegacy/);
   });
 
   it("prefers v3 when the request carries it", async () => {
@@ -568,7 +603,7 @@ describe("HubSpot v1 and v2", () => {
           "x-hubspot-signature": v1,
         },
       },
-      { provider: "hubspot", secret, url, now, hubspotLegacy: true }
+      { provider: "hubspot", secret, url, now, hubspotLegacy: "any" }
     );
     expect(valid).toBe(false);
   });

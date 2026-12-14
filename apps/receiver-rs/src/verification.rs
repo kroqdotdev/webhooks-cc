@@ -177,7 +177,7 @@ fn hmac_sha256_hex_key(secret_hex: &[u8], payload: &[u8]) -> Result<Vec<u8>, Box
             "Adyen HMAC key must be UTF-8 hex",
         ))
     })?;
-    let key = hex::decode(key_hex.trim()).map_err(|_| {
+    let key = hex::decode(key_hex.js_trim()).map_err(|_| {
         Box::new(SignatureError::invalid_encoding(
             "Adyen HMAC key must be hex encoded",
         ))
@@ -487,7 +487,15 @@ pub(crate) fn verify_signature_at(
         // nothing on it, so HubSpot's v1 and v2 (workflow actions and CRM
         // cards send nothing else) are read too; the SDKs read them only
         // when asked, since without a timestamp they can be replayed.
-        "hubspot" => verify_hubspot_at(secret, headers, body, request_url, method, now_ms, true),
+        "hubspot" => verify_hubspot_at(
+            secret,
+            headers,
+            body,
+            request_url,
+            method,
+            now_ms,
+            Some("any"),
+        ),
         // Mailgun signs body fields (no header); it is owner-selected only and
         // is intentionally NOT auto-detected (no distinctive header to key on).
         "mailgun" => verify_mailgun(secret, headers, body),
@@ -850,7 +858,7 @@ pub fn detect_provider(headers: &HashMap<String, String>) -> Option<&'static str
     // Bitbucket (x-event-key + sha256=); the sha1= prefix disambiguates from
     // Bitbucket's sha256= form.
     if get_header(headers, "x-hub-signature")
-        .map(|v| v.trim().to_lowercase().starts_with("sha1="))
+        .map(|v| v.js_trim().to_lowercase().starts_with("sha1="))
         .unwrap_or(false)
     {
         return Some("intercom");
@@ -910,10 +918,10 @@ fn parse_stripe_header(header: &str) -> Option<(String, Vec<String>)> {
     let mut signatures = Vec::new();
 
     for part in header.split(',') {
-        let trimmed = part.trim();
+        let trimmed = part.js_trim();
         if let Some((key, value)) = trimmed.split_once('=') {
-            let key = key.trim();
-            let value = value.trim();
+            let key = key.js_trim();
+            let value = value.js_trim();
             if value.is_empty() {
                 continue;
             }
@@ -955,7 +963,7 @@ fn verify_github_with_header(
         return VerificationResult::Skipped(SignatureError::missing_header(header_name));
     };
 
-    let received = sig_header.trim();
+    let received = sig_header.js_trim();
     let hex_sig = match received.strip_prefix("sha256=") {
         Some(h) => h,
         None => {
@@ -1052,7 +1060,7 @@ fn verify_shopify(
     };
 
     let expected = base64::engine::general_purpose::STANDARD.encode(hmac_sha256(secret, body));
-    let received = sig_header.trim();
+    let received = sig_header.js_trim();
 
     if ct_str_eq(received, &expected) {
         VerificationResult::Valid
@@ -1070,9 +1078,9 @@ fn verify_shopify(
 fn twilio_signature_algorithm(settings: Option<&str>) -> &str {
     for part in settings.unwrap_or("").split(',') {
         if let Some((key, value)) = part.split_once('=')
-            && key.trim() == "algorithm"
+            && key.js_trim() == "algorithm"
         {
-            let value = value.trim();
+            let value = value.js_trim();
             if !value.is_empty() {
                 return value;
             }
@@ -1133,7 +1141,7 @@ fn twilio_body_hash(url: &str) -> Option<String> {
     let query_start = url.find('?')?;
     let after = &url[query_start + 1..];
     let query = after.split('#').next().unwrap_or("");
-    url::form_urlencoded::parse(query.as_bytes())
+    url::form_urlencoded::parse(form_body(query.as_bytes()))
         .find(|(name, _)| name == "bodySHA256")
         .map(|(_, value)| value.into_owned())
 }
@@ -1154,6 +1162,18 @@ fn twilio_sorted_params(body: &[u8]) -> Vec<(String, String)> {
     });
     params.dedup();
     params
+}
+
+/// JavaScript's `String.prototype.trim`, which the SDKs follow: it removes
+/// U+FEFF, which Rust's `trim` keeps, and keeps U+0085, which Rust's removes.
+trait JsTrim {
+    fn js_trim(&self) -> &str;
+}
+
+impl JsTrim for str {
+    fn js_trim(&self) -> &str {
+        self.trim_matches(|ch: char| ch == '\u{FEFF}' || (ch.is_whitespace() && ch != '\u{0085}'))
+    }
 }
 
 /// A form body without one leading `?`, which the SDKs' URLSearchParams
@@ -1213,7 +1233,7 @@ fn verify_twilio(
     let params: Vec<(String, String)> = if let Some(body_hash) = twilio_body_hash(url) {
         // A JSON post: the URL alone is signed, and the body is checked by its hash.
         let actual = hex::encode(sha256(body));
-        if !ct_str_eq(&body_hash.trim().to_lowercase(), &actual) {
+        if !ct_str_eq(&body_hash.js_trim().to_lowercase(), &actual) {
             return VerificationResult::Invalid(SignatureError {
                 code: "mismatch",
                 received: Some(truncate(&body_hash, 64)),
@@ -1230,7 +1250,7 @@ fn verify_twilio(
         twilio_sorted_params(body)
     };
 
-    let received = sig_header.trim();
+    let received = sig_header.js_trim();
     let mut valid = false;
     for candidate in twilio_url_candidates(url) {
         let mut payload = candidate;
@@ -1275,7 +1295,7 @@ fn verify_slack(
         return VerificationResult::Skipped(SignatureError::missing_header(ts_header_name));
     };
 
-    let received = sig_header.trim();
+    let received = sig_header.js_trim();
     let hex_sig = match received.strip_prefix("v0=") {
         Some(h) => h,
         None => {
@@ -1341,10 +1361,10 @@ fn parse_paddle_header(header: &str) -> Option<(String, Vec<String>)> {
 
     // Paddle uses semicolons or commas as separators
     for part in header.split([';', ',']) {
-        let trimmed = part.trim();
+        let trimmed = part.js_trim();
         if let Some((key, value)) = trimmed.split_once('=') {
-            let key = key.trim().to_lowercase();
-            let value = value.trim();
+            let key = key.js_trim().to_lowercase();
+            let value = value.js_trim();
             if value.is_empty() {
                 continue;
             }
@@ -1374,7 +1394,7 @@ fn verify_linear(
         return VerificationResult::Skipped(SignatureError::missing_header(header_name));
     };
 
-    let received = sig_header.trim();
+    let received = sig_header.js_trim();
     // Strip optional sha256= prefix
     let hex_sig = received.strip_prefix("sha256=").unwrap_or(received);
 
@@ -1400,7 +1420,7 @@ fn verify_vercel(
     };
 
     let expected = hex::encode(hmac_sha1(secret, body));
-    let received = sig_header.trim().to_lowercase();
+    let received = sig_header.js_trim().to_lowercase();
 
     if ct_str_eq(&received, &expected) {
         VerificationResult::Valid
@@ -1457,9 +1477,9 @@ fn verify_typeform(
     };
 
     let received = sig_header
-        .trim()
+        .js_trim()
         .strip_prefix("sha256=")
-        .unwrap_or(sig_header.trim());
+        .unwrap_or(sig_header.js_trim());
 
     if received.is_empty() {
         return VerificationResult::Invalid(SignatureError::invalid_encoding(
@@ -1544,7 +1564,7 @@ fn verify_discord(
     let verifying_key = UnparsedPublicKey::new(&ED25519, pk_array);
 
     // Decode hex signature
-    let sig_bytes = match hex::decode(sig_header.trim()) {
+    let sig_bytes = match hex::decode(sig_header.js_trim()) {
         Ok(b) => b,
         Err(_) => {
             return VerificationResult::Invalid(SignatureError::invalid_encoding(
@@ -1570,7 +1590,7 @@ fn verify_discord(
         Err(_) => {
             let mut err = SignatureError {
                 code: "mismatch",
-                received: Some(truncate(sig_header.trim(), 64)),
+                received: Some(truncate(sig_header.js_trim(), 64)),
                 timestamp: None,
                 header: Some(sig_header_name.to_string()),
                 message: Some("Ed25519 signature verification failed".to_string()),
@@ -1765,7 +1785,7 @@ fn verify_standard_webhooks(
     let received = v2a.first().or(v1a.first()).copied().unwrap_or("");
     if v2a.is_empty() && v1a.is_empty() {
         return mismatch(
-            sig_header.trim(),
+            sig_header.js_trim(),
             Some(
                 "A whpk_ public key checks v2a and v1a signatures, and webhook-signature has neither",
             ),
@@ -1809,10 +1829,10 @@ fn parse_standard_signatures(header: &str) -> Vec<String> {
     // next one, as the SDKs read it.
     let mut parts = header.split(',');
     if let (Some(version), Some(signature)) = (parts.next(), parts.next())
-        && version.trim() == "v1"
-        && !signature.trim().is_empty()
+        && version.js_trim() == "v1"
+        && !signature.js_trim().is_empty()
     {
-        signatures.push(signature.trim().to_string());
+        signatures.push(signature.js_trim().to_string());
     }
 
     signatures
@@ -1843,7 +1863,7 @@ fn verify_generic_hmac(
     };
 
     let expected_hex = hex::encode(hmac_sha256(secret, body));
-    let received = sig_header.trim();
+    let received = sig_header.js_trim();
 
     // Try hex comparison first, then base64
     if ct_str_eq(&received.to_lowercase(), &expected_hex) {
@@ -1883,7 +1903,7 @@ fn verify_hex_sha256(
         return VerificationResult::Skipped(SignatureError::missing_header(header_name));
     };
 
-    let received = sig_header.trim();
+    let received = sig_header.js_trim();
     // Take the part after the first `=` when a `prefix=` form is used; otherwise
     // treat the entire value as the hex signature.
     let hex_sig = match received.split_once('=') {
@@ -1917,7 +1937,7 @@ fn verify_intercom(
         return VerificationResult::Skipped(SignatureError::missing_header(header_name));
     };
 
-    let received = sig_header.trim();
+    let received = sig_header.js_trim();
     let hex_sig = match received.strip_prefix("sha1=") {
         Some(h) => h,
         None => {
@@ -1988,7 +2008,7 @@ fn verify_square(
     payload.extend_from_slice(body);
 
     let expected = base64::engine::general_purpose::STANDARD.encode(hmac_sha256(secret, &payload));
-    let received = sig_header.trim();
+    let received = sig_header.js_trim();
 
     if ct_str_eq(received, &expected) {
         VerificationResult::Valid
@@ -2016,13 +2036,22 @@ fn verify_hubspot(
     request_url: Option<&str>,
     method: Option<&str>,
 ) -> VerificationResult {
-    verify_hubspot_at(secret, headers, body, request_url, method, now_ms(), true)
+    verify_hubspot_at(
+        secret,
+        headers,
+        body,
+        request_url,
+        method,
+        now_ms(),
+        Some("any"),
+    )
 }
 
-/// HubSpot at the given clock (milliseconds). With `allow_legacy`, a request
-/// without `x-hubspot-signature-v3` but with `x-hubspot-signature` is checked
-/// as v1 or v2 (see [`verify_hubspot_legacy`]), as the SDKs do with
-/// `hubspotLegacy`.
+/// HubSpot at the given clock (milliseconds). With `legacy` (`v1`, `v2` or
+/// `any`, as the SDKs' `hubspotLegacy`), a request without
+/// `x-hubspot-signature-v3` but with `x-hubspot-signature` of that version is
+/// checked as v1 or v2 (see [`verify_hubspot_legacy`]); another version is
+/// refused.
 pub(crate) fn verify_hubspot_at(
     secret: &[u8],
     headers: &HashMap<String, String>,
@@ -2030,15 +2059,37 @@ pub(crate) fn verify_hubspot_at(
     request_url: Option<&str>,
     method: Option<&str>,
     now_ms: i64,
-    allow_legacy: bool,
+    legacy: Option<&str>,
 ) -> VerificationResult {
     use base64::Engine;
     let sig_header_name = "x-hubspot-signature-v3";
-    if allow_legacy
+    if let Some(mode) = legacy
         && get_header(headers, sig_header_name).is_none()
-        && let Some(legacy) = get_header(headers, "x-hubspot-signature")
+        && let Some(legacy_header) = get_header(headers, "x-hubspot-signature")
     {
-        return verify_hubspot_legacy(secret, headers, body, legacy, request_url, method);
+        let version_header = "x-hubspot-signature-version";
+        let version = get_header(headers, version_header)
+            .unwrap_or("")
+            .js_trim()
+            .to_lowercase();
+        let version = if version.is_empty() {
+            "v1".to_string()
+        } else {
+            version
+        };
+        if mode != "any" && version != mode {
+            return VerificationResult::Invalid(SignatureError {
+                code: "unsupported",
+                received: Some(truncate(&version, 64)),
+                timestamp: None,
+                header: Some(version_header.to_string()),
+                message: Some(format!(
+                    "HubSpot {} signatures are not accepted here, only {mode}",
+                    truncate(&version, 64)
+                )),
+            });
+        }
+        return verify_hubspot_legacy(secret, headers, body, legacy_header, request_url, method);
     }
     let ts_header_name = "x-hubspot-request-timestamp";
 
@@ -2060,7 +2111,7 @@ pub(crate) fn verify_hubspot_at(
     let method = method.unwrap_or("POST").to_uppercase();
 
     // Timestamp must be a valid integer (epoch milliseconds).
-    let ts_ms = match timestamp.trim().parse::<i64>() {
+    let ts_ms = match timestamp.js_trim().parse::<i64>() {
         Ok(v) => v,
         Err(_) => {
             return VerificationResult::Invalid(SignatureError::invalid_encoding(
@@ -2078,7 +2129,7 @@ pub(crate) fn verify_hubspot_at(
             header: Some(ts_header_name.to_string()),
             message: Some("HubSpot timestamp is outside the 5-minute freshness window".to_string()),
         };
-        err.received = Some(truncate(sig_header.trim(), 64));
+        err.received = Some(truncate(sig_header.js_trim(), 64));
         return VerificationResult::Invalid(err);
     }
 
@@ -2093,7 +2144,7 @@ pub(crate) fn verify_hubspot_at(
     payload.extend_from_slice(timestamp.as_bytes());
 
     let expected = base64::engine::general_purpose::STANDARD.encode(hmac_sha256(secret, &payload));
-    let received = sig_header.trim();
+    let received = sig_header.js_trim();
 
     if ct_str_eq(received, &expected) {
         VerificationResult::Valid
@@ -2123,7 +2174,7 @@ fn verify_hubspot_legacy(
     let version_header = "x-hubspot-signature-version";
     let version = get_header(headers, version_header)
         .unwrap_or("")
-        .trim()
+        .js_trim()
         .to_lowercase();
     let mut source = secret.to_vec();
     match version.as_str() {
@@ -2156,7 +2207,7 @@ fn verify_hubspot_legacy(
     }
     source.extend_from_slice(body);
     let expected = hex::encode(sha256(&source));
-    let received = sig_header.trim().to_lowercase();
+    let received = sig_header.js_trim().to_lowercase();
     if ct_str_eq(&received, &expected) {
         VerificationResult::Valid
     } else {
@@ -2250,12 +2301,12 @@ fn verify_adyen(
         // hmacSignature signs) is not such a webhook, so the signature that
         // came with it does not verify.
         if !parsed.as_ref().is_some_and(serde_json::Value::is_object) {
-            let mut err = SignatureError::mismatch(sig_header.trim());
+            let mut err = SignatureError::mismatch(sig_header.js_trim());
             err.header = Some(header_name.to_string());
             return VerificationResult::Invalid(err);
         }
         if let Some(protocol) = get_header(headers, "protocol")
-            && !protocol.trim().eq_ignore_ascii_case("HmacSHA256")
+            && !protocol.js_trim().eq_ignore_ascii_case("HmacSHA256")
         {
             return VerificationResult::Invalid(SignatureError {
                 code: "unsupported",
@@ -2271,7 +2322,7 @@ fn verify_adyen(
             Ok(mac) => base64::engine::general_purpose::STANDARD.encode(mac),
             Err(err) => return VerificationResult::Invalid(*err),
         };
-        let received = sig_header.trim();
+        let received = sig_header.js_trim();
         if ct_str_eq(received, &expected) {
             return VerificationResult::Valid;
         }

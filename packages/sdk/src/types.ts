@@ -1169,14 +1169,17 @@ export type VerifySignatureOptions =
        */
       endpointId?: string;
       /**
-       * HubSpot only: accept the v1 and v2 signatures (`x-hubspot-signature`)
-       * when a request carries no `x-hubspot-signature-v3`. Off by default,
-       * because v1 and v2 carry no timestamp: a captured request that carried
-       * both could be replayed for good with its v3 headers removed. Turn it on
-       * for requests HubSpot signs with v2 alone (workflow webhook actions,
-       * CRM and app cards). A request with v3 is checked with v3 either way.
+       * HubSpot only: accept an older signature (`x-hubspot-signature`) when a
+       * request carries no `x-hubspot-signature-v3`: `"v2"` for requests
+       * HubSpot signs with v2 alone (workflow webhook actions, CRM and app
+       * cards), `"v1"` for older webhook formats signed with v1 alone, `"any"`
+       * for either. Off by default, because v1 and v2 carry no timestamp: a
+       * captured request that carried both could be replayed for good with
+       * its v3 headers removed. Name the version you expect: v1 covers the
+       * body alone, so `"any"` lets a v1 request captured from another of the
+       * app's endpoints pass. A request with v3 is checked with v3 either way.
        */
-      hubspotLegacy?: boolean;
+      hubspotLegacy?: "v1" | "v2" | "any";
     }
   | {
       /** Discord interaction verification */

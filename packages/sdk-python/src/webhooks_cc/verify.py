@@ -20,7 +20,7 @@ import time
 import zlib
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, TypeAlias
+from typing import Any, Literal, TypeAlias
 from urllib.parse import unquote, urljoin, urlsplit, urlunsplit
 
 import httpx
@@ -620,7 +620,7 @@ def verify_hubspot_legacy_signature(
     well verifies here for good once its v3 headers are removed: prefer v3
     whenever a request has it. Any other version fails. HubSpot sends v1 on
     webhook subscription deliveries (beside v3) and v2 on workflow and CRM card
-    requests; :func:`verify_signature` reads them only with ``hubspot_legacy=True``.
+    requests; :func:`verify_signature` reads them only with ``hubspot_legacy``.
     """
     _require_secret(secret, "verify_hubspot_legacy_signature")
     if not signature_header:
@@ -1547,7 +1547,7 @@ def verify_signature(
     now: float | None = None,
     fetch_certificate: CertificateFetcher | None = None,
     endpoint_id: str | None = None,
-    hubspot_legacy: bool = False,
+    hubspot_legacy: Literal["v1", "v2", "any"] | None = None,
 ) -> bool:
     """Check a request's signature with the provider's scheme.
 
@@ -1561,12 +1561,15 @@ def verify_signature(
     Read from the request beside the signature: Twilio's
     ``x-twilio-webhooks-signature-settings`` (the algorithm), every
     ``x-docusign-signature-<n>``, Adyen's ``hmacsignature`` and ``protocol``,
-    and, with ``hubspot_legacy=True``, HubSpot's ``x-hubspot-signature`` and
-    ``x-hubspot-signature-version`` when there is no ``x-hubspot-signature-v3``.
-    ``hubspot_legacy`` is off by default because v1 and v2 carry no timestamp:
-    a captured request that carried both could be replayed for good with its
-    v3 headers removed. Turn it on for requests HubSpot signs with v2 alone
-    (workflow webhook actions, CRM and app cards). GitLab is checked as Standard
+    and, with ``hubspot_legacy``, HubSpot's ``x-hubspot-signature`` and
+    ``x-hubspot-signature-version`` when there is no ``x-hubspot-signature-v3``:
+    ``"v2"`` for requests HubSpot signs with v2 alone (workflow webhook
+    actions, CRM and app cards), ``"v1"`` for older formats signed with v1
+    alone, ``"any"`` for either. It is off by default because v1 and v2 carry
+    no timestamp: a captured request that carried both could be replayed for
+    good with its v3 headers removed. Name the version you expect: v1 covers
+    the body alone, so ``"any"`` lets a v1 request captured from another of
+    the app's endpoints pass. GitLab is checked as Standard
     Webhooks when the secret is a ``whsec_`` signing token, and Standard
     Webhooks as asymmetric when it is a ``whpk_`` public key
     (``whpk_<key>:<endpoint id>`` for ``v2a`` signatures, or ``endpoint_id``,
@@ -1652,10 +1655,17 @@ def verify_signature(
         legacy = header("x-hubspot-signature")
         version = header("x-hubspot-signature-version")
         # v1 and v2 have no timestamp, so they are read only when the caller
-        # asks: otherwise removing v3 from a captured request would replay it.
-        use_legacy = hubspot_legacy and v3 is None and legacy is not None
+        # asks, and only the version asked for: otherwise removing v3 from a
+        # captured request would replay it, and a v1 signature, which covers
+        # the body alone, would pass on an endpoint that expects v2.
+        if hubspot_legacy not in (None, "v1", "v2", "any"):
+            raise ValueError('hubspot_legacy must be "v1", "v2" or "any"')
+        use_legacy = hubspot_legacy is not None and v3 is None and legacy is not None
+        legacy_version = js_trim(version or "").lower() or "v1"
+        if use_legacy and hubspot_legacy != "any" and legacy_version != hubspot_legacy:
+            return False
         # v1 signs the body alone; v3 and v2 sign the URL too.
-        v1 = use_legacy and js_trim(version or "").lower() in ("", "v1")
+        v1 = use_legacy and legacy_version == "v1"
         if not v1 and not url:
             raise ValueError('verify_signature for provider "hubspot" requires url')
         if not use_legacy:

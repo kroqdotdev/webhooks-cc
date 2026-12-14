@@ -168,7 +168,7 @@ const valid = await verifyDiscordSignature(
 </Step>
 <Step title="Handle Twilio (requires URL)">
 
-Twilio's signature covers the full callback URL, not just the body: for form posts the URL followed by the sorted form parameters, and for JSON bodies the URL with its `bodySHA256` query parameter, whose SHA-256 of the body the SDK also checks (so pass the raw body, not a parsed object). You must pass the exact URL Twilio was configured to call; the SDK tries it as given, without its port, and with the default port added, since Twilio keeps the port for some callbacks and drops it for others. Webhooks signed with a SharedKey name their algorithm in `x-twilio-webhooks-signature-settings` (`HMAC_SHA1` or `HMAC_SHA256`), which `verifySignature` reads; pass the SharedKey's secret instead of the auth token.
+Twilio's signature covers the full callback URL, not just the body: for form posts the URL followed by the sorted form parameters, and for JSON bodies the URL with its `bodySHA256` query parameter, whose SHA-256 of the body the SDK also checks (so pass the raw body, not a parsed object). You must pass the exact URL Twilio was configured to call; the SDK tries it as given, without its port, and with the default port added when it has none, since Twilio keeps the port for some callbacks and drops it for others. Webhooks signed with a SharedKey name their algorithm in `x-twilio-webhooks-signature-settings` (`HMAC_SHA1` or `HMAC_SHA256`), which `verifySignature` reads; pass the SharedKey's secret instead of the auth token.
 
 ```ts
 import { verifySignature } from "@webhooks-cc/sdk";
@@ -333,7 +333,7 @@ const result = await verifySignature(request, {
 });
 ```
 
-**HubSpot** v3 signs `{method}{url}{body}{timestamp}` (base64 HMAC-SHA256 in `x-hubspot-signature-v3`, with the millisecond timestamp in `x-hubspot-request-timestamp`). Pass both `url` and `method`. The SDK rejects a v3 timestamp more than five minutes from now, as HubSpot recommends; pass `now` (milliseconds) to check a stored request against the time it arrived. HubSpot also sends older signatures in `x-hubspot-signature`: v1 (hex SHA-256 of client secret and body) and v2 (hex SHA-256 of client secret, method, URL and body), as `x-hubspot-signature-version` says. They carry no timestamp, so the SDK reads them only when you pass `hubspotLegacy: true`, and then only for a request without `x-hubspot-signature-v3`. Leave it off where every request has v3 (webhook subscriptions send v1 beside it): otherwise anyone holding a captured request could remove its v3 headers and replay it for good. Turn it on for workflow webhook actions and CRM or app cards, which HubSpot signs with v2 alone:
+**HubSpot** v3 signs `{method}{url}{body}{timestamp}` (base64 HMAC-SHA256 in `x-hubspot-signature-v3`, with the millisecond timestamp in `x-hubspot-request-timestamp`). Pass both `url` and `method`. The SDK rejects a v3 timestamp more than five minutes from now, as HubSpot recommends; pass `now` (milliseconds) to check a stored request against the time it arrived. HubSpot also sends older signatures in `x-hubspot-signature`: v1 (hex SHA-256 of client secret and body) and v2 (hex SHA-256 of client secret, method, URL and body), as `x-hubspot-signature-version` says. They carry no timestamp, so the SDK reads them only when you name the version with `hubspotLegacy` (`"v2"`, `"v1"` or `"any"`), and then only for a request without `x-hubspot-signature-v3`. Leave it off where every request has v3 (webhook subscriptions send v1 beside it): otherwise anyone holding a captured request could remove its v3 headers and replay it for good. Pass `"v2"` for workflow webhook actions and CRM or app cards, which HubSpot signs with v2 alone; avoid `"any"` there, since v1 covers the body alone and a v1 request captured from another of the app's endpoints would pass:
 
 ```ts
 const result = await verifySignature(request, {
@@ -341,7 +341,7 @@ const result = await verifySignature(request, {
   secret: process.env.HUBSPOT_CLIENT_SECRET!,
   url: "https://your-app.com/api/webhooks/hubspot",
   method: "POST",
-  // hubspotLegacy: true, // only for v2-only requests (workflow actions, CRM cards)
+  // hubspotLegacy: "v2", // only for v2-only requests (workflow actions, CRM cards)
 });
 ```
 
@@ -450,7 +450,7 @@ const paypal = await verifySignature(request, {
 | Intercom          | `x-hub-signature`                                                                  | HMAC-SHA1                        | `sha1=hash` hex-encoded                                                                                                 |
 | Telegram          | `x-telegram-bot-api-secret-token`                                                  | Token comparison                 | Raw secret token sent in header                                                                                         |
 | Square            | `x-square-hmacsha256-signature`                                                    | HMAC-SHA256                      | base64 over URL + body; needs `url`                                                                                     |
-| HubSpot           | `x-hubspot-signature-v3` + `x-hubspot-request-timestamp`, or `x-hubspot-signature` | HMAC-SHA256, or SHA-256          | v3: base64 over method+url+body+ts, needs `url`, `method`; v1 and v2: hex hash, read with `hubspotLegacy: true`        |
+| HubSpot           | `x-hubspot-signature-v3` + `x-hubspot-request-timestamp`, or `x-hubspot-signature` | HMAC-SHA256, or SHA-256          | v3: base64 over method+url+body+ts, needs `url`, `method`; v1 and v2: hex hash, read with `hubspotLegacy` set          |
 | Mailgun           | _(body fields)_ `signature.{timestamp,token,signature}`                            | HMAC-SHA256                      | hex over timestamp+token; no header; `parent-signature` and urlencoded Routes posts too                                 |
 | Calendly          | `calendly-webhook-signature`                                                       | HMAC-SHA256                      | Stripe-style `t=,v1=` hex                                                                                               |
 | Mux               | `mux-signature`                                                                    | HMAC-SHA256                      | Stripe-style `t=,v1=` hex                                                                                               |

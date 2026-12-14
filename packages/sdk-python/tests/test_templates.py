@@ -331,7 +331,7 @@ def test_hubspot_sends_the_v1_signature_beside_v3_and_real_property_changes() ->
     )
     legacy = {key: value for key, value in built.headers.items() if key != "x-hubspot-signature-v3"}
     assert verify_signature(
-        "hubspot", body=built.body, headers=legacy, secret=SECRET, hubspot_legacy=True
+        "hubspot", body=built.body, headers=legacy, secret=SECRET, hubspot_legacy="any"
     )
     assert not verify_signature(
         "hubspot", body=built.body, headers=legacy, secret=SECRET, url=built.url

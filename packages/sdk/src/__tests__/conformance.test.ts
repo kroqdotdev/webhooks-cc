@@ -328,8 +328,8 @@ interface VerifyVector {
   now: number;
   body: string;
   headers: Record<string, string>;
-  /** HubSpot: accept v1 and v2 signatures when no v3 one is sent. */
-  hubspotLegacy?: boolean;
+  /** HubSpot: which older signature to accept when no v3 one is sent. */
+  hubspotLegacy?: "v1" | "v2" | "any";
   expected: boolean;
 }
 
@@ -704,6 +704,14 @@ function buildSchemeCases(): VerifyVector[] {
     { "x-twilio-signature": twilioSig("sha1", hashedUrl) },
     false
   );
+  const doubledUrl = `https://example.com/webhooks/acme??bodySHA256=${sha256Hex(twilioJson)}`;
+  twilio(
+    "twilio, a query that starts with another question mark still names bodySHA256",
+    doubledUrl,
+    twilioJson,
+    { "x-twilio-signature": twilioSig("sha1", doubledUrl) },
+    true
+  );
   const upperUrl = `https://example.com/webhooks/acme?bodySHA256=${sha256Hex(twilioJson).toUpperCase()}`;
   twilio(
     "twilio, bodySHA256 compares in any case",
@@ -932,6 +940,12 @@ function buildSchemeCases(): VerifyVector[] {
     true
   );
   standard(
+    "standard-webhooks, a lone entry is trimmed as JavaScript trims, byte order mark included",
+    asymSecret,
+    `${asymV1.replace("v1,", "v1, \uFEFF")},junk`,
+    true
+  );
+  standard(
     "standard-webhooks, a whsec_ secret ignores v2a and v1a signatures",
     asymSecret,
     `${asym.v2a} ${v1a}`,
@@ -1104,7 +1118,7 @@ function buildSchemeCases(): VerifyVector[] {
       secret: hubspotSecret,
       url: hubspotUrl,
       body: hubspotBody,
-      hubspotLegacy: true,
+      hubspotLegacy: "any",
       ...changes,
     });
   hubspot("hubspot, v1 is not read unless legacy signatures are allowed", {
@@ -1114,6 +1128,31 @@ function buildSchemeCases(): VerifyVector[] {
   });
   hubspot("hubspot, v2 is not read unless legacy signatures are allowed", {
     hubspotLegacy: undefined,
+    headers: { "x-hubspot-signature": v2, "x-hubspot-signature-version": "v2" },
+    expected: false,
+  });
+  hubspot("hubspot, v2 when v2 is the legacy version allowed", {
+    hubspotLegacy: "v2",
+    headers: { "x-hubspot-signature": v2, "x-hubspot-signature-version": "v2" },
+    expected: true,
+  });
+  hubspot("hubspot, v1 is refused where only v2 is allowed", {
+    hubspotLegacy: "v2",
+    headers: { "x-hubspot-signature": v1, "x-hubspot-signature-version": "v1" },
+    expected: false,
+  });
+  hubspot("hubspot, v1 without a version header is refused where only v2 is allowed", {
+    hubspotLegacy: "v2",
+    headers: { "x-hubspot-signature": v1 },
+    expected: false,
+  });
+  hubspot("hubspot, v1 when v1 is the legacy version allowed", {
+    hubspotLegacy: "v1",
+    headers: { "x-hubspot-signature": v1 },
+    expected: true,
+  });
+  hubspot("hubspot, v2 is refused where only v1 is allowed", {
+    hubspotLegacy: "v1",
     headers: { "x-hubspot-signature": v2, "x-hubspot-signature-version": "v2" },
     expected: false,
   });
@@ -1211,7 +1250,7 @@ async function runVerify(vector: VerifyVector): Promise<boolean> {
           url: vector.url,
           method: vector.method,
           now: vector.now,
-          ...(vector.hubspotLegacy ? { hubspotLegacy: true } : {}),
+          ...(vector.hubspotLegacy ? { hubspotLegacy: vector.hubspotLegacy } : {}),
           ...(vector.certificate
             ? { fetchCertificate: async () => vector.certificate as string }
             : {}),
@@ -2763,7 +2802,7 @@ describe("conformance vectors", () => {
     }
     await expect(
       file(
-        "Signature checks a port must agree with. Verify body and headers for the provider with secret (the webhook id for PayPal), publicKey (Discord), url and method, and a clock frozen at now (milliseconds); for PayPal, the certificate URL serves certificate. The result must equal expected. Header names match in any case. Only HubSpot v3 limits the signature's age; HubSpot v1 and v2 are read only when hubspotLegacy is true (and no v3 is sent). Not verifiable: sendgrid (no signatures), plaid (needs Plaid's API).",
+        "Signature checks a port must agree with. Verify body and headers for the provider with secret (the webhook id for PayPal), publicKey (Discord), url and method, and a clock frozen at now (milliseconds); for PayPal, the certificate URL serves certificate. The result must equal expected. Header names match in any case. Only HubSpot v3 limits the signature's age; HubSpot v1 and v2 are read only when no v3 is sent and hubspotLegacy names that version or any. Not verifiable: sendgrid (no signatures), plaid (needs Plaid's API).",
         vectors
       )
     ).toMatchFileSnapshot("../../conformance/verify.json");

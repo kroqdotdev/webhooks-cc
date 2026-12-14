@@ -23,9 +23,9 @@
 // Twilio's X-Twilio-Webhooks-Signature-Settings (the algorithm) and the
 // bodySHA256 of a JSON post, every X-DocuSign-Signature-N, Adyen's
 // hmacsignature and protocol for webhooks without notificationItems, and
-// with Options.HubSpotLegacy, HubSpot's v1 and v2 X-HubSpot-Signature when
-// there is no v3 one (off by default: without a timestamp they could be
-// replayed with v3 removed). A GitLab
+// with Options.HubSpotLegacy ("v1", "v2" or "any"), HubSpot's v1 and v2
+// X-HubSpot-Signature when there is no v3 one (off by default: without a
+// timestamp they could be replayed with v3 removed). A GitLab
 // secret that starts with whsec_ is a signing token, checked as Standard
 // Webhooks. A Standard Webhooks whpk_ secret is a public key that checks the
 // asymmetric v2a and v1a signatures; give the endpoint ID v2a signs as

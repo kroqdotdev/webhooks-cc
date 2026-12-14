@@ -140,7 +140,7 @@ The SDK also includes client-side verification functions that work without serve
 | Intercom          | `x-hub-signature`                                                                           | HMAC-SHA1                                 | Client secret                                 |
 | Telegram          | `x-telegram-bot-api-secret-token`                                                           | Token comparison                          | Raw secret token                              |
 | Square            | `x-square-hmacsha256-signature`                                                             | HMAC-SHA256 (base64)                      | Signature key; needs `url`                    |
-| HubSpot           | `x-hubspot-signature-v3` + `x-hubspot-request-timestamp`, or `x-hubspot-signature` (v1, v2) | HMAC-SHA256 (base64), or SHA-256 (hex)    | Client secret; v3 and v2 need `url`, `method`; v1 and v2 need `hubspotLegacy: true` |
+| HubSpot           | `x-hubspot-signature-v3` + `x-hubspot-request-timestamp`, or `x-hubspot-signature` (v1, v2) | HMAC-SHA256 (base64), or SHA-256 (hex)    | Client secret; v3 and v2 need `url`, `method`; v1 and v2 need `hubspotLegacy` |
 | Mailgun           | _(body fields, JSON or form)_                                                               | HMAC-SHA256 (hex)                         | HTTP webhook signing key                      |
 | Calendly          | `calendly-webhook-signature`                                                                | HMAC-SHA256                               | Webhook signing key                           |
 | Mux               | `mux-signature`                                                                             | HMAC-SHA256                               | Webhook signing secret                        |
@@ -407,7 +407,7 @@ HubSpot computes a base64 HMAC-SHA256 over `{method}{url}{body}{timestamp}` (the
 
 HubSpot also sends older schemes in `x-hubspot-signature`, picked by `x-hubspot-signature-version` (`v1` when it is missing): v1 is the hex SHA-256 of `{client secret}{body}`, and v2 the hex SHA-256 of `{client secret}{method}{url}{body}`, with the URL as given. These are plain hashes, not HMACs, and they carry no timestamp. HubSpot's webhooks guide describes the v1 hash for webhook subscription deliveries, which carry v3 too, and its request validation guide v2 for workflow actions and app cards.
 
-`verifySignature` reads v1 and v2 only with `hubspotLegacy: true`, and only for a request without `x-hubspot-signature-v3`. It is off by default because a request that carried both signatures could otherwise be replayed for good with its v3 headers removed; turn it on for endpoints that receive v2-only requests. To check v1 or v2 directly, call `verifyHubSpotLegacySignature(method, url, body, signature, version, secret)`. The Python SDK's option is `hubspot_legacy=True` and the Go SDK's `Options.HubSpotLegacy`. The dashboard, the receiver and the MCP server, which inspect captured requests rather than guard a route, read v1 and v2 whenever v3 is absent.
+`verifySignature` reads them only for a request without `x-hubspot-signature-v3`, and only the version `hubspotLegacy` names: `"v2"`, `"v1"` or `"any"`. It is off by default because a request that carried both signatures could otherwise be replayed for good with its v3 headers removed. Name the version the endpoint expects (`"v2"` for workflow actions and app cards): v1 covers the body alone, so with `"any"` a v1 request captured from another of the app's endpoints would pass. To check v1 or v2 directly, call `verifyHubSpotLegacySignature(method, url, body, signature, version, secret)`. The Python SDK's option is `hubspot_legacy` and the Go SDK's `Options.HubSpotLegacy`, with the same values. The dashboard, the receiver and the MCP server, which inspect captured requests rather than guard a route, read v1 and v2 whenever v3 is absent.
 
 ```ts
 const result = await verifySignature(request, {
@@ -415,7 +415,7 @@ const result = await verifySignature(request, {
   secret: process.env.HUBSPOT_CLIENT_SECRET!,
   url: "https://example.com/webhooks/hubspot",
   method: "POST",
-  hubspotLegacy: true, // a workflow action, signed with v2 alone
+  hubspotLegacy: "v2", // a workflow action, signed with v2 alone
 });
 ```
 

@@ -89,7 +89,7 @@ func TestAlternativeSignaturesVerify(t *testing.T) {
 		"x-hubspot-signature":         built.Headers["x-hubspot-signature"],
 		"x-hubspot-signature-version": built.Headers["x-hubspot-signature-version"],
 	}
-	if valid, err := verify.Signature("hubspot", built.Body, headers, verify.Options{Secret: "roundtrip_secret", HubSpotLegacy: true}); err != nil || !valid {
+	if valid, err := verify.Signature("hubspot", built.Body, headers, verify.Options{Secret: "roundtrip_secret", HubSpotLegacy: "v1"}); err != nil || !valid {
 		t.Errorf("hubspot v1: valid = %v, %v", valid, err)
 	}
 }
