@@ -77,7 +77,7 @@ const ROWS = [
   [
     "One address per test run",
     "Yes, any +tag on the endpoint's address",
-    "Plus aliases, Basic and up",
+    "Any recipient over SMTP; plus aliases of the sandbox address, Basic and up",
   ],
   ["Codes and links picked out", "Yes: dashboard, API, SDKs and MCP", "Not documented"],
   [

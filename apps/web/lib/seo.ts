@@ -1,7 +1,7 @@
 import type { Metadata, MetadataRoute } from "next";
 import type { BlogPostData } from "@/components/blog/blog-post-shell";
 import { TOOL_SLUGS } from "@/lib/tools/catalog";
-import { COMPARE_PAIRS } from "@/lib/compare-pairs";
+import { COMPARE_PAIRS, type ComparePair } from "@/lib/compare-pairs";
 
 export const SITE_URL = "https://webhooks.cc";
 export const SITE_NAME = "webhooks.cc";
@@ -48,6 +48,14 @@ const HOME_UPDATED = new Date("2026-12-04T00:00:00.000Z");
 // 2026-12-04. The pages print this date and send it as dateModified
 // (components/compare/compare-updated.tsx), so move it only after a recheck.
 export const COMPARE_UPDATED = new Date("2026-12-04T00:00:00.000Z");
+
+/**
+ * The day a pair page's vendor facts were last checked: its own `checked` day
+ * when the pair was reread after the last pass over every compare page.
+ */
+export function comparePairUpdated(pair: Pick<ComparePair, "checked">): Date {
+  return pair.checked && pair.checked > COMPARE_UPDATED ? pair.checked : COMPARE_UPDATED;
+}
 // The rewrite of /email-testing that links to the mail comparisons.
 const EMAIL_TESTING_UPDATED = new Date("2026-12-04T00:00:00.000Z");
 // /pricing, its own page since it stopped redirecting to the landing page.
@@ -202,7 +210,7 @@ export const PUBLIC_SITEMAP_PAGES: readonly SitemapPageDefinition[] = [
     path: `/compare/${pair.slug}`,
     changeFrequency: "monthly",
     priority: 0.6,
-    lastModified: COMPARE_UPDATED,
+    lastModified: comparePairUpdated(pair),
   })),
   // Blog pages are dynamically generated from Supabase in app/sitemap.xml/route.ts
   {

@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { COMPARE_UPDATED, createPageMetadata, longDate } from "@/lib/seo";
+import { comparePairUpdated, createPageMetadata, longDate } from "@/lib/seo";
 import { JsonLd, breadcrumbSchema, faqSchema } from "@/lib/schemas";
 import { ComparisonCTA } from "@/components/compare/comparison-cta";
 import { CompareUpdated } from "@/components/compare/compare-updated";
@@ -53,6 +53,7 @@ function PickCard({ tool }: { tool: ComparePairTool }) {
  */
 export function PairComparisonPage({ pair }: { pair: ComparePair }) {
   const name = comparePairName(pair);
+  const updated = comparePairUpdated(pair);
   const others = COMPARE_PAIRS.filter(
     (other) =>
       other.slug !== pair.slug &&
@@ -71,7 +72,7 @@ export function PairComparisonPage({ pair }: { pair: ComparePair }) {
       <JsonLd data={faqSchema([...pair.faq])} />
 
       <article className="max-w-4xl mx-auto">
-        <CompareUpdated path={`/compare/${pair.slug}`} name={name} />
+        <CompareUpdated path={`/compare/${pair.slug}`} name={name} updated={updated} />
         <h1 className="text-4xl md:text-5xl font-bold mb-4">{name}</h1>
         <p className="text-lg text-muted-foreground mb-10">{pair.intro}</p>
 
@@ -90,8 +91,8 @@ export function PairComparisonPage({ pair }: { pair: ComparePair }) {
           className="mb-3"
         />
         <p className="text-sm text-muted-foreground mb-10">
-          {pair.sources}, on {longDate(COMPARE_UPDATED)}; &quot;not documented&quot; means we did
-          not find it there. Check their pricing before you buy.
+          {pair.sources}, on {longDate(updated)}; &quot;not documented&quot; means we did not find
+          it there. Check their pricing before you buy.
         </p>
 
         {/* When to pick which */}

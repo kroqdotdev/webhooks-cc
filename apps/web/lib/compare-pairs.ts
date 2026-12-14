@@ -57,6 +57,12 @@ export interface ComparePair {
   faq: readonly FAQItem[];
   /** The closing card's heading, when the default (webhooks) does not fit. */
   ctaHeading?: string;
+  /**
+   * The day this pair's vendor facts were last read, when that was after
+   * COMPARE_UPDATED (lib/seo.ts); the page and the sitemap show the later of
+   * the two (comparePairUpdated in lib/seo.ts).
+   */
+  checked?: Date;
 }
 
 const NGROK_ABOUT =
@@ -78,17 +84,28 @@ const MAILOSAUR_ABOUT =
   "Mailosaur gives each inbox a domain of its own with unlimited addresses, so every test run can use a fresh one. Its docs cover assertions on links, codes, attachments and spam results, with guides for Playwright, Cypress and Selenium, and an inbox can also act as a dummy SMTP server. SMS testing and email previews are add-ons on the Core plan. There is no free plan, only a 14-day trial.";
 
 const MAILSLURP_ABOUT =
-  "MailSlurp is an email and SMS API. A test creates an inbox through the API, gets a real address at mailslurp.com or one of its other domains, waits for the message with waitForLatestEmail and reads its code with getEmailCodes. Inboxes can also send and have SMTP and IMAP access, and one created as a virtual inbox stores what is sent from it without delivering it. The free plan lists 250 emails received and 100 inboxes created a month, with temporary inboxes only.";
+  "MailSlurp is an email and SMS API. A test creates an inbox through the API, gets a real address at mailslurp.com or one of its other domains, waits for the message with waitForLatestEmail and reads its code with getEmailCodes. Inboxes can also send and be read over IMAP, and one created as a virtual inbox stores what is sent from it without delivering it. The free plan lists 250 emails received and 100 inboxes created a month, with temporary inboxes only.";
 
+// Read on the three vendors' own sites on this day (ComparePair.checked).
+const EMAIL_PAIRS_CHECKED = new Date("2026-12-14T00:00:00.000Z");
+
+const MAILTRAP_INTAKE = "Fake SMTP server or send API; a sandbox email address from Basic";
+const MAILTRAP_ADDRESSES =
+  "Any recipient over SMTP, since the sandbox traps everything; aliases of the sandbox email address from Basic";
 const MAILTRAP_PRICES = "Basic $17, Team $42, Business $123, Enterprise $498 a month";
+const MAILOSAUR_PRICES =
+  "Personal from $25/mo and Core from $62.50/mo on monthly billing ($20 and $50 billed annually); Enterprise custom";
+const MAILSLURP_FREE =
+  "250 emails received a month (50 a day) and 100 inboxes created, 1 user, temporary inboxes only";
 const MAILSLURP_PRICES =
-  "Starter $19.99, Pro $69, Growth $199 a month; also sold as packages (Messaging APIs $49, Email Quality $79 a month)";
+  "Starter $19.99 (personal use), Pro $69, Growth $199 a month; also sold as packages (Messaging APIs $49, Email Quality $79 a month)";
 const MAILSLURP_VOLUME =
   "2,500 a month on Starter, 5,000 on Pro and Growth; more on Growth at $0.99 per 1,000";
 const MAILSLURP_STORAGE =
   "By storage: 200 MB on Free, 500 MB on Starter, 1 GB on Pro, 5 GB on Growth";
 const MAILSLURP_CHECKS =
-  "Email audits and inbox placement tests on every plan, within monthly allowances; warmup from Pro";
+  "Email audits (broken links and images, accessibility, unsupported HTML or CSS): 3 a month on Free, 10 on Starter, included from Pro; inbox placement tests, 1 to 100 a month; warmup from Pro";
+const MAILSLURP_INBOXES = "500 inboxes created a month on Starter, 1,000 on Pro, 5,000 on Growth";
 const MAILSLURP_PREVIEWS =
   "Device previews: 1 a month on Free, 5 on Starter, 10 on Pro, 200 on Growth";
 const MAILSLURP_SENDING =
@@ -791,23 +808,15 @@ export const COMPARE_PAIRS: readonly ComparePair[] = [
         "Trapping and checking mail from development and staging",
         "End-to-end tests of email, SMS and login codes",
       ],
-      [
-        "How mail gets in",
-        "Fake SMTP server; a sandbox email address from Basic",
-        "Real addresses on each inbox's own domain, or SMTP",
-      ],
+      ["How mail gets in", MAILTRAP_INTAKE, "Real addresses on each inbox's own domain, or SMTP"],
       ["Free plan", "50 test emails a month, 1 sandbox, 1 user", "None; 14-day trial"],
-      [
-        "Paid plans",
-        MAILTRAP_PRICES,
-        "Personal from $20/mo, Core from $50/mo, billed annually; Enterprise custom",
-      ],
+      ["Paid plans", MAILTRAP_PRICES, MAILOSAUR_PRICES],
       [
         "Email volume",
         "500, 5,000 or 50,000 a month by plan; unlimited on Enterprise",
         "500 a day on Personal, 2,500 a day on Core",
       ],
-      ["Addresses", "One per sandbox, from Basic", "Unlimited per inbox"],
+      ["Addresses", MAILTRAP_ADDRESSES, "Unlimited per inbox"],
       [
         "Checks on the message",
         "HTML check, spam analysis, blacklist report",
@@ -816,12 +825,12 @@ export const COMPARE_PAIRS: readonly ComparePair[] = [
       [
         "Email client previews",
         "Device Previews add-on on paid plans, on request",
-        "Email previews add-on on Core, from $25/mo",
+        "Email previews add-on on Core, from $25/mo on annual billing",
       ],
       [
         "Beyond test email",
         "Production sending by API or SMTP",
-        "SMS testing on Core, from $37.50/mo; authenticator (TOTP) codes",
+        "SMS testing add-on on Core, from $37.50/mo on annual billing; authenticator (TOTP) codes on Core and above",
       ],
       [
         "SDKs",
@@ -855,7 +864,7 @@ export const COMPARE_PAIRS: readonly ComparePair[] = [
       {
         question: "Mailtrap vs Mailosaur: which is cheaper?",
         answer:
-          "Mailtrap starts lower: Email Sandbox has a free plan of 50 test emails a month and paid plans from $17 a month for 500. Mailosaur has no free plan; Personal is from $20 a month billed annually and allows 500 emails a day. Per email, Mailosaur's plans carry far more volume. Prices from each pricing page in December 2026.",
+          "Mailtrap starts lower: Email Sandbox has a free plan of 50 test emails a month and paid plans from $17 a month for 500. Mailosaur has no free plan; Personal is from $25 a month on monthly billing ($20 billed annually) and allows 500 emails a day. Per email, Mailosaur's plans carry far more volume. Prices from each pricing page in December 2026.",
       },
       {
         question: "Does Mailosaur have a free plan?",
@@ -874,6 +883,7 @@ export const COMPARE_PAIRS: readonly ComparePair[] = [
       },
     ],
     ctaHeading: "Start testing email in under a minute",
+    checked: EMAIL_PAIRS_CHECKED,
   },
   {
     slug: "mailtrap-vs-mailslurp",
@@ -920,14 +930,10 @@ export const COMPARE_PAIRS: readonly ComparePair[] = [
       ],
       [
         "How mail gets in",
-        "Fake SMTP server; a sandbox email address from Basic",
+        MAILTRAP_INTAKE,
         "Real addresses on inboxes created by API, at mailslurp.com and its other domains",
       ],
-      [
-        "Free plan",
-        "50 test emails a month, 1 sandbox, 1 user",
-        "250 emails received and 100 inboxes created a month, 1 user, temporary inboxes only",
-      ],
+      ["Free plan", "50 test emails a month, 1 sandbox, 1 user", MAILSLURP_FREE],
       ["Paid plans", MAILTRAP_PRICES, MAILSLURP_PRICES],
       [
         "Email volume",
@@ -941,8 +947,8 @@ export const COMPARE_PAIRS: readonly ComparePair[] = [
       ],
       [
         "One address per test run",
-        "Aliases of the sandbox email address, from Basic",
-        "A new inbox for each run",
+        MAILTRAP_ADDRESSES,
+        `A plus address on an inbox, or a new inbox for each run (${MAILSLURP_INBOXES})`,
       ],
       [
         "Wait for an email in a test",
@@ -972,7 +978,7 @@ export const COMPARE_PAIRS: readonly ComparePair[] = [
       ["Single sign-on", "Enterprise", "Enterprise (SAML and OIDC)"],
     ],
     sources:
-      'Mailtrap as listed on mailtrap.io/pricing (Email Sandbox, monthly billing) and docs.mailtrap.io, MailSlurp as listed on its pricing page (app.mailslurp.com/pricing, monthly billing) and in its docs; "not documented" means we did not find it there',
+      "Mailtrap as listed on mailtrap.io/pricing (Email Sandbox, monthly billing) and docs.mailtrap.io, MailSlurp as listed on mailslurp.com/pricing (monthly billing) and in its docs",
     fit: [
       "webhooks.cc works the way MailSlurp does on the receiving side, real addresses and a wait in the SDK, at a lower price and with webhooks on the same endpoint. Every endpoint on an account has an address at {slug}@mailhooks.cc, a +tag gives each test run its own, and the SDKs for TypeScript, Python and Go wait for the email and return its one-time code or link.",
       "The free plan takes 50 emails a day; Pro is $8 a month for 100,000 emails or webhooks. It only receives: there is no fake SMTP server, no sending from an inbox, no SMS numbers and no email client screenshots, so for those Mailtrap or MailSlurp is the better fit.",
@@ -986,7 +992,7 @@ export const COMPARE_PAIRS: readonly ComparePair[] = [
       {
         question: "Mailtrap vs MailSlurp: which is cheaper?",
         answer:
-          "On the free plans MailSlurp allows more: 250 emails received a month against 50 test emails on Mailtrap's Email Sandbox. Paid, Mailtrap starts at $17 a month for 500 test emails and 3 users; MailSlurp Starter is $19.99 a month for 2,500 emails received and 1 user, and Pro is $69 for 5,000. Prices from each pricing page in December 2026, monthly billing.",
+          "On the free plans MailSlurp allows more: 250 emails received a month against 50 test emails on Mailtrap's Email Sandbox. Paid, Mailtrap starts at $17 a month for 500 test emails and 3 users; MailSlurp Starter, listed for personal use, is $19.99 a month for 2,500 emails received and 1 user, and Pro, its first plan listed for commercial use, is $69 for 5,000. Prices from each pricing page in December 2026, monthly billing.",
       },
       {
         question: "What is the main difference between Mailtrap and MailSlurp?",
@@ -1006,10 +1012,11 @@ export const COMPARE_PAIRS: readonly ComparePair[] = [
       {
         question: "Does MailSlurp have a fake SMTP server like Mailtrap?",
         answer:
-          "Partly. A MailSlurp inbox created as a virtual inbox, which its docs also call a mail trap, stores what is sent from it instead of delivering it, and MailSlurp inboxes have SMTP access. Mailtrap's sandbox is that idea as the whole product, with an HTML check, spam analysis and a blacklist report on every message.",
+          "Partly. A MailSlurp inbox created as a virtual inbox, which its docs also call a mail trap, stores what is sent from it instead of delivering it, and an inbox created as an SMTP inbox takes SMTP connections. Mailtrap's Email Sandbox is built around that idea, with an HTML check, spam analysis and a blacklist report on every message.",
       },
     ],
     ctaHeading: "Start testing email in under a minute",
+    checked: EMAIL_PAIRS_CHECKED,
   },
   {
     slug: "mailosaur-vs-mailslurp",
@@ -1033,8 +1040,8 @@ export const COMPARE_PAIRS: readonly ComparePair[] = [
       pick: [
         "You receive hundreds of test emails a day: Personal allows 500, Core 2,500",
         "Several people need the account: Core includes 5 seats",
-        "You want unlimited addresses on one inbox, with nothing to create for each run",
-        "Compatibility and accessibility checks on each email matter to you",
+        "Each inbox should have a domain of its own, with unlimited addresses",
+        "You need single sign-on without an Enterprise contract: it is a bolt-on to Core",
       ],
     },
     b: {
@@ -1054,16 +1061,8 @@ export const COMPARE_PAIRS: readonly ComparePair[] = [
         "End-to-end tests of email, SMS and login codes",
         "Tests that receive, send and read email and SMS through an API",
       ],
-      [
-        "Free plan",
-        "None; 14-day trial",
-        "250 emails received and 100 inboxes created a month, 1 user, temporary inboxes only",
-      ],
-      [
-        "Paid plans",
-        "Personal from $25/mo and Core from $62.50/mo on monthly billing ($20 and $50 billed annually); Enterprise custom",
-        MAILSLURP_PRICES,
-      ],
+      ["Free plan", "None; 14-day trial", MAILSLURP_FREE],
+      ["Paid plans", MAILOSAUR_PRICES, MAILSLURP_PRICES],
       [
         "Email volume",
         "From 15,000 a month on Personal (500 a day) and 75,000 on Core (2,500 a day)",
@@ -1072,7 +1071,7 @@ export const COMPARE_PAIRS: readonly ComparePair[] = [
       [
         "Addresses",
         "Unlimited on each inbox's own domain; 1 inbox on Personal, from 5 on Core",
-        "One per inbox, at mailslurp.com and its other domains; 250 inboxes kept on Starter, no limit from Pro",
+        `One per inbox, at mailslurp.com and its other domains, with plus addresses on it; ${MAILSLURP_INBOXES}`,
       ],
       [
         "Wait for an email and read its code",
@@ -1080,28 +1079,36 @@ export const COMPARE_PAIRS: readonly ComparePair[] = [
         "Yes (waitForLatestEmail and getEmailCodes)",
       ],
       ["Messages kept", "3 days on Personal, 14 days on Core", MAILSLURP_STORAGE],
-      ["SMS testing", "Add-on on Core, from $37.50/mo", MAILSLURP_SMS_ONLY],
+      ["SMS testing", "Add-on on Core, from $37.50/mo on annual billing", MAILSLURP_SMS_ONLY],
       [
         "Authenticator (TOTP) codes",
-        "Core and above, sold with the SMS add-on",
+        "Yes, requires Core or above",
         "Virtual TOTP devices on every plan",
       ],
-      ["Email client previews", "Email Previews add-on on Core, from $25/mo", MAILSLURP_PREVIEWS],
+      [
+        "Email client previews",
+        "Email Previews add-on on Core, from $25/mo on annual billing",
+        MAILSLURP_PREVIEWS,
+      ],
       [
         "Checks on the message",
         "Deliverability report (SPF, DKIM, DMARC, SpamAssassin); compatibility testing on Personal, accessibility testing on Core",
         MAILSLURP_CHECKS,
       ],
-      ["Sending from the inbox", "Only to verified external addresses", MAILSLURP_SENDING],
+      [
+        "Sending from the inbox",
+        "Core and above, only to verified external addresses",
+        MAILSLURP_SENDING,
+      ],
       [
         "SMTP, POP3 and IMAP",
         "SMTP on all plans; POP3 and IMAP on Core and Enterprise",
-        "SMTP and IMAP access to inboxes",
+        "IMAP access to inboxes; SMTP on inboxes created as SMTP inboxes",
       ],
       ["SDKs", "Node.js, Python, Java, .NET, Go, Ruby and PHP", MAILSLURP_SDKS],
       [
         "Playwright, Cypress and Selenium",
-        "Guides for all three",
+        "A Cypress plugin (cypress-mailosaur); guides for all three",
         "A Cypress plugin (cypress-mailslurp); guides for Playwright and Selenium",
       ],
       [
@@ -1122,9 +1129,9 @@ export const COMPARE_PAIRS: readonly ComparePair[] = [
       ],
     ],
     sources:
-      "Mailosaur as listed on mailosaur.com/pricing, in its docs and in its November 2026 newsletter, MailSlurp as listed on its pricing page (app.mailslurp.com/pricing, monthly billing) and in its docs",
+      "Mailosaur as listed on mailosaur.com/pricing, in its docs and in its November 2026 newsletter, MailSlurp as listed on mailslurp.com/pricing (monthly billing) and in its docs",
     fit: [
-      "webhooks.cc does the email half of what both do, for less, and with webhooks on the same endpoint. Every endpoint on an account has a real address at {slug}@mailhooks.cc, a +tag gives each test run its own with nothing to create, and the SDKs for TypeScript, Python and Go wait for the email and return its one-time code or link.",
+      "webhooks.cc does the receiving side of email testing that both do, for less, and with webhooks on the same endpoint. Every endpoint on an account has a real address at {slug}@mailhooks.cc, a +tag gives each test run its own with nothing to create, and the SDKs for TypeScript, Python and Go wait for the email and return its one-time code or link.",
       "The free plan takes 50 emails a day with no trial clock; Pro is $8 a month for 100,000 emails or webhooks. It has no SMS numbers, no authenticator codes, no email client screenshots and no sending from an inbox, so for those Mailosaur or MailSlurp is the better fit.",
     ],
     fitLinks: [
@@ -1136,7 +1143,7 @@ export const COMPARE_PAIRS: readonly ComparePair[] = [
       {
         question: "Mailosaur vs MailSlurp: which is cheaper?",
         answer:
-          "MailSlurp costs less to start: it has a free plan (250 emails received a month) and Starter is $19.99 a month for 2,500. Mailosaur has no free plan; Personal is from $25 a month on monthly billing, or $20 billed annually, and allows 500 emails a day. Per email Mailosaur carries far more volume: its Core plan, from $62.50 a month, allows 2,500 a day, where MailSlurp Pro at $69 lists 5,000 a month. Prices from each pricing page in December 2026.",
+          "MailSlurp costs less to start: it has a free plan (250 emails received a month), and Starter, listed for personal use, is $19.99 a month for 2,500. Mailosaur has no free plan; Personal is from $25 a month on monthly billing, or $20 billed annually, and allows 500 emails a day. Per email Mailosaur carries far more volume: its Core plan, from $62.50 a month, allows 2,500 a day, where MailSlurp Pro, its first plan listed for commercial use, lists 5,000 a month for $69. Prices from each pricing page in December 2026.",
       },
       {
         question: "Does Mailosaur or MailSlurp have a free plan?",
@@ -1146,12 +1153,12 @@ export const COMPARE_PAIRS: readonly ComparePair[] = [
       {
         question: "Which is better for SMS and two-factor tests?",
         answer:
-          "Both rent phone numbers and both generate authenticator (TOTP) codes. On Mailosaur they are an add-on to the Core plan, from $37.50 a month. On MailSlurp phone numbers can be rented from the Starter plan and are billed separately, and virtual TOTP devices are part of every plan, the free one included.",
+          "Both rent phone numbers and both generate authenticator (TOTP) codes. On Mailosaur SMS testing is an add-on to the Core plan, from $37.50 a month on annual billing, and the authenticator requires Core or above. On MailSlurp phone numbers can be rented from the Starter plan and are billed separately, and virtual TOTP devices are part of every plan, the free one included.",
       },
       {
         question: "What is the main difference between Mailosaur and MailSlurp?",
         answer:
-          "The model of an inbox. A Mailosaur inbox is a domain with unlimited addresses, so a test makes up a new address for each run and nothing is created; messages are deleted after 3 days on Personal and 14 on Core. A MailSlurp inbox is one address created through the API, kept or temporary, that can also send, with a storage allowance in place of a retention period.",
+          "The model of an inbox. A Mailosaur inbox is a domain with unlimited addresses, so a test makes up a new address for each run and nothing is created; messages are deleted after 3 days on Personal and 14 on Core. A MailSlurp inbox is a mailbox created through the API, kept or temporary, with its own address and plus addresses on it, and a storage allowance in place of a retention period.",
       },
       {
         question: "How long do Mailosaur and MailSlurp keep test emails?",
@@ -1160,6 +1167,7 @@ export const COMPARE_PAIRS: readonly ComparePair[] = [
       },
     ],
     ctaHeading: "Start testing email in under a minute",
+    checked: EMAIL_PAIRS_CHECKED,
   },
 ];
 

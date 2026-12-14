@@ -8,7 +8,13 @@ import {
   comparePairsFor,
   requireComparePair,
 } from "./compare-pairs";
-import { COMPARE_PAGE_SLUGS, PUBLIC_SITEMAP_PAGES, generatedOgImagePath } from "./seo";
+import {
+  COMPARE_PAGE_SLUGS,
+  COMPARE_UPDATED,
+  PUBLIC_SITEMAP_PAGES,
+  comparePairUpdated,
+  generatedOgImagePath,
+} from "./seo";
 
 const compareDir = join(__dirname, "../app/compare");
 const pageFile = (slug: string) => join(compareDir, slug, "page.tsx");
@@ -138,6 +144,23 @@ describe("pair comparison pages", () => {
     const dashes = [0x2013, 0x2014].map((code) => String.fromCharCode(code));
     const text = JSON.stringify(COMPARE_PAIRS);
     for (const dash of dashes) expect(text.includes(dash)).toBe(false);
+  });
+});
+
+describe("the day a pair's facts were checked", () => {
+  it("is the pair's own day only while that is later than the last full pass", () => {
+    const later = new Date(COMPARE_UPDATED.getTime() + 86_400_000);
+    const earlier = new Date(COMPARE_UPDATED.getTime() - 86_400_000);
+    expect(comparePairUpdated({})).toBe(COMPARE_UPDATED);
+    expect(comparePairUpdated({ checked: later })).toBe(later);
+    expect(comparePairUpdated({ checked: earlier })).toBe(COMPARE_UPDATED);
+  });
+
+  it("dates each pair's sitemap entry with it", () => {
+    for (const pair of COMPARE_PAIRS) {
+      const entry = PUBLIC_SITEMAP_PAGES.find((page) => page.path === `/compare/${pair.slug}`);
+      expect(entry?.lastModified, pair.slug).toEqual(comparePairUpdated(pair));
+    }
   });
 });
 

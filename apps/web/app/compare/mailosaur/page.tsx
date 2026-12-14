@@ -238,8 +238,8 @@ export default function CompareMailosaurPage() {
               screenshots an email in real clients on real devices, and generates authenticator
               (TOTP) codes for two-factor logins; SMS and previews are add-ons on its Core plan. It
               also checks blocklists, lets an inbox send and reply to verified addresses, and offers
-              SSO and SCIM on Enterprise. webhooks.cc has none of those: it receives email and
-              webhooks, and never sends.
+              SSO on Enterprise or as a bolt-on to Core. webhooks.cc has none of those: it receives
+              email and webhooks, and never sends.
             </p>
           </Card>
 
