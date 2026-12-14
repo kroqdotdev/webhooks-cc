@@ -116,7 +116,11 @@ const ROWS = [
     "No; desktop and mobile width preview",
     "Add-on on Core, from $25/mo on annual billing",
   ],
-  ["Authenticator (TOTP) codes", "No", "Yes, requires Core or above"],
+  [
+    "Authenticator (TOTP) codes",
+    "No",
+    "Yes, on Core or above; its pricing page lists it with the SMS add-on",
+  ],
   ["Send or reply from the inbox", "No, receive only", "Yes, Core and up, to verified addresses"],
   ["Your own domain", "Business", "Enterprise only"],
   ["Webhook capture on the same endpoint", "Yes", "No"],
@@ -128,7 +132,7 @@ const ROWS = [
 export const metadata = createPageMetadata({
   title: "Mailosaur Alternative with a Free Plan (2026)",
   description:
-    "webhooks.cc vs Mailosaur for email tests in Playwright and CI: real addresses and code extraction on both. A free plan and $8 Pro against plans from $25 a month.",
+    "webhooks.cc vs Mailosaur for email tests in Playwright and CI: real addresses and code extraction on both. A free plan and $8 Pro against plans from $25, billed monthly.",
   path: "/compare/mailosaur",
   keywords: [
     "mailosaur alternative",

@@ -99,7 +99,7 @@ const MAILOSAUR_PRICES =
 const MAILSLURP_FREE =
   "250 emails received a month (50 a day) and 100 inboxes created, 1 user, temporary inboxes only";
 const MAILSLURP_PRICES =
-  "Starter $19.99 (marked personal use), Pro $69, Growth $199 a month; also sold as packages (Messaging APIs $49, Email Quality $79 a month)";
+  "Starter $19.99 (labeled personal use), Pro $69, Growth $199 a month; also sold as packages (Messaging APIs $49, Email Quality $79 a month)";
 const MAILSLURP_VOLUME =
   "2,500 a month on Starter (500 a day), 5,000 on Pro and Growth; more on Growth at $0.99 per 1,000";
 const MAILSLURP_STORAGE =
@@ -831,7 +831,7 @@ export const COMPARE_PAIRS: readonly ComparePair[] = [
       [
         "Beyond test email",
         "Production sending by API or SMTP",
-        "SMS and authentication add-on on Core, from $37.50/mo on annual billing: SMS numbers and authenticator (TOTP) codes",
+        "SMS testing add-on on Core, from $37.50/mo on annual billing; authenticator (TOTP) codes on Core or above, listed on its pricing page with that add-on",
       ],
       [
         "SDKs",
@@ -974,7 +974,7 @@ export const COMPARE_PAIRS: readonly ComparePair[] = [
       [
         "Sending and receiving real email",
         "A separate product, Email Live Sending, which includes Inbound Email for incoming mail",
-        `Inboxes receive real mail. ${MAILSLURP_SENDING}`,
+        "Inboxes receive real mail. Sending from an inbox: to its own inboxes on Free and Starter, to outside addresses from Pro (500 a month)",
       ],
       ["SMS and authenticator codes", "Not documented", MAILSLURP_SMS],
       ["SDKs", "Node.js, Python, PHP, Ruby, Java, .NET, Go, Elixir", MAILSLURP_SDKS],
@@ -997,7 +997,7 @@ export const COMPARE_PAIRS: readonly ComparePair[] = [
       {
         question: "Mailtrap vs MailSlurp: which is cheaper?",
         answer:
-          "On the free plans MailSlurp allows more: 250 emails received a month against 50 test emails on Mailtrap's Email Sandbox. Paid, Mailtrap starts at $17 a month for 500 test emails and 3 users; MailSlurp Starter is $19.99 a month for 2,500 emails received and 1 user, and its pricing page marks it personal use; Pro is $69 for 5,000. Prices from each pricing page in December 2026, monthly billing.",
+          "On the free plans MailSlurp allows more: 250 emails received a month against 50 test emails on Mailtrap's Email Sandbox. Paid, Mailtrap starts at $17 a month for 500 test emails and 3 users; MailSlurp Starter is $19.99 a month for 2,500 emails received and 1 user, and its pricing page labels it personal use; Pro is $69 for 5,000. Prices from each pricing page in December 2026, monthly billing.",
       },
       {
         question: "What is the main difference between Mailtrap and MailSlurp?",
@@ -1148,7 +1148,7 @@ export const COMPARE_PAIRS: readonly ComparePair[] = [
       {
         question: "Mailosaur vs MailSlurp: which is cheaper?",
         answer:
-          "MailSlurp costs less to start: it has a free plan (250 emails received a month), and Starter, which its pricing page marks personal use, is $19.99 a month for 2,500. Mailosaur has no free plan; Personal is from $25 a month on monthly billing, or $20 billed annually, and allows 500 emails a day. Per email Mailosaur carries far more volume: its Core plan, from $62.50 a month, allows 2,500 a day, where MailSlurp Pro lists 5,000 a month for $69. Prices from each pricing page in December 2026.",
+          "MailSlurp costs less to start: it has a free plan (250 emails received a month), and Starter, which its pricing page labels personal use, is $19.99 a month for 2,500. Mailosaur has no free plan; Personal is from $25 a month on monthly billing, or $20 billed annually, and allows 500 emails a day. Per email Mailosaur carries far more volume: its Core plan, from $62.50 a month, allows 2,500 a day, where MailSlurp Pro lists 5,000 a month for $69. Prices from each pricing page in December 2026.",
       },
       {
         question: "Does Mailosaur or MailSlurp have a free plan?",
