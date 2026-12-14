@@ -121,7 +121,7 @@ const ROWS = [
   ["Your own domain", "Business", "Enterprise only"],
   ["Webhook capture on the same endpoint", "Yes", "No"],
   ["Team seats", "Teams from $12/seat/mo", "1 on Personal (up to 3), 5 on Core"],
-  ["SSO", "No", "Enterprise (SAML, OIDC)"],
+  ["SSO", "No", "Enterprise, or a bolt-on to Core (SAML2, OIDC)"],
   ["Open source", "Yes (AGPL + MIT)", "Client libraries on GitHub"],
 ] as const;
 

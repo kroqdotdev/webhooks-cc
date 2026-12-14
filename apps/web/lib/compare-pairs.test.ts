@@ -158,6 +158,11 @@ describe("pair lookups", () => {
     ]);
     expect(comparePairsFor("/compare/mailosaur").map((pair) => pair.slug)).toEqual([
       "mailtrap-vs-mailosaur",
+      "mailosaur-vs-mailslurp",
+    ]);
+    expect(comparePairsFor("/compare/mailslurp").map((pair) => pair.slug)).toEqual([
+      "mailtrap-vs-mailslurp",
+      "mailosaur-vs-mailslurp",
     ]);
     expect(comparePairsFor("/compare/svix")).toEqual([]);
   });
