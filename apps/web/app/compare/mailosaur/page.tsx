@@ -74,7 +74,7 @@ const ROWS = [
   [
     "Paid plans",
     "Pro $8/mo, Business $29/mo, billed monthly",
-    "Personal from $20/mo, Core from $50/mo, billed annually",
+    "Personal from $25/mo and Core from $62.50/mo on monthly billing ($20 and $50 billed annually)",
   ],
   [
     "Email volume",
@@ -110,25 +110,29 @@ const ROWS = [
     "SPF, DKIM, DMARC, spam score (rspamd), deliverability report",
     "SPF, DKIM, DMARC, SpamAssassin, blocklists",
   ],
-  ["SMS testing", "No", "Add-on on Core, from $37.50/mo"],
+  ["SMS testing", "No", "Add-on on Core, from $37.50/mo on annual billing"],
   [
     "Email client screenshots",
     "No; desktop and mobile width preview",
-    "Add-on on Core, from $25/mo",
+    "Add-on on Core, from $25/mo on annual billing",
   ],
-  ["Authenticator (TOTP) codes", "No", "Yes, requires Core or above"],
+  [
+    "Authenticator (TOTP) codes",
+    "No",
+    "Yes, on Core or above; its pricing page lists it with the SMS add-on",
+  ],
   ["Send or reply from the inbox", "No, receive only", "Yes, Core and up, to verified addresses"],
   ["Your own domain", "Business", "Enterprise only"],
   ["Webhook capture on the same endpoint", "Yes", "No"],
   ["Team seats", "Teams from $12/seat/mo", "1 on Personal (up to 3), 5 on Core"],
-  ["SSO", "No", "Enterprise (SAML, OIDC)"],
+  ["SSO", "No", "Enterprise, or a bolt-on to Core (SAML2, OIDC)"],
   ["Open source", "Yes (AGPL + MIT)", "Client libraries on GitHub"],
 ] as const;
 
 export const metadata = createPageMetadata({
   title: "Mailosaur Alternative with a Free Plan (2026)",
   description:
-    "webhooks.cc vs Mailosaur for email tests in Playwright and CI: real addresses and code extraction on both. A free plan and $8 Pro against plans from $20.",
+    "webhooks.cc vs Mailosaur for email tests in Playwright and CI: real addresses and code extraction on both. A free plan and $8 Pro against plans from $25, billed monthly.",
   path: "/compare/mailosaur",
   keywords: [
     "mailosaur alternative",
@@ -166,7 +170,7 @@ export default function CompareMailosaurPage() {
           Mailosaur and webhooks.cc solve the same problem for an end-to-end test: give it a real
           email address, wait for the message, and hand over the code or the link inside. Mailosaur
           is the wider suite, with SMS numbers, real-device previews and an authenticator, on paid
-          plans from $20 a month. webhooks.cc does{" "}
+          plans from $20 a month, billed annually. webhooks.cc does{" "}
           <Link href="/email-testing" className="text-primary font-bold hover:underline">
             email testing
           </Link>{" "}
@@ -238,8 +242,8 @@ export default function CompareMailosaurPage() {
               screenshots an email in real clients on real devices, and generates authenticator
               (TOTP) codes for two-factor logins; SMS and previews are add-ons on its Core plan. It
               also checks blocklists, lets an inbox send and reply to verified addresses, and offers
-              SSO and SCIM on Enterprise. webhooks.cc has none of those: it receives email and
-              webhooks, and never sends.
+              SSO on Enterprise or as a bolt-on to Core. webhooks.cc has none of those: it receives
+              email and webhooks, and never sends.
             </p>
           </Card>
 

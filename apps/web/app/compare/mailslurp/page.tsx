@@ -7,6 +7,7 @@ import { CompareUpdated } from "@/components/compare/compare-updated";
 import { InlineCode } from "@/components/ui/code";
 import { Card } from "@/components/ui/card";
 import { AlternativesTable } from "@/components/compare/alternatives-table";
+import { PairLinks } from "@/components/compare/pair-links";
 import { CodeSample } from "@/components/content/code-sample";
 import { EMAIL_TESTING_ALTERNATIVES } from "@/lib/compare-alternatives";
 
@@ -47,7 +48,7 @@ const FAQ_ITEMS = [
   {
     question: "How does paid pricing compare?",
     answer:
-      "MailSlurp lists Starter at $19.99 a month (2,500 emails received, 1 user, personal use), Pro at $69 (5,000 emails, 1 user, commercial use) and Growth at $199 (5,000 emails, 2 users), with extra usage billed separately on Pro and Growth. webhooks.cc Pro is $8 a month for 100,000 emails or webhooks and Business is $29 for 250,000; team seats are $12 each on Teams.",
+      "MailSlurp lists Starter at $19.99 a month (2,500 emails received, 1 user, personal use), Pro at $69 (5,000 emails, 1 user, commercial use) and Growth at $199 (5,000 emails, 2 users); emails past the allowance are billed only on Growth, at $0.99 per 1,000. webhooks.cc Pro is $8 a month for 100,000 emails or webhooks and Business is $29 for 250,000; team seats are $12 each on Teams.",
   },
   {
     question: "Can webhooks.cc send email or receive SMS like MailSlurp?",
@@ -113,7 +114,7 @@ const ROWS = [
     "No, receive only",
     "Between its own inboxes; to outside addresses from Pro (500 a month)",
   ],
-  ["SMS and phone numbers", "No", "Pro and up, billed separately"],
+  ["SMS and phone numbers", "No", "Starter and up (1 number on Starter), billed separately"],
   [
     "Email client screenshots",
     "No; desktop and mobile width preview",
@@ -321,6 +322,7 @@ export default function CompareMailSlurpPage() {
         </div>
 
         {/* More comparisons */}
+        <PairLinks tool="/compare/mailslurp" />
         <p className="text-sm text-muted-foreground mb-0">
           See also:{" "}
           <Link

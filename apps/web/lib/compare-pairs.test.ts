@@ -8,7 +8,13 @@ import {
   comparePairsFor,
   requireComparePair,
 } from "./compare-pairs";
-import { COMPARE_PAGE_SLUGS, PUBLIC_SITEMAP_PAGES, generatedOgImagePath } from "./seo";
+import {
+  COMPARE_PAGE_SLUGS,
+  COMPARE_UPDATED,
+  PUBLIC_SITEMAP_PAGES,
+  comparePairUpdated,
+  generatedOgImagePath,
+} from "./seo";
 
 const compareDir = join(__dirname, "../app/compare");
 const pageFile = (slug: string) => join(compareDir, slug, "page.tsx");
@@ -141,6 +147,32 @@ describe("pair comparison pages", () => {
   });
 });
 
+describe("the day a pair's facts were checked", () => {
+  it("is the pair's own day only while that is later than the last full pass", () => {
+    const later = new Date(COMPARE_UPDATED.getTime() + 86_400_000);
+    const earlier = new Date(COMPARE_UPDATED.getTime() - 86_400_000);
+    expect(comparePairUpdated({})).toBe(COMPARE_UPDATED);
+    expect(comparePairUpdated({ checked: later })).toBe(later);
+    expect(comparePairUpdated({ checked: earlier })).toBe(COMPARE_UPDATED);
+  });
+
+  it("keeps a pair's own day only while it is the later one", () => {
+    // After the next pass over every compare page moves COMPARE_UPDATED,
+    // remove the `checked` days it has overtaken.
+    for (const pair of COMPARE_PAIRS) {
+      if (!pair.checked) continue;
+      expect(pair.checked.getTime(), pair.slug).toBeGreaterThan(COMPARE_UPDATED.getTime());
+    }
+  });
+
+  it("dates each pair's sitemap entry with it", () => {
+    for (const pair of COMPARE_PAIRS) {
+      const entry = PUBLIC_SITEMAP_PAGES.find((page) => page.path === `/compare/${pair.slug}`);
+      expect(entry?.lastModified, pair.slug).toEqual(comparePairUpdated(pair));
+    }
+  });
+});
+
 describe("pair lookups", () => {
   it("finds a pair by its slug", () => {
     expect(comparePair("ngrok-vs-hookdeck")?.b.name).toBe("Hookdeck");
@@ -158,6 +190,11 @@ describe("pair lookups", () => {
     ]);
     expect(comparePairsFor("/compare/mailosaur").map((pair) => pair.slug)).toEqual([
       "mailtrap-vs-mailosaur",
+      "mailosaur-vs-mailslurp",
+    ]);
+    expect(comparePairsFor("/compare/mailslurp").map((pair) => pair.slug)).toEqual([
+      "mailtrap-vs-mailslurp",
+      "mailosaur-vs-mailslurp",
     ]);
     expect(comparePairsFor("/compare/svix")).toEqual([]);
   });
