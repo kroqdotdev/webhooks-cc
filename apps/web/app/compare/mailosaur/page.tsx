@@ -110,11 +110,11 @@ const ROWS = [
     "SPF, DKIM, DMARC, spam score (rspamd), deliverability report",
     "SPF, DKIM, DMARC, SpamAssassin, blocklists",
   ],
-  ["SMS testing", "No", "Add-on on Core, from $37.50/mo"],
+  ["SMS testing", "No", "Add-on on Core, from $37.50/mo on annual billing"],
   [
     "Email client screenshots",
     "No; desktop and mobile width preview",
-    "Add-on on Core, from $25/mo",
+    "Add-on on Core, from $25/mo on annual billing",
   ],
   ["Authenticator (TOTP) codes", "No", "Yes, requires Core or above"],
   ["Send or reply from the inbox", "No, receive only", "Yes, Core and up, to verified addresses"],

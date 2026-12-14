@@ -108,7 +108,7 @@ const MAILSLURP_CHECKS =
   "Email audits (broken links and images, accessibility, unsupported HTML or CSS): 3 a month on Free, 10 on Starter, included from Pro; inbox placement tests with a spam score and SPF, DKIM and DMARC findings, 1 to 100 a month; warmup from Pro";
 const MAILSLURP_INBOXES = "500 inboxes created a month on Starter, 1,000 on Pro, 5,000 on Growth";
 const MAILSLURP_PREVIEWS =
-  "Device previews: 1 a month on Free, 5 on Starter, 10 on Pro, 200 on Growth; more from $0.50 a target on paid plans";
+  "Preview runs, each one email across every selected client and device: 1 a month on Free, 5 on Starter, 10 on Pro, 200 on Growth; more from $0.50 a target on paid plans";
 const MAILSLURP_SENDING =
   "From an inbox: to its own inboxes on Free and Starter, to outside addresses from Pro (500 a month)";
 const MAILSLURP_SMS_ONLY = "Phone numbers rented from Starter (1 on Starter), billed separately";
@@ -1056,7 +1056,7 @@ export const COMPARE_PAIRS: readonly ComparePair[] = [
       pick: [
         "You want to start on a free plan, not a 14-day trial",
         "You need authenticator (TOTP) codes on any plan, the free one included",
-        "Messages should stay longer than 3 or 14 days",
+        "Messages should stay longer than 3 or 14 days, in an inbox a paid plan keeps",
         "You need an SDK in a language Mailosaur does not cover",
       ],
     },
@@ -1092,12 +1092,12 @@ export const COMPARE_PAIRS: readonly ComparePair[] = [
       ],
       [
         "Email client previews",
-        "Email Previews add-on on Core, from $25/mo on annual billing, 250 to 2,000 previews a month",
+        "Email Previews add-on on Core, from $25/mo on annual billing, 250 to 2,000 screenshots a month",
         MAILSLURP_PREVIEWS,
       ],
       [
         "Checks on the message",
-        "Deliverability report (SPF, DKIM, DMARC, SpamAssassin); compatibility testing on Personal, accessibility testing on Core",
+        "Deliverability report (SPF, DKIM, DMARC, SpamAssassin, blocklists); compatibility testing on Personal, accessibility testing on Core",
         MAILSLURP_CHECKS,
       ],
       [
@@ -1158,7 +1158,7 @@ export const COMPARE_PAIRS: readonly ComparePair[] = [
       {
         question: "Which is better for SMS and two-factor tests?",
         answer:
-          "Both rent phone numbers and both generate authenticator (TOTP) codes. On Mailosaur both come with the SMS and authentication add-on to the Core plan, from $37.50 a month on annual billing. On MailSlurp phone numbers can be rented from the Starter plan and are billed separately, and virtual TOTP devices are part of every plan, the free one included.",
+          "Both rent phone numbers and both generate authenticator (TOTP) codes. On Mailosaur, phone numbers come with the SMS and authentication add-on to the Core plan, from $37.50 a month on annual billing; its docs say the authenticator needs Core or above, and its pricing page lists it with that add-on. On MailSlurp phone numbers can be rented from the Starter plan and are billed separately, and virtual TOTP devices are part of every plan, the free one included.",
       },
       {
         question: "What is the main difference between Mailosaur and MailSlurp?",
@@ -1168,7 +1168,7 @@ export const COMPARE_PAIRS: readonly ComparePair[] = [
       {
         question: "How long do Mailosaur and MailSlurp keep test emails?",
         answer:
-          "Mailosaur deletes messages when the plan's retention period ends: 3 days on Personal, 14 days on Core, custom on Enterprise. MailSlurp's plans list email storage instead: 200 MB on Free, 500 MB on Starter, 1 GB on Pro and 5 GB on Growth.",
+          "Mailosaur deletes messages when the plan's retention period ends: 3 days on Personal, 14 days on Core, custom on Enterprise. MailSlurp's plans list email storage instead: 200 MB on Free, 500 MB on Starter, 1 GB on Pro and 5 GB on Growth. Mail goes with its inbox: the free plan has temporary inboxes only, which expire, and paid plans keep inboxes (250 on Starter, no limit from Pro).",
       },
     ],
     ctaHeading: "Start testing email in under a minute",
