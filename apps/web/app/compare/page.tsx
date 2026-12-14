@@ -173,7 +173,7 @@ const EMAIL_COMPARISONS = [
     href: "/compare/mailosaur",
     title: "webhooks.cc vs Mailosaur",
     summary:
-      "Both give tests real addresses, a wait and code extraction. Mailosaur adds SMS numbers, real-device previews and an authenticator on plans from $20 a month; webhooks.cc has a free plan, Pro at $8 and webhooks on the same endpoint.",
+      "Both give tests real addresses, a wait and code extraction. Mailosaur adds SMS numbers, real-device previews and an authenticator on plans from $20 a month, billed annually; webhooks.cc has a free plan, Pro at $8 and webhooks on the same endpoint.",
   },
   {
     href: "/compare/mailslurp",

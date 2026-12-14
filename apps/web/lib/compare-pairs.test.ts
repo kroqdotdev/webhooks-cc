@@ -156,6 +156,15 @@ describe("the day a pair's facts were checked", () => {
     expect(comparePairUpdated({ checked: earlier })).toBe(COMPARE_UPDATED);
   });
 
+  it("keeps a pair's own day only while it is the later one", () => {
+    // After the next pass over every compare page moves COMPARE_UPDATED,
+    // remove the `checked` days it has overtaken.
+    for (const pair of COMPARE_PAIRS) {
+      if (!pair.checked) continue;
+      expect(pair.checked.getTime(), pair.slug).toBeGreaterThan(COMPARE_UPDATED.getTime());
+    }
+  });
+
   it("dates each pair's sitemap entry with it", () => {
     for (const pair of COMPARE_PAIRS) {
       const entry = PUBLIC_SITEMAP_PAGES.find((page) => page.path === `/compare/${pair.slug}`);

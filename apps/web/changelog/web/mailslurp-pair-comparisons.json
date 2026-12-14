@@ -3,6 +3,6 @@
   "items": [
     "Two new comparison pages: Mailtrap vs MailSlurp and Mailosaur vs MailSlurp, with plans, prices and limits from each vendor's own site",
     "The email testing comparisons now say that MailSlurp rents phone numbers from its Starter plan and bills extra emails only on Growth, that Mailosaur sells single sign-on as a bolt-on to Core as well as on Enterprise and lists its prices for monthly billing too, and that a Mailtrap sandbox takes any recipient over SMTP",
-    "A pair page reread after the last pass over every comparison shows its own date"
+    "A comparison whose facts were rechecked after the others now shows its own date"
   ]
 }

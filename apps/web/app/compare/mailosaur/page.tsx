@@ -74,7 +74,7 @@ const ROWS = [
   [
     "Paid plans",
     "Pro $8/mo, Business $29/mo, billed monthly",
-    "Personal from $20/mo, Core from $50/mo, billed annually",
+    "Personal from $25/mo and Core from $62.50/mo on monthly billing ($20 and $50 billed annually)",
   ],
   [
     "Email volume",
@@ -128,7 +128,7 @@ const ROWS = [
 export const metadata = createPageMetadata({
   title: "Mailosaur Alternative with a Free Plan (2026)",
   description:
-    "webhooks.cc vs Mailosaur for email tests in Playwright and CI: real addresses and code extraction on both. A free plan and $8 Pro against plans from $20.",
+    "webhooks.cc vs Mailosaur for email tests in Playwright and CI: real addresses and code extraction on both. A free plan and $8 Pro against plans from $25 a month.",
   path: "/compare/mailosaur",
   keywords: [
     "mailosaur alternative",
@@ -166,7 +166,7 @@ export default function CompareMailosaurPage() {
           Mailosaur and webhooks.cc solve the same problem for an end-to-end test: give it a real
           email address, wait for the message, and hand over the code or the link inside. Mailosaur
           is the wider suite, with SMS numbers, real-device previews and an authenticator, on paid
-          plans from $20 a month. webhooks.cc does{" "}
+          plans from $20 a month, billed annually. webhooks.cc does{" "}
           <Link href="/email-testing" className="text-primary font-bold hover:underline">
             email testing
           </Link>{" "}

@@ -174,7 +174,7 @@ const ALTERNATIVES = [
   {
     href: "/compare/mailosaur",
     name: "Mailosaur",
-    text: "The same wait-and-extract workflow with SMS and device previews, on paid plans from $20 a month.",
+    text: "The same wait-and-extract workflow with SMS and device previews, on paid plans from $20 a month, billed annually.",
   },
   {
     href: "/compare/mailslurp",
