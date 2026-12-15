@@ -259,6 +259,23 @@ describe("isDiscordWebhook", () => {
     ).toBe(true);
   });
 
+  it("names a Webhook Event by its event type, and its PING", () => {
+    const headers = { "x-signature-ed25519": "deadbeef", "x-signature-timestamp": "1700000000" };
+    expect(
+      detectWebhookInfo(
+        makeRequest({
+          headers,
+          body: '{"version":1,"application_id":"1","type":1,"event":{"type":"APPLICATION_AUTHORIZED","timestamp":"2026-01-01T00:00:00.000Z","data":{}}}',
+        })
+      )?.event
+    ).toBe("application_authorized");
+    expect(
+      detectWebhookInfo(
+        makeRequest({ headers, body: '{"version":1,"application_id":"1","type":0}' })
+      )?.event
+    ).toBe("ping");
+  });
+
   it("returns false when either Discord header is missing", () => {
     expect(
       isDiscordWebhook(
@@ -464,6 +481,59 @@ describe("isHubSpotWebhook", () => {
     expect(info?.via).toBe("header");
     expect(info?.matchedOn).toBe("x-hubspot-signature-v3");
     expect(info?.event).toBe("deal.creation");
+  });
+});
+
+describe("HubSpot v1 and v2, Mailgun forms and Adyen header signatures", () => {
+  it("detects HubSpot by the x-hubspot-signature header without a v3 one", () => {
+    const info = detectWebhookInfo(
+      makeRequest({
+        headers: { "X-HubSpot-Signature": "abc123", "x-hubspot-signature-version": "v1" },
+        body: JSON.stringify([{ subscriptionType: "contact.creation" }]),
+      })
+    );
+    expect(info).toEqual({
+      provider: "hubspot",
+      event: "contact.creation",
+      via: "header",
+      matchedOn: "x-hubspot-signature",
+    });
+  });
+
+  it("detects a Mailgun Routes form post by its signature fields", () => {
+    const req = makeRequest({
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: "recipient=orders%40acme.test&timestamp=1700000000&token=abc&signature=deadbeef",
+    });
+    expect(isMailgunWebhook(req)).toBe(true);
+    expect(detectWebhookInfo(req)).toEqual({
+      provider: "mailgun",
+      event: null,
+      via: "body",
+      matchedOn: "form.signature",
+    });
+    expect(
+      isMailgunWebhook(
+        makeRequest({
+          headers: { "content-type": "application/x-www-form-urlencoded" },
+          body: "timestamp=1700000000&token=abc",
+        })
+      )
+    ).toBe(false);
+  });
+
+  it("detects an Adyen webhook signed in the hmacsignature header", () => {
+    const req = makeRequest({
+      headers: { HmacSignature: "c2ln", protocol: "HmacSHA256" },
+      body: JSON.stringify({ type: "balancePlatform.accountHolder.created", data: {} }),
+    });
+    expect(isAdyenWebhook(req)).toBe(true);
+    expect(detectWebhookInfo(req)).toEqual({
+      provider: "adyen",
+      event: "balancePlatform.accountHolder.created",
+      via: "header",
+      matchedOn: "hmacsignature",
+    });
   });
 });
 

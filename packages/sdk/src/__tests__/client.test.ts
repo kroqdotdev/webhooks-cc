@@ -838,7 +838,12 @@ describe("WebhooksCC", () => {
 
       expect(info).toEqual({
         provider: "stripe",
-        templates: ["payment_intent.succeeded", "checkout.session.completed", "invoice.paid"],
+        templates: [
+          "payment_intent.succeeded",
+          "checkout.session.completed",
+          "invoice.paid",
+          "v1.billing.meter.error_report_triggered",
+        ],
         defaultTemplate: "payment_intent.succeeded",
         secretRequired: true,
         signatureHeader: "stripe-signature",
@@ -861,7 +866,7 @@ describe("WebhooksCC", () => {
       });
       expect(TEMPLATE_METADATA["typeform"]).toEqual({
         provider: "typeform",
-        templates: ["form_response", "partial_response", "payment"],
+        templates: ["form_response", "form_response_partial", "payment"],
         defaultTemplate: "form_response",
         secretRequired: true,
         signatureHeader: "typeform-signature",
@@ -1036,7 +1041,7 @@ describe("WebhooksCC", () => {
       });
 
       const [, opts] = fetchMock.mock.calls[0];
-      expect(opts.headers["linear-signature"]).toMatch(/^sha256=[a-f0-9]+$/);
+      expect(opts.headers["linear-signature"]).toMatch(/^[a-f0-9]{64}$/);
       expect(opts.body).toContain('"type":"Issue"');
       expect(opts.body).toContain('"action":"update"');
     });

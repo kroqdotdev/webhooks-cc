@@ -100,7 +100,7 @@ def test_every_template_builds(provider: str, template: str | None) -> None:
     )
     assert built.method == "POST"
     assert built.body
-    if built.headers["content-type"] == "application/json":
+    if built.headers["content-type"].split(";")[0] == "application/json":
         json.loads(built.body)
     else:
         assert built.headers["content-type"] == "application/x-www-form-urlencoded"
