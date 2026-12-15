@@ -2023,6 +2023,58 @@ fn verify_square(
 /// protection). HubSpot recommends 5 minutes.
 const HUBSPOT_MAX_AGE_MS: i64 = 5 * 60 * 1000;
 
+/// The method HubSpot signs, upper case: POST when none is given or it is
+/// empty, as the SDKs default it.
+fn hubspot_method(method: Option<&str>) -> String {
+    match method {
+        Some(method) if !method.is_empty() => method.to_uppercase(),
+        _ => "POST".to_string(),
+    }
+}
+
+/// JavaScript's `Number(text)` for a string, as the SDKs read HubSpot's
+/// timestamp: NaN when it is not a number, 0 when blank.
+fn js_to_number(text: &str) -> f64 {
+    let text = text.js_trim();
+    if text.is_empty() {
+        return 0.0;
+    }
+    let radix = |digits: &str, base: u32| -> f64 {
+        if digits.is_empty() || !digits.chars().all(|ch| ch.is_digit(base)) {
+            return f64::NAN;
+        }
+        digits.chars().fold(0.0, |value, ch| {
+            value * f64::from(base) + f64::from(ch.to_digit(base).unwrap_or(0))
+        })
+    };
+    match text
+        .get(..2)
+        .map(|prefix| prefix.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("0x") => return radix(&text[2..], 16),
+        Some("0o") => return radix(&text[2..], 8),
+        Some("0b") => return radix(&text[2..], 2),
+        _ => {}
+    }
+    let unsigned = text.strip_prefix(['+', '-']).unwrap_or(text);
+    if unsigned == "Infinity" {
+        return if text.starts_with('-') {
+            f64::NEG_INFINITY
+        } else {
+            f64::INFINITY
+        };
+    }
+    // Rust's parser also reads "inf" and "nan", which JavaScript does not.
+    if !unsigned
+        .chars()
+        .all(|ch| ch.is_ascii_digit() || matches!(ch, '.' | 'e' | 'E' | '+' | '-'))
+    {
+        return f64::NAN;
+    }
+    text.parse::<f64>().unwrap_or(f64::NAN)
+}
+
 /// HubSpot v3: base64 HMAC-SHA256 over `requestMethod + requestUri + rawBody +
 /// timestamp`, sent in `x-hubspot-signature-v3` with the request timestamp (in
 /// milliseconds) in `x-hubspot-request-timestamp`. The signature is bound to the
@@ -2108,20 +2160,21 @@ pub(crate) fn verify_hubspot_at(
             message: Some("HubSpot verification requires the request URL".to_string()),
         });
     };
-    let method = method.unwrap_or("POST").to_uppercase();
+    let method = hubspot_method(method);
 
-    // Timestamp must be a valid integer (epoch milliseconds).
-    let ts_ms = match timestamp.js_trim().parse::<i64>() {
-        Ok(v) => v,
-        Err(_) => {
-            return VerificationResult::Invalid(SignatureError::invalid_encoding(
-                "x-hubspot-request-timestamp is not a valid integer",
-            ));
-        }
-    };
+    // The timestamp (epoch milliseconds) is read as JavaScript's Number()
+    // reads it, as the SDKs read it, so `1767225600000.0` is a timestamp too.
+    let ts = js_to_number(timestamp);
+    if !ts.is_finite() {
+        return VerificationResult::Invalid(SignatureError::invalid_encoding(
+            "x-hubspot-request-timestamp is not a number",
+        ));
+    }
+    // Whole milliseconds for the error report; the age check uses the value.
+    let ts_ms = ts as i64;
 
     // Reject stale timestamps (replay protection).
-    if (now_ms - ts_ms).abs() > HUBSPOT_MAX_AGE_MS {
+    if (now_ms as f64 - ts).abs() > HUBSPOT_MAX_AGE_MS as f64 {
         let mut err = SignatureError {
             code: "timestamp_expired",
             received: None,
@@ -2189,7 +2242,7 @@ fn verify_hubspot_legacy(
                     message: Some("HubSpot v2 verification requires the request URL".to_string()),
                 });
             };
-            source.extend_from_slice(method.unwrap_or("POST").to_uppercase().as_bytes());
+            source.extend_from_slice(hubspot_method(method).as_bytes());
             source.extend_from_slice(url.as_bytes());
         }
         other => {

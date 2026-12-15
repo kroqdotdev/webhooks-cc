@@ -2805,6 +2805,35 @@
       "expected": false
     },
     {
+      "url": "https://example.com/webhooks/hubspot",
+      "method": "POST",
+      "now": 1767225660000,
+      "name": "hubspot, a v3 timestamp is read as JavaScript reads a number",
+      "provider": "hubspot",
+      "secret": "conformance_hubspot_secret",
+      "body": "[{\"eventId\":1,\"subscriptionType\":\"contact.creation\",\"objectId\":101}]",
+      "headers": {
+        "x-hubspot-signature-v3": "sarsZLgEnVR4cyTUFGPwbC5qF2p4zdLFfr4tnG31igg=",
+        "x-hubspot-request-timestamp": "1767225660000.0"
+      },
+      "expected": true
+    },
+    {
+      "url": "https://example.com/webhooks/hub%3Aspot?next=%2Fdone",
+      "method": "",
+      "now": 1767225660000,
+      "name": "hubspot, an empty method is signed as POST",
+      "provider": "hubspot",
+      "secret": "conformance_hubspot_secret",
+      "body": "[{\"eventId\":1,\"subscriptionType\":\"contact.creation\",\"objectId\":101}]",
+      "hubspotLegacy": "any",
+      "headers": {
+        "x-hubspot-signature": "a6574f556f70add1089decc084142d7c395d0589d69c67f0d996f65eb2925371",
+        "x-hubspot-signature-version": "v2"
+      },
+      "expected": true
+    },
+    {
       "url": "https://example.com/webhooks/hub%3Aspot?next=%2Fdone",
       "method": "POST",
       "now": 1767225660000,

@@ -1131,6 +1131,25 @@ function buildSchemeCases(): VerifyVector[] {
     headers: { "x-hubspot-signature": v2, "x-hubspot-signature-version": "v2" },
     expected: false,
   });
+  const plainHubspotUrl = "https://example.com/webhooks/hubspot";
+  const decimalTimestamp = `${NOW}.0`;
+  hubspot("hubspot, a v3 timestamp is read as JavaScript reads a number", {
+    url: plainHubspotUrl,
+    hubspotLegacy: undefined,
+    headers: {
+      "x-hubspot-signature-v3": hmacBase64(
+        Buffer.from(hubspotSecret),
+        `POST${plainHubspotUrl}${hubspotBody}${decimalTimestamp}`
+      ),
+      "x-hubspot-request-timestamp": decimalTimestamp,
+    },
+    expected: true,
+  });
+  hubspot("hubspot, an empty method is signed as POST", {
+    method: "",
+    headers: { "x-hubspot-signature": v2, "x-hubspot-signature-version": "v2" },
+    expected: true,
+  });
   hubspot("hubspot, v2 when v2 is the legacy version allowed", {
     hubspotLegacy: "v2",
     headers: { "x-hubspot-signature": v2, "x-hubspot-signature-version": "v2" },

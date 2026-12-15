@@ -2691,6 +2691,18 @@ fn gitlab_picks_the_scheme_from_the_secret() {
 }
 
 #[test]
+fn js_to_number_reads_as_javascript_does() {
+    assert_eq!(js_to_number(" 1767225600000.0 "), 1_767_225_600_000.0);
+    assert_eq!(js_to_number("1.5e3"), 1500.0);
+    assert_eq!(js_to_number("0x10"), 16.0);
+    assert_eq!(js_to_number(""), 0.0);
+    assert_eq!(js_to_number("-Infinity"), f64::NEG_INFINITY);
+    for text in ["inf", "NaN", "12abc", "-0x10", "0x", "1e"] {
+        assert!(js_to_number(text).is_nan(), "{text}");
+    }
+}
+
+#[test]
 fn js_trim_trims_as_javascript_does() {
     assert_eq!("\u{FEFF} \t\u{3000}v1\u{2028}\n".js_trim(), "v1");
     // U+0085 is white space to Rust but not to JavaScript.

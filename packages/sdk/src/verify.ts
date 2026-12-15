@@ -2265,7 +2265,7 @@ export async function verifySignature(
       ? false
       : !useLegacy
         ? await verifyHubSpotSignature(
-            options.method ?? "POST",
+            options.method || "POST",
             options.url ?? "",
             rawBodyOf(request),
             v3,
@@ -2275,7 +2275,7 @@ export async function verifySignature(
             options.now
           )
         : await verifyHubSpotLegacySignature(
-            options.method ?? "POST",
+            options.method || "POST",
             options.url ?? "",
             rawBodyOf(request),
             legacy,
