@@ -811,7 +811,7 @@ async fn store_objects(
         match joined {
             Ok(Ok(())) => {}
             Ok(Err(e)) => outcome = Err(e),
-            Err(_) => outcome = Err(crate::object_store::StoreError::Status(0)),
+            Err(_) => outcome = Err(crate::object_store::StoreError::Aborted),
         }
     }
     outcome
