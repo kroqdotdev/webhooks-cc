@@ -3,7 +3,7 @@ title: "How to Test Stripe Webhooks"
 description: "Test Stripe webhook handlers on localhost and in CI: send signed checkout, invoice, and payment events, forward live test-mode events with the CLI, and verify signatures end to end."
 section: guides
 order: 2
-lastUpdated: 2026-10-26
+lastUpdated: 2026-12-12
 schema: howto
 keywords:
   [
@@ -38,7 +38,7 @@ A test workflow that sends signed Stripe webhooks to your local handler, verifie
 </Callout>
 
 - **webhooks.cc account** with an API key (`WHK_API_KEY` env var)
-- **Stripe test-mode webhook secret** -- the `whsec_...` string from **Stripe Dashboard > Developers > Webhooks**. This is the endpoint signing secret, not your Stripe API key.
+- **Stripe test-mode webhook secret** -- the `whsec_...` string shown on your endpoint in the **Webhooks** tab of Stripe's Workbench. This is the endpoint signing secret, not your Stripe API key.
 - **Node.js 18+** and a test runner (Vitest, Jest, or similar)
 - **A webhook handler** running on localhost (e.g., `http://localhost:3000/api/webhooks/stripe`)
 
@@ -102,7 +102,7 @@ it("handles payment_intent.succeeded with custom amount", async () => {
       },
       created: Math.floor(Date.now() / 1000),
       livemode: false,
-      api_version: "2024-12-18.acacia",
+      api_version: "2026-11-18.endive",
     },
   });
 
@@ -182,7 +182,7 @@ The CLI creates an endpoint, prints its URL (for example `https://go.webhooks.cc
 </Step>
 <Step title="Point Stripe at the tunnel">
 
-In **Stripe Dashboard > Developers > Webhooks**, add an endpoint with your tunnel URL plus your handler's path, and select the events you handle. Copy that endpoint's signing secret (`whsec_...`) into `STRIPE_WEBHOOK_SECRET`.
+Open the **Webhooks** tab in Stripe's Workbench and click **Create an event destination**. Choose **Your account**, the payload format (**Snapshot** for the events in this guide, or **Thin**), and the events you handle, then **Webhook endpoint** as the destination type, and enter your tunnel URL plus your handler's path. Copy the endpoint's signing secret (`whsec_...`) into `STRIPE_WEBHOOK_SECRET`.
 
 Every delivery shows up in the [dashboard](/dashboard) and in your terminal. The tunnel passes the body and the `stripe-signature` header through unchanged, so your handler verifies the event exactly as it would in production.
 
@@ -243,7 +243,7 @@ console.log(endpoint.url);
 // https://go.webhooks.cc/w/abc123
 ```
 
-Copy this URL to **Stripe Dashboard > Developers > Webhooks > Add endpoint**. Select the events you want to capture.
+In the **Webhooks** tab of Stripe's Workbench, click **Create an event destination**, choose the payload format (**Snapshot** or **Thin**) and the events you want to capture, select **Webhook endpoint** as the destination type, and paste this URL as the endpoint URL.
 
 </Step>
 <Step title="Trigger a Stripe event">
@@ -364,11 +364,14 @@ Your handler calls `stripe.webhooks.constructEvent(rawBody, sigHeader, secret)`,
 
 ## Available Stripe templates
 
-| Template                     | Event type                   | Description                               |
-| ---------------------------- | ---------------------------- | ----------------------------------------- |
-| `payment_intent.succeeded`   | `payment_intent.succeeded`   | A payment has been successfully processed |
-| `checkout.session.completed` | `checkout.session.completed` | A Checkout Session has been completed     |
-| `invoice.paid`               | `invoice.paid`               | An invoice payment has succeeded          |
+| Template                                  | Event type                                | Description                                                 |
+| ----------------------------------------- | ----------------------------------------- | ----------------------------------------------------------- |
+| `payment_intent.succeeded`                | `payment_intent.succeeded`                | A payment has been successfully processed                   |
+| `checkout.session.completed`              | `checkout.session.completed`              | A Checkout Session has been completed                       |
+| `invoice.paid`                            | `invoice.paid`                            | An invoice payment has succeeded                            |
+| `v1.billing.meter.error_report_triggered` | `v1.billing.meter.error_report_triggered` | A thin event: a billing meter received invalid usage events |
+
+The snapshot templates carry `api_version: "2026-11-18.endive"`. Since 2025-03-31.basil an invoice has no `paid` field, so the `invoice.paid` template's invoice reports `status: "paid"` and `amount_paid`. The thin template is a `v2.core.event` that names its `related_object` instead of embedding it, and is signed with the same `stripe-signature` scheme.
 
 Pass any template name to `sendTo` or `sendTemplate`:
 
@@ -494,7 +497,7 @@ describe("stripe webhook handler", () => {
 
 ## Common issues
 
-**"Webhook signature verification failed"** -- The webhook secret does not match. Use the `whsec_...` secret from **Stripe Dashboard > Developers > Webhooks > Your endpoint > Signing secret**. This is different from your Stripe API key (`sk_test_...`). If you recently rotated the secret, update your environment variable.
+**"Webhook signature verification failed"** -- The webhook secret does not match. Use the `whsec_...` secret from your endpoint in the **Webhooks** tab of Stripe's Workbench (**Reveal secret**). This is different from your Stripe API key (`sk_test_...`). If you recently rotated the secret, update your environment variable.
 
 **"Handler returns 400"** -- Your handler likely fails to read the raw request body. Stripe's `constructEvent` requires the unmodified body string, not parsed JSON. In Next.js App Router, read `await request.text()` before parsing. In Express, use `express.raw({ type: 'application/json' })` on the webhook route.
 
@@ -526,7 +529,7 @@ Yes. The SDK generates signed payloads locally using whatever secret you provide
 </FAQItem>
 <FAQItem question="Does this work with Stripe test mode?">
 
-Yes. Use your test-mode webhook signing secret. Signed samples from the SDK need no Stripe account at all, and the tunnel forwards test-mode and live-mode events the same way.
+Yes. Use your test-mode webhook signing secret. Signed samples from the SDK need no Stripe account at all, and the tunnel forwards test-mode and live-mode events the same way. Stripe retries a failed delivery for up to three days in live mode, but only three times over a few hours for events created in a sandbox.
 
 </FAQItem>
 <FAQItem question="Does this work in CI?">

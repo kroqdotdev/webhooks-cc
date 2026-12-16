@@ -61,6 +61,13 @@ const TEMPLATE_PRESETS: Partial<Record<TemplateProvider, readonly TemplatePreset
       event: "invoice.paid",
       contentType: "application/json",
     },
+    {
+      id: "v1.billing.meter.error_report_triggered",
+      label: "Meter error report (thin event)",
+      description: "Stripe thin event v1.billing.meter.error_report_triggered",
+      event: "v1.billing.meter.error_report_triggered",
+      contentType: "application/json",
+    },
   ],
   github: [
     {
@@ -266,6 +273,13 @@ const TEMPLATE_PRESETS: Partial<Record<TemplateProvider, readonly TemplatePreset
       event: "session.created",
       contentType: "application/json",
     },
+    {
+      id: "organization.created",
+      label: "Organization created",
+      description: "Clerk organization.created webhook payload",
+      event: "organization.created",
+      contentType: "application/json",
+    },
   ],
   discord: [
     {
@@ -287,6 +301,13 @@ const TEMPLATE_PRESETS: Partial<Record<TemplateProvider, readonly TemplatePreset
       label: "Ping",
       description: "Discord ping interaction payload",
       event: "ping",
+      contentType: "application/json",
+    },
+    {
+      id: "application_authorized",
+      label: "Application authorized",
+      description: "Discord APPLICATION_AUTHORIZED webhook event payload",
+      event: "application_authorized",
       contentType: "application/json",
     },
   ],
@@ -338,10 +359,10 @@ const TEMPLATE_PRESETS: Partial<Record<TemplateProvider, readonly TemplatePreset
       contentType: "application/json",
     },
     {
-      id: "partial_response",
+      id: "form_response_partial",
       label: "Partial response",
-      description: "Typeform partial_response webhook payload",
-      event: "partial_response",
+      description: "Typeform form_response_partial webhook payload",
+      event: "form_response_partial",
       contentType: "application/json",
     },
     {

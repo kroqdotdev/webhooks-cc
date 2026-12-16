@@ -72,8 +72,13 @@ impl std::fmt::Debug for ObjectStoreConfig {
 #[derive(Debug)]
 pub enum StoreError {
     Http(reqwest::Error),
-    Status(u16),
+    /// An answer other than success, with the S3 error code from its body
+    /// when it gave one (`AccessDenied`, `RequestTimeTooSkewed`, `SlowDown`):
+    /// a 403 alone does not say whether the clock or the key is wrong.
+    Status(u16, Option<String>),
     InvalidEndpoint,
+    /// An upload's task stopped before it answered (it panicked).
+    Aborted,
 }
 
 impl StoreError {
@@ -83,8 +88,8 @@ impl StoreError {
     fn is_retryable(&self) -> bool {
         match self {
             StoreError::Http(_) => true,
-            StoreError::Status(status) => *status >= 500 || *status == 429,
-            StoreError::InvalidEndpoint => false,
+            StoreError::Status(status, _) => *status >= 500 || *status == 429,
+            StoreError::InvalidEndpoint | StoreError::Aborted => false,
         }
     }
 }
@@ -112,8 +117,12 @@ impl std::fmt::Display for StoreError {
                 }
                 Ok(())
             }
-            StoreError::Status(status) => write!(f, "object storage answered {status}"),
+            StoreError::Status(status, Some(code)) => {
+                write!(f, "object storage answered {status} {code}")
+            }
+            StoreError::Status(status, None) => write!(f, "object storage answered {status}"),
             StoreError::InvalidEndpoint => write!(f, "object storage endpoint is not a valid URL"),
+            StoreError::Aborted => write!(f, "an object storage upload stopped before it answered"),
         }
     }
 }
@@ -181,7 +190,7 @@ impl ObjectStore {
         if response.status().is_success() {
             Ok(())
         } else {
-            Err(StoreError::Status(response.status().as_u16()))
+            Err(refused(response).await)
         }
     }
 
@@ -197,7 +206,7 @@ impl ObjectStore {
         if response.status().is_success() || response.status().as_u16() == 404 {
             Ok(())
         } else {
-            Err(StoreError::Status(response.status().as_u16()))
+            Err(refused(response).await)
         }
     }
 
@@ -247,6 +256,34 @@ impl ObjectStore {
             ],
         ))
     }
+}
+
+/// The error for an answer other than success: its status, and the S3 error
+/// code from the first few kilobytes of its body (an S3 error document is a
+/// few hundred bytes). A body that cannot be read only loses the code.
+async fn refused(mut response: reqwest::Response) -> StoreError {
+    let status = response.status().as_u16();
+    let mut body = Vec::new();
+    while body.len() < ERROR_BODY_BYTES {
+        match response.chunk().await {
+            Ok(Some(chunk)) => body.extend_from_slice(&chunk),
+            _ => break,
+        }
+    }
+    StoreError::Status(status, s3_error_code(&String::from_utf8_lossy(&body)))
+}
+
+const ERROR_BODY_BYTES: usize = 4096;
+
+/// The `<Code>` of an S3 error document. Only a short run of letters and
+/// digits is taken, so the code can go in a log line: the document's
+/// `<Message>` and the rest are left out (for a signature mismatch they
+/// repeat the request that was signed).
+fn s3_error_code(body: &str) -> Option<String> {
+    let start = body.find("<Code>")? + "<Code>".len();
+    let code = &body[start..start + body[start..].find("</Code>")?];
+    (!code.is_empty() && code.len() <= 64 && code.bytes().all(|b| b.is_ascii_alphanumeric()))
+        .then(|| code.to_string())
 }
 
 fn retry_log_throttle() -> &'static crate::handlers::log_throttle::LogThrottle {
@@ -517,6 +554,39 @@ mod tests {
                 .is_err()
         );
         assert_eq!(puts.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn a_refusal_names_the_s3_error_code() {
+        let app = axum::Router::new().fallback(|| async {
+            (
+                axum::http::StatusCode::FORBIDDEN,
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Error><Code>RequestTimeTooSkewed</Code><Message>The difference between the request time and the current time is too large.</Message></Error>",
+            )
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let error = store_at(format!("http://{addr}"))
+            .put("m/x/raw.eml", Bytes::from_static(b"x"), "message/rfc822")
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "object storage answered 403 RequestTimeTooSkewed"
+        );
+    }
+
+    #[test]
+    fn only_a_plain_s3_error_code_is_taken() {
+        assert_eq!(
+            s3_error_code("<Error><Code>SlowDown</Code><Message>x</Message></Error>").as_deref(),
+            Some("SlowDown")
+        );
+        assert_eq!(s3_error_code("<html>Bad Gateway</html>"), None);
+        assert_eq!(s3_error_code("<Error><Code></Code></Error>"), None);
+        assert_eq!(s3_error_code("<Error><Code>a b</Code></Error>"), None);
+        assert_eq!(s3_error_code("<Error><Code>Unclosed"), None);
     }
 
     #[tokio::test]

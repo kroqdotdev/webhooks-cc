@@ -3,7 +3,7 @@ title: "How to Test Webhooks Locally"
 description: "Send real webhook payloads from Stripe, GitHub, and Shopify to your localhost development server. Capture, inspect, replay, and debug webhooks without deploying."
 section: guides
 order: 1
-lastUpdated: 2026-11-03
+lastUpdated: 2026-12-12
 schema: howto
 keywords:
   ["test webhooks locally", "localhost webhook testing", "webhook development", "webhook debugging"]
@@ -59,7 +59,7 @@ console.log(endpoint.url);
 </Step>
 <Step title="Point your provider at the endpoint">
 
-Copy the endpoint URL and paste it into your webhook provider's settings. For example, in the Stripe Dashboard, go to **Developers > Webhooks > Add endpoint** and enter your endpoint URL.
+Copy the endpoint URL and paste it into your webhook provider's settings. For example, in Stripe Workbench, open the **Webhooks** tab, choose **Create an event destination**, pick the events and **Webhook endpoint**, and enter your endpoint URL.
 
 The endpoint accepts any HTTP method, content type, and body. No configuration needed on the webhooks.cc side.
 
@@ -235,7 +235,7 @@ The three methods use different parts of the webhooks.cc infrastructure:
 
 **"Connection refused"** -- Your local server is not running, or the port does not match. Verify your server is listening: `curl http://localhost:3000/health`. Check that you passed the correct port to `whk tunnel` or the correct URL to `sendTo`.
 
-**"Signature verification failed"** -- The signing secret does not match. For Stripe, use the `whsec_...` secret from **Dashboard > Developers > Webhooks**, not your Stripe API key. For GitHub, use the secret you set when creating the webhook, not your personal access token.
+**"Signature verification failed"** -- The signing secret does not match. For Stripe, use the `whsec_...` signing secret of the event destination (**Workbench > Webhooks**, then the destination), not your Stripe API key. For GitHub, use the secret you set when creating the webhook, not your personal access token.
 
 **"Request never arrives"** -- Check the endpoint slug. Verify the external service is sending to the correct URL (`https://go.webhooks.cc/w/{slug}`). Check the [dashboard](/dashboard) to see if the request was captured -- if it is there but not forwarded, the tunnel may have disconnected.
 
