@@ -277,6 +277,8 @@ function ClientSideVerification({
         provider === "discord" ? { provider: "discord", publicKey: secret } : { provider, secret };
       if (needsUrl) options.url = url;
       if (needsMethod) options.method = method;
+      // Inspecting a capture: HubSpot's v1 and v2 are read as the receiver reads them.
+      if (provider === "hubspot") options.hubspotLegacy = "any";
       const res = await verifySignature(
         { body: request.body ?? "", headers: request.headers },
         options

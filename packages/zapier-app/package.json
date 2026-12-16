@@ -9,11 +9,11 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "zapier-platform-core": "19.3.0"
+    "zapier-platform-core": "19.4.0"
   },
   "devDependencies": {
     "vitest": "^5.1.1",
-    "zapier-platform-schema": "19.3.0"
+    "zapier-platform-schema": "19.4.0"
   },
   "overrides": {
     "form-data": ">=4.0.6 <5"

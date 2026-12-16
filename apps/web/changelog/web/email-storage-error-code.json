@@ -1,0 +1,6 @@
+{
+  "title": "Email storage failures say why they failed",
+  "items": [
+    "When object storage refuses to store a captured email, the receiver's error now carries the storage service's own reason, such as a wrong clock or a refused key, not only the status number"
+  ]
+}

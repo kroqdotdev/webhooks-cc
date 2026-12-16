@@ -647,12 +647,39 @@ const hubspot = await verifySignature(request, {
 });
 ```
 
-HubSpot is the one provider whose signatures expire (after five minutes). Pass `now` (milliseconds)
+HubSpot v3 is the one signature that expires (after five minutes); the older v1 and v2 signatures
+have no timestamp, so they can be replayed. Pass `now` (milliseconds)
 to check a stored request or a test vector against a fixed clock:
 `verifySignature(request, { provider: "hubspot", secret, url, method: "POST", now: receivedAt })`.
 An unknown provider throws an error naming the supported ones rather than answering invalid.
 
-Mailgun is the exception with no signature header: it embeds `signature.{timestamp,token,signature}` in the request body, so `verifyMailgunSignature` reads the body directly and never throws on malformed input.
+With `hubspotLegacy` (`"v2"`, `"v1"` or `"any"`), HubSpot requests without `x-hubspot-signature-v3`
+are checked against the older `x-hubspot-signature` when it is the version named. It is off by
+default, because a request that carried both could be replayed with its v3 headers removed. Pass
+`"v2"` for workflow actions and CRM cards, which HubSpot signs with v2 alone, rather than `"any"`:
+v1 covers the body alone, so a v1 request captured from another endpoint would pass.
+`verifyHubSpotLegacySignature()` checks those directly.
+
+Mailgun is the exception with no signature header: it embeds `signature.{timestamp,token,signature}` in the request body, so `verifyMailgunSignature` reads the body directly and never throws on malformed input. Routes that forward or store a message post the same fields as a form, which it reads too when the form is `application/x-www-form-urlencoded` (messages without attachments; multipart Routes posts with attachments and JSON forwards to a URL ending in `json` are not checked), and an event on a subaccount verifies through either `signature` or `parent-signature`.
+
+A few providers sign more than one way, and `verifySignature()` picks the scheme from the request or
+the secret:
+
+- Twilio: form posts are signed over the URL and the sorted fields, JSON posts over the URL with its
+  `bodySHA256` parameter (the body's hash is checked too). With a SharedKey, the
+  `x-twilio-webhooks-signature-settings` header names `HMAC_SHA1` or `HMAC_SHA256`; pass the
+  SharedKey's secret. The URL is tried as given, without its port, and with the default port added
+  when it has none, and a field repeated with the same value is signed once, as Twilio's own SDK does both.
+- GitLab: a `whsec_` secret is a signing token, checked as Standard Webhooks (`webhook-signature`);
+  any other secret is compared with `x-gitlab-token`.
+- Standard Webhooks: a `whsec_` secret checks `v1` (HMAC) signatures; a `whpk_` public key checks
+  `v1a` (Ed25519), and `v2a` when the endpoint id follows the key (`whpk_<key>:<endpoint_id>`) or is
+  passed as `endpointId` to `verifyStandardWebhookSignature()` (its options) or `verifySignature()`
+  (it wins over the suffix; an empty one counts as not given).
+- DocuSign: every `x-docusign-signature-<n>` header is checked; one match is enough.
+- Adyen: standard notifications carry the HMAC in each item; other webhooks sign the raw body in the
+  `hmacsignature` header (protocol `HmacSHA256`), which `verifyAdyenSignature()` takes as its third
+  argument.
 
 SendGrid signs Event Webhooks with ECDSA (`X-Twilio-Email-Event-Webhook-Signature`), which the SDK does not verify yet.
 
