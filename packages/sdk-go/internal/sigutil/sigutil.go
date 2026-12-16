@@ -124,7 +124,8 @@ func compareUTF16(a, b string) int {
 }
 
 // TwilioPayload is the URL followed by each parameter's name and value, sorted
-// by name and then by value.
+// by name and then by value. A repeated name and value is signed once, as
+// twilio-node signs it.
 func TwilioPayload(url string, params [][2]string) string {
 	ordered := slices.Clone(params)
 	slices.SortStableFunc(ordered, func(a, b [2]string) int {
@@ -135,7 +136,10 @@ func TwilioPayload(url string, params [][2]string) string {
 	})
 	var out strings.Builder
 	out.WriteString(url)
-	for _, param := range ordered {
+	for i, param := range ordered {
+		if i > 0 && ordered[i-1] == param {
+			continue
+		}
 		out.WriteString(param[0])
 		out.WriteString(param[1])
 	}

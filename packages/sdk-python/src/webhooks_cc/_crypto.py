@@ -127,9 +127,19 @@ def _utf16_key(value: str) -> bytes:
 
 
 def build_twilio_signature_payload(url: str, params: Sequence[tuple[str, str]]) -> str:
-    """The URL followed by each parameter's name and value, sorted by name, then value."""
+    """The URL followed by each parameter's name and value, sorted by name, then value.
+
+    A repeated name and value is signed once, as twilio-node signs it.
+    """
     ordered = sorted(params, key=lambda item: (_utf16_key(item[0]), _utf16_key(item[1])))
-    return url + "".join(f"{key}{value}" for key, value in ordered)
+    out = url
+    previous: tuple[str, str] | None = None
+    for key, value in ordered:
+        if (key, value) == previous:
+            continue
+        out += f"{key}{value}"
+        previous = (key, value)
+    return out
 
 
 def _adyen_field(value: Any) -> str:

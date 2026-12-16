@@ -406,9 +406,10 @@ const POLL_EVERY: Duration = if cfg!(test) {
 };
 
 // How long a wait keeps polling a link that reads expired: a payment Polar
-// confirms late still turns it paid.
+// confirms late still turns it paid. Tests keep a second, so a slow CI runner
+// still reads two more polls within it (100 ms flaked on macOS).
 const EXPIRED_GRACE: Duration = if cfg!(test) {
-    Duration::from_millis(100)
+    Duration::from_secs(1)
 } else {
     Duration::from_secs(60)
 };

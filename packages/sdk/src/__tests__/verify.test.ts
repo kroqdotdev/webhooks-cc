@@ -306,11 +306,7 @@ describe("signature verification", () => {
     let receivedSignal: AbortSignal | undefined;
     globalThis.fetch = (async (_url: unknown, init?: { signal?: AbortSignal }) => {
       receivedSignal = init?.signal;
-      return {
-        ok: true,
-        status: 200,
-        text: async () => "not a certificate",
-      };
+      return new Response("not a certificate", { status: 200 });
     }) as unknown as typeof fetch;
     try {
       await verifyPayPalSignature("{}", headers, "WEBHOOK_ID");
@@ -622,9 +618,9 @@ describe("signature verification", () => {
         {
           body: built.body,
           headers: {
-            "Webhook-Id": built.headers["webhook-id"],
-            "Webhook-Timestamp": built.headers["webhook-timestamp"],
-            "Webhook-Signature": built.headers["webhook-signature"],
+            "Svix-Id": built.headers["svix-id"],
+            "Svix-Timestamp": built.headers["svix-timestamp"],
+            "Svix-Signature": built.headers["svix-signature"],
           },
         },
         { provider: "clerk", secret }

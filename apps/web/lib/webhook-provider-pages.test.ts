@@ -140,10 +140,13 @@ describe("webhook provider pages", () => {
       "discord",
       "docusign",
       "flutterwave",
+      "gitlab",
+      "hubspot",
       "intercom",
       "lemonsqueezy",
       "linear",
       "mailchimp",
+      "mailgun",
       "mollie",
       "mux",
       "paddle",
@@ -153,7 +156,9 @@ describe("webhook provider pages", () => {
       "sendgrid",
       "slack",
       "square",
+      "standard-webhooks",
       "telegram",
+      "twilio",
       "zapier",
     ]);
     for (const page of withSeo) {
@@ -187,6 +192,7 @@ describe("webhook provider pages", () => {
           "2026-12-04T00:00:00.000Z",
           "2026-12-07T00:00:00.000Z",
           "2026-12-08T00:00:00.000Z",
+          "2026-12-12T00:00:00.000Z",
           `${SHARED_COPY_CHANGED}T00:00:00.000Z`,
         ],
         page.slug

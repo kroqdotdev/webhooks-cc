@@ -1162,6 +1162,24 @@ export type VerifySignatureOptions =
        * Pass a fixed clock to verify a stored request or a test vector.
        */
       now?: number;
+      /**
+       * The endpoint ID a Standard Webhooks producer gave with its `whpk_`
+       * public key, for asymmetric `v2a` signatures. It wins over one written
+       * after the key (`whpk_<key>:<endpoint id>`); empty counts as not given.
+       */
+      endpointId?: string;
+      /**
+       * HubSpot only: accept an older signature (`x-hubspot-signature`) when a
+       * request carries no `x-hubspot-signature-v3`: `"v2"` for requests
+       * HubSpot signs with v2 alone (workflow webhook actions, CRM and app
+       * cards), `"v1"` for older webhook formats signed with v1 alone, `"any"`
+       * for either. Off by default, because v1 and v2 carry no timestamp: a
+       * captured request that carried both could be replayed for good with
+       * its v3 headers removed. Name the version you expect: v1 covers the
+       * body alone, so `"any"` lets a v1 request captured from another of the
+       * app's endpoints pass. A request with v3 is checked with v3 either way.
+       */
+      hubspotLegacy?: "v1" | "v2" | "any";
     }
   | {
       /** Discord interaction verification */
