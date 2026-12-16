@@ -63,13 +63,13 @@
   },
   "homepage": "https://webhooks.cc",
   "dependencies": {
-    "@modelcontextprotocol/server": "^2.4.0",
+    "@modelcontextprotocol/server": "^2.5.0",
     "@webhooks-cc/sdk": "workspace:*",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "tsup": "^9.0.0",
     "typescript": "^6.0.3",
     "vitest": "^5.1.1"
