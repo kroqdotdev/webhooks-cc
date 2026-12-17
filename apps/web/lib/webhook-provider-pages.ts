@@ -2515,7 +2515,7 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
     title: "Mollie Test Cards, Failure Amounts & Webhook Testing",
     h1: "Mollie test cards and webhooks: failure amounts and retries",
     description:
-      "Mollie test cards for Visa, Mastercard and Amex, the EUR amounts behind each failureReason, the webhook POST and its retries, and a free URL to capture it.",
+      "Mollie test card numbers, the EUR amounts behind each failureReason, what the webhook POST carries and how it retries, and a free URL to capture it.",
     reference: {
       heading: "Mollie test cards",
       intro:
