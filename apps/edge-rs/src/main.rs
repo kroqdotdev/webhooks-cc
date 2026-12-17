@@ -321,8 +321,9 @@ async fn handle(
     // one (held.rs).
     conn.serves_no_visitor();
     // The bare preview domain is no preview: it points at the docs. The tag
-    // names where the visit came from, since a redirect carries no referrer
-    // and scanners checking the domain otherwise count as direct visits.
+    // names sharehooks.cc as where the visit came from, which the redirect
+    // alone does not, so scanners checking the domain do not count as direct
+    // visits to the docs.
     if state.config.is_bare_domain(&host) {
         return redirect(&format!(
             "{}/docs/share?utm_source=sharehooks.cc",

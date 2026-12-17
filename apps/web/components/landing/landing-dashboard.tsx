@@ -937,7 +937,7 @@ function WaitingState({ url, onSent }: { url: string; onSent?: () => void }) {
             </div>
             {/* Focusable, so the keyboard can scroll a line that does not fit. */}
             <CodeBox
-              className="text-sm whitespace-pre overflow-x-auto text-left"
+              className="ph-no-capture text-sm whitespace-pre overflow-x-auto text-left"
               render={<pre tabIndex={0} aria-label="curl command" />}
             >
               {curlCmd}

@@ -2700,7 +2700,7 @@ function WaitingForRequests({
               </button>
             </div>
             <CodeBox
-              className="text-sm whitespace-pre-wrap break-words text-left shadow-none!"
+              className="ph-no-capture text-sm whitespace-pre-wrap break-words text-left shadow-none!"
               render={<pre />}
             >
               {emailAddress}
@@ -2736,7 +2736,8 @@ function WaitingForRequests({
 
           <p className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-xs text-muted-foreground text-center">
             <span className="min-w-0 break-all">
-              Also accepts HTTP at <span className="font-mono text-foreground">{url}</span>
+              Also accepts HTTP at{" "}
+              <span className="ph-no-capture font-mono text-foreground">{url}</span>
             </span>
             <button
               onClick={() => void handleCopy(url, "url")}
@@ -2798,7 +2799,7 @@ function WaitingForRequests({
             </div>
             {/* Focusable, so the keyboard can scroll a line that does not fit. */}
             <CodeBox
-              className="text-sm whitespace-pre overflow-x-auto text-left shadow-none!"
+              className="ph-no-capture text-sm whitespace-pre overflow-x-auto text-left shadow-none!"
               render={<pre tabIndex={0} aria-label="curl command" />}
             >
               {curlCmd}
@@ -2826,7 +2827,7 @@ function WaitingForRequests({
                 </button>
               </div>
               <CodeBox
-                className="text-sm whitespace-pre-wrap break-words text-left shadow-none!"
+                className="ph-no-capture text-sm whitespace-pre-wrap break-words text-left shadow-none!"
                 render={<pre />}
               >
                 {emailAddress}
