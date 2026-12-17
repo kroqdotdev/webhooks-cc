@@ -4,6 +4,7 @@
     "On webhooks.cc's dashboard, an endpoint still waiting for its first request after a minute and a half says what usually holds it up: the provider sends only once the URL is saved and an event happens, the URL must be complete, and Send test request shows a request arriving without the provider",
     "Sign-in links in the header and on the home page carry the page they were clicked on, so an account made from them is credited to that page, and the landing page's sign-up links open sign-up rather than sign-in",
     "The endpoint address bar, the waiting screen's URLs and curl commands, the home page's capture URL and a few other spots that show an endpoint's name are left out of analytics and session recordings",
+    "The dashboard's tab title, which names the open endpoint, is replaced by a generic one in analytics and left out of session recordings",
     "sharehooks.cc's own address now opens the share docs with a utm_source, so visits from it are told apart from direct ones"
   ]
 }

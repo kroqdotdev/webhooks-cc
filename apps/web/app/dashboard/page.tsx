@@ -2099,7 +2099,12 @@ export default function DashboardPage() {
   return (
     <ErrorBoundary resetKey={currentEndpoint.id}>
       {/* Each endpoint and view gets its own document title (React hoists it into the head). */}
-      <title ref={keepTitleFirst}>{pageTitle}</title>
+      {/* ph-no-capture keeps the endpoint's name out of session recordings,
+          and events send a generic title while this one is the document's
+          (documentTitleIsPrivate in lib/analytics-redact.ts). */}
+      <title ref={keepTitleFirst} className="ph-no-capture">
+        {pageTitle}
+      </title>
       <KeyboardShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
       {templateParam && (
         <TemplateImportDialog

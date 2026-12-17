@@ -103,8 +103,43 @@ export function isUntrackedPath(pathname: string): boolean {
   return pathname === "/ops" || pathname.startsWith("/ops/");
 }
 
-/** before_send for the browser: drops staff pages, then cleans URLs. */
-export function analyticsBeforeSend<T extends object | null>(event: T, pathname: string): T | null {
+/**
+ * The dashboard names each tab after the open endpoint, its name or else its
+ * slug (app/dashboard/page.tsx), and posthog-js sends the document title with
+ * page views. A page marks such a title with ph-no-capture, which also keeps
+ * it out of session recordings; while the document's title is one of those,
+ * events carry this generic one instead. The element is what counts, not the
+ * path: on a client-side navigation the page view can be sent before the next
+ * page's title replaces the dashboard's.
+ */
+export const PRIVATE_TITLE = "Dashboard";
+
+const TITLE_KEYS = ["title", "$title"];
+
+/** Whether the document's title is one a page marked as naming an endpoint. */
+export function documentTitleIsPrivate(doc: Pick<Document, "head"> | undefined): boolean {
+  const title = doc?.head?.querySelector("title");
+  return title?.classList.contains("ph-no-capture") ?? false;
+}
+
+function withPrivateTitle<T extends object>(event: T): T {
+  const properties = (event as { properties?: unknown }).properties;
+  if (!properties || typeof properties !== "object") return event;
+  const props = { ...(properties as Record<string, unknown>) };
+  for (const key of TITLE_KEYS) if (typeof props[key] === "string") props[key] = PRIVATE_TITLE;
+  return { ...event, properties: props };
+}
+
+/**
+ * before_send for the browser: drops staff pages, then cleans URLs, and
+ * replaces a title that names an endpoint.
+ */
+export function analyticsBeforeSend<T extends object | null>(
+  event: T,
+  pathname: string,
+  titleIsPrivate = false
+): T | null {
   if (isUntrackedPath(pathname)) return null;
-  return redactAnalyticsEvent(event);
+  const cleaned = redactAnalyticsEvent(event);
+  return cleaned && titleIsPrivate ? withPrivateTitle(cleaned) : cleaned;
 }
