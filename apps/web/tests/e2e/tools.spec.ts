@@ -98,9 +98,13 @@ test.describe("Discord webhook tester", () => {
     await expect(page.getByTestId("tool-curl")).toContainText("curl -i -X POST");
     // A message that went through gets the next step: send captures to this channel.
     const next = page.getByTestId("tool-next-step");
-    await expect(next).toContainText("Get your webhooks and emails in this Discord channel");
-    await expect(next).toContainText("saves this webhook URL on your new endpoint");
-    await expect(next.getByRole("button", { name: "Post my webhooks here" })).toBeVisible();
+    await expect(next).toContainText("Forward webhooks from your apps to this Discord channel");
+    await expect(next).toContainText("paste into Stripe, GitHub");
+    // Signed out: it says an account is needed and that nothing is kept before the confirmation.
+    await expect(next).toContainText(
+      "Needs a free account. This webhook URL is saved only after you confirm on the next page."
+    );
+    await expect(next.getByRole("button", { name: "Forward to this channel" })).toBeVisible();
     await expect(
       next.getByRole("link", { name: "How Discord notifications work" })
     ).toHaveAttribute("href", "/docs/notification-webhooks");
@@ -208,7 +212,7 @@ test.describe("Discord webhook tester", () => {
     await page.getByRole("textbox", { name: "Webhook URL" }).fill(`${DISCORD_URL}/`);
     await page.getByRole("button", { name: "Send message" }).click();
     await expect(page.getByRole("status")).toContainText("Message posted");
-    await page.getByRole("button", { name: "Post my webhooks here" }).click();
+    await page.getByRole("button", { name: "Forward to this channel" }).click();
 
     // Signed out: the sign-up page, naming the tool and coming back to /connect/chat.
     await expect(page).toHaveURL(/\/login\?/);
@@ -400,7 +404,7 @@ test.describe("Slack webhook tester", () => {
     await expect(page.getByRole("status")).toContainText("Message posted");
     await expect(page.getByTestId("tool-answer")).toHaveText("ok");
     await expect(page.getByTestId("tool-next-step")).toContainText(
-      "Get your webhooks and emails in this Slack channel"
+      "Forward webhooks from your apps to this Slack channel"
     );
     // The curl command is the request as Slack documents it.
     const curl = page.getByTestId("tool-curl");

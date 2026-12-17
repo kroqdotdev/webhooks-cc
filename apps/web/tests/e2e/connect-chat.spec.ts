@@ -68,7 +68,9 @@ test("makes an endpoint that posts to the channel", async ({ page }) => {
   await handOff(page);
   await page.goto("/connect/chat");
 
-  await expect(page.getByRole("heading", { name: "Post your webhooks to Discord" })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Forward webhooks to this Discord channel" })
+  ).toBeVisible();
   // The webhook shown without its token.
   const shown = page.getByTestId("connect-webhook");
   await expect(shown).toHaveText("discord.com/api/webhooks/123456789012345678/••••••••");

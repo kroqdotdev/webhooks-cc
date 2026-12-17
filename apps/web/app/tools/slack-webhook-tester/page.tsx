@@ -90,12 +90,12 @@ const FAQ: FAQItem[] = [
   {
     question: "Is it safe to paste my Slack webhook URL here?",
     answer:
-      "The URL contains a secret: anyone who has it can post to the channel. A test sends it to hooks.slack.com from your browser and nowhere else. There is no webhooks.cc server behind the tool, the page does not store what you type, and its analytics never record the fields. Your browser's network tab shows the one request, to hooks.slack.com. The URL reaches webhooks.cc only if, after a test, you choose Post my webhooks here: it is then saved on an endpoint in your own account, which posts to the channel.",
+      "The URL contains a secret: anyone who has it can post to the channel. A test sends it to hooks.slack.com from your browser and nowhere else. There is no webhooks.cc server behind the tool, the page does not store what you type, and its analytics never record the fields. Your browser's network tab shows the one request, to hooks.slack.com. The URL reaches webhooks.cc only if, after a test, you choose Forward to this channel and confirm: it is then saved on an endpoint in your own account, which posts to the channel.",
   },
   {
     question: "Can webhooks.cc post my webhooks and emails to a Slack channel?",
     answer:
-      "Yes. After a test that works, choose Post my webhooks here. With a free account, webhooks.cc makes an endpoint with its own URL and email address and saves your incoming webhook URL on it; every webhook or email the endpoint receives, such as a Stripe payment, a GitHub push or a form, is then posted to the channel as a message. You can pick which ones with conditions, write the message yourself, or remove the channel under the endpoint's settings.",
+      "Yes. After a test that works, choose Forward to this channel. With a free account, webhooks.cc makes an endpoint with its own URL and email address and saves your incoming webhook URL on it; every webhook or email the endpoint receives, such as a Stripe payment, a GitHub push or a form, is then posted to the channel as a message. You can pick which ones with conditions, write the message yourself, or remove the channel under the endpoint's settings.",
   },
   {
     question: "How do I test the events Slack sends to my app?",

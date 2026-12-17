@@ -162,9 +162,21 @@ export function trackToolUsed(tool: string, action: string, outcome: string) {
   capture("tool_used", { tool, action, outcome });
 }
 
-/** The next step a free tool shows after a result came into view. */
+/**
+ * A free tool rendered its next step after a result, whether or not it came
+ * into view (tool_next_step_viewed says that). Kept as it was so its numbers
+ * stay comparable with those before the viewed event existed.
+ */
 export function trackToolNextStepShown(tool: string) {
   capture("tool_next_step_shown", { tool });
+}
+
+/**
+ * A free tool's next step was at least half in view, at most once per tool
+ * and page view (lib/tools/first-view.ts): the denominator for its clicks.
+ */
+export function trackToolNextStepViewed(tool: string) {
+  capture("tool_next_step_viewed", { tool });
 }
 
 /** A link in the next step a free tool shows once a webhook URL works. */

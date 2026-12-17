@@ -18,8 +18,15 @@ vi.mock("posthog-js", () => ({
 // The helpers no-op outside the browser, so give them a window to run in.
 vi.stubGlobal("window", {});
 
-const { forgetIdentifiedUser, identifyPendingUser, reportAuthenticatedUser, resetUser } =
-  await import("./analytics");
+const {
+  forgetIdentifiedUser,
+  identifyPendingUser,
+  reportAuthenticatedUser,
+  resetUser,
+  trackToolNextStep,
+  trackToolNextStepShown,
+  trackToolNextStepViewed,
+} = await import("./analytics");
 
 describe("reportAuthenticatedUser", () => {
   const user = { id: "user-1" };
@@ -76,5 +83,25 @@ describe("reportAuthenticatedUser", () => {
     resetUser();
     reportAuthenticatedUser(user);
     expect(identify).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("tool next step events", () => {
+  beforeEach(() => capture.mockClear());
+
+  // Only the tool's slug and which link: never the webhook URL the step holds.
+  it("names the tool and nothing typed into it", () => {
+    trackToolNextStepShown("discord-webhook-tester");
+    trackToolNextStepViewed("discord-webhook-tester");
+    trackToolNextStep("discord-webhook-tester", "connect");
+    expect(capture.mock.calls).toEqual([
+      ["tool_next_step_shown", { tool: "discord-webhook-tester" }, undefined],
+      ["tool_next_step_viewed", { tool: "discord-webhook-tester" }, undefined],
+      [
+        "tool_next_step_clicked",
+        { tool: "discord-webhook-tester", link: "connect" },
+        { transport: "sendBeacon", send_instantly: true },
+      ],
+    ]);
   });
 });
