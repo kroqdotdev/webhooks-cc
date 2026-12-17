@@ -1144,7 +1144,7 @@ Business and Team Business.
 | GET | `/api/teams/[id]/idjag-issuers` | Bearer | ID-JAG issuers the team trusts, for agents that connect through the organisation's identity provider |
 | POST | `/api/teams/[id]/idjag-issuers` | Session | Trust an issuer (owner) |
 | DELETE | `/api/teams/[id]/idjag-issuers/[issuerId]` | Session | Stop trusting an issuer (owner) |
-| POST/DELETE | `/api/teams/[id]/idjag-issuers/[issuerId]/connect` | Session | Open or close a member's connect window |
+| POST/DELETE | `/api/teams/[id]/idjag-issuers/[issuerId]/connect` | Session | A member, for themselves: open a 10-minute window in which the issuer's next assertion connects their agent, or disconnect what they connected through it (its tokens are revoked) |
 
 ### Sharing Localhost
 
@@ -1682,8 +1682,8 @@ Docs: https://webhooks.cc/docs/email-capture#your-own-domain
 On Business (and for a Team Business team) mail can also arrive at a domain the account owns, such as `orders@inbound.acme.example`, instead of `<slug>@mailhooks.cc`.
 
 1. Add the domain: `add_domain`, `whk domains add`, `POST /api/domains`, or under Account > Domains in the dashboard (a team's with `?team=<id>`, or on the team's page).
-2. Add two DNS records: a TXT record `_mailhooks.<domain>` with the value `mailhooks-verify=<token from the page>`, and an MX record for `<domain>` pointing at `mx.mailhooks.cc`. Use a subdomain that receives no other mail, because the MX record sends all of its mail here.
-3. Check the records on the page. Once verified, mail is accepted within a minute.
+2. Add two DNS records: a TXT record `_mailhooks.<domain>` with the value `mailhooks-verify=<token>` (`list_domains`, `whk domains list` and `GET /api/domains` give the token and both records, as does the dashboard), and an MX record for `<domain>` pointing at `mx.mailhooks.cc`. Use a subdomain that receives no other mail, because the MX record sends all of its mail here.
+3. Check the records: `verify_domain`, `whk domains verify`, `POST /api/domains/<id>/verify`, or the dashboard (they are also checked every day). Once verified, mail is accepted within a minute.
 4. Route it: an address per endpoint (`orders@` to one endpoint, `invoices@` to another) and, optionally, one endpoint for every other address. Plus tags work as on mailhooks.cc (`orders+test@` lands where `orders@` does).
 
 - Mail to a custom domain is an ordinary captured email: the same request list, API, layouts and destinations, with the recipient address as `path`.

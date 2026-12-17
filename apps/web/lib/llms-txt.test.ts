@@ -219,6 +219,30 @@ describe("the REST routes llms-full.txt lists", () => {
   const routesWhere = (test: (capability: Capability) => boolean) =>
     [...kind.entries()].filter(([, capability]) => test(capability)).map(([route]) => route);
 
+  it("name only routes the app has, with methods their route.ts exports", () => {
+    const missing = rows.flatMap(pairs).filter((route) => {
+      const [method, routePath] = route.split(" ");
+      // Walk app/ segment by segment; `[]` is whichever dynamic segment is there.
+      let dir = path.join(REPO, "apps/web/app");
+      for (const segment of routePath.split("/").filter(Boolean)) {
+        const next =
+          segment === "[]"
+            ? fs.readdirSync(dir).find((entry) => /^\[[^.\]]+\]$/.test(entry))
+            : segment;
+        if (!next || !fs.existsSync(path.join(dir, next))) return true;
+        dir = path.join(dir, next);
+      }
+      const file = path.join(dir, "route.ts");
+      if (!fs.existsSync(file)) return true;
+      if (method === "*") return false;
+      const source = fs.readFileSync(file, "utf8");
+      return !new RegExp(`^export (?:async function|function|const) ${method}\\b`, "m").test(
+        source
+      );
+    });
+    expect(missing).toEqual([]);
+  });
+
   it("cover every route in capabilities.json, method and path", () => {
     const missing = [...kind.keys()].filter((route) => !rows.some((row) => lists(row, route)));
     expect(missing).toEqual([]);
