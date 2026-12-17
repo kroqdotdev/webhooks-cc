@@ -202,9 +202,13 @@ export function stableEventUuid(name: string): string {
 /**
  * Which client made a request, from its user agent: our CLI, SDKs and MCP
  * servers name themselves (the MCP servers and other tools built on the
- * TypeScript SDK put their own token before the SDK's), and Zapier and Make
- * call from their own platforms. Older TypeScript SDKs and MCP servers sent
- * none of their own and show as `node`.
+ * TypeScript SDK put their own token before the SDK's), and Zapier
+ * (`Zapier`) and Make (`Make/production`) call from their own platforms.
+ * TypeScript SDKs before 1.21 and MCP servers before 1.17 sent none of their
+ * own and show as their runtime: `node`, `bun` or `deno`. Anyone else's code is named
+ * by the HTTP client it uses (`curl`, `python`, `postman`...), so a script
+ * can be told from a tool we could build an integration for; `other` is what
+ * none of these match.
  */
 export function clientFromUserAgent(userAgent: string | null | undefined): string {
   if (!userAgent) return "unknown";
@@ -215,11 +219,36 @@ export function clientFromUserAgent(userAgent: string | null | undefined): strin
   if (userAgent.startsWith("webhooks-cc-go/")) return "go_sdk";
   if (/(^|\s)webhooks-cc-sdk\//.test(userAgent)) return "typescript_sdk";
   if (/zapier/i.test(userAgent)) return "zapier";
-  if (/make\.com|integromat/i.test(userAgent)) return "make";
+  if (/^Make\/|make\.com|integromat/i.test(userAgent)) return "make";
+  // PowerShell's own user agent starts like a browser's.
+  if (/\b(Windows)?PowerShell\//.test(userAgent)) return "powershell";
   if (/^Mozilla\//.test(userAgent)) return "browser";
-  if (userAgent === "node" || /undici|node-fetch|^Node\.js/i.test(userAgent)) return "node";
+  if (userAgent === "node" || /undici|node-fetch|^Node\.js|^axios\//i.test(userAgent))
+    return "node";
+  for (const [pattern, client] of HTTP_CLIENTS) {
+    if (pattern.test(userAgent)) return client;
+  }
   return "other";
 }
+
+/** Other people's HTTP clients and runtimes, by the product token they lead with. */
+const HTTP_CLIENTS: readonly (readonly [RegExp, string])[] = [
+  [/^curl\//i, "curl"],
+  [/^Wget\//i, "wget"],
+  [/^HTTPie\//i, "httpie"],
+  [/^PostmanRuntime\//, "postman"],
+  [/^insomnia\//i, "insomnia"],
+  [
+    /^(python-requests|python-httpx|python-urllib3|Python-urllib)\/|^Python\/\S+ aiohttp\//i,
+    "python",
+  ],
+  [/^Go-http-client\//, "go"],
+  [/^Bun\//, "bun"],
+  [/^Deno\//, "deno"],
+  [/^(Java\/|okhttp\/|Apache-HttpClient\/)/, "java"],
+  [/^(Ruby\b|Faraday\b)/, "ruby"],
+  [/^GuzzleHttp\//, "php"],
+];
 
 /** The product token each of our own clients puts in its User-Agent, by client name. */
 const OWN_CLIENT_TOKENS: Record<string, string> = {

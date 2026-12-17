@@ -1,0 +1,7 @@
+{
+  "title": "API clients named in usage analytics",
+  "items": [
+    "Calls from the Make app are counted as Make in account analytics; they were counted as an unknown client",
+    "Calls from other tools are counted by the HTTP client they use (curl, Python, Go, Postman, Bun, Deno and others) instead of one unknown client"
+  ]
+}
