@@ -12,6 +12,12 @@ export const PROVIDER_NAMES: Readonly<Record<ChatProvider, string>> = {
   slack: "Slack",
 };
 
+/**
+ * The testers' connect button (components/connect/chat-connect-step.tsx),
+ * which /connect/chat names when there is nothing to finish.
+ */
+export const CHAT_CONNECT_LABEL = "Forward to this channel";
+
 /** The tester each provider's hand-off comes from, for the page's way back. */
 export const PROVIDER_TOOLS: Readonly<Record<ChatProvider, string>> = {
   discord: "discord-webhook-tester",

@@ -5,7 +5,7 @@ import { useIsAuthenticated } from "@/components/providers/supabase-auth-provide
 import { ResultNextStep } from "@/components/tools/tool-parts";
 import { signUpHref, toolSignupSource } from "@/lib/signup-source";
 import { CONNECT_CHAT_PATH, saveChatHandoff, type ChatProvider } from "@/lib/tools/chat-handoff";
-import { PROVIDER_NAMES } from "./chat-connect";
+import { CHAT_CONNECT_LABEL, PROVIDER_NAMES } from "./chat-connect";
 
 interface ChatConnectStepProps {
   tool: string;
@@ -22,13 +22,15 @@ export function chatConnectTitle(provider: ChatProvider): string {
   return `Forward webhooks from your apps to this ${PROVIDER_NAMES[provider]} channel`;
 }
 
-/** The step's button, named for what it does; /connect/chat finishes it under the same words. */
-export const CHAT_CONNECT_LABEL = "Forward to this channel";
-
-/** What taking the step asks: an account when signed out, and a confirmation before the URL is kept. */
+/**
+ * What taking the step asks. Signed in, the next page is /connect/chat, where
+ * the URL is saved only on its Create endpoint; signed out, the next page is
+ * the sign-up, and /connect/chat comes after it.
+ */
 export function chatConnectFootnote(signedIn: boolean): string {
-  const confirm = "This webhook URL is saved only after you confirm on the next page.";
-  return signedIn ? confirm : `Needs a free account. ${confirm}`;
+  return signedIn
+    ? "This webhook URL is saved only after you confirm on the next page."
+    : "Needs a free account. After you sign up, you confirm before this webhook URL is saved.";
 }
 
 /**

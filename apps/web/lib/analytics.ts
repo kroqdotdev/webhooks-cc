@@ -164,8 +164,10 @@ export function trackToolUsed(tool: string, action: string, outcome: string) {
 
 /**
  * A free tool rendered its next step after a result, whether or not it came
- * into view (tool_next_step_viewed says that). Kept as it was so its numbers
- * stay comparable with those before the viewed event existed.
+ * into view (tool_next_step_viewed says that), once per successful result, so
+ * one visitor who sends twenty messages counts twenty. Kept as it was so its
+ * numbers stay comparable with those before the viewed event existed; compare
+ * it with the viewed event by sessions or visitors, never by raw counts.
  */
 export function trackToolNextStepShown(tool: string) {
   capture("tool_next_step_shown", { tool });
