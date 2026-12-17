@@ -196,7 +196,11 @@ export interface DailyAccountRow {
  * The events for one account's day: its usage, its reads per client, and its
  * first capture when it was that day.
  */
-export function dailyAccountEvents(day: string, row: DailyAccountRow): ServerEvent[] {
+export function dailyAccountEvents(
+  day: string,
+  row: DailyAccountRow,
+  staff = false
+): ServerEvent[] {
   const timestamp = new Date(`${day}T23:59:59.000Z`);
   const counts = (value: number | string) => Number(value);
   const usage: ServerEvent = {
@@ -240,6 +244,9 @@ export function dailyAccountEvents(day: string, row: DailyAccountRow): ServerEve
       connected_agents_count: counts(row.connected_agents_count),
       teams_count: counts(row.teams_count),
       cli_logins_count: counts(row.cli_logins_count ?? 0),
+      // Staff accounts (the owner's, the status canary's) are reported like
+      // any account, by choice; this lets a chart leave them out.
+      staff,
     },
     setOnce: { signed_up_at: row.signed_up_at },
   };
@@ -310,6 +317,9 @@ async function sendDailyUsage(dayStart: Date): Promise<number> {
     .eq("internal", true);
   if (internalError) throw new Error(internalError.message);
   const skip = new Set((internal ?? []).map((u) => u.id));
+  const { data: staffRows, error: staffError } = await admin.from("staff").select("user_id");
+  if (staffError) throw new Error(staffError.message);
+  const staff = new Set((staffRows ?? []).map((s) => s.user_id as string));
   let sent = 0;
   for (let from = 0; ; from += PAGE_SIZE) {
     const { data, error } = await admin
@@ -321,7 +331,7 @@ async function sendDailyUsage(dayStart: Date): Promise<number> {
     const events: ServerEvent[] = [];
     for (const row of rows) {
       if (skip.has(row.user_id)) continue;
-      events.push(...dailyAccountEvents(day, row));
+      events.push(...dailyAccountEvents(day, row, staff.has(row.user_id)));
     }
     // Out before the next page, so the queue never holds more than one, and
     // a refused batch gives the period back.

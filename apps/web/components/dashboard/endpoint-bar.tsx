@@ -95,8 +95,10 @@ export function AddressPill({
   return (
     <span
       className={cn(
+        // ph-no-capture: the value is an endpoint's address, which names it; a
+        // click here must not carry it into analytics (AGENTS.md, Analytics).
         // On a phone the value wraps rather than losing its end to an ellipsis.
-        "inline-flex items-stretch h-9 max-sm:h-auto max-sm:min-h-9 min-w-0 border rounded-md bg-background shadow-surface overflow-hidden",
+        "ph-no-capture inline-flex items-stretch h-9 max-sm:h-auto max-sm:min-h-9 min-w-0 border rounded-md bg-background shadow-surface overflow-hidden",
         className
       )}
     >
@@ -795,7 +797,7 @@ export function EndpointBar({
           onClick={() => void copyPhoneAddress()}
           aria-label={`Copy ${phoneAddress.shown}`}
           title="Copy"
-          className="md:hidden flex w-full min-w-0 items-center gap-1.5 -mt-1 py-1.5 text-left text-xs font-mono text-muted-foreground hover:text-foreground cursor-pointer [font-variant-ligatures:none]"
+          className="ph-no-capture md:hidden flex w-full min-w-0 items-center gap-1.5 -mt-1 py-1.5 text-left text-xs font-mono text-muted-foreground hover:text-foreground cursor-pointer [font-variant-ligatures:none]"
         >
           <span className="truncate">{phoneAddress.shown}</span>
           <Copy className="h-3 w-3 shrink-0" aria-hidden />

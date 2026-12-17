@@ -1,6 +1,6 @@
 "use client";
 
-import { pageSignupSource, signUpHref } from "@/lib/signup-source";
+import { pageSignupSource, signInHref, signUpHref } from "@/lib/signup-source";
 import { SkipTarget } from "@/components/nav/skip-target";
 import { useAnnouncedRouter } from "@/lib/announced-router";
 import { useEffect, useRef, useState } from "react";
@@ -111,7 +111,10 @@ export function SiteHeader({
   // The path the links are chosen by: none on the 404 page (see notFound).
   const navPath = notFound ? "" : pathname;
   // The page a sign-up starts on (lib/signup-source.ts); one fixed name on the 404 page.
-  const signUp = signUpHref(notFound ? "page:/404" : pageSignupSource(pathname));
+  const pageSource = notFound ? "page:/404" : pageSignupSource(pathname);
+  const signUp = signUpHref(pageSource);
+  // An OAuth sign-in can make an account too, so it names the page as well.
+  const signIn = signInHref(pageSource);
   const { onAuthPage, inApp } = headerPlace(navPath);
   // Every signed-in app page (dashboard, account, teams) gets the same short set,
   // so the header does not change as people move around the app.
@@ -146,7 +149,7 @@ export function SiteHeader({
           <Button
             variant="surface"
             className="py-1.5! px-3.5! text-sm"
-            render={<Link href="/login" />}
+            render={<Link href={signIn} />}
           >
             Sign in
           </Button>
@@ -362,7 +365,7 @@ export function SiteHeader({
                           <Button
                             variant="surface"
                             className="inline-block text-sm"
-                            render={<Link href="/login" onClick={() => setOpen(false)} />}
+                            render={<Link href={signIn} onClick={() => setOpen(false)} />}
                           >
                             Sign in
                           </Button>

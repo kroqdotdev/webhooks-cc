@@ -110,6 +110,7 @@ import type { KindFilter } from "@/types/request";
 import { toEmailSummary } from "@/lib/email-capture";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { NothingYetHint } from "@/components/dashboard/nothing-yet-hint";
 import { CodeBox } from "@/components/ui/code";
 import { useDashboardEndpoints } from "@/components/dashboard/endpoints-provider";
 
@@ -2838,6 +2839,8 @@ function WaitingForRequests({
             </Card>
           )}
         </div>
+
+        <NothingYetHint key={slug} slug={slug} />
 
         <p className="text-xs text-muted-foreground text-center">
           Need signed provider templates? Use{" "}

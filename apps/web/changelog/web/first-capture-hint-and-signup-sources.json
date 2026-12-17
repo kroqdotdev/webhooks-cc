@@ -1,0 +1,9 @@
+{
+  "title": "Help while waiting for the first request",
+  "items": [
+    "An endpoint still waiting for its first request after a minute and a half says what usually holds it up: the provider sends only once the URL is saved and an event happens, the URL must be complete, and Send test request shows a request arriving without the provider",
+    "Sign-in links in the header and on the home page carry the page they were clicked on, so an account made from them is credited to that page, and the landing page's sign-up links open sign-up rather than sign-in",
+    "Endpoint addresses and capture URLs are left out of analytics, and the daily usage report marks staff accounts so charts can leave them out",
+    "sharehooks.cc's own address now opens the share docs with a utm_source, so visits from it are told apart from direct ones"
+  ]
+}
