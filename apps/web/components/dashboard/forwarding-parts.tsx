@@ -341,7 +341,7 @@ export function AlwaysAddedHeaders({ relay, slug }: { relay: boolean; slug: stri
   return (
     <div className="space-y-1.5">
       <CodeBox
-        className="text-xs! leading-[18px] p-3! whitespace-pre-wrap break-all"
+        className="ph-no-capture text-xs! leading-[18px] p-3! whitespace-pre-wrap break-all"
         render={<pre />}
       >
         {rows.map(([name, value], index) => (

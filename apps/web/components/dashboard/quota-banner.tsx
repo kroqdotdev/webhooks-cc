@@ -33,7 +33,7 @@ export function QuotaRejectionDetail({ rejections }: { rejections: QuotaRejectio
       {rejections.endpoints.map((endpoint, index) => (
         <Fragment key={endpoint.slug}>
           {index > 0 && ", "}
-          <code className="font-mono">{endpoint.slug}</code> (
+          <code className="ph-no-capture font-mono">{endpoint.slug}</code> (
           {endpoint.rejected.toLocaleString("en-US")})
         </Fragment>
       ))}
