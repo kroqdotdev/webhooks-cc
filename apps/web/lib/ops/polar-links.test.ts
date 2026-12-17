@@ -57,8 +57,7 @@ describe("polarOrganizationSlug", () => {
     );
     // Pinned like the SDK client: Polar answers an unversioned request with
     // its newest API version.
-    const headers = new Headers(fetcher.mock.calls[0][1]?.headers);
-    expect(headers.get("Polar-Version")).toBe("2026-10");
+    const { headers } = new Request(...fetcher.mock.calls[0]);
     expect(headers.get("Polar-Version")).toBe(POLAR_API_VERSION);
   });
   it("is null when Polar refuses or answers something odd, and tries again later", async () => {

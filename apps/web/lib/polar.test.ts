@@ -44,7 +44,8 @@ describe("createPolarClient", () => {
     vi.stubGlobal("fetch", fetcher);
     await createPolarClient().organizations.list({ limit: 1 });
     expect(fetcher).toHaveBeenCalledTimes(1);
-    const headers = new Headers(fetcher.mock.calls[0][1]?.headers);
+    // Whether the SDK calls fetch(url, init) or fetch(request).
+    const { headers } = new Request(...fetcher.mock.calls[0]);
     expect(headers.get("Polar-Version")).toBe(POLAR_API_VERSION);
   });
 });
