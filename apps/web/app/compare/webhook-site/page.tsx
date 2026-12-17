@@ -321,13 +321,13 @@ export default function CompareWebhookSitePage() {
           heading="Switch from Webhook.site in three steps"
           steps={[
             <>
-              Copy its URL,{" "}
+              Copy the endpoint&apos;s URL,{" "}
               <InlineCode className="break-all">https://go.webhooks.cc/w/{"{slug}"}</InlineCode>,
               and paste it wherever a sender has your Webhook.site URL. Mail goes to{" "}
               <InlineCode className="break-all">{"{slug}"}@mailhooks.cc</InlineCode>.
             </>,
             <>
-              Trigger an event in the sender, or press <strong>Send test request</strong>, and the
+              Trigger an event in the sender, or use <strong>Send test request</strong>, and the
               first POST appears in the dashboard with its headers and body.
             </>,
           ]}

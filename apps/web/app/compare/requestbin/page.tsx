@@ -265,14 +265,14 @@ export default function CompareRequestBinPage() {
           heading="Move off RequestBin before March 31, 2027"
           steps={[
             <>
-              Copy its URL,{" "}
+              Copy the endpoint&apos;s URL,{" "}
               <InlineCode className="break-all">https://go.webhooks.cc/w/{"{slug}"}</InlineCode>,
               and paste it wherever a sender has your RequestBin or Pipedream trigger URL. Mail goes
               to <InlineCode className="break-all">{"{slug}"}@mailhooks.cc</InlineCode>.
             </>,
             <>
-              Trigger an event in the sender, or press <strong>Send test request</strong>, and
-              inspect the first POST in the dashboard. Where a workflow passed requests on, add a
+              Trigger an event in the sender, or use <strong>Send test request</strong>, and inspect
+              the first POST in the dashboard. Where a workflow passed requests on, add a
               destination to the endpoint.
             </>,
           ]}
