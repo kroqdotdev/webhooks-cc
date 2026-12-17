@@ -4,6 +4,7 @@ import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { ArrowRight } from "lucide-react";
 import { trackCTAClick } from "@/lib/analytics";
+import { signUpHref } from "@/lib/signup-source";
 import {
   SupabaseAuthProvider,
   useIsAuthenticated,
@@ -29,7 +30,7 @@ function TeamsCTAInner({ className }: { className: string }) {
       className={className}
       render={
         <Link
-          href={isAuthenticated ? "/teams" : "/login?redirect=/teams"}
+          href={isAuthenticated ? "/teams" : signUpHref("page:/for-teams", "/teams")}
           onClick={() => trackCTAClick("create_team")}
         />
       }

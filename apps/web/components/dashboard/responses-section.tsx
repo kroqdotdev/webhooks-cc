@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, ChevronDown, Plus, Trash2 } from "lucide-react";
 import { conditionIssues, type Condition } from "@webhooks-cc/sdk";
 import { cn } from "@/lib/utils";
@@ -177,6 +177,8 @@ function PreviewPanel({
 }) {
   const { session } = useAuth();
   const accessToken = session?.access_token;
+  // Not named after the slug: autocapture records the trigger's attributes.
+  const previewId = useId();
   const [requests, setRequests] = useState<
     { id: string; method: string; path: string; receivedAt: number }[] | null
   >(null);
@@ -264,7 +266,7 @@ function PreviewPanel({
   return (
     <div className="pt-4 border-t border-border/20 space-y-3">
       <div className="flex flex-wrap items-center gap-2">
-        <label htmlFor={`responses-preview-${slug}`} className="text-sm font-semibold">
+        <label htmlFor={previewId} className="text-sm font-semibold">
           Preview with
         </label>
         {/* Every Select item needs a value, so the newest request has its own. */}
@@ -273,7 +275,7 @@ function PreviewPanel({
           onValueChange={(value) => setRequestId(value === NEWEST_REQUEST ? "" : value)}
         >
           <SelectTrigger
-            id={`responses-preview-${slug}`}
+            id={previewId}
             field
             className="h-auto text-[13px] font-mono py-1.5! px-2! min-w-0 flex-1 max-w-[28rem]"
           >

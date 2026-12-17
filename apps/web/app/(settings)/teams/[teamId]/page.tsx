@@ -829,9 +829,11 @@ function TeamDetailContent() {
                 const owner = membersById.get(endpoint.ownerId);
                 const mine = endpoint.ownerId === currentUserId;
                 return (
+                  // ph-no-capture: the row names the endpoint and its owner,
+                  // and so does the Unshare button's label.
                   <li
                     key={endpoint.id}
-                    className="flex flex-wrap items-center justify-between gap-3 border-b border-border/60 px-5 py-3 last:border-b-0"
+                    className="ph-no-capture flex flex-wrap items-center justify-between gap-3 border-b border-border/60 px-5 py-3 last:border-b-0"
                   >
                     <div className="min-w-0 space-y-0.5">
                       <p className="truncate text-sm font-medium">

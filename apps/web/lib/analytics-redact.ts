@@ -92,7 +92,30 @@ export function redactAnalyticsEvent<T extends object | null>(event: T): T {
   for (const [key, value] of Object.entries(event)) {
     out[key] = UNTOUCHED_KEYS.has(key) ? value : redactValue(value, 0);
   }
+  const properties = out.properties;
+  if (properties && typeof properties === "object" && !Array.isArray(properties)) {
+    const props = properties as Record<string, unknown>;
+    if (props.$heatmap_data) props.$heatmap_data = redactHeatmapKeys(props.$heatmap_data);
+  }
   return out as T;
+}
+
+/**
+ * posthog-js keys heatmap points by the page's full URL (location.href), so
+ * the URL sits in an object key, which redactValue leaves alone. Each key is
+ * cleaned like any URL, and points whose keys clean to the same URL are
+ * merged.
+ */
+function redactHeatmapKeys(data: unknown): unknown {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return data;
+  const out: Record<string, unknown> = {};
+  for (const [url, points] of Object.entries(data)) {
+    const key = redactUrls(url);
+    const before = out[key];
+    out[key] =
+      Array.isArray(before) && Array.isArray(points) ? [...before, ...points] : (points ?? before);
+  }
+  return out;
 }
 
 /**
@@ -112,6 +135,7 @@ export function isUntrackedPath(pathname: string): boolean {
  * path: on a client-side navigation the page view can be sent before the next
  * page's title replaces the dashboard's.
  */
+// The layout's own title for the dashboard, so the page views group with it.
 export const PRIVATE_TITLE = "Dashboard";
 
 const TITLE_KEYS = ["title", "$title"];

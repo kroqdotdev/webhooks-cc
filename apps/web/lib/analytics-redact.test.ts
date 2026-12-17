@@ -158,6 +158,26 @@ describe("staff pages", () => {
   });
 });
 
+describe("heatmaps", () => {
+  it("cleans the page URLs posthog-js uses as heatmap keys, merging their points", async () => {
+    const { redactAnalyticsEvent } = await import("./analytics-redact");
+    const event = redactAnalyticsEvent({
+      event: "$$heatmap",
+      properties: {
+        $heatmap_data: {
+          "https://webhooks.cc/dashboard?endpoint=acme-prod": [{ x: 1 }],
+          "https://webhooks.cc/dashboard?endpoint=acme-dev#x": [{ x: 2 }],
+          "https://webhooks.cc/pricing?utm_source=x": [{ x: 3 }],
+        },
+      },
+    });
+    expect(event.properties.$heatmap_data).toEqual({
+      "https://webhooks.cc/dashboard": [{ x: 1 }, { x: 2 }],
+      "https://webhooks.cc/pricing?utm_source=x": [{ x: 3 }],
+    });
+  });
+});
+
 describe("titles that name an endpoint", () => {
   it("replaces the title while the document's title is marked private", async () => {
     const { analyticsBeforeSend, PRIVATE_TITLE } = await import("./analytics-redact");
