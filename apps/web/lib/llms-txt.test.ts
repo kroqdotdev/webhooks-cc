@@ -70,9 +70,11 @@ describe("llms.txt links every docs page", () => {
   it("lists each page under All documentation pages", async () => {
     const llms = read("llms.txt");
     const index = llms.slice(llms.indexOf("## All documentation pages"));
+    // Each entry ends its line with the page's URL.
+    const lines = index.split("\n");
     const missing = (await getAllDocSlugs()).filter((slug) => {
       const url = slug ? `https://webhooks.cc/docs/${slug}` : "https://webhooks.cc/docs";
-      return !new RegExp(`${url.replace(/[.]/g, "\\.")}(?![\\w/-])`).test(index);
+      return !lines.some((line) => line.endsWith(`: ${url}`));
     });
     expect(missing).toEqual([]);
   });
