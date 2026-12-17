@@ -339,7 +339,8 @@ function NothingToConnect() {
       <p className="text-sm leading-relaxed text-muted-foreground">
         This page finishes connecting a Discord or Slack channel you tested with one of the free
         webhook testers. Nothing is waiting in this browser: the hand-off lasts an hour and works in
-        the browser where you ran the test. Test the webhook again and choose {CHAT_CONNECT_LABEL}.
+        the browser where you ran the test. Test the webhook again and choose &ldquo;
+        {CHAT_CONNECT_LABEL}&rdquo;.
       </p>
       <ul className="space-y-2 text-sm">
         {(["discord", "slack"] as const).map((provider) => (

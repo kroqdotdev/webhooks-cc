@@ -1,7 +1,7 @@
 {
   "title": "Clearer next step on the Discord and Slack webhook testers",
   "items": [
-    "After a webhook URL works, the Discord and Slack testers say what forwarding to the channel gives you: a URL for Stripe, GitHub or any app that sends webhooks, posted to that channel as messages",
+    "After a webhook URL works, the Discord and Slack testers say what forwarding to the channel gives you: a URL for Stripe, GitHub or any app that sends webhooks, and an email address, whose webhooks and emails are posted to that channel as messages",
     "The step says when a free account is needed and that the webhook URL is saved only after you confirm on the next page"
   ]
 }

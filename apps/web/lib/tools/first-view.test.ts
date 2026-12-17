@@ -76,7 +76,7 @@ describe("observeFirstView", () => {
     expect(instances[0].disconnected).toBe(true);
   });
 
-  it("counts a step too tall to be half in view once it fills half the screen", () => {
+  it("counts a step taller than the screen once it fills half the screen", () => {
     const { Fake, deliver } = fakeObserver();
     const onView = vi.fn();
     observeFirstView(element, onView, Fake);
@@ -109,7 +109,7 @@ describe("observeFirstView", () => {
 describe("firstInPageView", () => {
   beforeEach(() => resetPageViews());
 
-  it("is true once per key in a page view", () => {
+  it("is true once per key until the document loads again", () => {
     expect(firstInPageView("discord-webhook-tester")).toBe(true);
     expect(firstInPageView("discord-webhook-tester")).toBe(false);
     expect(firstInPageView("slack-webhook-tester")).toBe(true);

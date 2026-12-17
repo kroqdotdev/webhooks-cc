@@ -13,7 +13,7 @@ describe("chat connect step copy", () => {
 
   it("says an account is needed only to someone signed out, and always that the URL waits for a confirmation", () => {
     expect(chatConnectFootnote(false)).toBe(
-      "Needs a free account. After you sign up, you confirm before this webhook URL is saved."
+      "Needs a free account. After you sign up or sign in, this webhook URL is saved only once you confirm."
     );
     expect(chatConnectFootnote(true)).toBe(
       "This webhook URL is saved only after you confirm on the next page."

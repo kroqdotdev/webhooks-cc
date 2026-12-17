@@ -4,9 +4,11 @@
  * below the fold on a phone or scrolled past by the time an answer arrives, so
  * a render alone overstates how many people read it.
  *
- * "Seen" means at least half of it was inside the viewport once, or, for a
- * step taller than twice the viewport (large text on a short screen), that it
- * filled at least half the viewport. A browser without IntersectionObserver
+ * "Seen" means that at least half of it, or of the screen, was filled by it
+ * once: the second for a step taller than the viewport (large text on a short
+ * screen), which can be a third in view and already fill the screen. A step
+ * more than ten times the viewport is never reported, as no tenth of it is
+ * crossed while it fills the screen. A browser without IntersectionObserver
  * never reports a view: an undercount there is better than counting renders
  * as views again.
  */
@@ -64,20 +66,21 @@ function isMostlyInView(
   entry: Pick<IntersectionObserverEntry, "intersectionRatio" | "intersectionRect" | "rootBounds">
 ): boolean {
   if (entry.intersectionRatio >= VIEW_THRESHOLD) return true;
-  // A step too tall to ever be half in view counts once it fills half the screen.
+  // A step taller than the screen counts once it fills half the screen.
   const viewport = entry.rootBounds?.height;
   return viewport !== undefined && entry.intersectionRect.height >= viewport * VIEW_THRESHOLD;
 }
 
 /**
- * Keys already reported in this page view. A tool page is a document of its
- * own (lib/tools/own-document.ts), so this starts empty on every page load,
- * while a step shown again after another send in the same page is not counted
- * twice.
+ * Keys already reported since this document loaded. The chat testers load a
+ * document of their own (lib/tools/own-document.ts), so for them this is once
+ * per page view, and a step shown again after another send is not counted
+ * twice. A tool reached by a client-side navigation (the webhook sender) keeps
+ * the set, so a second visit in the same document is not counted again.
  */
 const reported = new Set<string>();
 
-/** True the first time a key is passed in this page view, false after. */
+/** True the first time a key is passed since this document loaded, false after. */
 export function firstInPageView(key: string): boolean {
   if (reported.has(key)) return false;
   reported.add(key);

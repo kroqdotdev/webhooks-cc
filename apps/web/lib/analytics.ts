@@ -174,8 +174,9 @@ export function trackToolNextStepShown(tool: string) {
 }
 
 /**
- * A free tool's next step was at least half in view, at most once per tool
- * and page view (lib/tools/first-view.ts): the denominator for its clicks.
+ * A free tool's next step filled half of itself or of the screen, at most
+ * once per tool and page load (lib/tools/first-view.ts): the denominator for
+ * its clicks.
  */
 export function trackToolNextStepViewed(tool: string) {
   capture("tool_next_step_viewed", { tool });

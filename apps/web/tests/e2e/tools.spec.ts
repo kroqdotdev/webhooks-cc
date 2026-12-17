@@ -102,7 +102,7 @@ test.describe("Discord webhook tester", () => {
     await expect(next).toContainText("paste into Stripe, GitHub");
     // Signed out: it says an account is needed and that nothing is kept before the confirmation.
     await expect(next).toContainText(
-      "Needs a free account. After you sign up, you confirm before this webhook URL is saved."
+      "Needs a free account. After you sign up or sign in, this webhook URL is saved only once you confirm."
     );
     await expect(next.getByRole("button", { name: "Forward to this channel" })).toBeVisible();
     await expect(

@@ -214,7 +214,7 @@ interface ResultNextStepProps {
  * (lib/tools/own-document.ts), and a client-side navigation would only add a
  * fetch before that reload. Its sign-up link names the tool as the account's
  * source (lib/signup-source.ts). Rendering it is `tool_next_step_shown`; it
- * being at least half in view, once per tool and page view, is
+ * filling half of itself or of the screen, once per tool and page load, is
  * `tool_next_step_viewed` (lib/tools/first-view.ts), which is what clicks are
  * read against.
  */

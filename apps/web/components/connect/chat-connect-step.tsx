@@ -25,12 +25,12 @@ export function chatConnectTitle(provider: ChatProvider): string {
 /**
  * What taking the step asks. Signed in, the next page is /connect/chat, where
  * the URL is saved only on its Create endpoint; signed out, the next page is
- * the sign-up, and /connect/chat comes after it.
+ * the sign-up (or sign-in), and /connect/chat comes after it.
  */
 export function chatConnectFootnote(signedIn: boolean): string {
   return signedIn
     ? "This webhook URL is saved only after you confirm on the next page."
-    : "Needs a free account. After you sign up, you confirm before this webhook URL is saved.";
+    : "Needs a free account. After you sign up or sign in, this webhook URL is saved only once you confirm.";
 }
 
 /**
