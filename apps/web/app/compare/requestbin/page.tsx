@@ -156,7 +156,7 @@ export default function CompareRequestBinPage() {
           className="mb-10"
         />
 
-        <ComparisonCTA compact />
+        <ComparisonCTA compact label="Get a replacement URL" />
 
         {/* Key differences */}
         <h2 className="text-2xl font-bold mb-4">Key differences</h2>
@@ -261,7 +261,22 @@ export default function CompareRequestBinPage() {
         </p>
 
         {/* CTA */}
-        <ComparisonCTA />
+        <ComparisonCTA
+          heading="Move off RequestBin before March 31, 2027"
+          steps={[
+            <>
+              Copy the endpoint&apos;s URL,{" "}
+              <InlineCode className="break-all">https://go.webhooks.cc/w/{"{slug}"}</InlineCode>,
+              and paste it wherever a sender has your RequestBin or Pipedream trigger URL. Mail goes
+              to <InlineCode className="break-all">{"{slug}"}@mailhooks.cc</InlineCode>.
+            </>,
+            <>
+              Trigger an event in the sender, or use <strong>Send test request</strong>, and inspect
+              the first POST in the dashboard. Where a workflow passed requests on, add a
+              destination to the endpoint.
+            </>,
+          ]}
+        />
       </article>
     </main>
   );

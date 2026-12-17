@@ -373,7 +373,7 @@ const CAPTURE_ONLY_PROVIDERS: Record<string, CaptureOnlyProvider> = {
       "Chargebee sends webhooks for subscription, customer, invoice, payment, order, quote, and credit note events.",
     configHint: "Settings → Configure Chargebee → API Keys and Webhooks → Webhooks",
     category: "Payments & billing",
-    updated: "2026-12-04",
+    updated: "2026-12-17",
     signatureHeader: "authorization",
     signatureAlgorithm: "Basic auth",
     signatureNote:
@@ -525,7 +525,7 @@ const CAPTURE_ONLY_PROVIDERS: Record<string, CaptureOnlyProvider> = {
     configHint:
       "Per API resource via webhookUrl, or Dashboard → Developers → Webhooks for next-gen webhooks",
     category: "Payments & billing",
-    updated: "2026-11-23",
+    updated: "2026-12-17",
     signatureHeader: "x-mollie-signature",
     signatureAlgorithm: "HMAC-SHA256",
     signatureNote:
@@ -2193,10 +2193,10 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
     ],
   },
   chargebee: {
-    title: "Chargebee Webhooks: Events, Test Cards & Local Testing",
-    h1: "Chargebee webhooks: events, test cards and local testing",
+    title: "Chargebee Test Cards, Webhook Events & Local Testing",
+    h1: "Chargebee test cards and webhooks: events and local testing",
     description:
-      "Chargebee webhook event types, retry schedule and basic auth, Test Gateway card numbers, and a free endpoint that captures every delivery from your test site.",
+      "Chargebee Test Gateway card numbers, 3D Secure test amounts, webhook event types, retries and basic auth, and a free endpoint for your test site.",
     reference: {
       heading: "Common Chargebee webhook events",
       intro:
@@ -2512,10 +2512,10 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
     },
   },
   mollie: {
-    title: "Mollie Webhooks: Test Mode, Test Cards & Retry Schedule",
-    h1: "Mollie webhooks: test mode, test cards and retries",
+    title: "Mollie Test Cards, Failure Amounts & Webhook Testing",
+    h1: "Mollie test cards and webhooks: failure amounts and retries",
     description:
-      "Mollie test card numbers, the amounts that set each failureReason, what the webhook POST carries, the 10-attempt retry schedule, and a free capture URL.",
+      "Mollie test card numbers, the EUR test amounts that set a failureReason, what the webhook POST carries and how it retries, and a free URL to capture it.",
     reference: {
       heading: "Mollie test cards",
       intro:

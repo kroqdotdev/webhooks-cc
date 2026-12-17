@@ -99,9 +99,9 @@ const ROWS = [
 ] as const;
 
 export const metadata = createPageMetadata({
-  title: "What Is Smee.io? smee-client Setup and Alternatives",
+  title: "Smee.io: What It Is, smee-client Setup and Limits",
   description:
-    "Smee.io forwards webhooks from a channel URL to localhost with smee-client. Setup in two commands, what it keeps, and an alternative that stores history.",
+    "What smee.io does, how smee-client forwards a channel to localhost, why payloads sent while no client is connected are lost, and an alternative.",
   path: "/compare/smee",
   keywords: [
     "smee.io",
