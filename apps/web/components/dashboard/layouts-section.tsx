@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -987,7 +987,8 @@ export function LayoutsSection({ endpoint }: { endpoint: DashboardEndpoint }) {
   };
   // Offered once saved layouts are in place, until the next edit.
   const offerReplay = saved && !dirty && layouts.length > 0;
-  const replayNoteId = `layouts-replay-note-${endpoint.slug}`;
+  // Not named after the slug: autocapture records the button's attributes.
+  const replayNoteId = useId();
 
   const move = (index: number, by: -1 | 1) => {
     const next = [...layouts];
