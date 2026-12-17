@@ -69,14 +69,19 @@ const REPO = path.resolve(__dirname, "../../..");
 describe("llms.txt links every docs page", () => {
   it("lists each page under All documentation pages", async () => {
     const llms = read("llms.txt");
-    const index = llms.slice(llms.indexOf("## All documentation pages"));
+    const start = llms.indexOf("## All documentation pages");
+    const end = llms.indexOf("\n## ", start + 1);
     // Each entry ends its line with the page's URL.
-    const lines = index.split("\n");
-    const missing = (await getAllDocSlugs()).filter((slug) => {
-      const url = slug ? `https://webhooks.cc/docs/${slug}` : "https://webhooks.cc/docs";
-      return !lines.some((line) => line.endsWith(`: ${url}`));
-    });
-    expect(missing).toEqual([]);
+    const lines = llms.slice(start, end).split("\n");
+    const urls = (await getAllDocSlugs()).map((slug) =>
+      slug ? `https://webhooks.cc/docs/${slug}` : "https://webhooks.cc/docs"
+    );
+    expect(urls.filter((url) => !lines.some((line) => line.endsWith(`: ${url}`)))).toEqual([]);
+    // And names no page that is gone.
+    const listed = lines.flatMap(
+      (line) => /: (https:\/\/webhooks\.cc\/docs\S*)$/.exec(line)?.[1] ?? []
+    );
+    expect(listed.filter((url) => !urls.includes(url))).toEqual([]);
   });
 });
 
@@ -149,7 +154,9 @@ describe("the CLI commands both files name", () => {
       reference.indexOf("## CLI Reference"),
       reference.indexOf("## REST API Reference")
     );
-    expect(commands.filter((name) => !new RegExp(`\\bwhk ${name}\\b`).test(cli))).toEqual([]);
+    expect(commands.filter((name) => !new RegExp(`\\bwhk ${name}(?![\\w-])`).test(cli))).toEqual(
+      []
+    );
   });
 
   it("no longer offer the retired full-screen interface", () => {
@@ -202,31 +209,42 @@ describe("the REST routes llms-full.txt lists", () => {
     });
   const pairs = (row: (typeof rows)[number]) =>
     row.methods.flatMap((method) => row.paths.map((routePath) => `${method} ${routePath}`));
+  /** Whether a row lists this route: its method (a `*` row, every method) and path. */
+  const lists = (row: (typeof rows)[number], route: string) => {
+    const [method, routePath] = route.split(" ");
+    return (
+      row.paths.includes(routePath) && (row.methods.includes("*") || row.methods.includes(method))
+    );
+  };
+  const routesWhere = (test: (capability: Capability) => boolean) =>
+    [...kind.entries()].filter(([, capability]) => test(capability)).map(([route]) => route);
 
-  it("cover every route in capabilities.json", () => {
-    const listed = new Set(rows.flatMap((row) => row.paths));
-    const missing = [...kind.keys()].filter((route) => !listed.has(route.split(" ")[1]));
+  it("cover every route in capabilities.json, method and path", () => {
+    const missing = [...kind.keys()].filter((route) => !rows.some((row) => lists(row, route)));
     expect(missing).toEqual([]);
   });
 
-  it("call a route Session only when capabilities.json says a person must be in the loop", () => {
-    const wrong = rows
-      .filter((row) => /\bSession\b/.test(row.auth))
+  it("call a route Session exactly when capabilities.json says a person must be in the loop", () => {
+    const session = rows.filter((row) => /\bSession\b/.test(row.auth));
+    const wrong = session
       .flatMap(pairs)
       .filter((route) => kind.has(route) && !kind.get(route)?.sessionOnly);
     expect(wrong).toEqual([]);
+    const unmarked = routesWhere((capability) => Boolean(capability.sessionOnly)).filter(
+      (route) => !session.some((row) => lists(row, route))
+    );
+    expect(unmarked).toEqual([]);
   });
 
-  it("mark every route that asks the owner as an approval", () => {
-    const marked = new Set(rows.filter((row) => /\bapproval\b/.test(row.auth)).flatMap(pairs));
-    const unmarked = capabilities
-      .filter((capability) => capability.approval)
-      .flatMap((capability) => capability.routes)
-      .map((route) => {
-        const [method, routePath] = route.split(" ");
-        return `${method} ${normalise(routePath)}`;
-      })
-      .filter((route) => !marked.has(route));
+  it("mark a route as an approval exactly when it asks the owner", () => {
+    const approval = rows.filter((row) => /\bapproval\b/.test(row.auth));
+    const unmarked = routesWhere((capability) => Boolean(capability.approval)).filter(
+      (route) => !approval.some((row) => lists(row, route))
+    );
     expect(unmarked).toEqual([]);
+    const wrong = approval
+      .flatMap(pairs)
+      .filter((route) => kind.has(route) && !kind.get(route)?.approval);
+    expect(wrong).toEqual([]);
   });
 });

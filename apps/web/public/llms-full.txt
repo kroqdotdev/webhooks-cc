@@ -830,7 +830,7 @@ curl -fsSL https://webhooks.cc/install.sh | WHK_INSTALL_DIR="$HOME/.local/bin" s
 - `whk wait <slug> --since now --json` blocks until the next request or email arrives, prints it and exits (`--count`, `--kind email`, `--method`, `--path`, `--timeout`; exit 8 when nothing came in time).
 - `whk api <path>` calls any API route with your credentials, for whatever has no command: `whk api -X PATCH endpoints/<slug> -d @rules.json`.
 - `whk setup agent` installs the MCP server and the agent skill in every coding agent found on the machine (Claude Code, Claude Desktop, Cursor, VS Code, Codex, Devin Desktop); `--dry-run` says what it would change.
-- Exit statuses: 0 success, 1 other failure, 2 bad arguments, 3 not logged in or credentials refused, 4 not found, 5 not allowed by the plan, a limit or a permission, 6 rate limited, 7 server or network failure (retry), 8 timed out or expired (a wait, an approval, a checkout link), 9 not confirmed (`--yes`) or an approval refused.
+- Exit statuses: 0 success, 1 other failure (including a billing change refused with nothing changed, `billing_refused`, or one that may or may not have been made, `outcome_unknown`: check billing before asking again), 2 bad arguments, 3 not logged in or credentials refused, 4 not found, 5 not allowed by the plan, a limit or a permission, 6 rate limited, 7 server or network failure (retry), 8 timed out or expired (a wait, an approval, a checkout link; also `quote_changed`, when an approved billing change was not made because its price moved, and `checkout_superseded`), 9 not confirmed (`--yes`) or an approval refused.
 - Commands that need the account's owner to allow them (`keys create`, `share-links create`, `domains remove`, `account rename`, `teams invite`, `teams delete`, billing changes, `ai setup`, `google connect`, `google pick`) print the approval's link and code and wait for it; `--no-wait` returns at once and `whk approvals wait <id>` follows it.
 
 ### Commands
@@ -982,6 +982,7 @@ All endpoints require `Authorization: Bearer whcc_...` unless noted. "Bearer" is
 | POST | `/api/endpoints/[slug]/responses/preview` | Bearer | Dry run of the response rules on a captured request; body `{ "requestId"?, "mockResponse"?, "responseRules"? }`; returns `{ "rule", "response", "unknownPlaceholders", "email", "request" }` |
 | POST | `/api/endpoints/[slug]/email-fields/preview` | Bearer, owner | Dry run of named email fields; body `{ "requestId"?, "emailFields"? }`; returns `{ "problems", "request", "values" }` |
 | POST | `/api/endpoints/[slug]/layouts/preview` | Bearer, owner | Dry run of layouts on a captured email; body `{ "requestId"?, "layouts"? }`; returns `{ "problems", "layoutsCap", "request", "parsed" }`; uses no pages |
+| GET | `/api/endpoints/[slug]/layouts/template` | Bearer, owner | The ready-made layouts there are to add |
 | POST | `/api/endpoints/[slug]/layouts/template` | Bearer, owner | Add a ready-made layout; body `{ "template": "shopify-orders" }`; returns `201` `{ "layoutId": "..." }` |
 | GET/PUT | `/api/endpoints/[slug]/alerts` | Bearer, owner | Read `{ "settings", "events" }` or change the alert settings |
 
@@ -1054,7 +1055,7 @@ Agents without a human at hand register through `/api/agent/identity` and exchan
 | GET | `/api/usage` | Bearer | Usage and quota: `{ "used", "limit", "remaining", "blockRequests", "creditRequests", "overage", "plan", "periodEnd", "teamBilledEndpoints", "emails" }` |
 | GET | `/api/api-keys` | Bearer | List API keys (the keys themselves are never shown again) |
 | POST | `/api/api-keys` | Bearer, approval | Ask for a new key; body `{ "name", "expiresInDays"? }`. The key is handed to the asker once, on the poll after the owner approves |
-| DELETE | `/api/api-keys` | Bearer | Revoke a key |
+| DELETE | `/api/api-keys?id=<key id>` | Bearer | Revoke a key |
 | PATCH | `/api/account` | Bearer, approval | Set or clear the display name |
 | DELETE | `/api/account` | Session | Delete the account |
 | GET | `/api/agent/registrations` | Bearer | Connected agents (claimed agents and OAuth sign-ins) |
@@ -1064,7 +1065,10 @@ Agents without a human at hand register through `/api/agent/identity` and exchan
 | DELETE | `/api/request-shares/[id]` | Bearer | Revoke a share link |
 | GET | `/api/endpoints/[slug]/layouts/assist` | Bearer, owner | Whether AI setup is offered and how many assists are left |
 | POST | `/api/endpoints/[slug]/layouts/assist` | Bearer, owner, approval | AI proposes fields and layouts from 1 to 5 of the endpoint's emails; the owner approves sending them to Anthropic |
-| GET/POST | `/api/support/tickets`, `/api/support/tickets/[number]`, `/api/support/tickets/[number]/messages`, `/api/support/attachments/[id]`, `/api/support/access-log` | Session | Support tickets, which belong to the person who opened them |
+| GET/POST | `/api/support/tickets` | Session | Support tickets, which belong to the person who opened them: list or open one |
+| GET/PATCH | `/api/support/tickets/[number]` | Session | Read a ticket, or change your choices on it: email updates, support access, closing it, the rating |
+| POST | `/api/support/tickets/[number]/messages` | Session | Reply on a ticket |
+| GET | `/api/support/attachments/[id]`, `/api/support/access-log` | Session | A ticket's attachment, and when staff looked at your data |
 
 ### Approvals
 
@@ -1095,7 +1099,7 @@ Paying is the person's: an agent makes a checkout link they pay with their own c
 | POST | `/api/teams/[id]/billing/plan`, `/api/teams/[id]/billing/seats`, `/api/teams/[id]/billing/capacity`, `/api/teams/[id]/billing/cancel`, `/api/teams/[id]/billing/resubscribe` | Bearer, approval | The same changes for a team you own |
 | GET/PUT | `/api/billing/agent-budget`, `/api/teams/[id]/billing/agent-budget` | Bearer, approval | The agent spend budget: what keys may spend without asking (0 to 50000 cents per 30 days). Lowering it applies at once; raising it with a key is an approval |
 | POST | `/api/billing/checkouts` | Bearer | A checkout link for the person to pay (a plan, a team subscription, extra capacity): `201` with a link to a page on webhooks.cc that only the account's owner can open |
-| GET/DELETE | `/api/billing/checkouts/[id]` | Bearer | Follow a checkout link (`open`, `paid`, `expired`, `superseded`, `canceled`), or cancel one not opened yet |
+| GET/DELETE | `/api/billing/checkouts/[id]` | Bearer | Follow a checkout link (`open`, `paid`, `expired`, `superseded`), or cancel one not opened yet: it then reads `expired` with `expiredReason: "cancelled"` |
 | POST | `/api/billing/checkout`, `/api/billing/portal`, `/api/teams/[id]/billing/checkout`, `/api/teams/[id]/billing/portal` | Session | The dashboard's own checkout and billing portal; agents use checkout links instead |
 
 ### Custom Inbound Domains
@@ -1138,7 +1142,9 @@ Business and Team Business.
 | GET | `/api/invites` | Bearer | Invites addressed to you |
 | POST | `/api/invites/[id]/accept`, `/api/invites/[id]/decline` | Bearer | Accept or decline an invite |
 | GET | `/api/teams/[id]/idjag-issuers` | Bearer | ID-JAG issuers the team trusts, for agents that connect through the organisation's identity provider |
-| POST/DELETE | `/api/teams/[id]/idjag-issuers`, `/api/teams/[id]/idjag-issuers/[issuerId]`, `/api/teams/[id]/idjag-issuers/[issuerId]/connect` | Session | Trust or remove an issuer (owner), or open a member's connect window |
+| POST | `/api/teams/[id]/idjag-issuers` | Session | Trust an issuer (owner) |
+| DELETE | `/api/teams/[id]/idjag-issuers/[issuerId]` | Session | Stop trusting an issuer (owner) |
+| POST/DELETE | `/api/teams/[id]/idjag-issuers/[issuerId]/connect` | Session | Open or close a member's connect window |
 
 ### Sharing Localhost
 
@@ -1451,7 +1457,7 @@ A destination's fields (all optional except `url` when adding one; `PATCH` chang
 | `attachments` | How an email's files travel in JSON: `links` (signed download links), `inline` (base64) or `none` |
 | `config`, `dropSecret` | Settings of `sheets` and `file_drop` destinations (see File Drops below) |
 
-Formats: `as_received` relays an HTTP request with its own method, headers, query string and exact bytes, plus `webhooks-cc-*` metadata headers signed with the destination's secret (`webhooks-cc-signature`). `json` sends signed JSON (below) for an email, and a JSON description of an HTTP request. `template` sends your own JSON body, signed like `json`. `chat` posts a message to a Slack or Discord webhook. `postmark`, `sendgrid`, `mailgun` and `cloudmailin` send an email the way that inbound mail service posts it, so a handler written for one of them works unchanged. `sheets` appends rows to a Google Sheet (connect the Google account and pick the spreadsheet in the dashboard). A destination whose URL answers `410 Gone` is switched off.
+Formats: `as_received` relays an HTTP request with its own method, headers, query string and exact bytes, plus `webhooks-cc-*` metadata headers signed with the destination's secret (`webhooks-cc-signature`). `json` sends signed JSON (below) for an email, and a JSON description of an HTTP request. `template` sends your own JSON body, signed like `json`. `chat` posts a message to a Slack or Discord webhook. `postmark`, `sendgrid`, `mailgun` and `cloudmailin` send an email the way that inbound mail service posts it, so a handler written for one of them works unchanged. `sheets` appends rows to a Google Sheet (connect the Google account and choose or create the spreadsheet in the dashboard, or with `connect_google`, `pick_spreadsheet` and `create_spreadsheet`, `whk google`, or the Google Sheets routes below; connecting and choosing are approvals for the account's owner). A destination whose URL answers `410 Gone` is switched off.
 
 ### The legacy single-URL API
 
@@ -1663,7 +1669,7 @@ The exact layout schema is `Layout` in https://webhooks.cc/openapi.yaml.
 - Try before saving: `POST /api/endpoints/<slug>/layouts/preview` with `{ "layouts"?, "requestId"? }` returns `{ "problems", "layoutsCap", "request", "parsed" }` for a captured email. It saves nothing and uses no pages.
 - Ready-made layouts: `POST /api/endpoints/<slug>/layouts/template` with `{ "template": "<id>" }` adds one of `shopify-orders`, `woocommerce-orders`, `etsy-sales`, `amazon-seller-orders`, `ebay-sales`, `stripe-receipts`, `paypal-payments`, `booking-com-reservations`, `airbnb-reservations`, `calendly-bookings`, `form-responses`, `csv-reports`, `pdf-invoices` (examples at https://mailhooks.cc/parse).
 - After changing a layout, replay earlier emails to read them again: `POST /api/endpoints/<slug>/replay`.
-- AI setup (propose patterns from up to 5 of the endpoint's own emails) is a dashboard feature that needs a signed-in person's consent on each ask; it is not offered to API keys. The patterns it writes are ordinary layouts.
+- AI setup (propose patterns from up to 5 of the endpoint's own emails) needs the account owner's consent on each ask: in the dashboard by a click, and with an API key or agent token as an approval (`ai_setup`, `whk ai setup`, `POST /api/endpoints/<slug>/layouts/assist`) whose page lists the emails it would send. The patterns it proposes are ordinary layouts and fields.
 - Parsed pages: each started 1,000 rows of a sheet or CSV, each PDF page and each text file is a page; a file uses at most 100. Free includes 20 pages a month, Pro 100, Business 2,000 (then page blocks or overage). Fields and line items read from the email's text never count. Without pages left, emails are still delivered, with attachments unparsed (`error: "limit"`).
 - Layouts used per endpoint: 2 on Free, Pro and Teams, up to 50 on Business and Team Business. Layouts past the plan's number are kept but not matched (`layoutsCap` on the endpoint).
 
@@ -1675,7 +1681,7 @@ Docs: https://webhooks.cc/docs/email-capture#your-own-domain
 
 On Business (and for a Team Business team) mail can also arrive at a domain the account owns, such as `orders@inbound.acme.example`, instead of `<slug>@mailhooks.cc`.
 
-1. Add the domain under Account > Domains in the dashboard (a team's on the team's page).
+1. Add the domain: `add_domain`, `whk domains add`, `POST /api/domains`, or under Account > Domains in the dashboard (a team's with `?team=<id>`, or on the team's page).
 2. Add two DNS records: a TXT record `_mailhooks.<domain>` with the value `mailhooks-verify=<token from the page>`, and an MX record for `<domain>` pointing at `mx.mailhooks.cc`. Use a subdomain that receives no other mail, because the MX record sends all of its mail here.
 3. Check the records on the page. Once verified, mail is accepted within a minute.
 4. Route it: an address per endpoint (`orders@` to one endpoint, `invoices@` to another) and, optionally, one endpoint for every other address. Plus tags work as on mailhooks.cc (`orders+test@` lands where `orders@` does).
