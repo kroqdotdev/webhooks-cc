@@ -234,7 +234,7 @@ export function clientFromUserAgent(userAgent: string | null | undefined): strin
 /** Other people's HTTP clients and runtimes, by the product token they lead with. */
 const HTTP_CLIENTS: readonly (readonly [RegExp, string])[] = [
   [/^curl\//i, "curl"],
-  [/^Wget\//i, "wget"],
+  [/^Wget2?\//i, "wget"],
   [/^HTTPie\//i, "httpie"],
   [/^PostmanRuntime\//, "postman"],
   [/^insomnia\//i, "insomnia"],
@@ -245,7 +245,7 @@ const HTTP_CLIENTS: readonly (readonly [RegExp, string])[] = [
   [/^Go-http-client\//, "go"],
   [/^Bun\//, "bun"],
   [/^Deno\//, "deno"],
-  [/^(Java\/|okhttp\/|Apache-HttpClient\/)/, "java"],
+  [/^(Java(-http-client)?\/|okhttp\/|Apache-HttpClient\/)/, "java"],
   [/^(Ruby\b|Faraday\b)/, "ruby"],
   [/^GuzzleHttp\//, "php"],
 ];
