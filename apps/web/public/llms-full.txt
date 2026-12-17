@@ -17,7 +17,7 @@ The Rust receiver handles 86,000+ requests per second with sub-millisecond captu
 - **Email intake**: a receive-only Rust SMTP host for `mailhooks.cc` that hands each message to the receiver, which stores it through the same stored procedure as webhooks
 - **Forwarding**: a queue drained by the web app, which delivers each capture to the endpoint's destinations (up to 10), each with its own filter, format and retries
 - **Database**: Self-hosted Supabase (Postgres) with row-level security
-- **CLI**: Rust (Clap + Ratatui) connecting via SSE streams
+- **CLI**: Rust (Clap): one line per event, or `--json` with the API's own JSON and NDJSON for streams, streaming over SSE
 - **SDKs**: TypeScript (`@webhooks-cc/sdk` on npm), Python (`webhooks-cc` on PyPI) and Go (`webhooks.cc/go`); the Python and Go SDKs pass the TypeScript SDK's conformance vectors
 - **MCP Server**: a remote server at https://webhooks.cc/mcp (streamable HTTP, OAuth) and the same tools as a local TypeScript server (`@webhooks-cc/mcp`) for AI coding agents
 
@@ -630,7 +630,7 @@ VS Code, in `.vscode/mcp.json`:
 
 claude.ai and Claude Desktop: in Settings, Connectors, add a custom connector with the URL `https://webhooks.cc/mcp`. ChatGPT: add it as a custom connector (in developer mode).
 
-The remote server has every tool below except `send_to` and `replay_request`, which post to a URL on your machine that a hosted server cannot reach (for the same reason `render_email` and `test_webhook_flow` refuse `targetUrl`). Waits are capped at 50 seconds, it has no prompts or resources, and it needs an account: a sandbox token is refused. Full setup: https://webhooks.cc/docs/mcp#remote-server.
+The remote server has every tool below except `send_to`, `replay_request` and `share_port`: the first two post to a URL on your machine, and `share_port` runs `whk share` there, none of which a hosted server can do (for the same reason `render_email` and `test_webhook_flow` refuse `targetUrl`). Waits are capped at 50 seconds, it has no prompts or resources, and it needs an account: a sandbox token is refused. Full setup: https://webhooks.cc/docs/mcp#remote-server.
 
 **Local server.** Use it to send to localhost, for its prompts and resources, without an account (it starts in the agent sandbox), or in CI with an API key.
 
@@ -651,67 +651,148 @@ codex mcp add webhooks-cc -- npx -y @webhooks-cc/mcp
 
 ### MCP Tools
 
-The local server has 104 tools once it is connected to an account; the remote server has the same tools except `send_to`, `replay_request` and `share_port` (101). In the keyless sandbox the local server offers a smaller set, with `connect_account` and `wait_for_connection` to connect a human's account. `describe` returns every tool's parameters.
+The local server has 104 tools once it is connected to an account; the remote server has the same tools except `send_to`, `replay_request` and `share_port` (101). In the keyless sandbox the local server offers a smaller set, with `connect_account` and `wait_for_connection` to connect a human's account.
 
-| Tool | Parameters | Description |
-|------|-----------|-------------|
-| `create_endpoint` | name?, ephemeral?, expiresIn?, mockResponse?, responseRules?, notificationUrl?, site?, signingProvider?, signingSecret?, signingHeader? | Create a new webhook endpoint |
-| `list_endpoints` | team? | List your endpoints and those shared with you through teams |
-| `get_endpoint` | slug | Get endpoint details |
-| `favorite_endpoint` | slug, favorite? (default true) | Mark or unmark one of your favourite endpoints |
-| `update_endpoint` | slug, name?, mockResponse?, responseRules?, notificationUrl?, signingProvider?, signingSecret?, signingHeader?, showEmailExtracts?, site?, emailFields?, layouts? | Update endpoint config |
-| `preview_layouts` | slug, requestId?, layouts? | Dry run of an endpoint's layouts on a captured email; no pages used |
-| `preview_response` | slug, requestId?, mockResponse?, responseRules? | Which response rule answers a captured request, with placeholders filled in |
-| `delete_endpoint` | slug | Delete endpoint |
-| `create_endpoints` | count (1-20), namePrefix?, ephemeral?, expiresIn? | Bulk create endpoints |
-| `delete_endpoints` | slugs (array, 1-100) | Bulk delete endpoints |
-| `list_teams` | (none) | Teams you own or belong to, with seats and pooled usage |
-| `list_team_members` | teamId | A team's members and pending invites |
-| `share_endpoint` | slug, teamId | Share an endpoint you own with a team |
-| `unshare_endpoint` | slug, teamId | Stop sharing an endpoint with a team |
-| `send_webhook` | slug, method?, headers?, body?, provider?, template?, event?, secret? | Send test webhook |
-| `list_requests` | endpointSlug, limit (1-100), since?, kind? | List recent requests |
-| `search_requests` | slug?, method?, kind?, q?, from?, to?, limit, offset, order, cursor? | Search request history (substring of path, headers, body, email fields); returns `{ requests, complete, searchedUntil, cursor, note? }`, call again with `cursor` while `complete` is false |
-| `count_requests` | slug?, method?, kind?, q?, from?, to?, cursor? | Count matching requests; returns `{ count, exact, searchedUntil, cursor, note? }`, counts add up across cursors |
-| `get_request` | requestId | Get single request |
-| `wait_for_request` | endpointSlug, timeout?, pollInterval? | Wait for next request |
-| `wait_for_requests` | endpointSlug, count (1-20), timeout?, pollInterval?, method? | Collect N requests |
-| `replay_request` | requestId, targetUrl | Replay request to URL (local server only) |
-| `compare_requests` | leftRequestId, rightRequestId, ignoreHeaders? | Diff two requests |
-| `generate_payload_schema` | endpointSlug, format?, name?, event?, method?, path?, requestIds?, limit? | TypeScript, Zod, Pydantic, or JSON Schema from captured bodies |
-| `extract_from_request` | requestId, jsonPaths (1-50) | Extract JSON fields |
-| `verify_signature` | requestId, provider?, secret?, publicKey?, url?, method? | Verify webhook signature |
-| `clear_requests` | slug, before? | Delete captured requests |
-| `send_to` | url, method?, headers?, body?, provider?, template?, event?, secret? | Send to any URL (local server only) |
-| `preview_webhook` | url, method?, headers?, body?, provider?, template?, event?, secret? | Preview without sending |
-| `list_provider_templates` | provider? | List providers/templates |
-| `get_usage` | (none) | Usage and quota, with each subscribed team's pool |
-| `test_webhook_flow` | provider?, event?, secret?, mockStatus?, targetUrl?, verifySignature?, cleanup? | Full end-to-end test flow |
-| `list_emails` | endpointSlug, limit?, since?, tag?, subject?, from? | Emails an endpoint received, with codes and links |
-| `get_email` | requestId? or endpointSlug (+ tag?), includeHtml? | One captured email |
-| `wait_for_email` | endpointSlug, tag?, subject?, from?, timeout?, since?, includeHtml? | Wait for an email, then return its code and link |
-| `send_test_email` | slug, tag? | Deliver a sample email to an endpoint |
-| `render_email` | requestId, format, mailgunSigningKey?, targetUrl? | An email in Postmark, SendGrid, Mailgun or CloudMailin's inbound shape |
-| `list_destinations` | slug, summary? | Where an endpoint's captures go (owner only) |
-| `add_destination` | slug, url, name?, enabled?, http?, email?, filter?, format?, bodyTemplate?, messageTemplate?, headers?, throttleSeconds?, delaySeconds?, ... | Add a destination (up to 10 per endpoint) |
-| `update_destination` | slug, destinationId, url?, and any destination field | Change a destination |
-| `remove_destination` | slug, destinationId | Remove a destination |
-| `preview_destination` | slug, destinationId? or destination, requestId? | Dry run: does the filter pass, and the exact request it would send |
-| `configure_forwarding` | slug, url?, enabled?, http?, email?, format?, headers?, appendPath?, retrySeconds?, keepOrder?, sentField? | Change the endpoint's primary destination |
-| `get_forwarding_secret` | slug, destinationId?, rotate? | Read or rotate a destination's whsec_ secret |
-| `test_forwarding` | slug, destinationId?, kind?, requestId? | Send one delivery now and report the answer |
-| `list_deliveries` | endpointSlug? or requestId, limit?, status?, destinationId?, before? | The delivery log, or every try of one request |
-| `redeliver` | requestId? or endpointSlug, destinationId? | Forward again with the current settings |
-| `share_port` | port, name?, password? | Share a local port at https://<name>.sharehooks.cc by running whk share (local server only) |
-| `list_shares` | state? (live, ended) | Previews and live tunnels, with this month's shared data and the plan's sharing limits |
-| `stop_share` | id | Stop a preview or live tunnel; its CLI is told why and exits |
-| `share_requests` | id | The last requests visitors made to a running preview (no addresses) |
-| `list_names` | (none) | Reserved preview names, your own and your teams', with the plan's count |
-| `reserve_name` | name, team? | Reserve a preview name (Pro and Business), optionally inside a team |
-| `release_name` | name | Let a reserved name go; a preview under it stops |
-| `set_name_password` | name, password | Put a password on every preview under a name |
-| `clear_name_password` | name | Remove a name's password |
-| `describe` | (none) | Get SDK schema introspection |
+**Tool groups.** Some clients cap how many tools they load (Cursor about 40 across all its servers), so tools come in groups. Both servers load `core` unless told otherwise, and clients that load tools on demand (Claude Code, Codex, claude.ai, ChatGPT) get every group. To load more:
+
+- Remote server: name the groups in its address, `https://webhooks.cc/mcp?tools=core,teams`, or `?tools=all`.
+- Local server: set `WHK_MCP_TOOLS` to `all` or to groups such as `core,teams`; mid-session, `enable_tools` loads a group (its description lists them).
+- Read-only: `?readonly=1` on the remote server or `WHK_MCP_READ_ONLY=1` on the local one loads only the tools that change nothing. It picks tools, it is not a permission.
+
+**Parameters.** Each tool's parameters come with it in your client's tool list (`tools/list`). Every parameter is documented at https://webhooks.cc/docs/mcp/tools.md. `describe` is not about the MCP tools: it lists the TypeScript SDK's operations and their parameters, a section at a time.
+
+**Approvals.** A tool that does something the account's owner has to allow (a new API key, a public share link, a billing change, removing a domain, a team invite or deleting a team, a new display name, AI setup, connecting Google or choosing a spreadsheet) returns an approval with a link and a code: show both to your human, who opens the link signed in and compares the code. `wait_for_approval` then collects the result. Paying is never an approval: `create_checkout` makes a link the person pays with their own card, and `wait_for_checkout` follows it.
+
+**core**
+
+- `create_endpoint`: Create a new webhook endpoint
+- `list_endpoints`: List the endpoints you own (each with `sharedWith`) and those shared with you through a subscribed team
+- `get_endpoint`: Get details for an endpoint by slug, including `favorite`, whether you marked it as a favourite, and `turnedOff`, whether webhooks.cc turned it off
+- `update_endpoint`: Update an endpoint's name, mock response, notification webhook
+- `delete_endpoint`: Delete an endpoint and all its captured requests
+- `list_requests`: List captured requests for an endpoint, newest first
+- `search_requests`: Search captured requests and emails for text
+- `get_request`: Get the details of a captured request, including headers and body
+- `wait_for_request`: Poll until a request arrives at an endpoint, then return it
+- `wait_for_requests`: Poll until a specified number of requests arrive at an endpoint
+- `replay_request`: Replay a captured request to a target URL. Sends the original method, headers, and body
+- `compare_requests`: Diff two captured requests
+- `extract_from_request`: Extract specific JSON fields from a captured request body using dot-notation paths
+- `clear_requests`: Delete captured requests for an endpoint without deleting the endpoint itself
+- `send_webhook`: Send a test webhook to a hosted webhooks.cc endpoint
+- `send_to`: Send a webhook directly to any URL, localhost, staging, production
+- `test_webhook_flow`: Run a full end-to-end test: create endpoint, set mock response, send webhook, wait for capture, verify signature, replay to target, clean up
+- `preview_webhook`: Build a webhook request without sending it
+- `preview_response`: A dry run of the endpoint's responses: which response rule answers a captured request
+- `list_provider_templates`: List supported webhook providers, available templates, and signing metadata
+- `verify_signature`: Verify the webhook signature on a captured request
+- `list_emails`: List the emails an endpoint received, newest first, one line each
+- `get_email`: Get one email: by `requestId`, or the newest at `endpointSlug` (optionally with a `tag`)
+- `wait_for_email`: Wait for an email to arrive, for example after the agent submitted a signup form, then return it like `get_email`
+- `send_test_email`: Deliver a sample email with a 6-digit code and a link, to try the email tools before wiring up a real sender
+- `render_email`: A captured email in the shape an inbound mail service posts it, to test the handler you wrote for that service against real mail
+- `list_destinations`: List the endpoint's destinations with every setting (header values masked) and, by default, each one's last 24 hours
+- `add_destination`: Add a destination; it is on at once unless `enabled: false`, and gets a signing secret of its own
+- `update_destination`: Change a destination; only the fields passed change
+- `remove_destination`: Remove a destination
+- `list_deliveries`: With `endpointSlug`, return the endpoint's delivery log with its counts: `{ summary, deliveries, nextCursor }`
+- `redeliver`: Forward again with the current settings: one request or email
+- `share_port`: Share a local port at `https://<name>.sharehooks.cc` by running `whk share` on your computer, and return the link
+- `list_shares`: List your shares and live tunnels: running ones first
+- `share_requests`: The last requests visitors made to a running preview, newest first
+- `stop_share`: Stop a share or live tunnel by its id (from `list_shares`)
+- `get_usage`: Your plan's request usage, remaining quota, and period end
+- `wait_for_approval`: Wait for the person to answer and collect what the approval grants or did
+- `describe`: The SDK's operations and their parameters, a section at a time
+
+**forwarding**
+
+- `preview_destination`: A dry run: whether the destination's filter lets a captured request through, and the exact request it would send
+- `configure_forwarding`: Change the endpoint's primary destination, the one its `forwardUrl` stands for; only the arguments passed change
+- `get_forwarding_secret`: Read the `whsec_` secret a destination signs its deliveries with, or replace it with `rotate: true`
+- `test_forwarding`: Send the newest captured request (or a sample) to a destination once and report what the server answered
+
+**layouts**
+
+- `preview_layouts`: A dry run of the endpoint's layouts on a captured email
+- `list_layout_templates`: The ready-made layouts for common senders, such as Shopify order emails
+- `add_layout_template`: Add a ready-made layout to the end of the endpoint's layouts (owner only)
+- `preview_email_fields`: A dry run of the endpoint's named email fields on a captured email (owner only)
+- `ai_setup_status`: Whether AI setup is offered for an endpoint (`slug`), and how many assists are left
+- `ai_setup`: Ask for proposals from 1 to 5 of an endpoint's emails
+
+**extras**
+
+- `create_endpoints`: Create 1 to 20 endpoints in a single call
+- `delete_endpoints`: Delete 1 to 100 endpoints in a single call
+- `favorite_endpoint`: Mark an endpoint as one of your favourites, or unmark it
+- `count_requests`: Count requests matching the given filters
+- `generate_payload_schema`: Generate TypeScript interfaces, Zod schemas, Pydantic models, or JSON Schema from the bodies of captured requests
+
+**teams**
+
+- `list_teams`: List the teams you own or belong to: role, seats, `requestsUsed` and `requestLimit` of the pooled quota
+- `list_team_members`: List a team's members and pending invites
+- `share_endpoint`: Share an endpoint you own with a team
+- `unshare_endpoint`: Stop sharing an endpoint you own with a team
+- `create_team`: Create a team you own (`name`, 1 to 100 characters)
+- `rename_team`: Rename a team you own
+- `delete_team`: Ask to delete a team you own (`teamId`)
+- `remove_team_member`: Remove a member from a team you own
+- `leave_team`: Leave a team you belong to (`teamId`)
+- `invite_to_team`: Ask to invite an email address to a team you own
+- `list_invites`: The invites waiting for you to answer: the team, who invited you, when, and each invite's `id`
+- `answer_invite`: Accept or decline an invite waiting for you
+- `withdraw_invite`: Withdraw an invite to a team you own before it is answered
+- `quote_team_change`: What changing a team's seats or plan would cost (owner only), read only: give `seats`, or `plan` with an optional `interval`
+
+**account**
+
+- `get_billing`: What the account pays for, read only: the plan, the subscription and its add-ons
+- `change_plan`: Change the plan or its interval: `pro` or `business` for the account, `team` or `team_business` with `teamId`
+- `set_seats`: Change a team's seat count: more seats apply at once and are charged pro rata now, fewer take effect at the renewal
+- `change_addons`: Change add-ons: monthly blocks, one-time blocks and overage, for requests or parsed pages, and extra domains
+- `cancel_subscription`: Cancel the plan (or a team's subscription) at the end of the period: it, its monthly add-ons and overage stay until then
+- `resume_subscription`: Undo a cancellation, so the plan (or a team's subscription) renews
+- `get_agent_budget`: Reads the agent spend budget of the account (or a team you own)
+- `set_agent_budget`: Sets the agent spend budget, in cents before tax per 30 days
+- `list_api_keys`: The account's API keys: id, name, prefix, when each was made, expires and was last used
+- `create_api_key`: Ask for a new key
+- `revoke_api_key`: Revoke a key by its id, from `list_api_keys`
+- `rename_account`: Ask to set the account's display name, or clear it with `null`
+- `list_connected_agents`: The agents connected to the account (claimed agents and OAuth sign-ins): id, client name, when each connected and was last used
+- `disconnect_agent`: Disconnect an agent by its id: its tokens stop working at once, and its endpoints stay
+- `list_share_links`: The account's live links, or one request's with `requestId`
+- `create_share_link`: Ask for a link to an HTTP request (not an email)
+- `revoke_share_link`: Revoke a link by its id, from `list_share_links`: its page answers 404 from then on
+- `create_checkout`: A checkout link for the person to pay with their own card, when they ask to upgrade or buy
+- `wait_for_checkout`: Waits for the person to pay a link from `create_checkout`
+- `cancel_checkout`: Cancels a link from `create_checkout` that the person has not opened yet, so it can no longer be paid
+
+**domains**
+
+- `list_domains`: Each domain's status, the DNS records to publish, its routes and its catch-all endpoint
+- `add_domain`: Add a domain (`domain`, such as `mail.example.com`)
+- `verify_domain`: Look a domain's TXT and MX records up now (`id`, from `list_domains`)
+- `route_domain`: Replace a domain's routing: which local parts go to which endpoint, and the catch-all
+- `remove_domain`: Ask to remove a domain (`id`)
+
+**sheets**
+
+- `list_google_connections`: The connected accounts (id, email, when connected), and whether Google Sheets is set up on the server
+- `connect_google`: Ask to connect an account
+- `pick_spreadsheet`: Ask the person to choose an existing spreadsheet (`connectionId`)
+- `create_spreadsheet`: Create a spreadsheet with a header row in a connected account
+- `list_sheet_tabs`: A spreadsheet's tabs (`connectionId`, `spreadsheetId`), to choose the one rows go to
+- `disconnect_google`: Disconnect an account (`connectionId`) and revoke its access at Google
+
+**names**
+
+- `list_names`: Your reserved preview names (Pro and Business) and your teams'
+- `reserve_name`: Reserve a name so `share_port` can use `https://<name>.sharehooks.cc`
+- `release_name`: Release a name you reserved (or, for a team name, as the team's owner)
+- `set_name_password`: Put a password on every preview under a name (Pro and Business)
+- `clear_name_password`: Take the password off a name
 
 ### Supported Providers for Signed Webhooks
 
@@ -737,20 +818,27 @@ curl -fsSL https://webhooks.cc/install.sh | WHK_INSTALL_DIR="$HOME/.local/bin" s
 
 | Flag | Description |
 |------|-------------|
-| `--nogui` | Disable TUI mode |
-| `--json` | Output as JSON |
+| `--json` | The API's own JSON on stdout (NDJSON for streams); failures as `{"error":{"code","message","exit","status","hint"}}` on stderr |
 | `--api-url <url>` | Override API URL (env: WHK_API_URL) |
 | `--webhook-url <url>` | Override receiver URL (env: WHK_WEBHOOK_URL) |
 | `--no-color` | Disable colored output |
 
+`whk` with no command prints help. Nothing reads stdin without a terminal: a destructive command asks for `--yes` (exit 9 without it). `whk --help` lists every command and the exit statuses; each command has its own `--help`.
+
+### For agents
+
+- `whk wait <slug> --since now --json` blocks until the next request or email arrives, prints it and exits (`--count`, `--kind email`, `--method`, `--path`, `--timeout`; exit 8 when nothing came in time).
+- `whk api <path>` calls any API route with your credentials, for whatever has no command: `whk api -X PATCH endpoints/<slug> -d @rules.json`.
+- `whk setup agent` installs the MCP server and the agent skill in every coding agent found on the machine (Claude Code, Claude Desktop, Cursor, VS Code, Codex, Devin Desktop); `--dry-run` says what it would change.
+- Exit statuses: 0 success, 1 other failure (including a billing change refused with nothing changed, `billing_refused`, or one that may or may not have been made, `outcome_unknown`: check billing before asking again), 2 bad arguments, 3 not logged in or credentials refused, 4 not found, 5 not allowed by the plan, a limit or a permission, 6 rate limited, 7 server or network failure (retry), 8 timed out or expired (a wait, an approval, a checkout link; also `quote_changed`, when an approved billing change was not made because its price moved, and `checkout_superseded`), 9 not confirmed (`--yes`) or an approval refused.
+- Commands that need the account's owner to allow them (`keys create`, `share-links create`, `domains remove`, `account rename`, `teams invite`, `teams delete`, billing changes, `ai setup`, `google connect`, `google pick`) print the approval's link and code and wait for it; `--no-wait` returns at once and `whk approvals wait <id>` follows it.
+
 ### Commands
 
 ```bash
-whk                                    # Interactive TUI dashboard
-
 # Authentication
 whk auth login                         # Browser-based device auth
-whk auth status                        # Show login status
+whk auth status                        # Show login status and which account whk acts as
 whk auth logout                        # Clear stored token
 
 # Endpoint management
@@ -761,10 +849,10 @@ whk create [name]                      # Create endpoint
   --mock-body <text>                   # Mock response body
   --mock-header KEY:VALUE              # Mock header (repeatable)
 
-whk list                               # List endpoints
+whk list [--team <id|name>]            # List endpoints, yours and your teams'
 whk get <slug>                         # Get endpoint details
 whk favorite <slug>                    # Mark a favourite (whk unfavorite <slug> undoes it)
-whk delete <slug> [--force/-f]         # Delete endpoint
+whk delete <slug> --yes                # Delete endpoint
 
 whk update-endpoint <slug>             # Update endpoint
   --name <text>
@@ -772,6 +860,9 @@ whk update-endpoint <slug>             # Update endpoint
   --mock-body <text>
   --mock-header KEY:VALUE
   --clear-mock
+  --agent-repo owner/name              # where fix prompts for failed deliveries open
+
+whk mock preview <slug>                # Which response rule answers a captured request, placeholders filled in
 
 # Tunneling and streaming
 whk tunnel <port>[/path]               # Forward webhooks to localhost
@@ -783,7 +874,8 @@ whk tunnel <port>[/path]               # Forward webhooks to localhost
   --live                               # Relay each webhook while the sender waits; the sender gets your app's answer
                                        # (503 with the reason when whk is not connected or after 25 s), stored with the request
 
-whk listen <slug>                      # Stream requests to terminal
+whk listen <slug>                      # Stream requests and emails: one line each, NDJSON with --json
+whk wait <slug>                        # Wait for the next request or email, print it, exit
 
 # Sharing localhost (https://webhooks.cc/docs/share)
 whk share <port>                       # Public link https://<name>.sharehooks.cc to a local site
@@ -799,12 +891,14 @@ whk send <slug>                        # Send test webhook
   -H, --header KEY:VALUE
   -d, --data <string|@file>
 
+whk send-email <slug>                  # Deliver a sample email (a 6-digit code and a link) to an endpoint
+
 whk send-to <url>                      # Send to any URL
   --method <method>
   -H, --header KEY:VALUE
   -d, --data <string|@file>
 
-whk replay <id>                        # Replay captured request
+whk replay <id>                        # Replay a captured request from this machine
   --to <url>                           # Default: http://localhost:8080
 
 # Request management
@@ -818,23 +912,51 @@ whk requests search                    # Search requests
 
 whk requests count                     # Count matching requests ("at least N" when not exact)
   --slug --method --kind -q --from --to --cursor
-whk requests clear <slug> [--force]    # Delete requests
+whk requests clear <slug> --yes        # Delete requests
 whk requests export <slug>             # Export requests
   --format har|curl --limit <n> -o <file>
+whk requests download <id>             # A captured email's raw message, or an attachment
+whk requests replay <id>               # Send it through the endpoint's destinations again (requests replay-range for a time range)
+
+# Forwarding (owner only)
+whk destinations ls|get|add|update|rm|reorder|preview|test|secret <slug> ...
+whk deliveries ls|summary|redeliver|redeliver-failed ...
+whk alerts get|set <slug>              # When an alert opens (missing fields, silence, failed deliveries) and who is told
+
+# Email layouts and fields
+whk layouts templates|add-template|preview <slug> ...
+whk fields preview <slug>              # Try named email fields on a captured email
+whk ai status|setup <slug>             # AI proposes fields from emails you pick (the owner approves sending them)
+
+# Account
+whk usage                              # Show quota info, including team pools
+whk billing                            # What the account pays for
+whk billing plan|keep-plan|seats|blocks|buy|overage|cancel|resume|budget ...   # Changes are quoted and approved by the owner
+whk billing checkout ...               # A checkout link for the person to pay (checkout-status, checkout-cancel)
+whk keys list|create|revoke            # API keys
+whk account rename <name>              # Display name
+whk agents list|disconnect             # Connected agents
+whk share-links list|create|revoke     # Public links to a frozen copy of a request
+whk domains list|add|verify|route|remove   # Custom inbound domains (Business)
+whk google list|connect|pick|create-sheet|tabs|disconnect   # Google accounts for Sheets destinations
+whk approvals wait <id>                # Follow an approval asked for with --no-wait
 
 # Teams
-whk teams list|members|share|unshare|invite|invites|accept|decline
+whk teams list|create|rename|delete|members|share|unshare|invite|invites|withdraw|accept|decline|remove|leave|quote
 
 # Agent sandbox (no account)
 whk sandbox create|list|get|delete|requests|request|wait|status|connect|forget
 
 # Other
-whk usage                              # Show quota info
-whk update                             # Self-update (SHA256 verified)
+whk api <path>                         # Call any API route with your credentials
+whk setup agent                        # Connect the coding agents on this machine
+whk update [--auto on|off]             # Install the latest signed release now, or turn automatic updates on or off
 whk completions <shell>                # Generate shell completions
 ```
 
-Config stored at `~/.config/whk/token.json`.
+`whk` keeps itself up to date: once a day it checks in the background and installs a newer signed release of the same major version a day after it is published (never a new major version, so `--json` shapes and exit statuses stay put). Homebrew installs are left to `brew upgrade`, and nothing updates in CI. Turn it off with `whk update --auto off` or `WHK_NO_AUTO_UPDATE=1`.
+
+Config stored at `~/.config/whk/token.json`. Full reference: https://webhooks.cc/docs/cli/commands.md
 
 ---
 
@@ -844,7 +966,7 @@ Base URL: `https://webhooks.cc`
 
 Docs: https://webhooks.cc/docs/api. OpenAPI 3.1 document with every route below, its parameters and its response shapes: https://webhooks.cc/openapi.yaml
 
-All endpoints require `Authorization: Bearer whcc_...` unless noted. "Bearer" is an API key, an OAuth access token or an agent's access token (all `whcc_` tokens). "Session" routes take only a signed-in browser session and answer `403` to an API key. "Owner" routes answer `404` to anyone but the endpoint's owner. Bodies and responses are JSON; timestamps are Unix milliseconds. Errors are `{ "error": "..." }` with `400` (validation), `401` (missing or invalid token), `403` (not allowed), `404`, `409` (conflict), `429` (rate limited, with `Retry-After`) or `500`.
+All endpoints require `Authorization: Bearer whcc_...` unless noted. "Bearer" is an API key, an OAuth access token or an agent's access token (all `whcc_` tokens). "Approval" routes act at once for a signed-in session, and answer an API key or agent token with `202` and an approval for the account's owner (see Approvals below). "Session" routes take only a signed-in browser session and answer `403` to an API key; very few are left, because nothing but signing up and paying should need the dashboard. "Owner" routes answer `404` to anyone but the endpoint's owner. Bodies and responses are JSON; timestamps are Unix milliseconds. Errors are `{ "error": "..." }` with `400` (validation), `401` (missing or invalid token), `403` (not allowed), `404`, `409` (conflict), `429` (rate limited, with `Retry-After`) or `500`.
 
 ### Endpoints
 
@@ -860,6 +982,7 @@ All endpoints require `Authorization: Bearer whcc_...` unless noted. "Bearer" is
 | POST | `/api/endpoints/[slug]/responses/preview` | Bearer | Dry run of the response rules on a captured request; body `{ "requestId"?, "mockResponse"?, "responseRules"? }`; returns `{ "rule", "response", "unknownPlaceholders", "email", "request" }` |
 | POST | `/api/endpoints/[slug]/email-fields/preview` | Bearer, owner | Dry run of named email fields; body `{ "requestId"?, "emailFields"? }`; returns `{ "problems", "request", "values" }` |
 | POST | `/api/endpoints/[slug]/layouts/preview` | Bearer, owner | Dry run of layouts on a captured email; body `{ "requestId"?, "layouts"? }`; returns `{ "problems", "layoutsCap", "request", "parsed" }`; uses no pages |
+| GET | `/api/endpoints/[slug]/layouts/template` | Bearer, owner | The ready-made layouts there are to add |
 | POST | `/api/endpoints/[slug]/layouts/template` | Bearer, owner | Add a ready-made layout; body `{ "template": "shopify-orders" }`; returns `201` `{ "layoutId": "..." }` |
 | GET/PUT | `/api/endpoints/[slug]/alerts` | Bearer, owner | Read `{ "settings", "events" }` or change the alert settings |
 
@@ -930,12 +1053,75 @@ Agents without a human at hand register through `/api/agent/identity` and exchan
 | Method | Path | Auth | Description |
 |--------|------|------|-------------|
 | GET | `/api/usage` | Bearer | Usage and quota: `{ "used", "limit", "remaining", "blockRequests", "creditRequests", "overage", "plan", "periodEnd", "teamBilledEndpoints", "emails" }` |
-| GET/POST/DELETE | `/api/api-keys` | Session | List, create or delete API keys |
-| PATCH/DELETE | `/api/account` | Session | Change account settings, or delete the account |
-| * | `/api/billing/*`, `/api/teams/[id]/billing/*` | Session | Plans, seats, extra capacity, checkout and cancellation |
-| * | `/api/domains`, `/api/domains/[id]`, `/api/domains/[id]/verify` | Session | Custom inbound domains (Business) |
-| * | `/api/requests/[id]/shares`, `/api/request-shares` | Session | Share links |
-| GET/POST | `/api/endpoints/[slug]/layouts/assist` | Session | AI setup for layouts and fields |
+| GET | `/api/api-keys` | Bearer | List API keys (the keys themselves are never shown again) |
+| POST | `/api/api-keys` | Bearer, approval | Ask for a new key; body `{ "name", "expiresInDays"? }`. The key is handed to the asker once, on the poll after the owner approves |
+| DELETE | `/api/api-keys?id=<key id>` | Bearer | Revoke a key |
+| PATCH | `/api/account` | Bearer, approval | Set or clear the display name |
+| DELETE | `/api/account` | Session | Delete the account |
+| GET | `/api/agent/registrations` | Bearer | Connected agents (claimed agents and OAuth sign-ins) |
+| DELETE | `/api/agent/registrations/[id]` | Bearer | Disconnect an agent: its tokens stop working at once |
+| GET | `/api/request-shares`, `/api/requests/[id]/shares` | Bearer | Live share links, all or one request's |
+| POST | `/api/requests/[id]/shares` | Bearer, approval | Ask for a public, frozen copy of a request at `/s/<token>` |
+| DELETE | `/api/request-shares/[id]` | Bearer | Revoke a share link |
+| GET | `/api/endpoints/[slug]/layouts/assist` | Bearer, owner | Whether AI setup is offered and how many assists are left |
+| POST | `/api/endpoints/[slug]/layouts/assist` | Bearer, owner, approval | AI proposes fields and layouts from 1 to 5 of the endpoint's emails; the owner approves sending them to Anthropic |
+| GET/POST | `/api/support/tickets` | Session | Support tickets, which belong to the person who opened them: list or open one |
+| GET/PATCH | `/api/support/tickets/[number]` | Session | Read a ticket, or change your choices on it: email updates, support access, closing it, the rating |
+| POST | `/api/support/tickets/[number]/messages` | Session | Reply on a ticket |
+| GET | `/api/support/attachments/[id]`, `/api/support/access-log` | Session | A ticket's attachment, and when staff looked at your data |
+
+### Approvals
+
+A route marked "approval", called with an API key or agent token, answers `202`:
+
+```json
+{ "approval": { "id": "0b8d6a5e-...", "status": "pending", "action": "request_shares.create", "summary": "Publish a read-only copy of ...", "code": "ABCD-EFGH", "url": "https://webhooks.cc/approve?code=ABCD-EFGH", "expiresAt": "..." } }
+```
+
+Show the human `url` and `code`; they open the link signed in as the account's owner and compare the code. Then poll with the same key or agent:
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| GET | `/api/approvals/[id]` | Bearer | At most every two seconds, until `status` is `completed` (with `result`), `denied` or `expired` (after 15 minutes). A new key is made on that poll and handed over once; every other action already ran when the owner approved, and each poll carries its `result` |
+
+### Billing
+
+Paying is the person's: an agent makes a checkout link they pay with their own card. Changes to an existing subscription are approvals with a quote (what changes, when, what is charged now), made only while a fresh quote still matches, or made at once from an agent budget the owner set.
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| GET | `/api/billing` | Bearer | What the account pays for: plan, subscription, add-ons, and every team's |
+| GET | `/api/billing/capacity`, `/api/teams/[id]/billing/capacity` | Bearer | Add-ons for one resource (`requests`, `pages`, `domains`) |
+| POST/DELETE | `/api/billing/change-plan` | Bearer, approval | Change the plan or interval, `{ "plan": "pro" \| "business", "interval": "month" \| "year" }`; `DELETE` keeps the plan and drops a change waiting for the renewal |
+| POST | `/api/billing/capacity` | Bearer, approval | Monthly blocks, one-time blocks, overage: `{ "action": "set_monthly_blocks" \| "buy_blocks" \| "set_overage", "resource", ... }` |
+| POST | `/api/billing/cancel`, `/api/billing/resubscribe` | Bearer, approval | Cancel at the period end, or undo it |
+| GET | `/api/teams/[id]/billing/plan`, `/api/teams/[id]/billing/seats` | Bearer | Price a change to a team's plan or seats (owner) |
+| POST | `/api/teams/[id]/billing/plan`, `/api/teams/[id]/billing/seats`, `/api/teams/[id]/billing/capacity`, `/api/teams/[id]/billing/cancel`, `/api/teams/[id]/billing/resubscribe` | Bearer, approval | The same changes for a team you own |
+| GET/PUT | `/api/billing/agent-budget`, `/api/teams/[id]/billing/agent-budget` | Bearer, approval | The agent spend budget: what keys may spend without asking (0 to 50000 cents per 30 days). Lowering it applies at once; raising it with a key is an approval |
+| POST | `/api/billing/checkouts` | Bearer | A checkout link for the person to pay (a plan, a team subscription, extra capacity): `201` with a link to a page on webhooks.cc that only the account's owner can open |
+| GET/DELETE | `/api/billing/checkouts/[id]` | Bearer | Follow a checkout link (`open`, `paid`, `expired`, `superseded`), or cancel one not opened yet: it then reads `expired` with `expiredReason: "cancelled"` |
+| POST | `/api/billing/checkout`, `/api/billing/portal`, `/api/teams/[id]/billing/checkout`, `/api/teams/[id]/billing/portal` | Session | The dashboard's own checkout and billing portal; agents use checkout links instead |
+
+### Custom Inbound Domains
+
+Business and Team Business.
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| GET/POST | `/api/domains` | Bearer | List domains with the DNS records to publish, or add one: `{ "domain": "mail.example.com" }` |
+| PATCH | `/api/domains/[id]` | Bearer | Replace its routing: which local parts go to which endpoint, and the catch-all |
+| POST | `/api/domains/[id]/verify` | Bearer | Look its TXT and MX records up now |
+| DELETE | `/api/domains/[id]` | Bearer, approval | Remove a domain (getting it back means verifying it again) |
+
+### Google Sheets
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| GET | `/api/integrations/google/connections` | Bearer | Connected Google accounts: `{ "available", "connections" }` |
+| DELETE | `/api/integrations/google/connections/[id]` | Bearer | Disconnect one and revoke its access at Google |
+| POST | `/api/integrations/google/start` | Bearer, approval | Connect an account: approving takes the owner to Google's consent page; the result is `{ connectionId, email }` |
+| POST | `/api/integrations/google/pick` | Bearer, approval | Have the owner choose an existing spreadsheet in Google's picker; body `{ "connectionId" }` |
+| GET/POST | `/api/integrations/google/spreadsheets` | Bearer | A spreadsheet's tabs, or create a spreadsheet with a header row |
 
 ### Teams
 
@@ -943,17 +1129,22 @@ Agents without a human at hand register through `/api/agent/identity` and exchan
 |--------|------|------|-------------|
 | GET | `/api/teams` | Bearer | List teams |
 | POST | `/api/teams` | Bearer | Create team; body `{ "name": "..." }` |
-| PATCH/DELETE | `/api/teams/[id]` | Bearer | Rename or delete a team (owner) |
+| PATCH | `/api/teams/[id]` | Bearer | Rename a team (owner) |
+| DELETE | `/api/teams/[id]` | Bearer, approval | Delete a team (owner); its subscription ends at once |
 | GET | `/api/teams/[id]/members` | Bearer | Members and pending invites |
 | DELETE | `/api/teams/[id]/members/[userId]` | Bearer | Remove a member (owner) |
 | GET | `/api/teams/[id]/endpoints` | Bearer | Endpoints shared with the team: `{ "endpoints": [...] }` |
 | POST | `/api/teams/[id]/endpoints` | Bearer | Share one of your endpoints; body `{ "endpointId": "..." }` |
 | DELETE | `/api/teams/[id]/endpoints/[endpointId]` | Bearer | Unshare an endpoint |
-| POST | `/api/teams/[id]/invite` | Bearer | Invite by email (owner); body `{ "email": "..." }` |
-| DELETE | `/api/teams/[id]/invites/[inviteId]` | Bearer | Revoke a pending invite (owner) |
+| POST | `/api/teams/[id]/invite` | Bearer, approval | Invite by email (owner); body `{ "email": "..." }` |
+| DELETE | `/api/teams/[id]/invites/[inviteId]` | Bearer | Withdraw a pending invite (owner) |
 | POST | `/api/teams/[id]/leave` | Bearer | Leave a team |
 | GET | `/api/invites` | Bearer | Invites addressed to you |
 | POST | `/api/invites/[id]/accept`, `/api/invites/[id]/decline` | Bearer | Accept or decline an invite |
+| GET | `/api/teams/[id]/idjag-issuers` | Bearer | ID-JAG issuers the team trusts, for agents that connect through the organisation's identity provider |
+| POST | `/api/teams/[id]/idjag-issuers` | Session | Trust an issuer (owner) |
+| DELETE | `/api/teams/[id]/idjag-issuers/[issuerId]` | Session | Stop trusting an issuer (owner) |
+| POST/DELETE | `/api/teams/[id]/idjag-issuers/[issuerId]/connect` | Session | A member, for themselves: open a 10-minute window in which the issuer's next assertion connects their agent, or disconnect what they connected through it (its tokens are revoked) |
 
 ### Sharing Localhost
 
@@ -969,11 +1160,16 @@ API key, claimed agent token or session; 503 where sharing is not set up.
 | DELETE | `/api/tunnel-names/[name]` | Bearer | Release a name (stops a preview under it) |
 | PUT/DELETE | `/api/tunnel-names/[name]/password` | Bearer | Set (`{ "password" }`, 8 to 200 characters) or clear a name's password |
 
-### Guest (No Auth)
+### Guest and Agent Sandbox
 
 | Method | Path | Auth | Description |
 |--------|------|------|-------------|
 | POST | `/api/go/endpoint` | None | Create ephemeral endpoint (IP rate limited; refuses crawler and missing user agents with `403`) |
+| GET/POST | `/api/agent/sandbox/endpoints` | Sandbox token | An unclaimed agent's endpoints (3 for 24 hours): list or create |
+| GET/DELETE | `/api/agent/sandbox/endpoints/[slug]` | Sandbox token | One sandbox endpoint |
+| GET | `/api/agent/sandbox/endpoints/[slug]/requests`, `/api/agent/sandbox/requests/[id]` | Sandbox token | Its captured requests |
+
+Registration, the sandbox token and connecting a human's account are described in https://webhooks.cc/auth.md.
 
 ---
 
@@ -1261,7 +1457,7 @@ A destination's fields (all optional except `url` when adding one; `PATCH` chang
 | `attachments` | How an email's files travel in JSON: `links` (signed download links), `inline` (base64) or `none` |
 | `config`, `dropSecret` | Settings of `sheets` and `file_drop` destinations (see File Drops below) |
 
-Formats: `as_received` relays an HTTP request with its own method, headers, query string and exact bytes, plus `webhooks-cc-*` metadata headers signed with the destination's secret (`webhooks-cc-signature`). `json` sends signed JSON (below) for an email, and a JSON description of an HTTP request. `template` sends your own JSON body, signed like `json`. `chat` posts a message to a Slack or Discord webhook. `postmark`, `sendgrid`, `mailgun` and `cloudmailin` send an email the way that inbound mail service posts it, so a handler written for one of them works unchanged. `sheets` appends rows to a Google Sheet (connect the Google account and pick the spreadsheet in the dashboard). A destination whose URL answers `410 Gone` is switched off.
+Formats: `as_received` relays an HTTP request with its own method, headers, query string and exact bytes, plus `webhooks-cc-*` metadata headers signed with the destination's secret (`webhooks-cc-signature`). `json` sends signed JSON (below) for an email, and a JSON description of an HTTP request. `template` sends your own JSON body, signed like `json`. `chat` posts a message to a Slack or Discord webhook. `postmark`, `sendgrid`, `mailgun` and `cloudmailin` send an email the way that inbound mail service posts it, so a handler written for one of them works unchanged. `sheets` appends rows to a Google Sheet (connect the Google account and choose or create the spreadsheet in the dashboard, or with `connect_google`, `pick_spreadsheet` and `create_spreadsheet`, `whk google`, or the Google Sheets routes below; connecting and choosing are approvals for the account's owner). A destination whose URL answers `410 Gone` is switched off.
 
 ### The legacy single-URL API
 
@@ -1473,7 +1669,7 @@ The exact layout schema is `Layout` in https://webhooks.cc/openapi.yaml.
 - Try before saving: `POST /api/endpoints/<slug>/layouts/preview` with `{ "layouts"?, "requestId"? }` returns `{ "problems", "layoutsCap", "request", "parsed" }` for a captured email. It saves nothing and uses no pages.
 - Ready-made layouts: `POST /api/endpoints/<slug>/layouts/template` with `{ "template": "<id>" }` adds one of `shopify-orders`, `woocommerce-orders`, `etsy-sales`, `amazon-seller-orders`, `ebay-sales`, `stripe-receipts`, `paypal-payments`, `booking-com-reservations`, `airbnb-reservations`, `calendly-bookings`, `form-responses`, `csv-reports`, `pdf-invoices` (examples at https://mailhooks.cc/parse).
 - After changing a layout, replay earlier emails to read them again: `POST /api/endpoints/<slug>/replay`.
-- AI setup (propose patterns from up to 5 of the endpoint's own emails) is a dashboard feature that needs a signed-in person's consent on each ask; it is not offered to API keys. The patterns it writes are ordinary layouts.
+- AI setup (propose patterns from up to 5 of the endpoint's own emails) needs the account owner's consent on each ask: in the dashboard by a click, and with an API key or agent token as an approval (`ai_setup`, `whk ai setup`, `POST /api/endpoints/<slug>/layouts/assist`) whose page lists the emails it would send. The patterns it proposes are ordinary layouts and fields.
 - Parsed pages: each started 1,000 rows of a sheet or CSV, each PDF page and each text file is a page; a file uses at most 100. Free includes 20 pages a month, Pro 100, Business 2,000 (then page blocks or overage). Fields and line items read from the email's text never count. Without pages left, emails are still delivered, with attachments unparsed (`error: "limit"`).
 - Layouts used per endpoint: 2 on Free, Pro and Teams, up to 50 on Business and Team Business. Layouts past the plan's number are kept but not matched (`layoutsCap` on the endpoint).
 
@@ -1485,16 +1681,16 @@ Docs: https://webhooks.cc/docs/email-capture#your-own-domain
 
 On Business (and for a Team Business team) mail can also arrive at a domain the account owns, such as `orders@inbound.acme.example`, instead of `<slug>@mailhooks.cc`.
 
-1. Add the domain under Account > Domains in the dashboard (a team's on the team's page).
-2. Add two DNS records: a TXT record `_mailhooks.<domain>` with the value `mailhooks-verify=<token from the page>`, and an MX record for `<domain>` pointing at `mx.mailhooks.cc`. Use a subdomain that receives no other mail, because the MX record sends all of its mail here.
-3. Check the records on the page. Once verified, mail is accepted within a minute.
+1. Add the domain: `add_domain`, `whk domains add`, `POST /api/domains`, or under Account > Domains in the dashboard (a team's with `?team=<id>`, or on the team's page).
+2. Add two DNS records: a TXT record `_mailhooks.<domain>` with the value `mailhooks-verify=<token>` (`list_domains`, `whk domains list` and `GET /api/domains` give the token and both records, as does the dashboard), and an MX record for `<domain>` pointing at `mx.mailhooks.cc`. Use a subdomain that receives no other mail, because the MX record sends all of its mail here.
+3. Check the records: `verify_domain`, `whk domains verify`, `POST /api/domains/<id>/verify`, or the dashboard (they are also checked every day). Once verified, mail is accepted within a minute.
 4. Route it: an address per endpoint (`orders@` to one endpoint, `invoices@` to another) and, optionally, one endpoint for every other address. Plus tags work as on mailhooks.cc (`orders+test@` lands where `orders@` does).
 
 - Mail to a custom domain is an ordinary captured email: the same request list, API, layouts and destinations, with the recipient address as `path`.
 - The records are checked every day; after three failed checks in a row the domain lapses and its mail is refused until the records are back.
 - Business includes one domain and Team Business one per team; each extra domain is $3 a month.
 - An address at a verified domain cannot be used to sign up for an account, because its mail is readable here.
-- Domains are managed in the dashboard only: the `/api/domains` routes take a signed-in session and answer `403` to an API key, and there are no SDK or MCP tools for them.
+- Domains are managed from anywhere: the `/api/domains` routes, `whk domains`, the SDK's `domains` and the MCP server's domain tools (`list_domains`, `add_domain`, `verify_domain`, `route_domain`, `remove_domain`). Removing one is an approval for the account's owner.
 
 ---
 

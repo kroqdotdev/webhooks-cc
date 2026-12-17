@@ -777,7 +777,7 @@ whk api -X PATCH endpoints/<slug> -d '{"retentionDays":7}'
 whk api -X PATCH endpoints/<slug> -d @rules.json
 ```
 
-The path is relative to `/api` when it does not start with it, and only paths are accepted, so your credentials never go to another host. `-d` sends JSON text, `@file` or `@-` (stdin), with `POST` unless `-X` says otherwise. `-H Key:Value` adds a header and `-i` prints the status and headers to stderr. A failing status prints the body, then exits with the matching status (404 is `not_found`, exit 4). Routes that need a browser session, such as billing and account deletion, refuse API keys.
+The path is relative to `/api` when it does not start with it, and only paths are accepted, so your credentials never go to another host. `-d` sends JSON text, `@file` or `@-` (stdin), with `POST` unless `-X` says otherwise. `-H Key:Value` adds a header and `-i` prints the status and headers to stderr. A failing status prints the body, then exits with the matching status (404 is `not_found`, exit 4). The few routes that need a browser session, such as account deletion and the dashboard's own checkout, refuse API keys; billing changes and the rest answer an API key with an [approval](/docs/api#approvals) instead.
 
 ## completions
 

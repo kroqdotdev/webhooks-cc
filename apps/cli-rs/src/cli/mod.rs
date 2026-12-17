@@ -346,8 +346,8 @@ Examples:
 The path is relative to /api when it does not start with it. Data given with
 -d is sent as JSON (POST unless -X says otherwise); @file reads a file and @-
 reads stdin. The body is printed as received; a failing status exits as
-described in `whk --help`. Routes that need a browser session (billing, account
-deletion) refuse API keys.")]
+described in `whk --help`. The few routes that need a browser session (account
+deletion, the dashboard's own checkout) refuse API keys.")]
     Api {
         /// API path, e.g. "endpoints" or "/api/usage"
         path: String,

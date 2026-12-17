@@ -114,6 +114,65 @@ It is not the tool for sending your production email, or for delivering your own
 - npm (SDK): https://www.npmjs.com/package/@webhooks-cc/sdk
 - npm (MCP): https://www.npmjs.com/package/@webhooks-cc/mcp
 
+## All documentation pages
+
+Every page is also markdown: add `.md` to its URL (https://webhooks.cc/docs.md for the first), or ask for it with `Accept: text/markdown`.
+
+- Getting started, Quick start: https://webhooks.cc/docs
+- Getting started, Core concepts: https://webhooks.cc/docs/core-concepts
+- Getting started, Plans & limits: https://webhooks.cc/docs/plans-limits
+- Getting started, REST API: https://webhooks.cc/docs/api
+- Getting started, AI agents: https://webhooks.cc/docs/agents
+- Dashboard, Endpoints: https://webhooks.cc/docs/endpoints
+- Dashboard, Test webhooks: https://webhooks.cc/docs/endpoints/test-webhooks
+- Dashboard, Provider templates: https://webhooks.cc/docs/endpoints/provider-templates
+- Dashboard, Requests: https://webhooks.cc/docs/requests
+- Dashboard, Email capture: https://webhooks.cc/docs/email-capture
+- Dashboard, Layouts: https://webhooks.cc/docs/layouts
+- Dashboard, Forwarding: https://webhooks.cc/docs/forwarding
+- Dashboard, Zapier and Make: https://webhooks.cc/docs/zapier-make
+- Dashboard, Mock responses: https://webhooks.cc/docs/mock-responses
+- Dashboard, Dashboard features: https://webhooks.cc/docs/dashboard-features
+- Dashboard, Notification webhooks: https://webhooks.cc/docs/notification-webhooks
+- Dashboard, Teams: https://webhooks.cc/docs/teams
+- Dashboard, Support and security: https://webhooks.cc/docs/support
+- CLI, Overview: https://webhooks.cc/docs/cli
+- CLI, Commands: https://webhooks.cc/docs/cli/commands
+- CLI, Tunneling: https://webhooks.cc/docs/cli/tunnel
+- CLI, Live tunnels: https://webhooks.cc/docs/live-tunnel
+- CLI, Share localhost: https://webhooks.cc/docs/share
+- SDK, Overview: https://webhooks.cc/docs/sdk
+- SDK, API reference: https://webhooks.cc/docs/sdk/api
+- SDK, Requests: https://webhooks.cc/docs/sdk/api/requests
+- SDK, Emails: https://webhooks.cc/docs/sdk/api/emails
+- SDK, Forwarding: https://webhooks.cc/docs/sdk/api/forwarding
+- SDK, Teams and sharing: https://webhooks.cc/docs/sdk/api/teams-sharing
+- SDK, Types, helpers, errors: https://webhooks.cc/docs/sdk/api/types
+- SDK, Matchers & helpers: https://webhooks.cc/docs/sdk/matchers
+- SDK, Signature verification: https://webhooks.cc/docs/sdk/signatures
+- SDK, Python: https://webhooks.cc/docs/sdk/python
+- SDK, Go: https://webhooks.cc/docs/sdk/go
+- SDK, Testing: https://webhooks.cc/docs/sdk/testing
+- SDK, Standard Webhooks: https://webhooks.cc/docs/sdk/testing/standard-webhooks
+- SDK, Stripe + Vitest: https://webhooks.cc/docs/sdk/testing/stripe-vitest
+- SDK, GitHub + Jest: https://webhooks.cc/docs/sdk/testing/github-jest
+- SDK, Shopify + Vitest: https://webhooks.cc/docs/sdk/testing/shopify-vitest
+- SDK, Playwright E2E: https://webhooks.cc/docs/sdk/testing/playwright-e2e
+- SDK, Polar + Playwright: https://webhooks.cc/docs/sdk/testing/polar-playwright
+- SDK, Python + pytest: https://webhooks.cc/docs/sdk/testing/pytest
+- SDK, Go + go test: https://webhooks.cc/docs/sdk/testing/go
+- MCP, MCP server: https://webhooks.cc/docs/mcp
+- MCP, Tool reference: https://webhooks.cc/docs/mcp/tools
+- MCP, Agent workflows: https://webhooks.cc/docs/mcp/workflows
+- MCP, Agent skill: https://webhooks.cc/docs/mcp/skills
+- Guides, Test webhooks locally: https://webhooks.cc/docs/guides/test-webhooks-locally
+- Guides, Test Stripe webhooks: https://webhooks.cc/docs/guides/test-stripe-webhooks
+- Guides, Test GitHub webhooks: https://webhooks.cc/docs/guides/test-github-webhooks
+- Guides, Test Shopify webhooks: https://webhooks.cc/docs/guides/test-shopify-webhooks
+- Guides, Verify signatures: https://webhooks.cc/docs/guides/verify-webhook-signatures
+- Guides, Webhook testing in CI/CD: https://webhooks.cc/docs/guides/webhook-testing-ci-cd
+- Guides, Email testing in Playwright: https://webhooks.cc/docs/guides/test-signup-emails-playwright
+
 ## For AI agents: start here
 
 Take the first option that fits.
@@ -153,7 +212,7 @@ Options 2 to 4 keep the sandbox and the human's connection in one file and reuse
 
 ## API key format
 
-All API keys use the prefix `whcc_`. Keys are generated via the CLI with `whk auth login` or from the account page after signing in. Access tokens that agents get through auth.md or OAuth use the same prefix and the same `Authorization: Bearer` header. See https://webhooks.cc/docs for setup instructions.
+All API keys use the prefix `whcc_`. Keys are generated via the CLI with `whk auth login`, from the account page after signing in, or by an agent with `whk keys create`, `create_api_key` or `POST /api/api-keys`, which the account's owner approves. Access tokens that agents get through auth.md or OAuth use the same prefix and the same `Authorization: Bearer` header. See https://webhooks.cc/docs for setup instructions.
 
 ## Webhook endpoint URL format
 
@@ -171,7 +230,6 @@ Endpoints on an account receive email; guest endpoints do not. Messages up to 10
 
 ## CLI commands
 
-whk                  # Interactive TUI
 whk auth login       # Authenticate via browser
 whk auth status      # Show login status
 whk auth logout      # Clear stored token
@@ -179,12 +237,19 @@ whk tunnel <port>    # Forward webhooks to localhost (--live: the sender gets yo
 whk share <port>     # Share a local site at https://<name>.sharehooks.cc
 whk shares ls|stop|log   # See and stop shares, and who opened them
 whk names ls|reserve|release|password   # Names to share under (paid plans)
-whk listen <slug>    # Stream requests to terminal
+whk listen <slug>    # Stream requests and emails, one line each (NDJSON with --json)
+whk wait <slug> --since now --json       # Wait for the next request or email, print it, exit
+whk api <path>       # Call any API route with your credentials
+whk setup agent      # Add the MCP server and the agent skill to the coding agents on this machine
 whk create [name]    # Create endpoint
 whk list             # List endpoints
-whk delete <slug>    # Delete endpoint
+whk delete <slug> --yes                  # Delete endpoint (destructive commands need --yes without a terminal)
 whk replay <id>      # Replay captured request
-whk update           # Self-update from GitHub releases
+whk destinations|deliveries|alerts ...   # Forwarding (owner only)
+whk keys|billing|domains|share-links|google|teams|account|agents ...   # The account; changes the owner must allow print an approval link and code
+whk update           # Install the latest signed release; whk also updates itself once a day
+
+Every command has `--json` (the API's own JSON; failures as `{"error":{...}}` on stderr with a stable exit status). `whk --help` lists the commands and exit statuses; https://webhooks.cc/docs/cli/commands.md has them all.
 
 whk sandbox create --json                # Capture without an account (AI agents)
 whk sandbox wait <slug> --json           # Wait for a request to arrive
@@ -255,6 +320,8 @@ VS Code, in `.vscode/mcp.json`:
 ```
 
 In claude.ai and Claude Desktop, add https://webhooks.cc/mcp as a custom connector under Settings, Connectors; in ChatGPT, as a custom connector in developer mode.
+
+Clients that cap their tool count (Cursor) get the `core` group of tools; add groups with `?tools=core,teams` (or `?tools=all`) on the remote address, or `WHK_MCP_TOOLS` and `enable_tools` on the local server. Every tool and parameter: https://webhooks.cc/docs/mcp/tools.md
 
 The agent skill tells Cursor, Codex, Copilot and other agents when to use these tools, with either server: `npx skills add kroqdotdev/webhooks-cc`.
 

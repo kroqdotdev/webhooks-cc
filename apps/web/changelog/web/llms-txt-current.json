@@ -1,0 +1,9 @@
+{
+  "title": "llms.txt and llms-full.txt brought up to date",
+  "items": [
+    "llms-full.txt lists all 104 MCP tools by group, how to load more groups, and every whk command, including whk wait, whk api and whk setup agent",
+    "The REST reference marks which routes ask the account's owner for an approval, and no longer says API keys, billing, domains, share links or AI setup need the dashboard",
+    "llms.txt links every docs page, each also available as markdown",
+    "Neither file mentions the retired full-screen whk interface; whk's signed automatic updates are described instead"
+  ]
+}
