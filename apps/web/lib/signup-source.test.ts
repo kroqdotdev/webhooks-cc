@@ -4,7 +4,9 @@ import {
   pageSignupSource,
   parseSignupSource,
   shouldRecordSignupSource,
+  signInHref,
   signUpHref,
+  loginPageSource,
   toolSignupSource,
 } from "./signup-source";
 
@@ -71,6 +73,36 @@ describe("signUpHref", () => {
 
   it("leaves out a source that is not a label", () => {
     expect(signUpHref("https://evil.example")).toBe("/login?mode=sign-up");
+  });
+});
+
+describe("signInHref", () => {
+  it("names the page without asking for the sign-up form", () => {
+    expect(signInHref("page:/compare/smee")).toBe("/login?from=page%3A%2Fcompare%2Fsmee");
+    expect(signInHref("page:/", "/teams")).toBe("/login?from=page%3A%2F&redirect=%2Fteams");
+  });
+
+  it("is the bare page without a source", () => {
+    expect(signInHref(null)).toBe("/login");
+    expect(signInHref("https://evil.example")).toBe("/login");
+  });
+});
+
+describe("loginPageSource", () => {
+  it("takes the link's own source first", () => {
+    expect(loginPageSource("page:/pricing", "/dashboard")).toBe("page:/pricing");
+  });
+
+  it("falls back to the page a sign-in was asked for, cut to its route", () => {
+    expect(loginPageSource(null, "/dashboard")).toBe("page:/dashboard");
+    expect(loginPageSource(null, "/checkout/abc?x=1")).toBe("page:/checkout");
+    expect(loginPageSource(null, "/oauth/authorize?client_id=x")).toBe("page:/oauth");
+  });
+
+  it("says login for a visit to the page itself or a redirect that is no path", () => {
+    expect(loginPageSource(null, null)).toBe("login");
+    expect(loginPageSource(null, "//evil.example")).toBe("login");
+    expect(loginPageSource("not a label!", null)).toBe("login");
   });
 });
 

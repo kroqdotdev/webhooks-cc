@@ -1,4 +1,4 @@
-import { signUpHref } from "@/lib/signup-source";
+import { signInHref, signUpHref } from "@/lib/signup-source";
 import { GITHUB_REPO_URL, STARS_FLOOR } from "@/lib/github";
 import { GitHubIcon } from "@/components/ui/icons";
 import Link from "next/link";
@@ -964,7 +964,7 @@ export default async function Home() {
                 ))}
                 <li>
                   <Link
-                    href="/login"
+                    href={signInHref("page:/")}
                     className="inline-block py-1.5 text-muted-foreground hover:text-foreground"
                   >
                     Dashboard

@@ -110,6 +110,7 @@ import type { KindFilter } from "@/types/request";
 import { toEmailSummary } from "@/lib/email-capture";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { NothingYetHint } from "@/components/dashboard/nothing-yet-hint";
 import { CodeBox } from "@/components/ui/code";
 import { useDashboardEndpoints } from "@/components/dashboard/endpoints-provider";
 
@@ -2098,7 +2099,12 @@ export default function DashboardPage() {
   return (
     <ErrorBoundary resetKey={currentEndpoint.id}>
       {/* Each endpoint and view gets its own document title (React hoists it into the head). */}
-      <title ref={keepTitleFirst}>{pageTitle}</title>
+      {/* ph-no-capture keeps the endpoint's name out of session recordings,
+          and events send a generic title while this one is the document's
+          (documentTitleIsPrivate in lib/analytics-redact.ts). */}
+      <title ref={keepTitleFirst} className="ph-no-capture">
+        {pageTitle}
+      </title>
       <KeyboardShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
       {templateParam && (
         <TemplateImportDialog
@@ -2699,7 +2705,7 @@ function WaitingForRequests({
               </button>
             </div>
             <CodeBox
-              className="text-sm whitespace-pre-wrap break-words text-left shadow-none!"
+              className="ph-no-capture text-sm whitespace-pre-wrap break-words text-left shadow-none!"
               render={<pre />}
             >
               {emailAddress}
@@ -2735,7 +2741,8 @@ function WaitingForRequests({
 
           <p className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-xs text-muted-foreground text-center">
             <span className="min-w-0 break-all">
-              Also accepts HTTP at <span className="font-mono text-foreground">{url}</span>
+              Also accepts HTTP at{" "}
+              <span className="ph-no-capture font-mono text-foreground">{url}</span>
             </span>
             <button
               onClick={() => void handleCopy(url, "url")}
@@ -2797,7 +2804,7 @@ function WaitingForRequests({
             </div>
             {/* Focusable, so the keyboard can scroll a line that does not fit. */}
             <CodeBox
-              className="text-sm whitespace-pre overflow-x-auto text-left shadow-none!"
+              className="ph-no-capture text-sm whitespace-pre overflow-x-auto text-left shadow-none!"
               render={<pre tabIndex={0} aria-label="curl command" />}
             >
               {curlCmd}
@@ -2825,7 +2832,7 @@ function WaitingForRequests({
                 </button>
               </div>
               <CodeBox
-                className="text-sm whitespace-pre-wrap break-words text-left shadow-none!"
+                className="ph-no-capture text-sm whitespace-pre-wrap break-words text-left shadow-none!"
                 render={<pre />}
               >
                 {emailAddress}
@@ -2838,6 +2845,8 @@ function WaitingForRequests({
             </Card>
           )}
         </div>
+
+        <NothingYetHint key={slug} slug={slug} />
 
         <p className="text-xs text-muted-foreground text-center">
           Need signed provider templates? Use{" "}

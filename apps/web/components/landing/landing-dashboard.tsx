@@ -22,6 +22,7 @@ import { useHumanSignal } from "@/lib/use-human-signal";
 import { buildTemplateRequest } from "@/lib/template-send";
 import type { Request, RequestSummary } from "@/types/request";
 import { trackCTAClick, trackGuestEndpointCreated } from "@/lib/analytics";
+import { signUpHref } from "@/lib/signup-source";
 import { ArrowRight, Check, Circle, Copy, Mail, Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -489,7 +490,7 @@ function LandingDashboardInner() {
             >
               {isCreating ? "Creating..." : "Try again"}
             </Button>
-            <Button variant="soft" render={<Link href="/login" />}>
+            <Button variant="soft" render={<Link href={signUpHref("page:/")} />}>
               Sign up free instead
             </Button>
           </div>
@@ -572,7 +573,7 @@ function LandingDashboardInner() {
           <UrlCopy url={endpointUrl} />
           {/* Email capture needs an account: guest captures are readable by anyone with the slug. */}
           <Link
-            href="/login"
+            href={signUpHref("page:/")}
             onClick={() => trackCTAClick("register")}
             className="hidden lg:inline-flex items-center gap-2 h-8 px-2.5 text-xs text-muted-foreground border border-border border-dashed rounded-md hover:text-foreground hover:bg-muted transition-colors shrink-0"
           >
@@ -741,8 +742,9 @@ function UrlCopy({ url }: { url: string }) {
   return (
     <div className="flex items-center gap-1.5 min-w-0">
       <code
-        // The one string this page hands over: full colour, not muted.
-        className="font-mono text-sm md:text-base font-medium text-foreground truncate cursor-pointer hover:text-primary transition-colors"
+        // The one string this page hands over: full colour, not muted. Kept out
+        // of session recordings, since the URL names the endpoint.
+        className="ph-no-capture font-mono text-sm md:text-base font-medium text-foreground truncate cursor-pointer hover:text-primary transition-colors"
         onClick={handleCopy}
         title="Click to copy"
         data-testid="instant-url"
@@ -935,7 +937,7 @@ function WaitingState({ url, onSent }: { url: string; onSent?: () => void }) {
             </div>
             {/* Focusable, so the keyboard can scroll a line that does not fit. */}
             <CodeBox
-              className="text-sm whitespace-pre overflow-x-auto text-left"
+              className="ph-no-capture text-sm whitespace-pre overflow-x-auto text-left"
               render={<pre tabIndex={0} aria-label="curl command" />}
             >
               {curlCmd}

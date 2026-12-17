@@ -427,7 +427,7 @@ export function SendWebhookDialog({
 
           <div>
             <p className="text-xs font-bold mb-2">Endpoint</p>
-            <CodeBox className="text-xs overflow-x-auto" render={<pre />}>
+            <CodeBox className="ph-no-capture text-xs overflow-x-auto" render={<pre />}>
               {endpointUrl}
             </CodeBox>
           </div>

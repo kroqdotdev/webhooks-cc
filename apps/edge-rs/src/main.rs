@@ -320,9 +320,15 @@ async fn handle(
     // Not a visitor's: a connection Caddy reuses is no longer watched as
     // one (held.rs).
     conn.serves_no_visitor();
-    // The bare preview domain is no preview: it points at the docs.
+    // The bare preview domain is no preview: it points at the docs. The tag
+    // names sharehooks.cc as where the visit came from, which the redirect
+    // alone does not, so scanners checking the domain do not count as direct
+    // visits to the docs.
     if state.config.is_bare_domain(&host) {
-        return redirect(&format!("{}/docs/share", state.config.app_url));
+        return redirect(&format!(
+            "{}/docs/share?utm_source=sharehooks.cc",
+            state.config.app_url
+        ));
     }
     if req.uri().path() == pages::SAMPLE_PATH {
         return pages::notice_sample(&state.config.preview_domain, &state.config.app_url);
@@ -1868,7 +1874,7 @@ mod tests {
         assert_eq!(bare.status(), 302);
         assert_eq!(
             bare.headers()["location"],
-            "http://localhost:3000/docs/share"
+            "http://localhost:3000/docs/share?utm_source=sharehooks.cc"
         );
         let idle = get(&base, "calm-otter.sharehooks.localhost:4000", "/").await;
         assert_eq!(idle.status(), 404);

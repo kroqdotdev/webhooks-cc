@@ -112,7 +112,10 @@ export function AddressPill({
       <button
         type="button"
         onClick={copy}
-        className="flex flex-1 items-center px-2.5 max-sm:py-1.5 min-w-0 font-mono text-[13px] text-left cursor-pointer hover:bg-muted/50"
+        // ph-no-capture: the value is an endpoint's address, which names it; a
+        // click here must not carry it into analytics (AGENTS.md, Analytics).
+        // The icon button beside it names no endpoint and stays counted.
+        className="ph-no-capture flex flex-1 items-center px-2.5 max-sm:py-1.5 min-w-0 font-mono text-[13px] text-left cursor-pointer hover:bg-muted/50"
         title="Copy"
       >
         <span className="truncate max-sm:whitespace-normal max-sm:break-all">{value}</span>
@@ -795,7 +798,7 @@ export function EndpointBar({
           onClick={() => void copyPhoneAddress()}
           aria-label={`Copy ${phoneAddress.shown}`}
           title="Copy"
-          className="md:hidden flex w-full min-w-0 items-center gap-1.5 -mt-1 py-1.5 text-left text-xs font-mono text-muted-foreground hover:text-foreground cursor-pointer [font-variant-ligatures:none]"
+          className="ph-no-capture md:hidden flex w-full min-w-0 items-center gap-1.5 -mt-1 py-1.5 text-left text-xs font-mono text-muted-foreground hover:text-foreground cursor-pointer [font-variant-ligatures:none]"
         >
           <span className="truncate">{phoneAddress.shown}</span>
           <Copy className="h-3 w-3 shrink-0" aria-hidden />

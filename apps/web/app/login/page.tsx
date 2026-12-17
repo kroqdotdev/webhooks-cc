@@ -11,7 +11,7 @@ import { SupabaseAuthProvider, useAuth } from "@/components/providers/supabase-a
 import { useSite } from "@/components/providers/site-provider";
 import { sanitizeNextPath } from "@/lib/auth-redirect";
 import { describeLoginError } from "@/lib/auth-errors";
-import { parseSignupSource } from "@/lib/signup-source";
+import { loginPageSource } from "@/lib/signup-source";
 
 export default function LoginPage() {
   return (
@@ -43,9 +43,9 @@ function LoginContent() {
   const initialMode: EmailPasswordMode =
     searchParams.get("mode") === "sign-up" ? "sign-up" : "sign-in";
   const [mode, setMode] = useState<EmailPasswordMode>(initialMode);
-  // Where the sign-up link came from (lib/signup-source.ts); "login" for a
-  // visit to the page itself.
-  const signupSource = parseSignupSource(searchParams.get("from")) ?? "login";
+  // Where the sign-up or sign-in link came from (lib/signup-source.ts), else
+  // the page the sign-in was asked for, else "login".
+  const signupSource = loginPageSource(searchParams.get("from"), rawRedirect);
 
   useEffect(() => {
     if (!isLoading && isAuthenticated) {

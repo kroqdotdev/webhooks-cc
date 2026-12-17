@@ -70,6 +70,11 @@ describe("dailyAccountEvents", () => {
     expect(usage.set).toMatchObject({ plan: "pro", destinations_count: 2 });
   });
 
+  it("marks a staff account so charts can leave it out", () => {
+    expect(dailyAccountEvents("2026-11-01", row)[0].set).toMatchObject({ staff: false });
+    expect(dailyAccountEvents("2026-11-01", row, true)[0].set).toMatchObject({ staff: true });
+  });
+
   it("adds the first capture once, with an id of its own", () => {
     const events = dailyAccountEvents("2026-11-01", { ...row, first_capture: true });
     expect(events.map((e) => e.event)).toEqual(["usage_daily", "first_request_captured"]);

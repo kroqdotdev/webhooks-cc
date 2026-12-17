@@ -3,7 +3,7 @@
 import { useEffect } from "react";
 import posthog from "posthog-js";
 import { PostHogProvider as PHProvider } from "posthog-js/react";
-import { analyticsBeforeSend } from "@/lib/analytics-redact";
+import { analyticsBeforeSend, documentTitleIsPrivate } from "@/lib/analytics-redact";
 import { identifyPendingUser } from "@/lib/analytics";
 import { ANALYTICS_CONSENT_KEY } from "@/lib/analytics-consent";
 import { siteForHost } from "@/lib/site";
@@ -34,9 +34,11 @@ export function PostHogProvider({ children }: { children: React.ReactNode }) {
         element_allowlist: ["a", "button"],
       },
       defaults: "2026-01-30",
-      // URLs lose share tokens, slugs and every unlisted query parameter;
-      // nothing at all is sent from the operations center.
-      before_send: (event) => analyticsBeforeSend(event, window.location.pathname),
+      // URLs lose share tokens, slugs and every unlisted query parameter, a
+      // title naming an endpoint is replaced; nothing at all is sent from the
+      // operations center.
+      before_send: (event) =>
+        analyticsBeforeSend(event, window.location.pathname, documentTitleIsPrivate(document)),
       loaded: (ph) => {
         // Which of the two sites an event came from (lib/site.ts).
         ph.register({ site: siteForHost(window.location.host) });

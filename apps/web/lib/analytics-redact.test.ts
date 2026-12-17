@@ -158,6 +158,57 @@ describe("staff pages", () => {
   });
 });
 
+describe("heatmaps", () => {
+  it("cleans the page URLs posthog-js uses as heatmap keys, merging their points", async () => {
+    const { redactAnalyticsEvent } = await import("./analytics-redact");
+    const event = redactAnalyticsEvent({
+      event: "$$heatmap",
+      properties: {
+        $heatmap_data: {
+          "https://webhooks.cc/dashboard?endpoint=acme-prod": [{ x: 1 }],
+          "https://webhooks.cc/dashboard?endpoint=acme-dev#x": [{ x: 2 }],
+          "https://webhooks.cc/pricing?utm_source=x": [{ x: 3 }],
+        },
+      },
+    });
+    expect(event.properties.$heatmap_data).toEqual({
+      "https://webhooks.cc/dashboard": [{ x: 1 }, { x: 2 }],
+      "https://webhooks.cc/pricing?utm_source=x": [{ x: 3 }],
+    });
+  });
+});
+
+describe("titles that name an endpoint", () => {
+  it("replaces the title while the document's title is marked private", async () => {
+    const { analyticsBeforeSend, PRIVATE_TITLE } = await import("./analytics-redact");
+    const view = { event: "$pageview", properties: { title: "acme-staging | webhooks.cc", x: 1 } };
+    expect(analyticsBeforeSend(view, "/dashboard", true)).toEqual({
+      event: "$pageview",
+      properties: { title: PRIVATE_TITLE, x: 1 },
+    });
+    // A client-side navigation away can send the next page's view with the old title.
+    expect(analyticsBeforeSend(view, "/pricing", true)?.properties.title).toBe(PRIVATE_TITLE);
+    expect(analyticsBeforeSend(view, "/pricing", false)?.properties.title).toBe(
+      "acme-staging | webhooks.cc"
+    );
+    expect(analyticsBeforeSend({ event: "$autocapture" }, "/dashboard", true)).toEqual({
+      event: "$autocapture",
+    });
+  });
+
+  it("reads the mark from the document's first title", async () => {
+    const { documentTitleIsPrivate } = await import("./analytics-redact");
+    const head = (title: { classList: { contains: (c: string) => boolean } } | null) =>
+      ({ head: { querySelector: () => title } }) as unknown as Pick<Document, "head">;
+    expect(
+      documentTitleIsPrivate(head({ classList: { contains: (c) => c === "ph-no-capture" } }))
+    ).toBe(true);
+    expect(documentTitleIsPrivate(head({ classList: { contains: () => false } }))).toBe(false);
+    expect(documentTitleIsPrivate(head(null))).toBe(false);
+    expect(documentTitleIsPrivate(undefined)).toBe(false);
+  });
+});
+
 describe("fix prompt links", () => {
   it("never carry the prompt or the repository into analytics or StatOSS", async () => {
     const { t3CodeLink } = await import("./fix-prompt");

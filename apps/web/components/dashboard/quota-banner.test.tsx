@@ -41,7 +41,7 @@ describe("QuotaRejectionDetail", () => {
     expect(text).toBe(
       "1,420 webhooks rejected this period on stripe-prod (1,000), gh-staging (420)."
     );
-    expect(html).toContain('<code class="font-mono">stripe-prod</code>');
+    expect(html).toContain('<code class="ph-no-capture font-mono">stripe-prod</code>');
   });
 
   it("uses singular wording and summarizes unlisted endpoints", () => {

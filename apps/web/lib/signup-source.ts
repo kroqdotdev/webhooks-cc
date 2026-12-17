@@ -94,6 +94,33 @@ export function signUpHref(from?: string | null, redirect?: string): string {
   return `/login?${params.toString()}`;
 }
 
+/**
+ * The sign-in page with the page it was opened from. An OAuth sign-in from it
+ * can make an account, and then the source is kept (app/auth/callback); for an
+ * existing account a sign-in never records one (shouldRecordSignupSource).
+ */
+export function signInHref(from?: string | null, redirect?: string): string {
+  const params = new URLSearchParams();
+  const source = parseSignupSource(from);
+  if (source) params.set("from", source);
+  if (redirect) params.set("redirect", redirect);
+  const query = params.toString();
+  return query ? `/login?${query}` : "/login";
+}
+
+/**
+ * The source a visit to the sign-in page names: the link's own `from`, else
+ * the page a sign-in was asked for (`redirect`, cut to its route's name when it
+ * is not a public page), else "login" for a visit to the page itself.
+ */
+export function loginPageSource(from: string | null, redirect: string | null): string {
+  const named = parseSignupSource(from);
+  if (named) return named;
+  const path = redirect?.split(/[?#]/)[0];
+  const asked = path?.startsWith("/") && !path.startsWith("//") ? pageSignupSource(path) : null;
+  return asked ?? "login";
+}
+
 /** How long after its creation an account still takes a source from a sign-in. */
 export const SIGNUP_SOURCE_WINDOW_MS = 15 * 60 * 1000;
 
