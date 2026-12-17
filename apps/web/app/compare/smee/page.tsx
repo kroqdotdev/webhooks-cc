@@ -101,7 +101,7 @@ const ROWS = [
 export const metadata = createPageMetadata({
   title: "Smee.io: What It Is, smee-client Setup and Limits",
   description:
-    "What smee.io does, the two smee-client commands that forward a channel to localhost, why payloads sent while no client is connected are lost, and an alternative.",
+    "What smee.io does, how smee-client forwards a channel to localhost, why payloads sent while no client is connected are lost, and an alternative.",
   path: "/compare/smee",
   keywords: [
     "smee.io",

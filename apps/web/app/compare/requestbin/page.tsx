@@ -264,11 +264,12 @@ export default function CompareRequestBinPage() {
         <ComparisonCTA
           heading="Move off RequestBin before March 31, 2027"
           steps={[
-            "Sign in with GitHub or Google below. Your first endpoint is made for you, on the free plan, with no card.",
+            "Sign in below with GitHub or Google. A new account gets its first endpoint at once, on the free plan, with no card.",
             <>
-              Copy its URL, <InlineCode>https://go.webhooks.cc/w/&lt;slug&gt;</InlineCode>, and
-              paste it wherever a sender has your RequestBin or Pipedream trigger URL. Mail goes to{" "}
-              <InlineCode>&lt;slug&gt;@mailhooks.cc</InlineCode>.
+              Copy its URL,{" "}
+              <InlineCode className="break-all">https://go.webhooks.cc/w/{"{slug}"}</InlineCode>,
+              and paste it wherever a sender has your RequestBin or Pipedream trigger URL. Mail goes
+              to <InlineCode className="break-all">{"{slug}"}@mailhooks.cc</InlineCode>.
             </>,
             <>
               Trigger an event in the sender, or press <strong>Send test request</strong>, and

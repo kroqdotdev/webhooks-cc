@@ -2196,7 +2196,7 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
     title: "Chargebee Test Cards (Test Gateway) & Webhook Events",
     h1: "Chargebee test cards and webhooks: events and local testing",
     description:
-      "Chargebee Test Gateway card numbers and 3D Secure test amounts, webhook event types, the retry schedule and basic auth, and a free endpoint for your test site.",
+      "Chargebee Test Gateway card numbers, 3D Secure test amounts, webhook event types, retries and basic auth, and a free endpoint for your test site.",
     reference: {
       heading: "Common Chargebee webhook events",
       intro:
@@ -2515,7 +2515,7 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
     title: "Mollie Test Cards, Failure Amounts & Webhook Testing",
     h1: "Mollie test cards and webhooks: failure amounts and retries",
     description:
-      "Mollie test card numbers for Visa, Mastercard and Amex, the EUR amounts that return each failureReason, what the webhook POST carries, and its 10-attempt schedule.",
+      "Mollie test cards for Visa, Mastercard and Amex, the EUR amounts behind each failureReason, the webhook POST and its retries, and a free URL to capture it.",
     reference: {
       heading: "Mollie test cards",
       intro:
