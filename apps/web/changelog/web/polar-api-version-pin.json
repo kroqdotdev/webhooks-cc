@@ -1,0 +1,6 @@
+{
+  "title": "Polar requests pinned to one API version",
+  "items": [
+    "The operations center's lookup of our Polar organisation now names the Polar API version (2026-10) like every other Polar request, so Polar's move to a newer default version cannot change what it reads"
+  ]
+}

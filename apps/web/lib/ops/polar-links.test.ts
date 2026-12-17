@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { POLAR_API_VERSION } from "../polar";
 import {
   polarDashboardOrigin,
   polarDashboardUrls,
@@ -41,7 +42,11 @@ describe("polarOrganizationSlug", () => {
     vi.stubEnv("POLAR_ACCESS_TOKEN", "polar_oat_test");
     vi.stubEnv("POLAR_SANDBOX", "true");
     const fetcher = vi.fn(
-      async (url: string) => (void url, Response.json({ items: [{ slug: "acme-sandbox" }] }))
+      async (url: string, init?: RequestInit) => (
+        void url,
+        void init,
+        Response.json({ items: [{ slug: "acme-sandbox" }] })
+      )
     );
     vi.stubGlobal("fetch", fetcher);
     expect(await polarOrganizationSlug()).toBe("acme-sandbox");
@@ -50,6 +55,10 @@ describe("polarOrganizationSlug", () => {
     expect(String(fetcher.mock.calls[0][0])).toBe(
       "https://sandbox-api.polar.sh/v1/organizations/?limit=1"
     );
+    // Pinned like the SDK client: Polar answers an unversioned request with
+    // its newest API version.
+    const { headers } = new Request(...fetcher.mock.calls[0]);
+    expect(headers.get("Polar-Version")).toBe(POLAR_API_VERSION);
   });
   it("is null when Polar refuses or answers something odd, and tries again later", async () => {
     vi.stubEnv("POLAR_ACCESS_TOKEN", "polar_oat_test");
