@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { CircleAlert, CircleCheck, CircleHelp, TriangleAlert } from "lucide-react";
 import { CopyButton } from "@/components/ui/copy-button";
 import { Label } from "@/components/ui/label";
@@ -9,7 +9,12 @@ import type { AnswerExplanation } from "@/lib/tools/answer";
 import { cn } from "@/lib/utils";
 import { CodeBox } from "@/components/ui/code";
 import { Button } from "@/components/ui/button";
-import { trackToolNextStep, trackToolNextStepShown } from "@/lib/analytics";
+import {
+  trackToolNextStep,
+  trackToolNextStepShown,
+  trackToolNextStepViewed,
+} from "@/lib/analytics";
+import { firstInPageView, observeFirstView } from "@/lib/tools/first-view";
 import { signUpHref, toolSignupSource } from "@/lib/signup-source";
 
 /**
@@ -194,6 +199,8 @@ interface ResultNextStepProps {
    * It handles signing up itself.
    */
   action?: { label: string; onClick: () => void; busy?: boolean };
+  /** Under the buttons, in small print: what taking the step asks of the person. */
+  footnote?: ReactNode;
 }
 
 /**
@@ -206,16 +213,36 @@ interface ResultNextStepProps {
  * allows its provider's origin, so leaving it loads a fresh document anyway
  * (lib/tools/own-document.ts), and a client-side navigation would only add a
  * fetch before that reload. Its sign-up link names the tool as the account's
- * source (lib/signup-source.ts), and showing it is an event of its own, so
- * clicks can be read against views.
+ * source (lib/signup-source.ts). Rendering it is `tool_next_step_shown`; it
+ * filling half of itself or of the screen, once per tool and page load, is
+ * `tool_next_step_viewed` (lib/tools/first-view.ts), which is what clicks are
+ * read against.
  */
-export function ResultNextStep({ tool, title, children, docs, action }: ResultNextStepProps) {
+export function ResultNextStep({
+  tool,
+  title,
+  children,
+  docs,
+  action,
+  footnote,
+}: ResultNextStepProps) {
+  const ref = useRef<HTMLElement>(null);
+
   useEffect(() => {
     trackToolNextStepShown(tool);
   }, [tool]);
 
+  useEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    return observeFirstView(element, () => {
+      if (firstInPageView(tool)) trackToolNextStepViewed(tool);
+    });
+  }, [tool]);
+
   return (
     <section
+      ref={ref}
       aria-label="Next step"
       data-testid="tool-next-step"
       className="rounded-lg border p-4 sm:p-5"
@@ -250,6 +277,7 @@ export function ResultNextStep({ tool, title, children, docs, action }: ResultNe
           {docs.label}
         </a>
       </div>
+      {footnote ? <p className="mt-3 text-xs text-muted-foreground">{footnote}</p> : null}
     </section>
   );
 }

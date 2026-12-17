@@ -5,7 +5,7 @@ import { useIsAuthenticated } from "@/components/providers/supabase-auth-provide
 import { ResultNextStep } from "@/components/tools/tool-parts";
 import { signUpHref, toolSignupSource } from "@/lib/signup-source";
 import { CONNECT_CHAT_PATH, saveChatHandoff, type ChatProvider } from "@/lib/tools/chat-handoff";
-import { PROVIDER_NAMES } from "./chat-connect";
+import { CHAT_CONNECT_LABEL, PROVIDER_NAMES } from "./chat-connect";
 
 interface ChatConnectStepProps {
   tool: string;
@@ -17,12 +17,30 @@ interface ChatConnectStepProps {
   note?: ReactNode;
 }
 
+/** The step's heading: what the person gets, in their channel. */
+export function chatConnectTitle(provider: ChatProvider): string {
+  return `Forward webhooks from your apps to this ${PROVIDER_NAMES[provider]} channel`;
+}
+
+/**
+ * What taking the step asks. Signed in, the next page is /connect/chat, where
+ * the URL is saved only on its Create endpoint; signed out, the next page is
+ * the sign-up (or sign-in), and /connect/chat comes after it.
+ */
+export function chatConnectFootnote(signedIn: boolean): string {
+  return signedIn
+    ? "This webhook URL is saved only after you confirm on the next page."
+    : "Needs a free account. After you sign up or sign in, this webhook URL is saved only once you confirm.";
+}
+
 /**
  * The step a chat tester shows once its webhook URL works: an endpoint whose
  * captures are posted to this same channel. Clicking hands the URL to
  * /connect/chat through this browser's storage (lib/tools/chat-handoff.ts),
- * which is the one way the URL leaves the page, and only on that click, so
- * the copy says so. A signed-out person signs up first and lands there.
+ * which is the one way the URL leaves the page, and only on that click; the
+ * URL is saved only when the person confirms there, so the copy says both.
+ * A signed-out person signs up first (with this tool as the account's
+ * source) and lands there.
  */
 export function ChatConnectStep({ tool, provider, url, docs, note }: ChatConnectStepProps) {
   const signedIn = useIsAuthenticated();
@@ -51,17 +69,17 @@ export function ChatConnectStep({ tool, provider, url, docs, note }: ChatConnect
     <div className="space-y-3">
       <ResultNextStep
         tool={tool}
-        title={`Get your webhooks and emails in this ${name} channel`}
+        title={chatConnectTitle(provider)}
         docs={docs}
         action={
-          notCarried
-            ? undefined
-            : { label: "Post my webhooks here", onClick: connect, busy: leaving }
+          notCarried ? undefined : { label: CHAT_CONNECT_LABEL, onClick: connect, busy: leaving }
         }
+        // Without the hand-off nothing is carried over, so there is nothing to confirm.
+        footnote={notCarried ? undefined : chatConnectFootnote(signedIn)}
       >
-        webhooks.cc gives you a URL and an email address, and posts every webhook or email they
-        receive (a Stripe payment, a GitHub push, a form) here as a message. Free account.
-        Continuing saves this webhook URL on your new endpoint.
+        webhooks.cc gives you a URL to paste into Stripe, GitHub, a form builder or any other app
+        that sends webhooks, plus an email address. Each webhook or email that arrives, such as a
+        payment, a push or a new form entry, is posted to this channel as a message.
         {note ? <> {note}</> : null}
       </ResultNextStep>
       {notCarried && (

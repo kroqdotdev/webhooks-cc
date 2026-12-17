@@ -32,6 +32,7 @@ import {
 } from "@/lib/tools/chat-handoff";
 import { cn } from "@/lib/utils";
 import {
+  CHAT_CONNECT_LABEL,
   PROVIDER_NAMES,
   PROVIDER_TOOLS,
   connectChatChannel,
@@ -178,7 +179,7 @@ function Connect({ handoff }: { handoff: ChatHandoff }) {
   return (
     <Shell>
       <div className="space-y-1.5">
-        <h1 className="text-lg font-bold">Post your webhooks to {provider}</h1>
+        <h1 className="text-lg font-bold">Forward webhooks to this {provider} channel</h1>
         <p className="text-sm leading-relaxed text-muted-foreground">
           A new endpoint gets a URL and an email address. Every webhook or email it receives is
           posted to this {provider} channel as a message.
@@ -338,7 +339,8 @@ function NothingToConnect() {
       <p className="text-sm leading-relaxed text-muted-foreground">
         This page finishes connecting a Discord or Slack channel you tested with one of the free
         webhook testers. Nothing is waiting in this browser: the hand-off lasts an hour and works in
-        the browser where you ran the test. Test the webhook again and choose Post my webhooks here.
+        the browser where you ran the test. Test the webhook again and choose &ldquo;
+        {CHAT_CONNECT_LABEL}&rdquo;.
       </p>
       <ul className="space-y-2 text-sm">
         {(["discord", "slack"] as const).map((provider) => (
