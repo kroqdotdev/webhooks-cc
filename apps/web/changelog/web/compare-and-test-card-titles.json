@@ -1,0 +1,7 @@
+{
+  "title": "Clearer search titles and switching steps",
+  "items": [
+    "The Mollie and Chargebee provider pages lead their titles with test cards, and the Smee comparison says what smee.io is and how smee-client works",
+    "The Webhook.site and RequestBin comparisons end with the steps of moving over: sign in, paste the new URL where the old one was, and watch the first POST arrive"
+  ]
+}

@@ -154,7 +154,7 @@ export default function CompareWebhookSitePage() {
           className="mb-10"
         />
 
-        <ComparisonCTA compact />
+        <ComparisonCTA compact label="Get a replacement URL" />
 
         {/* Key differences */}
         <h2 className="text-2xl font-bold mb-4">Key differences</h2>
@@ -317,7 +317,21 @@ export default function CompareWebhookSitePage() {
         </p>
 
         {/* CTA */}
-        <ComparisonCTA />
+        <ComparisonCTA
+          heading="Switch from Webhook.site in three steps"
+          steps={[
+            "Sign in with GitHub or Google below. Your first endpoint is made for you, on the free plan, with no card.",
+            <>
+              Copy its URL, <InlineCode>https://go.webhooks.cc/w/&lt;slug&gt;</InlineCode>, and
+              paste it wherever a sender has your Webhook.site URL. Mail goes to{" "}
+              <InlineCode>&lt;slug&gt;@mailhooks.cc</InlineCode>.
+            </>,
+            <>
+              Trigger an event in the sender, or press <strong>Send test request</strong>, and the
+              first POST appears in the dashboard with its headers and body.
+            </>,
+          ]}
+        />
       </article>
     </main>
   );
