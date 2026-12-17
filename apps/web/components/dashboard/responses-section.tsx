@@ -177,7 +177,8 @@ function PreviewPanel({
 }) {
   const { session } = useAuth();
   const accessToken = session?.access_token;
-  // Not named after the slug: autocapture records the trigger's attributes.
+  // Not named after the slug: autocapture records the trigger's attributes
+  // (and the trigger, showing a captured path, carries ph-no-capture).
   const previewId = useId();
   const [requests, setRequests] = useState<
     { id: string; method: string; path: string; receivedAt: number }[] | null
@@ -277,11 +278,11 @@ function PreviewPanel({
           <SelectTrigger
             id={previewId}
             field
-            className="h-auto text-[13px] font-mono py-1.5! px-2! min-w-0 flex-1 max-w-[28rem]"
+            className="ph-no-capture h-auto text-[13px] font-mono py-1.5! px-2! min-w-0 flex-1 max-w-[28rem]"
           >
             <SelectValue />
           </SelectTrigger>
-          <SelectContent className="max-h-80">
+          <SelectContent className="ph-no-capture max-h-80">
             <SelectItem value={NEWEST_REQUEST} className="text-[13px] font-mono">
               {requests && requests.length === 0
                 ? "A sample request (none captured yet)"

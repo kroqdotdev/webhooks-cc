@@ -135,7 +135,7 @@ export function isUntrackedPath(pathname: string): boolean {
  * path: on a client-side navigation the page view can be sent before the next
  * page's title replaces the dashboard's.
  */
-// The layout's own title for the dashboard, so the page views group with it.
+// The page's generic name, on either site.
 export const PRIVATE_TITLE = "Dashboard";
 
 const TITLE_KEYS = ["title", "$title"];

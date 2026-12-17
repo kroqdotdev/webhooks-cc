@@ -788,12 +788,12 @@ function TeamDetailContent() {
                   disabled={sharing !== null || !subscribed}
                 >
                   <SelectTrigger
-                    className="max-w-xs bg-background"
+                    className="ph-no-capture max-w-xs bg-background"
                     aria-label="Share one of your endpoints"
                   >
                     <SelectValue placeholder="Share one of your endpoints" />
                   </SelectTrigger>
-                  <SelectContent>
+                  <SelectContent className="ph-no-capture">
                     {shareable.map((ep) => (
                       <SelectItem key={ep.id} value={ep.id}>
                         {ep.name || ep.slug}
@@ -876,7 +876,7 @@ function TeamDetailContent() {
             </ul>
           )}
           {endpointsError && (
-            <div className="border-t px-5 py-3">
+            <div className="ph-no-capture border-t px-5 py-3">
               <InlineMessage tone="error">{endpointsError}</InlineMessage>
             </div>
           )}

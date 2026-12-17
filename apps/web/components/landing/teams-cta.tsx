@@ -10,7 +10,7 @@ import {
   useIsAuthenticated,
 } from "@/components/providers/supabase-auth-provider";
 
-/** Sends visitors to the team page, through sign-in when they are signed out. */
+/** Sends visitors to the team page, through sign-up when they are signed out. */
 export function TeamsCTA({ className = "inline-block" }: { className?: string }) {
   return (
     <SupabaseAuthProvider>
