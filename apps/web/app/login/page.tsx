@@ -45,7 +45,7 @@ function LoginContent() {
   const [mode, setMode] = useState<EmailPasswordMode>(initialMode);
   // Where the sign-up or sign-in link came from (lib/signup-source.ts), else
   // the page the sign-in was asked for, else "login".
-  const signupSource = loginPageSource(searchParams.get("from"), rawRedirect ? redirectTo : null);
+  const signupSource = loginPageSource(searchParams.get("from"), rawRedirect);
 
   useEffect(() => {
     if (!isLoading && isAuthenticated) {

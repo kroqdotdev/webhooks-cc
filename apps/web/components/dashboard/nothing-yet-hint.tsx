@@ -37,7 +37,7 @@ export function NothingYetList({ slug }: { slug: string }) {
           now.
         </li>
         <li>
-          Check that the provider has the whole URL, ending in{" "}
+          Check that the provider has the whole URL, including{" "}
           <span className="ph-no-capture font-mono text-foreground">/w/{slug}</span>.
         </li>
         <li>

@@ -742,8 +742,8 @@ function UrlCopy({ url }: { url: string }) {
   return (
     <div className="flex items-center gap-1.5 min-w-0">
       <code
-        // The one string this page hands over: full colour, not muted. Out of
-        // analytics' sight, since the URL names the endpoint.
+        // The one string this page hands over: full colour, not muted. Kept out
+        // of session recordings, since the URL names the endpoint.
         className="ph-no-capture font-mono text-sm md:text-base font-medium text-foreground truncate cursor-pointer hover:text-primary transition-colors"
         onClick={handleCopy}
         title="Click to copy"
