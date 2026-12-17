@@ -320,7 +320,6 @@ export default function CompareWebhookSitePage() {
         <ComparisonCTA
           heading="Switch from Webhook.site in three steps"
           steps={[
-            "Sign in below with GitHub or Google. A new account gets its first endpoint at once, on the free plan, with no card.",
             <>
               Copy its URL,{" "}
               <InlineCode className="break-all">https://go.webhooks.cc/w/{"{slug}"}</InlineCode>,

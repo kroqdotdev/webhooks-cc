@@ -21,8 +21,9 @@ interface ComparisonCTAProps {
   /** The compact card's label: short, it sits beside the sign-in buttons. */
   label?: string;
   /**
-   * The steps of moving over from the compared tool, shown on the full-size
-   * card in place of the generic line, for visitors who already use it.
+   * The steps of moving over from the compared tool, after getting an
+   * endpoint (which this card words for signed-in and signed-out visitors),
+   * shown on the full-size card in place of the generic line.
    */
   steps?: ReactNode[];
 }
@@ -87,6 +88,11 @@ function ComparisonCTAInner({
       <h2 className="text-2xl font-bold mb-2">{heading}</h2>
       {steps?.length ? (
         <ol className="list-decimal pl-5 text-muted-foreground space-y-1.5 mb-5">
+          <li>
+            {isAuthenticated
+              ? "Open the dashboard and pick the endpoint to use, or make one with New endpoint."
+              : "Sign in below with GitHub or Google. A new account gets its first endpoint at once, on the free plan, with no card."}
+          </li>
           {steps.map((step, i) => (
             <li key={i}>{step}</li>
           ))}

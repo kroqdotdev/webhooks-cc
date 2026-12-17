@@ -373,7 +373,7 @@ const CAPTURE_ONLY_PROVIDERS: Record<string, CaptureOnlyProvider> = {
       "Chargebee sends webhooks for subscription, customer, invoice, payment, order, quote, and credit note events.",
     configHint: "Settings → Configure Chargebee → API Keys and Webhooks → Webhooks",
     category: "Payments & billing",
-    updated: "2026-12-04",
+    updated: "2026-12-17",
     signatureHeader: "authorization",
     signatureAlgorithm: "Basic auth",
     signatureNote:
@@ -525,7 +525,7 @@ const CAPTURE_ONLY_PROVIDERS: Record<string, CaptureOnlyProvider> = {
     configHint:
       "Per API resource via webhookUrl, or Dashboard → Developers → Webhooks for next-gen webhooks",
     category: "Payments & billing",
-    updated: "2026-11-23",
+    updated: "2026-12-17",
     signatureHeader: "x-mollie-signature",
     signatureAlgorithm: "HMAC-SHA256",
     signatureNote:
@@ -2193,7 +2193,7 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
     ],
   },
   chargebee: {
-    title: "Chargebee Test Cards (Test Gateway) & Webhook Events",
+    title: "Chargebee Test Cards, Webhook Events & Local Testing",
     h1: "Chargebee test cards and webhooks: events and local testing",
     description:
       "Chargebee Test Gateway card numbers, 3D Secure test amounts, webhook event types, retries and basic auth, and a free endpoint for your test site.",
