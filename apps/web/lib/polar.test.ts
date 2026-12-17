@@ -1,7 +1,13 @@
 import { PolarClientError, PolarNetworkError } from "@polar-sh/sdk";
 import { errors } from "@polar-sh/sdk/2026-10";
-import { describe, expect, test } from "vitest";
-import { describePolarError, loggablePolarError, polarErrorCode } from "./polar";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import {
+  createPolarClient,
+  describePolarError,
+  loggablePolarError,
+  POLAR_API_VERSION,
+  polarErrorCode,
+} from "./polar";
 
 const EMAIL = "someone@example.com";
 
@@ -17,6 +23,31 @@ function validationError(): InstanceType<typeof errors.HTTPValidationError> {
     ],
   } as never);
 }
+
+describe("createPolarClient", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+
+  test("pins every request to POLAR_API_VERSION", async () => {
+    // The SDK entry point decides the version the client sends; the constant
+    // is what requests made without the SDK send, so the two must agree.
+    vi.stubEnv("POLAR_ACCESS_TOKEN", "polar_oat_test");
+    const fetcher = vi.fn(
+      async (url: string, init?: RequestInit) => (
+        void url,
+        void init,
+        Response.json({ items: [], pagination: { total_count: 0, max_page: 0 } })
+      )
+    );
+    vi.stubGlobal("fetch", fetcher);
+    await createPolarClient().organizations.list({ limit: 1 });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    const headers = new Headers(fetcher.mock.calls[0][1]?.headers);
+    expect(headers.get("Polar-Version")).toBe(POLAR_API_VERSION);
+  });
+});
 
 describe("loggablePolarError", () => {
   test("keeps the status and detail of an HTTP error but not its message", () => {

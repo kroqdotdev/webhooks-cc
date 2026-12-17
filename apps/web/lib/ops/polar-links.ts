@@ -8,6 +8,8 @@
  * else depends on them.
  */
 
+import { POLAR_API_VERSION } from "../polar";
+
 const SLUG_TTL_MS = 6 * 60 * 60 * 1000;
 const FAILED_TTL_MS = 5 * 60 * 1000;
 const LOOKUP_TIMEOUT_MS = 5_000;
@@ -39,7 +41,11 @@ async function lookupSlug(): Promise<string | null> {
   const api = sandbox() ? "https://sandbox-api.polar.sh" : "https://api.polar.sh";
   try {
     const response = await fetch(`${api}/v1/organizations/?limit=1`, {
-      headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: "application/json",
+        "Polar-Version": POLAR_API_VERSION,
+      },
       signal: AbortSignal.timeout(LOOKUP_TIMEOUT_MS),
       cache: "no-store",
     });
