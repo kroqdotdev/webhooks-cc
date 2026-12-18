@@ -16,6 +16,7 @@
     "zapier-platform-schema": "19.4.0"
   },
   "overrides": {
-    "form-data": ">=4.0.6 <5"
+    "form-data": ">=4.0.6 <5",
+    "semver@7.7.2": ">=7.8.6 <8"
   }
 }
