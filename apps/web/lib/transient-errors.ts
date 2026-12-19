@@ -5,14 +5,15 @@
  */
 
 /** HTTP statuses a gateway answers while what is behind it is briefly away. */
-const PASSING_STATUSES = new Set([0, 408, 502, 503, 504]);
+const PASSING_STATUSES = new Set([408, 502, 503, 504]);
 
 /**
  * Keeps the HTTP status of a Supabase answer on its error, so a gateway's
  * own answer can be told apart: when Postgres or PostgREST is away the
  * gateway answers 502, 503 or 504 with a body of its own ("upstream connect
  * error or disconnect/reset before headers"), which carries no code.
- * postgrest-js reports a fetch that failed as status 0.
+ * postgrest-js reports any fetch that rejected as status 0, a bad header of
+ * ours included, so 0 alone says nothing; the message tells them apart.
  */
 export function withStatus<E extends object>(error: E, status: number): E & { status: number } {
   return Object.assign(error, { status });
@@ -46,10 +47,11 @@ export function isTransientDbError(err: unknown, depth = 0): boolean {
   }
   if (typeof status === "number" && PASSING_STATUSES.has(status)) return true;
   // postgrest-js reports a fetch that failed or was cut off as a plain
-  // object named after the fetch's error.
+  // object named after the fetch's error ("TypeError: fetch failed"); any
+  // other TypeError there is a request of ours fetch refused.
   if (
     typeof message === "string" &&
-    /^(TypeError|FetchError|AbortError|TimeoutError)\b/.test(message)
+    /^(TypeError: (fetch failed|terminated)|(FetchError|AbortError|TimeoutError):)/.test(message)
   ) {
     return true;
   }

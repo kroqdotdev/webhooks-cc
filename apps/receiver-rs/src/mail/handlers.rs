@@ -822,17 +822,23 @@ async fn store_objects(
     while let Some(joined) = uploads.join_next().await {
         match joined {
             Ok(Ok(())) => {}
-            // A refusal a retry cannot change decides how the failure is
-            // logged, whichever upload finished last.
-            Ok(Err(e)) => {
-                if !matches!(&outcome, Err(kept) if !kept.is_retryable()) {
-                    outcome = Err(e);
-                }
-            }
+            Ok(Err(e)) => outcome = keep_lasting(outcome, e),
             Err(_) => outcome = Err(crate::object_store::StoreError::Aborted),
         }
     }
     outcome
+}
+
+/// The error a message's uploads answer: a refusal a retry cannot change
+/// decides how the failure is logged, whichever upload finished last.
+fn keep_lasting(
+    outcome: Result<(), crate::object_store::StoreError>,
+    error: crate::object_store::StoreError,
+) -> Result<(), crate::object_store::StoreError> {
+    match outcome {
+        Err(kept) if !kept.is_retryable() => Err(kept),
+        _ => Err(error),
+    }
 }
 
 async fn delete_objects(
@@ -931,6 +937,17 @@ fn bounded_object(value: Option<Value>) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refusal_a_retry_cannot_change_decides_whichever_upload_finished_last() {
+        use crate::object_store::StoreError;
+        let lasting = keep_lasting(Ok(()), StoreError::Status(403, None));
+        let kept = keep_lasting(lasting, StoreError::Status(503, None));
+        assert!(matches!(kept, Err(StoreError::Status(403, _))));
+        let passing = keep_lasting(Ok(()), StoreError::Status(503, None));
+        let replaced = keep_lasting(passing, StoreError::Status(403, None));
+        assert!(matches!(replaced, Err(StoreError::Status(403, _))));
+    }
     use crate::config::Config;
     use crate::handlers::capture_limiter::CaptureLimiter;
     use axum::http::HeaderValue;

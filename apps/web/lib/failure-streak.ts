@@ -65,7 +65,8 @@ export function reportLoopFailure(
   where: string,
   error: unknown,
   streak: FailureStreak,
-  now: number = Date.now()
+  // Monotonic, so a clock stepped back never holds an outage at a warning.
+  now: number = performance.now()
 ): void {
   const sustained = streak.failed(now);
   if (!sustained && isTransientDbError(error)) {

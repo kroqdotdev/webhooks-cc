@@ -25,6 +25,11 @@ describe("isTransientDbError", () => {
     expect(
       isTransientDbError(withStatus({ message: "TypeError: fetch failed", code: "" }, 0))
     ).toBe(true);
+    expect(
+      isTransientDbError(
+        withStatus({ message: "TypeError: Headers.append: invalid header value", code: "" }, 0)
+      )
+    ).toBe(false);
   });
 
   it("keeps a refusal a retry cannot change as lasting, whatever its status", () => {
