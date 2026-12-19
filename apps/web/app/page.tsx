@@ -1024,6 +1024,14 @@ export default async function Home() {
                 </li>
                 <li>
                   <Link
+                    href="/docs/support"
+                    className="inline-block py-1.5 text-muted-foreground hover:text-foreground"
+                  >
+                    Support and Security
+                  </Link>
+                </li>
+                <li>
+                  <Link
                     href="/blog"
                     className="inline-block py-1.5 text-muted-foreground hover:text-foreground"
                   >
