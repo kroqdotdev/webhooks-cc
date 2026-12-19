@@ -4,7 +4,9 @@ import { getRequestsByIds, type RequestRecord } from "@/lib/supabase/requests";
 import type { Json } from "@/lib/supabase/database";
 import { emailFieldValues, storedEmailFields } from "@/lib/email-fields";
 import { planEntitlements, teamEntitlements } from "@/lib/entitlements";
+import { createFailureStreak, reportLoopFailure } from "@/lib/failure-streak";
 import { reportError } from "@/lib/observability";
+import { withStatus } from "@/lib/transient-errors";
 import { serverEnv } from "@/lib/env";
 import { startHeartbeat } from "@/lib/status/heartbeat";
 import { attachmentKey } from "@/lib/storage/attachments";
@@ -457,11 +459,11 @@ export async function parseJob(job: Job): Promise<void> {
 }
 
 async function claim(limit: number): Promise<Job[]> {
-  const { data, error } = await createAdminClient().rpc("claim_request_parses", {
+  const { data, error, status } = await createAdminClient().rpc("claim_request_parses", {
     p_limit: limit,
     p_lease_seconds: LEASE_SECONDS,
   });
-  if (error) throw error;
+  if (error) throw withStatus(error, status);
   return (data ?? []) as Job[];
 }
 
@@ -484,11 +486,13 @@ export function startParseWorker(): void {
   let claiming = false;
   let lastClaimDoneAt = Date.now();
   let lastJobDoneAt = Date.now();
+  const claimFailures = createFailureStreak();
   const fill = async () => {
     if (claiming || busy >= CONCURRENCY) return;
     claiming = true;
     try {
       const jobs = await claim(CONCURRENCY - busy);
+      claimFailures.succeeded();
       lastClaimDoneAt = Date.now();
       for (const job of jobs) {
         busy++;
@@ -499,7 +503,7 @@ export function startParseWorker(): void {
         });
       }
     } catch (error) {
-      reportError("[parsing] claim failed", error);
+      reportLoopFailure("[parsing] claim failed", error, claimFailures);
     } finally {
       claiming = false;
     }

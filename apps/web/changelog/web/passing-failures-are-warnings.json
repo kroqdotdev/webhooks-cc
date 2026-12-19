@@ -1,0 +1,6 @@
+{
+  "title": "Fewer false alarms from brief outages",
+  "items": [
+    "A brief failure of object storage while storing an email, or of the database while the background workers claim work, is logged as a warning; it is reported as an error only when failures keep coming for a minute or more"
+  ]
+}

@@ -1,3 +1,4 @@
+import { withStatus } from "@/lib/transient-errors";
 import { createAdminClient } from "./admin";
 import type { Database, Json } from "./database";
 import { resolveEndpointAccess } from "./teams";
@@ -661,14 +662,14 @@ export async function getNewestRetainedRequestId(
 export async function getRequestsByIds(ids: string[]): Promise<RequestRecord[]> {
   if (ids.length === 0) return [];
   const admin = createAdminClient();
-  const { data, error } = await admin
+  const { data, error, status } = await admin
     .from("requests")
     .select(
       "id, endpoint_id, method, path, headers, body, body_raw, query_params, query_raw, content_type, ip, size, received_at, team_id, signature_verified, signature_error, signing_provider, response_status, response_rule, live_response, kind, email, request_parses(status, result)"
     )
     .in("id", ids)
     .returns<SelectedRequestRowWithQuery[]>();
-  if (error) throw error;
+  if (error) throw withStatus(error, status);
   return (data ?? []).map(normalizeRequest);
 }
 

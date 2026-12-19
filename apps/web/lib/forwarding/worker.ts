@@ -33,7 +33,9 @@ import { buildRequestJson } from "./request-json";
 import { isDelivered, jsonForward, sendForward, type SendResult } from "./send";
 import { forwardHeaders, FORWARD_USER_AGENT } from "./sign";
 import { senderTimestamp, type SenderTime } from "./timing";
+import { createFailureStreak, reportLoopFailure } from "@/lib/failure-streak";
 import { reportError } from "@/lib/observability";
+import { withStatus } from "@/lib/transient-errors";
 import { serverEnv } from "@/lib/env";
 import { startHeartbeat } from "@/lib/status/heartbeat";
 import { withAttachmentPayloads } from "./attachments";
@@ -564,12 +566,12 @@ export function isStaleHeadsUp(
 
 /** Puts a claimed delivery down as skipped: the destination's filter turned it down. */
 async function skip(claim: Claim, reason: string): Promise<void> {
-  const { error } = await createAdminClient().rpc("skip_email_delivery", {
+  const { error, status } = await createAdminClient().rpc("skip_email_delivery", {
     p_delivery_id: claim.delivery_id,
     p_attempt: claim.attempt,
     p_reason: reason,
   });
-  if (error) throw error;
+  if (error) throw withStatus(error, status);
 }
 
 /** How long a filter on the signature waits for the receiver's check, which runs after the capture. */
@@ -1239,13 +1241,17 @@ async function turnOffGoneDestination(destinationId: string, goneUrl: string): P
 async function claimDeliveries(
   limit: number
 ): Promise<{ claims: Claim[]; requests: Map<string, RequestRecord> }> {
-  const { data: claims, error } = await createAdminClient().rpc("claim_email_deliveries", {
+  const {
+    data: claims,
+    error,
+    status,
+  } = await createAdminClient().rpc("claim_email_deliveries", {
     p_limit: limit,
     p_per_endpoint: PER_ENDPOINT,
     p_lease_seconds: LEASE_SECONDS,
     p_all: true,
   });
-  if (error) throw error;
+  if (error) throw withStatus(error, status);
   if (!claims || claims.length === 0) return { claims: [], requests: new Map() };
   const off = await turnedOffEndpoints([...new Set(claims.map((claim) => claim.endpoint_id))]);
   const live: Claim[] = [];
@@ -1267,12 +1273,12 @@ export const TURNED_OFF_REASON = "The endpoint was turned off.";
  * more, and every one of them is claimed here, so nothing leaves it.
  */
 async function turnedOffEndpoints(endpointIds: string[]): Promise<Set<string>> {
-  const { data, error } = await createAdminClient()
+  const { data, error, status } = await createAdminClient()
     .from("endpoints")
     .select("id")
     .in("id", endpointIds)
     .not("disabled_at", "is", null);
-  if (error) throw error;
+  if (error) throw withStatus(error, status);
   return new Set((data ?? []).map((row) => row.id));
 }
 
@@ -1305,6 +1311,7 @@ export function startForwardingWorker(): void {
   let claimedSinceHeartbeat = 0;
   let lastClaimDoneAt = Date.now();
   let lastDeliveryDoneAt = Date.now();
+  const claimFailures = createFailureStreak();
 
   const tick = async () => {
     // Every BUSY_POLL_MS while deliveries were claimed lately, else every IDLE_POLL_MS.
@@ -1316,6 +1323,7 @@ export function startForwardingWorker(): void {
     claiming = true;
     try {
       const { claims, requests } = await claimDeliveries(CONCURRENCY - inFlight);
+      claimFailures.succeeded();
       lastClaimDoneAt = Date.now();
       if (claims.length > 0) lastClaimAt = lastClaimDoneAt;
       claimedSinceHeartbeat += claims.length;
@@ -1327,7 +1335,7 @@ export function startForwardingWorker(): void {
         });
       }
     } catch (error) {
-      reportError("[forwarding] claim failed", error);
+      reportLoopFailure("[forwarding] claim failed", error, claimFailures);
     } finally {
       claiming = false;
     }
