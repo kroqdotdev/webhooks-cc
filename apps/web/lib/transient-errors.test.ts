@@ -33,6 +33,17 @@ describe("isTransientDbError", () => {
     expect(isTransientDbError(new Error("boom"))).toBe(false);
   });
 
+  it("takes only the TypeError a failed fetch throws as passing", () => {
+    expect(isTransientDbError(new TypeError("fetch failed"))).toBe(true);
+    expect(
+      isTransientDbError(new TypeError("terminated", { cause: { code: "UND_ERR_SOCKET" } }))
+    ).toBe(true);
+    expect(isTransientDbError(new TypeError("Cannot read properties of undefined"))).toBe(false);
+    expect(
+      isTransientDbError({ message: "TimeoutError: The operation timed out.", code: "" })
+    ).toBe(true);
+  });
+
   it("looks at a wrapped error's cause", () => {
     const passing = new Error("claim failed: x", { cause: withStatus({ message: "x" }, 503) });
     const lasting = new Error("claim failed: x", { cause: { code: "42883", message: "x" } });

@@ -2,7 +2,7 @@ import { sendEmail } from "@/lib/email/mailer";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { inChunks } from "@/lib/supabase/in-chunks";
 import { reportError } from "@/lib/observability";
-import { isTransientDbError } from "@/lib/transient-errors";
+import { isTransientDbError, withStatus } from "@/lib/transient-errors";
 import { tunnelPlanOf, tunnelPlansOf, type TunnelPlan } from "./plan";
 
 /*
@@ -104,12 +104,12 @@ export async function recordUsage(raw: unknown, now = Date.now()): Promise<numbe
   for (const batch of batchesOf(raw)) {
     let caught: unknown = null;
     try {
-      const { error } = await admin.rpc("tunnel_apply_usage_batch", {
+      const { error, status } = await admin.rpc("tunnel_apply_usage_batch", {
         p_batch_id: batch.id,
         p_usage: batch.usage as unknown as never,
         p_month: monthOf(now),
       });
-      if (error) caught = error;
+      if (error) caught = withStatus(error, status);
     } catch (err) {
       caught = err;
     }

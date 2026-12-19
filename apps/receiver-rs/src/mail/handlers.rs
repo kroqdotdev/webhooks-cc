@@ -818,11 +818,17 @@ async fn store_objects(
         let body = contents.clone();
         uploads.spawn(async move { store.put(&key, body, "application/octet-stream").await });
     }
-    let mut outcome = Ok(());
+    let mut outcome: Result<(), crate::object_store::StoreError> = Ok(());
     while let Some(joined) = uploads.join_next().await {
         match joined {
             Ok(Ok(())) => {}
-            Ok(Err(e)) => outcome = Err(e),
+            // A refusal a retry cannot change decides how the failure is
+            // logged, whichever upload finished last.
+            Ok(Err(e)) => {
+                if !matches!(&outcome, Err(kept) if !kept.is_retryable()) {
+                    outcome = Err(e);
+                }
+            }
             Err(_) => outcome = Err(crate::object_store::StoreError::Aborted),
         }
     }

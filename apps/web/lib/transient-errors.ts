@@ -27,8 +27,9 @@ export function withStatus<E extends object>(error: E, status: number): E & { st
  */
 export function isTransientDbError(err: unknown, depth = 0): boolean {
   if (!err || typeof err !== "object") return true; // no answer at all
-  // A fetch that failed never reached the database.
-  if (err instanceof TypeError) return true;
+  // A fetch that failed never reached the database. Any other TypeError is
+  // a bug of ours, which no retry clears.
+  if (err instanceof TypeError) return isFailedFetch(err);
   const { code, status, message, cause } = err as {
     code?: unknown;
     status?: unknown;
@@ -44,9 +45,23 @@ export function isTransientDbError(err: unknown, depth = 0): boolean {
   }
   // postgrest-js reports a fetch that failed or was cut off as a plain
   // object named after the fetch's error.
-  if (typeof message === "string" && /^(TypeError|FetchError|AbortError)\b/.test(message)) {
+  if (
+    typeof message === "string" &&
+    /^(TypeError|FetchError|AbortError|TimeoutError)\b/.test(message)
+  ) {
     return true;
   }
   if (cause !== undefined && depth < 3) return isTransientDbError(cause, depth + 1);
   return false;
+}
+
+/** Codes of a connection that failed or was cut, on a failed fetch's `cause`. */
+const NETWORK_CODES =
+  /^(UND_ERR_|ECONNRESET$|ECONNREFUSED$|ECONNABORTED$|ETIMEDOUT$|EAI_AGAIN$|ENOTFOUND$|EPIPE$|ENETUNREACH$|EHOSTUNREACH$)/;
+
+/** Whether a TypeError is the one `fetch` throws when the request did not go through. */
+function isFailedFetch(err: TypeError): boolean {
+  if (err.message === "fetch failed") return true;
+  const code = (err.cause as { code?: unknown } | undefined)?.code;
+  return typeof code === "string" && NETWORK_CODES.test(code);
 }

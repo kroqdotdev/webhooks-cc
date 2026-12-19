@@ -56,6 +56,26 @@ describe("createFailureStreak", () => {
   });
 });
 
+describe("createFailureStreak spread", () => {
+  it("reports failures in five separate minutes within 15 minutes, whatever succeeded between", () => {
+    const streak = createFailureStreak();
+    for (let i = 0; i < 4; i++) {
+      expect(streak.failed(i * 2 * MINUTE)).toBe(false);
+      streak.succeeded();
+    }
+    expect(streak.failed(8 * MINUTE)).toBe(true);
+  });
+
+  it("forgets minutes older than 15 minutes", () => {
+    const streak = createFailureStreak();
+    for (let i = 0; i < 4; i++) {
+      streak.failed(i * 4 * MINUTE);
+      streak.succeeded();
+    }
+    expect(streak.failed(16 * MINUTE + SECOND)).toBe(false);
+  });
+});
+
 describe("reportLoopFailure", () => {
   beforeEach(() => {
     reportError.mockReset();

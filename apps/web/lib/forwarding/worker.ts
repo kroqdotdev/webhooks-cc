@@ -566,12 +566,12 @@ export function isStaleHeadsUp(
 
 /** Puts a claimed delivery down as skipped: the destination's filter turned it down. */
 async function skip(claim: Claim, reason: string): Promise<void> {
-  const { error } = await createAdminClient().rpc("skip_email_delivery", {
+  const { error, status } = await createAdminClient().rpc("skip_email_delivery", {
     p_delivery_id: claim.delivery_id,
     p_attempt: claim.attempt,
     p_reason: reason,
   });
-  if (error) throw error;
+  if (error) throw withStatus(error, status);
 }
 
 /** How long a filter on the signature waits for the receiver's check, which runs after the capture. */
@@ -1273,12 +1273,12 @@ export const TURNED_OFF_REASON = "The endpoint was turned off.";
  * more, and every one of them is claimed here, so nothing leaves it.
  */
 async function turnedOffEndpoints(endpointIds: string[]): Promise<Set<string>> {
-  const { data, error } = await createAdminClient()
+  const { data, error, status } = await createAdminClient()
     .from("endpoints")
     .select("id")
     .in("id", endpointIds)
     .not("disabled_at", "is", null);
-  if (error) throw error;
+  if (error) throw withStatus(error, status);
   return new Set((data ?? []).map((row) => row.id));
 }
 
