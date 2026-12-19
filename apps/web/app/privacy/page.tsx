@@ -280,8 +280,11 @@ export default function PrivacyPage() {
               endpoint names, how many requests arrived and whether deliveries failed), but not what
               you captured. For support, we read captured requests and emails only when you allow it
               on a ticket, read-only, until 7 days after that ticket closes. You can withdraw it at
-              any time, and every time we look is listed under Account, Support access. Reports of
-              abuse are the one exception, described below.
+              any time, and every time we look is listed under Account, Support access (see{" "}
+              <Link href="/docs/support" className={linkClass}>
+                Support and Account Security
+              </Link>
+              ). Reports of abuse are the one exception, described below.
             </p>
             <p>
               <span className="font-bold text-foreground">Reports of abuse:</span> When someone
