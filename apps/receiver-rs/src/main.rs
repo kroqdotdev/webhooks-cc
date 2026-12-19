@@ -1,5 +1,6 @@
 mod config;
 pub mod crypto;
+mod failure_streak;
 mod handlers;
 mod mail;
 pub mod metrics;

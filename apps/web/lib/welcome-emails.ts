@@ -3,7 +3,9 @@ import { sendEmail } from "@/lib/email/mailer";
 import { parseSite, twoSites } from "@/lib/site";
 import { homeOrigin } from "@/lib/supabase/home-site";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { createFailureStreak, reportLoopFailure } from "@/lib/failure-streak";
 import { reportError } from "@/lib/observability";
+import { withStatus } from "@/lib/transient-errors";
 
 const POLL_INTERVAL_MS = 10 * 60 * 1000;
 const BATCH_SIZE = 50;
@@ -21,10 +23,14 @@ const BATCH_SIZE = 50;
  */
 export async function sendWelcomeEmails(): Promise<{ sent: number; failed: number }> {
   const admin = createAdminClient();
-  const { data, error } = await admin.rpc("claim_welcome_email_users", {
+  const { data, error, status } = await admin.rpc("claim_welcome_email_users", {
     p_limit: BATCH_SIZE,
   });
-  if (error) throw new Error(`claim_welcome_email_users failed: ${error.message}`);
+  if (error) {
+    throw new Error(`claim_welcome_email_users failed: ${error.message}`, {
+      cause: withStatus(error, status),
+    });
+  }
 
   let sent = 0;
   let failed = 0;
@@ -72,14 +78,16 @@ export function startWelcomeEmailPoller(): void {
   // A slow mail server can make a batch outlast the interval; skip a tick
   // rather than run two batches at once.
   let running = false;
+  const pollFailures = createFailureStreak();
   const tick = async () => {
     if (running) return;
     running = true;
     try {
       const { sent, failed } = await sendWelcomeEmails();
+      pollFailures.succeeded();
       if (sent || failed) console.info(`[welcome-emails] sent=${sent} failed=${failed}`);
     } catch (error) {
-      reportError("[welcome-emails] poll failed", error);
+      reportLoopFailure("[welcome-emails] poll failed", error, pollFailures);
     } finally {
       running = false;
     }

@@ -37,6 +37,7 @@ use super::address::{AddressError, MailAddress, parse_custom, parse_recipient};
 use super::auth;
 use super::parse::{self, ParsedEmail, StoredBody};
 use crate::AppState;
+use crate::failure_streak::FailureStreak;
 use crate::handlers::log_throttle::LogThrottle;
 use crate::handlers::webhook::{
     DbFailure, classify_db_error, resolve_billing_key, sanitize_ip, sqlstate_of, strip_nul,
@@ -634,6 +635,7 @@ async fn capture_for_slug(
             let prefix = crate::object_store::request_prefix(&request_id);
             match store_objects(store, &prefix, objects).await {
                 Ok(()) => {
+                    storage_streak().succeeded();
                     // The exact message is kept whatever its size; the
                     // database copy may still be cut (raw_truncated).
                     if let Value::Object(map) = &mut email {
@@ -644,11 +646,21 @@ async fn capture_for_slug(
                 Err(e) => {
                     input.storage_failed.store(true, Ordering::Relaxed);
                     metrics::mail_ingest("storage_failed");
-                    if storage_log_throttle()
-                        .check("put", Instant::now())
-                        .is_some()
-                    {
-                        tracing::error!(error = %e, "storing an email in object storage failed");
+                    // A passing failure (a 503, a timeout) is a warning: the
+                    // sender tries again. A refusal a retry cannot change (a
+                    // 4xx: the key, the bucket, the clock) or failures that
+                    // keep coming are errors.
+                    let now = Instant::now();
+                    let sustained = storage_streak().failed(now);
+                    if sustained || !e.is_retryable() {
+                        if storage_log_throttle().check("put", now).is_some() {
+                            tracing::error!(error = %e, "storing an email in object storage failed");
+                        }
+                    } else if storage_log_throttle().check("put_passing", now).is_some() {
+                        tracing::warn!(
+                            error = %e,
+                            "storing an email in object storage failed; the sender will try again"
+                        );
                     }
                     delete_objects(store, &prefix, objects.attachments.len()).await;
                     return ("transient", None);
@@ -856,10 +868,16 @@ async fn discard_objects(
     }
 }
 
-/// One storage error line a minute; the counter has every one.
+/// One storage line a minute for each kind; the counter has every one.
 fn storage_log_throttle() -> &'static LogThrottle {
     static THROTTLE: OnceLock<LogThrottle> = OnceLock::new();
     THROTTLE.get_or_init(|| LogThrottle::new(Duration::from_secs(60), 4))
+}
+
+/// Whether storing messages keeps failing, or failed once in passing.
+fn storage_streak() -> &'static FailureStreak {
+    static STREAK: FailureStreak = FailureStreak::new();
+    &STREAK
 }
 
 /// How a failed capture query is reported. Only data errors (SQLSTATE classes

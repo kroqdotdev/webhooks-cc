@@ -4,7 +4,9 @@ import { sendEmail } from "@/lib/email/mailer";
 import { getCapacityProductIds } from "@/lib/polar";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getQuotaRejections, type QuotaRejections } from "@/lib/supabase/quota-rejections";
+import { createFailureStreak, reportLoopFailure } from "@/lib/failure-streak";
 import { reportError } from "@/lib/observability";
+import { withStatus } from "@/lib/transient-errors";
 
 const POLL_INTERVAL_MS = 10 * 60 * 1000;
 const BATCH_SIZE = 50;
@@ -23,10 +25,14 @@ const BATCH_SIZE = 50;
  */
 export async function sendQuotaExhaustedEmails(): Promise<{ sent: number; failed: number }> {
   const admin = createAdminClient();
-  const { data, error } = await admin.rpc("claim_quota_exhausted_users", {
+  const { data, error, status } = await admin.rpc("claim_quota_exhausted_users", {
     p_limit: BATCH_SIZE,
   });
-  if (error) throw new Error(`claim_quota_exhausted_users failed: ${error.message}`);
+  if (error) {
+    throw new Error(`claim_quota_exhausted_users failed: ${error.message}`, {
+      cause: withStatus(error, status),
+    });
+  }
 
   const extraRequestsOffered = getCapacityProductIds() !== null;
   // Each account's site, where its links lead (sessions are per host). The
@@ -105,12 +111,14 @@ const globalForPoller = globalThis as unknown as { __quotaEmailPoller?: NodeJS.T
 export function startQuotaEmailPoller(): void {
   if (globalForPoller.__quotaEmailPoller) return;
 
+  const pollFailures = createFailureStreak();
   const tick = async () => {
     try {
       const { sent, failed } = await sendQuotaExhaustedEmails();
+      pollFailures.succeeded();
       if (sent || failed) console.info(`[quota-emails] sent=${sent} failed=${failed}`);
     } catch (error) {
-      reportError("[quota-emails] poll failed", error);
+      reportLoopFailure("[quota-emails] poll failed", error, pollFailures);
     }
   };
 

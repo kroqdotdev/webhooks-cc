@@ -1,0 +1,52 @@
+/**
+ * Telling a passing failure (the database or its gateway gone for a moment)
+ * from one that will happen again. Kept apart from `observability.ts` so
+ * modules whose tests mock that one can still use it.
+ */
+
+/** HTTP statuses a gateway answers while what is behind it is briefly away. */
+const PASSING_STATUSES = new Set([0, 408, 502, 503, 504]);
+
+/**
+ * Keeps the HTTP status of a Supabase answer on its error, so a gateway's
+ * own answer can be told apart: when Postgres or PostgREST is away the
+ * gateway answers 502, 503 or 504 with a body of its own ("upstream connect
+ * error or disconnect/reset before headers"), which carries no code.
+ * postgrest-js reports a fetch that failed as status 0.
+ */
+export function withStatus<E extends object>(error: E, status: number): E & { status: number } {
+  return Object.assign(error, { status });
+}
+
+/**
+ * Whether a database error is a passing one (the connection, a deadlock, a
+ * serialization failure, too little room, a statement or lock timeout, the
+ * server going down, PostgREST or its gateway unable to reach what is behind
+ * them): the same call is likely to go through when tried again. An error's
+ * `cause` is looked at too, so a wrapped query error keeps its class.
+ */
+export function isTransientDbError(err: unknown, depth = 0): boolean {
+  if (!err || typeof err !== "object") return true; // no answer at all
+  // A fetch that failed never reached the database.
+  if (err instanceof TypeError) return true;
+  const { code, status, message, cause } = err as {
+    code?: unknown;
+    status?: unknown;
+    message?: unknown;
+    cause?: unknown;
+  };
+  if (typeof status === "number" && PASSING_STATUSES.has(status)) return true;
+  if (typeof code === "string" && code !== "") {
+    if (/^(08|40|53|57)/.test(code)) return true; // connection, rollback, resources, operator
+    if (code === "55P03") return true; // lock_not_available (lock_timeout)
+    if (/^PGRST00\d$/.test(code)) return true; // PostgREST could not reach Postgres
+    return false;
+  }
+  // postgrest-js reports a fetch that failed or was cut off as a plain
+  // object named after the fetch's error.
+  if (typeof message === "string" && /^(TypeError|FetchError|AbortError)\b/.test(message)) {
+    return true;
+  }
+  if (cause !== undefined && depth < 3) return isTransientDbError(cause, depth + 1);
+  return false;
+}

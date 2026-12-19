@@ -85,7 +85,7 @@ impl StoreError {
     /// Whether another attempt may succeed: anything that went wrong on the
     /// way (a refused or reset connection, a timeout), a 5xx or a 429. PUT and
     /// DELETE are idempotent, so trying again is safe.
-    fn is_retryable(&self) -> bool {
+    pub fn is_retryable(&self) -> bool {
         match self {
             StoreError::Http(_) => true,
             StoreError::Status(status, _) => *status >= 500 || *status == 429,
