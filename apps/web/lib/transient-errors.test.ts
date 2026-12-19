@@ -30,6 +30,7 @@ describe("isTransientDbError", () => {
   it("keeps a refusal a retry cannot change as lasting, whatever its status", () => {
     expect(isTransientDbError(withStatus({ message: "Invalid API key" }, 401))).toBe(false);
     expect(isTransientDbError(withStatus({ code: "PGRST202", message: "x" }, 404))).toBe(false);
+    expect(isTransientDbError(withStatus({ code: "23502", message: "x" }, 503))).toBe(false);
     expect(isTransientDbError(new Error("boom"))).toBe(false);
   });
 

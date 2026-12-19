@@ -36,13 +36,15 @@ export function isTransientDbError(err: unknown, depth = 0): boolean {
     message?: unknown;
     cause?: unknown;
   };
-  if (typeof status === "number" && PASSING_STATUSES.has(status)) return true;
+  // A code decides when there is one; a status only for an answer without
+  // one (a gateway's own), so a lasting code is never taken as passing.
   if (typeof code === "string" && code !== "") {
     if (/^(08|40|53|57)/.test(code)) return true; // connection, rollback, resources, operator
     if (code === "55P03") return true; // lock_not_available (lock_timeout)
     if (/^PGRST00\d$/.test(code)) return true; // PostgREST could not reach Postgres
     return false;
   }
+  if (typeof status === "number" && PASSING_STATUSES.has(status)) return true;
   // postgrest-js reports a fetch that failed or was cut off as a plain
   // object named after the fetch's error.
   if (
