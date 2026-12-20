@@ -14,9 +14,14 @@
 //! callbacks arrive exactly that way (OAuth's `form_post`, SAML, 3-D Secure),
 //! so a visitor who unlocked would get the password page in their place.
 //! The second cookie is `SameSite=None` and counts only for a top-level page
-//! load (`Sec-Fetch-Mode: navigate`, `Sec-Fetch-Dest: document`), which
-//! another site could send the visitor to anyway: never for a frame, a fetch
-//! or a WebSocket, and never without those headers. A form posted by a
+//! load, a GET or POST with `Sec-Fetch-Mode: navigate` and
+//! `Sec-Fetch-Dest: document` (`notice::top_level_page_load`): never for a
+//! frame, a fetch or a WebSocket, and never without those headers. The cost
+//! is that once a visitor has typed the password, another site can send
+//! them to the preview with a form as it already could with a link, so the
+//! password keeps strangers out but is no defence against cross-site
+//! requests; the app's own cookies keep their SameSite rules, and the docs
+//! say so. A form posted by a
 //! visitor without either cookie is never carried over the password: posted
 //! again after it, another site's form would reach the app as one of the
 //! preview's own, past the app's SameSite cookies, and the edge would have
@@ -25,7 +30,7 @@
 use hmac::Mac;
 use http::HeaderMap;
 
-use crate::notice::{cookie_attributes, cookies, safe_path, signature, top_level_page_load};
+use crate::notice::{cookie_attributes, cookies, safe_path, signature};
 
 pub const UNLOCK_PATH: &str = "/__whk/unlock";
 
@@ -92,9 +97,11 @@ fn valid(value: &str, key: &[u8], kind: Kind, name: &str, version: &str, now_sec
 }
 
 /// Whether this browser has typed the password for this name and version:
-/// the pass for anything, the second cookie for a top-level page load.
+/// the pass for anything, the second cookie for a top-level page load
+/// (`notice::top_level_page_load`).
 pub fn has_pass(
     headers: &HeaderMap,
+    top_level: bool,
     key: &[u8],
     name: &str,
     version: &str,
@@ -103,7 +110,6 @@ pub fn has_pass(
 ) -> bool {
     let pass = cookie_name(secure);
     let nav = nav_cookie_name(secure);
-    let top_level = top_level_page_load(headers);
     cookies(headers).any(|(k, v)| {
         (k == pass && valid(v, key, Kind::Pass, name, version, now_secs))
             || (top_level && k == nav && valid(v, key, Kind::Nav, name, version, now_secs))
@@ -135,23 +141,42 @@ pub fn pass_cookies(
     ]
 }
 
-/// The password and where to go after, from a urlencoded password form.
-pub fn form(body: &[u8]) -> (String, String) {
-    let mut password = String::new();
-    let mut to = String::new();
+/// What a urlencoded password form sent.
+pub struct Form {
+    pub password: String,
+    /// Where to go after.
+    pub to: String,
+    /// The page stood in for a form another page sent, so a retry says so
+    /// again (pages.rs).
+    pub form_sent: bool,
+}
+
+pub fn form(body: &[u8]) -> Form {
+    let mut sent = Form {
+        password: String::new(),
+        to: String::new(),
+        form_sent: false,
+    };
     for (k, v) in form_urlencoded::parse(body) {
         match k.as_ref() {
-            "password" => password = v.into_owned(),
-            "to" => to = v.into_owned(),
+            "password" => sent.password = v.into_owned(),
+            "to" => sent.to = v.into_owned(),
+            "form" => sent.form_sent = v == "1",
             _ => {}
         }
     }
-    (password, safe_path(&to))
+    sent.to = safe_path(&sent.to);
+    sent
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Whether `h` would count as a top-level page load, sent as a POST.
+    fn top(h: &HeaderMap) -> bool {
+        crate::notice::top_level_page_load(h, &http::Method::POST, false)
+    }
     use http::HeaderValue;
 
     const KEY: &[u8] = b"test secret";
@@ -169,30 +194,41 @@ mod tests {
             "a=1; whk-pass={}",
             value(KEY, Kind::Pass, "studio", "v1", NOW)
         ));
-        assert!(has_pass(&h, KEY, "studio", "v1", false, NOW));
+        assert!(has_pass(&h, top(&h), KEY, "studio", "v1", false, NOW));
         assert!(
-            !has_pass(&h, KEY, "studio", "v2", false, NOW),
+            !has_pass(&h, top(&h), KEY, "studio", "v2", false, NOW),
             "a new password asks again"
         );
         assert!(
-            !has_pass(&h, KEY, "other", "v1", false, NOW),
+            !has_pass(&h, top(&h), KEY, "other", "v1", false, NOW),
             "another name"
         );
         assert!(
-            !has_pass(&h, b"other key", "studio", "v1", false, NOW),
+            !has_pass(&h, top(&h), b"other key", "studio", "v1", false, NOW),
             "forged"
         );
         assert!(
-            !has_pass(&h, KEY, "studio", "v1", true, NOW),
+            !has_pass(&h, top(&h), KEY, "studio", "v1", true, NOW),
             "the HTTPS name differs"
         );
         assert!(
-            !has_pass(&h, KEY, "studio", "v1", false, NOW + PASS_SECONDS + 1),
+            !has_pass(
+                &h,
+                top(&h),
+                KEY,
+                "studio",
+                "v1",
+                false,
+                NOW + PASS_SECONDS + 1
+            ),
             "lapses"
         );
         for forged in ["", "1", "9999999999.00", "x.y", "1.2.3"] {
             let h = with_cookie(&format!("whk-pass={forged}"));
-            assert!(!has_pass(&h, KEY, "studio", "v1", false, NOW), "{forged}");
+            assert!(
+                !has_pass(&h, top(&h), KEY, "studio", "v1", false, NOW),
+                "{forged}"
+            );
         }
     }
 
@@ -209,7 +245,7 @@ mod tests {
             "__Host-whk-pass-nav={}",
             value(KEY, Kind::Nav, "studio", "v1", NOW)
         );
-        let opens = |h: &HeaderMap| has_pass(h, KEY, "studio", "v1", true, NOW);
+        let opens = |h: &HeaderMap| has_pass(h, top(h), KEY, "studio", "v1", true, NOW);
         assert!(opens(&page_load(&nav, "document")), "a form from elsewhere");
         assert!(!opens(&page_load(&nav, "iframe")), "framed by another site");
         assert!(!opens(&with_cookie(&nav)), "no fetch metadata");
@@ -220,12 +256,13 @@ mod tests {
         let mut only_mode = with_cookie(&nav);
         only_mode.insert("sec-fetch-mode", HeaderValue::from_static("navigate"));
         assert!(!opens(&only_mode), "both headers are needed");
+        let load = page_load(&nav, "document");
         assert!(
-            !has_pass(&page_load(&nav, "document"), KEY, "studio", "v2", true, NOW),
+            !has_pass(&load, true, KEY, "studio", "v2", true, NOW),
             "a new password asks again"
         );
         assert!(
-            !has_pass(&page_load(&nav, "document"), KEY, "other", "v1", true, NOW),
+            !has_pass(&load, true, KEY, "other", "v1", true, NOW),
             "another name"
         );
     }
@@ -237,6 +274,7 @@ mod tests {
         let swapped = format!("__Host-whk-pass={nav_value}");
         assert!(!has_pass(
             &page_load(&swapped, "document"),
+            top(&page_load(&swapped, "document")),
             KEY,
             "studio",
             "v1",
@@ -246,6 +284,7 @@ mod tests {
         let swapped = format!("__Host-whk-pass-nav={pass_value}");
         assert!(!has_pass(
             &page_load(&swapped, "document"),
+            top(&page_load(&swapped, "document")),
             KEY,
             "studio",
             "v1",
@@ -267,16 +306,21 @@ mod tests {
         for cookie in [pass, nav] {
             let pair = cookie.split(';').next().unwrap();
             let h = page_load(pair, "document");
-            assert!(has_pass(&h, KEY, "studio", "v1", true, NOW), "{pair}");
+            assert!(
+                has_pass(&h, top(&h), KEY, "studio", "v1", true, NOW),
+                "{pair}"
+            );
         }
     }
 
     #[test]
     fn the_form_keeps_unicode_and_safe_paths() {
-        let (password, to) = form(b"password=r%C3%B8dgr%C3%B8d+med&to=%2Fdocs%3Fa%3D1");
-        assert_eq!(password, "r\u{f8}dgr\u{f8}d med");
-        assert_eq!(to, "/docs?a=1");
-        let (_, elsewhere) = form(b"password=x&to=https%3A%2F%2Fevil.example");
-        assert_eq!(elsewhere, "/");
+        let sent = form(b"password=r%C3%B8dgr%C3%B8d+med&to=%2Fdocs%3Fa%3D1");
+        assert_eq!(sent.password, "r\u{f8}dgr\u{f8}d med");
+        assert_eq!(sent.to, "/docs?a=1");
+        assert!(!sent.form_sent);
+        let sent = form(b"password=x&to=https%3A%2F%2Fevil.example&form=1");
+        assert_eq!(sent.to, "/");
+        assert!(sent.form_sent);
     }
 }

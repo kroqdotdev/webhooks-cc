@@ -233,12 +233,20 @@ fn password_page_page(
     let error = error
         .map(|e| format!("<p class=\"error\" role=\"alert\">{}</p>", escape(e)))
         .unwrap_or_default();
-    let form_sent = if form_sent { FORM_NOT_PASSED_ON } else { "" };
+    // Sent back with the password, so a wrong one still says it.
+    let (form_sent, form_field) = if form_sent {
+        (
+            FORM_NOT_PASSED_ON,
+            "<input type=\"hidden\" name=\"form\" value=\"1\">",
+        )
+    } else {
+        ("", "")
+    };
     let inner = format!(
         "<p class=\"address\">{host}</p>\
          <p>The person who shared it set a password. If you don't have it, ask them for it.</p>\
          {form_sent}{error}\
-         <div class=\"actions\"><form method=\"post\" action=\"{action}\"><input type=\"hidden\" name=\"to\" value=\"{to}\"><label for=\"password\">Password</label><input id=\"password\" name=\"password\" type=\"password\" autocomplete=\"current-password\" required autofocus><button type=\"submit\">Open the preview</button></form></div>",
+         <div class=\"actions\"><form method=\"post\" action=\"{action}\"><input type=\"hidden\" name=\"to\" value=\"{to}\">{form_field}<label for=\"password\">Password</label><input id=\"password\" name=\"password\" type=\"password\" autocomplete=\"current-password\" required autofocus><button type=\"submit\">Open the preview</button></form></div>",
         host = escape(host),
         action = crate::gate::UNLOCK_PATH,
         to = escape(to),
@@ -423,9 +431,10 @@ pub fn password_page(
     to: &str,
     report_url: &str,
     error: Option<&str>,
+    form_sent: bool,
 ) -> Response<Body> {
     own_page(
-        password_page_page(status, host, to, report_url, error, false),
+        password_page_page(status, host, to, report_url, error, form_sent),
         "password",
     )
 }

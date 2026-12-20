@@ -118,7 +118,9 @@ whk share 3000 --password
 
 The CLI asks for the password, or reads `WHK_SHARE_PASSWORD`. Visitors get a password page first; after the right password their browser keeps a cookie for 7 days. Requests that are not page loads (an API call, a script) get `401` until the browser has unlocked the link.
 
-A form another site posts to the preview, such as a sign-in callback (OAuth `form_post`, SAML, 3-D Secure), reaches a browser that has already typed the password. A browser that has not gets the password page in the form's place: the form isn't kept, so after the password, start the sign-in again. The visitor notice below works the same way.
+A form another site posts to the preview as a whole page, such as a sign-in callback (OAuth `form_post`, SAML, 3-D Secure), reaches a browser that has typed the password, over HTTPS in current Chrome, Edge, Firefox and Safari. A browser that hasn't gets the password page in the form's place, and so does a form posted into a frame: the form isn't kept, so after the password, start the sign-in again. The visitor notice below works the same way.
+
+The password keeps strangers out of the preview. It doesn't protect the app from other sites: once someone has typed it, a page elsewhere can send their browser to the preview with a form, as it always could with a link. If the app changes anything on a POST, give it the CSRF protection it would need on the open web.
 
 A reserved name can carry its own password, which holds for every share under it:
 
