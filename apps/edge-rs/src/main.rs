@@ -1312,10 +1312,14 @@ pub(crate) async fn front_door(
             unix_now(),
         )
     {
-        return Admission::Answered(if page_visit {
+        // A form sent here (a POST, say) is never carried over the
+        // password (gate.rs): the page asks for it again instead.
+        return Admission::Answered(if !page_visit {
+            pages::locked()
+        } else if matches!(*req.method(), Method::GET | Method::HEAD) {
             pages::password_page(StatusCode::OK, visit.host, visit.path, visit.report, None)
         } else {
-            pages::locked()
+            pages::password_page_for_form(visit.host, visit.report)
         });
     }
     // The account used its plan's data for the month (meter.rs). After the
@@ -1333,7 +1337,12 @@ pub(crate) async fn front_door(
             unix_now(),
         )
     {
-        return Admission::Answered(pages::visitor_notice(visit.host, visit.path, visit.report));
+        // As with the password: a form sent here is not carried over.
+        return Admission::Answered(if matches!(*req.method(), Method::GET | Method::HEAD) {
+            pages::visitor_notice(visit.host, visit.path, visit.report)
+        } else {
+            pages::visitor_notice_for_form(visit.host, visit.report)
+        });
     }
     // Counted against the visitor and the account until the response or
     // WebSocket ends: the connection task and the upgrade's copy each hold
@@ -1508,14 +1517,14 @@ async fn unlock(
     match state.web.unlock(door, &password).await {
         Some(Some(version)) => {
             door.set_gate(Some(version.clone()));
-            let cookie = gate::pass_cookie(
+            let cookies = gate::pass_cookies(
                 state.config.edge_secret.as_bytes(),
                 &door.name,
                 &version,
                 state.config.secure(),
                 unix_now(),
             );
-            pages::continue_to(&to, &cookie)
+            pages::continue_to(&to, &cookies)
         }
         Some(None) => again(
             StatusCode::FORBIDDEN,
@@ -1622,13 +1631,13 @@ async fn continue_visit(
         .map(|c| c.to_bytes())
         .unwrap_or_default();
     let to = notice::form_target(&body);
-    let cookie = notice::seen_cookie(
+    let cookies = notice::seen_cookies(
         state.config.edge_secret.as_bytes(),
         &door.notice_key(),
         state.config.secure(),
         unix_now(),
     );
-    pages::continue_to(&to, &cookie)
+    pages::continue_to(&to, &cookies)
 }
 
 /// The host a cookie's Domain is compared with: the preview's, no port.
@@ -1978,6 +1987,16 @@ mod tests {
     /// A share named `acme` whose laptop answers every request with `raw`
     /// (a whole HTTP/1.1 response), then closes.
     async fn share_answering(state: &State, raw: Vec<u8>) {
+        share_answering_behind(state, raw, None, false).await;
+    }
+
+    /// The same, behind a password version `gate` and the visitor notice.
+    async fn share_answering_behind(
+        state: &State,
+        raw: Vec<u8>,
+        gate: Option<String>,
+        notice: bool,
+    ) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let (edge_io, cli_io) = tokio::io::duplex(1 << 20);
         let (opener, inbound, task) = mux::spawn(edge_io, yamux::Mode::Client);
@@ -2020,8 +2039,8 @@ mod tests {
                 name: "acme".into(),
                 port: 3000,
                 endpoint_id: None,
-                notice: false,
-                gate: None,
+                notice,
+                gate,
                 run: "run-1".into(),
             },
             opener,
@@ -2056,6 +2075,106 @@ mod tests {
     }
 
     const PAGE: &str = "<html><head><title>Acme</title></head><body>hi</body></html>";
+
+    /// A request to `acme`'s `/cb` with fetch metadata `mode` and `dest`.
+    async fn send(
+        base: &str,
+        method: reqwest::Method,
+        mode: &str,
+        dest: &str,
+        cookie: Option<&str>,
+    ) -> (u16, String) {
+        let mut req = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap()
+            .request(method, format!("{base}/cb"))
+            .header("host", "acme.sharehooks.localhost:4000")
+            .header("sec-fetch-mode", mode)
+            .header("sec-fetch-dest", dest)
+            .header("sec-fetch-site", "cross-site")
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body("code=1");
+        if let Some(cookie) = cookie {
+            req = req.header("cookie", cookie);
+        }
+        let r = req.send().await.unwrap();
+        let status = r.status().as_u16();
+        (status, r.text().await.unwrap_or_default())
+    }
+
+    fn pair(set_cookie: &str) -> &str {
+        set_cookie.split(';').next().unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_form_from_another_site_reaches_a_visitor_who_typed_the_password() {
+        let (base, state) = edge().await;
+        let raw = format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\nconnection: close\r\n\r\n{PAGE}"
+        );
+        share_answering_behind(&state, raw.into_bytes(), Some("v1".into()), false).await;
+        let key = state.config.edge_secret.as_bytes();
+        let [pass, nav] = gate::pass_cookies(key, "acme", "v1", false, unix_now());
+        let (pass, nav) = (pair(&pass), pair(&nav));
+        let post = reqwest::Method::POST;
+
+        // Without either cookie: the password page, saying the form was not
+        // passed on, and going to the start after the password.
+        let (status, page) = send(&base, post.clone(), "navigate", "document", None).await;
+        assert_eq!(status, 200);
+        assert!(page.contains("You got here by sending a form"), "{page}");
+        assert!(page.contains(r#"name="to" value="/""#), "{page}");
+        // A page load asks for the password and comes back to its address.
+        let (_, page) = send(&base, reqwest::Method::GET, "navigate", "document", None).await;
+        assert!(!page.contains("You got here by sending a form"));
+        assert!(page.contains(r#"name="to" value="/cb""#), "{page}");
+
+        // The second cookie opens a top-level page load from another site.
+        let (status, page) = send(&base, post.clone(), "navigate", "document", Some(nav)).await;
+        assert_eq!(status, 200);
+        assert!(page.contains("<title>Acme</title>"), "{page}");
+        // Not a frame, a fetch, or a browser without fetch metadata.
+        let (_, page) = send(&base, post.clone(), "navigate", "iframe", Some(nav)).await;
+        assert!(page.contains("This preview needs a password"), "{page}");
+        let (status, _) = send(&base, post.clone(), "cors", "empty", Some(nav)).await;
+        assert_eq!(status, 401);
+        let (status, _) = send(&base, post.clone(), "", "", Some(nav)).await;
+        assert_eq!(status, 401);
+        // The pass still opens everything.
+        let (status, page) = send(&base, post, "cors", "empty", Some(pass)).await;
+        assert_eq!(status, 200);
+        assert!(page.contains("<title>Acme</title>"), "{page}");
+    }
+
+    #[tokio::test]
+    async fn a_form_from_another_site_reaches_a_visitor_who_saw_the_notice() {
+        let (base, state) = edge().await;
+        let raw = format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\nconnection: close\r\n\r\n{PAGE}"
+        );
+        share_answering_behind(&state, raw.into_bytes(), None, true).await;
+        let key = state.config.edge_secret.as_bytes();
+        let [_, nav] = notice::seen_cookies(key, "u1|acme|run-1", false, unix_now());
+        let post = reqwest::Method::POST;
+
+        let (status, page) = send(&base, post.clone(), "navigate", "document", None).await;
+        assert_eq!(status, 200);
+        assert!(page.contains("You got here by sending a form"), "{page}");
+        assert!(page.contains(r#"name="to" value="/""#), "{page}");
+
+        let (_, page) = send(
+            &base,
+            post.clone(),
+            "navigate",
+            "document",
+            Some(pair(&nav)),
+        )
+        .await;
+        assert!(page.contains("<title>Acme</title>"), "{page}");
+        let (_, page) = send(&base, post, "navigate", "iframe", Some(pair(&nav))).await;
+        assert!(page.contains("about to open a preview"), "{page}");
+    }
 
     fn badged(body: &[u8]) -> bool {
         String::from_utf8_lossy(body).contains("/__whk/badge.js")

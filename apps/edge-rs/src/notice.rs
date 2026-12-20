@@ -14,6 +14,13 @@
 //! set them. Responses also may not set cookies for other hosts: until
 //! sharehooks.cc is on the Public Suffix List, a `Domain=sharehooks.cc` cookie would
 //! reach every other preview.
+//!
+//! Continuing sets a second cookie beside the Lax one, as unlocking a
+//! password does (gate.rs, which explains it): `SameSite=None`, counted only
+//! for a top-level page load, so a form another site posts (a sign-in
+//! callback) reaches a visitor who has seen the notice instead of showing
+//! it again. A link from another site already did: Lax goes with a
+//! top-level GET.
 
 use hmac::{Hmac, KeyInit, Mac};
 use http::{HeaderMap, HeaderValue, header};
@@ -37,8 +44,26 @@ pub fn cookie_name(secure: bool) -> &'static str {
     }
 }
 
+/// The cookie that also counts on page loads from another site's forms.
+pub fn nav_cookie_name(secure: bool) -> &'static str {
+    if secure {
+        "__Host-whk-seen-nav"
+    } else {
+        "whk-seen-nav"
+    }
+}
+
 /// Every cookie the edge sets: the notice's, and the password's (gate.rs).
-const OUR_COOKIES: [&str; 4] = ["__Host-whk-seen", "whk-seen", "__Host-whk-pass", "whk-pass"];
+const OUR_COOKIES: [&str; 8] = [
+    "__Host-whk-seen",
+    "whk-seen",
+    "__Host-whk-seen-nav",
+    "whk-seen-nav",
+    "__Host-whk-pass",
+    "whk-pass",
+    "__Host-whk-pass-nav",
+    "whk-pass-nav",
+];
 
 /// Whether a request is a browser loading a page or a frame, the only kind
 /// the notice stands in front of. Any method: a form on another site can
@@ -56,20 +81,51 @@ pub fn is_page_visit(headers: &HeaderMap, upgrading: bool) -> bool {
     }
 }
 
+/// Whether a request is the browser loading a page into its window, the
+/// only kind the `SameSite=None` cookies count for (here and in gate.rs).
+/// Both headers must say so: a browser that sends neither gets only what
+/// the Lax cookies open.
+pub(crate) fn top_level_page_load(headers: &HeaderMap) -> bool {
+    let is = |name: &str, want: &str| {
+        header_str(headers, name).is_some_and(|v| v.eq_ignore_ascii_case(want))
+    };
+    is("sec-fetch-mode", "navigate") && is("sec-fetch-dest", "document")
+}
+
+/// The attributes of every cookie the edge sets. `SameSite=None` needs
+/// `Secure`, so without HTTPS (development) a None cookie is Lax instead.
+pub(crate) fn cookie_attributes(max_age: u64, same_site_none: bool, secure: bool) -> String {
+    let same_site = if same_site_none && secure {
+        "None"
+    } else {
+        "Lax"
+    };
+    format!(
+        "Path=/; Max-Age={max_age}; HttpOnly; SameSite={same_site}{}",
+        if secure { "; Secure" } else { "" }
+    )
+}
+
 pub(crate) fn signature(key: &[u8], message: &str) -> Hmac<Sha256> {
     let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(key).expect("any key length");
     mac.update(message.as_bytes());
     mac
 }
 
-/// The cookie's value: when it lapses, and a signature over that and the share.
-pub fn seen_value(key: &[u8], share: &str, now_secs: u64) -> String {
+/// What a seen cookie's signature covers; `kind` keeps the two cookies'
+/// values apart, so one never passes as the other.
+fn seen_message(kind: &str, share: &str, until: impl std::fmt::Display) -> String {
+    format!("{kind}|{share}|{until}")
+}
+
+/// A cookie's value: when it lapses, and a signature over that and the share.
+fn kind_value(key: &[u8], kind: &str, share: &str, now_secs: u64) -> String {
     let until = now_secs + SEEN_SECONDS;
-    let sig = signature(key, &format!("seen|{share}|{until}")).finalize();
+    let sig = signature(key, &seen_message(kind, share, until)).finalize();
     format!("{until}.{}", hex::encode(sig.into_bytes()))
 }
 
-fn valid_seen(value: &str, key: &[u8], share: &str, now_secs: u64) -> bool {
+fn valid_seen(value: &str, key: &[u8], kind: &str, share: &str, now_secs: u64) -> bool {
     let Some((until, sig)) = value.split_once('.') else {
         return false;
     };
@@ -77,7 +133,7 @@ fn valid_seen(value: &str, key: &[u8], share: &str, now_secs: u64) -> bool {
         return false;
     };
     until_secs > now_secs
-        && signature(key, &format!("seen|{share}|{until}"))
+        && signature(key, &seen_message(kind, share, until))
             .verify_slice(&sig)
             .is_ok()
 }
@@ -94,10 +150,16 @@ pub(crate) fn cookies(headers: &HeaderMap) -> impl Iterator<Item = (&str, &str)>
         })
 }
 
-/// Whether this browser continued past the notice for this share.
+/// Whether this browser continued past the notice for this share: the Lax
+/// cookie for anything, the second for a top-level page load.
 pub fn has_seen(headers: &HeaderMap, key: &[u8], share: &str, secure: bool, now_secs: u64) -> bool {
-    let wanted = cookie_name(secure);
-    cookies(headers).any(|(k, v)| k == wanted && valid_seen(v, key, share, now_secs))
+    let lax = cookie_name(secure);
+    let nav = nav_cookie_name(secure);
+    let top_level = top_level_page_load(headers);
+    cookies(headers).any(|(k, v)| {
+        (k == lax && valid_seen(v, key, "seen", share, now_secs))
+            || (top_level && k == nav && valid_seen(v, key, "seen-nav", share, now_secs))
+    })
 }
 
 fn ours(segment: &str) -> bool {
@@ -192,14 +254,23 @@ pub fn form_target(body: &[u8]) -> String {
     safe_path(&to)
 }
 
-/// The Set-Cookie header for a browser that continued.
-pub fn seen_cookie(key: &[u8], share: &str, secure: bool, now_secs: u64) -> String {
-    format!(
-        "{}={}; Path=/; Max-Age={SEEN_SECONDS}; HttpOnly; SameSite=Lax{}",
-        cookie_name(secure),
-        seen_value(key, share, now_secs),
-        if secure { "; Secure" } else { "" },
-    )
+/// The Set-Cookie headers for a browser that continued: the Lax cookie,
+/// then the one for page loads from another site's forms.
+pub fn seen_cookies(key: &[u8], share: &str, secure: bool, now_secs: u64) -> [String; 2] {
+    [
+        format!(
+            "{}={}; {}",
+            cookie_name(secure),
+            kind_value(key, "seen", share, now_secs),
+            cookie_attributes(SEEN_SECONDS, false, secure),
+        ),
+        format!(
+            "{}={}; {}",
+            nav_cookie_name(secure),
+            kind_value(key, "seen-nav", share, now_secs),
+            cookie_attributes(SEEN_SECONDS, true, secure),
+        ),
+    ]
 }
 
 #[cfg(test)]
@@ -246,7 +317,10 @@ mod tests {
 
     #[test]
     fn a_signed_cookie_lets_the_same_share_through() {
-        let cookie = format!("a=1; whk-seen={}; b=2", seen_value(KEY, "calm-otter", NOW));
+        let cookie = format!(
+            "a=1; whk-seen={}; b=2",
+            kind_value(KEY, "seen", "calm-otter", NOW)
+        );
         let h = headers(&[("cookie", &cookie)]);
         assert!(has_seen(&h, KEY, "calm-otter", false, NOW));
         assert!(
@@ -262,6 +336,43 @@ mod tests {
             !has_seen(&h, KEY, "calm-otter", false, NOW + SEEN_SECONDS + 1),
             "lapses"
         );
+    }
+
+    #[test]
+    fn the_second_cookie_counts_only_for_top_level_page_loads() {
+        let [lax, nav] = seen_cookies(KEY, "calm-otter", true, NOW);
+        assert!(lax.ends_with("; HttpOnly; SameSite=Lax; Secure"), "{lax}");
+        assert!(nav.starts_with("__Host-whk-seen-nav="));
+        assert!(nav.ends_with("; HttpOnly; SameSite=None; Secure"), "{nav}");
+        let nav = nav.split(';').next().unwrap().to_string();
+        let load = |dest: &'static str| {
+            headers(&[
+                ("cookie", &nav),
+                ("sec-fetch-mode", "navigate"),
+                ("sec-fetch-dest", dest),
+            ])
+        };
+        assert!(has_seen(&load("document"), KEY, "calm-otter", true, NOW));
+        assert!(!has_seen(&load("iframe"), KEY, "calm-otter", true, NOW));
+        assert!(!has_seen(
+            &headers(&[("cookie", &nav)]),
+            KEY,
+            "calm-otter",
+            true,
+            NOW
+        ));
+        let swapped = nav.replace("__Host-whk-seen-nav=", "__Host-whk-seen=");
+        let swapped = headers(&[
+            ("cookie", &swapped),
+            ("sec-fetch-mode", "navigate"),
+            ("sec-fetch-dest", "document"),
+        ]);
+        assert!(
+            !has_seen(&swapped, KEY, "calm-otter", true, NOW),
+            "kept apart"
+        );
+        let [_, plain] = seen_cookies(KEY, "calm-otter", false, NOW);
+        assert!(plain.ends_with("; HttpOnly; SameSite=Lax"), "{plain}");
     }
 
     #[test]
@@ -388,11 +499,15 @@ mod tests {
 
     #[test]
     fn the_password_cookie_is_kept_from_the_laptop_too() {
-        let mut h = headers(&[("cookie", "a=1; __Host-whk-pass=x; whk-pass=y")]);
+        let mut h = headers(&[(
+            "cookie",
+            "a=1; __Host-whk-pass=x; whk-pass=y; __Host-whk-pass-nav=z; whk-pass-nav=w",
+        )]);
         strip_request_cookies(&mut h);
         assert_eq!(h.get(header::COOKIE).unwrap(), "a=1");
         let mut set = headers(&[
             ("set-cookie", "__Host-whk-pass=forged; Path=/; Secure"),
+            ("set-cookie", "__Host-whk-pass-nav=forged; Path=/; Secure"),
             ("set-cookie", "app=1"),
         ]);
         strip_response_cookies(&mut set, "a.sharehooks.cc");

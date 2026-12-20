@@ -1,0 +1,7 @@
+{
+  "title": "Sign-in callbacks through password-protected previews",
+  "items": [
+    "A form another site posts to a preview, such as an OAuth form_post or SAML sign-in callback, now reaches a visitor who already typed the password or saw the notice, instead of showing the page again and losing the form",
+    "A visitor who hasn't gets the password page or the notice with a line saying the form wasn't passed on, and continues to the preview's start rather than to the form's address"
+  ]
+}
