@@ -147,14 +147,16 @@ fn valid_seen(value: &str, key: &[u8], kind: &str, share: &str, now_secs: u64) -
             .is_ok()
 }
 
+/// The cookie pairs a request carries. A field is split as bytes and each
+/// pair read on its own, so an app's cookie that is not ASCII never hides
+/// ours beside it.
 pub(crate) fn cookies(headers: &HeaderMap) -> impl Iterator<Item = (&str, &str)> {
     headers
         .get_all(header::COOKIE)
         .iter()
-        .filter_map(|v| v.to_str().ok())
-        .flat_map(|v| v.split(';'))
+        .flat_map(|v| v.as_bytes().split(|b| *b == b';'))
         .filter_map(|pair| {
-            let (k, v) = pair.split_once('=')?;
+            let (k, v) = std::str::from_utf8(pair).ok()?.split_once('=')?;
             Some((k.trim(), v.trim()))
         })
 }
@@ -590,6 +592,18 @@ mod tests {
             strip_response_cookies(&mut set, "a.sharehooks.cc");
             assert!(set.get(header::SET_COOKIE).is_none(), "{name}");
         }
+    }
+
+    #[test]
+    fn our_cookie_counts_beside_one_that_is_not_ascii() {
+        let [lax, _] = seen_cookies(KEY, "calm-otter", false, NOW);
+        let pair = lax.split(';').next().unwrap();
+        let mut h = HeaderMap::new();
+        h.append(
+            header::COOKIE,
+            HeaderValue::from_bytes(format!("a=\u{e9}; {pair}").as_bytes()).unwrap(),
+        );
+        assert!(has_seen(&h, false, KEY, "calm-otter", false, NOW));
     }
 
     #[test]

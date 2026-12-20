@@ -1844,7 +1844,12 @@ mod tests {
 
     /// An edge on a free port, as `run` serves it, with no web app behind it.
     async fn edge() -> (String, State) {
-        let config = Config::testing("http://127.0.0.1:9");
+        edge_asking("http://127.0.0.1:9").await
+    }
+
+    /// An edge asking the web app at `web_url`.
+    async fn edge_asking(web_url: &str) -> (String, State) {
+        let config = Config::testing(web_url);
         let held = held::Held::new(config.held_up_max);
         let state = State {
             access: access_log::AccessLog::default(),
@@ -2202,8 +2207,19 @@ mod tests {
         assert!(page.contains("This preview needs a password"), "{page}");
         let (status, _) = send(&base, post.clone(), "cors", "empty", Some(nav)).await;
         assert_eq!(status, 401);
-        let (status, _) = send(&base, post.clone(), "", "", Some(nav)).await;
-        assert_eq!(status, 401);
+        // A browser without fetch metadata gets only what the pass opens:
+        // the password page, as for any form it sends.
+        let r = reqwest::Client::new()
+            .post(format!("{base}/cb"))
+            .header("host", "acme.sharehooks.localhost:4000")
+            .header("accept", "text/html")
+            .header("cookie", nav)
+            .body("code=1")
+            .send()
+            .await
+            .unwrap();
+        let page = r.text().await.unwrap();
+        assert!(page.contains("You got here by sending a form"), "{page}");
         // The pass still opens everything.
         let (status, page) = send(&base, post, "cors", "empty", Some(pass)).await;
         assert_eq!(status, 200);
@@ -2267,13 +2283,55 @@ mod tests {
         assert!(set[1].starts_with("whk-seen-nav=") && set[1].ends_with("SameSite=Lax"));
     }
 
+    /// A web app answering every request with `json`, as `/api/edge/unlock`
+    /// does for a wrong password.
+    async fn web_answering(json: &'static str) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    let mut got = Vec::new();
+                    let mut buf = [0u8; 4096];
+                    loop {
+                        let n = stream.read(&mut buf).await.unwrap_or(0);
+                        got.extend_from_slice(&buf[..n]);
+                        let Some(at) = got.windows(4).position(|w| w == b"\r\n\r\n") else {
+                            if n == 0 {
+                                return;
+                            }
+                            continue;
+                        };
+                        let head = String::from_utf8_lossy(&got[..at]).to_ascii_lowercase();
+                        let length = head
+                            .lines()
+                            .find_map(|l| l.strip_prefix("content-length:"))
+                            .and_then(|v| v.trim().parse::<usize>().ok())
+                            .unwrap_or(0);
+                        if got.len() >= at + 4 + length || n == 0 {
+                            break;
+                        }
+                    }
+                    let answer = format!(
+                        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{json}",
+                        json.len()
+                    );
+                    let _ = stream.write_all(answer.as_bytes()).await;
+                    let _ = stream.shutdown().await;
+                });
+            }
+        });
+        format!("http://{address}")
+    }
+
     #[tokio::test]
-    async fn a_retried_password_still_says_the_form_was_not_passed_on() {
-        let (base, state) = edge().await;
+    async fn a_wrong_password_still_says_the_form_was_not_passed_on() {
+        let web = web_answering(r#"{"ok":false}"#).await;
+        let (base, state) = edge_asking(&web).await;
         share_answering_behind(&state, Vec::new(), Some("v1".into()), false).await;
         let (_, page) = send(&base, reqwest::Method::POST, "navigate", "document", None).await;
         assert!(page.contains(r#"name="form" value="1""#), "{page}");
-        // The web app is out of reach in tests, so the password is asked again.
         let r = reqwest::Client::new()
             .post(format!("{base}{}", gate::UNLOCK_PATH))
             .header("host", "acme.sharehooks.localhost:4000")
@@ -2285,8 +2343,9 @@ mod tests {
             .send()
             .await
             .unwrap();
-        assert_eq!(r.status(), 503);
+        assert_eq!(r.status(), 403);
         let page = r.text().await.unwrap();
+        assert!(page.contains("That password isn't right."), "{page}");
         assert!(page.contains("You got here by sending a form"), "{page}");
         assert!(page.contains(r#"name="form" value="1""#), "{page}");
     }
