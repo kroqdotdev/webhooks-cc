@@ -14,9 +14,16 @@
 //! set them. Responses also may not set cookies for other hosts: until
 //! sharehooks.cc is on the Public Suffix List, a `Domain=sharehooks.cc` cookie would
 //! reach every other preview.
+//!
+//! Continuing sets a second cookie beside the Lax one, as unlocking a
+//! password does (gate.rs, which explains it): `SameSite=None`, counted only
+//! for a top-level page load, so a form another site posts (a sign-in
+//! callback) reaches a visitor who has seen the notice instead of showing
+//! it again. A link from another site already did: Lax goes with a
+//! top-level GET.
 
 use hmac::{Hmac, KeyInit, Mac};
-use http::{HeaderMap, HeaderValue, header};
+use http::{HeaderMap, HeaderValue, Method, header};
 use sha2::Sha256;
 
 use crate::header_str;
@@ -37,8 +44,26 @@ pub fn cookie_name(secure: bool) -> &'static str {
     }
 }
 
+/// The cookie that also counts on page loads from another site's forms.
+pub fn nav_cookie_name(secure: bool) -> &'static str {
+    if secure {
+        "__Host-whk-seen-nav"
+    } else {
+        "whk-seen-nav"
+    }
+}
+
 /// Every cookie the edge sets: the notice's, and the password's (gate.rs).
-const OUR_COOKIES: [&str; 4] = ["__Host-whk-seen", "whk-seen", "__Host-whk-pass", "whk-pass"];
+const OUR_COOKIES: [&str; 8] = [
+    "__Host-whk-seen",
+    "whk-seen",
+    "__Host-whk-seen-nav",
+    "whk-seen-nav",
+    "__Host-whk-pass",
+    "whk-pass",
+    "__Host-whk-pass-nav",
+    "whk-pass-nav",
+];
 
 /// Whether a request is a browser loading a page or a frame, the only kind
 /// the notice stands in front of. Any method: a form on another site can
@@ -56,20 +81,60 @@ pub fn is_page_visit(headers: &HeaderMap, upgrading: bool) -> bool {
     }
 }
 
+/// Whether a request is the browser loading a page into its window, the
+/// only kind the `SameSite=None` cookies count for (here and in gate.rs):
+/// a GET or a POST, not an upgrade, with exactly one `Sec-Fetch-Mode:
+/// navigate` and one `Sec-Fetch-Dest: document`, as browsers send them. A
+/// request without them, or with more than one of either, gets only what
+/// the Lax cookies open.
+pub(crate) fn top_level_page_load(headers: &HeaderMap, method: &Method, upgrading: bool) -> bool {
+    let only = |name: &str, want: &str| {
+        let mut values = headers.get_all(name).iter();
+        values
+            .next()
+            .is_some_and(|v| v.as_bytes() == want.as_bytes())
+            && values.next().is_none()
+    };
+    !upgrading
+        && matches!(*method, Method::GET | Method::POST)
+        && only("sec-fetch-mode", "navigate")
+        && only("sec-fetch-dest", "document")
+}
+
+/// The attributes of every cookie the edge sets. `SameSite=None` needs
+/// `Secure`, so without HTTPS (development) a None cookie is Lax instead.
+pub(crate) fn cookie_attributes(max_age: u64, same_site_none: bool, secure: bool) -> String {
+    let same_site = if same_site_none && secure {
+        "None"
+    } else {
+        "Lax"
+    };
+    format!(
+        "Path=/; Max-Age={max_age}; HttpOnly; SameSite={same_site}{}",
+        if secure { "; Secure" } else { "" }
+    )
+}
+
 pub(crate) fn signature(key: &[u8], message: &str) -> Hmac<Sha256> {
     let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(key).expect("any key length");
     mac.update(message.as_bytes());
     mac
 }
 
-/// The cookie's value: when it lapses, and a signature over that and the share.
-pub fn seen_value(key: &[u8], share: &str, now_secs: u64) -> String {
+/// What a seen cookie's signature covers; `kind` keeps the two cookies'
+/// values apart, so one never passes as the other.
+fn seen_message(kind: &str, share: &str, until: impl std::fmt::Display) -> String {
+    format!("{kind}|{share}|{until}")
+}
+
+/// A cookie's value: when it lapses, and a signature over that and the share.
+fn kind_value(key: &[u8], kind: &str, share: &str, now_secs: u64) -> String {
     let until = now_secs + SEEN_SECONDS;
-    let sig = signature(key, &format!("seen|{share}|{until}")).finalize();
+    let sig = signature(key, &seen_message(kind, share, until)).finalize();
     format!("{until}.{}", hex::encode(sig.into_bytes()))
 }
 
-fn valid_seen(value: &str, key: &[u8], share: &str, now_secs: u64) -> bool {
+fn valid_seen(value: &str, key: &[u8], kind: &str, share: &str, now_secs: u64) -> bool {
     let Some((until, sig)) = value.split_once('.') else {
         return false;
     };
@@ -77,32 +142,51 @@ fn valid_seen(value: &str, key: &[u8], share: &str, now_secs: u64) -> bool {
         return false;
     };
     until_secs > now_secs
-        && signature(key, &format!("seen|{share}|{until}"))
+        && signature(key, &seen_message(kind, share, until))
             .verify_slice(&sig)
             .is_ok()
 }
 
+/// The cookie pairs a request carries. A field is split as bytes and each
+/// pair read on its own, so an app's cookie that is not ASCII never hides
+/// ours beside it.
 pub(crate) fn cookies(headers: &HeaderMap) -> impl Iterator<Item = (&str, &str)> {
     headers
         .get_all(header::COOKIE)
         .iter()
-        .filter_map(|v| v.to_str().ok())
-        .flat_map(|v| v.split(';'))
+        .flat_map(|v| v.as_bytes().split(|b| *b == b';'))
         .filter_map(|pair| {
-            let (k, v) = pair.split_once('=')?;
+            let (k, v) = std::str::from_utf8(pair).ok()?.split_once('=')?;
             Some((k.trim(), v.trim()))
         })
 }
 
-/// Whether this browser continued past the notice for this share.
-pub fn has_seen(headers: &HeaderMap, key: &[u8], share: &str, secure: bool, now_secs: u64) -> bool {
-    let wanted = cookie_name(secure);
-    cookies(headers).any(|(k, v)| k == wanted && valid_seen(v, key, share, now_secs))
+/// Whether this browser continued past the notice for this share: the Lax
+/// cookie for anything, the second for a top-level page load
+/// (`top_level_page_load`).
+pub fn has_seen(
+    headers: &HeaderMap,
+    top_level: bool,
+    key: &[u8],
+    share: &str,
+    secure: bool,
+    now_secs: u64,
+) -> bool {
+    let lax = cookie_name(secure);
+    let nav = nav_cookie_name(secure);
+    cookies(headers).any(|(k, v)| {
+        (k == lax && valid_seen(v, key, "seen", share, now_secs))
+            || (top_level && k == nav && valid_seen(v, key, "seen-nav", share, now_secs))
+    })
 }
 
-fn ours(segment: &str) -> bool {
-    let name = segment.split('=').next().unwrap_or("").trim();
-    OUR_COOKIES.contains(&name)
+/// Whether a cookie pair is one of ours, read as bytes: a Cookie field
+/// that is not plain ASCII is filtered all the same, never passed on whole.
+fn ours(segment: &[u8]) -> bool {
+    let name = segment.split(|b| *b == b'=').next().unwrap_or_default();
+    OUR_COOKIES
+        .iter()
+        .any(|c| c.as_bytes() == name.trim_ascii())
 }
 
 /// Drops our cookies from a request before it goes to the laptop. Every
@@ -111,25 +195,21 @@ pub fn strip_request_cookies(headers: &mut HeaderMap) {
     let has_ours = headers
         .get_all(header::COOKIE)
         .iter()
-        .filter_map(|v| v.to_str().ok())
-        .any(|v| v.split(';').any(ours));
+        .any(|v| v.as_bytes().split(|b| *b == b';').any(ours));
     if !has_ours {
         return;
     }
     let values: Vec<HeaderValue> = headers.get_all(header::COOKIE).iter().cloned().collect();
     headers.remove(header::COOKIE);
     for value in values {
-        let Ok(text) = value.to_str() else {
-            headers.append(header::COOKIE, value);
-            continue;
-        };
-        let kept: Vec<&str> = text
-            .split(';')
-            .map(str::trim)
+        let kept: Vec<&[u8]> = value
+            .as_bytes()
+            .split(|b| *b == b';')
+            .map(<[u8]>::trim_ascii)
             .filter(|s| !s.is_empty() && !ours(s))
             .collect();
         if !kept.is_empty()
-            && let Ok(v) = HeaderValue::from_str(&kept.join("; "))
+            && let Ok(v) = HeaderValue::from_bytes(&kept.join(&b"; "[..]))
         {
             headers.append(header::COOKIE, v);
         }
@@ -192,19 +272,33 @@ pub fn form_target(body: &[u8]) -> String {
     safe_path(&to)
 }
 
-/// The Set-Cookie header for a browser that continued.
-pub fn seen_cookie(key: &[u8], share: &str, secure: bool, now_secs: u64) -> String {
-    format!(
-        "{}={}; Path=/; Max-Age={SEEN_SECONDS}; HttpOnly; SameSite=Lax{}",
-        cookie_name(secure),
-        seen_value(key, share, now_secs),
-        if secure { "; Secure" } else { "" },
-    )
+/// The Set-Cookie headers for a browser that continued: the Lax cookie,
+/// then the one for page loads from another site's forms.
+pub fn seen_cookies(key: &[u8], share: &str, secure: bool, now_secs: u64) -> [String; 2] {
+    [
+        format!(
+            "{}={}; {}",
+            cookie_name(secure),
+            kind_value(key, "seen", share, now_secs),
+            cookie_attributes(SEEN_SECONDS, false, secure),
+        ),
+        format!(
+            "{}={}; {}",
+            nav_cookie_name(secure),
+            kind_value(key, "seen-nav", share, now_secs),
+            cookie_attributes(SEEN_SECONDS, true, secure),
+        ),
+    ]
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Whether `h` would count as a top-level page load, sent as a POST.
+    fn top(h: &HeaderMap) -> bool {
+        crate::notice::top_level_page_load(h, &http::Method::POST, false)
+    }
 
     const KEY: &[u8] = b"test secret";
     const NOW: u64 = 1_800_000_000;
@@ -246,29 +340,102 @@ mod tests {
 
     #[test]
     fn a_signed_cookie_lets_the_same_share_through() {
-        let cookie = format!("a=1; whk-seen={}; b=2", seen_value(KEY, "calm-otter", NOW));
+        let cookie = format!(
+            "a=1; whk-seen={}; b=2",
+            kind_value(KEY, "seen", "calm-otter", NOW)
+        );
         let h = headers(&[("cookie", &cookie)]);
-        assert!(has_seen(&h, KEY, "calm-otter", false, NOW));
+        assert!(has_seen(&h, top(&h), KEY, "calm-otter", false, NOW));
         assert!(
-            !has_seen(&h, KEY, "other-name", false, NOW),
+            !has_seen(&h, top(&h), KEY, "other-name", false, NOW),
             "bound to the share"
         );
-        assert!(!has_seen(&h, b"another key", "calm-otter", false, NOW));
+        assert!(!has_seen(
+            &h,
+            top(&h),
+            b"another key",
+            "calm-otter",
+            false,
+            NOW
+        ));
         assert!(
-            !has_seen(&h, KEY, "calm-otter", true, NOW),
+            !has_seen(&h, top(&h), KEY, "calm-otter", true, NOW),
             "the HTTPS name differs"
         );
         assert!(
-            !has_seen(&h, KEY, "calm-otter", false, NOW + SEEN_SECONDS + 1),
+            !has_seen(
+                &h,
+                top(&h),
+                KEY,
+                "calm-otter",
+                false,
+                NOW + SEEN_SECONDS + 1
+            ),
             "lapses"
         );
+    }
+
+    #[test]
+    fn the_second_cookie_counts_only_for_top_level_page_loads() {
+        let [lax, nav] = seen_cookies(KEY, "calm-otter", true, NOW);
+        assert!(lax.ends_with("; HttpOnly; SameSite=Lax; Secure"), "{lax}");
+        assert!(nav.starts_with("__Host-whk-seen-nav="));
+        assert!(nav.ends_with("; HttpOnly; SameSite=None; Secure"), "{nav}");
+        let nav = nav.split(';').next().unwrap().to_string();
+        let load = |dest: &'static str| {
+            headers(&[
+                ("cookie", &nav),
+                ("sec-fetch-mode", "navigate"),
+                ("sec-fetch-dest", dest),
+            ])
+        };
+        let (document, iframe) = (load("document"), load("iframe"));
+        assert!(has_seen(
+            &document,
+            top(&document),
+            KEY,
+            "calm-otter",
+            true,
+            NOW
+        ));
+        assert!(!has_seen(
+            &iframe,
+            top(&iframe),
+            KEY,
+            "calm-otter",
+            true,
+            NOW
+        ));
+        assert!(!has_seen(
+            &headers(&[("cookie", &nav)]),
+            top(&headers(&[("cookie", &nav)])),
+            KEY,
+            "calm-otter",
+            true,
+            NOW
+        ));
+        let swapped = nav.replace("__Host-whk-seen-nav=", "__Host-whk-seen=");
+        let swapped = headers(&[
+            ("cookie", &swapped),
+            ("sec-fetch-mode", "navigate"),
+            ("sec-fetch-dest", "document"),
+        ]);
+        assert!(
+            !has_seen(&swapped, top(&swapped), KEY, "calm-otter", true, NOW),
+            "kept apart"
+        );
+        let [_, plain] = seen_cookies(KEY, "calm-otter", false, NOW);
+        assert!(plain.ends_with("; HttpOnly; SameSite=Lax"), "{plain}");
     }
 
     #[test]
     fn a_forged_cookie_does_not() {
         for forged in ["1", "9999999999.00", "9999999999.zz", "", "."] {
             let h = headers(&[("cookie", &format!("whk-seen={forged}"))]);
-            assert!(!has_seen(&h, KEY, "calm-otter", false, NOW), "{forged}");
+            assert!(
+                !has_seen(&h, top(&h), KEY, "calm-otter", false, NOW),
+                "{forged}"
+            );
         }
     }
 
@@ -388,15 +555,94 @@ mod tests {
 
     #[test]
     fn the_password_cookie_is_kept_from_the_laptop_too() {
-        let mut h = headers(&[("cookie", "a=1; __Host-whk-pass=x; whk-pass=y")]);
+        let mut h = headers(&[(
+            "cookie",
+            "a=1; __Host-whk-pass=x; whk-pass=y; __Host-whk-pass-nav=z; whk-pass-nav=w",
+        )]);
         strip_request_cookies(&mut h);
         assert_eq!(h.get(header::COOKIE).unwrap(), "a=1");
         let mut set = headers(&[
             ("set-cookie", "__Host-whk-pass=forged; Path=/; Secure"),
+            ("set-cookie", "__Host-whk-pass-nav=forged; Path=/; Secure"),
             ("set-cookie", "app=1"),
         ]);
         strip_response_cookies(&mut set, "a.sharehooks.cc");
         assert_eq!(set.get_all(header::SET_COOKIE).iter().count(), 1);
+    }
+
+    #[test]
+    fn our_cookies_go_even_from_a_field_that_is_not_ascii() {
+        for name in OUR_COOKIES {
+            let mut h = HeaderMap::new();
+            h.append(
+                header::COOKIE,
+                HeaderValue::from_bytes(format!("a=\u{e9}; {name}=x; b=2").as_bytes()).unwrap(),
+            );
+            strip_request_cookies(&mut h);
+            assert_eq!(
+                h.get(header::COOKIE).unwrap().as_bytes(),
+                "a=\u{e9}; b=2".as_bytes(),
+                "{name}"
+            );
+            let mut set = HeaderMap::new();
+            set.append(
+                header::SET_COOKIE,
+                HeaderValue::from_str(&format!("{name}=forged; Path=/")).unwrap(),
+            );
+            strip_response_cookies(&mut set, "a.sharehooks.cc");
+            assert!(set.get(header::SET_COOKIE).is_none(), "{name}");
+        }
+    }
+
+    #[test]
+    fn our_cookie_counts_beside_one_that_is_not_ascii() {
+        let [lax, _] = seen_cookies(KEY, "calm-otter", false, NOW);
+        let pair = lax.split(';').next().unwrap();
+        let mut h = HeaderMap::new();
+        h.append(
+            header::COOKIE,
+            HeaderValue::from_bytes(format!("a=\u{e9}; {pair}").as_bytes()).unwrap(),
+        );
+        assert!(has_seen(&h, false, KEY, "calm-otter", false, NOW));
+    }
+
+    #[test]
+    fn a_page_load_is_one_get_or_post_with_one_of_each_header() {
+        let load = |extra: &[(&'static str, &'static str)]| {
+            let mut h = HeaderMap::new();
+            h.append("sec-fetch-mode", HeaderValue::from_static("navigate"));
+            h.append("sec-fetch-dest", HeaderValue::from_static("document"));
+            for (k, v) in extra {
+                h.append(*k, HeaderValue::from_static(v));
+            }
+            h
+        };
+        assert!(top_level_page_load(&load(&[]), &Method::GET, false));
+        assert!(top_level_page_load(&load(&[]), &Method::POST, false));
+        for method in [Method::HEAD, Method::OPTIONS, Method::DELETE, Method::PUT] {
+            assert!(!top_level_page_load(&load(&[]), &method, false), "{method}");
+        }
+        assert!(
+            !top_level_page_load(&load(&[]), &Method::GET, true),
+            "an upgrade"
+        );
+        assert!(!top_level_page_load(
+            &load(&[("sec-fetch-dest", "iframe")]),
+            &Method::POST,
+            false
+        ));
+        assert!(!top_level_page_load(
+            &load(&[("sec-fetch-mode", "navigate")]),
+            &Method::POST,
+            false
+        ));
+        let mut odd = HeaderMap::new();
+        odd.append("sec-fetch-mode", HeaderValue::from_static("Navigate"));
+        odd.append("sec-fetch-dest", HeaderValue::from_static("document"));
+        assert!(
+            !top_level_page_load(&odd, &Method::POST, false),
+            "as browsers send it"
+        );
     }
 
     #[test]

@@ -162,8 +162,14 @@ fn no_answer_page(port: u16, report: &str) -> Response<Body> {
 /// What a visitor sees before a share's page when the notice applies (notice.rs): where they
 /// are going, on its own line, and one way on. Not framed by other sites,
 /// so the button cannot be clicked from under one.
-fn visitor_notice_page(host: &str, to: &str, report_url: &str) -> Response<Body> {
-    notice_page(host, to, report_url, crate::notice::CONTINUE_PATH)
+fn visitor_notice_page(host: &str, to: &str, report_url: &str, form_sent: bool) -> Response<Body> {
+    notice_page(
+        host,
+        to,
+        report_url,
+        crate::notice::CONTINUE_PATH,
+        form_sent,
+    )
 }
 
 /// The notice as visitors see it, for a sample address, at
@@ -175,23 +181,30 @@ pub fn notice_sample(preview_domain: &str, app_url: &str) -> Response<Body> {
         "{app_url}/report?url={}",
         form_urlencoded::byte_serialize(format!("https://{host}/").as_bytes()).collect::<String>()
     );
-    notice_page(&host, "/", &report, SAMPLE_PATH)
+    notice_page(&host, "/", &report, SAMPLE_PATH, false)
 }
 
 pub const SAMPLE_PATH: &str = "/__edge/notice";
 
-fn notice_page(host: &str, to: &str, report_url: &str, action: &str) -> Response<Body> {
+fn notice_page(
+    host: &str,
+    to: &str,
+    report_url: &str,
+    action: &str,
+    form_sent: bool,
+) -> Response<Body> {
     // The host only: it is what to check, and a path could say anything.
     let inner = format!(
         "<p class=\"address\">{host}</p>\
          <p>A preview is a site still being worked on. It's running on someone's computer right now and reaches you through webhooks.cc, which doesn't check what's on it.</p>\
          <p>Open it if you know who sent you the link. Don't type passwords, card numbers or other private details into it unless you trust the person who sent it.</p>\
-         <div class=\"actions\"><form method=\"post\" action=\"{action}\"><input type=\"hidden\" name=\"to\" value=\"{to}\"><button type=\"submit\">Open the preview</button></form></div>\
+         {form_sent}<div class=\"actions\"><form method=\"post\" action=\"{action}\"><input type=\"hidden\" name=\"to\" value=\"{to}\"><button type=\"submit\">Open the preview</button></form></div>\
          <p class=\"quiet\">Not expecting this? <a href=\"{report}\">Report this preview</a>.</p>",
         host = escape(host),
         action = escape(action),
         to = escape(to),
         report = escape(report_url),
+        form_sent = if form_sent { FORM_NOT_PASSED_ON } else { "" },
     );
     Response::builder()
         .status(StatusCode::OK)
@@ -215,15 +228,25 @@ fn password_page_page(
     to: &str,
     report_url: &str,
     error: Option<&str>,
+    form_sent: bool,
 ) -> Response<Body> {
     let error = error
         .map(|e| format!("<p class=\"error\" role=\"alert\">{}</p>", escape(e)))
         .unwrap_or_default();
+    // Sent back with the password, so a wrong one still says it.
+    let (form_sent, form_field) = if form_sent {
+        (
+            FORM_NOT_PASSED_ON,
+            "<input type=\"hidden\" name=\"form\" value=\"1\">",
+        )
+    } else {
+        ("", "")
+    };
     let inner = format!(
         "<p class=\"address\">{host}</p>\
          <p>The person who shared it set a password. If you don't have it, ask them for it.</p>\
-         {error}\
-         <div class=\"actions\"><form method=\"post\" action=\"{action}\"><input type=\"hidden\" name=\"to\" value=\"{to}\"><label for=\"password\">Password</label><input id=\"password\" name=\"password\" type=\"password\" autocomplete=\"current-password\" required autofocus><button type=\"submit\">Open the preview</button></form></div>",
+         {form_sent}{error}\
+         <div class=\"actions\"><form method=\"post\" action=\"{action}\"><input type=\"hidden\" name=\"to\" value=\"{to}\">{form_field}<label for=\"password\">Password</label><input id=\"password\" name=\"password\" type=\"password\" autocomplete=\"current-password\" required autofocus><button type=\"submit\">Open the preview</button></form></div>",
         host = escape(host),
         action = crate::gate::UNLOCK_PATH,
         to = escape(to),
@@ -257,14 +280,15 @@ fn locked_page() -> Response<Body> {
 }
 
 /// Back to the page after Continue, with the cookie that lets it through.
-fn continue_to_page(to: &str, cookie: &str) -> Response<Body> {
-    Response::builder()
+fn continue_to_page(to: &str, cookies: &[String]) -> Response<Body> {
+    let mut response = Response::builder()
         .status(StatusCode::SEE_OTHER)
         .header(header::LOCATION, to)
-        .header(header::SET_COOKIE, cookie)
-        .header(header::CACHE_CONTROL, "no-store")
-        .body(full(""))
-        .unwrap()
+        .header(header::CACHE_CONTROL, "no-store");
+    for cookie in cookies {
+        response = response.header(header::SET_COOKIE, cookie);
+    }
+    response.body(full("")).unwrap()
 }
 
 /// In place of a video, a download or another file that is not part of a
@@ -387,8 +411,19 @@ pub fn no_answer(port: u16, report: &str) -> Response<Body> {
 }
 
 pub fn visitor_notice(host: &str, to: &str, report_url: &str) -> Response<Body> {
-    own_page(visitor_notice_page(host, to, report_url), "notice")
+    own_page(visitor_notice_page(host, to, report_url, false), "notice")
 }
+
+/// The notice in place of a form sent to the preview by a browser that has
+/// not seen it: as with the password (`password_page_for_form`), the form
+/// is not carried over, and Continue goes to the preview's start.
+pub fn visitor_notice_for_form(host: &str, report_url: &str) -> Response<Body> {
+    own_page(visitor_notice_page(host, "/", report_url, true), "notice")
+}
+
+/// What a page standing in for a form says (gate.rs): the form was not
+/// passed on, and how to send it again.
+const FORM_NOT_PASSED_ON: &str = "<p>You got here by sending a form, which can't be passed on from this page. Once you're in, send it again: for a sign-in, start the sign-in again.</p>";
 
 pub fn password_page(
     status: StatusCode,
@@ -396,9 +431,22 @@ pub fn password_page(
     to: &str,
     report_url: &str,
     error: Option<&str>,
+    form_sent: bool,
 ) -> Response<Body> {
     own_page(
-        password_page_page(status, host, to, report_url, error),
+        password_page_page(status, host, to, report_url, error, form_sent),
+        "password",
+    )
+}
+
+/// The password page in place of a form sent to the preview (a POST, say)
+/// by a browser that has not typed the password. The form is not carried
+/// over (gate.rs), so the page says to send it again and goes to the
+/// preview's start after the password, never to the form's address, which
+/// a GET would only reach as an error.
+pub fn password_page_for_form(host: &str, report_url: &str) -> Response<Body> {
+    own_page(
+        password_page_page(StatusCode::OK, host, "/", report_url, None, true),
         "password",
     )
 }
@@ -407,8 +455,8 @@ pub fn locked() -> Response<Body> {
     own_page(locked_page(), "password")
 }
 
-pub fn continue_to(to: &str, cookie: &str) -> Response<Body> {
-    own_page(continue_to_page(to, cookie), "let in")
+pub fn continue_to(to: &str, cookies: &[String]) -> Response<Body> {
+    own_page(continue_to_page(to, cookies), "let in")
 }
 
 pub fn not_served(refusal: &crate::content::Refusal, report: &str) -> Response<Body> {

@@ -1299,12 +1299,15 @@ pub(crate) async fn front_door(
     }
     let upgrading = wants_upgrade(req.headers());
     let page_visit = notice::is_page_visit(req.headers(), upgrading);
+    // What the SameSite=None cookies count for (gate.rs).
+    let top_level = notice::top_level_page_load(req.headers(), req.method(), upgrading);
     let secret = state.config.edge_secret.as_bytes();
     // A password (gate.rs): nothing behind the door without the cookie.
     let gated = door.gate();
     if let Some(version) = &gated
         && !gate::has_pass(
             req.headers(),
+            top_level,
             secret,
             &door.name,
             version,
@@ -1312,10 +1315,21 @@ pub(crate) async fn front_door(
             unix_now(),
         )
     {
-        return Admission::Answered(if page_visit {
-            pages::password_page(StatusCode::OK, visit.host, visit.path, visit.report, None)
-        } else {
+        // A form sent here (a POST, say) is never carried over the
+        // password (gate.rs): the page asks for it again instead.
+        return Admission::Answered(if !page_visit {
             pages::locked()
+        } else if matches!(*req.method(), Method::GET | Method::HEAD) {
+            pages::password_page(
+                StatusCode::OK,
+                visit.host,
+                visit.path,
+                visit.report,
+                None,
+                false,
+            )
+        } else {
+            pages::password_page_for_form(visit.host, visit.report)
         });
     }
     // The account used its plan's data for the month (meter.rs). After the
@@ -1327,13 +1341,19 @@ pub(crate) async fn front_door(
         && page_visit
         && !notice::has_seen(
             req.headers(),
+            top_level,
             secret,
             &door.notice_key(),
             state.config.secure(),
             unix_now(),
         )
     {
-        return Admission::Answered(pages::visitor_notice(visit.host, visit.path, visit.report));
+        // As with the password: a form sent here is not carried over.
+        return Admission::Answered(if matches!(*req.method(), Method::GET | Method::HEAD) {
+            pages::visitor_notice(visit.host, visit.path, visit.report)
+        } else {
+            pages::visitor_notice_for_form(visit.host, visit.report)
+        });
     }
     // Counted against the visitor and the account until the response or
     // WebSocket ends: the connection task and the upgrade's copy each hold
@@ -1487,45 +1507,52 @@ async fn unlock(
         return redirect("/");
     }
     // The report link names the page being opened, not this form's address.
-    let again = |status, to: &str, error| {
+    let again = |status, to: &str, error, form_sent| {
         let report = report_url(&state.config.app_url, &format!("{public_origin}{to}"));
-        pages::password_page(status, host, to, &report, error)
+        pages::password_page(status, host, to, &report, error, form_sent)
     };
     if req.method() != Method::POST || !notice::from_notice_page(req.headers(), public_origin) {
-        return again(StatusCode::OK, "/", None);
+        return again(StatusCode::OK, "/", None, false);
     }
     if !door.limits.try_password(visitor, Instant::now()) {
         return again(
             StatusCode::TOO_MANY_REQUESTS,
             "/",
             Some("Too many tries. Wait a few minutes, then try again."),
+            false,
         );
     }
     let Ok(body) = Limited::new(req.into_body(), 4096).collect().await else {
-        return again(StatusCode::OK, "/", None);
+        return again(StatusCode::OK, "/", None, false);
     };
-    let (password, to) = gate::form(&body.to_bytes());
+    let gate::Form {
+        password,
+        to,
+        form_sent,
+    } = gate::form(&body.to_bytes());
     match state.web.unlock(door, &password).await {
         Some(Some(version)) => {
             door.set_gate(Some(version.clone()));
-            let cookie = gate::pass_cookie(
+            let cookies = gate::pass_cookies(
                 state.config.edge_secret.as_bytes(),
                 &door.name,
                 &version,
                 state.config.secure(),
                 unix_now(),
             );
-            pages::continue_to(&to, &cookie)
+            pages::continue_to(&to, &cookies)
         }
         Some(None) => again(
             StatusCode::FORBIDDEN,
             &to,
             Some("That password isn't right."),
+            form_sent,
         ),
         None => again(
             StatusCode::SERVICE_UNAVAILABLE,
             &to,
             Some("The password couldn't be checked just now. Try again in a moment."),
+            form_sent,
         ),
     }
 }
@@ -1622,13 +1649,13 @@ async fn continue_visit(
         .map(|c| c.to_bytes())
         .unwrap_or_default();
     let to = notice::form_target(&body);
-    let cookie = notice::seen_cookie(
+    let cookies = notice::seen_cookies(
         state.config.edge_secret.as_bytes(),
         &door.notice_key(),
         state.config.secure(),
         unix_now(),
     );
-    pages::continue_to(&to, &cookie)
+    pages::continue_to(&to, &cookies)
 }
 
 /// The host a cookie's Domain is compared with: the preview's, no port.
@@ -1817,7 +1844,12 @@ mod tests {
 
     /// An edge on a free port, as `run` serves it, with no web app behind it.
     async fn edge() -> (String, State) {
-        let config = Config::testing("http://127.0.0.1:9");
+        edge_asking("http://127.0.0.1:9").await
+    }
+
+    /// An edge asking the web app at `web_url`.
+    async fn edge_asking(web_url: &str) -> (String, State) {
+        let config = Config::testing(web_url);
         let held = held::Held::new(config.held_up_max);
         let state = State {
             access: access_log::AccessLog::default(),
@@ -1978,6 +2010,19 @@ mod tests {
     /// A share named `acme` whose laptop answers every request with `raw`
     /// (a whole HTTP/1.1 response), then closes.
     async fn share_answering(state: &State, raw: Vec<u8>) {
+        share_answering_behind(state, raw, None, false).await;
+    }
+
+    /// The same, behind a password version `gate` and the visitor notice.
+    /// What the laptop was sent, head and body, lands in the list returned.
+    async fn share_answering_behind(
+        state: &State,
+        raw: Vec<u8>,
+        gate: Option<String>,
+        notice: bool,
+    ) -> Arc<std::sync::Mutex<Vec<String>>> {
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let record = seen.clone();
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let (edge_io, cli_io) = tokio::io::duplex(1 << 20);
         let (opener, inbound, task) = mux::spawn(edge_io, yamux::Mode::Client);
@@ -1990,19 +2035,39 @@ mod tests {
         tokio::spawn(async move {
             while let Some(mut stream) = streams.recv().await {
                 let raw = raw.clone();
+                let record = record.clone();
                 tokio::spawn(async move {
                     let mut buf = vec![0u8; 8192];
                     let mut got = Vec::new();
+                    // The head, then as much body as it says it has.
+                    let mut wanted = None;
                     loop {
+                        if let Some(end) = wanted
+                            && got.len() >= end
+                        {
+                            break;
+                        }
                         let n = stream.read(&mut buf).await.unwrap_or(0);
                         if n == 0 {
                             break;
                         }
                         got.extend_from_slice(&buf[..n]);
-                        if got.windows(4).any(|w| w == b"\r\n\r\n") {
-                            break;
+                        if wanted.is_none()
+                            && let Some(at) = got.windows(4).position(|w| w == b"\r\n\r\n")
+                        {
+                            let head = String::from_utf8_lossy(&got[..at]).to_ascii_lowercase();
+                            let length = head
+                                .lines()
+                                .find_map(|l| l.strip_prefix("content-length:"))
+                                .and_then(|v| v.trim().parse::<usize>().ok())
+                                .unwrap_or(0);
+                            wanted = Some(at + 4 + length);
                         }
                     }
+                    record
+                        .lock()
+                        .unwrap()
+                        .push(String::from_utf8_lossy(&got).into_owned());
                     let _ = stream.write_all(&raw).await;
                     let _ = stream.shutdown().await;
                 });
@@ -2020,8 +2085,8 @@ mod tests {
                 name: "acme".into(),
                 port: 3000,
                 endpoint_id: None,
-                notice: false,
-                gate: None,
+                notice,
+                gate,
                 run: "run-1".into(),
             },
             opener,
@@ -2030,6 +2095,7 @@ mod tests {
         ));
         std::mem::forget(text);
         state.registry.insert(session);
+        seen
     }
 
     /// A page load of `acme` against a laptop answering `head` and `body`.
@@ -2056,6 +2122,261 @@ mod tests {
     }
 
     const PAGE: &str = "<html><head><title>Acme</title></head><body>hi</body></html>";
+
+    /// A request to `acme`'s `/cb` with fetch metadata `mode` and `dest`.
+    async fn send(
+        base: &str,
+        method: reqwest::Method,
+        mode: &str,
+        dest: &str,
+        cookie: Option<&str>,
+    ) -> (u16, String) {
+        let mut req = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap()
+            .request(method, format!("{base}/cb"))
+            .header("host", "acme.sharehooks.localhost:4000")
+            .header("sec-fetch-mode", mode)
+            .header("sec-fetch-dest", dest)
+            .header("sec-fetch-site", "cross-site")
+            .header("origin", "https://idp.example")
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body("code=1");
+        if let Some(cookie) = cookie {
+            req = req.header("cookie", format!("app=1; {cookie}"));
+        }
+        let r = req.send().await.unwrap();
+        let status = r.status().as_u16();
+        (status, r.text().await.unwrap_or_default())
+    }
+
+    fn pair(set_cookie: &str) -> &str {
+        set_cookie.split(';').next().unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_form_from_another_site_reaches_a_visitor_who_typed_the_password() {
+        let (base, state) = edge().await;
+        let raw = format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\nconnection: close\r\n\r\n{PAGE}"
+        );
+        let seen = share_answering_behind(&state, raw.into_bytes(), Some("v1".into()), false).await;
+        let key = state.config.edge_secret.as_bytes();
+        let [pass, nav] = gate::pass_cookies(key, "acme", "v1", false, unix_now());
+        let (pass, nav) = (pair(&pass), pair(&nav));
+        let post = reqwest::Method::POST;
+
+        // Without either cookie: the password page, saying the form was not
+        // passed on, and going to the start after the password.
+        let (status, page) = send(&base, post.clone(), "navigate", "document", None).await;
+        assert_eq!(status, 200);
+        assert!(page.contains("You got here by sending a form"), "{page}");
+        assert!(page.contains(r#"name="to" value="/""#), "{page}");
+        // A page load asks for the password and comes back to its address.
+        let (_, page) = send(&base, reqwest::Method::GET, "navigate", "document", None).await;
+        assert!(!page.contains("You got here by sending a form"));
+        assert!(page.contains(r#"name="to" value="/cb""#), "{page}");
+
+        // The second cookie opens a top-level page load from another site,
+        // which reaches the laptop as it was sent, less our cookies.
+        assert!(seen.lock().unwrap().is_empty(), "nothing got through yet");
+        let (status, page) = send(&base, post.clone(), "navigate", "document", Some(nav)).await;
+        assert_eq!(status, 200);
+        assert!(page.contains("<title>Acme</title>"), "{page}");
+        let sent = seen.lock().unwrap().pop().unwrap();
+        assert!(sent.starts_with("POST /cb HTTP/1.1\r\n"), "{sent}");
+        assert!(sent.ends_with("\r\n\r\ncode=1"), "{sent}");
+        let sent = sent.to_ascii_lowercase();
+        assert!(
+            sent.contains("\r\norigin: https://idp.example\r\n"),
+            "{sent}"
+        );
+        assert!(sent.contains("\r\ncookie: app=1\r\n"), "{sent}");
+        assert!(!sent.contains("whk-pass"), "{sent}");
+        // Not a WebSocket, nor another method.
+        for method in [reqwest::Method::PUT, reqwest::Method::DELETE] {
+            let (status, page) = send(&base, method, "navigate", "document", Some(nav)).await;
+            assert!(
+                page.contains("This preview needs a password"),
+                "{status} {page}"
+            );
+        }
+        // Not a frame, a fetch, or a browser without fetch metadata.
+        let (_, page) = send(&base, post.clone(), "navigate", "iframe", Some(nav)).await;
+        assert!(page.contains("This preview needs a password"), "{page}");
+        let (status, _) = send(&base, post.clone(), "cors", "empty", Some(nav)).await;
+        assert_eq!(status, 401);
+        // A browser without fetch metadata gets only what the pass opens:
+        // the password page, as for any form it sends.
+        let r = reqwest::Client::new()
+            .post(format!("{base}/cb"))
+            .header("host", "acme.sharehooks.localhost:4000")
+            .header("accept", "text/html")
+            .header("cookie", nav)
+            .body("code=1")
+            .send()
+            .await
+            .unwrap();
+        let page = r.text().await.unwrap();
+        assert!(page.contains("You got here by sending a form"), "{page}");
+        // The pass still opens everything.
+        let (status, page) = send(&base, post, "cors", "empty", Some(pass)).await;
+        assert_eq!(status, 200);
+        assert!(page.contains("<title>Acme</title>"), "{page}");
+    }
+
+    #[tokio::test]
+    async fn a_form_from_another_site_reaches_a_visitor_who_saw_the_notice() {
+        let (base, state) = edge().await;
+        let raw = format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\nconnection: close\r\n\r\n{PAGE}"
+        );
+        share_answering_behind(&state, raw.into_bytes(), None, true).await;
+        let key = state.config.edge_secret.as_bytes();
+        let [_, nav] = notice::seen_cookies(key, "u1|acme|run-1", false, unix_now());
+        let post = reqwest::Method::POST;
+
+        let (status, page) = send(&base, post.clone(), "navigate", "document", None).await;
+        assert_eq!(status, 200);
+        assert!(page.contains("You got here by sending a form"), "{page}");
+        assert!(page.contains(r#"name="to" value="/""#), "{page}");
+
+        let (_, page) = send(
+            &base,
+            post.clone(),
+            "navigate",
+            "document",
+            Some(pair(&nav)),
+        )
+        .await;
+        assert!(page.contains("<title>Acme</title>"), "{page}");
+        let (_, page) = send(&base, post, "navigate", "iframe", Some(pair(&nav))).await;
+        assert!(page.contains("about to open a preview"), "{page}");
+
+        // Continue sets both cookies, the second SameSite=None only over
+        // HTTPS: in development both are Lax.
+        let r = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap()
+            .post(format!("{base}{}", notice::CONTINUE_PATH))
+            .header("host", "acme.sharehooks.localhost:4000")
+            .header("origin", "http://acme.sharehooks.localhost:4000")
+            .header("sec-fetch-site", "same-origin")
+            .header("sec-fetch-mode", "navigate")
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body("to=%2Fcb")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 303);
+        assert_eq!(r.headers()["location"], "/cb");
+        let set: Vec<&str> = r
+            .headers()
+            .get_all("set-cookie")
+            .iter()
+            .map(|v| v.to_str().unwrap())
+            .collect();
+        assert_eq!(set.len(), 2, "{set:?}");
+        assert!(set[0].starts_with("whk-seen=") && set[0].ends_with("SameSite=Lax"));
+        assert!(set[1].starts_with("whk-seen-nav=") && set[1].ends_with("SameSite=Lax"));
+    }
+
+    /// A web app answering every request with `json`, as `/api/edge/unlock`
+    /// does for a wrong password.
+    async fn web_answering(json: &'static str) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    let mut got = Vec::new();
+                    let mut buf = [0u8; 4096];
+                    loop {
+                        let n = stream.read(&mut buf).await.unwrap_or(0);
+                        got.extend_from_slice(&buf[..n]);
+                        let Some(at) = got.windows(4).position(|w| w == b"\r\n\r\n") else {
+                            if n == 0 {
+                                return;
+                            }
+                            continue;
+                        };
+                        let head = String::from_utf8_lossy(&got[..at]).to_ascii_lowercase();
+                        let length = head
+                            .lines()
+                            .find_map(|l| l.strip_prefix("content-length:"))
+                            .and_then(|v| v.trim().parse::<usize>().ok())
+                            .unwrap_or(0);
+                        if got.len() >= at + 4 + length || n == 0 {
+                            break;
+                        }
+                    }
+                    let answer = format!(
+                        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{json}",
+                        json.len()
+                    );
+                    let _ = stream.write_all(answer.as_bytes()).await;
+                    let _ = stream.shutdown().await;
+                });
+            }
+        });
+        format!("http://{address}")
+    }
+
+    #[tokio::test]
+    async fn a_wrong_password_still_says_the_form_was_not_passed_on() {
+        let web = web_answering(r#"{"ok":false}"#).await;
+        let (base, state) = edge_asking(&web).await;
+        share_answering_behind(&state, Vec::new(), Some("v1".into()), false).await;
+        let (_, page) = send(&base, reqwest::Method::POST, "navigate", "document", None).await;
+        assert!(page.contains(r#"name="form" value="1""#), "{page}");
+        let r = reqwest::Client::new()
+            .post(format!("{base}{}", gate::UNLOCK_PATH))
+            .header("host", "acme.sharehooks.localhost:4000")
+            .header("origin", "http://acme.sharehooks.localhost:4000")
+            .header("sec-fetch-site", "same-origin")
+            .header("sec-fetch-mode", "navigate")
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body("password=x&to=%2F&form=1")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 403);
+        let page = r.text().await.unwrap();
+        assert!(page.contains("That password isn't right."), "{page}");
+        assert!(page.contains("You got here by sending a form"), "{page}");
+        assert!(page.contains(r#"name="form" value="1""#), "{page}");
+    }
+
+    #[tokio::test]
+    async fn a_form_from_another_site_needs_both_cookies_where_both_apply() {
+        let (base, state) = edge().await;
+        let raw = format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\nconnection: close\r\n\r\n{PAGE}"
+        );
+        share_answering_behind(&state, raw.into_bytes(), Some("v1".into()), true).await;
+        let key = state.config.edge_secret.as_bytes();
+        let [_, pass_nav] = gate::pass_cookies(key, "acme", "v1", false, unix_now());
+        let [_, seen_nav] = notice::seen_cookies(key, "u1|acme|run-1", false, unix_now());
+        let post = reqwest::Method::POST;
+
+        let only_pass = pair(&pass_nav).to_string();
+        let (_, page) = send(
+            &base,
+            post.clone(),
+            "navigate",
+            "document",
+            Some(&only_pass),
+        )
+        .await;
+        assert!(page.contains("about to open a preview"), "{page}");
+        assert!(page.contains("You got here by sending a form"), "{page}");
+        let both = format!("{}; {}", pair(&pass_nav), pair(&seen_nav));
+        let (_, page) = send(&base, post, "navigate", "document", Some(&both)).await;
+        assert!(page.contains("<title>Acme</title>"), "{page}");
+    }
 
     fn badged(body: &[u8]) -> bool {
         String::from_utf8_lossy(body).contains("/__whk/badge.js")
