@@ -1,0 +1,7 @@
+{
+  "title": "Razorpay and Paddle test cards",
+  "items": [
+    "The Razorpay provider page lists the test cards for successful and failed payments, the test UPI IDs, the cards for subscriptions and EMI, which webhook URLs Razorpay refuses and how to replay events",
+    "The Paddle provider page lists the sandbox test cards, the webhook simulator's scenarios and the retry schedule in sandbox and live accounts"
+  ]
+}
