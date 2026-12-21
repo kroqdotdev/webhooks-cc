@@ -1679,7 +1679,7 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
       {
         question: "What is the Paddle webhook retry schedule?",
         answer:
-          "Paddle expects a 200 within five seconds and retries anything else with exponential backoff. A sandbox account makes 3 attempts in total within about two minutes, 20 seconds and then 43 seconds apart. A live account makes up to 60 attempts over about two days, around 10 in the first hour and around 45 in the first day, waiting 60 × n^1.1 seconds after the nth attempt. When the attempts run out the notification is marked failed, and the replay a notification operation of the Paddle API sends it again.",
+          "Paddle expects a 200 within five seconds and retries anything else with exponential backoff. A sandbox account makes 3 attempts in total within about two minutes, 20 seconds and then 43 seconds apart. A live account makes up to 60 attempts over about two days, around 10 in the first hour and around 45 in the first day, waiting 60 × n^1.1 seconds after the nth attempt. When the attempts run out the notification is marked failed, and you can send it again with the Paddle API's replay operation.",
       },
       {
         question: "Why does my handler get the same Paddle event twice, or out of order?",
@@ -2853,8 +2853,7 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
         ["Diners, credit (Indian payments)", "3608 280009 1007"],
         ["Amex, credit (Indian payments)", "3402 560004 01007"],
         ["Visa (international payments)", "4012 8888 8888 1881"],
-        ["Mastercard (international payments)", "5555 5555 5555 4444"],
-        ["Mastercard (international payments)", "5104 0600 0000 0008"],
+        ["Mastercard (international payments)", "5555 5555 5555 4444, 5104 0600 0000 0008"],
         ["Mastercard (international payments, may ask for an address)", "5105 1051 0510 5100"],
       ],
       source: {
@@ -2932,8 +2931,8 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
           ["refund.failed", "Razorpay could not process a refund"],
         ],
         source: {
-          label: "Razorpay webhooks documentation",
-          href: "https://razorpay.com/docs/webhooks",
+          label: "Razorpay's list of all webhook events",
+          href: "https://razorpay.com/docs/webhooks/all",
         },
       },
     ],
@@ -2956,7 +2955,7 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
       {
         question: "Which webhook URLs does Razorpay refuse?",
         answer:
-          "A webhook URL has to be public and use port 80 or 443. Saving a localhost URL fails with the error private ip found for host, and a URL with razorpay as its domain cannot be added. Razorpay's docs also list domains that are blacklisted for security reasons, among them webhook.site, requestbin.com, hookbin.com, beeceptor.com, mockbin.org, ngrok.io and loca.lt, beside local names such as localhost, .local and .internal. A webhooks.cc capture URL is on go.webhooks.cc, which is not on that list, and whk tunnel forwards what the endpoint captures to localhost, so Razorpay only ever calls the capture URL.",
+          "A webhook URL has to be public and use port 80 or 443. Saving a localhost URL fails with the error private ip found for host, and a URL with razorpay as its domain cannot be added. Razorpay's docs also list domains that are blacklisted for security reasons, among them webhook.site, requestbin.com, hookbin.com, beeceptor.com, mockbin.org, ngrok.io and loca.lt, as well as local names such as localhost, .local and .internal. A webhooks.cc capture URL is on go.webhooks.cc, which was not on that list in December 2026, and whk tunnel forwards what the endpoint captures to localhost, so Razorpay only ever calls the capture URL.",
       },
       {
         question: "How do I verify the X-Razorpay-Signature header?",
@@ -2971,7 +2970,7 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
       {
         question: "Can I replay a Razorpay webhook event?",
         answer:
-          "Yes, from the Dashboard under Developers, Webhooks, Replay events, which Razorpay's docs list for India. It sends again the events your server never acknowledged with a 2xx, either all of them in a date range or those of up to 500 payment, order, invoice, subscription, refund or QR code IDs. Events can be up to 7 days old, and you can start 5 replays in 24 hours. A replayed event is signed with your current webhook secret and keeps its x-razorpay-event-id, so a handler that stores the ids it has processed skips the repeats.",
+          "Yes, from the Dashboard under Developers, Webhooks, Replay events, which Razorpay's docs list for India. It sends again the events your server never acknowledged with a 2xx, either all of them in a date range or those of up to 500 payment, order, invoice, subscription, refund or QR code IDs. Events can be up to 7 days old, and you can start 5 replays in 24 hours; for older events, or where your Dashboard has no Replay events, ask Razorpay support. A replayed event is signed with your current webhook secret, where an automatic retry of an older event keeps the old one, and it keeps its x-razorpay-event-id, so a handler that stores the ids it has processed skips the repeats.",
       },
     ],
   },
