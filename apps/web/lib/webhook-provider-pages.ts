@@ -59,7 +59,7 @@ const PROVIDER_EDITORIAL: Record<TemplateProvider, ProviderEditorial> = {
       "Paddle sends webhooks for transactions, subscriptions, customers, and adjustments in Paddle Billing.",
     configHint: "Paddle → Events → Notifications → New destination",
     category: "Payments & billing",
-    updated: "2026-12-12",
+    updated: "2026-12-21",
   },
   linear: {
     blurb: "Linear sends webhooks for issue, comment, project, and cycle changes in a workspace.",
@@ -145,7 +145,7 @@ const PROVIDER_EDITORIAL: Record<TemplateProvider, ProviderEditorial> = {
       "Razorpay sends webhooks for payments, orders, settlements, refunds, and subscription events.",
     configHint: "Razorpay Dashboard → Account & Settings → Webhooks",
     category: "Payments & billing",
-    updated: "2026-10-26",
+    updated: "2026-12-21",
   },
   cal: {
     blurb:
@@ -1554,30 +1554,143 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
     },
   },
   paddle: {
-    title: "Paddle Webhooks: paddle-signature & p_signature Guide",
+    title: "Paddle Webhooks: Test Cards, Simulator & paddle-signature",
+    h1: "Paddle webhooks: test cards, simulator, retries and paddle-signature",
     description:
-      "Verify Paddle Billing paddle-signature (ts;h1 HMAC-SHA256) and Paddle Classic p_signature (RSA-SHA1), inspect subscription events, and test locally.",
+      "Paddle sandbox test card numbers, the webhook simulator and its scenarios, the retry schedule in sandbox and live, and the paddle-signature check.",
     reference: {
-      heading: "Paddle Billing events and Classic signature headers",
+      heading: "Paddle sandbox test cards",
       intro:
-        "Paddle Billing sends JSON webhooks signed with paddle-signature. Legacy Paddle Classic sends URL-encoded form POSTs with a p_signature field inside the body.",
-      columns: ["Event or field", "Description"],
-      codeColumn: 0,
+        "These work at a checkout opened with a Paddle sandbox account. Enter any cardholder name and a valid expiry date in the future. A sandbox account rejects real card numbers, and test cards do not work in a live account.",
+      columns: ["Card type", "Card number"],
+      codeColumn: 1,
       rows: [
-        ["paddle-signature", "Paddle Billing header: ts=<unix_timestamp>;h1=<hmac_sha256_hex>"],
-        ["p_signature", "Paddle Classic form field: base64 RSA-SHA1 over PHP-serialized fields"],
-        ["transaction.completed", "Paddle Billing transaction payment succeeded"],
-        ["transaction.payment_failed", "Paddle Billing payment attempt failed"],
-        ["subscription.created", "New subscription started in Paddle Billing"],
-        ["subscription.updated", "Subscription plan, quantity, or billing cycle changed"],
-        ["subscription.canceled", "Subscription canceled by customer or billing failure"],
+        ["Valid Visa debit card", "4000 0566 5566 5556"],
+        ["Valid card without 3DS", "4242 4242 4242 4242"],
+        ["Valid card with 3DS", "4000 0038 0000 0446"],
+        ["Declined card", "4000 0000 0000 0002"],
+        ["Initial success, subsequent decline", "4000 0027 6000 3184"],
       ],
       source: {
-        label: "Paddle webhooks documentation",
-        href: "https://developer.paddle.com/webhooks/overview",
+        label: "Paddle sandbox docs",
+        href: "https://developer.paddle.com/sdks/sandbox/",
       },
+      alsoSources: [
+        {
+          label: "Paddle: credit or debit cards",
+          href: "https://developer.paddle.com/concepts/payment-methods/card/",
+        },
+      ],
     },
+    moreReferences: [
+      {
+        heading: "Paddle webhook retries in sandbox and live",
+        intro:
+          "Paddle asks your server for a 200 within five seconds. Any other status code, or no answer in that time, counts as a failed attempt, and Paddle tries again on an exponential backoff schedule that differs between the two kinds of account. Times are approximate.",
+        columns: ["Account", "Delivery attempts"],
+        rows: [
+          [
+            "Sandbox",
+            "3 attempts in total, all within about two minutes: the second 20 seconds after the first, the third 43 seconds after the second",
+          ],
+          [
+            "Live",
+            "Up to 60 attempts in total over about two days, around 10 of them in the first hour and around 45 in the first day",
+          ],
+          [
+            "Live, wait before the next attempt",
+            "60 × n^1.1 seconds, where n is the number of attempts made so far: 1 minute, then 2 minutes 9 seconds, then 3 minutes 21 seconds",
+          ],
+          [
+            "After the last attempt",
+            "The notification's status becomes failed; it is not retried again, and you can replay it through the Paddle API",
+          ],
+        ],
+        source: {
+          label: "Paddle: handle webhook delivery",
+          href: "https://developer.paddle.com/webhooks/about/respond-to-webhooks/",
+        },
+      },
+      {
+        heading: "Paddle webhook simulator scenarios",
+        intro:
+          "The webhook simulator sends test webhooks to a notification destination without a transaction taking place, in sandbox and in live accounts. A single event simulation sends one event, whose payload you can customize after running it. A scenario sends the events of a subscription flow in order, and its options pick the flow, such as a renewal whose payment fails.",
+        columns: ["Scenario", "What it sends"],
+        codeColumn: 0,
+        rows: [
+          [
+            "subscription_creation",
+            "Subscription created from a checkout: 12 events, from transaction.created through customer.created, address.created, transaction.paid, subscription.created and subscription.activated to transaction.completed",
+          ],
+          [
+            "subscription_renewal",
+            "Subscription renewed successfully: subscription.updated, then transaction.created, transaction.billed, transaction.paid and transaction.completed, with transaction.updated between them",
+          ],
+          [
+            "subscription_pause",
+            "Subscription paused by customer: subscription.updated and subscription.paused",
+          ],
+          [
+            "subscription_resume",
+            "Subscription resumed after being paused: subscription.updated and subscription.resumed, then the transaction events of a renewal",
+          ],
+          [
+            "subscription_cancellation",
+            "Subscription canceled by customer: subscription.updated and subscription.canceled",
+          ],
+        ],
+        source: {
+          label: "Paddle: simulate webhooks",
+          href: "https://developer.paddle.com/webhooks/simulator/test-webhooks/",
+        },
+      },
+      {
+        heading: "Paddle Billing events and Classic signature headers",
+        intro:
+          "Paddle Billing sends JSON webhooks signed with paddle-signature. Legacy Paddle Classic sends URL-encoded form POSTs with a p_signature field inside the body.",
+        columns: ["Event or field", "Description"],
+        codeColumn: 0,
+        rows: [
+          ["paddle-signature", "Paddle Billing header: ts=<unix_timestamp>;h1=<hmac_sha256_hex>"],
+          ["p_signature", "Paddle Classic form field: base64 RSA-SHA1 over PHP-serialized fields"],
+          ["transaction.completed", "Paddle Billing transaction payment succeeded"],
+          ["transaction.payment_failed", "Paddle Billing payment attempt failed"],
+          ["subscription.created", "New subscription started in Paddle Billing"],
+          ["subscription.updated", "Subscription plan, quantity, or billing cycle changed"],
+          ["subscription.canceled", "Subscription canceled by customer or billing failure"],
+        ],
+        source: {
+          label: "Paddle webhooks documentation",
+          href: "https://developer.paddle.com/webhooks/",
+        },
+      },
+    ],
     faq: [
+      {
+        question: "Which test cards does Paddle accept?",
+        answer:
+          "A Paddle sandbox checkout takes 4242 4242 4242 4242 (valid, without 3DS), 4000 0038 0000 0446 (valid, with 3DS) and 4000 0566 5566 5556 (valid Visa debit), with any cardholder name and a valid expiry date in the future. 4000 0000 0000 0002 is declined, and 4000 0027 6000 3184 succeeds at first and is declined on a later charge. Real card details cannot be used in a sandbox account.",
+      },
+      {
+        question: "How do I test Paddle webhooks?",
+        answer:
+          "Create a free webhooks.cc endpoint. In your Paddle sandbox account go to Paddle > Events > Notifications, click New destination, choose the URL type, paste the endpoint's URL and pick the events. Then open a sandbox checkout and pay with a test card such as 4242 4242 4242 4242: the transaction and subscription events appear on the endpoint with their headers and JSON bodies. To skip the checkout, create a simulation under Paddle > Events > Simulations; it needs a destination whose Usage type is Platform and simulation, or Simulation. To reach code on your machine, run whk tunnel <port> --endpoint <slug> with that endpoint's slug: every delivery is forwarded to localhost and kept on the endpoint.",
+      },
+      {
+        question: "What is the Paddle webhook retry schedule?",
+        answer:
+          "Paddle expects a 200 within five seconds and retries anything else with exponential backoff. A sandbox account makes 3 attempts in total within about two minutes, 20 seconds and then 43 seconds apart. A live account makes up to 60 attempts over about two days, around 10 in the first hour and around 45 in the first day, waiting 60 × n^1.1 seconds after the nth attempt. When the attempts run out the notification is marked failed, and the replay a notification operation of the Paddle API sends it again.",
+      },
+      {
+        question: "Why does my handler get the same Paddle event twice, or out of order?",
+        answer:
+          "Paddle guarantees at-least-once delivery, so a retry can deliver an event your handler already processed. Every payload carries an event_id (evt_...): store it and skip an event whose id you have seen. The notification_id (ntf_...) is different for each destination subscribed to the event, so it is not the key to deduplicate on across destinations. Paddle does not guarantee the order of delivery either; compare occurred_at before overwriting newer state with an older event.",
+      },
+      {
+        question: "How do Paddle sandbox and live differ for webhooks?",
+        answer:
+          "They are separate accounts with separate data: notification destinations and their secret keys are not shared, so a handler under test needs the sandbox destination's key. A sandbox API key contains _sdbx, a sandbox client-side token starts with test_, and the API base URL is https://sandbox-api.paddle.com. Sandbox webhooks come from their own set of IP addresses, are attempted 3 times instead of up to 60, and refund adjustments are approved automatically every 10 minutes, where a live account needs Paddle's approval for most refunds.",
+      },
       {
         question: "How do I verify paddle-signature in Paddle Billing?",
         answer:
@@ -2722,38 +2835,143 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
     ],
   },
   razorpay: {
-    title: "Razorpay Webhooks: X-Razorpay-Signature, Events & Tester",
+    title: "Razorpay Test Cards, Test UPI IDs & Webhook Testing",
+    h1: "Razorpay test cards, test UPI IDs and webhooks",
     description:
-      "Test Razorpay webhooks (payment.captured, order.paid, refund.processed), verify the X-Razorpay-Signature HMAC over the raw body, and replay deliveries.",
+      "Razorpay test card numbers and test UPI IDs for successful and failed payments in test mode, webhook events, the X-Razorpay-Signature check and retries.",
     reference: {
-      heading: "Common Razorpay webhook events",
+      heading: "Razorpay test cards for successful payments",
       intro:
-        "Razorpay sends an HTTP POST with a JSON payload for each event you subscribe to, with separate webhook URLs for Live and Test mode. Every delivery carries an x-razorpay-event-id header that is unique per event.",
-      columns: ["Event", "When it fires"],
-      codeColumn: 0,
+        "These work in test mode only, with test API keys. Enter any CVV and any future expiry date. Checkout then shows a sample payment page, where an OTP of 4 to 10 digits makes the payment succeed and a shorter one makes it fail. Used in live mode, the numbers are refused with card issuer is invalid or invalid card input.",
+      columns: ["Card", "Number"],
+      codeColumn: 1,
       rows: [
-        ["payment.authorized", "A payment is authorised"],
-        ["payment.captured", "A payment is successfully captured"],
-        ["payment.failed", "A payment fails"],
-        ["order.paid", "An order is successfully paid"],
-        ["refund.processed", "A refund is successfully processed"],
-        ["refund.failed", "Razorpay could not process a refund"],
+        ["Visa, debit (Indian payments)", "4100 2800 0000 1007"],
+        ["Mastercard, credit, business (Indian payments)", "5555 5100 0008 1006"],
+        ["Mastercard, prepaid (Indian payments)", "5180 2872 0009 1001"],
+        ["RuPay, credit (Indian payments)", "6527 6589 0000 1005"],
+        ["Diners, credit (Indian payments)", "3608 280009 1007"],
+        ["Amex, credit (Indian payments)", "3402 560004 01007"],
+        ["Visa (international payments)", "4012 8888 8888 1881"],
+        ["Mastercard (international payments)", "5555 5555 5555 4444"],
+        ["Mastercard (international payments)", "5104 0600 0000 0008"],
+        ["Mastercard (international payments, may ask for an address)", "5105 1051 0510 5100"],
       ],
       source: {
-        label: "Razorpay webhooks documentation",
-        href: "https://razorpay.com/docs/webhooks/",
+        label: "Razorpay test card details",
+        href: "https://razorpay.com/docs/payments/payments/test-card-details",
       },
     },
+    moreReferences: [
+      {
+        heading: "Razorpay test cards for failed payments",
+        intro:
+          "Each pair of cards, a Visa and a Mastercard, returns one error reason. Start the payment, then choose failure on the success or failure screen to get that error. Any CVV and any future expiry date work. The first six reasons come back as a BAD_REQUEST_ERROR, the last two as a GATEWAY_ERROR, and card_declined has two more pairs in Razorpay's docs.",
+        columns: ["Error reason", "Card numbers (Visa, Mastercard)"],
+        codeColumn: 1,
+        rows: [
+          ["payment_timed_out", "4100 2800 0009 0000, 5305 6200 0006 0000"],
+          ["insufficient_fund", "4100 2800 0008 0001, 5305 6200 0005 0001"],
+          ["payment_cancelled", "4100 2800 0007 0002, 5305 6200 0004 0002"],
+          ["card_declined", "4100 2800 0006 0003, 5305 6200 0003 0003"],
+          ["card_disabled_for_online_payments", "4100 2800 0003 0006, 5305 6200 0000 0006"],
+          ["card_number_invalid", "4100 2800 0001 0008, 5305 6200 0008 0008"],
+          ["gateway_technical_error", "4100 2800 0002 0007, 5305 6200 0009 0007"],
+          ["authentication_failed", "4100 2800 0000 0009, 5305 6200 0007 0009"],
+        ],
+        source: {
+          label: "Razorpay test card details",
+          href: "https://razorpay.com/docs/payments/payments/test-card-details",
+        },
+      },
+      {
+        heading: "Razorpay test UPI IDs",
+        intro:
+          "For domestic (Indian) one-time payments in test mode: choose UPI at Checkout and enter one of these IDs. No money is deducted. Cancelling a UPI payment in test mode results in a successful payment, so Razorpay's docs say to test cancellation in live mode.",
+        columns: ["UPI ID", "Result"],
+        codeColumn: 0,
+        rows: [
+          ["success@razorpay", "The payment is successful"],
+          ["failure@razorpay", "The payment fails"],
+        ],
+        source: {
+          label: "Razorpay test UPI ID details",
+          href: "https://razorpay.com/docs/payments/payments/test-upi-details",
+        },
+      },
+      {
+        heading: "Razorpay test cards for subscriptions and EMI",
+        intro:
+          "Any CVV and any future expiry date work here too. In test mode a card token is valid for 3 days, so a subsequent debit on a subscription can only be made within 3 days of creating the token.",
+        columns: ["Card", "Number"],
+        codeColumn: 1,
+        rows: [
+          ["Subscriptions, domestic: Visa credit card", "4718 6091 0820 4366"],
+          ["Subscriptions, international: Mastercard credit card", "5104 0155 5555 5558"],
+          ["Subscriptions, international: Mastercard debit card", "5104 0600 0000 0008"],
+          ["EMI payments: Mastercard", "5241 8100 0000 0000"],
+        ],
+        source: {
+          label: "Razorpay test card details",
+          href: "https://razorpay.com/docs/payments/payments/test-card-details",
+        },
+      },
+      {
+        heading: "Common Razorpay webhook events",
+        intro:
+          "Razorpay sends an HTTP POST with a JSON payload for each event you subscribe to, with separate webhook URLs for Live and Test mode. Every delivery carries an x-razorpay-event-id header that is unique per event.",
+        columns: ["Event", "When it fires"],
+        codeColumn: 0,
+        rows: [
+          ["payment.authorized", "A payment is authorised"],
+          ["payment.captured", "A payment is successfully captured"],
+          ["payment.failed", "A payment fails"],
+          ["order.paid", "An order is successfully paid"],
+          ["refund.created", "A refund is created"],
+          ["refund.processed", "A refund is successfully processed"],
+          ["refund.failed", "Razorpay could not process a refund"],
+        ],
+        source: {
+          label: "Razorpay webhooks documentation",
+          href: "https://razorpay.com/docs/webhooks",
+        },
+      },
+    ],
     faq: [
+      {
+        question: "Which test card numbers does Razorpay accept?",
+        answer:
+          "In test mode, 4100 2800 0000 1007 (Visa debit) and 5555 5100 0008 1006 (Mastercard credit) pay as Indian cards, and 4012 8888 8888 1881 (Visa) and 5555 5555 5555 4444 (Mastercard) as international ones. Enter any CVV and any future expiry date. On the sample payment page that follows, an OTP of 4 to 10 digits completes the payment and a shorter one fails it. For a specific error, use one of the error cards, such as 4100 2800 0008 0001 for insufficient_fund, and choose failure.",
+      },
+      {
+        question: "What is the Razorpay test UPI ID?",
+        answer:
+          "success@razorpay makes a test mode UPI payment succeed, and failure@razorpay makes it fail. Choose UPI at Checkout with your test API keys and enter the ID; no money is deducted. The IDs are for domestic (Indian) one-time payments. A cancelled UPI payment ends as a successful one in test mode, so cancellation has to be tested in live mode.",
+      },
+      {
+        question: "How do I test Razorpay webhooks?",
+        answer:
+          "Create a free webhooks.cc endpoint. With the Razorpay Dashboard in Test mode, open Account & Settings, Webhooks, click Add New Webhook, paste the endpoint's URL, enter a secret and select the events; when test mode asks for an OTP, enter 754081. Then pay with a test card or a test UPI ID, and the events you selected, such as payment.authorized or payment.failed, arrive on the endpoint with their headers and JSON bodies. The payload structure is the same in Test and Live mode. To reach code on your machine, run whk tunnel <port> --endpoint <slug> with that endpoint's slug: every delivery is forwarded to localhost and kept on the endpoint.",
+      },
+      {
+        question: "Which webhook URLs does Razorpay refuse?",
+        answer:
+          "A webhook URL has to be public and use port 80 or 443. Saving a localhost URL fails with the error private ip found for host, and a URL with razorpay as its domain cannot be added. Razorpay's docs also list domains that are blacklisted for security reasons, among them webhook.site, requestbin.com, hookbin.com, beeceptor.com, mockbin.org, ngrok.io and loca.lt, beside local names such as localhost, .local and .internal. A webhooks.cc capture URL is on go.webhooks.cc, which is not on that list, and whk tunnel forwards what the endpoint captures to localhost, so Razorpay only ever calls the capture URL.",
+      },
       {
         question: "How do I verify the X-Razorpay-Signature header?",
         answer:
-          "Razorpay computes a hex HMAC-SHA256 of the raw request body, keyed with the secret you set on the webhook, and sends it in X-Razorpay-Signature. Recompute it over the unparsed body and compare in constant time: Razorpay's docs warn against parsing or casting the body first. After you change the secret, retries of older events are still signed with the old one.",
+          "Razorpay computes a hex HMAC-SHA256 of the raw request body, keyed with the secret you set on the webhook, and sends it in X-Razorpay-Signature. Recompute it over the unparsed body and compare in constant time: Razorpay's docs warn against parsing or casting the body first. The webhook secret is your own value and does not need to be the API key secret. After you change the secret, retries of older events are still signed with the old one.",
       },
       {
         question: "Why does Razorpay retry or disable my webhook?",
         answer:
           "A non-2xx response, or no response within 5 seconds, is a failed delivery. Razorpay retries with exponential backoff for 24 hours after the event was created, and disables the webhook if deliveries keep failing for those 24 hours; you re-enable it in the Dashboard once it is fixed. Delivery is at least once, so deduplicate on x-razorpay-event-id.",
+      },
+      {
+        question: "Can I replay a Razorpay webhook event?",
+        answer:
+          "Yes, from the Dashboard under Developers, Webhooks, Replay events, which Razorpay's docs list for India. It sends again the events your server never acknowledged with a 2xx, either all of them in a date range or those of up to 500 payment, order, invoice, subscription, refund or QR code IDs. Events can be up to 7 days old, and you can start 5 replays in 24 hours. A replayed event is signed with your current webhook secret and keeps its x-razorpay-event-id, so a handler that stores the ids it has processed skips the repeats.",
       },
     ],
   },
