@@ -1587,7 +1587,7 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
         heading: "Paddle webhook retries in sandbox and live",
         intro:
           "Paddle asks your server for a 200 within five seconds. Any other status code, or no answer in that time, counts as a failed attempt, and Paddle tries again on an exponential backoff schedule that differs between the two kinds of account. Times are approximate.",
-        columns: ["Account", "Delivery attempts"],
+        columns: ["Case", "Delivery attempts"],
         rows: [
           [
             "Sandbox",
@@ -1643,6 +1643,12 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
           label: "Paddle: simulate webhooks",
           href: "https://developer.paddle.com/webhooks/simulator/test-webhooks/",
         },
+        alsoSources: [
+          {
+            label: "Paddle: webhook simulator",
+            href: "https://developer.paddle.com/webhooks/simulator/",
+          },
+        ],
       },
       {
         heading: "Paddle Billing events and Classic signature headers",
@@ -2934,6 +2940,9 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
           label: "Razorpay's list of all webhook events",
           href: "https://razorpay.com/docs/webhooks/all",
         },
+        alsoSources: [
+          { label: "Razorpay webhooks documentation", href: "https://razorpay.com/docs/webhooks" },
+        ],
       },
     ],
     faq: [
@@ -2970,7 +2979,7 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
       {
         question: "Can I replay a Razorpay webhook event?",
         answer:
-          "Yes, from the Dashboard under Developers, Webhooks, Replay events, which Razorpay's docs list for India. It sends again the events your server never acknowledged with a 2xx, either all of them in a date range or those of up to 500 payment, order, invoice, subscription, refund or QR code IDs. Events can be up to 7 days old, and you can start 5 replays in 24 hours; for older events, or where your Dashboard has no Replay events, ask Razorpay support. A replayed event is signed with your current webhook secret, where an automatic retry of an older event keeps the old one, and it keeps its x-razorpay-event-id, so a handler that stores the ids it has processed skips the repeats.",
+          "Yes, from the Dashboard under Developers, Webhooks, Replay events, which Razorpay's docs list for India. It sends again the events your server never acknowledged with a 2xx, either all of them in a date range or those of up to 500 payment, order, invoice, subscription, refund or QR code IDs. Events can be up to 7 days old, and you can start 5 replays in 24 hours; for an event up to 15 days old, or where your Dashboard has no Replay events, ask Razorpay support, one event at a time. A Dashboard replay is signed with your current webhook secret and keeps its x-razorpay-event-id, so a handler that stores the ids it has processed skips the repeats.",
       },
     ],
   },
