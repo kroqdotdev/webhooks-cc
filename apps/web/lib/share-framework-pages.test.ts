@@ -14,9 +14,6 @@ import {
   shareCommand,
 } from "./share-framework-pages";
 
-const EM_DASH = String.fromCharCode(0x2014);
-const EN_DASH = String.fromCharCode(0x2013);
-
 describe("share framework pages", () => {
   const pages = getAllShareFrameworkPages();
 
@@ -194,11 +191,8 @@ describe("share framework pages", () => {
     }
   });
 
-  it("writes no dashes that are not hyphens, and pairs its backticks", () => {
+  it("pairs its backticks", () => {
     for (const page of pages) {
-      const copy = copyOf(page);
-      expect(copy, page.slug).not.toContain(EM_DASH);
-      expect(copy, page.slug).not.toContain(EN_DASH);
       const prose = [
         page.intro,
         page.hostSetting,

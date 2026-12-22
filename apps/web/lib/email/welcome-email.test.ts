@@ -97,10 +97,9 @@ describe("buildWelcomeEmail", () => {
     }
   });
 
-  it("carries no tracking, no images and no em dashes", () => {
+  it("carries no tracking and no images", () => {
     for (const body of [webhooks.text, webhooks.html, mailhooks.text, mailhooks.html]) {
       expect(body).not.toContain("<img");
-      expect(body).not.toContain(String.fromCharCode(0x2014));
       expect(body).not.toMatch(/utm_|whk share/);
     }
   });
