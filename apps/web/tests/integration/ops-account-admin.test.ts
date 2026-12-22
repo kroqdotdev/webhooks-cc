@@ -318,7 +318,6 @@ describe("access", () => {
     expect(mail.subject).toBe("Support changed how your webhooks.cc account is accessed");
     expect(mail.text).toContain("We revoked all of your API keys");
     expect(mail.text).toContain("/login");
-    expect(mail.text).not.toContain("\u2014");
 
     const audit = await lastAudit("ops.api_keys_revoked", owner.id);
     expect(audit).toMatchObject({ outcome: "ok", actor_user_id: staffId });

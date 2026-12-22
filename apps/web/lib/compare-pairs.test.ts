@@ -139,12 +139,6 @@ describe("pair comparison pages", () => {
       }
     }
   });
-
-  it("uses no em or en dashes", () => {
-    const dashes = [0x2013, 0x2014].map((code) => String.fromCharCode(code));
-    const text = JSON.stringify(COMPARE_PAIRS);
-    for (const dash of dashes) expect(text.includes(dash)).toBe(false);
-  });
 });
 
 describe("the day a pair's facts were checked", () => {

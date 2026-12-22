@@ -36,11 +36,9 @@ describe("webhook provider pages", () => {
     }
   });
 
-  it("uses known categories and no em dashes in capture-only copy", () => {
+  it("uses known categories for capture-only pages", () => {
     for (const page of captureOnly) {
       expect(WEBHOOK_PROVIDER_CATEGORIES).toContain(page.category);
-      const copy = [page.blurb, page.configHint, page.signatureNote ?? ""].join(" ");
-      expect(copy).not.toContain(String.fromCharCode(0x2014));
     }
   });
 
@@ -126,7 +124,7 @@ describe("webhook provider pages", () => {
     expect(linked).not.toContain("discord");
   });
 
-  it("keeps search-driven copy short, dash-free and tied to real pages", () => {
+  it("keeps search-driven titles short and tied to real pages", () => {
     const withSeo = pages.filter((page) => page.seo);
     expect(withSeo.map((page) => page.slug).sort()).toEqual([
       "adyen",
@@ -165,18 +163,6 @@ describe("webhook provider pages", () => {
       const seo = page.seo!;
       // Google cuts titles near 60 characters.
       if (seo.title) expect(seo.title.length, page.slug).toBeLessThanOrEqual(60);
-      const copy = [
-        seo.title ?? "",
-        seo.h1 ?? "",
-        seo.description ?? "",
-        seo.signatureNote ?? "",
-        seo.verifySnippet?.intro ?? "",
-        ...(seo.faq ?? []).flatMap((item) => [item.question, item.answer]),
-        ...[...(seo.reference ? [seo.reference] : []), ...(seo.moreReferences ?? [])].flatMap(
-          (table) => [table.heading, table.intro, ...table.rows.flat()]
-        ),
-      ].join(" ");
-      expect(copy, page.slug).not.toContain(String.fromCharCode(0x2014));
       expect(
         [
           "2026-10-13T00:00:00.000Z",

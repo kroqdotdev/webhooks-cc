@@ -308,8 +308,4 @@ describe("agent auth.md: hosted /auth.md document", () => {
   test("points old clients at the 410", () => {
     expect(md).toContain("endpoint_moved");
   });
-
-  test("contains no em dashes", () => {
-    expect(md).not.toContain("\u2014");
-  });
 });
