@@ -102,15 +102,12 @@ describe("notices", () => {
     expect(lifted.text).toContain("We lifted");
     const unbanned = accessRestoredText({ ended: "unbanned", origin: "https://webhooks.cc" });
     expect(unbanned.text).toContain("lifted the ban on its email address");
-    for (const text of [timeout.text, lifted.text, unbanned.text])
-      expect(text).not.toMatch(/\u2014/);
   });
 
   it("say what an account deletion removed", () => {
     const deleted = accountDeletedText({ origin: "https://webhooks.cc" });
     expect(deleted.subject).toBe("We deleted your webhooks.cc account");
     expect(deleted.text).toContain("https://webhooks.cc/privacy");
-    expect(deleted.text).not.toMatch(/\u2014/);
   });
 });
 

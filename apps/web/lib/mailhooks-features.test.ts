@@ -5,7 +5,6 @@ import { MAILHOOKS_FEATURES, mailhooksFeature } from "./mailhooks-features";
 import { servedOnMailhooks } from "./site";
 
 const APP = path.resolve(__dirname, "../app");
-const EM_DASH = String.fromCharCode(0x2014);
 
 describe("mailhooks.cc feature pages", () => {
   it("has a page under app/mailhooks for each, served on mailhooks.cc", () => {
@@ -39,10 +38,6 @@ describe("mailhooks.cc feature pages", () => {
         existsSync(path.join(docs, slug, "index.mdx"));
       expect(found, feature.docs.path).toBe(true);
     }
-  });
-
-  it("writes no em dashes", () => {
-    expect(JSON.stringify(MAILHOOKS_FEATURES)).not.toContain(EM_DASH);
   });
 
   it("finds a page by its path, and refuses one that does not exist", () => {

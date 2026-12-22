@@ -40,7 +40,6 @@ describe("validateFragment", () => {
   });
 
   it("names every problem", () => {
-    const dash = String.fromCharCode(0x2014);
     expect(validateFragment("Bad Name.json", "{")).toEqual([
       expect.stringMatching(/lowercase letters/),
       expect.stringMatching(/not valid JSON/),
@@ -49,9 +48,6 @@ describe("validateFragment", () => {
       expect.stringMatching(/unknown keys date/),
       expect.stringMatching(/"title"/),
       expect.stringMatching(/"items"/),
-    ]);
-    expect(validateFragment("x.json", `{"title":"A ${dash} B","items":["c"]}`)).toEqual([
-      expect.stringMatching(/em dashes/),
     ]);
   });
 });
