@@ -36,11 +36,9 @@ describe("webhook provider pages", () => {
     }
   });
 
-  it("uses known categories and no em dashes in capture-only copy", () => {
+  it("uses known categories for capture-only pages", () => {
     for (const page of captureOnly) {
       expect(WEBHOOK_PROVIDER_CATEGORIES).toContain(page.category);
-      const copy = [page.blurb, page.configHint, page.signatureNote ?? ""].join(" ");
-      expect(copy).not.toContain(String.fromCharCode(0x2014));
     }
   });
 

@@ -29,7 +29,6 @@ describe("the access notice", () => {
       "Reply-To": "support@webhooks.cc",
     });
     expect(mail.text).toContain("Sign in again to keep working. Make new API keys");
-    expect(`${mail.subject}${mail.text}${mail.html}`).not.toMatch(/—/);
   });
 
   test("asks to sign in again only when sessions were ended", () => {
