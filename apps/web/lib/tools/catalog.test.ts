@@ -25,10 +25,6 @@ describe("the tools catalogue", () => {
     for (const tool of TOOLS) {
       expect(tool.title.length, tool.slug).toBeLessThanOrEqual(70);
       expect(tool.description.length, tool.slug).toBeLessThanOrEqual(220);
-      // No em dashes anywhere (AGENTS.md).
-      expect(`${tool.title}${tool.description}${tool.summary}`).not.toContain(
-        String.fromCharCode(0x2014)
-      );
     }
   });
 

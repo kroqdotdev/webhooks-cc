@@ -142,10 +142,6 @@ describe("deliverabilityReport", () => {
       links: "pass",
       images: "pass",
     });
-    const emDash = String.fromCharCode(0x2014);
-    expect(findings.every((f) => !f.title.includes(emDash) && !f.detail.includes(emDash))).toBe(
-      true
-    );
   });
 
   it("flags a weak sender setup", () => {

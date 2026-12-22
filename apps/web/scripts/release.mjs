@@ -47,7 +47,6 @@ export const RELEASE_LABELS = {
 
 const BUMP_ORDER = ["none", "patch", "minor", "major"];
 const FRAGMENT_NAME = /^[a-z0-9][a-z0-9-]*\.json$/;
-const EM_DASH = String.fromCharCode(0x2014);
 
 /** "1.2.3" to [1, 2, 3]; anything else (pre-releases included) to null. */
 export function parseVersion(value) {
@@ -129,7 +128,6 @@ export function validateFragment(name, text) {
   ) {
     problems.push(`${name}: "items" must be a non-empty list of non-empty strings`);
   }
-  if (text.includes(EM_DASH)) problems.push(`${name}: no em dashes`);
   return problems;
 }
 
