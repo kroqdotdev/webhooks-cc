@@ -1106,13 +1106,17 @@ def test_wait_for_polls_until_a_match_arrives() -> None:
         )
 
     client = make_client(handler)
+    before = int(time.time() * 1000)
     request = client.requests.wait_for(
         "acme", timeout="5s", poll_interval=10, match=match_body_path("type", "b")
     )
+    after = int(time.time() * 1000)
     assert request.id == "r2"
     assert len(polls) == 3
-    # Looks back five minutes on the first poll.
-    assert NOW_MS - int(polls[0]) >= 5 * 60 * 1000 - 1000
+    # Looks back five minutes on the first poll, counted from when the wait
+    # started (not from NOW_MS, which is taken at import, often over a second earlier).
+    lookback = 5 * 60 * 1000
+    assert before - lookback - 1 <= int(polls[0]) <= after - lookback + 1
 
 
 def test_wait_for_all_returns_them_oldest_first() -> None:
