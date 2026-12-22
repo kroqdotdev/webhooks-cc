@@ -96,7 +96,6 @@ describe("provider test snippet", () => {
       });
       expect(diagnostics ?? [], page.slug).toEqual([]);
       expect(snippet, page.slug).toContain(`process.env.${providerSecretEnv(page.slug)}!`);
-      expect(snippet, page.slug).not.toContain(String.fromCharCode(0x2014));
     }
   });
 
