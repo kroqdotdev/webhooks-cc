@@ -3,7 +3,7 @@ title: "Playwright Email Testing: Signup, Magic Link and Password Reset"
 description: "How to test emails in Playwright: sign up with a real address per test, wait for the confirmation, magic link, one-time code or password reset email, and finish the flow with what is in it. Runnable TypeScript, with CI notes."
 section: guides
 order: 10
-lastUpdated: 2026-12-04
+lastUpdated: 2026-12-25
 schema: howto
 keywords:
   [
@@ -54,7 +54,7 @@ Signup, login and password reset tests all stop at the same place: the app sends
   `{slug}+{tag}@mailhooks.cc` for any tag, on every plan. One endpoint is enough for a whole test
   suite: there are no inboxes to create, and a fresh tag per test keeps parallel tests apart. Each
   email counts as one request against your quota (50 a day on Free). Guest endpoints (created
-  without an account) receive no email.
+  without an account) and agent sandbox endpoints receive no email.
 </Callout>
 
 <Steps>
@@ -75,6 +75,8 @@ console.log(endpoint.slug, endpoint.emailAddress); // e.g. "k3m9x2a7qp" "k3m9x2a
 ```
 
 Create an API key on your [API keys page](/account/api-keys) and keep it in `WHK_API_KEY`. Put the endpoint's slug in `WHK_EMAIL_ENDPOINT`.
+
+A coding agent without a key should [connect to your account](/docs/agents#connecting-an-agent-to-your-account) first, not start in the sandbox, and then ask for a key, which you approve through a link.
 
 </Step>
 <Step title="Give every test its own address">

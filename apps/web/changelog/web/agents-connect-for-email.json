@@ -1,0 +1,7 @@
+{
+  "title": "Agents connect an account for email",
+  "items": [
+    "The agent docs tell an agent whose task needs email, or whose tests run in CI, to connect an account before it starts instead of using the sandbox",
+    "The terms forbid using addresses on the service for sign-ups or email verification that other services do not allow, such as bulk or fake sign-ups"
+  ]
+}
