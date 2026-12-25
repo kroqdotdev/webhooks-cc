@@ -14,6 +14,7 @@ use std::time::Instant;
 
 use super::answers::{self, Answer};
 use super::capture_limiter::CaptureLimiter;
+use super::held_answers::{HEADER, Mocked, head_bytes};
 use super::log_throttle::LogThrottle;
 use super::network_blocks;
 use super::placeholders::{self, Mode, TemplateRequest};
@@ -368,30 +369,54 @@ fn template_log_throttle() -> &'static LogThrottle {
 /// the receiver accepts, so `{{ body }}` fits).
 const MAX_FILLED_BODY_BYTES: usize = 1024 * 1024;
 
-/// The response with its placeholders filled in from the request: the body
-/// in the mode its Content-Type (or its first character) calls for, header
-/// values in header mode (what a placeholder fills in is percent-encoded
-/// where a header cannot carry it). Headers that end up too long or holding
-/// a line break are dropped by `build_mock_response`.
-fn fill_mock_response(mut mock: MockResponse, request: &TemplateRequest<'_>) -> MockResponse {
+/// The most a mock response's headers may take, with [`HEADER`] for each.
+const MAX_MOCK_HEAD: usize = 64 * 1024;
+
+/// The endpoint's own response, with its placeholders filled in from the
+/// request: the body in the mode its Content-Type (or its first character)
+/// calls for, header values in header mode (what a placeholder fills in is
+/// percent-encoded where a header cannot carry it). It carries its delay and
+/// whose it is for [`HeldAnswers::send`].
+///
+/// Oversized, blocked and CRLF-carrying headers are skipped, and so are all
+/// after the one that no longer fits, by name.
+fn mock_answer(
+    mock: MockResponse,
+    capture: &CaptureResult,
+    request: &TemplateRequest<'_>,
+) -> Response {
     // One limit for the body and the headers, spent in a fixed order.
     let mut work = placeholders::work_for(MAX_FILLED_BODY_BYTES);
-    if placeholders::may_have_placeholders(&mock.body) {
-        let mode = placeholders::response_mode(&mock.body, &mock.headers);
-        mock.body =
-            placeholders::render(&mock.body, request, mode, MAX_FILLED_BODY_BYTES, &mut work);
-    }
-    let mut headers: Vec<_> = mock.headers.iter_mut().collect();
-    headers.sort();
-    for (_, value) in headers {
-        if placeholders::may_have_placeholders(value) {
-            *value = placeholders::render(
-                value,
-                request,
-                Mode::Header,
-                MAX_HEADER_VALUE_LEN + 1,
-                &mut work,
-            );
+    let status = requested_status(&mock);
+    let mode = placeholders::response_mode(&mock.body, &mock.headers);
+    let body = if placeholders::may_have_placeholders(&mock.body) {
+        placeholders::render(&mock.body, request, mode, MAX_FILLED_BODY_BYTES, &mut work)
+    } else {
+        mock.body
+    };
+    let mut headers: Vec<_> = mock.headers.iter().collect();
+    headers.sort_unstable();
+    let mut answer = axum::http::Response::builder().status(status);
+    let mut room = MAX_MOCK_HEAD;
+    for (name, value) in headers {
+        if !is_sendable_name(name) {
+            continue;
+        }
+        let most = MAX_HEADER_VALUE_LEN + 1;
+        let value = if placeholders::may_have_placeholders(value) {
+            &placeholders::render(value, request, Mode::Header, most, &mut work)
+        } else {
+            value
+        };
+        // One that is too long to send was filled in all the same.
+        let takes = HEADER + name.len() + value.len().min(most);
+        if takes > room {
+            metrics::answer("headers_cut");
+            break;
+        }
+        room -= takes;
+        if is_sendable_value(value) {
+            answer = answer.header(name, value);
         }
     }
     if work < 0
@@ -402,22 +427,25 @@ fn fill_mock_response(mut mock: MockResponse, request: &TemplateRequest<'_>) -> 
             "a mock response stopped at its template work limit"
         );
     }
-    mock
+    let mut answer = answer
+        .body(axum::body::Body::from(body))
+        .unwrap_or_else(|_| Response::new(axum::body::Body::from("OK")));
+    let account = capture.billing_key.as_deref();
+    answer.extensions_mut().insert(Mocked {
+        account: account.unwrap_or(request.endpoint_slug).to_owned(),
+        delay: std::time::Duration::from_millis(mock.delay.unwrap_or(0).min(MAX_DELAY_MS)),
+    });
+    answer
 }
 
-/// The mock's headers that go out: oversized, blocked and CRLF-carrying ones
-/// are skipped.
-fn sendable_headers(mock: &MockResponse) -> impl Iterator<Item = (&str, &str)> {
-    mock.headers
-        .iter()
-        .filter(|(key, value)| {
-            key.len() <= MAX_HEADER_KEY_LEN
-                && value.len() <= MAX_HEADER_VALUE_LEN
-                && !BLOCKED_HEADERS.contains(&key.to_lowercase().as_str())
-                && !key.contains(['\r', '\n'])
-                && !value.contains(['\r', '\n'])
-        })
-        .map(|(key, value)| (key.as_str(), value.as_str()))
+fn is_sendable_name(name: &str) -> bool {
+    name.len() <= MAX_HEADER_KEY_LEN
+        && !BLOCKED_HEADERS.contains(&name.to_lowercase().as_str())
+        && !name.contains(['\r', '\n'])
+}
+
+fn is_sendable_value(value: &str) -> bool {
+    value.len() <= MAX_HEADER_VALUE_LEN && !value.contains(['\r', '\n'])
 }
 
 /// The status line a mock asks for: its own when it is a valid HTTP status,
@@ -435,38 +463,21 @@ fn requested_status(mock: &MockResponse) -> StatusCode {
     }
 }
 
-/// The status a sender gets for `mock`: the one it asks for when every header
-/// `build_mock_response` keeps is a valid header, otherwise the plain 200 the
-/// builder falls back to.
+/// The status a sender gets for `mock`, as far as it can be told before its
+/// placeholders are filled in: the one it asks for when every header that
+/// [`mock_answer`] sends is a valid header, otherwise the plain 200.
 pub(crate) fn mock_status(mock: &MockResponse) -> StatusCode {
-    let headers_ok = sendable_headers(mock).all(|(key, value)| {
-        axum::http::HeaderName::from_bytes(key.as_bytes()).is_ok()
-            && HeaderValue::from_str(value).is_ok()
-    });
+    let headers_ok = (mock.headers.iter())
+        .filter(|(name, value)| is_sendable_name(name) && is_sendable_value(value))
+        .all(|(name, value)| {
+            axum::http::HeaderName::from_bytes(name.as_bytes()).is_ok()
+                && HeaderValue::from_str(value).is_ok()
+        });
     if headers_ok {
         requested_status(mock)
     } else {
         StatusCode::OK
     }
-}
-
-/// Builds an HTTP response from a mock_response configuration.
-fn build_mock_response(mock: &MockResponse) -> Response {
-    let status_code = requested_status(mock);
-
-    let mut builder = axum::http::Response::builder().status(status_code);
-    for (key, value) in sendable_headers(mock) {
-        builder = builder.header(key, value);
-    }
-
-    builder
-        .body(axum::body::Body::from(mock.body.clone()))
-        .unwrap_or_else(|_| {
-            axum::http::Response::builder()
-                .status(StatusCode::OK)
-                .body(axum::body::Body::from("OK"))
-                .unwrap()
-        })
 }
 
 /// The URL a sender signed, for the providers that sign it (Twilio, Square,
@@ -716,10 +727,15 @@ async fn handle_webhook_inner(
     query: axum::extract::Query<HashMap<String, String>>,
     body: Bytes,
 ) -> Response {
-    // The capture has let go of the request and all it made of it, its own
-    // future too, before the answer waits.
-    let answer = Box::pin(capture(state, method, target, headers, query, body)).await;
-    super::held_answers::send(answer).await
+    let held = state.held_answers.clone();
+    let head = target.raw_path.len()
+        + target.raw_query.as_ref().map_or(0, String::len)
+        + head_bytes(&headers);
+    held.send(
+        head,
+        Box::pin(capture(state, method, target, headers, query, body)),
+    )
+    .await
 }
 
 async fn capture(
@@ -1106,6 +1122,7 @@ async fn capture(
                     // Parse rules item-by-item so one malformed rule doesn't kill all rules.
                     let parsed_rules: Option<Vec<ResponseRule>> = capture
                         .response_rules
+                        .take()
                         .and_then(|v| match v {
                             serde_json::Value::Array(items) => {
                                 let mut rules = Vec::with_capacity(items.len());
@@ -1195,81 +1212,64 @@ async fn capture(
                         }
                     }
 
-                    // Pick the response and fill in its placeholders, in a block:
-                    // the parsed body cannot be held across an await.
-                    let (effective_mock, answer) = {
-                        let content_type =
-                            (!content_type.is_empty()).then_some(content_type.as_str());
-                        let lazy_body = LazyBody::new(&body_str, content_type);
-                        let ctx = RequestContext {
-                            method: method.as_str(),
-                            path: &req_path,
-                            headers: &filtered_headers,
-                            body: &body_str,
-                            query: &query_params,
-                            content_type,
-                            size: Some(body.len() as u64),
-                        };
-                        let rules = parsed_rules.as_deref().unwrap_or_default();
-                        let (answer, rule_index) =
-                            answers::decide(rules, mock_response.as_ref(), &ctx, &lazy_body);
-                        let chosen = match rule_index {
-                            Some(index) => Some(rules[index].response.clone()),
-                            None => mock_response.clone(),
-                        };
-                        let filled = chosen.map(|mock| {
-                            let request_id = capture.request_id.clone().unwrap_or_default();
-                            let received = received_at.to_rfc3339_opts(SecondsFormat::Millis, true);
-                            let now = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
-                            let uuid = uuid::Uuid::new_v4().to_string();
-                            fill_mock_response(
-                                mock,
-                                &TemplateRequest {
-                                    id: &request_id,
-                                    method: method.as_str(),
-                                    path: &req_path,
-                                    headers: &filtered_headers,
-                                    query: &query_params,
-                                    body: &lazy_body,
-                                    body_text: &body_str,
-                                    content_type,
-                                    ip: &ip,
-                                    size: body.len() as u64,
-                                    received_at: &received,
-                                    endpoint_slug: &slug,
-                                    endpoint_name: capture.endpoint_name.as_deref(),
-                                    uuid: &uuid,
-                                    now: &now,
-                                    wholes: Default::default(),
-                                },
-                            )
-                        });
-                        (filled, answer)
+                    let content_type = (!content_type.is_empty()).then_some(content_type.as_str());
+                    let lazy_body = LazyBody::new(&body_str, content_type);
+                    let ctx = RequestContext {
+                        method: method.as_str(),
+                        path: &req_path,
+                        headers: &filtered_headers,
+                        body: &body_str,
+                        query: &query_params,
+                        content_type,
+                        size: Some(body.len() as u64),
+                    };
+                    let mut rules = parsed_rules.unwrap_or_default();
+                    let (decided, rule_index) =
+                        answers::decide(&rules, mock_response.as_ref(), &ctx, &lazy_body);
+                    let mock = match rule_index {
+                        Some(index) => Some(rules.swap_remove(index).response),
+                        None => mock_response,
+                    };
+                    let answer = match mock {
+                        Some(mock) => mock_answer(
+                            mock,
+                            &capture,
+                            &TemplateRequest {
+                                id: capture.request_id.as_deref().unwrap_or_default(),
+                                method: method.as_str(),
+                                path: &req_path,
+                                headers: &filtered_headers,
+                                query: &query_params,
+                                body: &lazy_body,
+                                body_text: &body_str,
+                                content_type,
+                                ip: &ip,
+                                size: body.len() as u64,
+                                received_at: &received_at
+                                    .to_rfc3339_opts(SecondsFormat::Millis, true),
+                                endpoint_slug: &slug,
+                                endpoint_name: capture.endpoint_name.as_deref(),
+                                uuid: &uuid::Uuid::new_v4().to_string(),
+                                now: &Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
+                                wholes: Default::default(),
+                            },
+                        ),
+                        None => (StatusCode::OK, "OK").into_response(),
                     };
 
-                    // The row records the status that actually goes out, judged
-                    // on the filled response: one that cannot be built goes out as
-                    // a plain 200, and a 1xx as hyper's 500 (mock_status).
+                    // The row records the status that goes out: a response that
+                    // cannot be built is a plain 200, and a 1xx a 500. It is
+                    // corrected only when the prediction missed.
                     let sent = Answer {
-                        status: answers::response_status(effective_mock.as_ref()),
-                        ..answer
+                        status: answer.status().as_u16(),
+                        ..decided
                     };
-                    // Only when the prediction missed.
                     if predicted != sent
                         && let Some(ref request_id) = capture.request_id
                     {
                         correct_answer(&state, request_id, sent);
                     }
-
-                    let Some(mock) = effective_mock else {
-                        return (StatusCode::OK, "OK").into_response();
-                    };
-                    let delay = mock.delay.unwrap_or(0).min(MAX_DELAY_MS);
-                    state.held_answers.hold(
-                        build_mock_response(&mock),
-                        capture.billing_key.as_deref().unwrap_or(&limit_key),
-                        std::time::Duration::from_millis(delay),
-                    )
+                    answer
                 }
                 "not_found" => {
                     state.answers.forget(&slug);
@@ -1531,14 +1531,14 @@ mod tests {
             headers: HashMap::from([("X Foo".to_string(), "a".to_string())]),
             delay: None,
         };
-        assert_eq!(build_mock_response(&mock).status(), StatusCode::OK);
+        assert_eq!(filled(mock.clone(), "", None).status(), StatusCode::OK);
         assert_eq!(mock_status(&mock), StatusCode::OK);
         let fine = MockResponse {
             headers: HashMap::from([("x-ok".to_string(), "a".to_string())]),
             ..mock
         };
         assert_eq!(
-            build_mock_response(&fine).status(),
+            filled(fine.clone(), "", None).status(),
             StatusCode::PAYMENT_REQUIRED
         );
         assert_eq!(mock_status(&fine), StatusCode::PAYMENT_REQUIRED);
@@ -1548,7 +1548,7 @@ mod tests {
             ..fine
         };
         assert_eq!(
-            build_mock_response(&skipped).status(),
+            filled(skipped.clone(), "", None).status(),
             StatusCode::PAYMENT_REQUIRED
         );
         assert_eq!(mock_status(&skipped), StatusCode::PAYMENT_REQUIRED);
@@ -1559,7 +1559,7 @@ mod tests {
                 ..skipped.clone()
             };
             assert_eq!(
-                build_mock_response(&informational).status(),
+                filled(informational.clone(), "", None).status(),
                 StatusCode::INTERNAL_SERVER_ERROR
             );
             assert_eq!(
@@ -1569,12 +1569,15 @@ mod tests {
         }
     }
 
-    fn filled(mock: MockResponse, body: &str, content_type: Option<&str>) -> MockResponse {
+    /// What `mock` answers a request with this body, for the account "user:a".
+    fn filled(mock: MockResponse, body: &str, content_type: Option<&str>) -> Response {
         let headers = HashMap::from([("x-event".to_string(), "order.paid".to_string())]);
         let query = HashMap::from([("page".to_string(), "2".to_string())]);
         let lazy = LazyBody::new(body, content_type);
-        fill_mock_response(
+        let capture = serde_json::json!({"status": "ok", "billing_key": "user:a"});
+        mock_answer(
             mock,
+            &serde_json::from_value(capture).unwrap(),
             &TemplateRequest {
                 id: "req_1",
                 method: "POST",
@@ -1596,8 +1599,13 @@ mod tests {
         )
     }
 
-    #[test]
-    fn mock_response_placeholders_are_filled_in() {
+    async fn text_of(answer: Response) -> String {
+        let body = axum::body::to_bytes(answer.into_body(), usize::MAX).await;
+        String::from_utf8(body.unwrap().to_vec()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn mock_response_placeholders_are_filled_in() {
         let mock = MockResponse {
             status: 201,
             body: r#"{"id": "{{ json.id }}", "echo": {{ json }}, "page": "{{ query.page }}"}"#
@@ -1612,26 +1620,67 @@ mod tests {
             delay: None,
         };
         let out = filled(mock, r#"{"id":"o\"1","n":1.0}"#, Some("application/json"));
+        assert_eq!(out.headers()["x-request-id"], "req_1");
+        assert_eq!(out.headers()["x-event"], "ORDER.PAID");
+        assert_eq!(out.status(), 201);
         assert_eq!(
-            out.body,
+            text_of(out).await,
             r#"{"id": "o\"1", "echo": {"id":"o\"1","n":1}, "page": "2"}"#
         );
-        assert_eq!(out.headers["x-request-id"], "req_1");
-        assert_eq!(out.headers["x-event"], "ORDER.PAID");
-        assert_eq!(out.status, 201);
     }
 
-    #[test]
-    fn mock_response_without_placeholders_is_unchanged() {
+    #[tokio::test]
+    async fn mock_response_without_placeholders_is_unchanged() {
         let mock = MockResponse {
             status: 200,
             body: "{{ name }} and {{ }}".to_string(),
             headers: HashMap::new(),
-            delay: Some(5),
+            delay: None,
         };
         let out = filled(mock, "", None);
-        assert_eq!(out.body, "{{ name }} and {{ }}");
-        assert_eq!(out.delay, Some(5));
+        assert_eq!(text_of(out).await, "{{ name }} and {{ }}");
+    }
+
+    #[test]
+    fn an_answer_says_whose_it_is_and_how_long_it_waits() {
+        for (delay, millis) in [(None, 0), (Some(5), 5), (Some(MAX_DELAY_MS + 1), 30_000)] {
+            let mock = MockResponse {
+                status: 200,
+                body: String::new(),
+                headers: HashMap::new(),
+                delay,
+            };
+            let out = filled(mock, "", None);
+            let mocked = out.extensions().get::<Mocked>().unwrap();
+            assert_eq!(mocked.account, "user:a");
+            assert_eq!(mocked.delay.as_millis(), millis);
+        }
+    }
+
+    #[test]
+    fn the_headers_of_an_answer_have_a_limit_together() {
+        let of = |many: usize, value: &str| {
+            let header = |n: usize| (format!("x-{n:05}"), value.to_string());
+            let mock = MockResponse {
+                status: 201,
+                body: "a".to_string(),
+                headers: (0..many).map(header).collect(),
+                delay: None,
+            };
+            let out = filled(mock, &"b".repeat(8000), None);
+            assert_eq!(out.status(), 201);
+            assert!(head_bytes(out.headers()) < MAX_MOCK_HEAD);
+            out.headers().len()
+        };
+        assert_eq!(of(7, "{{ body }}"), 7);
+        assert_eq!(metrics::counted_here(), "");
+        assert_eq!(of(1000, "{{ body }}"), 7);
+        assert_eq!(metrics::counted_here(), "answer.headers_cut=1");
+        // Empty ones take memory too.
+        assert_eq!(of(200, ""), 200);
+        assert_eq!(of(40_000, ""), MAX_MOCK_HEAD / (HEADER + 7));
+        // One that is not sent, but was filled in, counts.
+        assert_eq!(of(1000, "{{ body }}{{ body }}"), 0);
     }
 
     #[test]
@@ -1642,8 +1691,7 @@ mod tests {
             headers: HashMap::from([("x-echo".to_string(), "{{ body }}".to_string())]),
             delay: None,
         };
-        let out = filled(mock, "a\r\nset-cookie: x=1", Some("text/plain"));
-        let response = build_mock_response(&out);
+        let response = filled(mock, "a\r\nset-cookie: x=1", Some("text/plain"));
         assert_eq!(response.headers()["x-echo"], "a%0D%0Aset-cookie: x=1");
         assert!(response.headers().get("set-cookie").is_none());
     }
@@ -1664,13 +1712,11 @@ mod tests {
             ]),
             delay: None,
         };
-        let out = filled(
+        let response = filled(
             mock,
             r#"{"name":"Zo\u00eb Lindqvist"}"#,
             Some("application/json"),
         );
-        assert_eq!(mock_status(&out), StatusCode::CREATED);
-        let response = build_mock_response(&out);
         assert_eq!(response.status(), StatusCode::CREATED);
         assert_eq!(response.headers()["x-short"], "Zo%C3%AB...");
         assert_eq!(response.headers()["x-name"], "Zo%C3%AB Lindqvist");
@@ -1877,6 +1923,21 @@ mod tests {
                 tokio::time::sleep(std::time::Duration::from_millis(200)).await;
                 assert_eq!(metrics::counted_here(), counted);
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_request_with_a_large_head_ends_its_connection() {
+        use tower::ServiceExt;
+        let state = crate::mail::handlers::tests::test_state(false);
+        let routes = axum::routing::any(handle_webhook_no_path);
+        let app = capture_routes(routes.clone(), routes).with_state(state);
+        for (query, ends) in [(10, false), (9_000, true)] {
+            let uri = format!("/w/not.a.slug?{}", "q".repeat(query));
+            let request = axum::http::Request::get(uri).body(axum::body::Body::empty());
+            let answer = app.clone().oneshot(request.unwrap()).await.unwrap();
+            assert_eq!(answer.status(), StatusCode::BAD_REQUEST);
+            assert_eq!(answer.headers().contains_key("connection"), ends);
         }
     }
 
@@ -2103,7 +2164,7 @@ mod tests {
             delay: None,
         };
 
-        let response = build_mock_response(&mock);
+        let response = filled(mock.clone(), "", None);
         let headers = response.headers();
         assert!(headers.get("content-type").is_some());
         assert!(headers.get("x-custom").is_some());
@@ -2128,7 +2189,7 @@ mod tests {
             delay: None,
         };
 
-        let response = build_mock_response(&mock);
+        let response = filled(mock.clone(), "", None);
         let headers = response.headers();
         assert!(headers.get("good-header").is_some());
         assert!(headers.get("bad-header").is_none());

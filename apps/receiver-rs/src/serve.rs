@@ -36,6 +36,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::task::{Context, Poll, ready};
+use std::time::Duration;
 
 use axum::Router;
 use axum::serve::Listener;
@@ -47,6 +48,7 @@ use socket2::SockRef;
 use tokio::io::{AsyncRead, AsyncWrite, Interest, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Semaphore, SemaphorePermit};
+use tokio::time::{Sleep, sleep};
 
 use crate::metrics;
 
@@ -66,6 +68,12 @@ const READ_AT_ONCE: usize = 16 * 1024 - 1;
 /// By default that grows to megabytes, which count as our memory. The proxy is
 /// on the same host, so a small one does not slow an answer down.
 const SEND_BUFFER: usize = 16 * 1024;
+
+/// A sender that does not take [`PACE_BYTES`] more of its answer within this
+/// time loses the connection, so that what the answer holds comes back. That is
+/// 2 KB a second.
+const PACE_TIME: Duration = Duration::from_millis(if cfg!(test) { 1_000 } else { 30_000 });
+const PACE_BYTES: usize = 64 * 1024;
 
 /// What a connection's handler has said about the request it is handling. The
 /// handler runs in its connection's task.
@@ -141,6 +149,9 @@ struct Counted {
     stream: Arc<TcpStream>,
     read: Arc<AtomicUsize>,
     last: usize,
+    /// While the sender is slow to take its answer: its time, and what it has
+    /// taken since that began.
+    slow: Option<(Pin<Box<Sleep>>, usize)>,
 }
 
 impl AsyncRead for Counted {
@@ -176,16 +187,30 @@ impl AsyncWrite for Counted {
     }
 
     fn poll_write_vectored(
-        self: Pin<&mut Self>,
+        mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
         bufs: &[io::IoSlice<'_>],
     ) -> Poll<io::Result<usize>> {
         self.read.store(self.last, Ordering::Relaxed);
         loop {
-            ready!(self.stream.poll_write_ready(cx))?;
+            let Poll::Ready(writable) = self.stream.poll_write_ready(cx) else {
+                let start = || (Box::pin(sleep(PACE_TIME)), 0);
+                let (time, _) = self.slow.get_or_insert_with(start);
+                ready!(time.as_mut().poll(cx));
+                return Poll::Ready(Err(io::ErrorKind::TimedOut.into()));
+            };
+            writable?;
             match self.stream.try_write_vectored(bufs) {
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
-                written => return Poll::Ready(written),
+                written => {
+                    if let (Ok(bytes), Some((_, taken))) = (&written, &mut self.slow) {
+                        *taken += bytes;
+                        if *taken >= PACE_BYTES {
+                            self.slow = None;
+                        }
+                    }
+                    return Poll::Ready(written);
+                }
             }
         }
     }
@@ -194,8 +219,9 @@ impl AsyncWrite for Counted {
         true
     }
 
-    fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+    fn poll_flush(mut self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
         // hyper comes here only when it has nothing left to write.
+        self.slow = None;
         let _ = HANDLING.try_with(|handling| handling.writes.take());
         Poll::Ready(Ok(()))
     }
@@ -298,6 +324,7 @@ pub async fn serve(mut listener: TcpListener, app: Router, shutdown: impl Future
             stream,
             read: read.clone(),
             last: 0,
+            slow: None,
         });
         let connection = http.serve_connection(io, TowerToHyperService::new(app.clone()));
         let connection = connections.watch(connection);
@@ -352,7 +379,6 @@ mod tests {
     use super::*;
     use axum::body::Bytes;
     use axum::routing::post;
-    use std::time::Duration;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::sync::oneshot;
     use tokio::task::JoinHandle;
@@ -479,6 +505,48 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_sender_that_does_not_read_its_answer_loses_the_connection() {
+        const SIZE: usize = 32 * MIB;
+        let held = Arc::new(());
+        let holds = held.clone();
+        let app = Router::new().route(
+            "/",
+            post(move || async move {
+                until_written(holds.clone());
+                "a".repeat(SIZE)
+            }),
+        );
+        let server = Server::of(app, Arc::default()).await;
+        let connect = async || {
+            let socket = tokio::net::TcpSocket::new_v4().unwrap();
+            socket.set_recv_buffer_size(16 * 1024).unwrap();
+            let mut sender = socket.connect(server.addr).await.unwrap();
+            sender.write_all(WHOLE.as_bytes()).await.unwrap();
+            sender
+        };
+        let none = Arc::strong_count(&held);
+        let (_deaf, drip, slow) = (connect().await, connect().await, connect().await);
+        while Arc::strong_count(&held) < none + 3 {
+            tokio::time::sleep(ARRIVES).await;
+        }
+        // One takes 40 KB in the time, one all it is given: that one stays.
+        let reads = async |mut sender: TcpStream, bytes: usize| {
+            let mut some = vec![0; bytes];
+            loop {
+                tokio::time::sleep(PACE_TIME / 40).await;
+                if !matches!(sender.read(&mut some).await, Ok(1..)) {
+                    return;
+                }
+            }
+        };
+        tokio::select! {
+            () = reads(slow, 128 * 1024) => panic!("a sender that reads was cut off"),
+            _ = tokio::time::timeout(3 * PACE_TIME, reads(drip, 1024)) => {}
+        }
+        assert_eq!(Arc::strong_count(&held), none + 1);
+    }
+
+    #[tokio::test]
     async fn only_so_much_is_read_at_once() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let mut sender = TcpStream::connect(listener.local_addr().unwrap())
@@ -488,6 +556,7 @@ mod tests {
             stream: Arc::new(listener.accept().await.unwrap().0),
             read: Arc::default(),
             last: 0,
+            slow: None,
         };
         sender.write_all(&[b'x'; 2 * READ_AT_ONCE]).await.unwrap();
         tokio::time::sleep(ARRIVES).await;
@@ -632,6 +701,7 @@ mod tests {
             stream: stream.clone(),
             read: Arc::default(),
             last: 0,
+            slow: None,
         };
         (near.unwrap(), counted, Sender(stream))
     }

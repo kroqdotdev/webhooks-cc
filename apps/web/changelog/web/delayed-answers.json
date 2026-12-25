@@ -1,7 +1,8 @@
 {
-  "title": "Limits for delayed mock responses",
+  "title": "Clearer limits for delayed and large answers",
   "items": [
-    "Each account can have about 1,800 small delayed answers waiting at once; past that, answers are sent without their delay, and every request is still captured.",
-    "Delayed mock responses now take less memory while waiting, and a mock response over 16 KB sent past its limit gets only the status code, without headers or body."
+    "Each account can have up to about 1,800 small delayed answers waiting at once, fewer when the service is busy. Past that, an answer goes out right away without its delay, and the request is still captured.",
+    "Large answers have lower limits, and answers over 16 KB count toward a limit until the sender has read them. Past that, the sender gets the status code and headers but no body.",
+    "The headers of one mock response can take up to 64 KB, or about 250 headers. Headers past that are left out."
   ]
 }
