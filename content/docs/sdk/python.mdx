@@ -93,7 +93,7 @@ Both are idempotent and return the endpoint's favourite state afterwards. A favo
 
 ## pytest
 
-Installing the package adds two fixtures. Tests that use them are skipped when `WHK_API_KEY` is not set.
+Installing the package adds two fixtures. Tests that use them are skipped when `WHK_API_KEY` is not set, or fail when `WHK_REQUIRE_API_KEY=1` is set, as it should be in CI. `WHK_REQUIRE_API_KEY` needs SDK 0.14 or later; an older SDK ignores it and still skips.
 
 ```python
 def test_sends_a_receipt_webhook(webhooks_cc, webhooks_cc_endpoint):
@@ -211,7 +211,7 @@ valid = verify_signature(
 )
 ```
 
-Twilio, Square and HubSpot also need `url`; HubSpot also needs `method`. Discord takes `public_key`. One function per provider is in `webhooks_cc.verify`, such as `verify_stripe_signature(body, header, secret)`. For Twilio JSON webhooks, pass the raw request body. From 0.13.0, set `hubspot_legacy` to accept HubSpot requests that have no v3 signature, and a GitLab secret that starts with `whsec_` is read as a signing token. From 0.13.0, a Standard Webhooks `whpk_` public key can be the secret, which needs the `crypto` extra. See [Signature Verification](/docs/sdk/signatures) for each provider's scheme.
+Twilio, Square and HubSpot also need `url`; HubSpot also needs `method`. Discord takes `public_key`. One function per provider is in `webhooks_cc.verify`, such as `verify_stripe_signature(body, header, secret)`. For Twilio JSON webhooks, pass the raw request body. From 0.13.0, set `hubspot_legacy` to accept HubSpot requests that have no v3 signature, and a GitLab secret that starts with `whsec_` is read as a signing token. From 0.13.0, a Standard Webhooks `whpk_` public key can be the secret, which needs the `crypto` extra. Stripe, Calendly, Mux and WorkOS signatures never expire unless you pass `tolerance_seconds`, which needs Python SDK 0.14.0 or later, so a captured request still verifies later; set it in a production handler (Stripe's own libraries use 300). See [Signature Verification](/docs/sdk/signatures) for each provider's scheme.
 
 ## Forwarding destinations
 

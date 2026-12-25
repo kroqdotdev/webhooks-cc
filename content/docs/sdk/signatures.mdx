@@ -160,10 +160,13 @@ The SDK also includes client-side verification functions that work without serve
 
 Stripe uses a `t=timestamp,v1=hash` format in the `stripe-signature` header. The SDK parses the header, reconstructs the signed payload as `{timestamp}.{body}`, and compares the HMAC-SHA256 hash.
 
+The signature does not expire unless you pass `toleranceSeconds`, so a captured request still verifies later. In a production handler, set it (Stripe's own libraries use 300): the SDK then refuses a signed timestamp further than that from now. The Python SDK's option is `tolerance_seconds` and the Go SDK's `Options.Tolerance`. The option needs `@webhooks-cc/sdk` 1.36 or later, or 0.14 or later of the Python and Go SDKs. In plain JavaScript, an older version ignores it and gives no error.
+
 ```ts
 const result = await verifySignature(request, {
   provider: "stripe",
   secret: process.env.STRIPE_WEBHOOK_SECRET!,
+  toleranceSeconds: 300,
 });
 ```
 
@@ -436,7 +439,7 @@ const result = await verifySignature(request, {
 
 ### Calendly and Mux
 
-Calendly and Mux both use the Stripe-style `t=<timestamp>,v1=<hash>` header format (`calendly-webhook-signature` and `mux-signature` respectively), computing HMAC-SHA256 over `{timestamp}.{body}` (hex).
+Calendly and Mux both use the Stripe-style `t=<timestamp>,v1=<hash>` header format (`calendly-webhook-signature` and `mux-signature` respectively), computing HMAC-SHA256 over `{timestamp}.{body}` (hex). As with Stripe, `toleranceSeconds` sets how old the signature may be.
 
 ```ts
 const calendly = await verifySignature(request, {
@@ -522,7 +525,7 @@ const result = await verifySignature(request, {
 
 ### WorkOS
 
-WorkOS sends `workos-signature: t=<milliseconds>, v1=<hex>`, the hex HMAC-SHA256 of `{t}.{body}`. Unlike Svix, the key is the signing secret string exactly as WorkOS shows it, prefix included. Like the other `t=,v1=` providers, the SDK does not enforce a timestamp tolerance, so captured requests can be verified later; check the age of `t` in your own handler if you need replay protection.
+WorkOS sends `workos-signature: t=<milliseconds>, v1=<hex>`, the hex HMAC-SHA256 of `{t}.{body}`. Unlike Svix, the key is the signing secret string exactly as WorkOS shows it, prefix included. As with Stripe, the signature does not expire unless you pass `toleranceSeconds` (in seconds, though `t` is in milliseconds).
 
 ```ts
 const result = await verifySignature(request, {
@@ -562,6 +565,8 @@ The options type is a discriminated union:
   url?: string;    // Required for twilio, square, and hubspot
   method?: string; // Used by hubspot (defaults to "POST")
   fetchCertificate?: (url: string) => Promise<string>; // PayPal: your own certificate download
+  toleranceSeconds?: number; // stripe, calendly, mux, workos: how old the signature may be (default: no limit)
+  now?: number;    // the clock in ms that ages are measured by (default: Date.now())
 }
 
 // Ed25519-based provider (discord)

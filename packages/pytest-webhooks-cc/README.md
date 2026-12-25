@@ -10,7 +10,7 @@ pip install pytest-webhooks-cc
 
 That is the whole setup: no conftest, no import. The fixtures are in every test as soon as the package is installed. Python 3.10 or later, pytest 8 or later.
 
-Create an API key on your [API keys page](https://webhooks.cc/account/api-keys) (the free plan is enough for a small suite) and set it as `WHK_API_KEY`. Without it, tests that use the fixtures are skipped, so the suite still passes on a machine without a key.
+Create an API key on your [API keys page](https://webhooks.cc/account/api-keys) (the free plan is enough for a small suite) and set it as `WHK_API_KEY`. Without it, tests that use the fixtures are skipped, so the suite still passes on a machine without a key; set `WHK_REQUIRE_API_KEY=1` to make them fail instead (`webhooks-cc` 0.14 or later). To try webhooks.cc without an account first, the SDK's [sandbox](https://webhooks.cc/docs/sdk/python#no-account-the-agent-sandbox) captures for 24 hours, and `capture_during(sandbox, ...)` takes it; the fixtures need a key.
 
 ## Test a webhook your app sends
 
@@ -91,11 +91,12 @@ def failing_endpoint(webhooks_cc):
 
 The fixtures read the environment; there is nothing to put in `pytest.ini`.
 
-| Variable          | Default                  | What it does                                                        |
-| ----------------- | ------------------------ | ------------------------------------------------------------------- |
-| `WHK_API_KEY`     | none                     | The API key the client uses. Unset or empty: the tests are skipped. |
-| `WHK_BASE_URL`    | `https://webhooks.cc`    | Where the API is.                                                   |
-| `WHK_WEBHOOK_URL` | `https://go.webhooks.cc` | Where endpoints capture, the host in `webhooks_cc_endpoint.url`.    |
+| Variable              | Default                  | What it does                                                        |
+| --------------------- | ------------------------ | ------------------------------------------------------------------- |
+| `WHK_API_KEY`         | none                     | The API key the client uses. Unset or empty: the tests are skipped. |
+| `WHK_REQUIRE_API_KEY` | none                     | Set (to anything): a missing key fails the tests instead.           |
+| `WHK_BASE_URL`        | `https://webhooks.cc`    | Where the API is.                                                   |
+| `WHK_WEBHOOK_URL`     | `https://go.webhooks.cc` | Where endpoints capture, the host in `webhooks_cc_endpoint.url`.    |
 
 pytest's own options do the rest:
 
@@ -113,11 +114,11 @@ collected 14 items
 webhooks.cc: WHK_API_KEY is not set, so 3 tests that use the webhooks.cc fixtures will be skipped
 ```
 
-Under pytest-xdist the workers collect and the main process does not, so the line is not shown there; `-rs` still lists the skipped tests.
+With `WHK_REQUIRE_API_KEY` set, the line ends in "will fail". Under pytest-xdist the workers collect and the main process does not, so the line is not shown there; `-rs` still lists the skipped tests.
 
 ## In CI
 
-Add the key as a secret and pass it to the test step. On GitHub Actions:
+Add the key as a secret and pass it to the test step, with `WHK_REQUIRE_API_KEY` so a run without the secret fails rather than passing with nothing tested. On GitHub Actions:
 
 ```yaml
 jobs:
@@ -125,6 +126,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       WHK_API_KEY: ${{ secrets.WHK_API_KEY }}
+      WHK_REQUIRE_API_KEY: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -134,7 +136,7 @@ jobs:
       - run: pytest
 ```
 
-Pull requests from forks get no secrets, so their webhooks.cc tests are skipped while the rest of the suite runs. With pytest-xdist (`pytest -n auto`) each worker gets its own client and every test its own endpoint, so parallel tests never see each other's requests.
+Pull requests from forks get no secrets, so with `WHK_REQUIRE_API_KEY` their webhooks.cc tests fail; leave it out of jobs that run for forks to skip them there instead. With pytest-xdist (`pytest -n auto`) each worker gets its own client and every test its own endpoint, so parallel tests never see each other's requests.
 
 ## How it relates to webhooks-cc
 

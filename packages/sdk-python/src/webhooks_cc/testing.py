@@ -5,14 +5,15 @@ from __future__ import annotations
 import re
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
 from ._sentinel import UNSET
 from .durations import Duration, parse_duration
-from .errors import NotFoundError, RateLimitError, TimeoutError, wait_timeout_message
+from .errors import RateLimitError, TimeoutError, WebhooksCCError, wait_timeout_message
 from .matchers import Matcher
 from .models import Endpoint, Request
+from .sandbox import SandboxClient
 
 if TYPE_CHECKING:
     from .client import WebhooksCC
@@ -25,7 +26,7 @@ DEFAULT_RATE_LIMIT_WAIT_MS = 60_000
 
 
 def create_test_endpoint(
-    client: WebhooksCC,
+    client: WebhooksCC | SandboxClient,
     name: str | None = None,
     *,
     rate_limit_wait: Duration = DEFAULT_RATE_LIMIT_WAIT_MS,
@@ -45,6 +46,9 @@ def create_test_endpoint(
     started = time.monotonic()
     while True:
         try:
+            if isinstance(client, SandboxClient):
+                # Sandbox endpoints have no name; any other option raises a TypeError naming it.
+                return client.endpoints.create(**{k: v for k, v in options.items() if v})
             return client.endpoints.create(name, **options)
         except RateLimitError as error:
             # A 429 without Retry-After is another limit (the site-wide cap
@@ -94,7 +98,7 @@ def _endpoint_rate_limit_error(error: RateLimitError) -> RateLimitError:
 
 @contextmanager
 def temporary_endpoint(
-    client: WebhooksCC,
+    client: WebhooksCC | SandboxClient,
     name: str | None = None,
     *,
     ephemeral: bool = False,
@@ -126,12 +130,16 @@ def temporary_endpoint(
     try:
         yield endpoint
     finally:
-        with suppress(NotFoundError):
+        try:
             client.endpoints.delete(endpoint.slug)
+        except WebhooksCCError as error:
+            # By status: a sandbox answers with an error class of its own.
+            if error.status_code != 404:
+                raise
 
 
 def capture_during(
-    client: WebhooksCC,
+    client: WebhooksCC | SandboxClient,
     action: Callable[[Endpoint], object],
     *,
     timeout: Duration = 30_000,
@@ -158,6 +166,16 @@ def capture_during(
     with temporary_endpoint(client, name) as endpoint:
         started = time.monotonic()
         action(endpoint)
+        if isinstance(client, SandboxClient):
+            # The sandbox allows 120 reads a minute, and its own wait sits that out.
+            return client.requests.wait_for_all(
+                endpoint.slug,
+                count=wanted,
+                timeout=timeout_ms,
+                poll_interval=max(poll_ms, 500),
+                since=endpoint.created_at,
+                match=match,
+            )
         seen = matched_count = 0
         while (time.monotonic() - started) * 1000 < timeout_ms:
             requests = client.requests.list(endpoint.slug, limit=limit)

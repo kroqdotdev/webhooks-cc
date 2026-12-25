@@ -19,6 +19,7 @@ package whktest
 import (
 	"context"
 	"errors"
+	"os"
 	"testing"
 	"time"
 
@@ -26,20 +27,27 @@ import (
 )
 
 const (
-	cleanupTimeout = 30 * time.Second
-	maxNameLength  = 100
+	cleanupTimeout   = 30 * time.Second
+	maxNameLength    = 100
+	requireAPIKeyEnv = "WHK_REQUIRE_API_KEY" // the Python SDK's fixtures read it too
 )
 
 // Client returns a client configured from the environment (WHK_API_KEY,
 // WHK_BASE_URL, WHK_WEBHOOK_URL) and opts. It skips the test when
-// WHK_API_KEY is not set and no WithAPIKey option is given.
+// WHK_API_KEY is not set and no WithAPIKey option is given, or fails it when
+// WHK_REQUIRE_API_KEY is set (to anything), so that a CI run without the
+// secret cannot pass.
 func Client(t testing.TB, opts ...webhookscc.Option) *webhookscc.Client {
 	t.Helper()
 	// An API key only: a test suite never acts through an agent connection
 	// saved on the machine running it.
 	client, err := webhookscc.New(append([]webhookscc.Option{webhookscc.WithAgentFile("")}, opts...)...)
 	if errors.Is(err, webhookscc.ErrMissingAPIKey) {
-		t.Skipf("%s is not set", webhookscc.APIKeyEnv)
+		const create = "create a key at https://webhooks.cc/account/api-keys and set it (in CI, from a secret)."
+		if os.Getenv(requireAPIKeyEnv) != "" {
+			t.Fatalf("%s is not set, and %s requires it: %s", webhookscc.APIKeyEnv, requireAPIKeyEnv, create)
+		}
+		t.Skipf("%s is not set: %s Set %s=1 to fail instead of skipping.", webhookscc.APIKeyEnv, create, requireAPIKeyEnv)
 	}
 	if err != nil {
 		t.Fatal(err)

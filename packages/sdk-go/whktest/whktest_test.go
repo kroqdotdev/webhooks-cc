@@ -56,6 +56,7 @@ func TestEndpointIsNamedAfterTheTestAndDeleted(t *testing.T) {
 func TestClientSkipsWithoutAKey(t *testing.T) {
 	t.Setenv(webhookscc.APIKeyEnv, "")
 	t.Setenv(webhookscc.AgentFileEnv, filepath.Join(t.TempDir(), "agent.json"))
+	t.Setenv("WHK_REQUIRE_API_KEY", "")
 	skipped := t.Run("inner", func(t *testing.T) {
 		whktest.Client(t)
 		t.Error("not skipped")

@@ -487,7 +487,8 @@ class WebhooksCC:
         email_domain: str = DEFAULT_EMAIL_DOMAIN,
         http_client: httpx.Client | None = None,
     ) -> None:
-        key = api_key if api_key is not None else os.environ.get(API_KEY_ENV)
+        # Stripped, because httpx quotes a header with a stray newline in its error.
+        key = (api_key if api_key is not None else os.environ.get(API_KEY_ENV, "")).strip()
         resolved_base = (base_url or os.environ.get(BASE_URL_ENV) or DEFAULT_BASE_URL).rstrip("/")
         # Without a key, an agent a human connected to their account acts for it.
         store = AgentCredentialStore.resolve() if not key and api_key is None else None
@@ -2769,21 +2770,24 @@ def _collect(
     collected: list[Request] = []
     seen: set[str] = set()
     iterations = 0
+    last_error: Exception | None = None
 
     while _now_ms() - start < timeout_ms and iterations < _MAX_WAIT_ITERATIONS:
         iterations += 1
         requests: list[Request] = []
+        last_error = None
         try:
             requests = sorted(fetch(last_checked), key=lambda request: request.received_at)
         except (UnauthorizedError, NotFoundError):
             raise
-        except (RateLimitError, TimeoutError):
-            pass  # a poll that timed out is retried like a network blip
+        except (RateLimitError, TimeoutError) as error:
+            last_error = error  # a poll that timed out is retried like a network blip
         except WebhooksCCError as error:
             if error.status_code < 500:
                 raise
-        except httpx.TransportError:
-            pass  # a network blip: try again at the next poll
+            last_error = error
+        except httpx.TransportError as error:
+            last_error = error  # a network blip: try again at the next poll
 
         # The next poll starts a little before the newest request seen, on the server's
         # clock. A boundary taken from the local clock would skip whatever arrives in the
@@ -2817,6 +2821,12 @@ def _collect(
             seen=len(seen),
             criteria=criteria,
             filtered=match is not None if filtered is None else filtered,
+        )
+        + (
+            f". The last check failed, so a match may have arrived without being seen: "
+            f"{str(last_error) or type(last_error).__name__}"
+            if last_error
+            else ""
         ),
     )
 

@@ -508,6 +508,14 @@ func TestSandboxRegistersCapturesAndSavesTheSlot(t *testing.T) {
 	if err := sandbox.Endpoints.Delete(t.Context(), endpoint.Slug); err != nil {
 		t.Error(err)
 	}
+	var used string
+	captured, err := sandbox.CaptureDuring(t.Context(), func(endpoint *webhookscc.Endpoint) error {
+		used = endpoint.URL
+		return nil
+	}, webhookscc.CaptureOptions{Timeout: 5 * time.Second})
+	if err != nil || len(captured) != 1 || captured[0].ID != "req-1" || used == "" {
+		t.Errorf("CaptureDuring = %+v, %v, URL %q", captured, err, used)
+	}
 	if _, err := sandbox.Requests.WaitForAll(t.Context(), endpoint.Slug, 26, webhookscc.WaitOptions{}); err == nil {
 		t.Error("WaitForAll took a count above what a sandbox endpoint captures")
 	}

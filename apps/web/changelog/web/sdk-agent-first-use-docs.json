@@ -1,0 +1,7 @@
+{
+  "title": "Clearer signature expiry docs and email address errors",
+  "items": [
+    "The signature docs say that Stripe, Calendly, Mux and WorkOS signatures never expire unless you set the age, and how to set it in each SDK",
+    "An agent that gives a malformed email address is told what is expected and to ask the person rather than guess"
+  ]
+}

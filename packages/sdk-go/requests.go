@@ -322,10 +322,12 @@ func collect(
 		lastChecked = start.Add(-waitLookback)
 	}
 	var collected []Request
+	var lastErr error
 	seen := map[string]bool{}
 
 	for iterations := 0; time.Since(start) < timeout && iterations < maxWaitIterations; iterations++ {
 		requests, err := fetch(ctx, lastChecked)
+		lastErr = err
 		switch {
 		case err == nil:
 			// The next poll starts a little before the newest request seen, on
@@ -371,7 +373,11 @@ func collect(
 			return nil, err
 		}
 	}
-	return nil, &TimeoutError{After: timeout, message: what.timeoutMessage(timeout, wanted, len(collected), len(seen))}
+	message := what.timeoutMessage(timeout, wanted, len(collected), len(seen))
+	if lastErr != nil {
+		message += fmt.Sprintf(". The last check failed, so a match may have arrived without being seen: %v", lastErr)
+	}
+	return nil, &TimeoutError{After: timeout, message: message}
 }
 
 // SearchOptions narrow Requests.Search, SearchPage, Count and CountPage. All

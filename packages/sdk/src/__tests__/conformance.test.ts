@@ -354,6 +354,8 @@ interface VerifyVector {
   headers: Record<string, string>;
   /** HubSpot: which older signature to accept when no v3 one is sent. */
   hubspotLegacy?: "v1" | "v2" | "any";
+  /** Stripe, Calendly, Mux and WorkOS: the oldest signature to accept, in seconds. */
+  toleranceSeconds?: number;
   expected: boolean;
   /** The secret itself is refused with an error, whatever the request carries. */
   invalidSecret?: true;
@@ -553,6 +555,35 @@ function buildVerifyCases(signing: SigningVector[]): VerifyVector[] {
   fromSigning(stripe, "stripe, no age limit: a day-old signature verifies", {
     now: (TIMESTAMP + 86_400) * 1000,
     expected: true,
+  });
+  for (const provider of ["stripe", "calendly", "mux", "workos"]) {
+    const age = { now: (TIMESTAMP + 300) * 1000, toleranceSeconds: 300 };
+    fromSigning(byName(provider), `${provider}, as old as the tolerance`, {
+      ...age,
+      expected: true,
+    });
+    fromSigning(byName(provider), `${provider}, older than the tolerance`, {
+      ...age,
+      now: age.now + 1000,
+      expected: false,
+    });
+  }
+  // The age is that of the timestamp the signature covers, whatever else is listed.
+  for (const [name, header] of [
+    ["before", `t=${TIMESTAMP + 86_400},t=${TIMESTAMP},v1=${stripeSig}`],
+    ["after", `t=${TIMESTAMP},v1=${stripeSig},t=${TIMESTAMP + 86_400}`],
+  ]) {
+    fromSigning(stripe, `stripe, an old signature with a fresh timestamp ${name} its own`, {
+      now: (TIMESTAMP + 86_400) * 1000,
+      toleranceSeconds: 300,
+      headers: { "stripe-signature": header },
+      expected: false,
+    });
+  }
+  fromSigning(stripe, "stripe, an age limit refuses a timestamp too large to be one", {
+    toleranceSeconds: 300,
+    headers: { "stripe-signature": `t=0x${"f".repeat(300)},v1=${stripeSig}` },
+    expected: false,
   });
 
   const github = byName("github");
@@ -1315,6 +1346,7 @@ async function runVerify(vector: VerifyVector): Promise<boolean> {
           method: vector.method,
           now: vector.now,
           ...(vector.hubspotLegacy ? { hubspotLegacy: vector.hubspotLegacy } : {}),
+          ...(vector.toleranceSeconds ? { toleranceSeconds: vector.toleranceSeconds } : {}),
           ...(vector.certificate
             ? { fetchCertificate: async () => vector.certificate as string }
             : {}),
@@ -2996,7 +3028,7 @@ describe("conformance vectors", () => {
     }
     await expect(
       file(
-        "Signature checks a port must agree with. Verify body and headers for the provider with secret (the webhook id for PayPal), publicKey (Discord), url and method, and a clock frozen at now (milliseconds); for PayPal, the certificate URL serves certificate. The result must equal expected; with invalidSecret, the port refuses the secret with the error the language uses for a bad argument, before the request is looked at. Header names match in any case. Only HubSpot v3 limits the signature's age; HubSpot v1 and v2 are read only when no v3 is sent and hubspotLegacy names that version or any. Not verifiable: sendgrid (no signatures), plaid (needs Plaid's API).",
+        "Signature checks a port must agree with. Verify body and headers for the provider with secret (the webhook id for PayPal), publicKey (Discord), url and method, and a clock frozen at now (milliseconds); for PayPal, the certificate URL serves certificate. The result must equal expected; with invalidSecret, the port refuses the secret with the error the language uses for a bad argument, before the request is looked at. Header names match in any case. Only HubSpot v3 always limits the signature's age; toleranceSeconds, when given, does so for Stripe, Calendly, Mux and WorkOS. HubSpot v1 and v2 are read only when no v3 is sent and hubspotLegacy names that version or any. Not verifiable: sendgrid (no signatures), plaid (needs Plaid's API).",
         vectors
       )
     ).toMatchFileSnapshot("../../conformance/verify.json");

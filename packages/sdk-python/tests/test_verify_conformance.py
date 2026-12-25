@@ -51,6 +51,7 @@ def test_verify_vector(vector: dict[str, Any]) -> None:
         now=vector["now"],
         fetch_certificate=(lambda _url: certificate) if certificate else None,
         hubspot_legacy=vector.get("hubspotLegacy"),
+        tolerance_seconds=vector.get("toleranceSeconds"),
     )
     assert valid is vector["expected"]
 

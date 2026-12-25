@@ -28,9 +28,16 @@ type Options struct {
 	URL string
 	// Method is the request's method, which HubSpot signs. The default is POST.
 	Method string
-	// Now is HubSpot's clock (its v3 signatures expire after five minutes). The
-	// zero value means time.Now().
+	// Now is the clock a signature's age is measured by: HubSpot's v3, which
+	// expires after five minutes, and those Tolerance is for. The zero value
+	// means time.Now().
 	Now time.Time
+	// Tolerance is how far the signed timestamp may be from Now, for Stripe,
+	// Calendly, Mux and WorkOS; any other provider is an error. Zero, the
+	// default, sets no limit, so a captured request still verifies later. Set
+	// it (Stripe's own libraries use five minutes) in a handler where a
+	// repeated request would do harm.
+	Tolerance time.Duration
 	// FetchCertificate returns the PEM a PayPal certificate URL serves,
 	// instead of downloading it (and skips the download cache).
 	FetchCertificate func(ctx context.Context, url string) (string, error)
@@ -58,6 +65,9 @@ var providers = []string{
 	"square", "hubspot", "mailgun", "calendly", "mux", "sentry", "bitbucket",
 	"docusign", "adyen", "paypal", "resend", "workos",
 }
+
+// toleranceProviders are those Options.Tolerance works for.
+var toleranceProviders = []string{"stripe", "calendly", "mux", "workos"}
 
 // Providers returns every provider whose signatures Signature checks: all
 // that webhooks.cc knows except SendGrid and Plaid.
@@ -103,17 +113,21 @@ func SignatureContext(ctx context.Context, provider string, body []byte, headers
 		return false, fmt.Errorf("verify: provider %q requires a non-empty Options.Secret", provider)
 	}
 
+	if opts.Tolerance != 0 && !slices.Contains(toleranceProviders, provider) {
+		return false, fmt.Errorf("verify: Options.Tolerance works for %s, not %q", strings.Join(toleranceProviders, ", "), provider)
+	}
+
 	secret := opts.Secret
 	h := func(name string) string { return header(headers, name) }
 	switch provider {
 	case "stripe":
-		return timestampedHex(body, h("stripe-signature"), secret), nil
+		return timestampedHex(body, h("stripe-signature"), opts, time.Second), nil
 	case "calendly":
-		return timestampedHex(body, h("calendly-webhook-signature"), secret), nil
+		return timestampedHex(body, h("calendly-webhook-signature"), opts, time.Second), nil
 	case "mux":
-		return timestampedHex(body, h("mux-signature"), secret), nil
+		return timestampedHex(body, h("mux-signature"), opts, time.Second), nil
 	case "workos":
-		return timestampedHex(body, h("workos-signature"), secret), nil
+		return timestampedHex(body, h("workos-signature"), opts, time.Millisecond), nil
 	case "github", "meta":
 		return prefixedHex(body, h("x-hub-signature-256"), "sha256=", secret), nil
 	case "bitbucket":
@@ -233,12 +247,26 @@ func stripeHeader(value string) (string, []string, bool) {
 	return timestamp, signatures, timestamp != "" && len(signatures) > 0
 }
 
-func timestampedHex(body []byte, signatureHeader, secret string) bool {
+// timestampedHex checks t=<timestamp>,v1=<hex HMAC of "t.body">; unit is what
+// one unit of t is.
+func timestampedHex(body []byte, signatureHeader string, opts Options, unit time.Duration) bool {
 	timestamp, signatures, ok := stripeHeader(signatureHeader)
 	if !ok {
 		return false
 	}
-	expected := hmacSHA256Hex(secret, concat([]byte(timestamp), []byte("."), body))
+	// The age of the timestamp that is signed below: a header may list others.
+	if opts.Tolerance != 0 {
+		now := opts.Now
+		if now.IsZero() {
+			now = time.Now()
+		}
+		age := math.Abs(float64(now.UnixMilli()) - jsNumber(timestamp)*float64(unit/time.Millisecond))
+		// Written so that a timestamp that is not a number refuses.
+		if !(age <= float64(opts.Tolerance)/float64(time.Millisecond)) {
+			return false
+		}
+	}
+	expected := hmacSHA256Hex(opts.Secret, concat([]byte(timestamp), []byte("."), body))
 	return slices.ContainsFunc(signatures, func(signature string) bool { return safeEqual(signature, expected) })
 }
 

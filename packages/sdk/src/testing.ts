@@ -1,7 +1,8 @@
 import type { WebhooksCC } from "./client";
 import { diffRequests, type DiffResult } from "./diff";
 import { waitTimeoutMessage } from "./client";
-import { NotFoundError, RateLimitError, TimeoutError } from "./errors";
+import { RateLimitError, TimeoutError } from "./errors";
+import type { SandboxClient } from "./sandbox";
 import type {
   CreateEndpointOptions,
   EmailCriteria,
@@ -14,7 +15,7 @@ import { parseDuration } from "./utils";
 const MIN_CAPTURE_POLL_INTERVAL = 10;
 const DEFAULT_CAPTURE_LIMIT = 100;
 
-type TestingClient = Pick<WebhooksCC, "endpoints" | "requests">;
+type TestingClient = Pick<WebhooksCC, "endpoints" | "requests"> | SandboxClient;
 
 export interface AssertRequestExpectation {
   method?: string;
@@ -94,7 +95,8 @@ async function cleanupEndpoint(client: TestingClient, slug: string): Promise<voi
   try {
     await client.endpoints.delete(slug);
   } catch (error) {
-    if (!(error instanceof NotFoundError)) {
+    // By status: a sandbox answers with an error class of its own.
+    if ((error as { statusCode?: number } | null)?.statusCode !== 404) {
       throw error;
     }
   }
@@ -113,7 +115,7 @@ function sleep(ms: number): Promise<void> {
  * `beforeAll`, and tell tests apart by what they send or by `since`).
  */
 export async function createTestEndpoint(
-  client: Pick<WebhooksCC, "endpoints">,
+  client: Pick<TestingClient, "endpoints">,
   options: WithEndpointOptions = {}
 ): Promise<Endpoint> {
   const { rateLimitWait = 60_000, ...createOptions } = options;
@@ -205,6 +207,17 @@ export async function captureDuring(
     async (endpoint) => {
       const startedAt = Date.now();
       await action(endpoint);
+      // Not by instanceof: the CommonJS build has a copy of the class per entry point.
+      if ("claim" in client) {
+        // The sandbox allows 120 reads a minute, and its own wait sits that out.
+        return client.requests.waitForAll(endpoint.slug, {
+          count: expectedCount,
+          timeout,
+          pollInterval: Math.max(pollIntervalMs, 500),
+          since: endpoint.createdAt,
+          match,
+        });
+      }
 
       let seen = 0;
       let matchedCount = 0;

@@ -47,7 +47,13 @@ import {
 } from "./client";
 import { apiUserAgent } from "./user-agent";
 import { RateLimitError, WebhooksCCError } from "./errors";
-import type { Endpoint, Request, WaitForAllOptions, WaitForOptions } from "./types";
+import type {
+  CreateEndpointOptions,
+  Endpoint,
+  Request,
+  WaitForAllOptions,
+  WaitForOptions,
+} from "./types";
 
 const DEFAULT_BASE_URL = "https://webhooks.cc";
 /** Re-exchange this long before a token expires. */
@@ -426,7 +432,7 @@ export class SandboxClient {
       }
       // A rate limit is worth waiting out, like the rest of the SDK does.
       if (response.status === 429) {
-        const retryAfter = Number(response.headers.get("retry-after"));
+        const retryAfter = Number(response.headers.get("retry-after") ?? NaN);
         throw new RateLimitError(Number.isFinite(retryAfter) ? retryAfter : undefined);
       }
       if (!response.ok) {
@@ -455,9 +461,17 @@ export class SandboxClient {
     /**
      * Creates a capture endpoint. Throws SandboxError `sandbox_endpoint_limit`
      * at 3 live endpoints, or `sandbox_full` when the shared pool is full.
+     * The options are those of the test helpers: these are refused, others
+     * (a name, `expiresIn`) have no effect.
      */
-    create: async (): Promise<SandboxEndpoint> =>
-      this.withUrl(await this.request<SandboxEndpoint>("POST", "/endpoints", {})),
+    create: async (options: CreateEndpointOptions = {}): Promise<SandboxEndpoint> => {
+      if (options.mockResponse || options.responseRules || options.notificationUrl) {
+        throw new Error(
+          "Sandbox endpoints only capture: mock responses, response rules and notifications need an account"
+        );
+      }
+      return this.withUrl(await this.request<SandboxEndpoint>("POST", "/endpoints", {}));
+    },
 
     list: async (): Promise<SandboxEndpoint[]> => {
       const result = await this.request<{ endpoints: SandboxEndpoint[] }>("GET", "/endpoints");

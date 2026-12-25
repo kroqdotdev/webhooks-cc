@@ -731,7 +731,7 @@ On a 401 with a previously working token, exchange the assertion again
 | \`proof_of_work_required\` (400) | identity | Solve the challenge in the body and send it. |
 | \`invalid_challenge\` (400) | identity | The proof was wrong, expired or reused. Solve the fresh challenge in the body. |
 | \`anonymous_not_enabled\` (400) | identity | Anonymous registration is off. Ask a human to sign up. |
-| \`invalid_login_hint\` (400) | identity, claim | Give one plain email address; addresses at the capture domain are refused. |
+| \`invalid_login_hint\` (400) | identity, claim | Give one plain address, such as name@example.com, with nothing around it; ask your human rather than guess. Addresses at the capture domain are refused. |
 | \`invalid_claim_token\` (401) | claim | Unknown or revoked claim token. Register again. |
 | \`claimed_or_in_flight\` (409) | claim | Already claimed. Poll the claim grant. |
 | \`claim_expired\` (410) | claim | The registration expired. Register again. |

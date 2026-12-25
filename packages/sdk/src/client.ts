@@ -1015,6 +1015,7 @@ export async function collectMatchingRequests(
   const MAX_ITERATIONS = 10000;
   const collected: Request[] = [];
   const seenRequestIds = new Set<string>();
+  let lastError: unknown;
 
   while (Date.now() - start < timeout && iterations < MAX_ITERATIONS) {
     iterations++;
@@ -1023,6 +1024,7 @@ export async function collectMatchingRequests(
       const requests = (await fetchRequests(lastChecked))
         .slice()
         .sort((left, right) => left.receivedAt - right.receivedAt);
+      lastError = undefined;
 
       // The next poll starts a little before the newest request seen, on the
       // server's clock. A boundary taken from the local clock would skip
@@ -1064,6 +1066,7 @@ export async function collectMatchingRequests(
           throw error;
         }
       }
+      lastError = error;
     }
 
     // Never sleep past the deadline: a last poll would not come anyway.
@@ -1078,7 +1081,10 @@ export async function collectMatchingRequests(
           matched: collected.length,
           seen: seenRequestIds.size,
           filtered: waiting.filtered ?? options.match !== undefined,
-        })
+        }) +
+          (lastError === undefined
+            ? ""
+            : `. The last check failed, so a match may have arrived without being seen: ${lastError instanceof Error ? lastError.message : String(lastError)}`)
       )
     : new TimeoutError(timeout);
 }
@@ -1114,10 +1120,12 @@ export class WebhooksCC {
   private agentShare: { file: string } | null = null;
 
   constructor(options: ClientOptions) {
-    if (typeof options.getAccessToken !== "function") {
-      if (!options.apiKey || typeof options.apiKey !== "string") {
+    if (typeof options?.getAccessToken !== "function") {
+      if (!options?.apiKey || typeof options.apiKey !== "string") {
         throw new Error(
-          "Missing or invalid apiKey. Get one at https://webhooks.cc/account/api-keys"
+          "Missing API key: pass apiKey (usually process.env.WHK_API_KEY; create one at " +
+            "https://webhooks.cc/account/api-keys). Without an account, WebhooksCC.sandbox() captures for 24 " +
+            "hours, and WebhooksCC.connect() asks a person to connect this agent to their account."
         );
       }
     }

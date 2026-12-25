@@ -1184,6 +1184,13 @@ export type VerifySignatureOptions =
        */
       now?: number;
       /**
+       * Stripe, Calendly, Mux and WorkOS: how far the signed timestamp may be
+       * from now, in seconds. Unset, their signatures never expire, so a
+       * captured request still verifies later. Set it (Stripe's own libraries
+       * use 300) in a handler where a repeated request would do harm.
+       */
+      toleranceSeconds?: number;
+      /**
        * The endpoint ID a Standard Webhooks producer gave with its `whpk_`
        * public key, for asymmetric `v2a` signatures. It wins over one written
        * after the key (`whpk_<key>:<endpoint id>`); empty counts as not given.

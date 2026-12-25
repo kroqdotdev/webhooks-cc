@@ -49,11 +49,14 @@ def js_to_number(value: str | None) -> float:
     radix_match = _JS_RADIX.fullmatch(text)
     if radix_match:
         hex_digits, octal_digits, binary_digits = radix_match.groups()
-        if hex_digits is not None:
-            return float(int(hex_digits, 16))
-        if octal_digits is not None:
-            return float(int(octal_digits, 8))
-        return float(int(binary_digits, 2))
+        try:
+            if hex_digits is not None:
+                return float(int(hex_digits, 16))
+            if octal_digits is not None:
+                return float(int(octal_digits, 8))
+            return float(int(binary_digits, 2))
+        except OverflowError:
+            return math.inf
     return math.nan
 
 

@@ -82,7 +82,11 @@ export function claimAttemptId(attemptTokenHash: string): string {
 export function normalizeLoginHint(value: unknown): string {
   const email = typeof value === "string" ? value.trim().toLowerCase() : "";
   if (!email || !isPlainEmailAddress(email)) {
-    throw new AgentError(400, "invalid_login_hint", "Give the human's email address.");
+    throw new AgentError(
+      400,
+      "invalid_login_hint",
+      "Give one plain email address, such as name@example.com, with nothing around it. Ask your human for it rather than guess."
+    );
   }
   if (isCaptureDomainAddress(email, serverEnv().EMAIL_CAPTURE_DOMAIN)) {
     throw new AgentError(

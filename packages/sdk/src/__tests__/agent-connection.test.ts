@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebhooksCC } from "../client";
+import { captureDuring } from "../testing";
 
 const BASE = "https://agent.test";
 const DAY = 86_400_000;
@@ -205,6 +206,13 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
   rmSync(dir, { recursive: true, force: true });
+});
+
+it("the test helpers refuse what a sandbox endpoint cannot do", async () => {
+  const sandbox = await WebhooksCC.sandbox({ baseUrl: BASE, credentialsFile: false });
+  await expect(
+    captureDuring(sandbox, async () => {}, { mockResponse: { status: 500, body: "", headers: {} } })
+  ).rejects.toThrow("Sandbox endpoints only capture");
 });
 
 describe("sandbox in the credential file", () => {
