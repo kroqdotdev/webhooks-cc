@@ -5,7 +5,7 @@ import type { EmailField, Layout, ParsedEmail } from "@webhooks-cc/sdk/email";
 import type { EmailCapture } from "@/lib/email-capture";
 import type { EndpointSite } from "@/lib/site";
 import type { ClickHouseRequest, Request } from "@/types/request";
-import type { RequestChanges } from "@/lib/recent-requests";
+import type { ReadProgress, RequestChanges } from "@/lib/recent-requests";
 import { readLiveResponse } from "@/lib/live-response";
 
 export type ResponseRuleCondition = Condition;
@@ -1029,6 +1029,20 @@ export async function fetchDashboardRequests(
   return records.map(toDashboardRequest);
 }
 
+/** `response`, calling `onBytes` for every part of its body as it arrives. */
+function watchBody(response: Response, onBytes: () => void): Response {
+  if (!response.body) return response;
+  const watched = response.body.pipeThrough(
+    new TransformStream<Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>>({
+      transform(part, controller) {
+        onBytes();
+        controller.enqueue(part);
+      },
+    })
+  );
+  return new Response(watched, response);
+}
+
 /**
  * The newest page for the live list: with `have` only what the caller does
  * not hold (lib/recent-requests.ts), with null all of it. A server from
@@ -1039,13 +1053,21 @@ export async function fetchDashboardRecentRequests(
   slug: string,
   limit: number,
   have: string | null,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  onProgress?: ReadProgress
 ): Promise<Request[] | RequestChanges<Request>> {
-  const response = await fetch(
+  const answered = await fetch(
     `/api/endpoints/${encodeURIComponent(slug)}/requests?limit=${limit}${have === null ? "" : `&have=${have}`}`,
     withAuthHeaders(accessToken, { signal })
   );
-  const answer = await readJson<RequestRecordJson[] | RequestChanges<RequestRecordJson>>(response);
+  onProgress?.(true);
+  const response = watchBody(answered, () => onProgress?.(true));
+  const answer = await readJson<RequestRecordJson[] | RequestChanges<RequestRecordJson> | null>(
+    response
+  );
+  // The connection ended before the answer did.
+  if (!answer) throw new Error("The answer was cut short");
+  onProgress?.(false);
   return Array.isArray(answer)
     ? answer.map(toDashboardRequest)
     : { recent: answer.recent, requests: answer.requests.map(toDashboardRequest) };

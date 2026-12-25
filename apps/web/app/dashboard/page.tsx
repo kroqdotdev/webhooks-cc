@@ -786,7 +786,7 @@ export default function DashboardPage() {
 
     const getHeld = () =>
       heldRecentRef.current?.slug === currentSlug ? heldRecentRef.current.requests : null;
-    const reads = createReadQueue(async (signal, isCurrent) => {
+    const reads = createReadQueue(async (signal, isCurrent, onProgress) => {
       try {
         const requests = await readRecentRequests(
           (have) =>
@@ -795,7 +795,8 @@ export default function DashboardPage() {
               currentSlug,
               CLICKHOUSE_PAGE_SIZE,
               have,
-              signal
+              signal,
+              onProgress
             ),
           getHeld
         );

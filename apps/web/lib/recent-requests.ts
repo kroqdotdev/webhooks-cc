@@ -44,6 +44,8 @@ export interface RequestChanges<T> {
  * mergeRequestChanges).
  */
 const HELD_ID_LENGTH = 8;
+/** Most apps behind a live tunnel have answered by then. */
+const LIVE_ANSWER_MS = 5 * 1000;
 /** The largest page changes are read for. */
 export const MAX_CHANGES_LIMIT = 100;
 
@@ -115,6 +117,24 @@ export function mergeRequestChanges(
 }
 
 /**
+ * The requests whose live answer may have been stored since they were read:
+ * the newest without one, on a list where others have theirs. Asking for them
+ * in full at once saves a second read when the answer is there.
+ */
+function awaitingLiveAnswer(held: Request[]): Set<Request> {
+  const live = held.some((request) => request.liveResponse);
+  return new Set(
+    held.filter(
+      (request) =>
+        live &&
+        !request.liveResponse &&
+        request.kind !== "email" &&
+        held[0].receivedAt - request.receivedAt < LIVE_ANSWER_MS
+    )
+  );
+}
+
+/**
  * Reads the newest page: in full when nothing is held, else its changes.
  * `read` is given the `have` parameter, or null for a full read; a server
  * from before `have` answers with the full page, which is taken as it is.
@@ -125,7 +145,8 @@ export async function readRecentRequests(
 ): Promise<Request[]> {
   const first = getHeld();
   if (first) {
-    let have = first.map((request) => request._id);
+    const awaiting = awaitingLiveAnswer(first);
+    let have = first.filter((request) => !awaiting.has(request)).map((request) => request._id);
     // The second read asks for what the first left unknown, by not naming it.
     for (let attempt = 0; attempt < 2; attempt++) {
       const answer = await read(encodeHeld(have));
@@ -140,76 +161,146 @@ export async function readRecentRequests(
   return Array.isArray(page) ? page : page.requests;
 }
 
-/** A read given up as dead, so that the next one can start. */
-const READ_DEADLINE_MS = 2 * 60 * 1000;
-/** Coming back to the page starts over a read older than this. */
+/** An answer that has begun and then brings nothing for this long is dead. */
+const READ_IDLE_MS = 15 * 1000;
+/**
+ * Before its first byte a read is only waiting, and a busy server looks the
+ * same as a dead connection. So it is not cut off, but after this long a
+ * signal may start another beside it, and each next one waits twice as long.
+ */
+const READ_PATIENCE_MS = 15 * 1000;
+const READ_PATIENCE_MAX_MS = 60 * 1000;
+/** No answer begins later than this: the CDN gives up on the server before. */
+const READ_SILENCE_MAX_MS = 150 * 1000;
+/** Coming back to the page does not trust a read that was silent this long. */
 const READ_STALE_MS = 10 * 1000;
 /** A failed read is tried again after this, doubling up to a minute. */
 const RETRY_MIN_MS = 5 * 1000;
 const RETRY_MAX_MS = 60 * 1000;
 
 /**
+ * Called as a read goes: with true when bytes of an answer arrive, with false
+ * when an answer is complete (the read may ask for another).
+ */
+export type ReadProgress = (receiving: boolean) => void;
+
+/**
  * Runs one read at a time. A signal during a read asks for one more after it
  * and never replaces it: on a slow connection every read would otherwise be
  * overtaken by the next, and nothing would show until the traffic stopped.
+ * How long a read takes in all is never held against it, only silence: see
+ * the limits above. Of two reads beside each other the first to answer is
+ * shown, and an answer older than one shown is dropped.
  * A read that rejects is tried again by itself, since the signal that asked
  * for it is not sent again; a signal meanwhile reads at once.
  */
 export function createReadQueue(
-  read: (signal: AbortSignal, isCurrent: () => boolean) => Promise<void>,
-  { deadlineMs = READ_DEADLINE_MS, staleMs = READ_STALE_MS, now = () => Date.now() } = {}
+  read: (signal: AbortSignal, isCurrent: () => boolean, onProgress: ReadProgress) => Promise<void>,
+  now = () => Date.now()
 ) {
-  type Run = { controller: AbortController; startedAt: number };
-  let running: Run | null = null;
+  type Run = {
+    controller: AbortController;
+    /** When it started, or last heard from the server. */
+    heardAt: number;
+    receiving: boolean;
+    patienceMs: number;
+    timer?: ReturnType<typeof setTimeout>;
+  };
+  // Oldest first, and never more than two.
+  let runs: Run[] = [];
   let queued = false;
   let failures = 0;
+  /** Reads started beside a silent one since the server was last heard. */
+  let besides = 0;
   let retry: ReturnType<typeof setTimeout> | undefined;
+
+  function drop(dropped: Run[]) {
+    runs = runs.filter((run) => !dropped.includes(run));
+    for (const run of dropped) {
+      clearTimeout(run.timer);
+      run.controller.abort();
+    }
+  }
+
+  function listen(run: Run, receiving: boolean) {
+    if (!runs.includes(run)) return;
+    clearTimeout(run.timer);
+    run.heardAt = now();
+    run.receiving = receiving;
+    const giveUp = () => run.controller.abort();
+    if (receiving) {
+      besides = 0;
+      run.timer = setTimeout(giveUp, READ_IDLE_MS);
+      return;
+    }
+    run.timer = setTimeout(() => {
+      run.timer = setTimeout(giveUp, READ_SILENCE_MAX_MS - run.patienceMs);
+      if (queued && runs.at(-1) === run) start();
+    }, run.patienceMs);
+  }
 
   function start() {
     clearTimeout(retry);
-    const run: Run = { controller: new AbortController(), startedAt: now() };
-    running = run;
     queued = false;
-    const deadline = setTimeout(() => run.controller.abort(), deadlineMs);
-    const finish = (failed: boolean) => {
-      clearTimeout(deadline);
-      if (running !== run) return;
-      running = null;
-      failures = failed ? failures + 1 : 0;
-      if (queued) start();
-      else if (failed) {
-        retry = setTimeout(start, Math.min(RETRY_MIN_MS * 2 ** (failures - 1), RETRY_MAX_MS));
-      }
+    if (runs.length > 0) besides++;
+    if (runs.length > 1) drop([runs[0]]);
+    const run: Run = {
+      controller: new AbortController(),
+      heardAt: now(),
+      receiving: false,
+      patienceMs: Math.min(READ_PATIENCE_MS * 2 ** besides, READ_PATIENCE_MAX_MS),
     };
-    void read(run.controller.signal, () => running === run).then(
-      () => finish(false),
-      () => finish(true)
+    runs.push(run);
+    listen(run, false);
+    void read(
+      run.controller.signal,
+      () => runs.includes(run),
+      (receiving) => listen(run, receiving)
+    ).then(
+      () => finish(run, false),
+      () => finish(run, true)
     );
   }
 
-  function stop() {
-    clearTimeout(retry);
-    const run = running;
-    running = null;
-    queued = false;
-    run?.controller.abort();
+  function finish(run: Run, failed: boolean) {
+    const at = runs.indexOf(run);
+    if (at === -1) return;
+    const newest = at === runs.length - 1;
+    // What started before an answer that is shown is older than it.
+    drop(failed ? [run] : runs.slice(0, at + 1));
+    if (!failed) failures = besides = 0;
+    // One that started later covers the signals up to its own start.
+    if (!newest) return;
+    if (failed) failures++;
+    if (queued) start();
+    else if (failed) {
+      retry = setTimeout(start, Math.min(RETRY_MIN_MS * 2 ** (failures - 1), RETRY_MAX_MS));
+    }
+  }
+
+  function requestAfter(silenceMs: (run: Run) => number) {
+    const newest = runs.at(-1);
+    if (newest && now() - newest.heardAt < silenceMs(newest)) queued = true;
+    else start();
   }
 
   return {
     /** Something changed: read now, or once more after the read that is running. */
     request() {
-      if (running) queued = true;
-      else start();
+      requestAfter((run) => (run.receiving ? READ_IDLE_MS : run.patienceMs));
     },
     /**
      * Back after signals may have been missed (sleep, a dropped connection):
-     * like request(), but a read that has run for long may hang on a
-     * connection that died meanwhile, so it is started over.
+     * like request(), but a silent read may hang on a connection that died
+     * meanwhile, so another starts beside it sooner.
      */
     catchUp() {
-      if (running && now() - running.startedAt >= staleMs) stop();
-      this.request();
+      requestAfter(() => READ_STALE_MS);
     },
-    stop,
+    stop() {
+      clearTimeout(retry);
+      queued = false;
+      drop(runs);
+    },
   };
 }

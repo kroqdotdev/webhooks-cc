@@ -227,3 +227,101 @@ for (const [what, loadedFirst] of [
     await expect(row(page, newest)).toBeVisible({ timeout: 25000 });
   });
 }
+
+test("a hung read does not keep new requests off the list", async ({ page }) => {
+  const slug = await makeEndpoint();
+  await capture(slug, "/held");
+  const joined = whenJoined(page);
+  await signInTestUser(page, testUser, `/dashboard?endpoint=${slug}`);
+  await expect(row(page, "/held")).toBeVisible({ timeout: 15000 });
+  await joined;
+
+  let hung = 0;
+  await page.route(`**/api/endpoints/${slug}/requests?*`, (route) => {
+    if (hung > 0) return route.continue();
+    // Never answered, as on a connection that died without a word.
+    hung++;
+  });
+  await capture(slug, "/hung");
+  await expect.poll(() => hung, { timeout: 10000 }).toBe(1);
+  await capture(slug, "/after-hang");
+  await expect(row(page, "/after-hang")).toBeVisible({ timeout: 25000 });
+  await expect(row(page, "/hung")).toBeVisible();
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+});
+
+test("an email read by its layouts long after it arrived shows what they found", async ({
+  page,
+}) => {
+  const slug = await makeEndpoint();
+  const subject = "Order 1001 confirmed";
+  const { error } = await admin.rpc("capture_webhook", {
+    p_slug: slug,
+    p_method: "EMAIL",
+    p_path: `${slug}@mailhooks.cc`,
+    p_headers: { subject, from: "Acme <orders@acme.example>" },
+    p_body: `Subject: ${subject}\r\n\r\nThanks.`,
+    p_query_params: {},
+    p_content_type: "message/rfc822",
+    p_ip: "192.0.2.10",
+    p_received_at: new Date().toISOString(),
+    p_body_raw: null,
+    p_kind: "email",
+    p_email: { subject, from: [{ name: "Acme", address: "orders@acme.example" }], text: "Thanks." },
+    p_dedupe_key: null,
+    p_retry: false,
+    p_size: null,
+  });
+  if (error) throw error;
+  // The job is made here and already claimed, so that no parse worker takes it.
+  const { data: endpoint } = await admin.from("endpoints").select("id").eq("slug", slug).single();
+  const { data: email } = await admin
+    .from("requests")
+    .select("id")
+    .eq("endpoint_id", endpoint!.id)
+    .single();
+  const claim = crypto.randomUUID();
+  const { error: jobError } = await admin.from("request_parses").insert({
+    request_id: email!.id,
+    endpoint_id: endpoint!.id,
+    attempts: 1,
+    claim,
+    locked_until: new Date(Date.now() + 10 * 60 * 1000).toISOString(),
+  });
+  if (jobError) throw jobError;
+  const { error: layoutError } = await admin
+    .from("endpoints")
+    .update({ layouts: [{ id: "l1", name: "Acme orders", fields: [] }] })
+    .eq("id", endpoint!.id);
+  if (layoutError) throw layoutError;
+
+  const reads = watchReads(page, slug);
+  await signInTestUser(page, testUser, `/dashboard?endpoint=${slug}`);
+  const shown = page
+    .getByRole("option", { name: new RegExp(subject) })
+    .filter({ visible: true })
+    .first();
+  await expect(shown).toBeVisible({ timeout: 15000 });
+  // Reads that find it still pending leave it as it is.
+  await expect.poll(() => reads.filter((read) => read.partial).length, { timeout: 20000 }).toBe(2);
+  await expect(shown).not.toContainText("Acme orders");
+
+  const { error: parseError } = await admin.rpc("complete_request_parse", {
+    p_request_id: email!.id,
+    p_claim: claim,
+    p_status: "done",
+    p_result: {
+      status: "matched",
+      layout: { id: "l1", name: "Acme orders" },
+      fields: {},
+      lineItems: [],
+      lineItemColumns: [],
+      attachments: [],
+      pages: 0,
+    },
+    p_pages: 0,
+  });
+  if (parseError) throw parseError;
+  await expect(shown).toContainText("Acme orders", { timeout: 15000 });
+  expect(reads.filter((read) => read.partial).every((read) => read.full === 0)).toBe(true);
+});

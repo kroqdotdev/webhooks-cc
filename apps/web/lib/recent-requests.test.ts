@@ -177,6 +177,21 @@ describe("readRecentRequests", () => {
     ).resolves.toBe(page);
   });
 
+  test("reads a live answer with the request it belongs to, in one read", async () => {
+    const answer = { status: 201, headers: {}, body: "ok", bodyTruncated: false };
+    const liveResponse = { ...answer, bodyEncoding: "utf8", ms: 12, outcome: "answered" } as const;
+    const before = request("aaaaaaaa", { receivedAt: 1_000, liveResponse });
+    const old = request("bbbbbbbb", { receivedAt: 2_000 });
+    const waiting = request("cccccccc", { receivedAt: 60_000 });
+    const answered = { ...waiting, responseStatus: 201, liveResponse };
+    const rows = new Map([before, old, answered].map((row) => [row._id, row]));
+    const server = serverOver(rows);
+    const held = [waiting, old, before];
+    expect(await readRecentRequests(server.read, () => held)).toEqual(server.page());
+    // Only the newest without an answer is asked for again.
+    expect(server.sent).toEqual([{ have: "bbbbbbbbaaaaaaaa", full: 1 }]);
+  });
+
   test("reads a live capture again once its answer is stored", async () => {
     const live = request("aaaaaaaa", { responseStatus: null });
     const other = request("bbbbbbbb", { receivedAt: 1 });
@@ -262,14 +277,23 @@ describe("createReadQueue", () => {
   });
 
   function slowReads() {
-    const reads: { signal: AbortSignal; isCurrent: () => boolean; finish: () => void }[] = [];
-    const read = (signal: AbortSignal, isCurrent: () => boolean) =>
+    const reads: {
+      signal: AbortSignal;
+      isCurrent: () => boolean;
+      onProgress: (receiving: boolean) => void;
+      finish: () => void;
+      fail: () => void;
+    }[] = [];
+    const read: Parameters<typeof createReadQueue>[0] = (signal, isCurrent, onProgress) =>
       new Promise<void>((resolve, reject) => {
-        signal.addEventListener("abort", () => reject(new Error("aborted")));
-        reads.push({ signal, isCurrent, finish: resolve });
+        const fail = () => reject(new Error("failed"));
+        signal.addEventListener("abort", fail);
+        reads.push({ signal, isCurrent, onProgress, finish: resolve, fail });
       });
     return { reads, read };
   }
+  const SECOND = 1000;
+  const wait = (seconds: number) => vi.advanceTimersByTimeAsync(seconds * SECOND);
   const settle = () => vi.advanceTimersByTimeAsync(0);
 
   test("a failed read is tried again by itself, less and less often", async () => {
@@ -317,31 +341,136 @@ describe("createReadQueue", () => {
     expect(reads).toHaveLength(2);
   });
 
-  test("coming back starts over a read that has run for long, not a fresh one", async () => {
+  test("a read that hangs before its first byte does not hold up the next signal for long", async () => {
     const { reads, read } = slowReads();
-    const queue = createReadQueue(read, { staleMs: 1000 });
+    const queue = createReadQueue(read);
     queue.request();
-    queue.catchUp();
+    await wait(3);
+    queue.request();
+    await wait(11);
     expect(reads).toHaveLength(1);
-    await vi.advanceTimersByTimeAsync(1000);
-    queue.catchUp();
+    await wait(1);
     expect(reads).toHaveLength(2);
+    // It may be a busy server: the first is not cut off.
+    expect(reads[0].signal.aborted).toBe(false);
+    reads[1].finish();
+    await settle();
     expect(reads[0].signal.aborted).toBe(true);
     expect(reads[0].isCurrent()).toBe(false);
-    expect(reads[1].isCurrent()).toBe(true);
-    // The abandoned read ending does not end the one that replaced it.
-    await settle();
+    // The list is current: nothing more to read until something changes.
+    await wait(600);
+    expect(reads).toHaveLength(2);
     queue.request();
+    expect(reads).toHaveLength(3);
+  });
+
+  test("without a signal a silent read is left waiting, then started over", async () => {
+    const { reads, read } = slowReads();
+    const queue = createReadQueue(read);
+    queue.request();
+    await wait(149);
+    expect(reads).toHaveLength(1);
+    expect(reads[0].signal.aborted).toBe(false);
+    await wait(1);
+    expect(reads[0].signal.aborted).toBe(true);
+    await wait(5);
     expect(reads).toHaveLength(2);
   });
 
-  test("a read that hangs is given up, and the waiting one runs", async () => {
+  test("a server that answers nobody is asked less and less, by two reads at most", async () => {
     const { reads, read } = slowReads();
-    const queue = createReadQueue(read, { deadlineMs: 5000 });
+    const queue = createReadQueue(read);
+    const startedAt: number[] = [];
+    for (let second = 0; second <= 170; second++) {
+      queue.request();
+      while (startedAt.length < reads.length) startedAt.push(second);
+      expect(reads.filter((one) => !one.signal.aborted).length).toBeLessThanOrEqual(2);
+      await wait(1);
+    }
+    expect(startedAt).toEqual([0, 15, 45, 105, 165]);
+  });
+
+  test("a slow server's answer is shown though a newer read runs beside it", async () => {
+    const { reads, read } = slowReads();
+    const queue = createReadQueue(read);
     queue.request();
     queue.request();
-    await vi.advanceTimersByTimeAsync(5000);
+    await wait(15);
+    expect(reads).toHaveLength(2);
+    expect(reads[0].isCurrent()).toBe(true);
+    reads[0].finish();
+    await settle();
+    // The newer one goes on, and covers the signal that asked for it.
+    expect(reads[1].signal.aborted).toBe(false);
+    reads[1].finish();
+    await settle();
+    expect(reads).toHaveLength(2);
+  });
+
+  test("a read that hangs half way is given up, and the waiting one runs", async () => {
+    const { reads, read } = slowReads();
+    const queue = createReadQueue(read);
+    queue.request();
+    await wait(1);
+    reads[0].onProgress(true);
+    queue.request();
+    await wait(14);
+    expect(reads[0].signal.aborted).toBe(false);
+    await wait(1);
     expect(reads[0].signal.aborted).toBe(true);
+    expect(reads).toHaveLength(2);
+    // With no signal waiting it is tried again as any failed read is.
+    reads[1].onProgress(true);
+    await wait(15);
+    expect(reads[1].signal.aborted).toBe(true);
+    expect(reads).toHaveLength(2);
+    await wait(10);
+    expect(reads).toHaveLength(3);
+  });
+
+  test("a slow but steady read is never cut short, however long it takes", async () => {
+    const { reads, read } = slowReads();
+    const queue = createReadQueue(read);
+    queue.request();
+    for (let second = 0; second < 600; second += 10) {
+      await wait(10);
+      reads[0].onProgress(true);
+      queue.request();
+      queue.catchUp();
+    }
+    expect(reads).toHaveLength(1);
+    expect(reads[0].signal.aborted).toBe(false);
+    reads[0].finish();
+    await settle();
+    expect(reads).toHaveLength(2);
+  });
+
+  test("between the answers of one read it is waiting again, not idle", async () => {
+    const { reads, read } = slowReads();
+    const queue = createReadQueue(read);
+    queue.request();
+    reads[0].onProgress(true);
+    reads[0].onProgress(false);
+    await wait(100);
+    expect(reads[0].signal.aborted).toBe(false);
+  });
+
+  test("coming back reads beside one that was silent, not beside a fresh one", async () => {
+    const { reads, read } = slowReads();
+    const queue = createReadQueue(read);
+    queue.request();
+    await wait(9);
+    queue.catchUp();
+    expect(reads).toHaveLength(1);
+    await wait(1);
+    queue.catchUp();
+    expect(reads).toHaveLength(2);
+    // The silent one failing does not end the one beside it, nor ask for more.
+    reads[0].fail();
+    await settle();
+    expect(reads[1].isCurrent()).toBe(true);
+    reads[1].finish();
+    await wait(60);
     expect(reads).toHaveLength(2);
   });
 
