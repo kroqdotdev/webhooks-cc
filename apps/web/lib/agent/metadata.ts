@@ -370,8 +370,8 @@ nothing from your human: it is free, anonymous, isolated from every account,
 and deleted after ${hours(UNCLAIMED_LIFETIME_SECONDS)}. It lacks more than ${SANDBOX_MAX_ENDPOINTS} endpoints, mock responses,
 forwarding, signature checks and email. Pick it when nobody wants an
 account, for throwaway captures, or with no human present. If your task
-needs email, connect an account before anything sends mail: mail to a
-sandbox address is refused for good, and many senders then stop mailing
+needs email, connect an account before anything sends mail: a message to
+a sandbox address is refused for good, and many senders then stop mailing
 that address. For tests that run in CI, connect an account and ask for an
 API key to keep in \`WHK_API_KEY\`, since a sandbox is gone after a day.
 Your human can still keep what you made in the sandbox through the claim;
@@ -682,10 +682,11 @@ no refresh token.
 
 Send \`Authorization: Bearer whcc_...\`. A claimed agent's token works on the
 whole API at \`${u.resource}\`, except the few routes that need your human's
-own browser session (deleting the account, the billing portal), which answer
-403. Actions a person must decide, such as a new API key
-(\`POST /api/api-keys\`) or a billing change, answer 202 with a link and a
-code: your human approves on that page, and you poll
+own browser session, such as deleting the account or the billing portal,
+which answer 403. Actions a person must decide, such as a new API key
+(\`POST /api/api-keys\`) or a billing change (unless your human set an agent
+spend budget that covers it, which makes it at once), answer 202 with a link
+and a code: your human approves on that page, and you poll
 \`GET /api/approvals/{id}\` for the result (a new key is handed over once).
 An unclaimed registration's token works only on the sandbox:
 
