@@ -43,6 +43,8 @@ struct Stream {
     /// (Emails all go to `/`.)
     holds: Option<&'static str>,
     connections: usize,
+    /// Dropped once whk is done with the first connection.
+    first: Option<oneshot::Sender<()>>,
 }
 
 async fn stream(
@@ -72,13 +74,22 @@ async fn stream(
         text.truncate(cut);
     } else if stream.ends {
         text.push_str("event: endpoint_deleted\ndata: {}\n\n");
+    } else if stream.live && stream.connections == 1 {
+        // The server's rotation: whk reads this far, then connects again.
+        text.push_str("event: timeout\ndata: {}\n\n");
     }
+    let first = stream.first.take();
     let sent = futures::stream::iter([Ok::<_, std::io::Error>(Bytes::from(text))]);
     let body = if cut.is_some() {
         let broken = futures::stream::iter([Err(std::io::Error::other("cut"))]);
         Body::from_stream(sent.chain(broken))
     } else {
-        Body::from_stream(sent.chain(futures::stream::pending()))
+        // Lives as long as whk keeps the connection.
+        let open = futures::stream::once(async move {
+            let _first = first;
+            std::future::pending().await
+        });
+        Body::from_stream(sent.chain(open))
     };
     ([("content-type", "text/event-stream")], body).into_response()
 }
@@ -149,6 +160,8 @@ struct Tunnel {
     app: Arc<Mutex<App>>,
     gate: watch::Sender<bool>,
     relay: Option<oneshot::Sender<()>>,
+    /// Ends once whk is done with the first stream connection.
+    first: oneshot::Receiver<()>,
     home: PathBuf,
 }
 
@@ -160,7 +173,7 @@ impl Drop for Tunnel {
 
 impl Tunnel {
     /// `takes` is how long the app takes to answer the capture at a path.
-    async fn start(source: Stream, args: &[&str], takes: fn(&str) -> Duration) -> Self {
+    async fn start(mut source: Stream, args: &[&str], takes: fn(&str) -> Duration) -> Self {
         let app = Arc::new(Mutex::new(App::default()));
         let shared = app.clone();
         let (gate, open) = watch::channel(false);
@@ -193,6 +206,8 @@ impl Tunnel {
             tunnel_url = format!("ws://127.0.0.1:{}", edge(asked).await);
             relay = Some(close);
         }
+        let (held, first) = oneshot::channel();
+        source.first = Some(held);
         let api = serve(
             Router::new()
                 .route("/api/stream/{slug}", get(stream))
@@ -243,6 +258,7 @@ impl Tunnel {
             app,
             gate,
             relay,
+            first,
             home,
         }
     }
@@ -252,10 +268,15 @@ impl Tunnel {
         self.gate.send(true).unwrap();
     }
 
-    /// The edge closes the live relay, and whk has the time to hear of it.
+    /// The edge closes the live relay once whk has read all the stream had,
+    /// and whk has the time to hear of it.
     async fn close_relay(&mut self) {
+        tokio::time::timeout(Duration::from_secs(20), &mut self.first)
+            .await
+            .expect("whk did not read the stream to its end")
+            .unwrap_err();
         self.relay.take().unwrap().send(()).unwrap();
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        tokio::time::sleep(Duration::from_secs(1)).await;
     }
 
     async fn next(&mut self) -> Option<Value> {
