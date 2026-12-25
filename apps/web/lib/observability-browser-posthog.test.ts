@@ -196,13 +196,22 @@ describe("prepareBrowserException", () => {
 
   it("removes addresses, queries, share tokens and webhook URLs", () => {
     const token = "AbCdEfGhIjKlMnOpQrStUv";
-    const hook = "https://discord.com/api/webhooks/123456789012345678/abcDEF123_-xyz";
+    // What the free tools under /tools call from the browser; all made up.
+    const hook = "https://discord.com/api/webhooks/123456789012345678/abcDEF123_-xyz?wait=true";
+    const slack = "https://hooks.slack.com/services/T00000000/B00000000/XXXXXXXXXXXXXXXXXXXXXXXX";
     const sent = JSON.stringify(
       prepareBrowserException(
-        exceptionEvent("TypeError", `a@b.example /go?slug=abc /s/${token} ${hook}`)
+        exceptionEvent("TypeError", `a@b.example /go?slug=abc /s/${token} ${hook} ${slack}`)
       )
     );
-    for (const secret of ["a@b.example", "slug=abc", token, "abcDEF123_-xyz"]) {
+    for (const secret of [
+      "a@b.example",
+      "slug=abc",
+      token,
+      "abcDEF123_-xyz",
+      "T00000000",
+      "XXXX",
+    ]) {
       expect(sent).not.toContain(secret);
     }
     expect(sent).toContain(ours);

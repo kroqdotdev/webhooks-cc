@@ -4,7 +4,7 @@ import { parseSmtpTarget, runLeg, type CanaryLeg } from "./canary";
 function leg(overrides: Partial<CanaryLeg> = {}): CanaryLeg {
   return {
     label: "test",
-    heartbeatUrl: "https://statoss.test/api/heartbeat/t",
+    heartbeatUrl: "https://heartbeat.test/t",
     send: vi.fn().mockResolvedValue(undefined),
     find: vi.fn().mockResolvedValue("request-1"),
     remove: vi.fn().mockResolvedValue(undefined),
@@ -35,7 +35,7 @@ describe("runLeg", () => {
     expect(l.send).toHaveBeenCalledWith("abc123");
     expect(l.find).toHaveBeenCalledWith("abc123", expect.any(Date));
     expect(l.remove).toHaveBeenCalledWith("request-1");
-    expect(ping).toHaveBeenCalledWith("https://statoss.test/api/heartbeat/t", "test canary");
+    expect(ping).toHaveBeenCalledWith("https://heartbeat.test/t", "test canary");
   });
 
   it("keeps looking until the capture shows up", async () => {

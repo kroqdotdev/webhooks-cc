@@ -8,7 +8,7 @@
 # arm64 on an Arm box. The builder and the runtime share a Debian release so
 # the binary's glibc matches. The edge speaks plain HTTP to the web app on
 # the private network and TLS ends at Caddy, so the runtime needs only CA
-# certificates (for StatOSS).
+# certificates (for PostHog).
 
 FROM rust:1.100-slim-trixie AS builder
 WORKDIR /src

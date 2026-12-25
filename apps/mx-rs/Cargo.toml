@@ -16,10 +16,8 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
 sha2 = "0.11"
 smtp-proto = "0.2.5"
-# Errors and log lines to StatOSS. ureq sends from a thread of its own, and
-# keeps a second reqwest major out of the build.
-statoss = { version = "0.2", default-features = false, features = ["ureq", "tracing"] }
-# The same to PostHog (src/posthog.rs); the build ureq already has through statoss.
+# Errors and log lines to PostHog (src/posthog.rs), sent from a thread of
+# its own; ureq keeps a second reqwest major out of the build.
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 # An id for each error, so one sent twice counts once.
 uuid = { version = "1", features = ["v4"] }

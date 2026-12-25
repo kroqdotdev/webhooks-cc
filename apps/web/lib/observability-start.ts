@@ -1,13 +1,11 @@
 import { format } from "node:util";
-import * as StatOSS from "@statoss/sdk";
 import { APP_VERSION } from "./changelog";
 import { capturePostHogLog, startPostHogErrors } from "./observability-posthog";
-import { redactEvent, redactText } from "./observability-redact";
+import { redactText } from "./observability-redact";
 
 /**
  * Starts error and log reporting for the Node server (`instrumentation.ts`):
- * PostHog when POSTHOG_KEY is set, StatOSS when STATOSS_DSN is, both while
- * the move from one to the other is checked. Errors are reported through
+ * PostHog, when POSTHOG_KEY is set. Errors are reported through
  * `lib/observability.ts`.
  *
  * Log lines: `console.error`, `warn` and `info` are also sent as log lines
@@ -27,35 +25,13 @@ const LEVELS = ["error", "warn", "info"] as const;
 export function startObservability(): boolean {
   const sha = process.env.GIT_SHA?.trim();
   const release = `webhooks-web@${APP_VERSION}${sha ? `+${sha.slice(0, 12)}` : ""}`;
-  const posthog = startPostHogErrors({
+  const started = startPostHogErrors({
     environment: process.env.POSTHOG_ENVIRONMENT?.trim() || process.env.NODE_ENV,
     release,
   });
-  const statoss = startStatOSS(release);
-  if (!posthog && !statoss) return false;
+  if (!started) return false;
   bridgeConsole();
   return true;
-}
-
-function startStatOSS(release: string): boolean {
-  const dsn = process.env.STATOSS_DSN?.trim();
-  if (!dsn) return false;
-  StatOSS.init({
-    dsn,
-    environment: process.env.STATOSS_ENVIRONMENT?.trim() || process.env.NODE_ENV,
-    release,
-    logs: true,
-    beforeSend: (event) => redactEvent(event),
-    // Fetch breadcrumbs would carry forwarding destinations, and a chat
-    // webhook URL holds its secret in the path.
-    integrations: { fetch: false },
-  });
-  return true;
-}
-
-function send(level: (typeof LEVELS)[number], line: string): void {
-  StatOSS.logger[level](line);
-  capturePostHogLog(level, line);
 }
 
 function bridgeConsole(): void {
@@ -72,7 +48,7 @@ function bridgeConsole(): void {
       try {
         const now = Date.now();
         if (now - windowStart >= 60_000) {
-          if (held > 0) send("warn", `${held} log lines were not sent last minute`);
+          if (held > 0) capturePostHogLog("warn", `${held} log lines were not sent last minute`);
           windowStart = now;
           sent = 0;
           held = 0;
@@ -82,7 +58,7 @@ function bridgeConsole(): void {
           // Kept in audit_events; see above.
         } else if (sent < LINES_PER_MINUTE) {
           sent++;
-          send(level, redactText(line));
+          capturePostHogLog(level, redactText(line));
         } else {
           held++;
         }

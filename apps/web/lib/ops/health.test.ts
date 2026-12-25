@@ -156,7 +156,7 @@ describe("shapeQueues", () => {
     );
     expect(failing[0]).toMatchObject({ level: "warn", retrying: 1 });
     expect(failing[0].note).toBe(
-      "1 account's overage has gone unconfirmed for 10 minutes. The send or its confirmation keeps failing (StatOSS has the error)."
+      "1 account's overage has gone unconfirmed for 10 minutes. The send or its confirmation keeps failing (PostHog has the error)."
     );
     const stopped = shapeQueues(
       { overage: { waiting: 4, stuck: 2, idle: 2, oldestClaimedAt: ago(61) } },

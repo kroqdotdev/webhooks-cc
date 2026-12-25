@@ -959,7 +959,7 @@ async function applyPlanSubscription(
           details
         );
         // Kept in the audit log too, so the report outlives a dropped
-        // StatOSS event, once per subscription and reason: every event for
+        // error report, once per subscription and reason: every event for
         // it (each renewal, a redelivery) comes back here. Ids and our own
         // code only.
         if (!(await duplicatePlanReported(userId, subscriptionId, reason))) {
@@ -1020,7 +1020,7 @@ async function applyPlanSubscription(
         }
       );
       // In the audit log too, once per subscription and reason, so the case
-      // outlives a dropped StatOSS event. Ids and our own code only.
+      // outlives a dropped error report. Ids and our own code only.
       if (!(await duplicatePlanReported(userId, subscriptionId, reason))) {
         await auditSystemEvent({
           action: "billing.duplicate_plan_reported",

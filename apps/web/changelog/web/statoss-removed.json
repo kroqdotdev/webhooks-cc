@@ -1,0 +1,7 @@
+{
+  "title": "Error reports and logs in PostHog only",
+  "items": [
+    "Error reports and logs from the web app, the webhook receiver, the mail host, the tunnel edge and the browser now go only to PostHog, and browser source maps are uploaded only to PostHog",
+    "We no longer use StatOSS, and the privacy policy and the list of subprocessors say so"
+  ]
+}

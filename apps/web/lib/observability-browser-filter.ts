@@ -1,6 +1,6 @@
 /**
- * Which browser errors are worth reporting, shared by the PostHog and StatOSS
- * reports. Errors that are not ours (browser extensions, cross-origin
+ * Which browser errors are worth reporting (`observability-browser-posthog.ts`).
+ * Errors that are not ours (browser extensions, cross-origin
  * scripts, a link scanner's browser, a dropped connection, a stale tab after
  * a deploy) are noise.
  */
@@ -22,11 +22,11 @@ const NOISE = [
 const NOISE_TYPES = new Set(["AbortError", "ChunkLoadError"]);
 const EXTENSION = /^(chrome|moz|safari|safari-web|ms-browser)-extension:\/\//;
 
-/** An exception as StatOSS and PostHog both send it; only the parts read here. */
+/** An exception as posthog-js sends it; only the parts read here. */
 export interface ReportedException {
   type?: string;
   value?: string;
-  stacktrace?: { frames?: { abs_path?: string; filename?: string }[] } | null;
+  stacktrace?: { frames?: { filename?: string }[] } | null;
 }
 
 /** True for an error about something other than our code. */
@@ -35,7 +35,7 @@ export function isNoise(exceptions: ReportedException[]): boolean {
     if (NOISE_TYPES.has(exception.type ?? "")) return true;
     if (NOISE.some((pattern) => pattern.test(exception.value ?? ""))) return true;
     const files = (exception.stacktrace?.frames ?? [])
-      .map((frame) => frame.abs_path ?? frame.filename ?? "")
+      .map((frame) => frame.filename ?? "")
       .filter(Boolean);
     // Frames, and none from our own bundles: an extension or a third-party script.
     if (files.length > 0 && !files.some((file) => file.includes("/_next/"))) return true;

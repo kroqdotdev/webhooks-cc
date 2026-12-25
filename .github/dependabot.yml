@@ -27,7 +27,6 @@ updates:
           - "minor"
           - "patch"
         exclude-patterns:
-          - "@statoss/sdk"
           - "@supabase/ssr"
           - "class-variance-authority"
           - "next-themes"

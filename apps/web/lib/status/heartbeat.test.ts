@@ -12,11 +12,9 @@ describe("pingHeartbeat", () => {
 
   it("posts to the URL and reports success", async () => {
     const fetcher = vi.fn().mockResolvedValue(new Response("ok"));
-    expect(await pingHeartbeat("https://statoss.test/api/heartbeat/t", "ok-label", fetcher)).toBe(
-      true
-    );
+    expect(await pingHeartbeat("https://heartbeat.test/t", "ok-label", fetcher)).toBe(true);
     expect(fetcher).toHaveBeenCalledWith(
-      "https://statoss.test/api/heartbeat/t",
+      "https://heartbeat.test/t",
       expect.objectContaining({ method: "POST" })
     );
   });
@@ -25,8 +23,8 @@ describe("pingHeartbeat", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const failing = vi.fn().mockRejectedValue(new TypeError("fetch failed"));
     const refusing = vi.fn().mockResolvedValue(new Response("no", { status: 404 }));
-    expect(await pingHeartbeat("https://statoss.test/h", "flaky", failing)).toBe(false);
-    expect(await pingHeartbeat("https://statoss.test/h", "flaky", refusing)).toBe(false);
+    expect(await pingHeartbeat("https://heartbeat.test/h", "flaky", failing)).toBe(false);
+    expect(await pingHeartbeat("https://heartbeat.test/h", "flaky", refusing)).toBe(false);
     expect(warn).toHaveBeenCalledTimes(1);
     expect(warn.mock.calls[0][0]).toContain("flaky heartbeat not sent");
   });
@@ -44,7 +42,7 @@ describe("startHeartbeat", () => {
     vi.stubGlobal("fetch", fetcher);
     let alive = true;
     startHeartbeat({
-      url: "https://statoss.test/h",
+      url: "https://heartbeat.test/h",
       label: "job",
       alive: () => alive,
       everyMs: 1000,
