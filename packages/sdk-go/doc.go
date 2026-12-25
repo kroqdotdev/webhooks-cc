@@ -39,4 +39,4 @@
 package webhookscc
 
 // Version is the SDK's version.
-const Version = "0.12.0"
+const Version = "0.13.0"

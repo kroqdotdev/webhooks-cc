@@ -23,6 +23,12 @@ HashName = Literal["sha256", "sha1"]
 _BASE64_ALPHABET = re.compile(r"^[A-Za-z0-9+/]*$")
 _ASCII_WHITESPACE = re.compile(r"[\t\n\f\r ]")
 _HEX = re.compile(r"^[a-fA-F0-9]+$")
+_PUBLIC_KEY_MARK = re.compile(r"whpk_", re.IGNORECASE | re.ASCII)
+
+PUBLIC_KEY_SECRET_MESSAGE = (
+    "To check Standard Webhooks signatures, pass the key exactly as whpk_<key>. "
+    "Signing and forwarding checks need the whsec_ secret"
+)
 
 
 def utf8(value: str | bytes) -> bytes:
@@ -87,12 +93,16 @@ def decode_standard_webhook_secret(secret: str) -> bytes:
 
     Raises ``ValueError`` when that leaves no key at all (``"whsec_"``, or only
     whitespace): an HMAC keyed with nothing is one anyone can compute, and
-    WebCrypto refuses it in the TypeScript SDK too.
+    WebCrypto refuses it in the TypeScript SDK too. Also when the secret
+    contains ``whpk_`` in any case: that is a public key, which is no HMAC key
+    (it never decodes, since base64 has no ``_``).
     """
     raw = secret[6:] if secret.startswith("whsec_") else secret
     try:
         key = from_base64(raw)
     except ValueError:
+        if _PUBLIC_KEY_MARK.search(secret):
+            raise ValueError(PUBLIC_KEY_SECRET_MESSAGE) from None
         key = secret.encode("utf-8")
     if not key:
         raise ValueError("The secret decodes to an empty key")

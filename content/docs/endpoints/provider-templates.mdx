@@ -597,7 +597,7 @@ The partial template was called `partial_response` before; that name still works
 
 Standard Webhooks has no event templates: the body is whatever you send (an empty JSON object `{}` when you send none), and webhooks.cc signs it with the three headers.
 
-See [Standard Webhooks](/docs/sdk/signatures#standard-webhooks) in the signature reference.
+Verification also accepts the specification's asymmetric signatures, which templates do not make: with a `whpk_` Ed25519 public key as the secret, `v1a` entries are checked, and `v2a` entries too when the endpoint ID follows the key after a colon (`whpk_<base64 key>:<endpoint id>`). This needs TypeScript SDK 1.35.0, Python SDK 0.13.0 or Go SDK 0.13.0, or later. See [Standard Webhooks](/docs/sdk/signatures#standard-webhooks) in the signature reference.
 
 **Example body:**
 

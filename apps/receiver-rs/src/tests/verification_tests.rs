@@ -2576,7 +2576,7 @@ fn t_v1_providers_sign_the_raw_body_bytes() {
 }
 
 #[test]
-fn a_whpk_key_that_is_not_32_bytes_is_skipped() {
+fn a_whpk_key_that_is_not_32_bytes_fails_with_the_reason() {
     let h = headers(&[
         ("webhook-id", "msg_1"),
         ("webhook-timestamp", "1767225600"),
@@ -2591,11 +2591,55 @@ fn a_whpk_key_that_is_not_32_bytes_is_skipped() {
     ] {
         let result = verify_standard_webhooks(secret.as_bytes(), &h, b"{}");
         match result {
-            VerificationResult::Skipped(err) => {
+            VerificationResult::Invalid(err) => {
                 assert_eq!(err.code, "invalid_encoding", "{secret}");
                 assert!(err.message.unwrap().contains("32-byte"), "{secret}");
             }
             other => panic!("{secret}: {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn a_public_key_written_another_way_fails_with_the_reason() {
+    let key = "whpk_uWKK13PfwqyOgrqT0OrWKcS2uVD7e89+oUKnkoPjx7w=";
+    let body = b"{}";
+    for secret in [
+        format!(" {key}"),
+        key.replace("whpk_", "WHPK_"),
+        format!("whsec_{key}"),
+    ] {
+        let sig = base64::engine::general_purpose::STANDARD.encode(hmac_sha256(
+            secret.as_bytes(),
+            &prefixed_body("msg_1.1767225600.", body),
+        ));
+        let sig = format!("v1,{sig}");
+        let standard = headers(&[
+            ("webhook-id", "msg_1"),
+            ("webhook-timestamp", "1767225600"),
+            ("webhook-signature", &sig),
+        ]);
+        let svix = headers(&[
+            ("svix-id", "msg_1"),
+            ("svix-timestamp", "1767225600"),
+            ("svix-signature", &sig),
+        ]);
+        for (provider, h) in [
+            ("standard-webhooks", &standard),
+            ("clerk", &svix),
+            ("resend", &svix),
+        ] {
+            let result = verify_signature(provider, secret.as_bytes(), h, body, None, None, None);
+            match result {
+                VerificationResult::Invalid(err) => {
+                    assert_eq!(err.code, "invalid_encoding", "{provider} {secret}");
+                    assert!(
+                        err.message.unwrap().contains("exactly as whpk_<key>"),
+                        "{provider} {secret}"
+                    );
+                }
+                other => panic!("{provider} {secret}: {other:?}"),
+            }
         }
     }
 }

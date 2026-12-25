@@ -3,7 +3,7 @@ title: "Dashboard Test Webhooks"
 description: "Use the dashboard Send button to fire manual requests or realistic provider webhook templates with correct signatures. Verify your handler end-to-end without deploying or configuring an external service."
 section: dashboard
 order: 2
-lastUpdated: 2026-12-12
+lastUpdated: 2026-12-25
 schema: none
 keywords: ["test webhook", "webhook template", "provider webhook", "stripe webhook test"]
 seo:
@@ -105,6 +105,8 @@ Leave **Event/topic override** empty to use the preset default. Use override onl
 Twilio signatures are computed from URL + sorted form params. If you override a Twilio body as a string, provide URL-encoded key/value pairs (not raw JSON).
 
 The Typeform partial template and the Intercom contact template were renamed to `form_response_partial` and `contact.user.created`, the names those providers use. The old names, `partial_response` and `contact.created`, still work from the SDK and send the new ones.
+
+From TypeScript SDK 1.35.0, Python SDK 0.13.0 and Go SDK 0.13.0, the SDKs send the new templates Stripe `v1.billing.meter.error_report_triggered`, Clerk `organization.created` and Discord `application_authorized`. They also use the names `form_response_partial` for Typeform and `contact.user.created` for Intercom.
 
 For GitLab, a secret that starts with `whsec_` is treated as a signing token: the request is signed with `webhook-signature` and carries no `x-gitlab-token`. Any other secret is sent as `x-gitlab-token`.
 

@@ -68,9 +68,10 @@ func Providers() []string { return slices.Clone(providers) }
 // Pass the body as the exact bytes received, before any JSON parsing. A
 // missing or invalid signature is (false, nil); an error means the check
 // could not run: an unknown provider, a missing option, a Standard Webhooks
-// secret that decodes to no key (ErrEmptyKey) or a whpk_ secret that is not
-// an Ed25519 public key (ErrInvalidPublicKey), or a PayPal certificate that
-// could not be downloaded.
+// secret that decodes to no key (ErrEmptyKey), a whpk_ secret that is not an
+// Ed25519 public key (ErrInvalidPublicKey) or one not written exactly as
+// given (ErrPublicKeySecret), or a PayPal certificate that could not be
+// downloaded.
 func Signature(provider string, body []byte, headers Headers, opts Options) (bool, error) {
 	return SignatureContext(context.Background(), provider, body, headers, opts)
 }

@@ -52,9 +52,14 @@ const URL_SIGNED = "https://example.com/webhooks/acme?source=conformance";
 const JSON_BODY =
   '{"id":"evt_conformance_1","type":"order.paid","data":{"amount":2000,"currency":"eur","note":"café ✓"}}';
 
-function file(description: string, vectors: unknown[], version = FORMAT_VERSION): string {
+function file(
+  description: string,
+  vectors: unknown[],
+  version = FORMAT_VERSION,
+  more: Record<string, unknown> = {}
+): string {
   return `${JSON.stringify(
-    { version, generatedBy: GENERATED_BY, description, vectors },
+    { version, generatedBy: GENERATED_BY, description, vectors, ...more },
     null,
     2
   )}\n`;
@@ -283,6 +288,8 @@ const SIGNING_CASES: SigningCase[] = [
   }),
 ];
 
+const PUBLIC_KEY_REFUSED = /exactly as whpk_<key>/;
+
 interface SigningVector extends Omit<SigningCase, "published"> {
   expected: { headers: Record<string, string>; body: string };
 }
@@ -313,6 +320,23 @@ async function buildSigningVectors(): Promise<SigningVector[]> {
 // Verification
 // ---------------------------------------------------------------------------
 
+/**
+ * The Standard Webhooks specification's asymmetric example
+ * (spec/standard-webhooks.md, "Asymmetric signatures"): its published secret
+ * key signs the v1a case, and its v2a signature is checked as published.
+ */
+const STANDARD_ASYMMETRIC = {
+  source:
+    "https://github.com/standard-webhooks/standard-webhooks/blob/main/spec/standard-webhooks.md",
+  endpointId: "ep_2fVZdC8Kx9TR4ZoCqHWt3NnLgRb",
+  secretKeySeed: "4uKPjji/dhB8w6GW3YYDnIMYvXcdHrvH6lidTr4Z+EY=",
+  publicKey: "whpk_uWKK13PfwqyOgrqT0OrWKcS2uVD7e89+oUKnkoPjx7w=",
+  messageId: "msg_2KWPBgLlAfxdpx2AI54pPJ85f4W",
+  timestamp: "1674087231",
+  body: '{"type":"contact.created","timestamp":"2022-11-03T20:26:10.344522Z","data":{"id":"1f81eb52-5198-4599-803e-771906343485"}}',
+  v2a: "v2a,kG9XaxZjAEpKB8KeQQb5G1Xp73YH5Rf5gxoWe7cg1kYMiyspdtZXe9w+dAwKeOurAwxfqmlOG/QR4m9s37DzAg==",
+};
+
 interface VerifyVector {
   name: string;
   provider: TemplateProvider;
@@ -331,7 +355,26 @@ interface VerifyVector {
   /** HubSpot: which older signature to accept when no v3 one is sent. */
   hubspotLegacy?: "v1" | "v2" | "any";
   expected: boolean;
+  /** The secret itself is refused with an error, whatever the request carries. */
+  invalidSecret?: true;
 }
+
+/**
+ * A Standard Webhooks public key not written exactly as `whpk_<key>`, by what
+ * is unusual about it.
+ */
+const UNUSABLE_PUBLIC_KEYS: ReadonlyArray<[what: string, secret: string]> = [
+  ["a leading space", ` ${STANDARD_ASYMMETRIC.publicKey}`],
+  ["a leading newline", `\n${STANDARD_ASYMMETRIC.publicKey}`],
+  ["a leading byte order mark", `\uFEFF${STANDARD_ASYMMETRIC.publicKey}`],
+  ["a leading quote", `"${STANDARD_ASYMMETRIC.publicKey}"`],
+  ["WHPK_ in capitals", STANDARD_ASYMMETRIC.publicKey.replace("whpk_", "WHPK_")],
+  ["whsec_ before it", `whsec_${STANDARD_ASYMMETRIC.publicKey}`],
+  [
+    "whsec_ before it and an endpoint ID after",
+    `whsec_${STANDARD_ASYMMETRIC.publicKey}:${STANDARD_ASYMMETRIC.endpointId}`,
+  ],
+];
 
 /** Providers whose signature does not cover the whole raw body. */
 const BODY_NOT_COVERED: Record<string, string> = {
@@ -636,23 +679,6 @@ function buildVerifyCases(signing: SigningVector[]): VerifyVector[] {
   return cases;
 }
 
-/**
- * The Standard Webhooks specification's asymmetric example
- * (spec/standard-webhooks.md, "Asymmetric signatures"): its published secret
- * key signs the v1a case, and its v2a signature is checked as published.
- */
-const STANDARD_ASYMMETRIC = {
-  source:
-    "https://github.com/standard-webhooks/standard-webhooks/blob/main/spec/standard-webhooks.md",
-  endpointId: "ep_2fVZdC8Kx9TR4ZoCqHWt3NnLgRb",
-  secretKeySeed: "4uKPjji/dhB8w6GW3YYDnIMYvXcdHrvH6lidTr4Z+EY=",
-  publicKey: "whpk_uWKK13PfwqyOgrqT0OrWKcS2uVD7e89+oUKnkoPjx7w=",
-  messageId: "msg_2KWPBgLlAfxdpx2AI54pPJ85f4W",
-  timestamp: "1674087231",
-  body: '{"type":"contact.created","timestamp":"2022-11-03T20:26:10.344522Z","data":{"id":"1f81eb52-5198-4599-803e-771906343485"}}',
-  v2a: "v2a,kG9XaxZjAEpKB8KeQQb5G1Xp73YH5Rf5gxoWe7cg1kYMiyspdtZXe9w+dAwKeOurAwxfqmlOG/QR4m9s37DzAg==",
-};
-
 function sha256Hex(data: string): string {
   return createHash("sha256").update(data).digest("hex");
 }
@@ -951,6 +977,25 @@ function buildSchemeCases(): VerifyVector[] {
     `${asym.v2a} ${v1a}`,
     false
   );
+  // A public key is no HMAC key: only written exactly as whpk_<key> is it one
+  // for v1a and v2a, and any other form is refused.
+  for (const [what, secret] of UNUSABLE_PUBLIC_KEYS) {
+    for (const provider of ["standard-webhooks", "gitlab"] as const) {
+      if (provider === "gitlab" && !secret.startsWith("whsec_")) continue;
+      cases.push({
+        ...base,
+        name: `${provider}, a whpk_ key with ${what} is refused`,
+        provider,
+        secret,
+        body: asym.body,
+        headers: asymHeaders(
+          `v1,${hmacBase64(Buffer.from(secret), `${asym.messageId}.${asym.timestamp}.${asym.body}`)}`
+        ),
+        expected: false,
+        invalidSecret: true,
+      });
+    }
+  }
   // Each asymmetric signature costs an Ed25519 verify, so only the first 8
   // that apply are checked; v1 signatures are compared up to 32.
   const badV1a = `v1a,${"A".repeat(86)}==`;
@@ -1550,6 +1595,20 @@ function buildForwardingVectors(): ForwardingVector[] {
       headers: {},
       expected: { invalidSecret: true },
     }),
+    // Forwarding is keyed with a whsec_ secret, never a public key.
+    ...[["nothing around it", STANDARD_ASYMMETRIC.publicKey] as const, ...UNUSABLE_PUBLIC_KEYS].map(
+      ([what, secret]) =>
+        relayed(`relayed request, a whpk_ key with ${what} is refused`, {
+          secret,
+          headers: relayedHeaders(relayedJson, Buffer.from(secret)),
+          expected: { invalidSecret: true },
+        })
+    ),
+    email("forwarded email, a whpk_ key is refused", {
+      secret: STANDARD_ASYMMETRIC.publicKey,
+      headers: standardHeaders(EMAIL_EVENT, TIMESTAMP, Buffer.from(STANDARD_ASYMMETRIC.publicKey)),
+      expected: { invalidSecret: true },
+    }),
   ];
 }
 
@@ -1571,7 +1630,11 @@ async function runForwarding(vector: ForwardingVector): Promise<ForwardingVector
     return { ok: true };
   } catch (error) {
     if (error instanceof WebhookVerificationError) return { error: error.code };
-    if (error instanceof Error && error.message === "The secret decodes to an empty key") {
+    if (
+      error instanceof Error &&
+      (error.message === "The secret decodes to an empty key" ||
+        PUBLIC_KEY_REFUSED.test(error.message))
+    ) {
       return { invalidSecret: true };
     }
     throw error;
@@ -2884,13 +2947,33 @@ describe("conformance vectors", () => {
 
   it("signing.json", async () => {
     const vectors = await buildSigningVectors();
+    const refused = (["standard-webhooks", "clerk", "resend", "gitlab"] as const).flatMap(
+      (provider) =>
+        [["nothing around it", STANDARD_ASYMMETRIC.publicKey] as const, ...UNUSABLE_PUBLIC_KEYS]
+          // GitLab signs only with a whsec_ signing token.
+          .filter(([, secret]) => provider !== "gitlab" || secret.startsWith("whsec_"))
+          .map(([what, secret]) => ({
+            name: `${provider}, a whpk_ key with ${what} cannot sign`,
+            provider,
+            secret,
+          }))
+    );
+    for (const { name, provider, secret } of refused) {
+      await expect(
+        buildTemplateSendOptions(URL_SIGNED, { provider, secret, body: JSON_BODY }),
+        name
+      ).rejects.toThrow(PUBLIC_KEY_REFUSED);
+    }
     await expect(
       file(
         "Signed requests a port must produce. Give the provider, secret, method, URL, body, timestamp (seconds) and, where present, messageId to the port's request builder; it must set every header in expected.headers to exactly that value and send expected.body. Mailgun and Adyen sign inside the body. Providers without vectors: " +
           Object.entries(NOT_SIGNED)
             .map(([provider, reason]) => `${provider} (${reason})`)
-            .join(" "),
-        vectors
+            .join(" ") +
+          " Each case in refused is a provider and a secret the request builder must refuse, with the error the language uses for a bad argument: a whpk_ public key cannot sign.",
+        vectors,
+        FORMAT_VERSION,
+        { refused }
       )
     ).toMatchFileSnapshot("../../conformance/signing.json");
   });
@@ -2905,11 +2988,15 @@ describe("conformance vectors", () => {
       ).toBe(true);
     }
     for (const vector of vectors) {
-      expect(await runVerify(vector), vector.name).toBe(vector.expected);
+      if (vector.invalidSecret) {
+        await expect(runVerify(vector), vector.name).rejects.toThrow(PUBLIC_KEY_REFUSED);
+      } else {
+        expect(await runVerify(vector), vector.name).toBe(vector.expected);
+      }
     }
     await expect(
       file(
-        "Signature checks a port must agree with. Verify body and headers for the provider with secret (the webhook id for PayPal), publicKey (Discord), url and method, and a clock frozen at now (milliseconds); for PayPal, the certificate URL serves certificate. The result must equal expected. Header names match in any case. Only HubSpot v3 limits the signature's age; HubSpot v1 and v2 are read only when no v3 is sent and hubspotLegacy names that version or any. Not verifiable: sendgrid (no signatures), plaid (needs Plaid's API).",
+        "Signature checks a port must agree with. Verify body and headers for the provider with secret (the webhook id for PayPal), publicKey (Discord), url and method, and a clock frozen at now (milliseconds); for PayPal, the certificate URL serves certificate. The result must equal expected; with invalidSecret, the port refuses the secret with the error the language uses for a bad argument, before the request is looked at. Header names match in any case. Only HubSpot v3 limits the signature's age; HubSpot v1 and v2 are read only when no v3 is sent and hubspotLegacy names that version or any. Not verifiable: sendgrid (no signatures), plaid (needs Plaid's API).",
         vectors
       )
     ).toMatchFileSnapshot("../../conformance/verify.json");
@@ -2922,7 +3009,7 @@ describe("conformance vectors", () => {
     }
     await expect(
       file(
-        "webhooks.cc's own forwarding signatures. Call the port's equivalent of function with body (or the bytes of bodyBase64), headers and secret, with the clock at now (milliseconds). expected.ok means it returns the parsed event, the parsed body (verifyForwardedJson, for a destination's own JSON, which can be any JSON value) or the relay metadata; expected.error is the error code it raises. expected.invalidSecret means it refuses the secret itself, whatever the request carries, with the error the language uses for a bad argument rather than a verification error: the secret decodes to an empty key, and an HMAC keyed with nothing is one anyone can compute.",
+        "webhooks.cc's own forwarding signatures. Call the port's equivalent of function with body (or the bytes of bodyBase64), headers and secret, with the clock at now (milliseconds). expected.ok means it returns the parsed event, the parsed body (verifyForwardedJson, for a destination's own JSON, which can be any JSON value) or the relay metadata; expected.error is the error code it raises. expected.invalidSecret means it refuses the secret itself, whatever the request carries, with the error the language uses for a bad argument rather than a verification error: the secret decodes to an empty key, and an HMAC keyed with nothing is one anyone can compute, or it holds a whpk_ public key, which is no HMAC key.",
         vectors,
         FORWARDING_FORMAT_VERSION
       )

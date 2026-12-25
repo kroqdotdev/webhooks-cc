@@ -31,10 +31,10 @@ const RELEASE = release as { version: string | null; entries: ChangelogEntry[] }
 
 export const APP_VERSION: string = RELEASE.version ?? "dev";
 export const CLI_VERSION = "1.23.0";
-export const SDK_VERSION = "1.34.0";
-export const PYTHON_SDK_VERSION = "0.12.0";
-export const GO_SDK_VERSION = "0.12.0";
-export const MCP_VERSION = "2.6.2";
+export const SDK_VERSION = "1.35.0";
+export const PYTHON_SDK_VERSION = "0.13.0";
+export const GO_SDK_VERSION = "0.13.0";
+export const MCP_VERSION = "2.7.0";
 
 export const CHANGELOG: ChangelogEntry[] = [
   ...RELEASE.entries,
@@ -2635,6 +2635,33 @@ export const CHANGELOG: ChangelogEntry[] = [
 
   // ─── SDK ────────────────────────────────────────────────────────────
   {
+    version: "1.35.0",
+    date: "2026-12-25",
+    title: "More Signature Checks and Current Templates",
+    track: "sdk",
+    items: [
+      "Can behave differently: for Twilio JSON webhooks, pass the raw request body. It is compared with `bodySHA256` in the URL, and any other body gives `false`",
+      "Can behave differently: pass a Standard Webhooks `whpk_` key exactly as the sender gave it (`whpk_<key>` or `whpk_<key>:<endpoint id>`). Use the `whsec_` secret to sign with `sendTo()` and `buildRequest()` and to check with `verifyRelayedRequest()`, `verifyForwardedEmail()`, `verifyForwardedRequest()` and `verifyForwardedJson()`. In Standard Webhooks, Clerk, Resend, GitLab `whsec_` signing tokens and webhooks.cc forwarding, any other secret that contains `whpk_` throws an `Error` before the request is looked at",
+      "Can behave differently: `verifySignature()` reads a GitLab secret that starts with `whsec_` as a signing token and checks it against `webhook-signature`. If you chose a secret token yourself that starts with `whsec_`, use `verifyGitLabSignature()`, which compares the token",
+      "Can behave differently: a Twilio signature is checked with the algorithm its settings header names, and a field repeated with the same value is signed once, as in Twilio's own SDK. An Adyen standard notification is expected to be valid UTF-8 without a byte order mark. A Standard Webhooks request is checked against its first 32 `v1` signatures",
+      "Can behave differently: templates removed or changed fields or headers for Stripe, Shopify, Slack, Paddle, Linear, SendGrid, Clerk, Vercel, GitLab, Razorpay, HubSpot, Mailgun, Calendly, Mux, Bitbucket, DocuSign, PayPal, Plaid, WorkOS and the renamed Typeform and Intercom templates, and only added them for GitHub, Discord, Meta, Lemon Squeezy, Coinbase Commerce, Cal.com, Square, Sentry and the other Typeform and Intercom templates, so a test that compares a payload or header exactly may need new expected values. Clerk sends `svix-*` headers only, no `webhook-*`, and GitLab with a `whsec_` secret sends `webhook-signature` instead of `x-gitlab-token`",
+      'Can behave differently: in the types, `TEMPLATE_METADATA` lists `form_response_partial` and `contact.user.created` in place of `partial_response` and `contact.created`, and GitLab\'s `signatureAlgorithm` is `"token-or-hmac-sha256"`. If your code is typed against the old values, change it to the new ones',
+      "Twilio: SharedKeys with HMAC-SHA256 or HMAC-SHA1 work, chosen by the `x-twilio-webhooks-signature-settings` header (the `algorithm` option on `verifyTwilioSignature()`). `twilioSignatureAlgorithm()` reads the algorithm from the header. The URL is also tried without its port, or with the default port",
+      "GitLab: `verifySignature()` checks a `whsec_` signing token against `webhook-signature`, as in Standard Webhooks",
+      "Standard Webhooks: Ed25519 signatures (`v1a` and `v2a`) can be checked with the sender's `whpk_` public key as the secret. `v2a` needs the `endpointId` option, or `whpk_<key>:<endpoint id>`. A key that is not valid throws an error. There is nothing extra to install, but the runtime's `crypto.subtle` must support Ed25519. This also works with the `clerk` and `resend` providers",
+      "DocuSign: every `x-docusign-signature-<n>` header is tried, not only the first. Adyen: webhooks other than standard notifications, signed in the `hmacsignature` header, are checked. Mailgun: `parent-signature` on subaccount events and form-encoded Routes posts are checked",
+      'HubSpot: `hubspotLegacy: "v2"` (or `"v1"`, `"any"`) lets `verifySignature()` accept the older `x-hubspot-signature` on requests without v3. It is off by default, because v1 and v2 have no timestamp and could be replayed. `verifyHubSpotLegacySignature()` checks one directly',
+      "`verifySignature()` reads a captured request's `bodyRaw`, its exact bytes, for Twilio, HubSpot, DocuSign and Adyen too. `verifyTwilioSignature()`, `verifyHubSpotSignature()`, `verifyDocuSignSignature()` and `verifyAdyenSignature()` also take the body as bytes",
+      "PayPal: the certificate download follows up to five redirects between PayPal's own certificate URLs. In a browser, which hides where a redirect goes, pass `fetchCertificate`",
+      "Detection: `detectWebhookProvider()` and `detectWebhookInfo()` recognize form-encoded Mailgun Routes posts and Adyen webhooks signed in `hmacsignature`. `detectWebhookInfo()` names a Discord Webhook Event by its own type, such as `application_authorized`",
+      "`requests.list()` and `requests.listPaginated()` take `bodies: false` for a smaller, faster answer without request bodies or live response bodies. Each request is then a `RequestWithoutBody` with `bodyOmitted: true`, `size` keeps the byte length, and emails keep their parsed email. `requests.get()` returns the body. Body matchers do not match such requests, and `detectWebhookInfo()` names a provider only when the headers settle it, and no event",
+      "`share()` and `client.shares.start()` take `path`, a folder or HTML file, in place of `port`, so no server is needed (requires whk 1.23.0 or later). Edits show on reload. Anyone with the link can open every web file in the folder. `port` on the returned share is `0`",
+      "Endpoints carry `turnedOff` and `turnedOffAt` when webhooks.cc turned them off. The AI setup status carries `paused` when webhooks.cc has turned AI setup off for now",
+      "Streams: a large event that arrives in many small pieces is read faster",
+      "Templates send what the providers send today. New ones are Stripe `v1.billing.meter.error_report_triggered`, Clerk `organization.created` and Discord `application_authorized`. Typeform's `partial_response` is now `form_response_partial`, and Intercom's `contact.created` is now `contact.user.created`. The old names still work and send the new ones",
+    ],
+  },
+  {
     version: "1.34.0",
     date: "2026-11-16",
     title: "Standard Webhooks Checks Over Raw Bytes",
@@ -3192,6 +3219,29 @@ export const CHANGELOG: ChangelogEntry[] = [
 
   // ─── Python SDK ─────────────────────────────────────────────────────
   {
+    version: "0.13.0",
+    date: "2026-12-25",
+    title: "More Signature Checks and Current Templates",
+    track: "python",
+    items: [
+      "Can behave differently: for Twilio JSON webhooks, pass the raw request body. It is compared with `bodySHA256` in the URL, and any other body gives `False`",
+      "Can behave differently: pass a Standard Webhooks `whpk_` key exactly as the sender gave it (`whpk_<key>` or `whpk_<key>:<endpoint id>`). Use the `whsec_` secret to sign and to check with `verify_relayed_request()`, `verify_forwarded_email()`, `verify_forwarded_request()` and `verify_forwarded_json()`. In Standard Webhooks, Clerk, Resend, GitLab `whsec_` signing tokens and webhooks.cc forwarding, any other secret that contains `whpk_` raises `ValueError` before the request is looked at",
+      "Can behave differently: `verify_signature` reads a GitLab secret that starts with `whsec_` as a signing token and checks it against `webhook-signature`. If you chose a secret token yourself that starts with `whsec_`, use `verify_gitlab_signature()`, which compares the token",
+      "Can behave differently: a Twilio signature is checked with the algorithm its settings header names, and a field repeated with the same value is signed once, as in Twilio's own SDK. An Adyen standard notification is expected to be valid UTF-8 without a byte order mark. A Standard Webhooks request is checked against its first 32 `v1` signatures",
+      "Can behave differently: templates removed or changed fields or headers for Stripe, Shopify, Slack, Paddle, Linear, SendGrid, Clerk, Vercel, GitLab, Razorpay, HubSpot, Mailgun, Calendly, Mux, Bitbucket, DocuSign, PayPal, Plaid, WorkOS and the renamed Typeform and Intercom templates, and only added them for GitHub, Discord, Meta, Lemon Squeezy, Coinbase Commerce, Cal.com, Square, Sentry and the other Typeform and Intercom templates, so a test that compares a payload or header exactly may need new expected values. Clerk sends `svix-*` headers only, no `webhook-*`, and GitLab with a `whsec_` secret sends `webhook-signature` instead of `x-gitlab-token`",
+      "Streams: `client.requests.subscribe` and what waits on it now end a line only at a newline. A request whose body contains U+2028, U+2029 or U+0085 is no longer lost",
+      "Twilio: SharedKeys with HMAC-SHA256 or HMAC-SHA1 work, chosen by the `x-twilio-webhooks-signature-settings` header (`algorithm=` on `verify_twilio_signature`). The URL is also tried without its port, or with the default port",
+      "GitLab: `verify_signature` treats a `whsec_` secret as a signing token and checks it against `webhook-signature` (Standard Webhooks)",
+      "Standard Webhooks: Ed25519 signatures (`v1a` and `v2a`) can be checked with the sender's `whpk_` public key as the secret. `v2a` needs `endpoint_id`, or `whpk_<key>:<endpoint id>`. A key that is not valid raises `ValueError`. This needs the `crypto` extra",
+      "DocuSign: every `x-docusign-signature-<n>` header is tried, not only the first. Adyen: webhooks other than standard notifications, signed in the `hmacsignature` header, are checked. Mailgun: `parent-signature` on subaccount events and form-encoded Routes posts are checked",
+      'HubSpot: `hubspot_legacy="v2"` (or `"v1"`, `"any"`) lets `verify_signature` accept the older `x-hubspot-signature` on requests without v3. It is off by default, because v1 and v2 have no timestamp and could be replayed. `verify_hubspot_legacy_signature()` checks one directly',
+      "`requests.list` and `requests.list_paginated` take `bodies=False` for a smaller, faster answer without request bodies or live response bodies. Each request then has `body_omitted` set to `True` and `size` with the byte length, and emails keep their parsed email. `requests.get` returns the body",
+      "`share()` and `client.shares.start()` take `path=`, a folder or HTML file, in place of `port`, so no server is needed (requires whk 1.23.0 or later). Edits show on reload. Anyone with the link can open every web file in the folder. `port` on the returned share is `0`",
+      "Endpoints carry `turned_off` and `turned_off_at` when webhooks.cc turned them off",
+      "Templates send what the providers send today. New ones are Stripe `v1.billing.meter.error_report_triggered`, Clerk `organization.created` and Discord `application_authorized`. Typeform's `partial_response` is now `form_response_partial`, and Intercom's `contact.created` is now `contact.user.created`. The old names still work and send the new ones",
+    ],
+  },
+  {
     version: "0.12.0",
     date: "2026-11-16",
     title: "Binary Attachments In Provider Forms",
@@ -3379,6 +3429,28 @@ export const CHANGELOG: ChangelogEntry[] = [
 
   // ─── Go SDK ─────────────────────────────────────────────────────────
   {
+    version: "0.13.0",
+    date: "2026-12-25",
+    title: "More Signature Checks and Current Templates",
+    track: "go",
+    items: [
+      "Can behave differently: for Twilio JSON webhooks, pass the raw request body to `verify.Signature` as bytes. It is compared with `bodySHA256` in the URL, and any other body gives `false`",
+      "Can behave differently: pass a Standard Webhooks `whpk_` key exactly as the sender gave it (`whpk_<key>` or `whpk_<key>:<endpoint id>`). Use the `whsec_` secret to sign and to check with `verify.RelayedRequest`, `verify.ForwardedEmail`, `verify.ForwardedRequest` and `verify.ForwardedJSON`. In Standard Webhooks, Clerk, Resend, GitLab `whsec_` signing tokens and webhooks.cc forwarding, any other secret that contains `whpk_` returns an error wrapping `verify.ErrPublicKeySecret` before the request is looked at",
+      "Can behave differently: `verify.Signature` reads a GitLab secret that starts with `whsec_` as a signing token and checks it against `webhook-signature`. If you chose a secret token yourself that starts with `whsec_`, compare it with `X-Gitlab-Token` in your own code, using `subtle.ConstantTimeCompare`",
+      "Can behave differently: a Twilio signature is checked with the algorithm its settings header names, and a field repeated with the same value is signed once, as in Twilio's own SDK. An Adyen standard notification is expected to be valid UTF-8 without a byte order mark. A Standard Webhooks request is checked against its first 32 `v1` signatures",
+      "Can behave differently: templates removed or changed fields or headers for Stripe, Shopify, Slack, Paddle, Linear, SendGrid, Clerk, Vercel, GitLab, Razorpay, HubSpot, Mailgun, Calendly, Mux, Bitbucket, DocuSign, PayPal, Plaid, WorkOS and the renamed Typeform and Intercom templates, and only added them for GitHub, Discord, Meta, Lemon Squeezy, Coinbase Commerce, Cal.com, Square, Sentry and the other Typeform and Intercom templates, so a test that compares a payload or header exactly may need new expected values. Clerk sends `svix-*` headers only, no `webhook-*`, and GitLab with a `whsec_` secret sends `webhook-signature` instead of `x-gitlab-token`",
+      "Twilio: SharedKeys with HMAC-SHA256 or HMAC-SHA1 work, chosen by the `x-twilio-webhooks-signature-settings` header. `verify.TwilioSignatureAlgorithm` reads the algorithm from the header. The URL is also tried without its port, or with the default port",
+      "GitLab: `verify.Signature` checks a `whsec_` signing token against `webhook-signature`, as in Standard Webhooks",
+      "Standard Webhooks: Ed25519 signatures (`v1a` and `v2a`) can be checked with the sender's `whpk_` public key as the secret. `v2a` needs `Options.EndpointID`, or `whpk_<key>:<endpoint id>`. A key that is not valid returns `verify.ErrInvalidPublicKey`. This uses only the standard library, so there is nothing extra to install. It also works with the `clerk` and `resend` providers",
+      "DocuSign: every `x-docusign-signature-<n>` header is tried, not only the first. Adyen: webhooks other than standard notifications, signed in the `hmacsignature` header, are checked. Mailgun: `parent-signature` on subaccount events and form-encoded Routes posts are checked",
+      'HubSpot: set `Options.HubSpotLegacy` to `"v2"` (or `"v1"`, `"any"`) to let `verify.Signature` accept the older `x-hubspot-signature` on requests without v3. It is off by default, because v1 and v2 have no timestamp and could be replayed',
+      "`Requests.List` and `Requests.ListPage` take `WithoutBodies: true` in their options for a smaller, faster answer without request bodies or live response bodies. Each request then has `BodyOmitted` set to `true` and `Size` with the byte length, and emails keep their parsed email. `Requests.Get` returns the body",
+      "`webhookscc.Share` and `client.Shares.Start` take `Path` in `ShareOptions`, a folder or HTML file, in place of `Port`, so no server is needed (requires whk 1.23.0 or later). Edits show on reload. Anyone with the link can open every web file in the folder. `Port` on the returned share is `0`",
+      "`Endpoint.TurnedOff` and `Endpoint.TurnedOffAt` are set when webhooks.cc turned an endpoint off",
+      "Templates send what the providers send today. New ones are Stripe `v1.billing.meter.error_report_triggered`, Clerk `organization.created` and Discord `application_authorized`. Typeform's `partial_response` is now `form_response_partial`, and Intercom's `contact.created` is now `contact.user.created`. The old names still work and send the new ones",
+    ],
+  },
+  {
     version: "0.12.0",
     date: "2026-11-16",
     title: "Binary Attachments In Provider Forms",
@@ -3540,6 +3612,21 @@ export const CHANGELOG: ChangelogEntry[] = [
   },
 
   // ─── MCP ────────────────────────────────────────────────────────────
+  {
+    version: "2.7.0",
+    date: "2026-12-25",
+    title: "Smaller Request Lists and New Signature Checks",
+    track: "mcp",
+    items: [
+      "Can behave differently: `list_requests` leaves HTTP bodies and `detectedEvent` out unless called with `bodies: true`, so more requests fit in the 32 KB output. Each such request has `bodyOmitted: true` and `size`. If the list still does not fit, HTTP headers are left out too, marked `headersOmitted`. `get_request` returns everything about one request. In the agent sandbox, bodies are left out the same way",
+      "Can behave differently: a GitLab secret that starts with `whsec_` is read as a signing token, and a Standard Webhooks public key must be written exactly as `whpk_<key>`. Test webhooks from `send_webhook` and `preview_webhook` have the fields and headers the providers send today, so a test that compares them exactly may need new expected values. New templates and names are listed under SDK 1.35.0",
+      "The `share_port` tool takes `path`, the full path of a folder or HTML file, in place of `port`, so no server is needed (requires whk 1.23.0 or later, local server only). Edits show on reload. Anyone with the link can open every web file in the folder",
+      "`verify_signature` uses SDK 1.35.0 and checks Twilio SharedKeys, GitLab `whsec_` signing tokens, Standard Webhooks `whpk_` public keys (`whpk_<key>:<endpoint id>` for `v2a`), all DocuSign signature headers, Adyen's `hmacsignature` header, and Mailgun's `parent-signature` and form posts. For HubSpot it also reads the older v1 and v2 signatures",
+      "`list_endpoints` and `get_endpoint` say when webhooks.cc turned an endpoint off (`turnedOff`), and `ai_setup_status` says when AI setup is paused (`paused`)",
+      "The server names the tool in an `X-Webhooks-CC-Tool` header on the first request each tool call makes to webhooks.cc, so tool use can be counted per day and account. What a tool was given or returned is never counted",
+      "The skill the server serves covers `whk tunnel --concurrency`, large captures and `whk`'s automatic updates",
+    ],
+  },
   {
     version: "2.6.2",
     date: "2026-11-16",

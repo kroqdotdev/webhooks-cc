@@ -29,6 +29,8 @@ type verifyVector struct {
 	// HubSpotLegacy: which older HubSpot signature to accept when no v3 is sent.
 	HubSpotLegacy string `json:"hubspotLegacy"`
 	Expected      bool   `json:"expected"`
+	// InvalidSecret: the secret itself is refused, whatever the request carries.
+	InvalidSecret bool `json:"invalidSecret"`
 }
 
 type forwardingFile struct {
@@ -113,6 +115,12 @@ func TestVerifyVectors(t *testing.T) {
 		t.Run(vector.Name, func(t *testing.T) {
 			t.Parallel()
 			valid, err := Signature(vector.Provider, []byte(vector.Body), Map(vector.Headers), vector.options(t))
+			if vector.InvalidSecret {
+				if valid || !errors.Is(err, ErrPublicKeySecret) {
+					t.Errorf("Signature = %v, %v; want ErrPublicKeySecret", valid, err)
+				}
+				return
+			}
 			if err != nil {
 				t.Fatalf("Signature: %v", err)
 			}
@@ -164,8 +172,8 @@ func TestForwardingVectors(t *testing.T) {
 			t.Parallel()
 			code, err := runForwarding(vector)
 			if vector.Expected.InvalidSecret {
-				if !errors.Is(err, ErrEmptyKey) {
-					t.Errorf("got %q, %v; want ErrEmptyKey", code, err)
+				if !errors.Is(err, ErrEmptyKey) && !errors.Is(err, ErrPublicKeySecret) {
+					t.Errorf("got %q, %v; want ErrEmptyKey or ErrPublicKeySecret", code, err)
 				}
 				return
 			}

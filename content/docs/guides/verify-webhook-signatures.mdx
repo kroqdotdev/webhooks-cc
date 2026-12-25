@@ -22,6 +22,10 @@ Webhook signatures prove a payload came from the expected sender and was not tam
 
 The webhooks.cc SDK verifies signatures for 32 signed providers with a single function call. This guide walks through the process for each one. SendGrid is supported for templates and provider detection; SendGrid signs Event Webhooks with ECDSA (X-Twilio-Email-Event-Webhook-Signature), which the SDK does not currently verify. Plaid is supported for templates and detection, but JWT/JWK verification requires Plaid API credentials and is not available in the SDK yet.
 
+<Callout type="info">
+Some features on this page need TypeScript SDK 1.35.0, Python SDK 0.13.0 or Go SDK 0.13.0, or later. They are `hubspotLegacy` and `verifyHubSpotLegacySignature`, Twilio SharedKeys with HMAC-SHA256, GitLab signing tokens, Standard Webhooks public keys (`whpk_`), more than one DocuSign signature header, Adyen's `hmacsignature` header, and Mailgun's `parent-signature` and form posts.
+</Callout>
+
 ## Verify in the dashboard (no code)
 
 Before writing verification code, you can verify signatures directly in the dashboard:
@@ -268,6 +272,8 @@ const result = await verifySignature(request, {
 
 Secrets with a `whsec_` prefix are handled automatically. The SDK detects whether the key after the prefix is base64-encoded (Svix) or raw UTF-8 (Polar.sh).
 
+The specification also allows asymmetric Ed25519 signatures (`v1a`, and `v2a`, which covers the endpoint ID too). This needs TypeScript SDK 1.35.0, Python SDK 0.13.0 or Go SDK 0.13.0, or later. Pass the sender's public key as `whpk_<base64 key>`, with the endpoint ID after a colon for `v2a` (`whpk_<base64 key>:<endpoint id>`).
+
 </Step>
 <Step title="Handle Meta (WhatsApp / Messenger / Instagram)">
 
@@ -439,7 +445,7 @@ const paypal = await verifySignature(request, {
 | Vercel            | `x-vercel-signature`                                                               | HMAC-SHA1                        | Hex-encoded hash                                                                                                        |
 | GitLab            | `x-gitlab-token`, or `webhook-signature`                                           | Token comparison, or HMAC-SHA256 | Secret token sent as is; a `whsec_` signing token checks Standard Webhooks headers                                      |
 | Typeform          | `typeform-signature`                                                               | HMAC-SHA256                      | `sha256={base64}` format                                                                                                |
-| Standard Webhooks | `webhook-id` + `webhook-timestamp` + `webhook-signature`                           | HMAC-SHA256                      | Used by Polar and other Standard Webhooks senders                                                                       |
+| Standard Webhooks | `webhook-id` + `webhook-timestamp` + `webhook-signature`                           | HMAC-SHA256, or Ed25519          | Used by Polar and other senders; `whpk_` keys check `v1a` and `v2a`                                                     |
 | Meta              | `x-hub-signature-256`                                                              | HMAC-SHA256                      | `sha256=hash`, keyed by app secret                                                                                      |
 | Lemon Squeezy     | `x-signature`                                                                      | HMAC-SHA256                      | Raw hex hash                                                                                                            |
 | Coinbase Commerce | `x-cc-webhook-signature`                                                           | HMAC-SHA256                      | Raw hex hash; Charge API webhooks                                                                                       |

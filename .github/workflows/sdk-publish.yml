@@ -18,6 +18,14 @@ jobs:
           node-version: "24"
           registry-url: "https://registry.npmjs.org"
 
+      - name: Check the tag matches the package version
+        run: |
+          version="$(node -p "require('./packages/sdk/package.json').version")"
+          if [ "sdk-v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match version $version in packages/sdk/package.json"
+            exit 1
+          fi
+
       - name: Install dependencies
         run: pnpm install
 

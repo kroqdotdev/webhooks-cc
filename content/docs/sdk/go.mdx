@@ -3,7 +3,7 @@ title: "Go SDK"
 description: "The webhooks.cc Go module captures webhooks and email in your tests, waits for them, sends signed webhooks to your own handlers, and verifies provider and forwarding signatures, and shares a local port at a public link. Includes testing.TB helpers."
 section: sdk
 order: 7
-lastUpdated: 2026-11-10
+lastUpdated: 2026-12-25
 schema: none
 keywords: ["go webhook sdk", "golang webhooks", "webhook testing go", "verify webhook signature go", "webhooks.cc/go"]
 seo:
@@ -107,7 +107,7 @@ for _, item := range endpoints {
 }
 ```
 
-Both are idempotent and return the endpoint's favourite state afterwards. A favourite is yours alone, so marking a shared endpoint changes nothing for anyone else. `Endpoint.Favorite` is set on what `Endpoints.List` and `Endpoints.Get` return, and always `false` on what `Create` and `Update` return. `Endpoint.TurnedOff` is true, and `TurnedOffAt` when it happened, on an endpoint webhooks.cc turned off after a report of abuse or a suspension: it captures and delivers nothing until support turns it back on. They need an account: a sandbox has neither method, and a sandbox or pre-claim agent token gets a 403 `*webhookscc.Error`.
+Both are idempotent and return the endpoint's favourite state afterwards. A favourite is yours alone, so marking a shared endpoint changes nothing for anyone else. `Endpoint.Favorite` is set on what `Endpoints.List` and `Endpoints.Get` return, and always `false` on what `Create` and `Update` return. `Endpoint.TurnedOff` is true, and `TurnedOffAt` when it happened, on an endpoint webhooks.cc turned off after a report of abuse or a suspension: it captures and delivers nothing until support turns it back on. They need an account: a sandbox has neither method, and a sandbox or pre-claim agent token gets a 403 `*webhookscc.Error`. `TurnedOff` and `TurnedOffAt` are available from 0.13.0.
 
 ## Capture what your code sends
 
@@ -258,6 +258,8 @@ func stripeWebhook(w http.ResponseWriter, r *http.Request) {
 ```
 
 Headers can be an `http.Header`, a captured request's `Headers`, or a `verify.Map`. Twilio, Square and HubSpot also need `URL`; HubSpot also needs `Method`. Discord takes `PublicKey`. An invalid signature is `false` with no error; the error is for a call that cannot be checked, such as a missing secret or an unknown provider. See [Signature Verification](/docs/sdk/signatures) for each provider's scheme.
+
+For Twilio JSON webhooks, pass the raw request body. From 0.13.0, you can set `Options.HubSpotLegacy` to accept HubSpot requests that have no v3 signature. From the same version, a GitLab secret that starts with `whsec_` is read as a signing token, and a Standard Webhooks `whpk_` public key can be the secret.
 
 ## Forwarding destinations
 

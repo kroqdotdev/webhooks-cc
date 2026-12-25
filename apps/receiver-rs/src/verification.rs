@@ -1619,8 +1619,12 @@ enum StandardWebhookKey {
 /// a public key. Anything else is symmetric: the base64 after an optional
 /// `whsec_`, or the secret's own bytes (prefix included) when that is not
 /// base64. A key that decodes to nothing is refused, since anybody can sign
-/// with an empty HMAC key.
-fn standard_webhook_key(secret: &[u8]) -> Result<StandardWebhookKey, SignatureError> {
+/// with an empty HMAC key, and so is a secret that holds `whpk_` in any other
+/// form, since a public key is no HMAC key.
+///
+/// A public key that cannot be used is a failed check rather than a skipped
+/// one, so that the request shows the reason.
+fn standard_webhook_key(secret: &[u8]) -> Result<StandardWebhookKey, VerificationResult> {
     let secret_str = String::from_utf8_lossy(secret);
     if let Some(rest) = secret_str.strip_prefix("whpk_") {
         let (encoded, endpoint_id) = match rest.split_once(':') {
@@ -1639,8 +1643,10 @@ fn standard_webhook_key(secret: &[u8]) -> Result<StandardWebhookKey, SignatureEr
             .flatten()
             .and_then(|bytes| bytes.try_into().ok());
         let Some(public_key) = public_key else {
-            return Err(SignatureError::invalid_encoding(
-                "A whpk_ public key must be the base64 of a 32-byte Ed25519 key",
+            return Err(VerificationResult::Invalid(
+                SignatureError::invalid_encoding(
+                    "A whpk_ public key must be the base64 of a 32-byte Ed25519 key",
+                ),
             ));
         };
         return Ok(StandardWebhookKey::Asymmetric {
@@ -1649,15 +1655,25 @@ fn standard_webhook_key(secret: &[u8]) -> Result<StandardWebhookKey, SignatureEr
         });
     }
     let raw_secret = secret_str.strip_prefix("whsec_").unwrap_or(&secret_str);
-    let key = forgiving_base64_decode(raw_secret).unwrap_or_else(|| secret.to_vec());
+    let key = match forgiving_base64_decode(raw_secret) {
+        Some(key) => key,
+        None if secret_str.to_ascii_lowercase().contains("whpk_") => {
+            return Err(VerificationResult::Invalid(
+                SignatureError::invalid_encoding(
+                    "To check Standard Webhooks signatures, pass the key exactly as whpk_<key>",
+                ),
+            ));
+        }
+        None => secret.to_vec(),
+    };
     if key.is_empty() {
-        return Err(SignatureError {
+        return Err(VerificationResult::Skipped(SignatureError {
             code: "missing_secret",
             received: None,
             timestamp: None,
             header: None,
             message: Some("The signing secret decodes to an empty key".to_string()),
-        });
+        }));
     }
     Ok(StandardWebhookKey::Symmetric(key))
 }
@@ -1719,7 +1735,7 @@ fn verify_standard_webhooks(
     // request carries.
     let key = match standard_webhook_key(secret) {
         Ok(key) => key,
-        Err(err) => return VerificationResult::Skipped(err),
+        Err(result) => return result,
     };
     let Some(msg_id) = get_header(headers, "webhook-id") else {
         return VerificationResult::Skipped(SignatureError::missing_header("webhook-id"));

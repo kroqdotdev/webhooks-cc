@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf16"
@@ -92,15 +93,27 @@ func HexToBytes(value string) ([]byte, error) {
 // it in the TypeScript SDK.
 var ErrEmptyKey = errors.New("the secret decodes to an empty key")
 
+// ErrPublicKeySecret is returned for a secret that contains whpk_ where an
+// HMAC key is needed: that is a Standard Webhooks public key, which is no
+// HMAC key.
+var ErrPublicKeySecret = errors.New("to check Standard Webhooks signatures, pass the key exactly as whpk_<key>; signing and forwarding checks need the whsec_ secret")
+
+// publicKeyMark matches whpk_ in any case, ASCII letters only.
+var publicKeyMark = regexp.MustCompile(`[Ww][Hh][Pp][Kk]_`)
+
 // StandardWebhookKey is the HMAC key for a Standard Webhooks style secret, as
 // Standard Webhooks, Clerk, Resend and webhooks.cc forwarding use them.
 //
 // A leading whsec_ is stripped and the rest decoded as base64. When that
 // fails, the key is the UTF-8 bytes of the whole secret, prefix included. A
-// key of zero bytes is ErrEmptyKey.
+// key of zero bytes is ErrEmptyKey, and a secret that contains whpk_ in any
+// case ErrPublicKeySecret (it never decodes: base64 has no underscore).
 func StandardWebhookKey(secret string) ([]byte, error) {
 	key, err := DecodeBase64(strings.TrimPrefix(secret, "whsec_"))
 	if err != nil {
+		if publicKeyMark.MatchString(secret) {
+			return nil, ErrPublicKeySecret
+		}
 		key = []byte(secret)
 	}
 	if len(key) == 0 {

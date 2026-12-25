@@ -10,7 +10,7 @@ import pytest
 
 from tests.conformance import load, vector_id
 from webhooks_cc import verify as verify_module
-from webhooks_cc._crypto import hmac_digest, to_base64
+from webhooks_cc._crypto import PUBLIC_KEY_SECRET_MESSAGE, hmac_digest, to_base64
 from webhooks_cc.errors import WebhookVerificationError
 from webhooks_cc.verify import (
     RelayedRequestInfo,
@@ -31,6 +31,15 @@ FORWARDING = load("forwarding", version=3)["vectors"]
 @pytest.mark.parametrize("vector", VERIFY, ids=vector_id)
 def test_verify_vector(vector: dict[str, Any]) -> None:
     certificate = vector.get("certificate")
+    if vector.get("invalidSecret"):
+        with pytest.raises(ValueError, match="exactly as whpk_<key>"):
+            verify_signature(
+                vector["provider"],
+                body=vector["body"],
+                headers=vector["headers"],
+                secret=vector["secret"],
+            )
+        return
     valid = verify_signature(
         vector["provider"],
         body=vector["body"],
@@ -63,7 +72,7 @@ def _run_forwarding(vector: dict[str, Any]) -> dict[str, Any]:
     except WebhookVerificationError as error:
         return {"error": error.code}
     except ValueError as error:
-        if str(error) != "The secret decodes to an empty key":
+        if str(error) not in ("The secret decodes to an empty key", PUBLIC_KEY_SECRET_MESSAGE):
             raise
         return {"invalidSecret": True}
     return {"ok": True}

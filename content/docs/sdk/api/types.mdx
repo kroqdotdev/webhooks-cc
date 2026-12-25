@@ -3,7 +3,7 @@ title: "API Reference: Types, Helpers and Errors"
 description: "TypeScript SDK reference for the exported types, matchers, signature verification, duration strings and error classes."
 section: sdk
 order: 2
-lastUpdated: 2026-11-16
+lastUpdated: 2026-12-25
 schema: none
 keywords: ["SDK API", "webhook SDK methods", "TypeScript API reference"]
 seo:
@@ -150,6 +150,7 @@ interface Endpoint {
   expiresAt?: number;
   createdAt: number;
   favorite?: boolean; // your own favourite; present on list() and get()
+  // turnedOff and turnedOffAt are available from 1.35.0
   turnedOff?: boolean; // turned off by webhooks.cc: captures and delivers nothing
   turnedOffAt?: number | null; // when it was turned off (ms)
   emailAddress?: string | null; // null for guest endpoints, which receive no email

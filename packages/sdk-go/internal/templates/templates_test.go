@@ -40,6 +40,7 @@ func TestSigningVectors(t *testing.T) {
 	var file struct {
 		Version int             `json:"version"`
 		Vectors []signingVector `json:"vectors"`
+		Refused []struct{ Name, Provider, Secret string }
 	}
 	conformance.Load(t, "signing.json", &file)
 	if file.Version != 1 {
@@ -47,6 +48,14 @@ func TestSigningVectors(t *testing.T) {
 	}
 	if len(file.Vectors) == 0 {
 		t.Fatal("signing.json has no vectors")
+	}
+	if len(file.Refused) == 0 {
+		t.Fatal("signing.json has no refused secrets")
+	}
+	for _, c := range file.Refused {
+		if _, err := Build("https://example.com/hook", Params{Provider: c.Provider, Secret: c.Secret, Body: `{}`}); !errors.Is(err, sigutil.ErrPublicKeySecret) {
+			t.Errorf("%s: %v", c.Name, err)
+		}
 	}
 	for _, v := range file.Vectors {
 		t.Run(v.Name, func(t *testing.T) {

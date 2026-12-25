@@ -41,6 +41,14 @@ def test_signing_vector(vector: dict[str, Any]) -> None:
     assert built.url == vector["url"]
 
 
+@pytest.mark.parametrize("case", SIGNING["refused"], ids=vector_id)
+def test_a_public_key_cannot_sign(case: dict[str, Any]) -> None:
+    with pytest.raises(ValueError, match="exactly as whpk_<key>"):
+        build_template_request(
+            "https://example.com/hook", provider=case["provider"], secret=case["secret"], body="{}"
+        )
+
+
 def _ts_list(name: str) -> list[str]:
     match = re.search(rf"export const {name} = \[(.*?)\] as const", TEMPLATES_TS, re.DOTALL)
     assert match, name

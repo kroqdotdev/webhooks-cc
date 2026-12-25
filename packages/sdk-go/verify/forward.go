@@ -46,6 +46,13 @@ func (e *Error) Error() string { return e.Message }
 // before the request is looked at; test it with errors.Is.
 var ErrEmptyKey = sigutil.ErrEmptyKey
 
+// ErrPublicKeySecret is returned, wrapped, for a secret that contains whpk_
+// but is not a Standard Webhooks public key passed exactly as given (whpk_ and
+// the key) to check Standard Webhooks signatures. Forwarding is keyed with a
+// whsec_ secret, so any whpk_ key is refused there. Like ErrEmptyKey, it is a
+// setup error, reported before the request is looked at.
+var ErrPublicKeySecret = sigutil.ErrPublicKeySecret
+
 // Event is an event webhooks.cc forwarded as signed JSON: email.received for
 // email, request.received for an HTTP request.
 type Event struct {
@@ -101,7 +108,8 @@ func WithNow(now time.Time) ForwardOption {
 // It checks webhook-id, webhook-timestamp and webhook-signature against the
 // endpoint's whsec_ forwarding secret and refuses a timestamp more than five
 // minutes from now. Pass the raw body, before any JSON parsing. Failures are
-// *Error values; a secret with no key is ErrEmptyKey.
+// *Error values; a secret with no key is ErrEmptyKey, and a
+// whpk_ public key ErrPublicKeySecret.
 func ForwardedEmail(body []byte, headers Headers, secret string, opts ...ForwardOption) (*Event, error) {
 	return forwarded(body, headers, secret, "email.received", []string{"id", "address"}, opts)
 }
@@ -252,7 +260,8 @@ func isString(value any) bool {
 // a dot, and the exact body bytes. There is no age limit: a retry a day later
 // carries the original received-at time, so remember RequestID to ignore
 // repeats. Failures are *Error values with CodeMissingHeaders or
-// CodeInvalidSignature; a secret with no key is ErrEmptyKey.
+// CodeInvalidSignature; a secret with no key is ErrEmptyKey, and a
+// whpk_ public key ErrPublicKeySecret.
 func RelayedRequest(body []byte, headers Headers, secret string) (*Relayed, error) {
 	if secret == "" {
 		return nil, errors.New("verify: forwarding verification requires a non-empty secret")

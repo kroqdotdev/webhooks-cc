@@ -54,7 +54,9 @@ signs. Signed providers need `secret`; the `sendgrid`, `discord`, `paypal` and
 
 ## Debug a failing delivery
 
-- `list_requests` and `get_request` for what arrived.
+- `list_requests` for what arrived, with bodies left out unless you pass
+  `bodies: true` (each such request is marked `bodyOmitted`, with its `size`);
+  `get_request` for one in full.
 - `search_requests` finds text in paths, headers, bodies and email fields.
   When `complete` is false, call again with the `cursor`.
 - `compare_requests` diffs a working delivery against a failing one;

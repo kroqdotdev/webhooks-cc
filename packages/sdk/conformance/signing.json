@@ -1,7 +1,7 @@
 {
   "version": 1,
   "generatedBy": "packages/sdk/src/__tests__/conformance.test.ts",
-  "description": "Signed requests a port must produce. Give the provider, secret, method, URL, body, timestamp (seconds) and, where present, messageId to the port's request builder; it must set every header in expected.headers to exactly that value and send expected.body. Mailgun and Adyen sign inside the body. Providers without vectors: sendgrid (SendGrid signs with its own ECDSA private key, which a test does not hold; templates are unsigned.) discord (Discord signs with the application's Ed25519 private key, which a test does not hold.) plaid (Plaid signs a JWT with its own key; templates carry a placeholder.) paypal (PayPal signs with its RSA private key; templates carry a placeholder.)",
+  "description": "Signed requests a port must produce. Give the provider, secret, method, URL, body, timestamp (seconds) and, where present, messageId to the port's request builder; it must set every header in expected.headers to exactly that value and send expected.body. Mailgun and Adyen sign inside the body. Providers without vectors: sendgrid (SendGrid signs with its own ECDSA private key, which a test does not hold; templates are unsigned.) discord (Discord signs with the application's Ed25519 private key, which a test does not hold.) plaid (Plaid signs a JWT with its own key; templates carry a placeholder.) paypal (PayPal signs with its RSA private key; templates carry a placeholder.) Each case in refused is a provider and a secret the request builder must refuse, with the error the language uses for a bad argument: a whpk_ public key cannot sign.",
   "vectors": [
     {
       "name": "stripe",
@@ -706,6 +706,138 @@
         },
         "body": "{\"email\":\"test@example.com\",\"username\":\"test_user\"}"
       }
+    }
+  ],
+  "refused": [
+    {
+      "name": "standard-webhooks, a whpk_ key with nothing around it cannot sign",
+      "provider": "standard-webhooks",
+      "secret": "whpk_uWKK13PfwqyOgrqT0OrWKcS2uVD7e89+oUKnkoPjx7w="
+    },
+    {
+      "name": "standard-webhooks, a whpk_ key with a leading space cannot sign",
+      "provider": "standard-webhooks",
+      "secret": " whpk_uWKK13PfwqyOgrqT0OrWKcS2uVD7e89+oUKnkoPjx7w="
+    },
+    {
+      "name": "standard-webhooks, a whpk_ key with a leading newline cannot sign",
+      "provider": "standard-webhooks",
+      "secret": "\nwhpk_uWKK13PfwqyOgrqT0OrWKcS2uVD7e89+oUKnkoPjx7w="
+    },
+    {
+      "name": "standard-webhooks, a whpk_ key with a leading byte order mark cannot sign",
+      "provider": "standard-webhooks",
+      "secret": "﻿whpk_uWKK13PfwqyOgrqT0OrWKcS2uVD7e89+oUKnkoPjx7w="
+    },
+    {
+      "name": "standard-webhooks, a whpk_ key with a leading quote cannot sign",
+      "provider": "standard-webhooks",
+      "secret": "\"whpk_uWKK13PfwqyOgrqT0OrWKcS2uVD7e89+oUKnkoPjx7w=\""
+    },
+    {
+      "name": "standard-webhooks, a whpk_ key with WHPK_ in capitals cannot sign",
+      "provider": "standard-webhooks",
+      "secret": "WHPK_uWKK13PfwqyOgrqT0OrWKcS2uVD7e89+oUKnkoPjx7w="
+    },
+    {
+      "name": "standard-webhooks, a whpk_ key with whsec_ before it cannot sign",
+      "provider": "standard-webhooks",
+      "secret": "whsec_whpk_uWKK13PfwqyOgrqT0OrWKcS2uVD7e89+oUKnkoPjx7w="
+    },
+    {
+      "name": "standard-webhooks, a whpk_ key with whsec_ before it and an endpoint ID after cannot sign",
+      "provider": "standard-webhooks",
+      "secret": "whsec_whpk_uWKK13PfwqyOgrqT0OrWKcS2uVD7e89+oUKnkoPjx7w=:ep_2fVZdC8Kx9TR4ZoCqHWt3NnLgRb"
+    },
+    {
+      "name": "clerk, a whpk_ key with nothing around it cannot sign",
+      "provider": "clerk",
+      "secret": "whpk_uWKK13PfwqyOgrqT0OrWKcS2uVD7e89+oUKnkoPjx7w="
+    },
+    {
+      "name": "clerk, a whpk_ key with a leading space cannot sign",
+      "provider": "clerk",
+      "secret": " whpk_uWKK13PfwqyOgrqT0OrWKcS2uVD7e89+oUKnkoPjx7w="
+    },
+    {
+      "name": "clerk, a whpk_ key with a leading newline cannot sign",
+      "provider": "clerk",
+      "secret": "\nwhpk_uWKK13PfwqyOgrqT0OrWKcS2uVD7e89+oUKnkoPjx7w="
+    },
+    {
+      "name": "clerk, a whpk_ key with a leading byte order mark cannot sign",
+      "provider": "clerk",
+      "secret": "﻿whpk_uWKK13PfwqyOgrqT0OrWKcS2uVD7e89+oUKnkoPjx7w="
+    },
+    {
+      "name": "clerk, a whpk_ key with a leading quote cannot sign",
+      "provider": "clerk",
+      "secret": "\"whpk_uWKK13PfwqyOgrqT0OrWKcS2uVD7e89+oUKnkoPjx7w=\""
+    },
+    {
+      "name": "clerk, a whpk_ key with WHPK_ in capitals cannot sign",
+      "provider": "clerk",
+      "secret": "WHPK_uWKK13PfwqyOgrqT0OrWKcS2uVD7e89+oUKnkoPjx7w="
+    },
+    {
+      "name": "clerk, a whpk_ key with whsec_ before it cannot sign",
+      "provider": "clerk",
+      "secret": "whsec_whpk_uWKK13PfwqyOgrqT0OrWKcS2uVD7e89+oUKnkoPjx7w="
+    },
+    {
+      "name": "clerk, a whpk_ key with whsec_ before it and an endpoint ID after cannot sign",
+      "provider": "clerk",
+      "secret": "whsec_whpk_uWKK13PfwqyOgrqT0OrWKcS2uVD7e89+oUKnkoPjx7w=:ep_2fVZdC8Kx9TR4ZoCqHWt3NnLgRb"
+    },
+    {
+      "name": "resend, a whpk_ key with nothing around it cannot sign",
+      "provider": "resend",
+      "secret": "whpk_uWKK13PfwqyOgrqT0OrWKcS2uVD7e89+oUKnkoPjx7w="
+    },
+    {
+      "name": "resend, a whpk_ key with a leading space cannot sign",
+      "provider": "resend",
+      "secret": " whpk_uWKK13PfwqyOgrqT0OrWKcS2uVD7e89+oUKnkoPjx7w="
+    },
+    {
+      "name": "resend, a whpk_ key with a leading newline cannot sign",
+      "provider": "resend",
+      "secret": "\nwhpk_uWKK13PfwqyOgrqT0OrWKcS2uVD7e89+oUKnkoPjx7w="
+    },
+    {
+      "name": "resend, a whpk_ key with a leading byte order mark cannot sign",
+      "provider": "resend",
+      "secret": "﻿whpk_uWKK13PfwqyOgrqT0OrWKcS2uVD7e89+oUKnkoPjx7w="
+    },
+    {
+      "name": "resend, a whpk_ key with a leading quote cannot sign",
+      "provider": "resend",
+      "secret": "\"whpk_uWKK13PfwqyOgrqT0OrWKcS2uVD7e89+oUKnkoPjx7w=\""
+    },
+    {
+      "name": "resend, a whpk_ key with WHPK_ in capitals cannot sign",
+      "provider": "resend",
+      "secret": "WHPK_uWKK13PfwqyOgrqT0OrWKcS2uVD7e89+oUKnkoPjx7w="
+    },
+    {
+      "name": "resend, a whpk_ key with whsec_ before it cannot sign",
+      "provider": "resend",
+      "secret": "whsec_whpk_uWKK13PfwqyOgrqT0OrWKcS2uVD7e89+oUKnkoPjx7w="
+    },
+    {
+      "name": "resend, a whpk_ key with whsec_ before it and an endpoint ID after cannot sign",
+      "provider": "resend",
+      "secret": "whsec_whpk_uWKK13PfwqyOgrqT0OrWKcS2uVD7e89+oUKnkoPjx7w=:ep_2fVZdC8Kx9TR4ZoCqHWt3NnLgRb"
+    },
+    {
+      "name": "gitlab, a whpk_ key with whsec_ before it cannot sign",
+      "provider": "gitlab",
+      "secret": "whsec_whpk_uWKK13PfwqyOgrqT0OrWKcS2uVD7e89+oUKnkoPjx7w="
+    },
+    {
+      "name": "gitlab, a whpk_ key with whsec_ before it and an endpoint ID after cannot sign",
+      "provider": "gitlab",
+      "secret": "whsec_whpk_uWKK13PfwqyOgrqT0OrWKcS2uVD7e89+oUKnkoPjx7w=:ep_2fVZdC8Kx9TR4ZoCqHWt3NnLgRb"
     }
   ]
 }

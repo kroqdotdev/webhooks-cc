@@ -22,6 +22,28 @@ jobs:
           node-version: "24"
           registry-url: "https://registry.npmjs.org"
 
+      # The package pins the SDK version in this commit (workspace:* becomes
+      # that version when packed), so the SDK is published first. npm can take
+      # a moment to serve a new version, hence the retries.
+      - name: Check the tag and that the SDK is on npm
+        run: |
+          version="$(node -p "require('./packages/mcp/package.json').version")"
+          if [ "mcp-v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match version $version in packages/mcp/package.json"
+            exit 1
+          fi
+          sdk="@webhooks-cc/sdk@$(node -p "require('./packages/sdk/package.json').version")"
+          for attempt in 1 2 3 4 5; do
+            if [ -n "$(npm view "$sdk" version 2>/dev/null)" ]; then
+              echo "$sdk is on npm"
+              exit 0
+            fi
+            echo "$sdk is not on npm yet (attempt $attempt)"
+            [ "$attempt" = 5 ] || sleep 15
+          done
+          echo "Publish $sdk first: tag sdk-v${sdk##*@}"
+          exit 1
+
       - name: Install dependencies
         run: pnpm install
 

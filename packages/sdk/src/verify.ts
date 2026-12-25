@@ -1660,7 +1660,8 @@ async function ed25519Verifies(
  * Ed25519 verify) or 32 `v1` ones are checked, in header order. No age limit
  * is applied to `webhook-timestamp`.
  *
- * @throws Error when the secret decodes to an empty key ("whsec_"), a
+ * @throws Error when the secret decodes to an empty key ("whsec_") or
+ *   contains `whpk_` anywhere but at its start, exactly so written, a
  *   `whpk_` key is not 32 bytes of base64, or a `v1a`/`v2a` signature needs
  *   checking and the runtime's `crypto.subtle` has no Ed25519.
  */
@@ -1853,7 +1854,8 @@ async function verifySignedForward(
  *
  * @throws WebhookVerificationError with `code` "missing_headers",
  *   "timestamp_out_of_range", "invalid_signature" or "invalid_payload"
- * @throws Error when the secret decodes to an empty key, such as "whsec_"
+ * @throws Error when the secret decodes to an empty key, such as "whsec_", or
+ *   is a `whpk_` public key: forwarding is keyed with a `whsec_` secret
  *
  * @example
  * ```ts
@@ -1898,7 +1900,8 @@ export async function verifyForwardedEmail(
  *
  * @throws WebhookVerificationError with `code` "missing_headers",
  *   "timestamp_out_of_range", "invalid_signature" or "invalid_payload"
- * @throws Error when the secret decodes to an empty key, such as "whsec_"
+ * @throws Error when the secret decodes to an empty key, such as "whsec_", or
+ *   is a `whpk_` public key: forwarding is keyed with a `whsec_` secret
  */
 export async function verifyForwardedRequest(
   body: string | Uint8Array | ArrayBuffer,
@@ -1931,7 +1934,8 @@ export async function verifyForwardedRequest(
  *
  * @throws WebhookVerificationError with `code` "missing_headers",
  *   "timestamp_out_of_range", "invalid_signature" or "invalid_payload"
- * @throws Error when the secret decodes to an empty key, such as "whsec_"
+ * @throws Error when the secret decodes to an empty key, such as "whsec_", or
+ *   is a `whpk_` public key: forwarding is keyed with a `whsec_` secret
  */
 export async function verifyForwardedJson<T = unknown>(
   body: string | Uint8Array | ArrayBuffer,
@@ -1979,7 +1983,8 @@ async function hmacSha256(key: Uint8Array, parts: Uint8Array[]): Promise<Uint8Ar
  *
  * @throws WebhookVerificationError with `code` "missing_headers" or
  *   "invalid_signature"
- * @throws Error when the secret decodes to an empty key, such as "whsec_"
+ * @throws Error when the secret decodes to an empty key, such as "whsec_", or
+ *   is a `whpk_` public key: forwarding is keyed with a `whsec_` secret
  */
 export async function verifyRelayedRequest(
   body: string | Uint8Array | ArrayBuffer,
