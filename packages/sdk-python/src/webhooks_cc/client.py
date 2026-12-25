@@ -1445,14 +1445,21 @@ class Requests:
                 # for the others.
                 params.setdefault("since", "0")
         headers = httpx.Headers()
-        items = self._client._api(
-            "GET",
-            f"/endpoints/{slug}/requests",
-            params=params,
-            retries_until_ms=hold.until_ms if hold is not None else None,
-            once_within_ms=once_within_ms,
-            on_headers=headers.update,
-        )
+        try:
+            items = self._client._api(
+                "GET",
+                f"/endpoints/{slug}/requests",
+                params=params,
+                retries_until_ms=hold.until_ms if hold is not None else None,
+                once_within_ms=once_within_ms,
+                on_headers=headers.update,
+            )
+        except TimeoutError as error:
+            # Less than the call was given: repeated with a new token, it had what the wait
+            # had left.
+            if hold is not None and once_within_ms is not None:
+                hold.cut = error.timeout_ms < once_within_ms
+            raise
         if hold is not None and hold.sent:
             hold.next = headers.get("X-Wait-Cursor") or None
         return [Request.from_dict(item) for item in items or []]
@@ -2847,6 +2854,9 @@ class _Hold:
     """Set by ``list``: it asked the server to hold the call."""
     next: str | None = None
     """Set by ``list``: the answer's cursor, which only a server that holds calls gives."""
+    cut: bool = False
+    """Set by ``list``: the end of the wait cut the held call short, which is no failed
+    check."""
 
 
 # Waits go through the public ``Requests.list``, so a test that replaces it still decides
@@ -2910,6 +2920,16 @@ def _relook_in(known_ms: float, poll_ms: float) -> float | None:
     return max(poll_ms, known_ms) if known_ms < _RELOOK_MS else None
 
 
+def _failed_check_note(error: Exception | None) -> str:
+    """What a wait's timeout adds when its last check failed."""
+    if error is None:
+        return ""
+    return (
+        f". The last check failed, so a match may have arrived without being seen: "
+        f"{str(error) or type(error).__name__}"
+    )
+
+
 def _received_at(request: Request) -> float:
     return request.received_at
 
@@ -2971,7 +2991,6 @@ def _collect(
     while _now_ms() - start < timeout_ms and iterations < _MAX_WAIT_ITERATIONS:
         iterations += 1
         requests: list[Request] = []
-        last_error = None
         asked_at = _now_ms()
         # Polling lists the last requests every time; only a cursor leaves them out.
         relooks = False
@@ -2991,9 +3010,10 @@ def _collect(
         try:
             fetched = _holding(hold, partial(fetch, last_checked, limit))
             requests = sorted(fetched, key=_received_at)
-            failed = False
+            failed, last_error = False, None
         except (WebhooksCCError, httpx.TransportError) as error:
-            last_error = error
+            if not hold.cut:
+                last_error = error
             after = _after_held_failure(error) if hold.sent else None
             if after == "once":
                 plain_once = True
@@ -3083,12 +3103,7 @@ def _collect(
             criteria=criteria,
             filtered=match is not None if filtered is None else filtered,
         )
-        + (
-            f". The last check failed, so a match may have arrived without being seen: "
-            f"{str(last_error) or type(last_error).__name__}"
-            if last_error
-            else ""
-        ),
+        + _failed_check_note(last_error),
     )
 
 

@@ -1,6 +1,7 @@
 import { describe, it, expect, expectTypeOf, vi, beforeEach, afterEach } from "vitest";
 import { RecentIdSet, WebhooksCC } from "../client";
 import { WebhooksCCError, UnauthorizedError, NotFoundError, TimeoutError } from "../errors";
+import { captureDuring } from "../testing";
 import { TEMPLATE_METADATA } from "../index";
 import type { ListRequestsOptions, PaginatedResult, Request, RequestWithoutBody } from "../types";
 
@@ -2754,12 +2755,44 @@ describe("WebhooksCC", () => {
             ...(renews ? { apiKey: undefined, getAccessToken: async () => "whcc_a" } : {}),
           });
           const started = Date.now();
-          await expect(client.requests.waitFor("abc123", { timeout: 100 })).rejects.toBeInstanceOf(
-            TimeoutError
-          );
+          const error = await client.requests
+            .waitFor("abc123", { timeout: 100 })
+            .then(() => new Error("no timeout"))
+            .catch((caught: Error) => caught);
+          expect(error).toBeInstanceOf(TimeoutError);
+          // One the end of the wait cut short is no failed check.
+          expect(error.message.includes("The last check failed")).toBe(!renews);
           // Held for 100 ms, and then 500 ms of room.
           expect(Date.now() - started).toBeLessThan(850);
           expect(calls).toBe(expectedCalls);
+        }
+      });
+
+      it("says why the last check failed, also a held one, until one succeeds", async () => {
+        for (const helper of [false, true]) {
+          for (const [answers, reason] of [
+            [
+              [{ cursor: "c1" }, { fail: 503, afterMs: 130 }],
+              /none arrived\)\. The last check failed.*: \[\]$/,
+            ],
+            [[{ fail: "network", afterMs: 130 }], /The last check failed.*: fetch failed$/],
+            [[{ fail: 503 }], /none arrived\)$/],
+            [[], /none arrived\)$/],
+          ] as [Held[], RegExp][]) {
+            serveHeld(answers);
+            const client = createClient();
+            const options = { timeout: 120, pollInterval: 10 };
+            if (helper) {
+              const endpoint = { id: "e1", slug: "abc123", createdAt: Date.now() };
+              vi.spyOn(client.endpoints, "create").mockResolvedValue(endpoint);
+              vi.spyOn(client.endpoints, "delete").mockResolvedValue(undefined);
+            }
+            await expect(
+              helper
+                ? captureDuring(client, async () => {}, options)
+                : client.requests.waitFor("abc123", options)
+            ).rejects.toThrow(reason);
+          }
         }
       });
 

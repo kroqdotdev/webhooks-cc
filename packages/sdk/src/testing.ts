@@ -3,6 +3,7 @@ import { diffRequests, type DiffResult } from "./diff";
 import {
   afterHeldFailure,
   byReceived,
+  failedCheckNote,
   holding,
   restBeforeNext,
   waitTimeoutMessage,
@@ -250,6 +251,7 @@ export async function captureDuring(
       // Once a held call failed, the rest of the wait polls.
       let holds = true;
       let plainOnce = false;
+      let lastError: unknown;
 
       while (Date.now() < until) {
         const askedAt = Date.now();
@@ -265,9 +267,10 @@ export async function captureDuring(
           );
         } catch (error) {
           const next = hold.sent ? afterHeldFailure(error) : undefined;
-          // A call cut short by the end of the wait is the wait's own timeout.
-          if (!next && isTimeout(error) && Date.now() >= until) break;
-          if (!next) throw error;
+          // A call that ran past the end of the wait is the wait's own timeout.
+          if (!next && !(isTimeout(error) && Date.now() >= until)) throw error;
+          if (!hold.cut) lastError = error;
+          if (!next) break;
           cursor = undefined;
           plainOnce = next === "once";
           holds = plainOnce;
@@ -275,6 +278,7 @@ export async function captureDuring(
         }
 
         if (listed) {
+          lastError = undefined;
           const known = new Set(requests.map((request) => request.id));
           const fresh = listed.filter((request) => !known.has(request.id));
           const looked = cursor ? fresh : listed;
@@ -313,7 +317,7 @@ export async function captureDuring(
             seen: requests.length,
             filtered: match !== undefined,
           }
-        )
+        ) + failedCheckNote(lastError)
       );
     },
     createOptions

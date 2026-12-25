@@ -11,7 +11,14 @@ from typing import TYPE_CHECKING, Any
 import httpx
 
 from ._sentinel import UNSET
-from .client import _after_held_failure, _Hold, _holding, _received_at, _rest_before_next
+from .client import (
+    _after_held_failure,
+    _failed_check_note,
+    _Hold,
+    _holding,
+    _received_at,
+    _rest_before_next,
+)
 from .durations import Duration, parse_duration
 from .errors import RateLimitError, TimeoutError, WebhooksCCError, wait_timeout_message
 from .matchers import Matcher
@@ -194,6 +201,7 @@ def capture_during(
         # Once a held call failed, the rest of the wait polls.
         holds = True
         plain_once = False
+        last_error: Exception | None = None
 
         while (asked_ms := time.monotonic() * 1000) < until_ms:
             held = holds and not plain_once and not relist
@@ -204,16 +212,20 @@ def capture_during(
                 listed = _holding(hold, lambda: client.requests.list(endpoint.slug, limit=limit))
             except (WebhooksCCError, httpx.TransportError) as error:
                 after = _after_held_failure(error) if hold.sent else None
-                if after is None:
-                    # A call cut short by the end of the wait is the wait's own timeout.
-                    if isinstance(error, TimeoutError) and time.monotonic() * 1000 >= until_ms:
-                        break
+                # A call that ran past the end of the wait is the wait's own timeout.
+                over = isinstance(error, TimeoutError) and time.monotonic() * 1000 >= until_ms
+                if after is None and not over:
                     raise
+                if not hold.cut:
+                    last_error = error
+                if after is None:
+                    break
                 cursor = None
                 plain_once = holds = after == "once"
                 if after == "now":
                     rest_ms = 0.0
             else:
+                last_error = None
                 known = {request.id for request in requests}
                 fresh = [request for request in listed if request.id not in known]
                 looked = fresh if cursor else listed
@@ -245,7 +257,8 @@ def capture_during(
                 matched=len(matched),
                 seen=len(requests),
                 filtered=match is not None,
-            ),
+            )
+            + _failed_check_note(last_error),
         )
 
 

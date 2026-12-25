@@ -1048,6 +1048,8 @@ export interface Hold {
   sent?: boolean;
   /** Set by list(): the answer's cursor, which only a server that holds calls gives. */
   next?: string;
+  /** Set by list(): the end of the wait cut the held call short, which is no failed check. */
+  cut?: boolean;
 }
 
 // Registered, because the CommonJS build has this module once per entry point.
@@ -1111,6 +1113,13 @@ export function restBeforeNext(
  */
 export function relookIn(knownMs: number, pollMs: number): number | undefined {
   return knownMs < RELOOK_MS ? Math.max(pollMs, knownMs) : undefined;
+}
+
+/** What a wait's timeout adds when its last check failed. */
+export function failedCheckNote(error: unknown): string {
+  return error === undefined
+    ? ""
+    : `. The last check failed, so a match may have arrived without being seen: ${error instanceof Error ? error.message : String(error)}`;
 }
 
 /** Oldest first. */
@@ -1263,7 +1272,7 @@ export async function collectMatchingRequests(
         restMs = 0;
       }
     } catch (error) {
-      lastError = error;
+      if (!hold.cut) lastError = error;
       const next = hold.sent && !answered ? afterHeldFailure(error) : undefined;
       if (next === "once") {
         plainOnce = true;
@@ -1300,10 +1309,7 @@ export async function collectMatchingRequests(
           matched: collected.length,
           seen: seen.size,
           filtered: waiting.filtered ?? options.match !== undefined,
-        }) +
-          (lastError === undefined
-            ? ""
-            : `. The last check failed, so a match may have arrived without being seen: ${lastError instanceof Error ? lastError.message : String(lastError)}`)
+        }) + failedCheckNote(lastError)
       )
     : new TimeoutError(timeout);
 }
@@ -1754,7 +1760,8 @@ export class WebhooksCC {
           // The caller cancelled: their reason, at once.
           signal?.throwIfAborted();
           const timeoutError = new TimeoutError(attemptTimeout);
-          if (stopsAt !== undefined && attemptTimeout < this.timeout) deadlineTimeout(timeoutError);
+          if (stopsAt !== undefined && attemptTimeout < clientTimeout)
+            deadlineTimeout(timeoutError);
           try {
             this.hooks.onError?.({
               method,
@@ -4781,7 +4788,10 @@ export class WebhooksCC {
             if (hold.sent) hold.next = headers.get("X-Wait-Cursor") || undefined;
           },
         }
-      );
+      ).catch((error) => {
+        if (hold?.sent && deadlineTimeouts.has(error)) hold.cut = true;
+        throw error;
+      });
     },
 
     listPaginated: async <

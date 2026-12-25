@@ -492,7 +492,7 @@ Network failures return the `net/http` error. Retries are off unless you pass `w
 | `WithBaseURL`    | `WHK_BASE_URL`       | `https://webhooks.cc`                    |
 | `WithWebhookURL` | `WHK_WEBHOOK_URL`    | `https://go.webhooks.cc`                 |
 | `WithTimeout`    |                      | 30 seconds per API call                  |
-| `WithLongPoll` | `WHK_LONG_POLL` | `true` (not in 0.13.0 or earlier) |
+| `WithLongPoll` | `WHK_LONG_POLL` | `true` (needs 0.14 or later) |
 | `WithHTTPClient` |                      | a new `http.Client`                      |
 | `WithAgentFile`  | `WHK_AGENT_FILE`     | `whk/agent.json` in the config directory |
 | `WithClientName` |                      | `webhooks-cc-go`                         |

@@ -87,12 +87,16 @@ func (c *Client) CaptureDuring(ctx context.Context, action func(*Endpoint) error
 		relist := false
 		holds := true // once a held call failed, the rest of the wait polls
 		plainOnce := false
+		var lastErr error
 		for time.Now().Before(until) {
 			asked := time.Now()
 			hold := &waitHold{until: until, held: holds && !plainOnce && !relist, length: until.Sub(asked), cursor: cursor}
 			plainOnce = false
 			rest := poll
 			listed, err := c.Requests.list(ctx, endpoint.Slug, ListOptions{Limit: limit}, hold)
+			if !hold.cut {
+				lastErr = err
+			}
 			if err != nil {
 				failure := holdingHadNoPart
 				if hold.sent && ctx.Err() == nil {
@@ -101,7 +105,7 @@ func (c *Client) CaptureDuring(ctx context.Context, action func(*Endpoint) error
 				cursor = ""
 				switch failure {
 				case holdingHadNoPart:
-					// A call cut short by the end of the wait is the wait's
+					// A call that ran past the end of the wait is the wait's
 					// own timeout.
 					if !errors.Is(err, ErrTimeout) || time.Now().Before(until) {
 						return err
@@ -147,7 +151,7 @@ func (c *Client) CaptureDuring(ctx context.Context, action func(*Endpoint) error
 			}
 		}
 		what := waiting{noun: "request", slug: endpoint.Slug, filtered: opts.Match != nil}
-		return &TimeoutError{After: timeout, message: what.timeoutMessage(timeout, wanted, len(matched), len(requests))}
+		return &TimeoutError{After: timeout, message: what.timeoutMessage(timeout, wanted, len(matched), len(requests)) + failedCheckNote(lastErr)}
 	})
 	return captured, err
 }

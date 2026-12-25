@@ -582,6 +582,50 @@ func TestAWaitThatEndsWhileItsChecksFailSaysSo(t *testing.T) {
 	}
 }
 
+func TestAWaitSaysWhyItsLastCheckFailedAlsoAHeldOne(t *testing.T) {
+	const reason = "(none arrived). The last check failed"
+	for _, tc := range []struct {
+		name    string
+		answers []int
+		failed  bool
+	}{
+		{"fails as the wait ends", []int{200, 503}, true},
+		{"fails at once and then answers", []int{503, 200}, false},
+		{"answers", nil, false},
+	} {
+		api := newFakeAPI(t)
+		var lists atomic.Int32
+		api.handle("POST /api/endpoints", func(w http.ResponseWriter, _ *http.Request) {
+			writeJSON(w, 200, map[string]any{"id": "ep_1", "slug": "acme"})
+		})
+		api.handle("DELETE /api/endpoints/{slug}", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) })
+		api.handle("GET /api/endpoints/acme/requests", func(w http.ResponseWriter, _ *http.Request) {
+			status, n := 200, int(lists.Add(1))
+			if n <= len(tc.answers) {
+				status = tc.answers[n-1]
+			}
+			if n >= len(tc.answers) && status != 200 {
+				time.Sleep(120 * time.Millisecond)
+			}
+			w.Header().Set("X-Wait-Cursor", "c")
+			if status == 200 {
+				writeJSON(w, 200, []any{})
+				return
+			}
+			writeJSON(w, status, map[string]any{"error": "busy"})
+		})
+		const timeout, poll = 100 * time.Millisecond, 10 * time.Millisecond
+		_, waitErr := api.client().Requests.WaitFor(t.Context(), "acme", webhookscc.WaitOptions{Timeout: timeout, PollInterval: poll})
+		lists.Store(0)
+		_, captureErr := api.client().CaptureDuring(t.Context(), func(*webhookscc.Endpoint) error { return nil }, webhookscc.CaptureOptions{Timeout: timeout, PollInterval: poll})
+		for _, err := range []error{waitErr, captureErr} {
+			if !errors.Is(err, webhookscc.ErrTimeout) || strings.Contains(err.Error(), reason) != tc.failed {
+				t.Errorf("%s: %v", tc.name, err)
+			}
+		}
+	}
+}
+
 func TestListSendsFilters(t *testing.T) {
 	api := newFakeAPI(t)
 	api.handle("GET /api/endpoints/{slug}/requests", func(w http.ResponseWriter, r *http.Request) {

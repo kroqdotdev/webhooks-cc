@@ -2763,6 +2763,68 @@ def test_a_held_call_gets_the_room_its_answer_needs_and_a_repeated_one_ends_with
     assert reads[2] == 30
 
 
+@pytest.mark.parametrize("renews", [False, True])
+def test_a_held_call_that_the_end_of_the_wait_cut_short_is_no_failed_check(renews: bool) -> None:
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        if request.url.path == "/api/oauth2/token":
+            return httpx.Response(200, json={"access_token": "whcc_a", "expires_in": 3600})
+        calls += 1
+        if renews and calls == 1:
+            return httpx.Response(401, json={"error": "Invalid token"})
+        time.sleep(0.12)
+        raise httpx.ReadTimeout("stalled", request=request)
+
+    client = WebhooksCC._for_agent(
+        assertion="assertion",
+        token=None,
+        binding=None,
+        base_url="https://api.test",
+        timeout="30s",
+        http_client=httpx.Client(transport=httpx.MockTransport(handler)),
+    )
+    with pytest.raises(errors.TimeoutError) as caught:
+        client.requests.wait_for("acme", timeout=100)
+    assert calls == (2 if renews else 1)
+    assert ("The last check failed" in str(caught.value)) is not renews
+
+
+@pytest.mark.parametrize("helper", [False, True])
+def test_a_wait_says_why_its_last_check_failed_also_a_held_one(helper: bool) -> None:
+    def run(*answers: int | None) -> str:
+        left = list(answers)
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.method == "POST":
+                return httpx.Response(200, json={"id": "e1", "slug": "acme", "createdAt": 1})
+            if request.method == "DELETE":
+                return httpx.Response(204)
+            status = left.pop(0) if left else 200
+            if not left:
+                time.sleep(0.02 if status == 200 else 0.12)
+            if status is None:
+                raise httpx.ConnectError("Connection refused", request=request)
+            if status != 200:
+                return httpx.Response(status, json={"error": "busy"})
+            return httpx.Response(200, json=[], headers={"X-Wait-Cursor": "c"})
+
+        client = make_client(handler)
+        with pytest.raises(errors.TimeoutError) as caught:
+            if helper:
+                capture_during(client, lambda endpoint: None, timeout=100, poll_interval=10)
+            else:
+                client.requests.wait_for("acme", timeout=100, poll_interval=10)
+        return str(caught.value)
+
+    assert re.search(r"none arrived\)\. The last check failed.*busy", run(200, 503))
+    assert run(None).endswith(": Connection refused")
+    # One that succeeds later clears it.
+    assert run(503, 200).endswith("(none arrived)")
+    assert run().endswith("(none arrived)")
+
+
 def test_request_carries_endpoint_slug_when_read_by_id() -> None:
     from webhooks_cc.models import Request
 

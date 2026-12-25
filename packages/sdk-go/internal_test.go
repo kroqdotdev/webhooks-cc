@@ -711,6 +711,10 @@ func TestAHeldCallThatStallsDoesNotHoldUpTheWait(t *testing.T) {
 		if took := time.Since(started); !errors.Is(err, ErrTimeout) || took > tc.most || lists.Load() != tc.calls {
 			t.Errorf("%s: %v after %s and %d calls", tc.name, err, took, lists.Load())
 		}
+		// One the end of the wait cut short is no failed check.
+		if failed := strings.Contains(err.Error(), "The last check failed"); failed == tc.agent {
+			t.Errorf("%s: %v", tc.name, err)
+		}
 	}
 }
 

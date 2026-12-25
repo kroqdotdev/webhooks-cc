@@ -106,6 +106,12 @@ func (s *RequestsService) list(ctx context.Context, slug string, opts ListOption
 	}
 	response, err := s.c.call(ctx, http.MethodGet, "/endpoints/"+slug+"/requests", query, nil, true)
 	if err != nil {
+		if hold != nil && hold.sent {
+			// Less than the call was given: repeated with a new token, it had
+			// what the wait had left.
+			var timedOut *TimeoutError
+			hold.cut = errors.As(err, &timedOut) && timedOut.After < hold.length+answerRoom(s.c.timeout)
+		}
 		return nil, err
 	}
 	var requests []Request
@@ -311,6 +317,9 @@ type waitHold struct {
 	// call, and the answer's cursor, which only a server that holds calls gives.
 	sent bool
 	next string
+	// cut is set by list: the end of the wait cut the held call short, which
+	// is no failed check.
+	cut bool
 }
 
 // holdWithin is how long a client with this call timeout lets the server hold
@@ -514,7 +523,9 @@ func collect(
 		plainOnce = false
 		requests, err := fetch(ctx, lastChecked, limit, hold)
 		took := time.Since(askedAt)
-		lastErr = err
+		if !hold.cut {
+			lastErr = err
+		}
 		full, widest := len(requests) >= limit, limit == maxListLimit
 		limit = waitListLimit(count)
 		slices.SortStableFunc(requests, byReceived)
@@ -616,11 +627,16 @@ func collect(
 			return nil, err
 		}
 	}
-	message := what.timeoutMessage(timeout, wanted, len(collected), len(seen))
-	if lastErr != nil {
-		message += fmt.Sprintf(". The last check failed, so a match may have arrived without being seen: %v", lastErr)
-	}
+	message := what.timeoutMessage(timeout, wanted, len(collected), len(seen)) + failedCheckNote(lastErr)
 	return nil, &TimeoutError{After: timeout, message: message}
+}
+
+// failedCheckNote is what a wait's timeout adds when its last check failed.
+func failedCheckNote(err error) string {
+	if err == nil {
+		return ""
+	}
+	return fmt.Sprintf(". The last check failed, so a match may have arrived without being seen: %v", err)
 }
 
 // SearchOptions narrow Requests.Search, SearchPage, Count and CountPage. All
