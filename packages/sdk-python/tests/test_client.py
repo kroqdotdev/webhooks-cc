@@ -1373,6 +1373,24 @@ def test_subscribe_yields_requests_and_ends_when_the_endpoint_is_deleted() -> No
     assert ids == ["r1", "r2"]
 
 
+@pytest.mark.parametrize("size", [1, 2, 3, 7, 10_000])
+def test_subscribe_keeps_every_character_of_a_body(size: int) -> None:
+    # JSON.stringify leaves U+2028, U+2029 and U+0085 as they are, and a
+    # network read can end inside a character.
+    body = "a\u00e9\u20ac\U0001f600\u2028b\u2029c\u0085d"
+    event = json.dumps(captured("r1", receivedAt=1000, body=body), ensure_ascii=False)
+    stream = (
+        f"event: request\r\ndata: {event}\r\n\r\nevent: endpoint_deleted\ndata: {{}}\n\n".encode()
+    )
+
+    def handler(_: httpx.Request) -> httpx.Response:
+        chunks = (stream[i : i + size] for i in range(0, len(stream), size))
+        return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=chunks)
+
+    received = list(make_client(handler).requests.subscribe("acme"))
+    assert [request.body for request in received] == [body]
+
+
 def test_subscribe_without_reconnect_ends_at_a_rotation() -> None:
     calls: list[int] = []
 

@@ -193,6 +193,29 @@ pub fn print_reconnecting(json: bool, attempt: u32, delay_ms: u64, reason: &str)
     }
 }
 
+/// Say that a captured request was too large to read from the stream
+/// ([`SseEvent::TooLarge`](crate::types::SseEvent)).
+pub fn print_too_large(json: bool, id: Option<&str>) {
+    if json {
+        crate::outln!(
+            "{}",
+            serde_json::json!({ "event": "skipped", "reason": "too_large", "id": id })
+        );
+    } else {
+        crate::outln!("  {} {}", red("●"), too_large_note(id));
+    }
+}
+
+/// What is said of a captured request too large for the stream.
+pub fn too_large_note(id: Option<&str>) -> String {
+    match id.map(sanitize_line) {
+        Some(id) => format!(
+            "Skipped request {id}: it is too large for the live stream (over 16 MB). Run whk requests get {id} to see it."
+        ),
+        None => "Skipped a request too large for the live stream (over 16 MB). It is still saved at webhooks.cc. Find it with whk requests list.".to_string(),
+    }
+}
+
 /// Announce that a stream reconnect succeeded.
 pub fn print_reconnected(json: bool) {
     if json {

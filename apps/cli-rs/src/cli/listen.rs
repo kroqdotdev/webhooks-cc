@@ -4,7 +4,7 @@ use tokio::sync::mpsc;
 use crate::api::ApiClient;
 use crate::api::stream::join_stream;
 use crate::cli::output::{
-    bold, dim, green, method_color, print_reconnected, print_reconnecting, red,
+    bold, dim, green, method_color, print_reconnected, print_reconnecting, print_too_large, red,
 };
 use crate::cli::output::{sanitize, sanitize_line};
 use crate::types::{CapturedRequest, SseEvent};
@@ -74,6 +74,7 @@ pub async fn run(client: &ApiClient, slug: &str, json: bool) -> Result<()> {
                         reconnecting = true;
                         print_reconnecting(json, attempt, delay_ms, &reason);
                     }
+                    SseEvent::TooLarge { id } => print_too_large(json, id.as_deref()),
                     SseEvent::Connected => {
                         if reconnecting {
                             reconnecting = false;

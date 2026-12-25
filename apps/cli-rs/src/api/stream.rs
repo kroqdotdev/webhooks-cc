@@ -7,12 +7,12 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
+use super::sse::{Decoder, Frame, MAX_EVENT_BYTES};
 use super::{ApiClient, extract_error};
 use crate::agent::AgentError;
 use crate::error::ApiError;
 use crate::types::{SseEvent, Streamed};
 
-const MAX_BUFFER_SIZE: usize = 1024 * 1024; // 1 MB
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 /// The server emits a `: keepalive` comment every 30 s. Three missed keepalives
 /// means the connection is dead even if TCP has not noticed yet.
@@ -297,9 +297,7 @@ async fn read_stream(
     attempt: &mut u32,
 ) -> StreamEnd {
     let mut stream = resp.bytes_stream();
-    let mut buffer = String::new();
-    let mut event_type = String::new();
-    let mut data_lines: Vec<String> = Vec::new();
+    let mut decoder = Decoder::new(MAX_EVENT_BYTES);
 
     loop {
         let next = tokio::select! {
@@ -319,42 +317,49 @@ async fn read_stream(
                 ));
             }
         };
-        buffer.push_str(&String::from_utf8_lossy(&chunk));
-
-        // Guard against unbounded buffer growth
-        if buffer.len() > MAX_BUFFER_SIZE {
-            buffer.clear();
-            event_type.clear();
-            data_lines.clear();
-            continue;
-        }
-
-        while let Some(newline_pos) = buffer.find('\n') {
-            let line = buffer[..newline_pos].trim_end_matches('\r').to_string();
-            buffer.drain(..newline_pos + 1);
-
-            if line.is_empty() {
-                if !data_lines.is_empty() {
-                    let data = data_lines.join("\n");
-                    if let Some(ev) = parse_sse_event(&event_type, &data)
-                        && let Some(end) = dispatch(ev, tx, cursor, attempt).await
+        decoder.push(&chunk);
+        while let Some(frame) = decoder.next_frame() {
+            let event = match frame {
+                Frame::Event { event, data } => parse_sse_event(&event, &data),
+                Frame::TooLarge { head } => {
+                    let (id, received_at) = named_in(&head);
+                    // Counted as delivered, so a reconnect goes on after it
+                    // instead of skipping it again.
+                    if let (Some(id), Some(received_at)) = (&id, received_at)
+                        && !cursor.observe(id, received_at)
                     {
-                        return end;
+                        continue;
                     }
+                    Some(SseEvent::TooLarge { id })
                 }
-                event_type.clear();
-                data_lines.clear();
-            } else if let Some(rest) = line.strip_prefix("event:") {
-                event_type = rest.trim().to_string();
-            } else if let Some(rest) = line.strip_prefix("data:") {
-                data_lines.push(rest.trim_start().to_string());
-            } else if line.starts_with(':') {
-                // Comment line: the server's periodic keepalive. Proof of a live,
-                // healthy connection, so the backoff counter starts over.
-                *attempt = 0;
+                // The server's periodic keepalive. Proof of a live, healthy
+                // connection, so the backoff counter starts over.
+                Frame::Comment => {
+                    *attempt = 0;
+                    None
+                }
+            };
+            if let Some(event) = event
+                && let Some(end) = dispatch(event, tx, cursor, attempt).await
+            {
+                return end;
             }
         }
     }
+}
+
+/// The id and the time of a request event, from the start of its JSON (the
+/// server writes `_id` and `_creationTime`, the received time, first).
+fn named_in(head: &str) -> (Option<String>, Option<i64>) {
+    let after = |key: &str| head.split_once(key).map(|(_, rest)| rest);
+    let id = after(r#""_id":""#)
+        .and_then(|rest| rest.split_once('"'))
+        .map(|(id, _)| id.to_string());
+    let received_at = after(r#""_creationTime":"#).and_then(|rest| {
+        let digits = rest.split(|c: char| !c.is_ascii_digit()).next()?;
+        digits.parse().ok()
+    });
+    (id, received_at)
 }
 
 /// Forward one parsed event to the consumer. Returns `Some` when the
@@ -379,7 +384,7 @@ async fn dispatch(
         }
         SseEvent::Timeout => Some(StreamEnd::Rotated),
         SseEvent::EndpointDeleted => Some(StreamEnd::Done),
-        SseEvent::Reconnecting { .. } => None,
+        SseEvent::TooLarge { .. } | SseEvent::Reconnecting { .. } => None,
     };
 
     if tx.send(event).await.is_err() {
@@ -741,6 +746,8 @@ mod live_tests {
     enum Script {
         /// Serve these raw SSE frames, then close the connection.
         Sse(Vec<String>),
+        /// Serve these bytes, one network chunk each, then close.
+        Raw(Vec<Vec<u8>>),
         /// Reject with this HTTP status.
         Status(u16),
     }
@@ -754,6 +761,16 @@ mod live_tests {
 
     fn frame(event: &str, data: &str) -> String {
         format!("event: {event}\ndata: {data}\n\n")
+    }
+
+    fn sse_response(chunks: Vec<Vec<u8>>) -> Response {
+        let chunks: Vec<std::result::Result<Bytes, std::convert::Infallible>> =
+            chunks.into_iter().map(|c| Ok(Bytes::from(c))).collect();
+        (
+            [("content-type", "text/event-stream")],
+            Body::from_stream(futures::stream::iter(chunks)),
+        )
+            .into_response()
     }
 
     async fn handler(
@@ -770,14 +787,9 @@ mod live_tests {
             )
                 .into_response(),
             Some(Script::Sse(frames)) => {
-                let chunks: Vec<std::result::Result<Bytes, std::convert::Infallible>> =
-                    frames.iter().map(|f| Ok(Bytes::from(f.clone()))).collect();
-                (
-                    [("content-type", "text/event-stream")],
-                    Body::from_stream(futures::stream::iter(chunks)),
-                )
-                    .into_response()
+                sse_response(frames.iter().map(|f| f.clone().into_bytes()).collect())
             }
+            Some(Script::Raw(chunks)) => sse_response(chunks.clone()),
             None => (AxStatus::INTERNAL_SERVER_ERROR, "no script for connection").into_response(),
         }
     }
@@ -824,6 +836,9 @@ mod live_tests {
                 SseEvent::Request(r) => format!("request:{}", r.id),
                 SseEvent::EndpointDeleted => "endpoint_deleted".to_string(),
                 SseEvent::Timeout => "timeout".to_string(),
+                SseEvent::TooLarge { id } => {
+                    format!("too_large:{}", id.as_deref().unwrap_or("?"))
+                }
                 SseEvent::Reconnecting { attempt, .. } => format!("reconnecting:{attempt}"),
             })
             .collect()
@@ -1158,5 +1173,139 @@ mod live_tests {
             .expect("stream task should stop once the receiver is dropped")
             .unwrap();
         assert!(result.is_ok());
+    }
+
+    /// A request event as the server writes it.
+    fn request_frame(id: &str, body: &str, raw: Option<&[u8]>) -> String {
+        use base64::Engine;
+        let mut event = serde_json::json!({
+            "_id": id, "_creationTime": 1000, "endpointId": "ep", "method": "POST",
+            "path": "/a", "headers": {}, "body": body, "queryParams": {},
+            "ip": "1.2.3.4", "size": body.len(), "receivedAt": 1000,
+        });
+        if let Some(raw) = raw {
+            event["bodyRaw"] = base64::engine::general_purpose::STANDARD.encode(raw).into();
+        }
+        frame("request", &event.to_string())
+    }
+
+    /// Serves these chunks and returns what the client emitted, up to the
+    /// end of the stream or the first reconnect (which means the ending
+    /// `endpoint_deleted` was lost).
+    async fn stream_chunks(chunks: Vec<Vec<u8>>) -> Vec<SseEvent> {
+        let (base, _) = start_server(vec![Script::Raw(chunks)]).await;
+        let mut client = ApiClient::new(Some(&base), Some(&base)).unwrap();
+        client.set_token("test-token".into());
+        let (tx, mut rx) = mpsc::channel(64);
+        let task = tokio::spawn(async move { client.stream_requests("my-slug", tx).await });
+        let mut events = Vec::new();
+        while let Some(event) = rx.recv().await {
+            let last = matches!(event, SseEvent::Reconnecting { .. });
+            events.push(event);
+            if last {
+                break;
+            }
+        }
+        task.abort();
+        events
+    }
+
+    /// Every body the receiver takes (up to 1,048,576 bytes) reaches the
+    /// consumer whole, however much larger JSON and base64 make its event.
+    #[tokio::test]
+    async fn large_captures_arrive_whole() {
+        const MAX_BODY: usize = 1_048_576;
+        let bodies: Vec<(&str, String, Option<Vec<u8>>)> = vec![
+            ("half", "x".repeat(MAX_BODY / 2), None),
+            ("1 MB", "x".repeat(1_000_000), None),
+            ("limit", "x".repeat(MAX_BODY), None),
+            ("quotes", "\"".repeat(MAX_BODY), None),
+            ("control", "\u{1}".repeat(MAX_BODY), None),
+            (
+                "binary",
+                "\u{fffd}".repeat(MAX_BODY),
+                Some(vec![0xff; MAX_BODY]),
+            ),
+            (
+                "control and raw",
+                "\u{1}".repeat(MAX_BODY - 1) + "\u{fffd}",
+                Some(vec![1; MAX_BODY]),
+            ),
+        ];
+        let mut lost = Vec::new();
+        for (name, body, raw) in bodies {
+            let stream = request_frame("big", &body, raw.as_deref())
+                + &request_frame("after", "ok", None)
+                + &frame("endpoint_deleted", "{}");
+            let events = stream_chunks(
+                stream
+                    .as_bytes()
+                    .chunks(16 * 1024)
+                    .map(<[u8]>::to_vec)
+                    .collect(),
+            )
+            .await;
+            let whole = events.iter().any(|e| {
+                matches!(e, SseEvent::Request(r) if r.id == "big"
+                    && r.body.as_deref() == Some(body.as_str())
+                    && r.body_raw.is_some() == raw.is_some())
+            });
+            if !whole || kinds(&events) != ["request:big", "request:after", "endpoint_deleted"] {
+                lost.push((name, stream.len(), kinds(&events)));
+            }
+        }
+        assert!(lost.is_empty(), "lost or damaged: {lost:?}");
+    }
+
+    /// The network may cut a character anywhere.
+    #[tokio::test]
+    async fn characters_split_across_chunks_stay_whole() {
+        let body = "a\u{e9}\u{20ac}\u{1f600}z\u{2028}\u{85}";
+        let stream = request_frame("r1", body, None) + &frame("endpoint_deleted", "{}");
+        let bytes = stream.as_bytes();
+        let mut damaged = Vec::new();
+        let emoji = stream.find('\u{1f600}').unwrap();
+        for at in emoji..=emoji + 4 {
+            let events = stream_chunks(vec![bytes[..at].to_vec(), bytes[at..].to_vec()]).await;
+            let got = events.iter().find_map(|e| match e {
+                SseEvent::Request(r) => r.body.clone(),
+                _ => None,
+            });
+            if got.as_deref() != Some(body) {
+                damaged.push((at - emoji, got));
+            }
+        }
+        // And one byte at a time.
+        let events = stream_chunks(bytes.chunks(1).map(<[u8]>::to_vec).collect()).await;
+        if !matches!(&events[0], SseEvent::Request(r) if r.body.as_deref() == Some(body)) {
+            damaged.push((usize::MAX, None));
+        }
+        assert!(damaged.is_empty(), "damaged: {damaged:?}");
+    }
+
+    /// Past the limit an event is said to be skipped, once, and a reconnect
+    /// resumes after it.
+    #[tokio::test]
+    async fn an_event_past_the_limit_is_named_and_not_replayed() {
+        let big = request_frame("big", &"x".repeat(MAX_EVENT_BYTES), None);
+        let (base, shared) = start_server(vec![
+            Script::Sse(vec![big.clone(), frame("timeout", "{}")]),
+            Script::Sse(vec![
+                big,
+                frame("request", REQ_2),
+                frame("endpoint_deleted", "{}"),
+            ]),
+        ])
+        .await;
+        let (events, result) = run_client(&base).await;
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(
+            kinds(&events),
+            ["too_large:big", "timeout", "request:r2", "endpoint_deleted"]
+        );
+        assert_eq!(
+            shared.lock().unwrap().seen_since,
+            [None, Some("1000".to_string())]
+        );
     }
 }

@@ -12,6 +12,24 @@ class SSEFrame:
     data: str
 
 
+def sse_lines(chunks: Iterable[bytes]) -> Iterator[str]:
+    """The lines of an event stream, without their endings.
+
+    Only a newline ends a line. ``str.splitlines`` (and so httpx's
+    ``iter_lines``) also splits at U+2028, U+2029 and U+0085, which the
+    server's JSON carries as they are, and would cut an event in two.
+    """
+    parts: list[bytes] = []
+    for chunk in chunks:
+        first, *rest = chunk.split(b"\n")
+        parts.append(first)
+        for part in rest:
+            yield b"".join(parts).removesuffix(b"\r").decode("utf-8", "replace")
+            parts = [part]
+    if last := b"".join(parts):
+        yield last.decode("utf-8", "replace")
+
+
 def parse_sse(lines: Iterable[str]) -> Iterator[SSEFrame]:
     """Frames from the lines of an event stream (line endings already removed).
 

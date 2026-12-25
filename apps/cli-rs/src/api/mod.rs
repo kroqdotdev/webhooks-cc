@@ -11,6 +11,7 @@ pub mod layouts;
 pub mod requests;
 pub mod send;
 pub mod shares;
+mod sse;
 pub mod stream;
 pub mod teams;
 pub mod update;
