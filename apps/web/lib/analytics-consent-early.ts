@@ -43,8 +43,9 @@ const FONTS_WAIT_MS = 500;
  * account may answer), and when storage is blocked. A click stores the choice
  * as posthog-js does (a decline with its time, which posthog-js in other tabs
  * reads), and that it was made in this tab, so it holds even if the visitor
- * moves on before the page has hydrated. Nothing else is stored, and nothing
- * is sent.
+ * moves on before the page has hydrated. A decline also removes the identifier
+ * posthog-js stored if another tab accepted after this page loaded. Nothing
+ * else is stored, and nothing is sent.
  */
 export function earlyConsentScript(sessionCookie: string): string {
   const answeredElsewhere = `(?:^|;\\s*)(?:(?:__Host-)?${CONSENT_CARRY_COOKIE}|${sessionCookie}(?:\\.\\d+)?)=`;
@@ -54,7 +55,7 @@ if(n.doNotTrack==="1"||n.globalPrivacyControl===true||s.getItem(k)!==null||new R
 var c=function(e){var b=e.target.closest&&e.target.closest("[data-consent-choice]");if(!b)return;
 var v=b.getAttribute("data-consent-choice");try{s.setItem(k,v==="granted"?"1":"0")}catch(x){return}
 h.removeAttribute(a);
-try{sessionStorage.setItem(${JSON.stringify(ANSWERED_HERE_KEY)},"1");if(v==="denied")s.setItem(k+"_out_at",Date.now())}catch(x){}};
+try{sessionStorage.setItem(${JSON.stringify(ANSWERED_HERE_KEY)},"1");if(v==="denied"){s.setItem(k+"_out_at",Date.now());Object.keys(s).forEach(function(i){if(/^ph_.*_posthog$/.test(i))s.removeItem(i)})}}catch(x){}};
 window.__whkEarlyConsentStop=function(){d.removeEventListener("click",c,true)};
 var show=function(){if(!shown){shown=true;h.setAttribute(a,"")}};
 d.addEventListener("click",c,true);requestAnimationFrame(function(){setTimeout(function(){d.fonts.ready.then(show)})});setTimeout(show,${FONTS_WAIT_MS})

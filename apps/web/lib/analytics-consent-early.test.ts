@@ -27,7 +27,8 @@ async function visit({ stored, cookie = "", navigator = {}, fontsStuck, blocked 
   const listeners = new Set<(event: unknown) => void>();
   vi.stubGlobal("window", {});
   vi.stubGlobal("navigator", navigator);
-  vi.stubGlobal("localStorage", {
+  // As in a browser, its keys are what is stored, not its methods.
+  const local = {
     getItem: (key: string) => {
       if (blocked === "all") throw new Error("SecurityError");
       return storage.get(key) ?? null;
@@ -36,7 +37,15 @@ async function visit({ stored, cookie = "", navigator = {}, fontsStuck, blocked 
       if (blocked) throw new Error("QuotaExceededError");
       storage.set(key, value);
     },
-  });
+    removeItem: (key: string) => storage.delete(key),
+  };
+  vi.stubGlobal(
+    "localStorage",
+    new Proxy(local, {
+      ownKeys: () => [...storage.keys()],
+      getOwnPropertyDescriptor: () => ({ enumerable: true, configurable: true }),
+    })
+  );
   vi.stubGlobal("sessionStorage", {
     setItem: (key: string, value: string) => session.set(key, value),
   });
@@ -59,6 +68,7 @@ async function visit({ stored, cookie = "", navigator = {}, fontsStuck, blocked 
   return {
     shown: () => attributes.has(CONSENT_UNANSWERED_ATTRIBUTE),
     stored: () => storage.get(ANALYTICS_CONSENT_KEY),
+    storage,
     answeredHere: () => session.get(ANSWERED_HERE_KEY),
     declinedAt: () => storage.get(`${ANALYTICS_CONSENT_KEY}_out_at`),
     /** A click on a button with this choice, or on anything else. */
@@ -134,6 +144,19 @@ describe("the banner before React runs", () => {
     expect(page.answeredHere()).toBe("1");
     expect(page.declinedAt() !== undefined).toBe(choice === "denied");
   });
+
+  it.each([
+    ["granted", ["ph_phc_x_posthog", "theme"]],
+    ["denied", ["theme"]],
+  ])(
+    "leaves PostHog's identifier from an accept in another tab only if accepted here too: %s",
+    async (choice, kept) => {
+      const page = await visit();
+      page.storage.set("ph_phc_x_posthog", "{}").set("theme", "dark");
+      page.click(choice);
+      expect([...page.storage.keys()].filter((key) => !key.startsWith("whk_"))).toEqual(kept);
+    }
+  );
 
   it("stops listening once the component has taken over", async () => {
     const page = await visit();

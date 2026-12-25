@@ -12,6 +12,9 @@ test.skip(!process.env.NEXT_PUBLIC_POSTHOG_KEY, "no cookie banner without a Post
 const KEY = "whk_analytics_consent";
 const banner = (page: Page) => page.getByRole("dialog", { name: "Analytics, for us only" });
 const stored = (page: Page) => page.evaluate((key) => window.localStorage.getItem(key), KEY);
+/** Where PostHog keeps its identifier in this browser, only after an accept. */
+const identifiers = (page: Page) =>
+  page.evaluate(() => Object.keys(localStorage).filter((key) => /^ph_.*_posthog$/.test(key)));
 
 /** Holds every script file back, as a slow connection does, until the returned call. */
 async function holdScripts(context: BrowserContext | Page): Promise<() => void> {
@@ -130,13 +133,34 @@ for (const [here, there, value] of [
     await page.waitForTimeout(1500);
     expect(await stored(page)).toBe(value);
     await expect(banner(page)).toBeHidden();
-    // PostHog keeps its identifier in this browser only after an accept.
-    const identifiers = await page.evaluate(() =>
-      Object.keys(localStorage).filter((key) => /^ph_.*_posthog$/.test(key))
-    );
-    expect(identifiers.length).toBe(value === "1" ? 1 : 0);
+    expect(await identifiers(page)).toHaveLength(value === "1" ? 1 : 0);
   });
 }
+
+test("a decline before React runs removes what an accept in another tab stored", async ({
+  page,
+  context,
+}) => {
+  await holdScripts(page);
+  await page.goto("/docs", { waitUntil: "commit" });
+  await expect(banner(page)).toBeVisible();
+
+  const other = await context.newPage();
+  await other.goto("/pricing");
+  await expect(other.locator('p[aria-live="polite"]')).toHaveText("Analytics, for us only");
+  await banner(other).getByRole("button", { name: "Accept" }).click();
+  await expect.poll(() => identifiers(other)).toHaveLength(1);
+
+  await banner(page).getByRole("button", { name: "Decline" }).click();
+  expect(await identifiers(page)).toEqual([]);
+  // The visitor leaves, and nothing brings it back: not the tab that accepted either.
+  await page.close();
+  await other.locator('header a[href="/"]').first().click();
+  await expect(other).toHaveURL("/");
+  await other.waitForTimeout(1500);
+  expect(await stored(other)).toBe("0");
+  expect(await identifiers(other)).toEqual([]);
+});
 
 test("never flashes for a browser that asks not to be tracked", async ({ page, context }) => {
   await context.addInitScript(() =>
