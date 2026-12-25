@@ -260,7 +260,7 @@ pub enum Command {
         #[arg(long)]
         live: bool,
 
-        /// Deliver up to N captures at the same time instead of one at a time in capture order. Above 1, they may reach the app out of order
+        /// Deliver up to N captures at the same time instead of one at a time in capture order. Above 1, they may reach the app out of order. With --live, webhooks are each relayed as they arrive whatever N is
         #[arg(long, value_name = "N", default_value_t = 1, value_parser = clap::value_parser!(u16).range(1..=100))]
         concurrency: u16,
     },

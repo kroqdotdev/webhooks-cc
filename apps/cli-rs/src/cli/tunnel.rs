@@ -210,6 +210,8 @@ pub async fn run(
     let mut checking: Option<BoxFuture<'_, Vec<CapturedRequest>>> = None;
     // Nothing more is read from the stream: finish what is on its way, then end.
     let mut ending: Option<Ending> = None;
+    // --live: why the relay stopped, said once the last delivery is shown.
+    let mut live_ended: Option<String> = None;
 
     // One for the whole run, so a signal that arrives while an arm is busy
     // is still seen.
@@ -325,7 +327,7 @@ pub async fn run(
                     show_live_update(Update::Notice(dropped_note(dropped)), json);
                 }
                 if !due.is_empty() {
-                    checking = Some(undelivered(client, due).boxed());
+                    checking = Some(undelivered(client, due, stopped.clone()).boxed());
                 }
             }
             due = async { checking.as_mut().expect("guarded").await }, if checking.is_some() => {
@@ -342,27 +344,45 @@ pub async fn run(
                     show_live_update(update, json);
                 }
                 match ended {
-                    Ok(Ok(reason)) => live_stopped(json, &reason),
+                    Ok(Ok(reason)) => live_ended = Some(reason),
                     Ok(Err(e)) => live_refused = Some(e),
-                    Err(e) => live_stopped(json, &format!("{e}")),
+                    Err(e) => live_ended = Some(e.to_string()),
                 }
-                ending = Some(Ending::Stopped);
+                // The stream brings nothing new, but what it already brought
+                // is still read: an email waiting its turn, or word that the
+                // endpoint was deleted. Its end then ends the tunnel.
+                rx.close();
             }
             _ = &mut shutdown => {
                 interrupted = true;
                 // Ctrl-C or SIGTERM ends a live relay as cleanly as the edge
                 // ending it: say so, the way `whk share` prints `stopped`.
                 if live_task.is_some() {
-                    live_stopped(json, STOPPED_HERE);
+                    live_ended = Some(STOPPED_HERE.to_string());
                 }
                 break;
             }
         }
     }
-    // Interrupted: what the app has not answered yet ends here, and says so.
+    // Interrupted: what the app has not answered yet ends here, and says so,
+    // as does what was about to be sent to it.
     let _ = stop.send(true);
     while let Some((req, result)) = in_flight.next().await {
         show_delivery(&req, &result, json, email_format);
+    }
+    if let Some(checking) = checking {
+        waiting.extend(checking.await);
+    }
+    for req in waiting {
+        show_delivery(
+            &req,
+            &cut_short(Duration::ZERO, NOT_SENT),
+            json,
+            email_format,
+        );
+    }
+    if let Some(reason) = live_ended {
+        live_stopped(json, &reason);
     }
     if let Some(task) = live_task {
         task.abort();
@@ -378,8 +398,17 @@ pub async fn run(
     // Cleanup: only endpoints we created, and only when asked to (--ephemeral).
     if created {
         if ephemeral {
-            if let Err(e) = client.delete_endpoint(&slug).await {
-                crate::errln!("  {} Could not delete endpoint {slug}: {e:#}", dim("●"));
+            let deleted = tokio::time::timeout(DELETE_TIMEOUT, client.delete_endpoint(&slug)).await;
+            let error = match deleted {
+                Ok(Ok(())) => None,
+                Ok(Err(e)) => Some(format!("{e:#}")),
+                Err(_) => Some(format!(
+                    "webhooks.cc did not answer within {} s, so it may still exist; run `whk delete {slug}` to try again",
+                    DELETE_TIMEOUT.as_secs()
+                )),
+            };
+            if let Some(error) = error {
+                crate::errln!("  {} Could not delete endpoint {slug}: {error}", dim("●"));
             }
         } else if json {
             crate::outln!(
@@ -419,12 +448,28 @@ pub fn live_target(target: &str) -> Result<(share::LocalTarget, String)> {
 /// Why the tunnel is about to end by itself.
 enum Ending {
     EndpointDeleted,
-    /// The stream or the live relay ended.
+    /// The stream ended, by itself or because the live relay did.
     Stopped,
 }
 
 /// What a delivery cut short by Ctrl+C says instead of the app's answer.
 const NO_ANSWER_YET: &str = "tunnel stopped before the app answered";
+
+/// The same for one that was still waiting to be sent.
+const NOT_SENT: &str = "tunnel stopped before this was sent to the app";
+
+/// How long an ending tunnel waits for its `--ephemeral` endpoint's delete:
+/// the person pressed Ctrl+C and is waiting for their prompt.
+const DELETE_TIMEOUT: Duration = Duration::from_secs(5);
+
+fn cut_short(duration: Duration, why: &str) -> ForwardResult {
+    ForwardResult {
+        success: false,
+        status_code: None,
+        duration,
+        error: Some(why.to_string()),
+    }
+}
 
 /// Forwards a capture from the stream to the local app, until it answers or
 /// `stopped` turns true.
@@ -436,12 +481,7 @@ async fn deliver(
     let start = Instant::now();
     let result = tokio::select! {
         result = tunnel.forward(&req) => result,
-        _ = stopped.wait_for(|stopped| *stopped) => ForwardResult {
-            success: false,
-            status_code: None,
-            duration: start.elapsed(),
-            error: Some(NO_ANSWER_YET.to_string()),
-        },
+        _ = stopped.wait_for(|stopped| *stopped) => cut_short(start.elapsed(), NO_ANSWER_YET),
     };
     (req, result)
 }
@@ -757,14 +797,25 @@ fn relay_dealt_with(live: Option<&LiveResponse>) -> bool {
 /// Of the due stream copies, the ones to forward, in order: each read again
 /// from the API, and skipped when its record shows the relay dealt with it
 /// (an edge line lost under load). A read that fails or takes too long
-/// forwards it: at least once beats never.
-async fn undelivered(client: &ApiClient, due: Vec<CapturedRequest>) -> Vec<CapturedRequest> {
+/// forwards it: at least once beats never. Once `stopped` turns true it asks
+/// no further and gives back what it has not checked.
+async fn undelivered(
+    client: &ApiClient,
+    due: Vec<CapturedRequest>,
+    stopped: watch::Receiver<bool>,
+) -> Vec<CapturedRequest> {
     futures::stream::iter(due)
-        .map(|request| async move {
-            let read = tokio::time::timeout(CHECK_TIMEOUT, client.get_request(&request.id)).await;
-            match read {
-                Ok(Ok(fresh)) if relay_dealt_with(fresh.live_response.as_deref()) => None,
-                _ => Some(request),
+        .map(|request| {
+            let mut stopped = stopped.clone();
+            async move {
+                let read = tokio::time::timeout(CHECK_TIMEOUT, client.get_request(&request.id));
+                tokio::select! {
+                    read = read => match read {
+                        Ok(Ok(fresh)) if relay_dealt_with(fresh.live_response.as_deref()) => None,
+                        _ => Some(request),
+                    },
+                    _ = stopped.wait_for(|stopped| *stopped) => Some(request),
+                }
             }
         })
         .buffered(CHECKS_AT_ONCE)
@@ -1396,9 +1447,36 @@ mod tests {
         .map(|id| capture(id, "POST", "/hooks"))
         .to_vec();
         assert_eq!(
-            ids(undelivered(&client, due).await),
+            ids(undelivered(&client, due, watch::channel(false).1).await),
             ["offline1", "none", "unreachable1", "fails"]
         );
+    }
+
+    #[tokio::test]
+    async fn a_check_cut_short_gives_its_captures_back() {
+        // Accepts the connection and never answers.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let client =
+            ApiClient::with_credentials(Some(&base), Some(&base), Some("whcc_test".into()), None)
+                .unwrap();
+        // More than are checked at once.
+        let due: Vec<_> = (0..CHECKS_AT_ONCE * 2)
+            .map(|i| capture(&format!("c{i}"), "POST", "/hooks"))
+            .collect();
+        let (stop, stopped) = watch::channel(false);
+        let check = undelivered(&client, due.clone(), stopped);
+        tokio::pin!(check);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), &mut check)
+                .await
+                .is_err()
+        );
+        stop.send(true).unwrap();
+        let back = tokio::time::timeout(Duration::from_secs(5), check)
+            .await
+            .expect("the check went on");
+        assert_eq!(ids(back), ids(due));
     }
 
     #[test]
