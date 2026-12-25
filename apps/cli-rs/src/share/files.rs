@@ -4,7 +4,7 @@
 //! The link is public, so every request is judged by the file's real path
 //! (symlinks resolved): inside the shared folder, nothing hidden on the way
 //! (`.env`, `.git`), and a type web pages are made of ([`content_type`]), so
-//! keys, databases and source code never leave the machine.
+//! keys, databases and other files never leave the machine.
 
 use std::convert::Infallible;
 use std::path::{Component, Path, PathBuf};

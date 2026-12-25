@@ -3,7 +3,7 @@ title: "Share localhost"
 description: "Share the site running on your machine at a public HTTPS link with whk share: random or reserved names on sharehooks.cc, passwords, plan limits, and what previews refuse to serve."
 section: cli
 order: 4
-lastUpdated: 2026-11-16
+lastUpdated: 2026-12-25
 schema: howto
 keywords:
   [
@@ -35,6 +35,8 @@ whk share 3000
 
 Visitors' requests travel down one outbound connection from the CLI to your local port, and the answers come back the same way. Live reload and WebSockets work, so you can keep editing while someone watches. Nothing is opened on your machine: no port forwarding, firewall changes or public IP.
 
+No server, only HTML files, such as mockups an agent writes? Share the folder instead: see [Folders and files](#folders-and-files).
+
 This is a different tool from [`whk tunnel`](/docs/cli/tunnel): a tunnel delivers webhooks captured at an endpoint to your server, while a share serves your whole site to people with a browser. To answer webhook senders with your local app's real response, see [live tunnels](/docs/live-tunnel).
 
 Coming from another tunnel? The comparisons with [ngrok](/compare/ngrok), [Cloudflare Tunnel](/compare/cloudflare-tunnel), [Pinggy](/compare/pinggy) and [LocalTunnel](/compare/localtunnel) put the free limits, names and prices side by side.
@@ -58,6 +60,22 @@ The CLI prints the link and, in a terminal, draws it as a QR code for opening on
 The target is a port on this machine: `3000`, `localhost:3000`, `127.0.0.1:3000`, `[::1]:3000` or `http://localhost:3000`. `localhost` tries IPv4, then IPv6; `127.0.0.1` and `[::1]` connect to exactly that address. A share is a whole port, so a path is refused: share the port and add the path to the link. Your dev server must speak plain HTTP; a local HTTPS server (`https://localhost:3000`) is refused, because the tunnel copies bytes to the port and cannot speak TLS to it. If nothing answers on the port when you start, the CLI says so once and keeps running; visitors see a waiting page until your server is up.
 
 You need an account with a confirmed email address. Guest and unclaimed agent sessions cannot share.
+
+## Folders and files
+
+With whk 1.23 or later, give a folder or a single file in place of a port, and whk serves the files itself. No server runs, and nothing listens on your machine:
+
+```bash
+whk share ./mockups
+whk share ./mockup.html
+```
+
+- A folder opens on its `index.html`, or else on a list of its folders and HTML files.
+- A single file is shared alone, without the styles or images beside it. If it needs them, share the folder.
+- An edit shows when the page is reloaded (an image already loaded can lag by up to a minute).
+- Only the file types pages are made of are served: HTML, CSS, JavaScript and JSX, JSON, SVG and common images, and fonts. Hidden files and folders (`.env`, `.git`), anything outside the folder (symlinks included) and every other type get `404`.
+- Anyone with the link can open every web file in the folder, including ones the list does not show, such as a `credentials.json`. Share a folder that holds only what people should see. Your home folder and whole disks are refused.
+- A target that reads as a port is a port: `./3000` is a folder named `3000`.
 
 ## Frameworks
 
@@ -159,7 +177,7 @@ Every page also carries a small **Report** button, which leads to [our report fo
 
 ## What previews refuse
 
-A share serves web pages, not files. To keep previews from being used to hand out downloads or stream media, the edge passes only the media types pages are made of (HTML, CSS, JavaScript, JSON, XML, images, fonts, WebAssembly, text) and refuses with a page of its own:
+A share serves web pages, not downloads. To keep previews from being used to hand out downloads or stream media, the edge passes only the media types pages are made of (HTML, CSS, JavaScript, JSON, XML, images, fonts, WebAssembly, text) and refuses with a page of its own:
 
 - videos, audio, documents, archives, installers and other binaries
 - any response sent as a download (`Content-Disposition: attachment`), except images a page loads
@@ -207,7 +225,7 @@ Everything about sharing works without the dashboard, so a coding agent can do i
 
 | Task                                     | MCP tool                                     | CLI                                   |
 | ---------------------------------------- | -------------------------------------------- | ------------------------------------- |
-| Share a port and get the link            | `share_port` (local server)                  | `whk share 3000`                      |
+| Share a port or folder, get the link     | `share_port` (local server)                  | `whk share 3000`, `whk share ./mockups` |
 | See what runs, the data and the limits   | `list_shares`                                | `whk shares ls`                       |
 | See who opened it and what failed        | `share_requests`                             | `whk shares log <name>`               |
 | Stop a share                             | `stop_share`                                 | `whk shares stop <name>`              |

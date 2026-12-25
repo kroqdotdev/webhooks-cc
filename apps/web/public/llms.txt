@@ -235,6 +235,7 @@ whk auth status      # Show login status
 whk auth logout      # Clear stored token
 whk tunnel <port>    # Forward webhooks to localhost (--live: the sender gets your app's answer)
 whk share <port>     # Share a local site at https://<name>.sharehooks.cc
+whk share ./mockups  # Share a folder of HTML files, no server (whk 1.23+)
 whk shares ls|stop|log   # See and stop shares, and who opened them
 whk names ls|reserve|release|password   # Names to share under (paid plans)
 whk listen <slug>    # Stream requests and emails, one line each (NDJSON with --json)

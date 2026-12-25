@@ -705,11 +705,12 @@ Public links to a site on your computer ([Share localhost](/docs/share)) and liv
 
 ### share_port
 
-Share a local port at `https://<name>.sharehooks.cc` by running `whk share` on your computer, and return the link. The share runs until `stop_share`, the plan's session limit, or the end of the MCP server. Local server only, and `whk` must be installed: the remote server cannot reach your machine. Free accounts get a random name ending in `-free`, a 2-hour limit and a notice page before the site.
+Share a local port, or a folder or HTML file with no server (whk 1.23 or later; see [Folders and files](/docs/share#folders-and-files)), at `https://<name>.sharehooks.cc` by running `whk share` on your computer, and return the link. The share runs until `stop_share`, the plan's session limit, or the end of the MCP server. Local server only, and `whk` must be installed: the remote server cannot reach your machine. Free accounts get a random name ending in `-free`, a 2-hour limit and a notice page before the site.
 
 | Parameter  | Type     | Required | Description                                                         |
 | ---------- | -------- | -------- | ------------------------------------------------------------------- |
-| `port`     | `number` | yes      | The local port the site runs on                                     |
+| `port`     | `number` | one of   | The local port the site runs on                                     |
+| `path`     | `string` | one of   | Full path of a folder or HTML file to share instead                 |
 | `name`     | `string` | no       | A name you reserved (Pro and Business); a random one otherwise      |
 | `password` | `string` | no       | What visitors must type (Pro and Business), 8 to 200 characters     |
 

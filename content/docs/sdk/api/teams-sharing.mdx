@@ -125,10 +125,12 @@ requests(id: string): Promise<TunnelVisits>
 Share a local port at a public link as this client's account, by running the `whk` CLI (Node.js only, `whk` on the `PATH`). Resolves once the link is live. A client with an API key passes it to `whk`; a client from `WebhooksCC.connected()` makes `whk` use the same agent credential file, so the share belongs to the account the client sees. Any other client throws.
 
 ```ts
-start(options: { port: number; name?: string; password?: string; whkPath?: string;
+start(options: { port?: number; path?: string; name?: string; password?: string; whkPath?: string;
   tunnelUrl?: string; onRequest?; onNotice?; onEvent?; timeout?: number }): Promise<LiveShare>
 
 const preview = await client.shares.start({ port: 3000 });
+// or a folder of HTML files, no server (whk 1.23 or later); preview.port is then 0
+// const preview = await client.shares.start({ path: "./mockups" });
 console.log(preview.url); // https://sample-preview-1234-free.sharehooks.cc
 await preview.stop();
 ```

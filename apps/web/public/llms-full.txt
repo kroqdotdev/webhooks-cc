@@ -882,6 +882,7 @@ whk wait <slug>                        # Wait for the next request or email, pri
 
 # Sharing localhost (https://webhooks.cc/docs/share)
 whk share <port>                       # Public link https://<name>.sharehooks.cc to a local site
+whk share ./mockups                    # The same for a folder of HTML files, no server (whk 1.23+)
   --name <name>                        # A name you reserved (paid plans); random otherwise (Free: ends in -free)
   --password                           # Visitors need a password (prompted or WHK_SHARE_PASSWORD; paid plans)
   --no-qr / --json                     # No QR code / one JSON event per line
