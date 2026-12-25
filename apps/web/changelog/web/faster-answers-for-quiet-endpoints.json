@@ -1,0 +1,6 @@
+{
+  "title": "Faster answers for endpoints that get few webhooks",
+  "items": [
+    "The server that receives webhooks now keeps its database connections open for a day instead of half an hour. Opening a new connection slowed down the answer to the next webhook, so endpoints that only get a webhook now and then are answered a few milliseconds sooner. Busy endpoints see no difference"
+  ]
+}

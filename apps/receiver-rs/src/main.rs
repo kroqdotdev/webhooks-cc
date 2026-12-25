@@ -41,6 +41,14 @@ pub struct AppState {
     pub network_blocks: std::sync::Arc<handlers::network_blocks::NetworkBlocks>,
 }
 
+/// How long a Postgres connection is kept. A new backend has nothing cached,
+/// so the first capture on it takes about three times as long as the next
+/// ones, and with sqlx's default of 30 minutes a quiet receiver met one most
+/// of the time. Not unlimited, because a backend's caches grow with what it
+/// has run. The idle timeout stays at sqlx's 10 minutes: the network-block
+/// refresher uses the idle connections in turn, so it does not end them.
+const PG_MAX_LIFETIME: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+
 fn main() {
     // Error reporting first, before the runtime starts its threads, so they and the
     // panic hook see the client. Dropping the guard at the end sends what is queued.
@@ -89,6 +97,7 @@ async fn run() {
     let pool = PgPoolOptions::new()
         .min_connections(config.pool_min)
         .max_connections(config.pool_max)
+        .max_lifetime(PG_MAX_LIFETIME)
         .acquire_timeout(std::time::Duration::from_secs(
             config.pg_acquire_timeout_secs,
         ))
