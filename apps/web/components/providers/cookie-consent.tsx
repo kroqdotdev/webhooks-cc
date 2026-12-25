@@ -11,6 +11,7 @@ import {
   OPEN_COOKIE_SETTINGS_EVENT,
   openCookieSettings,
 } from "@/lib/analytics-consent";
+import { takeEarlyChoice } from "@/lib/analytics-consent-early";
 import {
   markConsentAnsweredHere,
   saveAccountConsent,
@@ -19,6 +20,9 @@ import {
 import { useAuth } from "@/components/providers/supabase-auth-provider";
 import { createClient } from "@/lib/supabase/client";
 import { Card } from "@/components/ui/card";
+import { cn } from "@/lib/utils";
+
+const BANNER_TITLE = "Analytics, for us only";
 
 /** The session's token, only while it is still the given account's. */
 async function currentAccessToken(userId: string): Promise<string | null> {
@@ -31,15 +35,38 @@ async function currentAccessToken(userId: string): Promise<string | null> {
 }
 
 /**
+ * Applies a choice made in the banner. False when storage refused the write
+ * (private modes, full quota): then the choice did not stick, and the banner
+ * stays to say so by staying.
+ */
+function applyChoice(accept: boolean): boolean {
+  if (accept) acceptAnalytics();
+  else declineAnalytics();
+  markConsentAnsweredHere();
+  return analyticsConsent() === (accept ? "granted" : "denied");
+}
+
+/**
+ * Whether the banner shows: `early` from the page's HTML until it is known
+ * whether anything has answered it, when the script after it decides
+ * (lib/analytics-consent-early.ts).
+ */
+type Phase = "early" | "open" | "closed";
+
+/**
  * The analytics choice, asked once per site and browser, and again from any
  * "Cookie settings" link. Signed in, the choice is also saved on the account
  * and answers the banner in its other browsers (lib/analytics-account-consent.ts),
- * so the banner waits for the session, and the account, before it opens.
- * Accept and Decline carry the same weight; the banner never blocks the page. Everything else the site stores (the session,
- * theme and style picks) is needed to run it and is not asked about.
+ * so in a browser with a session the banner waits for the account before it
+ * opens. Anywhere else it is painted with the page, from its HTML, and its
+ * buttons work before React does. Without JavaScript it stays hidden.
+ * Accept and Decline carry the same weight; the banner never blocks the page.
+ * Everything else the site stores (the session, theme and style picks) is
+ * needed to run it and is not asked about.
  */
 export function CookieConsent() {
-  const [open, setOpen] = useState(false);
+  const [phase, setPhase] = useState<Phase>("early");
+  const open = phase === "open";
   // Focus moves to the banner only when someone opened it from Cookie
   // settings; on a page load it is announced instead of taking focus.
   const [focusOnOpen, setFocusOnOpen] = useState(false);
@@ -48,6 +75,16 @@ export function CookieConsent() {
   const openedByHand = useRef(false);
   const { isLoading, user } = useAuth();
   const userId = user?.id ?? null;
+
+  // After PostHogProvider's own effect has run posthog.init, as below, but
+  // before the session is known: a click made before React ran is applied now.
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      const choice = takeEarlyChoice();
+      if (choice && applyChoice(choice === "granted")) setPhase("closed");
+    }, 0);
+    return () => clearTimeout(timer);
+  }, []);
 
   useEffect(() => {
     // Wait until the session is known: a signed-in browser is answered by its
@@ -68,7 +105,9 @@ export function CookieConsent() {
         const pending = analyticsConsent() === "pending";
         // Opened from Cookie settings stays open; otherwise the banner is
         // there exactly while nothing has answered it.
-        setOpen((wasOpen) => (wasOpen && openedByHand.current) || pending);
+        setPhase((was) =>
+          (was === "open" && openedByHand.current) || pending ? "open" : "closed"
+        );
       })();
     }, 0);
     return () => {
@@ -81,7 +120,7 @@ export function CookieConsent() {
     const reopen = () => {
       openedByHand.current = true;
       setFocusOnOpen(true);
-      setOpen(true);
+      setPhase("open");
     };
     window.addEventListener(OPEN_COOKIE_SETTINGS_EVENT, reopen);
     return () => window.removeEventListener(OPEN_COOKIE_SETTINGS_EVENT, reopen);
@@ -91,10 +130,17 @@ export function CookieConsent() {
     if (open && focusOnOpen) dialogRef.current?.focus();
   }, [open, focusOnOpen]);
 
-  if (!open) return null;
+  // There from the first HTML and filled once React runs, because a screen
+  // reader announces what changes in a live region, not what it was loaded with.
+  const announcement = (
+    <p aria-live="polite" className="sr-only">
+      {open && !focusOnOpen ? BANNER_TITLE : null}
+    </p>
+  );
+  if (phase === "closed") return announcement;
 
   // Reachable only from Cookie settings: the banner never opens by itself here.
-  if (browserDeclinesTracking()) {
+  if (open && browserDeclinesTracking()) {
     return (
       <Card
         className="fixed bottom-4 left-4 right-4 z-[60] p-5 outline-none sm:right-auto sm:max-w-md"
@@ -117,7 +163,7 @@ export function CookieConsent() {
             variant="outline"
             onClick={() => {
               openedByHand.current = false;
-              setOpen(false);
+              setPhase("closed");
             }}
           >
             Close
@@ -128,14 +174,9 @@ export function CookieConsent() {
   }
 
   const choose = (accept: boolean) => {
-    if (accept) acceptAnalytics();
-    else declineAnalytics();
-    markConsentAnsweredHere();
-    // Storage can refuse the write (private modes, full quota); then the
-    // choice did not stick, and the banner stays to say so by staying.
-    if (analyticsConsent() !== (accept ? "granted" : "denied")) return;
+    if (!applyChoice(accept)) return;
     openedByHand.current = false;
-    setOpen(false);
+    setPhase("closed");
     if (userId) {
       void saveAccountConsent(
         userId,
@@ -146,37 +187,48 @@ export function CookieConsent() {
   };
 
   return (
-    <Card
-      className="fixed bottom-4 left-4 right-4 z-[60] p-5 outline-none sm:right-auto sm:max-w-md"
-      ref={dialogRef}
-      role="dialog"
-      tabIndex={-1}
-      aria-live="polite"
-      aria-labelledby="cookie-consent-title"
-      aria-describedby="cookie-consent-text"
-    >
-      <p id="cookie-consent-title" className="font-bold">
-        Analytics, for us only
-      </p>
-      <p id="cookie-consent-text" className="mt-2 text-sm text-muted-foreground">
-        We use PostHog to see how webhooks.cc is used, so we can improve it. Accept to let it keep
-        an anonymous identifier in this browser. Decline and we only count visits without storing
-        anything. Signed in, your choice is saved to your account, so your other devices do not ask
-        again. Either way, we never sell or share your data. See our{" "}
-        <a href="/privacy#analytics" className="underline hover:text-foreground">
-          Privacy Policy
-        </a>
-        .
-      </p>
-      <div className="mt-4 grid grid-cols-2 gap-3">
-        <Button variant="outline" size="sm" onClick={() => choose(false)}>
-          Decline
-        </Button>
-        <Button size="sm" onClick={() => choose(true)}>
-          Accept
-        </Button>
-      </div>
-    </Card>
+    <>
+      {announcement}
+      <Card
+        className={cn(
+          "fixed bottom-4 left-4 right-4 z-[60] p-5 outline-none sm:right-auto sm:max-w-md",
+          phase === "early" && "hidden in-data-consent-unanswered:block"
+        )}
+        ref={dialogRef}
+        role="dialog"
+        tabIndex={-1}
+        data-nosnippet
+        aria-labelledby="cookie-consent-title"
+        aria-describedby="cookie-consent-text"
+      >
+        <p id="cookie-consent-title" className="font-bold">
+          {BANNER_TITLE}
+        </p>
+        <p id="cookie-consent-text" className="mt-2 text-sm text-muted-foreground">
+          We use PostHog to see how webhooks.cc is used, so we can improve it. Accept to let it keep
+          an anonymous identifier in this browser. Decline and we only count visits without storing
+          anything. Signed in, your choice is saved to your account, so your other devices do not
+          ask again. Either way, we never sell or share your data. See our{" "}
+          <a href="/privacy#analytics" className="underline hover:text-foreground">
+            Privacy Policy
+          </a>
+          .
+        </p>
+        <div className="mt-4 grid grid-cols-2 gap-3">
+          <Button
+            variant="outline"
+            size="sm"
+            data-consent-choice="denied"
+            onClick={() => choose(false)}
+          >
+            Decline
+          </Button>
+          <Button size="sm" data-consent-choice="granted" onClick={() => choose(true)}>
+            Accept
+          </Button>
+        </div>
+      </Card>
+    </>
   );
 }
 

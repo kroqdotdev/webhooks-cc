@@ -1,0 +1,6 @@
+{
+  "title": "Cookie Banner Shows Up With the Page",
+  "items": [
+    "On a first visit, the cookie banner now appears with the page instead of a moment later, which on slow phones and connections could be a few seconds, and Accept and Decline work right away. Its wording and what each choice does are the same."
+  ]
+}

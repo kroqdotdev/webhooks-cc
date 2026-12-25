@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { CONSENT_CARRY_COOKIE } from "@/lib/analytics-consent-early";
 import { randomBase64Url } from "@/lib/ids";
 import { cookieValue } from "@/lib/cookies";
 import { openJson, purposeKey, safeEqual, sealJson } from "@/lib/crypto";
@@ -118,9 +119,8 @@ export interface SwitchTicket {
   secondFactor?: boolean;
 }
 
-const CONSENT_COOKIE_NAME = "whk_consent_carry";
 /** As for the nonce: over https no other host, go.webhooks.cc included, can set it. */
-const SECURE_CONSENT_COOKIE_NAME = `__Host-${CONSENT_COOKIE_NAME}`;
+const SECURE_CONSENT_COOKIE_NAME = `__Host-${CONSENT_CARRY_COOKIE}`;
 
 /**
  * The carried choice for the page finish lands on, which applies it and
@@ -130,7 +130,7 @@ const SECURE_CONSENT_COOKIE_NAME = `__Host-${CONSENT_COOKIE_NAME}`;
 export function consentCarryCookie(consent: CarriedConsent, secure: boolean): string {
   return secure
     ? `${SECURE_CONSENT_COOKIE_NAME}=${consent}; Path=/; Max-Age=120; SameSite=Lax; Secure`
-    : `${CONSENT_COOKIE_NAME}=${consent}; Path=/; Max-Age=120; SameSite=Lax`;
+    : `${CONSENT_CARRY_COOKIE}=${consent}; Path=/; Max-Age=120; SameSite=Lax`;
 }
 
 /** The ticket key from SIGNING_SECRET_KEY, or null when it is missing or not 32 bytes. */

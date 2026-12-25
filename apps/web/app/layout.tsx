@@ -17,6 +17,8 @@ import { ChatHandoffSweep } from "@/components/tools/chat-handoff-sweep";
 import { AnnouncementBanner } from "@/components/announcement-banner";
 import { ANNOUNCEMENTS, BANNER_HEIGHT, NO_BANNER_PATH_SOURCE } from "@/lib/announcements";
 import { buildAuthMdUrl } from "@/lib/agent/metadata";
+import { earlyConsentScript } from "@/lib/analytics-consent-early";
+import { sessionCookieName } from "@/lib/supabase/session-cookie";
 
 // Font variables live on <html>; globals.css names them in --font-sans and --font-mono.
 const plexSans = IBM_Plex_Sans({
@@ -174,6 +176,11 @@ export default function RootLayout({
             {children}
           </ThemeProvider>
         </PostHogProvider>
+        {/* Right after the cookie banner, the provider's last element: shows it where nothing
+            has answered it yet, before React runs. */}
+        {process.env.NEXT_PUBLIC_POSTHOG_KEY && (
+          <script dangerouslySetInnerHTML={{ __html: earlyConsentScript(sessionCookieName()) }} />
+        )}
       </body>
     </html>
   );
