@@ -420,7 +420,7 @@ def test_share_events_hold_at_most_256_unread_while_callbacks_see_all(
     script, _ = fake_whk
     monkeypatch.setenv("FAKE_WHK_MODE", "flood")
     paths: list[str] = []
-    live = share(3000, whk_path=str(script), on_request=lambda r: paths.append(r.path))
+    live = share(path="./mockups", whk_path=str(script), on_request=lambda r: paths.append(r.path))
     assert live.wait(10) == "the plan's time ran out"
     # Nobody read events() while the share ran: the queue stayed bounded.
     assert live._events.qsize() <= 257  # 256 events and the end marker
@@ -475,6 +475,10 @@ def test_share_checks_its_options_before_running_anything() -> None:
         share(0)
     with pytest.raises(WebhooksCCError, match="not a port"):
         share(True)  # type: ignore[arg-type]
+    with pytest.raises(WebhooksCCError, match="either a port or a path"):
+        share()
+    with pytest.raises(WebhooksCCError, match="either a port or a path"):
+        share(3000, path=".")
     with pytest.raises(WebhooksCCError, match="share name"):
         share(3000, name="Acme Demo")
     with pytest.raises(WebhooksCCError, match="8 to 200"):

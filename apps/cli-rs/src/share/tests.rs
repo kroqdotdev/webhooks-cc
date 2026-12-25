@@ -66,6 +66,22 @@ fn share_targets_are_local_ports() {
 }
 
 #[test]
+fn a_share_target_is_a_port_before_it_is_a_folder() {
+    // Tests run in the crate's folder.
+    let port = parse_destination("localhost:3000").unwrap();
+    assert!(matches!(port, Destination::Local(t) if t.port == 3000));
+    for path in ["src", "./src", "../cli-rs/src"] {
+        let files = parse_destination(path).unwrap();
+        assert!(matches!(files, Destination::Files(_)), "{path}");
+    }
+    let missing = parse_destination("./mockups").unwrap_err().to_string();
+    assert!(
+        missing.contains("no file or folder at ./mockups"),
+        "{missing}"
+    );
+}
+
+#[test]
 fn share_targets_say_what_is_not_supported() {
     let https = parse_share_target("https://localhost:3000").unwrap_err();
     assert!(https.to_string().contains("HTTPS"), "{https}");
@@ -368,8 +384,7 @@ async fn a_share_opens_pipes_a_visitor_and_stops_when_the_edge_says() {
             name: Some("acme".into()),
             password: Some("open sesame".into()),
         },
-        host: LocalHost::Localhost,
-        port,
+        to: Destination::Local(at(LocalHost::Localhost, port)),
         rewrite: None,
         client: "laptop, Linux".into(),
         on_relayed: None,
@@ -426,8 +441,7 @@ async fn a_live_session_names_its_endpoint_and_rewrites_the_path() {
         kind: Kind::Live {
             endpoint: "abc123".into(),
         },
-        host: LocalHost::Localhost,
-        port,
+        to: Destination::Local(at(LocalHost::Localhost, port)),
         rewrite: Some(Rewrite {
             base_path: "/api/webhooks".into(),
             headers: vec![],
@@ -477,8 +491,7 @@ async fn a_refusal_ends_the_session_with_the_edges_words() {
             name: Some("taken".into()),
             password: None,
         },
-        host: LocalHost::Localhost,
-        port: 1,
+        to: Destination::Local(at(LocalHost::Localhost, 1)),
         rewrite: None,
         client: "test".into(),
         on_relayed: None,
@@ -566,8 +579,7 @@ async fn an_edge_that_never_answers_the_upgrade_is_tried_again() {
             name: None,
             password: None,
         },
-        host: LocalHost::Localhost,
-        port: 1,
+        to: Destination::Local(at(LocalHost::Localhost, 1)),
         rewrite: None,
         client: "test".into(),
         on_relayed: None,

@@ -34,6 +34,10 @@ whk-tunnel = { path = "../../crates/tunnel" }
 tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 yamux = "0.14"
+# `whk share <folder>` (share/files.rs); all already built for reqwest.
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
 gethostname = "1"
 rpassword = "7"
 qrcode = { version = "0.15", default-features = false }

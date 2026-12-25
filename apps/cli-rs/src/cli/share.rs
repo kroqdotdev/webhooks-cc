@@ -11,7 +11,7 @@ use crate::cli::output::{
 };
 use crate::error::CliError;
 use crate::share::events::{self, Event};
-use crate::share::{self, Kind, Session, Update, duration, printable};
+use crate::share::{self, Destination, Kind, Session, Update, duration, printable};
 use crate::types::{
     NamesResponse, Share, ShareRequestsResponse, SharesResponse, TunnelLimits, TunnelName,
     TunnelUsage,
@@ -70,7 +70,7 @@ async fn run_inner(client: &ApiClient, mut options: ShareOptions) -> Result<()> 
     }
     // Arguments first: a mistake there is said whether or not this
     // machine is logged in.
-    let target = share::parse_share_target(&options.target)?;
+    let to = share::parse_destination(&options.target)?;
     if let Some(name) = &options.name {
         share::check_name(name)?;
     }
@@ -87,8 +87,7 @@ async fn run_inner(client: &ApiClient, mut options: ShareOptions) -> Result<()> 
             name: options.name.clone(),
             password,
         },
-        host: target.host,
-        port: target.port,
+        to: to.clone(),
         rewrite: None,
         client: share::client_name(),
         on_relayed: None,
@@ -98,8 +97,17 @@ async fn run_inner(client: &ApiClient, mut options: ShareOptions) -> Result<()> 
 
     // Said once, at the start: the share still opens, and visitors see a
     // waiting page until the local server answers.
-    if !share::local_answers(target).await {
-        let text = nothing_yet(target);
+    let (shown, notice) = match to {
+        Destination::Local(target) => (
+            target.display(),
+            (!share::local_answers(target).await).then(|| nothing_yet(target)),
+        ),
+        Destination::Files(_) => (
+            options.target.clone(),
+            Some("Anyone with the link can open every web file here, listed or not. Hidden files such as .env, and anything outside the folder, are never served. Reload the page to see an edit.".into()),
+        ),
+    };
+    if let Some(text) = notice {
         if json {
             Event::Notice { text: &text }.print();
         } else {
@@ -115,7 +123,6 @@ async fn run_inner(client: &ApiClient, mut options: ShareOptions) -> Result<()> 
         });
     }
 
-    let shown = target.display();
     let mut show = |update: Update| show_share_update(update, &shown, json, qr);
     tokio::select! {
         result = share::run(&session, &mut show) => {

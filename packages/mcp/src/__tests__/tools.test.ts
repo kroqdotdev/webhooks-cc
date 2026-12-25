@@ -2002,6 +2002,9 @@ describe("registerTools", () => {
       name: "acme-demo",
       password: "correct-horse",
     });
+
+    await tools.share_port.handler({ path: "/work/mockups" });
+    expect(start).toHaveBeenLastCalledWith({ path: "/work/mockups" });
   });
 
   it("stops the running share on a port before starting one with new options", async () => {

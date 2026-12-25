@@ -106,8 +106,12 @@ def _stop_all() -> None:
 atexit.register(_stop_all)
 
 
-def _check(port: int, name: str | None, password: str | None) -> None:
-    if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+def _check(port: int | None, path: str | None, name: str | None, password: str | None) -> None:
+    if (port is None) == (not path):
+        raise WebhooksCCError(0, "Give either a port or a path to share.")
+    if port is not None and (
+        isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535
+    ):
         raise WebhooksCCError(0, f"{port!r} is not a port (1 to 65535).")
     if name is not None and not _NAME.fullmatch(name):
         raise WebhooksCCError(
@@ -148,7 +152,7 @@ class LiveShare:
     ) -> None:
         self._child = child
         self.port = port
-        """The port on this computer it forwards to."""
+        """The port on this computer it forwards to; 0 when it shares a ``path``."""
         self.url = ""
         """The public link."""
         self.name = ""
@@ -335,8 +339,9 @@ class LiveShare:
 
 
 def share(
-    port: int,
+    port: int | None = None,
     *,
+    path: str | None = None,
     name: str | None = None,
     password: str | None = None,
     whk_path: str | None = None,
@@ -351,6 +356,10 @@ def share(
     timeout: float = _OPEN_TIMEOUT_S,
 ) -> LiveShare:
     """Shares a local port at a public link (``whk share``) and returns once the link works.
+
+    Give ``path`` instead of ``port`` to share a folder or an HTML file, with no server
+    to run (whk 1.23 or later), relative to the working directory. Anyone with the link
+    can open every web file in the folder; hidden files and anything outside it never.
 
     The share runs until :meth:`LiveShare.stop`, the plan's session limit, a stop
     from elsewhere (``whk shares stop``, the API, an agent), or the end of this
@@ -368,9 +377,9 @@ def share(
     Raises :class:`~webhooks_cc.errors.WebhooksCCError` with the CLI's own words when
     the share is refused, and with install instructions when whk is missing.
     """
-    _check(port, name, password)
+    _check(port, path, name, password)
     bin_path = whk_path or "whk"
-    args = [bin_path, "share", str(port), "--json", "--until-stdin-closes"]
+    args = [bin_path, "share", path or str(port), "--json", "--until-stdin-closes"]
     if name:
         args += ["--name", name]
     env = dict(os.environ)
@@ -419,6 +428,6 @@ def share(
         raise WebhooksCCError(0, f"Could not run {bin_path}: {error}") from None
     with _running_lock:
         _running.add(child)
-    live = LiveShare(child, port, bin_path, on_event, on_request, on_notice)
+    live = LiveShare(child, port or 0, bin_path, on_event, on_request, on_notice)
     live._wait_live(timeout)
     return live

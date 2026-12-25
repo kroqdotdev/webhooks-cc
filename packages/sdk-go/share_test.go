@@ -191,6 +191,19 @@ func TestShareNamesAnOldCLI(t *testing.T) {
 	}
 }
 
+func TestShareTakesAFolderInPlaceOfAPort(t *testing.T) {
+	opts := fakeShareOptions(t, "live")
+	opts.Port, opts.Path = 0, "./mockups"
+	live, err := webhookscc.Share(context.Background(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer live.Stop(context.Background())
+	if args := seen(t, live)["args"].([]any); args[1] != "./mockups" {
+		t.Errorf("args = %v", args)
+	}
+}
+
 func TestShareWithoutWhk(t *testing.T) {
 	_, err := webhookscc.Share(context.Background(), webhookscc.ShareOptions{
 		Port: 3000, WhkPath: filepath.Join(t.TempDir(), "no-whk-here"),
@@ -204,6 +217,7 @@ func TestShareRefusesBadOptionsBeforeRunning(t *testing.T) {
 	for _, opts := range []webhookscc.ShareOptions{
 		{Port: 0},
 		{Port: 70000},
+		{Port: 3000, Path: "."},
 		{Port: 3000, Name: "Not A Name"},
 		{Port: 3000, Password: "short"},
 	} {

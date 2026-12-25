@@ -284,7 +284,16 @@ describe("share()", () => {
     expect(error.message).toContain(WHK_INSTALL_COMMAND);
   });
 
+  it("shares a folder in place of a port", async () => {
+    const live = await share({ path: "./mockups", whkPath: bin });
+    expect(JSON.parse(readFileSync(log, "utf8")).args[1]).toBe("./mockups");
+    expect(live.port).toBe(0);
+    await live.stop();
+  });
+
   it("refuses bad ports, names and passwords before running anything", async () => {
+    await expect(share({ whkPath: bin })).rejects.toThrow("either a port or a path");
+    await expect(share({ port: 3000, path: ".", whkPath: bin })).rejects.toThrow("either");
     await expect(share({ port: 0, whkPath: bin })).rejects.toThrow("not a port");
     await expect(share({ port: 70000, whkPath: bin })).rejects.toThrow("not a port");
     await expect(share({ port: 3000, name: "Acme Demo", whkPath: bin })).rejects.toThrow(

@@ -2070,8 +2070,9 @@ class Shares:
 
     def start(
         self,
-        port: int,
+        port: int | None = None,
         *,
+        path: str | None = None,
         name: str | None = None,
         password: str | None = None,
         whk_path: str | None = None,
@@ -2081,8 +2082,9 @@ class Shares:
         on_notice: Callable[[str], None] | None = None,
         timeout: float = 60.0,
     ) -> LiveShare:
-        """Share a local port at a public link with this client's account, by running
-        the whk CLI (see :func:`webhooks_cc.share`). Returns once the link works.
+        """Share a local port, a folder or an HTML file at a public link with this client's
+        account, by running the whk CLI (see :func:`webhooks_cc.share`). Returns once the
+        link works.
 
         A client with an API key passes it to whk; one acting for a connected agent
         has whk read the same agent credential file, so the share belongs to the
@@ -2090,6 +2092,7 @@ class Shares:
         """
         client = self._client
         common: dict[str, Any] = {
+            "path": path,
             "name": name,
             "password": password,
             "whk_path": whk_path,

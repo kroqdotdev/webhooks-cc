@@ -155,8 +155,7 @@ pub async fn run(
             kind: Kind::Live {
                 endpoint: slug.clone(),
             },
-            host: local.host,
-            port: local.port,
+            to: share::Destination::Local(local),
             rewrite: Some(Rewrite {
                 base_path,
                 headers: extra_headers
