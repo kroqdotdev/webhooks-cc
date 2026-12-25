@@ -63,7 +63,7 @@
   },
   "homepage": "https://webhooks.cc",
   "dependencies": {
-    "@modelcontextprotocol/server": "^2.5.0",
+    "@modelcontextprotocol/server": "^2.6.0",
     "@webhooks-cc/sdk": "workspace:*",
     "zod": "^4.6.7"
   },
