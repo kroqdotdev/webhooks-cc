@@ -104,7 +104,7 @@ func (c *Client) CaptureDuring(ctx context.Context, action func(*Endpoint) error
 
 // CaptureDuring is Client.CaptureDuring in the sandbox. Sandbox endpoints have
 // no name, so opts.Name has no effect, and capture at most 25 requests.
-// PollInterval defaults to 500 milliseconds, since the sandbox limits reads.
+// PollInterval is at least 500 milliseconds, since the sandbox limits reads.
 func (s *Sandbox) CaptureDuring(ctx context.Context, action func(*Endpoint) error, opts CaptureOptions) (captured []Request, err error) {
 	endpoint, err := s.Endpoints.Create(ctx)
 	if err != nil {
@@ -119,7 +119,7 @@ func (s *Sandbox) CaptureDuring(ctx context.Context, action func(*Endpoint) erro
 		return nil, err
 	}
 	return s.Requests.WaitForAll(ctx, endpoint.Slug, opts.Count, WaitOptions{
-		Timeout: opts.Timeout, PollInterval: opts.PollInterval, Match: opts.Match, Since: endpoint.CreatedAt,
+		Timeout: opts.Timeout, PollInterval: max(opts.PollInterval, defaultWaitPoll), Match: opts.Match, Since: endpoint.CreatedAt,
 	})
 }
 

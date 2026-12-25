@@ -208,7 +208,7 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-it("the test helpers take a sandbox, and refuse what its endpoints cannot do", async () => {
+it("the test helpers refuse what a sandbox endpoint cannot do", async () => {
   const sandbox = await WebhooksCC.sandbox({ baseUrl: BASE, credentialsFile: false });
   await expect(
     captureDuring(sandbox, async () => {}, { mockResponse: { status: 500, body: "", headers: {} } })
