@@ -220,6 +220,14 @@ pub async fn run(
 
     // Process events until Ctrl+C, endpoint deletion, or a terminal stream error
     loop {
+        // --live: the relay is over, so it carries none of the copies still
+        // held for it: they go to the app like any other it missed.
+        if ending.is_some() && live && live_task.is_none() && checking.is_none() {
+            let left = lock(&relay).take_left();
+            if !left.is_empty() {
+                checking = Some(undelivered(client, left, stopped.clone()).boxed());
+            }
+        }
         while in_flight.len() < concurrency
             && let Some(req) = waiting.pop_front()
         {
@@ -332,6 +340,8 @@ pub async fn run(
             }
             due = async { checking.as_mut().expect("guarded").await }, if checking.is_some() => {
                 checking = None;
+                // The relay may have brought one while the API was asked.
+                let due = lock(&relay).without_relayed(due);
                 if !due.is_empty() && !json {
                     crate::outln!("  {} {}", dim("●"), dim(&not_relayed(due.len())));
                 }
@@ -352,6 +362,13 @@ pub async fn run(
                 // is still read: an email waiting its turn, or word that the
                 // endpoint was deleted. Its end then ends the tunnel.
                 rx.close();
+                if !in_flight.is_empty()
+                    || checking.is_some()
+                    || !rx.is_empty()
+                    || lock(&relay).holds_any()
+                {
+                    show_live_update(Update::Notice(LIVE_DRAINING.to_string()), json);
+                }
             }
             _ = &mut shutdown => {
                 interrupted = true;
@@ -373,6 +390,9 @@ pub async fn run(
     if let Some(checking) = checking {
         waiting.extend(checking.await);
     }
+    if live && live_task.is_none() {
+        waiting.extend(lock(&relay).take_left());
+    }
     for req in waiting {
         show_delivery(
             &req,
@@ -393,7 +413,17 @@ pub async fn run(
     // A refused live session ends the run: the stream is stopped as on an
     // interrupt, so whk does not wait for its next capture (keepalives hold
     // it open for up to 30 minutes) before saying why.
-    let stream_result = join_stream(stream_handle, interrupted || live_refused.is_some()).await;
+    let abort_stream = stream_handle.abort_handle();
+    let joined = join_stream(stream_handle, interrupted || live_refused.is_some());
+    let stream_result = tokio::select! {
+        result = joined => result,
+        // The stream may be connecting again, which can take 30 s.
+        _ = &mut shutdown, if !interrupted => {
+            interrupted = true;
+            abort_stream.abort();
+            Ok(())
+        }
+    };
 
     // Cleanup: only endpoints we created, and only when asked to (--ephemeral).
     if created {
@@ -403,7 +433,7 @@ pub async fn run(
                 Ok(Ok(())) => None,
                 Ok(Err(e)) => Some(format!("{e:#}")),
                 Err(_) => Some(format!(
-                    "webhooks.cc did not answer within {} s, so it may still exist; run `whk delete {slug}` to try again",
+                    "webhooks.cc did not answer within {} s, so it may still exist; run `whk delete {slug} --yes` to try again",
                     DELETE_TIMEOUT.as_secs()
                 )),
             };
@@ -535,6 +565,10 @@ fn not_relayed(count: usize) -> String {
 /// What `whk tunnel --live` says when the relay is down and captures come
 /// from the stream instead.
 const LIVE_FALLBACK: &str = "The live relay is not connected: forwarding captures from the stream like a plain tunnel until it is back (senders get 503 for 2 minutes, then the endpoint's mock).";
+
+/// What `whk tunnel --live` says when the relay ended with deliveries still
+/// to make; why it ended comes after them, as the last line.
+const LIVE_DRAINING: &str = "The live relay has ended: delivering the captures that already arrived, then stopping. Press Ctrl+C to stop now.";
 
 /// How long the edge's line for a relayed capture is remembered, for its
 /// copy on the stream to find. Long, since the stream can be down for a
@@ -777,6 +811,26 @@ impl LiveRelay {
             }
         }
         due
+    }
+
+    /// Whether copies still wait for the edge to name them.
+    fn holds_any(&self) -> bool {
+        !self.held.is_empty() || !self.released.is_empty()
+    }
+
+    /// Every copy still waiting, oldest first, once the relay is over and
+    /// will name no more.
+    fn take_left(&mut self) -> Vec<CapturedRequest> {
+        let mut left = std::mem::take(&mut self.released);
+        left.extend(self.held.drain(..).map(|held| held.request));
+        self.held_bytes = 0;
+        left
+    }
+
+    /// Of these copies, those the relay has not carried meanwhile.
+    fn without_relayed(&mut self, mut copies: Vec<CapturedRequest>) -> Vec<CapturedRequest> {
+        copies.retain(|copy| !self.relayed_set.remove(&copy.id));
+        copies
     }
 
     /// True the first time a capture is forwarded from the stream since the
@@ -1477,6 +1531,24 @@ mod tests {
             .await
             .expect("the check went on");
         assert_eq!(ids(back), ids(due));
+    }
+
+    #[test]
+    fn what_the_relay_leaves_goes_unless_it_carried_it_after_all() {
+        let mut relay = LiveRelay::default();
+        relay.on_update(&Update::Reconnected);
+        assert!(!relay.holds_any());
+        for id in ["l1", "l2", "l3"] {
+            assert!(!forwards(&mut relay, id, "POST", "/hooks"));
+        }
+        relay.relayed_request("l1", Instant::now());
+        assert!(relay.holds_any());
+        let left = relay.take_left();
+        assert_eq!(ids(left.clone()), ["l2", "l3"]);
+        assert!(!relay.holds_any() && relay.held_bytes == 0);
+        // Its request reached the app while the API was asked.
+        relay.relayed_request("l2", Instant::now());
+        assert_eq!(ids(relay.without_relayed(left)), ["l3"]);
     }
 
     #[test]

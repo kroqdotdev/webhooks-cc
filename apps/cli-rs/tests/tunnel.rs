@@ -42,6 +42,10 @@ struct Stream {
     /// The app answers calls to this path only after [`Tunnel::release`].
     /// (Emails all go to `/`.)
     holds: Option<&'static str>,
+    /// From this connection on, the server accepts and never answers.
+    silent_from: Option<usize>,
+    /// The first connection is answered only once this says so.
+    after: Option<oneshot::Receiver<()>>,
     connections: usize,
     /// Dropped once whk is done with the first connection.
     first: Option<oneshot::Sender<()>>,
@@ -51,6 +55,20 @@ async fn stream(
     State(stream): State<Arc<Mutex<Stream>>>,
     Query(query): Query<HashMap<String, String>>,
 ) -> Response {
+    let (silent, after) = {
+        let mut stream = stream.lock().unwrap();
+        let silent = stream.silent_from.is_some_and(|n| stream.connections >= n);
+        if silent {
+            stream.connections += 1;
+        }
+        (silent, stream.after.take())
+    };
+    if silent {
+        std::future::pending::<()>().await;
+    }
+    if let Some(after) = after {
+        let _ = after.await;
+    }
     let mut stream = stream.lock().unwrap();
     let since: usize = query.get("since").map_or(0, |since| {
         since.parse::<usize>().unwrap().saturating_sub(BASE)
@@ -99,6 +117,19 @@ async fn render(Path(id): Path<String>) -> Response {
     let headers = json!({ "content-type": "application/json" });
     axum::Json(json!({ "format": "json", "method": "POST", "headers": headers, "body": id }))
         .into_response()
+}
+
+/// A capture as the API records it: the relay dealt with `r1` only.
+async fn record(Path(id): Path<String>) -> Response {
+    let mut record =
+        json!({ "id": id, "endpointId": "ep", "method": "POST", "path": "/", "receivedAt": BASE });
+    if id == "r1" {
+        record["liveResponse"] = json!({
+            "status": 200, "headers": {}, "body": "", "bodyTruncated": false,
+            "bodyEncoding": "utf8", "ms": 3, "outcome": "answered",
+        });
+    }
+    axum::Json(record).into_response()
 }
 
 /// A stand-in for the edge: opens the live relay, and closes it when `close`
@@ -158,6 +189,7 @@ struct Tunnel {
     child: Child,
     lines: Lines<BufReader<ChildStdout>>,
     app: Arc<Mutex<App>>,
+    source: Arc<Mutex<Stream>>,
     gate: watch::Sender<bool>,
     relay: Option<oneshot::Sender<()>>,
     /// Ends once whk is done with the first stream connection.
@@ -208,6 +240,7 @@ impl Tunnel {
         }
         let (held, first) = oneshot::channel();
         source.first = Some(held);
+        let source = Arc::new(Mutex::new(source));
         let api = serve(
             Router::new()
                 .route("/api/stream/{slug}", get(stream))
@@ -221,7 +254,8 @@ impl Tunnel {
                     delete(|| async { std::future::pending::<StatusCode>().await }),
                 )
                 .route("/api/requests/{id}/render", post(render))
-                .with_state(Arc::new(Mutex::new(source))),
+                .route("/api/requests/{id}", get(record))
+                .with_state(source.clone()),
         )
         .await;
         // An ephemeral endpoint is made by the tunnel, not named to it.
@@ -256,6 +290,7 @@ impl Tunnel {
             child,
             lines,
             app,
+            source,
             gate,
             relay,
             first,
@@ -285,6 +320,30 @@ impl Tunnel {
             .expect("whk went quiet")
             .unwrap()?;
         Some(serde_json::from_str(&line).unwrap())
+    }
+
+    /// `--live` with webhooks the relay does not carry: `source`'s stream
+    /// starts once the relay is up, and the relay closes once it was read.
+    async fn start_uncarried(mut source: Stream, takes: fn(&str) -> Duration) -> Self {
+        let (up, after) = oneshot::channel();
+        source.live = true;
+        source.after = Some(after);
+        let mut tunnel = Self::start(source, &[], takes).await;
+        assert_eq!(tunnel.next().await.unwrap()["event"], "started");
+        assert_eq!(tunnel.next().await.unwrap()["event"], "live_connected");
+        up.send(()).unwrap();
+        tunnel.close_relay().await;
+        tunnel
+    }
+
+    /// Everything it prints until it ends, which it does with status 0.
+    async fn rest(&mut self) -> Vec<Value> {
+        let mut events = Vec::new();
+        while let Some(event) = self.next().await {
+            events.push(event);
+        }
+        assert!(self.child.wait().await.unwrap().success());
+        events
     }
 
     /// The deliveries it prints until it ends, which it does with status 0.
@@ -320,6 +379,13 @@ impl Tunnel {
 
 fn paths(range: std::ops::Range<usize>) -> Vec<String> {
     range.map(|i| format!("/{i}")).collect()
+}
+
+fn names(events: &[Value]) -> Vec<&str> {
+    events
+        .iter()
+        .map(|event| event["event"].as_str().unwrap())
+        .collect()
 }
 
 fn printed(deliveries: &[Value]) -> Vec<String> {
@@ -456,25 +522,92 @@ async fn a_closing_relay_leaves_nothing_behind() {
         tunnel.called(if args.is_empty() { 1 } else { 2 }).await;
         tunnel.close_relay().await;
         tunnel.release();
-        let mut events = Vec::new();
-        while let Some(event) = tunnel.next().await {
-            events.push(event);
-        }
-        assert!(tunnel.child.wait().await.unwrap().success());
-        let names: Vec<_> = events
-            .iter()
-            .map(|e| e["event"].as_str().unwrap())
-            .collect();
-        let mut expected = vec!["started", "live_connected", "forwarded", "forwarded"];
+        let events = tunnel.rest().await;
+        let names = names(&events);
+        let mut expected = vec![
+            "started",
+            "live_connected",
+            "notice",
+            "forwarded",
+            "forwarded",
+        ];
         if ends {
             expected.push("endpoint_deleted");
         }
         expected.push("live_stopped");
         assert_eq!(names, expected, "{args:?}");
+        let notice = events[2]["text"].as_str().unwrap();
+        assert!(notice.contains("Ctrl+C"), "{notice}");
         assert_eq!(events.last().unwrap()["reason"], CLOSED);
-        assert!(events[2..4].iter().all(|event| event["success"] == true));
+        assert!(events[3..5].iter().all(|event| event["success"] == true));
         assert_eq!(tunnel.app.lock().unwrap().paths.len(), 2);
     }
+}
+
+/// `--live`: webhooks the relay had not carried when it closed go to the app
+/// from the stream, except one the API says it dealt with.
+#[tokio::test]
+async fn a_closing_relay_hands_over_what_it_did_not_carry() {
+    let source = Stream {
+        count: 3,
+        ..Stream::default()
+    };
+    let mut tunnel = Tunnel::start_uncarried(source, |_| Duration::ZERO).await;
+    let events = tunnel.rest().await;
+    let expected = ["notice", "forwarded", "forwarded", "live_stopped"];
+    assert_eq!(names(&events), expected);
+    assert_eq!(printed(&events[1..3]), ["/0", "/2"]);
+    assert_eq!(tunnel.app.lock().unwrap().paths, ["/0", "/2"]);
+}
+
+/// `--live`: Ctrl+C after the relay closed names the webhooks it left, not
+/// only the one the app is working on.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_interrupt_names_what_a_closed_relay_left() {
+    let source = Stream {
+        count: 3,
+        ..Stream::default()
+    };
+    let mut tunnel = Tunnel::start_uncarried(source, |_| HANG).await;
+    tunnel.called(1).await;
+    tunnel.interrupt();
+    let deliveries = tunnel.deliveries().await;
+    assert_eq!(printed(&deliveries), ["/0", "/2"]);
+    assert!(deliveries.iter().all(|event| event["success"] == false));
+    let error = &deliveries[1]["error"];
+    assert_eq!(error, "tunnel stopped before this was sent to the app");
+}
+
+/// Ctrl+C works after the relay closed while the stream is connecting again
+/// to a server that does not answer. With nothing left, no notice says so.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_interrupt_does_not_wait_for_a_reconnect() {
+    let source = Stream {
+        live: true,
+        cuts: vec![30],
+        silent_from: Some(1),
+        ..Stream::default()
+    };
+    let mut tunnel = Tunnel::start(source, &[], |_| Duration::ZERO).await;
+    let until = Instant::now() + Duration::from_secs(20);
+    while tunnel.source.lock().unwrap().connections < 2 {
+        assert!(Instant::now() < until, "whk did not connect again");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    tunnel.relay.take().unwrap().send(()).unwrap();
+    loop {
+        let event = tunnel.next().await.unwrap();
+        assert_ne!(event["event"], "notice");
+        if event["event"] == "live_stopped" {
+            break;
+        }
+    }
+    let asked = Instant::now();
+    tunnel.interrupt();
+    assert!(tunnel.rest().await.is_empty());
+    assert!(asked.elapsed() < Duration::from_secs(5));
 }
 
 /// Ctrl+C with `--ephemeral` waits a few seconds for the endpoint's delete,
@@ -495,6 +628,7 @@ async fn an_interrupt_does_not_wait_long_for_the_delete() {
     assert!(asked.elapsed() < Duration::from_secs(20));
     assert!(tunnel.child.wait().await.unwrap().success());
     assert!(said.contains("Could not delete endpoint acme"), "{said}");
+    assert!(said.contains("whk delete acme --yes"), "{said}");
 }
 
 #[test]
