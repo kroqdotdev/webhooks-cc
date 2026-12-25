@@ -56,6 +56,7 @@ import {
   ModeTabs,
   NO_MEMORY,
   PRIVATE_INPUT,
+  ResultArea,
   ResultNextStep,
   Verdict,
   fieldNote,
@@ -615,53 +616,55 @@ export function TelegramWebhookChecker() {
         </AlertDialogContent>
       </AlertDialog>
 
-      {result && (
-        <div className={`${PRIVATE_INPUT} space-y-4 border-t border-border pt-5`}>
-          <Verdict explanation={result.explanation} />
-          {result.action === "check" && result.explanation.outcome === "ok" && (
-            <ResultNextStep
-              tool={SLUG}
-              title="See every update Telegram sends"
-              docs={{ href: "/docs/cli/tunnel", label: "Forward to localhost with whk tunnel" }}
-            >
-              Point the webhook at a webhooks.cc endpoint and each update is captured with its JSON
-              body and the X-Telegram-Bot-Api-Secret-Token header. Then run whk tunnel to pass them
-              on to your bot on localhost, no public server needed.
-            </ResultNextStep>
-          )}
-          {result.info && result.bot && (
-            <WebhookSheet
-              bot={result.bot}
-              info={result.info}
-              at={result.at}
-              token={result.token}
-              reveal={reveal}
-            />
-          )}
-          {result.answers.map((answer, index) => (
-            <CodeSample
-              key={answer.method}
-              label={`Telegram's answer to ${answer.method}`}
-              aside={`HTTP ${answer.status}`}
-              code={displayTelegramBody(answer.body, result.token, reveal) || "(no content)"}
-              testId={index === 0 ? "tool-answer" : undefined}
-            />
-          ))}
-          <div className="space-y-2">
-            <CodeSample
-              label="The same request with curl"
-              code={curlText(result, reveal)}
-              testId="tool-curl"
-            />
-            <Checkbox
-              checked={reveal}
-              onChange={setReveal}
-              label="Show the token in the command and answers"
-              note="Off, the command reads the token from $TELEGRAM_BOT_TOKEN (and a secret token from $TELEGRAM_SECRET_TOKEN), so it is safe to copy into notes or a chat."
-            />
-          </div>
-        </div>
-      )}
+      <ResultArea waiting={busy !== null}>
+        {result && (
+          <>
+            <Verdict explanation={result.explanation} />
+            {result.action === "check" && result.explanation.outcome === "ok" && (
+              <ResultNextStep
+                tool={SLUG}
+                title="See every update Telegram sends"
+                docs={{ href: "/docs/cli/tunnel", label: "Forward to localhost with whk tunnel" }}
+              >
+                Point the webhook at a webhooks.cc endpoint and each update is captured with its
+                JSON body and the X-Telegram-Bot-Api-Secret-Token header. Then run whk tunnel to
+                pass them on to your bot on localhost, no public server needed.
+              </ResultNextStep>
+            )}
+            {result.info && result.bot && (
+              <WebhookSheet
+                bot={result.bot}
+                info={result.info}
+                at={result.at}
+                token={result.token}
+                reveal={reveal}
+              />
+            )}
+            {result.answers.map((answer, index) => (
+              <CodeSample
+                key={answer.method}
+                label={`Telegram's answer to ${answer.method}`}
+                aside={`HTTP ${answer.status}`}
+                code={displayTelegramBody(answer.body, result.token, reveal) || "(no content)"}
+                testId={index === 0 ? "tool-answer" : undefined}
+              />
+            ))}
+            <div className="space-y-2">
+              <CodeSample
+                label="The same request with curl"
+                code={curlText(result, reveal)}
+                testId="tool-curl"
+              />
+              <Checkbox
+                checked={reveal}
+                onChange={setReveal}
+                label="Show the token in the command and answers"
+                note="Off, the command reads the token from $TELEGRAM_BOT_TOKEN (and a secret token from $TELEGRAM_SECRET_TOKEN), so it is safe to copy into notes or a chat."
+              />
+            </div>
+          </>
+        )}
+      </ResultArea>
     </Card>
   );
 }

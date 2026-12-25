@@ -38,6 +38,7 @@ import {
   ModeTabs,
   NO_MEMORY,
   PRIVATE_INPUT,
+  ResultArea,
   ResultNextStep,
   Verdict,
   fieldNote,
@@ -442,48 +443,50 @@ export function GoogleChatWebhookTester() {
       {waiting && <SendWait id="gchat-send-wait" wait={limit.wait} />}
       <SendWaitStatus waiting={limit.wait > 0} />
 
-      {result && (
-        <div className={`${PRIVATE_INPUT} space-y-4 border-t border-border pt-5`}>
-          <Verdict explanation={result.explanation} />
-          {result.explanation.outcome === "ok" && (
-            <ResultNextStep
-              tool={SLUG}
-              title="See what your app sends before it reaches Google Chat"
-              docs={{
-                href: "/docs/guides/test-webhooks-locally",
-                label: "How to test webhooks locally",
-              }}
-            >
-              While you build, point your app at a free webhooks.cc endpoint instead of this URL.
-              Each message it would post is kept with its headers and JSON body to inspect and
-              replay, and whk tunnel forwards the requests to a server on your machine.
-            </ResultNextStep>
-          )}
-          {result.status !== null && (
-            <CodeSample
-              label="Google's answer"
-              aside={`HTTP ${result.status}`}
-              code={result.body || "(no content)"}
-              testId="tool-answer"
-            />
-          )}
-          <CodeSample
-            label="The same request with curl"
-            aside={
-              <button
-                type="button"
-                onClick={() => setShowToken((shown) => !shown)}
-                aria-pressed={showToken}
-                className="cursor-pointer font-sans font-medium text-primary hover:underline"
+      <ResultArea waiting={busy}>
+        {result && (
+          <>
+            <Verdict explanation={result.explanation} />
+            {result.explanation.outcome === "ok" && (
+              <ResultNextStep
+                tool={SLUG}
+                title="See what your app sends before it reaches Google Chat"
+                docs={{
+                  href: "/docs/guides/test-webhooks-locally",
+                  label: "How to test webhooks locally",
+                }}
               >
-                {showToken ? "Hide token" : "Show token"}
-              </button>
-            }
-            code={googleChatCurl(result.webhook, result.payload, result.thread, showToken)}
-            testId="tool-curl"
-          />
-        </div>
-      )}
+                While you build, point your app at a free webhooks.cc endpoint instead of this URL.
+                Each message it would post is kept with its headers and JSON body to inspect and
+                replay, and whk tunnel forwards the requests to a server on your machine.
+              </ResultNextStep>
+            )}
+            {result.status !== null && (
+              <CodeSample
+                label="Google's answer"
+                aside={`HTTP ${result.status}`}
+                code={result.body || "(no content)"}
+                testId="tool-answer"
+              />
+            )}
+            <CodeSample
+              label="The same request with curl"
+              aside={
+                <button
+                  type="button"
+                  onClick={() => setShowToken((shown) => !shown)}
+                  aria-pressed={showToken}
+                  className="cursor-pointer font-sans font-medium text-primary hover:underline"
+                >
+                  {showToken ? "Hide token" : "Show token"}
+                </button>
+              }
+              code={googleChatCurl(result.webhook, result.payload, result.thread, showToken)}
+              testId="tool-curl"
+            />
+          </>
+        )}
+      </ResultArea>
     </Card>
   );
 }

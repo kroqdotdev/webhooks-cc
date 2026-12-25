@@ -58,6 +58,7 @@ import {
   ModeTabs,
   NO_MEMORY,
   PRIVATE_INPUT,
+  ResultArea,
   ResultNextStep,
   Verdict,
   fieldNote,
@@ -129,6 +130,8 @@ export function WebhookSender() {
 
   const [problems, setProblems] = useState<Partial<Record<string, string>>>({});
   const [busy, setBusy] = useState(false);
+  /** Past the checks and on its way; `busy` starts before them. */
+  const [sending, setSending] = useState(false);
   const [sent, setSent] = useState<Sent | null>(null);
   const [paused, notePaused] = useSenderPaused();
   const urlRef = useRef<HTMLInputElement>(null);
@@ -221,6 +224,7 @@ export function WebhookSender() {
         return;
       }
       setProblems({});
+      setSending(true);
       const curl = senderCurl(built.request);
       const outcome = await sendThroughServer(built.request);
       if (outcome.kind === "refused" && outcome.refusal.field) {
@@ -230,6 +234,7 @@ export function WebhookSender() {
       setSent({ outcome, curl });
       trackToolUsed(SLUG, "send", outcomeLabel(outcome));
     } finally {
+      setSending(false);
       setBusy(false);
     }
   }
@@ -570,7 +575,7 @@ export function WebhookSender() {
         )}
       </div>
 
-      {sent && <Outcome sent={sent} />}
+      <ResultArea waiting={sending}>{sent && <Outcome sent={sent} />}</ResultArea>
     </Card>
   );
 }
@@ -609,9 +614,5 @@ function Outcome({ sent }: { sent: Sent }) {
     );
   }
   const explanation = refusalExplanation(outcome);
-  return explanation ? (
-    <div className={cn(PRIVATE_INPUT, "border-t border-border pt-5")}>
-      <Verdict explanation={explanation} />
-    </div>
-  ) : null;
+  return explanation ? <Verdict explanation={explanation} /> : null;
 }

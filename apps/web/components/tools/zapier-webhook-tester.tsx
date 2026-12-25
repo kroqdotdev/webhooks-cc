@@ -25,7 +25,6 @@ import {
   type SenderRequest,
 } from "@/lib/tools/sender";
 import { buildZapierPayload, type ZapierPayloadMode } from "@/lib/tools/zapier";
-import { cn } from "@/lib/utils";
 import {
   PausedNotice,
   SenderNoAnswerResult,
@@ -41,6 +40,7 @@ import {
   ModeTabs,
   NO_MEMORY,
   PRIVATE_INPUT,
+  ResultArea,
   ResultNextStep,
   Verdict,
   fieldNote,
@@ -279,7 +279,7 @@ export function ZapierWebhookTester() {
         )}
       </div>
 
-      {sent && <Outcome sent={sent} />}
+      <ResultArea waiting={busy}>{sent && <Outcome sent={sent} />}</ResultArea>
     </Card>
   );
 }
@@ -319,9 +319,5 @@ function Outcome({ sent }: { sent: Sent }) {
     );
   }
   const explanation = refusalExplanation(outcome);
-  return explanation ? (
-    <div className={cn(PRIVATE_INPUT, "border-t border-border pt-5")}>
-      <Verdict explanation={explanation} />
-    </div>
-  ) : null;
+  return explanation ? <Verdict explanation={explanation} /> : null;
 }

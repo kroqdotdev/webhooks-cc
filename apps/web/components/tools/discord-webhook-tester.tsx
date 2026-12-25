@@ -36,6 +36,7 @@ import {
   ModeTabs,
   NO_MEMORY,
   PRIVATE_INPUT,
+  ResultArea,
   Verdict,
   fieldNote,
 } from "./tool-parts";
@@ -483,34 +484,40 @@ export function DiscordWebhookTester() {
       {limit.wait > 0 && <SendWait id="discord-send-wait" wait={limit.wait} />}
       <SendWaitStatus waiting={limit.wait > 0} />
 
-      {result && (
-        <div className={`${PRIVATE_INPUT} space-y-4 border-t border-border pt-5`}>
-          <Verdict explanation={result.explanation} />
-          {result.explanation.outcome === "ok" && (
-            <ChatConnectStep
-              tool={SLUG}
-              provider="discord"
-              url={result.connect.url}
-              note={result.connect.note}
-              docs={{
-                href: "/docs/notification-webhooks",
-                label: "How Discord notifications work",
-              }}
-            />
-          )}
-          {result.status !== null && (
-            <CodeSample
-              label="Discord's answer"
-              aside={`HTTP ${result.status}`}
-              code={result.body || "(no content)"}
-              testId="tool-answer"
-            />
-          )}
-          {result.curl && (
-            <CodeSample label="The same request with curl" code={result.curl} testId="tool-curl" />
-          )}
-        </div>
-      )}
+      <ResultArea waiting={busy !== null}>
+        {result && (
+          <>
+            <Verdict explanation={result.explanation} />
+            {result.explanation.outcome === "ok" && (
+              <ChatConnectStep
+                tool={SLUG}
+                provider="discord"
+                url={result.connect.url}
+                note={result.connect.note}
+                docs={{
+                  href: "/docs/notification-webhooks",
+                  label: "How Discord notifications work",
+                }}
+              />
+            )}
+            {result.status !== null && (
+              <CodeSample
+                label="Discord's answer"
+                aside={`HTTP ${result.status}`}
+                code={result.body || "(no content)"}
+                testId="tool-answer"
+              />
+            )}
+            {result.curl && (
+              <CodeSample
+                label="The same request with curl"
+                code={result.curl}
+                testId="tool-curl"
+              />
+            )}
+          </>
+        )}
+      </ResultArea>
     </Card>
   );
 }

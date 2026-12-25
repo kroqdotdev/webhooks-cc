@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import { CircleAlert, CircleCheck, CircleHelp, TriangleAlert } from "lucide-react";
 import { CopyButton } from "@/components/ui/copy-button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Label } from "@/components/ui/label";
 import { TabsList, TabsTab } from "@/components/ui/tabs";
 import type { AnswerExplanation } from "@/lib/tools/answer";
@@ -131,6 +132,54 @@ export function Verdict({ explanation }: { explanation: AnswerExplanation }) {
           </p>
         )}
       </div>
+    </div>
+  );
+}
+
+/** The least height held for an answer, in pixels: about what a short one fills on a phone. */
+const RESERVED_HEIGHT = 384;
+
+/**
+ * Where a tool shows its result. It opens the moment a request is sent and
+ * holds its place until the answer comes: the last result's height, or
+ * RESERVED_HEIGHT if that is more. An answer that opened or refilled the panel
+ * by itself, a second after the press, moved everything below it under the
+ * person's finger (on phones a layout shift above 0.5 for every send). The
+ * height is set before the browser paints, so nothing moves in between. The
+ * pressed button already says that the request is on its way, so the
+ * placeholder is hidden from screen readers.
+ */
+export function ResultArea({ waiting, children }: { waiting: boolean; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const lastHeight = useRef(0);
+
+  // After every render, because a result can change size (a revealed token).
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    if (waiting) {
+      element.style.minHeight = `${Math.max(lastHeight.current, RESERVED_HEIGHT)}px`;
+    } else {
+      element.style.minHeight = "";
+      lastHeight.current = element.offsetHeight;
+    }
+  });
+
+  if (!waiting && !children) return null;
+  return (
+    <div
+      ref={ref}
+      data-testid="tool-result"
+      className={cn(PRIVATE_INPUT, "space-y-4 border-t border-border pt-5")}
+    >
+      {waiting ? (
+        <div aria-hidden className="space-y-4">
+          <Skeleton className="h-24 rounded-lg motion-reduce:animate-none" />
+          <Skeleton className="h-40 rounded-lg motion-reduce:animate-none" />
+        </div>
+      ) : (
+        children
+      )}
     </div>
   );
 }

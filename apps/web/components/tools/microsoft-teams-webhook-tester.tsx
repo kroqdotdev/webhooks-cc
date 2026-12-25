@@ -34,6 +34,7 @@ import {
   ModeTabs,
   NO_MEMORY,
   PRIVATE_INPUT,
+  ResultArea,
   ResultNextStep,
   Verdict,
   fieldNote,
@@ -355,49 +356,52 @@ export function MicrosoftTeamsWebhookTester() {
       {waiting && <SendWait id="teams-send-wait" wait={limit.wait} />}
       <SendWaitStatus waiting={limit.wait > 0} />
 
-      {result && (
-        <div className={`${PRIVATE_INPUT} space-y-4 border-t border-border pt-5`}>
-          <Verdict explanation={result.explanation} />
-          {result.explanation.outcome === "ok" && (
-            <ResultNextStep
-              tool={SLUG}
-              title="See what your app sends before it reaches Teams"
-              docs={{ href: "/docs/cli/tunnel", label: "Forward requests with whk tunnel" }}
-            >
-              Point your app or a service at a webhooks.cc endpoint instead of the workflow, and
-              every request is kept with its headers and JSON body: check the card before Teams
-              renders it, replay it, or forward it to your machine with whk tunnel while you build.
-            </ResultNextStep>
-          )}
-          {result.status !== null && (
-            <CodeSample
-              label="The workflow's answer"
-              aside={`HTTP ${result.status}`}
-              code={formatAnswerBody(result.body) || "(no content)"}
-              testId="tool-answer"
-            />
-          )}
-          <div className="space-y-2">
-            <CodeSample
-              label="The same request with curl"
-              code={teamsCurl(revealed ? result.url : maskTeamsUrl(result.url), result.payload)}
-              testId="tool-curl"
-            />
-            <p className="text-sm text-muted-foreground">
-              {revealed
-                ? "The command shows the URL's signature: anyone with it can run the workflow. "
-                : "The URL's signature is hidden, so this copy will not run as is. "}
-              <button
-                type="button"
-                className="font-bold text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                onClick={() => setRevealed((shown) => !shown)}
+      <ResultArea waiting={busy}>
+        {result && (
+          <>
+            <Verdict explanation={result.explanation} />
+            {result.explanation.outcome === "ok" && (
+              <ResultNextStep
+                tool={SLUG}
+                title="See what your app sends before it reaches Teams"
+                docs={{ href: "/docs/cli/tunnel", label: "Forward requests with whk tunnel" }}
               >
-                {revealed ? "Hide it" : "Show the signature"}
-              </button>
-            </p>
-          </div>
-        </div>
-      )}
+                Point your app or a service at a webhooks.cc endpoint instead of the workflow, and
+                every request is kept with its headers and JSON body: check the card before Teams
+                renders it, replay it, or forward it to your machine with whk tunnel while you
+                build.
+              </ResultNextStep>
+            )}
+            {result.status !== null && (
+              <CodeSample
+                label="The workflow's answer"
+                aside={`HTTP ${result.status}`}
+                code={formatAnswerBody(result.body) || "(no content)"}
+                testId="tool-answer"
+              />
+            )}
+            <div className="space-y-2">
+              <CodeSample
+                label="The same request with curl"
+                code={teamsCurl(revealed ? result.url : maskTeamsUrl(result.url), result.payload)}
+                testId="tool-curl"
+              />
+              <p className="text-sm text-muted-foreground">
+                {revealed
+                  ? "The command shows the URL's signature: anyone with it can run the workflow. "
+                  : "The URL's signature is hidden, so this copy will not run as is. "}
+                <button
+                  type="button"
+                  className="font-bold text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  onClick={() => setRevealed((shown) => !shown)}
+                >
+                  {revealed ? "Hide it" : "Show the signature"}
+                </button>
+              </p>
+            </div>
+          </>
+        )}
+      </ResultArea>
     </Card>
   );
 }

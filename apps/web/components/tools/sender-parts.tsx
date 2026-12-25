@@ -11,8 +11,7 @@ import {
   type SenderRefusal,
   type SenderRequest,
 } from "@/lib/tools/sender";
-import { cn } from "@/lib/utils";
-import { CodeSample, PRIVATE_INPUT, Verdict } from "./tool-parts";
+import { CodeSample, Verdict } from "./tool-parts";
 
 /**
  * The parts the two server-backed tools share (lib/tools/sender.ts): the
@@ -161,7 +160,7 @@ export function SenderResult({ answer, explanation, curl, next, bodyLabel }: Sen
     ? answer.headers.map(([name, value]) => `${name}: ${value}`).join("\n")
     : null;
   return (
-    <div className={cn(PRIVATE_INPUT, "space-y-4 border-t border-border pt-5")}>
+    <>
       <Verdict explanation={explanation} />
       {next}
       <dl className="flex flex-wrap gap-x-8 gap-y-2 text-sm">
@@ -199,7 +198,7 @@ export function SenderResult({ answer, explanation, curl, next, bodyLabel }: Sen
         </p>
       )}
       <CodeSample label="The same request with curl" code={curl} testId="tool-curl" />
-    </div>
+    </>
   );
 }
 
@@ -214,11 +213,11 @@ export function SenderNoAnswerResult({
   curl: string;
 }) {
   return (
-    <div className={cn(PRIVATE_INPUT, "space-y-4 border-t border-border pt-5")}>
+    <>
       <Verdict explanation={explanation} />
       <DroppedNote dropped={dropped} />
       <CodeSample label="The same request with curl" code={curl} testId="tool-curl" />
-    </div>
+    </>
   );
 }
 
