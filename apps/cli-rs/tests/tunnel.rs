@@ -189,6 +189,8 @@ struct Tunnel {
     child: Child,
     lines: Lines<BufReader<ChildStdout>>,
     app: Arc<Mutex<App>>,
+    /// Only the interrupt tests look at it, and they are Unix's.
+    #[cfg_attr(not(unix), allow(dead_code))]
     source: Arc<Mutex<Stream>>,
     gate: watch::Sender<bool>,
     relay: Option<oneshot::Sender<()>>,
@@ -577,6 +579,27 @@ async fn an_interrupt_names_what_a_closed_relay_left() {
     assert!(deliveries.iter().all(|event| event["success"] == false));
     let error = &deliveries[1]["error"];
     assert_eq!(error, "tunnel stopped before this was sent to the app");
+}
+
+/// `--live`: Ctrl+C after the relay closed also names what the stream had
+/// brought and nothing had read yet.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_interrupt_names_what_was_not_read_yet() {
+    let source = Stream {
+        count: 5,
+        emails: true,
+        live: true,
+        holds: Some("/"),
+        ..Stream::default()
+    };
+    let mut tunnel = Tunnel::start(source, &[], |_| Duration::ZERO).await;
+    tunnel.called(1).await;
+    tunnel.close_relay().await;
+    tunnel.interrupt();
+    let deliveries = tunnel.deliveries().await;
+    assert_eq!(printed(&deliveries), paths(0..5));
+    assert!(deliveries.iter().all(|event| event["success"] == false));
 }
 
 /// Ctrl+C works after the relay closed while the stream is connecting again

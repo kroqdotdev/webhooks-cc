@@ -391,7 +391,24 @@ pub async fn run(
         waiting.extend(checking.await);
     }
     if live && live_task.is_none() {
+        // The relay is over and the stream closed, so what the stream had
+        // brought and nothing had read yet will not come again. An email that
+        // would only have been listed is not named.
+        while let Ok(event) = rx.try_recv() {
+            let SseEvent::Request(req) = event else {
+                continue;
+            };
+            if !req.is_email() {
+                waiting.extend(lock(&relay).admit(req.request, Instant::now()));
+            } else if email_format.is_some() {
+                waiting.push_back(req.request);
+            }
+        }
         waiting.extend(lock(&relay).take_left());
+    }
+    let dropped = lock(&relay).take_dropped();
+    if dropped > 0 {
+        show_live_update(Update::Notice(dropped_note(dropped)), json);
     }
     for req in waiting {
         show_delivery(
