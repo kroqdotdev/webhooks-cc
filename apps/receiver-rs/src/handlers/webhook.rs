@@ -1932,7 +1932,7 @@ mod tests {
         let state = crate::mail::handlers::tests::test_state(false);
         let routes = axum::routing::any(handle_webhook_no_path);
         let app = capture_routes(routes.clone(), routes).with_state(state);
-        for (query, ends) in [(10, false), (9_000, true)] {
+        for (query, ends) in [(30_000, false), (33_000, true)] {
             let uri = format!("/w/not.a.slug?{}", "q".repeat(query));
             let request = axum::http::Request::get(uri).body(axum::body::Body::empty());
             let answer = app.clone().oneshot(request.unwrap()).await.unwrap();

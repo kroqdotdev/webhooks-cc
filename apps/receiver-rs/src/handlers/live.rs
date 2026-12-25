@@ -497,8 +497,8 @@ impl LiveRelay {
             (response, Ok(record), Reach::NotTried)
         };
         // No waiting: a sender over either cap is asked to retry, and its
-        // capture is already stored. The permits ride with the answer's
-        // body, so a slow sender keeps its slot until the answer is out.
+        // capture is already stored. The recorder keeps the permits until the
+        // answer has been written, so a slow sender keeps its slot until then.
         let Some(account_permit) = self
             .limiter
             .acquire(request.limit_key, Duration::ZERO)
@@ -637,7 +637,7 @@ impl LiveRelay {
             complete: bodiless,
             too_large: false,
             tx: Some(tx),
-            _permits: (account_permit, total_permit),
+            permits: Some((account_permit, total_permit)),
         };
         let body = Body::from_stream(answer_stream(answer, recorder));
         match builder.body(body) {
@@ -674,7 +674,7 @@ struct Recorder {
     /// Broken off at [`MAX_ANSWER_BYTES`].
     too_large: bool,
     tx: Option<oneshot::Sender<LiveRecord>>,
-    _permits: (CapturePermit, Option<OwnedSemaphorePermit>),
+    permits: Option<(CapturePermit, Option<OwnedSemaphorePermit>)>,
 }
 
 impl Recorder {
@@ -687,6 +687,9 @@ impl Recorder {
 
 impl Drop for Recorder {
     fn drop(&mut self) {
+        // hyper may still hold some hundred KB of the answer. Once the sender
+        // has hung up, there is none, and this gives them back at once.
+        crate::serve::until_written(self.permits.take());
         let Some(tx) = self.tx.take() else {
             return;
         };
@@ -1808,6 +1811,46 @@ mod tests {
         release_tx.send(true).unwrap();
         assert_eq!(first.await.unwrap().outcome, "answered");
         assert_eq!(held.await.unwrap().outcome, "answered");
+    }
+
+    #[tokio::test]
+    async fn an_answer_keeps_its_slot_until_the_sender_has_taken_it() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        const SIZE: usize = 200 * 1024;
+        let answered = axum::http::Response::builder().header(LIVE_HEADER, "answered");
+        let answer = answered.body(Bytes::from(vec![b'a'; SIZE])).unwrap();
+        let base = fake_edge(move |_req: Request| answer.clone().map(Body::from)).await;
+        let relay = Arc::new(relay_to(base, 1));
+        let (tx, mut rows) = tokio::sync::mpsc::unbounded_channel();
+        let front = Router::new().fallback(any(move || {
+            let (relay, tx) = (relay.clone(), tx.clone());
+            async move {
+                let headers = HeaderMap::new();
+                let request = live_request(&headers, &Method::GET);
+                let (response, recorded) = relay.relay(request).await;
+                let _ = tx.send(recorded);
+                response
+            }
+        }));
+        let listener = crate::serve::listen("127.0.0.1:0".parse().unwrap()).unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(crate::serve::serve(listener, front, std::future::pending()));
+
+        // It does not read, and its kernel takes little by itself.
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        socket.set_recv_buffer_size(16 * 1024).unwrap();
+        let mut slow = socket.connect(addr).await.unwrap();
+        slow.write_all(b"GET / HTTP/1.1\r\nhost: a\r\n\r\n")
+            .await
+            .unwrap();
+        // The app's answer has arrived in full, so all of it is with us.
+        let row = rows.recv().await.unwrap().await.unwrap();
+        assert_eq!((row.outcome, row.status), ("answered", 200));
+        let other = || reqwest::get(format!("http://{addr}/"));
+        assert_eq!(other().await.unwrap().status(), 503);
+        slow.read_exact(&mut vec![0; SIZE]).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(other().await.unwrap().status(), 200);
     }
 
     #[tokio::test]

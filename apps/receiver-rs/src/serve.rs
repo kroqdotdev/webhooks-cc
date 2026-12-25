@@ -30,7 +30,7 @@
 use std::cell::Cell;
 use std::future::poll_fn;
 use std::io;
-use std::net::Shutdown;
+use std::net::{Shutdown, SocketAddr};
 use std::os::fd::AsRawFd;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -46,9 +46,9 @@ use hyper_util::server::graceful::GracefulShutdown;
 use hyper_util::service::TowerToHyperService;
 use socket2::SockRef;
 use tokio::io::{AsyncRead, AsyncWrite, Interest, ReadBuf};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::{TcpListener, TcpSocket, TcpStream};
 use tokio::sync::{Semaphore, SemaphorePermit};
-use tokio::time::{Sleep, sleep};
+use tokio::time::{Instant, Sleep, sleep};
 
 use crate::metrics;
 
@@ -69,11 +69,20 @@ const READ_AT_ONCE: usize = 16 * 1024 - 1;
 /// on the same host, so a small one does not slow an answer down.
 const SEND_BUFFER: usize = 16 * 1024;
 
+/// How many new connections may wait to be accepted (the kernel allows this many
+/// by default). tokio asks for 128, which a burst fills while the receiver is
+/// busy for a moment: the proxy then cannot connect, and has already used up the
+/// body it would have to send again.
+const BACKLOG: u32 = 4096;
+
 /// A sender that does not take [`PACE_BYTES`] more of its answer within this
 /// time loses the connection, so that what the answer holds comes back. That is
 /// 2 KB a second.
 const PACE_TIME: Duration = Duration::from_millis(if cfg!(test) { 1_000 } else { 30_000 });
 const PACE_BYTES: usize = 64 * 1024;
+/// The time is counted in this many parts, one after the other, so that senders
+/// do not lose it while the receiver itself stands still.
+const PACE_PARTS: u32 = 10;
 
 /// What a connection's handler has said about the request it is handling. The
 /// handler runs in its connection's task.
@@ -149,9 +158,9 @@ struct Counted {
     stream: Arc<TcpStream>,
     read: Arc<AtomicUsize>,
     last: usize,
-    /// While the sender is slow to take its answer: its time, and what it has
-    /// taken since that began.
-    slow: Option<(Pin<Box<Sleep>>, usize)>,
+    /// While the sender is slow to take its answer: the part of its time that is
+    /// running, how many are over, and what it has taken since the first began.
+    slow: Option<(Pin<Box<Sleep>>, u32, usize)>,
 }
 
 impl AsyncRead for Counted {
@@ -194,16 +203,22 @@ impl AsyncWrite for Counted {
         self.read.store(self.last, Ordering::Relaxed);
         loop {
             let Poll::Ready(writable) = self.stream.poll_write_ready(cx) else {
-                let start = || (Box::pin(sleep(PACE_TIME)), 0);
-                let (time, _) = self.slow.get_or_insert_with(start);
+                let part = PACE_TIME / PACE_PARTS;
+                let start = || (Box::pin(sleep(part)), 0, 0);
+                let (time, over, _) = self.slow.get_or_insert_with(start);
                 ready!(time.as_mut().poll(cx));
-                return Poll::Ready(Err(io::ErrorKind::TimedOut.into()));
+                *over += 1;
+                if *over == PACE_PARTS {
+                    return Poll::Ready(Err(io::ErrorKind::TimedOut.into()));
+                }
+                time.as_mut().reset(Instant::now() + part);
+                continue;
             };
             writable?;
             match self.stream.try_write_vectored(bufs) {
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
                 written => {
-                    if let (Ok(bytes), Some((_, taken))) = (&written, &mut self.slow) {
+                    if let (Ok(bytes), Some((_, _, taken))) = (&written, &mut self.slow) {
                         *taken += bytes;
                         if *taken >= PACE_BYTES {
                             self.slow = None;
@@ -299,6 +314,14 @@ impl Share<'_> {
         }
         true
     }
+}
+
+/// As `TcpListener::bind`, with a queue of [`BACKLOG`] connections.
+pub fn listen(addr: SocketAddr) -> io::Result<TcpListener> {
+    let socket = TcpSocket::new_v4()?;
+    socket.set_reuseaddr(true)?;
+    socket.bind(addr)?;
+    socket.listen(BACKLOG)
 }
 
 /// Serves `app` until `shutdown` resolves, then stops accepting and waits for
@@ -544,6 +567,55 @@ mod tests {
             _ = tokio::time::timeout(3 * PACE_TIME, reads(drip, 1024)) => {}
         }
         assert_eq!(Arc::strong_count(&held), none + 1);
+    }
+
+    #[tokio::test]
+    async fn many_connections_can_wait_to_be_accepted() {
+        let listener = listen("127.0.0.1:0".parse().unwrap()).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let mut waiting = Vec::new();
+        for _ in 0..500 {
+            let connect = tokio::time::timeout(ARRIVES * 20, TcpStream::connect(addr));
+            waiting.push(connect.await.expect("the queue is full").unwrap());
+        }
+    }
+
+    /// Writes to a sender that does not read, for a moment, and is not cut off.
+    async fn fill(far: &mut Counted) {
+        let bytes = vec![0; 32 * MIB];
+        let write = tokio::time::timeout(ARRIVES, far.write_all(&bytes)).await;
+        assert!(write.is_err(), "{write:?}");
+    }
+
+    #[tokio::test]
+    async fn a_new_answer_has_all_its_time() {
+        let (_near, mut far, _sender) = pair().await;
+        fill(&mut far).await;
+        assert!(far.slow.is_some());
+        far.flush().await.unwrap();
+        assert!(far.slow.is_none());
+    }
+
+    #[tokio::test]
+    async fn time_in_which_the_receiver_stands_still_does_not_count() {
+        let (_near, mut far, _sender) = pair().await;
+        fill(&mut far).await;
+        std::thread::sleep(PACE_TIME);
+        fill(&mut far).await;
+    }
+
+    #[tokio::test]
+    async fn an_answer_is_written_whole_before_its_connection_ends() {
+        let app = Router::new().route(
+            "/",
+            post(|_: Bytes| async { ([("connection", "close")], "a".repeat(MIB)) }),
+        );
+        let server = Server::of(app, Arc::default()).await;
+        let mut slow = server.send(WHOLE).await;
+        tokio::time::sleep(ARRIVES).await;
+        let mut answer = Vec::new();
+        slow.read_to_end(&mut answer).await.unwrap();
+        assert!(answer.len() > MIB, "{}", answer.len());
     }
 
     #[tokio::test]

@@ -31,9 +31,13 @@ const CONNECTION: usize = 24 * 1024;
 /// An answer over this needs a place while it is written. The kernel takes a
 /// smaller one off our hands at once.
 const LARGE: usize = 16 * 1024;
-/// A connection ends after a request or an answer with more headers than this:
-/// its buffers have grown to hold them, and stay that size.
-const LARGE_HEAD: usize = 8 * 1024;
+/// A request with more headers than this makes its connection's buffer grow.
+const GROWS: usize = 8 * 1024;
+/// A connection ends after a request or an answer with more headers than this,
+/// since its buffers stay as large as they have grown. Ordinary headers, large
+/// tokens and cookies included, stay below it: a new connection for each request
+/// is slower.
+const LARGE_HEAD: usize = 32 * 1024;
 /// What a header of an answer takes in memory beyond its bytes.
 pub const HEADER: usize = 256;
 
@@ -147,7 +151,7 @@ impl HeldAnswers {
         let mut waited = None;
         if !delay.is_zero() {
             // A buffer grows by doubling.
-            let grown = 2 * request_head.saturating_sub(LARGE_HEAD);
+            let grown = 2 * request_head.saturating_sub(GROWS);
             waited = (self.delayed).place(&account, bytes + CONNECTION + grown);
             if waited.is_some() {
                 crate::serve::for_the_sender(tokio::time::sleep(delay)).await;
@@ -262,14 +266,19 @@ mod tests {
             (delayed.taken().total, large.taken().total)
         }
 
-        async fn until_empty(&self) {
-            for _ in 0..100 {
-                if self.taken() == (0, 0) {
+        /// Waits until what is [`taken`](Self::taken) is as it should be.
+        async fn until(&self, fits: impl Fn((usize, usize)) -> bool) {
+            for _ in 0..500 {
+                if fits(self.taken()) {
                     return;
                 }
                 tokio::time::sleep(ARRIVES / 5).await;
             }
-            panic!("{:?} was not given back", self.taken());
+            panic!("{:?} is taken", self.taken());
+        }
+
+        async fn until_empty(&self) {
+            self.until(|taken| taken == (0, 0)).await;
         }
     }
 
@@ -298,14 +307,15 @@ mod tests {
 
     #[tokio::test]
     async fn a_delayed_answer_waits_and_nothing_of_its_request_does() {
-        let delay = 4 * ARRIVES;
-        let server = Server::start(5, delay, 0).await;
+        let delay = 10 * ARRIVES;
+        let server = Server::start(5, delay, GROWS + 1_000).await;
         let start = Instant::now();
         let mut sender = server.ask().await;
-        tokio::time::sleep(ARRIVES).await;
+        let headers = "location: /next\r\ncontent-type: text/plain\r\n".len() + 2 * HEADER;
+        let bytes = headers + 5 + CONNECTION + 2_000;
+        server.until(|taken| taken == (bytes, 0)).await;
         // The route keeps one, for the next request.
         assert_eq!(Arc::strong_count(&server.request), 2);
-        assert!(server.taken().0 > CONNECTION);
         let (head, size) = read(&mut sender).await;
         assert!(start.elapsed() >= delay);
         assert_eq!((head.contains("location: /next"), size), (true, 5));
@@ -317,8 +327,7 @@ mod tests {
     async fn a_delay_ends_with_its_sender() {
         let server = Server::start(5, 1000 * ARRIVES, 0).await;
         let sender = server.ask().await;
-        tokio::time::sleep(ARRIVES).await;
-        assert!(server.taken().0 > 0);
+        server.until(|(delayed, _)| delayed > 0).await;
         drop(sender);
         server.until_empty().await;
     }
@@ -328,10 +337,10 @@ mod tests {
         for delay in [Duration::ZERO, ARRIVES] {
             let server = Server::start(MIB, delay, 0).await;
             let mut sender = server.ask().await;
-            tokio::time::sleep(delay + ARRIVES).await;
-            // Its place among the delayed ones is free again.
-            let (delayed, large) = server.taken();
-            assert_eq!((delayed, large > MIB), (0, true));
+            // Its place among the delayed ones is free by then.
+            server
+                .until(|(delayed, large)| delayed == 0 && large > MIB)
+                .await;
             assert_eq!(read(&mut sender).await.1, MIB);
             server.until_empty().await;
         }
@@ -354,10 +363,18 @@ mod tests {
 
     #[tokio::test]
     async fn a_large_head_ends_its_connection() {
-        for (request_head, ends) in [(LARGE_HEAD, false), (LARGE_HEAD + 1, true)] {
-            let server = Server::start(5, Duration::ZERO, request_head).await;
-            let (head, _) = read(&mut server.ask().await).await;
-            assert_eq!(head.contains("connection: close"), ends);
+        const LARGER: usize = LARGE_HEAD + 1;
+        let held = HeldAnswers::new();
+        for (of_request, of_answer, ends) in [
+            (LARGE_HEAD, LARGE_HEAD, false),
+            (LARGER, 0, true),
+            (0, LARGER, true),
+        ] {
+            let mut answer = Response::new(Body::empty());
+            let value = "a".repeat(of_answer.saturating_sub("a: \r\n".len()));
+            (answer.headers_mut()).insert("a", HeaderValue::try_from(value).unwrap());
+            let answer = held.send(of_request, Box::pin(async { answer })).await;
+            assert_eq!(answer.headers().contains_key(header::CONNECTION), ends);
         }
     }
 

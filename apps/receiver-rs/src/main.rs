@@ -199,10 +199,8 @@ async fn run() {
         .with_state(state);
 
     // Start server
-    let addr = format!("0.0.0.0:{}", config.port);
-    let listener = TcpListener::bind(&addr)
-        .await
-        .expect("failed to bind address");
+    let addr = ([0, 0, 0, 0], config.port).into();
+    let listener = serve::listen(addr).expect("failed to bind address");
 
     tracing::info!(port = config.port, "webhook receiver starting");
 

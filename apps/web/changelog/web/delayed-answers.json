@@ -1,5 +1,5 @@
 {
-  "title": "Clearer limits for delayed and large answers",
+  "title": "New limits for delayed and large answers",
   "items": [
     "Each account can have up to about 1,800 small delayed answers waiting at once, fewer when the service is busy. Past that, an answer goes out right away without its delay, and the request is still captured.",
     "Large answers have lower limits, and answers over 16 KB count toward a limit until the sender has read them. Past that, the sender gets the status code and headers but no body.",
