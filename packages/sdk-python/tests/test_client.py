@@ -2881,3 +2881,14 @@ def test_paypal_templates_need_no_secret() -> None:
     assert base64.urlsafe_b64decode(signature + "=" * (-len(signature) % 4)).startswith(
         b"mock-paypal-signature:"
     )
+
+
+@pytest.mark.parametrize(
+    "bad", ["whcc_sec\nret", "whcc_sec\r\nret", "whcc_sec\0ret", "whcc_sec€ret"]
+)
+def test_a_key_that_no_header_can_carry_is_refused_without_quoting_it(bad: str) -> None:
+    with pytest.raises(ValueError, match="such as a line break") as caught:
+        WebhooksCC(bad)
+    assert not re.search(r"whcc_|sec|ret$", str(caught.value))
+    # Whitespace around one was never a problem.
+    WebhooksCC(" whcc_secret\r\n").close()

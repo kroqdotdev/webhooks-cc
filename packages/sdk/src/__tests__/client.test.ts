@@ -97,6 +97,38 @@ describe("WebhooksCC", () => {
     vi.restoreAllMocks();
   });
 
+  describe("credentials", () => {
+    it("refuses a key or token that no header can carry, without quoting it", async () => {
+      const real = globalThis.fetch;
+      // As fetch does it: Headers refuses such a value in an error that quotes it.
+      globalThis.fetch = vi.fn(async (_url, init) => {
+        new Headers(init?.headers);
+        return new Response("{}", { headers: { "content-type": "application/json" } });
+      });
+      try {
+        for (const bad of ["whcc_sec\nret", "whcc_sec\r\nret", "whcc_sec\0ret", "whcc_sec€ret"]) {
+          for (const use of [
+            async () => new WebhooksCC({ apiKey: bad }),
+            () => new WebhooksCC({ getAccessToken: async () => bad }).usage(),
+          ]) {
+            const error: Error = await use().then(
+              () => expect.unreachable(),
+              (caught) => caught
+            );
+            expect(error.message).toMatch(/such as a line break/);
+            expect(error.message).not.toMatch(/whcc_|sec|ret$/);
+          }
+        }
+        expect(globalThis.fetch).not.toHaveBeenCalled();
+        // Whitespace around one was never a problem.
+        await new WebhooksCC({ apiKey: " whcc_secret\n" }).usage();
+        await new WebhooksCC({ getAccessToken: async () => "whcc_secret\r\n" }).usage();
+      } finally {
+        globalThis.fetch = real;
+      }
+    });
+  });
+
   describe("endpoints.create", () => {
     it("sends POST /api/endpoints with auth header", async () => {
       const endpoint = {

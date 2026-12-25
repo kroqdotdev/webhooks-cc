@@ -1370,6 +1370,12 @@ export class WebhooksCC {
             "hours, and WebhooksCC.connect() asks a person to connect this agent to their account."
         );
       }
+      if (!fitsInHeader(options.apiKey)) {
+        throw new Error(
+          "The API key has a character in it that cannot be sent, such as a line break. " +
+            "This usually happens when copying and pasting. Copy the key again from https://webhooks.cc/account/api-keys."
+        );
+      }
     }
     this.apiKey = options.apiKey;
     this.getAccessToken = options.getAccessToken;
@@ -1505,7 +1511,13 @@ export class WebhooksCC {
   private async bearer(forceRefresh = false): Promise<string> {
     if (!this.getAccessToken) return this.apiKey as string;
     try {
-      return await this.getAccessToken({ forceRefresh });
+      const token = await this.getAccessToken({ forceRefresh });
+      if (!fitsInHeader(token)) {
+        throw new Error(
+          "the token from getAccessToken has a character in it that cannot be sent, such as a line break."
+        );
+      }
+      return token;
     } catch (error) {
       if (error instanceof WebhooksCCError) throw error;
       throw new UnauthorizedError(
@@ -5487,6 +5499,15 @@ function withinDeadline<T>(
     );
   });
   return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * Whether a credential can be sent as a header. fetch refuses one that cannot
+ * with an error that quotes it, so that error must never be made. Whitespace
+ * around it is fine: fetch leaves it out.
+ */
+function fitsInHeader(credential: unknown): boolean {
+  return !/[^\x20-\x7e]/.test(String(credential).trim());
 }
 
 /** What ends a search's or a wait's call whose time has run out, and why its attempt before failed. */
