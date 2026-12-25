@@ -12,6 +12,7 @@ mod expiring;
 mod ingest;
 mod limits;
 mod observability;
+mod posthog;
 mod reply;
 mod retry_store;
 mod sender_setup;
@@ -94,18 +95,19 @@ struct Server {
 }
 
 fn main() {
-    // StatOSS first, before the runtime starts its threads, so they and the
-    // panic hook see the client. Dropping the guard at the end sends what is
+    // Error reporting first, before the runtime starts its threads, so they and the
+    // panic hook see the clients. Dropping the guards at the end sends what is
     // queued.
     let _statoss = observability::init();
+    let _posthog = observability::init_posthog();
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .expect("failed to start the Tokio runtime")
-        .block_on(run(_statoss.is_enabled()));
+        .block_on(run(_statoss.is_enabled(), _posthog.is_enabled()));
 }
 
-async fn run(statoss: bool) {
+async fn run(statoss: bool, posthog: bool) {
     use tracing_subscriber::layer::SubscriberExt;
     use tracing_subscriber::util::SubscriberInitExt;
 
@@ -116,8 +118,9 @@ async fn run(statoss: bool) {
         )
         .with(tracing_subscriber::fmt::layer().with_target(false))
         .with(statoss.then(observability::layer))
+        .with(posthog::layer())
         .init();
-    if statoss {
+    if statoss || posthog {
         observability::spawn_held_back_reporter();
     }
 

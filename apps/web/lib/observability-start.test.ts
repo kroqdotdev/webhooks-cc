@@ -5,6 +5,11 @@ const sdk = vi.hoisted(() => ({
   logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn() },
 }));
 vi.mock("@statoss/sdk", () => sdk);
+const posthog = vi.hoisted(() => ({
+  startPostHogErrors: vi.fn(() => false),
+  capturePostHogLog: vi.fn(),
+}));
+vi.mock("./observability-posthog", () => posthog);
 
 import { APP_VERSION } from "./changelog";
 import { redactEmails, redactEvent, redactText } from "./observability-redact";
@@ -29,7 +34,22 @@ afterEach(() => {
 });
 
 describe("startObservability", () => {
-  it("does nothing without a DSN", () => {
+  it("starts PostHog alone and sends it the same redacted lines", () => {
+    vi.stubEnv("STATOSS_DSN", "");
+    vi.stubEnv("GIT_SHA", "0123456789abcdef0123");
+    posthog.startPostHogErrors.mockReturnValueOnce(true);
+    expect(startObservability()).toBe(true);
+    expect(posthog.startPostHogErrors).toHaveBeenCalledWith({
+      environment: "test",
+      release: `webhooks-web@${APP_VERSION}+0123456789ab`,
+    });
+    expect(sdk.init).not.toHaveBeenCalled();
+    console.warn("no answer for a@b.example");
+    console.info('[audit] {"action":"team.invite"}');
+    expect(posthog.capturePostHogLog.mock.calls).toEqual([["warn", "no answer for [email]"]]);
+  });
+
+  it("does nothing without a DSN or a PostHog key", () => {
     vi.stubEnv("STATOSS_DSN", "");
     expect(startObservability()).toBe(false);
     expect(sdk.init).not.toHaveBeenCalled();
@@ -73,7 +93,7 @@ describe("startObservability", () => {
     expect(sdk.logger.warn).toHaveBeenCalledTimes(600);
     vi.setSystemTime(60_000);
     console.warn("slow");
-    expect(sdk.logger.warn).toHaveBeenCalledWith("5 log lines were kept from StatOSS last minute");
+    expect(sdk.logger.warn).toHaveBeenCalledWith("5 log lines were not sent last minute");
     expect(sdk.logger.warn).toHaveBeenLastCalledWith("slow");
   });
 

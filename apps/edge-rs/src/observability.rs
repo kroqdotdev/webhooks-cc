@@ -1,4 +1,5 @@
-//! Errors and log lines to StatOSS.
+//! Errors and log lines to StatOSS, and to PostHog (`posthog.rs`), which takes
+//! over from it. Each is on when its own variable is set.
 //!
 //! `init` starts the client when `STATOSS_DSN` is set; without it nothing is
 //! sent and `layer` is not installed. The client sends from a thread of its
@@ -30,6 +31,16 @@ const WINDOW: Duration = Duration::from_secs(60);
 const EVENTS_PER_WINDOW: u32 = 1;
 /// Log lines per call site per window.
 const LINES_PER_WINDOW: u32 = 60;
+
+/// Starts the PostHog client, under the same names and release as StatOSS's.
+/// Keep the guard for the life of the process, like `init`'s.
+pub fn init_posthog() -> crate::posthog::Guard {
+    let environment = std::env::var("POSTHOG_ENVIRONMENT")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(environment);
+    crate::posthog::init(SERVICE, environment, release())
+}
 
 /// Starts the StatOSS client before anything else runs, so the runtime's
 /// threads and the panic hook see it. Keep the guard for the life of the

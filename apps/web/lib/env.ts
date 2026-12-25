@@ -103,7 +103,13 @@ const serverEnvSchema = z
   .object({
     CAPTURE_SHARED_SECRET: z.string().min(1),
     BLOG_API_SECRET: z.string().min(1).optional(),
-    // Errors and log lines to StatOSS (lib/observability-start.ts); unset, nothing is sent.
+    // Errors and log lines to PostHog (lib/observability-posthog.ts): the
+    // project token, which is public by design; unset, nothing is sent.
+    // POSTHOG_HOST defaults to PostHog's EU ingest.
+    POSTHOG_KEY: z.string().optional(),
+    POSTHOG_HOST: z.string().url().optional(),
+    POSTHOG_ENVIRONMENT: z.string().optional(),
+    // The same to StatOSS (lib/observability-start.ts), until PostHog has taken over.
     STATOSS_DSN: z.string().url().optional(),
     STATOSS_ENVIRONMENT: z.string().optional(),
     SUPABASE_URL: z.string().url(),
@@ -128,7 +134,7 @@ const serverEnvSchema = z
       (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
       z.string().url().optional()
     ),
-    // Status page heartbeats (StatOSS heartbeat URLs, lib/status/): the
+    // Status page heartbeats (Phare heartbeat URLs, lib/status/): the
     // forwarding and parse workers ping theirs while they claim work, and the
     // canary (lib/status/canary.ts) sends a webhook and, with
     // STATUS_CANARY_SMTP (host:port of the MX listener), an email to the
@@ -407,6 +413,9 @@ export function serverEnv() {
     _serverEnv = serverEnvSchema.parse({
       CAPTURE_SHARED_SECRET: process.env.CAPTURE_SHARED_SECRET,
       BLOG_API_SECRET: process.env.BLOG_API_SECRET,
+      POSTHOG_KEY: process.env.POSTHOG_KEY || undefined,
+      POSTHOG_HOST: process.env.POSTHOG_HOST || undefined,
+      POSTHOG_ENVIRONMENT: process.env.POSTHOG_ENVIRONMENT || undefined,
       STATOSS_DSN: process.env.STATOSS_DSN || undefined,
       STATOSS_ENVIRONMENT: process.env.STATOSS_ENVIRONMENT || undefined,
       SUPABASE_URL: process.env.SUPABASE_URL,

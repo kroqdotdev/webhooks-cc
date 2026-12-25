@@ -1,0 +1,9 @@
+{
+  "title": "Error reports and logs in PostHog, status page on Phare",
+  "items": [
+    "Error reports and logs from the web app, the webhook receiver, the mail host, the tunnel edge and the browser now go to PostHog as well as StatOSS, while we move our monitoring to PostHog",
+    "Browser error reports in PostHog are read against the release's source maps, which are uploaded during the build and never served",
+    "status.webhooks.cc is now hosted by Phare",
+    "The privacy policy and the list of subprocessors describe both changes"
+  ]
+}

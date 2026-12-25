@@ -378,7 +378,7 @@ export function statusChecks(
     key,
     label,
     on,
-    detail: on ? "Pings its StatOSS heartbeat." : `Off: ${missing}.`,
+    detail: on ? "Pings its status page heartbeat." : `Off: ${missing}.`,
   });
   return [
     check(

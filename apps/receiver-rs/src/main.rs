@@ -6,6 +6,7 @@ mod mail;
 pub mod metrics;
 mod object_store;
 mod observability;
+mod posthog;
 pub mod verification;
 
 use axum::Router;
@@ -41,10 +42,11 @@ pub struct AppState {
 }
 
 fn main() {
-    // StatOSS first, before the runtime starts its threads, so they and the
-    // panic hook see the client. Dropping the guard at the end sends what is
+    // Error reporting first, before the runtime starts its threads, so they and the
+    // panic hook see the clients. Dropping the guards at the end sends what is
     // queued.
     let _statoss = observability::init();
+    let _posthog = observability::init_posthog();
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -78,6 +80,7 @@ async fn run(statoss: bool) {
                 .with_writer(file_appender),
         )
         .with(statoss.then(observability::layer))
+        .with(posthog::layer())
         .init();
 
     metrics::spawn_reporter(std::time::Duration::from_secs(60));

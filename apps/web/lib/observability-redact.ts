@@ -55,11 +55,55 @@ export function redactText(text: string): string {
   return redactWebhookUrls(redactSharePaths(redactEmails(text).replace(URL_QUERY, "$1")));
 }
 
-/** The event with every email address, URL query and share token in it removed. */
-export function redactEvent<T>(event: T): T {
-  try {
-    return JSON.parse(redactText(JSON.stringify(event))) as T;
-  } catch {
-    return event;
+const UNREADABLE = "[unreadable]";
+
+/**
+ * A copy of the value with every string and key in it redacted. Each string
+ * by itself, never the JSON text: there a line break is `\\n`, and an address
+ * after one would take the `n` along and leave text that is not JSON.
+ * `marked` replaces an object met before, for a value with a cycle.
+ */
+function redactValue(value: unknown, marked: boolean): unknown {
+  const seen = new WeakSet<object>();
+  const text = JSON.stringify(value, (_key, inner: unknown) => {
+    if (typeof inner === "string") return redactText(inner);
+    if (typeof inner === "bigint") return inner.toString();
+    if (typeof inner !== "object" || inner === null) return inner;
+    if (marked) {
+      if (seen.has(inner)) return "[repeated]";
+      seen.add(inner);
+    }
+    if (Array.isArray(inner)) return inner;
+    const entries = Object.entries(inner).map(([key, held]) => [redactText(key), held] as const);
+    // As it is unless a key changed, so that JSON.stringify notices a cycle.
+    return entries.every(([key]) => key in inner) ? inner : Object.fromEntries(entries);
+  });
+  return text === undefined ? undefined : JSON.parse(text);
+}
+
+function redactOrMark(read: () => unknown): unknown {
+  for (const marked of [false, true]) {
+    try {
+      return redactValue(read(), marked);
+    } catch {
+      // A cycle: once more, marking repeats. Otherwise it cannot be read.
+    }
   }
+  return UNREADABLE;
+}
+
+/**
+ * The event with every email address, URL query and share token in it
+ * removed. A property that cannot be read becomes "[unreadable]"; nothing is
+ * ever returned as it was.
+ */
+export function redactEvent<T>(event: T): T {
+  const whole = redactOrMark(() => event);
+  if (whole !== UNREADABLE || typeof event !== "object" || event === null) return whole as T;
+  return Object.fromEntries(
+    Object.keys(event).map((key) => [
+      redactText(key),
+      redactOrMark(() => (event as Record<string, unknown>)[key]),
+    ])
+  ) as T;
 }

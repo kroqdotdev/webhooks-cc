@@ -1,4 +1,5 @@
-//! Errors and log lines to StatOSS.
+//! Errors and log lines to StatOSS, and to PostHog (`posthog.rs`), which takes
+//! over from it. Each is on when its own variable is set.
 //!
 //! `init` starts the client when `STATOSS_DSN` is set; without it nothing is
 //! sent and `layer` is not installed. The client sends from a thread of its
@@ -30,6 +31,16 @@ const WINDOW: Duration = Duration::from_secs(60);
 const EVENTS_PER_WINDOW: u32 = 1;
 /// Log lines per call site per window.
 const LINES_PER_WINDOW: u32 = 60;
+
+/// Starts the PostHog client, under the same names and release as StatOSS's.
+/// Keep the guard for the life of the process, like `init`'s.
+pub fn init_posthog() -> crate::posthog::Guard {
+    let environment = std::env::var("POSTHOG_ENVIRONMENT")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(environment);
+    crate::posthog::init(SERVICE, environment, release())
+}
 
 /// Starts the StatOSS client before anything else runs, so the runtime's
 /// threads and the panic hook see it. Keep the guard for the life of the
@@ -87,9 +98,11 @@ where
 
 static THROTTLE: LazyLock<Throttle> = LazyLock::new(Throttle::default);
 
-/// Log lines the throttle kept from StatOSS since the last call.
+/// Log lines kept back since the last call. StatOSS and PostHog each keep
+/// back the same lines, so with both on this is one count, not their sum.
 pub fn take_held_back() -> u64 {
-    THROTTLE.held_back.swap(0, Ordering::Relaxed)
+    let statoss = THROTTLE.held_back.swap(0, Ordering::Relaxed);
+    statoss.max(crate::posthog::take_held_back())
 }
 
 #[derive(Default)]
@@ -144,6 +157,19 @@ impl Throttle {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// posthog.rs is copied, not shared: each Docker build sees its own crate only.
+    #[test]
+    fn the_three_services_have_the_same_posthog_module() {
+        for service in ["mx-rs", "edge-rs"] {
+            let path = format!("{}/../{service}/src/posthog.rs", env!("CARGO_MANIFEST_DIR"));
+            let copy = std::fs::read_to_string(&path).expect(&path);
+            assert!(
+                copy == include_str!("posthog.rs"),
+                "{path} differs from receiver-rs's posthog.rs; copy the change to all three"
+            );
+        }
+    }
 
     #[track_caller]
     fn assert_filter(got: EventFilter, want: EventFilter) {

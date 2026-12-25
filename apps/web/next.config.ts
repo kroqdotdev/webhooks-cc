@@ -13,7 +13,7 @@ import {
 // publicEnv() loader. Same default as lib/env.ts (NEXT_PUBLIC_APP_URL).
 const appUrl = process.env.NEXT_PUBLIC_APP_URL ?? "https://webhooks.cc";
 
-// The browser's StatOSS release, like the server's (lib/observability-start.ts):
+// The browser's release in error reports, like the server's (lib/observability-start.ts):
 // the version the deploy wrote into lib/changelog-release.json, "dev" without one.
 const webVersion: string =
   JSON.parse(readFileSync(path.join(__dirname, "lib/changelog-release.json"), "utf8")).version ??
@@ -115,11 +115,11 @@ const mailhooksRewrites = mailhooksHost
 const nextConfig: NextConfig = {
   output: "standalone",
   env: {
-    NEXT_PUBLIC_STATOSS_RELEASE: `webhooks-web@${webVersion}${gitSha ? `+${gitSha}` : ""}`,
+    NEXT_PUBLIC_RELEASE: `webhooks-web@${webVersion}${gitSha ? `+${gitSha}` : ""}`,
   },
-  // Browser source maps only for a build that uploads them to StatOSS and
-  // then deletes them (apps/web/Dockerfile); they are never served.
-  productionBrowserSourceMaps: process.env.STATOSS_SOURCEMAPS === "1",
+  // Browser source maps only for a build that hands them to PostHog or StatOSS
+  // and then deletes them (apps/web/Dockerfile); they are never served.
+  productionBrowserSourceMaps: process.env.BROWSER_SOURCEMAPS === "1",
   // Pin the tracing root to the monorepo root. Without this, Next walks up
   // past the repo looking for a lockfile and a stray ~/package.json makes the
   // standalone output land under .next/standalone/<home-relative-path>/,

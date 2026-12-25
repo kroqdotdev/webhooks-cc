@@ -2917,6 +2917,8 @@ dependencies = [
  "tokio-rustls",
  "tracing",
  "tracing-subscriber",
+ "ureq",
+ "uuid",
 ]
 
 [[package]]

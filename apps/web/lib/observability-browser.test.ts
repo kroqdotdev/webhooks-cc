@@ -8,14 +8,13 @@ vi.mock("./translated-page", () => ({ pageWasTranslated: () => page.translated }
 
 import {
   isChunkLoadError,
-  isHydrationMismatch,
-  isNoise,
   prepareBrowserEvent,
   reportBoundaryError,
   startBrowserObservability,
   tryReloadOnChunkError,
   withoutQuery,
 } from "./observability-browser";
+import { isHydrationMismatch, isNoise } from "./observability-browser-filter";
 
 const ours = "https://webhooks.cc/_next/static/chunks/app-1a2b.js";
 
@@ -27,6 +26,8 @@ function exception(type: string, value: string, files: string[] = [ours]): Event
   };
 }
 
+const list = (event: Event) => event.exception?.values ?? [];
+
 beforeEach(() => {
   vi.clearAllMocks();
   page.translated = false;
@@ -35,7 +36,7 @@ afterEach(() => vi.unstubAllEnvs());
 
 describe("isNoise", () => {
   it("keeps an error thrown by our bundles", () => {
-    expect(isNoise(exception("TypeError", "x is undefined"))).toBe(false);
+    expect(isNoise(list(exception("TypeError", "x is undefined")))).toBe(false);
   });
 
   it("drops network, browser and stale-tab failures", () => {
@@ -51,28 +52,30 @@ describe("isNoise", () => {
         "Module 39906 was instantiated because it was required from module 383185, but the module factory is not available.",
       ],
     ]) {
-      expect(isNoise(exception(type, value))).toBe(true);
+      expect(isNoise(list(exception(type, value)))).toBe(true);
     }
   });
 
   it("drops errors whose frames are all someone else's", () => {
-    expect(isNoise(exception("TypeError", "boom", ["chrome-extension://abc/content.js"]))).toBe(
+    expect(
+      isNoise(list(exception("TypeError", "boom", ["chrome-extension://abc/content.js"])))
+    ).toBe(true);
+    expect(
+      isNoise(list(exception("TypeError", "boom", ["https://cdn.example.com/widget.js"])))
+    ).toBe(true);
+    expect(isNoise(list(exception("TypeError", "boom", [ours, "moz-extension://x/a.js"])))).toBe(
       true
     );
-    expect(isNoise(exception("TypeError", "boom", ["https://cdn.example.com/widget.js"]))).toBe(
-      true
-    );
-    expect(isNoise(exception("TypeError", "boom", [ours, "moz-extension://x/a.js"]))).toBe(true);
   });
 
   it("drops the rejection a Microsoft link scanner's browser raises", () => {
     const value =
       "Non-Error promise rejection captured with value: Object Not Found Matching Id:2, MethodName:update, ParamCount:4";
-    expect(isNoise(exception("UnhandledRejection", value, []))).toBe(true);
+    expect(isNoise(list(exception("UnhandledRejection", value, [])))).toBe(true);
   });
 
   it("keeps an error without frames", () => {
-    expect(isNoise(exception("Error", "Non-Error promise rejection", []))).toBe(false);
+    expect(isNoise(list(exception("Error", "Non-Error promise rejection", [])))).toBe(false);
   });
 });
 
@@ -258,7 +261,7 @@ describe("prepareBrowserEvent", () => {
       "Error",
       "Minified React error #418; visit https://react.dev/errors/418 for the full message"
     );
-    expect(isHydrationMismatch(mismatch)).toBe(true);
+    expect(isHydrationMismatch(list(mismatch))).toBe(true);
     expect(prepareBrowserEvent(mismatch)).not.toBeNull();
     page.translated = true;
     expect(prepareBrowserEvent(mismatch)).toBeNull();
@@ -269,10 +272,10 @@ describe("prepareBrowserEvent", () => {
   it("recognises the development build's hydration message", () => {
     expect(
       isHydrationMismatch(
-        exception("Error", "Hydration failed because the server rendered text didn't match")
+        list(exception("Error", "Hydration failed because the server rendered text didn't match"))
       )
     ).toBe(true);
-    expect(isHydrationMismatch(exception("Error", "Minified React error #4180"))).toBe(false);
+    expect(isHydrationMismatch(list(exception("Error", "Minified React error #4180")))).toBe(false);
   });
 
   it("withoutQuery leaves a plain URL alone", () => {
@@ -290,7 +293,7 @@ describe("startBrowserObservability", () => {
 
   it("starts with the release and the filter", () => {
     vi.stubEnv("NEXT_PUBLIC_STATOSS_DSN", "https://key@ingest.example/8");
-    vi.stubEnv("NEXT_PUBLIC_STATOSS_RELEASE", "webhooks-web@1.0.0");
+    vi.stubEnv("NEXT_PUBLIC_RELEASE", "webhooks-web@1.0.0");
     expect(startBrowserObservability()).toBe(true);
     expect(sdk.init).toHaveBeenCalledWith({
       dsn: "https://key@ingest.example/8",
