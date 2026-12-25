@@ -1,0 +1,6 @@
+{
+  "title": "Slightly faster replies after quiet periods",
+  "items": [
+    "The webhook receiver now keeps its database connections open for a day instead of 30 minutes, so a webhook that arrives after the whole service has had little traffic is answered a few milliseconds sooner"
+  ]
+}

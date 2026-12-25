@@ -436,11 +436,12 @@ pub(crate) enum DbFailure {
 }
 
 /// SQLSTATE classes that indicate a transient, retryable condition:
-/// 08 connection exception, 40 transaction rollback (serialization failure,
-/// deadlock), 53 insufficient resources, 57 operator intervention (admin
-/// shutdown, crash shutdown), 58 system error.
+/// 08 connection exception, 28 refused login (our own password is out of
+/// date, which says nothing about the capture), 40 transaction rollback
+/// (serialization failure, deadlock), 53 insufficient resources, 57 operator
+/// intervention (admin shutdown, crash shutdown), 58 system error.
 fn sqlstate_is_transient(code: &str) -> bool {
-    matches!(code.get(..2), Some("08" | "40" | "53" | "57" | "58"))
+    matches!(code.get(..2), Some("08" | "28" | "40" | "53" | "57" | "58"))
 }
 
 /// SQLSTATE of a database-reported error, if any.
@@ -1840,6 +1841,7 @@ mod tests {
         // Transient: connection, transaction rollback, resources, operator intervention, system
         assert!(sqlstate_is_transient("08006")); // connection_failure
         assert!(sqlstate_is_transient("08003")); // connection_does_not_exist
+        assert!(sqlstate_is_transient("28P01")); // invalid_password
         assert!(sqlstate_is_transient("40001")); // serialization_failure
         assert!(sqlstate_is_transient("40P01")); // deadlock_detected
         assert!(sqlstate_is_transient("53300")); // too_many_connections
