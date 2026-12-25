@@ -249,6 +249,9 @@ List captured requests for an endpoint, newest first. Emails come back with `kin
 | `limit`        | `number` | no       | Max results to return                                  |
 | `since`        | `number` | no       | Only return requests after this timestamp in ms        |
 | `kind`         | `string` | no       | `http` for HTTP requests only, `email` for emails only |
+| `bodies` | `boolean` | no | Include HTTP bodies and `detectedEvent`. Defaults to `false`. |
+
+By default `list_requests` leaves HTTP bodies out so more requests fit in the 32 KB output cap, and each request has `bodyOmitted: true` and `size`. When the list still does not fit, it also leaves the HTTP headers out, and `headersOmitted` says so. `get_request` returns everything about one request. The hosted server at webhooks.cc/mcp does this; `@webhooks-cc/mcp` 2.6.2 and earlier include bodies in the list.
 
 ### get_request
 

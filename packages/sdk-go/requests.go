@@ -48,6 +48,10 @@ type ListOptions struct {
 	// Since keeps requests received after this time.
 	Since time.Time
 	Kind  RequestKind
+	// WithoutBodies leaves the bodies out, for a much smaller and faster
+	// answer: BodyOmitted is then true, Size still gives the body's length
+	// and Get returns the body.
+	WithoutBodies bool
 }
 
 // List returns the requests an endpoint captured, newest first.
@@ -65,6 +69,9 @@ func (s *RequestsService) List(ctx context.Context, slug string, opts ListOption
 	if opts.Kind != "" {
 		query.Set("kind", string(opts.Kind))
 	}
+	if opts.WithoutBodies {
+		query.Set("bodies", "false")
+	}
 	var requests []Request
 	if err := s.c.api(ctx, http.MethodGet, "/endpoints/"+slug+"/requests", query, nil, &requests); err != nil {
 		return nil, err
@@ -78,6 +85,8 @@ type PageOptions struct {
 	// Cursor is the previous page's Cursor; empty for the first page.
 	Cursor string
 	Kind   RequestKind
+	// WithoutBodies leaves the bodies out, as in ListOptions.
+	WithoutBodies bool
 }
 
 // ListPage returns one page of captured requests, newest first.
@@ -94,6 +103,9 @@ func (s *RequestsService) ListPage(ctx context.Context, slug string, opts PageOp
 	}
 	if opts.Kind != "" {
 		query.Set("kind", string(opts.Kind))
+	}
+	if opts.WithoutBodies {
+		query.Set("bodies", "false")
 	}
 	var page struct {
 		Items   []Request `json:"items"`

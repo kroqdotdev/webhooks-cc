@@ -662,6 +662,9 @@ class Request:
     ran."""
     endpoint_slug: str | None = None
     """The endpoint's slug, on a request read by id (``requests.get``, ``emails.get``)."""
+    body_omitted: bool = False
+    """True when the list was read with ``bodies=False``: ``body`` (and that of
+    ``live_response``) was left out, not empty."""
     raw: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
 
     @classmethod
@@ -705,6 +708,7 @@ class Request:
             if isinstance(data.get("liveResponse"), Mapping)
             else None,
             endpoint_slug=_str_or_none(data.get("endpointSlug")),
+            body_omitted=data.get("bodyOmitted") is True,
             raw=dict(data),
         )
 

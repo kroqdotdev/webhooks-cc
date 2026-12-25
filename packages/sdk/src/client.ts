@@ -58,6 +58,7 @@ import type {
   ClientHooks,
   Endpoint,
   Request,
+  RequestWithoutBody,
   UsageInfo,
   ListEndpointsOptions,
   Team,
@@ -691,9 +692,21 @@ function buildPaginatedListQuery(options: ListPaginatedRequestsOptions = {}): st
   if (options.kind !== undefined) {
     params.set("kind", options.kind);
   }
+  if (options.bodies === false) {
+    params.set("bodies", "false");
+  }
   const query = params.toString();
   return query ? `?${query}` : "";
 }
+
+/** What a list holds: `bodies: false` gives requests without their bodies. */
+type Listed<Options> = Options extends { bodies: false }
+  ? RequestWithoutBody
+  : Options extends { bodies: true }
+    ? Request
+    : Options extends { bodies: boolean }
+      ? Request | RequestWithoutBody
+      : Request;
 
 function parseRetryAfterHeader(response: Response): number | undefined {
   const retryAfterHeader = response.headers.get("retry-after");
@@ -1796,6 +1809,7 @@ export class WebhooksCC {
             limit: "number?",
             since: "number?",
             kind: '"http"|"email"?',
+            bodies: "boolean?",
           },
         },
         listPaginated: {
@@ -1805,6 +1819,7 @@ export class WebhooksCC {
             limit: "number?",
             cursor: "string?",
             kind: '"http"|"email"?',
+            bodies: "boolean?",
           },
         },
         get: {
@@ -4468,26 +4483,32 @@ export class WebhooksCC {
   };
 
   requests = {
-    list: async (endpointSlug: string, options: ListRequestsOptions = {}): Promise<Request[]> => {
+    list: async <Options extends ListRequestsOptions = ListRequestsOptions>(
+      endpointSlug: string,
+      options: Options = {} as Options
+    ): Promise<Listed<Options>[]> => {
       validatePathSegment(endpointSlug, "endpointSlug");
       const params = new URLSearchParams();
       if (options.limit !== undefined) params.set("limit", String(options.limit));
       if (options.since !== undefined) params.set("since", String(options.since));
       if (options.kind !== undefined) params.set("kind", options.kind);
+      if (options.bodies === false) params.set("bodies", "false");
 
       const query = params.toString();
-      return this.request<Request[]>(
+      return this.request<Listed<Options>[]>(
         "GET",
         `/endpoints/${endpointSlug}/requests${query ? `?${query}` : ""}`
       );
     },
 
-    listPaginated: async (
+    listPaginated: async <
+      Options extends ListPaginatedRequestsOptions = ListPaginatedRequestsOptions,
+    >(
       endpointSlug: string,
-      options: ListPaginatedRequestsOptions = {}
-    ): Promise<PaginatedResult<Request>> => {
+      options: Options = {} as Options
+    ): Promise<PaginatedResult<Listed<Options>>> => {
       validatePathSegment(endpointSlug, "endpointSlug");
-      return this.request<PaginatedResult<Request>>(
+      return this.request<PaginatedResult<Listed<Options>>>(
         "GET",
         `/endpoints/${endpointSlug}/requests/paginated${buildPaginatedListQuery(options)}`
       );

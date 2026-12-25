@@ -3,12 +3,14 @@ import type {
   ParsedBody,
   ParsedFormBody,
   Request,
+  RequestWithoutBody,
   SearchResult,
   TemplateProvider,
 } from "./types";
 
 type RequestLike = Pick<Request, "headers" | "body" | "contentType"> &
-  Partial<Pick<Request, "kind">>;
+  Partial<Pick<Request, "kind">> &
+  Partial<Pick<RequestWithoutBody, "bodyOmitted">>;
 type SearchLike = Pick<SearchResult, "headers" | "body" | "contentType">;
 type WebhookLike = RequestLike | SearchLike;
 
@@ -858,17 +860,24 @@ export function detectWebhookProvider(request: WebhookLike): TemplateProvider | 
 /**
  * Best-effort provider + event detection from request headers and body.
  * Uses an ordered detector list so more specific providers win over generic matches.
+ *
+ * On a request listed with `bodies: false` it names a provider only when the
+ * headers settle it whatever the body held, and no event: a body can outrank
+ * most headers (Meta signs with GitHub's, Resend sends Clerk's).
  */
 export function detectWebhookInfo(request: WebhookLike): DetectedWebhookInfo | null {
   // An email's headers and body are a mail message, not a provider's webhook.
   if ("kind" in request && request.kind === "email") {
     return null;
   }
+  const bodyOmitted = "bodyOmitted" in request && request.bodyOmitted === true;
   for (const detector of DETECTORS) {
+    // The unread body might have matched here, ahead of any header below.
+    if (bodyOmitted && detector.via === "body") return null;
     if (detector.matches(request)) {
       return {
         provider: detector.provider,
-        event: detector.event(request),
+        event: bodyOmitted ? null : detector.event(request),
         via: detector.via,
         matchedOn: detector.matchedOn,
       };

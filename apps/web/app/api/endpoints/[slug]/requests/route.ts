@@ -3,6 +3,7 @@ import {
   clearRequestsForEndpointByUser,
   listRequestChangesForEndpointByUser,
   listRequestsForEndpointByUser,
+  parseBodiesParam,
   parseExtractsParam,
   withEmailExtracts,
 } from "@/lib/supabase/requests";
@@ -16,6 +17,14 @@ export async function GET(request: Request, { params }: { params: Promise<{ slug
 
   const { slug } = await params;
   const url = new URL(request.url);
+
+  // Read before anything answers, so that every way this route lists requests
+  // (the plain list, `have` and whatever comes next) can honour it: each one
+  // must pass `bodies` on, and route.test.ts checks that they do.
+  const bodies = parseBodiesParam(url.searchParams.get("bodies"));
+  if (bodies === null) {
+    return Response.json({ error: "invalid_bodies" }, { status: 400 });
+  }
 
   const limit = url.searchParams.get("limit");
   const since = url.searchParams.get("since");
@@ -52,6 +61,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ slug
       limit: parsedLimit,
       since: parsedSince,
       kind: kind ?? undefined,
+      bodies,
     };
     if (held) {
       const changes = await listRequestChangesForEndpointByUser({ ...input, held });

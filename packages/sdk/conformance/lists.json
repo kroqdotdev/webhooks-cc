@@ -1,0 +1,244 @@
+{
+  "version": 1,
+  "generatedBy": "packages/sdk/src/__tests__/conformance.test.ts",
+  "description": "Listing an endpoint's requests (requests.list and requests.listPaginated, endpoint acme) with options sends exactly the parameters in query, as strings; a port that always asks for extracts sends extracts=true besides. since is in milliseconds. Leaving bodies out is a port's own option (bodies=False, WithoutBodies) and is not sent when bodies are wanted. The answer is answer, in an array for list and as the one item of a page for listPaginated, and must read as expected: body null (or a port's empty value) when it was left out, and bodyOmitted telling that apart from an empty body.",
+  "vectors": [
+    {
+      "name": "list with no options",
+      "call": "list",
+      "options": {},
+      "query": {},
+      "answer": {
+        "id": "req_conformance_1",
+        "endpointId": "ep_1",
+        "kind": "http",
+        "method": "POST",
+        "path": "/orders",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "queryParams": {},
+        "contentType": "application/json",
+        "ip": "192.0.2.10",
+        "size": 11,
+        "receivedAt": 1767225600000,
+        "body": "{\"ok\":true}",
+        "liveResponse": {
+          "status": 201,
+          "headers": {},
+          "bodyTruncated": false,
+          "bodyEncoding": "utf8",
+          "ms": 12,
+          "outcome": "answered",
+          "body": "created"
+        }
+      },
+      "expected": {
+        "body": "{\"ok\":true}",
+        "bodyOmitted": false,
+        "size": 11,
+        "liveStatus": 201
+      }
+    },
+    {
+      "name": "list with bodies asked for",
+      "call": "list",
+      "options": {
+        "bodies": true
+      },
+      "query": {},
+      "answer": {
+        "id": "req_conformance_1",
+        "endpointId": "ep_1",
+        "kind": "http",
+        "method": "POST",
+        "path": "/orders",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "queryParams": {},
+        "contentType": "application/json",
+        "ip": "192.0.2.10",
+        "size": 11,
+        "receivedAt": 1767225600000,
+        "body": "{\"ok\":true}",
+        "liveResponse": {
+          "status": 201,
+          "headers": {},
+          "bodyTruncated": false,
+          "bodyEncoding": "utf8",
+          "ms": 12,
+          "outcome": "answered",
+          "body": "created"
+        }
+      },
+      "expected": {
+        "body": "{\"ok\":true}",
+        "bodyOmitted": false,
+        "size": 11,
+        "liveStatus": 201
+      }
+    },
+    {
+      "name": "list without bodies",
+      "call": "list",
+      "options": {
+        "limit": 10,
+        "since": 1767225600000,
+        "kind": "http",
+        "bodies": false
+      },
+      "query": {
+        "limit": "10",
+        "since": "1767225600000",
+        "kind": "http",
+        "bodies": "false"
+      },
+      "answer": {
+        "id": "req_conformance_1",
+        "endpointId": "ep_1",
+        "kind": "http",
+        "method": "POST",
+        "path": "/orders",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "queryParams": {},
+        "contentType": "application/json",
+        "ip": "192.0.2.10",
+        "size": 11,
+        "receivedAt": 1767225600000,
+        "bodyOmitted": true,
+        "liveResponse": {
+          "status": 201,
+          "headers": {},
+          "bodyTruncated": false,
+          "bodyEncoding": "utf8",
+          "ms": 12,
+          "outcome": "answered"
+        }
+      },
+      "expected": {
+        "body": null,
+        "bodyOmitted": true,
+        "size": 11,
+        "liveStatus": 201
+      }
+    },
+    {
+      "name": "list of a request that had no body",
+      "call": "list",
+      "options": {},
+      "query": {},
+      "answer": {
+        "id": "req_conformance_1",
+        "endpointId": "ep_1",
+        "kind": "http",
+        "method": "POST",
+        "path": "/orders",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "queryParams": {},
+        "contentType": "application/json",
+        "ip": "192.0.2.10",
+        "size": 0,
+        "receivedAt": 1767225600000,
+        "liveResponse": null
+      },
+      "expected": {
+        "body": null,
+        "bodyOmitted": false,
+        "size": 0,
+        "liveStatus": null
+      }
+    },
+    {
+      "name": "page with bodies",
+      "call": "listPaginated",
+      "options": {
+        "limit": 5,
+        "cursor": "abc"
+      },
+      "query": {
+        "limit": "5",
+        "cursor": "abc"
+      },
+      "answer": {
+        "id": "req_conformance_1",
+        "endpointId": "ep_1",
+        "kind": "http",
+        "method": "POST",
+        "path": "/orders",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "queryParams": {},
+        "contentType": "application/json",
+        "ip": "192.0.2.10",
+        "size": 11,
+        "receivedAt": 1767225600000,
+        "body": "{\"ok\":true}",
+        "liveResponse": {
+          "status": 201,
+          "headers": {},
+          "bodyTruncated": false,
+          "bodyEncoding": "utf8",
+          "ms": 12,
+          "outcome": "answered",
+          "body": "created"
+        }
+      },
+      "expected": {
+        "body": "{\"ok\":true}",
+        "bodyOmitted": false,
+        "size": 11,
+        "liveStatus": 201
+      }
+    },
+    {
+      "name": "page without bodies",
+      "call": "listPaginated",
+      "options": {
+        "cursor": "abc",
+        "kind": "http",
+        "bodies": false
+      },
+      "query": {
+        "cursor": "abc",
+        "kind": "http",
+        "bodies": "false"
+      },
+      "answer": {
+        "id": "req_conformance_1",
+        "endpointId": "ep_1",
+        "kind": "http",
+        "method": "POST",
+        "path": "/orders",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "queryParams": {},
+        "contentType": "application/json",
+        "ip": "192.0.2.10",
+        "size": 11,
+        "receivedAt": 1767225600000,
+        "bodyOmitted": true,
+        "liveResponse": {
+          "status": 201,
+          "headers": {},
+          "bodyTruncated": false,
+          "bodyEncoding": "utf8",
+          "ms": 12,
+          "outcome": "answered"
+        }
+      },
+      "expected": {
+        "body": null,
+        "bodyOmitted": true,
+        "size": 11,
+        "liveStatus": 201
+      }
+    }
+  ]
+}

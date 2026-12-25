@@ -96,6 +96,9 @@ type Request struct {
 	// while `whk tunnel --live` ran: the sender got this answer instead of
 	// the endpoint's mock response. Nil otherwise.
 	LiveResponse *LiveResponse
+	// BodyOmitted is true when the list was read WithoutBodies: Body (and
+	// that of LiveResponse) was left out, not empty.
+	BodyOmitted bool
 	// Raw is the JSON the request was read from.
 	Raw json.RawMessage
 }
@@ -164,6 +167,7 @@ func (r *Request) UnmarshalJSON(data []byte) error {
 		SignatureError:    o.str("signatureError"),
 		SigningProvider:   o.str("signingProvider"),
 		ReplyText:         o.str("replyText"),
+		BodyOmitted:       o.boolean("bodyOmitted"),
 		Raw:               bytes.Clone(data),
 	}
 	if kind := RequestKind(o.str("kind")); kind == KindHTTP || kind == KindEmail {
@@ -229,11 +233,12 @@ func (r Request) MarshalJSON() ([]byte, error) {
 		ReplyText         string             `json:"replyText,omitempty"`
 		Parsed            *ParsedEmail       `json:"parsed,omitempty"`
 		LiveResponse      *LiveResponse      `json:"liveResponse,omitempty"`
+		BodyOmitted       bool               `json:"bodyOmitted,omitempty"`
 	}{
 		r.ID, r.EndpointID, r.Slug, r.Method, r.Path, r.Headers, r.Body, r.QueryParams, r.IP, r.Size,
 		millisOf(r.ReceivedAt), r.ContentType, r.BodyRaw, r.SignatureVerified, r.SignatureError,
 		r.SigningProvider, r.Kind, r.Email, r.Extracts, emailFieldValuesJSON(r.EmailFields), r.ReplyText,
-		r.Parsed, r.LiveResponse,
+		r.Parsed, r.LiveResponse, r.BodyOmitted,
 	})
 }
 

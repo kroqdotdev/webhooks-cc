@@ -1373,8 +1373,14 @@ class Requests:
         limit: int | None = None,
         since: float | None = None,
         kind: RequestKind | None = None,
+        bodies: bool = True,
     ) -> builtins.list[Request]:
-        """Requests an endpoint captured, newest first. ``since`` is in ms since the epoch."""
+        """Requests an endpoint captured, newest first. ``since`` is in ms since the epoch.
+
+        ``bodies=False`` leaves the bodies out, for a much smaller and faster answer:
+        ``body_omitted`` is then true, ``size`` still gives the body's length and
+        ``get`` returns the body.
+        """
         _validate_segment(slug, "endpoint slug")
         params = {"extracts": "true"}
         if limit is not None:
@@ -1383,6 +1389,8 @@ class Requests:
             params["since"] = str(int(since))
         if kind is not None:
             params["kind"] = kind
+        if not bodies:
+            params["bodies"] = "false"
         items = self._client._api("GET", f"/endpoints/{slug}/requests", params=params)
         return [Request.from_dict(item) for item in items or []]
 
@@ -1393,8 +1401,12 @@ class Requests:
         limit: int | None = None,
         cursor: str | None = None,
         kind: RequestKind | None = None,
+        bodies: bool = True,
     ) -> RequestPage:
-        """One page of captured requests; pass the returned ``cursor`` for the next."""
+        """One page of captured requests; pass the returned ``cursor`` for the next.
+
+        ``bodies=False`` leaves the bodies out, as in ``list``.
+        """
         _validate_segment(slug, "endpoint slug")
         params = {"extracts": "true"}
         if limit is not None:
@@ -1403,6 +1415,8 @@ class Requests:
             params["cursor"] = cursor
         if kind is not None:
             params["kind"] = kind
+        if not bodies:
+            params["bodies"] = "false"
         page = self._client._api("GET", f"/endpoints/{slug}/requests/paginated", params=params)
         return RequestPage(
             items=[Request.from_dict(item) for item in page.get("items") or []],

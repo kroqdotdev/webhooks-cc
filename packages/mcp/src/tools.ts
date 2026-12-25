@@ -607,11 +607,53 @@ export const getEndpointShape = { slug: z.string().describe("The endpoint slug")
 
 export const deleteEndpointShape = { slug: z.string().describe("The endpoint slug to delete") };
 
+/** With bodies, a list is cut to the few newest requests that fit the output. */
+const listBodiesSchema = z
+  .boolean()
+  .default(false)
+  .describe(
+    "Include each HTTP request's body and its detectedEvent. Off by default, so more requests fit: bodyOmitted marks a body left out, size is its length, and headers are left out too when the list would not fit. get_request returns all of one request"
+  );
+
+/**
+ * A list of requests without their bodies, as tools return it. When it does
+ * not fit the output its HTTP headers go first, since serializeJson would
+ * drop whole requests instead.
+ */
+export function listWithoutBodies(requests: object[]): ToolResult {
+  const items = requests.map((request) => {
+    const item = { ...request } as Record<string, unknown>;
+    if (item.kind === "email") {
+      // Says what is left out in rawMessageOmitted.
+      delete item.bodyOmitted;
+      return item;
+    }
+    delete item.body;
+    delete item.bodyRaw;
+    item.bodyOmitted = true;
+    if (item.liveResponse) {
+      const live = { ...(item.liveResponse as Record<string, unknown>) };
+      delete live.body;
+      item.liveResponse = live;
+    }
+    return item;
+  });
+  if (jsonSize(items) > MAX_OUTPUT) {
+    for (const item of items) {
+      if (item.kind === "email") continue;
+      omitHeaders(item);
+      if (item.liveResponse) omitHeaders(item.liveResponse as Record<string, unknown>);
+    }
+  }
+  return jsonContent(items);
+}
+
 export const listRequestsShape = {
   endpointSlug: z.string().describe("The endpoint slug"),
   limit: z.number().int().min(1).max(100).default(25).describe("Max requests to return"),
   since: z.number().optional().describe("Only return requests after this timestamp in ms"),
   kind: kindSchema,
+  bodies: listBodiesSchema,
 };
 
 export const getRequestShape = { requestId: z.string().describe("The request ID") };
@@ -2811,9 +2853,10 @@ export function registerTools(
     "list_requests",
     "List recent captured requests for an endpoint, HTTP requests and emails together (filter with kind). For emails, list_emails is shorter.",
     listRequestsShape,
-    withErrorHandling(async ({ endpointSlug, limit, since, kind }) => {
-      const requests = await client.requests.list(endpointSlug, { limit, since, kind });
-      return jsonContent(requests.map(compactRequest));
+    withErrorHandling(async ({ endpointSlug, limit, since, kind, bodies }) => {
+      const requests = await client.requests.list(endpointSlug, { limit, since, kind, bodies });
+      const compact = requests.map((request) => compactRequest(request));
+      return bodies ? jsonContent(compact) : listWithoutBodies(compact);
     })
   );
 

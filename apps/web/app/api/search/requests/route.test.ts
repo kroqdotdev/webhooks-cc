@@ -143,6 +143,18 @@ describe("GET /api/search/requests", () => {
     );
   });
 
+  test("refuses bodies=false, which it cannot honour", async () => {
+    mockFns.extractBearerToken.mockReturnValue("token");
+    mockFns.validateBearerTokenWithPlan.mockResolvedValue({ userId: "user_123", plan: "pro" });
+    const { GET } = await import("./route");
+    const response = await GET(
+      new Request("https://webhooks.cc/api/search/requests?slug=demo&bodies=false")
+    );
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: "invalid_bodies" });
+    expect(mockFns.searchRequestPage).not.toHaveBeenCalled();
+  });
+
   test("reads a duration as that long before now", async () => {
     mockFns.extractBearerToken.mockReturnValue("token");
     mockFns.validateBearerTokenWithPlan.mockResolvedValue({ userId: "user_123", plan: "pro" });

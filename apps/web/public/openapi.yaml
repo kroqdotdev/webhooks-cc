@@ -375,6 +375,7 @@ paths:
             enum: [http, email]
           description: Only HTTP requests (`http`) or only captured emails (`email`)
         - $ref: "#/components/parameters/extracts"
+        - $ref: "#/components/parameters/bodies"
       responses:
         "200":
           description: Array of captured requests
@@ -447,6 +448,7 @@ paths:
             enum: [http, email]
           description: Only HTTP requests (`http`) or only captured emails (`email`); send the same value for every page
         - $ref: "#/components/parameters/extracts"
+        - $ref: "#/components/parameters/bodies"
       responses:
         "200":
           description: Paginated request listing
@@ -2350,6 +2352,10 @@ paths:
         on. An empty page that is not complete means nothing was found yet,
         not that nothing matches.
 
+        Search results always include request bodies. Any value for `bodies`
+        other than `true`, including `bodies=false`, returns 400 with
+        `invalid_bodies`.
+
         Rate limited to 60 requests per 10 minutes; calls with a `cursor`
         count against their own limit of 300 per 10 minutes instead. An
         account runs at most 2 searches at once and the service limits how
@@ -2474,7 +2480,7 @@ paths:
         "400":
           description: |
             Validation error: `invalid_from`, `invalid_to`, `invalid_kind`,
-            `invalid_q` (longer than 1,000 characters), `invalid_limit`,
+            `invalid_bodies`, `invalid_q` (longer than 1,000 characters), `invalid_limit`,
             `invalid_offset`, `invalid_cursor` (not a cursor this API returned, or one
             made for the other order).
           headers:
@@ -5071,6 +5077,9 @@ paths:
       description: |
         Requests a sandbox endpoint captured, newest first, in the same shape as
         `GET /api/endpoints/{slug}/requests`.
+
+        Sandbox request lists always include request bodies. Any value for `bodies`
+        other than `true`, including `bodies=false`, returns 400 with `invalid_request`.
       security:
         - BearerAuth: []
         - OAuth2: [webhooks:sandbox]
@@ -5098,7 +5107,7 @@ paths:
                 items:
                   $ref: "#/components/schemas/Request"
         "400":
-          description: "`invalid_request`: `limit` or `since` is not a valid number"
+          description: "`invalid_request`: `limit` or `since` is not a valid number, or `bodies` is not `true`"
           content:
             application/json:
               schema:
@@ -5925,6 +5934,18 @@ components:
       description: |
         `true` adds `extracts` (the one-time codes and links found in it) to each captured email.
         Off by default.
+
+    bodies:
+      name: bodies
+      in: query
+      schema:
+        type: string
+        enum: ["true", "false"]
+      description: |
+        Set to `false` to leave out each request's `body`, `bodyRaw` and
+        `liveResponse.body`. Each request then carries `bodyOmitted: true` and still has
+        `size`, and the answer is much smaller and faster. Defaults to `true`; any other
+        value answers 400 with `invalid_bodies`.
 
     slug:
       name: slug
@@ -7303,6 +7324,11 @@ components:
         bodyRaw:
           type: string
           description: Base64 of the exact body bytes, present only when the body is not valid UTF-8
+        bodyOmitted:
+          type: boolean
+          description: |
+            `true` when the list was asked with `bodies=false`, so a body that was
+            left out is not mistaken for an empty one.
         queryParams:
           type: object
           additionalProperties:
@@ -7320,10 +7346,15 @@ components:
           description: Unix timestamp (ms)
         detectedProvider:
           type: ["string", "null"]
-          description: The provider the request looks like it came from, from its headers and body (best effort)
+          description: |
+            The provider the request looks like it came from, from its headers and
+            body (best effort). With `bodies=false`, `detectedEvent` is left out on
+            HTTP requests and `detectedProvider` is given only when the headers
+            alone settle it; a left-out field is absent rather than null, because
+            null means nothing was detected.
         detectedEvent:
           type: ["string", "null"]
-          description: The event it carries, when the provider names one
+          description: The event it carries, when the provider names one. Left out on HTTP requests with `bodies=false`
         signatureVerified:
           type: ["boolean", "null"]
           description: The result of the endpoint's signature verification; null when it is not configured
@@ -7391,7 +7422,7 @@ components:
       description: |
         What the sender of a request got back while `whk tunnel --live` relayed the endpoint to an
         app on someone's computer, recorded once the answer finished.
-      required: [status, headers, body, bodyTruncated, bodyEncoding, ms, outcome]
+      required: [status, headers, bodyTruncated, bodyEncoding, ms, outcome]
       properties:
         status:
           type: ["integer", "null"]
@@ -7405,7 +7436,9 @@ components:
             nosniff and sandbox CSP headers the receiver adds
         body:
           type: string
-          description: The first 64 KB of the answer, as text, or base64 when `bodyEncoding` is `base64`
+          description: |
+            The first 64 KB of the answer, as text, or base64 when `bodyEncoding` is
+            `base64`; left out when the list is asked with `bodies=false`
         bodyTruncated:
           type: boolean
           description: True when the answer was longer than what is kept, or cut off past 1 MB

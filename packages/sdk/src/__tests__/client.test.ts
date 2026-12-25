@@ -1,7 +1,8 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, expectTypeOf, vi, beforeEach, afterEach } from "vitest";
 import { RecentIdSet, WebhooksCC } from "../client";
 import { WebhooksCCError, UnauthorizedError, NotFoundError, TimeoutError } from "../errors";
 import { TEMPLATE_METADATA } from "../index";
+import type { ListRequestsOptions, PaginatedResult, Request, RequestWithoutBody } from "../types";
 
 const API_KEY = "whcc_testkey123";
 const BASE_URL = "https://test.webhooks.cc";
@@ -1523,6 +1524,28 @@ describe("WebhooksCC", () => {
       expect(result).toEqual(requests);
       const [url] = fetchMock.mock.calls[0];
       expect(url).toBe(`${BASE_URL}/api/endpoints/abc123/requests?limit=10&since=1000`);
+
+      await client.requests.list("abc123", { limit: 10, bodies: false });
+      expect(fetchMock.mock.calls[1][0]).toBe(
+        `${BASE_URL}/api/endpoints/abc123/requests?limit=10&bodies=false`
+      );
+    });
+
+    it("types a list by whether it has bodies", () => {
+      const { list, listPaginated } = createClient().requests;
+      const calls = (options: ListRequestsOptions, bodies: boolean) => [
+        expectTypeOf(list("a")).resolves.toEqualTypeOf<Request[]>(),
+        expectTypeOf(list("a", options)).resolves.toEqualTypeOf<Request[]>(),
+        expectTypeOf(list("a", { bodies: true })).resolves.toEqualTypeOf<Request[]>(),
+        expectTypeOf(list("a", { bodies: false })).resolves.toEqualTypeOf<RequestWithoutBody[]>(),
+        expectTypeOf(list("a", { bodies })).resolves.toEqualTypeOf<
+          (Request | RequestWithoutBody)[]
+        >(),
+        expectTypeOf(listPaginated("a", { bodies: false })).resolves.toEqualTypeOf<
+          PaginatedResult<RequestWithoutBody>
+        >(),
+      ];
+      expect(calls).toBeTypeOf("function");
     });
 
     it("sends GET without query params when none provided", async () => {
