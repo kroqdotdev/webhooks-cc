@@ -37,7 +37,7 @@ import {
   replayRequest,
 } from "@/lib/dashboard-api";
 import { buildPreviewDocument, countImageReferences } from "@/lib/email-preview";
-import { highlightBody } from "@/lib/highlight";
+import { highlightBody, isTooLongToHighlight } from "@/lib/highlight";
 import {
   deliverabilityReport,
   type DeliverabilityReport,
@@ -47,7 +47,7 @@ import {
   iprevUnchecked,
 } from "@/lib/deliverability";
 import { JsonTree } from "./json-tree";
-import { NoteBar, type DisplayableRequest } from "./request-detail";
+import { NoColorNote, NoteBar, type DisplayableRequest } from "./request-detail";
 import { SectionTabList } from "./section-tabs";
 import { DeliveriesPane, type DeliveryEndpoint } from "./delivery-pane";
 import { ParsedResult } from "./layouts-section";
@@ -928,7 +928,10 @@ function EmailJsonPane({
   const [view, setView] = useState<"formatted" | "tree">("formatted");
   const { copiedKey: copied, copy } = useCopyWithFeedback();
   const text = useMemo(() => JSON.stringify(json, null, 2), [json]);
-  const highlighted = useMemo(() => highlightBody(text, "json"), [text]);
+  const highlighted = useMemo(
+    () => (view === "formatted" ? highlightBody(text, "json") : ""),
+    [text, view]
+  );
 
   return (
     <div className="space-y-3">
@@ -1008,13 +1011,16 @@ function EmailJsonPane({
           <JsonTree data={json} />
         </CodeBox>
       ) : (
-        <CodeBox
-          className="syntax-highlight overflow-x-auto text-sm whitespace-pre-wrap break-words"
-          render={<pre />}
-        >
-          {/* Safe: Prism.highlight encodes token text for json. */}
-          <code className="language-json" dangerouslySetInnerHTML={{ __html: highlighted }} />
-        </CodeBox>
+        <>
+          {isTooLongToHighlight(text, "json") && <NoColorNote />}
+          <CodeBox
+            className="syntax-highlight overflow-x-auto text-sm whitespace-pre-wrap break-words"
+            render={<pre />}
+          >
+            {/* Safe: highlightBody escapes, or Prism.highlight encodes, the text. */}
+            <code className="language-json" dangerouslySetInnerHTML={{ __html: highlighted }} />
+          </CodeBox>
+        </>
       )}
     </div>
   );

@@ -20,8 +20,8 @@ import { formatBytes, formatFullTimestamp } from "@/types/request";
 import { hexDump, requestBodyBytes } from "@/lib/body-bytes";
 import type { Request, ClickHouseRequest } from "@/types/request";
 import { WEBHOOK_BASE_URL, SKIP_HEADERS_FOR_CURL } from "@/lib/constants";
-import { detectFormat, formatBody, getFormatLabel } from "@/lib/format";
-import { getHighlightLanguage, highlightBody } from "@/lib/highlight";
+import { detectFormat, formatBody, getFormatLabel, type BodyFormat } from "@/lib/format";
+import { getHighlightLanguage, highlightBody, isTooLongToHighlight } from "@/lib/highlight";
 import { trackRequestViewed, trackRequestDetailTabChanged } from "@/lib/analytics";
 import { generatePayloadSchema, payloadSample } from "@webhooks-cc/sdk/schema";
 import { hasSchemaSample, schemaRootName, type SchemaSource } from "@/lib/payload-schema";
@@ -58,8 +58,6 @@ interface RequestDetailProps {
   onTabChange?: (tab: Tab) => void;
   /** Changes whenever the owner sets the tab itself (not through onTabChange). */
   tabWrites?: number;
-  /** Ref forwarded to the cURL copy button (for keyboard shortcuts). */
-  curlBtnRef?: React.RefObject<HTMLButtonElement | null>;
   /** Persisted note for this request. */
   note?: string | null;
   /** Callback when note changes. */
@@ -159,7 +157,6 @@ export function RequestDetail({
   activeTab,
   tabWrites = 0,
   onTabChange,
-  curlBtnRef,
   note,
   onNoteChange,
   onOpenSettings,
@@ -198,57 +195,32 @@ export function RequestDetail({
   const { copy: handleCopy, copiedKey: copied } = useCopyWithFeedback();
   const requestId = "id" in request ? request.id : request._id;
 
+  // A layout CSS hides (the guest page mounts both, the dashboard keeps one
+  // that was on screen) shows nobody anything, so it counts no view.
+  const summaryRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    trackRequestViewed(request.method);
+    if (summaryRef.current?.getClientRects().length) trackRequestViewed(request.method);
   }, [requestId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const tabCounts = {
     headers: Object.keys(request.headers).length,
     query: Object.keys(request.queryParams).length,
   };
-  const curlCommand = useMemo(() => generateCurlCommand(request), [request]);
   const fullTime = formatFullTimestamp(request.receivedAt);
   // The exact bytes when the body was not UTF-8 (body_raw); shown as hex and replayed as is.
   // An octet-stream body that was valid UTF-8 is kept as text, so it reads as text.
   const isBinary = !!request.bodyRaw;
-  const declaredFormat = detectFormat(request.contentType, request.body);
+  const declaredFormat = useMemo(
+    () => detectFormat(request.contentType, request.body),
+    [request.contentType, request.body]
+  );
   const bodyFormat = declaredFormat === "binary" && !isBinary ? "text" : declaredFormat;
   const bodyBytes = useMemo(
     () => (isBinary ? requestBodyBytes(request) : null),
     [isBinary, request]
   );
-  const formattedBody = useMemo(
-    () => (request.body ? formatBody(request.body, bodyFormat) : "(empty body)"),
-    [request.body, bodyFormat]
-  );
-  const highlightedBody = useMemo(
-    () => highlightBody(formattedBody, bodyFormat),
-    [formattedBody, bodyFormat]
-  );
-  const highlightLanguage = getHighlightLanguage(bodyFormat);
-  const schemaAvailable = useMemo(() => hasSchemaSample(request), [request]);
-  const tsInterface = useMemo(() => {
-    const sample = schemaAvailable ? payloadSample(request) : undefined;
-    return sample === undefined
-      ? null
-      : generatePayloadSchema([sample], { name: schemaRootName(request) });
-  }, [request, schemaAvailable]);
-
-  // JSON tree view: parse once, show tree or formatted view
-  const parsedJson = useMemo(() => {
-    if (bodyFormat !== "json" || !request.body) return null;
-    try {
-      return JSON.parse(request.body) as unknown;
-    } catch {
-      return null;
-    }
-  }, [request.body, bodyFormat]);
+  // Kept here, so the choice outlives a look at another tab.
   const [bodyViewChoice, setBodyView] = useState<BodyView>("tree");
-  const bodyViews = BODY_VIEWS.filter(
-    (view) => (view !== "tree" || parsedJson !== null) && (view !== "schema" || schemaAvailable)
-  );
-  const bodyView = bodyViews.includes(bodyViewChoice) ? bodyViewChoice : "formatted";
-
   return (
     <Tabs
       value={tab}
@@ -260,7 +232,7 @@ export function RequestDetail({
     >
       {/* Summary bar */}
       {/* Sized by the pane, not the window: beside the list the pane can be narrow. */}
-      <div className="@container border-b px-4 py-3 shrink-0">
+      <div ref={summaryRef} className="@container border-b px-4 py-3 shrink-0">
         <div className="flex flex-col gap-3 @xl:flex-row @xl:items-center @xl:justify-between @xl:gap-4">
           <div className="min-w-0">
             <div className="font-mono font-bold text-sm break-all @xl:truncate">
@@ -290,8 +262,8 @@ export function RequestDetail({
             <Button
               variant="surface"
               className="py-1.5! px-3! text-xs flex items-center gap-1.5"
-              ref={curlBtnRef}
-              onClick={() => handleCopy(curlCommand, "curl")}
+              data-shortcut="curl"
+              onClick={() => handleCopy(generateCurlCommand(request), "curl")}
             >
               {copied === "curl" ? (
                 <>
@@ -339,73 +311,17 @@ export function RequestDetail({
       {/* Tab content */}
       <TabsPanel value={tab} scroller className="flex-1 overflow-auto p-4">
         {tab === "body" && (
-          <div className="relative">
-            <div className="flex items-center gap-2 mb-2">
-              <span className="text-[11px] font-mono font-bold text-muted-foreground">
-                {getFormatLabel(bodyFormat)}
-              </span>
-              {bodyViews.length > 1 && (
-                <RadioGroup
-                  value={bodyView}
-                  onValueChange={(next) => setBodyView(next as typeof bodyView)}
-                  aria-label="Body view"
-                  // A view switch keeps the light hairline it had as plain buttons,
-                  // not the darker control edge globals.css gives a radio group.
-                  className="flex items-center overflow-hidden rounded-sm border border-border!"
-                >
-                  {bodyViews.map((view, i) => (
-                    <Radio
-                      key={view}
-                      value={view}
-                      className={cn(
-                        "px-2.5 py-1 max-md:py-1.5 text-[11px] font-bold cursor-pointer transition-colors",
-                        i > 0 && "border-l border-border",
-                        bodyView === view
-                          ? "bg-selected text-selected-foreground shadow-[inset_0_-2px_0_hsl(var(--primary))]"
-                          : "hover:bg-muted"
-                      )}
-                    >
-                      {BODY_VIEW_LABELS[view]}
-                    </Radio>
-                  ))}
-                </RadioGroup>
-              )}
-            </div>
-            {request.body && bodyView !== "schema" && !bodyBytes && (
-              <BodyCopyDropdown
-                body={request.body}
-                formattedBody={formattedBody}
-                tsInterface={tsInterface}
-                onCopy={handleCopy}
-                copied={copied}
-              />
-            )}
-            {bodyBytes ? (
-              <BinaryBody bytes={bodyBytes} id={requestId} />
-            ) : bodyView === "schema" ? (
-              <PayloadSchemaView
-                request={request}
-                candidates={schemaCandidates}
-                onCopy={handleCopy}
-                copied={copied}
-              />
-            ) : parsedJson !== null && bodyView === "tree" ? (
-              <CodeBox className="overflow-x-auto p-3">
-                <JsonTree data={parsedJson} />
-              </CodeBox>
-            ) : (
-              <CodeBox
-                className="syntax-highlight overflow-x-auto text-sm whitespace-pre-wrap break-words"
-                render={<pre />}
-              >
-                {/* Safe: highlightBody escapes plain/form/text/binary output and Prism.highlight encodes token text for json/xml. */}
-                <code
-                  className={`language-${highlightLanguage}`}
-                  dangerouslySetInnerHTML={{ __html: highlightedBody }}
-                />
-              </CodeBox>
-            )}
-          </div>
+          <BodyPane
+            request={request}
+            requestId={requestId}
+            format={bodyFormat}
+            bytes={bodyBytes}
+            viewChoice={bodyViewChoice}
+            onViewChange={setBodyView}
+            schemaCandidates={schemaCandidates}
+            onCopy={handleCopy}
+            copied={copied}
+          />
         )}
 
         {tab === "headers" && (
@@ -503,6 +419,145 @@ export function RequestDetail({
   );
 }
 
+/**
+ * The Body tab. It is mounted only while the tab shows, and each view works
+ * out what it needs when it is the one on screen: formatting, highlighting
+ * and parsing a large body all take long enough to feel.
+ */
+function BodyPane({
+  request,
+  requestId,
+  format,
+  bytes,
+  viewChoice,
+  onViewChange,
+  schemaCandidates,
+  onCopy,
+  copied,
+}: {
+  request: DisplayableRequest;
+  requestId: string;
+  format: BodyFormat;
+  /** The exact bytes of a body that was not UTF-8. */
+  bytes: Uint8Array<ArrayBuffer> | null;
+  viewChoice: BodyView;
+  onViewChange: (view: BodyView) => void;
+  schemaCandidates?: SchemaSource[];
+  onCopy: (text: string, key: string) => void;
+  copied: string | null;
+}) {
+  const schemaAvailable = useMemo(() => hasSchemaSample(request), [request]);
+  // JSON tree view: parse once, show tree or formatted view
+  const parsedJson = useMemo(() => {
+    if (format !== "json" || !request.body) return null;
+    try {
+      return JSON.parse(request.body) as unknown;
+    } catch {
+      return null;
+    }
+  }, [request.body, format]);
+  const bodyViews = BODY_VIEWS.filter(
+    (view) => (view !== "tree" || parsedJson !== null) && (view !== "schema" || schemaAvailable)
+  );
+  const bodyView = bodyViews.includes(viewChoice) ? viewChoice : "formatted";
+
+  return (
+    <div className="relative">
+      <div className="flex items-center gap-2 mb-2">
+        <span className="text-[11px] font-mono font-bold text-muted-foreground">
+          {getFormatLabel(format)}
+        </span>
+        {bodyViews.length > 1 && (
+          <RadioGroup
+            value={bodyView}
+            onValueChange={(next) => onViewChange(next as BodyView)}
+            aria-label="Body view"
+            // A view switch keeps the light hairline it had as plain buttons,
+            // not the darker control edge globals.css gives a radio group.
+            className="flex items-center overflow-hidden rounded-sm border border-border!"
+          >
+            {bodyViews.map((view, i) => (
+              <Radio
+                key={view}
+                value={view}
+                className={cn(
+                  "px-2.5 py-1 max-md:py-1.5 text-[11px] font-bold cursor-pointer transition-colors",
+                  i > 0 && "border-l border-border",
+                  bodyView === view
+                    ? "bg-selected text-selected-foreground shadow-[inset_0_-2px_0_hsl(var(--primary))]"
+                    : "hover:bg-muted"
+                )}
+              >
+                {BODY_VIEW_LABELS[view]}
+              </Radio>
+            ))}
+          </RadioGroup>
+        )}
+      </div>
+      {request.body && bodyView !== "schema" && !bytes && (
+        <BodyCopyDropdown
+          request={request}
+          body={request.body}
+          format={format}
+          schemaAvailable={schemaAvailable}
+          onCopy={onCopy}
+          copied={copied}
+        />
+      )}
+      {bytes ? (
+        <BinaryBody bytes={bytes} id={requestId} />
+      ) : bodyView === "schema" ? (
+        <PayloadSchemaView
+          request={request}
+          candidates={schemaCandidates}
+          onCopy={onCopy}
+          copied={copied}
+        />
+      ) : parsedJson !== null && bodyView === "tree" ? (
+        <CodeBox className="overflow-x-auto p-3">
+          <JsonTree data={parsedJson} />
+        </CodeBox>
+      ) : (
+        <FormattedBody body={request.body} format={format} />
+      )}
+    </div>
+  );
+}
+
+/** Over a text that highlightBody() leaves without colours for its length. */
+export function NoColorNote() {
+  return (
+    // pr-28 keeps the end of the line clear of the Copy button at the top right.
+    <p className="mb-2 pr-28 text-xs text-muted-foreground">
+      Full body shown without syntax color to keep the page fast.
+    </p>
+  );
+}
+
+/** The body laid out for reading, in colour up to a size. */
+function FormattedBody({ body, format }: { body: string | undefined; format: BodyFormat }) {
+  const formatted = useMemo(
+    () => (body ? formatBody(body, format) : "(empty body)"),
+    [body, format]
+  );
+  const highlighted = useMemo(() => highlightBody(formatted, format), [formatted, format]);
+  return (
+    <>
+      {isTooLongToHighlight(formatted, format) && <NoColorNote />}
+      <CodeBox
+        className="syntax-highlight overflow-x-auto text-sm whitespace-pre-wrap break-words"
+        render={<pre />}
+      >
+        {/* Safe: highlightBody escapes plain/form/text/binary output and Prism.highlight encodes token text for json/xml. */}
+        <code
+          className={`language-${getHighlightLanguage(format)}`}
+          dangerouslySetInnerHTML={{ __html: highlighted }}
+        />
+      </CodeBox>
+    </>
+  );
+}
+
 function jsonToCsvValue(json: string): string | null {
   let parsed: unknown;
   try {
@@ -548,35 +603,22 @@ function jsonToCsvValue(json: string): string | null {
 }
 
 function BodyCopyDropdown({
+  request,
   body,
-  formattedBody,
-  tsInterface,
+  format,
+  schemaAvailable,
   onCopy,
   copied,
 }: {
+  request: DisplayableRequest;
   body: string;
-  formattedBody: string;
-  tsInterface: string | null;
+  format: BodyFormat;
+  schemaAvailable: boolean;
   onCopy: (text: string, key: string) => void;
   copied: string | null;
 }) {
-  const csvBody = useMemo(() => jsonToCsvValue(body), [body]);
   const isCopied =
     copied === "body" || copied === "body-formatted" || copied === "ts" || copied === "csv";
-
-  const options = useMemo(() => {
-    const opts: { key: string; label: string; value: string }[] = [
-      { key: "body", label: "Raw body", value: body },
-      { key: "body-formatted", label: "Formatted", value: formattedBody },
-    ];
-    if (tsInterface) {
-      opts.push({ key: "ts", label: "TypeScript interface", value: tsInterface });
-    }
-    if (csvBody) {
-      opts.push({ key: "csv", label: "CSV", value: csvBody });
-    }
-    return opts;
-  }, [body, formattedBody, tsInterface, csvBody]);
 
   return (
     <div className="absolute top-0 right-0">
@@ -595,20 +637,61 @@ function BodyCopyDropdown({
           <ChevronDown className="h-3 w-3" />
         </DropdownMenuTrigger>
         <DropdownMenuContent look="list" align="end" className="min-w-[180px]">
-          {options.map((opt, i) => (
-            <DropdownMenuItem
-              key={opt.key}
-              look="list"
-              onClick={() => onCopy(opt.value, opt.key)}
-              className={cn(i < options.length - 1 && "border-b")}
-            >
-              {opt.label}
-            </DropdownMenuItem>
-          ))}
+          <BodyCopyItems
+            request={request}
+            body={body}
+            format={format}
+            schemaAvailable={schemaAvailable}
+            onCopy={onCopy}
+          />
         </DropdownMenuContent>
       </DropdownMenu>
     </div>
   );
+}
+
+/** What the copy menu offers. Mounted while the menu is open; each text is made when it is picked. */
+function BodyCopyItems({
+  request,
+  body,
+  format,
+  schemaAvailable,
+  onCopy,
+}: {
+  request: DisplayableRequest;
+  body: string;
+  format: BodyFormat;
+  schemaAvailable: boolean;
+  onCopy: (text: string, key: string) => void;
+}) {
+  // Whether there is a CSV to offer is only known by making it.
+  const csvBody = useMemo(() => jsonToCsvValue(body), [body]);
+  const options: { key: string; label: string; value: () => string }[] = [
+    { key: "body", label: "Raw body", value: () => body },
+    { key: "body-formatted", label: "Formatted", value: () => formatBody(body, format) },
+    ...(schemaAvailable
+      ? [
+          {
+            key: "ts",
+            label: "TypeScript interface",
+            value: () =>
+              generatePayloadSchema([payloadSample(request)], { name: schemaRootName(request) }),
+          },
+        ]
+      : []),
+    ...(csvBody ? [{ key: "csv", label: "CSV", value: () => csvBody }] : []),
+  ];
+
+  return options.map((opt, i) => (
+    <DropdownMenuItem
+      key={opt.key}
+      look="list"
+      onClick={() => onCopy(opt.value(), opt.key)}
+      className={cn(i < options.length - 1 && "border-b")}
+    >
+      {opt.label}
+    </DropdownMenuItem>
+  ));
 }
 
 export function NoteBar({

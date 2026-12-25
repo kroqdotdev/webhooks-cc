@@ -57,6 +57,7 @@ import {
 import { Copy, Check, Send, Download, ChevronDown, Mail, Inbox, X } from "lucide-react";
 import { WEBHOOK_BASE_URL } from "@/lib/constants";
 import { useCopyWithFeedback } from "@/hooks/use-copy-with-feedback";
+import { TWO_PANES, useMountedPanes } from "@/hooks/use-media-query";
 import { exportToJson, exportToCsv, downloadFile } from "@/lib/export";
 import { trackRequestExported } from "@/lib/analytics";
 import { subscribeToEndpointRequestChanges } from "@/lib/supabase/realtime";
@@ -139,6 +140,14 @@ function keepTitleFirst(own: HTMLTitleElement | null) {
   const observer = new MutationObserver(moveFirst);
   observer.observe(head, { childList: true });
   return () => observer.disconnect();
+}
+
+/** Clicks an open request's button. Both layouts can be mounted: the one on screen counts. */
+function pressShortcut(name: "curl" | "replay") {
+  const buttons = document.querySelectorAll<HTMLButtonElement>(`[data-shortcut="${name}"]`);
+  Array.from(buttons)
+    .find((button) => button.getClientRects().length > 0)
+    ?.click();
 }
 
 /** The widest the list pane may be at the current window width. */
@@ -467,6 +476,7 @@ export default function DashboardPage() {
       return PANE_DEFAULT;
     }
   });
+  const mountedPanes = useMountedPanes();
   const isDragging = useRef(false);
   const paneCollapsed = paneWidth === 0;
   const paneWidthRef = useRef(paneWidth);
@@ -1472,8 +1482,7 @@ export default function DashboardPage() {
             // no request: one write when following starts, none per arrival.
             // A phone with a request open keeps naming it, so that Back still
             // has something to take away and returns to the list.
-            const phoneDetail =
-              mobileDetailRef.current && window.matchMedia("(max-width: 767px)").matches;
+            const phoneDetail = mobileDetailRef.current && !window.matchMedia(TWO_PANES).matches;
             const next = phoneDetail ? followed : null;
             if (writtenRequestRef.current !== null && writtenRequestRef.current !== next) {
               writeRequestSoon(next);
@@ -1550,7 +1559,7 @@ export default function DashboardPage() {
       setSelectedId(id);
       // On a phone the detail replaces the list: opening it is a history
       // entry, so Back returns to the list rather than leaving the dashboard.
-      const push = window.matchMedia("(max-width: 767px)").matches && !mobileDetailRef.current;
+      const push = !window.matchMedia(TWO_PANES).matches && !mobileDetailRef.current;
       setMobileDetail(true);
       if (push) {
         writtenRequestRef.current = id;
@@ -1710,8 +1719,6 @@ export default function DashboardPage() {
     if (!visible) setSelectedId(null);
   }, [methodFilter, kindFilter]);
 
-  // Ref for cURL button (avoids DOM scraping in keyboard handler)
-  const curlBtnRef = useRef<HTMLButtonElement>(null);
   // Requests or Settings, from ?view=settings (a held way out stays
   // on Settings); links elsewhere open Settings at a section, kept in ?section=.
   const endpointTab: EndpointTab = held || settingsParam ? "settings" : "requests";
@@ -1965,7 +1972,7 @@ export default function DashboardPage() {
           break;
         case "/":
           e.preventDefault();
-          (window.matchMedia("(min-width: 768px)").matches
+          (window.matchMedia(TWO_PANES).matches
             ? desktopSearchInputRef.current
             : mobileSearchInputRef.current
           )?.focus();
@@ -1997,13 +2004,13 @@ export default function DashboardPage() {
         case "c":
           if (displayRequestRef.current) {
             e.preventDefault();
-            curlBtnRef.current?.click();
+            pressShortcut("curl");
           }
           break;
         case "r":
           if (displayRequestRef.current) {
             e.preventDefault();
-            document.querySelector<HTMLButtonElement>('[data-shortcut="replay"]')?.click();
+            pressShortcut("replay");
           }
           break;
         case "n":
@@ -2224,12 +2231,187 @@ export default function DashboardPage() {
       ) : hasRequests ? (
         <>
           {/* Desktop: side-by-side with resizable pane */}
-          <div className="hidden md:flex flex-1 overflow-hidden">
-            {!paneCollapsed && (
+          {mountedPanes.twoPanes && (
+            <div className="hidden md:flex flex-1 overflow-hidden">
+              {!paneCollapsed && (
+                <div
+                  className="shrink-0 overflow-hidden"
+                  style={{ width: paneWidth, maxWidth: `${PANE_MAX_SHARE * 100}%` }}
+                >
+                  <RequestList
+                    requests={displayedItems}
+                    selectedId={selectedId}
+                    onSelect={handleSelect}
+                    liveMode={liveMode}
+                    onToggleLiveMode={handleToggleLiveMode}
+                    sortNewest={sortNewest}
+                    onToggleSort={handleToggleSort}
+                    newCount={newCount}
+                    onJumpToNew={handleJumpToNew}
+                    totalCount={listCount}
+                    totalCountLowerBound={listCountLowerBound}
+                    searchOlder={searchOlder}
+                    onRetrySearch={retrySearch}
+                    loadMoreSearchedUntil={olderSearchedUntil}
+                    methodFilter={methodFilter}
+                    onMethodFilterChange={setMethodFilter}
+                    searchQuery={searchInput}
+                    onSearchQueryChange={setSearchInput}
+                    onLoadMore={handleLoadMore}
+                    hasMore={showHasMore}
+                    loadingMore={loadingMore}
+                    searchLoading={searchLoading}
+                    searchError={searchError}
+                    searchInputRef={desktopSearchInputRef}
+                    pinnedIds={pinnedIds}
+                    onTogglePin={handleTogglePin}
+                    noteIds={noteIds}
+                    compareId={compareId}
+                    onCompareSelect={handleCompareSelect}
+                    viewMode={viewMode}
+                    onViewModeChange={setViewMode}
+                    kindFilter={kindFilter}
+                    onKindFilterChange={
+                      currentEndpoint.emailAddress ? handleKindFilterChange : undefined
+                    }
+                    emailAddress={currentEndpoint.emailAddress}
+                    parsedById={parsedById}
+                    queryById={queryById}
+                    layoutsActive={layoutsActive}
+                    parseNow={parseClock}
+                    parseSince={parseSince}
+                    timelineSlot={
+                      <RequestTimeline
+                        requests={displayedItems}
+                        selectedId={selectedId}
+                        onSelect={handleSelect}
+                      />
+                    }
+                  />
+                </div>
+              )}
+              {/* Drag handle / divider */}
               <div
-                className="shrink-0 overflow-hidden"
-                style={{ width: paneWidth, maxWidth: `${PANE_MAX_SHARE * 100}%` }}
+                role="separator"
+                aria-orientation="vertical"
+                aria-label="Resize request list"
+                aria-valuemin={0}
+                aria-valuemax={paneMaxWidthNow}
+                aria-valuenow={Math.min(paneWidth, paneMaxWidthNow)}
+                aria-valuetext={paneCollapsed ? "Collapsed" : `${paneWidth} pixels`}
+                tabIndex={0}
+                className="shrink-0 border-r relative group cursor-col-resize select-none touch-none outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                onPointerDown={handleDragStart}
+                onDoubleClick={toggleCollapse}
+                onKeyDown={handleDividerKeyDown}
+                title={
+                  paneCollapsed
+                    ? "Expand sidebar (Enter)"
+                    : "Drag or use the arrow keys to resize, double-click or Enter to collapse"
+                }
               >
+                <div className="w-1.5 h-full group-hover:bg-primary/20 group-focus-visible:bg-primary/20 transition-colors" />
+              </div>
+              <div className="flex-1 overflow-hidden">
+                <ErrorBoundary resetKey={selectedId ?? undefined}>
+                  {compareId && compareBase && compareRequest ? (
+                    <RequestDiff left={compareBase} right={compareRequest} onExit={exitCompare} />
+                  ) : selectedHidden ? (
+                    <NoMatchingRequest
+                      noun={itemNoun}
+                      listEmpty={displayedItems.length === 0}
+                      canSearchOlder={olderUnsearched}
+                      searchOrder={searchOrder}
+                      onClear={() => setSearchInput("")}
+                    />
+                  ) : displayRequest?.kind === "email" ? (
+                    <EmailDetail
+                      key={selectedId ?? undefined}
+                      request={displayRequest}
+                      showExtracts={currentEndpoint.showEmailExtracts !== false}
+                      endpoint={currentEndpoint}
+                      canManageForwarding={currentEndpoint.forwardUrl !== undefined}
+                      onOpenForwarding={handleOpenForwarding}
+                      onOpenLayouts={
+                        currentEndpoint.forwardUrl !== undefined ? handleOpenLayouts : undefined
+                      }
+                      note={currentNote}
+                      onNoteChange={handleNoteChange}
+                      initialTab={activeTab === "deliveries" ? "deliveries" : undefined}
+                      onParsed={handleParsed}
+                      parseSince={parseSince}
+                    />
+                  ) : displayRequest ? (
+                    <RequestDetail
+                      request={displayRequest}
+                      activeTab={activeTab}
+                      tabWrites={tabWrites}
+                      onTabChange={setActiveTab}
+                      note={currentNote}
+                      onNoteChange={handleNoteChange}
+                      onOpenSettings={handleOpenSettings}
+                      endpointSlug={currentEndpoint.slug}
+                      deliveries={deliveriesProps}
+                      schemaCandidates={recentRequests}
+                      share={shareProps}
+                    />
+                  ) : (
+                    <RequestDetailEmpty slug={currentEndpoint.slug} />
+                  )}
+                </ErrorBoundary>
+              </div>
+            </div>
+          )}
+
+          {/* Mobile: list or detail */}
+          {mountedPanes.onePane && (
+            <div className="md:hidden flex-1 overflow-hidden flex flex-col">
+              {mobileDetail && displayRequest ? (
+                <div className="flex-1 flex flex-col overflow-hidden">
+                  <button
+                    onClick={handleBackToList}
+                    className="border-b px-4 py-2 text-sm font-bold hover:bg-muted cursor-pointer transition-colors shrink-0"
+                  >
+                    &larr; Back to list
+                  </button>
+                  <div className="flex-1 overflow-hidden">
+                    <ErrorBoundary resetKey={selectedId ?? undefined}>
+                      {displayRequest.kind === "email" ? (
+                        <EmailDetail
+                          key={selectedId ?? undefined}
+                          request={displayRequest}
+                          showExtracts={currentEndpoint.showEmailExtracts !== false}
+                          endpoint={currentEndpoint}
+                          canManageForwarding={currentEndpoint.forwardUrl !== undefined}
+                          onOpenForwarding={handleOpenForwarding}
+                          onOpenLayouts={
+                            currentEndpoint.forwardUrl !== undefined ? handleOpenLayouts : undefined
+                          }
+                          note={currentNote}
+                          onNoteChange={handleNoteChange}
+                          initialTab={activeTab === "deliveries" ? "deliveries" : undefined}
+                          onParsed={handleParsed}
+                          parseSince={parseSince}
+                        />
+                      ) : (
+                        <RequestDetail
+                          request={displayRequest}
+                          activeTab={activeTab}
+                          tabWrites={tabWrites}
+                          onTabChange={setActiveTab}
+                          note={currentNote}
+                          onNoteChange={handleNoteChange}
+                          onOpenSettings={handleOpenSettings}
+                          endpointSlug={currentEndpoint.slug}
+                          deliveries={deliveriesProps}
+                          schemaCandidates={recentRequests}
+                          share={shareProps}
+                        />
+                      )}
+                    </ErrorBoundary>
+                  </div>
+                </div>
+              ) : (
                 <RequestList
                   requests={displayedItems}
                   selectedId={selectedId}
@@ -2254,14 +2436,10 @@ export default function DashboardPage() {
                   loadingMore={loadingMore}
                   searchLoading={searchLoading}
                   searchError={searchError}
-                  searchInputRef={desktopSearchInputRef}
+                  searchInputRef={mobileSearchInputRef}
                   pinnedIds={pinnedIds}
                   onTogglePin={handleTogglePin}
                   noteIds={noteIds}
-                  compareId={compareId}
-                  onCompareSelect={handleCompareSelect}
-                  viewMode={viewMode}
-                  onViewModeChange={setViewMode}
                   kindFilter={kindFilter}
                   onKindFilterChange={
                     currentEndpoint.emailAddress ? handleKindFilterChange : undefined
@@ -2272,178 +2450,10 @@ export default function DashboardPage() {
                   layoutsActive={layoutsActive}
                   parseNow={parseClock}
                   parseSince={parseSince}
-                  timelineSlot={
-                    <RequestTimeline
-                      requests={displayedItems}
-                      selectedId={selectedId}
-                      onSelect={handleSelect}
-                    />
-                  }
                 />
-              </div>
-            )}
-            {/* Drag handle / divider */}
-            <div
-              role="separator"
-              aria-orientation="vertical"
-              aria-label="Resize request list"
-              aria-valuemin={0}
-              aria-valuemax={paneMaxWidthNow}
-              aria-valuenow={Math.min(paneWidth, paneMaxWidthNow)}
-              aria-valuetext={paneCollapsed ? "Collapsed" : `${paneWidth} pixels`}
-              tabIndex={0}
-              className="shrink-0 border-r relative group cursor-col-resize select-none touch-none outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-              onPointerDown={handleDragStart}
-              onDoubleClick={toggleCollapse}
-              onKeyDown={handleDividerKeyDown}
-              title={
-                paneCollapsed
-                  ? "Expand sidebar (Enter)"
-                  : "Drag or use the arrow keys to resize, double-click or Enter to collapse"
-              }
-            >
-              <div className="w-1.5 h-full group-hover:bg-primary/20 group-focus-visible:bg-primary/20 transition-colors" />
+              )}
             </div>
-            <div className="flex-1 overflow-hidden">
-              <ErrorBoundary resetKey={selectedId ?? undefined}>
-                {compareId && compareBase && compareRequest ? (
-                  <RequestDiff left={compareBase} right={compareRequest} onExit={exitCompare} />
-                ) : selectedHidden ? (
-                  <NoMatchingRequest
-                    noun={itemNoun}
-                    listEmpty={displayedItems.length === 0}
-                    canSearchOlder={olderUnsearched}
-                    searchOrder={searchOrder}
-                    onClear={() => setSearchInput("")}
-                  />
-                ) : displayRequest?.kind === "email" ? (
-                  <EmailDetail
-                    key={selectedId ?? undefined}
-                    request={displayRequest}
-                    showExtracts={currentEndpoint.showEmailExtracts !== false}
-                    endpoint={currentEndpoint}
-                    canManageForwarding={currentEndpoint.forwardUrl !== undefined}
-                    onOpenForwarding={handleOpenForwarding}
-                    onOpenLayouts={
-                      currentEndpoint.forwardUrl !== undefined ? handleOpenLayouts : undefined
-                    }
-                    note={currentNote}
-                    onNoteChange={handleNoteChange}
-                    initialTab={activeTab === "deliveries" ? "deliveries" : undefined}
-                    onParsed={handleParsed}
-                    parseSince={parseSince}
-                  />
-                ) : displayRequest ? (
-                  <RequestDetail
-                    request={displayRequest}
-                    activeTab={activeTab}
-                    tabWrites={tabWrites}
-                    onTabChange={setActiveTab}
-                    curlBtnRef={curlBtnRef}
-                    note={currentNote}
-                    onNoteChange={handleNoteChange}
-                    onOpenSettings={handleOpenSettings}
-                    endpointSlug={currentEndpoint.slug}
-                    deliveries={deliveriesProps}
-                    schemaCandidates={recentRequests}
-                    share={shareProps}
-                  />
-                ) : (
-                  <RequestDetailEmpty slug={currentEndpoint.slug} />
-                )}
-              </ErrorBoundary>
-            </div>
-          </div>
-
-          {/* Mobile: list or detail */}
-          <div className="md:hidden flex-1 overflow-hidden flex flex-col">
-            {mobileDetail && displayRequest ? (
-              <div className="flex-1 flex flex-col overflow-hidden">
-                <button
-                  onClick={handleBackToList}
-                  className="border-b px-4 py-2 text-sm font-bold hover:bg-muted cursor-pointer transition-colors shrink-0"
-                >
-                  &larr; Back to list
-                </button>
-                <div className="flex-1 overflow-hidden">
-                  <ErrorBoundary resetKey={selectedId ?? undefined}>
-                    {displayRequest.kind === "email" ? (
-                      <EmailDetail
-                        key={selectedId ?? undefined}
-                        request={displayRequest}
-                        showExtracts={currentEndpoint.showEmailExtracts !== false}
-                        endpoint={currentEndpoint}
-                        canManageForwarding={currentEndpoint.forwardUrl !== undefined}
-                        onOpenForwarding={handleOpenForwarding}
-                        onOpenLayouts={
-                          currentEndpoint.forwardUrl !== undefined ? handleOpenLayouts : undefined
-                        }
-                        note={currentNote}
-                        onNoteChange={handleNoteChange}
-                        initialTab={activeTab === "deliveries" ? "deliveries" : undefined}
-                        onParsed={handleParsed}
-                        parseSince={parseSince}
-                      />
-                    ) : (
-                      <RequestDetail
-                        request={displayRequest}
-                        activeTab={activeTab}
-                        tabWrites={tabWrites}
-                        onTabChange={setActiveTab}
-                        note={currentNote}
-                        onNoteChange={handleNoteChange}
-                        onOpenSettings={handleOpenSettings}
-                        endpointSlug={currentEndpoint.slug}
-                        deliveries={deliveriesProps}
-                        schemaCandidates={recentRequests}
-                        share={shareProps}
-                      />
-                    )}
-                  </ErrorBoundary>
-                </div>
-              </div>
-            ) : (
-              <RequestList
-                requests={displayedItems}
-                selectedId={selectedId}
-                onSelect={handleSelect}
-                liveMode={liveMode}
-                onToggleLiveMode={handleToggleLiveMode}
-                sortNewest={sortNewest}
-                onToggleSort={handleToggleSort}
-                newCount={newCount}
-                onJumpToNew={handleJumpToNew}
-                totalCount={listCount}
-                totalCountLowerBound={listCountLowerBound}
-                searchOlder={searchOlder}
-                onRetrySearch={retrySearch}
-                loadMoreSearchedUntil={olderSearchedUntil}
-                methodFilter={methodFilter}
-                onMethodFilterChange={setMethodFilter}
-                searchQuery={searchInput}
-                onSearchQueryChange={setSearchInput}
-                onLoadMore={handleLoadMore}
-                hasMore={showHasMore}
-                loadingMore={loadingMore}
-                searchLoading={searchLoading}
-                searchError={searchError}
-                searchInputRef={mobileSearchInputRef}
-                pinnedIds={pinnedIds}
-                onTogglePin={handleTogglePin}
-                noteIds={noteIds}
-                kindFilter={kindFilter}
-                onKindFilterChange={
-                  currentEndpoint.emailAddress ? handleKindFilterChange : undefined
-                }
-                emailAddress={currentEndpoint.emailAddress}
-                parsedById={parsedById}
-                queryById={queryById}
-                layoutsActive={layoutsActive}
-                parseNow={parseClock}
-                parseSince={parseSince}
-              />
-            )}
-          </div>
+          )}
         </>
       ) : requestsLoading ? (
         <RequestsSkeleton />
