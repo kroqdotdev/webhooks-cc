@@ -1,5 +1,6 @@
 import { withStatus } from "@/lib/transient-errors";
 import { createAdminClient } from "./admin";
+import { inChunks } from "./in-chunks";
 import type { Database, Json } from "./database";
 import { resolveEndpointAccess } from "./teams";
 import { deriveWebhookDetection } from "@/lib/webhook-detection";
@@ -1039,24 +1040,26 @@ export async function listArrivals(
   });
 }
 
-/** Requests by id as a list shows them, oldest first unless asked. */
+/** Requests by id as a list shows them. The ids are in the order asked for: oldest first, or not. */
 export async function readArrivals(
   { endpoint, retention }: RequestScope,
   { ids, newestFirst = false, bodies }: { ids: string[]; newestFirst?: boolean; bodies: boolean }
 ): Promise<RequestRecord[]> {
-  const query = createAdminClient()
-    .from("requests")
-    .select(listColumns(bodies))
-    .eq("endpoint_id", endpoint.id)
-    .in("id", ids);
-  query.or(retentionOrFilter(retention.cutoff));
-  applyEndpointCutoff(query, endpoint.retentionDays);
-  const { data, error, status } = await query
-    .order("received_at", { ascending: !newestFirst })
-    .order("id", { ascending: !newestFirst })
-    .returns<(SelectedRequestRow | RowWithoutBody)[]>();
-  if (error) throw withStatus(error, status);
-  return normalizeListed(data ?? [], bodies);
+  const rows = await inChunks(ids, async (chunk) => {
+    const query = createAdminClient()
+      .from("requests")
+      .select(listColumns(bodies))
+      .eq("endpoint_id", endpoint.id)
+      .in("id", chunk);
+    query.or(retentionOrFilter(retention.cutoff));
+    applyEndpointCutoff(query, endpoint.retentionDays);
+    const { data, error, status } = await query
+      .order("received_at", { ascending: !newestFirst })
+      .order("id", { ascending: !newestFirst })
+      .returns<(SelectedRequestRow | RowWithoutBody)[]>();
+    return { data, error: error && withStatus(error, status) };
+  });
+  return normalizeListed(rows, bodies);
 }
 
 export async function listNewRequestsForEndpointByUser(input: {

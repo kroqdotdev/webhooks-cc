@@ -166,6 +166,22 @@ describe("makeAnswer", () => {
     expect(answerStats()).toEqual(free);
   });
 
+  it("does not wait for the share of another account", async () => {
+    const read = async () => [{ id: "a" }];
+    const full = await makeAnswer("k16", "slow", one(10), later(), async () => [
+      { id: "a", body: "x".repeat(8 * MB) },
+    ]);
+    const until = Date.now() + 300;
+    const slow = makeAnswer("k17", "slow", one(10), until, read);
+    const mate = await makeAnswer("k17", "mate", one(10), until, read);
+    expect(Date.now()).toBeLessThan(until);
+    expect(mate!.count).toBe(1);
+    // The slow one's own call still waits for its room.
+    expect(await slow).toBeNull();
+    for (const body of [full, mate]) body!.drop();
+    expect(answerStats()).toEqual(free);
+  });
+
   it("gives its room back when the read fails", async () => {
     const failing = () => makeAnswer("k10", "a", one(MB), later(), () => failed());
     const failed = async () => {

@@ -63,6 +63,8 @@ interface Made {
 }
 
 interface Entry {
+  /** Whose share it counts against. */
+  account: string;
   made: Promise<Made | null>;
   readers: number;
   reservation: Reservation | null;
@@ -93,7 +95,8 @@ type Read = (ids: string[]) => Promise<{ id: string }[]>;
 /**
  * An answer of these requests, or of the first of them, as many as fit; null
  * when the budget had no room for it by `until`. Callers with the same `key`
- * (shareKey) share one.
+ * (shareKey) share one, except that nobody waits for the share of another
+ * account: a teammate whose slow readers fill theirs delays only their own.
  */
 export async function makeAnswer(
   key: string,
@@ -103,8 +106,10 @@ export async function makeAnswer(
   read: Read
 ): Promise<AnswerBody | null> {
   let entry = entries.get(key);
-  if (!entry || entry.until < Date.now()) {
+  const theirs = entry && entry.account !== account && !entry.reservation;
+  if (!entry || theirs || entry.until < Date.now()) {
     const created: Entry = {
+      account,
       made: Promise.resolve(null),
       readers: 0,
       reservation: null,

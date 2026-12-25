@@ -281,6 +281,21 @@ describe("held request lists", () => {
     expect((await ask(target.slug, { wait: 1 })).paths).toEqual(["/kept"]);
   }, 20_000);
 
+  it("gives more than 420 of the newest at once, newest first", async () => {
+    // As many ids in one URL are past what PostgREST's answer can echo in a header.
+    const target = await endpoint("many");
+    const paths = Array.from({ length: 450 }, (_, i) => `/${i}`);
+    for (let at = 0; at < paths.length; at += 50) await capture(target, paths.slice(at, at + 50));
+    const plain = await ask(target.slug, { limit: 1_000 });
+    const held = await ask(target.slug, { limit: 1_000, wait: 5 });
+    expect(held.status).toBe(200);
+    expect(new Set(held.ids)).toEqual(new Set(plain.ids));
+    expect(held.ids).toHaveLength(450);
+    // Those inserted together have one time, and may come in any order.
+    const batches = held.paths.map((path) => Math.floor(Number(path.slice(1)) / 50));
+    expect(batches).toEqual([...batches].sort((a, b) => b - a));
+  }, 30_000);
+
   it("gives large captures over several answers", async () => {
     const target = await endpoint("large");
     const cursor = await begin(target.slug);

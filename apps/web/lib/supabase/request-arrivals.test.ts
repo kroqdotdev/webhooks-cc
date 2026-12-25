@@ -56,6 +56,14 @@ describe.each([
   });
 });
 
+it("reads many by id a part at a time: one URL does not carry them all", async () => {
+  const ids = Array.from({ length: 450 }, (_, i) => `r${i}`);
+  await readArrivals(scope, { ids, bodies: true });
+  const asked = calls.filter(([name]) => name === "in").map(([, , some]) => some as string[]);
+  expect(asked.flat()).toEqual(ids);
+  for (const some of asked) expect(some.length).toBeLessThanOrEqual(200);
+});
+
 it("counts a local app's answer to a live capture beside the request's own size", async () => {
   const row = { id: "r1", received_at: "2026-12-19T12:00:00Z", size: 7, kind: "http" };
   rows = [row, { ...row, id: "r2", live_outcome: "answered" }, { ...row, id: "r3", kind: "email" }];
