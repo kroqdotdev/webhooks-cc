@@ -1719,7 +1719,6 @@ export default function DashboardPage() {
     if (!visible) setSelectedId(null);
   }, [methodFilter, kindFilter]);
 
-  // Ref for cURL button (avoids DOM scraping in keyboard handler)
   // Requests or Settings, from ?view=settings (a held way out stays
   // on Settings); links elsewhere open Settings at a section, kept in ?section=.
   const endpointTab: EndpointTab = held || settingsParam ? "settings" : "requests";

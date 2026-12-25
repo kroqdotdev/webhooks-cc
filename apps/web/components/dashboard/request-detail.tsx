@@ -527,7 +527,8 @@ function BodyPane({
 /** Over a text that highlightBody() leaves without colours for its length. */
 export function NoColorNote() {
   return (
-    <p className="mb-2 text-xs text-muted-foreground">
+    // pr-28 keeps the end of the line clear of the Copy button at the top right.
+    <p className="mb-2 pr-28 text-xs text-muted-foreground">
       Full body shown without syntax color to keep the page fast.
     </p>
   );
