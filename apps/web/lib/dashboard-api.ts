@@ -923,9 +923,10 @@ export async function fetchDashboardRequestById(
 }
 
 export async function fetchDashboardEndpoints(
-  accessToken: string
+  accessToken: string,
+  init?: RequestInit
 ): Promise<DashboardEndpointsResponse> {
-  const response = await fetch("/api/endpoints", withAuthHeaders(accessToken));
+  const response = await fetch("/api/endpoints", withAuthHeaders(accessToken, init));
   return readJson<DashboardEndpointsResponse>(response);
 }
 

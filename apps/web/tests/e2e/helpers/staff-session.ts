@@ -50,7 +50,11 @@ export async function createStaffUser(): Promise<StaffUser> {
 async function becomeStaff(user: TestUser): Promise<Session> {
   const { error: staffError } = await admin.from("staff").insert({ user_id: user.id });
   if (staffError) throw new Error(`Listing staff failed: ${staffError.message}`);
+  return enrollAuthenticator(user);
+}
 
+/** Gives an account an authenticator app; the session returned has passed it. */
+export async function enrollAuthenticator(user: TestUser): Promise<Session> {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL ?? process.env.SUPABASE_URL!;
   const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? process.env.SUPABASE_ANON_KEY!;
   const client = createClient(supabaseUrl, anonKey, {

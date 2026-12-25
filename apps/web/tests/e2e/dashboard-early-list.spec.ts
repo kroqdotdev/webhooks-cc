@@ -6,11 +6,14 @@ import {
   admin,
   type TestUser,
 } from "./helpers/auth";
+import { enrollAuthenticator } from "./helpers/staff-session";
+import { sessionCookieName } from "@/lib/supabase/session-cookie";
 
 /**
- * The first page of requests is read beside the list of endpoints
- * (lib/dashboard-early-requests.ts), for the endpoint the page will probably
- * open. Whatever it guesses, the page must show what it always showed.
+ * The list of endpoints and the first page of requests are read before the
+ * page is ready to ask for them (lib/dashboard-early-reads.ts), the second
+ * for the endpoint the page will probably open. Whatever it guesses, and
+ * whoever is signed in, the page must show what it always showed.
  */
 
 const users: TestUser[] = [];
@@ -68,6 +71,22 @@ function watchReads(page: Page) {
   return reads;
 }
 
+/** How often the page asks for its list of endpoints. */
+function watchLists(page: Page) {
+  const lists: string[] = [];
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/api/endpoints" && request.method() === "GET") {
+      lists.push(request.url());
+    }
+  });
+  return lists;
+}
+
+/** One list a visit; a development server's React runs every effect twice, and so asks once more. */
+async function listsPerVisit(page: Page) {
+  return (await page.locator("nextjs-portal").count()) ? 2 : 1;
+}
+
 /** Holds the answer with the list of endpoints until the returned function is called. */
 async function holdEndpoints(page: Page): Promise<() => void> {
   let release!: () => void;
@@ -91,10 +110,12 @@ test("a first visit reads the list once, after the endpoints", async ({ page }) 
   const slug = await makeEndpoint(user, "first");
   await capture(slug, "/first");
   const reads = watchReads(page);
+  const lists = watchLists(page);
   await visitOnce(page, user, "/first");
   // Long enough for the live connection to be joined.
   await page.waitForTimeout(3000);
   expect(reads).toEqual([{ slug, full: true }]);
+  expect(lists).toHaveLength(await listsPerVisit(page));
 });
 
 test("a return visit reads the requests beside the endpoints, and misses nothing until it is live", async ({
@@ -107,6 +128,7 @@ test("a return visit reads the requests beside the endpoints, and misses nothing
 
   const release = await holdEndpoints(page);
   const reads = watchReads(page);
+  const lists = watchLists(page);
   const answered = page.waitForResponse((response) => response.url().includes(`/${slug}/requests`));
   await page.goto("/dashboard");
   await (await answered).finished();
@@ -121,6 +143,7 @@ test("a return visit reads the requests beside the endpoints, and misses nothing
     { slug, full: true },
     { slug, full: false },
   ]);
+  expect(lists).toHaveLength(await listsPerVisit(page));
 });
 
 test("the endpoint in the address is read early without having been here", async ({ page }) => {
@@ -209,4 +232,270 @@ test("another account in the same browser neither asks for nor sees the first on
   await page.goto(`/dashboard?endpoint=${hers}`);
   await expect(row(page, "/bob-only")).toBeVisible({ timeout: 15000 });
   await expect(row(page, "/ada-only")).toHaveCount(0);
+});
+
+/** Fails the test if anything of `path` was ever in the document. */
+async function neverShows(page: Page, path: string): Promise<() => Promise<void>> {
+  await page.addInitScript((text) => {
+    new MutationObserver(() => {
+      if (document.documentElement.textContent?.includes(text)) sessionStorage.setItem(text, "1");
+    }).observe(document, { childList: true, subtree: true, characterData: true });
+  }, path);
+  return async () => {
+    expect(await page.evaluate((text) => sessionStorage.getItem(text), path)).toBeNull();
+  };
+}
+
+/** Another tab of the same browser, signed in through `page`'s cookies. */
+async function otherTab(page: Page): Promise<Page> {
+  const tab = await page.context().newPage();
+  await tab.goto("/account");
+  await expect(tab.getByRole("main").getByText("E2E Test User")).toBeVisible({ timeout: 15000 });
+  return tab;
+}
+
+async function signOutIn(tab: Page) {
+  await tab.locator("header").getByRole("button").last().click();
+  await tab.getByRole("menuitem", { name: "Sign out" }).click();
+  await expect(tab).toHaveURL(/\/(login)?$/, { timeout: 10000 });
+}
+
+test("signing out and in as someone else between the early read and its use shows only theirs", async ({
+  page,
+}) => {
+  const ada = await newUser();
+  const bob = await newUser();
+  const hers = await makeEndpoint(ada, "ada");
+  const his = await makeEndpoint(bob, "bob");
+  await capture(hers, "/ada-only");
+  await capture(his, "/bob-only");
+  await visitOnce(page, ada, "/ada-only");
+  const tab = await otherTab(page);
+
+  // Both of Ada's answers are held back while her session ends.
+  const release = await holdEndpoints(page);
+  const check = await neverShows(page, "/ada-only");
+  const answered = page.waitForResponse((response) => response.url().includes(`/${hers}/requests`));
+  await page.goto("/dashboard");
+  await (await answered).finished();
+  await signOutIn(tab);
+  await expect(page).toHaveURL(/\/login/, { timeout: 15000 });
+  await tab.goto("/login");
+  await tab.getByLabel("Email").fill(bob.email);
+  await tab.getByLabel("Password").fill(bob.password);
+  await tab.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(tab).toHaveURL(/\/dashboard/, { timeout: 20000 });
+  release();
+  if (!/\/dashboard/.test(page.url())) await page.goto("/dashboard");
+  await expect(row(page, "/bob-only")).toBeVisible({ timeout: 15000 });
+  await check();
+});
+
+async function sessionCookies(page: Page) {
+  return (await page.context().cookies())
+    .filter((cookie) => cookie.name.startsWith(sessionCookieName()))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+async function sessionOf(page: Page) {
+  const value = (await sessionCookies(page)).map((cookie) => cookie.value).join("");
+  return JSON.parse(
+    Buffer.from(decodeURIComponent(value).replace(/^base64-/, ""), "base64url").toString()
+  );
+}
+
+/** Loads the dashboard as if the server, which renews an expired session first, had not. */
+async function loadUnrenewed(page: Page) {
+  // Chrome no longer takes a page answered from here for a local one.
+  await page.context().grantPermissions(["local-network-access"]);
+  await page.route("**/dashboard", async (route) => {
+    if (route.request().resourceType() !== "document") return route.continue();
+    const headers = { ...route.request().headers(), "sec-fetch-dest": "empty" };
+    await route.fulfill({ response: await route.fetch({ headers }) });
+  });
+}
+
+/** Leaves the browser an expired session, for itself to find. */
+async function expireSession(page: Page, user: TestUser) {
+  await loadUnrenewed(page);
+  const cookies = await sessionCookies(page);
+  const session = await sessionOf(page);
+  expect(session.user.id).toBe(user.id);
+  session.expires_at = Math.floor(Date.now() / 1000) - 60;
+  const { name, domain, path } = cookies[0];
+  await page.context().clearCookies();
+  await page.context().addCookies([
+    {
+      name: name.replace(/\.\d+$/, "") + ".0",
+      value: `base64-${Buffer.from(JSON.stringify(session)).toString("base64")}`,
+      domain,
+      path,
+    },
+  ]);
+}
+
+function watchRefreshes(page: Page) {
+  const refreshes: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().includes("grant_type=refresh_token")) refreshes.push(request.url());
+  });
+  return refreshes;
+}
+
+test("an expired session is renewed once, and what is read early uses the new one", async ({
+  page,
+}) => {
+  const user = await newUser();
+  await capture(await makeEndpoint(user, "expired"), "/kept");
+  await visitOnce(page, user, "/kept");
+  await expireSession(page, user);
+  const refreshes = watchRefreshes(page);
+  const reads = watchReads(page);
+  const lists = watchLists(page);
+  const refused: string[] = [];
+  page.on("response", (response) => {
+    if (response.status() === 401) refused.push(response.url());
+  });
+  await page.goto("/dashboard");
+  await expect(row(page, "/kept")).toBeVisible({ timeout: 15000 });
+  await page.waitForTimeout(1000);
+  expect(refreshes).toHaveLength(1);
+  expect(lists).toHaveLength(await listsPerVisit(page));
+  expect(reads.filter((read) => read.full)).toHaveLength(1);
+  expect(refused).toEqual([]);
+});
+
+test("two tabs that find the session expired together both stay signed in", async ({ page }) => {
+  const user = await newUser();
+  await capture(await makeEndpoint(user, "tabs"), "/both");
+  await visitOnce(page, user, "/both");
+  const second = await page.context().newPage();
+  await expireSession(page, user);
+  await loadUnrenewed(second);
+  const refreshes = [watchRefreshes(page), watchRefreshes(second)];
+  await Promise.all([page.goto("/dashboard"), second.goto("/dashboard")]);
+  for (const tab of [page, second]) {
+    await expect(row(tab, "/both")).toBeVisible({ timeout: 15000 });
+  }
+  for (const asked of refreshes) expect(asked.length).toBeLessThanOrEqual(1);
+  // What the two left behind is a session that still works.
+  await page.unroute("**/dashboard");
+  await page.goto("/dashboard");
+  await expect(row(page, "/both")).toBeVisible({ timeout: 15000 });
+});
+
+test("a session ended elsewhere shows nothing and goes to sign in, with the way back", async ({
+  page,
+}) => {
+  const user = await newUser();
+  await capture(await makeEndpoint(user, "ended"), "/gone");
+  await visitOnce(page, user, "/gone");
+  const { access_token } = await sessionOf(page);
+  const { error } = await admin.auth.admin.signOut(access_token, "global");
+  if (error) throw error;
+  const check = await neverShows(page, "/gone");
+  await page.goto("/dashboard");
+  await expect(page).toHaveURL(/\/login\?redirect=%2Fdashboard/, { timeout: 15000 });
+  await check();
+});
+
+test("a session that owes its second factor asks for the code before reading anything", async ({
+  page,
+}) => {
+  const user = await newUser();
+  await capture(await makeEndpoint(user, "factor"), "/secret");
+  await visitOnce(page, user, "/secret");
+  await enrollAuthenticator(user);
+  await page.context().clearCookies();
+  const reads = watchReads(page);
+  const lists = watchLists(page);
+  const check = await neverShows(page, "/secret");
+  await signInTestUser(page, user, "/dashboard");
+  await expect(page.getByRole("heading", { name: "Two-factor sign-in" })).toBeVisible({
+    timeout: 15000,
+  });
+  expect(lists).toEqual([]);
+  expect(reads).toEqual([]);
+  await check();
+});
+
+test("a suspended account sees nothing of its captures", async ({ page }) => {
+  const user = await newUser();
+  await capture(await makeEndpoint(user, "suspended"), "/hidden");
+  await visitOnce(page, user, "/hidden");
+  const { error } = await admin
+    .from("users")
+    .update({ suspended_at: new Date().toISOString() })
+    .eq("id", user.id);
+  if (error) throw error;
+  const check = await neverShows(page, "/hidden");
+  const refused = page.waitForResponse(
+    (response) => response.url().endsWith("/api/endpoints") && !response.ok()
+  );
+  await page.goto("/dashboard");
+  await refused;
+  await expect(page.getByText("Could not load your endpoints")).toBeVisible({
+    timeout: 15000,
+  });
+  await check();
+});
+
+test("early reads that fail leave no trace: the page reads for itself", async ({ page }) => {
+  const user = await newUser();
+  const slug = await makeEndpoint(user, "failing");
+  await capture(slug, "/shown");
+  await visitOnce(page, user, "/shown");
+  const failOnce = async (pattern: string | RegExp) => {
+    let failed = false;
+    await page.route(pattern, (route) => {
+      if (failed) return route.continue();
+      failed = true;
+      return route.fulfill({ status: 503, json: { error: "unavailable" } });
+    });
+  };
+  await failOnce("**/api/endpoints");
+  await failOnce(new RegExp(`/api/endpoints/${slug}/requests`));
+  const check = await neverShows(page, "unavailable");
+  await page.goto("/dashboard");
+  // Sooner than the queue's own retry of a failed read, which waits seconds.
+  await expect(row(page, "/shown")).toBeVisible({ timeout: 15000 });
+  await check();
+});
+
+test("early reads that never answer hold the page up for two seconds at most", async ({ page }) => {
+  const user = await newUser();
+  const slug = await makeEndpoint(user, "hung");
+  await capture(slug, "/late");
+  await visitOnce(page, user, "/late");
+  const hung = new Set<string>();
+  for (const pattern of [/\/api\/endpoints$/, new RegExp(`/api/endpoints/${slug}/requests`)]) {
+    await page.route(pattern, (route) => {
+      if (hung.has(pattern.source)) return route.continue();
+      hung.add(pattern.source);
+    });
+  }
+  const lists = watchLists(page);
+  await page.goto("/dashboard");
+  await expect(row(page, "/late")).toBeVisible({ timeout: 15000 });
+  expect(hung.size).toBe(2);
+  expect(lists).toHaveLength(1 + (await listsPerVisit(page)));
+});
+
+test("with site data blocked the page reads what it always did", async ({ page }) => {
+  const user = await newUser();
+  const slug = await makeEndpoint(user, "blocked");
+  await capture(slug, "/blocked");
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "localStorage", {
+      get() {
+        throw new DOMException("denied", "SecurityError");
+      },
+    });
+  });
+  const reads = watchReads(page);
+  const lists = watchLists(page);
+  await visitOnce(page, user, "/blocked");
+  await page.waitForTimeout(2000);
+  expect(reads).toEqual([{ slug, full: true }]);
+  expect(lists).toHaveLength(await listsPerVisit(page));
 });

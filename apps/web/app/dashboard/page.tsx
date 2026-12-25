@@ -104,7 +104,7 @@ import {
   RECENT_REQUESTS_LIMIT,
   rememberEndpoint,
   takeEarlyRequests,
-} from "@/lib/dashboard-early-requests";
+} from "@/lib/dashboard-early-reads";
 import { createReadQueue, readRecentRequests } from "@/lib/recent-requests";
 import { createRefreshScheduler } from "@/lib/refresh-scheduler";
 import type {
@@ -805,17 +805,16 @@ export default function DashboardPage() {
           // The first page may be on its way already.
           const early = have === null ? takeEarlyRequests(accessToken, currentSlug) : null;
           if (early) readEarlyRef.current = currentSlug;
-          return (
-            (await early?.(signal, onProgress)) ??
-            fetchDashboardRecentRequests(
-              accessToken,
-              currentSlug,
-              RECENT_REQUESTS_LIMIT,
-              have,
-              signal,
-              onProgress
-            )
-          );
+          return early
+            ? early(signal, onProgress)
+            : fetchDashboardRecentRequests(
+                accessToken,
+                currentSlug,
+                RECENT_REQUESTS_LIMIT,
+                have,
+                signal,
+                onProgress
+              );
         }, getHeld);
         if (!isCurrent()) return;
         applyRecentRequests(currentSlug, requests);

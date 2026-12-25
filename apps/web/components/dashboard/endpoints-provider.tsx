@@ -4,15 +4,22 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState } 
 import { useAuth } from "@/components/providers/supabase-auth-provider";
 import {
   claimGuestEndpointForUser,
-  fetchDashboardEndpoints,
   subscribeDashboardEndpointsChanged,
   type DashboardEndpointsResponse,
 } from "@/lib/dashboard-api";
-import { startEarlyRequests } from "@/lib/dashboard-early-requests";
+import {
+  loadDashboardEndpoints,
+  startEarlyReads,
+  startEarlyRequests,
+} from "@/lib/dashboard-early-reads";
 import {
   createEndpointsLoader,
   type DashboardEndpointsState,
 } from "@/lib/dashboard-endpoints-loader";
+
+// As this code loads, before React renders anything. Here because only the
+// dashboard loads it.
+if (typeof window !== "undefined") void startEarlyReads();
 
 interface DashboardEndpointsValue {
   /** The account's endpoints, its own and those shared with it; undefined until a load succeeds. */
@@ -61,7 +68,7 @@ export function DashboardEndpointsProvider({ children }: { children: React.React
   const [loader] = useState(() =>
     createEndpointsLoader({
       claim: claimStoredGuestEndpoint,
-      fetchList: fetchDashboardEndpoints,
+      fetchList: loadDashboardEndpoints,
       onFirstList: startEarlyRequests,
       setState,
       onError: (error) => console.error("Failed to load dashboard endpoints:", error),
