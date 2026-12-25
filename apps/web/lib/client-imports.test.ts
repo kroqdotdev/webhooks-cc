@@ -71,7 +71,7 @@ describe("what client components import", () => {
   const clientFiles = SCAN_DIRS.flatMap((dir) => sourceFiles(path.join(ROOT, dir))).filter(
     (file) =>
       file !== path.join(ROOT, CHANGELOG_PAGE) &&
-      /^(?:\s|\/\/.*|\/\*[\s\S]*?\*\/)*["']use client["']/.test(readFileSync(file, "utf8"))
+      /^["']use client["'];?$/m.test(readFileSync(file, "utf8"))
   );
 
   it("finds the client components and follows their imports", () => {
