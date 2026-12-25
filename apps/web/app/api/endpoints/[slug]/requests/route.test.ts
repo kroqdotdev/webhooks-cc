@@ -13,6 +13,8 @@ const db = vi.hoisted(() => {
       { id: "endpoint_1", user_id: "user_1", retention_days: null, disabled_at: null },
     ],
     users: () => [{ plan: "pro", retention_floor_days: null, retention_floor_until: null }],
+    // Without it the switch cannot be read, and `wait` would be the plain list.
+    ops_switches: () => [{ off: false }],
     requests: () => state.requests,
   };
 
@@ -133,10 +135,9 @@ function bodyOf({ body, bodyOmitted }: Listed) {
 
 describe("the bodies parameter", () => {
   /**
-   * `bodies` holds for every way of listing an endpoint's requests. Holding
-   * the list open (`wait`) comes from another branch, whose path returns
-   * before this route's own code and shares one read between the calls it
-   * wakes: these fail until both take `bodies`. Fix those then, not these.
+   * `bodies` holds for every way of listing an endpoint's requests. Held
+   * calls (`wait`) return before this route's own code and share one read
+   * between those that wake together (lib/waits/respond.ts).
    */
   const ways: [string, (query: string) => Promise<Response>, string, (json: never) => Listed[]][] =
     [

@@ -140,13 +140,16 @@ const TOUCH_MS = 2_000;
 
 /**
  * The key's account and kind, or null when it is refused. Throws when that
- * could not be looked up, within CREDENTIAL_LOOKUP_MS.
+ * could not be looked up, within CREDENTIAL_LOOKUP_MS. `recordUse: false`
+ * leaves `last_used_at` alone, for a check repeated within one request: many
+ * at once would queue on the key's row.
  */
 export async function validateApiKeyWithMetadata(
-  apiKey: string
+  apiKey: string,
+  { recordUse = true }: { recordUse?: boolean } = {}
 ): Promise<ApiKeyValidationResult | null> {
   const found = await withinLookupTime(() => lookUpApiKey(apiKey));
-  if (!found) return null;
+  if (!found || !recordUse) return found;
 
   // Apart from the check: the key is good whether or not this is written.
   const { error } = await withSupabaseCallTimeout(TOUCH_MS, async () =>

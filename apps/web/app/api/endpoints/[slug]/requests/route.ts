@@ -10,6 +10,8 @@ import {
 import { isRequestKind } from "@/lib/supabase/search";
 import { decodeHeld } from "@/lib/recent-requests";
 import { reportError } from "@/lib/observability";
+import { answerWait, parseWaitParam } from "@/lib/waits/respond";
+import { holdingSwitch } from "@/lib/waits/switch";
 
 export async function GET(request: Request, { params }: { params: Promise<{ slug: string }> }) {
   const auth = await authenticateRequestRequireUser(request);
@@ -45,6 +47,10 @@ export async function GET(request: Request, { params }: { params: Promise<{ slug
   if (extracts === null) {
     return Response.json({ error: "invalid_extracts" }, { status: 400 });
   }
+  const waitMs = parseWaitParam(url.searchParams.get("wait"));
+  if (Number.isNaN(waitMs)) {
+    return Response.json({ error: "invalid_wait" }, { status: 400 });
+  }
 
   // The dashboard's live refresh: it names the requests it holds and gets the
   // rest of the newest page, with what changed on the held ones.
@@ -52,6 +58,20 @@ export async function GET(request: Request, { params }: { params: Promise<{ slug
   const held = have === null ? null : decodeHeld(have);
   if (have !== null && held === null) {
     return Response.json({ error: "invalid_have" }, { status: 400 });
+  }
+  // That refresh answers at once, whatever it asks to wait.
+  if (waitMs !== null && held === null && (await holdingSwitch()) === "on") {
+    return answerWait({
+      request,
+      userId: auth.userId,
+      slug,
+      since: parsedSince,
+      limit: parsedLimit,
+      kind: kind ?? undefined,
+      view: { bodies, extracts },
+      waitMs,
+      cursor: url.searchParams.get("cursor"),
+    });
   }
 
   try {
