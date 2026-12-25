@@ -1058,7 +1058,10 @@ export async function fetchDashboardRecentRequests(
 ): Promise<Request[] | RequestChanges<Request>> {
   const answered = await fetch(
     `/api/endpoints/${encodeURIComponent(slug)}/requests?limit=${limit}${have === null ? "" : `&have=${have}`}`,
-    withAuthHeaders(accessToken, { signal })
+    // Chrome sends a second GET of the same address only once the first has
+    // its answer, or after 20 seconds: a read beside a hung one would wait
+    // with it. Not when neither may use the cache.
+    withAuthHeaders(accessToken, { signal, cache: "no-store" })
   );
   onProgress?.(true);
   const response = watchBody(answered, () => onProgress?.(true));

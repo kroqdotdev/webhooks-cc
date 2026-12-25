@@ -165,16 +165,28 @@ export async function readRecentRequests(
 const READ_IDLE_MS = 15 * 1000;
 /**
  * Before its first byte a read is only waiting, and a busy server looks the
- * same as a dead connection. So it is not cut off, but after this long a
- * signal may start another beside it, and each next one waits twice as long.
+ * same as a dead connection. So it is not cut off, but once it has waited
+ * several times longer than the reads before it, a signal may start another
+ * beside it. Each next one waits four times as long again, so a server that
+ * answers nobody is soon asked once a minute.
  */
-const READ_PATIENCE_MS = 15 * 1000;
-const READ_PATIENCE_MAX_MS = 60 * 1000;
+const READ_PATIENCE_FACTOR = 4;
+const READ_PATIENCE_MIN_MS = 1000;
+const READ_PATIENCE_MAX_MS = 15 * 1000;
+/** While no read has shown how fast the server answers. */
+const READ_PATIENCE_FIRST_MS = 5 * 1000;
+const READ_PATIENCE_LIMIT_MS = 60 * 1000;
+/** How many of the last waits for a first byte the patience goes by. */
+const READ_WAITS_KEPT = 5;
 /** No answer begins later than this: the CDN gives up on the server before. */
 const READ_SILENCE_MAX_MS = 150 * 1000;
 /** Coming back to the page does not trust a read that was silent this long. */
 const READ_STALE_MS = 10 * 1000;
-/** A failed read is tried again after this, doubling up to a minute. */
+/**
+ * A failed read is tried again after about this, doubling up to a minute, and
+ * give or take half of it, so that pages that failed together do not all come
+ * back together.
+ */
 const RETRY_MIN_MS = 5 * 1000;
 const RETRY_MAX_MS = 60 * 1000;
 
@@ -196,7 +208,7 @@ export type ReadProgress = (receiving: boolean) => void;
  */
 export function createReadQueue(
   read: (signal: AbortSignal, isCurrent: () => boolean, onProgress: ReadProgress) => Promise<void>,
-  now = () => Date.now()
+  { now = () => Date.now(), random = Math.random } = {}
 ) {
   type Run = {
     controller: AbortController;
@@ -210,9 +222,23 @@ export function createReadQueue(
   let runs: Run[] = [];
   let queued = false;
   let failures = 0;
-  /** Reads started beside a silent one since the server was last heard. */
+  /** Reads started beside a silent one since one was last answered. */
   let besides = 0;
+  /** How long the last answers took to begin. */
+  let waits: number[] = [];
   let retry: ReturnType<typeof setTimeout> | undefined;
+  let stopped = false;
+
+  function patience(): number {
+    const usual =
+      waits.length === 0
+        ? READ_PATIENCE_FIRST_MS
+        : Math.min(
+            Math.max(READ_PATIENCE_FACTOR * Math.max(...waits), READ_PATIENCE_MIN_MS),
+            READ_PATIENCE_MAX_MS
+          );
+    return Math.min(usual * READ_PATIENCE_FACTOR ** besides, READ_PATIENCE_LIMIT_MS);
+  }
 
   function drop(dropped: Run[]) {
     runs = runs.filter((run) => !dropped.includes(run));
@@ -225,11 +251,15 @@ export function createReadQueue(
   function listen(run: Run, receiving: boolean) {
     if (!runs.includes(run)) return;
     clearTimeout(run.timer);
+    if (receiving && !run.receiving) {
+      waits = [...waits, now() - run.heardAt].slice(-READ_WAITS_KEPT);
+    }
     run.heardAt = now();
     run.receiving = receiving;
     const giveUp = () => run.controller.abort();
     if (receiving) {
-      besides = 0;
+      // An older one still arriving does not make the newest less silent.
+      if (runs.at(-1) === run) besides = 0;
       run.timer = setTimeout(giveUp, READ_IDLE_MS);
       return;
     }
@@ -241,14 +271,17 @@ export function createReadQueue(
 
   function start() {
     clearTimeout(retry);
+    if (stopped) return;
     queued = false;
     if (runs.length > 0) besides++;
-    if (runs.length > 1) drop([runs[0]]);
+    // The newest is silent, or there would be no other: never drop an answer
+    // that is on its way.
+    if (runs.length > 1) drop([runs.find((run) => !run.receiving) ?? runs[0]]);
     const run: Run = {
       controller: new AbortController(),
       heardAt: now(),
       receiving: false,
-      patienceMs: Math.min(READ_PATIENCE_MS * 2 ** besides, READ_PATIENCE_MAX_MS),
+      patienceMs: patience(),
     };
     runs.push(run);
     listen(run, false);
@@ -274,11 +307,15 @@ export function createReadQueue(
     if (failed) failures++;
     if (queued) start();
     else if (failed) {
-      retry = setTimeout(start, Math.min(RETRY_MIN_MS * 2 ** (failures - 1), RETRY_MAX_MS));
+      const wait = Math.min(RETRY_MIN_MS * 2 ** (failures - 1), RETRY_MAX_MS);
+      clearTimeout(retry);
+      retry = setTimeout(start, wait * (0.5 + random()));
     }
   }
 
   function requestAfter(silenceMs: (run: Run) => number) {
+    // Only what fails with nobody asking is tried less and less often.
+    failures = 0;
     const newest = runs.at(-1);
     if (newest && now() - newest.heardAt < silenceMs(newest)) queued = true;
     else start();
@@ -295,9 +332,10 @@ export function createReadQueue(
      * meanwhile, so another starts beside it sooner.
      */
     catchUp() {
-      requestAfter(() => READ_STALE_MS);
+      requestAfter((run) => Math.min(READ_STALE_MS, run.receiving ? READ_IDLE_MS : run.patienceMs));
     },
     stop() {
+      stopped = true;
       clearTimeout(retry);
       queued = false;
       drop(runs);

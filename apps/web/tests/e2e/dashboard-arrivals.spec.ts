@@ -1,3 +1,5 @@
+import { request as httpRequest, createServer } from "node:http";
+import { connect, type AddressInfo } from "node:net";
 import { test, expect, type Page, type WebSocketRoute } from "@playwright/test";
 import {
   createTestUser,
@@ -228,26 +230,75 @@ for (const [what, loadedFirst] of [
   });
 }
 
-test("a hung read does not keep new requests off the list", async ({ page }) => {
+/**
+ * The site behind a server that can leave a read unanswered. Not page.route,
+ * which turns the browser's cache off: with it on, Chrome holds back a second
+ * GET of the same address for as long as the first hangs, up to 20 seconds.
+ */
+async function siteThatHangs(target: string, hangs: (path: string) => boolean) {
+  const { hostname, port, host } = new URL(target);
+  const server = createServer((req, res) => {
+    if (hangs(req.url!)) return;
+    const upstream = httpRequest(
+      { hostname, port, path: req.url, method: req.method, headers: { ...req.headers, host } },
+      (answer) => {
+        res.writeHead(answer.statusCode!, answer.headers);
+        answer.pipe(res);
+      }
+    );
+    upstream.on("error", () => res.destroy());
+    req.pipe(upstream);
+  });
+  // A dev server's own websocket.
+  server.on("upgrade", (req, socket, head) => {
+    const upstream = connect(Number(port), hostname, () => {
+      const lines = Object.entries({ ...req.headers, host }).map(([k, v]) => `${k}: ${v}`);
+      upstream.write(`GET ${req.url} HTTP/1.1\r\n${lines.join("\r\n")}\r\n\r\n`);
+      upstream.write(head);
+      upstream.pipe(socket).pipe(upstream);
+    });
+    upstream.on("error", () => socket.destroy());
+    socket.on("error", () => upstream.destroy());
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return {
+    origin: `http://localhost:${(server.address() as AddressInfo).port}`,
+    close: () => {
+      server.closeAllConnections();
+      server.close();
+    },
+  };
+}
+
+test("a hung read does not keep new requests off the list", async ({ page, baseURL }) => {
   const slug = await makeEndpoint();
   await capture(slug, "/held");
-  const joined = whenJoined(page);
-  await signInTestUser(page, testUser, `/dashboard?endpoint=${slug}`);
-  await expect(row(page, "/held")).toBeVisible({ timeout: 15000 });
-  await joined;
-
   let hung = 0;
-  await page.route(`**/api/endpoints/${slug}/requests?*`, (route) => {
-    if (hung > 0) return route.continue();
+  let hanging = false;
+  const site = await siteThatHangs(baseURL!, (path) => {
+    if (!hanging || !path.startsWith(`/api/endpoints/${slug}/requests?`)) return false;
     // Never answered, as on a connection that died without a word.
+    hanging = false;
     hung++;
+    return true;
   });
-  await capture(slug, "/hung");
-  await expect.poll(() => hung, { timeout: 10000 }).toBe(1);
-  await capture(slug, "/after-hang");
-  await expect(row(page, "/after-hang")).toBeVisible({ timeout: 25000 });
-  await expect(row(page, "/hung")).toBeVisible();
-  await page.unrouteAll({ behavior: "ignoreErrors" });
+  try {
+    const joined = whenJoined(page);
+    await signInTestUser(page, testUser, `/dashboard?endpoint=${slug}`, site.origin);
+    await expect(row(page, "/held")).toBeVisible({ timeout: 15000 });
+    await joined;
+
+    hanging = true;
+    await capture(slug, "/hung");
+    await expect.poll(() => hung, { timeout: 10000 }).toBe(1);
+    await capture(slug, "/after-hang");
+    // Up to four times the slowest of the reads before it, and never 15 seconds.
+    await expect(row(page, "/after-hang")).toBeVisible({ timeout: 12000 });
+    await expect(row(page, "/hung")).toBeVisible();
+    expect(hung).toBe(1);
+  } finally {
+    site.close();
+  }
 });
 
 test("an email read by its layouts long after it arrived shows what they found", async ({

@@ -254,10 +254,13 @@ describe("fetchDashboardRecentRequests over a slow connection", () => {
 
   function load() {
     const shown: number[] = [];
-    const queue = createReadQueue(async (signal, _isCurrent, onProgress) => {
-      const page = await fetchDashboardRecentRequests("t", "s", 25, null, signal, onProgress);
-      shown.push((page as unknown[]).length);
-    });
+    const queue = createReadQueue(
+      async (signal, _isCurrent, onProgress) => {
+        const page = await fetchDashboardRecentRequests("t", "s", 25, null, signal, onProgress);
+        shown.push((page as unknown[]).length);
+      },
+      { random: () => 0.5 }
+    );
     queue.request();
     return { shown, queue };
   }
@@ -285,6 +288,15 @@ describe("fetchDashboardRecentRequests over a slow connection", () => {
     expect(whole).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(2_000);
     expect(shown).toEqual([1]);
+    queue.stop();
+  });
+
+  it("keeps out of the browser's cache, where a second read would wait for a hung one", async () => {
+    const fetched = trickle(1, 1, 0);
+    vi.stubGlobal("fetch", fetched);
+    const { queue } = load();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fetched.mock.calls[0][1].cache).toBe("no-store");
     queue.stop();
   });
 
