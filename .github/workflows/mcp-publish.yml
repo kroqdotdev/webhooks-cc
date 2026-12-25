@@ -1,17 +1,24 @@
 name: MCP Publish
 
+# Publishes packages/mcp to npm and the MCP Registry when a tag mcp-v<version>
+# is pushed. Both trust this workflow through OIDC, so there is no token to
+# store or rotate: on npmjs.com the package's trusted publisher is
+# kroqdotdev/webhooks-cc, workflow mcp-publish.yml, with npm publish allowed;
+# the MCP Registry gives the repository the io.github.kroqdotdev namespace.
+# The job that holds the OIDC token runs only GitHub's own actions and a pinned
+# mcp-publisher, and none of our dependencies.
+
 on:
   push:
     tags:
       - "mcp-v*"
 
+permissions:
+  contents: read
+
 jobs:
-  publish:
+  build:
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      # GitHub OIDC proves the io.github.kroqdotdev namespace to the MCP Registry.
-      id-token: write
     steps:
       - uses: actions/checkout@v7
 
@@ -20,7 +27,6 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: "24"
-          registry-url: "https://registry.npmjs.org"
 
       # The package pins the SDK version in this commit (workspace:* becomes
       # that version when packed), so the SDK is published first. npm can take
@@ -59,13 +65,36 @@ jobs:
       - name: Run tests
         run: pnpm --filter @webhooks-cc/mcp test
 
-      # pnpm 10 does not reliably authenticate to the npm registry from CI
-      # even with a fully-scoped NPM_TOKEN — it returns a misleading 404 on
-      # PUT. Pack with pnpm so workspace:* deps get resolved to concrete
-      # versions in the tarball, then publish the tarball with npm, which
-      # picks up auth from setup-node's ~/.npmrc as expected.
+      # Packed with pnpm, which turns workspace:* into real versions.
       - name: Pack MCP
-        run: pnpm --filter @webhooks-cc/mcp pack --pack-destination /tmp
+        run: pnpm --filter @webhooks-cc/mcp pack --pack-destination "$RUNNER_TEMP"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package
+          path: ${{ runner.temp }}/webhooks-cc-mcp-*.tgz
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      # For server.json and the version.
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: package
+          path: ${{ runner.temp }}/package
+
+      # npm 11.5.1 or later reads the OIDC token; Node 24 brings it.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          registry-url: "https://registry.npmjs.org"
 
       # Skipped when the version is already on npm, so a re-run after a failed
       # registry step does not stop here.
@@ -75,10 +104,8 @@ jobs:
           if npm view "@webhooks-cc/mcp@$VERSION" version >/dev/null 2>&1; then
             echo "@webhooks-cc/mcp@$VERSION is already on npm; skipping"
           else
-            npm publish /tmp/webhooks-cc-mcp-*.tgz --access public
+            npm publish "$RUNNER_TEMP"/package/webhooks-cc-mcp-*.tgz --access public
           fi
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
       # The MCP Registry lists the server from server.json and checks it
       # against the package just published (mcpName in package.json); a unit
