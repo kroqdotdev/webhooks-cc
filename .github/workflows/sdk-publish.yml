@@ -1,12 +1,22 @@
 name: SDK Publish
 
+# Publishes packages/sdk to npm when a tag sdk-v<version> is pushed. npm
+# trusts this workflow through OIDC (trusted publishing), so there is no token
+# to store or rotate: on npmjs.com the package's trusted publisher is
+# kroqdotdev/webhooks-cc, workflow sdk-publish.yml, with npm publish allowed.
+# The job that holds the OIDC token runs only GitHub's own actions and none of
+# our dependencies.
+
 on:
   push:
     tags:
       - "sdk-v*"
 
+permissions:
+  contents: read
+
 jobs:
-  publish:
+  build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -16,7 +26,6 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: "24"
-          registry-url: "https://registry.npmjs.org"
 
       - name: Check the tag matches the package version
         run: |
@@ -38,15 +47,32 @@ jobs:
       - name: Run tests
         run: pnpm --filter @webhooks-cc/sdk test
 
-      # pnpm 10 does not reliably authenticate to the npm registry from CI
-      # even with a fully-scoped NPM_TOKEN — it returns a misleading 404 on
-      # PUT. Pack with pnpm so workspace:* deps get resolved to concrete
-      # versions in the tarball, then publish the tarball with npm, which
-      # picks up auth from setup-node's ~/.npmrc as expected.
+      # Packed with pnpm, which turns workspace:* into real versions.
       - name: Pack SDK
-        run: pnpm --filter @webhooks-cc/sdk pack --pack-destination /tmp
+        run: pnpm --filter @webhooks-cc/sdk pack --pack-destination "$RUNNER_TEMP"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package
+          path: ${{ runner.temp }}/webhooks-cc-sdk-*.tgz
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: package
+          path: package/
+
+      # npm 11.5.1 or later reads the OIDC token; Node 24 brings it.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          registry-url: "https://registry.npmjs.org"
 
       - name: Publish to npm
-        run: npm publish /tmp/webhooks-cc-sdk-*.tgz --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm publish ./package/webhooks-cc-sdk-*.tgz --access public
