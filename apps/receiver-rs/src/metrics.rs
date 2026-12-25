@@ -42,6 +42,20 @@ impl Counts {
 
 fn add(group: &'static str, label: &'static str) {
     COUNTS.add(group, label);
+    #[cfg(test)]
+    COUNTED_HERE.with(|counts| counts.add(group, label));
+}
+
+#[cfg(test)]
+thread_local! {
+    static COUNTED_HERE: Counts = Counts::default();
+}
+
+/// What this test has counted since it last asked: each runs on a thread of
+/// its own, so the others' counts are not in it.
+#[cfg(test)]
+pub fn counted_here() -> String {
+    COUNTED_HERE.with(|counts| counts.take_line(0))
 }
 
 /// Record the status returned by `capture_webhook()`: ok, not_found,
@@ -51,7 +65,9 @@ pub fn capture_result(status: &'static str) {
 }
 
 /// Record a capture that did not complete. `kind` is one of
-/// `transient`, `permanent`, `account_busy`, `parse`, `unknown_status`.
+/// `transient`, `permanent`, `account_busy`, `parse`, `unknown_status`, or
+/// `sender_gone` for one that ended with its sender, past the bound in
+/// `serve.rs`, before it was handed to the database.
 pub fn capture_failed(kind: &'static str) {
     add("capture_failed", kind);
 }

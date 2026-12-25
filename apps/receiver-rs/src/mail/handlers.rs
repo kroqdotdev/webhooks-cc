@@ -939,7 +939,7 @@ fn bounded_object(value: Option<Value>) -> Value {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -965,7 +965,7 @@ mod tests {
 
     /// A state whose database is never reached: these tests only cover paths
     /// that answer before any query.
-    fn test_state(paused: bool) -> AppState {
+    pub(crate) fn test_state(paused: bool) -> AppState {
         let mut config = Config::for_tests();
         config.capture_shared_secret = SECRET.to_string();
         config.mail_ingest_paused = paused;

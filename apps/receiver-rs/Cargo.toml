@@ -7,6 +7,14 @@ license = "AGPL-3.0-only"
 [dependencies]
 futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 axum = "0.8"
+# The public server's connections, which axum::serve cannot configure
+# (serve.rs). Already in the build through axum.
+hyper = { version = "1", features = ["http1", "server"] }
+# The bytes a socket still holds (serve.rs). Already in the build.
+libc = "0.2"
+hyper-util = { version = "0.1", features = ["server-graceful", "service", "tokio"] }
+# Closing one side of a shared socket (serve.rs). Already in the build.
+socket2 = "0.6"
 tokio = { version = "1", features = ["full"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }

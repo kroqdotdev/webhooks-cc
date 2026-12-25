@@ -1,0 +1,7 @@
+{
+  "title": "Webhooks from senders that hang up early",
+  "items": [
+    "A webhook is now captured once its whole body arrives, even if the sender then hangs up without waiting for the response. Requests cut off part-way are still not captured",
+    "These webhooks now get a signature check like any other. Before, the ones that were captured often showed no check result"
+  ]
+}

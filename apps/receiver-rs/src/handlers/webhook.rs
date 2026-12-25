@@ -217,6 +217,38 @@ pub(crate) fn classify_body(body: &[u8]) -> (String, Option<Vec<u8>>) {
     }
 }
 
+/// The memory a body takes until it is stored, beyond the bytes that arrived:
+/// the copies [`classify_body`] makes of it, and what sqlx copies those into
+/// for the insert.
+///
+/// The factors here and in [`head_takes`] are rounded up from measurements,
+/// which the tests hold.
+fn insert_takes(body: &[u8]) -> usize {
+    let text_only = std::str::from_utf8(body).is_ok() && !contains_nul(body);
+    body.len() * if text_only { 4 } else { 16 }
+}
+
+/// The same for the path, the query and the headers. Each header and each pair
+/// in the query is an entry of its own in the maps they are read into and in
+/// the JSON made of those, so entries count as well as bytes. A name sent many
+/// times is one entry, but counted as many.
+fn head_takes(path: &str, query: Option<&str>, headers: &HeaderMap) -> usize {
+    const ENTRY: usize = 400;
+    let query = query.map_or(0, |query| {
+        let pairs = 1 + query.bytes().filter(|b| *b == b'&').count();
+        ENTRY * pairs + 9 * query.len()
+    });
+    let headers: usize = headers
+        .iter()
+        .map(|(name, value)| {
+            // Each byte that is not text is stored as a character of three.
+            let copies = if value.to_str().is_ok() { 7 } else { 14 };
+            ENTRY + 6 * name.as_str().len() + copies * value.len()
+        })
+        .sum();
+    8 * path.len() + query + headers
+}
+
 /// Replace NUL in query keys and values (axum percent-decodes `%00`), since
 /// the map is bound as `jsonb`. Returns the map untouched when clean.
 ///
@@ -682,6 +714,8 @@ async fn handle_webhook_inner(
     let req_path = strip_nul(&req_path).into_owned();
 
     // 3. Extract request data
+    let head = head_takes(&raw_path, raw_query.as_deref(), &headers);
+    crate::serve::takes(head).await;
     let ip = real_ip(&headers);
     let (mut limit_key, looked_up) = match state.capture_limiter.cached_key(&slug) {
         Some(key) => (key, false),
@@ -735,6 +769,7 @@ async fn handle_webhook_inner(
     }
     let own_worker = from_own_worker(&headers, &state.config.own_worker_zones);
     let filtered_headers = filter_headers(&headers, own_worker);
+    crate::serve::takes(head + insert_takes(&body)).await;
     // Text copy for `requests.body`; raw bytes only when the text copy is lossy
     // (invalid UTF-8 or NUL bytes, which Postgres text columns reject).
     let (body_str, body_raw) = classify_body(&body);
@@ -781,6 +816,7 @@ async fn handle_webhook_inner(
         .acquire(&limit_key, acquire_timeout)
         .await
     else {
+        crate::serve::settled();
         metrics::capture_failed("account_busy");
         if let Some(suppressed) = busy_log_throttle().check(&slug, Instant::now()) {
             tracing::warn!(
@@ -792,7 +828,11 @@ async fn handle_webhook_inner(
         }
         return retry_later_response();
     };
-    let result: Result<serde_json::Value, sqlx::Error> =
+    let result: Result<serde_json::Value, sqlx::Error> = async {
+        let connection = state.pool.acquire().await;
+        crate::serve::still_room().await;
+        crate::serve::settled();
+        let mut connection = connection?;
         // p_query_raw by name (migration 00058): the email parameters between
         // keep their defaults. The answer by name too (migration 00090).
         sqlx::query_scalar(
@@ -800,20 +840,22 @@ async fn handle_webhook_inner(
              p_response_status => $12, p_response_rule => $13)",
         )
         .bind(&slug)
-            .bind(method.as_str())
-            .bind(&req_path)
-            .bind(&headers_json)
-            .bind(&body_str)
-            .bind(&query_json)
-            .bind(&content_type)
-            .bind(&ip)
-            .bind(received_at)
-            .bind(&body_raw)
-            .bind(raw_query.as_deref())
-            .bind(i32::from(predicted.status))
-            .bind(predicted.rule.as_deref())
-            .fetch_one(&state.pool)
-            .await;
+        .bind(method.as_str())
+        .bind(&req_path)
+        .bind(&headers_json)
+        .bind(&body_str)
+        .bind(&query_json)
+        .bind(&content_type)
+        .bind(&ip)
+        .bind(received_at)
+        .bind(&body_raw)
+        .bind(raw_query.as_deref())
+        .bind(i32::from(predicted.status))
+        .bind(predicted.rule.as_deref())
+        .fetch_one(&mut *connection)
+        .await
+    }
+    .await;
     drop(permit);
 
     // 5. Map result to HTTP response
@@ -1156,7 +1198,7 @@ async fn handle_webhook_inner(
                                 }
                             },
                         );
-                        match relayed.await {
+                        match crate::serve::for_the_sender(relayed).await {
                             Ok(Some(response)) => return response,
                             // The edge is gone past the grace: answered and
                             // recorded below, as if not live.
@@ -1185,7 +1227,8 @@ async fn handle_webhook_inner(
                     if let Some(delay) = effective_mock.as_ref().and_then(|mock| mock.delay) {
                         let capped = delay.min(MAX_DELAY_MS);
                         if capped > 0 {
-                            tokio::time::sleep(std::time::Duration::from_millis(capped)).await;
+                            let delay = std::time::Duration::from_millis(capped);
+                            crate::serve::for_the_sender(tokio::time::sleep(delay)).await;
                         }
                     }
                     response
@@ -1327,6 +1370,7 @@ fn quota_exceeded_response(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::io::AsyncWriteExt;
 
     async fn quota_body(response: Response) -> serde_json::Value {
         let body = axum::body::to_bytes(response.into_body(), 4096)
@@ -1765,6 +1809,89 @@ mod tests {
         assert_eq!(strip_nul("\0\0\0").as_ref(), "\u{FFFD}\u{FFFD}\u{FFFD}");
         // Result never contains a NUL
         assert!(!strip_nul("x\0y\0z").contains('\0'));
+    }
+
+    /// `taken` is what was measured, or up to half as much again.
+    #[track_caller]
+    fn covers(taken: usize, measured_kb: usize) {
+        assert!(taken >= measured_kb * 1024, "{taken} < {measured_kb} KB");
+        assert!(taken <= measured_kb * 1536, "{taken}, {measured_kb} KB");
+    }
+
+    #[test]
+    fn insert_takes_covers_what_was_measured() {
+        // Measured with bodies of 1 MB, in KB.
+        const MB: usize = 1024 * 1024;
+        covers(insert_takes(&[b'q'; MB]), 3_480);
+        covers(insert_takes("\"\\\n\u{1}".repeat(MB / 4).as_bytes()), 3_480);
+        covers(insert_takes(&[0; MB]), 12_280);
+        covers(insert_takes(&[0xFF; MB]), 16_380);
+        let every_byte: Vec<u8> = (0..MB).map(|i| i as u8).collect();
+        covers(insert_takes(&every_byte), 11_260);
+    }
+
+    #[tokio::test]
+    async fn a_departed_request_counts_for_its_head_and_its_body() {
+        // Each takes about 12.5 MB, so two have room in the 32 MiB: a query at
+        // an account that is still looked up, and headers with a body, neither
+        // of which is enough by itself.
+        let pairs = "a&".repeat(30_000);
+        let headers: String = (0..90)
+            .map(|i| format!("x-h{i}: {}\r\n", "q".repeat(4_000)))
+            .collect();
+        let body = "q".repeat(2_000_000);
+        for request in [
+            format!("POST /w/new?{pairs} HTTP/1.1\r\ncontent-length: 2\r\n\r\n{{}}"),
+            format!("POST /w/known HTTP/1.1\r\n{headers}content-length: 2000000\r\n\r\n{body}"),
+        ] {
+            // A database that never answers, so that they all wait for it.
+            let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let database = format!("postgres://a@{}/a", silent.local_addr().unwrap());
+            let mut state = crate::mail::handlers::tests::test_state(false);
+            state.pool = sqlx::PgPool::connect_lazy(&database).unwrap();
+            state.capture_limiter.remember("known", "user:1");
+            let routes = axum::routing::any(handle_webhook_no_path);
+            let app = capture_routes(routes.clone(), routes).with_state(state);
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            tokio::spawn(crate::serve::serve(listener, app, std::future::pending()));
+
+            for counted in ["", "", "capture_failed.sender_gone=1"] {
+                let mut sender = tokio::net::TcpStream::connect(address).await.unwrap();
+                sender.write_all(request.as_bytes()).await.unwrap();
+                drop(sender);
+                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                assert_eq!(metrics::counted_here(), counted);
+            }
+        }
+    }
+
+    #[test]
+    fn head_takes_covers_what_was_measured() {
+        // Measured, in KB.
+        let headers = |count: usize, value: &[u8]| {
+            let mut headers = HeaderMap::new();
+            for i in 0..count {
+                let name = axum::http::HeaderName::try_from(format!("x-h{i}")).unwrap();
+                headers.insert(name, HeaderValue::from_bytes(value).unwrap());
+            }
+            headers
+        };
+        let none = HeaderMap::new();
+        covers(head_takes("/", None, &headers(12, &[b'"'; 30_000])), 2_310);
+        covers(head_takes("/", None, &headers(12, &[0xFF; 30_000])), 4_350);
+        covers(head_takes("/", None, &headers(90, &[0xFF; 1_000])), 1_170);
+        let pairs: Vec<String> = (0..5_500).map(|i| format!("k{i}=%FF")).collect();
+        covers(head_takes("/", Some(&pairs.join("&")), &none), 2_020);
+        let short: Vec<String> = (0..9_000).map(|i| format!("{i:x}")).collect();
+        covers(head_takes("/", Some(&short.join("&")), &none), 2_700);
+        // Just past a doubling of the map.
+        let doubled: Vec<String> = (0..7_300).map(|i| format!("{i:x}")).collect();
+        covers(head_takes("/", Some(&doubled.join("&")), &none), 2_380);
+        let nuls: Vec<String> = (0..4_500).map(|i| format!("{i:x}%00=%00")).collect();
+        covers(head_takes("/", Some(&nuls.join("&")), &none), 1_770);
+        covers(head_takes("/", Some(&"%01".repeat(20_000)), &none), 510);
+        covers(head_takes(&"p".repeat(60_000), None, &none), 430);
     }
 
     #[test]
