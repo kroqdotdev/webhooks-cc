@@ -62,7 +62,7 @@ import { exportToJson, exportToCsv, downloadFile } from "@/lib/export";
 import { trackRequestExported } from "@/lib/analytics";
 import { subscribeToEndpointRequestChanges } from "@/lib/supabase/realtime";
 import {
-  fetchDashboardRequests,
+  fetchDashboardRecentRequests,
   fetchDashboardSearch,
   fetchDashboardSearchCount,
   isAbortError,
@@ -100,6 +100,7 @@ import {
   type SearchOrder,
   type SearchProgress,
 } from "@/lib/dashboard-search";
+import { createReadQueue, readRecentRequests } from "@/lib/recent-requests";
 import { createRefreshScheduler } from "@/lib/refresh-scheduler";
 import type {
   ClickHouseRequest,
@@ -705,7 +706,6 @@ export default function DashboardPage() {
   const [searchingOlder, setSearchingOlder] = useState(false);
   const [searchOlderError, setSearchOlderError] = useState<SearchFailure | null>(null);
   const retainedCountRequestSeq = useRef(0);
-  const recentRequestsRequestSeq = useRef(0);
   const searchResultsRequestSeq = useRef(0);
   // One search and one count at a time: starting the next aborts the one
   // before, which drops its answer and has the server stop reading for it
@@ -767,33 +767,62 @@ export default function DashboardPage() {
     return () => clearTimeout(searchDebounceRef.current);
   }, [searchInput]);
 
-  const refreshRecentRequests = useCallback(async () => {
+  // The newest page as last read, and whose it is. A refresh asks only for
+  // what is not in it (lib/recent-requests.ts), so it is written with the
+  // state, not after a render.
+  const heldRecentRef = useRef<{ slug: string; requests: Request[] } | null>(null);
+  const applyRecentRequests = useCallback((slug: string, requests: Request[]) => {
+    heldRecentRef.current = { slug, requests };
+    setRecentRequests(requests);
+  }, []);
+  const recentReadsRef = useRef<ReturnType<typeof createReadQueue> | null>(null);
+
+  useEffect(() => {
     if (!accessToken || !currentSlug) {
-      recentRequestsRequestSeq.current++;
+      heldRecentRef.current = null;
       setRecentRequests([]);
       return;
     }
 
-    const requestSeq = ++recentRequestsRequestSeq.current;
-
-    try {
-      const nextRequests = await fetchDashboardRequests(accessToken, currentSlug, 50);
-      if (requestSeq === recentRequestsRequestSeq.current) {
-        setRecentRequests(nextRequests);
+    const getHeld = () =>
+      heldRecentRef.current?.slug === currentSlug ? heldRecentRef.current.requests : null;
+    const reads = createReadQueue(async (signal, isCurrent) => {
+      const firstRead = getHeld() === null;
+      try {
+        const requests = await readRecentRequests(
+          (have) =>
+            fetchDashboardRecentRequests(
+              accessToken,
+              currentSlug,
+              CLICKHOUSE_PAGE_SIZE,
+              have,
+              signal
+            ),
+          getHeld
+        );
+        if (!isCurrent()) return;
+        applyRecentRequests(currentSlug, requests);
         setRequestsLoadedFor(currentSlug);
+      } catch (error) {
+        if (!isCurrent()) return;
+        console.error("Failed to load dashboard requests:", error);
+        // A refresh that failed leaves the list as it is, and the next one
+        // makes up for it; only an endpoint that is gone empties it.
+        if (firstRead || (error instanceof Error && error.message === "not_found")) {
+          applyRecentRequests(currentSlug, []);
+          setRequestsLoadedFor(currentSlug);
+        }
       }
-    } catch (error) {
-      console.error("Failed to load dashboard requests:", error);
-      if (requestSeq === recentRequestsRequestSeq.current) {
-        setRecentRequests([]);
-        setRequestsLoadedFor(currentSlug);
-      }
-    }
-  }, [accessToken, currentSlug]);
+    });
+    recentReadsRef.current = reads;
+    reads.request();
+    return () => {
+      reads.stop();
+      recentReadsRef.current = null;
+    };
+  }, [accessToken, currentSlug, applyRecentRequests]);
 
-  useEffect(() => {
-    void refreshRecentRequests();
-  }, [refreshRecentRequests]);
+  const refreshRecentRequests = useCallback(() => recentReadsRef.current?.request(), []);
 
   const selectedRecentRequest = useMemo(
     () => recentRequests.find((request) => request._id === selectedId),
@@ -1249,7 +1278,7 @@ export default function DashboardPage() {
     // Realtime signals are not replayed after sleep or a dropped socket, so
     // an active search reads the range newer than its newest match once.
     const onFocus = () => {
-      void refreshRecentRequests();
+      recentReadsRef.current?.catchUp();
       searchArrivals();
       void refreshRetainedCount();
     };
@@ -1265,7 +1294,7 @@ export default function DashboardPage() {
       window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [accessToken, currentSlug, refreshRecentRequests, refreshRetainedCount, searchArrivals]);
+  }, [accessToken, currentSlug, refreshRetainedCount, searchArrivals]);
 
   useEffect(() => {
     if (!currentEndpointId) {
@@ -1276,7 +1305,7 @@ export default function DashboardPage() {
       settleMs: REALTIME_SETTLE_MS,
       minIntervalMs: REALTIME_MIN_INTERVAL_MS,
       run: () => {
-        void refreshRecentRequests();
+        refreshRecentRequests();
         // An active search reads only what is newer than its newest match.
         searchArrivals();
 
@@ -1286,7 +1315,16 @@ export default function DashboardPage() {
       },
     });
 
-    const unsubscribe = subscribeToEndpointRequestChanges(currentEndpointId, scheduler.schedule);
+    // Signals sent while the connection was down are not sent again.
+    const onRejoin = () => {
+      recentReadsRef.current?.catchUp();
+      searchArrivals();
+    };
+    const unsubscribe = subscribeToEndpointRequestChanges(
+      currentEndpointId,
+      scheduler.schedule,
+      onRejoin
+    );
     return () => {
       scheduler.cancel();
       unsubscribe();
@@ -1430,20 +1468,25 @@ export default function DashboardPage() {
     if (!parsePending) return;
     const timer = setInterval(() => {
       setParseClock(Date.now());
-      void refreshRecentRequests();
+      refreshRecentRequests();
     }, PARSE_REFRESH_MS);
     return () => clearInterval(timer);
   }, [parsePending, refreshRecentRequests]);
   // An open email the layouts finished reading: the list shows it at once.
-  const handleParsed = useCallback((id: string, parsed: ParsedEmail) => {
-    setRecentRequests((prev) =>
-      prev.some((request) => request._id === id)
-        ? prev.map((request) => (request._id === id ? { ...request, parsed } : request))
-        : prev
-    );
-    const older = clickHouseDetailMap.current.get(id);
-    if (older) clickHouseDetailMap.current.set(id, { ...older, parsed });
-  }, []);
+  const handleParsed = useCallback(
+    (id: string, parsed: ParsedEmail) => {
+      const held = heldRecentRef.current;
+      if (held?.requests.some((request) => request._id === id)) {
+        applyRecentRequests(
+          held.slug,
+          held.requests.map((request) => (request._id === id ? { ...request, parsed } : request))
+        );
+      }
+      const older = clickHouseDetailMap.current.get(id);
+      if (older) clickHouseDetailMap.current.set(id, { ...older, parsed });
+    },
+    [applyRecentRequests]
+  );
 
   useEffect(() => {
     if (recentRequests.length === 0) {

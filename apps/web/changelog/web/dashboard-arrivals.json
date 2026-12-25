@@ -1,0 +1,8 @@
+{
+  "title": "Steadier live updates on the dashboard",
+  "items": [
+    "When a request arrives, the open dashboard loads only that request instead of the newest 50 again, so endpoints that get large bodies use far less data",
+    "On a slow connection the request list keeps updating while requests keep arriving, where before it could stand still until they stopped",
+    "Requests that arrived while the live connection was down show as soon as it is back, without a reload or a click"
+  ]
+}

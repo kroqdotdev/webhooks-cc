@@ -11,8 +11,10 @@ class FakeChannel {
     this.handler = handler;
     return this;
   }
-  subscribe() {
+  onStatus: ((status: string) => void) | undefined;
+  subscribe(onStatus?: (status: string) => void) {
     this.subscribed++;
+    this.onStatus = onStatus;
     return this;
   }
   teardown() {
@@ -73,6 +75,28 @@ describe("realtime topic registry", () => {
     channel.emit("endpoint_deleted");
     expect(first).toHaveBeenCalledTimes(1);
     expect(second).toHaveBeenCalledTimes(1);
+  });
+
+  test("a topic joined again after a drop says so, the first join does not", async () => {
+    const { subscribeToEndpointRequestChanges, subscribeToUserProfileChanges } = await load();
+    const onChange = vi.fn();
+    const onRejoin = vi.fn();
+    const profile = vi.fn();
+    subscribeToEndpointRequestChanges("e1", onChange, onRejoin);
+    subscribeToUserProfileChanges("u1", profile);
+    await flush();
+
+    const [endpoint, user] = fake.channels as FakeChannel[];
+    endpoint.onStatus?.("SUBSCRIBED");
+    expect(onRejoin).not.toHaveBeenCalled();
+    endpoint.onStatus?.("CHANNEL_ERROR");
+    expect(onRejoin).not.toHaveBeenCalled();
+    endpoint.onStatus?.("SUBSCRIBED");
+    expect(onRejoin).toHaveBeenCalledTimes(1);
+    expect(onChange).not.toHaveBeenCalled();
+    user.onStatus?.("SUBSCRIBED");
+    user.onStatus?.("SUBSCRIBED");
+    expect(profile).not.toHaveBeenCalled();
   });
 
   test("a resubscribe within the linger window reuses the channel", async () => {

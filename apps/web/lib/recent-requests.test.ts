@@ -1,0 +1,329 @@
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import {
+  createReadQueue,
+  decodeHeld,
+  encodeHeld,
+  heldIdKey,
+  mergeRequestChanges,
+  readRecentRequests,
+  type RequestChanges,
+  type RequestHead,
+} from "./recent-requests";
+import type { Request } from "@/types/request";
+
+const PAGE = 50;
+
+function uuid(ending: string): string {
+  return `0b1f7c1e-5d3a-4c1e-9b7a-0000${ending}`;
+}
+
+function request(ending: string, overrides: Partial<Request> = {}): Request {
+  const receivedAt = overrides.receivedAt ?? 1_767_225_600_000;
+  return {
+    _id: uuid(ending),
+    _creationTime: receivedAt,
+    endpointId: "e1",
+    method: "POST",
+    path: `/${ending}`,
+    headers: { "content-type": "application/json" },
+    body: `{"n":"${ending}"}`,
+    queryParams: {},
+    ip: "192.0.2.1",
+    size: 10,
+    receivedAt,
+    signatureVerified: null,
+    signatureError: null,
+    signingProvider: null,
+    responseStatus: 200,
+    responseRule: null,
+    kind: "http",
+    ...overrides,
+  };
+}
+
+/** What the server says of a stored request (toRequestHead in lib/supabase/requests.ts). */
+function headOf(row: Request): RequestHead {
+  return {
+    id: row._id,
+    receivedAt: row.receivedAt,
+    ...(row.signatureVerified != null ? { signatureVerified: row.signatureVerified } : {}),
+    ...(row.signatureError != null ? { signatureError: row.signatureError } : {}),
+    ...(row.signingProvider != null ? { signingProvider: row.signingProvider } : {}),
+    ...(row.responseStatus != null ? { responseStatus: row.responseStatus } : {}),
+    ...(row.responseRule != null ? { responseRule: row.responseRule } : {}),
+    ...(row.liveResponse ? { liveOutcome: row.liveResponse.outcome } : {}),
+    ...(row.parsed !== undefined ? { parsed: structuredClone(row.parsed) } : {}),
+  };
+}
+
+/** A server over `rows`, answering like the list route. */
+function serverOver(rows: Map<string, Request>) {
+  const sent: { have: string | null; full: number }[] = [];
+  const page = () =>
+    [...rows.values()]
+      .sort((a, b) => b.receivedAt - a.receivedAt || (a._id < b._id ? 1 : -1))
+      .slice(0, PAGE)
+      .map((row) => structuredClone(row));
+  return {
+    sent,
+    page,
+    async read(have: string | null): Promise<Request[] | RequestChanges<Request>> {
+      const full = page();
+      if (have === null) {
+        sent.push({ have, full: full.length });
+        return full;
+      }
+      const held = decodeHeld(have)!;
+      const requests = full.filter((row) => !held.has(heldIdKey(row._id)));
+      sent.push({ have, full: requests.length });
+      return { recent: full.map(headOf), requests };
+    },
+  };
+}
+
+describe("the held requests in the address", () => {
+  test("survive the round trip and fit in it", () => {
+    const ids = Array.from({ length: PAGE }, () => crypto.randomUUID());
+    const have = encodeHeld(ids);
+    expect(have).toHaveLength(400);
+    expect(decodeHeld(have)).toEqual(new Set(ids.map(heldIdKey)));
+    expect(decodeHeld("")).toEqual(new Set());
+  });
+
+  test("anything else is refused", () => {
+    for (const bad of ["abc", "zzzzzzzz", "ABCDEF12", "a".repeat(808), "0123456,"]) {
+      expect(decodeHeld(bad)).toBeNull();
+    }
+  });
+});
+
+describe("mergeRequestChanges", () => {
+  const a = request("aaaaaaaa", { receivedAt: 3 });
+  const b = request("bbbbbbbb", { receivedAt: 2 });
+  const c = request("cccccccc", { receivedAt: 1 });
+
+  test("returns the list itself when nothing changed", () => {
+    const held = [a, b];
+    const merged = mergeRequestChanges(held, { recent: held.map(headOf), requests: [] });
+    expect(merged.requests).toBe(held);
+    expect(merged.unknown).toEqual([]);
+  });
+
+  test("a signature result touches only its own request, and keeps its body", () => {
+    const signed = { ...b, signatureVerified: false, signatureError: '{"code":"x"}' };
+    const { requests } = mergeRequestChanges([a, b], {
+      recent: [headOf(a), headOf(signed)],
+      requests: [],
+    });
+    expect(requests[0]).toBe(a);
+    expect(requests[1]).toEqual(signed);
+  });
+
+  test("a request that committed late takes its place by time", () => {
+    const { requests } = mergeRequestChanges([a, c], {
+      recent: [headOf(a), headOf(b), headOf(c)],
+      requests: [b],
+    });
+    expect(requests).toEqual([a, b, c]);
+  });
+
+  test("deleted requests and a cleared list go", () => {
+    expect(
+      mergeRequestChanges([a, b, c], { recent: [headOf(a), headOf(c)], requests: [] }).requests
+    ).toEqual([a, c]);
+    expect(mergeRequestChanges([a, b], { recent: [], requests: [] }).requests).toEqual([]);
+  });
+
+  test("a parse result lands on the email, and the same one again changes nothing", () => {
+    const pending = request("dddddddd", { kind: "email", parsed: null });
+    const parsed = {
+      status: "matched" as const,
+      layout: { id: "l1", name: "Orders" },
+      fields: { total: "12.00" },
+      lineItems: [],
+      lineItemColumns: [],
+      attachments: [],
+      pages: 0,
+      partial: true as const,
+    } as unknown as NonNullable<Request["parsed"]>;
+    const done = { ...pending, parsed };
+    const first = mergeRequestChanges([pending], { recent: [headOf(done)], requests: [] }).requests;
+    expect(first).toEqual([done]);
+    const again = mergeRequestChanges(first, { recent: [headOf(done)], requests: [] }).requests;
+    expect(again).toBe(first);
+  });
+});
+
+describe("readRecentRequests", () => {
+  test("reads the full page once, then only what is new", async () => {
+    const rows = new Map([request("aaaaaaaa")].map((row) => [row._id, row]));
+    const server = serverOver(rows);
+    let held = await readRecentRequests(server.read, () => null);
+    expect(server.sent).toEqual([{ have: null, full: 1 }]);
+    const next = request("bbbbbbbb", { receivedAt: held[0].receivedAt + 1 });
+    rows.set(next._id, next);
+    held = await readRecentRequests(server.read, () => held);
+    expect(held).toEqual(server.page());
+    expect(server.sent[1]).toEqual({ have: "aaaaaaaa", full: 1 });
+  });
+
+  test("takes the full page an older server answers with", async () => {
+    const page = [request("aaaaaaaa")];
+    await expect(
+      readRecentRequests(
+        async () => page,
+        () => []
+      )
+    ).resolves.toBe(page);
+  });
+
+  test("reads a live capture again once its answer is stored", async () => {
+    const live = request("aaaaaaaa", { responseStatus: null });
+    const other = request("bbbbbbbb", { receivedAt: 1 });
+    const answered: Request = {
+      ...live,
+      responseStatus: 201,
+      liveResponse: {
+        status: 201,
+        headers: {},
+        body: "made",
+        bodyTruncated: false,
+        bodyEncoding: "utf8",
+        ms: 12,
+        outcome: "answered",
+      },
+    };
+    const server = serverOver(new Map([answered, other].map((row) => [row._id, row])));
+    const held = [live, other];
+    await expect(readRecentRequests(server.read, () => held)).resolves.toEqual([answered, other]);
+    expect(server.sent.map((call) => call.full)).toEqual([0, 1]);
+  });
+
+  test("tells two requests with the same ending apart", async () => {
+    const one = request("aaaaaaaa", { receivedAt: 1 });
+    const two = { ...request("aaaaaaaa", { receivedAt: 2 }), _id: `f${one._id.slice(1)}` };
+    const server = serverOver(new Map([one, two].map((row) => [row._id, row])));
+    await expect(readRecentRequests(server.read, () => [one])).resolves.toEqual([two, one]);
+  });
+
+  test("equals a full read after any run of arrivals, late commits, results and deletions", async () => {
+    // A small generator with a fixed seed, so a failure repeats.
+    let seed = 20261225;
+    const random = () => {
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+      return seed / 0x7fffffff;
+    };
+    const rows = new Map<string, Request>();
+    const server = serverOver(rows);
+    let clock = 1_767_225_600_000;
+    let made = 0;
+    let held: Request[] | null = null;
+    for (let step = 0; step < 400; step++) {
+      const changes = Math.floor(random() * 4);
+      for (let i = 0; i < changes; i++) {
+        const kind = random();
+        const ids = [...rows.keys()];
+        const pick = ids[Math.floor(random() * ids.length)];
+        if (kind < 0.5 || !pick) {
+          const burst = random() < 0.05 ? 70 : 1;
+          for (let n = 0; n < burst; n++) {
+            clock += 5;
+            const late = random() < 0.2 ? Math.floor(random() * 200) : 0;
+            const ending = (made++).toString(16).padStart(8, "0");
+            const row = request(ending, { receivedAt: clock - late });
+            rows.set(row._id, row);
+          }
+        } else if (kind < 0.7) {
+          rows.set(pick, {
+            ...rows.get(pick)!,
+            signatureVerified: random() < 0.5,
+            signingProvider: "stripe",
+          });
+        } else if (kind < 0.8) {
+          rows.set(pick, { ...rows.get(pick)!, responseStatus: 418, responseRule: "Teapot" });
+        } else if (kind < 0.98) {
+          rows.delete(pick);
+        } else {
+          rows.clear();
+        }
+      }
+      held = await readRecentRequests(server.read, () => held);
+      expect(held).toEqual(server.page());
+    }
+  });
+});
+
+describe("createReadQueue", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function slowReads() {
+    const reads: { signal: AbortSignal; isCurrent: () => boolean; finish: () => void }[] = [];
+    const read = (signal: AbortSignal, isCurrent: () => boolean) =>
+      new Promise<void>((resolve, reject) => {
+        signal.addEventListener("abort", () => reject(new Error("aborted")));
+        reads.push({ signal, isCurrent, finish: resolve });
+      });
+    return { reads, read };
+  }
+  const settle = () => vi.advanceTimersByTimeAsync(0);
+
+  test("signals during a read become one read after it, and never cut it short", async () => {
+    const { reads, read } = slowReads();
+    const queue = createReadQueue(read);
+    queue.request();
+    queue.request();
+    queue.request();
+    expect(reads).toHaveLength(1);
+    expect(reads[0].signal.aborted).toBe(false);
+    reads[0].finish();
+    await settle();
+    expect(reads).toHaveLength(2);
+    reads[1].finish();
+    await settle();
+    expect(reads).toHaveLength(2);
+  });
+
+  test("coming back starts over a read that has run for long, not a fresh one", async () => {
+    const { reads, read } = slowReads();
+    const queue = createReadQueue(read, { staleMs: 1000 });
+    queue.request();
+    queue.catchUp();
+    expect(reads).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1000);
+    queue.catchUp();
+    expect(reads).toHaveLength(2);
+    expect(reads[0].signal.aborted).toBe(true);
+    expect(reads[0].isCurrent()).toBe(false);
+    expect(reads[1].isCurrent()).toBe(true);
+    // The abandoned read ending does not end the one that replaced it.
+    await settle();
+    queue.request();
+    expect(reads).toHaveLength(2);
+  });
+
+  test("a read that hangs is given up, and the waiting one runs", async () => {
+    const { reads, read } = slowReads();
+    const queue = createReadQueue(read, { deadlineMs: 5000 });
+    queue.request();
+    queue.request();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(reads[0].signal.aborted).toBe(true);
+    expect(reads).toHaveLength(2);
+  });
+
+  test("stopped, it starts nothing more", async () => {
+    const { reads, read } = slowReads();
+    const queue = createReadQueue(read);
+    queue.request();
+    queue.request();
+    queue.stop();
+    await settle();
+    expect(reads).toHaveLength(1);
+    expect(reads[0].signal.aborted).toBe(true);
+  });
+});

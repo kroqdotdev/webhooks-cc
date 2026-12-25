@@ -5,6 +5,7 @@ import type { EmailField, Layout, ParsedEmail } from "@webhooks-cc/sdk/email";
 import type { EmailCapture } from "@/lib/email-capture";
 import type { EndpointSite } from "@/lib/site";
 import type { ClickHouseRequest, Request } from "@/types/request";
+import type { RequestChanges } from "@/lib/recent-requests";
 import { readLiveResponse } from "@/lib/live-response";
 
 export type ResponseRuleCondition = Condition;
@@ -1011,6 +1012,8 @@ export async function deleteDashboardEndpoint(accessToken: string, slug: string)
   }
 }
 
+type RequestRecordJson = Parameters<typeof toDashboardRequest>[0];
+
 export async function fetchDashboardRequests(
   accessToken: string,
   slug: string,
@@ -1021,30 +1024,31 @@ export async function fetchDashboardRequests(
     `/api/endpoints/${encodeURIComponent(slug)}/requests?limit=${limit}${kind ? `&kind=${kind}` : ""}`,
     withAuthHeaders(accessToken)
   );
-  const records = await readJson<
-    Array<{
-      id: string;
-      endpointId: string;
-      method: string;
-      path: string;
-      headers: Record<string, string>;
-      body?: string;
-      queryParams: Record<string, string>;
-      contentType?: string;
-      ip: string;
-      size: number;
-      receivedAt: number;
-      signatureVerified?: boolean | null;
-      signatureError?: string | null;
-      signingProvider?: string | null;
-      responseStatus?: number | null;
-      responseRule?: string | null;
-      detectedProvider?: string | null;
-      detectedEvent?: string | null;
-    }>
-  >(response);
+  const records = await readJson<RequestRecordJson[]>(response);
 
   return records.map(toDashboardRequest);
+}
+
+/**
+ * The newest page for the live list: with `have` only what the caller does
+ * not hold (lib/recent-requests.ts), with null all of it. A server from
+ * before `have` answers with all of it either way.
+ */
+export async function fetchDashboardRecentRequests(
+  accessToken: string,
+  slug: string,
+  limit: number,
+  have: string | null,
+  signal?: AbortSignal
+): Promise<Request[] | RequestChanges<Request>> {
+  const response = await fetch(
+    `/api/endpoints/${encodeURIComponent(slug)}/requests?limit=${limit}${have === null ? "" : `&have=${have}`}`,
+    withAuthHeaders(accessToken, { signal })
+  );
+  const answer = await readJson<RequestRecordJson[] | RequestChanges<RequestRecordJson>>(response);
+  return Array.isArray(answer)
+    ? answer.map(toDashboardRequest)
+    : { recent: answer.recent, requests: answer.requests.map(toDashboardRequest) };
 }
 
 /** One page of a search: what matched, and how far back the search read. */

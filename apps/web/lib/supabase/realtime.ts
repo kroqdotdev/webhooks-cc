@@ -22,6 +22,9 @@ type TopicEntry = {
   removeTimer?: ReturnType<typeof setTimeout>;
 };
 
+/** Not a signal from the database: the topic was joined again after its connection dropped. */
+const REJOINED = "rejoined";
+
 const topics = new Map<string, TopicEntry>();
 const pendingRemovals = new Map<string, Promise<void>>();
 
@@ -29,12 +32,18 @@ function openChannel(topic: string, entry: TopicEntry) {
   const pending = pendingRemovals.get(topic) ?? Promise.resolve();
   void pending.then(() => {
     if (topics.get(topic) !== entry || entry.channel) return;
+    let joined = false;
     entry.channel = createClient()
       .channel(topic, { config: { private: true } })
       .on("broadcast", { event: "*" }, ({ event }) => {
         for (const listener of entry.listeners) listener(event);
       })
-      .subscribe();
+      // Called for every join, the first and those after a dropped connection.
+      .subscribe((status) => {
+        if (status !== "SUBSCRIBED") return;
+        if (joined) for (const listener of entry.listeners) listener(REJOINED);
+        joined = true;
+      });
   });
 }
 
@@ -75,10 +84,19 @@ function subscribeToTopic(topic: string, onEvent: (event: string) => void): () =
   };
 }
 
-/** Calls `onChange` when a request on the endpoint is captured or its signature result lands. */
-export function subscribeToEndpointRequestChanges(endpointId: string, onChange: () => void) {
+/**
+ * Calls `onChange` when a request on the endpoint is captured or its signature
+ * result lands, and `onRejoin` when the connection is back after a drop:
+ * signals sent meanwhile are lost.
+ */
+export function subscribeToEndpointRequestChanges(
+  endpointId: string,
+  onChange: () => void,
+  onRejoin?: () => void
+) {
   return subscribeToTopic(`endpoint:${endpointId}`, (event) => {
     if (event === "request_created" || event === "request_updated") onChange();
+    else if (event === REJOINED) onRejoin?.();
   });
 }
 
