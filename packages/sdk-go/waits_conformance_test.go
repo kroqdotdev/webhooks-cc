@@ -222,7 +222,7 @@ func runWaitScenario(t *testing.T, scenario waitVector) {
 
 func (scenario waitVector) serve(w http.ResponseWriter, r *http.Request, started time.Time, call int64) {
 	query := r.URL.Query()
-	holds := slices.Contains([]string{"holds", "strips", "refuses", "cuts", "limits"}, scenario.Server)
+	holds := slices.Contains([]string{"holds", "strips", "refuses", "cuts", "drops", "stalls", "limits"}, scenario.Server)
 	var wait time.Duration
 	cursor := ""
 	if holds {
@@ -266,18 +266,28 @@ func (scenario waitVector) serve(w http.ResponseWriter, r *http.Request, started
 			break
 		}
 		if scenario.CutMs != nil && time.Since(asked).Milliseconds() >= *scenario.CutMs {
+			if scenario.Server == "drops" {
+				panic(http.ErrAbortHandler) // closes the connection without an answer
+			}
 			writeWaitJSON(w, http.StatusGatewayTimeout, map[string]any{"error": "cut"})
 			return
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
 	switch scenario.Server {
-	case "holds", "refuses", "cuts", "limits":
+	case "holds", "refuses", "cuts", "drops", "stalls", "limits":
 		w.Header().Set("X-Wait-Cursor", "n"+strconv.Itoa(covered))
 	case "blank":
 		w.Header().Set("X-Wait-Cursor", "")
 	case "repeats":
 		w.Header().Set("X-Wait-Cursor", "c")
+	}
+	if scenario.Server == "stalls" && query.Has("wait") && len(listed) > 0 {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte("["))
+		_ = http.NewResponseController(w).Flush()
+		<-r.Context().Done()
+		return
 	}
 	writeWaitJSON(w, 200, listed)
 }

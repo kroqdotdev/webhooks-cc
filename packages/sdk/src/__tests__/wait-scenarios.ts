@@ -4,6 +4,8 @@
  * server is described in the file's own description; every SDK's tests have
  * one like it, so a change here goes to all of them.
  */
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { WebhooksCC } from "../client";
 import { WebhooksCCError } from "../errors";
 import { captureDuring } from "../testing";
@@ -40,10 +42,20 @@ export interface Scenario {
   op: "wait";
   via: "waitForAll" | "emails" | "capture";
   server:
-    "holds" | "polls" | "strips" | "blank" | "repeats" | "refuses" | "denies" | "cuts" | "limits";
+    | "holds"
+    | "polls"
+    | "strips"
+    | "blank"
+    | "repeats"
+    | "refuses"
+    | "denies"
+    | "cuts"
+    | "drops"
+    | "stalls"
+    | "limits";
   /** What refuses and denies answer with. */
   status?: number;
-  /** How long cuts lets a call be held. */
+  /** How long cuts and drops let a call be held. */
   cutMs?: number;
   /** How many list calls limits refuses. */
   refusals?: number;
@@ -423,6 +435,29 @@ export const SCENARIOS: Scenario[] = (
       expected: { timesOut: true, maxHeld: 1, maxMs: 2_000 },
     },
     {
+      // On a connection that was used before, which HTTP clients may repeat a call on.
+      name: "a held call that loses its connection is not sent again",
+      via: "waitForAll",
+      server: "drops",
+      cutMs: 1_300,
+      timeoutMs: 2_000,
+      // Long, so that the request that did not match asks for no look before the cut.
+      pollMs: 5_000,
+      match: { path: "/yes" },
+      captures: [ping],
+      expected: { timesOut: true, maxCalls: 2, maxMs: 2_600 },
+    },
+    {
+      name: "an answer that stalls ends with the held call's time",
+      via: "waitForAll",
+      server: "stalls",
+      clientTimeoutMs: 600,
+      timeoutMs: 3_000,
+      match: null,
+      captures: [{ id: "r1", atMs: 0 }],
+      expected: { ids: ["r1"], maxHeld: 1, maxMs: 2_000 },
+    },
+    {
       name: "retries end with the wait",
       via: "waitForAll",
       server: "denies",
@@ -474,7 +509,7 @@ export const SCENARIOS: Scenario[] = (
 ).map((scenario) => ({ op: "wait", count: 1, timeoutMs: 1_500, pollMs: 50, ...scenario }));
 
 export const SERVER_DESCRIPTION =
-  "op wait: a whole wait through the public API, against a server the test runs. via is waitForAll, emails (the email waitForAll) or capture (captureDuring, with an action that does nothing). A capture exists from atMs after the start on; its receivedAt is the start plus its place in the list in ms, and from late.atMs on it also has the fields in late.set. The server's list has what exists now with receivedAt from since on. Without wait and cursor it gives the newest limit of them, newest first. With a cursor, or with wait and since, it gives those the cursor does not cover, in the order they came to exist, at most limit and at most 100, and a cursor that covers them too; with wait and neither, the newest as without wait and a cursor that covers all that exists. The client's own timeout for one call is clientTimeoutMs, else its default. server holds: with wait (seconds), an answer without requests is held until there is one or the time is up; X-Wait-Cursor has the cursor. polls: knows neither wait nor cursor. strips: holds, but the header is missing. blank: polls, and the header is empty. repeats: polls, and the header is always c. refuses: holds, but a call with wait above 0 fails with status (504 when absent) at once. denies: every list call fails with status. cuts: holds, but a call held for cutMs fails with 504 then. limits: holds, but the first refusals list calls fail with 429 (no Retry-After). fits: the most requests an answer to a call with wait gives, when set. retry is the client's retry option, else its default. match: path equals; jsonType is the type of the body parsed as JSON, which fails on a body that is not JSON; has names a field that is not null; null is no matcher. expected: the ids returned, or timesOut, or matcherError (the matcher's own error reaches the caller), or status (the API's error with that status does), within maxMs and at most maxCalls list calls, of which at most maxLists without a cursor and maxHeld with wait. expectedIn replaces it for a language.";
+  "op wait: a whole wait through the public API, against a server the test runs. via is waitForAll, emails (the email waitForAll) or capture (captureDuring, with an action that does nothing). A capture exists from atMs after the start on; its receivedAt is the start plus its place in the list in ms, and from late.atMs on it also has the fields in late.set. The server's list has what exists now with receivedAt from since on. Without wait and cursor it gives the newest limit of them, newest first. With a cursor, or with wait and since, it gives those the cursor does not cover, in the order they came to exist, at most limit and at most 100, and a cursor that covers them too; with wait and neither, the newest as without wait and a cursor that covers all that exists. The client's own timeout for one call is clientTimeoutMs, else its default. server holds: with wait (seconds), an answer without requests is held until there is one or the time is up; X-Wait-Cursor has the cursor. polls: knows neither wait nor cursor. strips: holds, but the header is missing. blank: polls, and the header is empty. repeats: polls, and the header is always c. refuses: holds, but a call with wait above 0 fails with status (504 when absent) at once. denies: every list call fails with status. cuts: holds, but a call held for cutMs fails with 504 then. drops: holds, but a call held for cutMs loses its connection then, without an answer. stalls: holds, but an answer to a call with wait that has requests stops after its headers and the first byte of its body, with the connection left open. Those two need a real server on a socket. limits: holds, but the first refusals list calls fail with 429 (no Retry-After). fits: the most requests an answer to a call with wait gives, when set. retry is the client's retry option, else its default. match: path equals; jsonType is the type of the body parsed as JSON, which fails on a body that is not JSON; has names a field that is not null; null is no matcher. expected: the ids returned, or timesOut, or matcherError (the matcher's own error reaches the caller), or status (the API's error with that status does), within maxMs and at most maxCalls list calls, of which at most maxLists without a cursor and maxHeld with wait. expectedIn replaces it for a language.";
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -521,7 +556,9 @@ function serve(scenario: Scenario, startedAt: number) {
     const query = new URL(String(input)).searchParams;
     if (!query.has("cursor")) stats.lists++;
     if (query.has("wait")) stats.held++;
-    const holds = ["holds", "strips", "refuses", "cuts", "limits"].includes(scenario.server);
+    const holds = ["holds", "strips", "refuses", "cuts", "drops", "stalls", "limits"].includes(
+      scenario.server
+    );
     const wait = holds ? Number(query.get("wait") ?? 0) * 1000 : 0;
     if (scenario.server === "denies" || (scenario.server === "refuses" && wait > 0)) {
       return json({ error: "refused" }, scenario.status ?? 504);
@@ -529,7 +566,7 @@ function serve(scenario: Scenario, startedAt: number) {
     if (scenario.server === "limits" && stats.calls <= (scenario.refusals ?? 0)) {
       return json({ error: "slow down" }, 429);
     }
-    const cutAt = scenario.server === "cuts" ? Date.now() + (scenario.cutMs ?? 0) : Infinity;
+    const cutAt = Date.now() + (scenario.cutMs ?? Infinity);
     const cursor = holds ? query.get("cursor") : null;
     const until = Date.now() + wait;
     for (;;) {
@@ -545,7 +582,10 @@ function serve(scenario: Scenario, startedAt: number) {
         ? all.slice(from, from + Math.min(100, limit))
         : recent.slice(-limit).reverse();
       if (listed.length === 0 && Date.now() < until) {
-        if (Date.now() >= cutAt) return json({ error: "cut" }, 504);
+        if (Date.now() >= cutAt) {
+          if (scenario.server === "drops") throw new Error("dropped");
+          return json({ error: "cut" }, 504);
+        }
         await pause(5);
         continue;
       }
@@ -561,6 +601,30 @@ function serve(scenario: Scenario, startedAt: number) {
     }
   };
   return { fetch: fetch as unknown as typeof globalThis.fetch, stats };
+}
+
+/** The same server on a socket, for what a response made in memory cannot do. */
+async function listen(scenario: Scenario, answer: typeof globalThis.fetch) {
+  const server = createServer((req, res) => {
+    const held = (req.url ?? "").includes("wait=");
+    answer(`http://localhost${req.url}`, { method: req.method })
+      .then(async (response) => {
+        const body = Buffer.from(await response.arrayBuffer());
+        const headers = { ...Object.fromEntries(response.headers), "content-length": body.length };
+        res.writeHead(response.status, headers);
+        if (scenario.server === "stalls" && held && body.length > 2) res.write(body.subarray(0, 1));
+        else res.end(body);
+      })
+      .catch(() => req.socket.destroy());
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return {
+    baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    close: () => {
+      server.close();
+      server.closeAllConnections();
+    },
+  };
 }
 
 function matcher(match: Scenario["match"]): ((request: Request) => boolean) | undefined {
@@ -579,9 +643,13 @@ export async function runScenario(
 ): Promise<{ outcome: Outcome; calls: number; lists: number; held: number; tookMs: number }> {
   const startedAt = Date.now();
   const { fetch, stats } = serve(scenario, startedAt);
+  const socket =
+    scenario.server === "drops" || scenario.server === "stalls"
+      ? await listen(scenario, fetch)
+      : undefined;
   const client = new WebhooksCC({
     apiKey: "whcc_test",
-    fetch,
+    ...(socket ? { baseUrl: socket.baseUrl } : { fetch }),
     ...(scenario.clientTimeoutMs ? { timeout: scenario.clientTimeoutMs } : {}),
     ...(scenario.retry ? { retry: scenario.retry } : {}),
   });
@@ -605,6 +673,8 @@ export async function runScenario(
     else if (error instanceof SyntaxError) outcome = { matcherError: true };
     else if (error instanceof WebhooksCCError) outcome = { status: error.statusCode };
     else throw error;
+  } finally {
+    socket?.close();
   }
   return { outcome, ...stats, tookMs: Date.now() - startedAt };
 }

@@ -1556,7 +1556,10 @@ export class WebhooksCC {
        * the call is for. Without `stopAt` only.
        */
       retriesUntil?: number;
-      /** A single attempt of this many ms, whatever `retry` says: a held call. */
+      /**
+       * A single attempt of this many ms, reading the body included, whatever
+       * `retry` says: a held call.
+       */
       onceWithinMs?: number;
       /** Given the headers of the successful response, before its body is read. */
       onHeaders?: (headers: Headers) => void;
@@ -1708,8 +1711,9 @@ export class WebhooksCC {
           throw new Error(`Unexpected content type: ${contentType}`);
         }
         // With a budget of its own, reading the body counts against it too.
-        // So does a search's page: its timer must cover a body that stalls.
-        if (timeoutMs !== undefined || stopsAt !== undefined) {
+        // So does a search's page or a held call: its timer must cover a body
+        // that stalls.
+        if (timeoutMs !== undefined || stopsAt !== undefined || onceWithinMs !== undefined) {
           return (await readBody(response.json())) as T;
         }
         return readBody(response.json()) as Promise<T>;

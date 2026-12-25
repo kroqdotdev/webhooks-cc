@@ -9,6 +9,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"os"
 	"regexp"
@@ -442,18 +443,23 @@ type apiResponse struct {
 }
 
 func (c *Client) apiOnce(ctx context.Context, method, endpoint string, payload []byte, bearer string) (*apiResponse, error) {
-	timeout := c.timeout
+	timeout, held := c.timeout, false
 	if longer, ok := ctx.Value(attemptTimeoutKey{}).(time.Duration); ok {
 		timeout = max(timeout, longer)
 	}
 	if wait, ok := ctx.Value(waitCallKey{}).(waitCall); ok && wait.once > 0 {
-		timeout = wait.once
+		timeout, held = wait.once, true
 	}
 	if deadline, ok := ctx.Value(callDeadlineKey{}).(time.Time); ok {
 		timeout = min(timeout, max(time.Until(deadline), time.Millisecond))
 	}
 	callCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	if held {
+		var stop context.CancelFunc
+		callCtx, stop = withoutLateRepeat(callCtx)
+		defer stop()
+	}
 	var reader io.Reader
 	if payload != nil {
 		reader = bytes.NewReader(payload)
@@ -475,6 +481,30 @@ func (c *Client) apiOnce(ctx context.Context, method, endpoint string, payload [
 		return nil, timeoutOr(ctx, callCtx, timeout, err)
 	}
 	return &apiResponse{status: response.StatusCode, header: response.Header, body: data}, nil
+}
+
+// repeatWithin is how soon after a call began net/http may send it again.
+const repeatWithin = time.Second
+
+var errHeldCallCut = errors.New("webhooks.cc: the connection was lost while the server held the call")
+
+// withoutLateRepeat makes a call that net/http sends a second time later than
+// repeatWithin fail instead. net/http repeats a GET by itself when a connection
+// it used before ends without an answer. That is right for one that had gone
+// stale, which shows at once, but a held call that was cut would be held again
+// for all of its time, past the end of the wait.
+func withoutLateRepeat(ctx context.Context) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancelCause(ctx)
+	began := time.Now()
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		// Called for each connection asked for: once, unless the call is repeated.
+		GetConn: func(string) {
+			if time.Since(began) > repeatWithin {
+				cancel(errHeldCallCut)
+			}
+		},
+	})
+	return ctx, func() { cancel(nil) }
 }
 
 // timeoutOr turns an error caused by the per-call timeout into a TimeoutError.

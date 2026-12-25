@@ -5,8 +5,12 @@ says how that server behaves."""
 from __future__ import annotations
 
 import json
+import threading
 import time
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 import httpx
@@ -88,7 +92,7 @@ class Server:
         self.lists += "cursor" not in request.url.params
         self.held += "wait" in request.url.params
         server, query = self.scenario["server"], request.url.params
-        holds = server in ("holds", "strips", "refuses", "cuts", "limits")
+        holds = server in ("holds", "strips", "refuses", "cuts", "drops", "stalls", "limits")
         wait = float(query.get("wait", 0)) if holds else 0.0
         if server == "denies" or (server == "refuses" and wait > 0):
             return httpx.Response(self.scenario.get("status", 504), json={"error": "refused"})
@@ -113,12 +117,54 @@ class Server:
             if listed or time.monotonic() >= until:
                 break
             if time.monotonic() >= cut_at:
+                if server == "drops":
+                    raise ConnectionAbortedError
                 return httpx.Response(504, json={"error": "cut"})
             time.sleep(0.005)
         given = {"strips": None, "polls": None, "blank": "", "repeats": "c"}
         next_cursor = given.get(server, f"n{covered}")
         headers = {} if next_cursor is None else {"X-Wait-Cursor": next_cursor}
         return httpx.Response(200, json=listed, headers=headers)
+
+
+@contextmanager
+def listen(server: Server) -> Iterator[str]:
+    """The same server on a socket, for what a response made in memory cannot do."""
+    over = threading.Event()
+
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def do_GET(self) -> None:
+            request = httpx.Request("GET", f"http://localhost{self.path}")
+            try:
+                response = server(request)
+            except ConnectionAbortedError:
+                self.close_connection = True
+                return
+            stalls = server.scenario["server"] == "stalls" and "wait" in request.url.params
+            stalls = stalls and response.json() != []
+            self.send_response(response.status_code)
+            for name, value in response.headers.items():
+                self.send_header(name, value)
+            self.end_headers()
+            self.wfile.write(response.content[:1] if stalls else response.content)
+            if stalls:
+                over.wait(30)
+                self.close_connection = True
+
+        def log_message(self, format: str, *args: object) -> None:
+            pass
+
+    http = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    http.daemon_threads = True
+    threading.Thread(target=http.serve_forever, daemon=True).start()
+    try:
+        yield f"http://127.0.0.1:{http.server_port}"
+    finally:
+        over.set()
+        http.shutdown()
+        http.socket.close()
 
 
 def matcher(spec: dict[str, str] | None) -> Matcher | None:
@@ -134,11 +180,21 @@ def matcher(spec: dict[str, str] | None) -> Matcher | None:
 def run(scenario: dict[str, Any]) -> tuple[dict[str, Any], Server, float]:
     """The wait's outcome, the server with its counts and the ms it took."""
     server = Server(scenario)
-    http = httpx.Client(transport=httpx.MockTransport(server))
+    if scenario["server"] in ("drops", "stalls"):
+        with listen(server) as base_url, httpx.Client() as http:
+            return run_against(server, http, base_url)
+    return run_against(server, httpx.Client(transport=httpx.MockTransport(server)), None)
+
+
+def run_against(
+    server: Server, http: httpx.Client, base_url: str | None
+) -> tuple[dict[str, Any], Server, float]:
+    scenario = server.scenario
     retry = scenario.get("retry")
     client = WebhooksCC(
         "whcc_test",
         http_client=http,
+        base_url=base_url,
         timeout=scenario.get("clientTimeoutMs", 30_000),
         retry=RetryOptions(max_attempts=retry["maxAttempts"], backoff=retry["backoffMs"])
         if retry
