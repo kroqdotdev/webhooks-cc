@@ -34,7 +34,7 @@ export const CLI_VERSION = "1.23.0";
 export const SDK_VERSION = "1.35.0";
 export const PYTHON_SDK_VERSION = "0.13.0";
 export const GO_SDK_VERSION = "0.13.0";
-export const MCP_VERSION = "2.6.2";
+export const MCP_VERSION = "2.7.0";
 
 export const CHANGELOG: ChangelogEntry[] = [
   ...RELEASE.entries,
@@ -3612,6 +3612,21 @@ export const CHANGELOG: ChangelogEntry[] = [
   },
 
   // ─── MCP ────────────────────────────────────────────────────────────
+  {
+    version: "2.7.0",
+    date: "2026-12-25",
+    title: "Smaller Request Lists and New Signature Checks",
+    track: "mcp",
+    items: [
+      "Can behave differently: `list_requests` leaves HTTP bodies and `detectedEvent` out unless called with `bodies: true`, so more requests fit in the 32 KB output. Each such request has `bodyOmitted: true` and `size`. If the list still does not fit, HTTP headers are left out too, marked `headersOmitted`. `get_request` returns everything about one request. In the agent sandbox, bodies are left out the same way",
+      "Can behave differently: a GitLab secret that starts with `whsec_` is read as a signing token, and a Standard Webhooks public key must be written exactly as `whpk_<key>`. Test webhooks from `send_webhook` and `preview_webhook` have the fields and headers the providers send today, so a test that compares them exactly may need new expected values. New templates and names are listed under SDK 1.35.0",
+      "The `share_port` tool takes `path`, the full path of a folder or HTML file, in place of `port`, so no server is needed (requires whk 1.23.0 or later, local server only). Edits show on reload. Anyone with the link can open every web file in the folder",
+      "`verify_signature` uses SDK 1.35.0 and checks Twilio SharedKeys, GitLab `whsec_` signing tokens, Standard Webhooks `whpk_` public keys (`whpk_<key>:<endpoint id>` for `v2a`), all DocuSign signature headers, Adyen's `hmacsignature` header, and Mailgun's `parent-signature` and form posts. For HubSpot it also reads the older v1 and v2 signatures",
+      "`list_endpoints` and `get_endpoint` say when webhooks.cc turned an endpoint off (`turnedOff`), and `ai_setup_status` says when AI setup is paused (`paused`)",
+      "The server names the tool in an `X-Webhooks-CC-Tool` header on the first request each tool call makes to webhooks.cc, so tool use can be counted per day and account. What a tool was given or returned is never counted",
+      "The skill the server serves covers `whk tunnel --concurrency`, large captures and `whk`'s automatic updates",
+    ],
+  },
   {
     version: "2.6.2",
     date: "2026-11-16",
