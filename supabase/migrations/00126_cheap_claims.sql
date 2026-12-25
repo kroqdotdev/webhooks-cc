@@ -19,10 +19,14 @@
 --   4. one that is due, its lease over, may be claimed.
 -- "Lease over" includes a lease that ran out (locked_until in the past),
 -- which is how a delivery whose worker died comes back. When a condition in
--- claim_due_email_deliveries() widens, widen the question with it.
+-- claim_due_email_deliveries() widens, widen the question with it. When its
+-- columns change, change those of both functions: with different columns an
+-- empty poll still works, and every poll that finds work fails.
 --
 -- The swap is one transaction, so no poll finds the function missing. It
--- takes no table locks and can be run again.
+-- takes no table locks and can be run again, until a later migration replaces
+-- claim_email_deliveries(): from then on this one stops with an error rather
+-- than bring the older function back.
 -- ============================================================================
 
 begin;
@@ -32,6 +36,13 @@ begin
   if to_regprocedure('public.claim_due_email_deliveries(integer, integer, integer, boolean)') is null then
     alter function public.claim_email_deliveries(integer, integer, integer, boolean)
       rename to claim_due_email_deliveries;
+  elsif exists (
+    select 1
+      from pg_catalog.pg_proc p
+     where p.oid = to_regprocedure('public.claim_email_deliveries(integer, integer, integer, boolean)')
+       and position('claim_due_email_deliveries' in p.prosrc) = 0
+  ) then
+    raise exception 'claim_email_deliveries() was replaced after 00126; running 00126 again would undo that';
   end if;
 end;
 $$;
