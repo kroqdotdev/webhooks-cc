@@ -32,6 +32,7 @@ import {
   ModeTabs,
   NO_MEMORY,
   PRIVATE_INPUT,
+  ResultArea,
   Verdict,
   fieldNote,
 } from "./tool-parts";
@@ -251,31 +252,38 @@ export function SlackWebhookTester() {
           </a>
         </p>
       </div>
-      {limit.wait > 0 && <SendWait id="slack-send-wait" wait={limit.wait} />}
       <SendWaitStatus waiting={limit.wait > 0} />
 
-      {result && (
-        <div className={`${PRIVATE_INPUT} space-y-4 border-t border-border pt-5`}>
-          <Verdict explanation={result.explanation} />
-          {result.explanation.outcome === "ok" && (
-            <ChatConnectStep
-              tool={SLUG}
-              provider="slack"
-              url={result.url}
-              docs={{ href: "/docs/notification-webhooks", label: "How Slack notifications work" }}
-            />
-          )}
-          {result.status !== null && (
-            <CodeSample
-              label="Slack's answer"
-              aside={`HTTP ${result.status}`}
-              code={result.body || "(no content)"}
-              testId="tool-answer"
-            />
-          )}
-          <CodeSample label="The same message with curl" code={result.curl} testId="tool-curl" />
-        </div>
-      )}
+      <ResultArea
+        waiting={busy}
+        note={limit.wait > 0 && <SendWait id="slack-send-wait" wait={limit.wait} />}
+      >
+        {result && (
+          <>
+            <Verdict explanation={result.explanation} />
+            {result.explanation.outcome === "ok" && (
+              <ChatConnectStep
+                tool={SLUG}
+                provider="slack"
+                url={result.url}
+                docs={{
+                  href: "/docs/notification-webhooks",
+                  label: "How Slack notifications work",
+                }}
+              />
+            )}
+            {result.status !== null && (
+              <CodeSample
+                label="Slack's answer"
+                aside={`HTTP ${result.status}`}
+                code={result.body || "(no content)"}
+                testId="tool-answer"
+              />
+            )}
+            <CodeSample label="The same message with curl" code={result.curl} testId="tool-curl" />
+          </>
+        )}
+      </ResultArea>
     </Card>
   );
 }

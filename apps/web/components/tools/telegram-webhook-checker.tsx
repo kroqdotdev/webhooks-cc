@@ -56,12 +56,15 @@ import {
   ModeTabs,
   NO_MEMORY,
   PRIVATE_INPUT,
+  ResultArea,
   ResultNextStep,
   Verdict,
   fieldNote,
 } from "./tool-parts";
 
 const SLUG = "telegram-webhook-checker";
+/** The wait note, which describes whichever button it holds. */
+const WAIT_ID = "telegram-wait";
 
 type Mode = "check" | "set" | "delete";
 type Action = Mode;
@@ -338,6 +341,21 @@ export function TelegramWebhookChecker() {
   }
 
   const waiting = limit.wait > 0;
+  // A check waits only for Telegram's own hold; a change also for the page's limit.
+  // Not a live region: the countdown changes every second, and a screen reader
+  // would read each one out. The disabled button points at it instead.
+  const waitNote =
+    mode === "check"
+      ? limit.held > 0 && (
+          <p id={WAIT_ID} className="text-sm text-muted-foreground">
+            Telegram asked to wait {describeWait(limit.held)} before the next call.
+          </p>
+        )
+      : waiting && (
+          <p id={WAIT_ID} className="text-sm text-muted-foreground">
+            Wait {describeWait(limit.wait)} before changing the webhook again.
+          </p>
+        );
   const knownBot = known && pending && known.token === pending.token ? known : null;
   const botName = knownBot?.bot.username ? `@${knownBot.bot.username}` : "this bot";
 
@@ -397,15 +415,10 @@ export function TelegramWebhookChecker() {
             <Button
               type="submit"
               disabled={busy !== null || limit.held > 0}
-              aria-describedby={limit.held > 0 ? "telegram-check-wait" : undefined}
+              aria-describedby={limit.held > 0 ? WAIT_ID : undefined}
             >
               {busy === "check" ? "Checking" : "Check webhook"}
             </Button>
-            {limit.held > 0 && (
-              <p id="telegram-check-wait" className="text-sm text-muted-foreground">
-                Telegram asked to wait {describeWait(limit.held)} before the next call.
-              </p>
-            )}
           </div>
         </TabsPanel>
 
@@ -505,11 +518,10 @@ export function TelegramWebhookChecker() {
             <Button
               type="submit"
               disabled={busy !== null || waiting}
-              aria-describedby={waiting ? "telegram-set-wait" : undefined}
+              aria-describedby={waiting ? WAIT_ID : undefined}
             >
               {busy === "set" ? "Setting" : "Set webhook"}
             </Button>
-            <WaitNote id="telegram-set-wait" wait={limit.wait} />
           </div>
         </TabsPanel>
 
@@ -529,11 +541,10 @@ export function TelegramWebhookChecker() {
               type="submit"
               variant="destructive"
               disabled={busy !== null || waiting}
-              aria-describedby={waiting ? "telegram-delete-wait" : undefined}
+              aria-describedby={waiting ? WAIT_ID : undefined}
             >
               {busy === "delete" ? "Deleting" : "Delete webhook"}
             </Button>
-            <WaitNote id="telegram-delete-wait" wait={limit.wait} />
           </div>
         </TabsPanel>
       </Tabs>
@@ -615,53 +626,55 @@ export function TelegramWebhookChecker() {
         </AlertDialogContent>
       </AlertDialog>
 
-      {result && (
-        <div className={`${PRIVATE_INPUT} space-y-4 border-t border-border pt-5`}>
-          <Verdict explanation={result.explanation} />
-          {result.action === "check" && result.explanation.outcome === "ok" && (
-            <ResultNextStep
-              tool={SLUG}
-              title="See every update Telegram sends"
-              docs={{ href: "/docs/cli/tunnel", label: "Forward to localhost with whk tunnel" }}
-            >
-              Point the webhook at a webhooks.cc endpoint and each update is captured with its JSON
-              body and the X-Telegram-Bot-Api-Secret-Token header. Then run whk tunnel to pass them
-              on to your bot on localhost, no public server needed.
-            </ResultNextStep>
-          )}
-          {result.info && result.bot && (
-            <WebhookSheet
-              bot={result.bot}
-              info={result.info}
-              at={result.at}
-              token={result.token}
-              reveal={reveal}
-            />
-          )}
-          {result.answers.map((answer, index) => (
-            <CodeSample
-              key={answer.method}
-              label={`Telegram's answer to ${answer.method}`}
-              aside={`HTTP ${answer.status}`}
-              code={displayTelegramBody(answer.body, result.token, reveal) || "(no content)"}
-              testId={index === 0 ? "tool-answer" : undefined}
-            />
-          ))}
-          <div className="space-y-2">
-            <CodeSample
-              label="The same request with curl"
-              code={curlText(result, reveal)}
-              testId="tool-curl"
-            />
-            <Checkbox
-              checked={reveal}
-              onChange={setReveal}
-              label="Show the token in the command and answers"
-              note="Off, the command reads the token from $TELEGRAM_BOT_TOKEN (and a secret token from $TELEGRAM_SECRET_TOKEN), so it is safe to copy into notes or a chat."
-            />
-          </div>
-        </div>
-      )}
+      <ResultArea waiting={busy !== null} note={waitNote}>
+        {result && (
+          <>
+            <Verdict explanation={result.explanation} />
+            {result.action === "check" && result.explanation.outcome === "ok" && (
+              <ResultNextStep
+                tool={SLUG}
+                title="See every update Telegram sends"
+                docs={{ href: "/docs/cli/tunnel", label: "Forward to localhost with whk tunnel" }}
+              >
+                Point the webhook at a webhooks.cc endpoint and each update is captured with its
+                JSON body and the X-Telegram-Bot-Api-Secret-Token header. Then run whk tunnel to
+                pass them on to your bot on localhost, no public server needed.
+              </ResultNextStep>
+            )}
+            {result.info && result.bot && (
+              <WebhookSheet
+                bot={result.bot}
+                info={result.info}
+                at={result.at}
+                token={result.token}
+                reveal={reveal}
+              />
+            )}
+            {result.answers.map((answer, index) => (
+              <CodeSample
+                key={answer.method}
+                label={`Telegram's answer to ${answer.method}`}
+                aside={`HTTP ${answer.status}`}
+                code={displayTelegramBody(answer.body, result.token, reveal) || "(no content)"}
+                testId={index === 0 ? "tool-answer" : undefined}
+              />
+            ))}
+            <div className="space-y-2">
+              <CodeSample
+                label="The same request with curl"
+                code={curlText(result, reveal)}
+                testId="tool-curl"
+              />
+              <Checkbox
+                checked={reveal}
+                onChange={setReveal}
+                label="Show the token in the command and answers"
+                note="Off, the command reads the token from $TELEGRAM_BOT_TOKEN (and a secret token from $TELEGRAM_SECRET_TOKEN), so it is safe to copy into notes or a chat."
+              />
+            </div>
+          </>
+        )}
+      </ResultArea>
     </Card>
   );
 }
@@ -671,17 +684,6 @@ function curlText(result: Result, reveal: boolean): string {
   if (reveal) return command;
   const names = telegramCurlVariables(result.curl.params);
   return `# Set ${names.join(" and ")} first.\n${command}`;
-}
-
-// Not a live region: the countdown changes every second, and a screen reader
-// would read each one out. The disabled button points at it instead.
-function WaitNote({ id, wait }: { id: string; wait: number }) {
-  if (wait <= 0) return null;
-  return (
-    <p id={id} className="text-sm text-muted-foreground">
-      Wait {describeWait(wait)} before changing the webhook again.
-    </p>
-  );
 }
 
 function Checkbox({

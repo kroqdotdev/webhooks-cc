@@ -1,0 +1,6 @@
+{
+  "title": "Tool results stay in place",
+  "items": [
+    "The free webhook testers, the Telegram bot webhook checker and the webhook sender make room for the result as soon as you press Send or Check and keep it until the answer arrives, so the page no longer jumps, on phones especially"
+  ]
+}
