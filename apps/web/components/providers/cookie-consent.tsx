@@ -11,7 +11,7 @@ import {
   OPEN_COOKIE_SETTINGS_EVENT,
   openCookieSettings,
 } from "@/lib/analytics-consent";
-import { takeEarlyChoice } from "@/lib/analytics-consent-early";
+import { stopEarlyConsent } from "@/lib/analytics-consent-early";
 import {
   markConsentAnsweredHere,
   saveAccountConsent,
@@ -76,15 +76,10 @@ export function CookieConsent() {
   const { isLoading, user } = useAuth();
   const userId = user?.id ?? null;
 
-  // After PostHogProvider's own effect has run posthog.init, as below, but
-  // before the session is known: a click made before React ran is applied now.
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      const choice = takeEarlyChoice();
-      if (choice && applyChoice(choice === "granted")) setPhase("closed");
-    }, 0);
-    return () => clearTimeout(timer);
-  }, []);
+  // The buttons work from here on. An answer given before is in storage, where
+  // posthog.init, which PostHogProvider's effect runs right after this one,
+  // reads it as on any later page.
+  useEffect(stopEarlyConsent, []);
 
   useEffect(() => {
     // Wait until the session is known: a signed-in browser is answered by its

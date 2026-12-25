@@ -4,6 +4,7 @@ import {
   browserDeclinesTracking,
   declineAnalytics,
 } from "./analytics-consent";
+import { ANSWERED_HERE_KEY } from "./analytics-consent-early";
 
 /**
  * The analytics choice follows a signed-in account to its other browsers.
@@ -19,16 +20,6 @@ type Consent = "granted" | "denied";
 
 const ROUTE = "/api/account/analytics-consent";
 const TIMEOUT_MS = 5_000;
-
-/**
- * Set when the banner is answered in this tab, so a choice made just before
- * signing in (the banner shows on the sign-in page of a new browser) can be
- * saved to the account. An accept from an earlier visit is not: it may have
- * been someone else's on a shared computer, and an accept saved on the
- * account answers that person's other browsers. A decline is always saved.
- * Cleared when a signed-in session ends.
- */
-const ANSWERED_HERE_KEY = "whk_consent_answered_here";
 
 /**
  * A choice made here that has not reached the account yet (offline, a failed

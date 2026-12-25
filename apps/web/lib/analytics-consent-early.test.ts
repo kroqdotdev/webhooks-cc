@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ANALYTICS_CONSENT_KEY,
+  ANSWERED_HERE_KEY,
   CONSENT_UNANSWERED_ATTRIBUTE,
   earlyConsentScript,
-  takeEarlyChoice,
+  stopEarlyConsent,
 } from "./analytics-consent-early";
 
 const SESSION = "sb-api-auth-token";
@@ -21,6 +22,7 @@ interface Visit {
 /** Runs the script in a made-up page; `shown` is whether the banner shows before React runs. */
 async function visit({ stored, cookie = "", navigator = {}, fontsStuck, blocked }: Visit = {}) {
   const storage = new Map(stored === undefined ? [] : [[ANALYTICS_CONSENT_KEY, stored]]);
+  const session = new Map<string, string>();
   const attributes = new Set<string>();
   const listeners = new Set<(event: unknown) => void>();
   vi.stubGlobal("window", {});
@@ -35,6 +37,10 @@ async function visit({ stored, cookie = "", navigator = {}, fontsStuck, blocked 
       storage.set(key, value);
     },
   });
+  vi.stubGlobal("sessionStorage", {
+    setItem: (key: string, value: string) => session.set(key, value),
+  });
+  vi.stubGlobal("requestAnimationFrame", (frame: () => void) => frame());
   vi.stubGlobal("document", {
     cookie,
     fonts: { ready: fontsStuck ? new Promise(() => {}) : Promise.resolve() },
@@ -47,10 +53,14 @@ async function visit({ stored, cookie = "", navigator = {}, fontsStuck, blocked 
       listeners.delete(listener),
   });
   new Function(earlyConsentScript(SESSION))();
+  if (vi.isFakeTimers()) vi.advanceTimersByTime(0);
+  else await new Promise((resolve) => setTimeout(resolve));
   await Promise.resolve();
   return {
     shown: () => attributes.has(CONSENT_UNANSWERED_ATTRIBUTE),
     stored: () => storage.get(ANALYTICS_CONSENT_KEY),
+    answeredHere: () => session.get(ANSWERED_HERE_KEY),
+    declinedAt: () => storage.get(`${ANALYTICS_CONSENT_KEY}_out_at`),
     /** A click on a button with this choice, or on anything else. */
     click: (choice?: string) => {
       const button = choice && { getAttribute: () => choice };
@@ -84,7 +94,7 @@ describe("the banner before React runs", () => {
     expect(page.shown()).toBe(false);
     page.click("granted");
     expect(page.stored()).toBe(state.stored);
-    expect(takeEarlyChoice()).toBeNull();
+    expect(page.answeredHere()).toBeUndefined();
   });
 
   it("waits for the fonts, but not for long, and never comes back once answered", async () => {
@@ -111,21 +121,23 @@ describe("the banner before React runs", () => {
   it.each([
     ["granted", "1"],
     ["denied", "0"],
-  ])("takes a click as posthog-js stores it, and hands it over once: %s", async (choice, value) => {
+  ])("takes a click as posthog-js stores it, before React runs: %s", async (choice, value) => {
     const page = await visit();
     page.click();
     expect(page.shown()).toBe(true);
     expect(page.stored()).toBeUndefined();
+    expect(page.answeredHere()).toBeUndefined();
     page.click(choice);
     expect(page.shown()).toBe(false);
     expect(page.stored()).toBe(value);
-    expect(takeEarlyChoice()).toBe(choice);
-    expect(takeEarlyChoice()).toBeNull();
+    // Even if the visitor leaves before React runs, a sign-in in this tab may save it.
+    expect(page.answeredHere()).toBe("1");
+    expect(page.declinedAt() !== undefined).toBe(choice === "denied");
   });
 
   it("stops listening once the component has taken over", async () => {
     const page = await visit();
-    expect(takeEarlyChoice()).toBeNull();
+    stopEarlyConsent();
     page.click("granted");
     expect(page.stored()).toBeUndefined();
   });
@@ -134,6 +146,6 @@ describe("the banner before React runs", () => {
     const page = await visit({ blocked: "writes" });
     page.click("denied");
     expect(page.shown()).toBe(true);
-    expect(takeEarlyChoice()).toBeNull();
+    expect(page.answeredHere()).toBeUndefined();
   });
 });

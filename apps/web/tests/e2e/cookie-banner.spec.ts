@@ -14,7 +14,7 @@ const banner = (page: Page) => page.getByRole("dialog", { name: "Analytics, for 
 const stored = (page: Page) => page.evaluate((key) => window.localStorage.getItem(key), KEY);
 
 /** Holds every script file back, as a slow connection does, until the returned call. */
-async function holdScripts(context: BrowserContext): Promise<() => void> {
+async function holdScripts(context: BrowserContext | Page): Promise<() => void> {
   let release = () => {};
   const released = new Promise<void>((resolve) => (release = resolve));
   await context.route(/\/_next\/static\/.*\.js/, async (route) => {
@@ -90,6 +90,51 @@ for (const [name, value] of [
     await page.goto("/pricing");
     await page.waitForTimeout(1000);
     expect(await bannerSeen(page)).toBe(false);
+  });
+}
+
+test("an answer counts as given in this tab even if the visitor leaves before React runs", async ({
+  page,
+  context,
+}) => {
+  await holdScripts(context);
+  await page.goto("/docs", { waitUntil: "commit" });
+  await banner(page).getByRole("button", { name: "Accept" }).click();
+  await expect(banner(page)).toBeHidden();
+  expect(await page.evaluate(() => sessionStorage.getItem("whk_consent_answered_here"))).toBe("1");
+});
+
+for (const [here, there, value] of [
+  ["Accept", "Decline", "0"],
+  ["Decline", "Accept", "1"],
+] as const) {
+  test(`${here} before React runs gives way to a later ${there} in another tab`, async ({
+    page,
+    context,
+  }) => {
+    const release = await holdScripts(page);
+    await page.goto("/docs", { waitUntil: "commit" });
+    await expect(banner(page)).toBeVisible();
+
+    // Open and unanswered there too, before the first answer.
+    const other = await context.newPage();
+    await other.goto("/pricing");
+    await expect(other.locator('p[aria-live="polite"]')).toHaveText("Analytics, for us only");
+
+    await banner(page).getByRole("button", { name: here }).click();
+    await banner(other).getByRole("button", { name: there }).click();
+    expect(await stored(other)).toBe(value);
+
+    release();
+    await page.waitForLoadState("load");
+    await page.waitForTimeout(1500);
+    expect(await stored(page)).toBe(value);
+    await expect(banner(page)).toBeHidden();
+    // PostHog keeps its identifier in this browser only after an accept.
+    const identifiers = await page.evaluate(() =>
+      Object.keys(localStorage).filter((key) => /^ph_.*_posthog$/.test(key))
+    );
+    expect(identifiers.length).toBe(value === "1" ? 1 : 0);
   });
 }
 
