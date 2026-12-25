@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Locator, type Page } from "@playwright/test";
 
 /**
  * Sending from a tool must not move the page when the answer arrives
@@ -22,6 +22,14 @@ const SENDER_ANSWER = {
   dropped: [],
 };
 
+/** Our own sender's refusal: a verdict alone, far shorter than an answer. */
+const SENDER_REFUSAL = {
+  status: 429,
+  json: { error: "Too many sends. Try again in a minute.", code: "rate_limited" },
+};
+/** A provider's 429, which also holds Send and says for how long. */
+const SLOW_DOWN = { status: 429, json: { message: "Slow down", retry_after: 20 } };
+
 interface Case {
   slug: string;
   field: string;
@@ -29,6 +37,7 @@ interface Case {
   button: string;
   stub: string | RegExp;
   body: (url: string) => unknown;
+  refusal: { status: number; json: unknown };
 }
 
 // Made up, in the real shapes: none of these exist.
@@ -40,6 +49,7 @@ const CASES: Case[] = [
     button: "Send message",
     stub: "https://discord.com/**",
     body: () => ({ id: "111", channel_id: "222", content: "Deploy finished" }),
+    refusal: SLOW_DOWN,
   },
   {
     slug: "slack-webhook-tester",
@@ -48,6 +58,7 @@ const CASES: Case[] = [
     button: "Send message",
     stub: "https://hooks.slack.com/**",
     body: () => "ok",
+    refusal: SLOW_DOWN,
   },
   {
     slug: "microsoft-teams-webhook-tester",
@@ -57,6 +68,7 @@ const CASES: Case[] = [
     button: "Send message",
     stub: /^https:\/\/[a-z0-9.-]+\.logic\.azure\.com(:443)?\//,
     body: () => "",
+    refusal: SLOW_DOWN,
   },
   {
     slug: "google-chat-webhook-tester",
@@ -66,6 +78,7 @@ const CASES: Case[] = [
     button: "Send message",
     stub: "https://chat.googleapis.com/**",
     body: () => ({ name: "spaces/AAAAtestSpace/messages/BBBB.BBBB" }),
+    refusal: SLOW_DOWN,
   },
   {
     slug: "telegram-webhook-checker",
@@ -79,6 +92,15 @@ const CASES: Case[] = [
         ? { id: 110201543, is_bot: true, first_name: "Deploy", username: "deploy_bot" }
         : { url: "", has_custom_certificate: false, pending_update_count: 0 },
     }),
+    refusal: {
+      status: 429,
+      json: {
+        ok: false,
+        error_code: 429,
+        description: "Too Many Requests",
+        parameters: { retry_after: 20 },
+      },
+    },
   },
   {
     slug: "webhook-sender",
@@ -87,6 +109,7 @@ const CASES: Case[] = [
     button: "Send webhook",
     stub: "**/api/tools/send",
     body: () => SENDER_ANSWER,
+    refusal: SENDER_REFUSAL,
   },
   {
     slug: "zapier-webhook-tester",
@@ -95,6 +118,7 @@ const CASES: Case[] = [
     button: "Send to Zapier",
     stub: "**/api/tools/send",
     body: () => SENDER_ANSWER,
+    refusal: SENDER_REFUSAL,
   },
 ];
 
@@ -117,9 +141,34 @@ async function watchShifts(page: Page) {
 
 test.use({ viewport: { width: 383, height: 675 }, hasTouch: true, isMobile: true });
 
+/** Puts the button in the middle of the screen, or high up with the result's room in view. */
+async function placeButton(button: Locator, place: "middle" | "high") {
+  await button.evaluate((element, high) => {
+    const { top, height } = element.getBoundingClientRect();
+    window.scrollBy(0, top - (high ? 120 : (window.innerHeight - height) / 2));
+  }, place === "high");
+}
+
+/** The ways an answer can change the panel's height. A refusal comes last, since it may hold Send. */
+const VISITS = [
+  {
+    name: "full results, then a refusal",
+    sends: [
+      { place: "middle", refused: false },
+      { place: "high", refused: false },
+      { place: "high", refused: true },
+    ],
+  },
+  { name: "a full result, the button high", sends: [{ place: "high", refused: false }] },
+  { name: "a refusal at once", sends: [{ place: "high", refused: true }] },
+] as const;
+
 test.describe("a tool's page stays still when the answer arrives", () => {
-  for (const tool of CASES) {
-    test(tool.slug, async ({ page, context }) => {
+  for (const [tool, visit] of CASES.flatMap((tool) =>
+    VISITS.map((visit) => [tool, visit] as const)
+  )) {
+    test(`${tool.slug}: ${visit.name}`, async ({ page, context }) => {
+      let refused = false;
       // The backstop: whatever the case's stub does not answer goes nowhere.
       await context.route(
         /^https:\/\/([a-z0-9-]+\.)*(discord|slack|telegram|zapier|googleapis|azure)\.(com|org)(:443)?\//,
@@ -133,9 +182,9 @@ test.describe("a tool's page stays still when the answer arrives", () => {
           return;
         }
         await new Promise((resolve) => setTimeout(resolve, ANSWER_AFTER_MS));
-        const body = tool.body(new URL(request.url()).pathname);
+        const body = refused ? tool.refusal.json : tool.body(new URL(request.url()).pathname);
         await route.fulfill({
-          status: 200,
+          status: refused ? tool.refusal.status : 200,
           contentType: typeof body === "string" ? "text/plain" : "application/json",
           headers: CORS,
           body: typeof body === "string" ? body : JSON.stringify(body),
@@ -146,10 +195,11 @@ test.describe("a tool's page stays still when the answer arrives", () => {
       await page.goto(`/tools/${tool.slug}`);
       await page.getByRole("textbox", { name: tool.field, exact: true }).fill(tool.value);
       const button = page.getByRole("button", { name: tool.button });
+      const panel = page.getByTestId("tool-result");
 
-      // The first send opens the panel, the second replaces what it shows.
-      for (const send of ["first", "second"]) {
-        await button.evaluate((element) => element.scrollIntoView({ block: "center" }));
+      for (const [index, send] of visit.sends.entries()) {
+        refused = send.refused;
+        await placeButton(button, send.place);
         // Let the scroll and anything before it settle, then count from zero.
         await page.waitForTimeout(600);
         await page.evaluate(() => {
@@ -157,11 +207,12 @@ test.describe("a tool's page stays still when the answer arrives", () => {
         });
         await button.tap();
         // The room is made at once, before there is anything to show.
-        await expect(page.getByTestId("tool-curl")).toHaveCount(0);
-        await expect(page.getByTestId("tool-curl")).toBeVisible();
+        await expect(panel).toBeVisible();
+        await expect(panel.getByRole("status")).toHaveCount(0);
+        await expect(panel.getByRole("status")).toBeVisible();
         await page.waitForTimeout(200);
         const shift = await page.evaluate(() => (window as unknown as ShiftWindow).__shift);
-        expect(shift, `the ${send} send`).toBeLessThan(0.1);
+        expect.soft(shift, `send ${index + 1}`).toBeLessThan(0.1);
       }
     });
   }

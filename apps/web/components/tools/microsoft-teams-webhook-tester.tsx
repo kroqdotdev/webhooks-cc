@@ -347,16 +347,16 @@ export function MicrosoftTeamsWebhookTester() {
         >
           {busy ? "Sending" : "Send message"}
         </Button>
-        {!waiting && (
-          <p className="text-sm text-muted-foreground">
-            Sent from your browser straight to the workflow.
-          </p>
-        )}
+        <p className="text-sm text-muted-foreground">
+          Sent from your browser straight to the workflow.
+        </p>
       </div>
-      {waiting && <SendWait id="teams-send-wait" wait={limit.wait} />}
       <SendWaitStatus waiting={limit.wait > 0} />
 
-      <ResultArea waiting={busy}>
+      <ResultArea
+        waiting={busy}
+        note={waiting && <SendWait id="teams-send-wait" wait={limit.wait} />}
+      >
         {result && (
           <>
             <Verdict explanation={result.explanation} />

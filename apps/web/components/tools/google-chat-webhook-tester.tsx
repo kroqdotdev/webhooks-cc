@@ -440,10 +440,12 @@ export function GoogleChatWebhookTester() {
           Posts to the space for real: everyone in it sees the message.
         </p>
       </div>
-      {waiting && <SendWait id="gchat-send-wait" wait={limit.wait} />}
       <SendWaitStatus waiting={limit.wait > 0} />
 
-      <ResultArea waiting={busy}>
+      <ResultArea
+        waiting={busy}
+        note={waiting && <SendWait id="gchat-send-wait" wait={limit.wait} />}
+      >
         {result && (
           <>
             <Verdict explanation={result.explanation} />

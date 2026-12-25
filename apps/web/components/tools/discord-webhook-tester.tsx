@@ -481,10 +481,12 @@ export function DiscordWebhookTester() {
         </Button>
         <p className="text-sm text-muted-foreground">Check URL posts nothing to the channel.</p>
       </div>
-      {limit.wait > 0 && <SendWait id="discord-send-wait" wait={limit.wait} />}
       <SendWaitStatus waiting={limit.wait > 0} />
 
-      <ResultArea waiting={busy !== null}>
+      <ResultArea
+        waiting={busy !== null}
+        note={limit.wait > 0 && <SendWait id="discord-send-wait" wait={limit.wait} />}
+      >
         {result && (
           <>
             <Verdict explanation={result.explanation} />

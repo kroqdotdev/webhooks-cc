@@ -252,10 +252,12 @@ export function SlackWebhookTester() {
           </a>
         </p>
       </div>
-      {limit.wait > 0 && <SendWait id="slack-send-wait" wait={limit.wait} />}
       <SendWaitStatus waiting={limit.wait > 0} />
 
-      <ResultArea waiting={busy}>
+      <ResultArea
+        waiting={busy}
+        note={limit.wait > 0 && <SendWait id="slack-send-wait" wait={limit.wait} />}
+      >
         {result && (
           <>
             <Verdict explanation={result.explanation} />

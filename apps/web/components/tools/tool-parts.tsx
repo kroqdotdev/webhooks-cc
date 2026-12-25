@@ -136,46 +136,61 @@ export function Verdict({ explanation }: { explanation: AnswerExplanation }) {
   );
 }
 
-/** The least height held for an answer, in pixels: about what a short one fills on a phone. */
-const RESERVED_HEIGHT = 384;
+/** The least height held for an answer, in pixels: less than most fill, on a phone or a desktop. */
+const RESERVED_HEIGHT = 480;
 
 /**
  * Where a tool shows its result. It opens the moment a request is sent and
- * holds its place until the answer comes: the last result's height, or
+ * holds its place until the answer comes: the height it had, or
  * RESERVED_HEIGHT if that is more. An answer that opened or refilled the panel
  * by itself, a second after the press, moved everything below it under the
- * person's finger (on phones a layout shift above 0.5 for every send). The
- * height is set before the browser paints, so nothing moves in between. The
- * pressed button already says that the request is on its way, so the
- * placeholder is hidden from screen readers.
+ * person's finger (on phones a layout shift above 0.5 for every send). An
+ * answer shorter than the room held for it, such as a refusal after a full
+ * result, keeps that room down to the bottom of the screen, so nothing in
+ * view moves up either; the rest closes out of sight. Heights are set before
+ * the browser paints, so nothing moves in between.
+ *
+ * `note` is what comes and goes with an answer beside it (a provider's "slow
+ * down"): inside the panel it takes the placeholder's room, above it would
+ * push the panel down. The pressed button already says that the request is on
+ * its way, so the placeholder is hidden from screen readers.
  */
-export function ResultArea({ waiting, children }: { waiting: boolean; children: ReactNode }) {
+export function ResultArea({
+  waiting,
+  note,
+  children,
+}: {
+  waiting: boolean;
+  note?: ReactNode;
+  children: ReactNode;
+}) {
   const ref = useRef<HTMLDivElement>(null);
-  const lastHeight = useRef(0);
+  const height = useRef(0);
 
-  // After every render, because a result can change size (a revealed token).
+  // After every render, so typing in the form also closes room that is no longer in view.
   useLayoutEffect(() => {
     const element = ref.current;
     if (!element) return;
-    if (waiting) {
-      element.style.minHeight = `${Math.max(lastHeight.current, RESERVED_HEIGHT)}px`;
-    } else {
-      element.style.minHeight = "";
-      lastHeight.current = element.offsetHeight;
-    }
+    const inView = window.innerHeight - element.getBoundingClientRect().top;
+    const held = waiting
+      ? Math.max(height.current, RESERVED_HEIGHT)
+      : Math.max(0, Math.min(height.current, inView));
+    element.style.minHeight = `${held}px`;
+    height.current = element.offsetHeight;
   });
 
-  if (!waiting && !children) return null;
+  if (!waiting && !children) return note || null;
   return (
     <div
       ref={ref}
       data-testid="tool-result"
       className={cn(PRIVATE_INPUT, "space-y-4 border-t border-border pt-5")}
     >
+      {note}
       {waiting ? (
         <div aria-hidden className="space-y-4">
           <Skeleton className="h-24 rounded-lg motion-reduce:animate-none" />
-          <Skeleton className="h-40 rounded-lg motion-reduce:animate-none" />
+          <Skeleton className="h-64 rounded-lg motion-reduce:animate-none" />
         </div>
       ) : (
         children
