@@ -1,0 +1,6 @@
+{
+  "title": "Business plans now keep requests for the full 90 days",
+  "items": [
+    "A leftover daily cleanup job was deleting captured requests on Business and Team Business plans after 31 days instead of 90, and it has been removed, so requests are now kept the full 90 days. Requests it already deleted cannot be recovered, and other plans are unchanged"
+  ]
+}
