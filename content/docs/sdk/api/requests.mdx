@@ -95,7 +95,7 @@ redeliver(requestId: string): Promise<boolean>
 
 <ApiMethod method="GET" path="/endpoints/:slug/requests" title="client.requests.waitFor">
 
-Poll for incoming requests until one matches or timeout expires. Accepts human-readable duration strings.
+Wait for incoming requests until one matches or timeout expires. Accepts human-readable duration strings.
 
 ```ts
 waitFor(endpointSlug: string, options?: WaitForOptions): Promise<Request>

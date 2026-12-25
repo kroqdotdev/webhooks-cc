@@ -159,6 +159,8 @@ const client = new WebhooksCC({
 
 With `retry`, GET, PUT and DELETE calls are repeated after a network error, a timeout or a status in `retryOn` (429, 500, 502, 503 and 504 by default), and any call after a 429, which the API sends before doing anything. A POST or PATCH that failed any other way is not repeated: it may have gone through, and a second `endpoints.create()` would leave an extra endpoint. Nor is `requests.clear()` without `before`, whose repeat would also delete what arrived in between.
 
+Wait functions ask the server to hold each call open for up to 20 seconds until a request or email arrives, and a held call that fails is retried on its own, so nobody normally needs to change this. If a corporate proxy breaks calls that stay open that long, set `WHK_LONG_POLL=0` and the waits will poll at the poll interval instead.
+
 ## API overview
 
 - `client.endpoints`: `create`, `list`, `get`, `update`, `delete`, `favorite`, `unfavorite`, `redeliver`, `previewLayouts`, `previewEmailFields`, `layoutTemplates`, `addLayoutTemplate`, `previewResponse`, `send`, `sendTemplate`
@@ -386,9 +388,9 @@ const link = extractLink(email); // the confirm, verify, reset or sign-in link, 
   is how many of the newest emails are fetched before the filters apply
 - `get(requestId)`: one email; throws `NotFoundError` for anything else
 - `latest(slug, criteria)`: the newest matching email among the 100 newest, or `null`
-- `waitFor(slug, { ...criteria, timeout, pollInterval, since, match })`: polls until a matching
+- `waitFor(slug, { ...criteria, timeout, pollInterval, since, match })`: waits until a matching
   email arrives (defaults: 60 s timeout, 1 s interval, looking back five minutes)
-- `waitForAll(slug, { count, ...options })`: polls until `count` matching emails arrived, oldest
+- `waitForAll(slug, { count, ...options })`: waits until `count` matching emails arrived, oldest
   first
 - `sendTest(slug, { tag? })`: delivers a sample email with a six-digit code and a link. It counts as
   one request and skips SMTP, so no sender checks run on it

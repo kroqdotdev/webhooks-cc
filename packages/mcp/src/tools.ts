@@ -1301,10 +1301,6 @@ async function readBodyTruncated(response: Response, limit = MAX_BODY_SIZE): Pro
   return text.slice(0, limit) + `\n... [truncated, ${text.length} chars total]`;
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
 function splitHint(message: string): { message: string; hint: string | null } {
   const separatorIndex = message.indexOf(TIME_SEPARATOR);
   if (separatorIndex === -1) {
@@ -1516,57 +1512,26 @@ async function waitForMultipleRequests(
     method?: string;
   }
 ): Promise<{ requests: Request[]; complete: boolean; timedOut: boolean; expectedCount: number }> {
-  const timeoutMs = options.timeout === undefined ? 30_000 : parseDuration(options.timeout);
-  const pollIntervalMs =
-    options.pollInterval === undefined ? 500 : parseDuration(options.pollInterval);
-
-  const startedAt = Date.now();
-  let since = startedAt;
-  const seenIds = new Set<string>();
   const requests: Request[] = [];
-
-  while (Date.now() - startedAt < timeoutMs) {
-    const checkTime = Date.now();
-    const page = await client.requests.list(endpointSlug, {
-      since,
-      limit: Math.max(100, options.count * 5),
+  let complete = false;
+  try {
+    await client.requests.waitForAll(endpointSlug, {
+      count: options.count,
+      timeout: options.timeout,
+      pollInterval: options.pollInterval,
+      since: Date.now(),
+      match: (request) => {
+        const matches = filterRequestsByMethod([request], options.method).length > 0;
+        if (matches && requests.length < options.count) requests.push(request);
+        return matches;
+      },
     });
-    since = checkTime;
-
-    const filtered = filterRequestsByMethod(page, options.method)
-      .slice()
-      .sort((left, right) => left.receivedAt - right.receivedAt);
-
-    for (const request of filtered) {
-      if (seenIds.has(request.id)) {
-        continue;
-      }
-
-      seenIds.add(request.id);
-      requests.push(request);
-
-      if (requests.length >= options.count) {
-        return {
-          requests,
-          complete: true,
-          timedOut: false,
-          expectedCount: options.count,
-        };
-      }
-    }
-
-    // Never sleep past the deadline.
-    await sleep(
-      Math.min(Math.max(10, pollIntervalMs), Math.max(0, timeoutMs - (Date.now() - startedAt)))
-    );
+    complete = true;
+  } catch (error) {
+    // Out of time: what arrived is still the answer.
+    if (!(error instanceof TimeoutError)) throw error;
   }
-
-  return {
-    requests,
-    complete: requests.length >= options.count,
-    timedOut: true,
-    expectedCount: options.count,
-  };
+  return { requests, complete, timedOut: !complete, expectedCount: options.count };
 }
 
 function ensureVerifyArgs(args: {

@@ -68,7 +68,7 @@ func TestSendsOrderPaid(t *testing.T) {
 }
 ```
 
-`WaitFor` polls until a matching request arrives. When the time runs out the error matches `webhookscc.ErrTimeout`, and when the test's context ends first you get the context's error. A webhook that arrived before the wait started still counts. Every test has its own endpoint, so `t.Parallel()` is safe. [Matchers](/docs/sdk/matchers) such as `MatchBodyPath("data.status", "paid")` pick one request out of several.
+`WaitFor` waits until a matching request arrives. When the time runs out the error matches `webhookscc.ErrTimeout`, and when the test's context ends first you get the context's error. A webhook that arrived before the wait started still counts. Every test has its own endpoint, so `t.Parallel()` is safe. [Matchers](/docs/sdk/matchers) such as `MatchBodyPath("data.status", "paid")` pick one request out of several.
 
 ## Test your webhook handler with httptest
 

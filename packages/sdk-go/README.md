@@ -86,6 +86,8 @@ func TestMain(m *testing.M) {
 }
 ```
 
+Wait functions ask the server to hold each call open for up to 20 seconds until a request or email arrives, and a held call that fails is retried on its own, so nobody normally needs to change this. If a corporate proxy breaks calls that stay open that long, set `WHK_LONG_POLL=0` and the waits will poll at the poll interval instead.
+
 ## Favourite endpoints
 
 ```go

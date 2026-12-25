@@ -1,0 +1,1361 @@
+{
+  "version": 1,
+  "generatedBy": "packages/sdk/src/__tests__/conformance.test.ts",
+  "description": "How a wait (waitFor and its kin) asks a server that can hold a call open until something arrives. op hold: a client whose calls time out after clientTimeoutMs asks the server to hold a call for at most expected.holdMs (the wait query parameter, in seconds), and for no longer than the wait has left. op pace: after a call answered with cursor (the X-Wait-Cursor header, null when absent), given requests of which fresh were new to the wait, tookMs after it was sent asking for holdMs, expected.sleeps says whether the wait sleeps its poll interval before the next call or asks again at once, with the cursor. The cursor is taken only when every request of the answer was looked at. A call that failed is followed by a sleep, then by one that is not held (wait=0) with the cursor it was sent with. op relook: a wait with requests that did not match lists again, without wait or cursor, expected.inMs after a look at which the newest of them had been known for knownMs (null: no more), and gives its matcher those whose late fields changed (signature, response, live response, parse). op wait: a whole wait through the public API, against a server the test runs. via is waitForAll, emails (the email waitForAll) or capture (captureDuring, with an action that does nothing). A capture exists from atMs after the start on; its receivedAt is the start plus its place in the list in ms, and from late.atMs on it also has the fields in late.set. The server's list has what exists now with receivedAt from since on. Without a cursor it gives the newest limit of them, newest first, and a cursor that covers all that exists; with one, those after it, oldest first, at most limit, and a cursor that covers them too. server holds: with wait (seconds), an answer without requests is held until there is one or the time is up; X-Wait-Cursor has the cursor. polls: knows neither wait nor cursor. strips: holds, but the header is missing. blank: polls, and the header is empty. repeats: polls, and the header is always c. refuses: holds, but a call with wait above 0 fails with 504 at once. match: path equals; jsonType is the type of the body parsed as JSON, which fails on a body that is not JSON; has names a field that is not null; null is no matcher. expected: the ids returned, or timesOut, or matcherError (the matcher's own error reaches the caller), within maxMs and at most maxCalls list calls. expectedIn replaces it for a language.",
+  "vectors": [
+    {
+      "name": "the default timeout",
+      "op": "hold",
+      "clientTimeoutMs": 30000,
+      "expected": {
+        "holdMs": 20000
+      }
+    },
+    {
+      "name": "a long timeout: never past 20 s",
+      "op": "hold",
+      "clientTimeoutMs": 120000,
+      "expected": {
+        "holdMs": 20000
+      }
+    },
+    {
+      "name": "just under the default",
+      "op": "hold",
+      "clientTimeoutMs": 25000,
+      "expected": {
+        "holdMs": 15000
+      }
+    },
+    {
+      "name": "20 s leaves the answer 10 s",
+      "op": "hold",
+      "clientTimeoutMs": 20000,
+      "expected": {
+        "holdMs": 10000
+      }
+    },
+    {
+      "name": "a short timeout leaves the answer half",
+      "op": "hold",
+      "clientTimeoutMs": 5000,
+      "expected": {
+        "holdMs": 2500
+      }
+    },
+    {
+      "name": "a very short timeout",
+      "op": "hold",
+      "clientTimeoutMs": 100,
+      "expected": {
+        "holdMs": 50
+      }
+    },
+    {
+      "name": "an older server answers without a cursor",
+      "op": "pace",
+      "cursor": null,
+      "given": 0,
+      "fresh": 0,
+      "tookMs": 40,
+      "holdMs": 20000,
+      "expected": {
+        "sleeps": true
+      }
+    },
+    {
+      "name": "an older server, with requests",
+      "op": "pace",
+      "cursor": null,
+      "given": 3,
+      "fresh": 3,
+      "tookMs": 40,
+      "holdMs": 20000,
+      "expected": {
+        "sleeps": true
+      }
+    },
+    {
+      "name": "a blank cursor is no cursor",
+      "op": "pace",
+      "cursor": "",
+      "given": 3,
+      "fresh": 3,
+      "tookMs": 40,
+      "holdMs": 20000,
+      "expected": {
+        "sleeps": true
+      }
+    },
+    {
+      "name": "held until something arrived",
+      "op": "pace",
+      "cursor": "c",
+      "given": 1,
+      "fresh": 1,
+      "tookMs": 800,
+      "holdMs": 20000,
+      "expected": {
+        "sleeps": false
+      }
+    },
+    {
+      "name": "requests that were already there",
+      "op": "pace",
+      "cursor": "c",
+      "given": 100,
+      "fresh": 100,
+      "tookMs": 15,
+      "holdMs": 20000,
+      "expected": {
+        "sleeps": false
+      }
+    },
+    {
+      "name": "one new request among repeated ones",
+      "op": "pace",
+      "cursor": "c",
+      "given": 3,
+      "fresh": 1,
+      "tookMs": 15,
+      "holdMs": 20000,
+      "expected": {
+        "sleeps": false
+      }
+    },
+    {
+      "name": "only requests the wait has seen",
+      "op": "pace",
+      "cursor": "c",
+      "given": 3,
+      "fresh": 0,
+      "tookMs": 15,
+      "holdMs": 20000,
+      "expected": {
+        "sleeps": true
+      }
+    },
+    {
+      "name": "only requests the wait has seen, after all of its time",
+      "op": "pace",
+      "cursor": "c",
+      "given": 3,
+      "fresh": 0,
+      "tookMs": 20000,
+      "holdMs": 20000,
+      "expected": {
+        "sleeps": true
+      }
+    },
+    {
+      "name": "held for all of its time, nothing arrived",
+      "op": "pace",
+      "cursor": "c",
+      "given": 0,
+      "fresh": 0,
+      "tookMs": 20000,
+      "holdMs": 20000,
+      "expected": {
+        "sleeps": false
+      }
+    },
+    {
+      "name": "empty before its time: the server holds no more calls",
+      "op": "pace",
+      "cursor": "c",
+      "given": 0,
+      "fresh": 0,
+      "tookMs": 15,
+      "holdMs": 20000,
+      "expected": {
+        "sleeps": true
+      }
+    },
+    {
+      "name": "empty before its time: the server is stopping",
+      "op": "pace",
+      "cursor": "c",
+      "given": 0,
+      "fresh": 0,
+      "tookMs": 9000,
+      "holdMs": 20000,
+      "expected": {
+        "sleeps": true
+      }
+    },
+    {
+      "name": "the clock went back during the call",
+      "op": "pace",
+      "cursor": "c",
+      "given": 0,
+      "fresh": 0,
+      "tookMs": -3600000,
+      "holdMs": 20000,
+      "expected": {
+        "sleeps": true
+      }
+    },
+    {
+      "name": "a request that just did not match",
+      "op": "relook",
+      "knownMs": 0,
+      "pollMs": 500,
+      "expected": {
+        "inMs": 500
+      }
+    },
+    {
+      "name": "still young",
+      "op": "relook",
+      "knownMs": 200,
+      "pollMs": 500,
+      "expected": {
+        "inMs": 500
+      }
+    },
+    {
+      "name": "the gaps grow with its age",
+      "op": "relook",
+      "knownMs": 4000,
+      "pollMs": 500,
+      "expected": {
+        "inMs": 4000
+      }
+    },
+    {
+      "name": "a long poll interval",
+      "op": "relook",
+      "knownMs": 0,
+      "pollMs": 60000,
+      "expected": {
+        "inMs": 60000
+      }
+    },
+    {
+      "name": "the last look",
+      "op": "relook",
+      "knownMs": 29999,
+      "pollMs": 500,
+      "expected": {
+        "inMs": 29999
+      }
+    },
+    {
+      "name": "settled",
+      "op": "relook",
+      "knownMs": 30000,
+      "pollMs": 500,
+      "expected": {
+        "inMs": null
+      }
+    },
+    {
+      "op": "wait",
+      "count": 1,
+      "timeoutMs": 1500,
+      "pollMs": 1000,
+      "name": "a request that matches is returned as it arrives, whatever came before it",
+      "via": "waitForAll",
+      "server": "holds",
+      "match": {
+        "path": "/yes"
+      },
+      "captures": [
+        {
+          "id": "ping",
+          "atMs": 0,
+          "path": "/other",
+          "body": "not json"
+        },
+        {
+          "id": "yes",
+          "atMs": 300,
+          "path": "/yes"
+        }
+      ],
+      "expected": {
+        "ids": [
+          "yes"
+        ],
+        "maxMs": 900,
+        "maxCalls": 6
+      }
+    },
+    {
+      "op": "wait",
+      "count": 1,
+      "timeoutMs": 1500,
+      "pollMs": 50,
+      "name": "a matcher that fails skips that request only",
+      "via": "waitForAll",
+      "server": "holds",
+      "match": {
+        "jsonType": "paid"
+      },
+      "captures": [
+        {
+          "id": "ping",
+          "atMs": 0,
+          "path": "/other",
+          "body": "not json"
+        },
+        {
+          "id": "paid",
+          "atMs": 0,
+          "body": "{\"type\":\"paid\"}"
+        }
+      ],
+      "expected": {
+        "ids": [
+          "paid"
+        ]
+      },
+      "expectedIn": {
+        "python": {
+          "matcherError": true
+        },
+        "go": {
+          "ids": [
+            "paid"
+          ]
+        }
+      }
+    },
+    {
+      "op": "wait",
+      "count": 1,
+      "timeoutMs": 1500,
+      "pollMs": 50,
+      "name": "a capture helper's matcher that fails is the caller's to see",
+      "via": "capture",
+      "server": "holds",
+      "match": {
+        "jsonType": "paid"
+      },
+      "captures": [
+        {
+          "id": "ping",
+          "atMs": 0,
+          "path": "/other",
+          "body": "not json"
+        },
+        {
+          "id": "paid",
+          "atMs": 0,
+          "body": "{\"type\":\"paid\"}"
+        }
+      ],
+      "expected": {
+        "matcherError": true
+      },
+      "expectedIn": {
+        "go": {
+          "ids": [
+            "paid"
+          ]
+        }
+      }
+    },
+    {
+      "op": "wait",
+      "count": 1,
+      "timeoutMs": 1500,
+      "pollMs": 50,
+      "name": "a signature verdict that comes late",
+      "via": "waitForAll",
+      "server": "holds",
+      "match": {
+        "has": "signingProvider"
+      },
+      "captures": [
+        {
+          "id": "r1",
+          "atMs": 0,
+          "late": {
+            "atMs": 700,
+            "set": {
+              "signatureVerified": true,
+              "signingProvider": "stripe"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "ids": [
+          "r1"
+        ],
+        "maxCalls": 14
+      }
+    },
+    {
+      "op": "wait",
+      "count": 1,
+      "timeoutMs": 1500,
+      "pollMs": 50,
+      "name": "a local app's answer that comes late",
+      "via": "waitForAll",
+      "server": "holds",
+      "match": {
+        "has": "liveResponse"
+      },
+      "captures": [
+        {
+          "id": "r1",
+          "atMs": 0,
+          "late": {
+            "atMs": 700,
+            "set": {
+              "liveResponse": {
+                "status": 200
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "ids": [
+          "r1"
+        ],
+        "maxCalls": 14
+      }
+    },
+    {
+      "op": "wait",
+      "count": 1,
+      "timeoutMs": 1500,
+      "pollMs": 50,
+      "name": "an email's parse that comes late",
+      "via": "emails",
+      "server": "holds",
+      "match": {
+        "has": "parsed"
+      },
+      "captures": [
+        {
+          "id": "e1",
+          "atMs": 0,
+          "kind": "email",
+          "late": {
+            "atMs": 700,
+            "set": {
+              "parsed": {
+                "status": "matched",
+                "fields": {}
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "ids": [
+          "e1"
+        ],
+        "maxCalls": 14
+      }
+    },
+    {
+      "op": "wait",
+      "count": 1,
+      "timeoutMs": 1500,
+      "pollMs": 50,
+      "name": "a capture helper sees a verdict that comes late",
+      "via": "capture",
+      "server": "holds",
+      "match": {
+        "has": "signingProvider"
+      },
+      "captures": [
+        {
+          "id": "r1",
+          "atMs": 0,
+          "late": {
+            "atMs": 700,
+            "set": {
+              "signatureVerified": true,
+              "signingProvider": "stripe"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "ids": [
+          "r1"
+        ]
+      }
+    },
+    {
+      "op": "wait",
+      "count": 30,
+      "timeoutMs": 1500,
+      "pollMs": 50,
+      "name": "a capture helper returns the first of many",
+      "via": "capture",
+      "server": "holds",
+      "match": null,
+      "captures": [
+        {
+          "id": "b1",
+          "atMs": 0
+        },
+        {
+          "id": "b2",
+          "atMs": 0
+        },
+        {
+          "id": "b3",
+          "atMs": 0
+        },
+        {
+          "id": "b4",
+          "atMs": 0
+        },
+        {
+          "id": "b5",
+          "atMs": 0
+        },
+        {
+          "id": "b6",
+          "atMs": 0
+        },
+        {
+          "id": "b7",
+          "atMs": 0
+        },
+        {
+          "id": "b8",
+          "atMs": 0
+        },
+        {
+          "id": "b9",
+          "atMs": 0
+        },
+        {
+          "id": "b10",
+          "atMs": 0
+        },
+        {
+          "id": "b11",
+          "atMs": 0
+        },
+        {
+          "id": "b12",
+          "atMs": 0
+        },
+        {
+          "id": "b13",
+          "atMs": 0
+        },
+        {
+          "id": "b14",
+          "atMs": 0
+        },
+        {
+          "id": "b15",
+          "atMs": 0
+        },
+        {
+          "id": "b16",
+          "atMs": 0
+        },
+        {
+          "id": "b17",
+          "atMs": 0
+        },
+        {
+          "id": "b18",
+          "atMs": 0
+        },
+        {
+          "id": "b19",
+          "atMs": 0
+        },
+        {
+          "id": "b20",
+          "atMs": 0
+        },
+        {
+          "id": "b21",
+          "atMs": 0
+        },
+        {
+          "id": "b22",
+          "atMs": 0
+        },
+        {
+          "id": "b23",
+          "atMs": 0
+        },
+        {
+          "id": "b24",
+          "atMs": 0
+        },
+        {
+          "id": "b25",
+          "atMs": 0
+        },
+        {
+          "id": "b26",
+          "atMs": 0
+        },
+        {
+          "id": "b27",
+          "atMs": 0
+        },
+        {
+          "id": "b28",
+          "atMs": 0
+        },
+        {
+          "id": "b29",
+          "atMs": 0
+        },
+        {
+          "id": "b30",
+          "atMs": 0
+        },
+        {
+          "id": "b31",
+          "atMs": 0
+        },
+        {
+          "id": "b32",
+          "atMs": 0
+        },
+        {
+          "id": "b33",
+          "atMs": 0
+        },
+        {
+          "id": "b34",
+          "atMs": 0
+        },
+        {
+          "id": "b35",
+          "atMs": 0
+        },
+        {
+          "id": "b36",
+          "atMs": 0
+        },
+        {
+          "id": "b37",
+          "atMs": 0
+        },
+        {
+          "id": "b38",
+          "atMs": 0
+        },
+        {
+          "id": "b39",
+          "atMs": 0
+        },
+        {
+          "id": "b40",
+          "atMs": 0
+        },
+        {
+          "id": "b41",
+          "atMs": 0
+        },
+        {
+          "id": "b42",
+          "atMs": 0
+        },
+        {
+          "id": "b43",
+          "atMs": 0
+        },
+        {
+          "id": "b44",
+          "atMs": 0
+        },
+        {
+          "id": "b45",
+          "atMs": 0
+        },
+        {
+          "id": "b46",
+          "atMs": 0
+        },
+        {
+          "id": "b47",
+          "atMs": 0
+        },
+        {
+          "id": "b48",
+          "atMs": 0
+        },
+        {
+          "id": "b49",
+          "atMs": 0
+        },
+        {
+          "id": "b50",
+          "atMs": 0
+        },
+        {
+          "id": "b51",
+          "atMs": 0
+        },
+        {
+          "id": "b52",
+          "atMs": 0
+        },
+        {
+          "id": "b53",
+          "atMs": 0
+        },
+        {
+          "id": "b54",
+          "atMs": 0
+        },
+        {
+          "id": "b55",
+          "atMs": 0
+        },
+        {
+          "id": "b56",
+          "atMs": 0
+        },
+        {
+          "id": "b57",
+          "atMs": 0
+        },
+        {
+          "id": "b58",
+          "atMs": 0
+        },
+        {
+          "id": "b59",
+          "atMs": 0
+        },
+        {
+          "id": "b60",
+          "atMs": 0
+        },
+        {
+          "id": "b61",
+          "atMs": 0
+        },
+        {
+          "id": "b62",
+          "atMs": 0
+        },
+        {
+          "id": "b63",
+          "atMs": 0
+        },
+        {
+          "id": "b64",
+          "atMs": 0
+        },
+        {
+          "id": "b65",
+          "atMs": 0
+        },
+        {
+          "id": "b66",
+          "atMs": 0
+        },
+        {
+          "id": "b67",
+          "atMs": 0
+        },
+        {
+          "id": "b68",
+          "atMs": 0
+        },
+        {
+          "id": "b69",
+          "atMs": 0
+        },
+        {
+          "id": "b70",
+          "atMs": 0
+        },
+        {
+          "id": "b71",
+          "atMs": 0
+        },
+        {
+          "id": "b72",
+          "atMs": 0
+        },
+        {
+          "id": "b73",
+          "atMs": 0
+        },
+        {
+          "id": "b74",
+          "atMs": 0
+        },
+        {
+          "id": "b75",
+          "atMs": 0
+        },
+        {
+          "id": "b76",
+          "atMs": 0
+        },
+        {
+          "id": "b77",
+          "atMs": 0
+        },
+        {
+          "id": "b78",
+          "atMs": 0
+        },
+        {
+          "id": "b79",
+          "atMs": 0
+        },
+        {
+          "id": "b80",
+          "atMs": 0
+        },
+        {
+          "id": "b81",
+          "atMs": 0
+        },
+        {
+          "id": "b82",
+          "atMs": 0
+        },
+        {
+          "id": "b83",
+          "atMs": 0
+        },
+        {
+          "id": "b84",
+          "atMs": 0
+        },
+        {
+          "id": "b85",
+          "atMs": 0
+        },
+        {
+          "id": "b86",
+          "atMs": 0
+        },
+        {
+          "id": "b87",
+          "atMs": 0
+        },
+        {
+          "id": "b88",
+          "atMs": 0
+        },
+        {
+          "id": "b89",
+          "atMs": 0
+        },
+        {
+          "id": "b90",
+          "atMs": 0
+        },
+        {
+          "id": "b91",
+          "atMs": 0
+        },
+        {
+          "id": "b92",
+          "atMs": 0
+        },
+        {
+          "id": "b93",
+          "atMs": 0
+        },
+        {
+          "id": "b94",
+          "atMs": 0
+        },
+        {
+          "id": "b95",
+          "atMs": 0
+        },
+        {
+          "id": "b96",
+          "atMs": 0
+        },
+        {
+          "id": "b97",
+          "atMs": 0
+        },
+        {
+          "id": "b98",
+          "atMs": 0
+        },
+        {
+          "id": "b99",
+          "atMs": 0
+        },
+        {
+          "id": "b100",
+          "atMs": 0
+        },
+        {
+          "id": "b101",
+          "atMs": 0
+        },
+        {
+          "id": "b102",
+          "atMs": 0
+        },
+        {
+          "id": "b103",
+          "atMs": 0
+        },
+        {
+          "id": "b104",
+          "atMs": 0
+        },
+        {
+          "id": "b105",
+          "atMs": 0
+        },
+        {
+          "id": "b106",
+          "atMs": 0
+        },
+        {
+          "id": "b107",
+          "atMs": 0
+        },
+        {
+          "id": "b108",
+          "atMs": 0
+        },
+        {
+          "id": "b109",
+          "atMs": 0
+        },
+        {
+          "id": "b110",
+          "atMs": 0
+        },
+        {
+          "id": "b111",
+          "atMs": 0
+        },
+        {
+          "id": "b112",
+          "atMs": 0
+        },
+        {
+          "id": "b113",
+          "atMs": 0
+        },
+        {
+          "id": "b114",
+          "atMs": 0
+        },
+        {
+          "id": "b115",
+          "atMs": 0
+        },
+        {
+          "id": "b116",
+          "atMs": 0
+        },
+        {
+          "id": "b117",
+          "atMs": 0
+        },
+        {
+          "id": "b118",
+          "atMs": 0
+        },
+        {
+          "id": "b119",
+          "atMs": 0
+        },
+        {
+          "id": "b120",
+          "atMs": 0
+        },
+        {
+          "id": "b121",
+          "atMs": 0
+        },
+        {
+          "id": "b122",
+          "atMs": 0
+        },
+        {
+          "id": "b123",
+          "atMs": 0
+        },
+        {
+          "id": "b124",
+          "atMs": 0
+        },
+        {
+          "id": "b125",
+          "atMs": 0
+        },
+        {
+          "id": "b126",
+          "atMs": 0
+        },
+        {
+          "id": "b127",
+          "atMs": 0
+        },
+        {
+          "id": "b128",
+          "atMs": 0
+        },
+        {
+          "id": "b129",
+          "atMs": 0
+        },
+        {
+          "id": "b130",
+          "atMs": 0
+        },
+        {
+          "id": "b131",
+          "atMs": 0
+        },
+        {
+          "id": "b132",
+          "atMs": 0
+        },
+        {
+          "id": "b133",
+          "atMs": 0
+        },
+        {
+          "id": "b134",
+          "atMs": 0
+        },
+        {
+          "id": "b135",
+          "atMs": 0
+        },
+        {
+          "id": "b136",
+          "atMs": 0
+        },
+        {
+          "id": "b137",
+          "atMs": 0
+        },
+        {
+          "id": "b138",
+          "atMs": 0
+        },
+        {
+          "id": "b139",
+          "atMs": 0
+        },
+        {
+          "id": "b140",
+          "atMs": 0
+        },
+        {
+          "id": "b141",
+          "atMs": 0
+        },
+        {
+          "id": "b142",
+          "atMs": 0
+        },
+        {
+          "id": "b143",
+          "atMs": 0
+        },
+        {
+          "id": "b144",
+          "atMs": 0
+        },
+        {
+          "id": "b145",
+          "atMs": 0
+        },
+        {
+          "id": "b146",
+          "atMs": 0
+        },
+        {
+          "id": "b147",
+          "atMs": 0
+        },
+        {
+          "id": "b148",
+          "atMs": 0
+        },
+        {
+          "id": "b149",
+          "atMs": 0
+        },
+        {
+          "id": "b150",
+          "atMs": 0
+        }
+      ],
+      "expected": {
+        "ids": [
+          "b1",
+          "b2",
+          "b3",
+          "b4",
+          "b5",
+          "b6",
+          "b7",
+          "b8",
+          "b9",
+          "b10",
+          "b11",
+          "b12",
+          "b13",
+          "b14",
+          "b15",
+          "b16",
+          "b17",
+          "b18",
+          "b19",
+          "b20",
+          "b21",
+          "b22",
+          "b23",
+          "b24",
+          "b25",
+          "b26",
+          "b27",
+          "b28",
+          "b29",
+          "b30"
+        ],
+        "maxCalls": 1
+      }
+    },
+    {
+      "op": "wait",
+      "count": 1,
+      "timeoutMs": 1500,
+      "pollMs": 1000,
+      "name": "a capture helper returns as soon as the first request arrives",
+      "via": "capture",
+      "server": "holds",
+      "match": null,
+      "captures": [
+        {
+          "id": "r1",
+          "atMs": 300
+        }
+      ],
+      "expected": {
+        "ids": [
+          "r1"
+        ],
+        "maxMs": 900,
+        "maxCalls": 2
+      }
+    },
+    {
+      "op": "wait",
+      "count": 2,
+      "timeoutMs": 1500,
+      "pollMs": 1000,
+      "name": "a capture helper returns as soon as the last request arrives",
+      "via": "capture",
+      "server": "holds",
+      "match": null,
+      "captures": [
+        {
+          "id": "r1",
+          "atMs": 0
+        },
+        {
+          "id": "r2",
+          "atMs": 300
+        }
+      ],
+      "expected": {
+        "ids": [
+          "r1",
+          "r2"
+        ],
+        "maxMs": 900,
+        "maxCalls": 4
+      }
+    },
+    {
+      "op": "wait",
+      "count": 1,
+      "timeoutMs": 1500,
+      "pollMs": 50,
+      "name": "a server that repeats itself is polled",
+      "via": "waitForAll",
+      "server": "repeats",
+      "match": {
+        "path": "/yes"
+      },
+      "captures": [
+        {
+          "id": "ping",
+          "atMs": 0,
+          "path": "/other",
+          "body": "not json"
+        }
+      ],
+      "expected": {
+        "timesOut": true,
+        "maxCalls": 45
+      }
+    },
+    {
+      "op": "wait",
+      "count": 2,
+      "timeoutMs": 1500,
+      "pollMs": 50,
+      "name": "a capture helper polls a server that repeats itself",
+      "via": "capture",
+      "server": "repeats",
+      "match": null,
+      "captures": [
+        {
+          "id": "ping",
+          "atMs": 0,
+          "path": "/other",
+          "body": "not json"
+        }
+      ],
+      "expected": {
+        "timesOut": true,
+        "maxCalls": 60
+      }
+    },
+    {
+      "op": "wait",
+      "count": 1,
+      "timeoutMs": 1500,
+      "pollMs": 50,
+      "name": "a blank cursor is no cursor",
+      "via": "waitForAll",
+      "server": "blank",
+      "match": {
+        "path": "/yes"
+      },
+      "captures": [
+        {
+          "id": "ping",
+          "atMs": 0,
+          "path": "/other",
+          "body": "not json"
+        }
+      ],
+      "expected": {
+        "timesOut": true,
+        "maxCalls": 35
+      }
+    },
+    {
+      "op": "wait",
+      "count": 1,
+      "timeoutMs": 1500,
+      "pollMs": 50,
+      "name": "an older server is polled",
+      "via": "waitForAll",
+      "server": "polls",
+      "match": {
+        "path": "/yes"
+      },
+      "captures": [
+        {
+          "id": "ping",
+          "atMs": 0,
+          "path": "/other",
+          "body": "not json"
+        },
+        {
+          "id": "yes",
+          "atMs": 300,
+          "path": "/yes"
+        }
+      ],
+      "expected": {
+        "ids": [
+          "yes"
+        ],
+        "maxCalls": 12
+      }
+    },
+    {
+      "op": "wait",
+      "count": 1,
+      "timeoutMs": 1500,
+      "pollMs": 50,
+      "name": "a proxy that strips the cursor",
+      "via": "waitForAll",
+      "server": "strips",
+      "match": {
+        "path": "/yes"
+      },
+      "captures": [
+        {
+          "id": "ping",
+          "atMs": 200,
+          "path": "/other",
+          "body": "not json"
+        },
+        {
+          "id": "yes",
+          "atMs": 400,
+          "path": "/yes"
+        }
+      ],
+      "expected": {
+        "ids": [
+          "yes"
+        ],
+        "maxCalls": 12
+      }
+    },
+    {
+      "op": "wait",
+      "count": 1,
+      "timeoutMs": 1500,
+      "pollMs": 50,
+      "name": "a proxy that refuses held calls",
+      "via": "waitForAll",
+      "server": "refuses",
+      "match": null,
+      "captures": [
+        {
+          "id": "r1",
+          "atMs": 200
+        }
+      ],
+      "expected": {
+        "ids": [
+          "r1"
+        ],
+        "maxCalls": 20
+      }
+    },
+    {
+      "op": "wait",
+      "count": 1,
+      "timeoutMs": 1500,
+      "pollMs": 50,
+      "name": "a capture helper behind a proxy that refuses held calls",
+      "via": "capture",
+      "server": "refuses",
+      "match": null,
+      "captures": [
+        {
+          "id": "r1",
+          "atMs": 200
+        }
+      ],
+      "expected": {
+        "ids": [
+          "r1"
+        ],
+        "maxCalls": 20
+      }
+    }
+  ]
+}

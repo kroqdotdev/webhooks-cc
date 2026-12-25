@@ -1,6 +1,6 @@
 import type { WebhooksCC } from "./client";
 import { diffRequests, type DiffResult } from "./diff";
-import { waitTimeoutMessage } from "./client";
+import { holding, sleepsBeforeNext, waitTimeoutMessage, type Hold } from "./client";
 import { RateLimitError, TimeoutError } from "./errors";
 import type { SandboxClient } from "./sandbox";
 import type {
@@ -221,17 +221,73 @@ export async function captureDuring(
 
       let seen = 0;
       let matchedCount = 0;
-      while (Date.now() - startedAt < timeoutMs) {
-        const requests = await client.requests.list(endpoint.slug, { limit: requestLimit });
-        const matched = (match ? requests.filter(match) : requests)
-          .slice()
-          .sort((left, right) => left.receivedAt - right.receivedAt);
+      let heldFailed = false;
 
-        if (matched.length >= expectedCount) {
-          return matched.slice(0, expectedCount);
+      /**
+       * A list the server may hold until something arrives (past `cursor`, when
+       * given). Null when that failed in a way a plain list may not: a proxy can
+       * cut a held call, and the next one is not held.
+       */
+      const listHeld = async (cursor?: string) => {
+        const askedAt = Date.now();
+        const hold: Hold = { ms: Math.max(0, timeoutMs - (askedAt - startedAt)), cursor };
+        try {
+          const requests = await client.requests.list(
+            endpoint.slug,
+            holding({ limit: requestLimit }, heldFailed ? undefined : hold)
+          );
+          heldFailed = false;
+          return { requests, hold, tookMs: Date.now() - askedAt };
+        } catch (error) {
+          const status = (error as { statusCode?: number }).statusCode;
+          if (!hold.sent || (status !== undefined && status > 0 && status < 500)) throw error;
+          heldFailed = true;
+          return null;
         }
-        seen = requests.length;
-        matchedCount = matched.length;
+      };
+
+      while (Date.now() - startedAt < timeoutMs) {
+        // Held only while the endpoint has nothing: otherwise the newest requests, at once.
+        const listed = await listHeld();
+        if (listed) {
+          const { requests, hold } = listed;
+          const matched = (match ? requests.filter(match) : requests)
+            .slice()
+            .sort((left, right) => left.receivedAt - right.receivedAt);
+
+          if (matched.length >= expectedCount) {
+            return matched.slice(0, expectedCount);
+          }
+          seen = requests.length;
+          matchedCount = matched.length;
+
+          // One that does not match may still (a signature verdict, a parse),
+          // so all of them are listed again every poll interval. Otherwise only
+          // a new one helps.
+          if (matched.length === requests.length && hold.next) {
+            let last = listed;
+            const known = new Set(requests.map((request) => request.id));
+            if (requests.length > 0) {
+              const more = await listHeld(hold.next);
+              if (more) last = more;
+            }
+            const given = last.requests.length;
+            const fresh = last.requests.filter((request) => !known.has(request.id)).length;
+            const { tookMs } = last;
+            if (
+              !heldFailed &&
+              !sleepsBeforeNext({
+                cursor: last.hold.next,
+                given,
+                fresh,
+                tookMs,
+                holdMs: last.hold.ms,
+              })
+            ) {
+              continue;
+            }
+          }
+        }
 
         await sleep(pollIntervalMs);
       }

@@ -1,0 +1,168 @@
+"""How waits ask a server that can hold a call open, one rule at a time and as whole
+waits against a small server: ``packages/sdk/conformance/waits.json``, whose description
+says how that server behaves."""
+
+from __future__ import annotations
+
+import json
+import time
+from concurrent.futures import ThreadPoolExecutor
+from typing import Any
+
+import httpx
+import pytest
+
+from tests.conformance import load, vector_id
+from webhooks_cc import errors
+from webhooks_cc.client import WebhooksCC, _hold_within, _relook_in, _sleeps_before_next
+from webhooks_cc.matchers import Matcher
+from webhooks_cc.models import Request
+from webhooks_cc.testing import capture_during
+
+VECTORS = load("waits")["vectors"]
+RULES = [vector for vector in VECTORS if vector["op"] != "wait"]
+SCENARIOS = [vector for vector in VECTORS if vector["op"] == "wait"]
+
+
+@pytest.mark.parametrize("vector", RULES, ids=vector_id)
+def test_rules(vector: dict[str, Any]) -> None:
+    if vector["op"] == "hold":
+        assert _hold_within(vector["clientTimeoutMs"]) == vector["expected"]["holdMs"]
+    elif vector["op"] == "relook":
+        assert _relook_in(vector["knownMs"], vector["pollMs"]) == vector["expected"]["inMs"]
+    else:
+        assert vector["op"] == "pace"
+        sleeps = _sleeps_before_next(
+            cursor=vector["cursor"],
+            given=vector["given"],
+            fresh=vector["fresh"],
+            took_ms=vector["tookMs"],
+            hold_ms=vector["holdMs"],
+        )
+        assert sleeps is vector["expected"]["sleeps"]
+
+
+class Server:
+    def __init__(self, scenario: dict[str, Any]) -> None:
+        self.scenario = scenario
+        self.started = time.time() * 1000
+        self.calls = 0
+
+    def existing(self) -> list[dict[str, Any]]:
+        now = time.time() * 1000 - self.started
+        places = sorted(
+            enumerate(self.scenario["captures"]), key=lambda item: (item[1]["atMs"], item[0])
+        )
+        found = []
+        for place, capture in places:
+            if capture["atMs"] > now:
+                continue
+            kind = capture.get("kind", "http")
+            late = capture.get("late")
+            found.append(
+                {
+                    "id": capture["id"],
+                    "endpointId": "e1",
+                    "method": "EMAIL" if kind == "email" else "POST",
+                    "path": capture.get("path", "/"),
+                    "headers": {},
+                    "body": capture.get("body", "{}"),
+                    "queryParams": {},
+                    "ip": "203.0.113.7",
+                    "size": 2,
+                    "receivedAt": int(self.started) + place,
+                    "kind": kind,
+                    **({"email": {"to": ["a@example.com"]}} if kind == "email" else {}),
+                    **(late["set"] if late and late["atMs"] <= now else {}),
+                }
+            )
+        return found
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            return httpx.Response(200, json={"id": "e1", "slug": "acme", "createdAt": 0})
+        if request.method == "DELETE":
+            return httpx.Response(204)
+        self.calls += 1
+        server, query = self.scenario["server"], request.url.params
+        holds = server in ("holds", "strips", "refuses")
+        wait = float(query.get("wait", 0)) if holds else 0.0
+        if server == "refuses" and wait > 0:
+            return httpx.Response(504, json={"error": "timeout"})
+        cursor = query.get("cursor") if holds else None
+        limit, until = int(query["limit"]), time.monotonic() + wait
+        while True:
+            found = self.existing()
+            if cursor:
+                after = int(cursor[1:])
+                listed = found[after : after + limit]
+                covered = after + len(listed)
+            else:
+                since = float(query.get("since", 0))
+                listed = [item for item in found if item["receivedAt"] >= since][-limit:][::-1]
+                covered = len(found)
+            if listed or time.monotonic() >= until:
+                break
+            time.sleep(0.005)
+        given = {"holds": f"n{covered}", "refuses": f"n{covered}", "blank": "", "repeats": "c"}
+        headers = {"X-Wait-Cursor": given[server]} if server in given else {}
+        return httpx.Response(200, json=listed, headers=headers)
+
+
+def matcher(spec: dict[str, str] | None) -> Matcher | None:
+    if spec is None:
+        return None
+    if "path" in spec:
+        return lambda request: request.path == spec["path"]
+    if "jsonType" in spec:
+        return lambda request: json.loads(request.body or "").get("type") == spec["jsonType"]
+    return lambda request: request.raw.get(spec["has"]) is not None
+
+
+def run(scenario: dict[str, Any]) -> tuple[dict[str, Any], int, float]:
+    """The wait's outcome, its list calls and the ms it took."""
+    server = Server(scenario)
+    http = httpx.Client(transport=httpx.MockTransport(server))
+    client = WebhooksCC("whcc_test", http_client=http)
+    options: dict[str, Any] = {
+        "count": scenario["count"],
+        "timeout": scenario["timeoutMs"],
+        "poll_interval": scenario["pollMs"],
+        "match": matcher(scenario["match"]),
+    }
+    outcome: dict[str, Any]
+    requests: list[Request]
+    try:
+        if scenario["via"] == "capture":
+            requests = capture_during(client, lambda _: None, **options)
+        elif scenario["via"] == "emails":
+            requests = client.emails.wait_for_all("acme", **options)
+        else:
+            requests = client.requests.wait_for_all("acme", **options)
+        outcome = {"ids": [request.id for request in requests]}
+    except errors.TimeoutError:
+        outcome = {"timesOut": True}
+    except json.JSONDecodeError:
+        outcome = {"matcherError": True}
+    return outcome, server.calls, time.time() * 1000 - server.started
+
+
+@pytest.fixture(scope="module")
+def outcomes() -> dict[str, tuple[dict[str, Any], int, float]]:
+    """Every scenario at once: most of their time is waiting."""
+    with ThreadPoolExecutor(len(SCENARIOS)) as pool:
+        names = [scenario["name"] for scenario in SCENARIOS]
+        return dict(zip(names, pool.map(run, SCENARIOS), strict=True))
+
+
+@pytest.mark.parametrize("scenario", SCENARIOS, ids=vector_id)
+def test_whole_waits(
+    scenario: dict[str, Any], outcomes: dict[str, tuple[dict[str, Any], int, float]]
+) -> None:
+    expected = dict(scenario.get("expectedIn", {}).get("python") or scenario["expected"])
+    max_calls = expected.pop("maxCalls", float("inf"))
+    max_ms = expected.pop("maxMs", float("inf"))
+    outcome, calls, took_ms = outcomes[scenario["name"]]
+    assert outcome == expected
+    assert calls <= max_calls
+    assert took_ms <= max_ms

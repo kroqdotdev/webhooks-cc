@@ -39,7 +39,7 @@ def test_sends_order_paid(webhooks_cc, webhooks_cc_endpoint):
     assert request.headers["content-type"] == "application/json"
 ```
 
-`wait_for` polls until a matching request arrives and raises `webhooks_cc.TimeoutError` when the time runs out. A request that arrived before the wait started still counts. [Matchers](https://webhooks.cc/docs/sdk/matchers) such as `match_body_path("data.status", "paid")` pick one request out of several.
+`wait_for` waits until a matching request arrives and raises `webhooks_cc.TimeoutError` when the time runs out. A request that arrived before the wait started still counts. [Matchers](https://webhooks.cc/docs/sdk/matchers) such as `match_body_path("data.status", "paid")` pick one request out of several.
 
 ## Test a sign-up email
 

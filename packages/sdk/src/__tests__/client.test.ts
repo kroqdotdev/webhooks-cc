@@ -2620,6 +2620,180 @@ describe("WebhooksCC", () => {
       expect(calls).toBe(2);
     });
 
+    describe("against a server that holds calls", () => {
+      interface Held {
+        body?: unknown[];
+        cursor?: string;
+        afterMs?: number;
+        fail?: "network" | 503;
+      }
+
+      /** Serves the answers in turn, then empty holds, and records each call's query and time. */
+      function serveHeld(answers: Held[]) {
+        const calls: { query: URLSearchParams; at: number }[] = [];
+        globalThis.fetch = vi.fn().mockImplementation(async (url: string) => {
+          const query = new URL(url).searchParams;
+          calls.push({ query, at: Date.now() });
+          const answer = answers.shift() ?? {
+            cursor: query.get("cursor") ?? "c0",
+            afterMs: Number(query.get("wait")) * 1000,
+          };
+          if (answer.afterMs) await new Promise((r) => setTimeout(r, answer.afterMs));
+          if (answer.fail === "network") throw new TypeError("fetch failed");
+          return new Response(JSON.stringify(answer.body ?? []), {
+            status: answer.fail ?? 200,
+            headers: {
+              "content-type": "application/json",
+              ...(answer.cursor ? { "X-Wait-Cursor": answer.cursor } : {}),
+            },
+          });
+        });
+        return calls;
+      }
+      const captured = (id: string, method = "POST") => ({ id, method, receivedAt: Date.now() });
+
+      it("asks to be held, hands the cursor back and asks again at once", async () => {
+        const calls = serveHeld([
+          { body: [captured("r1", "GET")], cursor: "c1" },
+          { cursor: "c2", afterMs: 40, body: [captured("r2")] },
+        ]);
+        const started = Date.now();
+        const result = await createClient().requests.waitFor("abc123", {
+          timeout: 60_000,
+          pollInterval: 5_000,
+          match: (request) => request.method === "POST",
+        });
+        expect(result.id).toBe("r2");
+        expect(Date.now() - started).toBeLessThan(1_000);
+        expect(calls.map((call) => call.query.get("cursor"))).toEqual([null, "c1"]);
+        expect(calls[0].query.get("wait")).toBe("20");
+      });
+
+      it("keeps the hold inside the client's request timeout and the wait's own", async () => {
+        const calls = serveHeld([{ body: [captured("r1")], cursor: "c1" }]);
+        await createClient({ timeout: 5_000 }).requests.waitFor("abc123", { timeout: 60_000 });
+        expect(calls[0].query.get("wait")).toBe("2.5");
+
+        const short = serveHeld([]);
+        const started = Date.now();
+        await expect(
+          createClient().requests.waitFor("abc123", { timeout: 150, pollInterval: 10 })
+        ).rejects.toBeInstanceOf(TimeoutError);
+        expect(Date.now() - started).toBeLessThan(400);
+        expect(Number(short[0].query.get("wait"))).toBeLessThanOrEqual(0.15);
+        expect(short.length).toBeLessThanOrEqual(3);
+      });
+
+      it("paces itself by the poll interval when a call was not held", async () => {
+        // At its cap, or stopping: an empty answer, at once.
+        const calls = serveHeld([{ cursor: "c1" }, { cursor: "c1" }, { cursor: "c1" }]);
+        await expect(
+          createClient().requests.waitFor("abc123", { timeout: 250, pollInterval: 60 })
+        ).rejects.toBeInstanceOf(TimeoutError);
+        for (let i = 1; i < 4; i++) {
+          expect(calls[i].at - calls[i - 1].at).toBeGreaterThanOrEqual(55);
+        }
+      });
+
+      it("asks again with the cursor it has after a failure, and takes no request twice", async () => {
+        const repeated = captured("r1");
+        const calls = serveHeld([
+          { body: [repeated], cursor: "c1" },
+          { fail: "network" },
+          { fail: 503 },
+          { body: [repeated, captured("r2")], cursor: "c2" },
+        ]);
+        const result = await createClient().requests.waitForAll("abc123", {
+          count: 2,
+          timeout: 5_000,
+          pollInterval: 10,
+        });
+        expect(result.map((request) => request.id)).toEqual(["r1", "r2"]);
+        expect(calls.map((call) => call.query.get("cursor"))).toEqual([null, "c1", "c1", "c1"]);
+      });
+
+      it("goes back to polling when the server stops holding calls", async () => {
+        const calls = serveHeld([{ body: [captured("r1", "GET")], cursor: "c1" }, {}, {}, {}]);
+        await expect(
+          createClient().requests.waitFor("abc123", {
+            timeout: 120,
+            pollInterval: 30,
+            match: (request) => request.method === "POST",
+          })
+        ).rejects.toBeInstanceOf(TimeoutError);
+        expect(calls.slice(1, 4).map((call) => call.query.get("cursor"))).toEqual([
+          "c1",
+          null,
+          null,
+        ]);
+        expect(calls[2].at - calls[1].at).toBeGreaterThanOrEqual(25);
+      });
+
+      it("waits for emails the same way", async () => {
+        const calls = serveHeld([{ cursor: "c1", afterMs: 20 }]);
+        await expect(
+          createClient().emails.waitFor("abc123", { timeout: 100, pollInterval: 10 })
+        ).rejects.toBeInstanceOf(TimeoutError);
+        expect(calls[0].query.get("kind")).toBe("email");
+        expect(Number(calls[0].query.get("wait"))).toBeGreaterThan(0);
+      });
+    });
+
+    it("polls when long polling is turned off", async () => {
+      vi.stubEnv("WHK_LONG_POLL", "0");
+      let polls = 0;
+      serveRequests(() =>
+        ++polls < 3 ? [] : [{ id: "r1", method: "POST", receivedAt: Date.now() }]
+      );
+      try {
+        await createClient().requests.waitFor("abc123", { pollInterval: 10 });
+      } finally {
+        vi.unstubAllEnvs();
+      }
+      expect(polls).toBe(3);
+      for (const [url] of vi.mocked(globalThis.fetch).mock.calls) {
+        expect(new URL(String(url)).searchParams.has("wait")).toBe(false);
+      }
+    });
+
+    it("sees what a replaced requests.list() answers, which gets the options alone", async () => {
+      const client = createClient();
+      const request = {
+        id: "r1",
+        method: "EMAIL",
+        path: "abc123@mailhooks.cc",
+        kind: "email",
+        email: { to: [] },
+        receivedAt: 1,
+      } as never;
+      const list = vi.spyOn(client.requests, "list");
+      list.mockResolvedValueOnce([]).mockResolvedValue([request]);
+      const options = { pollInterval: 10, since: 5 };
+      await expect(client.requests.waitFor("abc123", options)).resolves.toBe(request);
+      expect(list).toHaveBeenCalledTimes(2);
+      expect(list).toHaveBeenLastCalledWith("abc123", { since: 5, limit: 100 });
+      await client.emails.waitFor("abc123", options);
+      expect(list).toHaveBeenLastCalledWith("abc123", { since: 5, limit: 100, kind: "email" });
+    });
+
+    it("gives a matcher a request again only when it changed", async () => {
+      const verdicts: unknown[] = [];
+      let polls = 0;
+      serveRequests(() => {
+        const late = ++polls < 5 ? {} : { signatureVerified: true };
+        return [{ id: "r1", method: "POST", receivedAt: 1, ...late }];
+      });
+      await createClient().requests.waitFor("abc123", {
+        pollInterval: 10,
+        since: 0,
+        match: (request) => {
+          verdicts.push(request.signatureVerified);
+          return request.signatureVerified === true;
+        },
+      });
+      expect(verdicts).toEqual([undefined, true]);
+    });
+
     it("polls from 30 seconds before the newest request seen", async () => {
       const receivedAt = Date.now() - 10_000;
       const sinces = serveRequests(() => [{ id: "r1", method: "GET", receivedAt }]);
