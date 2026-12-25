@@ -220,6 +220,11 @@ const CHECKOUT_LATE_PAYMENT_MS = 20 * 60_000;
 // stamps receivedAt before the capture commits, and a capture can wait its
 // turn behind others for the same account.
 const WAIT_POLL_OVERLAP_MS = 30 * 1000;
+// How long a wait asks the server to hold one call open. Under the 30 s many
+// proxies give a silent connection; the server caps it too.
+const MAX_HOLD_MS = 20 * 1000;
+// How long a wait looks again at requests that did not match.
+const RELOOK_MS = 30 * 1000;
 // requests.subscribe(): bound the connect phase, then watch for silence. The server
 // sends a keepalive comment every 30 s, so 90 s of silence means the socket is dead.
 const STREAM_CONNECT_TIMEOUT_MS = 30000;
@@ -984,8 +989,94 @@ export function waitTimeoutMessage(
   return `Timed out after ${timeoutMs}ms waiting for ${what}${criteria} on endpoint "${waiting.slug}" (${notes.join(", ")})`;
 }
 
+/**
+ * How long a client with this request timeout lets the server hold a call:
+ * short enough to leave the answer room, so a held call never outlasts it.
+ */
+export function holdWithin(timeoutMs: number): number {
+  return Math.min(MAX_HOLD_MS, timeoutMs - Math.min(10_000, timeoutMs / 2));
+}
+
+/** WHK_LONG_POLL=0 makes every wait poll, for a network that breaks held calls. */
+function longPolls(): boolean {
+  const setting = typeof process === "undefined" ? undefined : process.env?.WHK_LONG_POLL;
+  return setting !== "0" && setting !== "false";
+}
+
+/** What a wait asks of `requests.list()`: to be held until something new arrives. */
+export interface Hold {
+  /** How long at most; list() shortens it to what the client's timeout allows. */
+  ms: number;
+  /** From an answer before: what this wait was given. */
+  cursor?: string;
+  /** Set by list(): it asked the server to hold the call. */
+  sent?: boolean;
+  /** Set by list(): the answer's cursor, which only a server that holds calls gives. */
+  next?: string;
+}
+
+// Registered, because the CommonJS build has this module once per entry point.
+const HOLD: unique symbol = Symbol.for("webhooks.cc/hold") as never;
+
+/**
+ * The options with a hold for `requests.list()` to find. Waits go through the
+ * public list(), so a test that replaces it still decides what they see; not
+ * enumerable, so such a test sees the options alone, and a list() that knows
+ * nothing of holds is polled.
+ */
+export function holding<T extends object>(options: T, hold: Hold | undefined): T {
+  return hold ? Object.defineProperty(options, HOLD, { value: hold }) : options;
+}
+
+/**
+ * Whether a wait sleeps its poll interval before it asks again. Not after an
+ * answer with a request it had not seen (`fresh`), nor after an empty one that
+ * was held for all of its time. A server that repeats itself is polled.
+ */
+export function sleepsBeforeNext(call: {
+  cursor: string | undefined;
+  given: number;
+  fresh: number;
+  tookMs: number;
+  holdMs: number;
+}): boolean {
+  if (!call.cursor) return true;
+  return call.fresh === 0 && (call.given > 0 || call.tookMs < call.holdMs);
+}
+
+/**
+ * When to look again at requests that did not match: a signature verdict, a
+ * layout's result or the local app's answer can still come, and a server that
+ * holds calls gives each request once. Each gap is as long as the newest of
+ * them has been known, at least a poll interval; undefined once that is 30 s.
+ */
+export function relookIn(knownMs: number, pollMs: number): number | undefined {
+  return knownMs < RELOOK_MS ? Math.max(pollMs, knownMs) : undefined;
+}
+
+/** What can still change after a request was captured. */
+function lateFields(request: Request): string {
+  const late = request as Request & { responseStatus?: unknown; responseRule?: unknown };
+  return JSON.stringify([
+    late.signatureVerified,
+    late.signatureError,
+    late.signingProvider,
+    late.responseStatus,
+    late.responseRule,
+    late.liveResponse,
+    late.parsed,
+  ]);
+}
+
+/**
+ * Asks for new requests until enough of them match. A server that holds
+ * calls answers the moment something arrives, so the next call follows at
+ * once. One that does not (older, or holding as many as it may) answers right
+ * away, and the poll interval sets the pace.
+ */
 export async function collectMatchingRequests(
-  fetchRequests: (since: number) => Promise<Request[]>,
+  /** Without a hold, a plain list. */
+  fetchRequests: (since: number, hold: Hold | undefined) => Promise<Request[]>,
   options: WaitForAllOptions,
   waiting?: WaitDescription
 ): Promise<Request[]> {
@@ -1001,15 +1092,41 @@ export async function collectMatchingRequests(
   let iterations = 0;
   const MAX_ITERATIONS = 10000;
   const collected: Request[] = [];
-  const seenRequestIds = new Set<string>();
+  // Each request by id, with its late fields as match last saw them, or
+  // MATCHED once it was collected.
+  const seen = new Map<string, string>();
+  const MATCHED = "";
+  let cursor: string | undefined;
+  let failed = false;
+  let newestSeenAt = start;
+  let relookAt: number | undefined;
 
   while (Date.now() - start < timeout && iterations < MAX_ITERATIONS) {
     iterations++;
+    const askedAt = Date.now();
+    let sleeps = true;
+    // Polling lists the last requests every time; only a cursor leaves them out.
+    let relooks = false;
+    let holdMs = timeout - (askedAt - start);
+    if (cursor !== undefined && relookAt !== undefined && seen.size > collected.length) {
+      relooks = askedAt >= relookAt;
+      if (relooks) {
+        const next = relookIn(askedAt - newestSeenAt, safePollInterval);
+        relookAt = next === undefined ? undefined : askedAt + next;
+      } else {
+        holdMs = Math.min(holdMs, relookAt - askedAt);
+      }
+    }
+    // After a failure one call that is not held: a proxy may refuse those that are.
+    const hold: Hold | undefined = relooks ? undefined : { ms: failed ? 0 : holdMs, cursor };
 
     try {
-      const requests = (await fetchRequests(lastChecked))
+      failed = true;
+      const requests = (await fetchRequests(lastChecked, hold))
         .slice()
         .sort((left, right) => left.receivedAt - right.receivedAt);
+      failed = false;
+      const tookMs = Date.now() - askedAt;
 
       // The next poll starts a little before the newest request seen, on the
       // server's clock. A boundary taken from the local clock would skip
@@ -1022,20 +1139,44 @@ export async function collectMatchingRequests(
         }
       }
 
+      let fresh = 0;
       for (const request of requests) {
-        if (seenRequestIds.has(request.id)) {
+        const before = seen.get(request.id);
+        const late = lateFields(request);
+        if (before === MATCHED || before === late) {
           continue;
         }
-        seenRequestIds.add(request.id);
+        seen.set(request.id, late);
+        if (before === undefined) {
+          fresh++;
+          newestSeenAt = Date.now();
+          relookAt = Math.min(relookAt ?? Infinity, newestSeenAt + safePollInterval);
+        }
 
         if (options.match && !options.match(request)) {
           continue;
         }
 
+        seen.set(request.id, MATCHED);
         collected.push(request);
         if (collected.length >= desiredCount) {
           return collected.slice(0, desiredCount);
         }
+      }
+
+      // Only now: a match that threw leaves the rest of the answer to be
+      // given again.
+      if (hold) {
+        cursor = hold.next;
+        sleeps = sleepsBeforeNext({
+          cursor,
+          given: requests.length,
+          fresh,
+          tookMs,
+          holdMs: hold.ms,
+        });
+      } else {
+        sleeps = false;
       }
     } catch (error) {
       if (error instanceof WebhooksCCError) {
@@ -1053,6 +1194,7 @@ export async function collectMatchingRequests(
       }
     }
 
+    if (!sleeps) continue;
     // Never sleep past the deadline: a last poll would not come anyway.
     await sleep(Math.max(0, Math.min(safePollInterval, timeout - (Date.now() - start))));
   }
@@ -1063,7 +1205,7 @@ export async function collectMatchingRequests(
         waitTimeoutMessage(timeout, waiting, {
           wanted: desiredCount,
           matched: collected.length,
-          seen: seenRequestIds.size,
+          seen: seen.size,
           filtered: waiting.filtered ?? options.match !== undefined,
         })
       )
@@ -1812,7 +1954,7 @@ export class WebhooksCC {
           params: { requestId: "string" },
         },
         waitForAll: {
-          description: "Poll until multiple matching requests arrive",
+          description: "Wait until multiple matching requests arrive",
           params: {
             endpointSlug: "string",
             count: "number",
@@ -1823,7 +1965,7 @@ export class WebhooksCC {
           },
         },
         waitFor: {
-          description: "Poll until a matching request arrives",
+          description: "Wait until a matching request arrives",
           params: {
             endpointSlug: "string",
             timeout: "number|string?",
@@ -1965,7 +2107,7 @@ export class WebhooksCC {
           },
         },
         waitFor: {
-          description: "Poll until a matching email arrives (default timeout 60s)",
+          description: "Wait until a matching email arrives (default timeout 60s)",
           params: {
             endpointSlug: "string",
             tag: "string|null?",
@@ -1979,7 +2121,7 @@ export class WebhooksCC {
           },
         },
         waitForAll: {
-          description: "Poll until count matching emails arrive, oldest first",
+          description: "Wait until count matching emails arrive, oldest first",
           params: {
             endpointSlug: "string",
             count: "number",
@@ -3829,7 +3971,7 @@ export class WebhooksCC {
     },
 
     /**
-     * Polls until an email matching the criteria arrives (default timeout
+     * Waits until an email matching the criteria arrives (default timeout
      * 60 seconds). Looks back five minutes unless `since` is given, so an
      * email that arrived just before waiting started is found too.
      */
@@ -3841,7 +3983,7 @@ export class WebhooksCC {
       return email;
     },
 
-    /** Polls until `count` emails matching the criteria have arrived, oldest first. */
+    /** Waits until `count` emails matching the criteria have arrived, oldest first. */
     waitForAll: async (
       endpointSlug: string,
       options: WaitForEmailsOptions
@@ -3851,8 +3993,11 @@ export class WebhooksCC {
       const matches = matchEmail(criteria);
       const listLimit = waitListLimit(count);
       const emails = await collectMatchingRequests(
-        (from) =>
-          this.requests.list(endpointSlug, { since: from, limit: listLimit, kind: "email" }),
+        (from, hold) =>
+          this.requests.list(
+            endpointSlug,
+            holding({ since: from, limit: listLimit, kind: "email" as const }, hold)
+          ),
         {
           count,
           timeout,
@@ -4474,11 +4619,24 @@ export class WebhooksCC {
       if (options.limit !== undefined) params.set("limit", String(options.limit));
       if (options.since !== undefined) params.set("since", String(options.since));
       if (options.kind !== undefined) params.set("kind", options.kind);
+      const hold = longPolls() ? (options as { [HOLD]?: Hold })[HOLD] : undefined;
+      if (hold) {
+        hold.sent = true;
+        hold.ms = Math.min(hold.ms, holdWithin(this.timeout));
+        params.set("wait", String(Math.ceil(hold.ms) / 1000));
+        if (hold.cursor) params.set("cursor", hold.cursor);
+      }
 
       const query = params.toString();
       return this.request<Request[]>(
         "GET",
-        `/endpoints/${endpointSlug}/requests${query ? `?${query}` : ""}`
+        `/endpoints/${endpointSlug}/requests${query ? `?${query}` : ""}`,
+        undefined,
+        hold && {
+          onHeaders: (headers) => {
+            hold.next = headers.get("X-Wait-Cursor") || undefined;
+          },
+        }
       );
     },
 
@@ -4530,11 +4688,8 @@ export class WebhooksCC {
       validatePathSegment(endpointSlug, "endpointSlug");
       const listLimit = waitListLimit(options.count);
       return collectMatchingRequests(
-        (since) =>
-          this.requests.list(endpointSlug, {
-            since,
-            limit: listLimit,
-          }),
+        (since, hold) =>
+          this.requests.list(endpointSlug, holding({ since, limit: listLimit }, hold)),
         options,
         { noun: "request", slug: endpointSlug }
       );

@@ -21,7 +21,7 @@ seo:
 
 Webhook handlers are integration points. They receive external HTTP requests, verify signatures, parse payloads, and trigger business logic. Testing them locally is straightforward, but testing them in CI/CD adds three challenges: you need real-looking payloads with valid signatures, you need to wait for asynchronous processing, and you need deterministic cleanup so parallel pipelines do not collide.
 
-webhooks.cc solves all three. The SDK sends signed payloads that match real provider formats, provides polling and assertion utilities for async workflows, and auto-cleans up endpoints when tests complete.
+webhooks.cc solves all three. The SDK sends signed payloads that match real provider formats, provides wait and assertion utilities for async workflows, and auto-cleans up endpoints when tests complete.
 
 ## What you'll build
 
@@ -170,7 +170,7 @@ assertRequest(requests[1], {
 });
 ```
 
-`captureDuring` creates a temporary endpoint, runs your action, polls until `count` matching requests arrive, and cleans up the endpoint. Requests are returned sorted by timestamp.
+`captureDuring` creates a temporary endpoint, runs your action, waits until `count` matching requests arrive, and cleans up the endpoint. Requests are returned sorted by timestamp.
 
 </Step>
 <Step title="Match the exact webhook you expect">
@@ -341,7 +341,7 @@ The SDK provides four testing primitives that handle the complexity of async web
 
 - **`withEndpoint`** creates a temporary webhooks.cc endpoint, passes it to your callback, and deletes it when the callback completes (whether it succeeds or throws). Use this when your application sends outbound webhooks and you need a capture target.
 
-- **`captureDuring`** extends `withEndpoint` with polling. It runs your action, then polls until the expected number of matching requests arrive. Returns them sorted by timestamp. Use this when a single action triggers one or more webhooks.
+- **`captureDuring`** extends `withEndpoint` with a wait. It runs your action, then waits until the expected number of matching requests arrive. Returns them sorted by timestamp. Use this when a single action triggers one or more webhooks.
 
 - **`assertRequest`** compares a captured request against expected values and produces structured diffs. Supports exact string matching on `body` or partial object matching on `bodyJson`.
 
@@ -351,7 +351,7 @@ The SDK provides four testing primitives that handle the complexity of async web
 | --------------------------------------------------- | ------------------------------------------------------------------------ | -------------------------------------------- |
 | `withEndpoint(client, callback, options?)`          | Create a temporary endpoint, run callback, delete endpoint               | Automatic                                    |
 | `withEphemeralEndpoint(client, callback, options?)` | Same as `withEndpoint` but creates an ephemeral endpoint                 | Automatic (also auto-expires after 12 hours) |
-| `captureDuring(client, action, options?)`           | Create endpoint, run action, poll for `count` requests, delete endpoint  | Automatic                                    |
+| `captureDuring(client, action, options?)`           | Create endpoint, run action, wait for `count` requests, delete endpoint  | Automatic                                    |
 | `assertRequest(request, expected, options?)`        | Compare a captured request against expectations, return `{ pass, diff }` | N/A                                          |
 
 ## Tips for CI webhook testing

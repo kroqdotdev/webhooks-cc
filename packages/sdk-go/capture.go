@@ -66,22 +66,67 @@ func (c *Client) CaptureDuring(ctx context.Context, action func(*Endpoint) error
 		if err := action(endpoint); err != nil {
 			return err
 		}
+		heldFailed := false
+		// listHeld lists what the server may hold until something arrives (past
+		// cursor, when given). It answers false when that failed in a way a
+		// plain list may not: a proxy can cut a held call, and the next one is
+		// not held.
+		listHeld := func(cursor string) (heldList, bool, error) {
+			asked := time.Now()
+			hold := &waitHold{length: max(0, timeout-asked.Sub(started)), cursor: cursor}
+			var err error
+			held := heldList{hold: hold}
+			if heldFailed {
+				held.requests, err = c.Requests.List(ctx, endpoint.Slug, ListOptions{Limit: limit})
+			} else {
+				held.requests, err = c.Requests.list(ctx, endpoint.Slug, ListOptions{Limit: limit}, hold)
+			}
+			held.took = time.Since(asked)
+			var apiErr *Error
+			if err != nil && (!hold.sent || ctx.Err() != nil || (errors.As(err, &apiErr) && apiErr.StatusCode < 500)) {
+				return held, false, err
+			}
+			heldFailed = err != nil
+			return held, err == nil, nil
+		}
 		for time.Since(started) < timeout {
-			requests, err := c.Requests.List(ctx, endpoint.Slug, ListOptions{Limit: limit})
+			// Held only while the endpoint has nothing: otherwise the newest
+			// requests, at once.
+			listed, ok, err := listHeld("")
 			if err != nil {
 				return err
 			}
-			var matched []Request
-			for i := range requests {
-				if opts.Match == nil || opts.Match(&requests[i]) {
-					matched = append(matched, requests[i])
+			if ok {
+				var matched []Request
+				for i := range listed.requests {
+					if opts.Match == nil || opts.Match(&listed.requests[i]) {
+						matched = append(matched, listed.requests[i])
+					}
 				}
-			}
-			slices.SortStableFunc(matched, func(a, b Request) int { return a.ReceivedAt.Compare(b.ReceivedAt) })
-			seen, matchedCount = len(requests), len(matched)
-			if len(matched) >= wanted {
-				captured = matched[:wanted]
-				return nil
+				slices.SortStableFunc(matched, func(a, b Request) int { return a.ReceivedAt.Compare(b.ReceivedAt) })
+				seen, matchedCount = len(listed.requests), len(matched)
+				if len(matched) >= wanted {
+					captured = matched[:wanted]
+					return nil
+				}
+				// One that does not match may still (a signature verdict, a
+				// parse), so all of them are listed again every poll interval.
+				// Otherwise only a new one helps.
+				if len(matched) == len(listed.requests) && listed.hold.next != "" {
+					last := listed
+					if len(listed.requests) > 0 {
+						more, ok, err := listHeld(listed.hold.next)
+						if err != nil {
+							return err
+						}
+						if ok {
+							last = more
+						}
+					}
+					if !heldFailed && !sleepsBeforeNext(last.hold.next, len(last.requests), last.beyond(listed.requests), last.took, last.hold.length) {
+						continue
+					}
+				}
 			}
 			if err := sleep(ctx, poll); err != nil {
 				return err
@@ -128,4 +173,22 @@ func (c *Client) CaptureEmailDuring(ctx context.Context, action func(address str
 		return err
 	})
 	return captured, err
+}
+
+// heldList is a list with the hold it was asked with and the time it took.
+type heldList struct {
+	requests []Request
+	hold     *waitHold
+	took     time.Duration
+}
+
+// beyond counts the requests that are not among known.
+func (l heldList) beyond(known []Request) int {
+	n := 0
+	for _, request := range l.requests {
+		if !slices.ContainsFunc(known, func(k Request) bool { return k.ID == request.ID }) {
+			n++
+		}
+	}
+	return n
 }

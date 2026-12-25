@@ -31,6 +31,8 @@ Durations take `"500ms"`, `"30s"`, `"5m"`, `"2h"`, `"7d"`, a `timedelta`, or a n
 
 Matchers combine with `match_all()` and `match_any()`, and any function that takes a `Request` and returns a bool works too: `match_method`, `match_path` (globs: `*` within a segment, `**` across segments, `?` for one character), `match_header`, `match_query_param`, `match_body_path`, `match_body_subset`, `match_content_type`, `match_verified`, `match_unverified` and `match_email`.
 
+Wait functions ask the server to hold each call open for up to 20 seconds until a request or email arrives, and a held call that fails is retried on its own, so nobody normally needs to change this. If a corporate proxy breaks calls that stay open that long, set `WHK_LONG_POLL=0` and the waits will poll at the poll interval instead.
+
 ## Favourite endpoints
 
 ```python

@@ -26,9 +26,11 @@ import time
 from collections import OrderedDict
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import suppress
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
+from functools import partial
 from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import unquote, urlsplit
 
@@ -123,6 +125,11 @@ _IDEMPOTENT_METHODS = frozenset({"GET", "HEAD", "OPTIONS", "PUT", "DELETE"})
 _MIN_POLL_INTERVAL_MS = 10
 _MAX_POLL_INTERVAL_MS = 60_000
 _MAX_WAIT_ITERATIONS = 10_000
+# How long a wait asks the server to hold one call open. Under the 30 s many
+# proxies give a silent connection; the server caps it too.
+_MAX_HOLD_MS = 20_000
+# How long a wait looks again at requests that did not match.
+_RELOOK_MS = 30_000
 # How long requests.search() and requests.count() keep following the cursor. Each
 # page reads for about two seconds on the server.
 _SEARCH_DEADLINE_MS = 25_000
@@ -760,11 +767,13 @@ class WebhooksCC:
         repeatable: bool | None = None,
         deadline_ms: float | None = None,
         attempt_timeout_ms: float | None = None,
+        on_headers: Callable[[httpx.Headers], object] | None = None,
     ) -> Any:
         """Call the API and return its JSON. ``repeatable`` overrides whether a network
         error, a timeout or a 5xx is retried, for a call whose method says otherwise;
         ``deadline_ms`` is a time on the monotonic clock the call must end by and
-        ``attempt_timeout_ms`` a longer timeout for each try (see :meth:`_call`)."""
+        ``attempt_timeout_ms`` a longer timeout for each try (see :meth:`_call`).
+        ``on_headers`` is given the answer's headers."""
         response = self._call(
             method,
             path,
@@ -774,6 +783,8 @@ class WebhooksCC:
             deadline_ms=deadline_ms,
             attempt_timeout_ms=attempt_timeout_ms,
         )
+        if on_headers is not None:
+            on_headers(response.headers)
         if response.status_code == 204 or response.headers.get("content-length") == "0":
             return None
         content_type = response.headers.get("content-type")
@@ -1383,7 +1394,20 @@ class Requests:
             params["since"] = str(int(since))
         if kind is not None:
             params["kind"] = kind
-        items = self._client._api("GET", f"/endpoints/{slug}/requests", params=params)
+        hold = _HOLD.get() if _long_polls() else None
+        if hold is None:
+            items = self._client._api("GET", f"/endpoints/{slug}/requests", params=params)
+        else:
+            hold.sent = True
+            hold.ms = min(hold.ms, _hold_within(self._client._timeout_ms))
+            params["wait"] = f"{math.ceil(hold.ms) / 1000:.3f}"
+            if hold.cursor:
+                params["cursor"] = hold.cursor
+            headers = httpx.Headers()
+            items = self._client._api(
+                "GET", f"/endpoints/{slug}/requests", params=params, on_headers=headers.update
+            )
+            hold.next = headers.get("X-Wait-Cursor") or None
         return [Request.from_dict(item) for item in items or []]
 
     def list_paginated(
@@ -1448,10 +1472,12 @@ class Requests:
         match: Matcher | None = None,
         since: float | None = None,
     ) -> Request:
-        """Poll until a request (matching ``match``, if given) arrives.
+        """Wait until a request (matching ``match``, if given) arrives.
 
         Looks back five minutes unless ``since`` (ms since the epoch) is
-        given, so a request that arrived just before waiting began counts.
+        given, so a request that arrived just before waiting began counts. The
+        server answers as soon as something arrives; ``poll_interval`` is the pace
+        when it cannot hold the call open.
         Raises :class:`~webhooks_cc.errors.TimeoutError` when time runs out.
         """
         return self.wait_for_all(
@@ -1468,7 +1494,7 @@ class Requests:
         match: Matcher | None = None,
         since: float | None = None,
     ) -> builtins.list[Request]:
-        """Poll until ``count`` matching requests have arrived; returns them oldest first."""
+        """Wait until ``count`` matching requests have arrived; returns them oldest first."""
         _validate_segment(slug, "endpoint slug")
         limit = _wait_list_limit(count)
         return _collect(
@@ -1874,7 +1900,7 @@ class Emails:
         since: float | None = None,
         match: Matcher | None = None,
     ) -> Request:
-        """Poll until an email matching the criteria arrives (default timeout 60 s).
+        """Wait until an email matching the criteria arrives (default timeout 60 s).
 
         Looks back five minutes unless ``since`` is given.
         """
@@ -1905,7 +1931,7 @@ class Emails:
         since: float | None = None,
         match: Matcher | None = None,
     ) -> builtins.list[Request]:
-        """Poll until ``count`` matching emails have arrived; returns them oldest first."""
+        """Wait until ``count`` matching emails have arrived; returns them oldest first."""
         _validate_segment(slug, "endpoint slug")
         criteria = match_email(tag=tag, subject=subject, from_=from_, to=to)
         limit = _wait_list_limit(count)
@@ -2728,6 +2754,78 @@ def _wait_list_limit(count: int) -> int:
     return min(1000, max(100, max(1, int(count)) * 2))
 
 
+def _hold_within(timeout_ms: float) -> float:
+    """How long a client with this request timeout lets the server hold a call: short
+    enough to leave the answer room, so a held call never outlasts it."""
+    return min(_MAX_HOLD_MS, timeout_ms - min(10_000, timeout_ms / 2))
+
+
+def _long_polls() -> bool:
+    """``WHK_LONG_POLL=0`` makes every wait poll, for a network that breaks held calls."""
+    return os.environ.get("WHK_LONG_POLL") not in ("0", "false")
+
+
+@dataclass
+class _Hold:
+    """What a wait asks of ``Requests.list``: to be held until something new arrives."""
+
+    ms: float
+    """How long at most; ``list`` shortens it to what the client's timeout allows."""
+    cursor: str | None = None
+    """From an answer before: what this wait was given."""
+    sent: bool = False
+    """Set by ``list``: it asked the server to hold the call."""
+    next: str | None = None
+    """Set by ``list``: the answer's cursor, which only a server that holds calls gives."""
+
+
+# Waits go through the public ``Requests.list``, so a test that replaces it still decides
+# what they see. The hold travels beside its arguments: such a test sees the arguments
+# alone, and a ``list`` that knows nothing of holds is polled.
+_HOLD: ContextVar[_Hold | None] = ContextVar("webhooks_cc_hold", default=None)
+
+
+def _holding(hold: _Hold | None, fetch: Callable[[], list[Request]]) -> list[Request]:
+    """Runs ``fetch`` with a hold for ``Requests.list`` to find."""
+    token = _HOLD.set(hold)
+    try:
+        return fetch()
+    finally:
+        _HOLD.reset(token)
+
+
+def _sleeps_before_next(
+    *, cursor: str | None, given: int, fresh: int, took_ms: float, hold_ms: float
+) -> bool:
+    """Whether a wait sleeps its poll interval before it asks again. Not after an answer
+    with a request it had not seen (``fresh``), nor after an empty one that was held for
+    all of its time. A server that repeats itself is polled."""
+    if not cursor:
+        return True
+    return fresh == 0 and (given > 0 or took_ms < hold_ms)
+
+
+def _relook_in(known_ms: float, poll_ms: float) -> float | None:
+    """When to look again at requests that did not match: a signature verdict, a layout's
+    result or the local app's answer can still come, and a server that holds calls gives
+    each request once. Each gap is as long as the newest of them has been known, at least
+    a poll interval; ``None`` once that is 30 s."""
+    return max(poll_ms, known_ms) if known_ms < _RELOOK_MS else None
+
+
+def _late_fields(request: Request) -> tuple[object, ...]:
+    """What can still change after a request was captured."""
+    return (
+        request.signature_verified,
+        request.signature_error,
+        request.signing_provider,
+        request.raw.get("responseStatus"),
+        request.raw.get("responseRule"),
+        request.live_response,
+        request.parsed,
+    )
+
+
 def _collect(
     fetch: Callable[[float], list[Request]],
     *,
@@ -2741,23 +2839,50 @@ def _collect(
     criteria: str | None = None,
     filtered: bool | None = None,
 ) -> list[Request]:
-    """Poll until ``wanted`` requests pass ``match``. ``noun``, ``slug``,
-    ``criteria`` and ``filtered`` (default: whether there is a ``match``) only
-    word the timeout."""
+    """Ask for new requests until ``count`` of them pass ``match``.
+
+    A server that holds calls answers the moment something arrives, so the next call
+    follows at once. One that does not (older, or holding as many as it may) answers
+    right away, and ``poll_interval`` sets the pace. ``noun``, ``slug``, ``criteria``
+    and ``filtered`` (default: whether there is a ``match``) only word the timeout."""
     timeout_ms = parse_duration(timeout)
     poll_ms = min(_MAX_POLL_INTERVAL_MS, max(_MIN_POLL_INTERVAL_MS, parse_duration(poll_interval)))
     wanted = max(1, int(count))
     start = _now_ms()
     last_checked = since if since is not None else start - _WAIT_FOR_LOOKBACK_MS
     collected: list[Request] = []
-    seen: set[str] = set()
+    # Each request by id, with its late fields as match last saw them, or None once it was
+    # collected.
+    seen: dict[str, tuple[object, ...] | None] = {}
+    cursor: str | None = None
+    failed = False
+    newest_seen_at = start
+    relook_at: float | None = None
     iterations = 0
 
     while _now_ms() - start < timeout_ms and iterations < _MAX_WAIT_ITERATIONS:
         iterations += 1
         requests: list[Request] = []
+        asked_at = _now_ms()
+        # Polling lists the last requests every time; only a cursor leaves them out.
+        relooks = False
+        hold_ms = max(0.0, timeout_ms - (asked_at - start))
+        if cursor is not None and relook_at is not None and len(seen) > len(collected):
+            relooks = asked_at >= relook_at
+            if relooks:
+                gap = _relook_in(asked_at - newest_seen_at, poll_ms)
+                relook_at = None if gap is None else asked_at + gap
+            else:
+                hold_ms = min(hold_ms, relook_at - asked_at)
+        # After a failure one call that is not held: a proxy may refuse those that are.
+        hold = None if relooks else _Hold(0 if failed else hold_ms, cursor)
+        failed = True
         try:
-            requests = sorted(fetch(last_checked), key=lambda request: request.received_at)
+            requests = sorted(
+                _holding(hold, partial(fetch, last_checked)),
+                key=lambda request: request.received_at,
+            )
+            failed = False
         except (UnauthorizedError, NotFoundError):
             raise
         except (RateLimitError, TimeoutError):
@@ -2776,16 +2901,38 @@ def _collect(
             if math.isfinite(request.received_at):
                 last_checked = max(last_checked, request.received_at - _WAIT_POLL_OVERLAP_MS)
 
+        took_ms = _now_ms() - asked_at
+        fresh = 0
         for request in requests:
+            late = _late_fields(request)
             if request.id in seen:
-                continue
-            seen.add(request.id)
+                if seen[request.id] in (None, late):
+                    continue
+            else:
+                fresh += 1
+                newest_seen_at = _now_ms()
+                due = newest_seen_at + poll_ms
+                relook_at = due if relook_at is None else min(relook_at, due)
+            seen[request.id] = late
             if match is not None and not match(request):
                 continue
+            seen[request.id] = None
             collected.append(request)
             if len(collected) >= wanted:
                 return collected[:wanted]
 
+        if not failed:
+            if hold is None:
+                continue
+            cursor = hold.next
+            if not _sleeps_before_next(
+                cursor=cursor,
+                given=len(requests),
+                fresh=fresh,
+                took_ms=took_ms,
+                hold_ms=hold.ms,
+            ):
+                continue
         remaining = timeout_ms - (_now_ms() - start)
         _sleep_ms(min(poll_ms, max(0.0, remaining)))
 

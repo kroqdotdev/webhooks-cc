@@ -114,7 +114,7 @@ Tags are case-sensitive and may use letters, digits and most punctuation such as
 </Step>
 <Step title="Test the signup confirmation email">
 
-`waitFor()` polls until an email for this test's tag arrives (60 seconds by default, then it throws a `TimeoutError`). `extractCode()` returns the one-time code, using the same finder as the dashboard's "Found in this email" strip:
+`waitFor()` waits until an email for this test's tag arrives (60 seconds by default, then it throws a `TimeoutError`). `extractCode()` returns the one-time code, using the same finder as the dashboard's "Found in this email" strip:
 
 ```ts
 // tests/signup.spec.ts

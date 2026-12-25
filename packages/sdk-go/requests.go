@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/url"
+	"os"
 	"regexp"
 	"slices"
 	"strconv"
@@ -26,6 +28,11 @@ const (
 	// starts. The receiver stamps receivedAt before the capture commits, and a
 	// capture can wait its turn behind others for the same account.
 	pollOverlap = 30 * time.Second
+	// maxHold is how long a wait asks the server to hold one call open. Under
+	// the 30 s many proxies give a silent connection; the server caps it too.
+	maxHold = 20 * time.Second
+	// relookFor is how long a wait looks again at requests that did not match.
+	relookFor = 30 * time.Second
 )
 
 // Not replayed: hop-by-hop headers, credentials, and headers our proxies added.
@@ -52,6 +59,12 @@ type ListOptions struct {
 
 // List returns the requests an endpoint captured, newest first.
 func (s *RequestsService) List(ctx context.Context, slug string, opts ListOptions) ([]Request, error) {
+	return s.list(ctx, slug, opts, nil)
+}
+
+// list is List, held by the server until something new arrives when a wait
+// gives it a hold.
+func (s *RequestsService) list(ctx context.Context, slug string, opts ListOptions, hold *waitHold) ([]Request, error) {
 	if err := validateSegment(slug, "endpoint slug"); err != nil {
 		return nil, err
 	}
@@ -65,9 +78,27 @@ func (s *RequestsService) List(ctx context.Context, slug string, opts ListOption
 	if opts.Kind != "" {
 		query.Set("kind", string(opts.Kind))
 	}
-	var requests []Request
-	if err := s.c.api(ctx, http.MethodGet, "/endpoints/"+slug+"/requests", query, nil, &requests); err != nil {
+	if !longPolls() {
+		hold = nil
+	}
+	if hold != nil {
+		hold.sent = true
+		hold.length = min(hold.length, holdWithin(s.c.timeout))
+		query.Set("wait", strconv.FormatFloat(math.Ceil(float64(hold.length)/float64(time.Millisecond))/1000, 'f', 3, 64))
+		if hold.cursor != "" {
+			query.Set("cursor", hold.cursor)
+		}
+	}
+	response, err := s.c.call(ctx, http.MethodGet, "/endpoints/"+slug+"/requests", query, nil, true)
+	if err != nil {
 		return nil, err
+	}
+	var requests []Request
+	if err := response.decode(&requests); err != nil {
+		return nil, err
+	}
+	if hold != nil {
+		hold.next = response.header.Get("X-Wait-Cursor")
 	}
 	return requests, nil
 }
@@ -208,7 +239,8 @@ func dispositionFilename(disposition string) string {
 type WaitOptions struct {
 	// Timeout defaults to 30 seconds.
 	Timeout time.Duration
-	// PollInterval defaults to 500 milliseconds.
+	// PollInterval is the pace when the server cannot hold a call open until
+	// something arrives. It defaults to 500 milliseconds.
 	PollInterval time.Duration
 	// Match keeps only matching requests.
 	Match Matcher
@@ -217,7 +249,7 @@ type WaitOptions struct {
 	Since time.Time
 }
 
-// WaitFor polls until a request (matching opts.Match, if set) arrives. When
+// WaitFor waits until a request (matching opts.Match, if set) arrives. When
 // time runs out it returns a TimeoutError.
 func (s *RequestsService) WaitFor(ctx context.Context, slug string, opts WaitOptions) (*Request, error) {
 	requests, err := s.WaitForAll(ctx, slug, 1, opts)
@@ -227,17 +259,74 @@ func (s *RequestsService) WaitFor(ctx context.Context, slug string, opts WaitOpt
 	return &requests[0], nil
 }
 
-// WaitForAll polls until count matching requests have arrived and returns
+// WaitForAll waits until count matching requests have arrived and returns
 // them oldest first.
 func (s *RequestsService) WaitForAll(ctx context.Context, slug string, count int, opts WaitOptions) ([]Request, error) {
 	if err := validateSegment(slug, "endpoint slug"); err != nil {
 		return nil, err
 	}
 	limit := waitListLimit(count)
-	return collect(ctx, func(ctx context.Context, since time.Time) ([]Request, error) {
-		return s.List(ctx, slug, ListOptions{Since: since, Limit: limit})
+	return collect(ctx, func(ctx context.Context, since time.Time, hold *waitHold) ([]Request, error) {
+		return s.list(ctx, slug, ListOptions{Since: since, Limit: limit}, hold)
 	}, count, durationOr(opts.Timeout, defaultWaitTimeout), durationOr(opts.PollInterval, defaultWaitPoll), opts.Match, opts.Since,
 		waiting{noun: "request", slug: slug, filtered: opts.Match != nil})
+}
+
+// waitHold asks a list to be held by the server until something arrives.
+type waitHold struct {
+	// length is how long at most; list shortens it to what the client's
+	// timeout allows.
+	length time.Duration
+	// cursor, from an answer before, is what this wait was given.
+	cursor string
+	// sent and next are set by list: that it asked the server to hold the
+	// call, and the answer's cursor, which only a server that holds calls gives.
+	sent bool
+	next string
+}
+
+// holdWithin is how long a client with this call timeout lets the server hold
+// a call: short enough to leave the answer room, so a held call never
+// outlasts it.
+func holdWithin(timeout time.Duration) time.Duration {
+	return min(maxHold, timeout-min(10*time.Second, timeout/2))
+}
+
+// longPolls is false with WHK_LONG_POLL=0, which makes every wait poll, for a
+// network that breaks held calls.
+func longPolls() bool {
+	setting := os.Getenv("WHK_LONG_POLL")
+	return setting != "0" && setting != "false"
+}
+
+// sleepsBeforeNext says whether a wait sleeps its poll interval before it asks
+// again. Not after an answer with a request it had not seen (fresh), nor after
+// an empty one that was held for all of its time. A server that repeats itself
+// is polled.
+func sleepsBeforeNext(cursor string, given, fresh int, took, hold time.Duration) bool {
+	return cursor == "" || (fresh == 0 && (given > 0 || took < hold))
+}
+
+// relookIn is when to look again at requests that did not match: a signature
+// verdict, a layout's result or the local app's answer can still come, and a
+// server that holds calls gives each request once. Each gap is as long as the
+// newest of them has been known, at least a poll interval; false once that is
+// 30 s.
+func relookIn(known, poll time.Duration) (time.Duration, bool) {
+	return max(poll, known), known < relookFor
+}
+
+// lateFields is what can still change after a request was captured.
+func lateFields(r *Request) string {
+	var late struct {
+		SignatureVerified, SignatureError, SigningProvider json.RawMessage
+		ResponseStatus, ResponseRule, LiveResponse, Parsed json.RawMessage
+	}
+	if json.Unmarshal(r.Raw, &late) != nil {
+		return "?"
+	}
+	return fmt.Sprintf("%s,%s,%s,%s,%s,%s,%s", late.SignatureVerified, late.SignatureError, late.SigningProvider,
+		late.ResponseStatus, late.ResponseRule, late.LiveResponse, late.Parsed)
 }
 
 func durationOr(value, fallback time.Duration) time.Duration {
@@ -293,9 +382,14 @@ func (w waiting) timeoutMessage(timeout time.Duration, wanted, matched, seen int
 	return fmt.Sprintf("timed out after %s waiting for %s on endpoint %q (%s)", timeout, what, w.slug, strings.Join(notes, ", "))
 }
 
+// collect asks for new requests until count of them match. A server that
+// holds calls answers the moment something arrives, so the next call follows
+// at once. One that does not (older, or holding as many as it may) answers
+// right away, and pollInterval sets the pace.
 func collect(
 	ctx context.Context,
-	fetch func(context.Context, time.Time) ([]Request, error),
+	// Without a hold, a plain list.
+	fetch func(context.Context, time.Time, *waitHold) ([]Request, error),
 	count int,
 	timeout, pollInterval time.Duration,
 	match Matcher,
@@ -310,10 +404,41 @@ func collect(
 		lastChecked = start.Add(-waitLookback)
 	}
 	var collected []Request
-	seen := map[string]bool{}
+	// Each request by ID, with its late fields as match last saw them, or
+	// matched once it was collected.
+	const matched = ""
+	seen := map[string]string{}
+	cursor, failed := "", false
+	newestSeenAt := start
+	var relookAt time.Time
 
 	for iterations := 0; time.Since(start) < timeout && iterations < maxWaitIterations; iterations++ {
-		requests, err := fetch(ctx, lastChecked)
+		askedAt := time.Now()
+		// Polling lists the last requests every time; only a cursor leaves
+		// them out.
+		relooks := false
+		length := max(0, timeout-askedAt.Sub(start))
+		if cursor != "" && !relookAt.IsZero() && len(seen) > len(collected) {
+			if relooks = !askedAt.Before(relookAt); relooks {
+				relookAt = time.Time{}
+				if gap, more := relookIn(askedAt.Sub(newestSeenAt), poll); more {
+					relookAt = askedAt.Add(gap)
+				}
+			} else {
+				length = min(length, relookAt.Sub(askedAt))
+			}
+		}
+		var hold *waitHold
+		if !relooks {
+			hold = &waitHold{length: length, cursor: cursor}
+			if failed {
+				// One call that is not held: a proxy may refuse those that are.
+				hold.length = 0
+			}
+		}
+		requests, err := fetch(ctx, lastChecked, hold)
+		took := time.Since(askedAt)
+		failed = err != nil
 		switch {
 		case err == nil:
 			// The next poll starts a little before the newest request seen, on
@@ -341,17 +466,37 @@ func collect(
 			// again at the next poll.
 		}
 		slices.SortStableFunc(requests, func(a, b Request) int { return a.ReceivedAt.Compare(b.ReceivedAt) })
+		fresh := 0
 		for _, request := range requests {
-			if seen[request.ID] {
+			late := lateFields(&request)
+			before, known := seen[request.ID]
+			if known && (before == matched || before == late) {
 				continue
 			}
-			seen[request.ID] = true
+			seen[request.ID] = late
+			if !known {
+				fresh++
+				newestSeenAt = time.Now()
+				if due := newestSeenAt.Add(poll); relookAt.IsZero() || due.Before(relookAt) {
+					relookAt = due
+				}
+			}
 			if match != nil && !match(&request) {
 				continue
 			}
+			seen[request.ID] = matched
 			collected = append(collected, request)
 			if len(collected) >= wanted {
 				return collected[:wanted], nil
+			}
+		}
+		if err == nil {
+			if hold == nil {
+				continue
+			}
+			cursor = hold.next
+			if !sleepsBeforeNext(cursor, len(requests), fresh, took, hold.length) {
+				continue
 			}
 		}
 		remaining := timeout - time.Since(start)

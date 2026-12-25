@@ -14,6 +14,7 @@ No API key is needed. Without one, the server starts with the tools for the acco
 - `WHK_WEBHOOK_URL` for a custom receiver base URL
 - `WHK_MCP_TOOLS` for which [tool groups](#tool-groups) to list, such as `all` or `core,teams`
 - `WHK_MCP_READ_ONLY` set to `1` to list only the tools that change nothing
+- `WHK_LONG_POLL=0` to poll at the poll interval for networks whose proxies break calls the server holds open for up to 20 seconds
 
 ### Claude Code plugin
 

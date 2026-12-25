@@ -11,8 +11,15 @@
  */
 import { createHash, createHmac, createPrivateKey, sign } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ERROR_CODE_SENTENCES, WebhooksCC } from "../client";
+import {
+  ERROR_CODE_SENTENCES,
+  holdWithin,
+  relookIn,
+  sleepsBeforeNext,
+  WebhooksCC,
+} from "../client";
 import { WebhookVerificationError, WebhooksCCError } from "../errors";
+import { runScenario, SCENARIOS, SERVER_DESCRIPTION } from "./wait-scenarios";
 import {
   isEmailRequest,
   matchAll,
@@ -2870,6 +2877,91 @@ describe("conformance vectors", () => {
         buildDurationVectors()
       )
     ).toMatchFileSnapshot("../../conformance/durations.json");
+  });
+
+  it("waits.json", async () => {
+    const holds = [
+      ["the default timeout", 30_000, 20_000],
+      ["a long timeout: never past 20 s", 120_000, 20_000],
+      ["just under the default", 25_000, 15_000],
+      ["20 s leaves the answer 10 s", 20_000, 10_000],
+      ["a short timeout leaves the answer half", 5_000, 2_500],
+      ["a very short timeout", 100, 50],
+    ] as const;
+    // name, cursor, given, fresh, tookMs, holdMs, sleeps
+    const pace = [
+      ["an older server answers without a cursor", null, 0, 0, 40, 20_000, true],
+      ["an older server, with requests", null, 3, 3, 40, 20_000, true],
+      ["a blank cursor is no cursor", "", 3, 3, 40, 20_000, true],
+      ["held until something arrived", "c", 1, 1, 800, 20_000, false],
+      ["requests that were already there", "c", 100, 100, 15, 20_000, false],
+      ["one new request among repeated ones", "c", 3, 1, 15, 20_000, false],
+      ["only requests the wait has seen", "c", 3, 0, 15, 20_000, true],
+      ["only requests the wait has seen, after all of its time", "c", 3, 0, 20_000, 20_000, true],
+      ["held for all of its time, nothing arrived", "c", 0, 0, 20_000, 20_000, false],
+      ["empty before its time: the server holds no more calls", "c", 0, 0, 15, 20_000, true],
+      ["empty before its time: the server is stopping", "c", 0, 0, 9_000, 20_000, true],
+      ["the clock went back during the call", "c", 0, 0, -3_600_000, 20_000, true],
+    ] as const;
+    const relooks = [
+      ["a request that just did not match", 0, 500, 500],
+      ["still young", 200, 500, 500],
+      ["the gaps grow with its age", 4_000, 500, 4_000],
+      ["a long poll interval", 0, 60_000, 60_000],
+      ["the last look", 29_999, 500, 29_999],
+      ["settled", 30_000, 500, null],
+    ] as const;
+    for (const [name, clientTimeoutMs, holdMs] of holds) {
+      expect(holdWithin(clientTimeoutMs), name).toBe(holdMs);
+    }
+    for (const [name, cursor, given, fresh, tookMs, holdMs, sleeps] of pace) {
+      const call = { cursor: cursor ?? undefined, given, fresh, tookMs, holdMs };
+      expect(sleepsBeforeNext(call), name).toBe(sleeps);
+    }
+    for (const [name, knownMs, pollMs, inMs] of relooks) {
+      expect(relookIn(knownMs, pollMs) ?? null, name).toBe(inMs);
+    }
+    await Promise.all(
+      SCENARIOS.map(async (scenario) => {
+        const { outcome, calls, tookMs } = await runScenario(scenario);
+        const { maxCalls = Infinity, maxMs = Infinity, ...expected } = scenario.expected;
+        expect.soft(outcome, scenario.name).toEqual(expected);
+        expect.soft(calls, `${scenario.name}: calls`).toBeLessThanOrEqual(maxCalls);
+        expect.soft(tookMs, `${scenario.name}: ms`).toBeLessThanOrEqual(maxMs);
+      })
+    );
+    await expect(
+      file(
+        "How a wait (waitFor and its kin) asks a server that can hold a call open until something arrives. op hold: a client whose calls time out after clientTimeoutMs asks the server to hold a call for at most expected.holdMs (the wait query parameter, in seconds), and for no longer than the wait has left. op pace: after a call answered with cursor (the X-Wait-Cursor header, null when absent), given requests of which fresh were new to the wait, tookMs after it was sent asking for holdMs, expected.sleeps says whether the wait sleeps its poll interval before the next call or asks again at once, with the cursor. The cursor is taken only when every request of the answer was looked at. A call that failed is followed by a sleep, then by one that is not held (wait=0) with the cursor it was sent with. op relook: a wait with requests that did not match lists again, without wait or cursor, expected.inMs after a look at which the newest of them had been known for knownMs (null: no more), and gives its matcher those whose late fields changed (signature, response, live response, parse). " +
+          SERVER_DESCRIPTION,
+        [
+          ...holds.map(([name, clientTimeoutMs, holdMs]) => ({
+            name,
+            op: "hold",
+            clientTimeoutMs,
+            expected: { holdMs },
+          })),
+          ...pace.map(([name, cursor, given, fresh, tookMs, holdMs, sleeps]) => ({
+            name,
+            op: "pace",
+            cursor,
+            given,
+            fresh,
+            tookMs,
+            holdMs,
+            expected: { sleeps },
+          })),
+          ...relooks.map(([name, knownMs, pollMs, inMs]) => ({
+            name,
+            op: "relook",
+            knownMs,
+            pollMs,
+            expected: { inMs },
+          })),
+          ...SCENARIOS,
+        ]
+      )
+    ).toMatchFileSnapshot("../../conformance/waits.json");
   });
 
   it("errors.json", async () => {

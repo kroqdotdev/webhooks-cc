@@ -285,6 +285,11 @@ func (c *Client) apiRetrying(ctx context.Context, method, path string, query url
 	if err != nil {
 		return err
 	}
+	return response.decode(out)
+}
+
+// decode reads the response's JSON into out (when not nil).
+func (response *apiResponse) decode(out any) error {
 	if out == nil || response.status == http.StatusNoContent || len(response.body) == 0 {
 		return nil
 	}

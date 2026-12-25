@@ -1191,6 +1191,101 @@ def test_wait_for_polls_from_30_seconds_before_the_newest_request() -> None:
     assert all(since == received_at - 30_000 for since in sinces[1:])
 
 
+def test_wait_for_asks_a_server_that_holds_calls_again_at_once() -> None:
+    calls: list[dict[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(dict(request.url.params))
+        n = len(calls)
+        items = [captured(f"r{n}", path="/yes" if n == 3 else "/no")]
+        return httpx.Response(200, json=items, headers={"X-Wait-Cursor": f"c{n}"})
+
+    started = time.monotonic()
+    # A poll interval far past the timeout: only a client that does not sleep gets there.
+    request = make_client(handler).requests.wait_for(
+        "acme", timeout="5s", poll_interval="1m", match=lambda request: request.path == "/yes"
+    )
+    assert request.id == "r3"
+    assert time.monotonic() - started < 2
+    assert [call.get("cursor") for call in calls] == [None, "c1", "c2"]
+    assert all(4 < float(call["wait"]) <= 5 for call in calls)
+    assert all(call["extracts"] == "true" for call in calls)
+
+
+def test_wait_for_polls_when_the_server_answers_empty_before_the_hold_is_over() -> None:
+    calls: list[float] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(time.monotonic())
+        items = [captured("r1")] if len(calls) == 3 else []
+        return httpx.Response(200, json=items, headers={"X-Wait-Cursor": "c"})
+
+    make_client(handler).requests.wait_for("acme", timeout="5s", poll_interval=60)
+    assert len(calls) == 3
+    assert calls[1] - calls[0] >= 0.055 and calls[2] - calls[1] >= 0.055
+
+
+def test_a_held_call_never_outlasts_the_clients_own_timeout() -> None:
+    waits: list[float] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        waits.append(float(request.url.params["wait"]))
+        return httpx.Response(200, json=[captured("r1")])
+
+    for timeout in ("4s", "30s", "2m"):
+        make_client(handler, timeout=timeout).requests.wait_for("acme", timeout="5m")
+    make_client(handler).requests.wait_for("acme", timeout="3s")
+    assert waits[:3] == [2, 20, 20]
+    assert 2 < waits[3] <= 3
+
+
+def test_waits_poll_when_long_polling_is_turned_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("WHK_LONG_POLL", "0")
+    calls: list[dict[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(dict(request.url.params))
+        items = [captured("r1")] if len(calls) == 3 else []
+        return httpx.Response(200, json=items, headers={"X-Wait-Cursor": "c"})
+
+    make_client(handler).requests.wait_for("acme", poll_interval=10)
+    assert len(calls) == 3
+    assert all("wait" not in call and "cursor" not in call for call in calls)
+
+
+def test_a_replaced_list_decides_what_waits_see(monkeypatch: pytest.MonkeyPatch) -> None:
+    client = make_client(lambda request: httpx.Response(500))
+    calls: list[dict[str, Any]] = []
+
+    def fake_list(slug: str, **options: Any) -> list[Request]:
+        calls.append(options)
+        return [] if len(calls) % 2 else [Request.from_dict(email_record("r1", "run-1", "Hi"))]
+
+    monkeypatch.setattr(client.requests, "list", fake_list)
+    assert client.requests.wait_for("acme", poll_interval=10, since=5).id == "r1"
+    assert calls == [{"since": 5, "limit": 100}] * 2
+    assert client.emails.wait_for("acme", poll_interval=10, since=5).id == "r1"
+    assert calls[2:] == [{"since": 5, "limit": 100, "kind": "email"}] * 2
+
+
+def test_a_matcher_sees_a_request_again_only_when_it_changed() -> None:
+    verdicts: list[bool | None] = []
+    lists = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal lists
+        lists += 1
+        fields = {"signatureVerified": True} if lists == 5 else {}
+        return httpx.Response(200, json=[captured("r1", **fields)])
+
+    def match(request: Request) -> bool:
+        verdicts.append(request.signature_verified)
+        return request.signature_verified is True
+
+    make_client(handler).requests.wait_for("acme", poll_interval=10, match=match)
+    assert verdicts == [None, True]
+
+
 def test_emails_wait_for_filters_and_extracts() -> None:
     params: list[dict[str, str]] = []
 
