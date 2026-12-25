@@ -100,11 +100,8 @@ import {
   type SearchOrder,
   type SearchProgress,
 } from "@/lib/dashboard-search";
-import {
-  RECENT_REQUESTS_LIMIT,
-  rememberEndpoint,
-  takeEarlyRequests,
-} from "@/lib/dashboard-early-reads";
+import { RECENT_REQUESTS_LIMIT, takeEarlyRequests } from "@/lib/dashboard-early-reads";
+import { rememberDefaultEndpoint } from "@/lib/default-endpoint";
 import { createReadQueue, readRecentRequests } from "@/lib/recent-requests";
 import { createRefreshScheduler } from "@/lib/refresh-scheduler";
 import type {
@@ -172,6 +169,8 @@ function savePaneWidth(width: number) {
 // signature update share one fetch, and bursts refresh at most once a second.
 const REALTIME_SETTLE_MS = 150;
 const REALTIME_MIN_INTERVAL_MS = 1000;
+// Longer than joining takes, for a page that never does.
+const JOIN_PATIENCE_MS = 3000;
 // The retained count follows arrivals in the browser. The server count is
 // rate-limited per user, so while events flow it is re-read at most every
 // COUNT_MIN_INTERVAL_MS (after more than a page arrived between refreshes),
@@ -325,12 +324,11 @@ export default function DashboardPage() {
   const currentEndpointId = currentEndpoint?.id;
   const currentSlug = currentEndpoint?.slug;
   const currentSite = currentEndpoint?.site;
-  // What /dashboard opens by itself is read early on the next load.
+  // Read early on the next visit.
   const defaultSlug = endpoints ? defaultDashboardEndpoint(endpoints)?.slug : undefined;
-  const userId = session?.user.id;
   useEffect(() => {
-    if (userId && endpoints) rememberEndpoint(userId, defaultSlug);
-  }, [userId, endpoints, defaultSlug]);
+    if (endpoints) rememberDefaultEndpoint(defaultSlug);
+  }, [endpoints, defaultSlug]);
   // The header's site switcher keeps the open endpoint only on a site that lists it.
   useEffect(() => {
     setOpenEndpoint(currentSlug ? { slug: currentSlug, site: currentSite } : null);
@@ -1331,14 +1329,19 @@ export default function DashboardPage() {
       },
     });
 
-    // Signals sent while the connection was down are not sent again, nor
-    // are those from before the first join: a first page read early is that
-    // much older by then.
-    const onJoin = (again: boolean) => {
-      if (!again && readEarlyRef.current !== currentSlug) return;
+    // A first page read early is older than one read now: what arrived since
+    // is read once signals arrive, or without them where they are blocked.
+    const catchUpEarly = () => {
+      if (readEarlyRef.current !== currentSlug) return;
       readEarlyRef.current = null;
       recentReadsRef.current?.catchUp();
-      if (again) searchArrivals();
+    };
+    const unjoined = setTimeout(catchUpEarly, JOIN_PATIENCE_MS);
+    // Signals sent while the connection was down are not sent again.
+    const onJoin = (again: boolean) => {
+      if (!again) return catchUpEarly();
+      recentReadsRef.current?.catchUp();
+      searchArrivals();
     };
     const unsubscribe = subscribeToEndpointRequestChanges(
       currentEndpointId,
@@ -1346,6 +1349,7 @@ export default function DashboardPage() {
       onJoin
     );
     return () => {
+      clearTimeout(unjoined);
       scheduler.cancel();
       unsubscribe();
     };

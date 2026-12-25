@@ -202,9 +202,7 @@ for (const [what, change] of [
   });
 }
 
-test("another account in the same browser neither asks for nor sees the first one's list", async ({
-  page,
-}) => {
+test("another account in the same browser never sees the first one's list", async ({ page }) => {
   const ada = await newUser();
   const bob = await newUser();
   const hers = await makeEndpoint(ada, "ada");
@@ -214,6 +212,10 @@ test("another account in the same browser neither asks for nor sees the first on
   await visitOnce(page, ada, "/ada-only");
 
   const reads = watchReads(page);
+  let refused = 0;
+  page.on("response", (response) => {
+    if (response.url().includes(`/${hers}/requests`) && response.status() === 404) refused++;
+  });
   let seen = 0;
   await page.context().clearCookies();
   await signInTestUser(page, bob, "/dashboard");
@@ -227,7 +229,12 @@ test("another account in the same browser neither asks for nor sees the first on
     )
     .toBeGreaterThan(0);
   expect(seen).toBe(0);
-  expect(new Set(reads.map((read) => read.slug))).toEqual(new Set([his]));
+  // Signed in over the first without a sign-out: the remembered endpoint is
+  // guessed once, and refused.
+  const guessed = reads.filter((read) => read.slug === hers);
+  expect(guessed.length).toBeLessThanOrEqual(1);
+  expect(refused).toBe(guessed.length);
+  expect(reads.some((read) => read.slug === his)).toBe(true);
   // A link to the first account's endpoint opens the second one's own.
   await page.goto(`/dashboard?endpoint=${hers}`);
   await expect(row(page, "/bob-only")).toBeVisible({ timeout: 15000 });
@@ -512,4 +519,59 @@ test("no other page asks for anything of the dashboard's", async ({ page }) => {
   }
   expect(reads).toEqual([]);
   expect(lists).toEqual([]);
+});
+
+test("a capture during the early read shows where live signals are blocked too", async ({
+  page,
+}) => {
+  const user = await newUser();
+  const slug = await makeEndpoint(user, "unjoined");
+  await capture(slug, "/before");
+  await visitOnce(page, user, "/before");
+  await page.routeWebSocket(/\/realtime\//, (socket) => void socket.close());
+  const release = await holdEndpoints(page);
+  const reads = watchReads(page);
+  const answered = page.waitForResponse((response) => response.url().includes(`/${slug}/requests`));
+  await page.goto("/dashboard");
+  await (await answered).finished();
+  await capture(slug, "/between");
+  release();
+  await expect(row(page, "/between")).toBeVisible({ timeout: 15000 });
+  await page.waitForTimeout(3500);
+  expect(reads.map((read) => read.full)).toEqual([true, false]);
+});
+
+const remembered = (page: Page) => page.evaluate(() => localStorage.getItem("dashboard_endpoint"));
+
+test("signing out, here or in another tab, forgets the endpoint", async ({ page }) => {
+  const user = await newUser();
+  const slug = await makeEndpoint(user, "forgotten");
+  await capture(slug, "/remembered");
+  await visitOnce(page, user, "/remembered");
+  expect(await remembered(page)).toBe(slug);
+  const tab = await otherTab(page);
+  await signOutIn(tab);
+  await expect(page).toHaveURL(/\/login/, { timeout: 15000 });
+  expect(await remembered(page)).toBeNull();
+});
+
+test("a session that ended while nobody looked is forgotten on the next page", async ({ page }) => {
+  const user = await newUser();
+  const slug = await makeEndpoint(user, "away");
+  await capture(slug, "/away");
+  await visitOnce(page, user, "/away");
+  await page.context().clearCookies();
+  await page.goto("/login");
+  await expect.poll(() => remembered(page)).toBeNull();
+});
+
+test("an address that names no endpoint is never made into one of ours", async ({ page }) => {
+  const user = await newUser();
+  const slug = await makeEndpoint(user, "dots");
+  await capture(slug, "/dots");
+  const asked: string[] = [];
+  page.on("request", (request) => asked.push(new URL(request.url()).pathname));
+  await signInTestUser(page, user, "/dashboard?endpoint=..");
+  await expect(row(page, "/dots")).toBeVisible({ timeout: 15000 });
+  expect(asked).not.toContain("/api/requests");
 });

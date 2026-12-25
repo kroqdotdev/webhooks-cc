@@ -614,8 +614,12 @@ export default function PrivacyPage() {
             <p>
               <span className="font-bold text-foreground">localStorage.</span> Your theme and visual
               style, which style you were assigned to if you are part of our design experiment,
-              dashboard layout preferences, your analytics choice, and, only if you accept
-              analytics, PostHog&apos;s anonymous identifier.
+              dashboard layout preferences, the name of the endpoint your dashboard opens by
+              default, so its requests load sooner next time (removed when you sign out), your
+              analytics choice, and, only if you accept analytics, PostHog&apos;s anonymous
+              identifier. It also keeps which requests you pinned on each endpoint and the notes you
+              write on requests. Pins and notes stay only in this browser and are not sent to us,
+              and they remain after you sign out until they are removed.
             </p>
           </div>
         </section>

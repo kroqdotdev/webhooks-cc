@@ -33,7 +33,7 @@ export function createEndpointsLoader(deps: {
   claim: (accessToken: string) => Promise<void>;
   fetchList: (accessToken: string) => Promise<DashboardEndpointsResponse>;
   /** Called as the list is asked for while this account has none on screen yet. */
-  onFirstList?: (accessToken: string, userId: string) => void;
+  onFirstList?: (accessToken: string) => void;
   setState: (update: StateUpdate) => void;
   onError?: (error: unknown) => void;
 }) {
@@ -53,7 +53,7 @@ export function createEndpointsLoader(deps: {
     }
     await claim.done;
     try {
-      if (listedUser !== userId) deps.onFirstList?.(accessToken, userId);
+      if (listedUser !== userId) deps.onFirstList?.(accessToken);
       const data = await deps.fetchList(accessToken);
       if (mine > applied && userId === currentUser) {
         applied = mine;

@@ -7,6 +7,8 @@ const auth = vi.hoisted(() => ({
 const createClient = vi.hoisted(() => vi.fn(() => ({ auth })));
 vi.mock("@/lib/supabase/client", () => ({ createClient }));
 
+import { rememberDefaultEndpoint } from "./default-endpoint";
+
 type Module = typeof import("./dashboard-early-reads");
 let early: Module;
 
@@ -43,9 +45,9 @@ const flush = () => vi.advanceTimersByTimeAsync(0);
 function visit(search: string) {
   vi.stubGlobal("window", { location: { search } });
 }
-function signedIn(token: string | null, user = "ada", level = ["aal1", "aal1"]) {
+function signedIn(token: string | null, level = ["aal1", "aal1"]) {
   auth.getSession.mockResolvedValue({
-    data: { session: token && { access_token: token, user: { id: user } } },
+    data: { session: token && { access_token: token } },
   });
   auth.mfa.getAuthenticatorAssuranceLevel.mockResolvedValue({
     data: { currentLevel: level[0], nextLevel: level[1] },
@@ -92,8 +94,8 @@ describe("what a page load asks for early", () => {
     expect(early.takeEarlyRequests("token", "one")).toBeNull();
   });
 
-  it("the list and the requests of the endpoint this account opened last", async () => {
-    early.rememberEndpoint("ada", "one");
+  it("the list and the requests of the endpoint the last visit opened", async () => {
+    rememberDefaultEndpoint("one");
     await early.startEarlyReads();
     expect(urls()).toEqual([LIST, PAGE]);
     expect(createClient).toHaveBeenCalledTimes(1);
@@ -101,33 +103,35 @@ describe("what a page load asks for early", () => {
   });
 
   it("the address's endpoint before the remembered one", async () => {
-    early.rememberEndpoint("ada", "one");
+    rememberDefaultEndpoint("one");
     visit("?endpoint=two&request=x");
     await early.startEarlyReads();
     expect(urls()).toEqual([LIST, "/api/endpoints/two/requests?limit=50"]);
   });
 
-  it("never the endpoint another account opened here", async () => {
-    early.rememberEndpoint("ada", "one");
-    signedIn("bobs", "bob");
-    await early.startEarlyReads();
-    expect(asked).toMatchObject([{ url: LIST, token: "Bearer bobs" }]);
-  });
-
   it("no requests once the account has no endpoint, nor from a broken memory", async () => {
-    early.rememberEndpoint("ada", "one");
-    early.rememberEndpoint("ada", undefined);
-    early.startEarlyRequests("token", "ada");
-    for (const broken of ["{", '"one"', '["ada",7]', "null"]) {
+    rememberDefaultEndpoint("one");
+    rememberDefaultEndpoint(undefined);
+    early.startEarlyRequests("token");
+    for (const broken of ["", "..", "a/b", '["ada","one"]', "x".repeat(51)]) {
       localStorage.setItem("dashboard_endpoint", broken);
-      early.startEarlyRequests("token", "ada");
+      early.startEarlyRequests("token");
     }
     expect(asked).toEqual([]);
   });
 
+  it.each(["..", "../..", "one/../..", "%2e%2e", "", "one?x="])(
+    "nothing for the address's %j, which is no endpoint's name",
+    async (named) => {
+      visit(`?endpoint=${encodeURIComponent(named)}`);
+      await early.startEarlyReads();
+      expect(urls()).toEqual([LIST]);
+    }
+  );
+
   it.each([
     ["signed out", () => signedIn(null)],
-    ["the second factor is owed", () => signedIn("token", "ada", ["aal1", "aal2"])],
+    ["the second factor is owed", () => signedIn("token", ["aal1", "aal2"])],
     [
       "nobody can say whether it is",
       () => auth.mfa.getAuthenticatorAssuranceLevel.mockResolvedValue({ data: null }),
@@ -147,9 +151,9 @@ describe("what a page load asks for early", () => {
         }),
     ],
   ])("nothing when %s, and the page reads as it always did", async (_what, given) => {
-    early.rememberEndpoint("ada", "one");
+    rememberDefaultEndpoint("one");
     given();
-    expect(() => early.rememberEndpoint("ada", "one")).not.toThrow();
+    expect(() => rememberDefaultEndpoint("one")).not.toThrow();
     await early.startEarlyReads();
     expect(asked).toEqual([]);
     const own = early.loadDashboardEndpoints("token");
@@ -159,7 +163,7 @@ describe("what a page load asks for early", () => {
   });
 
   it("nothing more once the page has asked for itself", async () => {
-    early.rememberEndpoint("ada", "one");
+    rememberDefaultEndpoint("one");
     const starting = early.startEarlyReads();
     void early.loadDashboardEndpoints("token");
     await starting;
@@ -241,11 +245,19 @@ describe("a silent early read", () => {
     expect((await own).owned).toEqual([{ slug: "early" }]);
   });
 
-  it("still counts when the page's own fails", async () => {
+  it("still counts when the page's own fails just before it answers", async () => {
     asked[1].answer(refused(503, "unavailable"));
-    await flush();
+    await vi.advanceTimersByTimeAsync(900);
     asked[0].answer(list("early"));
     expect((await own).owned).toEqual([{ slug: "early" }]);
+  });
+
+  it("does not hide that the page's own failed", async () => {
+    own.catch(ignore);
+    asked[1].answer(refused(503, "unavailable"));
+    await vi.advanceTimersByTimeAsync(1000);
+    await expect(own).rejects.toThrow("unavailable");
+    expect(asked[0].signal!.aborted).toBe(true);
   });
 
   it("fails as the page's own does when both do", async () => {
@@ -256,12 +268,69 @@ describe("a silent early read", () => {
   });
 });
 
+describe("how long the page waits in all", () => {
+  const visitBoth = async () => {
+    rememberDefaultEndpoint("one");
+    await early.startEarlyReads();
+    // The page is ready a second later.
+    await vi.advanceTimersByTimeAsync(1000);
+    return { own: early.loadDashboardEndpoints("token") };
+  };
+
+  it("goes by when the reads began, so two dead ones cost one wait", async () => {
+    const { own } = await visitBoth();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(urls()).toEqual([LIST, PAGE, LIST]);
+    asked[2].answer(list());
+    await own;
+    void early.takeEarlyRequests("token", "one")!(never, ignore);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(urls()).toEqual([LIST, PAGE, LIST, PAGE]);
+  });
+
+  it("leaves a busy page time to find an answer that is there", async () => {
+    rememberDefaultEndpoint("one");
+    await early.startEarlyReads();
+    // React has the page to itself for three seconds, and then again.
+    vi.setSystemTime(Date.now() + 3000);
+    const own = early.loadDashboardEndpoints("token");
+    await vi.advanceTimersByTimeAsync(90);
+    asked[0].answer(list());
+    await own;
+    expect(urls()).toEqual([LIST, PAGE]);
+  });
+
+  it("goes by how slow the server is, so a slow one is not asked for all of it twice", async () => {
+    const { own } = await visitBoth();
+    await vi.advanceTimersByTimeAsync(3000);
+    asked[0].answer(list());
+    await own;
+    const read = early.takeEarlyRequests("token", "one")!(never, ignore);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(urls()).toEqual([LIST, PAGE, LIST]);
+    asked[1].answer(page());
+    expect(await read).toHaveLength(1);
+  });
+
+  it("is ten seconds at most", async () => {
+    const { own } = await visitBoth();
+    await vi.advanceTimersByTimeAsync(5000);
+    asked[0].answer(list());
+    await own;
+    void early.takeEarlyRequests("token", "one")!(never, ignore);
+    await vi.advanceTimersByTimeAsync(3999);
+    expect(asked).toHaveLength(3);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(urls()[3]).toBe(PAGE);
+  });
+});
+
 describe("who gets the requests", () => {
-  beforeEach(() => early.rememberEndpoint("ada", "one"));
+  beforeEach(() => rememberDefaultEndpoint("one"));
 
   it("the page that opens that endpoint with that session, once", async () => {
-    early.startEarlyRequests("token", "ada");
-    early.startEarlyRequests("token", "ada");
+    early.startEarlyRequests("token");
+    early.startEarlyRequests("token");
     expect(asked).toHaveLength(1);
     const read = early.takeEarlyRequests("token", "one")!(never, ignore);
     asked[0].answer(page());
@@ -271,22 +340,27 @@ describe("who gets the requests", () => {
   });
 
   it("nobody, when another endpoint opens or the session changed", () => {
-    early.startEarlyRequests("token", "ada");
+    early.startEarlyRequests("token");
     expect(early.takeEarlyRequests("token", "two")).toBeNull();
-    early.startEarlyRequests("token", "ada");
+    early.startEarlyRequests("token");
     expect(early.takeEarlyRequests("newer", "one")).toBeNull();
     expect(asked.map((read) => read.signal!.aborted)).toEqual([true, true]);
   });
 
-  it("nobody, once another account's read replaced it", () => {
-    early.startEarlyRequests("token", "ada");
-    early.startEarlyRequests("bobs", "bob");
+  it("nobody, once another account's read replaced it", async () => {
+    early.startEarlyRequests("token");
+    early.startEarlyRequests("bobs");
     expect(asked[0].signal!.aborted).toBe(true);
-    expect(early.takeEarlyRequests("bobs", "one")).toBeNull();
+    const bobs = early.takeEarlyRequests("bobs", "one")!(never, ignore);
+    // The first account's endpoint, which the API does not know him by.
+    asked[1].answer(refused(404, "not_found"));
+    await flush();
+    asked[2].answer(refused(404, "not_found"));
+    await expect(bobs).rejects.toThrow("not_found");
   });
 
   it("nobody, once it is old", async () => {
-    early.startEarlyRequests("token", "ada");
+    early.startEarlyRequests("token");
     asked[0].answer(page());
     await vi.advanceTimersByTimeAsync(10_000);
     expect(early.takeEarlyRequests("token", "one")).toBeNull();
@@ -296,7 +370,7 @@ describe("who gets the requests", () => {
     [404, "not_found"],
     [503, "unavailable"],
   ])("the page's own read, when the early one was answered %s", async (status, error) => {
-    early.startEarlyRequests("token", "ada");
+    early.startEarlyRequests("token");
     const read = early.takeEarlyRequests("token", "one")!(never, ignore);
     asked[0].answer(refused(status, error));
     await flush();
@@ -306,7 +380,7 @@ describe("who gets the requests", () => {
   });
 
   it("ends with the page's signal and reports what is on its way", async () => {
-    early.startEarlyRequests("token", "ada");
+    early.startEarlyRequests("token");
     let part!: ReadableStreamDefaultController<Uint8Array>;
     asked[0].answer(new Response(new ReadableStream({ start: (c) => void (part = c) })));
     await flush();
@@ -326,7 +400,7 @@ describe("who gets the requests", () => {
   });
 
   it("asks for nothing more once the page has left the endpoint", async () => {
-    early.startEarlyRequests("token", "ada");
+    early.startEarlyRequests("token");
     const own = new AbortController();
     const read = early.takeEarlyRequests("token", "one")!(own.signal, ignore);
     own.abort();

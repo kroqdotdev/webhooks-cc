@@ -110,15 +110,12 @@ describe("createEndpointsLoader", () => {
       h.fetches[i].resolve(list("a"));
       await again;
     }
-    expect(h.onFirstList.mock.calls).toEqual([
-      ["token-a", "u1"],
-      ["token-a", "u1"],
-    ]);
+    expect(h.onFirstList.mock.calls).toEqual([["token-a"], ["token-a"]]);
 
     void h.loader.reload("token-b", "u2");
     h.claims[1].resolve();
     await flush();
-    expect(h.onFirstList).toHaveBeenLastCalledWith("token-b", "u2");
+    expect(h.onFirstList).toHaveBeenLastCalledWith("token-b");
   });
 
   it("keeps the newest list when an older load answers last", async () => {
