@@ -1,14 +1,15 @@
 import posthog from "posthog-js";
 import { forgetIdentifiedUser, identifyPendingUser } from "./analytics";
+import { CONSENT_CARRY_COOKIE } from "./analytics-consent-early";
 import { cookieValue } from "./cookies";
 
 /**
- * The visitor's analytics choice from the cookie banner, kept by posthog-js in
- * localStorage under this key (a record of the choice, which needs no consent
- * itself). Each site keeps its own, since localStorage is per origin; a
+ * The visitor's analytics choice from the cookie banner is kept by posthog-js
+ * in localStorage under this key (a record of the choice, which needs no
+ * consent itself). Each site keeps its own, since localStorage is per origin; a
  * switch between the sites carries it over (applyCarriedConsent).
  */
-export const ANALYTICS_CONSENT_KEY = "whk_analytics_consent";
+export { ANALYTICS_CONSENT_KEY } from "./analytics-consent-early";
 
 /** Fired to open the banner again from a "Cookie settings" link. */
 export const OPEN_COOKIE_SETTINGS_EVENT = "whk:cookie-settings";
@@ -65,7 +66,7 @@ export function declineAnalytics() {
 export function applyCarriedConsent() {
   if (typeof document === "undefined") return;
   const secure = window.location.protocol === "https:";
-  const name = secure ? "__Host-whk_consent_carry" : "whk_consent_carry";
+  const name = secure ? `__Host-${CONSENT_CARRY_COOKIE}` : CONSENT_CARRY_COOKIE;
   const carried = cookieValue(document.cookie, name);
   if (carried !== "granted" && carried !== "denied") return;
   const here = analyticsConsent();

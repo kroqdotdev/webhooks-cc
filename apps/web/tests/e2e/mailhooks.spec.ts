@@ -187,7 +187,7 @@ test("a sender page's layout is added to an endpoint", async ({ page }) => {
   await signInTestUser(page, user, "/parse/etsy-sales", MAIL);
   await page.getByRole("link", { name: "Use this layout" }).click();
 
-  const dialog = page.getByRole("dialog");
+  const dialog = page.getByRole("dialog", { name: "Add the Etsy sales layout" });
   await expect(dialog.getByRole("heading", { name: "Add the Etsy sales layout" })).toBeVisible({
     timeout: 15000,
   });
@@ -214,7 +214,7 @@ test("a layout added to another endpoint opens that endpoint's Layouts", async (
       `/dashboard?endpoint=${endpointSlug}&template=shopify-orders`,
       MAIL
     );
-    const dialog = page.getByRole("dialog");
+    const dialog = page.getByRole("dialog", { name: "Add the Shopify orders layout" });
     await expect(
       dialog.getByRole("heading", { name: "Add the Shopify orders layout" })
     ).toBeVisible({
@@ -232,7 +232,7 @@ test("a layout added to another endpoint opens that endpoint's Layouts", async (
 
 test("a link naming an unknown layout says so and can be closed", async ({ page }) => {
   await signInTestUser(page, user, `/dashboard?endpoint=${endpointSlug}&template=nope`, MAIL);
-  const dialog = page.getByRole("dialog");
+  const dialog = page.getByRole("dialog", { name: "That layout is not available" });
   await expect(dialog.getByRole("heading", { name: "That layout is not available" })).toBeVisible({
     timeout: 15000,
   });
