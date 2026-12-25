@@ -7,7 +7,32 @@ pip install webhooks-cc
 pip install "webhooks-cc[crypto]"  # also verify Discord and asymmetric Standard Webhooks (Ed25519) and PayPal (RSA) signatures
 ```
 
-Python 3.10 or later. Get an API key at [webhooks.cc/account/api-keys](https://webhooks.cc/account/api-keys) and set `WHK_API_KEY`, or pass `api_key=`. An AI agent without an account can start in [the agent sandbox](#no-account-the-agent-sandbox).
+Python 3.10 or later.
+
+## Without an account
+
+Signing and checking need no API key: `build_template_request()` builds a provider's test event, signed with your secret, to send to your own handler, and `verify_signature()` and the functions in `webhooks_cc.verify` check signatures ([how old they may be](#verify-signatures)).
+
+```python
+import httpx
+from webhooks_cc import build_template_request
+
+built = build_template_request(
+    "http://localhost:8000/webhooks/stripe",
+    provider="stripe",
+    secret="whsec_test_secret",
+    template="checkout.session.completed",
+)
+httpx.request(built.method, built.url, headers=built.headers, content=built.body)
+```
+
+To capture webhooks without an account, use [the sandbox](#no-account-the-agent-sandbox): 3 endpoints, 25 requests each and 100 in all, for 24 hours, and 5 new sandboxes an hour per IP address. `capture_during(sandbox, ...)` and `temporary_endpoint(sandbox)` take one, and the matchers work on what it captures. Shared CI runners share addresses, so give CI an API key.
+
+Coding agents can install the webhooks.cc skill with `npx skills add kroqdotdev/webhooks-cc`.
+
+## API key
+
+Get an API key at [webhooks.cc/account/api-keys](https://webhooks.cc/account/api-keys) and set `WHK_API_KEY`, or pass `api_key=`.
 
 ## Wait for a webhook
 
@@ -42,7 +67,7 @@ Both are idempotent and work on your own endpoints and those a team shares with 
 
 ## pytest
 
-Installing the package adds two fixtures. Tests that use them are skipped when `WHK_API_KEY` is not set. The [`pytest-webhooks-cc`](https://pypi.org/project/pytest-webhooks-cc/) plugin brings this package and the same fixtures with `pip install pytest-webhooks-cc`, and says how many tests a missing key skips.
+Installing the package adds two fixtures. Tests that use them are skipped when `WHK_API_KEY` is not set, and fail instead when `WHK_REQUIRE_API_KEY=1` is set, as it should be in CI, so a run without the secret cannot pass. The [`pytest-webhooks-cc`](https://pypi.org/project/pytest-webhooks-cc/) plugin brings this package and the same fixtures with `pip install pytest-webhooks-cc`, and says how many tests a missing key skips.
 
 ```python
 def test_sends_a_receipt_webhook(webhooks_cc, webhooks_cc_endpoint):
@@ -132,7 +157,7 @@ valid = verify_signature(
 )
 ```
 
-Twilio, Square and HubSpot also need `url` (HubSpot v1 does not); HubSpot also `method`. Discord takes `public_key`. One function per provider is in `webhooks_cc.verify`.
+Twilio, Square and HubSpot also need `url` (HubSpot v1 does not); HubSpot also `method`. Discord takes `public_key`. Stripe, Calendly, Mux and WorkOS signatures never expire unless you pass `tolerance_seconds`, so a captured request still verifies later; set it in a production handler (Stripe's own libraries use 300). Any other provider raises `ValueError` on it. One function per provider is in `webhooks_cc.verify`.
 
 A few providers sign more than one way, and `verify_signature()` picks the scheme from the request or the secret:
 

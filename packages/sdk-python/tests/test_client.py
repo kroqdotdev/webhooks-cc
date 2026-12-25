@@ -104,7 +104,7 @@ def test_api_key_comes_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.delenv("WHK_API_KEY", raising=False)
     with pytest.raises(ValueError, match="WHK_API_KEY"):
         WebhooksCC()
-    monkeypatch.setenv("WHK_API_KEY", "whcc_env")
+    monkeypatch.setenv("WHK_API_KEY", "whcc_env\n")
     seen: list[str] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -1073,6 +1073,16 @@ def test_timeouts_raise_the_sdk_timeout_error() -> None:
         client.usage()
     assert isinstance(caught.value, errors.TimeoutError)
     assert caught.value.timeout_ms == 2000
+
+
+def test_a_wait_that_ends_while_its_checks_fail_says_so() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("Connection refused", request=request)
+
+    with pytest.raises(
+        errors.TimeoutError, match=r"none arrived\)\. The last check failed.*: Connection refused$"
+    ):
+        make_client(handler).requests.wait_for("acme", timeout=30, poll_interval=10)
 
 
 def test_requests_list_asks_for_extracts() -> None:

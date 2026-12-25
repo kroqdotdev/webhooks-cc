@@ -1,7 +1,7 @@
 {
   "version": 1,
   "generatedBy": "packages/sdk/src/__tests__/conformance.test.ts",
-  "description": "Signature checks a port must agree with. Verify body and headers for the provider with secret (the webhook id for PayPal), publicKey (Discord), url and method, and a clock frozen at now (milliseconds); for PayPal, the certificate URL serves certificate. The result must equal expected; with invalidSecret, the port refuses the secret with the error the language uses for a bad argument, before the request is looked at. Header names match in any case. Only HubSpot v3 limits the signature's age; HubSpot v1 and v2 are read only when no v3 is sent and hubspotLegacy names that version or any. Not verifiable: sendgrid (no signatures), plaid (needs Plaid's API).",
+  "description": "Signature checks a port must agree with. Verify body and headers for the provider with secret (the webhook id for PayPal), publicKey (Discord), url and method, and a clock frozen at now (milliseconds); for PayPal, the certificate URL serves certificate. The result must equal expected; with invalidSecret, the port refuses the secret with the error the language uses for a bad argument, before the request is looked at. Header names match in any case. Only HubSpot v3 always limits the signature's age; toleranceSeconds, when given, does so for Stripe, Calendly, Mux and WorkOS. HubSpot v1 and v2 are read only when no v3 is sent and hubspotLegacy names that version or any. Not verifiable: sendgrid (no signatures), plaid (needs Plaid's API).",
   "vectors": [
     {
       "name": "stripe",
@@ -1807,6 +1807,160 @@
         "stripe-signature": "t=1767225600,v1=b25c39051d6ce78e36562b139d0161ada11cefbcae031922ef0cc6f75de1ed03"
       },
       "expected": true
+    },
+    {
+      "name": "stripe, as old as the tolerance",
+      "provider": "stripe",
+      "secret": "conformance_stripe_secret",
+      "url": "https://example.com/webhooks/acme?source=conformance",
+      "method": "POST",
+      "now": 1767225900000,
+      "body": "{\"id\":\"evt_conformance_1\",\"type\":\"order.paid\",\"data\":{\"amount\":2000,\"currency\":\"eur\",\"note\":\"café ✓\"}}",
+      "headers": {
+        "stripe-signature": "t=1767225600,v1=b25c39051d6ce78e36562b139d0161ada11cefbcae031922ef0cc6f75de1ed03"
+      },
+      "toleranceSeconds": 300,
+      "expected": true
+    },
+    {
+      "name": "stripe, older than the tolerance",
+      "provider": "stripe",
+      "secret": "conformance_stripe_secret",
+      "url": "https://example.com/webhooks/acme?source=conformance",
+      "method": "POST",
+      "now": 1767225901000,
+      "body": "{\"id\":\"evt_conformance_1\",\"type\":\"order.paid\",\"data\":{\"amount\":2000,\"currency\":\"eur\",\"note\":\"café ✓\"}}",
+      "headers": {
+        "stripe-signature": "t=1767225600,v1=b25c39051d6ce78e36562b139d0161ada11cefbcae031922ef0cc6f75de1ed03"
+      },
+      "toleranceSeconds": 300,
+      "expected": false
+    },
+    {
+      "name": "calendly, as old as the tolerance",
+      "provider": "calendly",
+      "secret": "conformance_calendly_secret",
+      "url": "https://example.com/webhooks/acme?source=conformance",
+      "method": "POST",
+      "now": 1767225900000,
+      "body": "{\"id\":\"evt_conformance_1\",\"type\":\"order.paid\",\"data\":{\"amount\":2000,\"currency\":\"eur\",\"note\":\"café ✓\"}}",
+      "headers": {
+        "calendly-webhook-signature": "t=1767225600,v1=a980146db270954ce4c2c2995e24c371db31a33086d04fa9867b138360f6e7a3"
+      },
+      "toleranceSeconds": 300,
+      "expected": true
+    },
+    {
+      "name": "calendly, older than the tolerance",
+      "provider": "calendly",
+      "secret": "conformance_calendly_secret",
+      "url": "https://example.com/webhooks/acme?source=conformance",
+      "method": "POST",
+      "now": 1767225901000,
+      "body": "{\"id\":\"evt_conformance_1\",\"type\":\"order.paid\",\"data\":{\"amount\":2000,\"currency\":\"eur\",\"note\":\"café ✓\"}}",
+      "headers": {
+        "calendly-webhook-signature": "t=1767225600,v1=a980146db270954ce4c2c2995e24c371db31a33086d04fa9867b138360f6e7a3"
+      },
+      "toleranceSeconds": 300,
+      "expected": false
+    },
+    {
+      "name": "mux, as old as the tolerance",
+      "provider": "mux",
+      "secret": "conformance_mux_secret",
+      "url": "https://example.com/webhooks/acme?source=conformance",
+      "method": "POST",
+      "now": 1767225900000,
+      "body": "{\"id\":\"evt_conformance_1\",\"type\":\"order.paid\",\"data\":{\"amount\":2000,\"currency\":\"eur\",\"note\":\"café ✓\"}}",
+      "headers": {
+        "mux-signature": "t=1767225600,v1=f5c4a01195a6af7fd1088a48778f131f4ac58eb8ac7b20c129cd44e28e583376"
+      },
+      "toleranceSeconds": 300,
+      "expected": true
+    },
+    {
+      "name": "mux, older than the tolerance",
+      "provider": "mux",
+      "secret": "conformance_mux_secret",
+      "url": "https://example.com/webhooks/acme?source=conformance",
+      "method": "POST",
+      "now": 1767225901000,
+      "body": "{\"id\":\"evt_conformance_1\",\"type\":\"order.paid\",\"data\":{\"amount\":2000,\"currency\":\"eur\",\"note\":\"café ✓\"}}",
+      "headers": {
+        "mux-signature": "t=1767225600,v1=f5c4a01195a6af7fd1088a48778f131f4ac58eb8ac7b20c129cd44e28e583376"
+      },
+      "toleranceSeconds": 300,
+      "expected": false
+    },
+    {
+      "name": "workos, as old as the tolerance",
+      "provider": "workos",
+      "secret": "conformance_workos_secret",
+      "url": "https://example.com/webhooks/acme?source=conformance",
+      "method": "POST",
+      "now": 1767225900000,
+      "body": "{\"id\":\"evt_conformance_1\",\"type\":\"order.paid\",\"data\":{\"amount\":2000,\"currency\":\"eur\",\"note\":\"café ✓\"}}",
+      "headers": {
+        "workos-signature": "t=1767225600000, v1=e4c6d716ca92c1f5e681b3e25f5eb5b1cde1a5a0648a05f7e89d1fd3a45d3d9a"
+      },
+      "toleranceSeconds": 300,
+      "expected": true
+    },
+    {
+      "name": "workos, older than the tolerance",
+      "provider": "workos",
+      "secret": "conformance_workos_secret",
+      "url": "https://example.com/webhooks/acme?source=conformance",
+      "method": "POST",
+      "now": 1767225901000,
+      "body": "{\"id\":\"evt_conformance_1\",\"type\":\"order.paid\",\"data\":{\"amount\":2000,\"currency\":\"eur\",\"note\":\"café ✓\"}}",
+      "headers": {
+        "workos-signature": "t=1767225600000, v1=e4c6d716ca92c1f5e681b3e25f5eb5b1cde1a5a0648a05f7e89d1fd3a45d3d9a"
+      },
+      "toleranceSeconds": 300,
+      "expected": false
+    },
+    {
+      "name": "stripe, an old signature with a fresh timestamp before its own",
+      "provider": "stripe",
+      "secret": "conformance_stripe_secret",
+      "url": "https://example.com/webhooks/acme?source=conformance",
+      "method": "POST",
+      "now": 1767312000000,
+      "body": "{\"id\":\"evt_conformance_1\",\"type\":\"order.paid\",\"data\":{\"amount\":2000,\"currency\":\"eur\",\"note\":\"café ✓\"}}",
+      "headers": {
+        "stripe-signature": "t=1767312000,t=1767225600,v1=b25c39051d6ce78e36562b139d0161ada11cefbcae031922ef0cc6f75de1ed03"
+      },
+      "toleranceSeconds": 300,
+      "expected": false
+    },
+    {
+      "name": "stripe, an old signature with a fresh timestamp after its own",
+      "provider": "stripe",
+      "secret": "conformance_stripe_secret",
+      "url": "https://example.com/webhooks/acme?source=conformance",
+      "method": "POST",
+      "now": 1767312000000,
+      "body": "{\"id\":\"evt_conformance_1\",\"type\":\"order.paid\",\"data\":{\"amount\":2000,\"currency\":\"eur\",\"note\":\"café ✓\"}}",
+      "headers": {
+        "stripe-signature": "t=1767225600,v1=b25c39051d6ce78e36562b139d0161ada11cefbcae031922ef0cc6f75de1ed03,t=1767312000"
+      },
+      "toleranceSeconds": 300,
+      "expected": false
+    },
+    {
+      "name": "stripe, an age limit refuses a timestamp too large to be one",
+      "provider": "stripe",
+      "secret": "conformance_stripe_secret",
+      "url": "https://example.com/webhooks/acme?source=conformance",
+      "method": "POST",
+      "now": 1767225660000,
+      "body": "{\"id\":\"evt_conformance_1\",\"type\":\"order.paid\",\"data\":{\"amount\":2000,\"currency\":\"eur\",\"note\":\"café ✓\"}}",
+      "headers": {
+        "stripe-signature": "t=0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff,v1=b25c39051d6ce78e36562b139d0161ada11cefbcae031922ef0cc6f75de1ed03"
+      },
+      "toleranceSeconds": 300,
+      "expected": false
     },
     {
       "name": "github, header names match in any case",

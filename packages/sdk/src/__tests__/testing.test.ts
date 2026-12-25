@@ -177,6 +177,7 @@ describe("testing helpers", () => {
         list: vi
           .fn()
           .mockResolvedValueOnce([])
+          .mockRejectedValueOnce(new RateLimitError(1))
           .mockResolvedValueOnce([{ ...request, id: "req2", receivedAt: 1002 }, request]),
       },
     };
@@ -189,7 +190,7 @@ describe("testing helpers", () => {
     await vi.runAllTimersAsync();
 
     await expect(promise).resolves.toEqual([request, { ...request, id: "req2", receivedAt: 1002 }]);
-    expect(client.requests.list).toHaveBeenCalledTimes(2);
+    expect(client.requests.list).toHaveBeenCalledTimes(3);
     expect(client.endpoints.delete).toHaveBeenCalledWith("endpoint-1");
   });
 

@@ -2541,6 +2541,13 @@ describe("WebhooksCC", () => {
       expect(callCount).toBeGreaterThanOrEqual(2);
     });
 
+    it("says so when a wait ends while its checks were failing", async () => {
+      globalThis.fetch = vi.fn().mockRejectedValue(new TypeError("fetch failed"));
+      await expect(
+        createClient().requests.waitFor("abc123", { timeout: 30, pollInterval: 10 })
+      ).rejects.toThrow(/none arrived\)\. The last check failed.*: fetch failed$/);
+    });
+
     // A stand-in for the requests route: newest first, filtered by `since`.
     function serveRequests(requests: () => { id: string; method: string; receivedAt: number }[]) {
       const sinces: number[] = [];

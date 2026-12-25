@@ -571,6 +571,17 @@ func TestAPICallTimeout(t *testing.T) {
 	}
 }
 
+func TestAWaitThatEndsWhileItsChecksFailSaysSo(t *testing.T) {
+	api := newFakeAPI(t)
+	api.handle("GET /api/endpoints/acme/requests", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, 503, map[string]any{"error": "The database is busy."})
+	})
+	_, err := api.client().Requests.WaitFor(t.Context(), "acme", webhookscc.WaitOptions{Timeout: 50 * time.Millisecond, PollInterval: 10 * time.Millisecond})
+	if !errors.Is(err, webhookscc.ErrTimeout) || !strings.Contains(err.Error(), "(none arrived). The last check failed") || !strings.Contains(err.Error(), "503") {
+		t.Errorf("err = %v", err)
+	}
+}
+
 func TestListSendsFilters(t *testing.T) {
 	api := newFakeAPI(t)
 	api.handle("GET /api/endpoints/{slug}/requests", func(w http.ResponseWriter, r *http.Request) {

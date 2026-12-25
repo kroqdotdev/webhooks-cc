@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebhooksCC } from "../client";
+import { captureDuring } from "../testing";
 
 const BASE = "https://agent.test";
 const DAY = 86_400_000;
@@ -205,6 +206,17 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
   rmSync(dir, { recursive: true, force: true });
+});
+
+it("the test helpers take a sandbox, and refuse what its endpoints cannot do", async () => {
+  const sandbox = await WebhooksCC.sandbox({ baseUrl: BASE, credentialsFile: false });
+  await expect(
+    captureDuring(sandbox, async () => {}, { mockResponse: { status: 500, body: "", headers: {} } })
+  ).rejects.toThrow("Sandbox endpoints only capture");
+});
+
+it("a missing API key names the ways to get one", () => {
+  expect(() => Reflect.construct(WebhooksCC, [])).toThrow(/WHK_API_KEY.*WebhooksCC\.sandbox\(\)/);
 });
 
 describe("sandbox in the credential file", () => {

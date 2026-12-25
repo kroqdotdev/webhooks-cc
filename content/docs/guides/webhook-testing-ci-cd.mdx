@@ -390,7 +390,7 @@ Ten minutes is long enough for a slow CI run and short enough that leaked endpoi
 
 **"API key not found"**
 
-Set `WHK_API_KEY` as a CI secret (GitHub: repository settings > Secrets and Variables > Actions; GitLab: Settings > CI/CD > Variables). Never commit API keys to source code. The SDK throws an `UnauthorizedError` if the key is missing or invalid.
+Set `WHK_API_KEY` as a CI secret (GitHub: repository settings > Secrets and Variables > Actions; GitLab: Settings > CI/CD > Variables). Never commit API keys to source code. A missing key makes the `WebhooksCC` constructor throw a plain `Error` that says so; an invalid one throws `UnauthorizedError` on the first call.
 
 **"Connection refused to localhost"**
 

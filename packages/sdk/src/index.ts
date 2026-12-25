@@ -241,6 +241,7 @@ export type {
   HeadersInput,
   StandardWebhookSignatureOptions,
   TwilioSignatureOptions,
+  SignatureAgeOptions,
   VerifyForwardedEmailOptions,
 } from "./verify";
 export type { SSEFrame, ParseSSEOptions } from "./sse";

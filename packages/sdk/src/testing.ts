@@ -1,7 +1,7 @@
 import type { WebhooksCC } from "./client";
 import { diffRequests, type DiffResult } from "./diff";
 import { waitTimeoutMessage } from "./client";
-import { NotFoundError, RateLimitError, TimeoutError } from "./errors";
+import { RateLimitError, TimeoutError } from "./errors";
 import type {
   CreateEndpointOptions,
   EmailCriteria,
@@ -14,7 +14,11 @@ import { parseDuration } from "./utils";
 const MIN_CAPTURE_POLL_INTERVAL = 10;
 const DEFAULT_CAPTURE_LIMIT = 100;
 
-type TestingClient = Pick<WebhooksCC, "endpoints" | "requests">;
+/** What the helpers use of a client, so that they take a sandbox too. */
+type TestingClient = {
+  endpoints: Pick<WebhooksCC["endpoints"], "create" | "delete">;
+  requests: { list(slug: string, options: { limit: number }): Promise<Request[]> };
+};
 
 export interface AssertRequestExpectation {
   method?: string;
@@ -94,7 +98,8 @@ async function cleanupEndpoint(client: TestingClient, slug: string): Promise<voi
   try {
     await client.endpoints.delete(slug);
   } catch (error) {
-    if (!(error instanceof NotFoundError)) {
+    // By status: a sandbox answers with an error class of its own.
+    if ((error as { statusCode?: number } | null)?.statusCode !== 404) {
       throw error;
     }
   }
@@ -113,7 +118,7 @@ function sleep(ms: number): Promise<void> {
  * `beforeAll`, and tell tests apart by what they send or by `since`).
  */
 export async function createTestEndpoint(
-  client: Pick<WebhooksCC, "endpoints">,
+  client: Pick<TestingClient, "endpoints">,
   options: WithEndpointOptions = {}
 ): Promise<Endpoint> {
   const { rateLimitWait = 60_000, ...createOptions } = options;
@@ -193,7 +198,15 @@ export async function captureDuring(
   action: (endpoint: Endpoint) => Promise<unknown>,
   options: CaptureDuringOptions = {}
 ): Promise<Request[]> {
-  const { timeout = 30000, pollInterval = 200, count = 1, match, ...createOptions } = options;
+  // The sandbox, which has no emails, allows 120 reads a minute.
+  const defaultPoll = "emails" in client ? 200 : 500;
+  const {
+    timeout = 30000,
+    pollInterval = defaultPoll,
+    count = 1,
+    match,
+    ...createOptions
+  } = options;
 
   const timeoutMs = parseDuration(timeout);
   const pollIntervalMs = Math.max(MIN_CAPTURE_POLL_INTERVAL, parseDuration(pollInterval));
@@ -209,7 +222,16 @@ export async function captureDuring(
       let seen = 0;
       let matchedCount = 0;
       while (Date.now() - startedAt < timeoutMs) {
-        const requests = await client.requests.list(endpoint.slug, { limit: requestLimit });
+        let requests: Request[];
+        try {
+          requests = await client.requests.list(endpoint.slug, { limit: requestLimit });
+        } catch (error) {
+          // Captures side by side can still reach it: poll on while there is time.
+          const limited = (error as { statusCode?: number }).statusCode === 429;
+          if (!limited || Date.now() - startedAt + pollIntervalMs >= timeoutMs) throw error;
+          await sleep(pollIntervalMs);
+          continue;
+        }
         const matched = (match ? requests.filter(match) : requests)
           .slice()
           .sort((left, right) => left.receivedAt - right.receivedAt);

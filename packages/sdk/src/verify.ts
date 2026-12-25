@@ -474,24 +474,56 @@ function toTwilioParams(body: string | Record<string, string> | undefined): [str
   return Object.entries(body).map(([key, value]) => [key, String(value)]);
 }
 
+/** How old a signature may be, for the providers that sign when they sent it. */
+export interface SignatureAgeOptions {
+  /**
+   * How far the signed timestamp may be from now, in seconds. Unset, a signature
+   * never expires, so a captured request still verifies later. Set it (Stripe's
+   * own libraries use 300) where a repeated request would do harm.
+   */
+  toleranceSeconds?: number;
+  /** The current time in ms, for tests (default: Date.now()) */
+  now?: number;
+}
+
+/** `t=<timestamp>,v1=<hex HMAC-SHA256 of "t.body">`; `unitMs` is what one unit of `t` is. */
+async function verifyTimestampedHex(
+  body: string | undefined,
+  signatureHeader: string | null | undefined,
+  secret: string,
+  { toleranceSeconds, now = Date.now() }: SignatureAgeOptions,
+  unitMs = 1000
+): Promise<boolean> {
+  const parsed = parseStripeHeader(signatureHeader);
+  if (!parsed) {
+    return false;
+  }
+  // The age of the timestamp that is signed below: a header may list others.
+  if (toleranceSeconds !== undefined) {
+    const ageMs = Math.abs(now - Number(parsed.timestamp) * unitMs);
+    // Written so that a timestamp or tolerance that is not a number refuses.
+    if (!(ageMs <= toleranceSeconds * 1000)) return false;
+  }
+  const expected = toHex(
+    await hmacSign("SHA-256", secret, `${parsed.timestamp}.${normalizeBody(body)}`)
+  ).toLowerCase();
+  return parsed.signatures.some((signature) => timingSafeEqual(signature, expected));
+}
+
+/** The providers `toleranceSeconds` works for. Refused for others, never ignored. */
+const TOLERANCE_PROVIDERS: readonly string[] = ["stripe", "calendly", "mux", "workos"];
+
 /**
  * Verify a Stripe webhook signature header against the raw request body.
  */
 export async function verifyStripeSignature(
   body: string | undefined,
   signatureHeader: string | null | undefined,
-  secret: string
+  secret: string,
+  options: SignatureAgeOptions = {}
 ): Promise<boolean> {
   requireSecret(secret, "verifyStripeSignature");
-  const parsed = parseStripeHeader(signatureHeader);
-  if (!parsed) {
-    return false;
-  }
-
-  const expected = toHex(
-    await hmacSign("SHA-256", secret, `${parsed.timestamp}.${normalizeBody(body)}`)
-  ).toLowerCase();
-  return parsed.signatures.some((signature) => timingSafeEqual(signature, expected));
+  return verifyTimestampedHex(body, signatureHeader, secret, options);
 }
 
 /**
@@ -1062,17 +1094,11 @@ export async function verifyMailgunSignature(
 export async function verifyCalendlySignature(
   body: string | undefined,
   signatureHeader: string | null | undefined,
-  secret: string
+  secret: string,
+  options: SignatureAgeOptions = {}
 ): Promise<boolean> {
   requireSecret(secret, "verifyCalendlySignature");
-  const parsed = parseStripeHeader(signatureHeader);
-  if (!parsed) {
-    return false;
-  }
-  const expected = toHex(
-    await hmacSign("SHA-256", secret, `${parsed.timestamp}.${normalizeBody(body)}`)
-  ).toLowerCase();
-  return parsed.signatures.some((signature) => timingSafeEqual(signature, expected));
+  return verifyTimestampedHex(body, signatureHeader, secret, options);
 }
 
 /**
@@ -1084,40 +1110,27 @@ export async function verifyCalendlySignature(
 export async function verifyMuxSignature(
   body: string | undefined,
   signatureHeader: string | null | undefined,
-  secret: string
+  secret: string,
+  options: SignatureAgeOptions = {}
 ): Promise<boolean> {
   requireSecret(secret, "verifyMuxSignature");
-  const parsed = parseStripeHeader(signatureHeader);
-  if (!parsed) {
-    return false;
-  }
-  const expected = toHex(
-    await hmacSign("SHA-256", secret, `${parsed.timestamp}.${normalizeBody(body)}`)
-  ).toLowerCase();
-  return parsed.signatures.some((signature) => timingSafeEqual(signature, expected));
+  return verifyTimestampedHex(body, signatureHeader, secret, options);
 }
 
 /**
  * Verify a WorkOS webhook signature. The `workos-signature` header is
  * `t=<milliseconds>, v1=<hex>`, where the signature is the hex HMAC-SHA256 of
  * `${t}.${body}` keyed with the signing secret string as-is. Like the other
- * `t=,v1=` providers this does not enforce a timestamp tolerance, so captured
- * requests can be verified after the fact.
+ * `t=,v1=` providers it has no age limit unless `toleranceSeconds` is given.
  */
 export async function verifyWorkOSSignature(
   body: string | undefined,
   signatureHeader: string | null | undefined,
-  secret: string
+  secret: string,
+  options: SignatureAgeOptions = {}
 ): Promise<boolean> {
   requireSecret(secret, "verifyWorkOSSignature");
-  const parsed = parseStripeHeader(signatureHeader);
-  if (!parsed) {
-    return false;
-  }
-  const expected = toHex(
-    await hmacSign("SHA-256", secret, `${parsed.timestamp}.${normalizeBody(body)}`)
-  ).toLowerCase();
-  return parsed.signatures.some((signature) => timingSafeEqual(signature, expected));
+  return verifyTimestampedHex(body, signatureHeader, secret, options, 1);
 }
 
 /**
@@ -2051,13 +2064,23 @@ export async function verifySignature(
       `Unknown provider "${String(options.provider)}". Supported providers: ${VERIFY_PROVIDERS.join(", ")}`
     );
   }
+  if (
+    "toleranceSeconds" in options &&
+    options.toleranceSeconds !== undefined &&
+    !TOLERANCE_PROVIDERS.includes(options.provider)
+  ) {
+    throw new Error(
+      `verifySignature: toleranceSeconds works for ${TOLERANCE_PROVIDERS.join(", ")}, not "${options.provider}"`
+    );
+  }
   let valid = false;
 
   if (options.provider === "stripe") {
     valid = await verifyStripeSignature(
       request.body,
       getHeader(request.headers, "stripe-signature"),
-      options.secret
+      options.secret,
+      options
     );
   }
 
@@ -2297,7 +2320,8 @@ export async function verifySignature(
     valid = await verifyCalendlySignature(
       request.body,
       getHeader(request.headers, "calendly-webhook-signature"),
-      options.secret
+      options.secret,
+      options
     );
   }
 
@@ -2305,7 +2329,8 @@ export async function verifySignature(
     valid = await verifyMuxSignature(
       request.body,
       getHeader(request.headers, "mux-signature"),
-      options.secret
+      options.secret,
+      options
     );
   }
 
@@ -2364,7 +2389,8 @@ export async function verifySignature(
     valid = await verifyWorkOSSignature(
       request.body,
       getHeader(request.headers, "workos-signature"),
-      options.secret
+      options.secret,
+      options
     );
   }
 

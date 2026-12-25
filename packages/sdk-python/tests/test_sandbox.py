@@ -24,6 +24,8 @@ from webhooks_cc import (
     WebhooksCC,
     WebhooksCCError,
     agent,
+    capture_during,
+    temporary_endpoint,
 )
 from webhooks_cc.credentials import AgentSlot, format_timestamp
 
@@ -387,6 +389,33 @@ def test_wait_for_polls_the_sandbox_list(agent_file: Path) -> None:
     request = sandbox.requests.wait_for("sbx1", timeout="5s", poll_interval=10)
     assert request.id == "r1" and request.json() == {"type": "ping"}
     assert all(r.url.params["limit"] == "100" for r in server.requests)
+
+
+def test_capture_during_works_in_the_sandbox(agent_file: Path) -> None:
+    server = Server(
+        {
+            "POST /api/agent/sandbox/endpoints": [
+                httpx.Response(201, json={"id": "e1", "slug": "sbx1"})
+            ],
+            "GET /api/agent/sandbox/endpoints/sbx1/requests": [
+                httpx.Response(429, json={"error": "rate_limited"}),
+                httpx.Response(200, json=[captured("r1")]),
+            ],
+            "DELETE /api/agent/sandbox/endpoints/sbx1": [
+                httpx.Response(404, json={"error": "not_found"})
+            ],
+        }
+    )
+    sandbox = cached_sandbox(agent_file, server)
+    [request] = capture_during(sandbox, lambda endpoint: None, name="ignored", timeout="5s")
+    assert request.id == "r1"
+    assert server.requests[-1].method == "DELETE"
+    # What a sandbox endpoint cannot do is refused, not dropped.
+    with (
+        pytest.raises(TypeError, match="mock_response"),
+        temporary_endpoint(sandbox, mock_response={"status": 500}),
+    ):
+        pass
 
 
 def test_wait_for_all_refuses_more_than_one_endpoint_holds(agent_file: Path) -> None:

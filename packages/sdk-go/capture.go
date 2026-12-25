@@ -15,6 +15,17 @@ const (
 	minCapturePollDelay = 10 * time.Millisecond
 )
 
+// deleteTemporary deletes a temporary endpoint, also when ctx is over. One
+// that is already gone is no error.
+func deleteTemporary(ctx context.Context, slug string, remove func(context.Context, string) error) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
+	defer cancel()
+	if err := remove(ctx, slug); err != nil && !errors.Is(err, ErrNotFound) {
+		return err
+	}
+	return nil
+}
+
 // WithTemporaryEndpoint creates an endpoint, calls fn with it, and deletes it
 // when fn returns, however fn ends. In tests, whktest.Endpoint does the same
 // with t.Cleanup. When creating endpoints is rate limited it waits as the
@@ -25,9 +36,7 @@ func (c *Client) WithTemporaryEndpoint(ctx context.Context, opts CreateEndpointO
 		return err
 	}
 	defer func() {
-		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
-		defer cancel()
-		if deleteErr := c.Endpoints.Delete(cleanupCtx, endpoint.Slug); deleteErr != nil && !errors.Is(deleteErr, ErrNotFound) && err == nil {
+		if deleteErr := deleteTemporary(ctx, endpoint.Slug, c.Endpoints.Delete); err == nil {
 			err = deleteErr
 		}
 	}()
@@ -91,6 +100,27 @@ func (c *Client) CaptureDuring(ctx context.Context, action func(*Endpoint) error
 		return &TimeoutError{After: timeout, message: what.timeoutMessage(timeout, wanted, matchedCount, seen)}
 	})
 	return captured, err
+}
+
+// CaptureDuring is Client.CaptureDuring in the sandbox. Sandbox endpoints have
+// no name, so opts.Name has no effect, and capture at most 25 requests.
+// PollInterval defaults to 500 milliseconds, since the sandbox limits reads.
+func (s *Sandbox) CaptureDuring(ctx context.Context, action func(*Endpoint) error, opts CaptureOptions) (captured []Request, err error) {
+	endpoint, err := s.Endpoints.Create(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if deleteErr := deleteTemporary(ctx, endpoint.Slug, s.Endpoints.Delete); err == nil {
+			err = deleteErr
+		}
+	}()
+	if err := action(&endpoint.Endpoint); err != nil {
+		return nil, err
+	}
+	return s.Requests.WaitForAll(ctx, endpoint.Slug, opts.Count, WaitOptions{
+		Timeout: opts.Timeout, PollInterval: opts.PollInterval, Match: opts.Match, Since: endpoint.CreatedAt,
+	})
 }
 
 // CaptureEmailOptions control CaptureEmailDuring. All are optional.

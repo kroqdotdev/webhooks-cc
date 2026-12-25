@@ -25,7 +25,7 @@ crypto = ["cryptography>=42"]
 
 [project.urls]
 Homepage = "https://webhooks.cc"
-Documentation = "https://github.com/kroqdotdev/webhooks-cc/tree/main/packages/sdk-python#readme"
+Documentation = "https://webhooks.cc/docs/sdk/python"
 Repository = "https://github.com/kroqdotdev/webhooks-cc"
 
 [project.entry-points.pytest11]

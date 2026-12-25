@@ -36,12 +36,28 @@ from .errors import RateLimitError
 from .models import Endpoint
 from .testing import temporary_endpoint
 
+#: Set (to anything), a missing API key fails the tests that need it instead of
+#: skipping them, so a CI run without the secret cannot pass. The Go SDK reads it too.
+REQUIRE_API_KEY_ENV = "WHK_REQUIRE_API_KEY"
+
 
 @pytest.fixture(scope="session")
 def webhooks_cc() -> Iterator[WebhooksCC]:
     """A webhooks.cc client configured from the environment."""
-    if not os.environ.get(API_KEY_ENV):
-        pytest.skip(f"{API_KEY_ENV} is not set")
+    if not os.environ.get(API_KEY_ENV, "").strip():
+        create = (
+            "create a key at https://webhooks.cc/account/api-keys "
+            "and set it (in CI, from a secret)."
+        )
+        if os.environ.get(REQUIRE_API_KEY_ENV):
+            pytest.fail(
+                f"{API_KEY_ENV} is not set, and {REQUIRE_API_KEY_ENV} requires it: {create}",
+                pytrace=False,
+            )
+        pytest.skip(
+            f"{API_KEY_ENV} is not set: {create} "
+            f"Set {REQUIRE_API_KEY_ENV}=1 to fail instead of skipping."
+        )
     with WebhooksCC() as client:
         yield client
 

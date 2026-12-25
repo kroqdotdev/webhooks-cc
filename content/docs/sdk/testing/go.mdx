@@ -19,7 +19,7 @@ This guide tests a Go service from both sides: the webhooks it sends out and the
 go get webhooks.cc/go
 ```
 
-The package is named `webhookscc`; its test helpers are in `webhooks.cc/go/whktest`. Create an API key on your [API keys page](/account/api-keys) and set it as `WHK_API_KEY`. `whktest.Client` skips the test when the variable is not set, so `go test ./...` still passes on a machine without a key.
+The package is named `webhookscc`; its test helpers are in `webhooks.cc/go/whktest`. Create an API key on your [API keys page](/account/api-keys) and set it as `WHK_API_KEY`. `whktest.Client` skips the test when the variable is not set, so `go test ./...` still passes on a machine without a key, or fails it when `WHK_REQUIRE_API_KEY=1` is set.
 
 ## Test the webhooks your service sends
 
@@ -257,7 +257,7 @@ The codes and links are found on the server, the same ones the dashboard shows; 
 
 ## Run the suite in CI
 
-Add the API key as a repository secret. A GitHub Actions job:
+Add the API key as a repository secret, and set `WHK_REQUIRE_API_KEY` so a run without the secret fails rather than passing with nothing tested. This needs SDK 0.14 or later; an older SDK ignores it and still skips. A GitHub Actions job:
 
 ```yaml
 # .github/workflows/test.yml
@@ -266,6 +266,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       WHK_API_KEY: ${{ secrets.WHK_API_KEY }}
+      WHK_REQUIRE_API_KEY: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -274,7 +275,7 @@ jobs:
       - run: go test -race ./...
 ```
 
-Pull requests from forks get no secrets, so their webhooks.cc tests are skipped while the handler tests still run. To keep the networked tests out of a quick local run, guard them with `if testing.Short() { t.Skip() }` and run `go test -short ./...`.
+Pull requests from forks get no secrets, so with `WHK_REQUIRE_API_KEY` their webhooks.cc tests fail; leave it out of jobs that run for forks to skip those tests there while the handler tests still run. To keep the networked tests out of a quick local run, guard them with `if testing.Short() { t.Skip() }` and run `go test -short ./...`.
 
 An account may create 30 endpoints in 10 minutes. When a suite uses them up, `whktest.Endpoint` waits as the API's Retry-After asks, for up to a minute, then fails the test with one line saying so. A suite with more tests than that can make one endpoint in `TestMain` with `client.WithTemporaryEndpoint` and share it, each test waiting only for what it sent (a `Match`, or a `Since` taken before it acts).
 

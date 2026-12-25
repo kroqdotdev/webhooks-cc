@@ -27,8 +27,9 @@ type verifyVector struct {
 	Headers     map[string]string `json:"headers"`
 	Certificate string            `json:"certificate"`
 	// HubSpotLegacy: which older HubSpot signature to accept when no v3 is sent.
-	HubSpotLegacy string `json:"hubspotLegacy"`
-	Expected      bool   `json:"expected"`
+	HubSpotLegacy    string `json:"hubspotLegacy"`
+	ToleranceSeconds int    `json:"toleranceSeconds"`
+	Expected         bool   `json:"expected"`
 	// InvalidSecret: the secret itself is refused, whatever the request carries.
 	InvalidSecret bool `json:"invalidSecret"`
 }
@@ -94,6 +95,7 @@ func (v verifyVector) options(t *testing.T) Options {
 		Now:       time.UnixMilli(int64(v.Now)),
 		// Set only by HubSpot vectors.
 		HubSpotLegacy: v.HubSpotLegacy,
+		Tolerance:     time.Duration(v.ToleranceSeconds) * time.Second,
 	}
 	certificate := v.Certificate
 	opts.FetchCertificate = func(context.Context, string) (string, error) {

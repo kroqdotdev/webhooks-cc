@@ -291,17 +291,44 @@ def _twilio_params(body: BodyInput | Mapping[str, Any]) -> list[tuple[str, str]]
 # --- per-provider checks ---------------------------------------------------------------
 
 
-def verify_stripe_signature(body: BodyInput, signature_header: str | None, secret: str) -> bool:
-    """Stripe: ``stripe-signature`` is ``t=<timestamp>,v1=<hex HMAC-SHA256 of "t.body">``."""
+def verify_stripe_signature(
+    body: BodyInput,
+    signature_header: str | None,
+    secret: str,
+    *,
+    tolerance_seconds: float | None = None,
+    now: float | None = None,
+) -> bool:
+    """Stripe: ``stripe-signature`` is ``t=<timestamp>,v1=<hex HMAC-SHA256 of "t.body">``.
+
+    Without ``tolerance_seconds`` a signature never expires, so a captured
+    request still verifies later. Set it (Stripe's own libraries use 300) in a
+    handler where a repeated request would do harm: a timestamp further than
+    that from ``now`` (milliseconds, default the clock) is then refused.
+    """
     _require_secret(secret, "verify_stripe_signature")
-    return _verify_timestamped_hex(body, signature_header, secret)
+    return _verify_timestamped_hex(body, signature_header, secret, tolerance_seconds, now)
 
 
-def _verify_timestamped_hex(body: BodyInput, signature_header: str | None, secret: str) -> bool:
+def _verify_timestamped_hex(
+    body: BodyInput,
+    signature_header: str | None,
+    secret: str,
+    tolerance_seconds: float | None,
+    now: float | None,
+    unit_ms: int = 1000,
+) -> bool:
+    """``unit_ms`` is what one unit of the header's ``t`` is."""
     parsed = _parse_stripe_header(signature_header)
     if not parsed:
         return False
     timestamp, signatures = parsed
+    # The age of the timestamp that is signed below: a header may list others.
+    if tolerance_seconds is not None:
+        clock = time.time() * 1000 if now is None else now
+        # Written so that a timestamp or tolerance that is not a number refuses.
+        if not abs(clock - js_to_number(timestamp) * unit_ms) <= tolerance_seconds * 1000:
+            return False
     expected = _hmac_hex("sha256", secret, timestamp.encode() + b"." + _body_bytes(body))
     return any(_safe_equal(signature, expected) for signature in signatures)
 
@@ -695,22 +722,45 @@ def verify_mailgun_signature(body: BodyInput, secret: str) -> bool:
     )
 
 
-def verify_calendly_signature(body: BodyInput, signature_header: str | None, secret: str) -> bool:
+def verify_calendly_signature(
+    body: BodyInput,
+    signature_header: str | None,
+    secret: str,
+    *,
+    tolerance_seconds: float | None = None,
+    now: float | None = None,
+) -> bool:
     """Calendly: ``calendly-webhook-signature`` in the Stripe format."""
     _require_secret(secret, "verify_calendly_signature")
-    return _verify_timestamped_hex(body, signature_header, secret)
+    return _verify_timestamped_hex(body, signature_header, secret, tolerance_seconds, now)
 
 
-def verify_mux_signature(body: BodyInput, signature_header: str | None, secret: str) -> bool:
+def verify_mux_signature(
+    body: BodyInput,
+    signature_header: str | None,
+    secret: str,
+    *,
+    tolerance_seconds: float | None = None,
+    now: float | None = None,
+) -> bool:
     """Mux: ``mux-signature`` in the Stripe format."""
     _require_secret(secret, "verify_mux_signature")
-    return _verify_timestamped_hex(body, signature_header, secret)
+    return _verify_timestamped_hex(body, signature_header, secret, tolerance_seconds, now)
 
 
-def verify_workos_signature(body: BodyInput, signature_header: str | None, secret: str) -> bool:
+def verify_workos_signature(
+    body: BodyInput,
+    signature_header: str | None,
+    secret: str,
+    *,
+    tolerance_seconds: float | None = None,
+    now: float | None = None,
+) -> bool:
     """WorkOS: ``workos-signature`` is ``t=<ms>, v1=<hex>``, keyed with the secret as it is."""
     _require_secret(secret, "verify_workos_signature")
-    return _verify_timestamped_hex(body, signature_header, secret)
+    return _verify_timestamped_hex(
+        body, signature_header, secret, tolerance_seconds, now, unit_ms=1
+    )
 
 
 def verify_sentry_signature(body: BodyInput, signature_header: str | None, secret: str) -> bool:
@@ -1535,6 +1585,9 @@ def verify_relayed_request(
 
 # --- dispatch ---------------------------------------------------------------------------
 
+#: The providers ``tolerance_seconds`` works for. Refused for others, never ignored.
+_TOLERANCE_PROVIDERS = ("stripe", "calendly", "mux", "workos")
+
 
 def verify_signature(
     provider: str,
@@ -1549,6 +1602,7 @@ def verify_signature(
     fetch_certificate: CertificateFetcher | None = None,
     endpoint_id: str | None = None,
     hubspot_legacy: Literal["v1", "v2", "any"] | None = None,
+    tolerance_seconds: float | None = None,
 ) -> bool:
     """Check a request's signature with the provider's scheme.
 
@@ -1556,7 +1610,9 @@ def verify_signature(
     ``public_key`` the application's hex Ed25519 key for Discord. Twilio,
     Square and HubSpot sign the URL, so they need ``url`` (HubSpot v1 does
     not); HubSpot also signs ``method`` (default POST), and its v3 is the only
-    signature that expires (five minutes from ``now``, in milliseconds).
+    signature that expires by itself (five minutes from ``now``, in
+    milliseconds). ``tolerance_seconds`` makes Stripe's, Calendly's, Mux's and
+    WorkOS's expire too, as :func:`verify_stripe_signature` describes.
     ``fetch_certificate`` supplies PayPal's certificate instead of downloading it.
 
     Read from the request beside the signature: Twilio's
@@ -1583,8 +1639,19 @@ def verify_signature(
     def need_secret() -> str:
         return secret  # type: ignore[return-value]  # each verifier checks it
 
+    if tolerance_seconds is not None and provider not in _TOLERANCE_PROVIDERS:
+        raise ValueError(
+            f"verify_signature: tolerance_seconds works for {', '.join(_TOLERANCE_PROVIDERS)}, "
+            f'not "{provider}"'
+        )
     if provider == "stripe":
-        return verify_stripe_signature(body, header("stripe-signature"), need_secret())
+        return verify_stripe_signature(
+            body,
+            header("stripe-signature"),
+            need_secret(),
+            tolerance_seconds=tolerance_seconds,
+            now=now,
+        )
     if provider == "github":
         return verify_github_signature(body, header("x-hub-signature-256"), need_secret())
     if provider == "shopify":
@@ -1685,9 +1752,21 @@ def verify_signature(
     if provider == "mailgun":
         return verify_mailgun_signature(body, need_secret())
     if provider == "calendly":
-        return verify_calendly_signature(body, header("calendly-webhook-signature"), need_secret())
+        return verify_calendly_signature(
+            body,
+            header("calendly-webhook-signature"),
+            need_secret(),
+            tolerance_seconds=tolerance_seconds,
+            now=now,
+        )
     if provider == "mux":
-        return verify_mux_signature(body, header("mux-signature"), need_secret())
+        return verify_mux_signature(
+            body,
+            header("mux-signature"),
+            need_secret(),
+            tolerance_seconds=tolerance_seconds,
+            now=now,
+        )
     if provider == "sentry":
         return verify_sentry_signature(body, header("sentry-hook-signature"), need_secret())
     if provider == "bitbucket":
@@ -1710,5 +1789,11 @@ def verify_signature(
     if provider == "resend":
         return verify_resend_signature(body, headers, need_secret(), endpoint_id=endpoint_id)
     if provider == "workos":
-        return verify_workos_signature(body, header("workos-signature"), need_secret())
+        return verify_workos_signature(
+            body,
+            header("workos-signature"),
+            need_secret(),
+            tolerance_seconds=tolerance_seconds,
+            now=now,
+        )
     raise ValueError(f'Unknown provider "{provider}"')

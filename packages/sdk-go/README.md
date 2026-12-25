@@ -8,7 +8,32 @@ Capture webhooks and email in your Go tests, wait for them, send signed webhooks
 go get webhooks.cc/go
 ```
 
-Go 1.25 or later. Create an API key at [webhooks.cc/account/api-keys](https://webhooks.cc/account/api-keys) and set `WHK_API_KEY`, or, as an AI agent without an account, start in [the agent sandbox](#no-account-the-agent-sandbox).
+Go 1.25 or later.
+
+## Without an account
+
+Signing and checking need no API key: `webhookscc.BuildRequest` builds a provider's test event, signed with your secret, to send to your own handler, and the [`verify` package](#verify-signatures) checks signatures.
+
+```go
+built, err := webhookscc.BuildRequest("http://localhost:8080/webhooks/stripe", webhookscc.SendOptions{
+	Provider: "stripe",
+	Secret:   "whsec_test_secret",
+	Template: "checkout.session.completed",
+})
+req, err := http.NewRequest(built.Method, built.URL, bytes.NewReader(built.Body))
+for name, value := range built.Headers {
+	req.Header.Set(name, value)
+}
+response, err := http.DefaultClient.Do(req)
+```
+
+To capture webhooks without an account, use [the sandbox](#no-account-the-agent-sandbox): 3 endpoints, 25 requests each and 100 in all, for 24 hours, and 5 new sandboxes an hour per IP address. `sandbox.CaptureDuring(ctx, ...)` works as the client's does, and the matchers work on what it captures. Shared CI runners share addresses, so give CI an API key.
+
+Coding agents can install the webhooks.cc skill with `npx skills add kroqdotdev/webhooks-cc`.
+
+## API key
+
+Create an API key at [webhooks.cc/account/api-keys](https://webhooks.cc/account/api-keys) and set `WHK_API_KEY`.
 
 ## Wait for a webhook
 
@@ -22,7 +47,7 @@ import (
 )
 
 func TestCheckoutSendsAWebhook(t *testing.T) {
-	client := whktest.Client(t)             // skipped when WHK_API_KEY is not set
+	client := whktest.Client(t)             // skipped when WHK_API_KEY is not set, failed when WHK_REQUIRE_API_KEY is
 	endpoint := whktest.Endpoint(t, client) // deleted when the test ends
 
 	triggerCheckout(endpoint.URL)
@@ -212,7 +237,7 @@ event, err := verify.ForwardedEmail(body, r.Header, forwardingSecret)
 paid, err := verify.ForwardedJSON(body, r.Header, destinationSecret) // a destination's own JSON
 ```
 
-The `verify` package needs no client or API key, so it fits production handlers too.
+The `verify` package needs no client or API key, so it fits production handlers too. Stripe, Calendly, Mux and WorkOS signatures never expire unless you set `Options.Tolerance`, so a captured request still verifies later; set it in a production handler (Stripe's own libraries use `5 * time.Minute`). Any other provider returns an error for it.
 
 `Signature` reads whatever else a provider sends beside its signature: Twilio's `X-Twilio-Webhooks-Signature-Settings` (HMAC-SHA1 or HMAC-SHA256) and `bodySHA256` for JSON posts, every `X-DocuSign-Signature-N`, Adyen's `hmacsignature` for webhooks without `notificationItems`, HubSpot's v1 and v2 `X-HubSpot-Signature` when there is no v3 one and `Options.HubSpotLegacy` names that version (`"v2"` for workflow actions and CRM cards, `"v1"`, or `"any"`; off by default: without a timestamp, a request that carried both could be replayed with v3 removed, and v1 covers the body alone), and Mailgun's `parent-signature` and Routes form posts sent as `application/x-www-form-urlencoded` (messages without attachments; multipart Routes posts and JSON forwards to a URL ending in `json` are not checked). A GitLab `whsec_` signing token is checked as Standard Webhooks, and a Standard Webhooks `whpk_` public key checks the asymmetric `v2a` and `v1a` signatures (give the endpoint ID as `whpk_<key>:<endpoint id>` or `Options.EndpointID`).
 

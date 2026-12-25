@@ -2,6 +2,8 @@
 
 TypeScript SDK for [webhooks.cc](https://webhooks.cc). Create webhook endpoints, capture and search requests, wait for emails and read their codes and links, forward requests and emails to your server or Slack, send signed test webhooks, verify provider signatures, and build webhook tests with less boilerplate.
 
+It also tests signup, magic link and one-time code emails in Playwright and other end-to-end tests (with an account): see [Emails](#emails) and the [Playwright guide](https://webhooks.cc/docs/guides/test-signup-emails-playwright).
+
 ## Install
 
 ```bash
@@ -15,9 +17,29 @@ import { captureDuring, captureEmailDuring, assertRequest } from "@webhooks-cc/s
 import { extractCode, type EmailReceivedEvent } from "@webhooks-cc/sdk/email";
 ```
 
+## Without an account
+
+Signing and checking need no API key: `buildTemplateSendOptions()` builds a provider's test event, signed with your secret, to send to your own handler; `verifySignature()` and the `verify*Signature()` helpers check signatures ([how old they may be](#signature-verification)); the matchers test any request; and `extractCode()` and `extractLink()` read an email you already have.
+
+```typescript
+import { buildTemplateSendOptions } from "@webhooks-cc/sdk";
+
+const url = "http://localhost:3000/webhooks/stripe";
+const { method, headers, body } = await buildTemplateSendOptions(url, {
+  provider: "stripe",
+  template: "checkout.session.completed",
+  secret: "whsec_test_secret",
+});
+await fetch(url, { method, headers, body: body as string });
+```
+
+To capture webhooks without an account, use [the sandbox](#without-an-api-key-ai-agents): 3 endpoints, 25 requests each and 100 in all, for 24 hours, and 5 new sandboxes an hour per IP address. `captureDuring(sandbox, ...)` and `withEndpoint(sandbox, ...)` take one; it only captures, so mock responses, rules and email need an account. Shared CI runners share addresses, so give CI an API key.
+
+Coding agents can install the webhooks.cc skill with `npx skills add kroqdotdev/webhooks-cc`.
+
 ## API key setup
 
-The SDK needs an API key in `whcc_...` format, unless an AI agent uses the [sandbox or a saved connection](#without-an-api-key-ai-agents). You can pass the key directly, but most projects load it from `WHK_API_KEY` so the same code works locally and in CI.
+The client needs an API key in `whcc_...` format, unless it is a [sandbox or uses a saved connection](#without-an-api-key-ai-agents). You can pass the key directly, but most projects load it from `WHK_API_KEY` so the same code works locally and in CI.
 
 For local development, set the env var in your shell or `.env.local`:
 
@@ -647,8 +669,13 @@ const hubspot = await verifySignature(request, {
 });
 ```
 
-HubSpot v3 is the one signature that expires (after five minutes); the older v1 and v2 signatures
-have no timestamp, so they can be replayed. Pass `now` (milliseconds)
+HubSpot v3 is the one signature that expires by itself (after five minutes); the older v1 and v2
+signatures have no timestamp, so they can be replayed. Stripe, Calendly, Mux and WorkOS sign a
+timestamp too, but their signatures never expire unless you pass `toleranceSeconds`, so a captured
+request still verifies later. Set it in a production handler (Stripe's own libraries use 300):
+`verifySignature(request, { provider: "stripe", secret, toleranceSeconds: 300 })`, or
+`{ toleranceSeconds: 300 }` as the last argument of `verifyStripeSignature()` and the Calendly, Mux
+and WorkOS helpers. Any other provider throws on it. Pass `now` (milliseconds)
 to check a stored request or a test vector against a fixed clock:
 `verifySignature(request, { provider: "hubspot", secret, url, method: "POST", now: receivedAt })`.
 An unknown provider throws an error naming the supported ones rather than answering invalid.

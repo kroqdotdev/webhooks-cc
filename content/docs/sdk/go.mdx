@@ -33,7 +33,7 @@ import (
 )
 
 func TestCheckoutSendsAWebhook(t *testing.T) {
-	client := whktest.Client(t)             // skipped when WHK_API_KEY is not set
+	client := whktest.Client(t)             // skipped when WHK_API_KEY is not set, failed when WHK_REQUIRE_API_KEY is
 	endpoint := whktest.Endpoint(t, client) // deleted when the test ends
 
 	triggerCheckout(endpoint.URL)
@@ -248,7 +248,7 @@ func stripeWebhook(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
-	valid, err := verify.Signature("stripe", body, r.Header, verify.Options{Secret: secret})
+	valid, err := verify.Signature("stripe", body, r.Header, verify.Options{Secret: secret, Tolerance: 5 * time.Minute})
 	if err != nil || !valid {
 		http.Error(w, "invalid signature", http.StatusUnauthorized)
 		return
@@ -257,7 +257,7 @@ func stripeWebhook(w http.ResponseWriter, r *http.Request) {
 }
 ```
 
-Headers can be an `http.Header`, a captured request's `Headers`, or a `verify.Map`. Twilio, Square and HubSpot also need `URL`; HubSpot also needs `Method`. Discord takes `PublicKey`. An invalid signature is `false` with no error; the error is for a call that cannot be checked, such as a missing secret or an unknown provider. See [Signature Verification](/docs/sdk/signatures) for each provider's scheme.
+Headers can be an `http.Header`, a captured request's `Headers`, or a `verify.Map`. Twilio, Square and HubSpot also need `URL`; HubSpot also needs `Method`. Discord takes `PublicKey`. Stripe, Calendly, Mux and WorkOS signatures never expire unless you set `Tolerance`, so a captured request still verifies later; set it in a handler, as above (Stripe's own libraries use five minutes). An invalid signature is `false` with no error; the error is for a call that cannot be checked, such as a missing secret or an unknown provider. See [Signature Verification](/docs/sdk/signatures) for each provider's scheme.
 
 For Twilio JSON webhooks, pass the raw request body. From 0.13.0, you can set `Options.HubSpotLegacy` to accept HubSpot requests that have no v3 signature. From the same version, a GitLab secret that starts with `whsec_` is read as a signing token, and a Standard Webhooks `whpk_` public key can be the secret.
 

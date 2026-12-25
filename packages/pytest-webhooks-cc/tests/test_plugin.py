@@ -6,6 +6,7 @@ import re
 from importlib import metadata
 
 import pytest
+import webhooks_cc.pytest_plugin
 
 import pytest_webhooks_cc
 
@@ -145,6 +146,23 @@ def test_without_a_key_the_tests_are_skipped_and_the_reason_is_shown(
             "collected 3 items",
             "webhooks.cc: WHK_API_KEY is not set, so 2 tests that use the webhooks.cc fixtures"
             " will be skipped",
+        ]
+    )
+
+
+def test_a_required_key_that_is_missing_fails_the_tests(
+    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if not hasattr(webhooks_cc.pytest_plugin, "REQUIRE_API_KEY_ENV"):
+        pytest.skip("needs webhooks-cc 0.14")
+    monkeypatch.setenv("WHK_REQUIRE_API_KEY", "1")
+    pytester.makepyfile(USES_THE_ENDPOINT)
+    result = pytester.runpytest_subprocess()
+    result.assert_outcomes(passed=1, errors=2)
+    result.stdout.fnmatch_lines(
+        [
+            "webhooks.cc: * will fail",
+            "*WHK_API_KEY is not set, and WHK_REQUIRE_API_KEY requires it*",
         ]
     )
 

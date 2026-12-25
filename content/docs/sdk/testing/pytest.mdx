@@ -19,7 +19,7 @@ This guide tests a Python app from both sides: the webhooks it sends out and the
 pip install pytest-webhooks-cc
 ```
 
-[`pytest-webhooks-cc`](https://pypi.org/project/pytest-webhooks-cc/) is the pytest plugin. It installs the `webhooks-cc` SDK with it, and the `webhooks_cc` and `webhooks_cc_endpoint` fixtures are then available in every test without an import or a conftest. Create an API key on your [API keys page](/account/api-keys) and set it as `WHK_API_KEY`. Tests that use the fixtures are skipped when the variable is not set, so the suite still passes on a machine without a key, and the plugin says how many under pytest's "collected" line:
+[`pytest-webhooks-cc`](https://pypi.org/project/pytest-webhooks-cc/) is the pytest plugin. It installs the `webhooks-cc` SDK with it, and the `webhooks_cc` and `webhooks_cc_endpoint` fixtures are then available in every test without an import or a conftest. Create an API key on your [API keys page](/account/api-keys) and set it as `WHK_API_KEY`. Tests that use the fixtures are skipped when the variable is not set, so the suite still passes on a machine without a key, or fail when `WHK_REQUIRE_API_KEY=1` is set, and the plugin says how many under pytest's "collected" line:
 
 ```text
 collected 14 items
@@ -187,7 +187,7 @@ The codes and links are found on the server, the same ones the dashboard shows. 
 
 ## Run the suite in CI
 
-Add the API key as a repository secret. A GitHub Actions job:
+Add the API key as a repository secret, and set `WHK_REQUIRE_API_KEY` so a run without the secret fails rather than passing with nothing tested. This needs `webhooks-cc` 0.14 or later; an older version ignores it and still skips. A GitHub Actions job:
 
 ```yaml
 # .github/workflows/test.yml
@@ -196,6 +196,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       WHK_API_KEY: ${{ secrets.WHK_API_KEY }}
+      WHK_REQUIRE_API_KEY: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -205,7 +206,7 @@ jobs:
       - run: pytest
 ```
 
-Pull requests from forks get no secrets, so their webhooks.cc tests are skipped while the handler tests still run. With pytest-xdist (`pytest -n auto`), each worker gets its own client and every test its own endpoint, so parallel tests never see each other's requests.
+Pull requests from forks get no secrets, so with `WHK_REQUIRE_API_KEY` their webhooks.cc tests fail; leave it out of jobs that run for forks to skip those tests there while the handler tests still run. With pytest-xdist (`pytest -n auto`), each worker gets its own client and every test its own endpoint, so parallel tests never see each other's requests.
 
 An account may create 30 endpoints in 10 minutes. When a suite uses them up, `webhooks_cc_endpoint` waits as the API's Retry-After asks, for up to a minute, then fails the test with one line saying so. A suite with more tests than that can ask for `webhooks_cc_session_endpoint` instead: one endpoint for the whole run, shared by its tests, so each test waits only for what it sent (a `match`, or a `since` taken before it acts).
 

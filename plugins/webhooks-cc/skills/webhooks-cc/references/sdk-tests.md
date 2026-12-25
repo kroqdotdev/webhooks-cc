@@ -121,15 +121,22 @@ const { code, samples } = generateRequestSchema(requests, {
 - Python: `pip install pytest-webhooks-cc` brings the `webhooks-cc` SDK and
   the `webhooks_cc` and `webhooks_cc_endpoint` fixtures (a client, and an
   endpoint deleted after the test). Tests using them are skipped when
-  `WHK_API_KEY` is not set. `build_template_request` builds a provider-signed
+  `WHK_API_KEY` is not set; set `WHK_REQUIRE_API_KEY=1` in CI so they fail
+  instead (SDK 0.14 or later). `build_template_request` builds a provider-signed
   request offline for your app's test client, and `verify_signature` checks
   one; `webhooks_cc.requests.wait_for(slug, timeout="30s", match=...)` waits
   for what the app sent.
 - Go: `go get webhooks.cc/go`. `whktest.Client(t)` (skips without
-  `WHK_API_KEY`) and `whktest.Endpoint(t, client)` (deleted in `t.Cleanup`);
+  `WHK_API_KEY`, fails with `WHK_REQUIRE_API_KEY=1`) and `whktest.Endpoint(t, client)` (deleted in `t.Cleanup`);
   `webhookscc.BuildRequest` with `SendOptions` (`Provider`, `Secret`, and
   `Template` or `Body`) builds a signed request for `httptest`, and
   `verify.Signature` checks one.
 
 Both pass the TypeScript SDK's signing vectors, so a signature built in one
 verifies in the others.
+
+Stripe, Calendly, Mux and WorkOS signatures never expire in the SDKs unless
+you set the age (`toleranceSeconds`, `tolerance_seconds=`, `Options.Tolerance`;
+Stripe's libraries use 300 seconds). In the app's own verification code, use
+that option rather than reading `t=` from the header yourself: a header can
+list several.
