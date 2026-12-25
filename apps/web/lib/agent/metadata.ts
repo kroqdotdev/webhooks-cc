@@ -369,9 +369,13 @@ Options 2 to 5 are the fallback, and they start in the sandbox. It needs
 nothing from your human: it is free, anonymous, isolated from every account,
 and deleted after ${hours(UNCLAIMED_LIFETIME_SECONDS)}. It lacks more than ${SANDBOX_MAX_ENDPOINTS} endpoints, mock responses,
 forwarding, signature checks and email. Pick it when nobody wants an
-account, for throwaway captures, in CI, or with no human present. Your human
-can still keep what you made there through the claim; the remote server
-does not move sandbox endpoints into the account.
+account, for throwaway captures, or with no human present. If your task
+needs email, connect an account before anything sends mail: mail to a
+sandbox address is refused for good, and many senders then stop mailing
+that address. For tests that run in CI, connect an account and ask for an
+API key to keep in \`WHK_API_KEY\`, since a sandbox is gone after a day.
+Your human can still keep what you made there through the claim; the remote
+server does not move sandbox endpoints into the account.
 
 2. **The local MCP server**, for clients that run local (stdio) servers:
    \`claude mcp add webhooks-cc -- npx -y @webhooks-cc/mcp\`, or

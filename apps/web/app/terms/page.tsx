@@ -17,7 +17,7 @@ export default function TermsPage() {
 
       <main className="max-w-3xl mx-auto px-6 py-10 md:px-10">
         <h1 className="text-3xl md:text-4xl font-bold mb-4">Terms of Service</h1>
-        <p className="text-sm text-muted-foreground mb-8">Last updated: December 4, 2026</p>
+        <p className="text-sm text-muted-foreground mb-8">Last updated: December 25, 2026</p>
 
         <div className="space-y-3 text-sm text-muted-foreground">
           <p>
@@ -64,6 +64,11 @@ export default function TermsPage() {
               <li>
                 Collect other people&apos;s passwords, session tokens, or other credentials without
                 their permission, or receive data from phishing pages or malware
+              </li>
+              <li>
+                Use addresses that receive mail through the service to open accounts on, or get past
+                email verification at, other services in ways they do not allow, such as bulk or
+                fake sign-ups
               </li>
             </ul>
             <p>
