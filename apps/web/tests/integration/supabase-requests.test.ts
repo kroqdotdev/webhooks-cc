@@ -173,7 +173,9 @@ describe("Supabase Requests Integration", () => {
     ]);
     expect(light!.map((r) => r.id)).toEqual(full!.map((r) => r.id));
     for (const [i, request] of light!.entries()) {
-      const { body: _body, bodyRaw: _raw, detectedProvider, detectedEvent, ...rest } = full![i];
+      const { detectedProvider, detectedEvent, ...rest } = full![i];
+      delete rest.body;
+      delete rest.bodyRaw;
       expect(request.body).toBeUndefined();
       expect(request.bodyRaw).toBeUndefined();
       expect(request).toMatchObject(JSON.parse(JSON.stringify(rest)));
