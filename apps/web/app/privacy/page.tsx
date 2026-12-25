@@ -208,29 +208,25 @@ export default function PrivacyPage() {
               <span className="font-bold text-foreground">Server logs.</span> Our servers (the web
               app, the webhook receiver, the mail host and the tunnel edge) write technical logs,
               which can include IP addresses and account ids, so we can diagnose problems and stop
-              abuse. Error reports and these logs go to StatOSS, our own monitoring service, which
-              keeps them on servers in Denmark and Germany for up to 90 days. While we move from
-              StatOSS to PostHog, they also go to PostHog&apos;s EU region in Frankfurt, which keeps
-              log lines for 14 days and error reports for up to 2 years. They never include the
-              contents of captured webhooks or emails, and the web app removes email addresses, URL
-              queries, share link tokens and the secret parts of webhook URLs before it sends a
+              abuse. Error reports and these logs go to PostHog&apos;s EU region in Frankfurt, which
+              keeps log lines for 14 days and error reports for up to 2 years. They never include
+              the contents of captured webhooks or emails, and the web app removes email addresses,
+              URL queries, share link tokens and the secret parts of webhook URLs before it sends a
               report.
             </p>
             <p>
-              When a page of webhooks.cc fails in your browser, the browser sends StatOSS a report
-              too: the error, the page address without its query, and your browser and operating
-              system. The report leaves out your email address and your IP address, and StatOSS does
-              not keep the IP address the report arrives from. The browser also sends PostHog a
-              report: the error, the page address without its query (apart from the campaign
-              parameters and page settings named under{" "}
+              When a page of webhooks.cc fails in your browser, the browser sends PostHog a report
+              too: the error, the page address without its query (apart from the campaign parameters
+              and page settings named under{" "}
               <a href="#analytics" className={linkClass}>
                 Analytics
               </a>
-              ), and your browser and operating system, with the same things removed. It is sent the
-              way your analytics are: if you accepted analytics, it carries PostHog&apos;s
-              identifier from your browser and, once you sign in, your account id; if you declined
-              or have not chosen yet, it is still sent, with nothing stored in your browser. PostHog
-              is set not to keep the IP address.
+              ), and your browser and operating system. Email addresses, share link tokens and the
+              secret parts of webhook URLs are removed from it. It is sent the way your analytics
+              are: if you accepted analytics, it carries PostHog&apos;s identifier from your browser
+              and, once you sign in, your account id; if you declined or have not chosen yet, it is
+              still sent, with nothing stored in your browser. PostHog is set not to keep the IP
+              address.
             </p>
             <p>
               <span className="font-bold text-foreground">Status page.</span> Our status page,
@@ -351,7 +347,7 @@ export default function PrivacyPage() {
                 Cloudflare protects and delivers all traffic to webhooks.cc and stores our encrypted
                 backups in the EU
               </li>
-              <li>Webdock hosts our mail server and our error and log monitoring in Denmark</li>
+              <li>Webdock hosts our mail server in Denmark</li>
               <li>Amazon SES delivers our emails from Germany</li>
               <li>
                 PostHog provides product analytics and receives our error reports and server logs,
@@ -583,8 +579,11 @@ export default function PrivacyPage() {
             <p>
               <span className="font-bold text-foreground">Server logs:</span> On our servers, kept
               in size-limited files that are overwritten automatically as new entries arrive.
-              StatOSS keeps error reports and logs for up to 90 days. PostHog keeps log lines for 14
-              days and error reports for up to 2 years.
+              PostHog keeps log lines for 14 days and error reports for up to 2 years. Reports and
+              logs we sent to StatOSS, the monitoring service we used until December 2026, are kept
+              on its servers in Denmark (Webdock) and Germany (Hetzner) and deleted there 90 days
+              after they were sent. StatOSS&apos;s backups, kept at Cloudflare in Western Europe,
+              are deleted within 16 days after that.
             </p>
             <p>
               <span className="font-bold text-foreground">Backups:</span> Hetzner keeps seven daily

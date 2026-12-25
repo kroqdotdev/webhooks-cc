@@ -108,7 +108,7 @@ export function captureBrowserError(error: unknown, properties: Record<string, u
   if (!send) {
     if (kept.length < MAX_KEPT) kept.push(report);
     // A page that crashed while hydrating never runs the provider's effect.
-    if (kept.length === 1) setTimeout(startPostHogForKept, START_GRACE_MS);
+    if (kept.length === 1) setTimeout(sendKeptErrors, START_GRACE_MS);
     return;
   }
   try {
@@ -118,7 +118,8 @@ export function captureBrowserError(error: unknown, properties: Record<string, u
   }
 }
 
-function startPostHogForKept(): void {
+/** Starts posthog-js for errors still waiting for it: the page may be about to go. */
+export function sendKeptErrors(): void {
   if (send || kept.length === 0) return;
   import("./posthog-init").then(
     ({ initPostHog }) => initPostHog(),

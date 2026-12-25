@@ -2011,7 +2011,7 @@ async function settleForeignTeamSubscription(
 
 /**
  * Keeps a live team subscription left for a person in the audit log too,
- * so the report outlives a dropped StatOSS event. Ids and our own reason
+ * so the report outlives a dropped error report. Ids and our own reason
  * code only (not_a_twin, not_a_plan, other_customer, stored_not_live, no_id).
  */
 async function auditDuplicateReported(

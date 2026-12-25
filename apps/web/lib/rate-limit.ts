@@ -198,7 +198,7 @@ function withRedisTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
 
 /**
  * A slow answer is not a fault: the in-memory limit covers those requests.
- * Only timeouts that keep coming, with no answer between them, go to StatOSS.
+ * Only timeouts that keep coming, with no answer between them, are reported.
  */
 function noteRedisTimeout(err: RedisEvalTimeout): void {
   const now = Date.now();

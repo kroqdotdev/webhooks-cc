@@ -43,22 +43,20 @@ pub struct AppState {
 
 fn main() {
     // Error reporting first, before the runtime starts its threads, so they and the
-    // panic hook see the clients. Dropping the guards at the end sends what is
-    // queued.
-    let _statoss = observability::init();
-    let _posthog = observability::init_posthog();
+    // panic hook see the client. Dropping the guard at the end sends what is queued.
+    let _posthog = observability::init();
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .expect("failed to start the Tokio runtime")
-        .block_on(run(_statoss.is_enabled()));
+        .block_on(run());
 }
 
-async fn run(statoss: bool) {
+async fn run() {
     // Load config
     let config = Config::from_env();
 
-    // Initialize tracing: stdout, a rotating log file, and StatOSS when set
+    // Initialize tracing: stdout, a rotating log file, and PostHog when set
     let log_level = if config.debug { "debug" } else { "info" };
     let env_filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| format!("webhooks_receiver={log_level},tower_http={log_level}").into());
@@ -79,7 +77,6 @@ async fn run(statoss: bool) {
                 .with_target(false)
                 .with_writer(file_appender),
         )
-        .with(statoss.then(observability::layer))
         .with(posthog::layer())
         .init();
 

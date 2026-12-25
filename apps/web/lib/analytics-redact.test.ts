@@ -210,7 +210,7 @@ describe("titles that name an endpoint", () => {
 });
 
 describe("fix prompt links", () => {
-  it("never carry the prompt or the repository into analytics or StatOSS", async () => {
+  it("never carry the prompt or the repository into analytics or error reports", async () => {
     const { t3CodeLink } = await import("./fix-prompt");
     const { redactText } = await import("./observability-redact");
     const link = t3CodeLink(

@@ -5,7 +5,7 @@ export async function register() {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     require("source-map-support/register");
 
-    // Errors and log lines to PostHog when POSTHOG_KEY is set, and to StatOSS with STATOSS_DSN.
+    // Errors and log lines to PostHog when POSTHOG_KEY is set.
     const { startObservability } = await import("./lib/observability-start");
     startObservability();
 

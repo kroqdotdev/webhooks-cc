@@ -2,7 +2,7 @@
 //!
 //! Each call adds one to a counter named by a fixed label. Once a minute,
 //! when anything was counted, `spawn_reporter` writes one `counts` log line
-//! with the totals since the last one and resets them, so StatOSS (and the
+//! with the totals since the last one and resets them, so PostHog (and the
 //! log file) can show how captures went without a line per request.
 //!
 //! Every label is a `&'static str` from a small fixed set, never a value read
@@ -25,7 +25,7 @@ impl Counts {
     }
 
     /// The counts as `group.label=n` pairs, and resets them. Log lines the
-    /// StatOSS throttle held back are added as `statoss.held_back`. Empty
+    /// PostHog throttle held back are added as `log.held_back`. Empty
     /// when nothing happened.
     fn take_line(&self, held_back: u64) -> String {
         let counts = std::mem::take(&mut *self.0.lock().unwrap_or_else(|e| e.into_inner()));
@@ -34,7 +34,7 @@ impl Counts {
             .map(|((group, label), n)| format!("{group}.{label}={n}"))
             .collect();
         if held_back > 0 {
-            parts.push(format!("statoss.held_back={held_back}"));
+            parts.push(format!("log.held_back={held_back}"));
         }
         parts.join(" ")
     }
@@ -84,7 +84,7 @@ pub fn spawn_reporter(period: Duration) {
         interval.tick().await;
         loop {
             interval.tick().await;
-            let line = COUNTS.take_line(crate::observability::take_held_back());
+            let line = COUNTS.take_line(crate::posthog::take_held_back());
             if !line.is_empty() {
                 tracing::info!(counts = %line, "counts");
             }
@@ -105,10 +105,10 @@ mod tests {
         counts.add("mail", "captured");
         assert_eq!(
             counts.take_line(3),
-            "capture.ok=2 capture_failed.transient=1 mail.captured=1 statoss.held_back=3"
+            "capture.ok=2 capture_failed.transient=1 mail.captured=1 log.held_back=3"
         );
         assert_eq!(counts.take_line(0), "");
-        assert_eq!(counts.take_line(2), "statoss.held_back=2");
+        assert_eq!(counts.take_line(2), "log.held_back=2");
     }
 
     #[test]

@@ -1,13 +1,11 @@
-import * as StatOSS from "@statoss/sdk";
 import { capturePostHogError } from "@/lib/observability-posthog";
 import { isRouterStateHeaderError } from "@/lib/router-state-header";
 
 /**
- * Errors to PostHog and StatOSS, server side. `instrumentation.ts` starts the
- * clients (`observability-start.ts`): PostHog's when POSTHOG_KEY is set,
- * StatOSS's when STATOSS_DSN is. Without either every call here only logs.
- * Both keep their state on `globalThis`, so route bundles reach the ones
- * instrumentation started. StatOSS goes once PostHog has proven itself.
+ * Errors to PostHog, server side. `instrumentation.ts` starts the client
+ * (`observability-start.ts`) when POSTHOG_KEY is set; without it every call
+ * here only logs. The client is kept on `globalThis`, so route bundles reach
+ * the one instrumentation started.
  *
  * Report what is our fault and needs someone: a failed query, a billing call
  * that broke, a worker that cannot do its job. Not a 4xx, a rate limit, or a
@@ -72,26 +70,15 @@ export function reportError(where: string, error?: unknown, extra?: Record<strin
 
   const { send, suppressed } = admit(where, Date.now());
   if (!send) return;
-  const context = {
-    level: "error" as const,
-    fingerprint: [where],
-    tags: { where },
-    extra: { ...extra, ...(suppressed > 0 ? { suppressed } : {}) },
-  };
+  const properties = { ...extra, ...(suppressed > 0 ? { suppressed } : {}), where };
   if (error instanceof Error) {
-    StatOSS.captureException(error, context);
-    capturePostHogError(error, {
-      fingerprint: where,
-      properties: { ...context.extra, where },
-    });
+    capturePostHogError(error, { fingerprint: where, properties });
   } else {
-    const message = error === undefined ? where : `${where}: ${describe(error)}`;
-    const withDetail = { ...context.extra, ...(error === undefined ? {} : { detail: error }) };
-    StatOSS.captureMessage(message, { ...context, extra: withDetail });
     // PostHog's error tracking takes errors only; this one's stack leads to the caller.
+    const message = error === undefined ? where : `${where}: ${describe(error)}`;
     capturePostHogError(new Error(message), {
       fingerprint: where,
-      properties: { ...withDetail, where },
+      properties: { ...properties, ...(error === undefined ? {} : { detail: error }) },
     });
   }
 }
@@ -118,15 +105,14 @@ export function reportRequestError(
     error instanceof Error && "digest" in error && typeof error.digest === "string"
       ? error.digest
       : undefined;
-  const tags = {
+  const properties = {
+    ...(suppressed > 0 ? { suppressed } : {}),
     route: context.routePath,
     routeType: context.routeType,
     method: request.method,
     ...(digest ? { digest } : {}),
   };
-  const extra = suppressed > 0 ? { suppressed } : {};
-  StatOSS.captureException(error, { tags, extra });
   capturePostHogError(error instanceof Error ? error : new Error(describe(error)), {
-    properties: { ...extra, ...tags },
+    properties,
   });
 }

@@ -48,10 +48,7 @@ ARG NEXT_PUBLIC_MAINTENANCE_BANNER_ENABLED=
 ARG NEXT_PUBLIC_MAINTENANCE_BANNER_TEXT=
 ARG NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION=
 ARG NEXT_PUBLIC_BING_SITE_VERIFICATION=
-# Browser errors to StatOSS (lib/observability-browser.ts); empty sends none.
-ARG NEXT_PUBLIC_STATOSS_DSN=
-ARG NEXT_PUBLIC_STATOSS_ENVIRONMENT=
-# Names the StatOSS release (next.config.ts).
+# Names the release in error reports (next.config.ts).
 ARG GIT_SHA=
 
 # ARGs reach RUN as environment variables. An empty one is unset rather than
@@ -60,40 +57,24 @@ ARG GIT_SHA=
 # web build script also copies public/ and .next/static into the standalone
 # output.
 #
-# Browser source maps are built when something takes them: PostHog with
-# POSTHOG_SOURCEMAPS=1, StatOSS with the statoss_api_key build secret.
-# - hog writes a chunk ID into each shipped file. That needs no login as long
-#   as it finds no release: with a .git folder or CI variables in here it would
-#   ask for one and mark nothing. The files with their maps go to /sourcemaps,
-#   which only the "sourcemaps" stage below hands out: the deploy uploads them
-#   from its runner, whose identity PostHog trusts, so no PostHog key enters
-#   the build.
-# - The StatOSS CLI writes its debug ID and uploads from here. It runs second
-#   and moves the maps along with the code, so the copies in /sourcemaps
-#   describe the files exactly as they are served.
-# Then the maps are deleted: they are never served. A step that fails is a
-# warning, not a failed build: monitoring must never block a deploy.
+# With POSTHOG_SOURCEMAPS=1, browser source maps are built too: hog writes a
+# chunk ID into each shipped file. That needs no login as long as it finds no
+# release: with a .git folder or CI variables in here it would ask for one and
+# mark nothing. The files with their maps go to /sourcemaps, which only the
+# "sourcemaps" stage below hands out: the deploy uploads them from its runner,
+# whose identity PostHog trusts, so no PostHog key enters the build. Then the
+# maps are deleted: they are never served. A step that fails is a warning, not
+# a failed build: monitoring must never block a deploy.
 ARG POSTHOG_SOURCEMAPS=
-RUN --mount=type=secret,id=statoss_api_key \
-    for v in $(env | sed -n 's/^\(NEXT_PUBLIC_[A-Z_]*\)=$/\1/p'); do unset "$v"; done; \
+RUN for v in $(env | sed -n 's/^\(NEXT_PUBLIC_[A-Z_]*\)=$/\1/p'); do unset "$v"; done; \
     static=.next/standalone/apps/web/.next/static; \
     mkdir -p /sourcemaps; \
-    if [ "$POSTHOG_SOURCEMAPS" = 1 ] || [ -s /run/secrets/statoss_api_key ]; then export BROWSER_SOURCEMAPS=1; fi; \
+    if [ "$POSTHOG_SOURCEMAPS" = 1 ]; then export BROWSER_SOURCEMAPS=1; fi; \
     pnpm --filter "web..." build \
     && cd apps/web \
     && if [ "$POSTHOG_SOURCEMAPS" = 1 ]; then \
          HOG_NO_TELEMETRY=1 pnpm exec hog error-tracking inject "$static" --release-mode symbol-set \
            || echo "WARNING: hog could not mark every file (see above); this release's browser errors in PostHog may show minified stacks"; \
-       fi \
-    && if [ -s /run/secrets/statoss_api_key ]; then \
-         if STATOSS_API_KEY="$(cat /run/secrets/statoss_api_key)" \
-              pnpm exec statoss sourcemaps upload "$static" --app webhooks-cc-browser; then \
-           echo "StatOSS source maps uploaded"; \
-         else \
-           echo "WARNING: StatOSS source map upload failed or left files out (see above); this release's browser errors may show minified stacks"; \
-         fi; \
-       fi \
-    && if [ "$POSTHOG_SOURCEMAPS" = 1 ]; then \
          cp -r "$static/." /sourcemaps/ \
            || echo "WARNING: the source maps could not be set aside; this release's browser errors in PostHog may show minified stacks"; \
        fi \

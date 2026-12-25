@@ -9,7 +9,7 @@ import { tellStaffOfReport } from "./reports";
  * (the commercial Safe Browsing; its free tier covers a call a day). Every
  * paying customer's previews live on that one domain, so a listing must reach
  * us, not them: a hit opens a report (source "reputation") for staff and
- * sends one error to StatOSS. Runs only with WEB_RISK_API_KEY. The last
+ * reports one error. Runs only with WEB_RISK_API_KEY. The last
  * result is kept in memory for the operations center; one web process serves
  * production, and a restart checks again.
  */

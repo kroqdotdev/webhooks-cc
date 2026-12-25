@@ -91,9 +91,6 @@ importers:
       '@polar-sh/sdk':
         specifier: ^1.6.0
         version: 1.6.0(@opentelemetry/api@1.10.0)(ioredis@6.1.1)
-      '@statoss/sdk':
-        specifier: ^0.5.0
-        version: 0.5.0
       '@supabase/ssr':
         specifier: ^0.12.7
         version: 0.12.7(@supabase/supabase-js@2.120.0(@opentelemetry/api@1.10.0))
@@ -224,9 +221,6 @@ importers:
       '@playwright/test':
         specifier: ^1.66.1
         version: 1.66.1
-      '@statoss/cli':
-        specifier: ^0.3.0
-        version: 0.3.0
       '@tailwindcss/postcss':
         specifier: ^4.3.4
         version: 4.3.5
@@ -1523,15 +1517,6 @@ packages:
 
   '@stablelib/base64@1.0.1':
     resolution: {integrity: sha512-1bnPQqSxSuc3Ii6MhBysoWCg58j97aUjuCSZrGSmDxNqtytIi0k8utUenAwTZN4V5mXXYGsVUI9zeBqy+jBOSQ==}
-
-  '@statoss/cli@0.3.0':
-    resolution: {integrity: sha512-L+y6nswgXpKC3jdIIBUDdoWEEKLtIxip7hqT9jPs3Vra8Tu+OD88ohR8nPdoN6wKUEYP3I8ikNkgViCMXKY/Sg==}
-    engines: {node: ^22.18.0 || >=23.6.0}
-    hasBin: true
-
-  '@statoss/sdk@0.5.0':
-    resolution: {integrity: sha512-ST0mHMlOflWk26DtvWCMUPEGxaZWH8iMSfakCqfQl7KMxkWBwaq6pYwqidiwsSitc5trK+oPgvNgGEObxMRTpA==}
-    engines: {node: ^20.16.0 || >=22.3.0}
 
   '@supabase/auth-js@2.120.0':
     resolution: {integrity: sha512-gORJ9uYl2pmREaLi54wGWeFisPibvbYPEzMrzH1DKbdGBDiDRJ1Us0nVGkwCBQ9xt24ETD5TO+3tjKHaVNd2Gg==}
@@ -5272,10 +5257,6 @@ snapshots:
   '@shikijs/vscode-textmate@10.1.0': {}
 
   '@stablelib/base64@1.0.1': {}
-
-  '@statoss/cli@0.3.0': {}
-
-  '@statoss/sdk@0.5.0': {}
 
   '@supabase/auth-js@2.120.0':
     dependencies:

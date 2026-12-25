@@ -368,7 +368,7 @@ export async function proxy(request: NextRequest) {
     // The last part is empty except on the two free tools that call a provider
     // from the browser, each allowed its one origin (lib/tools/csp.ts).
     [
-      `connect-src 'self' ${supabaseOrigin} ${supabaseWsOrigin} ${webhookOrigin} https://eu-assets.i.posthog.com https://f.webhooks.cc https://ingest.statoss.com`,
+      `connect-src 'self' ${supabaseOrigin} ${supabaseWsOrigin} ${webhookOrigin} https://eu-assets.i.posthog.com https://f.webhooks.cc`,
       ...(site === "webhooks" ? toolConnectSources(pathname) : []),
     ].join(" "),
     "frame-src 'self' https://challenges.cloudflare.com",

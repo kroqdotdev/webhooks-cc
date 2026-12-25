@@ -974,7 +974,7 @@ describe("plan events apply Polar's current state", () => {
         })
       );
 
-      // StatOSS still hears of it; the audit log keeps the first row only.
+      // Error tracking still hears of it; the audit log keeps the first row only.
       expect(mockFns.reportError).toHaveBeenCalledTimes(1);
       expect(mockFns.auditSystemEvent).not.toHaveBeenCalled();
       expect(polarRevoke).not.toHaveBeenCalled();

@@ -117,7 +117,7 @@ const nextConfig: NextConfig = {
   env: {
     NEXT_PUBLIC_RELEASE: `webhooks-web@${webVersion}${gitSha ? `+${gitSha}` : ""}`,
   },
-  // Browser source maps only for a build that hands them to PostHog or StatOSS
+  // Browser source maps only for a build that hands them to PostHog
   // and then deletes them (apps/web/Dockerfile); they are never served.
   productionBrowserSourceMaps: process.env.BROWSER_SOURCEMAPS === "1",
   // Pin the tracing root to the monorepo root. Without this, Next walks up

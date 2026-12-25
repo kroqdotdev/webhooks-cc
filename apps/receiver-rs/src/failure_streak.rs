@@ -3,7 +3,7 @@
 //! A service we call (object storage, the database) fails now and then for a
 //! moment, and whatever failed is tried again: the sender retries a message
 //! we answered "try later". One such failure needs nobody, so it is a warning;
-//! an error goes to StatOSS only once failures keep coming. That is a streak
+//! an error is reported only once failures keep coming. That is a streak
 //! of `MIN_FAILURES` or more with no success between them, each within
 //! `MAX_GAP` of the one before and the streak at least `MIN_SPAN` long. A
 //! success ends the streak, and so does a quiet `MAX_GAP`. Failures in

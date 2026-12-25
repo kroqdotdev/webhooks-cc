@@ -1,13 +1,13 @@
 /**
- * Redaction shared by the server and browser StatOSS clients, applied to
+ * Redaction shared by the server and browser error reports, applied to
  * every line and event sent. Email addresses become `[email]`, and URLs lose
- * their query string and fragment: a query error, a console breadcrumb, an
- * error message or a Referer can quote either, and a query can carry a guest
- * endpoint's slug or a token. A share link's path is its capability, so
- * /s/{token} keeps only the route. The free tools (lib/tools) call Discord and
- * Slack webhook URLs and the Telegram Bot API from the browser, and those are credentials in a path
- * too, so a breadcrumb or an error message that quotes one keeps only the
- * host and route. No Node imports, so the browser bundle can use it.
+ * their query string and fragment: a query error or an error message can
+ * quote either, and a query can carry a guest endpoint's slug or a token. A
+ * share link's path is its capability, so /s/{token} keeps only the route.
+ * The free tools (lib/tools) call Discord and Slack webhook URLs and the
+ * Telegram Bot API from the browser, and those are credentials in a path too,
+ * so an error message that quotes one keeps only the host and route. No Node
+ * imports, so the browser bundle can use it.
  */
 
 const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g;

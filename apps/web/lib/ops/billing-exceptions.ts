@@ -14,7 +14,7 @@ import { polarDashboardUrls, polarOrganizationSlug } from "./polar-links";
  * - Cases in billing_exceptions, which triggers write in the same
  *   transaction as what makes them: second plan subscriptions and adopted
  *   plans (their audit events), the `billing.attention_needed` events
- *   lib/billing/attention.ts writes beside a StatOSS report, approvals
+ *   lib/billing/attention.ts writes beside an error report, approvals
  *   whose change may or may not have been made, and checkout links that
  *   bought something else or expired unsettled. Repeats fold into one row,
  *   so a burst of events never pushes an open case off the list, and a case

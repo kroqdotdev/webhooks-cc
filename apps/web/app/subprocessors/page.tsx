@@ -26,8 +26,8 @@ const SUBPROCESSORS: readonly Subprocessor[] = [
     name: "Hetzner",
     entity: "Hetzner Online GmbH, Germany",
     purpose:
-      "Hosts the server that runs webhooks.cc, its database, and its backups, the server that serves shared previews, the object storage that keeps the original message and attachments of each captured email, and the standby server of StatOSS, our error and log monitoring.",
-    data: "All data described in our privacy policy, including captured webhooks.",
+      "Hosts the server that runs webhooks.cc, its database, and its backups, the server that serves shared previews, and the object storage that keeps the original message and attachments of each captured email.",
+    data: "All data described in our privacy policy, including captured webhooks. Until the end of March 2027, also error reports and server logs we sent to StatOSS, our former monitoring service, until December 2026.",
     location:
       "Falkenstein, Germany. The server backups stay in Falkenstein, in a separate data center.",
   },
@@ -35,8 +35,8 @@ const SUBPROCESSORS: readonly Subprocessor[] = [
     name: "Cloudflare",
     entity: "Cloudflare, Inc., United States",
     purpose:
-      "DNS, attack protection, and secure delivery for every webhooks.cc address and for the previews shared on sharehooks.cc, the relay that sends endpoint notifications, the Turnstile check that keeps spam off the report form, the storage that keeps our encrypted backups of the database and of captured emails, and the network and backups of StatOSS.",
-    data: "All traffic in transit, including the webhooks sent to your endpoints, the notifications sent from them, and the pages visitors load from shared previews, and visitor IP addresses. The browser signals Turnstile reads when someone sends a report. Our backups of the database and of captured emails, encrypted on our servers with a key Cloudflare does not have, kept in the European Union and deleted within about ten days. StatOSS's backups of error reports and logs, kept in Western Europe.",
+      "DNS, attack protection, and secure delivery for every webhooks.cc address and for the previews shared on sharehooks.cc, the relay that sends endpoint notifications, the Turnstile check that keeps spam off the report form, and the storage that keeps our encrypted backups of the database and of captured emails.",
+    data: "All traffic in transit, including the webhooks sent to your endpoints, the notifications sent from them, and the pages visitors load from shared previews, and visitor IP addresses. The browser signals Turnstile reads when someone sends a report. Our backups of the database and of captured emails, encrypted on our servers with a key Cloudflare does not have, kept in the European Union and deleted within about ten days. Until mid-April 2027, also StatOSS's backups of the error reports and server logs we sent it until December 2026.",
     location:
       "Cloudflare's global network: requests are handled at the data center nearest the sender, and logs and metadata are kept in the United States and Europe. Our backups are stored in the European Union (R2's EU jurisdiction).",
     safeguard: "EU-US Data Privacy Framework and Standard Contractual Clauses",
@@ -44,9 +44,8 @@ const SUBPROCESSORS: readonly Subprocessor[] = [
   {
     name: "Webdock",
     entity: "Webdock.io ApS, Denmark",
-    purpose:
-      "Hosts the mail server that sends our emails, and StatOSS, our own error and log monitoring service, which we are replacing with PostHog.",
-    data: "Recipient email addresses and the contents of the emails we send. Error reports from our servers and from visitors' browsers, and server logs, which can include IP addresses and account IDs, never the contents of captured webhooks or emails.",
+    purpose: "Hosts the mail server that sends our emails.",
+    data: "Recipient email addresses and the contents of the emails we send. Until the end of March 2027, also error reports and server logs we sent to StatOSS, our former monitoring service, until December 2026.",
     location: "Copenhagen, Denmark",
   },
   {
@@ -59,8 +58,7 @@ const SUBPROCESSORS: readonly Subprocessor[] = [
   {
     name: "PostHog",
     entity: "PostHog, Inc., United States",
-    purpose:
-      "Product analytics, and error and log monitoring, which StatOSS also receives while we move to PostHog.",
+    purpose: "Product analytics, and error and log monitoring.",
     data: "Page views, clicks, page load performance, IP addresses, an anonymous browser identifier when a visitor accepts analytics, and for account holders the account ID, plan, the account actions they take (never their contents) and daily usage counts; no email addresses since November 2, 2026. Error reports from our servers and from visitors' browsers, and server logs, which can include IP addresses and account IDs, never the contents of captured webhooks or emails; log lines are kept for 14 days and error reports for up to 2 years. Used only for our own analytics and monitoring, never shared or sold.",
     location: "Stored in PostHog's EU region in Frankfurt, Germany",
     safeguard: "EU-US Data Privacy Framework and Standard Contractual Clauses",

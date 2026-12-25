@@ -2,7 +2,7 @@ import { auditSystemEvent } from "@/lib/audit";
 
 /**
  * Billing cases the code leaves for a person, kept in the audit log beside
- * their StatOSS report (migration 00118): a StatOSS event can be dropped or
+ * their error report (migration 00118): an error report can be dropped or
  * missed, and the operations center's billing exceptions page
  * (lib/ops/billing-exceptions.ts) lists these until staff mark them
  * handled. Ids, counts and our own codes only, never a customer's details

@@ -96,18 +96,17 @@ struct Server {
 
 fn main() {
     // Error reporting first, before the runtime starts its threads, so they and the
-    // panic hook see the clients. Dropping the guards at the end sends what is
+    // panic hook see the client. Dropping the guard at the end sends what is
     // queued.
-    let _statoss = observability::init();
-    let _posthog = observability::init_posthog();
+    let posthog = observability::init();
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .expect("failed to start the Tokio runtime")
-        .block_on(run(_statoss.is_enabled(), _posthog.is_enabled()));
+        .block_on(run(posthog.is_enabled()));
 }
 
-async fn run(statoss: bool, posthog: bool) {
+async fn run(posthog: bool) {
     use tracing_subscriber::layer::SubscriberExt;
     use tracing_subscriber::util::SubscriberInitExt;
 
@@ -117,10 +116,9 @@ async fn run(statoss: bool, posthog: bool) {
                 .unwrap_or_else(|_| "webhooks_mx=info".into()),
         )
         .with(tracing_subscriber::fmt::layer().with_target(false))
-        .with(statoss.then(observability::layer))
         .with(posthog::layer())
         .init();
-    if statoss || posthog {
+    if posthog {
         observability::spawn_held_back_reporter();
     }
 

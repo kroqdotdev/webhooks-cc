@@ -109,9 +109,6 @@ const serverEnvSchema = z
     POSTHOG_KEY: z.string().optional(),
     POSTHOG_HOST: z.string().url().optional(),
     POSTHOG_ENVIRONMENT: z.string().optional(),
-    // The same to StatOSS (lib/observability-start.ts), until PostHog has taken over.
-    STATOSS_DSN: z.string().url().optional(),
-    STATOSS_ENVIRONMENT: z.string().optional(),
     SUPABASE_URL: z.string().url(),
     SUPABASE_SERVICE_ROLE_KEY: z.string().min(1),
     RECEIVER_INTERNAL_URL: z.string().url(),
@@ -416,8 +413,6 @@ export function serverEnv() {
       POSTHOG_KEY: process.env.POSTHOG_KEY || undefined,
       POSTHOG_HOST: process.env.POSTHOG_HOST || undefined,
       POSTHOG_ENVIRONMENT: process.env.POSTHOG_ENVIRONMENT || undefined,
-      STATOSS_DSN: process.env.STATOSS_DSN || undefined,
-      STATOSS_ENVIRONMENT: process.env.STATOSS_ENVIRONMENT || undefined,
       SUPABASE_URL: process.env.SUPABASE_URL,
       SUPABASE_SERVICE_ROLE_KEY: process.env.SUPABASE_SERVICE_ROLE_KEY,
       RECEIVER_INTERNAL_URL: process.env.RECEIVER_INTERNAL_URL,

@@ -5,7 +5,7 @@
  * the open endpoint's slug (a guest slug is enough to read its captures),
  * Polar's checkout return adds a customer session token, and auth flows put
  * codes and tokens in the query or the fragment. So every string in an
- * event's properties is rewritten: share paths as StatOSS events are
+ * event's properties is rewritten: share paths as error reports are
  * (lib/observability-redact.ts), and every query parameter that is not on
  * the list below dropped, along with any fragment. A Discord or Slack webhook
  * URL (the free tools under /tools call them from the browser) is a

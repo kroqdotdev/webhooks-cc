@@ -339,7 +339,7 @@ export function shapeQueues(
           ? `${failing} accounts' overage has gone unconfirmed, the oldest for ${ageWords(failingFor)}.`
           : null,
       failing > 0 && idle < failing
-        ? "The send or its confirmation keeps failing (StatOSS has the error)."
+        ? "The send or its confirmation keeps failing (PostHog has the error)."
         : null,
       idle > 0
         ? `${idle === 1 ? "1 account has" : `${idle} accounts have`} not been claimed by any reporter for over 5 minutes.`

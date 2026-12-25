@@ -7,7 +7,7 @@ import { isTransientDbError } from "@/lib/transient-errors";
  *
  * The database or its gateway is away for a moment now and then, and a loop
  * simply tries again on its next tick. One such failure needs nobody, so it
- * is a warning; an error goes to StatOSS only once failures keep coming: a
+ * is a warning; an error is reported only once failures keep coming: a
  * streak of `MIN_FAILURES` or more with no success between them, each within
  * `MAX_GAP_MS` of the one before and the streak at least `MIN_SPAN_MS` long.
  * A success ends the streak, and so does a quiet `MAX_GAP_MS`. Failures in
