@@ -654,9 +654,10 @@ function searchStopAt(deadline: number): number {
   return deadline + SEARCH_PAGE_GRACE_MS;
 }
 
-// Timeouts that happened only because a search's time ran out (shorter than
-// the client's own timeout), which search() and count() answer with what
-// they have; a timeout of the client's own is a failure like any other.
+// Timeouts that happened only because a search's or a wait's time ran out
+// (shorter than the client's own timeout), which search() and count() answer
+// with what they have and a wait does not count as a failed check; a timeout
+// of the client's own is a failure like any other.
 const deadlineTimeouts = new WeakSet<TimeoutError>();
 
 function deadlineTimeout(error: TimeoutError): TimeoutError {
@@ -1048,7 +1049,7 @@ export interface Hold {
   sent?: boolean;
   /** Set by list(): the answer's cursor, which only a server that holds calls gives. */
   next?: string;
-  /** Set by list(): the end of the wait cut the held call short, which is no failed check. */
+  /** Set by list(): the end of the wait cut the call short, which is no failed check. */
   cut?: boolean;
 }
 
@@ -1115,11 +1116,23 @@ export function relookIn(knownMs: number, pollMs: number): number | undefined {
   return knownMs < RELOOK_MS ? Math.max(pollMs, knownMs) : undefined;
 }
 
-/** What a wait's timeout adds when its last check failed. */
+/**
+ * Why a wait's last check failed, now that this one did after `before`. One
+ * that only the end of the wait cut short says nothing: the failure of its
+ * attempt before (its cause), or else of the check before, still counts.
+ */
+export function whyChecksFail(hold: Hold, error: unknown, before: unknown): unknown {
+  return hold.cut ? ((error as TimeoutError).cause ?? before) : error;
+}
+
+/**
+ * What a wait's timeout adds when its last check failed. Without the query of
+ * an address in it (Deno's fetch names the address), which has the cursor.
+ */
 export function failedCheckNote(error: unknown): string {
-  return error === undefined
-    ? ""
-    : `. The last check failed, so a match may have arrived without being seen: ${error instanceof Error ? error.message : String(error)}`;
+  if (error === undefined) return "";
+  const reason = error instanceof Error ? error.message : String(error);
+  return `. The last check failed, so a match may have arrived without being seen: ${reason.replace(/(https?:\/\/[^\s"'()?]*)\?[^\s"'()]*/g, "$1")}`;
 }
 
 /** Oldest first. */
@@ -1272,7 +1285,7 @@ export async function collectMatchingRequests(
         restMs = 0;
       }
     } catch (error) {
-      if (!hold.cut) lastError = error;
+      lastError = whyChecksFail(hold, error, lastError);
       const next = hold.sent && !answered ? afterHeldFailure(error) : undefined;
       if (next === "once") {
         plainOnce = true;
@@ -1309,9 +1322,10 @@ export async function collectMatchingRequests(
           matched: collected.length,
           seen: seen.size,
           filtered: waiting.filtered ?? options.match !== undefined,
-        }) + failedCheckNote(lastError)
+        }) + failedCheckNote(lastError),
+        { cause: lastError }
       )
-    : new TimeoutError(timeout);
+    : new TimeoutError(timeout, undefined, { cause: lastError });
 }
 
 /**
@@ -1604,13 +1618,16 @@ export class WebhooksCC {
     // The first attempt must end by `stopAt`, what follows it by this.
     const repeatsStopAt = stopAt ?? retriesUntil;
     let stopsAt = stopAt;
+    // Why the attempt before failed, for the timeout of a repeat that the
+    // deadline cuts short.
+    let failure: unknown;
 
     // The token and its renewal are outside the attempt's timer, so the
     // call's own budget bounds them, or else the time a search must end by.
     const tokenInTime = (token: Promise<string>): Promise<string> =>
       deadline !== undefined || stopsAt === undefined
         ? withinDeadline(token, deadline, timeoutMs)
-        : beforeSearchStop(token, stopsAt);
+        : beforeStop(token, stopsAt, () => failure);
 
     while (true) {
       attempt++;
@@ -1619,7 +1636,7 @@ export class WebhooksCC {
       const cancel = () => controller.abort();
       signal?.addEventListener("abort", cancel, { once: true });
       if (stopsAt !== undefined && Date.now() >= stopsAt) {
-        throw deadlineTimeout(new TimeoutError(0, "The search's time ran out"));
+        throw outOfTime(failure);
       }
       const clientTimeout =
         onceWithinMs ??
@@ -1711,6 +1728,7 @@ export class WebhooksCC {
                 : this.retry.backoffMs * 2 ** (attempt - 1);
             if (!fits(retryDelayMs)) throw error;
             stopsAt = repeatsStopAt;
+            failure = error;
             await sleep(retryDelayMs);
             continue;
           }
@@ -1759,9 +1777,10 @@ export class WebhooksCC {
         if (error instanceof Error && error.name === "AbortError") {
           // The caller cancelled: their reason, at once.
           signal?.throwIfAborted();
-          const timeoutError = new TimeoutError(attemptTimeout);
-          if (stopsAt !== undefined && attemptTimeout < clientTimeout)
-            deadlineTimeout(timeoutError);
+          const timeoutError =
+            stopsAt !== undefined && attemptTimeout < clientTimeout
+              ? deadlineTimeout(new TimeoutError(attemptTimeout, undefined, { cause: failure }))
+              : new TimeoutError(attemptTimeout);
           try {
             this.hooks.onError?.({
               method,
@@ -1782,6 +1801,7 @@ export class WebhooksCC {
             fits(this.retry.backoffMs * 2 ** (attempt - 1))
           ) {
             stopsAt = repeatsStopAt;
+            failure = timeoutError;
             await sleep(this.retry.backoffMs * 2 ** (attempt - 1));
             continue;
           }
@@ -1810,6 +1830,7 @@ export class WebhooksCC {
           fits(this.retry.backoffMs * 2 ** (attempt - 1))
         ) {
           stopsAt = repeatsStopAt;
+          failure = error;
           await sleep(this.retry.backoffMs * 2 ** (attempt - 1));
           continue;
         }
@@ -4789,7 +4810,7 @@ export class WebhooksCC {
           },
         }
       ).catch((error) => {
-        if (hold?.sent && deadlineTimeouts.has(error)) hold.cut = true;
+        if (hold && deadlineTimeouts.has(error)) hold.cut = true;
         throw error;
       });
     },
@@ -5466,17 +5487,19 @@ function withinDeadline<T>(
   return Promise.race([promise, late]).finally(() => clearTimeout(timer));
 }
 
+/** What ends a search's or a wait's call whose time has run out, and why its attempt before failed. */
+function outOfTime(cause: unknown): TimeoutError {
+  return deadlineTimeout(new TimeoutError(0, "The call's time ran out", { cause }));
+}
+
 /**
  * `promise`, or a deadline timeout (see deadlineTimeout) once `stopAt` has
- * come: a search's wait for an access token must not outlast the search.
+ * come: a search or a wait must not wait longer for an access token.
  */
-function beforeSearchStop<T>(promise: Promise<T>, stopAt: number): Promise<T> {
+function beforeStop<T>(promise: Promise<T>, stopAt: number, cause: () => unknown): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<never>((_, reject) => {
-    timer = setTimeout(
-      () => reject(deadlineTimeout(new TimeoutError(0, "The search's time ran out"))),
-      Math.max(0, stopAt - Date.now())
-    );
+    timer = setTimeout(() => reject(outOfTime(cause())), Math.max(0, stopAt - Date.now()));
   });
   return Promise.race([promise, late]).finally(() => clearTimeout(timer));
 }

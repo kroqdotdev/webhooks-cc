@@ -718,6 +718,103 @@ func TestAHeldCallThatStallsDoesNotHoldUpTheWait(t *testing.T) {
 	}
 }
 
+// A plain list that only the end of the wait cut short is no failed check
+// either: the failure of its try before still counts.
+func TestAWaitNamesTheFailureBeforeACallItsEndCutShort(t *testing.T) {
+	const stall = 0
+	for _, tc := range []struct {
+		answers   []int32 // in turn, the last one again and again
+		retries   bool
+		slowToken bool
+		failed    bool
+	}{
+		{answers: []int32{503, stall}, retries: true, failed: true},
+		{answers: []int32{401, stall}},
+		{answers: []int32{401, 200}, slowToken: true},
+		{answers: []int32{503, 401, 200}, retries: true, slowToken: true, failed: true},
+		{answers: []int32{200, 401, stall}},
+	} {
+		for _, helper := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%v helper %t", tc.answers, helper), func(t *testing.T) {
+				t.Parallel()
+				var lists, tokens atomic.Int32
+				over := make(chan struct{})
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					switch {
+					case r.URL.Path == "/api/oauth2/token":
+						if tokens.Add(1) > 1 && tc.slowToken {
+							<-over
+							return
+						}
+						fmt.Fprint(w, `{"access_token":"whcc_a","expires_in":3600}`)
+					case r.Method == http.MethodPost:
+						fmt.Fprint(w, `{"id":"e1","slug":"acme"}`)
+					case r.Method == http.MethodDelete:
+						w.WriteHeader(http.StatusNoContent)
+					default:
+						switch status := tc.answers[min(int(lists.Add(1)), len(tc.answers))-1]; status {
+						case stall:
+							<-over
+						case 200:
+							fmt.Fprint(w, `[]`)
+						default:
+							w.WriteHeader(int(status))
+							fmt.Fprint(w, `{"error":"busy"}`)
+						}
+					}
+				}))
+				defer server.Close()
+				defer close(over)
+				options := []Option{WithAPIKey("unused"), WithBaseURL(server.URL), WithHTTPClient(server.Client()), WithTimeout(time.Second), WithLongPoll(false), WithAgentFile(filepath.Join(t.TempDir(), "agent.json"))}
+				if tc.retries {
+					options = append(options, WithRetry(RetryOptions{MaxAttempts: 2, Backoff: 5 * time.Millisecond}))
+				}
+				client, err := New(options...)
+				if err != nil {
+					t.Fatal(err)
+				}
+				client.tokens = client.newTokenSource(agentfile.Claimed, agentfile.Slot{RegistrationID: "reg_1", IdentityAssertion: "assertion"})
+				const timeout, poll = 300 * time.Millisecond, 10 * time.Millisecond
+				if helper {
+					_, err = client.CaptureDuring(t.Context(), func(*Endpoint) error { return nil }, CaptureOptions{Timeout: timeout, PollInterval: poll})
+				} else {
+					_, err = client.Requests.WaitFor(t.Context(), "acme", WaitOptions{Timeout: timeout, PollInterval: poll})
+				}
+				if !errors.Is(err, ErrTimeout) || strings.Contains(err.Error(), "The last check failed") != tc.failed || strings.Contains(err.Error(), "busy") != tc.failed {
+					t.Errorf("%v", err)
+				}
+			})
+		}
+	}
+}
+
+// net/http's errors name the whole address, whose query has the cursor.
+func TestAFailedCheckLeavesTheQueryOut(t *testing.T) {
+	var lists atomic.Int32
+	cursor := strings.Repeat("c", 4000)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if lists.Add(1) > 1 {
+			time.Sleep(120 * time.Millisecond) // past the end of the wait
+			panic(http.ErrAbortHandler)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("X-Wait-Cursor", cursor)
+		fmt.Fprint(w, `[{"id":"r1","receivedAt":1}]`)
+	}))
+	defer server.Close()
+	client, err := New(WithAPIKey("whcc_test"), WithBaseURL(server.URL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = client.Requests.WaitFor(t.Context(), "acme", WaitOptions{Timeout: 100 * time.Millisecond, PollInterval: time.Second,
+		Match: func(*Request) bool { return false }})
+	// net/http sends the second one again by itself.
+	if lists.Load() < 2 || !strings.Contains(err.Error(), `Get "`+server.URL+`/api/endpoints/acme/requests": EOF`) || len(err.Error()) > 400 {
+		t.Errorf("after %d lists: %v", lists.Load(), err)
+	}
+}
+
 func TestNotFoundHintNamesTheResourceList(t *testing.T) {
 	for path, want := range map[string]string{
 		"/endpoints/acme":                 "Endpoints.List",

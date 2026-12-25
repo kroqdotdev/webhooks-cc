@@ -18,6 +18,7 @@ from .client import (
     _holding,
     _received_at,
     _rest_before_next,
+    _why_checks_fail,
 )
 from .durations import Duration, parse_duration
 from .errors import RateLimitError, TimeoutError, WebhooksCCError, wait_timeout_message
@@ -214,10 +215,9 @@ def capture_during(
                 after = _after_held_failure(error) if hold.sent else None
                 # A call that ran past the end of the wait is the wait's own timeout.
                 over = isinstance(error, TimeoutError) and time.monotonic() * 1000 >= until_ms
-                if after is None and not over:
+                if after is None and not over and not hold.cut:
                     raise
-                if not hold.cut:
-                    last_error = error
+                last_error = _why_checks_fail(hold, error, last_error)
                 if after is None:
                     break
                 cursor = None

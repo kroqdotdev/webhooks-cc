@@ -94,9 +94,7 @@ func (c *Client) CaptureDuring(ctx context.Context, action func(*Endpoint) error
 			plainOnce = false
 			rest := poll
 			listed, err := c.Requests.list(ctx, endpoint.Slug, ListOptions{Limit: limit}, hold)
-			if !hold.cut {
-				lastErr = err
-			}
+			lastErr = hold.whyChecksFail(err, lastErr)
 			if err != nil {
 				failure := holdingHadNoPart
 				if hold.sent && ctx.Err() == nil {
@@ -107,7 +105,7 @@ func (c *Client) CaptureDuring(ctx context.Context, action func(*Endpoint) error
 				case holdingHadNoPart:
 					// A call that ran past the end of the wait is the wait's
 					// own timeout.
-					if !errors.Is(err, ErrTimeout) || time.Now().Before(until) {
+					if !hold.cut && (!errors.Is(err, ErrTimeout) || time.Now().Before(until)) {
 						return err
 					}
 				case pollAtOnce:

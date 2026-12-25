@@ -2792,6 +2792,63 @@ def test_a_held_call_that_the_end_of_the_wait_cut_short_is_no_failed_check(renew
 
 
 @pytest.mark.parametrize("helper", [False, True])
+@pytest.mark.parametrize(
+    ("answers", "retries", "slow_token", "failed"),
+    [
+        ([503, None], True, False, True),
+        ([401, None], False, False, False),
+        ([401, 200], False, True, False),
+        ([503, 401, 200], True, True, True),
+        ([200, 401, None], False, False, False),
+    ],
+)
+def test_a_wait_names_the_failure_before_a_call_its_end_cut_short(
+    answers: list[int | None], retries: bool, slow_token: bool, failed: bool, helper: bool
+) -> None:
+    left, tokens = list(answers), 0
+
+    def stall(request: httpx.Request) -> httpx.Response:
+        time.sleep(min(request.extensions["timeout"]["read"], 1))
+        raise httpx.ReadTimeout("stalled", request=request)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal tokens
+        if request.url.path == "/api/oauth2/token":
+            tokens += 1
+            if slow_token and tokens > 1:
+                return stall(request)
+            return httpx.Response(200, json={"access_token": "whcc_a", "expires_in": 3600})
+        if request.method == "POST":
+            return httpx.Response(200, json={"id": "e1", "slug": "acme", "createdAt": 1})
+        if request.method == "DELETE":
+            return httpx.Response(204)
+        # The last answer comes again and again.
+        status = left.pop(0) if len(left) > 1 else left[0]
+        if status is None:
+            return stall(request)
+        return httpx.Response(status, json=[] if status == 200 else {"error": "busy"})
+
+    client = WebhooksCC._for_agent(
+        assertion="assertion",
+        token=None,
+        binding=None,
+        base_url="https://api.test",
+        timeout="30s",
+        http_client=httpx.Client(transport=httpx.MockTransport(handler)),
+    )
+    client._long_poll = False
+    if retries:
+        client._retry, client._backoff_ms = RetryOptions(max_attempts=2), 5
+    with pytest.raises(errors.TimeoutError) as caught:
+        if helper:
+            capture_during(client, lambda endpoint: None, timeout=150, poll_interval=10)
+        else:
+            client.requests.wait_for("acme", timeout=150, poll_interval=10)
+    pattern = r"The last check failed.*busy" if failed else r"none arrived\)$"
+    assert re.search(pattern, str(caught.value))
+
+
+@pytest.mark.parametrize("helper", [False, True])
 def test_a_wait_says_why_its_last_check_failed_also_a_held_one(helper: bool) -> None:
     def run(*answers: int | None) -> str:
         left = list(answers)

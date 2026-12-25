@@ -141,7 +141,9 @@ func runWaitScenario(t *testing.T, scenario waitVector) {
 		}
 	}))
 	defer server.Close()
-	options := []Option{WithAPIKey("whcc_test"), WithBaseURL(server.URL), WithWebhookURL(server.URL)}
+	// A client of its own: closing a test server ends idle connections of the
+	// default one, which other scenarios may be about to use.
+	options := []Option{WithAPIKey("whcc_test"), WithBaseURL(server.URL), WithWebhookURL(server.URL), WithHTTPClient(server.Client())}
 	if scenario.ClientTimeoutMs > 0 {
 		options = append(options, WithTimeout(time.Duration(scenario.ClientTimeoutMs)*time.Millisecond))
 	}

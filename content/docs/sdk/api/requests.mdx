@@ -115,7 +115,7 @@ waitFor(endpointSlug: string, options?: WaitForOptions): Promise<Request>
 
 The five-minute lookback means a request that arrived just before the call is still found. Pass `since: Date.now()` to wait only for new requests.
 
-`waitFor` and `waitForAll` return the first matching requests from the last five minutes (or after `since`), oldest first, skipping none. Earlier versions checked only the newest 100, so waits can now return older ones. Set `since` for new requests only. A polling wait (older server, proxy breaking held calls, holding off) starts at the newest 100, or twice the count if more (max 1,000), then skips none unless over 1,000 arrive between polls. With no match, a wait downloads all waiting requests with bodies, a lot of data for a large backlog; `since` limits that too.
+`waitFor` and `waitForAll` return the first matching requests from the last five minutes (or after `since`), oldest first, skipping none. From TypeScript SDK 1.36 on, waits return the first matching requests. Versions before 1.36 check only the newest 100, so after an upgrade a wait can return older requests than it did before. Set `since` for new requests only. A polling wait (older server, proxy breaking held calls, holding off) starts at the newest 100, or twice the count if more (max 1,000), then skips none unless over 1,000 arrive between polls. With no match, a wait downloads all waiting requests with bodies, a lot of data for a large backlog; `since` limits that too.
 
 </ApiMethod>
 

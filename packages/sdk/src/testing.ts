@@ -7,6 +7,7 @@ import {
   holding,
   restBeforeNext,
   waitTimeoutMessage,
+  whyChecksFail,
   type Hold,
 } from "./client";
 import { RateLimitError, TimeoutError } from "./errors";
@@ -268,8 +269,8 @@ export async function captureDuring(
         } catch (error) {
           const next = hold.sent ? afterHeldFailure(error) : undefined;
           // A call that ran past the end of the wait is the wait's own timeout.
-          if (!next && !(isTimeout(error) && Date.now() >= until)) throw error;
-          if (!hold.cut) lastError = error;
+          if (!next && !hold.cut && !(isTimeout(error) && Date.now() >= until)) throw error;
+          lastError = whyChecksFail(hold, error, lastError);
           if (!next) break;
           cursor = undefined;
           plainOnce = next === "once";
@@ -317,7 +318,8 @@ export async function captureDuring(
             seen: requests.length,
             filtered: match !== undefined,
           }
-        ) + failedCheckNote(lastError)
+        ) + failedCheckNote(lastError),
+        { cause: lastError }
       );
     },
     createOptions

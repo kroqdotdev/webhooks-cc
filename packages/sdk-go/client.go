@@ -278,7 +278,7 @@ func (c *Client) bearerByDeadline(ctx context.Context) (string, error) {
 	defer cancel()
 	bearer, err := c.bearer(tokenCtx)
 	if err != nil && ctx.Err() == nil && errors.Is(tokenCtx.Err(), context.DeadlineExceeded) {
-		return "", &TimeoutError{After: left}
+		return "", &TimeoutError{After: left, atDeadline: true}
 	}
 	return bearer, err
 }
@@ -327,6 +327,16 @@ func (c *Client) call(ctx context.Context, method, path string, query url.Values
 		}
 	}
 	refreshed := false
+	// Why the try before failed, for the timeout of a repeat the deadline cuts
+	// short.
+	var failure error
+	cutShort := func(err error) error {
+		var timeout *TimeoutError
+		if errors.As(err, &timeout) && timeout.atDeadline {
+			timeout.earlier = failure
+		}
+		return err
+	}
 	attempts, repeats := c.retry.MaxAttempts, ctx
 	if wait, ok := ctx.Value(waitCallKey{}).(waitCall); ok {
 		repeats = withCallDeadline(ctx, wait.until)
@@ -340,7 +350,7 @@ func (c *Client) call(ctx context.Context, method, path string, query url.Values
 		// An agent token that cannot be had is never retried as a network error.
 		bearer, err := c.bearerByDeadline(ctx)
 		if err != nil {
-			return nil, err
+			return nil, cutShort(err)
 		}
 		response, err := c.apiOnce(ctx, method, endpoint, payload, bearer)
 		if err != nil {
@@ -351,10 +361,10 @@ func (c *Client) call(ctx context.Context, method, path string, query url.Values
 				if err := sleep(ctx, backoff); err != nil {
 					return nil, err
 				}
-				ctx = repeats
+				ctx, failure = repeats, err
 				continue
 			}
-			return nil, err
+			return nil, cutShort(err)
 		}
 		// An agent token expired or was revoked: exchange once more, right away.
 		if response.status == http.StatusUnauthorized && c.tokens != nil && !refreshed {
@@ -376,7 +386,7 @@ func (c *Client) call(ctx context.Context, method, path string, query url.Values
 					if err := sleep(ctx, wait); err != nil {
 						return nil, err
 					}
-					ctx = repeats
+					ctx, failure = repeats, apiErr
 					continue
 				}
 			}
@@ -451,8 +461,11 @@ func (c *Client) apiOnce(ctx context.Context, method, endpoint string, payload [
 	if wait, ok := ctx.Value(waitCallKey{}).(waitCall); ok && wait.once > 0 {
 		timeout, held = wait.once, true
 	}
+	atDeadline := false
 	if deadline, ok := ctx.Value(callDeadlineKey{}).(time.Time); ok {
-		timeout = min(timeout, max(time.Until(deadline), time.Millisecond))
+		if left := max(time.Until(deadline), time.Millisecond); left < timeout {
+			timeout, atDeadline = left, true
+		}
 	}
 	callCtx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
@@ -474,7 +487,7 @@ func (c *Client) apiOnce(ctx context.Context, method, endpoint string, payload [
 	request.Header.Set("User-Agent", userAgent)
 	response, err := c.http.Do(request)
 	if err != nil {
-		return nil, timeoutOr(ctx, callCtx, timeout, err)
+		return nil, timeoutOr(ctx, callCtx, &TimeoutError{After: timeout, atDeadline: atDeadline}, err)
 	}
 	defer response.Body.Close()
 	var body io.Reader = response.Body
@@ -485,7 +498,7 @@ func (c *Client) apiOnce(ctx context.Context, method, endpoint string, payload [
 	}
 	data, err := io.ReadAll(body)
 	if err != nil {
-		return nil, timeoutOr(ctx, callCtx, timeout, err)
+		return nil, timeoutOr(ctx, callCtx, &TimeoutError{After: timeout, atDeadline: atDeadline}, err)
 	}
 	return &apiResponse{status: response.StatusCode, header: response.Header, body: data}, nil
 }
@@ -533,10 +546,10 @@ func withoutLateRepeat(ctx context.Context, cancel context.CancelCauseFunc) cont
 	})
 }
 
-// timeoutOr turns an error caused by the per-call timeout into a TimeoutError.
-func timeoutOr(parent, call context.Context, timeout time.Duration, err error) error {
+// timeoutOr is timeout for an error the per-call timeout caused, else err.
+func timeoutOr(parent, call context.Context, timeout *TimeoutError, err error) error {
 	if parent.Err() == nil && errors.Is(context.Cause(call), context.DeadlineExceeded) {
-		return &TimeoutError{After: timeout}
+		return timeout
 	}
 	return err
 }
@@ -922,12 +935,12 @@ func (c *Client) send(ctx context.Context, method, target string, headers map[st
 	}
 	response, err := c.http.Do(request)
 	if err != nil {
-		return nil, timeoutOr(ctx, callCtx, c.timeout, err)
+		return nil, timeoutOr(ctx, callCtx, &TimeoutError{After: c.timeout}, err)
 	}
 	defer response.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(response.Body, maxResponseBody))
 	if err != nil {
-		return nil, timeoutOr(ctx, callCtx, c.timeout, err)
+		return nil, timeoutOr(ctx, callCtx, &TimeoutError{After: c.timeout}, err)
 	}
 	return &Response{StatusCode: response.StatusCode, Header: response.Header, Body: data}, nil
 }

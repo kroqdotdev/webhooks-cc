@@ -1,6 +1,7 @@
 package webhookscc
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -106,11 +107,9 @@ func (s *RequestsService) list(ctx context.Context, slug string, opts ListOption
 	}
 	response, err := s.c.call(ctx, http.MethodGet, "/endpoints/"+slug+"/requests", query, nil, true)
 	if err != nil {
-		if hold != nil && hold.sent {
-			// Less than the call was given: repeated with a new token, it had
-			// what the wait had left.
-			var timedOut *TimeoutError
-			hold.cut = errors.As(err, &timedOut) && timedOut.After < hold.length+answerRoom(s.c.timeout)
+		var timeout *TimeoutError
+		if hold != nil && errors.As(err, &timeout) {
+			hold.cut, hold.earlier = timeout.atDeadline, timeout.earlier
 		}
 		return nil, err
 	}
@@ -317,9 +316,21 @@ type waitHold struct {
 	// call, and the answer's cursor, which only a server that holds calls gives.
 	sent bool
 	next string
-	// cut is set by list: the end of the wait cut the held call short, which
-	// is no failed check.
-	cut bool
+	// cut is set by list: the end of the wait cut the call short, which is no
+	// failed check. earlier is then why its try before failed, if there was one.
+	cut     bool
+	earlier error
+}
+
+// whyChecksFail is why a wait's last check failed, now that this one ended with
+// err after before; nil when it did not fail. One that only the end of the wait
+// cut short says nothing: the failure of its try before, or else of the check
+// before, still counts.
+func (h *waitHold) whyChecksFail(err, before error) error {
+	if !h.cut {
+		return err
+	}
+	return cmp.Or(h.earlier, before)
 }
 
 // holdWithin is how long a client with this call timeout lets the server hold
@@ -523,9 +534,7 @@ func collect(
 		plainOnce = false
 		requests, err := fetch(ctx, lastChecked, limit, hold)
 		took := time.Since(askedAt)
-		if !hold.cut {
-			lastErr = err
-		}
+		lastErr = hold.whyChecksFail(err, lastErr)
 		full, widest := len(requests) >= limit, limit == maxListLimit
 		limit = waitListLimit(count)
 		slices.SortStableFunc(requests, byReceived)
@@ -632,9 +641,15 @@ func collect(
 }
 
 // failedCheckNote is what a wait's timeout adds when its last check failed.
+// net/http's errors name the whole address, whose query has the cursor: that
+// is left out.
 func failedCheckNote(err error) string {
 	if err == nil {
 		return ""
+	}
+	if failed, ok := err.(*url.Error); ok {
+		address, _, _ := strings.Cut(failed.URL, "?")
+		err = &url.Error{Op: failed.Op, URL: address, Err: failed.Err}
 	}
 	return fmt.Sprintf(". The last check failed, so a match may have arrived without being seen: %v", err)
 }

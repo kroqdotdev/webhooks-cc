@@ -285,6 +285,8 @@ Wait until a specified number of requests arrive at an endpoint.
 | `pollInterval` | `number` | no       | Interval between polls in milliseconds |
 | `method`       | `string` | no       | Filter by HTTP method                  |
 
+When the time runs out, the tool returns the requests that arrived, with `timedOut` set to true. If its last check failed because webhooks.cc could not be reached or a rate limit applied, a request may have arrived without being seen. With nothing collected, the tool then returns an error such as `server_error` or `rate_limited` instead of an empty list. Otherwise the result includes `lastCheckFailed` with the `code`, `message` and `retryAfter`.
+
 ### search_requests
 
 Search captured requests and emails for text. Supports time ranges, method filters, and a cursor to continue.

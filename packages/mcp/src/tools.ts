@@ -1511,9 +1511,17 @@ async function waitForMultipleRequests(
     pollInterval?: number | string;
     method?: string;
   }
-): Promise<{ requests: Request[]; complete: boolean; timedOut: boolean; expectedCount: number }> {
+): Promise<{
+  requests: Request[];
+  complete: boolean;
+  timedOut: boolean;
+  expectedCount: number;
+  /** Why the last check failed, when it did and time ran out. */
+  failure?: unknown;
+}> {
   let requests: Request[] = [];
   let complete = false;
+  let failure: unknown;
   try {
     requests = await client.requests.waitForAll(endpointSlug, {
       count: options.count,
@@ -1530,9 +1538,10 @@ async function waitForMultipleRequests(
   } catch (error) {
     // Out of time: what arrived is still the answer, oldest first.
     if (!(error instanceof TimeoutError)) throw error;
+    failure = error.cause;
     requests.sort((left, right) => left.receivedAt - right.receivedAt);
   }
-  return { requests, complete, timedOut: !complete, expectedCount: options.count };
+  return { requests, complete, timedOut: !complete, expectedCount: options.count, failure };
 }
 
 function ensureVerifyArgs(args: {
@@ -2990,15 +2999,33 @@ export function registerTools(
       method: z.string().optional().describe("Only collect requests with this HTTP method"),
     },
     withErrorHandling(async ({ endpointSlug, count, timeout, pollInterval, method }) => {
-      const result = await waitForMultipleRequests(client, endpointSlug, {
+      const { failure, ...result } = await waitForMultipleRequests(client, endpointSlug, {
         count,
         timeout,
         pollInterval,
         method,
       });
-      return jsonContent(
-        fitArrayField({ ...result, requests: result.requests.map(compactRequest) }, "requests")
-      );
+      const answer: Record<string, unknown> = {
+        ...result,
+        requests: result.requests.map(compactRequest),
+      };
+      if (failure !== undefined) {
+        const { code, message, hint, retryAfter } = errorPayload(failure, remote);
+        const reason = `Time ran out and the last check failed, so requests may have arrived without being seen; call wait_for_requests again or look with list_requests: ${message}`;
+        // Without an error the agent would take it that nothing was sent.
+        if (result.requests.length === 0) {
+          const payload: ToolErrorPayload = {
+            error: true,
+            code,
+            message: reason,
+            hint,
+            retryAfter,
+          };
+          return { ...jsonContent(payload), isError: true };
+        }
+        answer.lastCheckFailed = { code, message: reason, retryAfter };
+      }
+      return jsonContent(fitArrayField(answer, "requests"));
     })
   );
 

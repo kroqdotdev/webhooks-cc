@@ -42,6 +42,8 @@ class TimeoutError(WebhooksCCError, builtins.TimeoutError):
     def __init__(self, timeout_ms: float, message: str | None = None) -> None:
         super().__init__(0, message or f"Request timed out after {_format_ms(timeout_ms)}ms")
         self.timeout_ms = timeout_ms
+        #: The time a call had to end by came before the client's own timeout did.
+        self._at_deadline = False
 
 
 class RateLimitError(WebhooksCCError):

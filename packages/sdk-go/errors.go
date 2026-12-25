@@ -86,6 +86,10 @@ type TimeoutError struct {
 	// After is the timeout that ran out.
 	After   time.Duration
 	message string
+	// atDeadline: the time a call had to end by came before the client's own
+	// timeout did. earlier is then why its try before failed, if there was one.
+	atDeadline bool
+	earlier    error
 }
 
 func (e *TimeoutError) Error() string {

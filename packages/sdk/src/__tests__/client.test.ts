@@ -2796,6 +2796,98 @@ describe("WebhooksCC", () => {
         }
       });
 
+      it("names the failure before a call that only the end of the wait cut short", async () => {
+        const aborted = (signal: AbortSignal) =>
+          new Promise<never>((_resolve, reject) => {
+            const abort = () => reject(Object.assign(new Error("aborted"), { name: "AbortError" }));
+            if (signal.aborted) abort();
+            signal.addEventListener("abort", abort);
+          });
+        const retry = { maxAttempts: 2, backoffMs: 5 };
+        // What the calls answer in turn, the last one again and again. A token
+        // that is renewed after a 401 comes at once, or never.
+        type Answer = 200 | 401 | 503 | "stall";
+        const cases: [Answer[], { retry?: typeof retry; slowToken?: true }, 503 | undefined][] = [
+          [[503, "stall"], { retry }, 503],
+          [[401, "stall"], {}, undefined],
+          [[401, 200], { slowToken: true }, undefined],
+          [[503, 401, 200], { retry, slowToken: true }, 503],
+          [[200, 401, "stall"], {}, undefined],
+        ];
+        for (const helper of [false, true]) {
+          for (const [answers, { retry, slowToken }, status] of cases) {
+            const left = [...answers];
+            globalThis.fetch = vi.fn((_url: string, { signal }: { signal: AbortSignal }) => {
+              const answer = left.length > 1 ? left.shift()! : left[0];
+              if (answer === "stall") return aborted(signal);
+              const body = answer === 200 ? "[]" : '{"error":"busy"}';
+              return Promise.resolve(
+                new Response(body, {
+                  status: answer,
+                  headers: { "content-type": "application/json" },
+                })
+              );
+            }) as never;
+            const client = createClient({
+              apiKey: undefined,
+              getAccessToken: ({ forceRefresh }: { forceRefresh?: boolean } = {}) =>
+                forceRefresh && slowToken ? new Promise(() => {}) : Promise.resolve("whcc_a"),
+              longPoll: false,
+              retry,
+            });
+            const endpoint = { id: "e1", slug: "abc123", createdAt: Date.now() };
+            vi.spyOn(client.endpoints, "create").mockResolvedValue(endpoint);
+            vi.spyOn(client.endpoints, "delete").mockResolvedValue(undefined);
+            const options = { timeout: 120, pollInterval: 10 };
+            const error: TimeoutError = await (
+              helper
+                ? captureDuring(client, async () => {}, options)
+                : client.requests.waitFor("abc123", options)
+            ).then(
+              () => expect.unreachable(),
+              (caught) => caught
+            );
+            const name = `${helper ? "capture" : "wait"}: ${answers.join(", ")}`;
+            expect(error, name).toBeInstanceOf(TimeoutError);
+            expect((error.cause as WebhooksCCError | undefined)?.statusCode, name).toBe(status);
+            if (status) expect(error.message, name).toMatch(/The last check failed.*busy/);
+            else expect(error.message, name).toMatch(/none arrived\)$/);
+          }
+        }
+      });
+
+      it("keeps the last check's failure when the next one is cut short", async () => {
+        let calls = 0;
+        globalThis.fetch = vi.fn(async () => {
+          const status = ++calls === 1 ? 503 : 401;
+          return new Response('{"error":"busy"}', { status });
+        }) as never;
+        const client = createClient({
+          apiKey: undefined,
+          getAccessToken: ({ forceRefresh }: { forceRefresh?: boolean } = {}) =>
+            forceRefresh ? new Promise(() => {}) : Promise.resolve("whcc_a"),
+          longPoll: false,
+        });
+        await expect(
+          client.requests.waitFor("abc123", { timeout: 80, pollInterval: 10 })
+        ).rejects.toMatchObject({ name: "TimeoutError", cause: { statusCode: 503 } });
+        expect(calls).toBe(2);
+      });
+
+      it("leaves the query of an address out of the reason", async () => {
+        serveHeld([]);
+        globalThis.fetch = vi.fn(async (url: string) => {
+          throw new TypeError(`error sending request for url (${url})`);
+        }) as never;
+        const error: Error = await createClient()
+          .requests.waitFor("abc123", { timeout: 30, pollInterval: 10 })
+          .then(
+            () => expect.unreachable(),
+            (caught) => caught
+          );
+        expect(error.message).toMatch(/for url \(https:\/\/[^?]+\/endpoints\/abc123\/requests\)$/);
+      });
+
       it("holds with longPoll: true, whatever the variable says", async () => {
         vi.stubEnv("WHK_LONG_POLL", "0");
         try {

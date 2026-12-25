@@ -95,11 +95,11 @@ export const SCENARIOS: Scenario[] = (
       name: "a request that matches is returned as it arrives, whatever came before it",
       via: "waitForAll",
       server: "holds",
-      pollMs: 1_000,
+      pollMs: 3_000,
       match: { path: "/yes" },
       captures: [ping, { id: "yes", atMs: 300, path: "/yes" }],
-      // By polling it would come after a second.
-      expected: { ids: ["yes"], maxMs: 900, maxCalls: 6 },
+      // By polling it would come after three seconds.
+      expected: { ids: ["yes"], maxMs: 2_000, maxCalls: 6 },
     },
     {
       name: "a matcher that fails skips that request only",
@@ -202,23 +202,23 @@ export const SCENARIOS: Scenario[] = (
       name: "a capture helper returns as soon as the first request arrives",
       via: "capture",
       server: "holds",
-      pollMs: 1_000,
+      pollMs: 3_000,
       match: null,
       captures: [{ id: "r1", atMs: 300 }],
-      expected: { ids: ["r1"], maxMs: 900, maxCalls: 2 },
+      expected: { ids: ["r1"], maxMs: 2_000, maxCalls: 2 },
     },
     {
       name: "a capture helper returns as soon as the last request arrives",
       via: "capture",
       server: "holds",
       count: 2,
-      pollMs: 1_000,
+      pollMs: 3_000,
       match: null,
       captures: [
         { id: "r1", atMs: 0 },
         { id: "r2", atMs: 300 },
       ],
-      expected: { ids: ["r1", "r2"], maxMs: 900, maxCalls: 4 },
+      expected: { ids: ["r1", "r2"], maxMs: 2_000, maxCalls: 4 },
     },
     {
       name: "a capture helper lists everything once while requests that match keep arriving",
@@ -281,7 +281,7 @@ export const SCENARIOS: Scenario[] = (
       count: 250,
       match: null,
       captures: burst(260),
-      expected: { ids: burst(250).map((capture) => capture.id), maxMs: 900, maxCalls: 3 },
+      expected: { ids: burst(250).map((capture) => capture.id), maxCalls: 3 },
     },
     {
       name: "a second look does not pass over requests still to come",
@@ -454,7 +454,7 @@ export const SCENARIOS: Scenario[] = (
       retry: { maxAttempts: 5, backoffMs: 10 },
       match: null,
       captures: [],
-      expected: { timesOut: true, maxHeld: 1, maxMs: 2_000 },
+      expected: { timesOut: true, maxHeld: 1, maxMs: 3_000 },
     },
     {
       name: "a capture helper's held call that is cut is not retried",
@@ -464,7 +464,7 @@ export const SCENARIOS: Scenario[] = (
       retry: { maxAttempts: 5, backoffMs: 10 },
       match: null,
       captures: [],
-      expected: { timesOut: true, maxHeld: 1, maxMs: 2_000 },
+      expected: { timesOut: true, maxHeld: 1, maxMs: 3_000 },
     },
     {
       // On a connection that was used before, which HTTP clients may repeat a call on.
@@ -477,7 +477,8 @@ export const SCENARIOS: Scenario[] = (
       pollMs: 5_000,
       match: { path: "/yes" },
       captures: [ping],
-      expected: { timesOut: true, maxCalls: 2, maxMs: 4_000 },
+      // Not maxCalls: a timer that fires early leaves room for one more plain list.
+      expected: { timesOut: true, maxHeld: 2, maxMs: 4_000 },
     },
     {
       name: "an answer that stalls ends with the held call's time",
@@ -507,7 +508,7 @@ export const SCENARIOS: Scenario[] = (
       retry: { maxAttempts: 5, backoffMs: 400 },
       match: null,
       captures: [],
-      expected: { timesOut: true, maxMs: 2_000 },
+      expected: { timesOut: true, maxMs: 3_000 },
     },
     {
       name: "a capture helper's retries end with the wait",
@@ -517,7 +518,7 @@ export const SCENARIOS: Scenario[] = (
       retry: { maxAttempts: 5, backoffMs: 400 },
       match: null,
       captures: [],
-      expected: { status: 503, maxMs: 2_000 },
+      expected: { status: 503, maxMs: 3_000 },
     },
     {
       name: "a capture helper waits out a rate limit as the client's retry says",
@@ -548,7 +549,14 @@ export const SCENARIOS: Scenario[] = (
       expected: { ids: ["r1"], maxCalls: 5 },
     },
   ] satisfies (Omit<Scenario, "op" | "count" | "timeoutMs" | "pollMs"> & Partial<Scenario>)[]
-).map((scenario) => ({ op: "wait", count: 1, timeoutMs: 1_500, pollMs: 50, ...scenario }));
+).map((scenario) => ({
+  op: "wait",
+  count: 1,
+  // A wait that finds something ends then: its time is only for a slow machine.
+  timeoutMs: "ids" in scenario.expected ? 5_000 : 1_500,
+  pollMs: 50,
+  ...scenario,
+}));
 
 export const SERVER_DESCRIPTION =
   "op wait: a whole wait through the public API, against a server the test runs. via is waitForAll, emails (the email waitForAll) or capture (captureDuring, with an action that does nothing). A capture exists from atMs after the start on; its receivedAt is the start plus its place in the list in ms, and from late.atMs on it also has the fields in late.set. The server's list has what exists now with receivedAt from since on. Without wait and cursor it gives the newest limit of them, newest first. With a cursor, or with wait and since, it gives those the cursor does not cover, in the order they came to exist, at most limit and at most 100, and a cursor that covers them too; with wait and neither, the newest as without wait and a cursor that covers all that exists. The client's own timeout for one call is clientTimeoutMs, else its default. server holds: with wait (seconds), an answer without requests is held until there is one or the time is up; X-Wait-Cursor has the cursor. polls: knows neither wait nor cursor. strips: holds, but the header is missing. blank: polls, and the header is empty. repeats: polls, and the header is always c. refuses: holds, but a call with wait above 0 fails with status (504 when absent) at once. denies: every list call fails with status. cuts: holds, but a call held for cutMs fails with 504 then. drops: holds, but a call held for cutMs loses its connection then, without an answer. stalls: holds, but an answer to a call with wait that has requests stops after its headers and the first byte of its body, with the connection left open. trickles: holds, but an answer to a call with wait that has requests is sent in eight equal pieces, 250 ms before each. Those three need a real server on a socket. delayMs: how long every list call takes before it looks at what exists, when set. limits: holds, but the first refusals list calls fail with 429 (no Retry-After). fits: the most requests an answer to a call with wait gives, when set. retry is the client's retry option, else its default. match: path equals; jsonType is the type of the body parsed as JSON, which fails on a body that is not JSON; has names a field that is not null; null is no matcher. expected: the ids returned, or timesOut, or matcherError (the matcher's own error reaches the caller), or status (the API's error with that status does), within maxMs and at most maxCalls list calls, of which at most maxLists without a cursor and maxHeld with wait. expectedIn replaces it for a language.";

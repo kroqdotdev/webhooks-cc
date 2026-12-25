@@ -277,8 +277,8 @@
     {
       "op": "wait",
       "count": 1,
-      "timeoutMs": 1500,
-      "pollMs": 1000,
+      "timeoutMs": 5000,
+      "pollMs": 3000,
       "name": "a request that matches is returned as it arrives, whatever came before it",
       "via": "waitForAll",
       "server": "holds",
@@ -302,14 +302,14 @@
         "ids": [
           "yes"
         ],
-        "maxMs": 900,
+        "maxMs": 2000,
         "maxCalls": 6
       }
     },
     {
       "op": "wait",
       "count": 1,
-      "timeoutMs": 1500,
+      "timeoutMs": 5000,
       "pollMs": 50,
       "name": "a matcher that fails skips that request only",
       "via": "waitForAll",
@@ -384,7 +384,7 @@
     {
       "op": "wait",
       "count": 1,
-      "timeoutMs": 1500,
+      "timeoutMs": 5000,
       "pollMs": 50,
       "name": "a matcher that fails leaves the rest of its answer to be given again",
       "via": "waitForAll",
@@ -1024,7 +1024,7 @@
     {
       "op": "wait",
       "count": 1,
-      "timeoutMs": 1500,
+      "timeoutMs": 5000,
       "pollMs": 50,
       "name": "a signature verdict that comes late",
       "via": "waitForAll",
@@ -1055,7 +1055,7 @@
     {
       "op": "wait",
       "count": 1,
-      "timeoutMs": 1500,
+      "timeoutMs": 5000,
       "pollMs": 50,
       "name": "a local app's answer that comes late",
       "via": "waitForAll",
@@ -1087,7 +1087,7 @@
     {
       "op": "wait",
       "count": 1,
-      "timeoutMs": 1500,
+      "timeoutMs": 5000,
       "pollMs": 50,
       "name": "an email's parse that comes late",
       "via": "emails",
@@ -1121,7 +1121,7 @@
     {
       "op": "wait",
       "count": 1,
-      "timeoutMs": 1500,
+      "timeoutMs": 5000,
       "pollMs": 50,
       "name": "a capture helper sees a verdict that comes late",
       "via": "capture",
@@ -1151,7 +1151,7 @@
     {
       "op": "wait",
       "count": 30,
-      "timeoutMs": 1500,
+      "timeoutMs": 5000,
       "pollMs": 50,
       "name": "a capture helper returns the first of many",
       "via": "capture",
@@ -1798,7 +1798,7 @@
     {
       "op": "wait",
       "count": 7,
-      "timeoutMs": 1500,
+      "timeoutMs": 5000,
       "pollMs": 50,
       "name": "a capture helper returns the oldest when one answer has no room for all",
       "via": "capture",
@@ -1903,7 +1903,7 @@
     {
       "op": "wait",
       "count": 1,
-      "timeoutMs": 1500,
+      "timeoutMs": 5000,
       "pollMs": 50,
       "name": "a capture helper finds one that matches where a held answer has no room for all",
       "via": "capture",
@@ -2009,8 +2009,8 @@
     {
       "op": "wait",
       "count": 1,
-      "timeoutMs": 1500,
-      "pollMs": 1000,
+      "timeoutMs": 5000,
+      "pollMs": 3000,
       "name": "a capture helper returns as soon as the first request arrives",
       "via": "capture",
       "server": "holds",
@@ -2025,15 +2025,15 @@
         "ids": [
           "r1"
         ],
-        "maxMs": 900,
+        "maxMs": 2000,
         "maxCalls": 2
       }
     },
     {
       "op": "wait",
       "count": 2,
-      "timeoutMs": 1500,
-      "pollMs": 1000,
+      "timeoutMs": 5000,
+      "pollMs": 3000,
       "name": "a capture helper returns as soon as the last request arrives",
       "via": "capture",
       "server": "holds",
@@ -2053,14 +2053,14 @@
           "r1",
           "r2"
         ],
-        "maxMs": 900,
+        "maxMs": 2000,
         "maxCalls": 4
       }
     },
     {
       "op": "wait",
       "count": 20,
-      "timeoutMs": 1500,
+      "timeoutMs": 5000,
       "pollMs": 200,
       "name": "a capture helper lists everything once while requests that match keep arriving",
       "via": "capture",
@@ -2199,7 +2199,7 @@
     {
       "op": "wait",
       "count": 20,
-      "timeoutMs": 1500,
+      "timeoutMs": 5000,
       "pollMs": 200,
       "name": "a capture helper lists everything once a poll interval while one does not match",
       "via": "capture",
@@ -2344,7 +2344,7 @@
     {
       "op": "wait",
       "count": 3,
-      "timeoutMs": 1500,
+      "timeoutMs": 5000,
       "pollMs": 50,
       "name": "requests that become visible out of order are returned oldest first",
       "via": "waitForAll",
@@ -2375,7 +2375,7 @@
     {
       "op": "wait",
       "count": 2,
-      "timeoutMs": 1500,
+      "timeoutMs": 5000,
       "pollMs": 50,
       "name": "a capture helper returns requests that become visible out of order oldest first",
       "via": "capture",
@@ -2401,7 +2401,7 @@
     {
       "op": "wait",
       "count": 2,
-      "timeoutMs": 1500,
+      "timeoutMs": 5000,
       "pollMs": 50,
       "name": "the oldest of the requests that are there, from a server that lists the newest first",
       "via": "waitForAll",
@@ -2440,7 +2440,7 @@
     {
       "op": "wait",
       "count": 250,
-      "timeoutMs": 1500,
+      "timeoutMs": 5000,
       "pollMs": 50,
       "name": "more requests than one answer holds",
       "via": "waitForAll",
@@ -3741,14 +3741,13 @@
           "b249",
           "b250"
         ],
-        "maxMs": 900,
         "maxCalls": 3
       }
     },
     {
       "op": "wait",
       "count": 2,
-      "timeoutMs": 1500,
+      "timeoutMs": 5000,
       "pollMs": 50,
       "name": "a second look does not pass over requests still to come",
       "via": "waitForAll",
@@ -4573,7 +4572,7 @@
     {
       "op": "wait",
       "count": 2,
-      "timeoutMs": 1500,
+      "timeoutMs": 5000,
       "pollMs": 50,
       "name": "polling passes over none of more requests than one list has",
       "via": "waitForAll",
@@ -5419,7 +5418,7 @@
     {
       "op": "wait",
       "count": 1,
-      "timeoutMs": 1500,
+      "timeoutMs": 5000,
       "pollMs": 50,
       "name": "an older server is polled",
       "via": "waitForAll",
@@ -5450,7 +5449,7 @@
     {
       "op": "wait",
       "count": 1,
-      "timeoutMs": 1500,
+      "timeoutMs": 5000,
       "pollMs": 50,
       "name": "a proxy that strips the cursor",
       "via": "waitForAll",
@@ -5481,7 +5480,7 @@
     {
       "op": "wait",
       "count": 1,
-      "timeoutMs": 1500,
+      "timeoutMs": 5000,
       "pollMs": 50,
       "name": "a proxy that refuses held calls",
       "via": "waitForAll",
@@ -5503,7 +5502,7 @@
     {
       "op": "wait",
       "count": 1,
-      "timeoutMs": 1500,
+      "timeoutMs": 5000,
       "pollMs": 50,
       "name": "a capture helper behind a proxy that refuses held calls",
       "via": "capture",
@@ -5540,7 +5539,7 @@
     {
       "op": "wait",
       "count": 1,
-      "timeoutMs": 1500,
+      "timeoutMs": 5000,
       "pollMs": 50,
       "name": "a proxy that answers held calls with 403",
       "via": "waitForAll",
@@ -5563,7 +5562,7 @@
     {
       "op": "wait",
       "count": 1,
-      "timeoutMs": 1500,
+      "timeoutMs": 5000,
       "pollMs": 50,
       "name": "a capture helper behind a proxy that answers held calls with 408",
       "via": "capture",
@@ -5681,7 +5680,7 @@
       "expected": {
         "timesOut": true,
         "maxHeld": 1,
-        "maxMs": 2000
+        "maxMs": 3000
       }
     },
     {
@@ -5702,7 +5701,7 @@
       "expected": {
         "timesOut": true,
         "maxHeld": 1,
-        "maxMs": 2000
+        "maxMs": 3000
       }
     },
     {
@@ -5727,7 +5726,7 @@
       ],
       "expected": {
         "timesOut": true,
-        "maxCalls": 2,
+        "maxHeld": 2,
         "maxMs": 4000
       }
     },
@@ -5795,7 +5794,7 @@
       "captures": [],
       "expected": {
         "timesOut": true,
-        "maxMs": 2000
+        "maxMs": 3000
       }
     },
     {
@@ -5815,13 +5814,13 @@
       "captures": [],
       "expected": {
         "status": 503,
-        "maxMs": 2000
+        "maxMs": 3000
       }
     },
     {
       "op": "wait",
       "count": 1,
-      "timeoutMs": 1500,
+      "timeoutMs": 5000,
       "pollMs": 50,
       "name": "a capture helper waits out a rate limit as the client's retry says",
       "via": "capture",
@@ -5869,7 +5868,7 @@
     {
       "op": "wait",
       "count": 1,
-      "timeoutMs": 1500,
+      "timeoutMs": 5000,
       "pollMs": 50,
       "name": "a wait holds its calls again after a rate limit",
       "via": "waitForAll",

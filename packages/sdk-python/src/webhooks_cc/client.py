@@ -31,7 +31,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from functools import partial
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, NoReturn
 from urllib.parse import unquote, urlsplit
 
 import httpx
@@ -879,6 +879,13 @@ class WebhooksCC:
             repeatable = method.upper() in _IDEMPOTENT_METHODS
         attempt = 0
         refreshed = False
+        # Why the try before failed, for the timeout of a repeat the deadline cuts short.
+        failure: Exception | None = None
+
+        def timed_out(error: TimeoutError) -> NoReturn:
+            error._at_deadline = deadline_ms is not None and error.timeout_ms < try_timeout_ms
+            raise error from (failure if error._at_deadline else None)
+
         while True:
             attempt += 1
             backoff = self._backoff_ms * 2 ** (attempt - 1)
@@ -890,25 +897,32 @@ class WebhooksCC:
                 # Never followed, even with an http_client configured to: the API does
                 # not redirect, the token stays with the host named, and a download
                 # never returns a redirect's page as the file.
+                headers = {
+                    **self._auth(timeout_ms if deadline_ms is not None else None),
+                    "Content-Type": "application/json",
+                }
+                if deadline_ms is not None:
+                    timeout_ms = time_left()
                 response = self._http.request(
                     method,
                     url,
                     params=params,
                     content=json.dumps(body) if body is not None else None,
-                    headers={
-                        **self._auth(timeout_ms if deadline_ms is not None else None),
-                        "Content-Type": "application/json",
-                    },
-                    timeout=(time_left() if deadline_ms is not None else timeout_ms) / 1000,
+                    headers=headers,
+                    timeout=timeout_ms / 1000,
                     follow_redirects=False,
                 )
+            except TimeoutError as late:
+                timed_out(late)
             except httpx.TimeoutException:
                 if attempt < attempts and repeatable and may_retry_after(backoff):
+                    failure = TimeoutError(timeout_ms)
                     _sleep_ms(backoff)
                     continue
-                raise TimeoutError(timeout_ms) from None
-            except httpx.TransportError:
+                timed_out(TimeoutError(timeout_ms))
+            except httpx.TransportError as lost:
                 if attempt < attempts and repeatable and may_retry_after(backoff):
+                    failure = lost
                     _sleep_ms(backoff)
                     continue
                 raise
@@ -918,10 +932,13 @@ class WebhooksCC:
                 refreshed = True
                 if deadline_ms is None:
                     deadline_ms = retries_until_ms
-                self._bearer(
-                    force_refresh=True,
-                    timeout_ms=time_left() if deadline_ms is not None else None,
-                )
+                try:
+                    self._bearer(
+                        force_refresh=True,
+                        timeout_ms=time_left() if deadline_ms is not None else None,
+                    )
+                except TimeoutError as late:
+                    timed_out(late)
                 attempt -= 1
                 continue
 
@@ -937,6 +954,7 @@ class WebhooksCC:
                     retry_after = error.retry_after if isinstance(error, RateLimitError) else None
                     wait_ms = retry_after * 1000 if retry_after is not None else backoff
                     if may_retry_after(wait_ms):
+                        failure = error
                         _sleep_ms(wait_ms)
                         continue
                 raise error
@@ -1455,10 +1473,8 @@ class Requests:
                 on_headers=headers.update,
             )
         except TimeoutError as error:
-            # Less than the call was given: repeated with a new token, it had what the wait
-            # had left.
-            if hold is not None and once_within_ms is not None:
-                hold.cut = error.timeout_ms < once_within_ms
+            if hold is not None:
+                hold.cut = error._at_deadline
             raise
         if hold is not None and hold.sent:
             hold.next = headers.get("X-Wait-Cursor") or None
@@ -2855,8 +2871,7 @@ class _Hold:
     next: str | None = None
     """Set by ``list``: the answer's cursor, which only a server that holds calls gives."""
     cut: bool = False
-    """Set by ``list``: the end of the wait cut the held call short, which is no failed
-    check."""
+    """Set by ``list``: the end of the wait cut the call short, which is no failed check."""
 
 
 # Waits go through the public ``Requests.list``, so a test that replaces it still decides
@@ -2918,6 +2933,15 @@ def _relook_in(known_ms: float, poll_ms: float) -> float | None:
     each request once. Each gap is as long as the newest of them has been known, at least
     a poll interval; ``None`` once that is 30 s."""
     return max(poll_ms, known_ms) if known_ms < _RELOOK_MS else None
+
+
+def _why_checks_fail(hold: _Hold, error: Exception, before: Exception | None) -> Exception | None:
+    """Why a wait's last check failed, now that this one did after ``before``. One that
+    only the end of the wait cut short says nothing: the failure of its try before (its
+    cause), or else of the check before, still counts."""
+    if not hold.cut:
+        return error
+    return error.__cause__ if isinstance(error.__cause__, Exception) else before
 
 
 def _failed_check_note(error: Exception | None) -> str:
@@ -3012,8 +3036,7 @@ def _collect(
             requests = sorted(fetched, key=_received_at)
             failed, last_error = False, None
         except (WebhooksCCError, httpx.TransportError) as error:
-            if not hold.cut:
-                last_error = error
+            last_error = _why_checks_fail(hold, error, last_error)
             after = _after_held_failure(error) if hold.sent else None
             if after == "once":
                 plain_once = True
