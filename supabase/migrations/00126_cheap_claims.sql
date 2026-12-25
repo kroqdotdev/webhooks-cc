@@ -24,30 +24,33 @@
 -- empty poll still works, and every poll that finds work fails.
 --
 -- The swap is one transaction, so no poll finds the function missing. It
--- takes no table locks and can be run again, until a later migration replaces
--- claim_email_deliveries(): from then on this one stops with an error rather
--- than bring the older function back.
+-- takes no table locks. It runs only on the function it was written for, so
+-- running it twice, or after a later migration changed the function, stops
+-- with an error and changes nothing.
 -- ============================================================================
 
 begin;
 
 do $$
 begin
-  if to_regprocedure('public.claim_due_email_deliveries(integer, integer, integer, boolean)') is null then
-    alter function public.claim_email_deliveries(integer, integer, integer, boolean)
-      rename to claim_due_email_deliveries;
-  elsif exists (
+  if to_regprocedure('public.claim_due_email_deliveries(integer, integer, integer, boolean)') is not null then
+    raise exception '00126 is already applied';
+  end if;
+  -- The hash is of the body from 00074.
+  if not exists (
     select 1
       from pg_catalog.pg_proc p
      where p.oid = to_regprocedure('public.claim_email_deliveries(integer, integer, integer, boolean)')
-       and position('claim_due_email_deliveries' in p.prosrc) = 0
+       and md5(p.prosrc) = '15306117e81981500b99c5b5f5f80e09'
   ) then
-    raise exception 'claim_email_deliveries() was replaced after 00126; running 00126 again would undo that';
+    raise exception 'claim_email_deliveries() is not the version 00126 was written for';
   end if;
+  alter function public.claim_email_deliveries(integer, integer, integer, boolean)
+    rename to claim_due_email_deliveries;
 end;
 $$;
 
-create or replace function public.claim_email_deliveries(
+create function public.claim_email_deliveries(
   p_limit         integer default 16,
   p_per_endpoint  integer default 2,
   p_lease_seconds integer default 60,
