@@ -1440,6 +1440,10 @@ class Requests:
             params["wait"] = f"{math.ceil(hold.ms) / 1000:.3f}"
             if hold.cursor:
                 params["cursor"] = hold.cursor
+            else:
+                # From the oldest on: an answer that starts at the newest may lack room
+                # for the others.
+                params.setdefault("since", "0")
         headers = httpx.Headers()
         items = self._client._api(
             "GET",

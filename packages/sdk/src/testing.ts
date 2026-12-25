@@ -243,15 +243,17 @@ export async function captureDuring(
       // Set while everything listed matched: then only a new request helps, and
       // the server holds the call until one comes. One that did not match may
       // still (a signature verdict, a parse), so then all of them are listed,
-      // and shown to match, again every poll interval.
+      // and shown to match, again every poll interval: with a plain list, since
+      // a held call's answer may not have room for all.
       let cursor: string | undefined;
+      let relist = false;
       // Once a held call failed, the rest of the wait polls.
       let holds = true;
       let plainOnce = false;
 
       while (Date.now() < until) {
         const askedAt = Date.now();
-        const held = holds && !plainOnce;
+        const held = holds && !plainOnce && !relist;
         const hold: Hold = { until, ms: held ? until - askedAt : undefined, cursor };
         plainOnce = false;
         let restMs = pollIntervalMs;
@@ -282,7 +284,8 @@ export async function captureDuring(
           if (matched.length >= expectedCount) {
             return matched.slice(0, expectedCount);
           }
-          cursor = matched.length === requests.length ? hold.next : undefined;
+          relist = matched.length < requests.length;
+          cursor = relist ? undefined : hold.next;
           restMs = restBeforeNext(
             {
               cursor,

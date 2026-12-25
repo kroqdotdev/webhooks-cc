@@ -4734,6 +4734,8 @@ export class WebhooksCC {
         onceWithinMs = hold.ms + answerRoom(this.timeout);
         params.set("wait", String(Math.ceil(hold.ms) / 1000));
         if (hold.cursor) params.set("cursor", hold.cursor);
+        // From the oldest on: an answer that starts at the newest may lack room for the others.
+        else if (options.since === undefined) params.set("since", "0");
       }
 
       const query = params.toString();

@@ -97,6 +97,8 @@ class Server:
         cut_at = time.monotonic() + self.scenario.get("cutMs", float("inf")) / 1000
         cursor = query.get("cursor") if holds else None
         limit, until = int(query["limit"]), time.monotonic() + wait
+        if holds and "wait" in query:
+            limit = min(limit, self.scenario.get("fits", limit))
         while True:
             found = self.existing()
             since = float(query.get("since", 0))

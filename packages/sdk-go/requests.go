@@ -98,6 +98,10 @@ func (s *RequestsService) list(ctx context.Context, slug string, opts ListOption
 		query.Set("wait", strconv.FormatFloat(math.Ceil(float64(hold.length)/float64(time.Millisecond))/1000, 'f', 3, 64))
 		if hold.cursor != "" {
 			query.Set("cursor", hold.cursor)
+		} else if !query.Has("since") {
+			// From the oldest on: an answer that starts at the newest may lack
+			// room for the others.
+			query.Set("since", "0")
 		}
 	}
 	response, err := s.c.call(ctx, http.MethodGet, "/endpoints/"+slug+"/requests", query, nil, true)

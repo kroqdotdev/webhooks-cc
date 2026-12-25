@@ -47,6 +47,8 @@ export interface Scenario {
   cutMs?: number;
   /** How many list calls limits refuses. */
   refusals?: number;
+  /** The most requests an answer to a call with wait has room for. */
+  fits?: number;
   /** The client's timeout for one call, when not the default. */
   clientTimeoutMs?: number;
   /** The client's retry option, when set. */
@@ -161,6 +163,25 @@ export const SCENARIOS: Scenario[] = (
       match: null,
       captures: burst(150),
       expected: { ids: burst(30).map((capture) => capture.id), maxCalls: 1 },
+    },
+    {
+      name: "a capture helper returns the oldest when one answer has no room for all",
+      via: "capture",
+      server: "holds",
+      fits: 5,
+      count: 7,
+      match: null,
+      captures: burst(20),
+      expected: { ids: burst(7).map((capture) => capture.id), maxCalls: 2 },
+    },
+    {
+      name: "a capture helper finds one that matches where a held answer has no room for all",
+      via: "capture",
+      server: "holds",
+      fits: 5,
+      match: { path: "/yes" },
+      captures: [...burst(10), { id: "yes", atMs: 0, path: "/yes" }, ...burst(20).slice(10)],
+      expected: { ids: ["yes"], maxCalls: 2 },
     },
     {
       name: "a capture helper returns as soon as the first request arrives",
@@ -453,7 +474,7 @@ export const SCENARIOS: Scenario[] = (
 ).map((scenario) => ({ op: "wait", count: 1, timeoutMs: 1_500, pollMs: 50, ...scenario }));
 
 export const SERVER_DESCRIPTION =
-  "op wait: a whole wait through the public API, against a server the test runs. via is waitForAll, emails (the email waitForAll) or capture (captureDuring, with an action that does nothing). A capture exists from atMs after the start on; its receivedAt is the start plus its place in the list in ms, and from late.atMs on it also has the fields in late.set. The server's list has what exists now with receivedAt from since on. Without wait and cursor it gives the newest limit of them, newest first. With a cursor, or with wait and since, it gives those the cursor does not cover, in the order they came to exist, at most limit and at most 100, and a cursor that covers them too; with wait and neither, the newest as without wait and a cursor that covers all that exists. The client's own timeout for one call is clientTimeoutMs, else its default. server holds: with wait (seconds), an answer without requests is held until there is one or the time is up; X-Wait-Cursor has the cursor. polls: knows neither wait nor cursor. strips: holds, but the header is missing. blank: polls, and the header is empty. repeats: polls, and the header is always c. refuses: holds, but a call with wait above 0 fails with status (504 when absent) at once. denies: every list call fails with status. cuts: holds, but a call held for cutMs fails with 504 then. limits: holds, but the first refusals list calls fail with 429 (no Retry-After). retry is the client's retry option, else its default. match: path equals; jsonType is the type of the body parsed as JSON, which fails on a body that is not JSON; has names a field that is not null; null is no matcher. expected: the ids returned, or timesOut, or matcherError (the matcher's own error reaches the caller), or status (the API's error with that status does), within maxMs and at most maxCalls list calls, of which at most maxLists without a cursor and maxHeld with wait. expectedIn replaces it for a language.";
+  "op wait: a whole wait through the public API, against a server the test runs. via is waitForAll, emails (the email waitForAll) or capture (captureDuring, with an action that does nothing). A capture exists from atMs after the start on; its receivedAt is the start plus its place in the list in ms, and from late.atMs on it also has the fields in late.set. The server's list has what exists now with receivedAt from since on. Without wait and cursor it gives the newest limit of them, newest first. With a cursor, or with wait and since, it gives those the cursor does not cover, in the order they came to exist, at most limit and at most 100, and a cursor that covers them too; with wait and neither, the newest as without wait and a cursor that covers all that exists. The client's own timeout for one call is clientTimeoutMs, else its default. server holds: with wait (seconds), an answer without requests is held until there is one or the time is up; X-Wait-Cursor has the cursor. polls: knows neither wait nor cursor. strips: holds, but the header is missing. blank: polls, and the header is empty. repeats: polls, and the header is always c. refuses: holds, but a call with wait above 0 fails with status (504 when absent) at once. denies: every list call fails with status. cuts: holds, but a call held for cutMs fails with 504 then. limits: holds, but the first refusals list calls fail with 429 (no Retry-After). fits: the most requests an answer to a call with wait gives, when set. retry is the client's retry option, else its default. match: path equals; jsonType is the type of the body parsed as JSON, which fails on a body that is not JSON; has names a field that is not null; null is no matcher. expected: the ids returned, or timesOut, or matcherError (the matcher's own error reaches the caller), or status (the API's error with that status does), within maxMs and at most maxCalls list calls, of which at most maxLists without a cursor and maxHeld with wait. expectedIn replaces it for a language.";
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -513,7 +534,10 @@ function serve(scenario: Scenario, startedAt: number) {
     const until = Date.now() + wait;
     for (;;) {
       const all = existing();
-      const limit = Number(query.get("limit"));
+      const limit = Math.min(
+        Number(query.get("limit")),
+        holds && query.has("wait") ? (scenario.fits ?? Infinity) : Infinity
+      );
       const recent = all.filter((request) => request.receivedAt >= Number(query.get("since") ?? 0));
       const onward = cursor !== null || (holds && query.has("wait") && query.has("since"));
       const from = cursor ? Number(cursor.slice(1)) : all.length - recent.length;

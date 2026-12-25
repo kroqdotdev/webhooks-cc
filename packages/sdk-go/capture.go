@@ -81,13 +81,15 @@ func (c *Client) CaptureDuring(ctx context.Context, action func(*Endpoint) error
 		// Set while everything listed matched: then only a new request helps,
 		// and the server holds the call until one comes. One that did not match
 		// may still (a signature verdict, a parse), so then all of them are
-		// listed, and shown to Match, again every poll interval.
+		// listed, and shown to Match, again every poll interval: with a plain
+		// list, since a held call's answer may not have room for all.
 		cursor := ""
+		relist := false
 		holds := true // once a held call failed, the rest of the wait polls
 		plainOnce := false
 		for time.Now().Before(until) {
 			asked := time.Now()
-			hold := &waitHold{until: until, held: holds && !plainOnce, length: until.Sub(asked), cursor: cursor}
+			hold := &waitHold{until: until, held: holds && !plainOnce && !relist, length: until.Sub(asked), cursor: cursor}
 			plainOnce = false
 			rest := poll
 			listed, err := c.Requests.list(ctx, endpoint.Slug, ListOptions{Limit: limit}, hold)
@@ -130,8 +132,9 @@ func (c *Client) CaptureDuring(ctx context.Context, action func(*Endpoint) error
 					captured = matched[:wanted]
 					return nil
 				}
+				relist = len(matched) < len(requests)
 				cursor = ""
-				if len(matched) == len(requests) {
+				if !relist {
 					cursor = hold.next
 				}
 				rest = restBeforeNext(cursor, len(listed), len(fresh), time.Since(asked), hold.length, poll)

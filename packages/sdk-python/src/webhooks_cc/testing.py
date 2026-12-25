@@ -187,14 +187,16 @@ def capture_during(
         # Set while everything listed matched: then only a new request helps, and the server
         # holds the call until one comes. One that did not match may still (a signature
         # verdict, a parse), so then all of them are listed, and shown to match, again every
-        # poll interval.
+        # poll interval: with a plain list, since a held call's answer may not have room for
+        # all.
         cursor: str | None = None
+        relist = False
         # Once a held call failed, the rest of the wait polls.
         holds = True
         plain_once = False
 
         while (asked_ms := time.monotonic() * 1000) < until_ms:
-            held = holds and not plain_once
+            held = holds and not plain_once and not relist
             hold = _Hold(until_ms, until_ms - asked_ms if held else None, cursor)
             plain_once = False
             rest_ms = poll_ms
@@ -220,7 +222,8 @@ def capture_during(
                 matched = sorted([*matched, *accepted] if cursor else accepted, key=_received_at)
                 if len(matched) >= wanted:
                     return matched[:wanted]
-                cursor = hold.next if len(matched) == len(requests) else None
+                relist = len(matched) < len(requests)
+                cursor = None if relist else hold.next
                 rest_ms = _rest_before_next(
                     cursor=cursor,
                     given=len(listed),

@@ -34,6 +34,7 @@ type waitVector struct {
 	Status   int    `json:"status"`
 	CutMs    *int64 `json:"cutMs"`
 	Refusals int64  `json:"refusals"`
+	Fits     int    `json:"fits"`
 	Retry    *struct {
 		MaxAttempts int   `json:"maxAttempts"`
 		BackoffMs   int64 `json:"backoffMs"`
@@ -238,6 +239,9 @@ func (scenario waitVector) serve(w http.ResponseWriter, r *http.Request, started
 		return
 	}
 	limit, _ := strconv.Atoi(query.Get("limit"))
+	if scenario.Fits > 0 && holds && query.Has("wait") {
+		limit = min(limit, scenario.Fits)
+	}
 	since, _ := strconv.ParseInt(query.Get("since"), 10, 64)
 	asked, until := time.Now(), time.Now().Add(wait)
 	listed, covered := []map[string]any{}, 0
