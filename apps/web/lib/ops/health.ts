@@ -183,8 +183,8 @@ export function cronHealth(row: CronRow, now: number): CronHealth {
         ? `Running for ${since} (it may be stuck).`
         : `No run for ${since}.`;
   } else if (!row.last_start && grace !== null) {
-    // pg_cron's history is kept 14 days (prune_cron_run_details()), longer
-    // than any grace: a job with none there has not run since, or is new.
+    // A job's newest runs are kept 14 days (prune_cron_run_details()),
+    // longer than any grace: a job with none has not run since, or is new.
     level = "warn";
     note = "No run in the 14 days of history kept (a new job shows this until its first run).";
   } else if (Number(row.failures_24h) > 0) {
