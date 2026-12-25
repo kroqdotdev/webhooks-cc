@@ -2352,6 +2352,10 @@ paths:
         on. An empty page that is not complete means nothing was found yet,
         not that nothing matches.
 
+        Search results always include request bodies. Any value for `bodies`
+        other than `true`, including `bodies=false`, returns 400 with
+        `invalid_bodies`.
+
         Rate limited to 60 requests per 10 minutes; calls with a `cursor`
         count against their own limit of 300 per 10 minutes instead. An
         account runs at most 2 searches at once and the service limits how
@@ -2476,7 +2480,7 @@ paths:
         "400":
           description: |
             Validation error: `invalid_from`, `invalid_to`, `invalid_kind`,
-            `invalid_q` (longer than 1,000 characters), `invalid_limit`,
+            `invalid_bodies`, `invalid_q` (longer than 1,000 characters), `invalid_limit`,
             `invalid_offset`, `invalid_cursor` (not a cursor this API returned, or one
             made for the other order).
           headers:
@@ -5073,6 +5077,9 @@ paths:
       description: |
         Requests a sandbox endpoint captured, newest first, in the same shape as
         `GET /api/endpoints/{slug}/requests`.
+
+        Sandbox request lists always include request bodies. Any value for `bodies`
+        other than `true`, including `bodies=false`, returns 400 with `invalid_request`.
       security:
         - BearerAuth: []
         - OAuth2: [webhooks:sandbox]
@@ -5100,7 +5107,7 @@ paths:
                 items:
                   $ref: "#/components/schemas/Request"
         "400":
-          description: "`invalid_request`: `limit` or `since` is not a valid number"
+          description: "`invalid_request`: `limit` or `since` is not a valid number, or `bodies` is not `true`"
           content:
             application/json:
               schema:
