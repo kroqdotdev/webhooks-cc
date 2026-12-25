@@ -3,7 +3,7 @@ title: "verifySignature() API Reference (@webhooks-cc/sdk)"
 description: "API reference for verifySignature(), verifyRelayedRequest(), verifyForwardedEmail(), and 32 provider-specific verifier functions in the @webhooks-cc/sdk TypeScript package."
 section: sdk
 order: 5
-lastUpdated: 2026-12-12
+lastUpdated: 2026-12-25
 schema: faq
 keywords:
   [
@@ -131,7 +131,7 @@ The SDK also includes client-side verification functions that work without serve
 | Vercel            | `x-vercel-signature`                                                                        | HMAC-SHA1                                 | Hex string                                    |
 | GitLab            | `x-gitlab-token`, or `webhook-id` + `webhook-timestamp` + `webhook-signature`               | Token comparison, or HMAC-SHA256 (base64) | Secret token, or `whsec_...` signing token    |
 | Typeform          | `typeform-signature`                                                                        | HMAC-SHA256                               | Raw secret                                    |
-| Standard Webhooks | `webhook-id` + `webhook-timestamp` + `webhook-signature`                                    | HMAC-SHA256, or Ed25519 (`v1a`, `v2a`)    | `whsec_...` or raw; `whpk_...` public key     |
+| Standard Webhooks | `webhook-id` + `webhook-timestamp` + `webhook-signature`                                    | HMAC-SHA256                               | `whsec_...` or raw                            |
 | Meta              | `x-hub-signature-256`                                                                       | HMAC-SHA256                               | App secret                                    |
 | Lemon Squeezy     | `x-signature`                                                                               | HMAC-SHA256                               | Signing secret                                |
 | Coinbase Commerce | `x-cc-webhook-signature`                                                                    | HMAC-SHA256                               | Shared secret                                 |
@@ -315,13 +315,6 @@ const result = await verifySignature(request, {
 Standard Webhooks is used by Polar, Svix, Resend, Liveblocks, Novu, and GitLab's signing tokens. It sends three headers: `webhook-id`, `webhook-timestamp`, and `webhook-signature`. The signed payload is `{messageId}.{timestamp}.{body}`, hashed with HMAC-SHA256 and base64-encoded, and `webhook-signature` holds space-separated `v1,<signature>` entries. Clerk also uses Standard Webhooks signing but has its own dedicated `verifyClerkSignature` function and `"clerk"` provider name.
 
 Secrets can include the `whsec_` prefix (base64-encoded key after the prefix) or be passed as raw base64. A secret that decodes to an empty key throws.
-
-The specification also defines asymmetric signatures with Ed25519, which the SDK verifies when the secret is a public key in the form `whpk_<base64 key>`:
-
-- `v2a,<signature>` entries sign the SHA-256 of `{endpointId}.{messageId}.{timestamp}.{body}`, so they need the endpoint ID the sender gave you. Append it to the key after a colon, `whpk_<base64 key>:<endpoint id>`, or pass `{ endpointId }` as the fourth argument of `verifyStandardWebhookSignature` or as an option of `verifySignature` (the option wins over the suffix, and an empty one counts as not given). Without an endpoint ID, `v2a` entries are not checked.
-- `v1a,<signature>` entries (deprecated by the specification, still accepted) sign `{messageId}.{timestamp}.{body}` directly.
-
-With a `whpk_` key only `v1a` and `v2a` entries count; with a `whsec_` or raw secret only `v1` entries do. Entries are checked in header order, and only the first 8 that apply to a `whpk_` key (each is an Ed25519 verification) or the first 32 `v1` entries are looked at. A `whpk_` key that is not a 32-byte Ed25519 public key throws.
 
 `verifyStandardWebhookSignature(body, headers, secret)` takes the body as a string or as its raw bytes (`Uint8Array`, a Node `Buffer` or `ArrayBuffer`; pass the bytes when the body may not be UTF-8 text, such as a forwarded SendGrid or Mailgun form with a binary file), and the headers as a Fetch `Headers`, a plain object such as Node's `req.headers`, or name and value pairs. It checks the signature only; check `webhook-timestamp` yourself if you need replay protection.
 

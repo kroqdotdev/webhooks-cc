@@ -3,7 +3,7 @@ title: "Command Reference"
 description: "Complete command reference for the webhooks.cc CLI, including authentication, endpoint management, tunneling, replay, the agent sandbox, and updates."
 section: cli
 order: 2
-lastUpdated: 2026-12-10
+lastUpdated: 2026-12-25
 schema: none
 keywords: ["whk commands", "CLI reference", "webhook CLI commands"]
 seo:
@@ -168,6 +168,7 @@ whk tunnel <port>
 | `--mailgun-signing-key` | Your Mailgun HTTP webhook signing key, to sign the form with `--email-format mailgun` (also: `WHK_MAILGUN_SIGNING_KEY`)             |
 | `--no-email`            | Skip captured emails instead of posting them                                                                                        |
 | `--live`                | Relay each webhook to the local server while the sender waits, so it gets your app's answer ([live tunnels](/docs/live-tunnel))       |
+| `--concurrency`         | Deliver up to N captures at the same time (1 to 100, default 1). Above 1, order is not kept; see [order and speed](/docs/cli/tunnel#order-and-speed). |
 
 When signature verification is configured on the endpoint, tunnel injects verification headers into forwarded requests:
 
@@ -236,9 +237,11 @@ Each line has the time, the method, the path (for an email, the address and the 
 14:32:05 POST /webhook ✗ stripe  423 B  9a2e...
 ```
 
+If a capture's event is too large for the live stream (over 16 MB), `whk listen` prints a line with the request id and how to read it with `whk requests get <id>`. With `--json` it prints one line: `{"event":"skipped","reason":"too_large","id":"<request id>"}`. `id` is `null` if it could not be read.
+
 ## wait
 
-Wait for the next request or email at an endpoint, print it, and exit. Started before the sender, pass `--since now` so only a new request counts. Without it, requests from the last 5 minutes count too, which suits starting it after the sender ran, but can return an earlier delivery. When nothing matching arrives in time it exits with `timeout` (exit 8).
+Wait for the next request or email at an endpoint, print it, and exit. Started before the sender, pass `--since now` so only a new request counts. Without it, requests from the last 5 minutes count too, which suits starting it after the sender ran, but can return an earlier delivery. When nothing matching arrives in time it exits with `timeout` (exit 8). A request too large for the live stream never matches, so it does not end the wait, but the timeout message names it.
 
 ```bash
 whk wait <slug> --since now --json

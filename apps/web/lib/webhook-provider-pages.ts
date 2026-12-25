@@ -3306,7 +3306,7 @@ const PROVIDER_SEO: Partial<Record<string, ProviderSeo>> = {
   },
   "standard-webhooks": {
     signatureNote:
-      "Standard Webhooks signs id.timestamp.body. A whsec_ secret makes the symmetric v1 signature, a Base64 HMAC-SHA256. A whpk_ public key checks the asymmetric v1a (Ed25519) signature, and v2a as well when the endpoint's id follows the key as whpk_<key>:<endpoint_id>. A webhook-signature header can carry several signatures separated by spaces, and one match is enough.",
+      "Standard Webhooks signs id.timestamp.body. A whsec_ secret makes the symmetric v1 signature, a Base64 HMAC-SHA256. When a whpk_ public key is saved in an endpoint's signature settings in the dashboard, the endpoint checks the asymmetric v1a (Ed25519) signature, and v2a as well when the key is saved as whpk_<key>:<endpoint_id>. A webhook-signature header can carry several signatures separated by spaces, and one match is enough.",
   },
   hubspot: {
     signatureNote:
