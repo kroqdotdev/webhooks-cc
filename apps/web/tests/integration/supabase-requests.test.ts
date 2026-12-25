@@ -144,6 +144,51 @@ describe("Supabase Requests Integration", () => {
     expect(request?.detectedEvent).toBe("checkout.session.completed");
   });
 
+  it("leaves bodies out when asked, and never claims there is no event", async () => {
+    const make = (path: string, headers: Record<string, string>, body: string) => ({
+      endpoint_id: testEndpointId,
+      user_id: testUserId,
+      method: "POST",
+      path,
+      headers,
+      body,
+      body_raw: null,
+      content_type: "application/json",
+      ip: "127.0.0.1",
+      size: body.length,
+      received_at: new Date().toISOString(),
+    });
+    const { error } = await admin.from("requests").insert([
+      // Stripe names the event in the body, GitHub in a header.
+      make("/no-body/stripe", { "stripe-signature": "t=1,v1=abc" }, '{"type":"invoice.paid"}'),
+      make("/no-body/github", { "x-github-event": "push", "x-hub-signature-256": "x" }, "{}"),
+      make("/no-body/plain", {}, '{"a":1}'),
+    ]);
+    expect(error).toBeNull();
+
+    const input = { userId: testUserId, slug: testEndpointSlug };
+    const [full, light] = await Promise.all([
+      listRequestsForEndpointByUser(input),
+      listRequestsForEndpointByUser({ ...input, bodies: false }),
+    ]);
+    expect(light!.map((r) => r.id)).toEqual(full!.map((r) => r.id));
+    for (const [i, request] of light!.entries()) {
+      const { body: _body, bodyRaw: _raw, detectedProvider, detectedEvent, ...rest } = full![i];
+      expect(request.body).toBeUndefined();
+      expect(request.bodyRaw).toBeUndefined();
+      expect(request).toMatchObject(JSON.parse(JSON.stringify(rest)));
+      if ("detectedProvider" in request) expect(request.detectedProvider).toBe(detectedProvider);
+      if ("detectedEvent" in request) expect(request.detectedEvent).toBe(detectedEvent);
+    }
+
+    const at = (path: string) => light!.find((r) => r.path === path)!;
+    expect(at("/no-body/stripe").detectedProvider).toBe("stripe");
+    expect(at("/no-body/stripe")).not.toHaveProperty("detectedEvent");
+    expect(at("/no-body/github").detectedEvent).toBe("push");
+    expect(at("/no-body/plain")).not.toHaveProperty("detectedProvider");
+    expect(full!.find((r) => r.path === "/no-body/stripe")!.detectedEvent).toBe("invoice.paid");
+  });
+
   it("paginates requests with an opaque cursor", async () => {
     await clearRequestsForEndpointByUser({
       userId: testUserId,

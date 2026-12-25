@@ -37,6 +37,12 @@ export async function GET(request: Request, { params }: { params: Promise<{ slug
     return Response.json({ error: "invalid_extracts" }, { status: 400 });
   }
 
+  // `bodies=false` leaves out what was sent, for a list that only names requests.
+  const bodies = url.searchParams.get("bodies");
+  if (bodies !== null && bodies !== "true" && bodies !== "false") {
+    return Response.json({ error: "invalid_bodies" }, { status: 400 });
+  }
+
   // The dashboard's live refresh: it names the requests it holds and gets the
   // rest of the newest page, with what changed on the held ones.
   const have = url.searchParams.get("have");
@@ -66,7 +72,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ slug
       );
     }
 
-    const data = await listRequestsForEndpointByUser(input);
+    const data = await listRequestsForEndpointByUser({ ...input, bodies: bodies !== "false" });
 
     if (!data) {
       return Response.json({ error: "not_found", message: "Endpoint not found" }, { status: 404 });

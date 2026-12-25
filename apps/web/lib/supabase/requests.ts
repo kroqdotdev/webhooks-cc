@@ -731,6 +731,9 @@ export async function getRequestByIdForUser(
 const LIST_REQUEST_COLUMNS =
   "id, endpoint_id, method, path, headers, body, body_raw, query_params, content_type, ip, size, received_at, team_id, signature_verified, signature_error, signing_provider, response_status, response_rule, live_response, kind, email, request_parses(status, summary)";
 
+/** The same without the two columns that hold what was sent: they are most of a page's weight. */
+const LIST_COLUMNS_WITHOUT_BODIES = LIST_REQUEST_COLUMNS.replace("body, body_raw, ", "");
+
 /** What a head is made of: nothing a capture stores out of line, so a page of them is cheap to read. */
 const HEAD_COLUMNS =
   "id, received_at, kind, signature_verified, signature_error, signing_provider, response_status, response_rule, live_outcome:live_response->>outcome, request_parses(status, summary)";
@@ -755,6 +758,8 @@ interface ListRequestsInput {
   since?: number;
   /** Only HTTP requests or only emails. */
   kind?: RequestKind;
+  /** false leaves `body` and `bodyRaw` out (listRequestsForEndpointByUser only). */
+  bodies?: boolean;
 }
 
 /** The newest page of an endpoint's retained requests, with `columns` of each. */
@@ -806,10 +811,26 @@ export async function listRequestsForEndpointByUser(
     endpoint,
     await getUserRetention(endpoint.ownerId),
     input,
-    LIST_REQUEST_COLUMNS,
+    input.bodies === false ? LIST_COLUMNS_WITHOUT_BODIES : LIST_REQUEST_COLUMNS,
     clampLimit(input.limit, 50)
   );
-  return rows.map(normalizeRequest);
+  const records = rows.map(normalizeRequest);
+  return input.bodies === false ? records.map(withoutBodyGuesses) : records;
+}
+
+/**
+ * A request read without its body. Some providers name the event, or give
+ * themselves away, only in the body, so a null there would claim something
+ * that was never looked for: the field is left out instead.
+ */
+function withoutBodyGuesses(record: RequestRecord): RequestRecord {
+  if (record.kind === "email") return record;
+  const { detectedProvider, detectedEvent, ...rest } = record;
+  return {
+    ...rest,
+    ...(detectedProvider ? { detectedProvider } : {}),
+    ...(detectedEvent ? { detectedEvent } : {}),
+  };
 }
 
 function toRequestHead(row: HeadRow): RequestHead {

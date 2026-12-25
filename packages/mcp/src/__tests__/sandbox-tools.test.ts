@@ -154,7 +154,11 @@ describe("sandbox tools (no API key)", () => {
     expect(spy).toHaveBeenCalledWith(expect.objectContaining({ baseUrl: BASE_URL }));
     expect(sandbox.endpoints.create).toHaveBeenCalledTimes(2);
 
-    expect((await call("list_requests", { endpointSlug: "sbx1" })).body[0].id).toBe("req1");
+    const listed = (await call("list_requests", { endpointSlug: "sbx1" })).body[0];
+    expect(listed.id).toBe("req1");
+    expect(listed).not.toHaveProperty("body");
+    const withBodies = await call("list_requests", { endpointSlug: "sbx1", bodies: true });
+    expect(withBodies.body[0].body).toEqual(expect.any(String));
     expect((await call("get_request", { requestId: "req1" })).body.id).toBe("req1");
     expect((await call("wait_for_request", { endpointSlug: "sbx1" })).body.id).toBe("req1");
     expect((await call("list_requests", { endpointSlug: "sbx1", kind: "email" })).body).toEqual([]);

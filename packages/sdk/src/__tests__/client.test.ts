@@ -1523,6 +1523,11 @@ describe("WebhooksCC", () => {
       expect(result).toEqual(requests);
       const [url] = fetchMock.mock.calls[0];
       expect(url).toBe(`${BASE_URL}/api/endpoints/abc123/requests?limit=10&since=1000`);
+
+      await client.requests.list("abc123", { limit: 10, bodies: false });
+      expect(fetchMock.mock.calls[1][0]).toBe(
+        `${BASE_URL}/api/endpoints/abc123/requests?limit=10&bodies=false`
+      );
     });
 
     it("sends GET without query params when none provided", async () => {

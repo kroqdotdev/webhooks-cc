@@ -249,6 +249,9 @@ List captured requests for an endpoint, newest first. Emails come back with `kin
 | `limit`        | `number` | no       | Max results to return                                  |
 | `since`        | `number` | no       | Only return requests after this timestamp in ms        |
 | `kind`         | `string` | no       | `http` for HTTP requests only, `email` for emails only |
+| `bodies` | `boolean` | no | Include each HTTP request body. Default `false`. |
+
+The list leaves bodies out by default so that more requests fit in the 32 KB output cap, and `size` gives each body's length. Use `get_request` to read one body, or pass `bodies: true`, which also gives `detectedEvent` for providers that name the event only in the body, such as Stripe.
 
 ### get_request
 

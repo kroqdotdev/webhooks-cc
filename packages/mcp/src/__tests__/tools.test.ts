@@ -3546,6 +3546,12 @@ describe("email and forwarding tools", () => {
     expect(single.content[0].text.length).toBeLessThanOrEqual(32_768);
     expect(JSON.parse(single.content[0].text).email.subject).toBe("Confirm your email");
 
+    // Bodies stay out unless the agent asks for them.
+    const shape = z.object(tools.list_requests.schema as z.ZodRawShape);
+    expect(shape.parse({ endpointSlug: "acme" })).toMatchObject({ bodies: false });
+    await tools.list_requests.handler({ endpointSlug: "acme", limit: 25, bodies: false });
+    expect(list).toHaveBeenLastCalledWith("acme", expect.objectContaining({ bodies: false }));
+
     await tools.list_requests.handler({ endpointSlug: "acme", limit: 25, kind: "email" });
     expect(list).toHaveBeenLastCalledWith("acme", expect.objectContaining({ kind: "email" }));
   });

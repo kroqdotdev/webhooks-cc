@@ -858,6 +858,12 @@ export interface ListRequestsOptions {
   since?: number;
   /** Only HTTP requests or only emails */
   kind?: RequestKind;
+  /**
+   * false leaves out each request's `body` and `bodyRaw`, for a much smaller
+   * and faster answer; `size` still gives the body's length and
+   * `requests.get(id)` the body. `email` stays as it is. Default true.
+   */
+  bodies?: boolean;
 }
 
 /** Cursor-based paginated result. */

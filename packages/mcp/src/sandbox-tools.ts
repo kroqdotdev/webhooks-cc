@@ -385,10 +385,17 @@ function sandboxToolSet(
       "list_requests",
       "List recent requests captured by a sandbox endpoint, newest first.",
       listRequestsShape,
-      withErrorHandling(async ({ endpointSlug, limit, since, kind }) => {
+      withErrorHandling(async ({ endpointSlug, limit, since, kind, bodies }) => {
         const sandbox = await session.requireSandbox();
-        const requests = await sandbox.requests.list(endpointSlug, { limit, since });
-        return jsonContent(onlyKind(requests, kind).map(compactRequest));
+        const requests = onlyKind(
+          await sandbox.requests.list(endpointSlug, { limit, since }),
+          kind
+        ).map(compactRequest);
+        return jsonContent(
+          bodies
+            ? requests
+            : requests.map((request) => ({ ...request, body: undefined, bodyRaw: undefined }))
+        );
       })
     )
   );

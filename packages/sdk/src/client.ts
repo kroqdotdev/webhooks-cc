@@ -1796,6 +1796,7 @@ export class WebhooksCC {
             limit: "number?",
             since: "number?",
             kind: '"http"|"email"?',
+            bodies: "boolean?",
           },
         },
         listPaginated: {
@@ -4474,6 +4475,7 @@ export class WebhooksCC {
       if (options.limit !== undefined) params.set("limit", String(options.limit));
       if (options.since !== undefined) params.set("since", String(options.since));
       if (options.kind !== undefined) params.set("kind", options.kind);
+      if (options.bodies === false) params.set("bodies", "false");
 
       const query = params.toString();
       return this.request<Request[]>(

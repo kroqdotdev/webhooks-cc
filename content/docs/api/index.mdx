@@ -333,6 +333,8 @@ curl "https://webhooks.cc/api/endpoints/abc123/requests?limit=50" \
 
 Returns an array of request objects, newest first. Add `kind=email` for captured emails only, or `kind=http` for HTTP requests only; the paginated listing below takes the same parameter (send it on every page).
 
+Add `bodies=false` to leave `body` and `bodyRaw` out of every request. The answer is then much smaller and faster. `size` still gives the body length in bytes, and you can get a body with [Get single request](#get-single-request). For captured emails, the parsed message in `email` stays. Some providers, Stripe among them, name the event only in the body. Without bodies, `detectedEvent` is missing when the headers do not tell it, and for a few providers `detectedProvider` is missing too. These fields are left out, not set to null. In the TypeScript SDK, use `requests.list(slug, { bodies: false })`. The paginated listing does not take `bodies`.
+
 ### List requests (paginated)
 
 ```bash

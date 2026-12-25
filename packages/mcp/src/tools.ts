@@ -607,11 +607,20 @@ export const getEndpointShape = { slug: z.string().describe("The endpoint slug")
 
 export const deleteEndpointShape = { slug: z.string().describe("The endpoint slug to delete") };
 
+/** With bodies, a list is cut to the few newest requests that fit the output. */
+const listBodiesSchema = z
+  .boolean()
+  .default(false)
+  .describe(
+    "Include each HTTP request's body. Off by default, so more requests fit; size is the body's length and get_request returns it. Some providers, such as Stripe, name the event only in the body: detectedEvent is then missing without it"
+  );
+
 export const listRequestsShape = {
   endpointSlug: z.string().describe("The endpoint slug"),
   limit: z.number().int().min(1).max(100).default(25).describe("Max requests to return"),
   since: z.number().optional().describe("Only return requests after this timestamp in ms"),
   kind: kindSchema,
+  bodies: listBodiesSchema,
 };
 
 export const getRequestShape = { requestId: z.string().describe("The request ID") };
@@ -2811,8 +2820,8 @@ export function registerTools(
     "list_requests",
     "List recent captured requests for an endpoint, HTTP requests and emails together (filter with kind). For emails, list_emails is shorter.",
     listRequestsShape,
-    withErrorHandling(async ({ endpointSlug, limit, since, kind }) => {
-      const requests = await client.requests.list(endpointSlug, { limit, since, kind });
+    withErrorHandling(async ({ endpointSlug, limit, since, kind, bodies }) => {
+      const requests = await client.requests.list(endpointSlug, { limit, since, kind, bodies });
       return jsonContent(requests.map(compactRequest));
     })
   );
