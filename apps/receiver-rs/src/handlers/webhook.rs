@@ -217,6 +217,14 @@ pub(crate) fn classify_body(body: &[u8]) -> (String, Option<Vec<u8>>) {
     }
 }
 
+/// The memory a body takes until it is stored, beyond the bytes that arrived:
+/// the copies [`classify_body`] makes of it, and what sqlx copies those into
+/// for the insert. Rounded up from what was measured.
+fn insert_takes(body: &[u8]) -> usize {
+    let text_only = std::str::from_utf8(body).is_ok() && !contains_nul(body);
+    body.len() * if text_only { 4 } else { 16 }
+}
+
 /// Replace NUL in query keys and values (axum percent-decodes `%00`), since
 /// the map is bound as `jsonb`. Returns the map untouched when clean.
 ///
@@ -735,6 +743,7 @@ async fn handle_webhook_inner(
     }
     let own_worker = from_own_worker(&headers, &state.config.own_worker_zones);
     let filtered_headers = filter_headers(&headers, own_worker);
+    crate::serve::takes(insert_takes(&body)).await;
     // Text copy for `requests.body`; raw bytes only when the text copy is lossy
     // (invalid UTF-8 or NUL bytes, which Postgres text columns reject).
     let (body_str, body_raw) = classify_body(&body);
@@ -775,14 +784,13 @@ async fn handle_webhook_inner(
 
     // 4. Call the stored procedure, holding one of the account's capture slots
     //    for the query only (never across a mock response delay).
-    let unsent = metrics::Unsent;
     let acquire_timeout = std::time::Duration::from_secs(state.config.pg_acquire_timeout_secs);
     let Some(permit) = state
         .capture_limiter
         .acquire(&limit_key, acquire_timeout)
         .await
     else {
-        unsent.settled();
+        crate::serve::settled();
         metrics::capture_failed("account_busy");
         if let Some(suppressed) = busy_log_throttle().check(&slug, Instant::now()) {
             tracing::warn!(
@@ -796,7 +804,8 @@ async fn handle_webhook_inner(
     };
     let result: Result<serde_json::Value, sqlx::Error> = async {
         let connection = state.pool.acquire().await;
-        unsent.settled();
+        crate::serve::still_room().await;
+        crate::serve::settled();
         let mut connection = connection?;
         // p_query_raw by name (migration 00058): the email parameters between
         // keep their defaults. The answer by name too (migration 00090).
