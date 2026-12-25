@@ -251,7 +251,7 @@ pub async fn check(State(state): State<AppState>, headers: HeaderMap, body: Byte
         Some("unknown") => ("unknown", "check_unknown"),
         Some("expired") => ("expired", "check_expired"),
         Some("disabled") => ("disabled", "check_disabled"),
-        // Agent sandboxes are counted apart, to show how many agents want email.
+        // Agent sandboxes are counted apart, to show how often agents want email.
         Some("guest") => match resolve_billing_key(&state, &address.slug).await {
             key if key.starts_with("agent:") => ("guest", "check_sandbox"),
             _ => ("guest", "check_guest"),

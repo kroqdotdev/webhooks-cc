@@ -374,8 +374,8 @@ needs email, connect an account before anything sends mail: mail to a
 sandbox address is refused for good, and many senders then stop mailing
 that address. For tests that run in CI, connect an account and ask for an
 API key to keep in \`WHK_API_KEY\`, since a sandbox is gone after a day.
-Your human can still keep what you made there through the claim; the remote
-server does not move sandbox endpoints into the account.
+Your human can still keep what you made in the sandbox through the claim;
+the remote server does not move sandbox endpoints into the account.
 
 2. **The local MCP server**, for clients that run local (stdio) servers:
    \`claude mcp add webhooks-cc -- npx -y @webhooks-cc/mcp\`, or
@@ -652,9 +652,9 @@ Success is an OAuth token response plus a claimed identity assertion:
 
 The claim token works once: the first successful poll uses it up, so keep
 the response. Your pre-claim tokens and assertion stop working. The access
-token acts for the human on the whole API (\`${u.resource}\`), except
-account settings such as API keys and billing. Mint new ones from the
-claimed assertion (Step 5); when it expires, the human repeats the claim.
+token acts for the human on the whole API (\`${u.resource}\`; see Step 6).
+Mint new ones from the claimed assertion (Step 5); when it expires, the
+human repeats the claim.
 
 ## Step 5: Exchange the assertion
 
@@ -681,8 +681,13 @@ no refresh token.
 ## Step 6: Use the access token
 
 Send \`Authorization: Bearer whcc_...\`. A claimed agent's token works on the
-whole API at \`${u.resource}\` (except account settings such as API keys and
-billing). An unclaimed registration's token works only on the sandbox:
+whole API at \`${u.resource}\`, except the few routes that need your human's
+own browser session (deleting the account, the billing portal), which answer
+403. Actions a person must decide, such as a new API key
+(\`POST /api/api-keys\`) or a billing change, answer 202 with a link and a
+code: your human approves on that page, and you poll
+\`GET /api/approvals/{id}\` for the result (a new key is handed over once).
+An unclaimed registration's token works only on the sandbox:
 
 | Call | Result |
 | --- | --- |
