@@ -775,12 +775,14 @@ async fn handle_webhook_inner(
 
     // 4. Call the stored procedure, holding one of the account's capture slots
     //    for the query only (never across a mock response delay).
+    let unsent = metrics::Unsent;
     let acquire_timeout = std::time::Duration::from_secs(state.config.pg_acquire_timeout_secs);
     let Some(permit) = state
         .capture_limiter
         .acquire(&limit_key, acquire_timeout)
         .await
     else {
+        unsent.settled();
         metrics::capture_failed("account_busy");
         if let Some(suppressed) = busy_log_throttle().check(&slug, Instant::now()) {
             tracing::warn!(
@@ -792,7 +794,10 @@ async fn handle_webhook_inner(
         }
         return retry_later_response();
     };
-    let result: Result<serde_json::Value, sqlx::Error> =
+    let result: Result<serde_json::Value, sqlx::Error> = async {
+        let connection = state.pool.acquire().await;
+        unsent.settled();
+        let mut connection = connection?;
         // p_query_raw by name (migration 00058): the email parameters between
         // keep their defaults. The answer by name too (migration 00090).
         sqlx::query_scalar(
@@ -800,20 +805,22 @@ async fn handle_webhook_inner(
              p_response_status => $12, p_response_rule => $13)",
         )
         .bind(&slug)
-            .bind(method.as_str())
-            .bind(&req_path)
-            .bind(&headers_json)
-            .bind(&body_str)
-            .bind(&query_json)
-            .bind(&content_type)
-            .bind(&ip)
-            .bind(received_at)
-            .bind(&body_raw)
-            .bind(raw_query.as_deref())
-            .bind(i32::from(predicted.status))
-            .bind(predicted.rule.as_deref())
-            .fetch_one(&state.pool)
-            .await;
+        .bind(method.as_str())
+        .bind(&req_path)
+        .bind(&headers_json)
+        .bind(&body_str)
+        .bind(&query_json)
+        .bind(&content_type)
+        .bind(&ip)
+        .bind(received_at)
+        .bind(&body_raw)
+        .bind(raw_query.as_deref())
+        .bind(i32::from(predicted.status))
+        .bind(predicted.rule.as_deref())
+        .fetch_one(&mut *connection)
+        .await
+    }
+    .await;
     drop(permit);
 
     // 5. Map result to HTTP response
@@ -1129,8 +1136,8 @@ async fn handle_webhook_inner(
                             .billing_key
                             .clone()
                             .unwrap_or_else(|| CaptureLimiter::slug_key(&slug));
-                        // In a task of its own, so a panic in it is an
-                        // answer below, not a lost connection.
+                        // In a task of its own, so a sender that hangs up
+                        // does not stop the row getting the app's answer.
                         let pool = state.pool.clone();
                         let request_id = capture.request_id.clone();
                         // For a relay task that fails before it records.
@@ -1156,7 +1163,7 @@ async fn handle_webhook_inner(
                                 }
                             },
                         );
-                        match relayed.await {
+                        match crate::serve::for_the_sender(relayed).await {
                             Ok(Some(response)) => return response,
                             // The edge is gone past the grace: answered and
                             // recorded below, as if not live.
@@ -1185,7 +1192,8 @@ async fn handle_webhook_inner(
                     if let Some(delay) = effective_mock.as_ref().and_then(|mock| mock.delay) {
                         let capped = delay.min(MAX_DELAY_MS);
                         if capped > 0 {
-                            tokio::time::sleep(std::time::Duration::from_millis(capped)).await;
+                            let delay = std::time::Duration::from_millis(capped);
+                            crate::serve::for_the_sender(tokio::time::sleep(delay)).await;
                         }
                     }
                     response

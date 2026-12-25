@@ -52,9 +52,28 @@ pub fn capture_result(status: &'static str) {
 
 /// Record a capture that did not complete. `kind` is one of
 /// `transient`, `permanent`, `account_busy`, `parse`, `unknown_status`, or
-/// `sender_gone` for one dropped with its sender (`serve.rs`).
+/// `sender_gone` for one dropped with its sender ([`Unsent`]).
 pub fn capture_failed(kind: &'static str) {
     add("capture_failed", kind);
+}
+
+/// A capture whose insert has not been sent. Dropped as it is, with its
+/// handler, it counts as `sender_gone`: past the bound in `serve.rs` a request
+/// ends with its sender. An insert that has been sent runs to its end in the
+/// database whatever happens here.
+pub struct Unsent;
+
+impl Unsent {
+    /// The insert is about to be sent, or the capture failed some other way.
+    pub fn settled(self) {
+        std::mem::forget(self);
+    }
+}
+
+impl Drop for Unsent {
+    fn drop(&mut self) {
+        capture_failed("sender_gone");
+    }
 }
 
 /// Record a request row whose recorded answer had to be corrected after the
