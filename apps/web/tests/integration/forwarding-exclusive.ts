@@ -12,11 +12,11 @@ import { createClient } from "@supabase/supabase-js";
  * and says why, instead of failing somewhere else later.
  *
  * Best effort: it catches a worker that claims within the window. One busy
- * with eight slow sends, or with a backlog of older due deliveries, may not
+ * with slow sends in every slot, or with a backlog of older due deliveries, may not
  * get to the canary in time.
  */
 
-/** Three idle polls of the worker (IDLE_POLL_MS in lib/forwarding/worker.ts). */
+/** Many polls of the worker (POLL_MS in lib/forwarding/worker.ts), and three of one from before it was 200 ms. */
 const WATCH_MS = 3_000;
 
 export default async function setup(): Promise<void> {

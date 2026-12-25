@@ -1,0 +1,9 @@
+{
+  "title": "Faster forwarding to destinations",
+  "items": [
+    "Destinations that do not answer are much less likely to hold up deliveries to other destinations, since up to 32 small deliveries now go out at once across all destinations instead of 8. Larger requests (roughly over 64 KB), Google Sheets rows, file drops and emails with their files inline still go out at most 8 at once, as before, and if 8 of these hang, everything waits",
+    "The next waiting small delivery to a destination goes out as soon as the previous one finishes, so a queue behind a fast server or a filter clears sooner",
+    "New deliveries are picked up every 200 ms instead of every second, also after a quiet period, so a single request is usually forwarded two to four tenths of a second sooner",
+    "At most two deliveries go to one destination at a time, and one at a time with Keep order, as before"
+  ]
+}
