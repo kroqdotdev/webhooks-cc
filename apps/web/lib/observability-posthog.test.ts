@@ -59,7 +59,7 @@ describe("startPostHogErrors", () => {
 
   it("sends an error with its group, release and extras, redacted and without a person", async () => {
     expect(start()).toBe(true);
-    capturePostHogError(new Error("no user someone@example.com at /go?slug=abc"), {
+    capturePostHogError(new Error("no user\nsomeone@example.com at /go?slug=abc"), {
       fingerprint: "Failed to list endpoints",
       properties: { teamId: "t1", detail: { hint: "mail a@b.example" } },
     });
@@ -83,7 +83,7 @@ describe("startPostHogErrors", () => {
     });
     expect(event.properties.$exception_list[0]).toMatchObject({
       type: "Error",
-      value: "no user [email] at /go",
+      value: "no user\n[email] at /go",
     });
     expect(JSON.stringify(sent)).not.toContain("example.com");
   });

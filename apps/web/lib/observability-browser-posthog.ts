@@ -61,9 +61,13 @@ export function admitBrowserError(error: unknown, now: number): boolean {
 /** What the filter needs of an error, before posthog-js has read it. */
 function asException(error: unknown): ReportedException {
   if (error instanceof Error) {
-    // The stack starts with the message, which may quote a URL of its own.
-    const stack = (error.stack ?? "").replace(error.message, "");
-    const files = stack.match(/[a-z-]+:\/\/[^\s()]+/g) ?? [];
+    // Only the lines of frames ("at run (https://…" or "run@https://…"): in
+    // Chrome the message comes first, and it may quote a URL of its own.
+    const files = (error.stack ?? "")
+      .replace(error.message, "")
+      .split("\n")
+      .filter((line) => /^\s*at |^[^@]*@[a-z-]+:\/\//.test(line))
+      .flatMap((line) => line.match(/[a-z-]+:\/\/[^\s()]+/g) ?? []);
     return {
       type: error.name,
       value: error.message,

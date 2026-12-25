@@ -111,6 +111,25 @@ describe("errors that are not ours", () => {
     expect(send.mock.calls.map(([error]) => error)).toEqual([own]);
   });
 
+  it("are told apart by the stack's frames, not by a URL in the message", () => {
+    const send = vi.fn();
+    sendBrowserErrorsWith(send);
+    const quoted = "GET chrome-extension://abc/x.js failed";
+    const renamed = Object.assign(new Error("Could not load"), {
+      stack: `Error: ${quoted}\n    at run (${ours}:1:2)`,
+    });
+    const firefox = Object.assign(new Error("in Firefox"), {
+      stack: `run@${ours}:1:2\n@${ours}:3:4`,
+    });
+    const bare = Object.assign(new Error("Now this"), { stack: `Error: ${quoted}` });
+    for (const error of [renamed, firefox, bare]) captureBrowserError(error, {});
+    captureBrowserError(
+      Object.assign(new Error("theirs"), { stack: "run@moz-extension://abc/x.js:1:2" }),
+      {}
+    );
+    expect(send.mock.calls.map(([error]) => error)).toEqual([renamed, firefox, bare]);
+  });
+
   it("never throw while being looked at", () => {
     const send = vi.fn();
     sendBrowserErrorsWith(send);

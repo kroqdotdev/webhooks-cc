@@ -62,10 +62,12 @@ ARG GIT_SHA=
 #
 # Browser source maps are built when something takes them: PostHog with
 # POSTHOG_SOURCEMAPS=1, StatOSS with the statoss_api_key build secret.
-# - hog writes a chunk ID into each shipped file, which needs no login. The
-#   files with their maps go to /sourcemaps, which only the "sourcemaps" stage
-#   below hands out: the deploy uploads them from its runner, whose identity
-#   PostHog trusts, so no PostHog key enters the build.
+# - hog writes a chunk ID into each shipped file. That needs no login as long
+#   as it finds no release: with a .git folder or CI variables in here it would
+#   ask for one and mark nothing. The files with their maps go to /sourcemaps,
+#   which only the "sourcemaps" stage below hands out: the deploy uploads them
+#   from its runner, whose identity PostHog trusts, so no PostHog key enters
+#   the build.
 # - The StatOSS CLI writes its debug ID and uploads from here. It runs second
 #   and moves the maps along with the code, so the copies in /sourcemaps
 #   describe the files exactly as they are served.
