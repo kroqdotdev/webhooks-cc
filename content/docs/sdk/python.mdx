@@ -3,7 +3,7 @@ title: "Python SDK"
 description: "The webhooks-cc Python package captures webhooks and email in your tests, waits for them, sends signed webhooks to your own handlers, and verifies provider and forwarding signatures, and shares a local port at a public link. Includes pytest fixtures."
 section: sdk
 order: 6
-lastUpdated: 2026-11-12
+lastUpdated: 2026-12-25
 schema: none
 keywords: ["python webhook sdk", "pytest webhooks", "webhook testing python", "verify webhook signature python", "webhooks-cc"]
 seo:
@@ -17,7 +17,7 @@ The `webhooks-cc` package brings the [TypeScript SDK](/docs/sdk)'s testing tools
 
 ```bash
 pip install webhooks-cc
-pip install "webhooks-cc[crypto]"  # also verify Discord (Ed25519) and PayPal (RSA) signatures
+pip install "webhooks-cc[crypto]"  # also verify Discord (Ed25519), PayPal (RSA) and, from 0.13.0, asymmetric Standard Webhooks (Ed25519) signatures
 ```
 
 Python 3.10 or later. Create an API key on your [API keys page](/account/api-keys) and set `WHK_API_KEY`, or pass `api_key=`. An AI agent without an account can start in [the agent sandbox](#no-account-the-agent-sandbox).
@@ -89,7 +89,7 @@ client.endpoints.unfavorite(endpoint.slug)  # False
 favorites = [item for item in client.endpoints.list() if item.favorite]
 ```
 
-Both are idempotent and return the endpoint's favourite state afterwards. A favourite is yours alone, so marking a shared endpoint changes nothing for anyone else. `endpoint.favorite` is set on what `endpoints.list()` and `endpoints.get()` return, and `None` on what `create()` and `update()` return. `endpoint.turned_off` is true, and `turned_off_at` the time in milliseconds, on an endpoint webhooks.cc turned off after a report of abuse or a suspension: it captures and delivers nothing until support turns it back on. They need an account: the sandbox client has neither method.
+Both are idempotent and return the endpoint's favourite state afterwards. A favourite is yours alone, so marking a shared endpoint changes nothing for anyone else. `endpoint.favorite` is set on what `endpoints.list()` and `endpoints.get()` return, and `None` on what `create()` and `update()` return. `endpoint.turned_off` is true, and `turned_off_at` the time in milliseconds, on an endpoint webhooks.cc turned off after a report of abuse or a suspension: it captures and delivers nothing until support turns it back on. They need an account: the sandbox client has neither method. `turned_off` and `turned_off_at` are available from 0.13.0.
 
 ## pytest
 
@@ -211,7 +211,7 @@ valid = verify_signature(
 )
 ```
 
-Twilio, Square and HubSpot also need `url`; HubSpot also needs `method`. Discord takes `public_key`. One function per provider is in `webhooks_cc.verify`, such as `verify_stripe_signature(body, header, secret)`. See [Signature Verification](/docs/sdk/signatures) for each provider's scheme.
+Twilio, Square and HubSpot also need `url`; HubSpot also needs `method`. Discord takes `public_key`. One function per provider is in `webhooks_cc.verify`, such as `verify_stripe_signature(body, header, secret)`. For Twilio JSON webhooks, pass the raw request body. From 0.13.0, set `hubspot_legacy` to accept HubSpot requests that have no v3 signature, and a GitLab secret that starts with `whsec_` is read as a signing token. From 0.13.0, a Standard Webhooks `whpk_` public key can be the secret, which needs the `crypto` extra. See [Signature Verification](/docs/sdk/signatures) for each provider's scheme.
 
 ## Forwarding destinations
 

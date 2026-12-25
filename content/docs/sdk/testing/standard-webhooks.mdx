@@ -177,7 +177,7 @@ const res = await client.sendTo("http://localhost:3000/api/webhooks", {
 
 The SDK auto-detects the format. If the part after `whsec_` isn't valid base64, it falls back to raw UTF-8 bytes.
 
-See [Signature Verification](/docs/sdk/signatures#standard-webhooks).
+The spec also defines asymmetric signatures, signed with an Ed25519 key: `v1a` over the same content, and `v2a` over the SHA-256 of the endpoint id, message id, timestamp and body. Templates sign `v1` only, but `verifySignature` with provider `standard-webhooks` checks asymmetric deliveries when you pass the sender's public key as the secret: `whpk_<base64 key>` for `v1a`, or `whpk_<base64 key>:<endpoint id>` for `v2a` as well. This needs TypeScript SDK 1.35.0, Python SDK 0.13.0 or Go SDK 0.13.0, or later. See [Signature Verification](/docs/sdk/signatures#standard-webhooks).
 
 ## More examples
 

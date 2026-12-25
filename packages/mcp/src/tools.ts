@@ -3153,7 +3153,7 @@ export function registerTools(
         .string()
         .optional()
         .describe(
-          "Provider credential for client-side verification (for example a shared signing secret, Adyen hex HMAC key, or PayPal webhook ID). Required for non-Discord providers. For GitLab, a whsec_ signing token is checked as Standard Webhooks and any other value as the secret token."
+          "Provider credential for client-side verification (for example a shared signing secret, Adyen hex HMAC key, or PayPal webhook ID). Required for non-Discord providers. For GitLab, a whsec_ signing token is checked as Standard Webhooks and any other value as the secret token; for Standard Webhooks, a whpk_ public key checks asymmetric signatures (write whpk_<key>:<endpoint id> for v2a)."
         ),
       publicKey: z
         .string()

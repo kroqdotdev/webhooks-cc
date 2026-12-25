@@ -1,0 +1,7 @@
+{
+  "title": "Signature Docs and New SDK Changelogs",
+  "items": [
+    "The signature docs describe Standard Webhooks public keys and say which SDK versions have the newer checks: TypeScript 1.35.0, Python 0.13.0 and Go 0.13.0",
+    "The changelog lists TypeScript SDK 1.35.0, Python SDK 0.13.0 and Go SDK 0.13.0, with what can behave differently"
+  ]
+}
