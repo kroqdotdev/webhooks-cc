@@ -1,0 +1,9 @@
+{
+  "title": "Faster templates and rules on large requests",
+  "items": [
+    "Templates with {{ placeholders }} and filters fill in faster from large requests, in mock responses, forwarded payloads and chat messages",
+    "Response rules that check a field of a JSON body run faster on large bodies",
+    "Templates now have a size limit that counts what their filters read as well as what they write, and ordinary templates stay far below it",
+    "When a template, or a Google Sheets or file column, reaches its limit, the delivery log says so instead of showing a general message"
+  ]
+}

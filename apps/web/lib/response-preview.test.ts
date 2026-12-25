@@ -27,6 +27,25 @@ const rule = (overrides: Partial<ResponseRule>): ResponseRule => ({
 });
 
 describe("previewResponse", () => {
+  it("fills in many headers from one limit and keeps their order", () => {
+    const chain = " | lower | upper".repeat(8);
+    const large = { ...request, body: "aB\u00e9 ".repeat(200_000) };
+    const names = Array.from({ length: 500 }, (_, i) => `x-${(i * 7) % 500}`);
+    const headers = Object.fromEntries(
+      names.map((name) => [name, `{{ body${chain} | truncate: 2000 }}`])
+    );
+    const started = performance.now();
+    const preview = previewResponse(
+      { mockResponse: { status: 200, body: "{{ method }}", headers }, responseRules: null },
+      large,
+      endpoint,
+      generated
+    );
+    expect(performance.now() - started).toBeLessThan(2000);
+    expect(preview.response?.body).toBe("POST");
+    expect(Object.keys(preview.response!.headers)).toEqual(names);
+  });
+
   it("names the first rule that matches and fills in its response", () => {
     const preview = previewResponse(
       {

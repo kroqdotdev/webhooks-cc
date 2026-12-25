@@ -19,6 +19,7 @@ import {
   renderTemplate,
   requestTemplateContext,
   responseTemplateMode,
+  templateWork,
   type TemplateMode,
   type TemplateRequest,
 } from "../placeholders";
@@ -52,6 +53,15 @@ const REQUESTS: Record<string, VectorRequest> = {
     body: ORDER_BODY,
     contentType: "application/json",
     size: 150,
+  },
+  ligatures: {
+    method: "POST",
+    path: "/ligatures",
+    headers: { "content-type": "text/plain" },
+    query: {},
+    body: "ßﬃŉ…s",
+    contentType: "text/plain",
+    size: 11,
   },
   form: {
     method: "POST",
@@ -643,6 +653,26 @@ const PLACEHOLDER_VECTORS: PlaceholderVector[] = [
   ),
   p("endpoint", "order", "{{ endpoint.slug }} / {{ endpoint.name }}", "acme-orders / Acme orders"),
   p("endpoint without a name", "empty", "[{{ endpoint.name }}]", "[]"),
+  p(
+    "the query and the endpoint as a whole",
+    "order",
+    "{{ query }} {{ query | truncate: 5 }} {{ endpoint }} {{ endpoint | json | upper }}",
+    '{"page":"2","q":"blue shoes"} {"pa… {"slug":"acme-orders","name":"Acme orders"} {"SLUG":"ACME-ORDERS","NAME":"ACME ORDERS"}',
+    "text"
+  ),
+  p(
+    "an empty query and an endpoint without a name as a whole",
+    "empty",
+    "{{ query }} {{ endpoint }} [{{ endpoint.name | json }}]",
+    '{} {"slug":"acme-orders","name":null} [null]',
+    "text"
+  ),
+  p(
+    "a path past a value leads nowhere",
+    "order",
+    "[{{ id.x }}{{ endpoint.slug.x }}{{ endpoint.x }}{{ size.x }}{{ contentType.x }}{{ query.q.x }}]",
+    "[]"
+  ),
   p("whole body", "text", "{{ body }}", "line one\nline two café"),
   p("form field", "form", "{{ json.name }} <{{ json.email }}>", "Ada Lovelace <ada@example.com>"),
   p("json of a text body is empty", "text", "[{{ json.line }}]", "[]"),
@@ -691,6 +721,33 @@ const PLACEHOLDER_VECTORS: PlaceholderVector[] = [
     22
   ),
   p("output cap applies to text too", "order", "abcdef{{ method }}", "abcd", "text", 4),
+  p("json filter then truncate", "order", "{{ body | json | truncate: 6 }}", '"{\\"t…'),
+  p("truncate then json filter", "order", "{{ body | truncate: 4 | json }}", '"{\\"t…"'),
+  p(
+    "a value longer than the cap keeps its filters",
+    "order",
+    "{{ body | upper | truncate: 9 | json }}|{{ json.data.items | truncate: 8 }}",
+    '"{\\"TYPE\\":…"|[{"s',
+    "text",
+    20
+  ),
+  p("output cap inside escapes", "order", "{{ headers.x-note }}", "say &quot;hi&", "html", 13),
+  p(
+    "output cap counts encoded characters",
+    "text",
+    "{{ body | upper }}",
+    "LINE ONE%0AL",
+    "header",
+    12
+  ),
+  p("ligatures in upper case", "ligatures", "{{ body | upper }}", "SSFFIʼN…S", "text"),
+  p("ligatures in upper case at the cap", "ligatures", "{{ body | upper }}", "SSFFI", "text", 6),
+  p(
+    "truncate before and after upper",
+    "ligatures",
+    "{{ body | upper | truncate: 4 }}|{{ body | truncate: 2 | upper }}",
+    "SSF…|SS…"
+  ),
 ];
 
 interface ModeVector {
@@ -722,13 +779,18 @@ const MODE_VECTORS: ModeVector[] = [
   { name: "empty without a type", body: "", headers: {}, expected: "text" },
 ];
 
-function render(vector: PlaceholderVector): string {
-  return renderTemplate(vector.template, requestTemplateContext(templateRequest(vector.request)), {
+function render(vector: PlaceholderVector): { output: string; work: number } {
+  const work = templateWork(vector.maxBytes ?? 0);
+  const most = work.left;
+  const context = requestTemplateContext(templateRequest(vector.request));
+  const output = renderTemplate(vector.template, context, {
     mode: vector.mode,
     uuid: UUID,
     now: NOW,
+    work,
     ...(vector.maxBytes === undefined ? {} : { maxBytes: vector.maxBytes }),
   });
+  return { output, work: most - work.left };
 }
 
 function json(value: unknown): string {
@@ -762,9 +824,11 @@ describe("rule and placeholder vectors", () => {
   });
 
   it("placeholders.json", async () => {
-    for (const vector of PLACEHOLDER_VECTORS) {
-      expect(render(vector), vector.name).toBe(vector.expected);
-    }
+    const vectors = PLACEHOLDER_VECTORS.map((vector) => {
+      const { output, work } = render(vector);
+      expect(output, vector.name).toBe(vector.expected);
+      return { ...vector, work };
+    });
     for (const vector of MODE_VECTORS) {
       expect(responseTemplateMode(vector.body, vector.headers), vector.name).toBe(vector.expected);
     }
@@ -779,9 +843,9 @@ describe("rule and placeholder vectors", () => {
           UUID +
           " and now " +
           NOW +
-          "; render template in mode, stopping at maxBytes when given, and compare with expected. modes: the mode a mock response body gets from its body and headers.",
+          "; render template in mode, stopping at maxBytes when given, and compare with expected; work is what the template counts towards its limit. modes: the mode a mock response body gets from its body and headers.",
         requests: REQUESTS,
-        vectors: PLACEHOLDER_VECTORS,
+        vectors,
         modes: MODE_VECTORS,
       })
     ).toMatchFileSnapshot("../../conformance/placeholders.json");

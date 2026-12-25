@@ -4,7 +4,7 @@ import {
   verifyRelayedRequest,
   verifyStandardWebhookSignature,
 } from "@webhooks-cc/sdk";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { RequestRecord } from "@/lib/supabase/requests";
 import {
   deliveryTarget,
@@ -288,6 +288,44 @@ describe("email shapes and fields", () => {
     );
     expect(filterVerdict(filter, capturedEmail(), null, Date.now(), { invoice: null })).toBe(
       "skip"
+    );
+  });
+});
+
+describe("templates at their size limit", () => {
+  const large = (body: string) => captured({ body, headers: { "content-type": "text/plain" } });
+  const reason = (request: RequestRecord, overrides: Partial<OutgoingSettings>) => {
+    const prepared = outgoingFor(request, settings(overrides));
+    return "reason" in prepared ? prepared.reason : null;
+  };
+
+  it("says so and logs one line without the request's contents", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const messageTemplate = `{{ body${" | lower | upper".repeat(20)} }}`;
+      expect(reason(large("Z".repeat(100_000)), { format: "chat", messageTemplate })).toBe(
+        "The message template reached its size limit before it made any text, so no message was sent."
+      );
+      expect(warn.mock.calls).toEqual([
+        ["[forwarding] a template stopped at its work limit format=chat"],
+      ]);
+      expect(reason(large(" "), { format: "chat", messageTemplate })).toBe(
+        "The message template came out empty."
+      );
+      expect(warn).toHaveBeenCalledTimes(1);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("counts a JSON template's values as they are sent", () => {
+    const bodyTemplate = Array.from({ length: 9 }, () => "{{ body }}");
+    const refused =
+      "The filled-in JSON template is over 10 MB or its filters reached their size limit, so nothing was sent.";
+    // Nine times a megabyte of plain text fits, and of escaped characters does not.
+    expect(reason(large("a".repeat(1_000_000)), { format: "template", bodyTemplate })).toBeNull();
+    expect(reason(large("\u0001".repeat(1_000_000)), { format: "template", bodyTemplate })).toBe(
+      refused
     );
   });
 });

@@ -20,6 +20,17 @@
       "contentType": "application/json",
       "size": 150
     },
+    "ligatures": {
+      "method": "POST",
+      "path": "/ligatures",
+      "headers": {
+        "content-type": "text/plain"
+      },
+      "query": {},
+      "body": "ßﬃŉ…s",
+      "contentType": "text/plain",
+      "size": 11
+    },
     "form": {
       "method": "POST",
       "path": "/form",

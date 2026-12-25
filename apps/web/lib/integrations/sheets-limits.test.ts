@@ -1,6 +1,7 @@
+import { jsonByteLength } from "@webhooks-cc/sdk";
 import { describe, expect, it } from "vitest";
 import type { RequestRecord } from "@/lib/supabase/requests";
-import { RowsTooLargeError, rowsFor } from "./sheets";
+import { RowsTooLargeError, rowsBytes, rowsFor } from "./sheets";
 
 const request = (text: string, items: number): RequestRecord =>
   ({
@@ -103,5 +104,37 @@ describe("rowsFor limits", () => {
       })
     ).toThrow(RowsTooLargeError);
     expect(performance.now() - started).toBeLessThan(5000);
+  });
+
+  it("stops when the filters of all cells together read too much", () => {
+    const filters = " | lower | upper".repeat(20);
+    const columns = Array.from({ length: 50 }, (_, i) => ({
+      header: `Column ${i}`,
+      value: `{{ text${filters} | truncate: 50 }}`,
+    }));
+    const started = performance.now();
+    expect(() =>
+      rowsFor(request("z".repeat(300_000), 1000), { rows: "line_items", columns }, endpoint, {
+        includeExtracts: false,
+        fields: null,
+      })
+    ).toThrow(expect.objectContaining({ name: "RowsTooLargeError", filters: true }));
+    expect(performance.now() - started).toBeLessThan(5000);
+  });
+
+  it("counts cells as they are written when asked to", () => {
+    const columns = [{ header: "Text", value: "{{ text }}" }];
+    const text = 'say "hi"\u0001'.repeat(10);
+    const rows = (max: number) =>
+      rowsFor(request(text, 0), { rows: "email", columns }, endpoint, {
+        includeExtracts: false,
+        fields: null,
+        written: { cellBytes: jsonByteLength, max },
+      });
+    const size = JSON.stringify(text).length;
+    expect(rowsBytes(rows(size), jsonByteLength)).toBe(size);
+    expect(() => rows(size - 1)).toThrow(
+      expect.objectContaining({ name: "RowsTooLargeError", filters: false })
+    );
   });
 });

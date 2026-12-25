@@ -58,8 +58,31 @@ export interface RenderOptions {
   uuid?: string;
   /** The value of `now` (ISO 8601). The current time when left out. */
   now?: string;
-  /** Stop once the output reaches this many bytes (UTF-8). */
+  /**
+   * Stop once the output reaches this many bytes (UTF-8); in a JSON template,
+   * once the filled-in values take more than this as JSON. A placeholder reads
+   * and makes no more than can still fit. Unlimited when left out.
+   */
   maxBytes?: number;
+  /**
+   * What the placeholders may still take, for templates that share one limit
+   * (the cells of a table): `templateWork()`. Below zero, they took too much
+   * and the output ended early. From `maxBytes` when left out.
+   */
+  work?: TemplateWork;
+}
+
+/**
+ * What the placeholders of one or more templates may still take: every UTF-16
+ * unit a filter reads, and PLACEHOLDER_COST for each placeholder.
+ */
+export interface TemplateWork {
+  left: number;
+}
+
+/** A template already split into its parts, to fill in more than once. */
+export interface CompiledTemplate {
+  readonly parts: readonly TemplatePart[];
 }
 
 /** Context keys that are generated per render rather than read from the request. */
@@ -139,7 +162,8 @@ export function parsePlaceholder(inner: string): Placeholder | null {
   };
   skipSpace();
   const pathStart = i;
-  // The path runs to whitespace or `|`, except inside brackets.
+  // The path runs to whitespace or `|`, except inside brackets, and ends at
+  // the first character no path can hold.
   let inBracket = false;
   let inString = false;
   while (i < inner.length) {
@@ -150,10 +174,13 @@ export function parsePlaceholder(inner: string): Placeholder | null {
     } else if (inBracket) {
       if (ch === '"') inString = true;
       else if (ch === "]") inBracket = false;
+      else if (!/[0-9]/.test(ch)) return null;
     } else if (ch === "[") {
       inBracket = true;
     } else if (isSpace(ch) || ch === "|") {
       break;
+    } else if (!/[A-Za-z0-9_\-$@.]/.test(ch)) {
+      return null;
     }
     i++;
   }
@@ -233,6 +260,7 @@ export function parseTemplate(source: string): TemplatePart[] {
   const parts: TemplatePart[] = [];
   let text = "";
   let i = 0;
+  let close = 0;
   while (i < source.length) {
     const open = source.indexOf("{{", i);
     if (open === -1) {
@@ -240,7 +268,7 @@ export function parseTemplate(source: string): TemplatePart[] {
       break;
     }
     text += source.slice(i, open);
-    const close = source.indexOf("}}", open + 2);
+    if (close !== -1 && close < open + 2) close = source.indexOf("}}", open + 2);
     const placeholder = close === -1 ? null : parsePlaceholder(source.slice(open + 2, close));
     if (!placeholder) {
       text += source[open];
@@ -254,6 +282,15 @@ export function parseTemplate(source: string): TemplatePart[] {
   }
   if (text) parts.push({ type: "text", text });
   return parts;
+}
+
+/** Reads a template once, for filling in many times. */
+export function compileTemplate(source: string): CompiledTemplate {
+  return { parts: source.includes("{{") ? parseTemplate(source) : textParts(source) };
+}
+
+function textParts(text: string): TemplatePart[] {
+  return text ? [{ type: "text", text }] : [];
 }
 
 /** Whether a string holds at least one placeholder (known roots or not). */
@@ -272,6 +309,56 @@ type Context = Record<string, unknown>;
 interface Filled {
   value: unknown;
   raw: boolean;
+  /** How much of the value is used, in UTF-16 units: a longer one is cut there. */
+  max: number;
+}
+
+/**
+ * How many times over a template's filters may read its largest output, and
+ * the size counted for a small one. Ordinary templates stay far below it;
+ * past it the output ends as if it were full.
+ */
+const FILTER_PASSES = 8;
+const MIN_FILTER_BYTES = 64 * 1024;
+
+/** What each placeholder counts for, besides what its filters read. */
+const PLACEHOLDER_COST = 32;
+
+/** The work a template may do for an output of `maxBytes`. */
+export function templateWork(maxBytes: number): TemplateWork {
+  return { left: FILTER_PASSES * Math.max(maxBytes, MIN_FILTER_BYTES) };
+}
+
+/** What templates that share `work` found out about the values they write. */
+interface Written {
+  /** The keys of each object. */
+  keys: Map<object, string[]>;
+  /** The JSON of values of which only the start was needed. */
+  json: Map<unknown, string>;
+  /** How much more of such JSON may be made in full, in characters. */
+  spare: number;
+}
+
+const writtenValues = new WeakMap<TemplateWork, Written>();
+
+/** JSON made in full for values of which only the start is needed, in characters. */
+const SPARE_JSON_CHARS = 8 * 1024 * 1024;
+
+/** A caller that takes steps gets one about every this many units (a few milliseconds at most). */
+const STEP_UNITS = 256 * 1024;
+
+/**
+ * What a filter reads beyond what the next step needs of its result:
+ * truncate must see that the text goes on, and lower reads what follows a
+ * final sigma.
+ */
+const FILTER_LOOKAHEAD = 64;
+
+/** At least the first `max` UTF-16 units of a text, never half a surrogate pair. */
+function head(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const last = text.charCodeAt(max - 1);
+  return text.slice(0, last >= 0xd800 && last <= 0xdbff ? max + 1 : max);
 }
 
 /**
@@ -279,11 +366,16 @@ interface Filled {
  * `...` (when `max` leaves room for it).
  */
 function truncate(text: string, max: number, mode: TemplateMode): string {
-  const chars = Array.from(text);
-  if (chars.length <= max) return text;
-  if (mode !== "header") return `${chars.slice(0, max - 1).join("")}…`;
-  if (max <= 3) return chars.slice(0, max).join("");
-  return `${chars.slice(0, max - 3).join("")}...`;
+  if (text.length <= max) return text;
+  const dots = mode !== "header" ? "…" : max <= 3 ? "" : "...";
+  let kept = 0;
+  let i = 0;
+  for (let count = 0; i < text.length; count++) {
+    if (count === max - dots.length) kept = i;
+    if (count === max) return text.slice(0, kept) + dots;
+    i += text.codePointAt(i)! > 0xffff ? 2 : 1;
+  }
+  return text;
 }
 
 /** Percent-encodes, as UTF-8, every character a header value cannot carry. */
@@ -302,41 +394,266 @@ function headerSafe(text: string): string {
   return out;
 }
 
-function lookup(context: Context, keys: readonly string[]): unknown {
-  // Header names match in any case: the key after `headers` is lowercased,
-  // and the context's header names are lowercase.
-  const adjusted =
-    keys[0] === "headers" && keys.length > 1
-      ? [keys[0], keys[1].toLowerCase(), ...keys.slice(2)]
-      : keys;
-  return walkPath(context, adjusted);
+/** The context's values, and those made for each render when a template reads them. */
+class Values {
+  private uuid: string | undefined;
+  private now: string | undefined;
+
+  constructor(
+    private readonly context: Context,
+    options: RenderOptions
+  ) {
+    this.uuid = options.uuid;
+    this.now = options.now;
+  }
+
+  /** Whether a placeholder's first key is in the context (its path may still lead nowhere). */
+  has(root: string): boolean {
+    return (
+      root === "uuid" || root === "now" || Object.prototype.hasOwnProperty.call(this.context, root)
+    );
+  }
+
+  get(keys: readonly string[]): unknown {
+    const root = keys[0];
+    if (root === "uuid") {
+      return walkPath({ uuid: (this.uuid ??= globalThis.crypto.randomUUID()) }, keys);
+    }
+    if (root === "now") return walkPath({ now: (this.now ??= new Date().toISOString()) }, keys);
+    // Header names match in any case: the key after `headers` is lowercased,
+    // and the context's header names are lowercase.
+    if (root === "headers" && keys.length > 1) {
+      return walkPath(this.context, [root, keys[1].toLowerCase(), ...keys.slice(2)]);
+    }
+    return walkPath(this.context, keys);
+  }
 }
 
-function fill(placeholder: Placeholder, context: Context, mode: TemplateMode): Filled {
-  let value = lookup(context, placeholder.keys);
-  let raw = false;
-  for (const filter of placeholder.filters) {
-    raw = false;
-    switch (filter.name) {
-      case "default":
-        if (value === undefined || value === null || value === "") value = filter.arg;
-        break;
-      case "json":
-        value = JSON.stringify(value === undefined ? null : value);
-        raw = true;
-        break;
-      case "lower":
-        value = valueToText(value).toLowerCase();
-        break;
-      case "upper":
-        value = valueToText(value).toUpperCase();
-        break;
-      case "truncate":
-        value = truncate(valueToText(value), filter.arg, mode);
-        break;
-    }
+/** Runs steps to their end at once. */
+function finish<T>(steps: Generator<void, T, void>): T {
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
   }
-  return { value, raw };
+}
+
+/**
+ * Fills in the placeholders of one template. A value is never built further
+ * than the output can take: no filter, and no way of writing a value, makes
+ * a text shorter except truncate, whose length is known, so what each step
+ * needs to read follows from the room left. The receiver counts the same.
+ */
+class Filler {
+  readonly values: Values;
+  private readonly mode: TemplateMode;
+  private readonly work: TemplateWork;
+  private readonly written: Written;
+  /** Units since the last step a caller could take. */
+  private units = 0;
+
+  constructor(context: Context, options: RenderOptions, work: TemplateWork) {
+    this.values = new Values(context, options);
+    this.mode = options.mode ?? "text";
+    this.work = work;
+    let written = writtenValues.get(work);
+    if (!written) {
+      written = { keys: new Map(), json: new Map(), spare: SPARE_JSON_CHARS };
+      writtenValues.set(work, written);
+    }
+    this.written = written;
+  }
+
+  /** Whether enough was done since the last step to let the caller take one. */
+  due(units: number): boolean {
+    this.units += units;
+    if (this.units < STEP_UNITS) return false;
+    this.units = 0;
+    return true;
+  }
+
+  /** The value for an output with room for `room` bytes; null when the work ran out. */
+  *fill(placeholder: Placeholder, room: number): Generator<void, Filled | null, void> {
+    // One more than fits, so that the output sees the value goes on.
+    const max = room + 1;
+    this.work.left -= PLACEHOLDER_COST;
+    if (this.work.left < 0) return null;
+    let value = this.values.get(placeholder.keys);
+    const { filters } = placeholder;
+    const needs = new Array<number>(filters.length);
+    let need = max;
+    for (let i = filters.length - 1; i >= 0; i--) {
+      const filter = filters[i];
+      // A character is at most two units.
+      if (filter.name === "truncate") need = Math.min(need, 2 * filter.arg);
+      need += FILTER_LOOKAHEAD;
+      needs[i] = need;
+    }
+    let raw = false;
+    for (const [i, filter] of filters.entries()) {
+      raw = false;
+      if (filter.name === "default") {
+        if (value === undefined || value === null || value === "") value = filter.arg;
+        continue;
+      }
+      const quoted = filter.name === "json" && typeof value !== "string";
+      const text = quoted ? this.json(value, needs[i]) : this.text(value, needs[i]);
+      this.work.left -= text.length;
+      if (this.work.left < 0) return null;
+      switch (filter.name) {
+        case "json":
+          value = quoted ? text : JSON.stringify(text);
+          raw = true;
+          break;
+        case "lower":
+          value = text.toLowerCase();
+          break;
+        case "upper":
+          value = text.toUpperCase();
+          break;
+        case "truncate":
+          value = truncate(text, filter.arg, this.mode);
+          break;
+      }
+      if (this.due(text.length)) yield;
+    }
+    return { value, raw, max };
+  }
+
+  /** `fill()` for a placeholder without filters, which most are. */
+  plain(placeholder: Placeholder, room: number): Filled | null {
+    this.work.left -= PLACEHOLDER_COST;
+    if (this.work.left < 0) return null;
+    return { value: this.values.get(placeholder.keys), raw: false, max: room + 1 };
+  }
+
+  /** How a filled-in value is written in each mode. */
+  write({ value, raw, max }: Filled): string {
+    if (this.mode === "json" && !raw) {
+      if (value === undefined) return "";
+      if (typeof value === "string") return jsonEscape(head(value, max));
+      return typeof value === "number" ? formatNumber(value) : this.json(value, max);
+    }
+    const text = this.text(value, max);
+    if (this.mode === "header") return headerSafe(text);
+    return this.mode === "html" ? htmlEscape(text) : text;
+  }
+
+  /** valueToText, but at most about `max` units of it. */
+  private text(value: unknown, max: number): string {
+    return head(
+      value !== null && typeof value === "object" ? this.json(value, max) : valueToText(value),
+      max
+    );
+  }
+
+  /** JSON.stringify, but at most about `max` units of it; a missing value is null. */
+  private json(value: unknown, max: number): string {
+    const { written } = this;
+    const kept = written.json.get(value);
+    if (kept !== undefined) return head(kept, max);
+    // JSON.stringify is several times faster than writing the start of a
+    // value, and right for all that fit; SPARE_JSON_CHARS limits the rest.
+    if (written.spare > 0 || max > 1024 * 1024) {
+      const text = JSON.stringify(value) ?? "null";
+      if (text.length > max) {
+        written.spare -= text.length;
+        written.json.set(value, text);
+      }
+      return head(text, max);
+    }
+    let out = "";
+    const visit = (node: unknown) => {
+      if (typeof node === "string") {
+        out += JSON.stringify(head(node, max));
+      } else if (Array.isArray(node)) {
+        out += "[";
+        for (let i = 0; i < node.length && out.length < max; i++) {
+          if (i > 0) out += ",";
+          visit(node[i]);
+        }
+        out += "]";
+      } else if (isPlainObject(node)) {
+        // Listing the keys of a large object takes as long as writing it.
+        let keys = written.keys.get(node);
+        if (!keys) written.keys.set(node, (keys = Object.keys(node)));
+        let separator = "{";
+        for (const key of keys) {
+          if (out.length >= max) break;
+          const item = node[key];
+          if (item === undefined || typeof item === "function" || typeof item === "symbol")
+            continue;
+          out += `${separator}${JSON.stringify(head(key, max))}:`;
+          separator = ",";
+          visit(item);
+        }
+        out += separator === "{" ? "{}" : "}";
+      } else {
+        out += JSON.stringify(node) ?? "null";
+      }
+    };
+    visit(value);
+    return head(out, max);
+  }
+}
+
+/** An object JSON.stringify writes key by key (not a Date, nor anything with a toJSON). */
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== "object") return false;
+  const prototype = Object.getPrototypeOf(value);
+  return (
+    (prototype === Object.prototype || prototype === null) &&
+    typeof (value as { toJSON?: unknown }).toJSON !== "function"
+  );
+}
+
+/**
+ * How many UTF-8 bytes `JSON.stringify(value)` takes, counted without making
+ * the text. Counting stops once it is past `limit`.
+ */
+export function jsonByteLength(value: unknown, limit = Number.MAX_SAFE_INTEGER): number {
+  let bytes = 0;
+  const string = (text: string) => {
+    bytes += 2;
+    for (let i = 0; i < text.length && bytes <= limit; i++) {
+      const code = text.charCodeAt(i);
+      if (code < 0x20) bytes += code >= 0x08 && code <= 0x0d && code !== 0x0b ? 2 : 6;
+      else if (code < 0x80) bytes += code === 0x22 || code === 0x5c ? 2 : 1;
+      else if (code < 0x800) bytes += 2;
+      else if (code < 0xd800 || code > 0xdfff) bytes += 3;
+      else if (text.codePointAt(i)! > 0xffff) {
+        bytes += 4;
+        i++;
+      } else bytes += 6;
+    }
+  };
+  const visit = (node: unknown) => {
+    if (typeof node === "string") {
+      string(node);
+    } else if (Array.isArray(node)) {
+      bytes += 2 + Math.max(node.length - 1, 0);
+      for (let i = 0; i < node.length && bytes <= limit; i++) visit(node[i]);
+    } else if (isPlainObject(node)) {
+      bytes += 2;
+      let separator = 0;
+      for (const key of Object.keys(node)) {
+        if (bytes > limit) return;
+        const item = node[key];
+        if (item === undefined || typeof item === "function" || typeof item === "symbol") continue;
+        string(key);
+        bytes += 1 + separator;
+        separator = 1;
+        visit(item);
+      }
+    } else if (typeof node === "number" && Number.isFinite(node)) {
+      bytes += String(node).length;
+    } else if (typeof node === "boolean") {
+      bytes += node ? 4 : 5;
+    } else {
+      bytes += encoder.encode(JSON.stringify(node) ?? "null").length;
+    }
+  };
+  visit(value);
+  return bytes;
 }
 
 function htmlEscape(text: string): string {
@@ -352,35 +669,6 @@ function jsonEscape(text: string): string {
   return JSON.stringify(text).slice(1, -1);
 }
 
-/** How a filled-in value is written in each mode. */
-function write(filled: Filled, mode: TemplateMode): string {
-  const { value, raw } = filled;
-  if (mode === "header") return headerSafe(raw ? (value as string) : valueToText(value));
-  if (raw) return mode === "html" ? htmlEscape(value as string) : (value as string);
-  if (mode === "json") {
-    if (value === undefined) return "";
-    if (typeof value === "string") return jsonEscape(value);
-    if (value === null) return "null";
-    if (typeof value === "number") return formatNumber(value);
-    return JSON.stringify(value);
-  }
-  const text = valueToText(value);
-  return mode === "html" ? htmlEscape(text) : text;
-}
-
-function withGenerated(context: Context, options: RenderOptions): Context {
-  return {
-    ...context,
-    uuid: options.uuid ?? globalThis.crypto.randomUUID(),
-    now: options.now ?? new Date().toISOString(),
-  };
-}
-
-/** Whether a placeholder's first key is in the context (its path may still lead nowhere). */
-function known(placeholder: Placeholder, context: Context): boolean {
-  return Object.prototype.hasOwnProperty.call(context, placeholder.keys[0]);
-}
-
 const encoder = new TextEncoder();
 
 const decoder = new TextDecoder();
@@ -391,6 +679,9 @@ class Output {
   bytes = 0;
   full = false;
   constructor(private readonly maxBytes: number) {}
+  get room(): number {
+    return this.maxBytes - this.bytes;
+  }
   push(piece: string) {
     if (this.full || piece === "") return;
     const size = encoder.encode(piece).length;
@@ -399,7 +690,7 @@ class Output {
       this.bytes += size;
       return;
     }
-    const room = this.maxBytes - this.bytes;
+    const { room } = this;
     // At most `room` characters can fit (each is a byte at least), and a
     // surrogate pair is never split; the bytes are then cut at the last
     // character boundary within room, in one step rather than one
@@ -417,20 +708,36 @@ class Output {
   }
 }
 
-function renderParts(
-  parts: TemplatePart[],
-  context: Context,
-  mode: TemplateMode,
+/** Writes the value of one placeholder; false when the output ends with it. */
+function* writePlaceholder(
+  placeholder: Placeholder,
+  filler: Filler,
+  out: Output
+): Generator<void, boolean, void> {
+  const filled =
+    placeholder.filters.length === 0
+      ? filler.plain(placeholder, out.room)
+      : yield* filler.fill(placeholder, out.room);
+  if (filled) out.push(filler.write(filled));
+  else out.full = true;
+  return !out.full;
+}
+
+function* renderParts(
+  parts: readonly TemplatePart[],
+  filler: Filler,
   maxBytes: number
-): string {
+): Generator<void, Output, void> {
   const out = new Output(maxBytes);
   for (const part of parts) {
+    const before = out.bytes;
     if (part.type === "text") out.push(part.text);
-    else if (!known(part.placeholder, context)) out.push(part.source);
-    else out.push(write(fill(part.placeholder, context, mode), mode));
+    else if (!filler.values.has(part.placeholder.keys[0])) out.push(part.source);
+    else yield* writePlaceholder(part.placeholder, filler, out);
     if (out.full) break;
+    if (filler.due(out.bytes - before + PLACEHOLDER_COST)) yield;
   }
-  return out.text;
+  return out;
 }
 
 /** A template whose output would pass the size it may take. */
@@ -441,19 +748,77 @@ export class TemplateTooLargeError extends Error {
   }
 }
 
-/** Fills in a template string. */
+/** Fills in a template: a string, or one compiled before. */
 export function renderTemplate(
-  source: string,
+  template: string | CompiledTemplate,
   context: Record<string, unknown>,
   options: RenderOptions = {}
 ): string {
-  if (!source.includes("{{")) return source;
-  return renderParts(
-    parseTemplate(source),
-    withGenerated(context, options),
-    options.mode ?? "text",
-    options.maxBytes ?? Number.MAX_SAFE_INTEGER
-  );
+  return finish(renderTemplateSteps(template, context, options));
+}
+
+/**
+ * renderTemplate() in steps of a few milliseconds, for a server that has other
+ * work to do in between.
+ */
+export function* renderTemplateSteps(
+  template: string | CompiledTemplate,
+  context: Record<string, unknown>,
+  options: RenderOptions = {}
+): Generator<void, string, void> {
+  const { parts } = typeof template === "string" ? compileTemplate(template) : template;
+  if (parts.length === 0) return "";
+  if (parts.length === 1 && parts[0].type === "text") return parts[0].text;
+  const maxBytes = options.maxBytes ?? Number.MAX_SAFE_INTEGER;
+  const filler = new Filler(context, options, options.work ?? templateWork(maxBytes));
+  return (yield* renderParts(parts, filler, maxBytes)).text;
+}
+
+/**
+ * Fills in what a template takes from `context` and leaves the placeholders
+ * whose first key is in `later`, for a template filled in many times with
+ * little that differs: `renderTemplate()` of the result, with a context that
+ * holds the `later` keys and the same options, gives what it would have given
+ * for the whole template.
+ */
+export function bindTemplate(
+  template: CompiledTemplate,
+  context: Record<string, unknown>,
+  later: readonly string[],
+  options: RenderOptions = {}
+): CompiledTemplate {
+  return finish(bindTemplateSteps(template, context, later, options));
+}
+
+/** bindTemplate() in steps, as renderTemplateSteps(). */
+export function* bindTemplateSteps(
+  template: CompiledTemplate,
+  context: Record<string, unknown>,
+  later: readonly string[],
+  options: RenderOptions = {}
+): Generator<void, CompiledTemplate, void> {
+  const maxBytes = options.maxBytes ?? Number.MAX_SAFE_INTEGER;
+  const filler = new Filler(context, options, options.work ?? templateWork(maxBytes));
+  const out = new Output(maxBytes);
+  const parts: TemplatePart[] = [];
+  let start = 0;
+  const flush = () => {
+    parts.push(...textParts(out.text.slice(start)));
+    start = out.text.length;
+  };
+  for (const part of template.parts) {
+    if (part.type === "text") out.push(part.text);
+    else if (later.includes(part.placeholder.keys[0])) {
+      flush();
+      parts.push(part);
+    } else if (!filler.values.has(part.placeholder.keys[0])) out.push(part.source);
+    else yield* writePlaceholder(part.placeholder, filler, out);
+    // Nothing after this can be written, whatever the rest is.
+    if (out.full) break;
+    if (filler.due(PLACEHOLDER_COST)) yield;
+  }
+  flush();
+  return { parts };
 }
 
 /**
@@ -467,47 +832,82 @@ export function renderJsonTemplate(
   context: Record<string, unknown>,
   options: Omit<RenderOptions, "mode"> = {}
 ): unknown {
-  const ctx = withGenerated(context, options);
+  return finish(renderJsonTemplateSteps(template, context, options));
+}
+
+/** renderJsonTemplate() in steps, as renderTemplateSteps(). */
+export function* renderJsonTemplateSteps(
+  template: unknown,
+  context: Record<string, unknown>,
+  options: Omit<RenderOptions, "mode"> = {}
+): Generator<void, unknown, void> {
   const maxBytes = options.maxBytes ?? Number.MAX_SAFE_INTEGER;
-  // Each filled-in value counts against maxBytes, so a template that repeats
-  // a large value cannot build an unbounded document.
+  // Every filled-in value counts against maxBytes with the size it has in
+  // the document.
   let budget = maxBytes;
+  // Strings count without their escapes at first; those are only counted at
+  // the end, and only when they could make a difference.
+  const strings: string[] = [];
+  let chars = 0;
+  const filler = new Filler(
+    context,
+    { ...options, mode: "text" },
+    options.work ?? templateWork(maxBytes)
+  );
   const spend = (value: unknown) => {
-    const text = typeof value === "string" ? value : (JSON.stringify(value ?? null) ?? "");
-    budget -= text.length;
+    if (typeof value === "string") {
+      strings.push(value);
+      chars += value.length;
+      budget -= value.length + 2;
+    } else {
+      budget -= jsonByteLength(value, budget);
+    }
     if (budget < 0) throw new TemplateTooLargeError(maxBytes);
   };
-  const visit = (node: unknown): unknown => {
+  function* visit(node: unknown): Generator<void, unknown, void> {
     if (typeof node === "string") {
       if (!node.includes("{{")) return node;
       const parts = parseTemplate(node);
+      const before = budget;
+      let value: unknown;
       if (parts.length === 1 && parts[0].type === "placeholder") {
         const { placeholder, source } = parts[0];
-        if (!known(placeholder, ctx)) return source;
-        const filled = fill(placeholder, ctx, "text");
-        const value = filled.value === undefined ? null : filled.value;
-        spend(value);
-        return value;
-      }
-      const out = new Output(budget);
-      for (const part of parts) {
-        if (part.type === "text") out.push(part.text);
-        else if (!known(part.placeholder, ctx)) out.push(part.source);
-        else out.push(write(fill(part.placeholder, ctx, "text"), "text"));
+        if (!filler.values.has(placeholder.keys[0])) return source;
+        const filled = yield* filler.fill(placeholder, budget);
+        if (!filled) throw new TemplateTooLargeError(maxBytes);
+        value = filled.value === undefined ? null : filled.value;
+      } else {
+        const out = yield* renderParts(parts, filler, budget);
         if (out.full) throw new TemplateTooLargeError(maxBytes);
+        value = out.text;
       }
-      spend(out.text);
-      return out.text;
+      spend(value);
+      if (filler.due(before - budget)) yield;
+      return value;
     }
-    if (Array.isArray(node)) return node.map(visit);
+    if (Array.isArray(node)) {
+      const out: unknown[] = [];
+      for (const item of node) out.push(yield* visit(item));
+      return out;
+    }
     if (node !== null && typeof node === "object") {
       const out: Record<string, unknown> = {};
-      for (const [key, value] of Object.entries(node)) out[key] = visit(value);
+      for (const [key, value] of Object.entries(node)) out[key] = yield* visit(value);
       return out;
     }
     return node;
-  };
-  return visit(template);
+  }
+  const filled = yield* visit(template);
+  // A character is at most six bytes (\u0001).
+  if (5 * chars > budget) {
+    for (const text of strings) {
+      const plain = text.length + 2;
+      budget -= jsonByteLength(text, budget + plain) - plain;
+      if (budget < 0) throw new TemplateTooLargeError(maxBytes);
+      if (filler.due(text.length)) yield;
+    }
+  }
+  return filled;
 }
 
 /**

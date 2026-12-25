@@ -41,6 +41,8 @@ const QUOTE_HEADER_WORDS: Record<string, string> = {
   "op ": " schreef ",
   "den ": " skrev ",
 };
+/** How every one of them starts: most lines are told apart by this alone. */
+const QUOTE_HEADER_START = /^(?:on|am|le|el|op|il|em|den) /i;
 const MAX_QUOTE_HEADER_CHARS = 500;
 
 // Separators clients put above a quoted or forwarded message.
@@ -50,6 +52,7 @@ const SEPARATORS = [
   /^Begin forwarded message:$/i,
   /^_{20,}$/,
 ];
+const SEPARATOR_START = /^[-_b]/i;
 
 // Outlook's quoted header block: From:, then Sent: or Date: within the next lines.
 const OUTLOOK_FROM = /^\*?(From|Von|De|Van|Da|Fra):\*?\s/i;
@@ -69,7 +72,7 @@ const MOBILE_SIGNATURES = [
 const MAX_TEXT_CHARS = 300_000;
 
 function isQuoteHeader(line: string): boolean {
-  if (line.length > MAX_QUOTE_HEADER_CHARS) return false;
+  if (line.length > MAX_QUOTE_HEADER_CHARS || !QUOTE_HEADER_START.test(line)) return false;
   const lower = line.toLowerCase();
   return QUOTE_HEADERS.some(([start, end]) => {
     if (!lower.startsWith(start) || !lower.endsWith(end)) return false;
@@ -96,13 +99,19 @@ function quoteStart(lines: string[]): number {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i].trim();
     if (!line) continue;
-    if (SEPARATORS.some((pattern) => pattern.test(line))) return i;
+    if (SEPARATOR_START.test(line) && SEPARATORS.some((pattern) => pattern.test(line))) return i;
     if (isQuoteHeader(line)) return i;
     // A header wrapped onto two lines starts with a date ("On Sat, 24 Oct 2026
     // at 18:02, ..."); requiring a digit keeps a reply's own last line, such
     // as "On it.", from being read as half of one.
     const next = lines[i + 1]?.trim() ?? "";
-    if (next && /\d/.test(line) && !/[.!?]$/.test(line) && isQuoteHeader(`${line} ${next}`)) {
+    if (
+      next &&
+      QUOTE_HEADER_START.test(line) &&
+      /\d/.test(line) &&
+      !/[.!?]$/.test(line) &&
+      isQuoteHeader(`${line} ${next}`)
+    ) {
       return i;
     }
     if (OUTLOOK_FROM.test(line)) {

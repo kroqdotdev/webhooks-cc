@@ -13,6 +13,7 @@
 
 use serde::Deserialize;
 use serde_json::Value;
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use super::values::{self, LazyBody};
@@ -137,7 +138,7 @@ pub(crate) fn conditions_hold(
 
 /// What a condition reads: a value, or nothing when it is absent.
 enum Resolved<'v> {
-    Text(String),
+    Text(&'v str),
     Json(&'v Value),
     Number(u64),
     Absent,
@@ -176,10 +177,10 @@ fn op_allowed(field: &str, op: &str) -> bool {
 
 fn resolve<'v>(
     condition: &RuleCondition,
-    ctx: &RequestContext<'_>,
+    ctx: &RequestContext<'v>,
     body: &'v LazyBody<'_>,
 ) -> Resolved<'v> {
-    let text = |s: &str| Resolved::Text(s.to_string());
+    let text = Resolved::Text;
     match condition.field.as_str() {
         "method" => text(ctx.method),
         "path" => text(ctx.path),
@@ -229,44 +230,53 @@ fn to_number(text: &str) -> Option<f64> {
 }
 
 /// A positive comparison against one present value.
-fn compare(op: &str, field: &str, actual: &Resolved<'_>, expected: &str) -> bool {
-    let (comparable, number) = match actual {
-        Resolved::Text(s) => (s.clone(), to_number(s)),
-        Resolved::Json(value) => {
-            let number = match value {
-                Value::Number(n) => n.as_f64(),
-                Value::String(s) => to_number(s),
-                _ => None,
-            };
-            (values::comparable(value), number)
-        }
-        Resolved::Number(n) => (n.to_string(), Some(*n as f64)),
+fn compare(
+    op: &str,
+    field: &str,
+    actual: &Resolved<'_>,
+    expected: &str,
+    body: &LazyBody<'_>,
+) -> bool {
+    if matches!(op, "gt" | "gte" | "lt" | "lte") {
+        let number = match actual {
+            Resolved::Text(s) => to_number(s),
+            Resolved::Json(Value::Number(n)) => n.as_f64(),
+            Resolved::Json(Value::String(s)) => to_number(s),
+            Resolved::Number(n) => Some(*n as f64),
+            _ => None,
+        };
+        let (Some(a), Some(b)) = (number, to_number(expected)) else {
+            return false;
+        };
+        return match op {
+            "gt" => a > b,
+            "gte" => a >= b,
+            "lt" => a < b,
+            _ => a <= b,
+        };
+    }
+    let comparable = match actual {
+        Resolved::Text(s) => Cow::Borrowed(*s),
+        Resolved::Json(value) => body.comparable(value),
+        Resolved::Number(n) => Cow::Owned(n.to_string()),
         Resolved::Absent => return false,
     };
     let caseless = matches!(field, "method" | "content_type");
     let (text, target) = if caseless {
-        (comparable.to_lowercase(), expected.to_lowercase())
+        (
+            Cow::Owned(comparable.to_lowercase()),
+            Cow::Owned(expected.to_lowercase()),
+        )
     } else {
-        (comparable.clone(), expected.to_string())
+        (Cow::Borrowed(&*comparable), Cow::Borrowed(expected))
     };
     match op {
         "eq" => text == target,
-        "contains" => text.contains(&target),
-        "starts_with" => text.starts_with(&target),
-        "ends_with" => text.ends_with(&target),
+        "contains" => text.contains(&*target),
+        "starts_with" => text.starts_with(&*target),
+        "ends_with" => text.ends_with(&*target),
         "matches" => values::glob_match(expected, &comparable),
         "regex" => values::regex_search(expected, &comparable),
-        "gt" | "gte" | "lt" | "lte" => {
-            let (Some(a), Some(b)) = (number, to_number(expected)) else {
-                return false;
-            };
-            match op {
-                "gt" => a > b,
-                "gte" => a >= b,
-                "lt" => a < b,
-                _ => a <= b,
-            }
-        }
         _ => false,
     }
 }
@@ -296,7 +306,7 @@ fn evaluate_condition(
         "not_contains" => ("contains", true),
         other => (other, false),
     };
-    compare(positive, field, &resolved, expected) != negate
+    compare(positive, field, &resolved, expected, body) != negate
 }
 
 #[cfg(test)]

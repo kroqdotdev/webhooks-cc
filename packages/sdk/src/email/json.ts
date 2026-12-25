@@ -3,6 +3,7 @@ import { replyText } from "./reply";
 import {
   EMAIL_RECEIVED,
   type EmailCapture,
+  type EmailExtracts,
   type EmailJsonSource,
   type EmailReceivedEvent,
   type EmailReceivedData,
@@ -46,6 +47,8 @@ export function buildEmailJson(
   endpoint: { slug: string; name?: string | null },
   options: {
     includeExtracts?: boolean;
+    /** The email's codes and links, when the caller already found them. */
+    extracts?: EmailExtracts;
     fields?: Record<string, string | null> | null;
     /** What the endpoint's layouts found (the server's parse). */
     parsed?: ParsedEmail | null;
@@ -57,7 +60,8 @@ export function buildEmailJson(
     throw new TypeError("buildEmailJson: receivedAt must be a valid millisecond timestamp");
   }
   const receivedAt = receivedDate.toISOString();
-  const extracts = options.includeExtracts !== false ? extractFromEmail(email) : null;
+  const extracts =
+    options.includeExtracts !== false ? (options.extracts ?? extractFromEmail(email)) : null;
   return {
     type: EMAIL_RECEIVED,
     timestamp: receivedAt,

@@ -7,12 +7,15 @@
 //! `packages/sdk/conformance/placeholders.json`; change them together.
 //!
 //! There are no loops or conditions (rules choose the response), so filling
-//! in always finishes, and the output stops at a byte limit. A placeholder
+//! in always finishes, and the output stops at a byte limit: a step builds no
+//! more of a value than the output still has room for. A placeholder
 //! whose first key is not part of the context (`{{ name }}` in a body
 //! written for another template engine) stays as written, so bodies saved
 //! before placeholders existed are sent unchanged.
 
 use serde_json::{Map, Value};
+use std::borrow::Cow;
+use std::cell::OnceCell;
 use std::collections::HashMap;
 
 use super::values::{self, LazyBody};
@@ -93,6 +96,16 @@ pub(crate) struct TemplateRequest<'a> {
     pub uuid: &'a str,
     /// RFC 3339, UTC, milliseconds.
     pub now: &'a str,
+    pub wholes: Wholes,
+}
+
+/// The parts of a request that placeholders read as one JSON value
+/// (`{{ headers }}`), each made at most once per response.
+#[derive(Default)]
+pub(crate) struct Wholes {
+    query: OnceCell<Value>,
+    headers: OnceCell<Value>,
+    endpoint: OnceCell<Value>,
 }
 
 fn is_space(b: u8) -> bool {
@@ -110,6 +123,8 @@ fn parse_placeholder(inner: &str) -> Option<Placeholder> {
     };
     skip_space(&mut i);
     let path_start = i;
+    // The path runs to whitespace or `|`, except inside brackets, and ends at
+    // the first character no path can hold.
     let mut in_bracket = false;
     let mut in_string = false;
     while i < bytes.len() {
@@ -125,11 +140,15 @@ fn parse_placeholder(inner: &str) -> Option<Placeholder> {
                 in_string = true;
             } else if b == b']' {
                 in_bracket = false;
+            } else if !b.is_ascii_digit() {
+                return None;
             }
         } else if b == b'[' {
             in_bracket = true;
         } else if is_space(b) || b == b'|' {
             break;
+        } else if !(b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'$' | b'@' | b'.')) {
+            return None;
         }
         i += 1;
     }
@@ -236,12 +255,15 @@ fn parse_template(source: &str) -> Vec<Part<'_>> {
     let mut parts = Vec::new();
     let mut text_start = 0;
     let mut i = 0;
+    let mut close = Some(0);
     while i < source.len() {
         let Some(open_rel) = source[i..].find("{{") else {
             break;
         };
         let open = i + open_rel;
-        let close = source[open + 2..].find("}}").map(|rel| open + 2 + rel);
+        if close.is_some_and(|close| close < open + 2) {
+            close = source[open + 2..].find("}}").map(|rel| open + 2 + rel);
+        }
         let placeholder = close.and_then(|close| parse_placeholder(&source[open + 2..close]));
         match (placeholder, close) {
             (Some(placeholder), Some(close)) => {
@@ -274,76 +296,165 @@ fn string_map(map: &HashMap<String, String>) -> Value {
     )
 }
 
+/// A value a placeholder reads or a filter made; borrowed from the request
+/// where it can be, so a large body is not copied for every placeholder.
+enum Item<'a> {
+    Text(Cow<'a, str>),
+    Json(Cow<'a, Value>),
+}
+
 /// The value a placeholder's keys lead to, or `None` when it leads nowhere.
-fn lookup(request: &TemplateRequest<'_>, keys: &[String]) -> Option<Value> {
+fn lookup<'a>(request: &'a TemplateRequest<'_>, keys: &[String]) -> Option<Item<'a>> {
     let (root, rest) = keys.split_first()?;
-    let whole = match root.as_str() {
-        "id" => Value::String(request.id.to_string()),
-        "kind" => Value::String("http".to_string()),
-        "method" => Value::String(request.method.to_string()),
-        "path" => Value::String(request.path.to_string()),
-        "query" => {
-            if let Some(name) = rest.first() {
-                let value = request.query.get(name.as_str())?;
-                return values::walk(&Value::String(value.clone()), &rest[1..]).cloned();
-            }
-            string_map(request.query)
+    let text = |text: &'a str| Item::Text(Cow::Borrowed(text));
+    let json = |value: &'a Value| Item::Json(Cow::Borrowed(value));
+    let wholes = &request.wholes;
+    let (found, rest) = match (root.as_str(), rest) {
+        ("id", rest) => (text(request.id), rest),
+        ("kind", rest) => (text("http"), rest),
+        ("method", rest) => (text(request.method), rest),
+        ("path", rest) => (text(request.path), rest),
+        ("query", []) => (
+            json(wholes.query.get_or_init(|| string_map(request.query))),
+            rest,
+        ),
+        ("query", [name, rest @ ..]) => (text(request.query.get(name.as_str())?), rest),
+        ("headers", []) => (
+            json(wholes.headers.get_or_init(|| string_map(request.headers))),
+            rest,
+        ),
+        ("headers", [name, rest @ ..]) => (text(request.headers.get(&name.to_lowercase())?), rest),
+        ("body", rest) => (text(request.body_text), rest),
+        ("json", rest) => match values::walk(request.body.get()?, rest)? {
+            Value::String(s) => (text(s), &[][..]),
+            other => (json(other), &[][..]),
+        },
+        ("contentType", rest) => (request.content_type.map_or(json(&Value::Null), text), rest),
+        ("ip", rest) => (text(request.ip), rest),
+        ("size", rest) => (
+            Item::Json(Cow::Owned(Value::Number(request.size.into()))),
+            rest,
+        ),
+        ("receivedAt", rest) => (text(request.received_at), rest),
+        ("endpoint", []) => {
+            let endpoint = wholes.endpoint.get_or_init(|| {
+                serde_json::json!({
+                    "slug": request.endpoint_slug,
+                    "name": request.endpoint_name,
+                })
+            });
+            (json(endpoint), rest)
         }
-        "headers" => {
-            if let Some(name) = rest.first() {
-                let value = request.headers.get(&name.to_lowercase())?;
-                return values::walk(&Value::String(value.clone()), &rest[1..]).cloned();
-            }
-            string_map(request.headers)
-        }
-        "body" => Value::String(request.body_text.to_string()),
-        "json" => {
-            return request
-                .body
-                .get()
-                .and_then(|root| values::walk(root, rest))
-                .cloned();
-        }
-        "contentType" => request
-            .content_type
-            .map_or(Value::Null, |ct| Value::String(ct.to_string())),
-        "ip" => Value::String(request.ip.to_string()),
-        "size" => Value::Number(request.size.into()),
-        "receivedAt" => Value::String(request.received_at.to_string()),
-        "endpoint" => serde_json::json!({
-            "slug": request.endpoint_slug,
-            "name": request.endpoint_name,
-        }),
-        "uuid" => Value::String(request.uuid.to_string()),
-        "now" => Value::String(request.now.to_string()),
+        ("endpoint", [key, rest @ ..]) => match key.as_str() {
+            "slug" => (text(request.endpoint_slug), rest),
+            "name" => (request.endpoint_name.map_or(json(&Value::Null), text), rest),
+            _ => return None,
+        },
+        ("uuid", rest) => (text(request.uuid), rest),
+        ("now", rest) => (text(request.now), rest),
         _ => return None,
     };
-    values::walk(&whole, rest).cloned()
+    // What is left of the path leads nowhere: these hold no further keys.
+    rest.is_empty().then_some(found)
 }
 
 /// A value after filters; `raw` when the last filter was json.
-struct Filled {
-    value: Option<Value>,
+struct Filled<'a> {
+    value: Option<Item<'a>>,
     raw: bool,
+    /// How much of the value is used, in UTF-16 units: a longer one is cut there.
+    max: usize,
+}
+
+/// How many times over a template's filters may read its largest output, and
+/// the size counted for a small one. Ordinary templates stay far below it;
+/// past it the output ends as if it were full.
+const FILTER_PASSES: usize = 8;
+const MIN_FILTER_BYTES: usize = 64 * 1024;
+
+/// What each placeholder counts for, besides what its filters read.
+const PLACEHOLDER_COST: i64 = 32;
+
+/// What a filter reads beyond what the next step needs of its result:
+/// truncate must see that the text goes on, and lower reads what follows a
+/// final sigma.
+const FILTER_LOOKAHEAD: usize = 64;
+
+/// At least the first `max` UTF-16 units of a text (what JavaScript counts),
+/// cut at a character, or all of it.
+fn head(text: &str, max: usize) -> &str {
+    let mut end = 0;
+    let mut units = 0;
+    // A unit takes at least one byte, so the units still missing end at least
+    // that many bytes further on.
+    while units < max {
+        let next = end + (max - units);
+        if next >= text.len() {
+            return text;
+        }
+        let next = values::char_end(text, next);
+        units += utf16_len(&text[end..next]);
+        end = next;
+    }
+    &text[..end]
+}
+
+/// How many UTF-16 units a text has.
+fn utf16_len(text: &str) -> usize {
+    // One for every character, and one more for those of four bytes; counted
+    // in runs short enough for a byte, which the compiler vectorizes.
+    let units = |b: &u8| u8::from((*b as i8) >= -0x40) + u8::from(*b >= 0xf0);
+    text.as_bytes()
+        .chunks(127)
+        .map(|run| usize::from(run.iter().map(units).sum::<u8>()))
+        .sum()
+}
+
+/// `head` of a text that may be owned.
+fn head_of(text: Cow<'_, str>, max: usize) -> Cow<'_, str> {
+    match text {
+        Cow::Borrowed(text) => Cow::Borrowed(head(text, max)),
+        Cow::Owned(mut text) => {
+            text.truncate(head(&text, max).len());
+            Cow::Owned(text)
+        }
+    }
+}
+
+/// The JSON of a value, or at least its first `max` UTF-16 units.
+fn json_of(value: &Value, max: usize) -> Cow<'static, str> {
+    // A unit is at most three bytes.
+    Cow::Owned(values::to_json_within(value, max.saturating_mul(3)))
+}
+
+/// A value as text (`values::value_to_text`), or its first `max` UTF-16
+/// units.
+fn text_of(value: Option<Item<'_>>, max: usize) -> Cow<'_, str> {
+    let text = match value {
+        None => Cow::Borrowed(""),
+        Some(Item::Text(text)) => text,
+        Some(Item::Json(value)) => match &*value {
+            Value::Array(_) | Value::Object(_) => json_of(&value, max),
+            other => Cow::Owned(values::value_to_text(other)),
+        },
+    };
+    head_of(text, max)
 }
 
 /// At most `max` characters. The cut ends with `…`, or in a header value
 /// with `...` (when `max` leaves room for it).
-fn truncate(text: &str, max: usize, mode: Mode) -> String {
-    if text.chars().count() <= max {
-        return text.to_string();
+fn truncate(text: Cow<'_, str>, max: usize, mode: Mode) -> Cow<'_, str> {
+    if text.chars().nth(max).is_none() {
+        return text;
     }
-    if mode != Mode::Header {
-        let mut out: String = text.chars().take(max - 1).collect();
-        out.push('…');
-        return out;
-    }
-    if max <= 3 {
-        return text.chars().take(max).collect();
-    }
-    let mut out: String = text.chars().take(max - 3).collect();
-    out.push_str("...");
-    out
+    let dots = match mode {
+        Mode::Header if max <= 3 => "",
+        Mode::Header => "...",
+        _ => "…",
+    };
+    let mut out: String = text.chars().take(max - dots.chars().count()).collect();
+    out.push_str(dots);
+    Cow::Owned(out)
 }
 
 /// Percent-encodes, as UTF-8, every character a header value cannot carry.
@@ -363,36 +474,85 @@ fn header_safe(text: &str) -> String {
     out
 }
 
-fn text_of(value: &Option<Value>) -> String {
-    value
-        .as_ref()
-        .map(values::value_to_text)
-        .unwrap_or_default()
-}
-
-fn fill(placeholder: &Placeholder, request: &TemplateRequest<'_>, mode: Mode) -> Filled {
+/// Fills in one placeholder for an output with room for `room` bytes.
+///
+/// A value is never built further than the output can take: no filter, and
+/// no way of writing a value, makes a text shorter in UTF-16 units except
+/// truncate, whose length is known, so what each step needs to read follows
+/// from the room left. `work` is what the template may still take: every
+/// UTF-16 unit a filter reads and `PLACEHOLDER_COST` for each placeholder;
+/// `None` when this one took too much. The SDK counts the same.
+fn fill<'a>(
+    placeholder: &'a Placeholder,
+    request: &'a TemplateRequest<'_>,
+    mode: Mode,
+    room: usize,
+    work: &mut i64,
+) -> Option<Filled<'a>> {
+    *work -= PLACEHOLDER_COST;
+    if *work < 0 {
+        return None;
+    }
+    // One more than fits, so that the output sees the value goes on.
+    let max = room.saturating_add(1);
+    let mut need = max;
+    let mut needs: Vec<usize> = placeholder
+        .filters
+        .iter()
+        .rev()
+        .map(|filter| {
+            if let Filter::Truncate(chars) = filter {
+                // A character is at most two units.
+                need = need.min(2 * chars);
+            }
+            need = need.saturating_add(FILTER_LOOKAHEAD);
+            need
+        })
+        .collect();
+    needs.reverse();
     let mut value = lookup(request, &placeholder.keys);
     let mut raw = false;
-    for filter in &placeholder.filters {
+    for (filter, need) in placeholder.filters.iter().zip(needs) {
         raw = false;
-        value = match filter {
-            Filter::Default(text) => match &value {
-                None | Some(Value::Null) => Some(Value::String(text.clone())),
-                Some(Value::String(s)) if s.is_empty() => Some(Value::String(text.clone())),
-                _ => value,
-            },
+        if let Filter::Default(text) = filter {
+            let empty = match &value {
+                None => true,
+                Some(Item::Text(text)) => text.is_empty(),
+                Some(Item::Json(value)) => value.is_null(),
+            };
+            if empty {
+                value = Some(Item::Text(Cow::Borrowed(text)));
+            }
+            continue;
+        }
+        let is_text = matches!(value, Some(Item::Text(_)));
+        let text = match value {
+            Some(Item::Json(value)) if *filter == Filter::Json => {
+                head_of(json_of(&value, need), need)
+            }
+            None if *filter == Filter::Json => Cow::Borrowed("null"),
+            value => text_of(value, need),
+        };
+        *work -= utf16_len(&text) as i64;
+        if *work < 0 {
+            return None;
+        }
+        value = Some(Item::Text(match filter {
             Filter::Json => {
                 raw = true;
-                Some(Value::String(values::to_json(
-                    value.as_ref().unwrap_or(&Value::Null),
-                )))
+                if is_text {
+                    Cow::Owned(values::json_string(&text))
+                } else {
+                    text
+                }
             }
-            Filter::Lower => Some(Value::String(text_of(&value).to_lowercase())),
-            Filter::Upper => Some(Value::String(text_of(&value).to_uppercase())),
-            Filter::Truncate(max) => Some(Value::String(truncate(&text_of(&value), *max, mode))),
-        };
+            Filter::Lower => Cow::Owned(text.to_lowercase()),
+            Filter::Upper => Cow::Owned(text.to_uppercase()),
+            Filter::Truncate(chars) => truncate(text, *chars, mode),
+            Filter::Default(_) => text,
+        }));
     }
-    Filled { value, raw }
+    Some(Filled { value, raw, max })
 }
 
 fn html_escape(text: &str) -> String {
@@ -410,27 +570,23 @@ fn html_escape(text: &str) -> String {
     out
 }
 
-fn write(filled: &Filled, mode: Mode) -> String {
-    if filled.raw {
-        let text = text_of(&filled.value);
-        return match mode {
-            Mode::Html => html_escape(&text),
-            Mode::Header => header_safe(&text),
-            Mode::Text | Mode::Json => text,
+fn write(filled: Filled<'_>, mode: Mode) -> Cow<'_, str> {
+    let Filled { value, raw, max } = filled;
+    if mode == Mode::Json && !raw {
+        return match value {
+            None => Cow::Borrowed(""),
+            Some(Item::Text(text)) => {
+                let quoted = values::json_string(head(&text, max));
+                Cow::Owned(quoted[1..quoted.len() - 1].to_string())
+            }
+            Some(Item::Json(value)) => json_of(&value, max),
         };
     }
+    let text = text_of(value, max);
     match mode {
-        Mode::Json => match &filled.value {
-            None => String::new(),
-            Some(Value::String(s)) => {
-                let quoted = values::json_string(s);
-                quoted[1..quoted.len() - 1].to_string()
-            }
-            Some(other) => values::to_json(other),
-        },
-        Mode::Text => text_of(&filled.value),
-        Mode::Html => html_escape(&text_of(&filled.value)),
-        Mode::Header => header_safe(&text_of(&filled.value)),
+        Mode::Text | Mode::Json => text,
+        Mode::Html => Cow::Owned(html_escape(&text)),
+        Mode::Header => Cow::Owned(header_safe(&text)),
     }
 }
 
@@ -466,12 +622,20 @@ pub(crate) fn may_have_placeholders(source: &str) -> bool {
     source.contains("{{")
 }
 
-/// Fills in a template, stopping once the output reaches `max_bytes`.
+/// The work a template may do for an output of `max_bytes`, in UTF-16 units.
+pub(crate) fn work_for(max_bytes: usize) -> i64 {
+    let work = FILTER_PASSES.saturating_mul(max_bytes.max(MIN_FILTER_BYTES));
+    i64::try_from(work).unwrap_or(i64::MAX)
+}
+
+/// Fills in a template, stopping once the output reaches `max_bytes` or its
+/// placeholders have used up `work`, which the templates of one response share.
 pub(crate) fn render(
     source: &str,
     request: &TemplateRequest<'_>,
     mode: Mode,
     max_bytes: usize,
+    work: &mut i64,
 ) -> String {
     if !may_have_placeholders(source) {
         return source.to_string();
@@ -486,7 +650,11 @@ pub(crate) fn render(
             Part::Text(text) => out.push(text),
             Part::Placeholder(placeholder, written) => {
                 if ROOTS.contains(&placeholder.keys[0].as_str()) {
-                    out.push(&write(&fill(&placeholder, request, mode), mode));
+                    let room = out.max_bytes - out.text.len();
+                    match fill(&placeholder, request, mode, room, work) {
+                        Some(filled) => out.push(&write(filled, mode)),
+                        None => out.full = true,
+                    }
                 } else {
                     out.push(written);
                 }
@@ -549,6 +717,7 @@ mod tests {
         #[serde(rename = "maxBytes")]
         max_bytes: Option<usize>,
         expected: String,
+        work: i64,
     }
 
     #[derive(Deserialize)]
@@ -606,15 +775,150 @@ mod tests {
                 endpoint_name: (vector.request != "empty").then_some("Acme orders"),
                 uuid: "00000000-0000-4000-8000-000000000000",
                 now: "2026-01-01T00:00:00.000Z",
+                wholes: Wholes::default(),
             };
+            let max_bytes = vector.max_bytes.unwrap_or(usize::MAX);
+            let most = work_for(vector.max_bytes.unwrap_or(0));
+            let mut work = most;
             let out = render(
                 &vector.template,
                 &template_request,
                 mode_of(&vector.mode),
-                vector.max_bytes.unwrap_or(usize::MAX),
+                max_bytes,
+                &mut work,
             );
             assert_eq!(out, vector.expected, "{}", vector.name);
+            assert_eq!(most - work, vector.work, "{}", vector.name);
         }
+    }
+
+    /// `render` with a request that holds only `body`.
+    fn fill_in(template: &str, body: &str, mode: Mode, max_bytes: usize) -> String {
+        fill_in_with(&HashMap::new(), template, body, mode, max_bytes)
+    }
+
+    /// `fill_in` with query parameters.
+    fn fill_in_with(
+        query: &HashMap<String, String>,
+        template: &str,
+        body: &str,
+        mode: Mode,
+        max_bytes: usize,
+    ) -> String {
+        let empty = HashMap::new();
+        let request = TemplateRequest {
+            id: "r",
+            method: "POST",
+            path: "/",
+            headers: &empty,
+            query,
+            body: &LazyBody::new(body, None),
+            body_text: body,
+            content_type: None,
+            ip: "",
+            size: body.len() as u64,
+            received_at: "",
+            endpoint_slug: "s",
+            endpoint_name: None,
+            uuid: "",
+            now: "",
+            wholes: Wholes::default(),
+        };
+        render(
+            template,
+            &request,
+            mode,
+            max_bytes,
+            &mut work_for(max_bytes),
+        )
+    }
+
+    #[test]
+    fn a_cap_gives_the_start_of_the_whole_output() {
+        let text = "ΟΔΟΣ \"ß\" ŉ İ 😀\n\u{1}".repeat(3);
+        let data = r#"{"a":[1,"é",null,{"k\"":0.5}],"e":{},"l":[]}"#;
+        let filters = ["json", "lower", "upper", "truncate: 1", "truncate: 7"];
+        let mut chains = vec![String::new()];
+        for a in filters {
+            chains.push(format!(" | {a}"));
+            chains.extend(filters.map(|b| format!(" | {a} | {b} | json")));
+        }
+        for mode in [Mode::Text, Mode::Json, Mode::Html, Mode::Header] {
+            for (key, body) in [("body", text.as_str()), ("json", data)] {
+                for chain in &chains {
+                    let template = format!("{{{{ {key}{chain} }}}}");
+                    let whole = fill_in(&template, body, mode, usize::MAX);
+                    for max in [1, 2, 7, 20, 41] {
+                        let out = fill_in(&template, body, mode, max);
+                        assert!(whole.starts_with(&out), "{template} {mode:?} {max}");
+                        assert!(out.len() + 4 > whole.len().min(max), "{template} {max}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn large_values_and_templates_are_quick() {
+        const MB: usize = 1024 * 1024;
+        let started = std::time::Instant::now();
+        let body = "aB\"é ".repeat(170_000);
+        let template = "{{ body | lower | truncate: 2 }}".repeat(500);
+        assert_eq!(fill_in(&template, &body, Mode::Text, MB), "a…".repeat(500));
+        let json = format!("[{}1]", "{\"a\":1},".repeat(100_000));
+        let template = "{{ json | json | truncate: 3 }}".repeat(500);
+        assert_eq!(fill_in(&template, &json, Mode::Text, MB), "[{…".repeat(500));
+
+        let query = (0..1000)
+            .map(|i| (format!("p{i:03}"), String::new()))
+            .collect();
+        let template = "{{query|truncate:4}}".repeat(500);
+        let out = fill_in_with(&query, &template, "", Mode::Text, MB);
+        assert_eq!(out, "{\"p…".repeat(500));
+
+        // Braces that are text.
+        for piece in ["{", "{{a", "{{a[\"", "{{ ", "{{a|", "{{a[0"] {
+            let text = format!("{}}}}}", piece.repeat(5_000));
+            assert_eq!(fill_in(&text, "", Mode::Text, usize::MAX), text);
+        }
+        // Generous: a debug build on a busy machine takes about a second.
+        assert!(started.elapsed().as_secs() < 20);
+    }
+
+    #[test]
+    fn work_is_counted_across_templates() {
+        let empty = HashMap::new();
+        let request = TemplateRequest {
+            id: "ab",
+            method: "POST",
+            path: "/",
+            headers: &empty,
+            query: &empty,
+            body: &LazyBody::new("", None),
+            body_text: "",
+            content_type: None,
+            ip: "",
+            size: 0,
+            received_at: "",
+            endpoint_slug: "s",
+            endpoint_name: None,
+            uuid: "",
+            now: "",
+            wholes: Wholes::default(),
+        };
+        let mut work = 2 * PLACEHOLDER_COST + 3;
+        let mut run = |template: &str| render(template, &request, Mode::Text, 100, &mut work);
+        assert_eq!(run("{{ id | upper }}"), "AB");
+        assert_eq!(run("x{{ id | upper }}y"), "x");
+        assert_eq!(run("x{{ json | lower }}y"), "x");
+        // Every placeholder counts.
+        let run = |count: usize| {
+            let template = format!("{}end", "{{json}}".repeat(count));
+            render(&template, &request, Mode::Text, 100, &mut work_for(100))
+        };
+        let most = (work_for(100) / PLACEHOLDER_COST) as usize;
+        assert_eq!(run(most), "end");
+        assert_eq!(run(most + 1), "");
     }
 
     #[test]
