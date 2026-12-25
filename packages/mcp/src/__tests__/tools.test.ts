@@ -14,6 +14,7 @@ import {
   type EmailCapture,
   type EmailRequest,
   type Request,
+  type WaitForAllOptions,
 } from "@webhooks-cc/sdk";
 import { registerResources } from "../resources";
 import {
@@ -2692,6 +2693,15 @@ function makeEmail(id: string, overrides: Partial<EmailCapture> = {}): EmailRequ
   };
 }
 
+/** `requests.waitForAll` with these already captured: it times out when too few match. */
+function waitingFor(captured: Request[]) {
+  return vi.fn(async (_slug: string, options: WaitForAllOptions): Promise<Request[]> => {
+    const matching = captured.filter((request) => options.match?.(request) ?? true);
+    if (matching.length < options.count) throw new TimeoutError(1);
+    return matching.slice(0, options.count);
+  });
+}
+
 function emailClient(overrides: Partial<WebhooksCC> = {}, showEmailExtracts = true) {
   return createMockClient({
     endpoints: {
@@ -3124,7 +3134,10 @@ describe("email and forwarding tools", () => {
     const crowded = { ...makeEmail("f1", { from: senders }), receivedAt: Date.now() };
     const list = vi.fn(async () => [crowded]);
     const get = vi.fn(async () => crowded);
-    const client = emailClient({ requests: { list, get } as unknown as WebhooksCC["requests"] });
+    const waitForAll = waitingFor([crowded]);
+    const client = emailClient({
+      requests: { list, get, waitForAll } as unknown as WebhooksCC["requests"],
+    });
     const tools = getRegisteredTools(client);
 
     const single = expectValidOutput(await tools.get_request.handler({ requestId: "f1" }));
@@ -3258,9 +3271,10 @@ describe("email and forwarding tools", () => {
       ...makeEmail(`n${i}`, { text: `Issue ${i} ${"x".repeat(10_000)}` }),
       receivedAt: Date.now() + i,
     }));
-    const list = vi.fn(async () => newsletters);
     const tools = getRegisteredTools(
-      emailClient({ requests: { list } as unknown as WebhooksCC["requests"] })
+      emailClient({
+        requests: { waitForAll: waitingFor(newsletters) } as unknown as WebhooksCC["requests"],
+      })
     );
     const result = expectValidOutput(
       await tools.wait_for_requests.handler({ endpointSlug: "acme", count: 4, timeout: "5s" })
@@ -3269,6 +3283,147 @@ describe("email and forwarding tools", () => {
     expect(result.returned).toBe(result.requests.length);
     expect(result.requests.length).toBeGreaterThanOrEqual(1);
     expect(result.complete).toBe(true);
+  });
+
+  it.each([
+    ["when all arrived", 3],
+    ["when time ran out", 4],
+  ])("lists what wait_for_requests got oldest first, %s", async (_, count) => {
+    // A capture can become visible after one received later: the SDK sorts what it returns.
+    const captured = [2, 1, 3].map((n) => ({ ...makeEmail(`e${n}`), receivedAt: n }));
+    const waitForAll = vi.fn(async (slug: string, options: WaitForAllOptions) =>
+      (await waitingFor(captured)(slug, options)).sort((a, b) => a.receivedAt - b.receivedAt)
+    );
+    const tools = getRegisteredTools(
+      emailClient({ requests: { waitForAll } as unknown as WebhooksCC["requests"] })
+    );
+    const result = expectValidOutput(
+      await tools.wait_for_requests.handler({ endpointSlug: "acme", count, timeout: "5s" })
+    );
+    expect(result.requests.map(({ id }: { id: string }) => id)).toEqual(["e1", "e2", "e3"]);
+  });
+
+  it("returns what wait_for_requests collected when time runs out", async () => {
+    const wanted = { ...makeEmail("w1"), method: "POST", receivedAt: Date.now() };
+    const other = { ...makeEmail("w2"), method: "GET", receivedAt: Date.now() };
+    const waitForAll = waitingFor([wanted, other]);
+    const tools = getRegisteredTools(
+      emailClient({ requests: { waitForAll } as unknown as WebhooksCC["requests"] })
+    );
+    const result = expectValidOutput(
+      await tools.wait_for_requests.handler({
+        endpointSlug: "acme",
+        count: 2,
+        timeout: "5s",
+        method: "post",
+      })
+    );
+    expect(result).toMatchObject({ complete: false, timedOut: true, expectedCount: 2 });
+    expect(result.requests.map((request: { id: string }) => request.id)).toEqual(["w1"]);
+
+    waitForAll.mockRejectedValue(new NotFoundError("missing"));
+    const failed = await tools.wait_for_requests.handler({ endpointSlug: "acme", count: 1 });
+    expect((failed as { isError?: boolean }).isError).toBe(true);
+  });
+
+  // Through the real SDK, against an API that is down or refuses: held, polled,
+  // and as the hosted server runs the same tools.
+  describe.each([
+    ["stdio", {}, {}],
+    ["stdio, polling", {}, { longPoll: false }],
+    ["hosted", { remote: true }, {}],
+  ])("a wait whose checks fail (%s)", (_, toolOptions, clientOptions) => {
+    const outage = (status: number, first: unknown[] = []) => {
+      let calls = 0;
+      const answer = (body: unknown, code = 200, headers: Record<string, string> = {}) =>
+        new Response(JSON.stringify(body), {
+          status: code,
+          headers: { "content-type": "application/json", ...headers },
+        });
+      const client = new WebhooksCC({
+        apiKey: "whcc_test",
+        ...clientOptions,
+        fetch: (async (input: unknown) => {
+          const { pathname } = new URL(String(input));
+          if (!pathname.endsWith("/requests")) return answer({ id: "e1", slug: "acme" });
+          if (++calls === 1 && first.length > 0)
+            return answer(first, 200, { "X-Wait-Cursor": "c" });
+          return answer({ error: "busy" }, status, status === 429 ? { "Retry-After": "7" } : {});
+        }) as unknown as typeof fetch,
+      });
+      return getRegisteredTools(client, toolOptions);
+    };
+    type Result = { isError?: boolean; content: { text: string }[] };
+    const wait = { endpointSlug: "acme", timeout: 60, pollInterval: 10 };
+
+    it.each([
+      [503, "server_error", null],
+      [429, "rate_limited", 7],
+    ])("wait_for_requests tells a %i from nothing arriving", async (status, code, retryAfter) => {
+      const failed = (await outage(status).wait_for_requests.handler({
+        ...wait,
+        count: 2,
+      })) as Result;
+      expect(failed.isError).toBe(true);
+      expect(JSON.parse(failed.content[0].text)).toMatchObject({
+        error: true,
+        code,
+        message: expect.stringMatching(/last check failed.*: .*busy|last check failed.*: Rate/),
+        retryAfter,
+      });
+
+      const seen = { ...makeEmail("r1"), receivedAt: Date.now() + 1_000 };
+      const some = (await outage(status, [seen]).wait_for_requests.handler({
+        ...wait,
+        count: 2,
+      })) as Result;
+      expect(some.isError).toBeUndefined();
+      expect(JSON.parse(some.content[0].text)).toMatchObject({
+        requests: [{ id: "r1" }],
+        complete: false,
+        timedOut: true,
+        lastCheckFailed: { code, retryAfter },
+      });
+    });
+
+    it.each([503, 429])("the other wait tools name a %i in their error", async (status) => {
+      const tools = outage(status);
+      for (const name of ["wait_for_request", "wait_for_email"]) {
+        const failed = (await tools[name].handler(wait)) as Result;
+        expect(failed.isError, name).toBe(true);
+        expect(JSON.parse(failed.content[0].text), name).toMatchObject({
+          code: "timeout",
+          message: expect.stringMatching(/The last check failed.*(busy|Rate limited)/),
+        });
+      }
+    });
+  });
+
+  it("wait_for_requests leaves the query of an address out of the reason", async () => {
+    const address = "https://webhooks.cc/api/endpoints/acme/requests";
+    const cause = new TypeError(`error sending request for url (${address}?wait=20&cursor=ccc)`);
+    const waitForAll = vi.fn().mockRejectedValue(new TimeoutError(1, "out of time", { cause }));
+    const tools = getRegisteredTools(
+      emailClient({ requests: { waitForAll } as unknown as WebhooksCC["requests"] })
+    );
+    const result = await tools.wait_for_requests.handler({ endpointSlug: "acme", count: 1 });
+    const { content } = result as { content: { text: string }[] };
+    expect(JSON.parse(content[0].text).message).toMatch(new RegExp(`for url \\(${address}\\)$`));
+  });
+
+  it("wait_for_requests gives an empty list when its checks worked", async () => {
+    const waitForAll = vi.fn().mockRejectedValue(new TimeoutError(1));
+    const tools = getRegisteredTools(
+      emailClient({ requests: { waitForAll } as unknown as WebhooksCC["requests"] })
+    );
+    const result = await tools.wait_for_requests.handler({ endpointSlug: "acme", count: 1 });
+    expect((result as { isError?: boolean }).isError).toBeUndefined();
+    expect(expectValidOutput(result)).toEqual({
+      requests: [],
+      complete: false,
+      timedOut: true,
+      expectedCount: 1,
+    });
   });
 
   it("waits 30 seconds by default, under the usual MCP client timeout", () => {

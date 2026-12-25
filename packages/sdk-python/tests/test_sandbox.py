@@ -410,6 +410,8 @@ def test_capture_during_works_in_the_sandbox(agent_file: Path) -> None:
     [request] = capture_during(sandbox, lambda endpoint: None, name="ignored", timeout="5s")
     assert request.id == "r1"
     assert server.requests[-1].method == "DELETE"
+    # The sandbox's route does not hold calls.
+    assert not any({"wait", "cursor"} & set(r.url.params) for r in server.requests)
     # What a sandbox endpoint cannot do is refused, not dropped.
     with (
         pytest.raises(TypeError, match="mock_response"),

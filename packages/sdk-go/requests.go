@@ -1,12 +1,15 @@
 package webhookscc
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/url"
+	"os"
 	"regexp"
 	"slices"
 	"strconv"
@@ -26,6 +29,11 @@ const (
 	// starts. The receiver stamps receivedAt before the capture commits, and a
 	// capture can wait its turn behind others for the same account.
 	pollOverlap = 30 * time.Second
+	// maxHold is how long a wait asks the server to hold one call open. Under
+	// the 30 s many proxies give a silent connection; the server caps it too.
+	maxHold = 20 * time.Second
+	// relookFor is how long a wait looks again at requests that did not match.
+	relookFor = 30 * time.Second
 )
 
 // Not replayed: hop-by-hop headers, credentials, and headers our proxies added.
@@ -56,6 +64,12 @@ type ListOptions struct {
 
 // List returns the requests an endpoint captured, newest first.
 func (s *RequestsService) List(ctx context.Context, slug string, opts ListOptions) ([]Request, error) {
+	return s.list(ctx, slug, opts, nil)
+}
+
+// list is List, or a call of a wait when it is given a hold: held by the
+// server until something new arrives when the hold says so.
+func (s *RequestsService) list(ctx context.Context, slug string, opts ListOptions, hold *waitHold) ([]Request, error) {
 	if err := validateSegment(slug, "endpoint slug"); err != nil {
 		return nil, err
 	}
@@ -72,9 +86,39 @@ func (s *RequestsService) List(ctx context.Context, slug string, opts ListOption
 	if opts.WithoutBodies {
 		query.Set("bodies", "false")
 	}
-	var requests []Request
-	if err := s.c.api(ctx, http.MethodGet, "/endpoints/"+slug+"/requests", query, nil, &requests); err != nil {
+	if hold != nil {
+		wait := waitCall{until: hold.until}
+		hold.sent = hold.held && s.c.longPoll
+		if hold.sent {
+			hold.length = min(hold.length, holdWithin(s.c.timeout))
+			wait.once = hold.length + answerRoom(s.c.timeout)
+		}
+		ctx = context.WithValue(ctx, waitCallKey{}, wait)
+	}
+	if hold != nil && hold.sent {
+		query.Set("wait", strconv.FormatFloat(math.Ceil(float64(hold.length)/float64(time.Millisecond))/1000, 'f', 3, 64))
+		if hold.cursor != "" {
+			query.Set("cursor", hold.cursor)
+		} else if !query.Has("since") {
+			// From the oldest on: an answer that starts at the newest may lack
+			// room for the others.
+			query.Set("since", "0")
+		}
+	}
+	response, err := s.c.call(ctx, http.MethodGet, "/endpoints/"+slug+"/requests", query, nil, true)
+	if err != nil {
+		var timeout *TimeoutError
+		if hold != nil && errors.As(err, &timeout) {
+			hold.cut, hold.earlier = timeout.atDeadline, timeout.earlier
+		}
 		return nil, err
+	}
+	var requests []Request
+	if err := response.decode(&requests); err != nil {
+		return nil, err
+	}
+	if hold != nil && hold.sent {
+		hold.next = response.header.Get("X-Wait-Cursor")
 	}
 	return requests, nil
 }
@@ -220,16 +264,21 @@ func dispositionFilename(disposition string) string {
 type WaitOptions struct {
 	// Timeout defaults to 30 seconds.
 	Timeout time.Duration
-	// PollInterval defaults to 500 milliseconds.
+	// PollInterval is the pace when the server cannot hold a call open until
+	// something arrives. It defaults to 500 milliseconds.
 	PollInterval time.Duration
-	// Match keeps only matching requests.
+	// Match keeps only matching requests. Can be called more than once for the
+	// same request until it matches: again when a field that arrives late
+	// changes (the signature check's result, the response sent, a live
+	// tunnel's answer, an email's parsed fields). So only look at the request,
+	// and never count or collect.
 	Match Matcher
 	// Since is where the wait looks back to; by default five minutes before it
 	// starts, so a request that arrived just before still counts.
 	Since time.Time
 }
 
-// WaitFor polls until a request (matching opts.Match, if set) arrives. When
+// WaitFor waits until a request (matching opts.Match, if set) arrives. When
 // time runs out it returns a TimeoutError.
 func (s *RequestsService) WaitFor(ctx context.Context, slug string, opts WaitOptions) (*Request, error) {
 	requests, err := s.WaitForAll(ctx, slug, 1, opts)
@@ -239,17 +288,141 @@ func (s *RequestsService) WaitFor(ctx context.Context, slug string, opts WaitOpt
 	return &requests[0], nil
 }
 
-// WaitForAll polls until count matching requests have arrived and returns
+// WaitForAll waits until count matching requests have arrived and returns
 // them oldest first.
 func (s *RequestsService) WaitForAll(ctx context.Context, slug string, count int, opts WaitOptions) ([]Request, error) {
 	if err := validateSegment(slug, "endpoint slug"); err != nil {
 		return nil, err
 	}
-	limit := waitListLimit(count)
-	return collect(ctx, func(ctx context.Context, since time.Time) ([]Request, error) {
-		return s.List(ctx, slug, ListOptions{Since: since, Limit: limit})
+	return collect(ctx, func(ctx context.Context, since time.Time, limit int, hold *waitHold) ([]Request, error) {
+		return s.list(ctx, slug, ListOptions{Since: since, Limit: limit}, hold)
 	}, count, durationOr(opts.Timeout, defaultWaitTimeout), durationOr(opts.PollInterval, defaultWaitPoll), opts.Match, opts.Since,
 		waiting{noun: "request", slug: slug, filtered: opts.Match != nil})
+}
+
+// waitHold is what a wait asks of a list.
+type waitHold struct {
+	// until is when the wait is over: the client's retries of the call end by
+	// then.
+	until time.Time
+	// held asks the server to hold the call until something new arrives, for
+	// length at most; list shortens that to what the client's timeout allows.
+	// A held call is never retried: the time it was held for is gone.
+	held   bool
+	length time.Duration
+	// cursor, from an answer before, is what this wait was given.
+	cursor string
+	// sent and next are set by list: that it asked the server to hold the
+	// call, and the answer's cursor, which only a server that holds calls gives.
+	sent bool
+	next string
+	// cut is set by list: the end of the wait cut the call short, which is no
+	// failed check. earlier is then why its try before failed, if there was one.
+	cut     bool
+	earlier error
+}
+
+// whyChecksFail is why a wait's last check failed, now that this one ended with
+// err after before; nil when it did not fail. One that only the end of the wait
+// cut short says nothing: the failure of its try before, or else of the check
+// before, still counts.
+func (h *waitHold) whyChecksFail(err, before error) error {
+	if !h.cut {
+		return err
+	}
+	return cmp.Or(h.earlier, before)
+}
+
+// holdWithin is how long a client with this call timeout lets the server hold
+// a call: short enough to leave the answer room, so a held call never
+// outlasts it.
+func holdWithin(timeout time.Duration) time.Duration {
+	return min(maxHold, timeout-answerRoom(timeout))
+}
+
+// answerRoom is what a held call's answer gets of the client's timeout, once
+// the hold is over.
+func answerRoom(timeout time.Duration) time.Duration { return min(10*time.Second, timeout/2) }
+
+// longPollsByDefault is false with WHK_LONG_POLL=0, which makes every wait
+// poll, for a network that breaks held calls.
+func longPollsByDefault() bool {
+	setting := os.Getenv("WHK_LONG_POLL")
+	return setting != "0" && setting != "false"
+}
+
+// heldFailure is what a wait does after a held call failed.
+type heldFailure int
+
+const (
+	holdingHadNoPart heldFailure = iota
+	pollAtOnce
+	pollAfterRest
+	pollOnce
+)
+
+// afterHeldFailure: something between here and the server may cut, time out or
+// refuse a call for being held, and still answer a plain list. From then on the
+// wait polls, at once after a refusal, which a plain list tells from one of the
+// API's own, else after a rest. After a rate limit only the next call is a
+// plain one, which the client's retry options can wait out.
+func afterHeldFailure(err error) heldFailure {
+	var apiErr *Error
+	if !errors.As(err, &apiErr) {
+		return pollAfterRest
+	}
+	switch apiErr.StatusCode {
+	case http.StatusUnauthorized, http.StatusNotFound:
+		return holdingHadNoPart
+	case http.StatusTooManyRequests:
+		return pollOnce
+	}
+	if apiErr.StatusCode >= 400 && apiErr.StatusCode < 500 {
+		return pollAtOnce
+	}
+	return pollAfterRest
+}
+
+// restBeforeNext is how long a wait sleeps before it asks again. Not at all
+// after an answer with a request it had not seen (fresh). After an empty one
+// that was held for all of its time, what is left of the poll interval, so a
+// client whose short timeout allows only short holds asks no more often than
+// it would polling. Otherwise the poll interval: the server does not hold
+// calls, holds as many as it may, or repeats itself.
+func restBeforeNext(cursor string, given, fresh int, took, hold, poll time.Duration) time.Duration {
+	switch {
+	case cursor == "":
+		return poll
+	case fresh > 0:
+		return 0
+	case given > 0 || took < hold:
+		return poll
+	}
+	return max(0, poll-took)
+}
+
+func byReceived(a, b Request) int { return a.ReceivedAt.Compare(b.ReceivedAt) }
+
+// relookIn is when to look again at requests that did not match: a signature
+// verdict, a layout's result or the local app's answer can still come, and a
+// server that holds calls gives each request once. Each gap is as long as the
+// newest of them has been known, at least a poll interval; false once that is
+// 30 s.
+func relookIn(known, poll time.Duration) (time.Duration, bool) {
+	return max(poll, known), known < relookFor
+}
+
+// lateFields is what can still change after a request was captured.
+func lateFields(r *Request) string {
+	var late struct {
+		SignatureVerified, SignatureError, SigningProvider json.RawMessage
+		ResponseStatus, ResponseRule, LiveResponse, Parsed json.RawMessage
+	}
+	if json.Unmarshal(r.Raw, &late) != nil {
+		return "?"
+	}
+	return fmt.Sprintf("%s,%s,%s,%s,%s,%s,%s", late.SignatureVerified, late.SignatureError, late.SigningProvider,
+		late.ResponseStatus, late.ResponseRule, late.LiveResponse, late.Parsed)
 }
 
 func durationOr(value, fallback time.Duration) time.Duration {
@@ -259,9 +432,12 @@ func durationOr(value, fallback time.Duration) time.Duration {
 	return fallback
 }
 
+// maxListLimit is the most requests the API lists at once.
+const maxListLimit = 1000
+
 // waitListLimit is the page size a wait polls with: twice the count, between 100 and 1000.
 func waitListLimit(count int) int {
-	return min(1000, max(100, max(1, count)*2))
+	return min(maxListLimit, max(100, max(1, count)*2))
 }
 
 // waiting says what a wait is for, so its timeout can say so.
@@ -305,9 +481,13 @@ func (w waiting) timeoutMessage(timeout time.Duration, wanted, matched, seen int
 	return fmt.Sprintf("timed out after %s waiting for %s on endpoint %q (%s)", timeout, what, w.slug, strings.Join(notes, ", "))
 }
 
+// collect asks for new requests until count of them match. A server that
+// holds calls answers the moment something arrives, so the next call follows
+// at once. One that does not (older, or holding as many as it may) answers
+// right away, and pollInterval sets the pace.
 func collect(
 	ctx context.Context,
-	fetch func(context.Context, time.Time) ([]Request, error),
+	fetch func(context.Context, time.Time, int, *waitHold) ([]Request, error),
 	count int,
 	timeout, pollInterval time.Duration,
 	match Matcher,
@@ -316,18 +496,75 @@ func collect(
 ) ([]Request, error) {
 	poll := min(maxPollInterval, max(minPollInterval, pollInterval))
 	wanted := max(1, count)
+	limit := waitListLimit(count)
 	start := time.Now()
 	lastChecked := since
 	if lastChecked.IsZero() {
 		lastChecked = start.Add(-waitLookback)
 	}
 	var collected []Request
+	// Each request by ID, with its late fields as match last saw them, or
+	// matched once it was collected.
+	const matched = ""
+	seen := map[string]string{}
+	cursor := ""
+	holds := true // once a held call failed, the rest of the wait polls
+	plainOnce := false
+	newestSeenAt := start
+	var relookAt time.Time
 	var lastErr error
-	seen := map[string]bool{}
 
 	for iterations := 0; time.Since(start) < timeout && iterations < maxWaitIterations; iterations++ {
-		requests, err := fetch(ctx, lastChecked)
-		lastErr = err
+		askedAt := time.Now()
+		// Polling lists the last requests every time; only a cursor leaves
+		// them out.
+		relooks := false
+		length := max(0, timeout-askedAt.Sub(start))
+		if cursor != "" && !relookAt.IsZero() && len(seen) > len(collected) {
+			if relooks = !askedAt.Before(relookAt); relooks {
+				relookAt = time.Time{}
+				if gap, more := relookIn(askedAt.Sub(newestSeenAt), poll); more {
+					relookAt = askedAt.Add(gap)
+				}
+			} else {
+				length = min(length, relookAt.Sub(askedAt))
+			}
+		}
+		hold := &waitHold{until: start.Add(timeout), held: holds && !plainOnce && !relooks, length: length, cursor: cursor}
+		plainOnce = false
+		requests, err := fetch(ctx, lastChecked, limit, hold)
+		took := time.Since(askedAt)
+		lastErr = hold.whyChecksFail(err, lastErr)
+		full, widest := len(requests) >= limit, limit == maxListLimit
+		limit = waitListLimit(count)
+		slices.SortStableFunc(requests, byReceived)
+		passedOver := false
+		if err == nil && cursor != "" && !hold.sent {
+			// A plain list has the newest requests. While a cursor leads
+			// through a backlog, those the wait was not given yet come later,
+			// in their turn.
+			given := len(requests)
+			requests = slices.DeleteFunc(requests, func(r Request) bool { _, known := seen[r.ID]; return !known })
+			passedOver = len(requests) < given
+		} else if err == nil && full && !widest && hold.next == "" && len(seen) > 0 {
+			// Without one, a full list may leave out some between the last
+			// look and its oldest: ask for as many as there can be.
+			if _, known := seen[requests[0].ID]; !known {
+				limit, cursor = maxListLimit, ""
+				continue
+			}
+		}
+		if err != nil && ctx.Err() == nil && hold.sent {
+			switch afterHeldFailure(err) {
+			case pollAtOnce:
+				holds, cursor = false, ""
+				continue
+			case pollAfterRest:
+				holds, cursor = false, ""
+			case pollOnce:
+				plainOnce = true
+			}
+		}
 		switch {
 		case err == nil:
 			// The next poll starts a little before the newest request seen, on
@@ -354,30 +591,67 @@ func collect(
 			// A network blip, a poll that timed out or a server error: try
 			// again at the next poll.
 		}
-		slices.SortStableFunc(requests, func(a, b Request) int { return a.ReceivedAt.Compare(b.ReceivedAt) })
+		fresh := 0
 		for _, request := range requests {
-			if seen[request.ID] {
+			late := lateFields(&request)
+			before, known := seen[request.ID]
+			if known && (before == matched || before == late) {
 				continue
 			}
-			seen[request.ID] = true
+			seen[request.ID] = late
+			if !known {
+				fresh++
+				newestSeenAt = time.Now()
+				if due := newestSeenAt.Add(poll); relookAt.IsZero() || due.Before(relookAt) {
+					relookAt = due
+				}
+			}
 			if match != nil && !match(&request) {
 				continue
 			}
+			seen[request.ID] = matched
 			collected = append(collected, request)
 			if len(collected) >= wanted {
-				return collected[:wanted], nil
+				// A capture can become visible after one received later.
+				slices.SortStableFunc(collected, byReceived)
+				return collected, nil
 			}
 		}
-		remaining := timeout - time.Since(start)
-		if err := sleep(ctx, min(poll, max(0, remaining))); err != nil {
+		rest := poll
+		switch {
+		case err != nil:
+		case hold.sent:
+			cursor = hold.next
+			rest = restBeforeNext(cursor, len(requests), fresh, took, hold.length, poll)
+			if cursor != "" && !relookAt.IsZero() && len(seen) > len(collected) {
+				rest = min(rest, time.Until(relookAt))
+			}
+		case relooks, passedOver:
+			rest = 0
+		}
+		if rest = min(rest, timeout-time.Since(start)); rest <= 0 {
+			continue
+		}
+		if err := sleep(ctx, rest); err != nil {
 			return nil, err
 		}
 	}
-	message := what.timeoutMessage(timeout, wanted, len(collected), len(seen))
-	if lastErr != nil {
-		message += fmt.Sprintf(". The last check failed, so a match may have arrived without being seen: %v", lastErr)
-	}
+	message := what.timeoutMessage(timeout, wanted, len(collected), len(seen)) + failedCheckNote(lastErr)
 	return nil, &TimeoutError{After: timeout, message: message}
+}
+
+// failedCheckNote is what a wait's timeout adds when its last check failed.
+// net/http's errors name the whole address, whose query has the cursor: that
+// is left out.
+func failedCheckNote(err error) string {
+	if err == nil {
+		return ""
+	}
+	if failed, ok := err.(*url.Error); ok {
+		address, _, _ := strings.Cut(failed.URL, "?")
+		err = &url.Error{Op: failed.Op, URL: address, Err: failed.Err}
+	}
+	return fmt.Sprintf(". The last check failed, so a match may have arrived without being seen: %v", err)
 }
 
 // SearchOptions narrow Requests.Search, SearchPage, Count and CountPage. All

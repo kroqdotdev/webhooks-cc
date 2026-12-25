@@ -534,9 +534,9 @@ func (r *SandboxRequestsService) WaitForAll(ctx context.Context, slug string, co
 	if count > sandboxRequestsPerEndpoint {
 		return nil, fmt.Errorf("webhooks.cc: a sandbox endpoint captures at most %d requests, so count must be at most %d", sandboxRequestsPerEndpoint, sandboxRequestsPerEndpoint)
 	}
-	limit := min(sandboxMaxList, waitListLimit(count))
-	return collect(ctx, func(ctx context.Context, since time.Time) ([]Request, error) {
-		return r.List(ctx, slug, SandboxListOptions{Since: since, Limit: limit})
+	// The sandbox does not hold calls, so its waits poll.
+	return collect(ctx, func(ctx context.Context, since time.Time, limit int, _ *waitHold) ([]Request, error) {
+		return r.List(ctx, slug, SandboxListOptions{Since: since, Limit: min(sandboxMaxList, limit)})
 	}, count, durationOr(opts.Timeout, defaultWaitTimeout), durationOr(opts.PollInterval, defaultWaitPoll), opts.Match, opts.Since,
 		waiting{noun: "request", slug: slug, filtered: opts.Match != nil})
 }

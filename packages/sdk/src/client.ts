@@ -221,6 +221,11 @@ const CHECKOUT_LATE_PAYMENT_MS = 20 * 60_000;
 // stamps receivedAt before the capture commits, and a capture can wait its
 // turn behind others for the same account.
 const WAIT_POLL_OVERLAP_MS = 30 * 1000;
+// How long a wait asks the server to hold one call open. Under the 30 s many
+// proxies give a silent connection; the server caps it too.
+const MAX_HOLD_MS = 20 * 1000;
+// How long a wait looks again at requests that did not match.
+const RELOOK_MS = 30 * 1000;
 // requests.subscribe(): bound the connect phase, then watch for silence. The server
 // sends a keepalive comment every 30 s, so 90 s of silence means the socket is dead.
 const STREAM_CONNECT_TIMEOUT_MS = 30000;
@@ -307,6 +312,8 @@ function mapStatusToError(
   /** The whole body, when `message` was cut short, to find its code in. */
   body?: string
 ): WebhooksCCError {
+  // The route alone: a wait's cursor in the query can be 4 KB.
+  path = path?.split("?")[0];
   const text = errorTextOf(body ?? message);
   // A bare code (`{ "error": "not_found" }`) is no sentence: say the status (see codeText).
   const plain = text === undefined ? message : BARE_CODE.test(text) ? codeText(status, text) : text;
@@ -649,9 +656,10 @@ function searchStopAt(deadline: number): number {
   return deadline + SEARCH_PAGE_GRACE_MS;
 }
 
-// Timeouts that happened only because a search's time ran out (shorter than
-// the client's own timeout), which search() and count() answer with what
-// they have; a timeout of the client's own is a failure like any other.
+// Timeouts that happened only because a search's or a wait's time ran out
+// (shorter than the client's own timeout), which search() and count() answer
+// with what they have and a wait does not count as a failed check; a timeout
+// of the client's own is a failure like any other.
 const deadlineTimeouts = new WeakSet<TimeoutError>();
 
 function deadlineTimeout(error: TimeoutError): TimeoutError {
@@ -941,9 +949,12 @@ function normalizeWaitCount(count: number): number {
   return Number.isFinite(count) ? Math.max(1, Math.floor(count)) : 1;
 }
 
+/** The most requests the API lists at once. */
+const MAX_LIST_LIMIT = 1000;
+
 /** The page size waitForAll polls with: twice the count, between 100 and 1000. */
-export function waitListLimit(count: number): number {
-  return Math.min(1000, Math.max(100, normalizeWaitCount(count) * 2));
+function waitListLimit(count: number): number {
+  return Math.min(MAX_LIST_LIMIT, Math.max(100, normalizeWaitCount(count) * 2));
 }
 
 /** What a wait was for, so its timeout can say so. */
@@ -997,8 +1008,162 @@ export function waitTimeoutMessage(
   return `Timed out after ${timeoutMs}ms waiting for ${what}${criteria} on endpoint "${waiting.slug}" (${notes.join(", ")})`;
 }
 
+/**
+ * How long a client with this request timeout lets the server hold a call:
+ * short enough to leave the answer room, so a held call never outlasts it.
+ */
+export function holdWithin(timeoutMs: number): number {
+  return Math.min(MAX_HOLD_MS, timeoutMs - answerRoom(timeoutMs));
+}
+
+/** What a held call's answer gets of the client's timeout, once the hold is over. */
+function answerRoom(timeoutMs: number): number {
+  return Math.min(10_000, timeoutMs / 2);
+}
+
+/**
+ * WHK_LONG_POLL=0 makes every wait poll, for a network that breaks held calls.
+ * The variable may be out of reach: Deno throws without --allow-env, and
+ * browsers and some Workers have no process.
+ */
+function longPollsByDefault(): boolean {
+  try {
+    const setting = process.env.WHK_LONG_POLL;
+    return setting !== "0" && setting !== "false";
+  } catch {
+    return true;
+  }
+}
+
+/** What a wait asks of `requests.list()`. */
+export interface Hold {
+  /** When the wait is over (ms since the epoch): the client's retries of the call end by then. */
+  until: number;
+  /**
+   * How long at most the server may hold the call until something new arrives;
+   * list() shortens it to what the client's timeout allows. A held call is
+   * never retried: the time it was held for is gone. Undefined: a plain list.
+   */
+  ms?: number;
+  /** From an answer before: what this wait was given. */
+  cursor?: string;
+  /** Set by list(): it asked the server to hold the call. */
+  sent?: boolean;
+  /** Set by list(): the answer's cursor, which only a server that holds calls gives. */
+  next?: string;
+  /** Set by list(): the end of the wait cut the call short, which is no failed check. */
+  cut?: boolean;
+}
+
+// Registered, because the CommonJS build has this module once per entry point.
+const HOLD: unique symbol = Symbol.for("webhooks.cc/hold") as never;
+
+/**
+ * The options with a hold for `requests.list()` to find. Waits go through the
+ * public list(), so a test that replaces it still decides what they see; not
+ * enumerable, so such a test sees the options alone, and a list() that knows
+ * nothing of holds is polled.
+ */
+export function holding<T extends object>(options: T, hold: Hold): T {
+  return Object.defineProperty(options, HOLD, { value: hold });
+}
+
+/**
+ * What a wait does after a held call failed. Something between here and the
+ * server may cut, time out or refuse a call for being held, and still answer a
+ * plain list: from then on the wait polls, `now` after a refusal, which a plain
+ * list tells from one of the API's own, else after a `rest`. After a rate limit
+ * only the next call is a plain one, which the client's `retry` can wait out.
+ * Undefined when holding had no part in it. Judged by status, since the CommonJS
+ * build has the error classes once per entry point.
+ */
+export function afterHeldFailure(error: unknown): "now" | "rest" | "once" | undefined {
+  const status = (error as { statusCode?: number } | null)?.statusCode ?? 0;
+  if (status === 401 || status === 404) return undefined;
+  if (status === 429) return "once";
+  return status >= 400 && status < 500 ? "now" : "rest";
+}
+
+/**
+ * How long a wait sleeps before it asks again. Not at all after an answer
+ * with a request it had not seen (`fresh`). After an empty one that was held
+ * for all of its time, what is left of the poll interval, so a client whose
+ * short timeout allows only short holds asks no more often than it would
+ * polling. Otherwise the poll interval: the server does not hold calls, holds
+ * as many as it may, or repeats itself.
+ */
+export function restBeforeNext(
+  call: {
+    cursor: string | undefined;
+    given: number;
+    fresh: number;
+    tookMs: number;
+    holdMs: number;
+  },
+  pollMs: number
+): number {
+  if (!call.cursor) return pollMs;
+  if (call.fresh > 0) return 0;
+  if (call.given > 0 || call.tookMs < call.holdMs) return pollMs;
+  return Math.max(0, pollMs - call.tookMs);
+}
+
+/**
+ * When to look again at requests that did not match: a signature verdict, a
+ * layout's result or the local app's answer can still come, and a server that
+ * holds calls gives each request once. Each gap is as long as the newest of
+ * them has been known, at least a poll interval; undefined once that is 30 s.
+ */
+export function relookIn(knownMs: number, pollMs: number): number | undefined {
+  return knownMs < RELOOK_MS ? Math.max(pollMs, knownMs) : undefined;
+}
+
+/**
+ * Why a wait's last check failed, now that this one did after `before`. One
+ * that only the end of the wait cut short says nothing: the failure of its
+ * attempt before (its cause), or else of the check before, still counts.
+ */
+export function whyChecksFail(hold: Hold, error: unknown, before: unknown): unknown {
+  return hold.cut ? ((error as TimeoutError).cause ?? before) : error;
+}
+
+/**
+ * What a wait's timeout adds when its last check failed. Without the query of
+ * an address in it (Deno's fetch names the address), which has the cursor.
+ */
+export function failedCheckNote(error: unknown): string {
+  if (error === undefined) return "";
+  const reason = error instanceof Error ? error.message : String(error);
+  return `. The last check failed, so a match may have arrived without being seen: ${reason.replace(/(https?:\/\/[^\s"'()?]*)\?[^\s"'()]*/g, "$1")}`;
+}
+
+/** Oldest first. */
+export function byReceived(left: Request, right: Request): number {
+  return left.receivedAt - right.receivedAt;
+}
+
+/** What can still change after a request was captured. */
+function lateFields(request: Request): string {
+  const late = request as Request & { responseStatus?: unknown; responseRule?: unknown };
+  return JSON.stringify([
+    late.signatureVerified,
+    late.signatureError,
+    late.signingProvider,
+    late.responseStatus,
+    late.responseRule,
+    late.liveResponse,
+    late.parsed,
+  ]);
+}
+
+/**
+ * Asks for new requests until enough of them match. A server that holds
+ * calls answers the moment something arrives, so the next call follows at
+ * once. One that does not (older, or holding as many as it may) answers right
+ * away, and the poll interval sets the pace.
+ */
 export async function collectMatchingRequests(
-  fetchRequests: (since: number) => Promise<Request[]>,
+  fetchRequests: (since: number, limit: number, hold: Hold) => Promise<Request[]>,
   options: WaitForAllOptions,
   waiting?: WaitDescription
 ): Promise<Request[]> {
@@ -1009,22 +1174,66 @@ export async function collectMatchingRequests(
     Math.min(MAX_POLL_INTERVAL, rawPollInterval)
   );
   const desiredCount = normalizeWaitCount(options.count);
+  let limit = waitListLimit(options.count);
   const start = Date.now();
   let lastChecked = options.since ?? start - WAIT_FOR_LOOKBACK_MS;
   let iterations = 0;
   const MAX_ITERATIONS = 10000;
   const collected: Request[] = [];
-  const seenRequestIds = new Set<string>();
+  // Each request by id, with its late fields as match last saw them, or
+  // MATCHED once it was collected.
+  const seen = new Map<string, string>();
+  const MATCHED = "";
+  let cursor: string | undefined;
+  // Once a held call failed, the rest of the wait polls.
+  let holds = true;
+  let plainOnce = false;
+  let newestSeenAt = start;
+  let relookAt: number | undefined;
   let lastError: unknown;
 
   while (Date.now() - start < timeout && iterations < MAX_ITERATIONS) {
     iterations++;
+    const askedAt = Date.now();
+    let restMs = safePollInterval;
+    let answered = false;
+    // Polling lists the last requests every time; only a cursor leaves them out.
+    let relooks = false;
+    let holdMs = timeout - (askedAt - start);
+    if (cursor !== undefined && relookAt !== undefined && seen.size > collected.length) {
+      relooks = askedAt >= relookAt;
+      if (relooks) {
+        const next = relookIn(askedAt - newestSeenAt, safePollInterval);
+        relookAt = next === undefined ? undefined : askedAt + next;
+      } else {
+        holdMs = Math.min(holdMs, relookAt - askedAt);
+      }
+    }
+    const plain = relooks || plainOnce || !holds;
+    const hold: Hold = { until: start + timeout, ms: plain ? undefined : holdMs, cursor };
+    plainOnce = false;
 
     try {
-      const requests = (await fetchRequests(lastChecked))
-        .slice()
-        .sort((left, right) => left.receivedAt - right.receivedAt);
+      const listed = (await fetchRequests(lastChecked, limit, hold)).slice().sort(byReceived);
       lastError = undefined;
+      answered = true;
+      const tookMs = Date.now() - askedAt;
+      const full = listed.length >= limit;
+      const widest = limit === MAX_LIST_LIMIT;
+      limit = waitListLimit(options.count);
+
+      let requests = listed;
+      if (cursor !== undefined && !hold.sent) {
+        // A plain list has the newest requests. While a cursor leads through a
+        // backlog, those the wait was not given yet come later, in their turn.
+        requests = listed.filter((request) => seen.has(request.id));
+      } else if (full && !widest && !hold.next && seen.size > 0 && !seen.has(listed[0].id)) {
+        // Without one, a full list may leave out some between the last look
+        // and its oldest: ask for as many as there can be.
+        limit = MAX_LIST_LIMIT;
+        cursor = undefined;
+        continue;
+      }
 
       // The next poll starts a little before the newest request seen, on the
       // server's clock. A boundary taken from the local clock would skip
@@ -1037,22 +1246,56 @@ export async function collectMatchingRequests(
         }
       }
 
+      let fresh = 0;
       for (const request of requests) {
-        if (seenRequestIds.has(request.id)) {
+        const before = seen.get(request.id);
+        const late = lateFields(request);
+        if (before === MATCHED || before === late) {
           continue;
         }
-        seenRequestIds.add(request.id);
+        seen.set(request.id, late);
+        if (before === undefined) {
+          fresh++;
+          newestSeenAt = Date.now();
+          relookAt = Math.min(relookAt ?? Infinity, newestSeenAt + safePollInterval);
+        }
 
         if (options.match && !options.match(request)) {
           continue;
         }
 
+        seen.set(request.id, MATCHED);
         collected.push(request);
         if (collected.length >= desiredCount) {
-          return collected.slice(0, desiredCount);
+          // A capture can become visible after one received later.
+          return collected.sort(byReceived);
         }
       }
+
+      // Only now: a match that threw leaves the rest of the answer to be
+      // given again.
+      if (hold.sent) {
+        cursor = hold.next;
+        restMs = restBeforeNext(
+          { cursor, given: requests.length, fresh, tookMs, holdMs: hold.ms ?? 0 },
+          safePollInterval
+        );
+        if (cursor !== undefined && relookAt !== undefined && seen.size > collected.length) {
+          restMs = Math.min(restMs, relookAt - Date.now());
+        }
+      } else if (relooks || requests.length < listed.length) {
+        restMs = 0;
+      }
     } catch (error) {
+      lastError = whyChecksFail(hold, error, lastError);
+      const next = hold.sent && !answered ? afterHeldFailure(error) : undefined;
+      if (next === "once") {
+        plainOnce = true;
+      } else if (next) {
+        holds = false;
+        cursor = undefined;
+        if (next === "now") continue;
+      }
       if (error instanceof WebhooksCCError) {
         if (error instanceof UnauthorizedError || error instanceof NotFoundError) {
           throw error;
@@ -1066,11 +1309,11 @@ export async function collectMatchingRequests(
           throw error;
         }
       }
-      lastError = error;
     }
 
     // Never sleep past the deadline: a last poll would not come anyway.
-    await sleep(Math.max(0, Math.min(safePollInterval, timeout - (Date.now() - start))));
+    restMs = Math.min(restMs, timeout - (Date.now() - start));
+    if (restMs > 0) await sleep(restMs);
   }
 
   throw waiting
@@ -1079,14 +1322,12 @@ export async function collectMatchingRequests(
         waitTimeoutMessage(timeout, waiting, {
           wanted: desiredCount,
           matched: collected.length,
-          seen: seenRequestIds.size,
+          seen: seen.size,
           filtered: waiting.filtered ?? options.match !== undefined,
-        }) +
-          (lastError === undefined
-            ? ""
-            : `. The last check failed, so a match may have arrived without being seen: ${lastError instanceof Error ? lastError.message : String(lastError)}`)
+        }) + failedCheckNote(lastError),
+        { cause: lastError }
       )
-    : new TimeoutError(timeout);
+    : new TimeoutError(timeout, undefined, { cause: lastError });
 }
 
 /**
@@ -1116,6 +1357,7 @@ export class WebhooksCC {
   private readonly emailDomain: string;
   private readonly fetchImpl: typeof globalThis.fetch;
   private readonly userAgent: string | undefined;
+  private readonly longPoll: boolean;
   /** For a client from the agent credential file: that file, so whk shares as the same account. */
   private agentShare: { file: string } | null = null;
 
@@ -1139,6 +1381,7 @@ export class WebhooksCC {
     this.emailDomain = options.emailDomain ?? DEFAULT_EMAIL_DOMAIN;
     this.fetchImpl = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
     this.userAgent = apiUserAgent(options.userAgent);
+    this.longPoll = options.longPoll ?? longPollsByDefault();
   }
 
   /** Headers every call to the API carries: the bearer, and the User-Agent outside browsers. */
@@ -1330,6 +1573,8 @@ export class WebhooksCC {
       attemptTimeoutMs,
       onHeaders,
       stopAt,
+      retriesUntil,
+      onceWithinMs,
       signal,
     }: {
       repeatable?: boolean;
@@ -1347,6 +1592,17 @@ export class WebhooksCC {
        * whose wait would end after it is not taken, so the error goes up.
        */
       stopAt?: number;
+      /**
+       * An absolute time (ms) by which whatever follows the first attempt must
+       * end, a retry or the repeat after a renewed token: the end of the wait
+       * the call is for. Without `stopAt` only.
+       */
+      retriesUntil?: number;
+      /**
+       * A single attempt, whatever `retry` says, whose answer must begin within
+       * this many ms: a held call. Reading it may take any time, but not stop.
+       */
+      onceWithinMs?: number;
       /** Given the headers of the successful response, before its body is read. */
       onHeaders?: (headers: Headers) => void;
       /** The caller's cancellation: aborts the attempt in flight, never retried. */
@@ -1360,12 +1616,20 @@ export class WebhooksCC {
     // token, a renewal after a 401, every attempt and reading the body.
     const deadline = timeoutMs === undefined ? undefined : Date.now() + timeoutMs;
 
+    const maxAttempts = onceWithinMs === undefined ? this.retry.maxAttempts : 1;
+    // The first attempt must end by `stopAt`, what follows it by this.
+    const repeatsStopAt = stopAt ?? retriesUntil;
+    let stopsAt = stopAt;
+    // Why the attempt before failed, for the timeout of a repeat that the
+    // deadline cuts short.
+    let failure: unknown;
+
     // The token and its renewal are outside the attempt's timer, so the
     // call's own budget bounds them, or else the time a search must end by.
     const tokenInTime = (token: Promise<string>): Promise<string> =>
-      deadline !== undefined || stopAt === undefined
+      deadline !== undefined || stopsAt === undefined
         ? withinDeadline(token, deadline, timeoutMs)
-        : beforeSearchStop(token, stopAt);
+        : beforeStop(token, stopsAt, () => failure);
 
     while (true) {
       attempt++;
@@ -1373,18 +1637,20 @@ export class WebhooksCC {
       const controller = new AbortController();
       const cancel = () => controller.abort();
       signal?.addEventListener("abort", cancel, { once: true });
-      if (stopAt !== undefined && Date.now() >= stopAt) {
-        throw deadlineTimeout(new TimeoutError(0, "The search's time ran out"));
+      if (stopsAt !== undefined && Date.now() >= stopsAt) {
+        throw outOfTime(failure);
       }
       const clientTimeout =
-        attemptTimeoutMs === undefined ? this.timeout : Math.max(this.timeout, attemptTimeoutMs);
+        onceWithinMs ??
+        (attemptTimeoutMs === undefined ? this.timeout : Math.max(this.timeout, attemptTimeoutMs));
       const attemptTimeout =
-        stopAt === undefined
+        stopsAt === undefined
           ? clientTimeout
-          : Math.min(clientTimeout, Math.max(0, stopAt - Date.now()));
+          : Math.min(clientTimeout, Math.max(0, stopsAt - Date.now()));
       // Whether a wait before another attempt still fits.
-      const fits = (waitMs: number) => stopAt === undefined || Date.now() + waitMs <= stopAt;
-      const timeoutId = setTimeout(
+      const fits = (waitMs: number) =>
+        repeatsStopAt === undefined || Date.now() + waitMs <= repeatsStopAt;
+      let timeoutId = setTimeout(
         () => controller.abort(),
         deadline === undefined
           ? attemptTimeout
@@ -1428,6 +1694,7 @@ export class WebhooksCC {
         // An expiring token: renew it once and retry right away.
         if (response.status === 401 && this.getAccessToken && !refreshed) {
           refreshed = true;
+          stopsAt = repeatsStopAt;
           await tokenInTime(this.bearer(true));
           attempt--;
           continue;
@@ -1450,7 +1717,7 @@ export class WebhooksCC {
           }
 
           if (
-            attempt < this.retry.maxAttempts &&
+            attempt < maxAttempts &&
             this.retry.retryOn.has(response.status) &&
             (repeatable || response.status === 429) &&
             // A call with its own time budget is not retried: a backoff would
@@ -1462,6 +1729,8 @@ export class WebhooksCC {
                 ? (parseRetryAfterHeader(response) ?? 0) * 1000
                 : this.retry.backoffMs * 2 ** (attempt - 1);
             if (!fits(retryDelayMs)) throw error;
+            stopsAt = repeatsStopAt;
+            failure = error;
             await sleep(retryDelayMs);
             continue;
           }
@@ -1489,7 +1758,16 @@ export class WebhooksCC {
         }
         // With a budget of its own, reading the body counts against it too.
         // So does a search's page: its timer must cover a body that stalls.
-        if (timeoutMs !== undefined || stopAt !== undefined) {
+        // A held call's answer can be large and the line slow, so only a
+        // silence ends it.
+        if (onceWithinMs !== undefined && typeof response.body?.getReader === "function") {
+          const text = readText(response.body, () => {
+            clearTimeout(timeoutId);
+            timeoutId = setTimeout(() => controller.abort(), answerRoom(this.timeout));
+          });
+          return JSON.parse(await readBody(text)) as T;
+        }
+        if (timeoutMs !== undefined || stopsAt !== undefined || onceWithinMs !== undefined) {
           return (await readBody(response.json())) as T;
         }
         return readBody(response.json()) as Promise<T>;
@@ -1501,8 +1779,10 @@ export class WebhooksCC {
         if (error instanceof Error && error.name === "AbortError") {
           // The caller cancelled: their reason, at once.
           signal?.throwIfAborted();
-          const timeoutError = new TimeoutError(attemptTimeout);
-          if (stopAt !== undefined && attemptTimeout < this.timeout) deadlineTimeout(timeoutError);
+          const timeoutError =
+            stopsAt !== undefined && attemptTimeout < clientTimeout
+              ? deadlineTimeout(new TimeoutError(attemptTimeout, undefined, { cause: failure }))
+              : new TimeoutError(attemptTimeout);
           try {
             this.hooks.onError?.({
               method,
@@ -1515,13 +1795,15 @@ export class WebhooksCC {
           }
 
           if (
-            attempt < this.retry.maxAttempts &&
+            attempt < maxAttempts &&
             repeatable &&
             // A call with its own time budget is not retried: a backoff would
             // run past it.
             timeoutMs === undefined &&
             fits(this.retry.backoffMs * 2 ** (attempt - 1))
           ) {
+            stopsAt = repeatsStopAt;
+            failure = timeoutError;
             await sleep(this.retry.backoffMs * 2 ** (attempt - 1));
             continue;
           }
@@ -1544,11 +1826,13 @@ export class WebhooksCC {
         }
 
         if (
-          attempt < this.retry.maxAttempts &&
+          attempt < maxAttempts &&
           isNetworkError &&
           repeatable &&
           fits(this.retry.backoffMs * 2 ** (attempt - 1))
         ) {
+          stopsAt = repeatsStopAt;
+          failure = error;
           await sleep(this.retry.backoffMs * 2 ** (attempt - 1));
           continue;
         }
@@ -1835,7 +2119,7 @@ export class WebhooksCC {
           params: { requestId: "string" },
         },
         waitForAll: {
-          description: "Poll until multiple matching requests arrive",
+          description: "Wait until multiple matching requests arrive",
           params: {
             endpointSlug: "string",
             count: "number",
@@ -1846,7 +2130,7 @@ export class WebhooksCC {
           },
         },
         waitFor: {
-          description: "Poll until a matching request arrives",
+          description: "Wait until a matching request arrives",
           params: {
             endpointSlug: "string",
             timeout: "number|string?",
@@ -1988,7 +2272,7 @@ export class WebhooksCC {
           },
         },
         waitFor: {
-          description: "Poll until a matching email arrives (default timeout 60s)",
+          description: "Wait until a matching email arrives (default timeout 60s)",
           params: {
             endpointSlug: "string",
             tag: "string|null?",
@@ -2002,7 +2286,7 @@ export class WebhooksCC {
           },
         },
         waitForAll: {
-          description: "Poll until count matching emails arrive, oldest first",
+          description: "Wait until count matching emails arrive, oldest first",
           params: {
             endpointSlug: "string",
             count: "number",
@@ -3852,7 +4136,7 @@ export class WebhooksCC {
     },
 
     /**
-     * Polls until an email matching the criteria arrives (default timeout
+     * Waits until an email matching the criteria arrives (default timeout
      * 60 seconds). Looks back five minutes unless `since` is given, so an
      * email that arrived just before waiting started is found too.
      */
@@ -3864,7 +4148,7 @@ export class WebhooksCC {
       return email;
     },
 
-    /** Polls until `count` emails matching the criteria have arrived, oldest first. */
+    /** Waits until `count` emails matching the criteria have arrived, oldest first. */
     waitForAll: async (
       endpointSlug: string,
       options: WaitForEmailsOptions
@@ -3872,10 +4156,12 @@ export class WebhooksCC {
       validatePathSegment(endpointSlug, "endpointSlug");
       const { count, timeout = 60000, pollInterval = 1000, since, match, ...criteria } = options;
       const matches = matchEmail(criteria);
-      const listLimit = waitListLimit(count);
       const emails = await collectMatchingRequests(
-        (from) =>
-          this.requests.list(endpointSlug, { since: from, limit: listLimit, kind: "email" }),
+        (from, limit, hold) =>
+          this.requests.list(
+            endpointSlug,
+            holding({ since: from, limit, kind: "email" as const }, hold)
+          ),
         {
           count,
           timeout,
@@ -4501,12 +4787,34 @@ export class WebhooksCC {
       if (options.since !== undefined) params.set("since", String(options.since));
       if (options.kind !== undefined) params.set("kind", options.kind);
       if (options.bodies === false) params.set("bodies", "false");
+      const hold = (options as { [HOLD]?: Hold })[HOLD];
+      let onceWithinMs: number | undefined;
+      if (hold?.ms !== undefined && this.longPoll) {
+        hold.sent = true;
+        hold.ms = Math.min(hold.ms, holdWithin(this.timeout));
+        onceWithinMs = hold.ms + answerRoom(this.timeout);
+        params.set("wait", String(Math.ceil(hold.ms) / 1000));
+        if (hold.cursor) params.set("cursor", hold.cursor);
+        // From the oldest on: an answer that starts at the newest may lack room for the others.
+        else if (options.since === undefined) params.set("since", "0");
+      }
 
       const query = params.toString();
       return this.request<Listed<Options>[]>(
         "GET",
-        `/endpoints/${endpointSlug}/requests${query ? `?${query}` : ""}`
-      );
+        `/endpoints/${endpointSlug}/requests${query ? `?${query}` : ""}`,
+        undefined,
+        hold && {
+          retriesUntil: hold.until,
+          onceWithinMs,
+          onHeaders: (headers) => {
+            if (hold.sent) hold.next = headers.get("X-Wait-Cursor") || undefined;
+          },
+        }
+      ).catch((error) => {
+        if (hold && deadlineTimeouts.has(error)) hold.cut = true;
+        throw error;
+      });
     },
 
     listPaginated: async <
@@ -4557,13 +4865,8 @@ export class WebhooksCC {
 
     waitForAll: async (endpointSlug: string, options: WaitForAllOptions): Promise<Request[]> => {
       validatePathSegment(endpointSlug, "endpointSlug");
-      const listLimit = waitListLimit(options.count);
       return collectMatchingRequests(
-        (since) =>
-          this.requests.list(endpointSlug, {
-            since,
-            limit: listLimit,
-          }),
+        (since, limit, hold) => this.requests.list(endpointSlug, holding({ since, limit }, hold)),
         options,
         { noun: "request", slug: endpointSlug }
       );
@@ -5186,17 +5489,19 @@ function withinDeadline<T>(
   return Promise.race([promise, late]).finally(() => clearTimeout(timer));
 }
 
+/** What ends a search's or a wait's call whose time has run out, and why its attempt before failed. */
+function outOfTime(cause: unknown): TimeoutError {
+  return deadlineTimeout(new TimeoutError(0, "The call's time ran out", { cause }));
+}
+
 /**
  * `promise`, or a deadline timeout (see deadlineTimeout) once `stopAt` has
- * come: a search's wait for an access token must not outlast the search.
+ * come: a search or a wait must not wait longer for an access token.
  */
-function beforeSearchStop<T>(promise: Promise<T>, stopAt: number): Promise<T> {
+function beforeStop<T>(promise: Promise<T>, stopAt: number, cause: () => unknown): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<never>((_, reject) => {
-    timer = setTimeout(
-      () => reject(deadlineTimeout(new TimeoutError(0, "The search's time ran out"))),
-      Math.max(0, stopAt - Date.now())
-    );
+    timer = setTimeout(() => reject(outOfTime(cause())), Math.max(0, stopAt - Date.now()));
   });
   return Promise.race([promise, late]).finally(() => clearTimeout(timer));
 }
@@ -5229,6 +5534,19 @@ function sleepUnlessAborted(ms: number, signal: AbortSignal | undefined): Promis
  * get the fetch's own error.
  */
 const networkFailures = new WeakSet<Error>();
+
+/** Reads a body as text, calling `heard` at the start and for each piece that arrives. */
+async function readText(body: ReadableStream<Uint8Array>, heard: () => void): Promise<string> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  for (;;) {
+    heard();
+    const { done, value } = await reader.read();
+    if (done) return text + decoder.decode();
+    text += decoder.decode(value, { stream: true });
+  }
+}
 
 /**
  * Reads a response's body, counting a read that fails partway (the

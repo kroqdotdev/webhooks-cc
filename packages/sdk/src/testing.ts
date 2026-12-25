@@ -1,6 +1,15 @@
 import type { WebhooksCC } from "./client";
 import { diffRequests, type DiffResult } from "./diff";
-import { waitTimeoutMessage } from "./client";
+import {
+  afterHeldFailure,
+  byReceived,
+  failedCheckNote,
+  holding,
+  restBeforeNext,
+  waitTimeoutMessage,
+  whyChecksFail,
+  type Hold,
+} from "./client";
 import { RateLimitError, TimeoutError } from "./errors";
 import type { SandboxClient } from "./sandbox";
 import type {
@@ -49,6 +58,12 @@ export interface CaptureDuringOptions extends WithEndpointOptions {
   timeout?: number | string;
   pollInterval?: number | string;
   count?: number;
+  /**
+   * Filter function to match specific requests. Can be called any number of
+   * times for the same request, also for one that matched: while some do not,
+   * all of them are looked at again every poll interval. So only look at the
+   * request, and never count or collect.
+   */
   match?: (request: Request) => boolean;
 }
 
@@ -190,6 +205,11 @@ export async function withEphemeralEndpoint<T>(
   });
 }
 
+/** By name: the CommonJS build has the error classes once per entry point. */
+function isTimeout(error: unknown): boolean {
+  return error instanceof Error && error.name === "TimeoutError";
+}
+
 export async function captureDuring(
   client: TestingClient,
   action: (endpoint: Endpoint) => Promise<unknown>,
@@ -219,21 +239,72 @@ export async function captureDuring(
         });
       }
 
-      let seen = 0;
-      let matchedCount = 0;
-      while (Date.now() - startedAt < timeoutMs) {
-        const requests = await client.requests.list(endpoint.slug, { limit: requestLimit });
-        const matched = (match ? requests.filter(match) : requests)
-          .slice()
-          .sort((left, right) => left.receivedAt - right.receivedAt);
+      const until = startedAt + timeoutMs;
+      let requests: Request[] = [];
+      let matched: Request[] = [];
+      // Set while everything listed matched: then only a new request helps, and
+      // the server holds the call until one comes. One that did not match may
+      // still (a signature verdict, a parse), so then all of them are listed,
+      // and shown to match, again every poll interval: with a plain list, since
+      // a held call's answer may not have room for all.
+      let cursor: string | undefined;
+      let relist = false;
+      // Once a held call failed, the rest of the wait polls.
+      let holds = true;
+      let plainOnce = false;
+      let lastError: unknown;
 
-        if (matched.length >= expectedCount) {
-          return matched.slice(0, expectedCount);
+      while (Date.now() < until) {
+        const askedAt = Date.now();
+        const held = holds && !plainOnce && !relist;
+        const hold: Hold = { until, ms: held ? until - askedAt : undefined, cursor };
+        plainOnce = false;
+        let restMs = pollIntervalMs;
+        let listed: Request[] | undefined;
+        try {
+          listed = await client.requests.list(
+            endpoint.slug,
+            holding({ limit: requestLimit }, hold)
+          );
+        } catch (error) {
+          const next = hold.sent ? afterHeldFailure(error) : undefined;
+          // A call that ran past the end of the wait is the wait's own timeout.
+          if (!next && !hold.cut && !(isTimeout(error) && Date.now() >= until)) throw error;
+          lastError = whyChecksFail(hold, error, lastError);
+          if (!next) break;
+          cursor = undefined;
+          plainOnce = next === "once";
+          holds = plainOnce;
+          if (next === "now") restMs = 0;
         }
-        seen = requests.length;
-        matchedCount = matched.length;
 
-        await sleep(pollIntervalMs);
+        if (listed) {
+          lastError = undefined;
+          const known = new Set(requests.map((request) => request.id));
+          const fresh = listed.filter((request) => !known.has(request.id));
+          const looked = cursor ? fresh : listed;
+          const accepted = match ? looked.filter(match) : looked;
+          requests = cursor ? [...requests, ...fresh] : listed;
+          matched = (cursor ? [...matched, ...accepted] : accepted.slice()).sort(byReceived);
+          if (matched.length >= expectedCount) {
+            return matched.slice(0, expectedCount);
+          }
+          relist = matched.length < requests.length;
+          cursor = relist ? undefined : hold.next;
+          restMs = restBeforeNext(
+            {
+              cursor,
+              given: listed.length,
+              fresh: fresh.length,
+              tookMs: Date.now() - askedAt,
+              holdMs: hold.ms ?? 0,
+            },
+            pollIntervalMs
+          );
+        }
+
+        restMs = Math.min(restMs, until - Date.now());
+        if (restMs > 0) await sleep(restMs);
       }
 
       throw new TimeoutError(
@@ -241,8 +312,14 @@ export async function captureDuring(
         waitTimeoutMessage(
           timeoutMs,
           { noun: "request", slug: endpoint.slug },
-          { wanted: expectedCount, matched: matchedCount, seen, filtered: match !== undefined }
-        )
+          {
+            wanted: expectedCount,
+            matched: matched.length,
+            seen: requests.length,
+            filtered: match !== undefined,
+          }
+        ) + failedCheckNote(lastError),
+        { cause: lastError }
       );
     },
     createOptions

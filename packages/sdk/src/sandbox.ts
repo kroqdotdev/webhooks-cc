@@ -42,7 +42,6 @@ import {
   collectMatchingRequests,
   markAgentClient,
   validatePathSegment,
-  waitListLimit,
   WebhooksCC,
 } from "./client";
 import { apiUserAgent } from "./user-agent";
@@ -525,9 +524,9 @@ export class SandboxClient {
           `A sandbox endpoint captures at most ${SANDBOX_REQUESTS_PER_ENDPOINT} requests, so count must be at most ${SANDBOX_REQUESTS_PER_ENDPOINT}.`
         );
       }
-      const limit = Math.min(100, waitListLimit(options.count));
       return collectMatchingRequests(
-        (since) => this.requests.list(slug, { since, limit }),
+        // An endpoint holds fewer than the most this lists.
+        (since) => this.requests.list(slug, { since, limit: 100 }),
         options,
         { noun: "request", slug }
       );

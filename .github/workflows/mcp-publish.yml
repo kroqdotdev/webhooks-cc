@@ -39,6 +39,11 @@ jobs:
             exit 1
           fi
           sdk="@webhooks-cc/sdk@$(node -p "require('./packages/sdk/package.json').version")"
+          # An older SDK gives no reason for a failed wait, so an outage would read as an empty list.
+          if [ "$(printf '%s\n' 1.36.0 "${sdk##*@}" | sort -V | head -n 1)" != 1.36.0 ]; then
+            echo "$sdk is too old: this server needs SDK 1.36.0 or later"
+            exit 1
+          fi
           for attempt in 1 2 3 4 5; do
             if [ -n "$(npm view "$sdk" version 2>/dev/null)" ]; then
               echo "$sdk is on npm"

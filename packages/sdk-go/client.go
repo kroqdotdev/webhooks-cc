@@ -9,12 +9,14 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"os"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -63,6 +65,7 @@ type Client struct {
 	baseURL     string
 	webhookURL  string
 	timeout     time.Duration
+	longPoll    bool
 	retry       RetryOptions
 	emailDomain string
 	http        *http.Client
@@ -137,6 +140,12 @@ func WithRetry(retry RetryOptions) Option { return func(c *Client) { c.retry = r
 // WithEmailDomain sets the domain of endpoint email addresses (default mailhooks.cc).
 func WithEmailDomain(domain string) Option { return func(c *Client) { c.emailDomain = domain } }
 
+// WithLongPoll says whether a wait asks the server to hold each call open until
+// something arrives (default true, or false with WHK_LONG_POLL=0). Pass false
+// when a proxy breaks calls that stay open, so every wait polls at the poll
+// interval from the start. The option wins over the variable.
+func WithLongPoll(on bool) Option { return func(c *Client) { c.longPoll = on } }
+
 // WithHTTPClient sets the HTTP client to send with. The SDK never follows
 // redirects, whatever the client's CheckRedirect says, so an API key or a
 // signed request only reaches the host it was meant for.
@@ -186,6 +195,7 @@ func configure(opts []Option) (*Client, error) {
 		timeout:     defaultTimeout,
 		emailDomain: DefaultEmailDomain,
 		clientName:  DefaultClientName,
+		longPoll:    longPollsByDefault(),
 	}
 	for _, opt := range opts {
 		opt(c)
@@ -268,7 +278,7 @@ func (c *Client) bearerByDeadline(ctx context.Context) (string, error) {
 	defer cancel()
 	bearer, err := c.bearer(tokenCtx)
 	if err != nil && ctx.Err() == nil && errors.Is(tokenCtx.Err(), context.DeadlineExceeded) {
-		return "", &TimeoutError{After: left}
+		return "", &TimeoutError{After: left, atDeadline: true}
 	}
 	return bearer, err
 }
@@ -285,6 +295,11 @@ func (c *Client) apiRetrying(ctx context.Context, method, path string, query url
 	if err != nil {
 		return err
 	}
+	return response.decode(out)
+}
+
+// decode reads the response's JSON into out (when not nil).
+func (response *apiResponse) decode(out any) error {
 	if out == nil || response.status == http.StatusNoContent || len(response.body) == 0 {
 		return nil
 	}
@@ -312,32 +327,51 @@ func (c *Client) call(ctx context.Context, method, path string, query url.Values
 		}
 	}
 	refreshed := false
+	// Why the try before failed, for the timeout of a repeat the deadline cuts
+	// short.
+	var failure error
+	cutShort := func(err error) error {
+		var timeout *TimeoutError
+		if errors.As(err, &timeout) && timeout.atDeadline {
+			timeout.earlier = failure
+		}
+		return err
+	}
+	attempts, repeats := c.retry.MaxAttempts, ctx
+	if wait, ok := ctx.Value(waitCallKey{}).(waitCall); ok {
+		repeats = withCallDeadline(ctx, wait.until)
+		if wait.once > 0 {
+			attempts = 1
+		}
+	}
 	for attempt := 1; ; attempt++ {
 		backoff := backoffDelay(c.retry.Backoff, attempt)
-		more := attempt < c.retry.MaxAttempts
+		more := attempt < attempts
 		// An agent token that cannot be had is never retried as a network error.
 		bearer, err := c.bearerByDeadline(ctx)
 		if err != nil {
-			return nil, err
+			return nil, cutShort(err)
 		}
 		response, err := c.apiOnce(ctx, method, endpoint, payload, bearer)
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
-			if more && repeatable && mayRetryAfter(ctx, backoff) {
+			if more && repeatable && mayRetryAfter(repeats, backoff) {
 				if err := sleep(ctx, backoff); err != nil {
 					return nil, err
 				}
+				ctx, failure = repeats, err
 				continue
 			}
-			return nil, err
+			return nil, cutShort(err)
 		}
 		// An agent token expired or was revoked: exchange once more, right away.
 		if response.status == http.StatusUnauthorized && c.tokens != nil && !refreshed {
 			refreshed = true
 			c.tokens.reject(bearer)
 			attempt--
+			ctx = repeats
 			continue
 		}
 		if response.status >= 300 {
@@ -348,10 +382,11 @@ func (c *Client) call(ctx context.Context, method, path string, query url.Values
 				if apiErr.RetryAfter > 0 {
 					wait = apiErr.RetryAfter
 				}
-				if mayRetryAfter(ctx, wait) {
+				if mayRetryAfter(repeats, wait) {
 					if err := sleep(ctx, wait); err != nil {
 						return nil, err
 					}
+					ctx, failure = repeats, apiErr
 					continue
 				}
 			}
@@ -382,6 +417,18 @@ func withCallDeadline(ctx context.Context, deadline time.Time) context.Context {
 	return context.WithValue(ctx, callDeadlineKey{}, deadline)
 }
 
+// waitCallKey carries what a wait asks of its API calls (see waitCall).
+type waitCallKey struct{}
+
+// waitCall is for the calls of a wait that ends at until: whatever follows the
+// first try, a retry or the repeat with a renewed token, ends by then (see
+// withCallDeadline). When once is set, for a held call, there is a single try
+// of that long, whatever the client's retry options say.
+type waitCall struct {
+	until time.Time
+	once  time.Duration
+}
+
 // attemptTimeoutKey carries a longer timeout for each try of the API calls
 // on a context (see withAttemptTimeout).
 type attemptTimeoutKey struct{}
@@ -407,15 +454,26 @@ type apiResponse struct {
 }
 
 func (c *Client) apiOnce(ctx context.Context, method, endpoint string, payload []byte, bearer string) (*apiResponse, error) {
-	timeout := c.timeout
+	timeout, held := c.timeout, false
 	if longer, ok := ctx.Value(attemptTimeoutKey{}).(time.Duration); ok {
 		timeout = max(timeout, longer)
 	}
-	if deadline, ok := ctx.Value(callDeadlineKey{}).(time.Time); ok {
-		timeout = min(timeout, max(time.Until(deadline), time.Millisecond))
+	if wait, ok := ctx.Value(waitCallKey{}).(waitCall); ok && wait.once > 0 {
+		timeout, held = wait.once, true
 	}
-	callCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
+	atDeadline := false
+	if deadline, ok := ctx.Value(callDeadlineKey{}).(time.Time); ok {
+		if left := max(time.Until(deadline), time.Millisecond); left < timeout {
+			timeout, atDeadline = left, true
+		}
+	}
+	callCtx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	timer := time.AfterFunc(timeout, func() { cancel(context.DeadlineExceeded) })
+	defer timer.Stop()
+	if held {
+		callCtx = withoutLateRepeat(callCtx, cancel)
+	}
 	var reader io.Reader
 	if payload != nil {
 		reader = bytes.NewReader(payload)
@@ -429,20 +487,69 @@ func (c *Client) apiOnce(ctx context.Context, method, endpoint string, payload [
 	request.Header.Set("User-Agent", userAgent)
 	response, err := c.http.Do(request)
 	if err != nil {
-		return nil, timeoutOr(ctx, callCtx, timeout, err)
+		return nil, timeoutOr(ctx, callCtx, &TimeoutError{After: timeout, atDeadline: atDeadline}, err)
 	}
 	defer response.Body.Close()
-	data, err := io.ReadAll(response.Body)
+	var body io.Reader = response.Body
+	if held {
+		// Its answer can be large and the line slow, so only a silence ends it.
+		body = &heardReader{body, timer, answerRoom(c.timeout)}
+		timer.Reset(answerRoom(c.timeout))
+	}
+	data, err := io.ReadAll(body)
 	if err != nil {
-		return nil, timeoutOr(ctx, callCtx, timeout, err)
+		return nil, timeoutOr(ctx, callCtx, &TimeoutError{After: timeout, atDeadline: atDeadline}, err)
 	}
 	return &apiResponse{status: response.StatusCode, header: response.Header, body: data}, nil
 }
 
-// timeoutOr turns an error caused by the per-call timeout into a TimeoutError.
-func timeoutOr(parent, call context.Context, timeout time.Duration, err error) error {
-	if parent.Err() == nil && errors.Is(call.Err(), context.DeadlineExceeded) {
-		return &TimeoutError{After: timeout}
+// heardReader sets the timer again for each piece that arrives.
+type heardReader struct {
+	io.Reader
+	timer *time.Timer
+	quiet time.Duration
+}
+
+func (r *heardReader) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	if n > 0 {
+		r.timer.Reset(r.quiet)
+	}
+	return n, err
+}
+
+// repeatWithin is how soon after a call was sent net/http may send it again.
+const repeatWithin = time.Second
+
+var errHeldCallCut = errors.New("webhooks.cc: the connection was lost while the server held the call")
+
+// withoutLateRepeat makes a call that net/http sends a second time later than
+// repeatWithin fail instead. net/http repeats a GET by itself when a connection
+// it used before ends without an answer. That is right for one that had gone
+// stale, which shows at once, but a held call that was cut would be held again
+// for all of its time, past the end of the wait.
+func withoutLateRepeat(ctx context.Context, cancel context.CancelCauseFunc) context.Context {
+	var sent atomic.Pointer[time.Time]
+	return httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		WroteRequest: func(info httptrace.WroteRequestInfo) {
+			if now := time.Now(); info.Err == nil {
+				sent.CompareAndSwap(nil, &now)
+			}
+		},
+		// Also called again for a call that was never sent, such as one of
+		// several that wait for the same HTTP/2 connection.
+		GetConn: func(string) {
+			if at := sent.Load(); at != nil && time.Since(*at) > repeatWithin {
+				cancel(errHeldCallCut)
+			}
+		},
+	})
+}
+
+// timeoutOr is timeout for an error the per-call timeout caused, else err.
+func timeoutOr(parent, call context.Context, timeout *TimeoutError, err error) error {
+	if parent.Err() == nil && errors.Is(context.Cause(call), context.DeadlineExceeded) {
+		return timeout
 	}
 	return err
 }
@@ -828,12 +935,12 @@ func (c *Client) send(ctx context.Context, method, target string, headers map[st
 	}
 	response, err := c.http.Do(request)
 	if err != nil {
-		return nil, timeoutOr(ctx, callCtx, c.timeout, err)
+		return nil, timeoutOr(ctx, callCtx, &TimeoutError{After: c.timeout}, err)
 	}
 	defer response.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(response.Body, maxResponseBody))
 	if err != nil {
-		return nil, timeoutOr(ctx, callCtx, c.timeout, err)
+		return nil, timeoutOr(ctx, callCtx, &TimeoutError{After: c.timeout}, err)
 	}
 	return &Response{StatusCode: response.StatusCode, Header: response.Header, Body: data}, nil
 }

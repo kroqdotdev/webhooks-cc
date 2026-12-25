@@ -156,8 +156,13 @@ const client = new WebhooksCC({
 | `hooks`       | `ClientHooks`  | none                     | lifecycle callbacks for request logging                                  |
 | `emailDomain` | `string`       | `mailhooks.cc`           | domain `emails.address()` builds addresses on                            |
 | `userAgent`   | `string`       | none                     | your product token, sent before `webhooks-cc-sdk/<version>`              |
+| `longPoll`    | `boolean`      | `true`                   | hold wait calls open until something arrives; false polls from the start |
 
-With `retry`, GET, PUT and DELETE calls are repeated after a network error, a timeout or a status in `retryOn` (429, 500, 502, 503 and 504 by default), and any call after a 429, which the API sends before doing anything. A POST or PATCH that failed any other way is not repeated: it may have gone through, and a second `endpoints.create()` would leave an extra endpoint. Nor is `requests.clear()` without `before`, whose repeat would also delete what arrived in between.
+With `retry`, GET, PUT and DELETE calls are repeated after a network error, a timeout or a status in `retryOn` (429, 500, 502, 503 and 504 by default), and any call after a 429, which the API sends before doing anything. A POST or PATCH that failed any other way is not repeated: it may have gone through, and a second `endpoints.create()` would leave an extra endpoint. Nor is `requests.clear()` without `before`, whose repeat would also delete what arrived in between. A call the server holds open is never retried, and the wait goes on by polling instead. Retries of the wait's other calls stop when the wait's timeout is reached.
+
+Wait functions ask the server to hold each call open for up to 20 seconds until a request or email arrives. If a held call fails, for example because a proxy cuts it or times it out, the wait polls at the poll interval for the rest of its time, so you normally don't need to change anything. If a proxy breaks calls that stay open, set `WHK_LONG_POLL=0` to make every wait poll from the start, or pass `longPoll: false` to the client where there are no environment variables, such as Cloudflare Workers; the option wins over the variable. A `match` function can see the same request more than once. In `waitFor` and the other wait functions, it sees a request again only when a field that arrives late changes (the signature check's result, the response sent, the local app's answer from a live tunnel, an email's parsed fields), and never again once it matched. In `captureDuring`, every request, including those that already matched, is passed to `match` again at each poll interval while any request does not match. So `match` should only look at the request and never count or collect.
+
+`waitFor`, `waitForAll` and email waits return the first matching requests from the last five minutes (or after `since`), oldest first, skipping none. From TypeScript SDK 1.36 on, waits return the first matching requests. Versions before 1.36 check only the newest 100, so after an upgrade a wait can return older requests than it did before. Pass `since` for new requests only. A polling wait (older server, proxy breaking held calls, holding off) starts at the newest 100, or twice the count if more (max 1,000), then skips none unless over 1,000 arrive between polls. With no match, a wait downloads all waiting requests with bodies, a lot of data for a large backlog; `since` limits that too.
 
 ## API overview
 
@@ -386,9 +391,9 @@ const link = extractLink(email); // the confirm, verify, reset or sign-in link, 
   is how many of the newest emails are fetched before the filters apply
 - `get(requestId)`: one email; throws `NotFoundError` for anything else
 - `latest(slug, criteria)`: the newest matching email among the 100 newest, or `null`
-- `waitFor(slug, { ...criteria, timeout, pollInterval, since, match })`: polls until a matching
+- `waitFor(slug, { ...criteria, timeout, pollInterval, since, match })`: waits until a matching
   email arrives (defaults: 60 s timeout, 1 s interval, looking back five minutes)
-- `waitForAll(slug, { count, ...options })`: polls until `count` matching emails arrived, oldest
+- `waitForAll(slug, { count, ...options })`: waits until `count` matching emails arrived, oldest
   first
 - `sendTest(slug, { tag? })`: delivers a sample email with a six-digit code and a link. It counts as
   one request and skips SMTP, so no sender checks run on it

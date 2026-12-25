@@ -582,6 +582,50 @@ func TestAWaitThatEndsWhileItsChecksFailSaysSo(t *testing.T) {
 	}
 }
 
+func TestAWaitSaysWhyItsLastCheckFailedAlsoAHeldOne(t *testing.T) {
+	const reason = "(none arrived). The last check failed"
+	for _, tc := range []struct {
+		name    string
+		answers []int
+		failed  bool
+	}{
+		{"fails as the wait ends", []int{200, 503}, true},
+		{"fails at once and then answers", []int{503, 200}, false},
+		{"answers", nil, false},
+	} {
+		api := newFakeAPI(t)
+		var lists atomic.Int32
+		api.handle("POST /api/endpoints", func(w http.ResponseWriter, _ *http.Request) {
+			writeJSON(w, 200, map[string]any{"id": "ep_1", "slug": "acme"})
+		})
+		api.handle("DELETE /api/endpoints/{slug}", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) })
+		api.handle("GET /api/endpoints/acme/requests", func(w http.ResponseWriter, _ *http.Request) {
+			status, n := 200, int(lists.Add(1))
+			if n <= len(tc.answers) {
+				status = tc.answers[n-1]
+			}
+			if n >= len(tc.answers) && status != 200 {
+				time.Sleep(120 * time.Millisecond)
+			}
+			w.Header().Set("X-Wait-Cursor", "c")
+			if status == 200 {
+				writeJSON(w, 200, []any{})
+				return
+			}
+			writeJSON(w, status, map[string]any{"error": "busy"})
+		})
+		const timeout, poll = 100 * time.Millisecond, 10 * time.Millisecond
+		_, waitErr := api.client().Requests.WaitFor(t.Context(), "acme", webhookscc.WaitOptions{Timeout: timeout, PollInterval: poll})
+		lists.Store(0)
+		_, captureErr := api.client().CaptureDuring(t.Context(), func(*webhookscc.Endpoint) error { return nil }, webhookscc.CaptureOptions{Timeout: timeout, PollInterval: poll})
+		for _, err := range []error{waitErr, captureErr} {
+			if !errors.Is(err, webhookscc.ErrTimeout) || strings.Contains(err.Error(), reason) != tc.failed {
+				t.Errorf("%s: %v", tc.name, err)
+			}
+		}
+	}
+}
+
 func TestListSendsFilters(t *testing.T) {
 	api := newFakeAPI(t)
 	api.handle("GET /api/endpoints/{slug}/requests", func(w http.ResponseWriter, r *http.Request) {
@@ -661,6 +705,153 @@ func TestWaitForTimesOutAndStopsOnClientErrors(t *testing.T) {
 	defer cancel()
 	if _, err := client.Requests.WaitFor(ctx, "acme-test", webhookscc.WaitOptions{Timeout: time.Minute, PollInterval: 10 * time.Millisecond}); !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("context deadline: %v", err)
+	}
+}
+
+// A server that holds calls is asked again at once, with the cursor it gave.
+func TestWaitForAsksAServerThatHoldsCallsAgainAtOnce(t *testing.T) {
+	api := newFakeAPI(t)
+	var calls atomic.Int32
+	var cursors, waits []string
+	api.handle("GET /api/endpoints/{slug}/requests", func(w http.ResponseWriter, r *http.Request) {
+		n := calls.Add(1)
+		cursors = append(cursors, r.URL.Query().Get("cursor"))
+		waits = append(waits, r.URL.Query().Get("wait"))
+		path := "/no"
+		if n == 3 {
+			path = "/yes"
+		}
+		w.Header().Set("X-Wait-Cursor", fmt.Sprintf("c%d", n))
+		writeJSON(w, 200, []any{requestJSON(fmt.Sprintf("r%d", n), time.Now().UnixMilli(), map[string]any{"path": path})})
+	})
+	start := time.Now()
+	// A poll interval far past the timeout: only a client that does not sleep gets there.
+	request, err := api.client().Requests.WaitFor(context.Background(), "acme-test", webhookscc.WaitOptions{
+		Timeout:      5 * time.Second,
+		PollInterval: time.Minute,
+		Match:        func(r *webhookscc.Request) bool { return r.Path == "/yes" },
+	})
+	if err != nil || request.ID != "r3" {
+		t.Fatalf("WaitFor = %v, %v", request, err)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Errorf("took %s", elapsed)
+	}
+	if !slices.Equal(cursors, []string{"", "c1", "c2"}) {
+		t.Errorf("cursors = %q", cursors)
+	}
+	for _, wait := range waits {
+		if seconds, err := strconv.ParseFloat(wait, 64); err != nil || seconds <= 4 || seconds > 5 {
+			t.Errorf("wait = %q, want the time left of the timeout", wait)
+		}
+	}
+}
+
+func TestWaitForPollsWhenTheServerAnswersEmptyBeforeTheHoldIsOver(t *testing.T) {
+	api := newFakeAPI(t)
+	var calls []time.Time
+	api.handle("GET /api/endpoints/{slug}/requests", func(w http.ResponseWriter, r *http.Request) {
+		calls = append(calls, time.Now())
+		w.Header().Set("X-Wait-Cursor", "c")
+		if len(calls) < 3 {
+			writeJSON(w, 200, []any{})
+			return
+		}
+		writeJSON(w, 200, []any{requestJSON("r1", time.Now().UnixMilli(), nil)})
+	})
+	if _, err := api.client().Requests.WaitFor(context.Background(), "acme-test", webhookscc.WaitOptions{Timeout: 5 * time.Second, PollInterval: 60 * time.Millisecond}); err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) != 3 || calls[1].Sub(calls[0]) < 55*time.Millisecond || calls[2].Sub(calls[1]) < 55*time.Millisecond {
+		t.Errorf("calls at %v", calls)
+	}
+}
+
+func TestAHeldCallNeverOutlastsTheClientsOwnTimeout(t *testing.T) {
+	api := newFakeAPI(t)
+	var waits []string
+	api.handle("GET /api/endpoints/{slug}/requests", func(w http.ResponseWriter, r *http.Request) {
+		waits = append(waits, r.URL.Query().Get("wait"))
+		writeJSON(w, 200, []any{requestJSON("r1", time.Now().UnixMilli(), nil)})
+	})
+	for _, timeout := range []time.Duration{4 * time.Second, 30 * time.Second, 2 * time.Minute} {
+		if _, err := api.client(webhookscc.WithTimeout(timeout)).Requests.WaitFor(context.Background(), "acme-test", webhookscc.WaitOptions{Timeout: 5 * time.Minute}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !slices.Equal(waits, []string{"2.000", "20.000", "20.000"}) {
+		t.Errorf("waits = %q", waits)
+	}
+}
+
+func TestCaptureDuringCountsTheActionsTimeAndNamesTheTimeoutItWasGiven(t *testing.T) {
+	api := newFakeAPI(t)
+	api.handle("POST /api/endpoints", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, map[string]any{"id": "ep_1", "slug": "tmp-1", "url": api.server.URL + "/w/tmp-1"})
+	})
+	api.handle("DELETE /api/endpoints/{slug}", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) })
+	api.handle("GET /api/endpoints/{slug}/requests", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, []any{})
+	})
+	for _, action := range []time.Duration{50 * time.Millisecond, 200 * time.Millisecond} {
+		_, err := api.client().CaptureDuring(context.Background(), func(*webhookscc.Endpoint) error {
+			time.Sleep(action)
+			return nil
+		}, webhookscc.CaptureOptions{PollInterval: 10 * time.Millisecond, Timeout: 150 * time.Millisecond})
+		var ranOut *webhookscc.TimeoutError
+		if !errors.As(err, &ranOut) || ranOut.After != 150*time.Millisecond {
+			t.Fatalf("after an action of %s: %v", action, err)
+		}
+		if want := `webhooks.cc: timed out after 150ms waiting for a request on endpoint "tmp-1" (none arrived)`; err.Error() != want {
+			t.Errorf("error = %q, want %q", err, want)
+		}
+	}
+}
+
+func TestLongPollingCanBeTurnedOff(t *testing.T) {
+	for _, tc := range []struct {
+		name, setting string
+		options       []webhookscc.Option
+	}{
+		{"WHK_LONG_POLL=0", "0", nil},
+		{"WithLongPoll(false)", "", []webhookscc.Option{webhookscc.WithLongPoll(false)}},
+		{"the option wins", "1", []webhookscc.Option{webhookscc.WithLongPoll(false)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("WHK_LONG_POLL", tc.setting)
+			api := newFakeAPI(t)
+			var queries []string
+			api.handle("GET /api/endpoints/{slug}/requests", func(w http.ResponseWriter, r *http.Request) {
+				queries = append(queries, r.URL.RawQuery)
+				w.Header().Set("X-Wait-Cursor", "c")
+				if len(queries) < 3 {
+					writeJSON(w, 200, []any{})
+					return
+				}
+				writeJSON(w, 200, []any{requestJSON("r1", time.Now().UnixMilli(), nil)})
+			})
+			if _, err := api.client(tc.options...).Requests.WaitFor(context.Background(), "acme-test", webhookscc.WaitOptions{PollInterval: 10 * time.Millisecond}); err != nil {
+				t.Fatal(err)
+			}
+			for _, query := range queries {
+				if strings.Contains(query, "wait=") || strings.Contains(query, "cursor=") {
+					t.Errorf("query = %q", query)
+				}
+			}
+		})
+	}
+}
+
+func TestTheLongPollOptionWinsOverTheVariable(t *testing.T) {
+	t.Setenv("WHK_LONG_POLL", "0")
+	api := newFakeAPI(t)
+	held := false
+	api.handle("GET /api/endpoints/{slug}/requests", func(w http.ResponseWriter, r *http.Request) {
+		held = r.URL.Query().Has("wait")
+		writeJSON(w, 200, []any{requestJSON("r1", time.Now().UnixMilli(), nil)})
+	})
+	if _, err := api.client(webhookscc.WithLongPoll(true)).Requests.WaitFor(context.Background(), "acme-test", webhookscc.WaitOptions{}); err != nil || !held {
+		t.Errorf("held = %t, err = %v", held, err)
 	}
 }
 

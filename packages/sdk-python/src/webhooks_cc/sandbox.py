@@ -43,7 +43,6 @@ from .client import (
     _collect,
     _map_error,
     _validate_segment,
-    _wait_list_limit,
 )
 from .credentials import AgentCredentialStore, AgentSlot, format_timestamp, parse_timestamp
 from .durations import Duration, parse_duration
@@ -500,9 +499,8 @@ class SandboxRequests:
                 f"A sandbox endpoint captures at most {SANDBOX_REQUESTS_PER_ENDPOINT} requests, "
                 f"so count must be at most {SANDBOX_REQUESTS_PER_ENDPOINT}."
             )
-        limit = min(_SANDBOX_MAX_LIST, _wait_list_limit(count))
         return _collect(
-            lambda start: self.list(slug, since=start, limit=limit),
+            lambda start, limit: self.list(slug, since=start, limit=min(_SANDBOX_MAX_LIST, limit)),
             count=count,
             timeout=timeout,
             poll_interval=poll_interval,

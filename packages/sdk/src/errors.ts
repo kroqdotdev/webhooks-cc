@@ -54,9 +54,28 @@ export class NotFoundError extends WebhooksCCError {
  * idle (no data or keepalive within `idleTimeout`) and `reconnect` is disabled.
  */
 export class TimeoutError extends WebhooksCCError {
-  constructor(timeoutMs: number, message = `Request timed out after ${timeoutMs}ms`) {
+  /**
+   * When a wait for requests or emails ran out of time and its last check had
+   * failed: that failure, such as a `RateLimitError`. A match may then have
+   * arrived without being seen.
+   */
+  public cause?: unknown;
+
+  constructor(
+    timeoutMs: number,
+    message = `Request timed out after ${timeoutMs}ms`,
+    options: { cause?: unknown } = {}
+  ) {
     super(0, message);
     this.name = "TimeoutError";
+    // As the built-in option sets it: absent without one, and not enumerable.
+    if (options.cause !== undefined) {
+      Object.defineProperty(this, "cause", {
+        value: options.cause,
+        configurable: true,
+        writable: true,
+      });
+    }
   }
 }
 

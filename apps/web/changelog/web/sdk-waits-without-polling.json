@@ -1,0 +1,8 @@
+{
+  "title": "SDKs and MCP tools wait without polling",
+  "items": [
+    "The wait functions for requests and emails, `captureDuring` and the other capture helpers, and the MCP wait tools now let the server hold the call until something arrives, instead of asking again and again. Results come sooner, with far fewer calls, and no code changes are needed.",
+    "The hosted MCP server has it now. TypeScript SDK 1.36, Python SDK 0.14, Go SDK 0.14 and the next version of the local MCP server get it. `pollInterval` stays, with the same defaults, and now only sets the pace when the server cannot hold the call open. Waits on sandbox endpoints still poll.",
+    "Waiting for a request now returns the oldest matching request of all those waiting, not the oldest among the newest 100. On an endpoint with more than 100 waiting requests this can be an older request than before, so set `since` if you only want new ones."
+  ]
+}

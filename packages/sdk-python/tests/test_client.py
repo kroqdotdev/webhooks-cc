@@ -8,6 +8,7 @@ import re
 import time
 from collections.abc import Callable
 from datetime import timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -1199,6 +1200,126 @@ def test_wait_for_polls_from_30_seconds_before_the_newest_request() -> None:
         )
     assert len(sinces) > 1
     assert all(since == received_at - 30_000 for since in sinces[1:])
+
+
+def test_wait_for_asks_a_server_that_holds_calls_again_at_once() -> None:
+    calls: list[dict[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(dict(request.url.params))
+        n = len(calls)
+        items = [captured(f"r{n}", path="/yes" if n == 3 else "/no")]
+        return httpx.Response(200, json=items, headers={"X-Wait-Cursor": f"c{n}"})
+
+    started = time.monotonic()
+    # A poll interval far past the timeout: only a client that does not sleep gets there.
+    request = make_client(handler).requests.wait_for(
+        "acme", timeout="5s", poll_interval="1m", match=lambda request: request.path == "/yes"
+    )
+    assert request.id == "r3"
+    assert time.monotonic() - started < 2
+    assert [call.get("cursor") for call in calls] == [None, "c1", "c2"]
+    assert all(4 < float(call["wait"]) <= 5 for call in calls)
+    assert all(call["extracts"] == "true" for call in calls)
+
+
+def test_wait_for_polls_when_the_server_answers_empty_before_the_hold_is_over() -> None:
+    calls: list[float] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(time.monotonic())
+        items = [captured("r1")] if len(calls) == 3 else []
+        return httpx.Response(200, json=items, headers={"X-Wait-Cursor": "c"})
+
+    make_client(handler).requests.wait_for("acme", timeout="5s", poll_interval=60)
+    assert len(calls) == 3
+    assert calls[1] - calls[0] >= 0.055 and calls[2] - calls[1] >= 0.055
+
+
+def test_a_held_call_never_outlasts_the_clients_own_timeout() -> None:
+    waits: list[float] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        waits.append(float(request.url.params["wait"]))
+        return httpx.Response(200, json=[captured("r1")])
+
+    for timeout in ("4s", "30s", "2m"):
+        make_client(handler, timeout=timeout).requests.wait_for("acme", timeout="5m")
+    make_client(handler).requests.wait_for("acme", timeout="3s")
+    assert waits[:3] == [2, 20, 20]
+    assert 2 < waits[3] <= 3
+
+
+@pytest.mark.parametrize(
+    ("setting", "options"),
+    [("0", {}), ("", {"long_poll": False}), ("1", {"long_poll": False})],
+)
+def test_waits_poll_when_long_polling_is_turned_off(
+    monkeypatch: pytest.MonkeyPatch, setting: str, options: dict[str, Any]
+) -> None:
+    monkeypatch.setenv("WHK_LONG_POLL", setting)
+    calls: list[dict[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(dict(request.url.params))
+        items = [captured("r1")] if len(calls) == 3 else []
+        return httpx.Response(200, json=items, headers={"X-Wait-Cursor": "c"})
+
+    make_client(handler, **options).requests.wait_for("acme", poll_interval=10)
+    assert len(calls) == 3
+    assert all("wait" not in call and "cursor" not in call for call in calls)
+
+
+def test_the_long_poll_option_wins_over_the_variable(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("WHK_LONG_POLL", "0")
+    calls: list[dict[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(dict(request.url.params))
+        return httpx.Response(200, json=[captured("r1")])
+
+    make_client(handler, long_poll=True).requests.wait_for("acme")
+    assert "wait" in calls[0]
+
+
+def test_a_replaced_list_may_answer_with_stand_ins(monkeypatch: pytest.MonkeyPatch) -> None:
+    client = make_client(lambda request: httpx.Response(500))
+    stand_in = SimpleNamespace(id="r1", received_at=1, path="/x")
+    monkeypatch.setattr(client.requests, "list", lambda slug, **options: [stand_in])
+    assert client.requests.wait_for("acme", match=lambda r: r.path == "/x").id == "r1"
+
+
+def test_a_replaced_list_decides_what_waits_see(monkeypatch: pytest.MonkeyPatch) -> None:
+    client = make_client(lambda request: httpx.Response(500))
+    calls: list[dict[str, Any]] = []
+
+    def fake_list(slug: str, **options: Any) -> list[Request]:
+        calls.append(options)
+        return [] if len(calls) % 2 else [Request.from_dict(email_record("r1", "run-1", "Hi"))]
+
+    monkeypatch.setattr(client.requests, "list", fake_list)
+    assert client.requests.wait_for("acme", poll_interval=10, since=5).id == "r1"
+    assert calls == [{"since": 5, "limit": 100}] * 2
+    assert client.emails.wait_for("acme", poll_interval=10, since=5).id == "r1"
+    assert calls[2:] == [{"since": 5, "limit": 100, "kind": "email"}] * 2
+
+
+def test_a_matcher_sees_a_request_again_only_when_it_changed() -> None:
+    verdicts: list[bool | None] = []
+    lists = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal lists
+        lists += 1
+        fields = {"signatureVerified": True} if lists == 5 else {}
+        return httpx.Response(200, json=[captured("r1", **fields)])
+
+    def match(request: Request) -> bool:
+        verdicts.append(request.signature_verified)
+        return request.signature_verified is True
+
+    make_client(handler).requests.wait_for("acme", poll_interval=10, match=match)
+    assert verdicts == [None, True]
 
 
 def test_emails_wait_for_filters_and_extracts() -> None:
@@ -2611,6 +2732,154 @@ def test_a_slow_token_refresh_inside_a_search_ends_at_its_deadline(
     with pytest.raises(errors.TimeoutError) as caught:
         own.requests.search(q="x")
     assert caught.value.timeout_ms == 500
+
+
+def test_a_held_call_gets_the_room_its_answer_needs_and_a_repeated_one_ends_with_the_wait() -> None:
+    reads: list[float] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/oauth2/token":
+            return httpx.Response(200, json={"access_token": "whcc_a", "expires_in": 3600})
+        reads.append(request.extensions["timeout"]["read"])
+        if len(reads) == 1:
+            return httpx.Response(401, json={"error": "Invalid token"})
+        if len(reads) == 2:
+            raise httpx.ReadTimeout("stalled", request=request)
+        return httpx.Response(200, json=[captured("r1")])
+
+    client = WebhooksCC._for_agent(
+        assertion="assertion",
+        token=None,
+        binding=None,
+        base_url="https://api.test",
+        timeout="30s",
+        http_client=httpx.Client(transport=httpx.MockTransport(handler)),
+    )
+    assert client.requests.wait_for("acme", timeout="3s", poll_interval=10).id == "r1"
+    # Held for 3 s and 10 s of room, not the client's 30 s; then what the wait has left;
+    # then a plain list.
+    assert 12 < reads[0] <= 13
+    assert reads[1] <= 3
+    assert reads[2] == 30
+
+
+@pytest.mark.parametrize("renews", [False, True])
+def test_a_held_call_that_the_end_of_the_wait_cut_short_is_no_failed_check(renews: bool) -> None:
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        if request.url.path == "/api/oauth2/token":
+            return httpx.Response(200, json={"access_token": "whcc_a", "expires_in": 3600})
+        calls += 1
+        if renews and calls == 1:
+            return httpx.Response(401, json={"error": "Invalid token"})
+        time.sleep(0.12)
+        raise httpx.ReadTimeout("stalled", request=request)
+
+    client = WebhooksCC._for_agent(
+        assertion="assertion",
+        token=None,
+        binding=None,
+        base_url="https://api.test",
+        timeout="30s",
+        http_client=httpx.Client(transport=httpx.MockTransport(handler)),
+    )
+    with pytest.raises(errors.TimeoutError) as caught:
+        client.requests.wait_for("acme", timeout=100)
+    assert calls == (2 if renews else 1)
+    assert ("The last check failed" in str(caught.value)) is not renews
+
+
+@pytest.mark.parametrize("helper", [False, True])
+@pytest.mark.parametrize(
+    ("answers", "retries", "slow_token", "failed"),
+    [
+        ([503, None], True, False, True),
+        ([401, None], False, False, False),
+        ([401, 200], False, True, False),
+        ([503, 401, 200], True, True, True),
+        ([200, 401, None], False, False, False),
+    ],
+)
+def test_a_wait_names_the_failure_before_a_call_its_end_cut_short(
+    answers: list[int | None], retries: bool, slow_token: bool, failed: bool, helper: bool
+) -> None:
+    left, tokens = list(answers), 0
+
+    def stall(request: httpx.Request) -> httpx.Response:
+        time.sleep(min(request.extensions["timeout"]["read"], 1))
+        raise httpx.ReadTimeout("stalled", request=request)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal tokens
+        if request.url.path == "/api/oauth2/token":
+            tokens += 1
+            if slow_token and tokens > 1:
+                return stall(request)
+            return httpx.Response(200, json={"access_token": "whcc_a", "expires_in": 3600})
+        if request.method == "POST":
+            return httpx.Response(200, json={"id": "e1", "slug": "acme", "createdAt": 1})
+        if request.method == "DELETE":
+            return httpx.Response(204)
+        # The last answer comes again and again.
+        status = left.pop(0) if len(left) > 1 else left[0]
+        if status is None:
+            return stall(request)
+        return httpx.Response(status, json=[] if status == 200 else {"error": "busy"})
+
+    client = WebhooksCC._for_agent(
+        assertion="assertion",
+        token=None,
+        binding=None,
+        base_url="https://api.test",
+        timeout="30s",
+        http_client=httpx.Client(transport=httpx.MockTransport(handler)),
+    )
+    client._long_poll = False
+    if retries:
+        client._retry, client._backoff_ms = RetryOptions(max_attempts=2), 5
+    with pytest.raises(errors.TimeoutError) as caught:
+        if helper:
+            capture_during(client, lambda endpoint: None, timeout=150, poll_interval=10)
+        else:
+            client.requests.wait_for("acme", timeout=150, poll_interval=10)
+    pattern = r"The last check failed.*busy" if failed else r"none arrived\)$"
+    assert re.search(pattern, str(caught.value))
+
+
+@pytest.mark.parametrize("helper", [False, True])
+def test_a_wait_says_why_its_last_check_failed_also_a_held_one(helper: bool) -> None:
+    def run(*answers: int | None) -> str:
+        left = list(answers)
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.method == "POST":
+                return httpx.Response(200, json={"id": "e1", "slug": "acme", "createdAt": 1})
+            if request.method == "DELETE":
+                return httpx.Response(204)
+            status = left.pop(0) if left else 200
+            if not left:
+                time.sleep(0.02 if status == 200 else 0.12)
+            if status is None:
+                raise httpx.ConnectError("Connection refused", request=request)
+            if status != 200:
+                return httpx.Response(status, json={"error": "busy"})
+            return httpx.Response(200, json=[], headers={"X-Wait-Cursor": "c"})
+
+        client = make_client(handler)
+        with pytest.raises(errors.TimeoutError) as caught:
+            if helper:
+                capture_during(client, lambda endpoint: None, timeout=100, poll_interval=10)
+            else:
+                client.requests.wait_for("acme", timeout=100, poll_interval=10)
+        return str(caught.value)
+
+    assert re.search(r"none arrived\)\. The last check failed.*busy", run(200, 503))
+    assert run(None).endswith(": Connection refused")
+    # One that succeeds later clears it.
+    assert run(503, 200).endswith("(none arrived)")
+    assert run().endswith("(none arrived)")
 
 
 def test_request_carries_endpoint_slug_when_read_by_id() -> None:

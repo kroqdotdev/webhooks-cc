@@ -8,7 +8,18 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
+import httpx
+
 from ._sentinel import UNSET
+from .client import (
+    _after_held_failure,
+    _failed_check_note,
+    _Hold,
+    _holding,
+    _received_at,
+    _rest_before_next,
+    _why_checks_fail,
+)
 from .durations import Duration, parse_duration
 from .errors import RateLimitError, TimeoutError, WebhooksCCError, wait_timeout_message
 from .matchers import Matcher
@@ -151,7 +162,10 @@ def capture_during(
     """Run ``action`` with a temporary endpoint and return the requests it sent there.
 
     Waits until ``count`` requests (matching ``match``, if given) have
-    arrived, returns them oldest first, and deletes the endpoint.
+    arrived, returns them oldest first, and deletes the endpoint. ``match`` can be called
+    any number of times for the same request, also for one that matched: while some do
+    not, all of them are looked at again every ``poll_interval``. So it should only look
+    at the request, and never count or collect.
 
     .. code-block:: python
 
@@ -164,7 +178,7 @@ def capture_during(
     limit = max(_CAPTURE_LIMIT, wanted * 5)
 
     with temporary_endpoint(client, name) as endpoint:
-        started = time.monotonic()
+        until_ms = time.monotonic() * 1000 + timeout_ms
         action(endpoint)
         if isinstance(client, SandboxClient):
             # The sandbox allows 120 reads a minute, and its own wait sits that out.
@@ -176,17 +190,63 @@ def capture_during(
                 since=endpoint.created_at,
                 match=match,
             )
-        seen = matched_count = 0
-        while (time.monotonic() - started) * 1000 < timeout_ms:
-            requests = client.requests.list(endpoint.slug, limit=limit)
-            matched = sorted(
-                (request for request in requests if match is None or match(request)),
-                key=lambda request: request.received_at,
-            )
-            if len(matched) >= wanted:
-                return matched[:wanted]
-            seen, matched_count = len(requests), len(matched)
-            time.sleep(poll_ms / 1000)
+        requests: list[Request] = []
+        matched: list[Request] = []
+        # Set while everything listed matched: then only a new request helps, and the server
+        # holds the call until one comes. One that did not match may still (a signature
+        # verdict, a parse), so then all of them are listed, and shown to match, again every
+        # poll interval: with a plain list, since a held call's answer may not have room for
+        # all.
+        cursor: str | None = None
+        relist = False
+        # Once a held call failed, the rest of the wait polls.
+        holds = True
+        plain_once = False
+        last_error: Exception | None = None
+
+        while (asked_ms := time.monotonic() * 1000) < until_ms:
+            held = holds and not plain_once and not relist
+            hold = _Hold(until_ms, until_ms - asked_ms if held else None, cursor)
+            plain_once = False
+            rest_ms = poll_ms
+            try:
+                listed = _holding(hold, lambda: client.requests.list(endpoint.slug, limit=limit))
+            except (WebhooksCCError, httpx.TransportError) as error:
+                after = _after_held_failure(error) if hold.sent else None
+                # A call that ran past the end of the wait is the wait's own timeout.
+                over = isinstance(error, TimeoutError) and time.monotonic() * 1000 >= until_ms
+                if after is None and not over and not hold.cut:
+                    raise
+                last_error = _why_checks_fail(hold, error, last_error)
+                if after is None:
+                    break
+                cursor = None
+                plain_once = holds = after == "once"
+                if after == "now":
+                    rest_ms = 0.0
+            else:
+                last_error = None
+                known = {request.id for request in requests}
+                fresh = [request for request in listed if request.id not in known]
+                looked = fresh if cursor else listed
+                accepted = [request for request in looked if match is None or match(request)]
+                requests = [*requests, *fresh] if cursor else listed
+                matched = sorted([*matched, *accepted] if cursor else accepted, key=_received_at)
+                if len(matched) >= wanted:
+                    return matched[:wanted]
+                relist = len(matched) < len(requests)
+                cursor = None if relist else hold.next
+                rest_ms = _rest_before_next(
+                    cursor=cursor,
+                    given=len(listed),
+                    fresh=len(fresh),
+                    took_ms=time.monotonic() * 1000 - asked_ms,
+                    hold_ms=hold.ms or 0.0,
+                    poll_ms=poll_ms,
+                )
+            rest_ms = min(rest_ms, until_ms - time.monotonic() * 1000)
+            if rest_ms > 0:
+                time.sleep(rest_ms / 1000)
         raise TimeoutError(
             timeout_ms,
             wait_timeout_message(
@@ -194,10 +254,11 @@ def capture_during(
                 noun="request",
                 slug=endpoint.slug,
                 wanted=wanted,
-                matched=matched_count,
-                seen=seen,
+                matched=len(matched),
+                seen=len(requests),
                 filtered=match is not None,
-            ),
+            )
+            + _failed_check_note(last_error),
         )
 
 

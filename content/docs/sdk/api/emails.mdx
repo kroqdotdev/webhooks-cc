@@ -95,7 +95,7 @@ latest(endpointSlug: string, criteria?: EmailCriteria): Promise<EmailRequest | n
 
 <ApiMethod method="GET" path="/endpoints/:slug/requests?kind=email" title="client.emails.waitFor">
 
-Poll until an email matching the criteria arrives. Throws `TimeoutError` when none does.
+Wait until an email matching the criteria arrives. Throws `TimeoutError` when none does.
 
 ```ts
 waitFor(endpointSlug: string, options?: WaitForEmailOptions): Promise<EmailRequest>
@@ -120,7 +120,7 @@ The five-minute lookback finds an email that arrived just before the call. Use a
 
 <ApiMethod method="GET" path="/endpoints/:slug/requests?kind=email" title="client.emails.waitForAll">
 
-Poll until `count` matching emails have arrived. Returns them oldest first. Takes the same options as `waitFor`, plus `count`.
+Wait until `count` matching emails have arrived. Returns them oldest first. Takes the same options as `waitFor`, plus `count`.
 
 ```ts
 waitForAll(endpointSlug: string, options: WaitForEmailsOptions): Promise<EmailRequest[]>

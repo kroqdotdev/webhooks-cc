@@ -964,15 +964,23 @@ export interface SearchCountPage {
   cursor: string | null;
 }
 
-/**
- * Options for waitFor() polling behavior.
- */
+/** Options for waitFor(). */
 export interface WaitForOptions {
   /** Maximum time to wait (ms or duration string like "30s", "5m") (default: 30000) */
   timeout?: number | string;
-  /** Interval between polls (ms or duration string) (default: 500, min: 10, max: 60000) */
+  /**
+   * The server answers a wait the moment something arrives. When it cannot
+   * hold the call open, how long to wait before asking again (ms or duration
+   * string) (default: 500, min: 10, max: 60000)
+   */
   pollInterval?: number | string;
-  /** Filter function to match specific requests */
+  /**
+   * Filter function to match specific requests. Can be called more than once
+   * for the same request until it matches: again when a field that arrives late
+   * changes (the signature check's result, the response sent, a live tunnel's
+   * answer, an email's parsed fields). So only look at the request, and never
+   * count or collect.
+   */
   match?: (request: Request) => boolean;
   /**
    * Only consider requests received after this timestamp (ms). Defaults to
@@ -1115,6 +1123,13 @@ export interface ClientOptions {
    * keep their own User-Agent.
    */
   userAgent?: string;
+  /**
+   * Ask the server to hold each wait call open until something arrives. Set to
+   * false to poll at the poll interval from the start, when a proxy breaks
+   * calls that stay open. Default: true, or false when WHK_LONG_POLL=0; this
+   * option wins over the variable.
+   */
+  longPoll?: boolean;
 }
 
 /** Description of a single SDK operation. */
@@ -1367,7 +1382,7 @@ export interface ListEmailsOptions extends EmailCriteria {
 export interface WaitForEmailOptions extends EmailCriteria {
   /** Maximum time to wait (ms or duration string like "60s") (default: 60000) */
   timeout?: number | string;
-  /** Interval between polls (default: 1000) */
+  /** How long to wait before asking again when the server cannot hold the call open (default: 1000) */
   pollInterval?: number | string;
   /** Only emails received after this timestamp (ms) (default: five minutes ago) */
   since?: number;

@@ -120,7 +120,7 @@ const email = await client.emails.waitFor(endpoint.slug, { tag: runId });
 console.log(email.email.subject, extractCode(email)); // "Confirm your email", "482913"
 ```
 
-`waitFor` polls for up to 60 seconds by default. To try it without your app, `client.emails.sendTest(endpoint.slug, { tag: runId })` delivers a sample email with a six-digit code. See [Emails](/docs/sdk/api/emails#emails) for listing and filtering emails, and [forwarding](/docs/sdk/api/forwarding#forwarding) to post them to your server.
+`waitFor` waits for up to 60 seconds by default. To try it without your app, `client.emails.sendTest(endpoint.slug, { tag: runId })` delivers a sample email with a six-digit code. See [Emails](/docs/sdk/api/emails#emails) for listing and filtering emails, and [forwarding](/docs/sdk/api/forwarding#forwarding) to post them to your server.
 
 ## Stream requests in real-time
 

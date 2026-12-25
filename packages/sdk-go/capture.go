@@ -52,7 +52,10 @@ type CaptureOptions struct {
 	// Timeout defaults to 30 seconds, PollInterval to 200 milliseconds.
 	Timeout      time.Duration
 	PollInterval time.Duration
-	// Match keeps only matching requests.
+	// Match keeps only matching requests. It can be called any number of times
+	// for the same request, also for one that matched: while some do not, all
+	// of them are looked at again every PollInterval. So only look at the
+	// request, and never count or collect.
 	Match Matcher
 }
 
@@ -70,34 +73,83 @@ func (c *Client) CaptureDuring(ctx context.Context, action func(*Endpoint) error
 	limit := max(captureListLimit, wanted*5)
 	var captured []Request
 	err := c.WithTemporaryEndpoint(ctx, CreateEndpointOptions{Name: opts.Name}, func(endpoint *Endpoint) error {
-		started := time.Now()
-		seen, matchedCount := 0, 0
+		until := time.Now().Add(timeout)
 		if err := action(endpoint); err != nil {
 			return err
 		}
-		for time.Since(started) < timeout {
-			requests, err := c.Requests.List(ctx, endpoint.Slug, ListOptions{Limit: limit})
+		var requests, matched []Request
+		// Set while everything listed matched: then only a new request helps,
+		// and the server holds the call until one comes. One that did not match
+		// may still (a signature verdict, a parse), so then all of them are
+		// listed, and shown to Match, again every poll interval: with a plain
+		// list, since a held call's answer may not have room for all.
+		cursor := ""
+		relist := false
+		holds := true // once a held call failed, the rest of the wait polls
+		plainOnce := false
+		var lastErr error
+		for time.Now().Before(until) {
+			asked := time.Now()
+			hold := &waitHold{until: until, held: holds && !plainOnce && !relist, length: until.Sub(asked), cursor: cursor}
+			plainOnce = false
+			rest := poll
+			listed, err := c.Requests.list(ctx, endpoint.Slug, ListOptions{Limit: limit}, hold)
+			lastErr = hold.whyChecksFail(err, lastErr)
 			if err != nil {
-				return err
-			}
-			var matched []Request
-			for i := range requests {
-				if opts.Match == nil || opts.Match(&requests[i]) {
-					matched = append(matched, requests[i])
+				failure := holdingHadNoPart
+				if hold.sent && ctx.Err() == nil {
+					failure = afterHeldFailure(err)
 				}
+				cursor = ""
+				switch failure {
+				case holdingHadNoPart:
+					// A call that ran past the end of the wait is the wait's
+					// own timeout.
+					if !hold.cut && (!errors.Is(err, ErrTimeout) || time.Now().Before(until)) {
+						return err
+					}
+				case pollAtOnce:
+					holds, rest = false, 0
+				case pollAfterRest:
+					holds = false
+				case pollOnce:
+					plainOnce = true
+				}
+			} else {
+				fresh := slices.DeleteFunc(slices.Clone(listed), func(r Request) bool {
+					return slices.ContainsFunc(requests, func(known Request) bool { return known.ID == r.ID })
+				})
+				looked := fresh
+				if cursor == "" {
+					requests, matched, looked = nil, nil, listed
+				}
+				requests = append(requests, looked...)
+				for i := range looked {
+					if opts.Match == nil || opts.Match(&looked[i]) {
+						matched = append(matched, looked[i])
+					}
+				}
+				slices.SortStableFunc(matched, byReceived)
+				if len(matched) >= wanted {
+					captured = matched[:wanted]
+					return nil
+				}
+				relist = len(matched) < len(requests)
+				cursor = ""
+				if !relist {
+					cursor = hold.next
+				}
+				rest = restBeforeNext(cursor, len(listed), len(fresh), time.Since(asked), hold.length, poll)
 			}
-			slices.SortStableFunc(matched, func(a, b Request) int { return a.ReceivedAt.Compare(b.ReceivedAt) })
-			seen, matchedCount = len(requests), len(matched)
-			if len(matched) >= wanted {
-				captured = matched[:wanted]
-				return nil
+			if rest = min(rest, time.Until(until)); rest <= 0 {
+				continue
 			}
-			if err := sleep(ctx, poll); err != nil {
+			if err := sleep(ctx, rest); err != nil {
 				return err
 			}
 		}
 		what := waiting{noun: "request", slug: endpoint.Slug, filtered: opts.Match != nil}
-		return &TimeoutError{After: timeout, message: what.timeoutMessage(timeout, wanted, matchedCount, seen)}
+		return &TimeoutError{After: timeout, message: what.timeoutMessage(timeout, wanted, len(matched), len(requests)) + failedCheckNote(lastErr)}
 	})
 	return captured, err
 }

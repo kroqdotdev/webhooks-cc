@@ -351,6 +351,10 @@ func (f *fakeAgentServer) sandbox(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 404, map[string]any{"error": "not_found"})
 			return
 		}
+		if r.URL.Query().Has("wait") || r.URL.Query().Has("cursor") {
+			writeJSON(w, 400, map[string]any{"error": "invalid_request", "error_description": "The sandbox does not hold calls."})
+			return
+		}
 		writeJSON(w, 200, []any{requestJSON("req-1", time.Now().UnixMilli(), map[string]any{"body": `{"type":"ping"}`})})
 	case len(parts) == 2 && parts[0] == "requests":
 		writeJSON(w, 200, requestJSON(parts[1], time.Now().UnixMilli(), nil))

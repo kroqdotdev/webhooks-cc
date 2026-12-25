@@ -191,7 +191,7 @@ func (s *EmailsService) Latest(ctx context.Context, slug string, q EmailQuery) (
 	return latest, nil
 }
 
-// WaitFor polls until an email matching q arrives (by default for 60 seconds).
+// WaitFor waits until an email matching q arrives (by default for 60 seconds).
 func (s *EmailsService) WaitFor(ctx context.Context, slug string, q EmailQuery) (*Request, error) {
 	emails, err := s.WaitForAll(ctx, slug, 1, q)
 	if err != nil {
@@ -200,15 +200,14 @@ func (s *EmailsService) WaitFor(ctx context.Context, slug string, q EmailQuery) 
 	return &emails[0], nil
 }
 
-// WaitForAll polls until count emails matching q have arrived and returns
+// WaitForAll waits until count emails matching q have arrived and returns
 // them oldest first.
 func (s *EmailsService) WaitForAll(ctx context.Context, slug string, count int, q EmailQuery) ([]Request, error) {
 	if err := validateSegment(slug, "endpoint slug"); err != nil {
 		return nil, err
 	}
-	limit := waitListLimit(count)
-	return collect(ctx, func(ctx context.Context, since time.Time) ([]Request, error) {
-		return s.c.Requests.List(ctx, slug, ListOptions{Since: since, Limit: limit, Kind: KindEmail})
+	return collect(ctx, func(ctx context.Context, since time.Time, limit int, hold *waitHold) ([]Request, error) {
+		return s.c.Requests.list(ctx, slug, ListOptions{Since: since, Limit: limit, Kind: KindEmail}, hold)
 	}, count, durationOr(q.Timeout, defaultEmailTimeout), durationOr(q.PollInterval, defaultEmailPoll), q.matcher(), q.Since,
 		waiting{noun: "email", slug: slug, criteria: q.describe(), filtered: q.Match != nil})
 }

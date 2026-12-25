@@ -60,6 +60,8 @@ func TestCheckoutSendsAWebhook(t *testing.T) {
 
 `WaitFor` looks back five minutes, so a webhook that arrived just before you started waiting still counts. `WaitForAll(ctx, slug, 3, opts)` collects several, oldest first. When time runs out the error matches `webhookscc.ErrTimeout`; when your context ends first, you get the context's error. Times such as `ReceivedAt` are `time.Time`.
 
+`WaitFor` and `WaitForAll` return the first matching requests from the last five minutes (or after `Since`), oldest first, skipping none. From Go SDK 0.14 on, waits return the first matching requests. Versions before 0.14 check only the newest 100, so after an upgrade a wait can return older requests than it did before. Set `Since` for new requests only. A polling wait (older server, proxy breaking held calls, holding off) starts at the newest 100, or twice the count if more (max 1,000), then skips none unless over 1,000 arrive between polls. With no match, a wait downloads all waiting requests with bodies, a lot of data for a large backlog; `Since` limits that too.
+
 Outside tests, create a client with `webhookscc.New()`, and use `client.WithTemporaryEndpoint(ctx, opts, fn)` for an endpoint that is deleted when `fn` returns. The [Go testing guide](/docs/sdk/testing/go) walks through a whole suite: handler tests with `httptest`, retries, emails and CI.
 
 ## Matchers
@@ -480,7 +482,7 @@ API errors are a `*webhookscc.Error` with a `StatusCode` and a `Message`, the AP
 | `webhookscc.ErrMissingAPIKey` | `New` found no API key and no connected agent                   |
 | `webhookscc.ErrNotConnected`  | `Connected` found no connected agent                            |
 
-Network failures return the `net/http` error. Retries are off unless you pass `webhookscc.WithRetry(webhookscc.RetryOptions{MaxAttempts: 3})`. They repeat GET, PUT and DELETE calls after a network error, a timeout or a status in `RetryOn` (429, 500, 502, 503 and 504 by default), and any call after a 429; a POST or PATCH that failed any other way may have gone through, so it is not repeated, and neither is `Requests.Clear` without `Before`.
+Network failures return the `net/http` error. Retries are off unless you pass `webhookscc.WithRetry(webhookscc.RetryOptions{MaxAttempts: 3})`. They repeat GET, PUT and DELETE calls after a network error, a timeout or a status in `RetryOn` (429, 500, 502, 503 and 504 by default), and any call after a 429; a POST or PATCH that failed any other way may have gone through, so it is not repeated, and neither is `Requests.Clear` without `Before`. A call the server holds open is never retried, and the wait goes on by polling instead. Retries of the wait's other calls stop when the wait's timeout is reached.
 
 ## Configuration
 
@@ -490,8 +492,11 @@ Network failures return the `net/http` error. Retries are off unless you pass `w
 | `WithBaseURL`    | `WHK_BASE_URL`       | `https://webhooks.cc`                    |
 | `WithWebhookURL` | `WHK_WEBHOOK_URL`    | `https://go.webhooks.cc`                 |
 | `WithTimeout`    |                      | 30 seconds per API call                  |
+| `WithLongPoll` | `WHK_LONG_POLL` | `true` (needs 0.14 or later) |
 | `WithHTTPClient` |                      | a new `http.Client`                      |
 | `WithAgentFile`  | `WHK_AGENT_FILE`     | `whk/agent.json` in the config directory |
 | `WithClientName` |                      | `webhooks-cc-go`                         |
+
+A held wait keeps one connection busy, so a client passed to `WithHTTPClient` that allows only one connection per host blocks the client's other calls and other waits for up to 20 seconds at a time. Allow one connection more than the waits you run at the same time, or use `WithLongPoll(false)` (the default client needs neither).
 
 The source is in [`packages/sdk-go`](https://github.com/kroqdotdev/webhooks-cc/tree/main/packages/sdk-go), MIT licensed, and the API reference is on [pkg.go.dev](https://pkg.go.dev/webhooks.cc/go).

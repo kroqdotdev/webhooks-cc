@@ -215,6 +215,37 @@ it("the test helpers refuse what a sandbox endpoint cannot do", async () => {
   ).rejects.toThrow("Sandbox endpoints only capture");
 });
 
+it("captureDuring polls a sandbox through its own wait, never held, at least 500 ms apart", async () => {
+  const lists: { at: number; query: URLSearchParams }[] = [];
+  const now = Date.now();
+  mockFetch(
+    (url, init) => {
+      const path = url.pathname.replace("/api/agent/sandbox/endpoints", "");
+      if (init.method === "POST" && path === "") {
+        return { status: 201, body: { id: "e1", slug: "sbx1", createdAt: now } };
+      }
+      if (init.method === "DELETE") return { status: 404, body: { error: "not_found" } };
+      if (path !== "/sbx1/requests") return undefined;
+      lists.push({ at: Date.now(), query: url.searchParams });
+      return { status: 200, body: lists.length < 3 ? [] : [{ id: "r1", receivedAt: now }] };
+    },
+    ...server(state)
+  );
+  const sandbox = await WebhooksCC.sandbox({ baseUrl: BASE, credentialsFile: false });
+  const captured = await captureDuring(sandbox, async () => {}, {
+    pollInterval: 10,
+    timeout: "5s",
+  });
+  expect(captured.map((request) => request.id)).toEqual(["r1"]);
+  expect(lists.map(({ query }) => query.has("wait") || query.has("cursor"))).toEqual([
+    false,
+    false,
+    false,
+  ]);
+  expect(lists[1].at - lists[0].at).toBeGreaterThanOrEqual(490);
+  expect(lists[2].at - lists[1].at).toBeGreaterThanOrEqual(490);
+});
+
 describe("sandbox in the credential file", () => {
   it("saves a new sandbox and reuses it, with its cached token, on the next run", async () => {
     const first = await WebhooksCC.sandbox({
