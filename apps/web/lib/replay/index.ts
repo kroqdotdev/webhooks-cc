@@ -1,4 +1,5 @@
 import { createAdminClient } from "@/lib/supabase/admin";
+import { inChunks } from "@/lib/supabase/in-chunks";
 import { applyRequestRetention } from "@/lib/supabase/requests";
 import { queueRedelivery } from "@/lib/supabase/forwarding";
 import { cutAtLimit, pinUntil } from "./cut";
@@ -80,24 +81,28 @@ export async function replayRequests(endpointId: string, requestIds: string[]): 
   const parses = Array.isArray(endpoint?.layouts) && endpoint.layouts.length > 0;
   const emails = new Set<string>();
   if (parses) {
-    const { data, error: kindError } = await admin
-      .from("requests")
-      .select("id")
-      .eq("endpoint_id", endpointId)
-      .eq("kind", "email")
-      .in("id", ids);
-    if (kindError) throw kindError;
-    for (const row of (data ?? []) as { id: string }[]) emails.add(row.id);
+    const rows = await inChunks(ids, (chunk) =>
+      admin
+        .from("requests")
+        .select("id")
+        .eq("endpoint_id", endpointId)
+        .eq("kind", "email")
+        .in("id", chunk)
+        .returns<{ id: string }[]>()
+    );
+    for (const row of rows) emails.add(row.id);
   }
   // An email still waiting for its parse gets its deliveries when that is
   // done; queueing them again here would send it twice.
-  const { data: pending, error: pendingError } = await admin
-    .from("request_parses")
-    .select("request_id")
-    .eq("status", "pending")
-    .in("request_id", ids);
-  if (pendingError) throw pendingError;
-  for (const row of (pending ?? []) as { request_id: string }[]) emails.add(row.request_id);
+  const pending = await inChunks(ids, (chunk) =>
+    admin
+      .from("request_parses")
+      .select("request_id")
+      .eq("status", "pending")
+      .in("request_id", chunk)
+      .returns<{ request_id: string }[]>()
+  );
+  for (const row of pending) emails.add(row.request_id);
 
   let queued = 0;
   for (const requestId of ids) {
