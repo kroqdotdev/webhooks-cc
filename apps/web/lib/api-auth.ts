@@ -6,8 +6,14 @@
 import { publicEnv } from "./env";
 import { createAdminClient } from "./supabase/admin";
 import { apiKeyOwner, validateApiKeyWithMetadata } from "./supabase/api-keys";
+import {
+  authLookupFailed,
+  authUnavailableResponse,
+  lookedUpRow,
+  sessionLookupFailed,
+  withinLookupTime,
+} from "@/lib/auth-unavailable";
 import { markAgentTokenRequest } from "./agent/token-requests";
-import { reportError } from "@/lib/observability";
 import { owesSecondFactor } from "@/lib/mfa-session";
 import { countApiRead } from "@/lib/analytics-reads";
 import { countDaily } from "@/lib/analytics-counts";
@@ -43,14 +49,21 @@ export interface SessionValidation {
   plan?: UserPlan;
 }
 
-async function validateSupabaseSessionWithPlan(
-  accessToken: string
-): Promise<SessionValidation | null> {
+/** Null for a session that is refused; throws when it could not be checked. */
+function validateSupabaseSessionWithPlan(accessToken: string): Promise<SessionValidation | null> {
+  return withinLookupTime(() => lookUpSession(accessToken));
+}
+
+async function lookUpSession(accessToken: string): Promise<SessionValidation | null> {
   const admin = createAdminClient();
   const {
     data: { user },
     error: authError,
   } = await admin.auth.getUser(accessToken);
+
+  if (sessionLookupFailed(authError)) {
+    throw authError;
+  }
 
   if (authError || !user) {
     return null;
@@ -62,25 +75,27 @@ async function validateSupabaseSessionWithPlan(
     return null;
   }
 
-  const { data: userRow, error: userError } = await admin
-    .from("users")
-    .select("plan, suspended_at")
-    .eq("id", user.id)
-    .maybeSingle<{ plan: UserPlan; suspended_at: string | null }>();
-
-  if (userError) {
-    throw userError;
-  }
+  const userRow = lookedUpRow(
+    await admin
+      .from("users")
+      .select("plan, suspended_at")
+      .eq("id", user.id)
+      .limit(1)
+      .overrideTypes<{ plan: UserPlan; suspended_at: string | null }[], { merge: false }>()
+  );
 
   // GoTrue's ban stops new sign-ins and refreshes; a token issued before the
-  // suspension is refused here (migration 00114).
-  if (userRow?.suspended_at) {
+  // suspension is refused here (migration 00114). So is one without a row,
+  // which cannot be told from a suspended one: sign-up makes the row in the
+  // auth user's own transaction and deleting the user removes it, so an
+  // account that exists always has one.
+  if (!userRow || userRow.suspended_at) {
     return null;
   }
 
   return {
     userId: user.id,
-    plan: userRow?.plan,
+    plan: userRow.plan,
   };
 }
 
@@ -123,13 +138,19 @@ export function countBearerRead(request: Request, token: string, result: ApiKeyV
   }
 }
 
-/** Validate an API key. Returns userId or null. */
+/** Validate an API key. Returns userId or null; throws as validateBearerTokenWithPlan() does. */
 export async function validateApiKey(apiKey: string): Promise<string | null> {
   const result = await validateBearerTokenWithPlan(apiKey);
   return result?.userId ?? null;
 }
 
-/** Validate a bearer token (API key or Supabase session) and return userId plus plan. */
+/**
+ * Validate a bearer token (API key or Supabase session) and return userId plus
+ * plan. Null means it was refused: unknown, expired, revoked, or of a
+ * suspended account. A check that could not be made is reported and throws
+ * AuthUnavailableError, which callers answer with authUnavailableResponse();
+ * a caller that does not catch it fails, and never lets the request through.
+ */
 export async function validateBearerTokenWithPlan(token: string): Promise<ApiKeyValidation | null> {
   try {
     if (token.startsWith("whcc_")) {
@@ -137,9 +158,8 @@ export async function validateBearerTokenWithPlan(token: string): Promise<ApiKey
     }
 
     return await validateSupabaseSessionWithPlan(token);
-  } catch {
-    reportError("Failed to validate bearer token against Supabase");
-    return null;
+  } catch (error) {
+    throw authLookupFailed("Failed to validate bearer token against Supabase", error);
   }
 }
 
@@ -191,7 +211,12 @@ export async function authenticateRequest(request: Request): Promise<AuthResult>
     };
   }
 
-  const result = await validateBearerTokenWithPlan(token);
+  let result: ApiKeyValidation | null;
+  try {
+    result = await validateBearerTokenWithPlan(token);
+  } catch {
+    return { success: false, response: authUnavailableResponse() };
+  }
   if (!result) {
     return {
       success: false,
@@ -291,7 +316,13 @@ export async function authenticateSessionRequest(request: Request): Promise<Sess
     };
   }
 
-  const result = await validateSupabaseSessionWithPlan(token);
+  let result: SessionValidation | null;
+  try {
+    result = await validateSupabaseSessionWithPlan(token);
+  } catch (error) {
+    authLookupFailed("Failed to validate session token against Supabase", error);
+    return { success: false, response: authUnavailableResponse() };
+  }
   if (!result) {
     return {
       success: false,

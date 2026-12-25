@@ -42,15 +42,24 @@ export interface SeenRequest {
   visitor: number | null;
 }
 
-/** A refused call, with its status: 503 means sharing is not set up on this server. */
+/**
+ * A refused call, with its status. A 503 without a code means sharing is not
+ * set up on this server; one with a code (`auth_unavailable`) passes.
+ */
 export class SharesApiError extends Error {
   constructor(
     message: string,
-    readonly status: number
+    readonly status: number,
+    readonly code: string | null = null
   ) {
     super(message);
     this.name = "SharesApiError";
   }
+}
+
+/** Whether a failed call means this server has no sharing, rather than a fault that passes. */
+export function sharingNotSetUp(error: unknown): boolean {
+  return error instanceof SharesApiError && error.status === 503 && error.code === null;
 }
 
 async function call<T>(
@@ -72,7 +81,11 @@ async function call<T>(
       data && typeof data === "object" && "error" in data && typeof data.error === "string"
         ? data.error
         : `Request failed (${response.status})`;
-    throw new SharesApiError(message, response.status);
+    const code =
+      data && typeof data === "object" && "code" in data && typeof data.code === "string"
+        ? data.code
+        : null;
+    throw new SharesApiError(message, response.status, code);
   }
   return data as T;
 }

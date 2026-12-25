@@ -1,0 +1,8 @@
+{
+  "title": "503 instead of 401 during brief outages",
+  "items": [
+    "When our database or sign-in service is briefly unreachable, the API now answers requests that carry an API key or session with 503 and a Retry-After header of 5 seconds instead of 401, so your scripts, tests and agents can try again",
+    "While we cannot look keys up we cannot tell whether a key is valid, so an invalid, expired or revoked key gets the same 503 and gets 401 again once lookups work",
+    "If our database hangs instead of failing, the key check gives up after 10 seconds and answers with the same 503, where the request used to hang until your client timed out"
+  ]
+}

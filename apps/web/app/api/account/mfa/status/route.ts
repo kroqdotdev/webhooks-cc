@@ -1,4 +1,10 @@
 import { extractBearerToken } from "@/lib/api-auth";
+import {
+  authLookupFailed,
+  authUnavailableResponse,
+  sessionLookupFailed,
+  withinLookupTime,
+} from "@/lib/auth-unavailable";
 import { owesSecondFactor } from "@/lib/mfa-session";
 import { createAdminClient } from "@/lib/supabase/admin";
 
@@ -14,13 +20,17 @@ export async function GET(request: Request) {
   if (!token || token.startsWith("whcc_")) {
     return Response.json({ error: "Sign in first." }, { status: 401 });
   }
-  const {
-    data: { user },
-    error,
-  } = await createAdminClient().auth.getUser(token);
-  if (error || !user) return Response.json({ error: "Sign in first." }, { status: 401 });
-  return Response.json(
-    { owesCode: await owesSecondFactor(user, token) },
-    { headers: { "Cache-Control": "no-store" } }
-  );
+  let owesCode: boolean | null;
+  try {
+    owesCode = await withinLookupTime(async () => {
+      const { data, error } = await createAdminClient().auth.getUser(token);
+      if (sessionLookupFailed(error)) throw error;
+      return error || !data.user ? null : owesSecondFactor(data.user, token);
+    });
+  } catch (lookupError) {
+    authLookupFailed("[mfa] checking whether a session owes its code failed", lookupError);
+    return authUnavailableResponse();
+  }
+  if (owesCode === null) return Response.json({ error: "Sign in first." }, { status: 401 });
+  return Response.json({ owesCode }, { headers: { "Cache-Control": "no-store" } });
 }

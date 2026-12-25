@@ -6,8 +6,9 @@
  * what turns a revoked one into a signed-out page.
  *
  * A 401 never signs anyone out by itself: an account that still owes its
- * second factor gets 401 from every route until it passes (lib/mfa.ts), and a
- * route answers 401 when it cannot reach GoTrue. Only GoTrue's answer decides.
+ * second factor gets 401 from every route until it passes (lib/mfa.ts). Only
+ * GoTrue's answer decides. A route that could not check the session answers
+ * 503 (lib/auth-unavailable.ts), which asks for no check.
  */
 
 /** The parts of a GoTrue client this needs (supabase-js's `auth`). */

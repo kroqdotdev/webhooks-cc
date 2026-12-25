@@ -30,7 +30,7 @@ import {
   durationText,
   listNames,
   listShares,
-  SharesApiError,
+  sharingNotSetUp,
   splitShares,
   stopShare,
   usagePercent,
@@ -88,7 +88,7 @@ export function SharesPage({ accessToken }: { accessToken: string | null }) {
       const [shares, names] = await Promise.all([listShares(accessToken), listNames(accessToken)]);
       setLoaded({ state: "ready", shares, names });
     } catch (err) {
-      if (err instanceof SharesApiError && err.status === 503) {
+      if (sharingNotSetUp(err)) {
         setLoaded({ state: "off" });
         return;
       }

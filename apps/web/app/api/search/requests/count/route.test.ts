@@ -149,4 +149,17 @@ describe("GET /api/search/requests/count", () => {
     await expect(response.json()).resolves.toEqual({ error: "invalid_from" });
     expect(mockFns.countSearchRequests).not.toHaveBeenCalled();
   });
+
+  test("answers 503 when the token could not be checked", async () => {
+    const { AuthUnavailableError } = await import("@/lib/auth-unavailable");
+    mockFns.extractBearerToken.mockReturnValue("token");
+    mockFns.validateBearerTokenWithPlan.mockRejectedValue(new AuthUnavailableError());
+
+    const { GET } = await import("./route");
+    const response = await GET(new Request("https://webhooks.cc/api/search/requests"));
+
+    expect(response.status).toBe(503);
+    expect(response.headers.get("Retry-After")).toBe("5");
+    expect(mockFns.countSearchRequests).not.toHaveBeenCalled();
+  });
 });
