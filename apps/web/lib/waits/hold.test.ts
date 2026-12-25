@@ -247,7 +247,7 @@ describe("hold", () => {
       const answers: string[][] = [];
       for (let i = 0; i < 3; i++) {
         const answer = track(e.wait(cursor));
-        await vi.advanceTimersByTimeAsync(i < 2 ? 1 : 500);
+        await vi.advanceTimersByTimeAsync(i < 2 || room === "holds" ? 1 : 500);
         answers.push(ids(answer.value?.records)!);
         cursor = decodeWaitCursor(answer.value!.cursor)!;
       }

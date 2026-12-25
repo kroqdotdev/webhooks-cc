@@ -146,8 +146,21 @@ describe("answerWait", () => {
         .toSorted()
     );
 
-    // Without large ones the cursor is what ends the answer.
+    // The read is what tells how large the headers are.
+    mocks.readArrivals.mockImplementation(async (_scope, { ids }: { ids: string[] }) =>
+      ids.map((id) => ({ id, headers: "x".repeat(200 * 1024) }))
+    );
     for (const arrival of all) arrival.size = 2;
+    const few = await ask({ since: undefined, limit: 3 });
+    const one = await given(few);
+    expect(one).toEqual([all[0]!.id]);
+    const rest = await ask({ cursor: few.headers.get(WAIT_CURSOR_HEADER) });
+    expect(await given(rest)).toEqual([all[2]!.id]);
+    mocks.readArrivals.mockImplementation(async (_scope, { ids }: { ids: string[] }) =>
+      ids.map((id) => record(id))
+    );
+
+    // Without large ones the cursor is what ends the answer.
     const many = await ask({ since: undefined, limit: 590 });
     expect(await given(many)).toHaveLength(480);
   });
@@ -277,8 +290,10 @@ describe("answerWait", () => {
       expect(mocks.validateApiKeyWithMetadata).toHaveBeenCalledWith("whcc_k", {
         recordUse: false,
       });
-      mocks.validateApiKeyWithMetadata.mockRejectedValueOnce(new TypeError("fetch failed"));
-      expect((await ask(wait())).status).toBe(503);
+      for (const cause of [new TypeError("fetch failed"), new Error("The answer was empty")]) {
+        mocks.validateApiKeyWithMetadata.mockRejectedValueOnce(cause);
+        expect((await ask(wait())).status).toBe(503);
+      }
 
       // A session that could not be checked: the ordinary check decides.
       mocks.validateBearerTokenWithPlan.mockRejectedValueOnce(new Error("GoTrue is away"));

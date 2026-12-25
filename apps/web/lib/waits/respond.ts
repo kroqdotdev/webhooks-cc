@@ -110,7 +110,10 @@ class AccessLost extends Error {
  */
 async function checkBearer(token: string): Promise<string | null> {
   const bearer = token.startsWith("whcc_")
-    ? await validateApiKeyWithMetadata(token, { recordUse: false })
+    ? await validateApiKeyWithMetadata(token, { recordUse: false }).catch((cause) => {
+        // Never a word against the key, whatever kept it from being looked up.
+        throw Object.assign(new Error("The key could not be checked", { cause }), { status: 503 });
+      })
     : await validateBearerTokenWithPlan(token).catch(() => null);
   return bearer?.userId ?? null;
 }
