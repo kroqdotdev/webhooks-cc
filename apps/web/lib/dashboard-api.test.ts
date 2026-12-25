@@ -1,12 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   defaultDashboardEndpoint,
+  fetchDashboardRecentRequests,
   fetchDashboardSearch,
   fetchDashboardSearchCount,
   isAbortError,
   readSearchProgress,
   SearchBusyError,
 } from "./dashboard-api";
+import { createReadQueue } from "./recent-requests";
 
 describe("defaultDashboardEndpoint", () => {
   it("opens the first favourite, else the first endpoint", () => {
@@ -204,5 +206,105 @@ describe("dashboard search requests", () => {
       count: 3,
       exact: true,
     });
+  });
+});
+
+describe("fetchDashboardRecentRequests over a slow connection", () => {
+  const PAGE = JSON.stringify([
+    {
+      id: "00000000-0000-4000-8000-0000000000aa",
+      endpointId: "e1",
+      method: "POST",
+      path: "/first",
+      headers: {},
+      body: "x".repeat(200),
+      queryParams: {},
+      ip: "192.0.2.1",
+      size: 200,
+      receivedAt: 1,
+    },
+  ]);
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  /** Answers with `parts` pieces of the page, one every `everyMs`; fewer than all of them hang. */
+  function trickle(parts: number, sent: number, everyMs: number) {
+    const bytes = new TextEncoder().encode(PAGE);
+    const size = Math.ceil(bytes.length / parts);
+    return vi.fn(async (_url: string, init: RequestInit) => {
+      const body = new ReadableStream<Uint8Array>({
+        async start(controller) {
+          init.signal!.addEventListener("abort", () => controller.error(init.signal!.reason));
+          for (let i = 0; i < sent; i++) {
+            await new Promise((resolve) => setTimeout(resolve, everyMs));
+            controller.enqueue(bytes.slice(i * size, (i + 1) * size));
+          }
+          if (sent === parts) controller.close();
+        },
+      });
+      return new Response(body, { status: 200 });
+    });
+  }
+
+  function load() {
+    const shown: number[] = [];
+    const queue = createReadQueue(
+      async (signal, _isCurrent, onProgress) => {
+        const page = await fetchDashboardRecentRequests("t", "s", 25, null, signal, onProgress);
+        shown.push((page as unknown[]).length);
+      },
+      { random: () => 0.5 }
+    );
+    queue.request();
+    return { shown, queue };
+  }
+
+  it("shows a first load that takes ten minutes", async () => {
+    const fetched = trickle(60, 60, 10_000);
+    vi.stubGlobal("fetch", fetched);
+    const { shown, queue } = load();
+    await vi.advanceTimersByTimeAsync(599_000);
+    expect(shown).toEqual([]);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(shown).toEqual([1]);
+    expect(fetched).toHaveBeenCalledTimes(1);
+    queue.stop();
+  });
+
+  it("asks again when an answer stops half way", async () => {
+    vi.stubGlobal("fetch", trickle(10, 5, 1_000));
+    const { shown, queue } = load();
+    await vi.advanceTimersByTimeAsync(10_000);
+    const whole = trickle(10, 10, 10);
+    vi.stubGlobal("fetch", whole);
+    // Its last part came after 5 s: given up at 20 s, asked again at 25 s.
+    await vi.advanceTimersByTimeAsync(14_000);
+    expect(whole).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(shown).toEqual([1]);
+    queue.stop();
+  });
+
+  it("keeps out of the browser's cache, where a second read would wait for a hung one", async () => {
+    const fetched = trickle(1, 1, 0);
+    vi.stubGlobal("fetch", fetched);
+    const { queue } = load();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fetched.mock.calls[0][1].cache).toBe("no-store");
+    queue.stop();
+  });
+
+  it("fails on an answer that ends too soon", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(PAGE.slice(0, 50), { status: 200 }))
+    );
+    await expect(fetchDashboardRecentRequests("t", "s", 25, null)).rejects.toThrow("cut short");
   });
 });

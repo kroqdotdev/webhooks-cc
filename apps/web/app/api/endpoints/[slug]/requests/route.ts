@@ -1,11 +1,13 @@
 import { authenticateRequestRequireUser } from "@/lib/api-auth";
 import {
   clearRequestsForEndpointByUser,
+  listRequestChangesForEndpointByUser,
   listRequestsForEndpointByUser,
   parseExtractsParam,
   withEmailExtracts,
 } from "@/lib/supabase/requests";
 import { isRequestKind } from "@/lib/supabase/search";
+import { decodeHeld } from "@/lib/recent-requests";
 import { reportError } from "@/lib/observability";
 
 export async function GET(request: Request, { params }: { params: Promise<{ slug: string }> }) {
@@ -35,14 +37,36 @@ export async function GET(request: Request, { params }: { params: Promise<{ slug
     return Response.json({ error: "invalid_extracts" }, { status: 400 });
   }
 
+  // The dashboard's live refresh: it names the requests it holds and gets the
+  // rest of the newest page, with what changed on the held ones.
+  const have = url.searchParams.get("have");
+  const held = have === null ? null : decodeHeld(have);
+  if (have !== null && held === null) {
+    return Response.json({ error: "invalid_have" }, { status: 400 });
+  }
+
   try {
-    const data = await listRequestsForEndpointByUser({
+    const input = {
       userId: auth.userId,
       slug,
       limit: parsedLimit,
       since: parsedSince,
       kind: kind ?? undefined,
-    });
+    };
+    if (held) {
+      const changes = await listRequestChangesForEndpointByUser({ ...input, held });
+      if (!changes) {
+        return Response.json(
+          { error: "not_found", message: "Endpoint not found" },
+          { status: 404 }
+        );
+      }
+      return Response.json(
+        extracts ? { ...changes, requests: await withEmailExtracts(changes.requests) } : changes
+      );
+    }
+
+    const data = await listRequestsForEndpointByUser(input);
 
     if (!data) {
       return Response.json({ error: "not_found", message: "Endpoint not found" }, { status: 404 });

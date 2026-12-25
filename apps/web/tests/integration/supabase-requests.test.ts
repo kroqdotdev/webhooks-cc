@@ -1,10 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createClient } from "@supabase/supabase-js";
+import { heldIdKey } from "@/lib/recent-requests";
 import { createEndpointForUser } from "@/lib/supabase/endpoints";
 import {
   clearRequestsForEndpointByUser,
   getRequestByIdForUser,
   listPaginatedRequestsForEndpointByUser,
+  listRequestChangesForEndpointByUser,
   listRequestsForEndpointByUser,
 } from "@/lib/supabase/requests";
 
@@ -245,6 +247,104 @@ describe("Supabase Requests Integration", () => {
         cursor: forged,
       })
     ).rejects.toThrow("invalid_cursor");
+  });
+
+  it("answers with only what the caller does not hold, and what changed on the rest", async () => {
+    await clearRequestsForEndpointByUser({ userId: testUserId, slug: testEndpointSlug });
+    const now = Date.now();
+    const input = { userId: testUserId, slug: testEndpointSlug, limit: 3 };
+    const changes = async (ids: string[]) =>
+      (await listRequestChangesForEndpointByUser({ ...input, held: new Set(ids.map(heldIdKey)) }))!;
+    // Whatever is held, the page named is the one a full read gives.
+    const expectSamePage = async (named: { id: string }[]) =>
+      expect(named.map((head) => head.id)).toEqual(
+        (await listRequestsForEndpointByUser(input))!.map((record) => record.id)
+      );
+
+    const signed = await insertRequest("/signed", now - 5_000);
+    const live = await insertRequest("/live", now - 4_000);
+    const nothingHeld = await changes([]);
+    expect(nothingHeld.requests).toHaveLength(2);
+    expect(nothingHeld.recent).toEqual([
+      { id: live, receivedAt: now - 4_000 },
+      { id: signed, receivedAt: now - 5_000 },
+    ]);
+    expect((await changes([live, signed])).requests).toEqual([]);
+
+    // Written after the insert: a signature result, and a live capture's answer.
+    await admin
+      .from("requests")
+      .update({ signature_verified: true, signing_provider: "stripe" })
+      .eq("id", signed);
+    const { error: liveError } = await admin.rpc("record_live_response", {
+      p_request_id: live,
+      p_status: 201,
+      p_headers: {},
+      p_body: "made",
+      p_body_truncated: false,
+      p_ms: 5,
+    });
+    expect(liveError).toBeNull();
+    const updated = await changes([live, signed]);
+    expect(updated.requests).toEqual([]);
+    expect(updated.recent).toEqual([
+      { id: live, receivedAt: now - 4_000, responseStatus: 201, liveOutcome: "answered" },
+      {
+        id: signed,
+        receivedAt: now - 5_000,
+        signatureVerified: true,
+        signingProvider: "stripe",
+      },
+    ]);
+
+    // One that committed late, between two that are held, comes in full.
+    const late = await insertRequest("/late", now - 4_500);
+    const withLate = await changes([live, signed]);
+    expect(withLate.requests.map((record) => record.path)).toEqual(["/late"]);
+    expect(withLate.requests[0].body).toBe('{"ok":true}');
+    await expectSamePage(withLate.recent);
+
+    // More than a page arrived: the page moves on, and the deleted are gone.
+    await insertRequest("/newer", now - 1_000);
+    await insertRequest("/newest", now - 500);
+    await admin.from("requests").delete().eq("id", live);
+    const moved = await changes([live, late, signed]);
+    expect(moved.requests.map((record) => record.path).sort()).toEqual(["/newer", "/newest"]);
+    expect(moved.recent.map((head) => head.id)).not.toContain(live);
+    await expectSamePage(moved.recent);
+
+    await clearRequestsForEndpointByUser({ userId: testUserId, slug: testEndpointSlug });
+    expect(await changes([late, signed])).toEqual({ recent: [], requests: [] });
+  });
+
+  it("gives an email's parse result to a caller that holds the email", async () => {
+    await clearRequestsForEndpointByUser({ userId: testUserId, slug: testEndpointSlug });
+    const id = await insertRequest("/", Date.now() - 1_000);
+    await admin.from("requests").update({ kind: "email", email: {} }).eq("id", id);
+    // Claimed until later, so a parse worker running on this database leaves it alone.
+    const { error } = await admin.from("request_parses").insert({
+      request_id: id,
+      endpoint_id: testEndpointId,
+      status: "pending",
+      locked_until: new Date(Date.now() + 60_000).toISOString(),
+    });
+    expect(error).toBeNull();
+    const input = { userId: testUserId, slug: testEndpointSlug, held: new Set([heldIdKey(id)]) };
+    const pending = await listRequestChangesForEndpointByUser(input);
+    expect(pending?.recent[0].parsed).toBeNull();
+
+    await admin
+      .from("request_parses")
+      .update({
+        status: "done",
+        summary: { status: "matched", layout: { id: "l1", name: "Orders" }, fields: {}, pages: 0 },
+      })
+      .eq("request_id", id);
+    const done = await listRequestChangesForEndpointByUser(input);
+    expect(done?.requests).toEqual([]);
+    expect(done?.recent[0].parsed?.layout?.name).toBe("Orders");
+    const [full] = (await listRequestsForEndpointByUser(input))!;
+    expect(done?.recent[0].parsed).toEqual(full.parsed);
   });
 
   it("clears endpoint requests and reports the delete count", async () => {

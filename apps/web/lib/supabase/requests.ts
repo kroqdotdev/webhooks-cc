@@ -14,6 +14,12 @@ import { emailFieldValues, storedEmailFields } from "@/lib/email-fields";
 import type { RequestKind } from "@/lib/supabase/search";
 import { retentionDays } from "@/lib/entitlements";
 import { redactSignatureError } from "@/lib/signature-error";
+import {
+  heldIdKey,
+  MAX_CHANGES_LIMIT,
+  type RequestChanges,
+  type RequestHead,
+} from "@/lib/recent-requests";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_LIST_LIMIT = 1000;
@@ -722,28 +728,44 @@ export async function getRequestByIdForUser(
   return { ...normalizeRequest(row), endpointSlug: endpointData.data.slug };
 }
 
-export async function listRequestsForEndpointByUser(input: {
+const LIST_REQUEST_COLUMNS =
+  "id, endpoint_id, method, path, headers, body, body_raw, query_params, content_type, ip, size, received_at, team_id, signature_verified, signature_error, signing_provider, response_status, response_rule, live_response, kind, email, request_parses(status, summary)";
+
+/** What a head is made of: nothing a capture stores out of line, so a page of them is cheap to read. */
+const HEAD_COLUMNS =
+  "id, received_at, kind, signature_verified, signature_error, signing_provider, response_status, response_rule, live_outcome:live_response->>outcome, request_parses(status, summary)";
+
+type HeadRow = Pick<
+  SelectedRequestRowWithQuery,
+  | "id"
+  | "received_at"
+  | "kind"
+  | "signature_verified"
+  | "signature_error"
+  | "signing_provider"
+  | "response_status"
+  | "response_rule"
+  | "request_parses"
+> & { live_outcome: string | null };
+
+interface ListRequestsInput {
   userId: string;
   slug: string;
   limit?: number;
   since?: number;
   /** Only HTTP requests or only emails. */
   kind?: RequestKind;
-}): Promise<RequestRecord[] | null> {
-  const admin = createAdminClient();
-  const endpoint = await getAccessibleEndpoint(input.userId, input.slug);
-  if (!endpoint) {
-    return null;
-  }
+}
 
-  const retention = await getUserRetention(endpoint.ownerId);
-
-  const query = admin
-    .from("requests")
-    .select(
-      "id, endpoint_id, method, path, headers, body, body_raw, query_params, content_type, ip, size, received_at, team_id, signature_verified, signature_error, signing_provider, response_status, response_rule, live_response, kind, email, request_parses(status, summary)"
-    )
-    .eq("endpoint_id", endpoint.id);
+/** The newest page of an endpoint's retained requests, with `columns` of each. */
+async function newestRequests<Row>(
+  endpoint: { id: string; retentionDays: number | null },
+  retention: Retention,
+  input: ListRequestsInput,
+  columns: string,
+  limit: number
+): Promise<Row[]> {
+  const query = createAdminClient().from("requests").select(columns).eq("endpoint_id", endpoint.id);
 
   if (retention.exemptTeamBilled) {
     query.or(retentionOrFilter(retention.cutoff));
@@ -762,14 +784,89 @@ export async function listRequestsForEndpointByUser(input: {
 
   const { data, error } = await query
     .order("received_at", { ascending: false })
-    .limit(clampLimit(input.limit, 50))
-    .returns<SelectedRequestRow[]>();
+    .limit(limit)
+    .returns<Row[]>();
 
   if (error) {
     throw error;
   }
 
-  return (data ?? []).map(normalizeRequest);
+  return data ?? [];
+}
+
+export async function listRequestsForEndpointByUser(
+  input: ListRequestsInput
+): Promise<RequestRecord[] | null> {
+  const endpoint = await getAccessibleEndpoint(input.userId, input.slug);
+  if (!endpoint) {
+    return null;
+  }
+
+  const rows = await newestRequests<SelectedRequestRow>(
+    endpoint,
+    await getUserRetention(endpoint.ownerId),
+    input,
+    LIST_REQUEST_COLUMNS,
+    clampLimit(input.limit, 50)
+  );
+  return rows.map(normalizeRequest);
+}
+
+function toRequestHead(row: HeadRow): RequestHead {
+  const signatureError = redactSignatureError(row.signature_error);
+  const live = row.live_outcome as LiveResponseRecord["outcome"] | null;
+  return {
+    id: row.id,
+    receivedAt: parseMillis(row.received_at),
+    ...(row.signature_verified != null ? { signatureVerified: row.signature_verified } : {}),
+    ...(signatureError != null ? { signatureError } : {}),
+    ...(row.signing_provider != null ? { signingProvider: row.signing_provider } : {}),
+    ...(row.response_status != null ? { responseStatus: row.response_status } : {}),
+    ...(row.response_rule != null ? { responseRule: row.response_rule } : {}),
+    ...(live !== null ? { liveOutcome: LIVE_OUTCOMES.has(live) ? live : "answered" } : {}),
+    ...(row.kind === "email" && row.request_parses ? { parsed: parsedOf(row.request_parses) } : {}),
+  };
+}
+
+/**
+ * The same page as listRequestsForEndpointByUser() for a caller that holds
+ * some of it: every request on it by name, and in full only those whose id
+ * endings `held` lacks (lib/recent-requests.ts). The dashboard reads this for
+ * every live signal, so the bodies it already has are neither read from
+ * Postgres nor sent again.
+ */
+export async function listRequestChangesForEndpointByUser(
+  input: ListRequestsInput & { held: Set<string> }
+): Promise<RequestChanges<RequestRecord> | null> {
+  const endpoint = await getAccessibleEndpoint(input.userId, input.slug);
+  if (!endpoint) return null;
+
+  const heads = await newestRequests<HeadRow>(
+    endpoint,
+    await getUserRetention(endpoint.ownerId),
+    input,
+    HEAD_COLUMNS,
+    Math.min(clampLimit(input.limit, 50), MAX_CHANGES_LIMIT)
+  );
+
+  const missing = heads.filter((row) => !input.held.has(heldIdKey(row.id))).map((row) => row.id);
+  if (missing.length === 0) return { recent: heads.map(toRequestHead), requests: [] };
+
+  const { data, error } = await createAdminClient()
+    .from("requests")
+    .select(LIST_REQUEST_COLUMNS)
+    .eq("endpoint_id", endpoint.id)
+    .in("id", missing)
+    .returns<SelectedRequestRow[]>();
+  if (error) throw error;
+
+  // One deleted between the two reads is gone from the page too.
+  const read = new Set((data ?? []).map((row) => row.id));
+  const gone = new Set(missing.filter((id) => !read.has(id)));
+  return {
+    recent: heads.filter((row) => !gone.has(row.id)).map(toRequestHead),
+    requests: (data ?? []).map(normalizeRequest),
+  };
 }
 
 export async function listNewRequestsForEndpointByUser(input: {
