@@ -973,6 +973,7 @@ export default async function Home() {
                 <li>
                   <Link
                     href="/changelog"
+                    prefetch={false}
                     className="inline-block py-1.5 text-muted-foreground hover:text-foreground"
                   >
                     Changelog

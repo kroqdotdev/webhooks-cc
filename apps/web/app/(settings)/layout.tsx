@@ -5,6 +5,7 @@ import Link from "next/link";
 import { SiteHeader } from "@/components/nav/site-header";
 import { SiteProvider } from "@/components/providers/site-provider";
 import type { Metadata } from "next";
+import { APP_VERSION } from "@/lib/changelog";
 import { SITES } from "@/lib/site";
 import { currentSite } from "@/lib/site-server";
 import { tunnelConfig } from "@/lib/tunnels/config";
@@ -38,7 +39,7 @@ export default async function SettingsLayout({ children }: { children: React.Rea
             </Button>
           </SiteHeader>
           <SettingsDataProvider>
-            <SettingsShell sharing={tunnelConfig() !== null}>
+            <SettingsShell version={APP_VERSION} sharing={tunnelConfig() !== null}>
               <ErrorBoundary>{children}</ErrorBoundary>
             </SettingsShell>
           </SettingsDataProvider>
