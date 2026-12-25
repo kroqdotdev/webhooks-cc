@@ -10,8 +10,8 @@ import type { Request } from "@/types/request";
 /**
  * The dashboard's first two reads, its list of endpoints and the newest
  * requests of the one it opens, asked for before the page is ready to ask:
- * as soon as its code runs (startEarlyReads), so they are under way while
- * React starts and the page finds out who is signed in.
+ * instrumentation-client.ts calls startEarlyReads before React starts, so
+ * they are under way while the page finds out who is signed in.
  *
  * Which endpoint the page will open is only known once the list is there, so
  * the requests read are those of the endpoint the address names, or the one
@@ -161,7 +161,6 @@ const readFirstPage =
  */
 export async function startEarlyReads(): Promise<void> {
   try {
-    if (window.location.pathname !== "/dashboard") return;
     if (localStorage.getItem("demo_endpoint")) return;
     const { auth } = createClient();
     const { session } = (await auth.getSession()).data;

@@ -40,9 +40,8 @@ const never = new AbortController().signal;
 const ignore = () => {};
 const flush = () => vi.advanceTimersByTimeAsync(0);
 
-/** What a visit to `address` finds: who is signed in, and what this browser remembers. */
-function visit({ pathname = "/dashboard", search = "" } = {}) {
-  vi.stubGlobal("window", { location: { pathname, search } });
+function visit(search: string) {
+  vi.stubGlobal("window", { location: { search } });
 }
 function signedIn(token: string | null, user = "ada", level = ["aal1", "aal1"]) {
   auth.getSession.mockResolvedValue({
@@ -62,7 +61,7 @@ beforeEach(async () => {
     setItem: (key: string, value: string) => void kept.set(key, value),
     removeItem: (key: string) => void kept.delete(key),
   });
-  visit();
+  visit("");
   signedIn("token");
   vi.stubGlobal(
     "fetch",
@@ -103,7 +102,7 @@ describe("what a page load asks for early", () => {
 
   it("the address's endpoint before the remembered one", async () => {
     early.rememberEndpoint("ada", "one");
-    visit({ search: "?endpoint=two&request=x" });
+    visit("?endpoint=two&request=x");
     await early.startEarlyReads();
     expect(urls()).toEqual([LIST, "/api/endpoints/two/requests?limit=50"]);
   });
@@ -124,13 +123,6 @@ describe("what a page load asks for early", () => {
       early.startEarlyRequests("token", "ada");
     }
     expect(asked).toEqual([]);
-  });
-
-  it("nothing on another page, and leaves the session alone there", async () => {
-    visit({ pathname: "/" });
-    await early.startEarlyReads();
-    expect(asked).toEqual([]);
-    expect(createClient).not.toHaveBeenCalled();
   });
 
   it.each([

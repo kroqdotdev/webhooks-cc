@@ -499,3 +499,17 @@ test("with site data blocked the page reads what it always did", async ({ page }
   expect(reads).toEqual([{ slug, full: true }]);
   expect(lists).toHaveLength(await listsPerVisit(page));
 });
+
+test("no other page asks for anything of the dashboard's", async ({ page }) => {
+  const user = await newUser();
+  await capture(await makeEndpoint(user, "elsewhere"), "/elsewhere");
+  await visitOnce(page, user, "/elsewhere");
+  const reads = watchReads(page);
+  const lists = watchLists(page);
+  for (const path of ["/docs", "/account"]) {
+    await page.goto(path);
+    await page.waitForTimeout(1500);
+  }
+  expect(reads).toEqual([]);
+  expect(lists).toEqual([]);
+});
