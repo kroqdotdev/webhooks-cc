@@ -1270,6 +1270,18 @@ def test_waits_poll_when_long_polling_is_turned_off(
     assert all("wait" not in call and "cursor" not in call for call in calls)
 
 
+def test_the_long_poll_option_wins_over_the_variable(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("WHK_LONG_POLL", "0")
+    calls: list[dict[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(dict(request.url.params))
+        return httpx.Response(200, json=[captured("r1")])
+
+    make_client(handler, long_poll=True).requests.wait_for("acme")
+    assert "wait" in calls[0]
+
+
 def test_a_replaced_list_may_answer_with_stand_ins(monkeypatch: pytest.MonkeyPatch) -> None:
     client = make_client(lambda request: httpx.Response(500))
     stand_in = SimpleNamespace(id="r1", received_at=1, path="/x")
@@ -2720,6 +2732,35 @@ def test_a_slow_token_refresh_inside_a_search_ends_at_its_deadline(
     with pytest.raises(errors.TimeoutError) as caught:
         own.requests.search(q="x")
     assert caught.value.timeout_ms == 500
+
+
+def test_a_held_call_gets_the_room_its_answer_needs_and_a_repeated_one_ends_with_the_wait() -> None:
+    reads: list[float] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/oauth2/token":
+            return httpx.Response(200, json={"access_token": "whcc_a", "expires_in": 3600})
+        reads.append(request.extensions["timeout"]["read"])
+        if len(reads) == 1:
+            return httpx.Response(401, json={"error": "Invalid token"})
+        if len(reads) == 2:
+            raise httpx.ReadTimeout("stalled", request=request)
+        return httpx.Response(200, json=[captured("r1")])
+
+    client = WebhooksCC._for_agent(
+        assertion="assertion",
+        token=None,
+        binding=None,
+        base_url="https://api.test",
+        timeout="30s",
+        http_client=httpx.Client(transport=httpx.MockTransport(handler)),
+    )
+    assert client.requests.wait_for("acme", timeout="3s", poll_interval=10).id == "r1"
+    # Held for 3 s and 10 s of room, not the client's 30 s; then what the wait has left;
+    # then a plain list.
+    assert 12 < reads[0] <= 13
+    assert reads[1] <= 3
+    assert reads[2] == 30
 
 
 def test_request_carries_endpoint_slug_when_read_by_id() -> None:

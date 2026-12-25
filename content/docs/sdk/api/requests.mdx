@@ -115,6 +115,8 @@ waitFor(endpointSlug: string, options?: WaitForOptions): Promise<Request>
 
 The five-minute lookback means a request that arrived just before the call is still found. Pass `since: Date.now()` to wait only for new requests.
 
+When more than one request is waiting, `waitFor` returns the oldest one that matches. Earlier SDK versions looked only at the newest 100, so on an endpoint with more than 100 waiting requests it can now return an older one. A wait that polls still looks at the newest 100 only.
+
 </ApiMethod>
 
 <ApiMethod method="GET" path="/endpoints/:slug/requests" title="client.requests.waitForAll">

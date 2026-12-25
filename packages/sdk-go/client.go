@@ -325,9 +325,16 @@ func (c *Client) call(ctx context.Context, method, path string, query url.Values
 		}
 	}
 	refreshed := false
+	attempts, repeats := c.retry.MaxAttempts, ctx
+	if wait, ok := ctx.Value(waitCallKey{}).(waitCall); ok {
+		repeats = withCallDeadline(ctx, wait.until)
+		if wait.once > 0 {
+			attempts = 1
+		}
+	}
 	for attempt := 1; ; attempt++ {
 		backoff := backoffDelay(c.retry.Backoff, attempt)
-		more := attempt < c.retry.MaxAttempts
+		more := attempt < attempts
 		// An agent token that cannot be had is never retried as a network error.
 		bearer, err := c.bearerByDeadline(ctx)
 		if err != nil {
@@ -338,10 +345,11 @@ func (c *Client) call(ctx context.Context, method, path string, query url.Values
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
-			if more && repeatable && mayRetryAfter(ctx, backoff) {
+			if more && repeatable && mayRetryAfter(repeats, backoff) {
 				if err := sleep(ctx, backoff); err != nil {
 					return nil, err
 				}
+				ctx = repeats
 				continue
 			}
 			return nil, err
@@ -351,6 +359,7 @@ func (c *Client) call(ctx context.Context, method, path string, query url.Values
 			refreshed = true
 			c.tokens.reject(bearer)
 			attempt--
+			ctx = repeats
 			continue
 		}
 		if response.status >= 300 {
@@ -361,10 +370,11 @@ func (c *Client) call(ctx context.Context, method, path string, query url.Values
 				if apiErr.RetryAfter > 0 {
 					wait = apiErr.RetryAfter
 				}
-				if mayRetryAfter(ctx, wait) {
+				if mayRetryAfter(repeats, wait) {
 					if err := sleep(ctx, wait); err != nil {
 						return nil, err
 					}
+					ctx = repeats
 					continue
 				}
 			}
@@ -395,6 +405,18 @@ func withCallDeadline(ctx context.Context, deadline time.Time) context.Context {
 	return context.WithValue(ctx, callDeadlineKey{}, deadline)
 }
 
+// waitCallKey carries what a wait asks of its API calls (see waitCall).
+type waitCallKey struct{}
+
+// waitCall is for the calls of a wait that ends at until: whatever follows the
+// first try, a retry or the repeat with a renewed token, ends by then (see
+// withCallDeadline). When once is set, for a held call, there is a single try
+// of that long, whatever the client's retry options say.
+type waitCall struct {
+	until time.Time
+	once  time.Duration
+}
+
 // attemptTimeoutKey carries a longer timeout for each try of the API calls
 // on a context (see withAttemptTimeout).
 type attemptTimeoutKey struct{}
@@ -423,6 +445,9 @@ func (c *Client) apiOnce(ctx context.Context, method, endpoint string, payload [
 	timeout := c.timeout
 	if longer, ok := ctx.Value(attemptTimeoutKey{}).(time.Duration); ok {
 		timeout = max(timeout, longer)
+	}
+	if wait, ok := ctx.Value(waitCallKey{}).(waitCall); ok && wait.once > 0 {
+		timeout = wait.once
 	}
 	if deadline, ok := ctx.Value(callDeadlineKey{}).(time.Time); ok {
 		timeout = min(timeout, max(time.Until(deadline), time.Millisecond))

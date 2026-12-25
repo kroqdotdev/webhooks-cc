@@ -667,6 +667,52 @@ func TestASlowTokenRefreshInsideASearchEndsAtItsDeadline(t *testing.T) {
 	}
 }
 
+// A held call that is never answered gets the room its answer would have had,
+// not the client's whole timeout, and one repeated with a renewed token ends
+// with the wait it is for.
+func TestAHeldCallThatStallsDoesNotHoldUpTheWait(t *testing.T) {
+	var lists atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/api/oauth2/token":
+			fmt.Fprint(w, `{"access_token":"whcc_a","expires_in":3600}`)
+		case lists.Add(1) == 1 && r.Header.Get("Authorization") == "Bearer whcc_a":
+			w.WriteHeader(http.StatusUnauthorized)
+			fmt.Fprint(w, `{"error":"Invalid token"}`)
+		default:
+			<-r.Context().Done()
+		}
+	}))
+	defer server.Close()
+	for _, tc := range []struct {
+		name          string
+		agent         bool
+		clientTimeout time.Duration
+		calls         int32
+		most          time.Duration
+	}{
+		// Held for 100 ms, and then 500 ms of room.
+		{"stalls", false, time.Second, 1, 850 * time.Millisecond},
+		{"repeated with a renewed token", true, 4 * time.Second, 2, 850 * time.Millisecond},
+	} {
+		lists.Store(0)
+		client, err := New(WithAPIKey("whcc_test"), WithBaseURL(server.URL), WithTimeout(tc.clientTimeout),
+			WithAgentFile(filepath.Join(t.TempDir(), "agent.json")))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tc.agent {
+			client.tokens = client.newTokenSource(agentfile.Claimed, agentfile.Slot{RegistrationID: "reg_1", IdentityAssertion: "assertion"})
+		}
+		started := time.Now()
+		_, err = client.Requests.WaitFor(context.Background(), "acme", WaitOptions{Timeout: 100 * time.Millisecond})
+		if took := time.Since(started); !errors.Is(err, ErrTimeout) || took > tc.most || lists.Load() != tc.calls {
+			t.Errorf("%s: %v after %s and %d calls", tc.name, err, took, lists.Load())
+		}
+	}
+}
+
 func TestNotFoundHintNamesTheResourceList(t *testing.T) {
 	for path, want := range map[string]string{
 		"/endpoints/acme":                 "Endpoints.List",

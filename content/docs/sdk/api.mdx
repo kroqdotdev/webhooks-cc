@@ -42,7 +42,7 @@ const client = new WebhooksCC({
 });
 ```
 
-Retries are off by default (`maxAttempts: 1`). With `retry`, GET, PUT and DELETE calls are repeated after a network error, a timeout or a status in `retryOn` (429, 500, 502, 503 and 504 by default), and any call after a 429, which the API sends before doing anything. A POST or PATCH that failed any other way is not repeated: it may have gone through, and a second `endpoints.create()` would leave an extra endpoint. Nor is `requests.clear()` without `before`, whose repeat would also delete what arrived in between.
+Retries are off by default (`maxAttempts: 1`). With `retry`, GET, PUT and DELETE calls are repeated after a network error, a timeout or a status in `retryOn` (429, 500, 502, 503 and 504 by default), and any call after a 429, which the API sends before doing anything. A POST or PATCH that failed any other way is not repeated: it may have gone through, and a second `endpoints.create()` would leave an extra endpoint. Nor is `requests.clear()` without `before`, whose repeat would also delete what arrived in between. A call the server holds open is never retried, and the wait goes on by polling instead. Retries of the wait's other calls stop when the wait's timeout is reached.
 
 ## Endpoints
 

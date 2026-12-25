@@ -798,6 +798,19 @@ func TestLongPollingCanBeTurnedOff(t *testing.T) {
 	}
 }
 
+func TestTheLongPollOptionWinsOverTheVariable(t *testing.T) {
+	t.Setenv("WHK_LONG_POLL", "0")
+	api := newFakeAPI(t)
+	held := false
+	api.handle("GET /api/endpoints/{slug}/requests", func(w http.ResponseWriter, r *http.Request) {
+		held = r.URL.Query().Has("wait")
+		writeJSON(w, 200, []any{requestJSON("r1", time.Now().UnixMilli(), nil)})
+	})
+	if _, err := api.client(webhookscc.WithLongPoll(true)).Requests.WaitFor(context.Background(), "acme-test", webhookscc.WaitOptions{}); err != nil || !held {
+		t.Errorf("held = %t, err = %v", held, err)
+	}
+}
+
 func TestSendToNeverFollowsRedirects(t *testing.T) {
 	var reachedOther atomic.Bool
 	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { reachedOther.Store(true) }))

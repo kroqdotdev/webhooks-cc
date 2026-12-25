@@ -480,7 +480,7 @@ API errors are a `*webhookscc.Error` with a `StatusCode` and a `Message`, the AP
 | `webhookscc.ErrMissingAPIKey` | `New` found no API key and no connected agent                   |
 | `webhookscc.ErrNotConnected`  | `Connected` found no connected agent                            |
 
-Network failures return the `net/http` error. Retries are off unless you pass `webhookscc.WithRetry(webhookscc.RetryOptions{MaxAttempts: 3})`. They repeat GET, PUT and DELETE calls after a network error, a timeout or a status in `RetryOn` (429, 500, 502, 503 and 504 by default), and any call after a 429; a POST or PATCH that failed any other way may have gone through, so it is not repeated, and neither is `Requests.Clear` without `Before`.
+Network failures return the `net/http` error. Retries are off unless you pass `webhookscc.WithRetry(webhookscc.RetryOptions{MaxAttempts: 3})`. They repeat GET, PUT and DELETE calls after a network error, a timeout or a status in `RetryOn` (429, 500, 502, 503 and 504 by default), and any call after a 429; a POST or PATCH that failed any other way may have gone through, so it is not repeated, and neither is `Requests.Clear` without `Before`. A call the server holds open is never retried, and the wait goes on by polling instead. Retries of the wait's other calls stop when the wait's timeout is reached.
 
 ## Configuration
 
@@ -494,5 +494,7 @@ Network failures return the `net/http` error. Retries are off unless you pass `w
 | `WithHTTPClient` |                      | a new `http.Client`                      |
 | `WithAgentFile`  | `WHK_AGENT_FILE`     | `whk/agent.json` in the config directory |
 | `WithClientName` |                      | `webhooks-cc-go`                         |
+
+A held wait keeps one connection busy, so a client passed to `WithHTTPClient` that allows only one connection per host blocks the client's other calls and other waits for up to 20 seconds at a time. Allow one connection more than the waits you run at the same time, or use `WithLongPoll(false)` (the default client needs neither).
 
 The source is in [`packages/sdk-go`](https://github.com/kroqdotdev/webhooks-cc/tree/main/packages/sdk-go), MIT licensed, and the API reference is on [pkg.go.dev](https://pkg.go.dev/webhooks.cc/go).

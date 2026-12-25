@@ -17,6 +17,8 @@ function createClient(opts?: {
     retryOn?: number[];
   };
   longPoll?: boolean;
+  apiKey?: undefined;
+  getAccessToken?: () => Promise<string>;
 }) {
   return new WebhooksCC({
     apiKey: API_KEY,
@@ -2729,6 +2731,47 @@ describe("WebhooksCC", () => {
           null,
         ]);
         expect(calls[2].at - calls[1].at).toBeGreaterThanOrEqual(25);
+      });
+
+      it("gives a stalled call the room its answer needs, and one repeated with a new token what the wait has left", async () => {
+        for (const [renews, timeout, expectedCalls] of [
+          [false, 1_000, 1],
+          [true, 4_000, 2],
+        ] as const) {
+          let calls = 0;
+          globalThis.fetch = vi.fn((_url: string, init: { signal: AbortSignal }) => {
+            if (++calls === 1 && renews) {
+              return Promise.resolve(new Response('{"error":"Invalid token"}', { status: 401 }));
+            }
+            return new Promise((_resolve, reject) => {
+              init.signal.addEventListener("abort", () =>
+                reject(Object.assign(new Error("aborted"), { name: "AbortError" }))
+              );
+            });
+          }) as never;
+          const client = createClient({
+            timeout,
+            ...(renews ? { apiKey: undefined, getAccessToken: async () => "whcc_a" } : {}),
+          });
+          const started = Date.now();
+          await expect(client.requests.waitFor("abc123", { timeout: 100 })).rejects.toBeInstanceOf(
+            TimeoutError
+          );
+          // Held for 100 ms, and then 500 ms of room.
+          expect(Date.now() - started).toBeLessThan(850);
+          expect(calls).toBe(expectedCalls);
+        }
+      });
+
+      it("holds with longPoll: true, whatever the variable says", async () => {
+        vi.stubEnv("WHK_LONG_POLL", "0");
+        try {
+          const calls = serveHeld([{ body: [captured("r1")] }]);
+          await createClient({ longPoll: true }).requests.waitFor("abc123");
+          expect(calls[0].query.has("wait")).toBe(true);
+        } finally {
+          vi.unstubAllEnvs();
+        }
       });
 
       it("waits for emails the same way", async () => {

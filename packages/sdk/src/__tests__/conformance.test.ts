@@ -3162,16 +3162,24 @@ describe("conformance vectors", () => {
     }
     await Promise.all(
       SCENARIOS.map(async (scenario) => {
-        const { outcome, calls, tookMs } = await runScenario(scenario);
-        const { maxCalls = Infinity, maxMs = Infinity, ...expected } = scenario.expected;
+        const { outcome, calls, lists, held, tookMs } = await runScenario(scenario);
+        const {
+          maxCalls = Infinity,
+          maxLists = Infinity,
+          maxHeld = Infinity,
+          maxMs = Infinity,
+          ...expected
+        } = scenario.expected;
         expect.soft(outcome, scenario.name).toEqual(expected);
         expect.soft(calls, `${scenario.name}: calls`).toBeLessThanOrEqual(maxCalls);
+        expect.soft(lists, `${scenario.name}: lists`).toBeLessThanOrEqual(maxLists);
+        expect.soft(held, `${scenario.name}: held`).toBeLessThanOrEqual(maxHeld);
         expect.soft(tookMs, `${scenario.name}: ms`).toBeLessThanOrEqual(maxMs);
       })
     );
     await expect(
       file(
-        "How a wait (waitFor and its kin) asks a server that can hold a call open until something arrives. op hold: a client whose calls time out after clientTimeoutMs asks the server to hold a call for at most expected.holdMs (the wait query parameter, in seconds), and for no longer than the wait has left. op pace: after a call answered with cursor (the X-Wait-Cursor header, null when absent), given requests of which fresh were new to the wait, tookMs after it was sent asking for holdMs, expected.restMs is how long the wait, whose poll interval is pollMs, sleeps before the next call with the cursor (less when a relook is due sooner). The cursor is taken only when every request of the answer was looked at. Once a held call failed with anything but 401, 404 or 429, the rest of the wait polls, without wait or cursor: at once after another 4xx, else after a sleep. Requests are returned by receivedAt, whatever order they were given in. op relook: a wait with requests that did not match lists again, without wait or cursor, expected.inMs after a look at which the newest of them had been known for knownMs (null: no more), and gives its matcher those whose late fields changed (signature, response, live response, parse). " +
+        "How a wait (waitFor and its kin) asks a server that can hold a call open until something arrives. op hold: a client whose calls time out after clientTimeoutMs asks the server to hold a call for at most expected.holdMs (the wait query parameter, in seconds), and for no longer than the wait has left. op pace: after a call answered with cursor (the X-Wait-Cursor header, null when absent), given requests of which fresh were new to the wait, tookMs after it was sent asking for holdMs, expected.restMs is how long the wait, whose poll interval is pollMs, sleeps before the next call with the cursor (less when a relook is due sooner). The cursor is taken only when every request of the answer was looked at. Once a held call failed with anything but 401, 404 or 429, the rest of the wait polls, without wait or cursor: at once after another 4xx, else after a sleep; after a 429 only the next call is without them. A held call is never retried, whatever the client's retry option says, and what follows the first attempt of any other call of a wait (a retry, the repeat with a renewed token) ends with the wait. Requests are returned by receivedAt, whatever order they were given in. op relook: a wait with requests that did not match lists again, without wait or cursor, expected.inMs after a look at which the newest of them had been known for knownMs (null: no more), and gives its matcher those whose late fields changed (signature, response, live response, parse). " +
           SERVER_DESCRIPTION,
         [
           ...holds.map(([name, clientTimeoutMs, holdMs]) => ({

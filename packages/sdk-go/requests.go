@@ -66,8 +66,8 @@ func (s *RequestsService) List(ctx context.Context, slug string, opts ListOption
 	return s.list(ctx, slug, opts, nil)
 }
 
-// list is List, held by the server until something new arrives when a wait
-// gives it a hold.
+// list is List, or a call of a wait when it is given a hold: held by the
+// server until something new arrives when the hold says so.
 func (s *RequestsService) list(ctx context.Context, slug string, opts ListOptions, hold *waitHold) ([]Request, error) {
 	if err := validateSegment(slug, "endpoint slug"); err != nil {
 		return nil, err
@@ -85,12 +85,16 @@ func (s *RequestsService) list(ctx context.Context, slug string, opts ListOption
 	if opts.WithoutBodies {
 		query.Set("bodies", "false")
 	}
-	if !s.c.longPoll {
-		hold = nil
-	}
 	if hold != nil {
-		hold.sent = true
-		hold.length = min(hold.length, holdWithin(s.c.timeout))
+		wait := waitCall{until: hold.until}
+		hold.sent = hold.held && s.c.longPoll
+		if hold.sent {
+			hold.length = min(hold.length, holdWithin(s.c.timeout))
+			wait.once = hold.length + answerRoom(s.c.timeout)
+		}
+		ctx = context.WithValue(ctx, waitCallKey{}, wait)
+	}
+	if hold != nil && hold.sent {
 		query.Set("wait", strconv.FormatFloat(math.Ceil(float64(hold.length)/float64(time.Millisecond))/1000, 'f', 3, 64))
 		if hold.cursor != "" {
 			query.Set("cursor", hold.cursor)
@@ -104,7 +108,7 @@ func (s *RequestsService) list(ctx context.Context, slug string, opts ListOption
 	if err := response.decode(&requests); err != nil {
 		return nil, err
 	}
-	if hold != nil {
+	if hold != nil && hold.sent {
 		hold.next = response.header.Get("X-Wait-Cursor")
 	}
 	return requests, nil
@@ -288,10 +292,15 @@ func (s *RequestsService) WaitForAll(ctx context.Context, slug string, count int
 		waiting{noun: "request", slug: slug, filtered: opts.Match != nil})
 }
 
-// waitHold asks a list to be held by the server until something arrives.
+// waitHold is what a wait asks of a list.
 type waitHold struct {
-	// length is how long at most; list shortens it to what the client's
-	// timeout allows.
+	// until is when the wait is over: the client's retries of the call end by
+	// then.
+	until time.Time
+	// held asks the server to hold the call until something new arrives, for
+	// length at most; list shortens that to what the client's timeout allows.
+	// A held call is never retried: the time it was held for is gone.
+	held   bool
 	length time.Duration
 	// cursor, from an answer before, is what this wait was given.
 	cursor string
@@ -305,8 +314,12 @@ type waitHold struct {
 // a call: short enough to leave the answer room, so a held call never
 // outlasts it.
 func holdWithin(timeout time.Duration) time.Duration {
-	return min(maxHold, timeout-min(10*time.Second, timeout/2))
+	return min(maxHold, timeout-answerRoom(timeout))
 }
+
+// answerRoom is what a held call's answer gets of the client's timeout, once
+// the hold is over.
+func answerRoom(timeout time.Duration) time.Duration { return min(10*time.Second, timeout/2) }
 
 // longPollsByDefault is false with WHK_LONG_POLL=0, which makes every wait
 // poll, for a network that breaks held calls.
@@ -315,21 +328,36 @@ func longPollsByDefault() bool {
 	return setting != "0" && setting != "false"
 }
 
-// afterHeldFailure is what a wait does after a held call failed. Something
-// between here and the server may cut, time out or refuse a call for being
-// held, and still answer a plain list: from then on the wait polls (retry), at
-// once after a refusal, which a plain list tells from one of the API's own,
-// else after a rest. Not retry when holding had no part in it.
-func afterHeldFailure(err error) (retry, atOnce bool) {
+// heldFailure is what a wait does after a held call failed.
+type heldFailure int
+
+const (
+	holdingHadNoPart heldFailure = iota
+	pollAtOnce
+	pollAfterRest
+	pollOnce
+)
+
+// afterHeldFailure: something between here and the server may cut, time out or
+// refuse a call for being held, and still answer a plain list. From then on the
+// wait polls, at once after a refusal, which a plain list tells from one of the
+// API's own, else after a rest. After a rate limit only the next call is a
+// plain one, which the client's retry options can wait out.
+func afterHeldFailure(err error) heldFailure {
 	var apiErr *Error
 	if !errors.As(err, &apiErr) {
-		return true, false
+		return pollAfterRest
 	}
 	switch apiErr.StatusCode {
-	case http.StatusUnauthorized, http.StatusNotFound, http.StatusTooManyRequests:
-		return false, false
+	case http.StatusUnauthorized, http.StatusNotFound:
+		return holdingHadNoPart
+	case http.StatusTooManyRequests:
+		return pollOnce
 	}
-	return true, apiErr.StatusCode >= 400 && apiErr.StatusCode < 500
+	if apiErr.StatusCode >= 400 && apiErr.StatusCode < 500 {
+		return pollAtOnce
+	}
+	return pollAfterRest
 }
 
 // restBeforeNext is how long a wait sleeps before it asks again. Not at all
@@ -433,7 +461,6 @@ func (w waiting) timeoutMessage(timeout time.Duration, wanted, matched, seen int
 // right away, and pollInterval sets the pace.
 func collect(
 	ctx context.Context,
-	// Without a hold, a plain list.
 	fetch func(context.Context, time.Time, *waitHold) ([]Request, error),
 	count int,
 	timeout, pollInterval time.Duration,
@@ -455,6 +482,7 @@ func collect(
 	seen := map[string]string{}
 	cursor := ""
 	holds := true // once a held call failed, the rest of the wait polls
+	plainOnce := false
 	newestSeenAt := start
 	var relookAt time.Time
 	var lastErr error
@@ -475,19 +503,20 @@ func collect(
 				length = min(length, relookAt.Sub(askedAt))
 			}
 		}
-		var hold *waitHold
-		if !relooks && holds {
-			hold = &waitHold{length: length, cursor: cursor}
-		}
+		hold := &waitHold{until: start.Add(timeout), held: holds && !plainOnce && !relooks, length: length, cursor: cursor}
+		plainOnce = false
 		requests, err := fetch(ctx, lastChecked, hold)
 		took := time.Since(askedAt)
 		lastErr = err
-		if err != nil && ctx.Err() == nil && hold != nil && hold.sent {
-			if retry, atOnce := afterHeldFailure(err); retry {
+		if err != nil && ctx.Err() == nil && hold.sent {
+			switch afterHeldFailure(err) {
+			case pollAtOnce:
 				holds, cursor = false, ""
-				if atOnce {
-					continue
-				}
+				continue
+			case pollAfterRest:
+				holds, cursor = false, ""
+			case pollOnce:
+				plainOnce = true
 			}
 		}
 		switch {
@@ -546,7 +575,7 @@ func collect(
 		rest := poll
 		switch {
 		case err != nil:
-		case hold != nil:
+		case hold.sent:
 			cursor = hold.next
 			rest = restBeforeNext(cursor, len(requests), fresh, took, hold.length, poll)
 			if cursor != "" && !relookAt.IsZero() && len(seen) > len(collected) {

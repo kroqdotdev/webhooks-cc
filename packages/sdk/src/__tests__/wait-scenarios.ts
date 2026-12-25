@@ -28,6 +28,10 @@ export interface Outcome {
   /** The API's error with this status reaches the caller. */
   status?: number;
   maxCalls?: number;
+  /** Of those, the ones without a cursor, which list everything again. */
+  maxLists?: number;
+  /** Of those, the ones that ask to be held. */
+  maxHeld?: number;
   maxMs?: number;
 }
 
@@ -35,11 +39,18 @@ export interface Scenario {
   name: string;
   op: "wait";
   via: "waitForAll" | "emails" | "capture";
-  server: "holds" | "polls" | "strips" | "blank" | "repeats" | "refuses" | "denies";
+  server:
+    "holds" | "polls" | "strips" | "blank" | "repeats" | "refuses" | "denies" | "cuts" | "limits";
   /** What refuses and denies answer with. */
   status?: number;
+  /** How long cuts lets a call be held. */
+  cutMs?: number;
+  /** How many list calls limits refuses. */
+  refusals?: number;
   /** The client's timeout for one call, when not the default. */
   clientTimeoutMs?: number;
+  /** The client's retry option, when set. */
+  retry?: { maxAttempts: number; backoffMs: number };
   count: number;
   timeoutMs: number;
   pollMs: number;
@@ -52,6 +63,10 @@ export interface Scenario {
 
 const burst = (count: number): Capture[] =>
   Array.from({ length: count }, (_, i) => ({ id: `b${i + 1}`, atMs: 0 }));
+
+/** One every 50 ms. */
+const steady = (count: number): Capture[] =>
+  Array.from({ length: count }, (_, i) => ({ id: `s${i + 1}`, atMs: i * 50, path: "/yes" }));
 
 const ping: Capture = { id: "ping", atMs: 0, path: "/other", body: "not json" };
 const paid: Capture = { id: "paid", atMs: 0, body: '{"type":"paid"}' };
@@ -86,6 +101,16 @@ export const SCENARIOS: Scenario[] = (
       captures: [ping, paid],
       expected: { matcherError: true },
       expectedIn: { go: { ids: ["paid"] } },
+    },
+    {
+      name: "a matcher that fails leaves the rest of its answer to be given again",
+      via: "waitForAll",
+      server: "holds",
+      match: { jsonType: "paid" },
+      // Too many for a plain list to reach back to the one that matches.
+      captures: [ping, paid, ...burst(150)],
+      expected: { ids: ["paid"] },
+      expectedIn: { python: { matcherError: true }, go: { ids: ["paid"] } },
     },
     {
       name: "a signature verdict that comes late",
@@ -158,6 +183,26 @@ export const SCENARIOS: Scenario[] = (
         { id: "r2", atMs: 300 },
       ],
       expected: { ids: ["r1", "r2"], maxMs: 900, maxCalls: 4 },
+    },
+    {
+      name: "a capture helper lists everything once while requests that match keep arriving",
+      via: "capture",
+      server: "holds",
+      count: 20,
+      pollMs: 200,
+      match: { path: "/yes" },
+      captures: steady(20),
+      expected: { ids: steady(20).map((capture) => capture.id), maxLists: 1 },
+    },
+    {
+      name: "a capture helper lists everything once a poll interval while one does not match",
+      via: "capture",
+      server: "holds",
+      count: 20,
+      pollMs: 200,
+      match: { path: "/yes" },
+      captures: [ping, ...steady(20)],
+      expected: { ids: steady(20).map((capture) => capture.id), maxCalls: 8 },
     },
     {
       name: "requests that become visible out of order are returned oldest first",
@@ -336,16 +381,84 @@ export const SCENARIOS: Scenario[] = (
       captures: [],
       expected: { timesOut: true, maxCalls: 4 },
     },
+    {
+      name: "a held call that is cut is not retried",
+      via: "waitForAll",
+      server: "cuts",
+      cutMs: 500,
+      retry: { maxAttempts: 5, backoffMs: 10 },
+      match: null,
+      captures: [],
+      expected: { timesOut: true, maxHeld: 1, maxMs: 2_000 },
+    },
+    {
+      name: "a capture helper's held call that is cut is not retried",
+      via: "capture",
+      server: "cuts",
+      cutMs: 500,
+      retry: { maxAttempts: 5, backoffMs: 10 },
+      match: null,
+      captures: [],
+      expected: { timesOut: true, maxHeld: 1, maxMs: 2_000 },
+    },
+    {
+      name: "retries end with the wait",
+      via: "waitForAll",
+      server: "denies",
+      status: 503,
+      retry: { maxAttempts: 5, backoffMs: 400 },
+      match: null,
+      captures: [],
+      expected: { timesOut: true, maxMs: 2_000 },
+    },
+    {
+      name: "a capture helper's retries end with the wait",
+      via: "capture",
+      server: "denies",
+      status: 503,
+      retry: { maxAttempts: 5, backoffMs: 400 },
+      match: null,
+      captures: [],
+      expected: { status: 503, maxMs: 2_000 },
+    },
+    {
+      name: "a capture helper waits out a rate limit as the client's retry says",
+      via: "capture",
+      server: "limits",
+      refusals: 2,
+      retry: { maxAttempts: 2, backoffMs: 100 },
+      match: null,
+      captures: [{ id: "r1", atMs: 0 }],
+      expected: { ids: ["r1"], maxCalls: 3 },
+    },
+    {
+      name: "a capture helper's rate limit reaches the caller without retry",
+      via: "capture",
+      server: "limits",
+      refusals: 2,
+      match: null,
+      captures: [{ id: "r1", atMs: 0 }],
+      expected: { status: 429, maxCalls: 2 },
+    },
+    {
+      name: "a wait holds its calls again after a rate limit",
+      via: "waitForAll",
+      server: "limits",
+      refusals: 1,
+      match: null,
+      captures: [{ id: "r1", atMs: 600 }],
+      expected: { ids: ["r1"], maxCalls: 5 },
+    },
   ] satisfies (Omit<Scenario, "op" | "count" | "timeoutMs" | "pollMs"> & Partial<Scenario>)[]
 ).map((scenario) => ({ op: "wait", count: 1, timeoutMs: 1_500, pollMs: 50, ...scenario }));
 
 export const SERVER_DESCRIPTION =
-  "op wait: a whole wait through the public API, against a server the test runs. via is waitForAll, emails (the email waitForAll) or capture (captureDuring, with an action that does nothing). A capture exists from atMs after the start on; its receivedAt is the start plus its place in the list in ms, and from late.atMs on it also has the fields in late.set. The server's list has what exists now with receivedAt from since on. Without wait and cursor it gives the newest limit of them, newest first. With a cursor, or with wait and since, it gives those the cursor does not cover, in the order they came to exist, at most limit and at most 100, and a cursor that covers them too; with wait and neither, the newest as without wait and a cursor that covers all that exists. The client's own timeout for one call is clientTimeoutMs, else its default. server holds: with wait (seconds), an answer without requests is held until there is one or the time is up; X-Wait-Cursor has the cursor. polls: knows neither wait nor cursor. strips: holds, but the header is missing. blank: polls, and the header is empty. repeats: polls, and the header is always c. refuses: holds, but a call with wait above 0 fails with status (504 when absent) at once. denies: every list call fails with status. match: path equals; jsonType is the type of the body parsed as JSON, which fails on a body that is not JSON; has names a field that is not null; null is no matcher. expected: the ids returned, or timesOut, or matcherError (the matcher's own error reaches the caller), or status (the API's error with that status does), within maxMs and at most maxCalls list calls. expectedIn replaces it for a language.";
+  "op wait: a whole wait through the public API, against a server the test runs. via is waitForAll, emails (the email waitForAll) or capture (captureDuring, with an action that does nothing). A capture exists from atMs after the start on; its receivedAt is the start plus its place in the list in ms, and from late.atMs on it also has the fields in late.set. The server's list has what exists now with receivedAt from since on. Without wait and cursor it gives the newest limit of them, newest first. With a cursor, or with wait and since, it gives those the cursor does not cover, in the order they came to exist, at most limit and at most 100, and a cursor that covers them too; with wait and neither, the newest as without wait and a cursor that covers all that exists. The client's own timeout for one call is clientTimeoutMs, else its default. server holds: with wait (seconds), an answer without requests is held until there is one or the time is up; X-Wait-Cursor has the cursor. polls: knows neither wait nor cursor. strips: holds, but the header is missing. blank: polls, and the header is empty. repeats: polls, and the header is always c. refuses: holds, but a call with wait above 0 fails with status (504 when absent) at once. denies: every list call fails with status. cuts: holds, but a call held for cutMs fails with 504 then. limits: holds, but the first refusals list calls fail with 429 (no Retry-After). retry is the client's retry option, else its default. match: path equals; jsonType is the type of the body parsed as JSON, which fails on a body that is not JSON; has names a field that is not null; null is no matcher. expected: the ids returned, or timesOut, or matcherError (the matcher's own error reaches the caller), or status (the API's error with that status does), within maxMs and at most maxCalls list calls, of which at most maxLists without a cursor and maxHeld with wait. expectedIn replaces it for a language.";
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function serve(scenario: Scenario, startedAt: number) {
-  const stats = { calls: 0 };
+  const stats = { calls: 0, lists: 0, held: 0 };
   const now = () => Date.now() - startedAt;
   const existing = () =>
     scenario.captures
@@ -385,11 +498,17 @@ function serve(scenario: Scenario, startedAt: number) {
     if (init?.method === "DELETE") return new Response(null, { status: 204 });
     stats.calls++;
     const query = new URL(String(input)).searchParams;
-    const holds = ["holds", "strips", "refuses"].includes(scenario.server);
+    if (!query.has("cursor")) stats.lists++;
+    if (query.has("wait")) stats.held++;
+    const holds = ["holds", "strips", "refuses", "cuts", "limits"].includes(scenario.server);
     const wait = holds ? Number(query.get("wait") ?? 0) * 1000 : 0;
     if (scenario.server === "denies" || (scenario.server === "refuses" && wait > 0)) {
       return json({ error: "refused" }, scenario.status ?? 504);
     }
+    if (scenario.server === "limits" && stats.calls <= (scenario.refusals ?? 0)) {
+      return json({ error: "slow down" }, 429);
+    }
+    const cutAt = scenario.server === "cuts" ? Date.now() + (scenario.cutMs ?? 0) : Infinity;
     const cursor = holds ? query.get("cursor") : null;
     const until = Date.now() + wait;
     for (;;) {
@@ -402,13 +521,18 @@ function serve(scenario: Scenario, startedAt: number) {
         ? all.slice(from, from + Math.min(100, limit))
         : recent.slice(-limit).reverse();
       if (listed.length === 0 && Date.now() < until) {
+        if (Date.now() >= cutAt) return json({ error: "cut" }, 504);
         await pause(5);
         continue;
       }
       const covered = onward ? from + listed.length : all.length;
-      const next = { holds: `n${covered}`, refuses: `n${covered}`, blank: "", repeats: "c" }[
-        scenario.server as string
-      ];
+      const given: Record<string, string | undefined> = {
+        strips: undefined,
+        polls: undefined,
+        blank: "",
+        repeats: "c",
+      };
+      const next = scenario.server in given ? given[scenario.server] : `n${covered}`;
       return json(listed, 200, next === undefined ? {} : { "X-Wait-Cursor": next });
     }
   };
@@ -428,13 +552,14 @@ function matcher(match: Scenario["match"]): ((request: Request) => boolean) | un
 /** Runs a scenario; the outcome with the calls and the time it took. */
 export async function runScenario(
   scenario: Scenario
-): Promise<{ outcome: Outcome; calls: number; tookMs: number }> {
+): Promise<{ outcome: Outcome; calls: number; lists: number; held: number; tookMs: number }> {
   const startedAt = Date.now();
   const { fetch, stats } = serve(scenario, startedAt);
   const client = new WebhooksCC({
     apiKey: "whcc_test",
     fetch,
     ...(scenario.clientTimeoutMs ? { timeout: scenario.clientTimeoutMs } : {}),
+    ...(scenario.retry ? { retry: scenario.retry } : {}),
   });
   const options = {
     count: scenario.count,
@@ -457,5 +582,5 @@ export async function runScenario(
     else if (error instanceof WebhooksCCError) outcome = { status: error.statusCode };
     else throw error;
   }
-  return { outcome, calls: stats.calls, tookMs: Date.now() - startedAt };
+  return { outcome, ...stats, tookMs: Date.now() - startedAt };
 }

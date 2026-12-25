@@ -56,6 +56,12 @@ export interface CaptureDuringOptions extends WithEndpointOptions {
   timeout?: number | string;
   pollInterval?: number | string;
   count?: number;
+  /**
+   * Filter function to match specific requests. Can be called any number of
+   * times for the same request, also for one that matched: while some do not,
+   * all of them are looked at again every poll interval. So only look at the
+   * request, and never count or collect.
+   */
   match?: (request: Request) => boolean;
 }
 
@@ -197,6 +203,11 @@ export async function withEphemeralEndpoint<T>(
   });
 }
 
+/** By name: the CommonJS build has the error classes once per entry point. */
+function isTimeout(error: unknown): boolean {
+  return error instanceof Error && error.name === "TimeoutError";
+}
+
 export async function captureDuring(
   client: TestingClient,
   action: (endpoint: Endpoint) => Promise<unknown>,
@@ -226,67 +237,65 @@ export async function captureDuring(
         });
       }
 
-      let seen = 0;
-      let matchedCount = 0;
+      const until = startedAt + timeoutMs;
+      let requests: Request[] = [];
+      let matched: Request[] = [];
+      // Set while everything listed matched: then only a new request helps, and
+      // the server holds the call until one comes. One that did not match may
+      // still (a signature verdict, a parse), so then all of them are listed,
+      // and shown to match, again every poll interval.
+      let cursor: string | undefined;
+      // Once a held call failed, the rest of the wait polls.
       let holds = true;
+      let plainOnce = false;
 
-      /**
-       * A list the server may hold until something arrives (past `cursor`, when
-       * given). When that failed because it was held, the rest of the wait
-       * polls, after the rest this returns.
-       */
-      const listHeld = async (cursor?: string) => {
+      while (Date.now() < until) {
         const askedAt = Date.now();
-        const hold: Hold = { ms: Math.max(0, timeoutMs - (askedAt - startedAt)), cursor };
+        const held = holds && !plainOnce;
+        const hold: Hold = { until, ms: held ? until - askedAt : undefined, cursor };
+        plainOnce = false;
+        let restMs = pollIntervalMs;
+        let listed: Request[] | undefined;
         try {
-          const requests = await client.requests.list(
+          listed = await client.requests.list(
             endpoint.slug,
-            holding({ limit: requestLimit }, holds ? hold : undefined)
+            holding({ limit: requestLimit }, hold)
           );
-          return { requests, hold, tookMs: Date.now() - askedAt };
         } catch (error) {
           const next = hold.sent ? afterHeldFailure(error) : undefined;
+          // A call cut short by the end of the wait is the wait's own timeout.
+          if (!next && isTimeout(error) && Date.now() >= until) break;
           if (!next) throw error;
-          holds = false;
-          return { restMs: next === "now" ? 0 : pollIntervalMs };
+          cursor = undefined;
+          plainOnce = next === "once";
+          holds = plainOnce;
+          if (next === "now") restMs = 0;
         }
-      };
 
-      while (Date.now() - startedAt < timeoutMs) {
-        // Held only while the endpoint has nothing: otherwise the newest requests, at once.
-        const listed = await listHeld();
-        let restMs = listed.restMs ?? pollIntervalMs;
-        if (listed.requests) {
-          const { requests, hold } = listed;
-          const matched = (match ? requests.filter(match) : requests).slice().sort(byReceived);
-
+        if (listed) {
+          const known = new Set(requests.map((request) => request.id));
+          const fresh = listed.filter((request) => !known.has(request.id));
+          const looked = cursor ? fresh : listed;
+          const accepted = match ? looked.filter(match) : looked;
+          requests = cursor ? [...requests, ...fresh] : listed;
+          matched = (cursor ? [...matched, ...accepted] : accepted.slice()).sort(byReceived);
           if (matched.length >= expectedCount) {
             return matched.slice(0, expectedCount);
           }
-          seen = requests.length;
-          matchedCount = matched.length;
-
-          // One that does not match may still (a signature verdict, a parse),
-          // so all of them are listed again every poll interval. Otherwise only
-          // a new one helps.
-          if (matched.length === requests.length && hold.next) {
-            const known = new Set(requests.map((request) => request.id));
-            const last = requests.length > 0 ? await listHeld(hold.next) : listed;
-            restMs = last.requests
-              ? restBeforeNext(
-                  {
-                    cursor: last.hold.next,
-                    given: last.requests.length,
-                    fresh: last.requests.filter((request) => !known.has(request.id)).length,
-                    tookMs: last.tookMs,
-                    holdMs: last.hold.ms,
-                  },
-                  pollIntervalMs
-                )
-              : last.restMs;
-          }
+          cursor = matched.length === requests.length ? hold.next : undefined;
+          restMs = restBeforeNext(
+            {
+              cursor,
+              given: listed.length,
+              fresh: fresh.length,
+              tookMs: Date.now() - askedAt,
+              holdMs: hold.ms ?? 0,
+            },
+            pollIntervalMs
+          );
         }
 
+        restMs = Math.min(restMs, until - Date.now());
         if (restMs > 0) await sleep(restMs);
       }
 
@@ -295,7 +304,12 @@ export async function captureDuring(
         waitTimeoutMessage(
           timeoutMs,
           { noun: "request", slug: endpoint.slug },
-          { wanted: expectedCount, matched: matchedCount, seen, filtered: match !== undefined }
+          {
+            wanted: expectedCount,
+            matched: matched.length,
+            seen: requests.length,
+            filtered: match !== undefined,
+          }
         )
       );
     },

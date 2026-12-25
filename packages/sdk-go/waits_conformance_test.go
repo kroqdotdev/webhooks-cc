@@ -29,12 +29,18 @@ type waitVector struct {
 	HoldMs          int64   `json:"holdMs"`
 	KnownMs         int64   `json:"knownMs"`
 
-	Via       string `json:"via"`
-	Server    string `json:"server"`
-	Status    int    `json:"status"`
-	Count     int    `json:"count"`
-	TimeoutMs int64  `json:"timeoutMs"`
-	PollMs    int64  `json:"pollMs"`
+	Via      string `json:"via"`
+	Server   string `json:"server"`
+	Status   int    `json:"status"`
+	CutMs    *int64 `json:"cutMs"`
+	Refusals int64  `json:"refusals"`
+	Retry    *struct {
+		MaxAttempts int   `json:"maxAttempts"`
+		BackoffMs   int64 `json:"backoffMs"`
+	} `json:"retry"`
+	Count     int   `json:"count"`
+	TimeoutMs int64 `json:"timeoutMs"`
+	PollMs    int64 `json:"pollMs"`
 	Match     *struct {
 		Path, JSONType, Has string
 	} `json:"match"`
@@ -65,6 +71,8 @@ type waitOutcome struct {
 	TimesOut bool     `json:"timesOut"`
 	Status   int      `json:"status"`
 	MaxCalls int64    `json:"maxCalls"`
+	MaxLists int64    `json:"maxLists"`
+	MaxHeld  int64    `json:"maxHeld"`
 	MaxMs    int64    `json:"maxMs"`
 }
 
@@ -113,7 +121,7 @@ func TestWaitVectors(t *testing.T) {
 
 func runWaitScenario(t *testing.T, scenario waitVector) {
 	started := time.Now()
-	var calls atomic.Int64
+	var calls, lists, held atomic.Int64
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case http.MethodPost:
@@ -121,14 +129,22 @@ func runWaitScenario(t *testing.T, scenario waitVector) {
 		case http.MethodDelete:
 			w.WriteHeader(http.StatusNoContent)
 		default:
-			calls.Add(1)
-			scenario.serve(w, r, started)
+			if !r.URL.Query().Has("cursor") {
+				lists.Add(1)
+			}
+			if r.URL.Query().Has("wait") {
+				held.Add(1)
+			}
+			scenario.serve(w, r, started, calls.Add(1))
 		}
 	}))
 	defer server.Close()
 	options := []Option{WithAPIKey("whcc_test"), WithBaseURL(server.URL), WithWebhookURL(server.URL)}
 	if scenario.ClientTimeoutMs > 0 {
 		options = append(options, WithTimeout(time.Duration(scenario.ClientTimeoutMs)*time.Millisecond))
+	}
+	if retry := scenario.Retry; retry != nil {
+		options = append(options, WithRetry(RetryOptions{MaxAttempts: retry.MaxAttempts, Backoff: time.Duration(retry.BackoffMs) * time.Millisecond}))
 	}
 	client, err := New(options...)
 	if err != nil {
@@ -192,14 +208,20 @@ func runWaitScenario(t *testing.T, scenario waitVector) {
 	if n := calls.Load(); expected.MaxCalls > 0 && n > expected.MaxCalls {
 		t.Errorf("%d calls, want at most %d", n, expected.MaxCalls)
 	}
+	if n := lists.Load(); expected.MaxLists > 0 && n > expected.MaxLists {
+		t.Errorf("%d calls without a cursor, want at most %d", n, expected.MaxLists)
+	}
+	if n := held.Load(); expected.MaxHeld > 0 && n > expected.MaxHeld {
+		t.Errorf("%d calls with wait, want at most %d", n, expected.MaxHeld)
+	}
 	if expected.MaxMs > 0 && took.Milliseconds() > expected.MaxMs {
 		t.Errorf("took %s, want at most %d ms", took, expected.MaxMs)
 	}
 }
 
-func (scenario waitVector) serve(w http.ResponseWriter, r *http.Request, started time.Time) {
+func (scenario waitVector) serve(w http.ResponseWriter, r *http.Request, started time.Time, call int64) {
 	query := r.URL.Query()
-	holds := slices.Contains([]string{"holds", "strips", "refuses"}, scenario.Server)
+	holds := slices.Contains([]string{"holds", "strips", "refuses", "cuts", "limits"}, scenario.Server)
 	var wait time.Duration
 	cursor := ""
 	if holds {
@@ -211,9 +233,13 @@ func (scenario waitVector) serve(w http.ResponseWriter, r *http.Request, started
 		writeWaitJSON(w, cmp.Or(scenario.Status, http.StatusGatewayTimeout), map[string]any{"error": "refused"})
 		return
 	}
+	if call <= scenario.Refusals {
+		writeWaitJSON(w, http.StatusTooManyRequests, map[string]any{"error": "slow down"})
+		return
+	}
 	limit, _ := strconv.Atoi(query.Get("limit"))
 	since, _ := strconv.ParseInt(query.Get("since"), 10, 64)
-	until := time.Now().Add(wait)
+	asked, until := time.Now(), time.Now().Add(wait)
 	listed, covered := []map[string]any{}, 0
 	for {
 		existing := scenario.existing(started)
@@ -235,10 +261,14 @@ func (scenario waitVector) serve(w http.ResponseWriter, r *http.Request, started
 		if len(listed) > 0 || !time.Now().Before(until) || r.Context().Err() != nil {
 			break
 		}
+		if scenario.CutMs != nil && time.Since(asked).Milliseconds() >= *scenario.CutMs {
+			writeWaitJSON(w, http.StatusGatewayTimeout, map[string]any{"error": "cut"})
+			return
+		}
 		time.Sleep(5 * time.Millisecond)
 	}
 	switch scenario.Server {
-	case "holds", "refuses":
+	case "holds", "refuses", "cuts", "limits":
 		w.Header().Set("X-Wait-Cursor", "n"+strconv.Itoa(covered))
 	case "blank":
 		w.Header().Set("X-Wait-Cursor", "")

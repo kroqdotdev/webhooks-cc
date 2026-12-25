@@ -14,7 +14,7 @@ import pytest
 
 from tests.conformance import load, vector_id
 from webhooks_cc import errors
-from webhooks_cc.client import WebhooksCC, _hold_within, _relook_in, _rest_before_next
+from webhooks_cc.client import RetryOptions, WebhooksCC, _hold_within, _relook_in, _rest_before_next
 from webhooks_cc.matchers import Matcher
 from webhooks_cc.models import Request
 from webhooks_cc.testing import capture_during
@@ -47,7 +47,7 @@ class Server:
     def __init__(self, scenario: dict[str, Any]) -> None:
         self.scenario = scenario
         self.started = time.time() * 1000
-        self.calls = 0
+        self.calls = self.lists = self.held = 0
 
     def existing(self) -> list[dict[str, Any]]:
         now = time.time() * 1000 - self.started
@@ -85,11 +85,16 @@ class Server:
         if request.method == "DELETE":
             return httpx.Response(204)
         self.calls += 1
+        self.lists += "cursor" not in request.url.params
+        self.held += "wait" in request.url.params
         server, query = self.scenario["server"], request.url.params
-        holds = server in ("holds", "strips", "refuses")
+        holds = server in ("holds", "strips", "refuses", "cuts", "limits")
         wait = float(query.get("wait", 0)) if holds else 0.0
         if server == "denies" or (server == "refuses" and wait > 0):
             return httpx.Response(self.scenario.get("status", 504), json={"error": "refused"})
+        if server == "limits" and self.calls <= self.scenario["refusals"]:
+            return httpx.Response(429, json={"error": "slow down"})
+        cut_at = time.monotonic() + self.scenario.get("cutMs", float("inf")) / 1000
         cursor = query.get("cursor") if holds else None
         limit, until = int(query["limit"]), time.monotonic() + wait
         while True:
@@ -105,9 +110,12 @@ class Server:
                 covered = len(found)
             if listed or time.monotonic() >= until:
                 break
+            if time.monotonic() >= cut_at:
+                return httpx.Response(504, json={"error": "cut"})
             time.sleep(0.005)
-        given = {"holds": f"n{covered}", "refuses": f"n{covered}", "blank": "", "repeats": "c"}
-        headers = {"X-Wait-Cursor": given[server]} if server in given else {}
+        given = {"strips": None, "polls": None, "blank": "", "repeats": "c"}
+        next_cursor = given.get(server, f"n{covered}")
+        headers = {} if next_cursor is None else {"X-Wait-Cursor": next_cursor}
         return httpx.Response(200, json=listed, headers=headers)
 
 
@@ -121,12 +129,18 @@ def matcher(spec: dict[str, str] | None) -> Matcher | None:
     return lambda request: request.raw.get(spec["has"]) is not None
 
 
-def run(scenario: dict[str, Any]) -> tuple[dict[str, Any], int, float]:
-    """The wait's outcome, its list calls and the ms it took."""
+def run(scenario: dict[str, Any]) -> tuple[dict[str, Any], Server, float]:
+    """The wait's outcome, the server with its counts and the ms it took."""
     server = Server(scenario)
     http = httpx.Client(transport=httpx.MockTransport(server))
+    retry = scenario.get("retry")
     client = WebhooksCC(
-        "whcc_test", http_client=http, timeout=scenario.get("clientTimeoutMs", 30_000)
+        "whcc_test",
+        http_client=http,
+        timeout=scenario.get("clientTimeoutMs", 30_000),
+        retry=RetryOptions(max_attempts=retry["maxAttempts"], backoff=retry["backoffMs"])
+        if retry
+        else None,
     )
     options: dict[str, Any] = {
         "count": scenario["count"],
@@ -150,11 +164,11 @@ def run(scenario: dict[str, Any]) -> tuple[dict[str, Any], int, float]:
         outcome = {"matcherError": True}
     except errors.WebhooksCCError as error:
         outcome = {"status": error.status_code}
-    return outcome, server.calls, time.time() * 1000 - server.started
+    return outcome, server, time.time() * 1000 - server.started
 
 
 @pytest.fixture(scope="module")
-def outcomes() -> dict[str, tuple[dict[str, Any], int, float]]:
+def outcomes() -> dict[str, tuple[dict[str, Any], Server, float]]:
     """Every scenario at once: most of their time is waiting."""
     with ThreadPoolExecutor(len(SCENARIOS)) as pool:
         names = [scenario["name"] for scenario in SCENARIOS]
@@ -163,12 +177,16 @@ def outcomes() -> dict[str, tuple[dict[str, Any], int, float]]:
 
 @pytest.mark.parametrize("scenario", SCENARIOS, ids=vector_id)
 def test_whole_waits(
-    scenario: dict[str, Any], outcomes: dict[str, tuple[dict[str, Any], int, float]]
+    scenario: dict[str, Any], outcomes: dict[str, tuple[dict[str, Any], Server, float]]
 ) -> None:
     expected = dict(scenario.get("expectedIn", {}).get("python") or scenario["expected"])
     max_calls = expected.pop("maxCalls", float("inf"))
+    max_lists = expected.pop("maxLists", float("inf"))
+    max_held = expected.pop("maxHeld", float("inf"))
     max_ms = expected.pop("maxMs", float("inf"))
-    outcome, calls, took_ms = outcomes[scenario["name"]]
+    outcome, server, took_ms = outcomes[scenario["name"]]
     assert outcome == expected
-    assert calls <= max_calls
+    assert server.calls <= max_calls
+    assert server.lists <= max_lists
+    assert server.held <= max_held
     assert took_ms <= max_ms

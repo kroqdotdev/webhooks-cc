@@ -52,11 +52,10 @@ type CaptureOptions struct {
 	// Timeout defaults to 30 seconds, PollInterval to 200 milliseconds.
 	Timeout      time.Duration
 	PollInterval time.Duration
-	// Match keeps only matching requests. Can be called more than once for the
-	// same request until it matches: again when a field that arrives late
-	// changes (the signature check's result, the response sent, a live
-	// tunnel's answer, an email's parsed fields). So only look at the request,
-	// and never count or collect.
+	// Match keeps only matching requests. It can be called any number of times
+	// for the same request, also for one that matched: while some do not, all
+	// of them are looked at again every PollInterval. So only look at the
+	// request, and never count or collect.
 	Match Matcher
 }
 
@@ -74,77 +73,70 @@ func (c *Client) CaptureDuring(ctx context.Context, action func(*Endpoint) error
 	limit := max(captureListLimit, wanted*5)
 	var captured []Request
 	err := c.WithTemporaryEndpoint(ctx, CreateEndpointOptions{Name: opts.Name}, func(endpoint *Endpoint) error {
-		started := time.Now()
-		seen, matchedCount := 0, 0
+		until := time.Now().Add(timeout)
 		if err := action(endpoint); err != nil {
 			return err
 		}
-		holds, rest := true, poll
-		// listHeld lists what the server may hold until something arrives (past
-		// cursor, when given). It answers false when that failed because it was
-		// held: the rest of the wait polls, after rest.
-		listHeld := func(cursor string) (heldList, bool, error) {
+		var requests, matched []Request
+		// Set while everything listed matched: then only a new request helps,
+		// and the server holds the call until one comes. One that did not match
+		// may still (a signature verdict, a parse), so then all of them are
+		// listed, and shown to Match, again every poll interval.
+		cursor := ""
+		holds := true // once a held call failed, the rest of the wait polls
+		plainOnce := false
+		for time.Now().Before(until) {
 			asked := time.Now()
-			hold := &waitHold{length: max(0, timeout-asked.Sub(started)), cursor: cursor}
-			var err error
-			held := heldList{hold: hold}
-			if !holds {
-				held.requests, err = c.Requests.List(ctx, endpoint.Slug, ListOptions{Limit: limit})
-			} else {
-				held.requests, err = c.Requests.list(ctx, endpoint.Slug, ListOptions{Limit: limit}, hold)
-			}
-			held.took = time.Since(asked)
-			if err == nil {
-				return held, true, nil
-			}
-			retry, atOnce := afterHeldFailure(err)
-			if !hold.sent || ctx.Err() != nil || !retry {
-				return held, false, err
-			}
-			holds, rest = false, poll
-			if atOnce {
-				rest = 0
-			}
-			return held, false, nil
-		}
-		for time.Since(started) < timeout {
-			// Held only while the endpoint has nothing: otherwise the newest
-			// requests, at once.
-			rest = poll
-			listed, ok, err := listHeld("")
+			hold := &waitHold{until: until, held: holds && !plainOnce, length: until.Sub(asked), cursor: cursor}
+			plainOnce = false
+			rest := poll
+			listed, err := c.Requests.list(ctx, endpoint.Slug, ListOptions{Limit: limit}, hold)
 			if err != nil {
-				return err
-			}
-			if ok {
-				var matched []Request
-				for i := range listed.requests {
-					if opts.Match == nil || opts.Match(&listed.requests[i]) {
-						matched = append(matched, listed.requests[i])
+				failure := holdingHadNoPart
+				if hold.sent && ctx.Err() == nil {
+					failure = afterHeldFailure(err)
+				}
+				cursor = ""
+				switch failure {
+				case holdingHadNoPart:
+					// A call cut short by the end of the wait is the wait's
+					// own timeout.
+					if !errors.Is(err, ErrTimeout) || time.Now().Before(until) {
+						return err
+					}
+				case pollAtOnce:
+					holds, rest = false, 0
+				case pollAfterRest:
+					holds = false
+				case pollOnce:
+					plainOnce = true
+				}
+			} else {
+				fresh := slices.DeleteFunc(slices.Clone(listed), func(r Request) bool {
+					return slices.ContainsFunc(requests, func(known Request) bool { return known.ID == r.ID })
+				})
+				looked := fresh
+				if cursor == "" {
+					requests, matched, looked = nil, nil, listed
+				}
+				requests = append(requests, looked...)
+				for i := range looked {
+					if opts.Match == nil || opts.Match(&looked[i]) {
+						matched = append(matched, looked[i])
 					}
 				}
 				slices.SortStableFunc(matched, byReceived)
-				seen, matchedCount = len(listed.requests), len(matched)
 				if len(matched) >= wanted {
 					captured = matched[:wanted]
 					return nil
 				}
-				// One that does not match may still (a signature verdict, a
-				// parse), so all of them are listed again every poll interval.
-				// Otherwise only a new one helps.
-				if len(matched) == len(listed.requests) && listed.hold.next != "" {
-					last, ok := listed, true
-					if len(listed.requests) > 0 {
-						last, ok, err = listHeld(listed.hold.next)
-						if err != nil {
-							return err
-						}
-					}
-					if ok {
-						rest = restBeforeNext(last.hold.next, len(last.requests), last.beyond(listed.requests), last.took, last.hold.length, poll)
-					}
+				cursor = ""
+				if len(matched) == len(requests) {
+					cursor = hold.next
 				}
+				rest = restBeforeNext(cursor, len(listed), len(fresh), time.Since(asked), hold.length, poll)
 			}
-			if rest <= 0 {
+			if rest = min(rest, time.Until(until)); rest <= 0 {
 				continue
 			}
 			if err := sleep(ctx, rest); err != nil {
@@ -152,7 +144,7 @@ func (c *Client) CaptureDuring(ctx context.Context, action func(*Endpoint) error
 			}
 		}
 		what := waiting{noun: "request", slug: endpoint.Slug, filtered: opts.Match != nil}
-		return &TimeoutError{After: timeout, message: what.timeoutMessage(timeout, wanted, matchedCount, seen)}
+		return &TimeoutError{After: timeout, message: what.timeoutMessage(timeout, wanted, len(matched), len(requests))}
 	})
 	return captured, err
 }
@@ -213,22 +205,4 @@ func (c *Client) CaptureEmailDuring(ctx context.Context, action func(address str
 		return err
 	})
 	return captured, err
-}
-
-// heldList is a list with the hold it was asked with and the time it took.
-type heldList struct {
-	requests []Request
-	hold     *waitHold
-	took     time.Duration
-}
-
-// beyond counts the requests that are not among known.
-func (l heldList) beyond(known []Request) int {
-	n := 0
-	for _, request := range l.requests {
-		if !slices.ContainsFunc(known, func(k Request) bool { return k.ID == request.ID }) {
-			n++
-		}
-	}
-	return n
 }
