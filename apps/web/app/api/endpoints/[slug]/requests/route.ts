@@ -7,6 +7,7 @@ import {
 } from "@/lib/supabase/requests";
 import { isRequestKind } from "@/lib/supabase/search";
 import { reportError } from "@/lib/observability";
+import { answerWait, parseWaitParam } from "@/lib/waits/respond";
 
 export async function GET(request: Request, { params }: { params: Promise<{ slug: string }> }) {
   const auth = await authenticateRequestRequireUser(request);
@@ -33,6 +34,23 @@ export async function GET(request: Request, { params }: { params: Promise<{ slug
   const extracts = parseExtractsParam(url.searchParams.get("extracts"));
   if (extracts === null) {
     return Response.json({ error: "invalid_extracts" }, { status: 400 });
+  }
+  const waitMs = parseWaitParam(url.searchParams.get("wait"));
+  if (Number.isNaN(waitMs)) {
+    return Response.json({ error: "invalid_wait" }, { status: 400 });
+  }
+  if (waitMs !== null) {
+    return answerWait({
+      request,
+      userId: auth.userId,
+      slug,
+      since: parsedSince,
+      limit: parsedLimit,
+      kind: kind ?? undefined,
+      extracts,
+      waitMs,
+      cursor: url.searchParams.get("cursor"),
+    });
   }
 
   try {

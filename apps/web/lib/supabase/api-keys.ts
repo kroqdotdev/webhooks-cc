@@ -134,8 +134,21 @@ export async function apiKeyOwner(
   return { userId: data.user_id, isAgentIssued: data.is_agent_issued ?? false };
 }
 
+async function touchKey(keyId: string): Promise<void> {
+  const { error } = await createAdminClient()
+    .from("api_keys")
+    .update({ last_used_at: new Date().toISOString() })
+    .eq("id", keyId);
+  if (error) reportError("Failed to update api_keys.last_used_at", error);
+}
+
+/**
+ * `recordUse: false` leaves `last_used_at` alone, for a check repeated within
+ * one request: many at once would queue on the key's row.
+ */
 export async function validateApiKeyWithMetadata(
-  apiKey: string
+  apiKey: string,
+  { recordUse = true }: { recordUse?: boolean } = {}
 ): Promise<ApiKeyValidationResult | null> {
   // AUDIT — null-user (unowned agent) key consumers of `userId`:
   //   - api-auth.ts: returns `userId` from validation; widening to `string | null`
@@ -166,14 +179,7 @@ export async function validateApiKeyWithMetadata(
   // Unowned agent-issued key (user_id NULL): valid, but not yet bound to a user.
   // Do NOT join `users`; grant the default agent plan and still record usage.
   if (keyRow.user_id === null) {
-    const { error: updateError } = await admin
-      .from("api_keys")
-      .update({ last_used_at: new Date().toISOString() })
-      .eq("id", keyRow.id);
-
-    if (updateError) {
-      reportError("Failed to update api_keys.last_used_at", updateError);
-    }
+    if (recordUse) await touchKey(keyRow.id);
 
     return {
       userId: null,
@@ -200,14 +206,7 @@ export async function validateApiKeyWithMetadata(
     return null;
   }
 
-  const { error: updateError } = await admin
-    .from("api_keys")
-    .update({ last_used_at: new Date().toISOString() })
-    .eq("id", keyRow.id);
-
-  if (updateError) {
-    reportError("Failed to update api_keys.last_used_at", updateError);
-  }
+  if (recordUse) await touchKey(keyRow.id);
 
   return {
     userId: keyRow.user_id,

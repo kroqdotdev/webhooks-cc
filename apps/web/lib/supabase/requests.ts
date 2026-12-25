@@ -14,6 +14,7 @@ import { emailFieldValues, storedEmailFields } from "@/lib/email-fields";
 import type { RequestKind } from "@/lib/supabase/search";
 import { retentionDays } from "@/lib/entitlements";
 import { redactSignatureError } from "@/lib/signature-error";
+import { fromMicros, toMicros, type Arrival } from "@/lib/waits/cursor";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_LIST_LIMIT = 1000;
@@ -459,7 +460,13 @@ async function getOwnedEndpoint(userId: string, slug: string): Promise<OwnedEndp
 async function getAccessibleEndpoint(
   userId: string,
   slug: string
-): Promise<{ id: string; slug: string; ownerId: string; retentionDays: number | null } | null> {
+): Promise<{
+  id: string;
+  slug: string;
+  ownerId: string;
+  retentionDays: number | null;
+  verifiesSignatures: boolean;
+} | null> {
   const access = await resolveEndpointAccess(userId, slug);
   if (!access) return null;
   return {
@@ -467,6 +474,7 @@ async function getAccessibleEndpoint(
     slug,
     ownerId: access.ownerId,
     retentionDays: access.retentionDays,
+    verifiesSignatures: access.verifiesSignatures,
   };
 }
 
@@ -722,6 +730,23 @@ export async function getRequestByIdForUser(
   return { ...normalizeRequest(row), endpointSlug: endpointData.data.slug };
 }
 
+/** What a list of one endpoint's requests may show its reader. */
+export interface RequestScope {
+  endpoint: NonNullable<Awaited<ReturnType<typeof getAccessibleEndpoint>>>;
+  retention: Retention;
+}
+
+/** Null when the user may not read the endpoint (or there is none). */
+export async function requestScope(userId: string, slug: string): Promise<RequestScope | null> {
+  const endpoint = await getAccessibleEndpoint(userId, slug);
+  if (!endpoint) return null;
+  return { endpoint, retention: await getUserRetention(endpoint.ownerId) };
+}
+
+/** A list's columns: an email's parse as its summary only. */
+const LIST_COLUMNS =
+  "id, endpoint_id, method, path, headers, body, body_raw, query_params, content_type, ip, size, received_at, team_id, signature_verified, signature_error, signing_provider, response_status, response_rule, live_response, kind, email, request_parses(status, summary)";
+
 export async function listRequestsForEndpointByUser(input: {
   userId: string;
   slug: string;
@@ -730,19 +755,17 @@ export async function listRequestsForEndpointByUser(input: {
   /** Only HTTP requests or only emails. */
   kind?: RequestKind;
 }): Promise<RequestRecord[] | null> {
-  const admin = createAdminClient();
-  const endpoint = await getAccessibleEndpoint(input.userId, input.slug);
-  if (!endpoint) {
-    return null;
-  }
+  const scope = await requestScope(input.userId, input.slug);
+  return scope && listRequestsInScope(scope, input);
+}
 
-  const retention = await getUserRetention(endpoint.ownerId);
-
-  const query = admin
+export async function listRequestsInScope(
+  { endpoint, retention }: RequestScope,
+  input: { limit?: number; since?: number; kind?: RequestKind }
+): Promise<RequestRecord[]> {
+  const query = createAdminClient()
     .from("requests")
-    .select(
-      "id, endpoint_id, method, path, headers, body, body_raw, query_params, content_type, ip, size, received_at, team_id, signature_verified, signature_error, signing_provider, response_status, response_rule, live_response, kind, email, request_parses(status, summary)"
-    )
+    .select(LIST_COLUMNS)
     .eq("endpoint_id", endpoint.id);
 
   if (retention.exemptTeamBilled) {
@@ -760,15 +783,83 @@ export async function listRequestsForEndpointByUser(input: {
     query.eq("kind", input.kind);
   }
 
-  const { data, error } = await query
+  const { data, error, status } = await query
     .order("received_at", { ascending: false })
     .limit(clampLimit(input.limit, 50))
     .returns<SelectedRequestRow[]>();
 
   if (error) {
-    throw error;
+    throw withStatus(error, status);
   }
 
+  return (data ?? []).map(normalizeRequest);
+}
+
+/** The rows a held list (lib/waits) looks through at a time. */
+const MAX_ARRIVALS = MAX_LIST_LIMIT;
+
+/**
+ * What an endpoint received from `from` (epoch microseconds) on, oldest
+ * first and without contents: a held list's look.
+ */
+export async function listArrivals(
+  { endpoint, retention }: RequestScope,
+  input: { from: number; kind?: RequestKind }
+): Promise<Arrival[]> {
+  const query = createAdminClient()
+    .from("requests")
+    .select("id, received_at, kind, signature_verified, signing_provider, request_parses(status)")
+    .eq("endpoint_id", endpoint.id)
+    .gte("received_at", fromMicros(input.from));
+  query.or(retentionOrFilter(retention.cutoff));
+  applyEndpointCutoff(query, endpoint.retentionDays);
+  if (input.kind) query.eq("kind", input.kind);
+  const { data, error, status } = await query
+    .order("received_at", { ascending: true })
+    .order("id", { ascending: true })
+    .limit(MAX_ARRIVALS)
+    .returns<
+      (Pick<
+        RequestRow,
+        "id" | "received_at" | "kind" | "signature_verified" | "signing_provider"
+      > & { request_parses?: SelectedParse | SelectedParse[] | null })[]
+    >();
+  if (error) throw withStatus(error, status);
+  return (data ?? []).map((row) => {
+    const parse = Array.isArray(row.request_parses) ? row.request_parses[0] : row.request_parses;
+    const awaiting =
+      row.kind === "email"
+        ? parse?.status === "pending" && ("parse" as const)
+        : // Every verdict names the provider, one that skipped the check too.
+          endpoint.verifiesSignatures &&
+          row.signature_verified === null &&
+          row.signing_provider === null &&
+          ("signature" as const);
+    return {
+      id: row.id,
+      at: toMicros(row.received_at),
+      ...(awaiting ? { awaiting } : {}),
+    };
+  });
+}
+
+/** Requests by id as a list shows them, oldest first. */
+export async function readArrivals(
+  { endpoint, retention }: RequestScope,
+  ids: string[]
+): Promise<RequestRecord[]> {
+  const query = createAdminClient()
+    .from("requests")
+    .select(LIST_COLUMNS)
+    .eq("endpoint_id", endpoint.id)
+    .in("id", ids);
+  query.or(retentionOrFilter(retention.cutoff));
+  applyEndpointCutoff(query, endpoint.retentionDays);
+  const { data, error, status } = await query
+    .order("received_at", { ascending: true })
+    .order("id", { ascending: true })
+    .returns<SelectedRequestRow[]>();
+  if (error) throw withStatus(error, status);
   return (data ?? []).map(normalizeRequest);
 }
 
