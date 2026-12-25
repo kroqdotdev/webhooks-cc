@@ -2,6 +2,7 @@
   "title": "Large endpoint lists and replays fixed",
   "items": [
     "Endpoint lists now load for accounts and teams with more than about 400 endpoints, including the team page",
-    "Replaying more than about 400 requests at once now works up to the full limit of 500"
+    "Replaying more than about 400 requests at once now works up to the full limit of 500",
+    "The list of endpoints you own still shows at most 1,000, the newest 1,000 by creation date; the lists of endpoints shared with you and of a team have no such limit"
   ]
 }

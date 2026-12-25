@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createClient } from "@supabase/supabase-js";
 import { listEndpointsForUser } from "@/lib/supabase/endpoints";
 import {
@@ -12,10 +12,13 @@ import type { Database } from "@/lib/supabase/database";
 /*
  * Accounts and teams with more endpoints than one `.in()` filter carries: the
  * ids ride in the URL, PostgREST echoes them in a header, and past about 420
- * the read fails (lib/supabase/in-chunks.ts). 600 is well past it.
+ * the read fails (lib/supabase/in-chunks.ts). 1,100 is also more than
+ * PostgREST returns at once, so every list here takes two pages.
  */
 
-const COUNT = 600;
+const COUNT = 1100;
+/** PostgREST's cap on one answer (max rows). */
+const MAX_ROWS = 1000;
 
 const admin = createClient<Database>(
   process.env.SUPABASE_URL!,
@@ -64,20 +67,27 @@ beforeAll(async () => {
   teamId = await createTeam("Many Endpoints", "active");
   lapsedTeamId = await createTeam("Many Endpoints Lapsed", null);
 
-  const { data, error } = await admin
-    .from("endpoints")
-    .insert(
-      Array.from({ length: COUNT }, (_, i) => ({
-        user_id: ownerId,
-        slug: `many-${ts}-${i}`,
-        name: `Endpoint ${i}`,
-      }))
-    )
-    .select("id, slug");
-  if (error) throw error;
-  endpoints = data;
+  endpoints = [];
+  for (let from = 0; from < COUNT; from += 550) {
+    const { data, error } = await admin
+      .from("endpoints")
+      .insert(
+        Array.from({ length: 550 }, (_, i) => ({
+          user_id: ownerId,
+          slug: `many-${ts}-${from + i}`,
+          name: `Endpoint ${from + i}`,
+        }))
+      )
+      .select("id, slug");
+    if (error) throw error;
+    endpoints.push(...data);
+  }
 
-  const sharedAt = (i: number) => new Date(ts - (COUNT - i) * 1000).toISOString();
+  // The shares around the page boundary were made at the same moment, which
+  // leaves their order to the endpoint's id.
+  const tied = (i: number) => i >= 990 && i < 1010;
+  endpoints.splice(990, 20, ...endpoints.slice(990, 1010).sort((x, y) => (x.id < y.id ? -1 : 1)));
+  const sharedAt = (i: number) => new Date(ts - (COUNT - (tied(i) ? 990 : i)) * 1000).toISOString();
   const { error: shareError } = await admin.from("team_endpoints").insert([
     ...endpoints.map((endpoint, i) => ({
       team_id: teamId,
@@ -110,7 +120,8 @@ describe(`an account with ${COUNT} endpoints`, () => {
       listEndpointsForUser(ownerId),
       getShareMetadataForOwnedEndpoints(ownerId),
     ]);
-    expect(owned).toHaveLength(COUNT);
+    // The list of owned endpoints itself still stops at PostgREST's cap.
+    expect(owned).toHaveLength(MAX_ROWS);
     expect(shares.size).toBe(COUNT);
     const team = { teamId, teamName: "Many Endpoints" };
     const lapsed = { teamId: lapsedTeamId, teamName: "Many Endpoints Lapsed" };
@@ -145,6 +156,36 @@ describe(`an account with ${COUNT} endpoints`, () => {
     await expect(getShareMetadataForOwnedEndpoints(outsiderId)).resolves.toEqual(new Map());
     await expect(getShareMetadataForOwnedEndpoints(memberId)).resolves.toEqual(new Map());
     await expect(getSharedEndpointsForUser(ownerId)).resolves.toEqual([]);
+  });
+
+  it("keeps every other endpoint when shares are removed between two pages", async () => {
+    const removed = endpoints.slice(0, 5);
+    const realFetch = globalThis.fetch;
+    let pages = 0;
+    const spy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const response = await realFetch(input, init);
+      const url = String(input instanceof Request ? input.url : input);
+      if (url.includes("/team_endpoints?") && (init?.method ?? "GET") === "GET" && ++pages === 1) {
+        spy.mockRestore();
+        const { error } = await admin
+          .from("team_endpoints")
+          .delete()
+          .eq("team_id", teamId)
+          .in(
+            "endpoint_id",
+            removed.map((endpoint) => endpoint.id)
+          );
+        if (error) throw error;
+      }
+      return response;
+    });
+    try {
+      const listed = await listTeamEndpoints(memberId, teamId);
+      expect(pages).toBe(1);
+      expect(listed!.map((endpoint) => endpoint.slug)).toEqual(endpoints.map((e) => e.slug));
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
 
