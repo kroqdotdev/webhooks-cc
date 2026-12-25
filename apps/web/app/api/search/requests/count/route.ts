@@ -1,4 +1,5 @@
 import { countBearerRead, extractBearerToken, validateBearerTokenWithPlan } from "@/lib/api-auth";
+import { AuthUnavailableError, authUnavailableResponse } from "@/lib/auth-unavailable";
 import {
   checkRateLimitWithInfo,
   applyRateLimitHeaders,
@@ -152,6 +153,7 @@ export async function GET(request: Request) {
       rateLimit
     );
   } catch (err) {
+    if (err instanceof AuthUnavailableError) return authUnavailableResponse();
     if (err instanceof InvalidSearchCursorError) {
       const response = Response.json({ error: "invalid_cursor" }, { status: 400 });
       return rateLimit ? applyRateLimitHeaders(response, rateLimit) : response;

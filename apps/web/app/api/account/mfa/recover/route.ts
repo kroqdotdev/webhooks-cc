@@ -1,4 +1,11 @@
+import type { User } from "@supabase/supabase-js";
 import { extractBearerToken } from "@/lib/api-auth";
+import {
+  authLookupFailed,
+  authUnavailableResponse,
+  sessionLookupFailed,
+  withinLookupTime,
+} from "@/lib/auth-unavailable";
 import { auditUserAction } from "@/lib/audit";
 import { notifyTwoFactorOff, redeemRecoveryCode } from "@/lib/mfa-recovery";
 import { reportError } from "@/lib/observability";
@@ -20,11 +27,16 @@ export async function POST(request: Request) {
   const ipLimited = await checkRateLimit(request, "mfa-recover", 20, 60 * 60_000);
   if (ipLimited) return ipLimited;
 
-  const {
-    data: { user },
-    error: userError,
-  } = await createAdminClient().auth.getUser(token);
-  if (userError || !user) return Response.json({ error: "Sign in first." }, { status: 401 });
+  let user: User | null;
+  try {
+    const { data, error } = await withinLookupTime(() => createAdminClient().auth.getUser(token));
+    if (sessionLookupFailed(error)) throw error;
+    user = error ? null : data.user;
+  } catch (lookupError) {
+    authLookupFailed("[mfa] checking the session of a recovery failed", lookupError);
+    return authUnavailableResponse();
+  }
+  if (!user) return Response.json({ error: "Sign in first." }, { status: 401 });
 
   const userLimited = await checkRateLimitByKey(`mfa:recover:${user.id}`, 5, 15 * 60_000);
   if (userLimited) return userLimited;

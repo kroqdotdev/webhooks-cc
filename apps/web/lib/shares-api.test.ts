@@ -4,6 +4,7 @@ import {
   listShares,
   setNamePassword,
   SharesApiError,
+  sharingNotSetUp,
   splitShares,
   usagePercent,
   type ApiShare,
@@ -76,9 +77,24 @@ describe("calls", () => {
     await expect(listShares("tok")).rejects.toMatchObject({
       name: "SharesApiError",
       status: 503,
+      code: null,
       message: "Sharing is not set up",
     });
     expect(fetchMock.mock.calls[0][1].headers.Authorization).toBe("Bearer tok");
+
+    // A sign-in that could not be checked is a 503 too, but passes.
+    fetchMock.mockResolvedValue(
+      new Response(JSON.stringify({ error: "Try again", code: "auth_unavailable" }), {
+        status: 503,
+      })
+    );
+    await expect(listShares("tok")).rejects.toMatchObject({ code: "auth_unavailable" });
+
+    // Only a server without sharing says so on the page; a fault passes.
+    expect(sharingNotSetUp(new SharesApiError("Not set up", 503))).toBe(true);
+    expect(sharingNotSetUp(new SharesApiError("Try again", 503, "auth_unavailable"))).toBe(false);
+    expect(sharingNotSetUp(new SharesApiError("No", 500))).toBe(false);
+    expect(sharingNotSetUp(new TypeError("Failed to fetch"))).toBe(false);
     expect(SharesApiError).toBeDefined();
   });
 

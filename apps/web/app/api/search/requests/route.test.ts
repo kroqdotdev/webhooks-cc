@@ -305,4 +305,17 @@ describe("GET /api/search/requests", () => {
     expect(response.status).toBe(200);
     expect(mockFns.cancelRequestSearch).toHaveBeenCalledWith(token);
   });
+
+  test("answers 503 when the token could not be checked", async () => {
+    const { AuthUnavailableError } = await import("@/lib/auth-unavailable");
+    mockFns.extractBearerToken.mockReturnValue("token");
+    mockFns.validateBearerTokenWithPlan.mockRejectedValue(new AuthUnavailableError());
+
+    const { GET } = await import("./route");
+    const response = await GET(new Request("https://webhooks.cc/api/search/requests"));
+
+    expect(response.status).toBe(503);
+    expect(response.headers.get("Retry-After")).toBe("5");
+    expect(mockFns.searchRequestPage).not.toHaveBeenCalled();
+  });
 });

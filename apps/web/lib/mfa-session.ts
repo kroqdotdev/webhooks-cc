@@ -1,4 +1,5 @@
 import { createAdminClient } from "@/lib/supabase/admin";
+import { lookedUpRow } from "@/lib/auth-unavailable";
 import { reportError } from "@/lib/observability";
 import { hasVerifiedFactor, jwtClaims, sessionAal } from "@/lib/mfa";
 
@@ -16,23 +17,29 @@ function sessionIdOf(token: string): string | null {
   return typeof id === "string" && /^[0-9a-f-]{36}$/i.test(id) ? id : null;
 }
 
-export async function isTrustedSession(token: string, userId: string): Promise<boolean> {
+/** Throws when the lookup fails. */
+async function findTrustedSession(token: string, userId: string): Promise<boolean> {
   const sessionId = sessionIdOf(token);
   if (!sessionId) return false;
-  const { data, error } = await createAdminClient()
-    .from("mfa_trusted_sessions")
-    .select("session_id")
-    .eq("session_id", sessionId)
-    .eq("user_id", userId)
-    .maybeSingle();
-  if (error) {
-    // A database without migration 00088 has no carried sessions.
-    if (!/mfa_trusted_sessions/.test(error.message)) {
-      reportError("[mfa] trusted session lookup failed", error.message);
-    }
+  const found = lookedUpRow(
+    await createAdminClient()
+      .from("mfa_trusted_sessions")
+      .select("session_id")
+      .eq("session_id", sessionId)
+      .eq("user_id", userId)
+      .limit(1)
+  );
+  return found !== null;
+}
+
+/** As above, but a lookup that fails counts as a session that did not pass. */
+export async function isTrustedSession(token: string, userId: string): Promise<boolean> {
+  try {
+    return await findTrustedSession(token, userId);
+  } catch (error) {
+    reportError("[mfa] trusted session lookup failed", (error as { message?: string }).message);
     return false;
   }
-  return data !== null;
 }
 
 /**
@@ -49,13 +56,18 @@ export async function passedSecondFactor(
   return isTrustedSession(token, user.id);
 }
 
-/** The account has an authenticator and this session has not passed it. */
+/**
+ * The account has an authenticator and this session has not passed it.
+ * Throws when that could not be looked up, so the caller can say "try again"
+ * instead of refusing a session that passed.
+ */
 export async function owesSecondFactor(
   user: { id: string; factors?: { status?: string }[] | null },
   token: string
 ): Promise<boolean> {
   if (!hasVerifiedFactor(user)) return false;
-  return !(await passedSecondFactor(user, token));
+  if (sessionAal(token) === "aal2") return false;
+  return !(await findTrustedSession(token, user.id));
 }
 
 /** Lists a session made by a site switch as having passed the second factor. */

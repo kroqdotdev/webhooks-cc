@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { timedFetch, withSupabaseCallTimeout } from "./call-timeout";
+import { timedFetch, withSupabaseCallTimeout, withSupabaseDeadline } from "./call-timeout";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -35,5 +35,37 @@ describe("withSupabaseCallTimeout", () => {
     expect(signal.aborted).toBe(false);
     own.abort();
     expect(signal.aborted).toBe(true);
+  });
+});
+
+describe("withSupabaseDeadline", () => {
+  const hang = (_input: unknown, init?: RequestInit) =>
+    new Promise<Response>((_resolve, reject) => {
+      if (init?.signal?.aborted) reject(init.signal.reason);
+      init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+    });
+
+  test("rejects once the time is up, and cuts off every call", async () => {
+    const fetchMock = vi.fn(hang);
+    vi.stubGlobal("fetch", fetchMock);
+    const outcomes: unknown[] = [];
+    const work = withSupabaseDeadline(20, async () => {
+      await Promise.allSettled([timedFetch("https://db.test/a"), timedFetch("https://db.test/b")]);
+      // A later call ends as it starts.
+      await timedFetch("https://db.test/c").catch((error) => outcomes.push(error.name));
+    });
+    await expect(work).rejects.toMatchObject({ name: "TimeoutError" });
+    // AbortError: supabase-js tries a TimeoutError again.
+    await vi.waitFor(() => expect(outcomes).toEqual(["AbortError"]));
+    expect(fetchMock.mock.calls.every(([, init]) => init?.signal?.aborted)).toBe(true);
+  });
+
+  test("hands back what the work made, or its error", async () => {
+    await expect(withSupabaseDeadline(1_000, async () => 7)).resolves.toBe(7);
+    await expect(
+      withSupabaseDeadline(1_000, async () => {
+        throw new Error("down");
+      })
+    ).rejects.toThrow("down");
   });
 });
