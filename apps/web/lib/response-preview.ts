@@ -7,6 +7,7 @@ import {
   type MockResponse,
   type ResponseRule,
 } from "@webhooks-cc/sdk";
+import { BLOCKED_RESPONSE_HEADERS } from "./blocked-response-headers";
 import { templateContextFor, ruleSubjectFor } from "./request-context";
 import { conditionsHold } from "./rules";
 import type { RequestRecord } from "./supabase/requests";
@@ -55,7 +56,12 @@ function fill(
     maxBytes: MAX_FILLED_BODY_BYTES,
     work,
   });
-  const values = { ...mock.headers };
+  // Left out before they are filled in, whatever their value is.
+  const values = Object.fromEntries(
+    Object.entries(mock.headers ?? {}).filter(
+      ([name]) => !BLOCKED_RESPONSE_HEADERS.has(name.toLowerCase())
+    )
+  );
   for (const name of Object.keys(values).sort()) {
     values[name] = renderTemplate(values[name], context, {
       ...generated,

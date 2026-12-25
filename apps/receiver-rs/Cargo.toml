@@ -47,6 +47,7 @@ crc32fast = "1"
 mail-parser = "1.0.1"
 
 [dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }
 # Drives the mail router in its tests (mail/handlers.rs).
 tower = { version = "0.5", features = ["util"] }
 

@@ -331,6 +331,14 @@ pub fn listen(addr: SocketAddr) -> io::Result<TcpListener> {
     socket.listen(BACKLOG)
 }
 
+/// A connection that waits, asked of the kernel: after a pause tokio may know
+/// that a time is over before it knows of a connection.
+fn accept_now(listener: &TcpListener) -> Option<TcpStream> {
+    let (stream, _) = SockRef::from(listener).accept().ok()?;
+    stream.set_nonblocking(true).ok()?;
+    TcpStream::from_std(stream.into()).ok()
+}
+
 /// Serves `app` until `shutdown` resolves, then takes in the connections that
 /// wait and finishes the requests that are still being handled.
 pub async fn serve(mut listener: TcpListener, app: Router, shutdown: impl Future<Output = ()>) {
@@ -341,14 +349,17 @@ pub async fn serve(mut listener: TcpListener, app: Router, shutdown: impl Future
     let mut shutdown = std::pin::pin!(shutdown);
     let mut end: Option<Instant> = None;
     while end.is_none_or(|end| Instant::now() < end) {
-        let (stream, _) = tokio::select! {
+        let stream = tokio::select! {
             // Waits out a failed accept (too many open files) by itself.
-            accepted = Listener::accept(&mut listener) => accepted,
+            (stream, _) = Listener::accept(&mut listener) => stream,
             () = &mut shutdown, if end.is_none() => {
                 end = Some(Instant::now() + LAST_CALL);
                 continue;
             }
-            () = sleep(QUIET), if end.is_some() => break,
+            () = sleep(QUIET), if end.is_some() => match accept_now(&listener) {
+                Some(stream) => stream,
+                None => break,
+            },
         };
         // Without it the kernel's own size stands.
         let _ = SockRef::from(&stream).set_send_buffer_size(SEND_BUFFER);
@@ -593,51 +604,60 @@ mod tests {
         }
     }
 
-    /// Asks for an answer on a connection of its own.
-    async fn asks(addr: SocketAddr) -> bool {
-        let mut answer = Vec::new();
-        if let Ok(mut stream) = TcpStream::connect(addr).await {
-            let request = WHOLE.replace("\r\n\r\n", "\r\nconnection: close\r\n\r\n");
-            let _ = stream.write_all(request.as_bytes()).await;
-            let _ = stream.read_to_end(&mut answer).await;
-        }
-        answer.starts_with(b"HTTP/1.1 200")
-    }
+    const LAST: &str =
+        "POST / HTTP/1.1\r\nhost: a\r\nconnection: close\r\ncontent-length: 5\r\n\r\nhello";
 
     #[tokio::test]
     async fn connections_that_wait_at_the_end_are_still_served() {
-        let listener = listen("127.0.0.1:0".parse().unwrap()).unwrap();
-        let addr = listener.local_addr().unwrap();
-        let waiting: Vec<_> = (0..300).map(|_| tokio::spawn(asks(addr))).collect();
-        tokio::time::sleep(ARRIVES).await;
-        let app = Router::new().route("/", post(|_: Bytes| async { "kept" }));
-        serve(listener, app, async {}).await;
-        for asked in waiting {
-            assert!(asked.await.unwrap());
+        use std::io::{Read, Write};
+        // Which comes first, the time or a connection, is up to chance.
+        for _ in 0..8 {
+            let listener = listen("127.0.0.1:0".parse().unwrap()).unwrap();
+            let addr = listener.local_addr().unwrap();
+            let app = Router::new().route("/", post(|_: Bytes| async { "kept" }));
+            let mut served = std::pin::pin!(serve(listener, app, async {}));
+            // It has been told to stop, and stands still while these arrive.
+            let begun = poll_fn(|cx| Poll::Ready(served.as_mut().poll(cx)));
+            assert!(begun.await.is_pending());
+            let mut waiting = Vec::new();
+            for _ in 0..40 {
+                let mut stream = std::net::TcpStream::connect(addr).unwrap();
+                stream.write_all(LAST.as_bytes()).unwrap();
+                waiting.push(stream);
+            }
+            std::thread::sleep(QUIET);
+            served.await;
+            for mut stream in waiting {
+                let mut answer = String::new();
+                stream.read_to_string(&mut answer).unwrap();
+                assert!(answer.starts_with("HTTP/1.1 200"));
+            }
         }
     }
 
-    #[tokio::test]
+    // In the tests with a time of their own, it moves only when all else waits.
+    #[tokio::test(start_paused = true)]
     async fn the_last_connections_have_a_moment_to_send_their_request() {
         let server = Server::start().await;
         let mut late = TcpStream::connect(server.addr).await.unwrap();
         let stopped = tokio::spawn(server.stop());
-        tokio::time::sleep(QUIET + ARRIVAL / 2).await;
+        sleep(QUIET + ARRIVAL / 2).await;
         late.write_all(WHOLE.as_bytes()).await.unwrap();
         assert_eq!(stopped.await.unwrap(), 5);
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn new_connections_do_not_keep_the_server_from_stopping() {
         let server = Server::taking(Duration::ZERO, Duration::ZERO).await;
         let addr = server.addr;
         let steady = tokio::spawn(async move {
-            while asks(addr).await {
-                tokio::time::sleep(QUIET / 10).await;
+            while let Ok(mut stream) = TcpStream::connect(addr).await {
+                let _ = stream.write_all(LAST.as_bytes()).await;
+                let _ = stream.read_to_end(&mut Vec::new()).await;
+                sleep(QUIET / 10).await;
             }
         });
-        tokio::time::sleep(ARRIVES).await;
-        let start = std::time::Instant::now();
+        let start = Instant::now();
         server.stop().await;
         assert!(start.elapsed() >= LAST_CALL, "{:?}", start.elapsed());
         assert!(start.elapsed() < 2 * LAST_CALL, "{:?}", start.elapsed());
