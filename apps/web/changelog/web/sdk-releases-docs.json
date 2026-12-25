@@ -2,6 +2,7 @@
   "title": "Signature Docs and New SDK Changelogs",
   "items": [
     "The signature docs describe Standard Webhooks public keys and say which SDK versions have the newer checks: TypeScript 1.35.0, Python 0.13.0 and Go 0.13.0",
+    "Save a Standard Webhooks public key as the endpoint's signing secret exactly as `whpk_<key>` or `whpk_<key>:<endpoint id>`; if it is written another way or is not a 32-byte key, each captured request shows Signature Invalid, with the reason in its Signature tab",
     "The changelog lists TypeScript SDK 1.35.0, Python SDK 0.13.0 and Go SDK 0.13.0, with what can behave differently"
   ]
 }
