@@ -28,7 +28,7 @@ export default function PrivacyPage() {
 
       <main className="max-w-3xl mx-auto px-6 py-10 md:px-10">
         <h1 className="text-3xl md:text-4xl font-bold mb-4">Privacy Policy</h1>
-        <p className="text-sm text-muted-foreground mb-8">Last updated: December 10, 2026</p>
+        <p className="text-sm text-muted-foreground mb-8">Last updated: December 25, 2026</p>
 
         <div className="space-y-3 text-sm text-muted-foreground">
           <p>
@@ -83,8 +83,8 @@ export default function PrivacyPage() {
             </p>
             <p>
               The emails we send leave from our own mail server in Copenhagen, Denmark, and are
-              delivered through Amazon SES in Frankfurt, Germany. Product analytics are stored in
-              PostHog&apos;s EU region in Frankfurt.
+              delivered through Amazon SES in Frankfurt, Germany. Product analytics, error reports
+              and server logs are stored in PostHog&apos;s EU region in Frankfurt.
             </p>
             <p>
               All traffic to webhooks.cc, including every webhook sent to an endpoint, passes
@@ -204,15 +204,42 @@ export default function PrivacyPage() {
               <span className="font-bold text-foreground">Usage counts.</span> We count captured
               requests per endpoint per day. The counts contain no request contents.
             </p>
-            <p>
-              <span className="font-bold text-foreground">Server logs.</span> Our servers write
-              technical logs, which can include IP addresses, so we can diagnose problems and stop
+            <p id="server-logs">
+              <span className="font-bold text-foreground">Server logs.</span> Our servers (the web
+              app, the webhook receiver, the mail host and the tunnel edge) write technical logs,
+              which can include IP addresses and account ids, so we can diagnose problems and stop
               abuse. Error reports and these logs go to StatOSS, our own monitoring service, which
-              keeps them on servers in Denmark and Germany for up to 90 days; they never include the
-              contents of captured webhooks. When a page of webhooks.cc fails in your browser, the
-              browser sends StatOSS a report too: the error, the page address without its query, and
-              your browser and operating system. The report leaves out your email address and your
-              IP address, and StatOSS does not keep the IP address the report arrives from.
+              keeps them on servers in Denmark and Germany for up to 90 days. While we move from
+              StatOSS to PostHog, they also go to PostHog&apos;s EU region in Frankfurt, which keeps
+              log lines for 14 days and error reports for up to 2 years. They never include the
+              contents of captured webhooks or emails, and the web app removes email addresses, URL
+              queries, share link tokens and the secret parts of webhook URLs before it sends a
+              report.
+            </p>
+            <p>
+              When a page of webhooks.cc fails in your browser, the browser sends StatOSS a report
+              too: the error, the page address without its query, and your browser and operating
+              system. The report leaves out your email address and your IP address, and StatOSS does
+              not keep the IP address the report arrives from. The browser also sends PostHog a
+              report: the error, the page address without its query (apart from the campaign
+              parameters and page settings named under{" "}
+              <a href="#analytics" className={linkClass}>
+                Analytics
+              </a>
+              ), and your browser and operating system, with the same things removed. It is sent the
+              way your analytics are: if you accepted analytics, it carries PostHog&apos;s
+              identifier from your browser and, once you sign in, your account id; if you declined
+              or have not chosen yet, it is still sent, with nothing stored in your browser. PostHog
+              is set not to keep the IP address.
+            </p>
+            <p>
+              <span className="font-bold text-foreground">Status page.</span> Our status page,
+              status.webhooks.cc, is run by Phare. When you open it, Phare and Bunny, the network
+              that delivers the page, process your IP address, your browser&apos;s details and the
+              address you asked for, to deliver the page and protect it. Phare keeps server logs
+              with IP addresses for at most 14 days and uses no analytics there. To show whether
+              webhooks.cc is up, Phare also checks our public addresses and receives regular signals
+              from our servers that they are still running; neither carries personal data.
             </p>
             <p>
               <span className="font-bold text-foreground">Analytics.</span> See{" "}
@@ -246,7 +273,7 @@ export default function PrivacyPage() {
               <a href="#webhook-contents" className={linkClass}>
                 Webhook Contents
               </a>
-              ), audit records, error monitoring, and server logs.
+              ), audit records, error monitoring, server logs, and the status page.
             </p>
             <p>
               <span className="font-bold text-foreground">To improve the product</span>: the
@@ -326,7 +353,11 @@ export default function PrivacyPage() {
               </li>
               <li>Webdock hosts our mail server and our error and log monitoring in Denmark</li>
               <li>Amazon SES delivers our emails from Germany</li>
-              <li>PostHog provides product analytics from its EU region</li>
+              <li>
+                PostHog provides product analytics and receives our error reports and server logs,
+                in its EU region
+              </li>
+              <li>Phare checks that webhooks.cc is up and hosts our status page from Germany</li>
               <li>Polar sells our paid plans as merchant of record and processes payments</li>
               <li>
                 Anthropic proposes patterns when you ask for AI setup or repair, from the emails you
@@ -404,7 +435,12 @@ export default function PrivacyPage() {
               campaign parameters and a few of our own page settings (such as which tab is open) are
               removed. Clicks inside the parts of the dashboard that show your requests, emails and
               endpoint names are not recorded. We do not record your sessions, fingerprint your
-              browser, or track you across other sites.
+              browser, or track you across other sites. When a page fails, your browser also sends
+              PostHog an error report; see{" "}
+              <a href="#server-logs" className={linkClass}>
+                Server logs
+              </a>
+              .
             </p>
             <p>
               <span className="font-bold text-foreground">If you have an account.</span> Our servers
@@ -545,8 +581,10 @@ export default function PrivacyPage() {
               your account they are no longer linked to you.
             </p>
             <p>
-              <span className="font-bold text-foreground">Server logs:</span> Kept in size-limited
-              files that are overwritten automatically as new entries arrive.
+              <span className="font-bold text-foreground">Server logs:</span> On our servers, kept
+              in size-limited files that are overwritten automatically as new entries arrive.
+              StatOSS keeps error reports and logs for up to 90 days. PostHog keeps log lines for 14
+              days and error reports for up to 2 years.
             </p>
             <p>
               <span className="font-bold text-foreground">Backups:</span> Hetzner keeps seven daily
@@ -568,11 +606,11 @@ export default function PrivacyPage() {
           <div className="space-y-3 text-sm text-muted-foreground">
             <p>
               <span className="font-bold text-foreground">Cookies.</span> Supabase sets the cookies
-              that keep you signed in. We do not use tracking cookies. On a shared preview
-              (sharehooks.cc), our servers set a cookie when a visitor continues past the preview
-              notice or enters a preview&apos;s password, so they are not asked again for 7 days;
-              each holds only which preview it is for and when it was set, signed so it cannot be
-              forged.
+              that keep you signed in. We do not use tracking cookies. On our status page, Phare
+              sets only the security cookies the page needs. On a shared preview (sharehooks.cc),
+              our servers set a cookie when a visitor continues past the preview notice or enters a
+              preview&apos;s password, so they are not asked again for 7 days; each holds only which
+              preview it is for and when it was set, signed so it cannot be forged.
             </p>
             <p>
               <span className="font-bold text-foreground">localStorage.</span> Your theme and visual

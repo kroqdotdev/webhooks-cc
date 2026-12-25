@@ -2412,6 +2412,7 @@ dependencies = [
  "tokio-util",
  "tracing",
  "tracing-subscriber",
+ "ureq",
  "whk-tunnel",
  "yamux",
 ]

@@ -158,6 +158,19 @@ impl Throttle {
 mod tests {
     use super::*;
 
+    /// posthog.rs is copied, not shared: each Docker build sees its own crate only.
+    #[test]
+    fn the_three_services_have_the_same_posthog_module() {
+        for service in ["mx-rs", "edge-rs"] {
+            let path = format!("{}/../{service}/src/posthog.rs", env!("CARGO_MANIFEST_DIR"));
+            let copy = std::fs::read_to_string(&path).expect(&path);
+            assert!(
+                copy == include_str!("posthog.rs"),
+                "{path} differs from receiver-rs's posthog.rs; copy the change to all three"
+            );
+        }
+    }
+
     #[track_caller]
     fn assert_filter(got: EventFilter, want: EventFilter) {
         assert_eq!(got.bits(), want.bits());

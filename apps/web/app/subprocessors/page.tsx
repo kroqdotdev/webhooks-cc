@@ -45,8 +45,8 @@ const SUBPROCESSORS: readonly Subprocessor[] = [
     name: "Webdock",
     entity: "Webdock.io ApS, Denmark",
     purpose:
-      "Hosts the mail server that sends our emails, and StatOSS, our own error and log monitoring service.",
-    data: "Recipient email addresses and the contents of the emails we send. Error reports from our servers and from visitors' browsers, and server logs, which can include IP addresses and account IDs, never the contents of captured webhooks.",
+      "Hosts the mail server that sends our emails, and StatOSS, our own error and log monitoring service, which we are replacing with PostHog.",
+    data: "Recipient email addresses and the contents of the emails we send. Error reports from our servers and from visitors' browsers, and server logs, which can include IP addresses and account IDs, never the contents of captured webhooks or emails.",
     location: "Copenhagen, Denmark",
   },
   {
@@ -59,10 +59,20 @@ const SUBPROCESSORS: readonly Subprocessor[] = [
   {
     name: "PostHog",
     entity: "PostHog, Inc., United States",
-    purpose: "Product analytics.",
-    data: "Page views, clicks, page load performance, IP addresses, an anonymous browser identifier when a visitor accepts analytics, and for account holders the account ID, plan, the account actions they take (never their contents) and daily usage counts; no email addresses since November 2, 2026. Used only for our own analytics, never shared or sold.",
+    purpose:
+      "Product analytics, and error and log monitoring, which StatOSS also receives while we move to PostHog.",
+    data: "Page views, clicks, page load performance, IP addresses, an anonymous browser identifier when a visitor accepts analytics, and for account holders the account ID, plan, the account actions they take (never their contents) and daily usage counts; no email addresses since November 2, 2026. Error reports from our servers and from visitors' browsers, and server logs, which can include IP addresses and account IDs, never the contents of captured webhooks or emails; log lines are kept for 14 days and error reports for up to 2 years. Used only for our own analytics and monitoring, never shared or sold.",
     location: "Stored in PostHog's EU region in Frankfurt, Germany",
     safeguard: "EU-US Data Privacy Framework and Standard Contractual Clauses",
+  },
+  {
+    name: "Phare",
+    entity: "Lightkeeper OÜ (trading as Phare), Estonia",
+    purpose:
+      "Checks that our public addresses answer, receives regular signals from our servers that they are still running, and hosts our status page, status.webhooks.cc, delivered through Bunny's network.",
+    data: "For people who open the status page: IP address, browser details and the address requested, used to deliver and protect the page. Server logs with IP addresses are kept for at most 14 days; there are no analytics on the page, and only the security cookies it needs. The checks and the signals from our servers carry no personal data.",
+    location:
+      "Germany (servers at Hetzner), with backups in France. The status page is delivered from Bunny's locations around the world.",
   },
   {
     name: "Anthropic",
@@ -82,7 +92,7 @@ export default function SubprocessorsPage() {
 
       <main className="max-w-3xl mx-auto px-6 py-10 md:px-10">
         <h1 className="text-3xl md:text-4xl font-bold mb-4">Subprocessors</h1>
-        <p className="text-sm text-muted-foreground mb-8">Last updated: November 17, 2026</p>
+        <p className="text-sm text-muted-foreground mb-8">Last updated: December 25, 2026</p>
 
         <div className="space-y-3 text-sm text-muted-foreground">
           <p>

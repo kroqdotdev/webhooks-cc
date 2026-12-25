@@ -18,7 +18,7 @@ use std::cell::Cell;
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
+use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -294,7 +294,7 @@ impl Fields {
         }
     }
 
-    /// `error=connection refused attempt=3`
+    /// `attempt=3 error=connection refused`
     fn line(&self) -> String {
         field_line(&self.rest)
     }
@@ -479,10 +479,9 @@ impl Sender {
                 if events.len() + lines.len() >= BATCH_MAX {
                     break;
                 }
-                next = match reports.recv_timeout(until.saturating_duration_since(Instant::now())) {
-                    Ok(report) => Some(report),
-                    Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => None,
-                };
+                next = reports
+                    .recv_timeout(until.saturating_duration_since(Instant::now()))
+                    .ok();
             }
             if !events.is_empty() {
                 let body = json!({ "api_key": self.key, "batch": events });
@@ -681,7 +680,8 @@ mod tests {
         let (host, requests) = fake_posthog(vec![200]);
         let client = client(host);
         with_client(&client, || {
-            tracing::error!(error = %"connection refused", attempt = 3, "capture failed");
+            // Alphabetical: serde_json keeps the order given in some builds and sorts in others.
+            tracing::error!(attempt = 3, error = %"connection refused", "capture failed");
             tracing::warn!("slow");
             tracing::debug!("chatter");
         });
@@ -701,7 +701,7 @@ mod tests {
         assert_eq!(properties["$process_person_profile"], false);
         let exception = &properties["$exception_list"][0];
         assert_eq!(exception["type"], "capture failed");
-        assert_eq!(exception["value"], "error=connection refused attempt=3");
+        assert_eq!(exception["value"], "attempt=3 error=connection refused");
         let frame = &exception["stacktrace"]["frames"][0];
         assert!(frame["filename"].as_str().unwrap().ends_with("posthog.rs"));
         assert!(frame["lineno"].as_u64().unwrap() > 0);
@@ -718,7 +718,7 @@ mod tests {
         assert_eq!(lines.len(), 2);
         assert_eq!(
             lines[0]["body"]["stringValue"],
-            "capture failed error=connection refused attempt=3"
+            "capture failed attempt=3 error=connection refused"
         );
         assert_eq!(lines[0]["severityText"], "error");
         assert_eq!(lines[1]["body"]["stringValue"], "slow");
@@ -817,7 +817,8 @@ mod tests {
 
     #[test]
     fn times_are_iso_8601() {
-        let at = |seconds, millis| UNIX_EPOCH + Duration::from_millis(seconds * 1_000 + millis);
+        let at =
+            |seconds: u64, millis| UNIX_EPOCH + Duration::from_millis(seconds * 1_000 + millis);
         assert_eq!(iso8601(at(0, 0)), "1970-01-01T00:00:00.000Z");
         assert_eq!(iso8601(at(1_709_210_096, 7)), "2024-02-29T12:34:56.007Z");
         assert_eq!(iso8601(at(1_798_761_599, 999)), "2026-12-31T23:59:59.999Z");
