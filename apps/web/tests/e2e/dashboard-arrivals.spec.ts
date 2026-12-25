@@ -99,8 +99,11 @@ test("an arrival is read alone, and brings along what was deleted or verified", 
   await signInTestUser(page, testUser, `/dashboard?endpoint=${slug}`);
   await expect(row(page, "/first")).toBeVisible({ timeout: 15000 });
   await joined;
-  await expect.poll(() => reads.filter((read) => !read.partial).length).toBeGreaterThan(0);
+  // The whole page, read early for the endpoint in the address, and once
+  // more for what came between that and the live connection.
+  await expect.poll(() => reads.length).toBe(2);
   const before = reads.length;
+  const whole = reads.filter((read) => !read.partial).length;
 
   await capture(slug, "/third");
   await expect(row(page, "/third")).toBeVisible({ timeout: 10000 });
@@ -128,7 +131,7 @@ test("an arrival is read alone, and brings along what was deleted or verified", 
       .filter({ visible: true })
       .first()
   ).toBeVisible({ timeout: 10000 });
-  expect(reads.filter((read) => !read.partial).length).toBe(before);
+  expect(reads.filter((read) => !read.partial).length).toBe(whole);
 });
 
 test("requests that arrived while the connection was down show once it is back", async ({

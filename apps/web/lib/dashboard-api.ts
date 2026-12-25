@@ -151,7 +151,7 @@ async function readJson<T>(response: Response): Promise<T> {
       data && typeof data === "object" && "error" in data && typeof data.error === "string"
         ? data.error
         : `Request failed (${response.status})`;
-    throw new Error(message);
+    throw Object.assign(new Error(message), { status: response.status });
   }
 
   return data as T;
@@ -923,9 +923,10 @@ export async function fetchDashboardRequestById(
 }
 
 export async function fetchDashboardEndpoints(
-  accessToken: string
+  accessToken: string,
+  init?: RequestInit
 ): Promise<DashboardEndpointsResponse> {
-  const response = await fetch("/api/endpoints", withAuthHeaders(accessToken));
+  const response = await fetch("/api/endpoints", withAuthHeaders(accessToken, init));
   return readJson<DashboardEndpointsResponse>(response);
 }
 

@@ -35,14 +35,16 @@ function harness() {
     fetches.push(d);
     return d.promise;
   });
+  const onFirstList = vi.fn();
   const loader = createEndpointsLoader({
     claim,
     fetchList,
+    onFirstList,
     setState: (update) => {
       state = update(state);
     },
   });
-  return { loader, claims, fetches, claim, fetchList, state: () => state };
+  return { loader, claims, fetches, claim, fetchList, onFirstList, state: () => state };
 }
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -90,6 +92,30 @@ describe("createEndpointsLoader", () => {
     h.fetches[2].resolve(list("b"));
     await b;
     expect(h.state()).toEqual({ userId: "u2", data: list("b"), failed: false });
+  });
+
+  it("says when an account's first list is asked for, not when it is loaded again", async () => {
+    const h = harness();
+    const a = h.loader.reload("token-a", "u1");
+    await flush();
+    // Not before the claim: it is the claimed endpoint that will open.
+    expect(h.onFirstList).not.toHaveBeenCalled();
+    h.claims[0].resolve();
+    await flush();
+    h.fetches[0].reject(new Error("503"));
+    await a;
+    for (let i = 1; i <= 2; i++) {
+      const again = h.loader.reload("token-a", "u1");
+      await flush();
+      h.fetches[i].resolve(list("a"));
+      await again;
+    }
+    expect(h.onFirstList.mock.calls).toEqual([["token-a"], ["token-a"]]);
+
+    void h.loader.reload("token-b", "u2");
+    h.claims[1].resolve();
+    await flush();
+    expect(h.onFirstList).toHaveBeenLastCalledWith("token-b");
   });
 
   it("keeps the newest list when an older load answers last", async () => {

@@ -100,6 +100,8 @@ import {
   type SearchOrder,
   type SearchProgress,
 } from "@/lib/dashboard-search";
+import { RECENT_REQUESTS_LIMIT, takeEarlyRequests } from "@/lib/dashboard-early-reads";
+import { rememberDefaultEndpoint } from "@/lib/default-endpoint";
 import { createReadQueue, readRecentRequests } from "@/lib/recent-requests";
 import { createRefreshScheduler } from "@/lib/refresh-scheduler";
 import type {
@@ -167,6 +169,8 @@ function savePaneWidth(width: number) {
 // signature update share one fetch, and bursts refresh at most once a second.
 const REALTIME_SETTLE_MS = 150;
 const REALTIME_MIN_INTERVAL_MS = 1000;
+// Longer than joining takes, for a page that never does.
+const JOIN_PATIENCE_MS = 3000;
 // The retained count follows arrivals in the browser. The server count is
 // rate-limited per user, so while events flow it is re-read at most every
 // COUNT_MIN_INTERVAL_MS (after more than a page arrived between refreshes),
@@ -320,6 +324,11 @@ export default function DashboardPage() {
   const currentEndpointId = currentEndpoint?.id;
   const currentSlug = currentEndpoint?.slug;
   const currentSite = currentEndpoint?.site;
+  // Read early on the next visit.
+  const defaultSlug = endpoints ? defaultDashboardEndpoint(endpoints)?.slug : undefined;
+  useEffect(() => {
+    if (endpoints) rememberDefaultEndpoint(defaultSlug);
+  }, [endpoints, defaultSlug]);
   // The header's site switcher keeps the open endpoint only on a site that lists it.
   useEffect(() => {
     setOpenEndpoint(currentSlug ? { slug: currentSlug, site: currentSite } : null);
@@ -776,6 +785,8 @@ export default function DashboardPage() {
     setRecentRequests(requests);
   }, []);
   const recentReadsRef = useRef<ReturnType<typeof createReadQueue> | null>(null);
+  // The endpoint whose first page was asked for before the page knew it.
+  const readEarlyRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (!accessToken || !currentSlug) {
@@ -788,18 +799,21 @@ export default function DashboardPage() {
       heldRecentRef.current?.slug === currentSlug ? heldRecentRef.current.requests : null;
     const reads = createReadQueue(async (signal, isCurrent, onProgress) => {
       try {
-        const requests = await readRecentRequests(
-          (have) =>
-            fetchDashboardRecentRequests(
-              accessToken,
-              currentSlug,
-              CLICKHOUSE_PAGE_SIZE,
-              have,
-              signal,
-              onProgress
-            ),
-          getHeld
-        );
+        const requests = await readRecentRequests(async (have) => {
+          // The first page may be on its way already.
+          const early = have === null ? takeEarlyRequests(accessToken, currentSlug) : null;
+          if (early) readEarlyRef.current = currentSlug;
+          return early
+            ? early(signal, onProgress)
+            : fetchDashboardRecentRequests(
+                accessToken,
+                currentSlug,
+                RECENT_REQUESTS_LIMIT,
+                have,
+                signal,
+                onProgress
+              );
+        }, getHeld);
         if (!isCurrent()) return;
         applyRecentRequests(currentSlug, requests);
         setRequestsLoadedFor(currentSlug);
@@ -1315,21 +1329,31 @@ export default function DashboardPage() {
       },
     });
 
+    // A first page read early is older than one read now: what arrived since
+    // is read once signals arrive, or without them where they are blocked.
+    const catchUpEarly = () => {
+      if (readEarlyRef.current !== currentSlug) return;
+      readEarlyRef.current = null;
+      recentReadsRef.current?.catchUp();
+    };
+    const unjoined = setTimeout(catchUpEarly, JOIN_PATIENCE_MS);
     // Signals sent while the connection was down are not sent again.
-    const onRejoin = () => {
+    const onJoin = (again: boolean) => {
+      if (!again) return catchUpEarly();
       recentReadsRef.current?.catchUp();
       searchArrivals();
     };
     const unsubscribe = subscribeToEndpointRequestChanges(
       currentEndpointId,
       scheduler.schedule,
-      onRejoin
+      onJoin
     );
     return () => {
+      clearTimeout(unjoined);
       scheduler.cancel();
       unsubscribe();
     };
-  }, [currentEndpointId, refreshRecentRequests, searchArrivals]);
+  }, [currentEndpointId, currentSlug, refreshRecentRequests, searchArrivals]);
 
   const allItems = useMemo((): AnyRequestSummary[] => {
     if (debouncedSearch) {

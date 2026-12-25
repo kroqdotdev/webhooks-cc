@@ -4,10 +4,10 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState } 
 import { useAuth } from "@/components/providers/supabase-auth-provider";
 import {
   claimGuestEndpointForUser,
-  fetchDashboardEndpoints,
   subscribeDashboardEndpointsChanged,
   type DashboardEndpointsResponse,
 } from "@/lib/dashboard-api";
+import { loadDashboardEndpoints, startEarlyRequests } from "@/lib/dashboard-early-reads";
 import {
   createEndpointsLoader,
   type DashboardEndpointsState,
@@ -60,7 +60,8 @@ export function DashboardEndpointsProvider({ children }: { children: React.React
   const [loader] = useState(() =>
     createEndpointsLoader({
       claim: claimStoredGuestEndpoint,
-      fetchList: fetchDashboardEndpoints,
+      fetchList: loadDashboardEndpoints,
+      onFirstList: startEarlyRequests,
       setState,
       onError: (error) => console.error("Failed to load dashboard endpoints:", error),
     })

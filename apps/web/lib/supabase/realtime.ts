@@ -20,9 +20,12 @@ type TopicEntry = {
   channel?: RealtimeChannel;
   listeners: Set<(event: string) => void>;
   removeTimer?: ReturnType<typeof setTimeout>;
+  /** The topic was joined, so its signals arrive (or did, before a drop). */
+  joined?: boolean;
 };
 
-/** Not a signal from the database: the topic was joined again after its connection dropped. */
+/** Not signals from the database: the topic was joined, or joined again after a drop. */
+const JOINED = "joined";
 const REJOINED = "rejoined";
 
 const topics = new Map<string, TopicEntry>();
@@ -32,7 +35,6 @@ function openChannel(topic: string, entry: TopicEntry) {
   const pending = pendingRemovals.get(topic) ?? Promise.resolve();
   void pending.then(() => {
     if (topics.get(topic) !== entry || entry.channel) return;
-    let joined = false;
     entry.channel = createClient()
       .channel(topic, { config: { private: true } })
       .on("broadcast", { event: "*" }, ({ event }) => {
@@ -41,8 +43,9 @@ function openChannel(topic: string, entry: TopicEntry) {
       // Called for every join, the first and those after a dropped connection.
       .subscribe((status) => {
         if (status !== "SUBSCRIBED") return;
-        if (joined) for (const listener of entry.listeners) listener(REJOINED);
-        joined = true;
+        const event = entry.joined ? REJOINED : JOINED;
+        entry.joined = true;
+        for (const listener of entry.listeners) listener(event);
       });
   });
 }
@@ -73,6 +76,7 @@ function subscribeToTopic(topic: string, onEvent: (event: string) => void): () =
   clearTimeout(current.removeTimer);
   current.removeTimer = undefined;
   current.listeners.add(onEvent);
+  if (current.joined) onEvent(JOINED);
 
   return () => {
     current.listeners.delete(onEvent);
@@ -86,17 +90,17 @@ function subscribeToTopic(topic: string, onEvent: (event: string) => void): () =
 
 /**
  * Calls `onChange` when a request on the endpoint is captured or its signature
- * result lands, and `onRejoin` when the connection is back after a drop:
- * signals sent meanwhile are lost.
+ * result lands, and `onJoin` once signals arrive: at first, and `again` after
+ * each drop. What was sent before that is lost.
  */
 export function subscribeToEndpointRequestChanges(
   endpointId: string,
   onChange: () => void,
-  onRejoin?: () => void
+  onJoin?: (again: boolean) => void
 ) {
   return subscribeToTopic(`endpoint:${endpointId}`, (event) => {
     if (event === "request_created" || event === "request_updated") onChange();
-    else if (event === REJOINED) onRejoin?.();
+    else if (event === JOINED || event === REJOINED) onJoin?.(event === REJOINED);
   });
 }
 

@@ -77,22 +77,27 @@ describe("realtime topic registry", () => {
     expect(second).toHaveBeenCalledTimes(1);
   });
 
-  test("a topic joined again after a drop says so, the first join does not", async () => {
+  test("a topic says when it was joined, and joined again after a drop", async () => {
     const { subscribeToEndpointRequestChanges, subscribeToUserProfileChanges } = await load();
     const onChange = vi.fn();
-    const onRejoin = vi.fn();
+    const onJoin = vi.fn();
     const profile = vi.fn();
-    subscribeToEndpointRequestChanges("e1", onChange, onRejoin);
+    subscribeToEndpointRequestChanges("e1", onChange, onJoin);
     subscribeToUserProfileChanges("u1", profile);
     await flush();
+    expect(onJoin).not.toHaveBeenCalled();
 
     const [endpoint, user] = fake.channels as FakeChannel[];
     endpoint.onStatus?.("SUBSCRIBED");
-    expect(onRejoin).not.toHaveBeenCalled();
     endpoint.onStatus?.("CHANNEL_ERROR");
-    expect(onRejoin).not.toHaveBeenCalled();
+    expect(onJoin.mock.calls).toEqual([[false]]);
     endpoint.onStatus?.("SUBSCRIBED");
-    expect(onRejoin).toHaveBeenCalledTimes(1);
+    expect(onJoin.mock.calls).toEqual([[false], [true]]);
+    // One that comes to a topic already joined hears so at once.
+    const later = vi.fn();
+    subscribeToEndpointRequestChanges("e1", vi.fn(), later);
+    expect(later.mock.calls).toEqual([[false]]);
+
     expect(onChange).not.toHaveBeenCalled();
     user.onStatus?.("SUBSCRIBED");
     user.onStatus?.("SUBSCRIBED");

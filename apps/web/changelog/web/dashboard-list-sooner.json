@@ -1,0 +1,6 @@
+{
+  "title": "Your request list shows sooner",
+  "items": [
+    "When you come back to the dashboard or open a link to an endpoint, the request list now loads together with your endpoints instead of after them, so it shows sooner, most of all on a slow connection or far from our servers"
+  ]
+}
