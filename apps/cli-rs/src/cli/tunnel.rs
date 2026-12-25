@@ -1,8 +1,12 @@
 use anyhow::Result;
+use futures::FutureExt;
+use futures::StreamExt;
+use futures::future::BoxFuture;
+use futures::stream::FuturesUnordered;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 use crate::api::ApiClient;
 use crate::api::stream::join_stream;
@@ -40,6 +44,7 @@ pub async fn run(
     headers: Vec<String>,
     emails: Option<EmailOptions>,
     live: bool,
+    concurrency: usize,
     json: bool,
 ) -> Result<()> {
     let target_url = parse_target(target)?;
@@ -193,16 +198,55 @@ pub async fn run(
     // The error itself, so its exit status (usage, not_found, plan) survives.
     let mut live_refused: Option<anyhow::Error> = None;
 
+    // Captures on their way to the local app. By default one at a time, in
+    // the order they were captured, as handlers under test may rely on; with
+    // --concurrency up to that many, and then they may overtake each other.
+    // The loop never waits for one, so an app that hangs holds up nothing but
+    // the captures behind it.
+    let mut in_flight = FuturesUnordered::new();
+    let mut waiting: VecDeque<CapturedRequest> = VecDeque::new();
+    let (stop, stopped) = watch::channel(false);
+    // --live: the API asked which stream copies the relay did not deliver.
+    let mut checking: Option<BoxFuture<'_, Vec<CapturedRequest>>> = None;
+    // Nothing more is read from the stream: finish what is on its way, then end.
+    let mut ending: Option<Ending> = None;
+
     // One for the whole run, so a signal that arrives while an arm is busy
-    // (forwarding a capture) is still seen.
+    // is still seen.
     let shutdown = crate::cli::share::shutdown_signal();
     tokio::pin!(shutdown);
 
     // Process events until Ctrl+C, endpoint deletion, or a terminal stream error
     loop {
+        while in_flight.len() < concurrency
+            && let Some(req) = waiting.pop_front()
+        {
+            in_flight.push(deliver(&tunnel, req, stopped.clone()));
+        }
+        if let Some(ending) = &ending
+            && in_flight.is_empty()
+            && checking.is_none()
+        {
+            if matches!(ending, Ending::EndpointDeleted) {
+                if json {
+                    crate::outln!("{}", serde_json::json!({ "event": "endpoint_deleted" }));
+                } else {
+                    crate::outln!("\n  {} Endpoint was deleted.", red("●"));
+                }
+            }
+            break;
+        }
+        // While every slot is taken the stream waits, in its own order.
+        let free = in_flight.len() < concurrency;
         tokio::select! {
-            event = rx.recv() => {
-                let Some(event) = event else { break };
+            Some((req, result)) = in_flight.next() => {
+                show_delivery(&req, &result, json, email_format);
+            }
+            event = rx.recv(), if free && ending.is_none() => {
+                let Some(event) = event else {
+                    ending = Some(Ending::Stopped);
+                    continue;
+                };
                 match event {
                     SseEvent::Request(req) => {
                         // --live: HTTP captures come through the edge while
@@ -248,16 +292,9 @@ pub async fn run(
                             }
                             continue;
                         }
-                        deliver(&tunnel, &req, json, email_format).await;
+                        waiting.push_back(req);
                     }
-                    SseEvent::EndpointDeleted => {
-                        if json {
-                            crate::outln!("{}", serde_json::json!({ "event": "endpoint_deleted" }));
-                        } else {
-                            crate::outln!("\n  {} Endpoint was deleted.", red("●"));
-                        }
-                        break;
-                    }
+                    SseEvent::EndpointDeleted => ending = Some(Ending::EndpointDeleted),
                     SseEvent::Reconnecting { attempt, delay_ms, reason } => {
                         reconnecting = true;
                         print_reconnecting(json, attempt, delay_ms, &reason);
@@ -279,7 +316,7 @@ pub async fn run(
                     show_live_update(update, json);
                 }
             }
-            _ = held_check.tick(), if live => {
+            _ = held_check.tick(), if live && checking.is_none() && ending.is_none() => {
                 let (due, dropped) = {
                     let mut relay = lock(&relay);
                     (relay.due(Instant::now()), relay.take_dropped())
@@ -287,13 +324,16 @@ pub async fn run(
                 if dropped > 0 {
                     show_live_update(Update::Notice(dropped_note(dropped)), json);
                 }
-                let due = if due.is_empty() { due } else { undelivered(client, due).await };
+                if !due.is_empty() {
+                    checking = Some(undelivered(client, due).boxed());
+                }
+            }
+            due = async { checking.as_mut().expect("guarded").await }, if checking.is_some() => {
+                checking = None;
                 if !due.is_empty() && !json {
                     crate::outln!("  {} {}", dim("●"), dim(&not_relayed(due.len())));
                 }
-                for req in due {
-                    deliver(&tunnel, &req, json, email_format).await;
-                }
+                waiting.extend(due);
             }
             ended = async { live_task.as_mut().expect("guarded").await }, if live_task.is_some() => {
                 live_task = None;
@@ -306,7 +346,7 @@ pub async fn run(
                     Ok(Err(e)) => live_refused = Some(e),
                     Err(e) => live_stopped(json, &format!("{e}")),
                 }
-                break;
+                ending = Some(Ending::Stopped);
             }
             _ = &mut shutdown => {
                 interrupted = true;
@@ -318,6 +358,11 @@ pub async fn run(
                 break;
             }
         }
+    }
+    // Interrupted: what the app has not answered yet ends here, and says so.
+    let _ = stop.send(true);
+    while let Some((req, result)) = in_flight.next().await {
+        show_delivery(&req, &result, json, email_format);
     }
     if let Some(task) = live_task {
         task.abort();
@@ -371,17 +416,45 @@ pub fn live_target(target: &str) -> Result<(share::LocalTarget, String)> {
     Ok((local, path.trim_end_matches('/').to_string()))
 }
 
-/// Forwards a capture from the stream to the local app and prints how it
-/// went.
+/// Why the tunnel is about to end by itself.
+enum Ending {
+    EndpointDeleted,
+    /// The stream or the live relay ended.
+    Stopped,
+}
+
+/// What a delivery cut short by Ctrl+C says instead of the app's answer.
+const NO_ANSWER_YET: &str = "tunnel stopped before the app answered";
+
+/// Forwards a capture from the stream to the local app, until it answers or
+/// `stopped` turns true.
 async fn deliver(
     tunnel: &Tunnel,
+    req: CapturedRequest,
+    mut stopped: watch::Receiver<bool>,
+) -> (CapturedRequest, ForwardResult) {
+    let start = Instant::now();
+    let result = tokio::select! {
+        result = tunnel.forward(&req) => result,
+        _ = stopped.wait_for(|stopped| *stopped) => ForwardResult {
+            success: false,
+            status_code: None,
+            duration: start.elapsed(),
+            error: Some(NO_ANSWER_YET.to_string()),
+        },
+    };
+    (req, result)
+}
+
+/// Prints how a delivery went.
+fn show_delivery(
     req: &CapturedRequest,
+    result: &ForwardResult,
     json: bool,
     email_format: Option<EmailFormat>,
 ) {
-    let result = tunnel.forward(req).await;
     if json {
-        crate::outln!("{}", forwarded_event(req, &result, email_format));
+        crate::outln!("{}", forwarded_event(req, result, email_format));
     } else {
         let status = if result.success {
             green(&result.to_string())
@@ -686,7 +759,6 @@ fn relay_dealt_with(live: Option<&LiveResponse>) -> bool {
 /// (an edge line lost under load). A read that fails or takes too long
 /// forwards it: at least once beats never.
 async fn undelivered(client: &ApiClient, due: Vec<CapturedRequest>) -> Vec<CapturedRequest> {
-    use futures::StreamExt;
     futures::stream::iter(due)
         .map(|request| async move {
             let read = tokio::time::timeout(CHECK_TIMEOUT, client.get_request(&request.id)).await;

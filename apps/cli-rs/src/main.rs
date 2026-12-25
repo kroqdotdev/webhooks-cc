@@ -305,6 +305,7 @@ async fn run(args: Cli) -> Result<()> {
             mailgun_signing_key,
             no_email,
             live,
+            concurrency,
         }) => {
             let emails =
                 cli::tunnel::email_options(email_format, email_path, mailgun_signing_key, no_email);
@@ -316,6 +317,7 @@ async fn run(args: Cli) -> Result<()> {
                 headers,
                 emails,
                 live,
+                usize::from(concurrency),
                 args.json,
             )
             .await?;
