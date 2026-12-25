@@ -31,7 +31,7 @@ const RELEASE = release as { version: string | null; entries: ChangelogEntry[] }
 
 export const APP_VERSION: string = RELEASE.version ?? "dev";
 export const CLI_VERSION = "1.23.0";
-export const SDK_VERSION = "1.34.0";
+export const SDK_VERSION = "1.35.0";
 export const PYTHON_SDK_VERSION = "0.13.0";
 export const GO_SDK_VERSION = "0.12.0";
 export const MCP_VERSION = "2.6.2";
@@ -2634,6 +2634,30 @@ export const CHANGELOG: ChangelogEntry[] = [
   },
 
   // ─── SDK ────────────────────────────────────────────────────────────
+  {
+    version: "1.35.0",
+    date: "2026-12-25",
+    title: "More Signature Checks and Current Templates",
+    track: "sdk",
+    items: [
+      "Can behave differently: for Twilio JSON webhooks, pass the raw request body",
+      "Can behave differently: `verifySignature()` reads a GitLab secret that starts with `whsec_` as a signing token and checks it against `webhook-signature`. If you chose a secret token yourself that starts with `whsec_`, use `verifyGitLabSignature()`, which compares the token",
+      "Can behave differently: a Twilio signature is checked with the algorithm its settings header names, and a field repeated with the same value is signed once, as in Twilio's own SDK. An Adyen standard notification is expected to be valid UTF-8 without a byte order mark. A Standard Webhooks request is checked against its first 32 `v1` signatures",
+      "Can behave differently: templates removed or changed fields or headers for Stripe, Shopify, Slack, Paddle, Linear, SendGrid, Clerk, Vercel, GitLab, Razorpay, HubSpot, Mailgun, Calendly, Mux, Bitbucket, DocuSign, PayPal, Plaid, WorkOS and the renamed Typeform and Intercom templates, and only added them for GitHub, Discord, Meta, Lemon Squeezy, Coinbase Commerce, Cal.com, Square, Sentry and the other Typeform and Intercom templates, so a test that compares a payload or header exactly may need new expected values. Clerk sends `svix-*` headers only, no `webhook-*`, and GitLab with a `whsec_` secret sends `webhook-signature` instead of `x-gitlab-token`",
+      'Can behave differently: in the types, `TEMPLATE_METADATA` lists `form_response_partial` and `contact.user.created` in place of `partial_response` and `contact.created`, and GitLab\'s `signatureAlgorithm` is `"token-or-hmac-sha256"`. If your code is typed against the old values, change it to the new ones',
+      "Twilio: SharedKeys with HMAC-SHA256 or HMAC-SHA1 work, chosen by the `x-twilio-webhooks-signature-settings` header (the `algorithm` option on `verifyTwilioSignature()`). `twilioSignatureAlgorithm()` reads the algorithm from the header. The URL is also tried without its port, or with the default port",
+      "GitLab: `verifySignature()` checks a `whsec_` signing token against `webhook-signature`, as in Standard Webhooks",
+      "Standard Webhooks: Ed25519 signatures (`v1a` and `v2a`) can be checked with the sender's `whpk_` public key as the secret. `v2a` needs the `endpointId` option, or `whpk_<key>:<endpoint id>`. A key that is not valid throws an error. There is nothing extra to install, but the runtime's `crypto.subtle` must support Ed25519. This also works with the `clerk` and `resend` providers",
+      "DocuSign: every `x-docusign-signature-<n>` header is tried, not only the first. Adyen: webhooks other than standard notifications, signed in the `hmacsignature` header, are checked. Mailgun: `parent-signature` on subaccount events and form-encoded Routes posts are checked",
+      'HubSpot: `hubspotLegacy: "v2"` (or `"v1"`, `"any"`) lets `verifySignature()` accept the older `x-hubspot-signature` on requests without v3. It is off by default, because v1 and v2 have no timestamp and could be replayed. `verifyHubSpotLegacySignature()` checks one directly',
+      "`verifySignature()` reads a captured request's `bodyRaw`, its exact bytes, for Twilio, HubSpot, DocuSign and Adyen too. `verifyTwilioSignature()`, `verifyHubSpotSignature()`, `verifyDocuSignSignature()` and `verifyAdyenSignature()` also take the body as bytes",
+      "PayPal: the certificate download follows up to five redirects between PayPal's own certificate URLs. In a browser, which hides where a redirect goes, pass `fetchCertificate`",
+      "Detection: `detectWebhookProvider()` and `detectWebhookInfo()` recognize form-encoded Mailgun Routes posts and Adyen webhooks signed in `hmacsignature`. `detectWebhookInfo()` names a Discord Webhook Event by its own type, such as `application_authorized`",
+      "Endpoints carry `turnedOff` and `turnedOffAt` when webhooks.cc turned them off. The AI setup status carries `paused` when webhooks.cc has turned AI setup off for now",
+      "Streams: a large event that arrives in many small pieces is read faster",
+      "Templates send what the providers send today. New ones are Stripe `v1.billing.meter.error_report_triggered`, Clerk `organization.created` and Discord `application_authorized`. Typeform's `partial_response` is now `form_response_partial`, and Intercom's `contact.created` is now `contact.user.created`. The old names still work and send the new ones",
+    ],
+  },
   {
     version: "1.34.0",
     date: "2026-11-16",
