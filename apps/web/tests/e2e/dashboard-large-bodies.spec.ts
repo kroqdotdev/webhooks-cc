@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "@playwright/test";
+import { chromium, test, expect, type Page } from "@playwright/test";
 import {
   createTestUser,
   deleteTestUser,
@@ -27,7 +27,8 @@ const NOTE = "Full body shown without syntax color to keep the page fast.";
 const xml = (items: number) =>
   `<order>${Array.from({ length: items }, (_, i) => `<item id="${i}"><sku>SKU-${i}</sku></item>`).join("")}<end>last-line</end></order>`;
 
-async function openWith(page: Page, path: string, contentType: string, body: string) {
+/** An endpoint of the test user's with one capture; returns its slug. */
+async function capture(path: string, contentType: string, body: string) {
   const slug = `e2e-body-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
   const { error } = await admin
     .from("endpoints")
@@ -45,6 +46,11 @@ async function openWith(page: Page, path: string, contentType: string, body: str
     p_received_at: new Date().toISOString(),
   });
   if (captured.error) throw captured.error;
+  return slug;
+}
+
+async function openWith(page: Page, path: string, contentType: string, body: string) {
+  const slug = await capture(path, contentType, body);
   await signInTestUser(page, testUser, `/dashboard?endpoint=${slug}`);
   await expect(page.getByRole("tab", { name: "Body" }).filter({ visible: true })).toBeVisible({
     timeout: 15000,
@@ -93,4 +99,25 @@ test("only the layout on screen is mounted, and one that was open stays", async 
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(tabs).toHaveCount(2);
   await expect(tabs.filter({ visible: true })).toHaveCount(1);
+});
+
+test("the layout mounted is the one CSS shows, whatever the default font size", async ({
+  baseURL,
+}) => {
+  // Between 768px and 48rem, where a query in px and Tailwind's `md` part.
+  for (const { font, width } of [
+    { font: 20, width: 900 },
+    { font: 12, width: 700 },
+  ]) {
+    const browser = await chromium.launch({ args: [`--blink-settings=defaultFontSize=${font}`] });
+    try {
+      const page = await browser.newPage({ baseURL, viewport: { width, height: 900 } });
+      const slug = await capture("/font", "application/json", '{"ok":true}');
+      await signInTestUser(page, testUser, `/dashboard?endpoint=${slug}`);
+      const row = page.getByRole("option").filter({ hasText: "/font" });
+      await expect(row.filter({ visible: true })).toBeVisible({ timeout: 15000 });
+    } finally {
+      await browser.close();
+    }
+  }
 });

@@ -198,8 +198,11 @@ export function RequestDetail({
   const { copy: handleCopy, copiedKey: copied } = useCopyWithFeedback();
   const requestId = "id" in request ? request.id : request._id;
 
+  // A layout CSS hides (the guest page mounts both, the dashboard keeps one
+  // that was on screen) shows nobody anything, so it counts no view.
+  const summaryRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    trackRequestViewed(request.method);
+    if (summaryRef.current?.getClientRects().length) trackRequestViewed(request.method);
   }, [requestId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const tabCounts = {
@@ -232,7 +235,7 @@ export function RequestDetail({
     >
       {/* Summary bar */}
       {/* Sized by the pane, not the window: beside the list the pane can be narrow. */}
-      <div className="@container border-b px-4 py-3 shrink-0">
+      <div ref={summaryRef} className="@container border-b px-4 py-3 shrink-0">
         <div className="flex flex-col gap-3 @xl:flex-row @xl:items-center @xl:justify-between @xl:gap-4">
           <div className="min-w-0">
             <div className="font-mono font-bold text-sm break-all @xl:truncate">

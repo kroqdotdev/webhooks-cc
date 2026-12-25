@@ -2,8 +2,12 @@
 
 import { useCallback, useState, useSyncExternalStore } from "react";
 
-/** Tailwind's `md`, where the dashboard goes from one pane to two. */
-const TWO_PANES = "(min-width: 768px)";
+/**
+ * Tailwind's `md`, where the dashboard goes from one pane to two. In rem like
+ * Tailwind's own: they part when the browser's default font size is not 16px,
+ * and the pane mounted would be the one CSS hides.
+ */
+export const TWO_PANES = "(min-width: 48rem)";
 
 /** Whether the query matches, or null while the server's markup is on screen. */
 export function useMediaQuery(query: string): boolean | null {

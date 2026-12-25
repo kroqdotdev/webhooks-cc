@@ -57,7 +57,7 @@ import {
 import { Copy, Check, Send, Download, ChevronDown, Mail, Inbox, X } from "lucide-react";
 import { WEBHOOK_BASE_URL } from "@/lib/constants";
 import { useCopyWithFeedback } from "@/hooks/use-copy-with-feedback";
-import { useMountedPanes } from "@/hooks/use-media-query";
+import { TWO_PANES, useMountedPanes } from "@/hooks/use-media-query";
 import { exportToJson, exportToCsv, downloadFile } from "@/lib/export";
 import { trackRequestExported } from "@/lib/analytics";
 import { subscribeToEndpointRequestChanges } from "@/lib/supabase/realtime";
@@ -1967,7 +1967,7 @@ export default function DashboardPage() {
           break;
         case "/":
           e.preventDefault();
-          (window.matchMedia("(min-width: 768px)").matches
+          (window.matchMedia(TWO_PANES).matches
             ? desktopSearchInputRef.current
             : mobileSearchInputRef.current
           )?.focus();
