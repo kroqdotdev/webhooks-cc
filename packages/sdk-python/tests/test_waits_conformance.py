@@ -92,12 +92,22 @@ class Server:
         self.lists += "cursor" not in request.url.params
         self.held += "wait" in request.url.params
         server, query = self.scenario["server"], request.url.params
-        holds = server in ("holds", "strips", "refuses", "cuts", "drops", "stalls", "limits")
+        holds = server in (
+            "holds",
+            "strips",
+            "refuses",
+            "cuts",
+            "drops",
+            "stalls",
+            "trickles",
+            "limits",
+        )
         wait = float(query.get("wait", 0)) if holds else 0.0
         if server == "denies" or (server == "refuses" and wait > 0):
             return httpx.Response(self.scenario.get("status", 504), json={"error": "refused"})
         if server == "limits" and self.calls <= self.scenario["refusals"]:
             return httpx.Response(429, json={"error": "slow down"})
+        time.sleep(self.scenario.get("delayMs", 0) / 1000)
         cut_at = time.monotonic() + self.scenario.get("cutMs", float("inf")) / 1000
         cursor = query.get("cursor") if holds else None
         limit, until = int(query["limit"]), time.monotonic() + wait
@@ -142,12 +152,18 @@ def listen(server: Server) -> Iterator[str]:
             except ConnectionAbortedError:
                 self.close_connection = True
                 return
-            stalls = server.scenario["server"] == "stalls" and "wait" in request.url.params
-            stalls = stalls and response.json() != []
+            special = "wait" in request.url.params and response.json() != []
+            stalls = special and server.scenario["server"] == "stalls"
             self.send_response(response.status_code)
             for name, value in response.headers.items():
                 self.send_header(name, value)
             self.end_headers()
+            if special and server.scenario["server"] == "trickles":
+                size = (len(response.content) + 7) // 8
+                for start in range(0, len(response.content), size):
+                    time.sleep(0.25)
+                    self.wfile.write(response.content[start : start + size])
+                return
             self.wfile.write(response.content[:1] if stalls else response.content)
             if stalls:
                 over.wait(30)
@@ -180,7 +196,7 @@ def matcher(spec: dict[str, str] | None) -> Matcher | None:
 def run(scenario: dict[str, Any]) -> tuple[dict[str, Any], Server, float]:
     """The wait's outcome, the server with its counts and the ms it took."""
     server = Server(scenario)
-    if scenario["server"] in ("drops", "stalls"):
+    if scenario["server"] in ("drops", "stalls", "trickles"):
         with listen(server) as base_url, httpx.Client() as http:
             return run_against(server, http, base_url)
     return run_against(server, httpx.Client(transport=httpx.MockTransport(server)), None)

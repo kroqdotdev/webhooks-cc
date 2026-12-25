@@ -946,9 +946,12 @@ function normalizeWaitCount(count: number): number {
   return Number.isFinite(count) ? Math.max(1, Math.floor(count)) : 1;
 }
 
+/** The most requests the API lists at once. */
+const MAX_LIST_LIMIT = 1000;
+
 /** The page size waitForAll polls with: twice the count, between 100 and 1000. */
-export function waitListLimit(count: number): number {
-  return Math.min(1000, Math.max(100, normalizeWaitCount(count) * 2));
+function waitListLimit(count: number): number {
+  return Math.min(MAX_LIST_LIMIT, Math.max(100, normalizeWaitCount(count) * 2));
 }
 
 /** What a wait was for, so its timeout can say so. */
@@ -1136,7 +1139,7 @@ function lateFields(request: Request): string {
  * away, and the poll interval sets the pace.
  */
 export async function collectMatchingRequests(
-  fetchRequests: (since: number, hold: Hold) => Promise<Request[]>,
+  fetchRequests: (since: number, limit: number, hold: Hold) => Promise<Request[]>,
   options: WaitForAllOptions,
   waiting?: WaitDescription
 ): Promise<Request[]> {
@@ -1147,6 +1150,7 @@ export async function collectMatchingRequests(
     Math.min(MAX_POLL_INTERVAL, rawPollInterval)
   );
   const desiredCount = normalizeWaitCount(options.count);
+  let limit = waitListLimit(options.count);
   const start = Date.now();
   let lastChecked = options.since ?? start - WAIT_FOR_LOOKBACK_MS;
   let iterations = 0;
@@ -1186,10 +1190,26 @@ export async function collectMatchingRequests(
     plainOnce = false;
 
     try {
-      const requests = (await fetchRequests(lastChecked, hold)).slice().sort(byReceived);
+      const listed = (await fetchRequests(lastChecked, limit, hold)).slice().sort(byReceived);
       lastError = undefined;
       answered = true;
       const tookMs = Date.now() - askedAt;
+      const full = listed.length >= limit;
+      const widest = limit === MAX_LIST_LIMIT;
+      limit = waitListLimit(options.count);
+
+      let requests = listed;
+      if (cursor !== undefined && !hold.sent) {
+        // A plain list has the newest requests. While a cursor leads through a
+        // backlog, those the wait was not given yet come later, in their turn.
+        requests = listed.filter((request) => seen.has(request.id));
+      } else if (full && !widest && !hold.next && seen.size > 0 && !seen.has(listed[0].id)) {
+        // Without one, a full list may leave out some between the last look
+        // and its oldest: ask for as many as there can be.
+        limit = MAX_LIST_LIMIT;
+        cursor = undefined;
+        continue;
+      }
 
       // The next poll starts a little before the newest request seen, on the
       // server's clock. A boundary taken from the local clock would skip
@@ -1239,7 +1259,7 @@ export async function collectMatchingRequests(
         if (cursor !== undefined && relookAt !== undefined && seen.size > collected.length) {
           restMs = Math.min(restMs, relookAt - Date.now());
         }
-      } else if (relooks) {
+      } else if (relooks || requests.length < listed.length) {
         restMs = 0;
       }
     } catch (error) {
@@ -1557,8 +1577,8 @@ export class WebhooksCC {
        */
       retriesUntil?: number;
       /**
-       * A single attempt of this many ms, reading the body included, whatever
-       * `retry` says: a held call.
+       * A single attempt, whatever `retry` says, whose answer must begin within
+       * this many ms: a held call. Reading it may take any time, but not stop.
        */
       onceWithinMs?: number;
       /** Given the headers of the successful response, before its body is read. */
@@ -1605,7 +1625,7 @@ export class WebhooksCC {
       // Whether a wait before another attempt still fits.
       const fits = (waitMs: number) =>
         repeatsStopAt === undefined || Date.now() + waitMs <= repeatsStopAt;
-      const timeoutId = setTimeout(
+      let timeoutId = setTimeout(
         () => controller.abort(),
         deadline === undefined
           ? attemptTimeout
@@ -1711,8 +1731,16 @@ export class WebhooksCC {
           throw new Error(`Unexpected content type: ${contentType}`);
         }
         // With a budget of its own, reading the body counts against it too.
-        // So does a search's page or a held call: its timer must cover a body
-        // that stalls.
+        // So does a search's page: its timer must cover a body that stalls.
+        // A held call's answer can be large and the line slow, so only a
+        // silence ends it.
+        if (onceWithinMs !== undefined && typeof response.body?.getReader === "function") {
+          const text = readText(response.body, () => {
+            clearTimeout(timeoutId);
+            timeoutId = setTimeout(() => controller.abort(), answerRoom(this.timeout));
+          });
+          return JSON.parse(await readBody(text)) as T;
+        }
         if (timeoutMs !== undefined || stopsAt !== undefined || onceWithinMs !== undefined) {
           return (await readBody(response.json())) as T;
         }
@@ -4098,12 +4126,11 @@ export class WebhooksCC {
       validatePathSegment(endpointSlug, "endpointSlug");
       const { count, timeout = 60000, pollInterval = 1000, since, match, ...criteria } = options;
       const matches = matchEmail(criteria);
-      const listLimit = waitListLimit(count);
       const emails = await collectMatchingRequests(
-        (from, hold) =>
+        (from, limit, hold) =>
           this.requests.list(
             endpointSlug,
-            holding({ since: from, limit: listLimit, kind: "email" as const }, hold)
+            holding({ since: from, limit, kind: "email" as const }, hold)
           ),
         {
           count,
@@ -4805,10 +4832,8 @@ export class WebhooksCC {
 
     waitForAll: async (endpointSlug: string, options: WaitForAllOptions): Promise<Request[]> => {
       validatePathSegment(endpointSlug, "endpointSlug");
-      const listLimit = waitListLimit(options.count);
       return collectMatchingRequests(
-        (since, hold) =>
-          this.requests.list(endpointSlug, holding({ since, limit: listLimit }, hold)),
+        (since, limit, hold) => this.requests.list(endpointSlug, holding({ since, limit }, hold)),
         options,
         { noun: "request", slug: endpointSlug }
       );
@@ -5474,6 +5499,19 @@ function sleepUnlessAborted(ms: number, signal: AbortSignal | undefined): Promis
  * get the fetch's own error.
  */
 const networkFailures = new WeakSet<Error>();
+
+/** Reads a body as text, calling `heard` at the start and for each piece that arrives. */
+async function readText(body: ReadableStream<Uint8Array>, heard: () => void): Promise<string> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  for (;;) {
+    heard();
+    const { done, value } = await reader.read();
+    if (done) return text + decoder.decode();
+    text += decoder.decode(value, { stream: true });
+  }
+}
 
 /**
  * Reads a response's body, counting a read that fails partway (the

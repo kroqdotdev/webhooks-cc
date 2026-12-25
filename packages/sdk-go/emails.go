@@ -206,8 +206,7 @@ func (s *EmailsService) WaitForAll(ctx context.Context, slug string, count int, 
 	if err := validateSegment(slug, "endpoint slug"); err != nil {
 		return nil, err
 	}
-	limit := waitListLimit(count)
-	return collect(ctx, func(ctx context.Context, since time.Time, hold *waitHold) ([]Request, error) {
+	return collect(ctx, func(ctx context.Context, since time.Time, limit int, hold *waitHold) ([]Request, error) {
 		return s.c.Requests.list(ctx, slug, ListOptions{Since: since, Limit: limit, Kind: KindEmail}, hold)
 	}, count, durationOr(q.Timeout, defaultEmailTimeout), durationOr(q.PollInterval, defaultEmailPoll), q.matcher(), q.Since,
 		waiting{noun: "email", slug: slug, criteria: q.describe(), filtered: q.Match != nil})

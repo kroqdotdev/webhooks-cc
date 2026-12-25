@@ -42,6 +42,8 @@ with WebhooksCC() as client:  # reads WHK_API_KEY
 
 `wait_for` looks back five minutes, so a webhook that arrived just before you started waiting still counts. `wait_for_all(slug, count=3)` collects several, oldest first.
 
+`wait_for` and `wait_for_all` return the first matching requests from the last five minutes (or after `since`), oldest first, skipping none. Earlier versions checked only the newest 100, so waits can now return older ones. Pass `since` for new requests only. A polling wait (older server, proxy breaking held calls, holding off) starts at the newest 100, or twice the count if more (max 1,000), then skips none unless over 1,000 arrive between polls. With no match, a wait downloads all waiting requests with bodies, a lot of data for a large backlog; `since` limits that too.
+
 Durations take `"500ms"`, `"30s"`, `"5m"`, `"2h"`, `"7d"` or a `timedelta`. A bare number is milliseconds, as in every webhooks.cc SDK, so prefer a string where you mean seconds. Times such as `since` and `request.received_at` are milliseconds since the epoch.
 
 ## Matchers

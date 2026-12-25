@@ -1549,9 +1549,8 @@ class Requests:
     ) -> builtins.list[Request]:
         """Wait until ``count`` matching requests have arrived; returns them oldest first."""
         _validate_segment(slug, "endpoint slug")
-        limit = _wait_list_limit(count)
         return _collect(
-            lambda start: self.list(slug, since=start, limit=limit),
+            lambda start, limit: self.list(slug, since=start, limit=limit),
             count=count,
             timeout=timeout,
             poll_interval=poll_interval,
@@ -1987,9 +1986,10 @@ class Emails:
         """Wait until ``count`` matching emails have arrived; returns them oldest first."""
         _validate_segment(slug, "endpoint slug")
         criteria = match_email(tag=tag, subject=subject, from_=from_, to=to)
-        limit = _wait_list_limit(count)
         return _collect(
-            lambda start: self._client.requests.list(slug, since=start, limit=limit, kind="email"),
+            lambda start, limit: self._client.requests.list(
+                slug, since=start, limit=limit, kind="email"
+            ),
             count=count,
             timeout=timeout,
             poll_interval=poll_interval,
@@ -2805,9 +2805,13 @@ def _describe_email_criteria(
     return ", ".join(parts) or None
 
 
+#: The most requests the API lists at once.
+_MAX_LIST_LIMIT = 1000
+
+
 def _wait_list_limit(count: int) -> int:
     """The page size a wait polls with: twice the count, between 100 and 1000."""
-    return min(1000, max(100, max(1, int(count)) * 2))
+    return min(_MAX_LIST_LIMIT, max(100, max(1, int(count)) * 2))
 
 
 def _hold_within(timeout_ms: float) -> float:
@@ -2926,7 +2930,7 @@ def _late_fields(request: Request) -> tuple[object, ...]:
 
 
 def _collect(
-    fetch: Callable[[float], list[Request]],
+    fetch: Callable[[float, int], list[Request]],
     *,
     count: int,
     timeout: Duration,
@@ -2947,6 +2951,7 @@ def _collect(
     timeout_ms = parse_duration(timeout)
     poll_ms = min(_MAX_POLL_INTERVAL_MS, max(_MIN_POLL_INTERVAL_MS, parse_duration(poll_interval)))
     wanted = max(1, int(count))
+    limit = _wait_list_limit(count)
     start = _now_ms()
     last_checked = since if since is not None else start - _WAIT_FOR_LOOKBACK_MS
     collected: list[Request] = []
@@ -2984,7 +2989,8 @@ def _collect(
         rest_ms = poll_ms
         failed = True
         try:
-            requests = sorted(_holding(hold, partial(fetch, last_checked)), key=_received_at)
+            fetched = _holding(hold, partial(fetch, last_checked, limit))
+            requests = sorted(fetched, key=_received_at)
             failed = False
         except (WebhooksCCError, httpx.TransportError) as error:
             last_error = error
@@ -3002,6 +3008,21 @@ def _collect(
                 and not isinstance(error, (RateLimitError, TimeoutError))
             ):
                 raise
+
+        full, widest = len(requests) >= limit, limit == _MAX_LIST_LIMIT
+        limit = _wait_list_limit(count)
+        passed_over = False
+        if cursor is not None and not hold.sent:
+            # A plain list has the newest requests. While a cursor leads through a backlog,
+            # those the wait was not given yet come later, in their turn.
+            given = len(requests)
+            requests = [request for request in requests if request.id in seen]
+            passed_over = len(requests) < given
+        elif full and not widest and not hold.next and seen and requests[0].id not in seen:
+            # Without one, a full list may leave out some between the last look and its
+            # oldest: ask for as many as there can be.
+            limit, cursor = _MAX_LIST_LIMIT, None
+            continue
 
         # The next poll starts a little before the newest request seen, on the server's
         # clock. A boundary taken from the local clock would skip whatever arrives in the
@@ -3044,7 +3065,7 @@ def _collect(
             )
             if cursor is not None and relook_at is not None and len(seen) > len(collected):
                 rest_ms = min(rest_ms, relook_at - _now_ms())
-        elif not failed and relooks:
+        elif not failed and (relooks or passed_over):
             rest_ms = 0.0
         rest_ms = min(rest_ms, timeout_ms - (_now_ms() - start))
         if rest_ms > 0:

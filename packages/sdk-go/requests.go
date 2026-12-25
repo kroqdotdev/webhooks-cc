@@ -289,8 +289,7 @@ func (s *RequestsService) WaitForAll(ctx context.Context, slug string, count int
 	if err := validateSegment(slug, "endpoint slug"); err != nil {
 		return nil, err
 	}
-	limit := waitListLimit(count)
-	return collect(ctx, func(ctx context.Context, since time.Time, hold *waitHold) ([]Request, error) {
+	return collect(ctx, func(ctx context.Context, since time.Time, limit int, hold *waitHold) ([]Request, error) {
 		return s.list(ctx, slug, ListOptions{Since: since, Limit: limit}, hold)
 	}, count, durationOr(opts.Timeout, defaultWaitTimeout), durationOr(opts.PollInterval, defaultWaitPoll), opts.Match, opts.Since,
 		waiting{noun: "request", slug: slug, filtered: opts.Match != nil})
@@ -413,9 +412,12 @@ func durationOr(value, fallback time.Duration) time.Duration {
 	return fallback
 }
 
+// maxListLimit is the most requests the API lists at once.
+const maxListLimit = 1000
+
 // waitListLimit is the page size a wait polls with: twice the count, between 100 and 1000.
 func waitListLimit(count int) int {
-	return min(1000, max(100, max(1, count)*2))
+	return min(maxListLimit, max(100, max(1, count)*2))
 }
 
 // waiting says what a wait is for, so its timeout can say so.
@@ -465,7 +467,7 @@ func (w waiting) timeoutMessage(timeout time.Duration, wanted, matched, seen int
 // right away, and pollInterval sets the pace.
 func collect(
 	ctx context.Context,
-	fetch func(context.Context, time.Time, *waitHold) ([]Request, error),
+	fetch func(context.Context, time.Time, int, *waitHold) ([]Request, error),
 	count int,
 	timeout, pollInterval time.Duration,
 	match Matcher,
@@ -474,6 +476,7 @@ func collect(
 ) ([]Request, error) {
 	poll := min(maxPollInterval, max(minPollInterval, pollInterval))
 	wanted := max(1, count)
+	limit := waitListLimit(count)
 	start := time.Now()
 	lastChecked := since
 	if lastChecked.IsZero() {
@@ -509,9 +512,28 @@ func collect(
 		}
 		hold := &waitHold{until: start.Add(timeout), held: holds && !plainOnce && !relooks, length: length, cursor: cursor}
 		plainOnce = false
-		requests, err := fetch(ctx, lastChecked, hold)
+		requests, err := fetch(ctx, lastChecked, limit, hold)
 		took := time.Since(askedAt)
 		lastErr = err
+		full, widest := len(requests) >= limit, limit == maxListLimit
+		limit = waitListLimit(count)
+		slices.SortStableFunc(requests, byReceived)
+		passedOver := false
+		if err == nil && cursor != "" && !hold.sent {
+			// A plain list has the newest requests. While a cursor leads
+			// through a backlog, those the wait was not given yet come later,
+			// in their turn.
+			given := len(requests)
+			requests = slices.DeleteFunc(requests, func(r Request) bool { _, known := seen[r.ID]; return !known })
+			passedOver = len(requests) < given
+		} else if err == nil && full && !widest && hold.next == "" && len(seen) > 0 {
+			// Without one, a full list may leave out some between the last
+			// look and its oldest: ask for as many as there can be.
+			if _, known := seen[requests[0].ID]; !known {
+				limit, cursor = maxListLimit, ""
+				continue
+			}
+		}
 		if err != nil && ctx.Err() == nil && hold.sent {
 			switch afterHeldFailure(err) {
 			case pollAtOnce:
@@ -549,7 +571,6 @@ func collect(
 			// A network blip, a poll that timed out or a server error: try
 			// again at the next poll.
 		}
-		slices.SortStableFunc(requests, byReceived)
 		fresh := 0
 		for _, request := range requests {
 			late := lateFields(&request)
@@ -585,7 +606,7 @@ func collect(
 			if cursor != "" && !relookAt.IsZero() && len(seen) > len(collected) {
 				rest = min(rest, time.Until(relookAt))
 			}
-		case relooks:
+		case relooks, passedOver:
 			rest = 0
 		}
 		if rest = min(rest, timeout-time.Since(start)); rest <= 0 {

@@ -60,6 +60,8 @@ func TestCheckoutSendsAWebhook(t *testing.T) {
 
 `WaitFor` looks back five minutes, so a webhook that arrived just before you started waiting still counts. `WaitForAll(ctx, slug, 3, opts)` collects several, oldest first. When time runs out the error matches `webhookscc.ErrTimeout`; when your context ends first, you get the context's error. Times such as `ReceivedAt` are `time.Time`.
 
+`WaitFor` and `WaitForAll` return the first matching requests from the last five minutes (or after `Since`), oldest first, skipping none. Earlier versions checked only the newest 100, so waits can now return older ones. Set `Since` for new requests only. A polling wait (older server, proxy breaking held calls, holding off) starts at the newest 100, or twice the count if more (max 1,000), then skips none unless over 1,000 arrive between polls. With no match, a wait downloads all waiting requests with bodies, a lot of data for a large backlog; `Since` limits that too.
+
 Outside tests, create a client with `webhookscc.New()`, and use `client.WithTemporaryEndpoint(ctx, opts, fn)` for an endpoint that is deleted when `fn` returns. The [Go testing guide](/docs/sdk/testing/go) walks through a whole suite: handler tests with `httptest`, retries, emails and CI.
 
 ## Matchers

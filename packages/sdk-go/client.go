@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -453,12 +454,12 @@ func (c *Client) apiOnce(ctx context.Context, method, endpoint string, payload [
 	if deadline, ok := ctx.Value(callDeadlineKey{}).(time.Time); ok {
 		timeout = min(timeout, max(time.Until(deadline), time.Millisecond))
 	}
-	callCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
+	callCtx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	timer := time.AfterFunc(timeout, func() { cancel(context.DeadlineExceeded) })
+	defer timer.Stop()
 	if held {
-		var stop context.CancelFunc
-		callCtx, stop = withoutLateRepeat(callCtx)
-		defer stop()
+		callCtx = withoutLateRepeat(callCtx, cancel)
 	}
 	var reader io.Reader
 	if payload != nil {
@@ -476,14 +477,35 @@ func (c *Client) apiOnce(ctx context.Context, method, endpoint string, payload [
 		return nil, timeoutOr(ctx, callCtx, timeout, err)
 	}
 	defer response.Body.Close()
-	data, err := io.ReadAll(response.Body)
+	var body io.Reader = response.Body
+	if held {
+		// Its answer can be large and the line slow, so only a silence ends it.
+		body = &heardReader{body, timer, answerRoom(c.timeout)}
+		timer.Reset(answerRoom(c.timeout))
+	}
+	data, err := io.ReadAll(body)
 	if err != nil {
 		return nil, timeoutOr(ctx, callCtx, timeout, err)
 	}
 	return &apiResponse{status: response.StatusCode, header: response.Header, body: data}, nil
 }
 
-// repeatWithin is how soon after a call began net/http may send it again.
+// heardReader sets the timer again for each piece that arrives.
+type heardReader struct {
+	io.Reader
+	timer *time.Timer
+	quiet time.Duration
+}
+
+func (r *heardReader) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	if n > 0 {
+		r.timer.Reset(r.quiet)
+	}
+	return n, err
+}
+
+// repeatWithin is how soon after a call was sent net/http may send it again.
 const repeatWithin = time.Second
 
 var errHeldCallCut = errors.New("webhooks.cc: the connection was lost while the server held the call")
@@ -493,23 +515,27 @@ var errHeldCallCut = errors.New("webhooks.cc: the connection was lost while the 
 // it used before ends without an answer. That is right for one that had gone
 // stale, which shows at once, but a held call that was cut would be held again
 // for all of its time, past the end of the wait.
-func withoutLateRepeat(ctx context.Context) (context.Context, context.CancelFunc) {
-	ctx, cancel := context.WithCancelCause(ctx)
-	began := time.Now()
-	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
-		// Called for each connection asked for: once, unless the call is repeated.
+func withoutLateRepeat(ctx context.Context, cancel context.CancelCauseFunc) context.Context {
+	var sent atomic.Pointer[time.Time]
+	return httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		WroteRequest: func(info httptrace.WroteRequestInfo) {
+			if now := time.Now(); info.Err == nil {
+				sent.CompareAndSwap(nil, &now)
+			}
+		},
+		// Also called again for a call that was never sent, such as one of
+		// several that wait for the same HTTP/2 connection.
 		GetConn: func(string) {
-			if time.Since(began) > repeatWithin {
+			if at := sent.Load(); at != nil && time.Since(*at) > repeatWithin {
 				cancel(errHeldCallCut)
 			}
 		},
 	})
-	return ctx, func() { cancel(nil) }
 }
 
 // timeoutOr turns an error caused by the per-call timeout into a TimeoutError.
 func timeoutOr(parent, call context.Context, timeout time.Duration, err error) error {
-	if parent.Err() == nil && errors.Is(call.Err(), context.DeadlineExceeded) {
+	if parent.Err() == nil && errors.Is(context.Cause(call), context.DeadlineExceeded) {
 		return &TimeoutError{After: timeout}
 	}
 	return err

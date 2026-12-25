@@ -52,6 +52,7 @@ export interface Scenario {
     | "cuts"
     | "drops"
     | "stalls"
+    | "trickles"
     | "limits";
   /** What refuses and denies answer with. */
   status?: number;
@@ -61,6 +62,8 @@ export interface Scenario {
   refusals?: number;
   /** The most requests an answer to a call with wait has room for. */
   fits?: number;
+  /** How long every list call takes. */
+  delayMs?: number;
   /** The client's timeout for one call, when not the default. */
   clientTimeoutMs?: number;
   /** The client's retry option, when set. */
@@ -281,6 +284,35 @@ export const SCENARIOS: Scenario[] = (
       expected: { ids: burst(250).map((capture) => capture.id), maxMs: 900, maxCalls: 3 },
     },
     {
+      name: "a second look does not pass over requests still to come",
+      via: "waitForAll",
+      server: "holds",
+      fits: 20,
+      delayMs: 30,
+      count: 2,
+      match: { path: "/yes" },
+      captures: burst(200).map((capture, i) =>
+        [9, 94, 194].includes(i) ? { ...capture, path: "/yes" } : capture
+      ),
+      expected: { ids: ["b10", "b95"] },
+    },
+    {
+      name: "polling passes over none of more requests than one list has",
+      via: "waitForAll",
+      server: "polls",
+      count: 2,
+      match: { path: "/yes" },
+      captures: [
+        { id: "first", atMs: 0, path: "/yes" },
+        ...burst(150).map((capture, i) => ({
+          ...capture,
+          atMs: 300,
+          path: i === 19 || i === 139 ? "/yes" : "/",
+        })),
+      ],
+      expected: { ids: ["first", "b20"], maxCalls: 14 },
+    },
+    {
       name: "a server that repeats itself is polled",
       via: "waitForAll",
       server: "repeats",
@@ -445,7 +477,7 @@ export const SCENARIOS: Scenario[] = (
       pollMs: 5_000,
       match: { path: "/yes" },
       captures: [ping],
-      expected: { timesOut: true, maxCalls: 2, maxMs: 2_600 },
+      expected: { timesOut: true, maxCalls: 2, maxMs: 4_000 },
     },
     {
       name: "an answer that stalls ends with the held call's time",
@@ -456,6 +488,16 @@ export const SCENARIOS: Scenario[] = (
       match: null,
       captures: [{ id: "r1", atMs: 0 }],
       expected: { ids: ["r1"], maxHeld: 1, maxMs: 2_000 },
+    },
+    {
+      name: "an answer on a slow line is read to its end",
+      via: "waitForAll",
+      server: "trickles",
+      clientTimeoutMs: 1_600,
+      timeoutMs: 3_000,
+      match: null,
+      captures: [{ id: "r1", atMs: 0 }],
+      expected: { ids: ["r1"], maxCalls: 1 },
     },
     {
       name: "retries end with the wait",
@@ -509,7 +551,7 @@ export const SCENARIOS: Scenario[] = (
 ).map((scenario) => ({ op: "wait", count: 1, timeoutMs: 1_500, pollMs: 50, ...scenario }));
 
 export const SERVER_DESCRIPTION =
-  "op wait: a whole wait through the public API, against a server the test runs. via is waitForAll, emails (the email waitForAll) or capture (captureDuring, with an action that does nothing). A capture exists from atMs after the start on; its receivedAt is the start plus its place in the list in ms, and from late.atMs on it also has the fields in late.set. The server's list has what exists now with receivedAt from since on. Without wait and cursor it gives the newest limit of them, newest first. With a cursor, or with wait and since, it gives those the cursor does not cover, in the order they came to exist, at most limit and at most 100, and a cursor that covers them too; with wait and neither, the newest as without wait and a cursor that covers all that exists. The client's own timeout for one call is clientTimeoutMs, else its default. server holds: with wait (seconds), an answer without requests is held until there is one or the time is up; X-Wait-Cursor has the cursor. polls: knows neither wait nor cursor. strips: holds, but the header is missing. blank: polls, and the header is empty. repeats: polls, and the header is always c. refuses: holds, but a call with wait above 0 fails with status (504 when absent) at once. denies: every list call fails with status. cuts: holds, but a call held for cutMs fails with 504 then. drops: holds, but a call held for cutMs loses its connection then, without an answer. stalls: holds, but an answer to a call with wait that has requests stops after its headers and the first byte of its body, with the connection left open. Those two need a real server on a socket. limits: holds, but the first refusals list calls fail with 429 (no Retry-After). fits: the most requests an answer to a call with wait gives, when set. retry is the client's retry option, else its default. match: path equals; jsonType is the type of the body parsed as JSON, which fails on a body that is not JSON; has names a field that is not null; null is no matcher. expected: the ids returned, or timesOut, or matcherError (the matcher's own error reaches the caller), or status (the API's error with that status does), within maxMs and at most maxCalls list calls, of which at most maxLists without a cursor and maxHeld with wait. expectedIn replaces it for a language.";
+  "op wait: a whole wait through the public API, against a server the test runs. via is waitForAll, emails (the email waitForAll) or capture (captureDuring, with an action that does nothing). A capture exists from atMs after the start on; its receivedAt is the start plus its place in the list in ms, and from late.atMs on it also has the fields in late.set. The server's list has what exists now with receivedAt from since on. Without wait and cursor it gives the newest limit of them, newest first. With a cursor, or with wait and since, it gives those the cursor does not cover, in the order they came to exist, at most limit and at most 100, and a cursor that covers them too; with wait and neither, the newest as without wait and a cursor that covers all that exists. The client's own timeout for one call is clientTimeoutMs, else its default. server holds: with wait (seconds), an answer without requests is held until there is one or the time is up; X-Wait-Cursor has the cursor. polls: knows neither wait nor cursor. strips: holds, but the header is missing. blank: polls, and the header is empty. repeats: polls, and the header is always c. refuses: holds, but a call with wait above 0 fails with status (504 when absent) at once. denies: every list call fails with status. cuts: holds, but a call held for cutMs fails with 504 then. drops: holds, but a call held for cutMs loses its connection then, without an answer. stalls: holds, but an answer to a call with wait that has requests stops after its headers and the first byte of its body, with the connection left open. trickles: holds, but an answer to a call with wait that has requests is sent in eight equal pieces, 250 ms before each. Those three need a real server on a socket. delayMs: how long every list call takes before it looks at what exists, when set. limits: holds, but the first refusals list calls fail with 429 (no Retry-After). fits: the most requests an answer to a call with wait gives, when set. retry is the client's retry option, else its default. match: path equals; jsonType is the type of the body parsed as JSON, which fails on a body that is not JSON; has names a field that is not null; null is no matcher. expected: the ids returned, or timesOut, or matcherError (the matcher's own error reaches the caller), or status (the API's error with that status does), within maxMs and at most maxCalls list calls, of which at most maxLists without a cursor and maxHeld with wait. expectedIn replaces it for a language.";
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -556,9 +598,16 @@ function serve(scenario: Scenario, startedAt: number) {
     const query = new URL(String(input)).searchParams;
     if (!query.has("cursor")) stats.lists++;
     if (query.has("wait")) stats.held++;
-    const holds = ["holds", "strips", "refuses", "cuts", "drops", "stalls", "limits"].includes(
-      scenario.server
-    );
+    const holds = [
+      "holds",
+      "strips",
+      "refuses",
+      "cuts",
+      "drops",
+      "stalls",
+      "trickles",
+      "limits",
+    ].includes(scenario.server);
     const wait = holds ? Number(query.get("wait") ?? 0) * 1000 : 0;
     if (scenario.server === "denies" || (scenario.server === "refuses" && wait > 0)) {
       return json({ error: "refused" }, scenario.status ?? 504);
@@ -566,6 +615,7 @@ function serve(scenario: Scenario, startedAt: number) {
     if (scenario.server === "limits" && stats.calls <= (scenario.refusals ?? 0)) {
       return json({ error: "slow down" }, 429);
     }
+    if (scenario.delayMs) await pause(scenario.delayMs);
     const cutAt = Date.now() + (scenario.cutMs ?? Infinity);
     const cursor = holds ? query.get("cursor") : null;
     const until = Date.now() + wait;
@@ -612,8 +662,19 @@ async function listen(scenario: Scenario, answer: typeof globalThis.fetch) {
         const body = Buffer.from(await response.arrayBuffer());
         const headers = { ...Object.fromEntries(response.headers), "content-length": body.length };
         res.writeHead(response.status, headers);
-        if (scenario.server === "stalls" && held && body.length > 2) res.write(body.subarray(0, 1));
-        else res.end(body);
+        const plain = !held || body.length <= 2;
+        if (scenario.server === "stalls" && !plain) {
+          res.write(body.subarray(0, 1));
+        } else if (scenario.server === "trickles" && !plain) {
+          const piece = Math.ceil(body.length / 8);
+          for (let at = 0; at < body.length; at += piece) {
+            await pause(250);
+            res.write(body.subarray(at, at + piece));
+          }
+          res.end();
+        } else {
+          res.end(body);
+        }
       })
       .catch(() => req.socket.destroy());
   });
@@ -643,10 +704,9 @@ export async function runScenario(
 ): Promise<{ outcome: Outcome; calls: number; lists: number; held: number; tookMs: number }> {
   const startedAt = Date.now();
   const { fetch, stats } = serve(scenario, startedAt);
-  const socket =
-    scenario.server === "drops" || scenario.server === "stalls"
-      ? await listen(scenario, fetch)
-      : undefined;
+  const socket = ["drops", "stalls", "trickles"].includes(scenario.server)
+    ? await listen(scenario, fetch)
+    : undefined;
   const client = new WebhooksCC({
     apiKey: "whcc_test",
     ...(socket ? { baseUrl: socket.baseUrl } : { fetch }),

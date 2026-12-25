@@ -35,6 +35,7 @@ type waitVector struct {
 	CutMs    *int64 `json:"cutMs"`
 	Refusals int64  `json:"refusals"`
 	Fits     int    `json:"fits"`
+	DelayMs  int64  `json:"delayMs"`
 	Retry    *struct {
 		MaxAttempts int   `json:"maxAttempts"`
 		BackoffMs   int64 `json:"backoffMs"`
@@ -222,7 +223,7 @@ func runWaitScenario(t *testing.T, scenario waitVector) {
 
 func (scenario waitVector) serve(w http.ResponseWriter, r *http.Request, started time.Time, call int64) {
 	query := r.URL.Query()
-	holds := slices.Contains([]string{"holds", "strips", "refuses", "cuts", "drops", "stalls", "limits"}, scenario.Server)
+	holds := slices.Contains([]string{"holds", "strips", "refuses", "cuts", "drops", "stalls", "trickles", "limits"}, scenario.Server)
 	var wait time.Duration
 	cursor := ""
 	if holds {
@@ -238,13 +239,15 @@ func (scenario waitVector) serve(w http.ResponseWriter, r *http.Request, started
 		writeWaitJSON(w, http.StatusTooManyRequests, map[string]any{"error": "slow down"})
 		return
 	}
+	time.Sleep(time.Duration(scenario.DelayMs) * time.Millisecond)
 	limit, _ := strconv.Atoi(query.Get("limit"))
 	if scenario.Fits > 0 && holds && query.Has("wait") {
 		limit = min(limit, scenario.Fits)
 	}
 	since, _ := strconv.ParseInt(query.Get("since"), 10, 64)
 	asked, until := time.Now(), time.Now().Add(wait)
-	listed, covered := []map[string]any{}, 0
+	var listed []map[string]any
+	covered := 0
 	for {
 		existing := scenario.existing(started)
 		recent := slices.IndexFunc(existing, func(r map[string]any) bool { return r["receivedAt"].(int64) >= since })
@@ -275,7 +278,7 @@ func (scenario waitVector) serve(w http.ResponseWriter, r *http.Request, started
 		time.Sleep(5 * time.Millisecond)
 	}
 	switch scenario.Server {
-	case "holds", "refuses", "cuts", "drops", "stalls", "limits":
+	case "holds", "refuses", "cuts", "drops", "stalls", "trickles", "limits":
 		w.Header().Set("X-Wait-Cursor", "n"+strconv.Itoa(covered))
 	case "blank":
 		w.Header().Set("X-Wait-Cursor", "")
@@ -287,6 +290,16 @@ func (scenario waitVector) serve(w http.ResponseWriter, r *http.Request, started
 		_, _ = w.Write([]byte("["))
 		_ = http.NewResponseController(w).Flush()
 		<-r.Context().Done()
+		return
+	}
+	if scenario.Server == "trickles" && query.Has("wait") && len(listed) > 0 {
+		body, _ := json.Marshal(listed)
+		w.Header().Set("Content-Type", "application/json")
+		for piece := range slices.Chunk(body, (len(body)+7)/8) {
+			time.Sleep(250 * time.Millisecond)
+			_, _ = w.Write(piece)
+			_ = http.NewResponseController(w).Flush()
+		}
 		return
 	}
 	writeWaitJSON(w, 200, listed)

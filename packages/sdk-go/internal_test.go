@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -724,6 +725,43 @@ func TestNotFoundHintNamesTheResourceList(t *testing.T) {
 	} {
 		if got := notFoundHint(path); !strings.Contains(got, want) {
 			t.Errorf("notFoundHint(%q) = %q, want it to name %s", path, got, want)
+		}
+	}
+}
+
+// Calls that start together on HTTP/2 wait for one connection, and net/http
+// asks again for all but the first: they were never sent, however long that
+// took.
+func TestHeldCallsThatWaitForAConnectionAreNoRepeats(t *testing.T) {
+	t.Parallel()
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("X-Wait-Cursor", "n0")
+		_, _ = w.Write([]byte("[]"))
+	}))
+	server.EnableHTTP2 = true
+	server.StartTLS()
+	defer server.Close()
+	doer := server.Client()
+	doer.Transport.(*http.Transport).DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+		time.Sleep(repeatWithin + 300*time.Millisecond)
+		return (&net.Dialer{}).DialContext(ctx, network, address)
+	}
+	client, err := New(WithAPIKey("whcc_test"), WithBaseURL(server.URL), WithHTTPClient(doer))
+	if err != nil {
+		t.Fatal(err)
+	}
+	failed := make(chan error, 8)
+	for range cap(failed) {
+		go func() {
+			hold := &waitHold{until: time.Now().Add(time.Minute), held: true, length: time.Second}
+			_, err := client.Requests.list(t.Context(), "acme", ListOptions{}, hold)
+			failed <- err
+		}()
+	}
+	for range cap(failed) {
+		if err := <-failed; err != nil {
+			t.Error(err)
 		}
 	}
 }

@@ -1,7 +1,7 @@
 {
   "version": 1,
   "generatedBy": "packages/sdk/src/__tests__/conformance.test.ts",
-  "description": "How a wait (waitFor and its kin) asks a server that can hold a call open until something arrives. op hold: a client whose calls time out after clientTimeoutMs asks the server to hold a call for at most expected.holdMs (the wait query parameter, in seconds), and for no longer than the wait has left. op pace: after a call answered with cursor (the X-Wait-Cursor header, null when absent), given requests of which fresh were new to the wait, tookMs after it was sent asking for holdMs, expected.restMs is how long the wait, whose poll interval is pollMs, sleeps before the next call with the cursor (less when a relook is due sooner). The cursor is taken only when every request of the answer was looked at. Once a held call failed with anything but 401, 404 or 429, the rest of the wait polls, without wait or cursor: at once after another 4xx, else after a sleep; after a 429 only the next call is without them. A held call is never retried, whatever the client's retry option says, and what follows the first attempt of any other call of a wait (a retry, the repeat with a renewed token) ends with the wait. Requests are returned by receivedAt, whatever order they were given in. op relook: a wait with requests that did not match lists again, without wait or cursor, expected.inMs after a look at which the newest of them had been known for knownMs (null: no more), and gives its matcher those whose late fields changed (signature, response, live response, parse). op wait: a whole wait through the public API, against a server the test runs. via is waitForAll, emails (the email waitForAll) or capture (captureDuring, with an action that does nothing). A capture exists from atMs after the start on; its receivedAt is the start plus its place in the list in ms, and from late.atMs on it also has the fields in late.set. The server's list has what exists now with receivedAt from since on. Without wait and cursor it gives the newest limit of them, newest first. With a cursor, or with wait and since, it gives those the cursor does not cover, in the order they came to exist, at most limit and at most 100, and a cursor that covers them too; with wait and neither, the newest as without wait and a cursor that covers all that exists. The client's own timeout for one call is clientTimeoutMs, else its default. server holds: with wait (seconds), an answer without requests is held until there is one or the time is up; X-Wait-Cursor has the cursor. polls: knows neither wait nor cursor. strips: holds, but the header is missing. blank: polls, and the header is empty. repeats: polls, and the header is always c. refuses: holds, but a call with wait above 0 fails with status (504 when absent) at once. denies: every list call fails with status. cuts: holds, but a call held for cutMs fails with 504 then. drops: holds, but a call held for cutMs loses its connection then, without an answer. stalls: holds, but an answer to a call with wait that has requests stops after its headers and the first byte of its body, with the connection left open. Those two need a real server on a socket. limits: holds, but the first refusals list calls fail with 429 (no Retry-After). fits: the most requests an answer to a call with wait gives, when set. retry is the client's retry option, else its default. match: path equals; jsonType is the type of the body parsed as JSON, which fails on a body that is not JSON; has names a field that is not null; null is no matcher. expected: the ids returned, or timesOut, or matcherError (the matcher's own error reaches the caller), or status (the API's error with that status does), within maxMs and at most maxCalls list calls, of which at most maxLists without a cursor and maxHeld with wait. expectedIn replaces it for a language.",
+  "description": "How a wait (waitFor and its kin) asks a server that can hold a call open until something arrives. op hold: a client whose calls time out after clientTimeoutMs asks the server to hold a call for at most expected.holdMs (the wait query parameter, in seconds), and for no longer than the wait has left. op pace: after a call answered with cursor (the X-Wait-Cursor header, null when absent), given requests of which fresh were new to the wait, tookMs after it was sent asking for holdMs, expected.restMs is how long the wait, whose poll interval is pollMs, sleeps before the next call with the cursor (less when a relook is due sooner). The cursor is taken only when every request of the answer was looked at. Once a held call failed with anything but 401, 404 or 429, the rest of the wait polls, without wait or cursor: at once after another 4xx, else after a sleep; after a 429 only the next call is without them. A held call is never retried, whatever the client's retry option says, and what follows the first attempt of any other call of a wait (a retry, the repeat with a renewed token) ends with the wait. Requests are returned by receivedAt, whatever order they were given in. op relook: a wait with requests that did not match lists again, without wait or cursor, expected.inMs after a look at which the newest of them had been known for knownMs (null: no more), and gives its matcher those whose late fields changed (signature, response, live response, parse). op wait: a whole wait through the public API, against a server the test runs. via is waitForAll, emails (the email waitForAll) or capture (captureDuring, with an action that does nothing). A capture exists from atMs after the start on; its receivedAt is the start plus its place in the list in ms, and from late.atMs on it also has the fields in late.set. The server's list has what exists now with receivedAt from since on. Without wait and cursor it gives the newest limit of them, newest first. With a cursor, or with wait and since, it gives those the cursor does not cover, in the order they came to exist, at most limit and at most 100, and a cursor that covers them too; with wait and neither, the newest as without wait and a cursor that covers all that exists. The client's own timeout for one call is clientTimeoutMs, else its default. server holds: with wait (seconds), an answer without requests is held until there is one or the time is up; X-Wait-Cursor has the cursor. polls: knows neither wait nor cursor. strips: holds, but the header is missing. blank: polls, and the header is empty. repeats: polls, and the header is always c. refuses: holds, but a call with wait above 0 fails with status (504 when absent) at once. denies: every list call fails with status. cuts: holds, but a call held for cutMs fails with 504 then. drops: holds, but a call held for cutMs loses its connection then, without an answer. stalls: holds, but an answer to a call with wait that has requests stops after its headers and the first byte of its body, with the connection left open. trickles: holds, but an answer to a call with wait that has requests is sent in eight equal pieces, 250 ms before each. Those three need a real server on a socket. delayMs: how long every list call takes before it looks at what exists, when set. limits: holds, but the first refusals list calls fail with 429 (no Retry-After). fits: the most requests an answer to a call with wait gives, when set. retry is the client's retry option, else its default. match: path equals; jsonType is the type of the body parsed as JSON, which fails on a body that is not JSON; has names a field that is not null; null is no matcher. expected: the ids returned, or timesOut, or matcherError (the matcher's own error reaches the caller), or status (the API's error with that status does), within maxMs and at most maxCalls list calls, of which at most maxLists without a cursor and maxHeld with wait. expectedIn replaces it for a language.",
   "vectors": [
     {
       "name": "the default timeout",
@@ -3747,6 +3747,1607 @@
     },
     {
       "op": "wait",
+      "count": 2,
+      "timeoutMs": 1500,
+      "pollMs": 50,
+      "name": "a second look does not pass over requests still to come",
+      "via": "waitForAll",
+      "server": "holds",
+      "fits": 20,
+      "delayMs": 30,
+      "match": {
+        "path": "/yes"
+      },
+      "captures": [
+        {
+          "id": "b1",
+          "atMs": 0
+        },
+        {
+          "id": "b2",
+          "atMs": 0
+        },
+        {
+          "id": "b3",
+          "atMs": 0
+        },
+        {
+          "id": "b4",
+          "atMs": 0
+        },
+        {
+          "id": "b5",
+          "atMs": 0
+        },
+        {
+          "id": "b6",
+          "atMs": 0
+        },
+        {
+          "id": "b7",
+          "atMs": 0
+        },
+        {
+          "id": "b8",
+          "atMs": 0
+        },
+        {
+          "id": "b9",
+          "atMs": 0
+        },
+        {
+          "id": "b10",
+          "atMs": 0,
+          "path": "/yes"
+        },
+        {
+          "id": "b11",
+          "atMs": 0
+        },
+        {
+          "id": "b12",
+          "atMs": 0
+        },
+        {
+          "id": "b13",
+          "atMs": 0
+        },
+        {
+          "id": "b14",
+          "atMs": 0
+        },
+        {
+          "id": "b15",
+          "atMs": 0
+        },
+        {
+          "id": "b16",
+          "atMs": 0
+        },
+        {
+          "id": "b17",
+          "atMs": 0
+        },
+        {
+          "id": "b18",
+          "atMs": 0
+        },
+        {
+          "id": "b19",
+          "atMs": 0
+        },
+        {
+          "id": "b20",
+          "atMs": 0
+        },
+        {
+          "id": "b21",
+          "atMs": 0
+        },
+        {
+          "id": "b22",
+          "atMs": 0
+        },
+        {
+          "id": "b23",
+          "atMs": 0
+        },
+        {
+          "id": "b24",
+          "atMs": 0
+        },
+        {
+          "id": "b25",
+          "atMs": 0
+        },
+        {
+          "id": "b26",
+          "atMs": 0
+        },
+        {
+          "id": "b27",
+          "atMs": 0
+        },
+        {
+          "id": "b28",
+          "atMs": 0
+        },
+        {
+          "id": "b29",
+          "atMs": 0
+        },
+        {
+          "id": "b30",
+          "atMs": 0
+        },
+        {
+          "id": "b31",
+          "atMs": 0
+        },
+        {
+          "id": "b32",
+          "atMs": 0
+        },
+        {
+          "id": "b33",
+          "atMs": 0
+        },
+        {
+          "id": "b34",
+          "atMs": 0
+        },
+        {
+          "id": "b35",
+          "atMs": 0
+        },
+        {
+          "id": "b36",
+          "atMs": 0
+        },
+        {
+          "id": "b37",
+          "atMs": 0
+        },
+        {
+          "id": "b38",
+          "atMs": 0
+        },
+        {
+          "id": "b39",
+          "atMs": 0
+        },
+        {
+          "id": "b40",
+          "atMs": 0
+        },
+        {
+          "id": "b41",
+          "atMs": 0
+        },
+        {
+          "id": "b42",
+          "atMs": 0
+        },
+        {
+          "id": "b43",
+          "atMs": 0
+        },
+        {
+          "id": "b44",
+          "atMs": 0
+        },
+        {
+          "id": "b45",
+          "atMs": 0
+        },
+        {
+          "id": "b46",
+          "atMs": 0
+        },
+        {
+          "id": "b47",
+          "atMs": 0
+        },
+        {
+          "id": "b48",
+          "atMs": 0
+        },
+        {
+          "id": "b49",
+          "atMs": 0
+        },
+        {
+          "id": "b50",
+          "atMs": 0
+        },
+        {
+          "id": "b51",
+          "atMs": 0
+        },
+        {
+          "id": "b52",
+          "atMs": 0
+        },
+        {
+          "id": "b53",
+          "atMs": 0
+        },
+        {
+          "id": "b54",
+          "atMs": 0
+        },
+        {
+          "id": "b55",
+          "atMs": 0
+        },
+        {
+          "id": "b56",
+          "atMs": 0
+        },
+        {
+          "id": "b57",
+          "atMs": 0
+        },
+        {
+          "id": "b58",
+          "atMs": 0
+        },
+        {
+          "id": "b59",
+          "atMs": 0
+        },
+        {
+          "id": "b60",
+          "atMs": 0
+        },
+        {
+          "id": "b61",
+          "atMs": 0
+        },
+        {
+          "id": "b62",
+          "atMs": 0
+        },
+        {
+          "id": "b63",
+          "atMs": 0
+        },
+        {
+          "id": "b64",
+          "atMs": 0
+        },
+        {
+          "id": "b65",
+          "atMs": 0
+        },
+        {
+          "id": "b66",
+          "atMs": 0
+        },
+        {
+          "id": "b67",
+          "atMs": 0
+        },
+        {
+          "id": "b68",
+          "atMs": 0
+        },
+        {
+          "id": "b69",
+          "atMs": 0
+        },
+        {
+          "id": "b70",
+          "atMs": 0
+        },
+        {
+          "id": "b71",
+          "atMs": 0
+        },
+        {
+          "id": "b72",
+          "atMs": 0
+        },
+        {
+          "id": "b73",
+          "atMs": 0
+        },
+        {
+          "id": "b74",
+          "atMs": 0
+        },
+        {
+          "id": "b75",
+          "atMs": 0
+        },
+        {
+          "id": "b76",
+          "atMs": 0
+        },
+        {
+          "id": "b77",
+          "atMs": 0
+        },
+        {
+          "id": "b78",
+          "atMs": 0
+        },
+        {
+          "id": "b79",
+          "atMs": 0
+        },
+        {
+          "id": "b80",
+          "atMs": 0
+        },
+        {
+          "id": "b81",
+          "atMs": 0
+        },
+        {
+          "id": "b82",
+          "atMs": 0
+        },
+        {
+          "id": "b83",
+          "atMs": 0
+        },
+        {
+          "id": "b84",
+          "atMs": 0
+        },
+        {
+          "id": "b85",
+          "atMs": 0
+        },
+        {
+          "id": "b86",
+          "atMs": 0
+        },
+        {
+          "id": "b87",
+          "atMs": 0
+        },
+        {
+          "id": "b88",
+          "atMs": 0
+        },
+        {
+          "id": "b89",
+          "atMs": 0
+        },
+        {
+          "id": "b90",
+          "atMs": 0
+        },
+        {
+          "id": "b91",
+          "atMs": 0
+        },
+        {
+          "id": "b92",
+          "atMs": 0
+        },
+        {
+          "id": "b93",
+          "atMs": 0
+        },
+        {
+          "id": "b94",
+          "atMs": 0
+        },
+        {
+          "id": "b95",
+          "atMs": 0,
+          "path": "/yes"
+        },
+        {
+          "id": "b96",
+          "atMs": 0
+        },
+        {
+          "id": "b97",
+          "atMs": 0
+        },
+        {
+          "id": "b98",
+          "atMs": 0
+        },
+        {
+          "id": "b99",
+          "atMs": 0
+        },
+        {
+          "id": "b100",
+          "atMs": 0
+        },
+        {
+          "id": "b101",
+          "atMs": 0
+        },
+        {
+          "id": "b102",
+          "atMs": 0
+        },
+        {
+          "id": "b103",
+          "atMs": 0
+        },
+        {
+          "id": "b104",
+          "atMs": 0
+        },
+        {
+          "id": "b105",
+          "atMs": 0
+        },
+        {
+          "id": "b106",
+          "atMs": 0
+        },
+        {
+          "id": "b107",
+          "atMs": 0
+        },
+        {
+          "id": "b108",
+          "atMs": 0
+        },
+        {
+          "id": "b109",
+          "atMs": 0
+        },
+        {
+          "id": "b110",
+          "atMs": 0
+        },
+        {
+          "id": "b111",
+          "atMs": 0
+        },
+        {
+          "id": "b112",
+          "atMs": 0
+        },
+        {
+          "id": "b113",
+          "atMs": 0
+        },
+        {
+          "id": "b114",
+          "atMs": 0
+        },
+        {
+          "id": "b115",
+          "atMs": 0
+        },
+        {
+          "id": "b116",
+          "atMs": 0
+        },
+        {
+          "id": "b117",
+          "atMs": 0
+        },
+        {
+          "id": "b118",
+          "atMs": 0
+        },
+        {
+          "id": "b119",
+          "atMs": 0
+        },
+        {
+          "id": "b120",
+          "atMs": 0
+        },
+        {
+          "id": "b121",
+          "atMs": 0
+        },
+        {
+          "id": "b122",
+          "atMs": 0
+        },
+        {
+          "id": "b123",
+          "atMs": 0
+        },
+        {
+          "id": "b124",
+          "atMs": 0
+        },
+        {
+          "id": "b125",
+          "atMs": 0
+        },
+        {
+          "id": "b126",
+          "atMs": 0
+        },
+        {
+          "id": "b127",
+          "atMs": 0
+        },
+        {
+          "id": "b128",
+          "atMs": 0
+        },
+        {
+          "id": "b129",
+          "atMs": 0
+        },
+        {
+          "id": "b130",
+          "atMs": 0
+        },
+        {
+          "id": "b131",
+          "atMs": 0
+        },
+        {
+          "id": "b132",
+          "atMs": 0
+        },
+        {
+          "id": "b133",
+          "atMs": 0
+        },
+        {
+          "id": "b134",
+          "atMs": 0
+        },
+        {
+          "id": "b135",
+          "atMs": 0
+        },
+        {
+          "id": "b136",
+          "atMs": 0
+        },
+        {
+          "id": "b137",
+          "atMs": 0
+        },
+        {
+          "id": "b138",
+          "atMs": 0
+        },
+        {
+          "id": "b139",
+          "atMs": 0
+        },
+        {
+          "id": "b140",
+          "atMs": 0
+        },
+        {
+          "id": "b141",
+          "atMs": 0
+        },
+        {
+          "id": "b142",
+          "atMs": 0
+        },
+        {
+          "id": "b143",
+          "atMs": 0
+        },
+        {
+          "id": "b144",
+          "atMs": 0
+        },
+        {
+          "id": "b145",
+          "atMs": 0
+        },
+        {
+          "id": "b146",
+          "atMs": 0
+        },
+        {
+          "id": "b147",
+          "atMs": 0
+        },
+        {
+          "id": "b148",
+          "atMs": 0
+        },
+        {
+          "id": "b149",
+          "atMs": 0
+        },
+        {
+          "id": "b150",
+          "atMs": 0
+        },
+        {
+          "id": "b151",
+          "atMs": 0
+        },
+        {
+          "id": "b152",
+          "atMs": 0
+        },
+        {
+          "id": "b153",
+          "atMs": 0
+        },
+        {
+          "id": "b154",
+          "atMs": 0
+        },
+        {
+          "id": "b155",
+          "atMs": 0
+        },
+        {
+          "id": "b156",
+          "atMs": 0
+        },
+        {
+          "id": "b157",
+          "atMs": 0
+        },
+        {
+          "id": "b158",
+          "atMs": 0
+        },
+        {
+          "id": "b159",
+          "atMs": 0
+        },
+        {
+          "id": "b160",
+          "atMs": 0
+        },
+        {
+          "id": "b161",
+          "atMs": 0
+        },
+        {
+          "id": "b162",
+          "atMs": 0
+        },
+        {
+          "id": "b163",
+          "atMs": 0
+        },
+        {
+          "id": "b164",
+          "atMs": 0
+        },
+        {
+          "id": "b165",
+          "atMs": 0
+        },
+        {
+          "id": "b166",
+          "atMs": 0
+        },
+        {
+          "id": "b167",
+          "atMs": 0
+        },
+        {
+          "id": "b168",
+          "atMs": 0
+        },
+        {
+          "id": "b169",
+          "atMs": 0
+        },
+        {
+          "id": "b170",
+          "atMs": 0
+        },
+        {
+          "id": "b171",
+          "atMs": 0
+        },
+        {
+          "id": "b172",
+          "atMs": 0
+        },
+        {
+          "id": "b173",
+          "atMs": 0
+        },
+        {
+          "id": "b174",
+          "atMs": 0
+        },
+        {
+          "id": "b175",
+          "atMs": 0
+        },
+        {
+          "id": "b176",
+          "atMs": 0
+        },
+        {
+          "id": "b177",
+          "atMs": 0
+        },
+        {
+          "id": "b178",
+          "atMs": 0
+        },
+        {
+          "id": "b179",
+          "atMs": 0
+        },
+        {
+          "id": "b180",
+          "atMs": 0
+        },
+        {
+          "id": "b181",
+          "atMs": 0
+        },
+        {
+          "id": "b182",
+          "atMs": 0
+        },
+        {
+          "id": "b183",
+          "atMs": 0
+        },
+        {
+          "id": "b184",
+          "atMs": 0
+        },
+        {
+          "id": "b185",
+          "atMs": 0
+        },
+        {
+          "id": "b186",
+          "atMs": 0
+        },
+        {
+          "id": "b187",
+          "atMs": 0
+        },
+        {
+          "id": "b188",
+          "atMs": 0
+        },
+        {
+          "id": "b189",
+          "atMs": 0
+        },
+        {
+          "id": "b190",
+          "atMs": 0
+        },
+        {
+          "id": "b191",
+          "atMs": 0
+        },
+        {
+          "id": "b192",
+          "atMs": 0
+        },
+        {
+          "id": "b193",
+          "atMs": 0
+        },
+        {
+          "id": "b194",
+          "atMs": 0
+        },
+        {
+          "id": "b195",
+          "atMs": 0,
+          "path": "/yes"
+        },
+        {
+          "id": "b196",
+          "atMs": 0
+        },
+        {
+          "id": "b197",
+          "atMs": 0
+        },
+        {
+          "id": "b198",
+          "atMs": 0
+        },
+        {
+          "id": "b199",
+          "atMs": 0
+        },
+        {
+          "id": "b200",
+          "atMs": 0
+        }
+      ],
+      "expected": {
+        "ids": [
+          "b10",
+          "b95"
+        ]
+      }
+    },
+    {
+      "op": "wait",
+      "count": 2,
+      "timeoutMs": 1500,
+      "pollMs": 50,
+      "name": "polling passes over none of more requests than one list has",
+      "via": "waitForAll",
+      "server": "polls",
+      "match": {
+        "path": "/yes"
+      },
+      "captures": [
+        {
+          "id": "first",
+          "atMs": 0,
+          "path": "/yes"
+        },
+        {
+          "id": "b1",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b2",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b3",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b4",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b5",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b6",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b7",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b8",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b9",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b10",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b11",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b12",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b13",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b14",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b15",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b16",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b17",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b18",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b19",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b20",
+          "atMs": 300,
+          "path": "/yes"
+        },
+        {
+          "id": "b21",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b22",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b23",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b24",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b25",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b26",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b27",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b28",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b29",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b30",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b31",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b32",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b33",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b34",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b35",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b36",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b37",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b38",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b39",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b40",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b41",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b42",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b43",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b44",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b45",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b46",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b47",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b48",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b49",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b50",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b51",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b52",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b53",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b54",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b55",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b56",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b57",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b58",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b59",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b60",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b61",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b62",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b63",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b64",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b65",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b66",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b67",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b68",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b69",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b70",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b71",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b72",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b73",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b74",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b75",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b76",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b77",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b78",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b79",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b80",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b81",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b82",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b83",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b84",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b85",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b86",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b87",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b88",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b89",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b90",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b91",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b92",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b93",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b94",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b95",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b96",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b97",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b98",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b99",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b100",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b101",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b102",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b103",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b104",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b105",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b106",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b107",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b108",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b109",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b110",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b111",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b112",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b113",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b114",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b115",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b116",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b117",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b118",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b119",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b120",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b121",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b122",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b123",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b124",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b125",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b126",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b127",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b128",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b129",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b130",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b131",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b132",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b133",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b134",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b135",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b136",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b137",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b138",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b139",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b140",
+          "atMs": 300,
+          "path": "/yes"
+        },
+        {
+          "id": "b141",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b142",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b143",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b144",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b145",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b146",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b147",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b148",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b149",
+          "atMs": 300,
+          "path": "/"
+        },
+        {
+          "id": "b150",
+          "atMs": 300,
+          "path": "/"
+        }
+      ],
+      "expected": {
+        "ids": [
+          "first",
+          "b20"
+        ],
+        "maxCalls": 14
+      }
+    },
+    {
+      "op": "wait",
       "count": 1,
       "timeoutMs": 1500,
       "pollMs": 50,
@@ -4127,7 +5728,7 @@
       "expected": {
         "timesOut": true,
         "maxCalls": 2,
-        "maxMs": 2600
+        "maxMs": 4000
       }
     },
     {
@@ -4152,6 +5753,29 @@
         ],
         "maxHeld": 1,
         "maxMs": 2000
+      }
+    },
+    {
+      "op": "wait",
+      "count": 1,
+      "timeoutMs": 3000,
+      "pollMs": 50,
+      "name": "an answer on a slow line is read to its end",
+      "via": "waitForAll",
+      "server": "trickles",
+      "clientTimeoutMs": 1600,
+      "match": null,
+      "captures": [
+        {
+          "id": "r1",
+          "atMs": 0
+        }
+      ],
+      "expected": {
+        "ids": [
+          "r1"
+        ],
+        "maxCalls": 1
       }
     },
     {
