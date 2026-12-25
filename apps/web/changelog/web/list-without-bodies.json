@@ -1,7 +1,7 @@
 {
   "title": "Leave bodies out of request lists",
   "items": [
-    "The request list API takes `bodies=false` to leave request bodies out of the answer.",
-    "The MCP tool `list_requests` now leaves HTTP bodies out by default, so an agent sees more of the list at once instead of a few requests cut to fit. Pass `bodies: true` to include them."
+    "The request list routes take `bodies=false` to leave out request bodies, so the answer is much smaller and faster. Each request then carries `bodyOmitted: true` and its `size`.",
+    "The hosted MCP server's `list_requests` leaves HTTP bodies out by default so more requests fit in its output. Ask with `bodies: true` to include them, or use `get_request` for one request."
   ]
 }

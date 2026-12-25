@@ -2782,6 +2782,94 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+const LISTED = {
+  id: "req_conformance_1",
+  endpointId: "ep_1",
+  kind: "http",
+  method: "POST",
+  path: "/orders",
+  headers: { "content-type": "application/json" },
+  queryParams: {},
+  contentType: "application/json",
+  ip: "192.0.2.10",
+  size: 11,
+  receivedAt: TIMESTAMP * 1000,
+};
+const LISTED_LIVE = {
+  status: 201,
+  headers: {},
+  bodyTruncated: false,
+  bodyEncoding: "utf8",
+  ms: 12,
+  outcome: "answered",
+};
+const WITH_BODY = {
+  ...LISTED,
+  body: '{"ok":true}',
+  liveResponse: { ...LISTED_LIVE, body: "created" },
+};
+const WITHOUT_BODY = { ...LISTED, bodyOmitted: true, liveResponse: LISTED_LIVE };
+const FULL = { body: '{"ok":true}', bodyOmitted: false, size: 11, liveStatus: 201 };
+const LIGHT = { body: null, bodyOmitted: true, size: 11, liveStatus: 201 };
+
+const LIST_CASES: {
+  name: string;
+  call: "list" | "listPaginated";
+  options: { limit?: number; since?: number; cursor?: string; kind?: "http"; bodies?: boolean };
+  query: Record<string, string>;
+  answer: object;
+  expected: { body: string | null; bodyOmitted: boolean; size: number; liveStatus: number | null };
+}[] = [
+  {
+    name: "list with no options",
+    call: "list",
+    options: {},
+    query: {},
+    answer: WITH_BODY,
+    expected: FULL,
+  },
+  {
+    name: "list with bodies asked for",
+    call: "list",
+    options: { bodies: true },
+    query: {},
+    answer: WITH_BODY,
+    expected: FULL,
+  },
+  {
+    name: "list without bodies",
+    call: "list",
+    options: { limit: 10, since: TIMESTAMP * 1000, kind: "http", bodies: false },
+    query: { limit: "10", since: String(TIMESTAMP * 1000), kind: "http", bodies: "false" },
+    answer: WITHOUT_BODY,
+    expected: LIGHT,
+  },
+  {
+    name: "list of a request that had no body",
+    call: "list",
+    options: {},
+    query: {},
+    answer: { ...LISTED, size: 0, liveResponse: null },
+    expected: { body: null, bodyOmitted: false, size: 0, liveStatus: null },
+  },
+  {
+    name: "page with bodies",
+    call: "listPaginated",
+    options: { limit: 5, cursor: "abc" },
+    query: { limit: "5", cursor: "abc" },
+    answer: WITH_BODY,
+    expected: FULL,
+  },
+  {
+    name: "page without bodies",
+    call: "listPaginated",
+    options: { cursor: "abc", kind: "http", bodies: false },
+    query: { cursor: "abc", kind: "http", bodies: "false" },
+    answer: WITHOUT_BODY,
+    expected: LIGHT,
+  },
+];
+
 describe("conformance vectors", () => {
   it("decides for every provider whether it is signed", () => {
     for (const provider of TEMPLATE_PROVIDERS) {
@@ -2861,6 +2949,43 @@ describe("conformance vectors", () => {
         2
       )}\n`
     ).toMatchFileSnapshot("../../conformance/matchers.json");
+  });
+
+  it("lists.json", async () => {
+    vi.useRealTimers();
+    for (const testCase of LIST_CASES) {
+      const { call, options, query, answer, expected } = testCase;
+      let asked: URL | undefined;
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: string) => {
+          asked = new URL(url);
+          return Response.json(
+            call === "list" ? [answer] : { items: [answer], cursor: "next", hasMore: true }
+          );
+        })
+      );
+      const client = new WebhooksCC({ apiKey: "whcc_conformance", baseUrl: "https://api.test" });
+      const [request] =
+        call === "list"
+          ? await client.requests.list("acme", options)
+          : (await client.requests.listPaginated("acme", options)).items;
+      vi.unstubAllGlobals();
+      expect(asked?.pathname, testCase.name).toBe(
+        `/api/endpoints/acme/requests${call === "list" ? "" : "/paginated"}`
+      );
+      expect(Object.fromEntries(asked!.searchParams), testCase.name).toEqual(query);
+      expect(request.body ?? null, testCase.name).toBe(expected.body);
+      expect("bodyOmitted" in request, testCase.name).toBe(expected.bodyOmitted);
+      expect(request.size, testCase.name).toBe(expected.size);
+      expect(request.liveResponse?.status ?? null, testCase.name).toBe(expected.liveStatus);
+    }
+    await expect(
+      file(
+        "Listing an endpoint's requests (requests.list and requests.listPaginated, endpoint acme) with options sends exactly the parameters in query, as strings; a port that always asks for extracts sends extracts=true besides. since is in milliseconds. Leaving bodies out is a port's own option (bodies=False, WithoutBodies) and is not sent when bodies are wanted. The answer is answer, in an array for list and as the one item of a page for listPaginated, and must read as expected: body null (or a port's empty value) when it was left out, and bodyOmitted telling that apart from an empty body.",
+        LIST_CASES
+      )
+    ).toMatchFileSnapshot("../../conformance/lists.json");
   });
 
   it("durations.json", async () => {

@@ -333,7 +333,7 @@ curl "https://webhooks.cc/api/endpoints/abc123/requests?limit=50" \
 
 Returns an array of request objects, newest first. Add `kind=email` for captured emails only, or `kind=http` for HTTP requests only; the paginated listing below takes the same parameter (send it on every page).
 
-Add `bodies=false` to leave `body` and `bodyRaw` out of every request. The answer is then much smaller and faster. `size` still gives the body length in bytes, and you can get a body with [Get single request](#get-single-request). For captured emails, the parsed message in `email` stays. Some providers, Stripe among them, name the event only in the body. Without bodies, `detectedEvent` is missing when the headers do not tell it, and for a few providers `detectedProvider` is missing too. These fields are left out, not set to null. In the TypeScript SDK, use `requests.list(slug, { bodies: false })`. The paginated listing does not take `bodies`.
+`bodies=false` lists requests without their bodies. The default is `true`, and any other value answers 400 with `invalid_bodies`. Each request then has no `body`, `bodyRaw` or `liveResponse.body`. It carries `bodyOmitted: true`, so a left-out body is not read as an empty one, and `size` still gives the body's length in bytes. Emails keep the parsed `email` but not the raw message. On HTTP requests `detectedEvent` is left out, and `detectedProvider` stays only when the headers settle it (Stripe, DocuSign, PayPal, Plaid, Square, HubSpot). [Get single request](#get-single-request) returns the body. The SDK options are TypeScript `bodies: false` (not in SDK 1.34.0 or earlier), Python `bodies=False` and Go `WithoutBodies: true` (neither in 0.12.0 or earlier).
 
 ### List requests (paginated)
 
@@ -353,6 +353,8 @@ curl "https://webhooks.cc/api/endpoints/abc123/requests/paginated?limit=20&curso
 ```
 
 Pass the returned `cursor` to the next request to fetch the next page. The cursor marks the last request on the page, so requests that arrive or are deleted while you page through never shift a page: none is skipped and none comes twice.
+
+This route also takes `bodies=false`, which leaves the same fields out as on [List requests](#list-requests).
 
 ### Get single request
 
@@ -798,7 +800,7 @@ curl -i "https://webhooks.cc/api/search/requests?paged=true&slug=abc123&method=P
 
 A timestamp is any number of milliseconds from zero up (a fraction is rounded down). A duration is a number and a unit: `500ms`, `90s`, `15m`, `1h`, `1.5h`, `7d`. `from=1h` means everything since an hour ago. An empty `from` or `to` sets no bound.
 
-The response body is a JSON array of requests, as before.
+The response body is a JSON array of requests, as before. Search always returns bodies and answers 400 to `bodies=false`.
 
 ### What a search matches
 

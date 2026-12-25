@@ -20,6 +20,10 @@ export async function GET(request: Request, { params }: { params: Promise<{ slug
   const url = new URL(request.url);
   const limit = url.searchParams.get("limit");
   const since = url.searchParams.get("since");
+  const bodies = url.searchParams.get("bodies");
+  if (bodies !== null && bodies !== "true") {
+    return agentError(400, "invalid_request", "Sandbox lists always return bodies.");
+  }
   const parsedLimit = limit === null ? undefined : Number(limit);
   const parsedSince = since === null ? undefined : Number(since);
   if (parsedLimit !== undefined && (!Number.isFinite(parsedLimit) || parsedLimit < 1)) {

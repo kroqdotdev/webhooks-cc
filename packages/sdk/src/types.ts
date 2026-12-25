@@ -859,11 +859,24 @@ export interface ListRequestsOptions {
   /** Only HTTP requests or only emails */
   kind?: RequestKind;
   /**
-   * false leaves out each request's `body` and `bodyRaw`, for a much smaller
-   * and faster answer; `size` still gives the body's length and
-   * `requests.get(id)` the body. `email` stays as it is. Default true.
+   * false leaves the bodies out, for a much smaller and faster answer (see
+   * RequestWithoutBody). Default true.
    */
   bodies?: boolean;
+}
+
+/**
+ * A request listed with `bodies: false`. `size` still gives the body's length
+ * in bytes and `requests.get(id)` returns the body; `email` stays as it is.
+ * Matchers that read the body do not match it, and detectWebhookInfo() names
+ * only what the headers settle.
+ */
+export interface RequestWithoutBody extends Omit<Request, "body" | "bodyRaw" | "liveResponse"> {
+  /** The body was left out of this answer: it is not an empty body. */
+  bodyOmitted: true;
+  body?: undefined;
+  bodyRaw?: undefined;
+  liveResponse?: (Omit<LiveResponse, "body"> & { body?: undefined }) | null;
 }
 
 /** Cursor-based paginated result. */
@@ -884,6 +897,8 @@ export interface ListPaginatedRequestsOptions {
   cursor?: string;
   /** Only HTTP requests or only emails */
   kind?: RequestKind;
+  /** false leaves the bodies out, as in ListRequestsOptions. Default true. */
+  bodies?: boolean;
 }
 
 /**

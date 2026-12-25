@@ -86,6 +86,8 @@ export interface RequestRecord {
   body?: string;
   /** Base64-encoded raw bytes, present only for non-UTF-8 payloads */
   bodyRaw?: string;
+  /** True in a list read with `bodies=false`: the body was left out, not empty. */
+  bodyOmitted?: true;
   queryParams: Record<string, string>;
   /** The query string exactly as sent (since migration 00058; only where loaded for forwarding). */
   queryRaw?: string;
@@ -104,7 +106,7 @@ export interface RequestRecord {
   /** The response rule that chose the answer, by name or "Rule N"; null when no rule did. */
   responseRule?: string | null;
   /** What the local app answered, for a live capture (`whk tunnel --live`; column from migration 00091, written by 00092's record_live_response()). */
-  liveResponse?: LiveResponseRecord | null;
+  liveResponse?: LiveResponseRecord | Omit<LiveResponseRecord, "body"> | null;
   detectedProvider?: string | null;
   detectedEvent?: string | null;
   /** "email" for captured emails (`email` is set), "http" for everything else. */
@@ -310,6 +312,16 @@ function parsedOf(
 export function parseExtractsParam(value: string | null): boolean | null {
   if (value === null || value === "false") return false;
   return value === "true" ? true : null;
+}
+
+/**
+ * The `bodies` query parameter of the request lists: "false" leaves the
+ * bodies out, "true" or no parameter does not, and anything else is invalid
+ * (null).
+ */
+export function parseBodiesParam(value: string | null): boolean | null {
+  if (value === null || value === "true") return true;
+  return value === "false" ? false : null;
 }
 
 /**
@@ -731,8 +743,76 @@ export async function getRequestByIdForUser(
 const LIST_REQUEST_COLUMNS =
   "id, endpoint_id, method, path, headers, body, body_raw, query_params, content_type, ip, size, received_at, team_id, signature_verified, signature_error, signing_provider, response_status, response_rule, live_response, kind, email, request_parses(status, summary)";
 
-/** The same without the two columns that hold what was sent: they are most of a page's weight. */
-const LIST_COLUMNS_WITHOUT_BODIES = LIST_REQUEST_COLUMNS.replace("body, body_raw, ", "");
+/** The same without what was sent and what a local app answered: most of a page's weight. */
+const LIST_COLUMNS_WITHOUT_BODIES =
+  "id, endpoint_id, method, path, headers, query_params, content_type, ip, size, received_at, team_id, signature_verified, signature_error, signing_provider, response_status, response_rule, live_status:live_response->status, live_headers:live_response->headers, live_truncated:live_response->bodyTruncated, live_encoding:live_response->bodyEncoding, live_ms:live_response->ms, live_outcome:live_response->outcome, kind, email, request_parses(status, summary)";
+
+type RowWithoutBody = Omit<
+  SelectedRequestRowWithQuery,
+  "body" | "body_raw" | "live_response" | "query_raw"
+> &
+  Record<
+    | "live_status"
+    | "live_headers"
+    | "live_truncated"
+    | "live_encoding"
+    | "live_ms"
+    | "live_outcome",
+    Json | null
+  >;
+
+/** A list's columns for a caller that wants the bodies, or not. */
+function listColumns(bodies: boolean | undefined): string {
+  return bodies === false ? LIST_COLUMNS_WITHOUT_BODIES : LIST_REQUEST_COLUMNS;
+}
+
+/** Rows read with listColumns(bodies), as the API returns them. */
+function normalizeListed(
+  rows: (SelectedRequestRow | RowWithoutBody)[],
+  bodies: boolean | undefined
+): RequestRecord[] {
+  return bodies === false
+    ? (rows as RowWithoutBody[]).map(normalizeWithoutBody)
+    : (rows as SelectedRequestRow[]).map(normalizeRequest);
+}
+
+/**
+ * A request read without its body. The body can change what the headers seem
+ * to say (Meta signs with GitHub's header, and most providers name the event
+ * only in the body), so a provider is named only when the headers settle it,
+ * the event never, and what is not known is left out: null would claim there
+ * is none.
+ */
+function normalizeWithoutBody(row: RowWithoutBody): RequestRecord {
+  const live = {
+    status: row.live_status,
+    headers: row.live_headers,
+    bodyTruncated: row.live_truncated,
+    bodyEncoding: row.live_encoding,
+    ms: row.live_ms,
+    outcome: row.live_outcome,
+  };
+  const liveResponse = toLiveResponse(Object.values(live).some((v) => v != null) ? live : null);
+  const record: RequestRecord = {
+    ...normalizeRequest({ ...row, body: null, body_raw: null }),
+    bodyOmitted: true,
+  };
+  if (liveResponse) {
+    const answer: Partial<LiveResponseRecord> = { ...liveResponse };
+    delete answer.body;
+    record.liveResponse = answer as Omit<LiveResponseRecord, "body">;
+  }
+  if (record.kind === "http") {
+    delete record.detectedEvent;
+    delete record.detectedProvider;
+    const { detectedProvider } = deriveWebhookDetection({
+      headers: record.headers,
+      bodyOmitted: true,
+    });
+    if (detectedProvider) record.detectedProvider = detectedProvider;
+  }
+  return record;
+}
 
 /** What a head is made of: nothing a capture stores out of line, so a page of them is cheap to read. */
 const HEAD_COLUMNS =
@@ -758,7 +838,7 @@ interface ListRequestsInput {
   since?: number;
   /** Only HTTP requests or only emails. */
   kind?: RequestKind;
-  /** false leaves `body` and `bodyRaw` out (listRequestsForEndpointByUser only). */
+  /** false leaves the bodies out (see normalizeWithoutBody). */
   bodies?: boolean;
 }
 
@@ -807,30 +887,14 @@ export async function listRequestsForEndpointByUser(
     return null;
   }
 
-  const rows = await newestRequests<SelectedRequestRow>(
+  const rows = await newestRequests<SelectedRequestRow | RowWithoutBody>(
     endpoint,
     await getUserRetention(endpoint.ownerId),
     input,
-    input.bodies === false ? LIST_COLUMNS_WITHOUT_BODIES : LIST_REQUEST_COLUMNS,
+    listColumns(input.bodies),
     clampLimit(input.limit, 50)
   );
-  const records = rows.map(normalizeRequest);
-  return input.bodies === false ? records.map(withoutBodyGuesses) : records;
-}
-
-/**
- * A request read without its body. Some providers name the event, or give
- * themselves away, only in the body, so a null there would claim something
- * that was never looked for: the field is left out instead.
- */
-function withoutBodyGuesses(record: RequestRecord): RequestRecord {
-  if (record.kind === "email") return record;
-  const { detectedProvider, detectedEvent, ...rest } = record;
-  return {
-    ...rest,
-    ...(detectedProvider ? { detectedProvider } : {}),
-    ...(detectedEvent ? { detectedEvent } : {}),
-  };
+  return normalizeListed(rows, input.bodies);
 }
 
 function toRequestHead(row: HeadRow): RequestHead {
@@ -875,10 +939,10 @@ export async function listRequestChangesForEndpointByUser(
 
   const { data, error } = await createAdminClient()
     .from("requests")
-    .select(LIST_REQUEST_COLUMNS)
+    .select(listColumns(input.bodies))
     .eq("endpoint_id", endpoint.id)
     .in("id", missing)
-    .returns<SelectedRequestRow[]>();
+    .returns<(SelectedRequestRow | RowWithoutBody)[]>();
   if (error) throw error;
 
   // One deleted between the two reads is gone from the page too.
@@ -886,7 +950,7 @@ export async function listRequestChangesForEndpointByUser(
   const gone = new Set(missing.filter((id) => !read.has(id)));
   return {
     recent: heads.filter((row) => !gone.has(row.id)).map(toRequestHead),
-    requests: (data ?? []).map(normalizeRequest),
+    requests: normalizeListed(data ?? [], input.bodies),
   };
 }
 
@@ -976,6 +1040,8 @@ export async function listPaginatedRequestsForEndpointByUser(input: {
   cursor?: string;
   /** Only HTTP requests or only emails; pass the same value for every page. */
   kind?: RequestKind;
+  /** false leaves the bodies out (see normalizeWithoutBody). */
+  bodies?: boolean;
 }): Promise<PaginatedRequestPage | null> {
   const admin = createAdminClient();
   const endpoint = await getAccessibleEndpoint(input.userId, input.slug);
@@ -998,9 +1064,7 @@ export async function listPaginatedRequestsForEndpointByUser(input: {
 
   const query = admin
     .from("requests")
-    .select(
-      "id, endpoint_id, method, path, headers, body, body_raw, query_params, content_type, ip, size, received_at, team_id, signature_verified, signature_error, signing_provider, response_status, response_rule, live_response, kind, email, request_parses(status, summary)"
-    )
+    .select(listColumns(input.bodies))
     .eq("endpoint_id", endpoint.id);
 
   if (retention.exemptTeamBilled) {
@@ -1025,7 +1089,7 @@ export async function listPaginatedRequestsForEndpointByUser(input: {
     .order("received_at", { ascending: false })
     .order("id", { ascending: false })
     .range(offset, offset + limit)
-    .returns<SelectedRequestRow[]>();
+    .returns<(SelectedRequestRow | RowWithoutBody)[]>();
 
   if (error) {
     throw error;
@@ -1037,7 +1101,7 @@ export async function listPaginatedRequestsForEndpointByUser(input: {
   const last = page[page.length - 1];
 
   return {
-    items: page.map(normalizeRequest),
+    items: normalizeListed(page, input.bodies),
     cursor: hasMore && last ? encodeCursor(last.received_at, last.id, cutoff) : undefined,
     hasMore,
   };

@@ -3527,7 +3527,7 @@ describe("email and forwarding tools", () => {
       emailClient({ requests: { list, get } as unknown as WebhooksCC["requests"] })
     );
     const listed = parseJsonResult(
-      await tools.list_requests.handler({ endpointSlug: "acme", limit: 25, kind: undefined })
+      await tools.list_requests.handler({ endpointSlug: "acme", limit: 25, bodies: true })
     );
     expect(listed).toHaveLength(2);
     const [email, http] = listed;
@@ -3554,6 +3554,59 @@ describe("email and forwarding tools", () => {
 
     await tools.list_requests.handler({ endpointSlug: "acme", limit: 25, kind: "email" });
     expect(list).toHaveBeenLastCalledWith("acme", expect.objectContaining({ kind: "email" }));
+  });
+
+  it("shows a whole list without bodies, dropping headers before requests", async () => {
+    const rows = (headerBytes: number, liveBytes: number) =>
+      Array.from({ length: 25 }, (_, i) =>
+        makeRequest({
+          id: `h${i}`,
+          kind: "http",
+          body: "b".repeat(20_000),
+          headers: { "x-github-event": "push", "x-pad": "h".repeat(headerBytes) },
+          liveResponse: {
+            status: 201,
+            headers: { "x-app": "h".repeat(headerBytes) },
+            body: "l".repeat(liveBytes),
+            bodyTruncated: false,
+            bodyEncoding: "utf8",
+            ms: 3,
+            outcome: "answered",
+          },
+        })
+      );
+    const list = vi.fn();
+    const tools = getRegisteredTools(
+      emailClient({ requests: { list } as unknown as WebhooksCC["requests"] })
+    );
+    const ask = async () => {
+      const result = await tools.list_requests.handler({ endpointSlug: "acme", bodies: false });
+      expect(result.content[0].text.length).toBeLessThanOrEqual(32_768);
+      return parseJsonResult(result);
+    };
+
+    // Small headers stay, long local answers do not matter.
+    list.mockResolvedValueOnce(rows(10, 20_000));
+    const small = await ask();
+    expect(small).toHaveLength(25);
+    expect(small[0]).toMatchObject({ bodyOmitted: true, headers: { "x-github-event": "push" } });
+    expect(small[0]).not.toHaveProperty("body");
+    expect(small[0].liveResponse).toMatchObject({ status: 201, outcome: "answered" });
+    expect(small[0].liveResponse).not.toHaveProperty("body");
+
+    // Long headers go, and say so, rather than most of the requests.
+    list.mockResolvedValueOnce(rows(6_000, 0));
+    const long = await ask();
+    expect(long).toHaveLength(25);
+    expect(long[24]).toMatchObject({ id: "h24", headers: {}, headersOmitted: expect.any(String) });
+    expect(long[24].liveResponse.headers).toEqual({});
+
+    // An email's own note says what is missing.
+    list.mockResolvedValueOnce([{ ...makeEmail("e1"), bodyOmitted: true }]);
+    const [email] = await ask();
+    expect(email.rawMessageOmitted).toEqual(expect.any(String));
+    expect(email).not.toHaveProperty("bodyOmitted");
+    expect(email.headers).toEqual(makeEmail("e1").headers);
   });
 
   it("leaves an email's raw message and HTML out of resources too", async () => {

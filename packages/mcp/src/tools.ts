@@ -612,8 +612,41 @@ const listBodiesSchema = z
   .boolean()
   .default(false)
   .describe(
-    "Include each HTTP request's body. Off by default, so more requests fit; size is the body's length and get_request returns it. Some providers, such as Stripe, name the event only in the body: detectedEvent is then missing without it"
+    "Include each HTTP request's body and its detectedEvent. Off by default, so more requests fit: bodyOmitted marks a body left out, size is its length, and headers are left out too when the list would not fit. get_request returns all of one request"
   );
+
+/**
+ * A list of requests without their bodies, as tools return it. When it does
+ * not fit the output its HTTP headers go first, since serializeJson would
+ * drop whole requests instead.
+ */
+export function listWithoutBodies(requests: object[]): ToolResult {
+  const items = requests.map((request) => {
+    const item = { ...request } as Record<string, unknown>;
+    if (item.kind === "email") {
+      // Says what is left out in rawMessageOmitted.
+      delete item.bodyOmitted;
+      return item;
+    }
+    delete item.body;
+    delete item.bodyRaw;
+    item.bodyOmitted = true;
+    if (item.liveResponse) {
+      const live = { ...(item.liveResponse as Record<string, unknown>) };
+      delete live.body;
+      item.liveResponse = live;
+    }
+    return item;
+  });
+  if (jsonSize(items) > MAX_OUTPUT) {
+    for (const item of items) {
+      if (item.kind === "email") continue;
+      omitHeaders(item);
+      if (item.liveResponse) omitHeaders(item.liveResponse as Record<string, unknown>);
+    }
+  }
+  return jsonContent(items);
+}
 
 export const listRequestsShape = {
   endpointSlug: z.string().describe("The endpoint slug"),
@@ -2822,7 +2855,8 @@ export function registerTools(
     listRequestsShape,
     withErrorHandling(async ({ endpointSlug, limit, since, kind, bodies }) => {
       const requests = await client.requests.list(endpointSlug, { limit, since, kind, bodies });
-      return jsonContent(requests.map(compactRequest));
+      const compact = requests.map((request) => compactRequest(request));
+      return bodies ? jsonContent(compact) : listWithoutBodies(compact);
     })
   );
 

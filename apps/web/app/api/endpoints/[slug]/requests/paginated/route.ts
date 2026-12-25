@@ -1,6 +1,7 @@
 import { authenticateRequestRequireUser } from "@/lib/api-auth";
 import {
   listPaginatedRequestsForEndpointByUser,
+  parseBodiesParam,
   parseExtractsParam,
   withEmailExtracts,
 } from "@/lib/supabase/requests";
@@ -29,6 +30,10 @@ export async function GET(request: Request, { params }: { params: Promise<{ slug
   if (extracts === null) {
     return Response.json({ error: "invalid_extracts" }, { status: 400 });
   }
+  const bodies = parseBodiesParam(url.searchParams.get("bodies"));
+  if (bodies === null) {
+    return Response.json({ error: "invalid_bodies" }, { status: 400 });
+  }
 
   try {
     const page = await listPaginatedRequestsForEndpointByUser({
@@ -37,6 +42,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ slug
       limit: parsedLimit,
       cursor: cursor ?? undefined,
       kind: kind ?? undefined,
+      bodies,
     });
 
     if (!page) {

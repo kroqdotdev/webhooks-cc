@@ -144,8 +144,8 @@ describe("Supabase Requests Integration", () => {
     expect(request?.detectedEvent).toBe("checkout.session.completed");
   });
 
-  it("leaves bodies out when asked, and never claims there is no event", async () => {
-    const make = (path: string, headers: Record<string, string>, body: string) => ({
+  it("leaves bodies out of every list when asked, and claims nothing the bodies would deny", async () => {
+    const make = (path: string, headers: Record<string, string>, body: string, extra = {}) => ({
       endpoint_id: testEndpointId,
       user_id: testUserId,
       method: "POST",
@@ -157,38 +157,65 @@ describe("Supabase Requests Integration", () => {
       ip: "127.0.0.1",
       size: body.length,
       received_at: new Date().toISOString(),
+      live_response: null,
+      ...extra,
     });
+    const live = {
+      status: 201,
+      headers: { "x-app": "1" },
+      body: "local answer",
+      bodyTruncated: false,
+      bodyEncoding: "utf8",
+      ms: 12,
+      outcome: "answered",
+    };
     const { error } = await admin.from("requests").insert([
-      // Stripe names the event in the body, GitHub in a header.
       make("/no-body/stripe", { "stripe-signature": "t=1,v1=abc" }, '{"type":"invoice.paid"}'),
-      make("/no-body/github", { "x-github-event": "push", "x-hub-signature-256": "x" }, "{}"),
+      // Meta signs with GitHub's header, Resend sends Clerk's.
+      make("/no-body/meta", { "x-hub-signature-256": "x" }, '{"object":"page","entry":[]}'),
+      make(
+        "/no-body/resend",
+        { "svix-id": "1" },
+        '{"type":"email.sent","created_at":"2026-01-01"}',
+        { live_response: live }
+      ),
       make("/no-body/plain", {}, '{"a":1}'),
     ]);
     expect(error).toBeNull();
 
     const input = { userId: testUserId, slug: testEndpointSlug };
-    const [full, light] = await Promise.all([
+    const [full, light, changes, page] = await Promise.all([
       listRequestsForEndpointByUser(input),
       listRequestsForEndpointByUser({ ...input, bodies: false }),
+      listRequestChangesForEndpointByUser({ ...input, bodies: false, held: new Set() }),
+      listPaginatedRequestsForEndpointByUser({ ...input, bodies: false }),
     ]);
-    expect(light!.map((r) => r.id)).toEqual(full!.map((r) => r.id));
-    for (const [i, request] of light!.entries()) {
-      const { detectedProvider, detectedEvent, ...rest } = full![i];
-      delete rest.body;
-      delete rest.bodyRaw;
-      expect(request.body).toBeUndefined();
-      expect(request.bodyRaw).toBeUndefined();
-      expect(request).toMatchObject(JSON.parse(JSON.stringify(rest)));
-      if ("detectedProvider" in request) expect(request.detectedProvider).toBe(detectedProvider);
-      if ("detectedEvent" in request) expect(request.detectedEvent).toBe(detectedEvent);
+    const answers = JSON.parse(JSON.stringify([light, page!.items, changes!.requests]));
+    for (const list of answers as Record<string, unknown>[][]) {
+      expect(list.map((r) => r.id).sort()).toEqual(full!.map((r) => r.id).sort());
+      for (const request of list) {
+        const { detectedProvider, detectedEvent, body, bodyRaw, liveResponse, ...rest } =
+          full!.find((r) => r.id === request.id)!;
+        expect([body, bodyRaw].some(Boolean)).toBe(true);
+        const { detectedProvider: named, liveResponse: answered, bodyOmitted, ...others } = request;
+        expect(others).toEqual(JSON.parse(JSON.stringify(rest)));
+        expect(bodyOmitted).toBe(true);
+        if (named !== undefined) expect(named).toBe(detectedProvider);
+        expect(request).not.toHaveProperty("detectedEvent");
+        expect(detectedEvent === undefined).toBe(false);
+        const answer: Record<string, unknown> = { ...liveResponse };
+        delete answer.body;
+        expect(answered).toEqual(liveResponse ? answer : null);
+      }
+      const at = (path: string) => list.find((r) => r.path === path)!;
+      expect(at("/no-body/stripe").detectedProvider).toBe("stripe");
+      expect(at("/no-body/meta")).not.toHaveProperty("detectedProvider");
+      expect(at("/no-body/resend")).not.toHaveProperty("detectedProvider");
+      expect(at("/no-body/resend").liveResponse).toMatchObject({ status: 201, ms: 12 });
+      expect(at("/no-body/plain")).not.toHaveProperty("detectedProvider");
     }
-
-    const at = (path: string) => light!.find((r) => r.path === path)!;
-    expect(at("/no-body/stripe").detectedProvider).toBe("stripe");
-    expect(at("/no-body/stripe")).not.toHaveProperty("detectedEvent");
-    expect(at("/no-body/github").detectedEvent).toBe("push");
-    expect(at("/no-body/plain")).not.toHaveProperty("detectedProvider");
-    expect(full!.find((r) => r.path === "/no-body/stripe")!.detectedEvent).toBe("invoice.paid");
+    const held = full!.find((r) => r.path === "/no-body/meta")!;
+    expect(held.detectedProvider).toBe("meta");
   });
 
   it("paginates requests with an opaque cursor", async () => {

@@ -157,6 +157,7 @@ describe("sandbox tools (no API key)", () => {
     const listed = (await call("list_requests", { endpointSlug: "sbx1" })).body[0];
     expect(listed.id).toBe("req1");
     expect(listed).not.toHaveProperty("body");
+    expect(listed.bodyOmitted).toBe(true);
     const withBodies = await call("list_requests", { endpointSlug: "sbx1", bodies: true });
     expect(withBodies.body[0].body).toEqual(expect.any(String));
     expect((await call("get_request", { requestId: "req1" })).body.id).toBe("req1");

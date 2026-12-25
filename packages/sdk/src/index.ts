@@ -278,6 +278,7 @@ export type {
   DeliveryDestinationRef,
   PreviewDestinationOptions,
   Request,
+  RequestWithoutBody,
   SearchResult,
   UsageInfo,
   ParsedPagesUsage,

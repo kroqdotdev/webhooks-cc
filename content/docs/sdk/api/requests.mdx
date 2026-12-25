@@ -31,8 +31,12 @@ list(endpointSlug: string, options?: ListRequestsOptions): Promise<Request[]>
 | `limit`        | `number`            | no       | Max results (default: 50)                      |
 | `since`        | `number`            | no       | Only return requests after this timestamp (ms) |
 | `kind`         | `"http" \| "email"` | no       | Only HTTP requests, or only emails             |
+| `bodies` | `boolean` | no | Set to `false` to leave out request bodies for a smaller, faster answer. Defaults to `true`. Not in SDK 1.34.0 or earlier. |
 
 </ParamTable>
+
+With `bodies: false`, each request is typed `RequestWithoutBody`, and matchers that read the body never match it. `detectWebhookInfo` names a provider only when the headers alone are enough to tell, and it never names an event.
+
 </ApiMethod>
 
 <ApiMethod method="GET" path="/endpoints/:slug/requests" title="client.requests.listPaginated">
@@ -51,6 +55,7 @@ listPaginated(slug: string, options?: ListPaginatedRequestsOptions): Promise<Pag
 | `limit`  | `number`            | no       | Max results per page               |
 | `cursor` | `string`            | no       | Cursor from previous page          |
 | `kind`   | `"http" \| "email"` | no       | Only HTTP requests, or only emails |
+| `bodies` | `boolean` | no | Set to `false` to leave out request bodies for a smaller, faster answer. Defaults to `true`. Not in SDK 1.34.0 or earlier. |
 
 </ParamTable>
 </ApiMethod>

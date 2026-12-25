@@ -3,6 +3,7 @@ import {
   clearRequestsForEndpointByUser,
   listRequestChangesForEndpointByUser,
   listRequestsForEndpointByUser,
+  parseBodiesParam,
   parseExtractsParam,
   withEmailExtracts,
 } from "@/lib/supabase/requests";
@@ -16,6 +17,14 @@ export async function GET(request: Request, { params }: { params: Promise<{ slug
 
   const { slug } = await params;
   const url = new URL(request.url);
+
+  // Read before anything answers, so that every way this route lists requests
+  // (the plain list, `have` and whatever comes next) can honour it: each one
+  // must pass `bodies` on, and route.test.ts checks that they do.
+  const bodies = parseBodiesParam(url.searchParams.get("bodies"));
+  if (bodies === null) {
+    return Response.json({ error: "invalid_bodies" }, { status: 400 });
+  }
 
   const limit = url.searchParams.get("limit");
   const since = url.searchParams.get("since");
@@ -37,12 +46,6 @@ export async function GET(request: Request, { params }: { params: Promise<{ slug
     return Response.json({ error: "invalid_extracts" }, { status: 400 });
   }
 
-  // `bodies=false` leaves out what was sent, for a list that only names requests.
-  const bodies = url.searchParams.get("bodies");
-  if (bodies !== null && bodies !== "true" && bodies !== "false") {
-    return Response.json({ error: "invalid_bodies" }, { status: 400 });
-  }
-
   // The dashboard's live refresh: it names the requests it holds and gets the
   // rest of the newest page, with what changed on the held ones.
   const have = url.searchParams.get("have");
@@ -58,6 +61,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ slug
       limit: parsedLimit,
       since: parsedSince,
       kind: kind ?? undefined,
+      bodies,
     };
     if (held) {
       const changes = await listRequestChangesForEndpointByUser({ ...input, held });
@@ -72,7 +76,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ slug
       );
     }
 
-    const data = await listRequestsForEndpointByUser({ ...input, bodies: bodies !== "false" });
+    const data = await listRequestsForEndpointByUser(input);
 
     if (!data) {
       return Response.json({ error: "not_found", message: "Endpoint not found" }, { status: 404 });

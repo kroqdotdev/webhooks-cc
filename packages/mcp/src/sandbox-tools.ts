@@ -26,6 +26,7 @@ import {
   getEndpointShape,
   getRequestShape,
   jsonContent,
+  listWithoutBodies,
   listEndpointsShape,
   listRequestsShape,
   payloadSchemaResult,
@@ -391,11 +392,7 @@ function sandboxToolSet(
           await sandbox.requests.list(endpointSlug, { limit, since }),
           kind
         ).map(compactRequest);
-        return jsonContent(
-          bodies
-            ? requests
-            : requests.map((request) => ({ ...request, body: undefined, bodyRaw: undefined }))
-        );
+        return bodies ? jsonContent(requests) : listWithoutBodies(requests);
       })
     )
   );

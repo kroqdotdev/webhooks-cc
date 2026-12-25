@@ -98,6 +98,21 @@ export async function GET(request: Request) {
         rateLimit
       );
     }
+    // Search always answers with bodies; refused rather than ignored, so a
+    // caller that counts on a small answer finds out.
+    const bodies = url.searchParams.get("bodies");
+    if (bodies !== null && bodies !== "true") {
+      return applyRateLimitHeaders(
+        Response.json(
+          {
+            error: "invalid_bodies",
+            message: "Search always returns bodies: leave out the bodies parameter.",
+          },
+          { status: 400 }
+        ),
+        rateLimit
+      );
+    }
     const parsedLimit = parseOptionalInteger(url.searchParams, "limit");
     if (parsedLimit.error) {
       return applyRateLimitHeaders(parsedLimit.error, rateLimit);
