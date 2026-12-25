@@ -285,7 +285,7 @@ Wait until a specified number of requests arrive at an endpoint.
 | `pollInterval` | `number` | no       | Interval between polls in milliseconds |
 | `method`       | `string` | no       | Filter by HTTP method                  |
 
-When the time runs out, the tool returns the requests that arrived, with `timedOut` set to true. If its last check failed because webhooks.cc could not be reached or a rate limit applied, a request may have arrived without being seen. With nothing collected, the tool then returns an error such as `server_error` or `rate_limited` instead of an empty list. Otherwise the result includes `lastCheckFailed` with the `code`, `message` and `retryAfter`.
+When the time runs out, the tool returns the requests that arrived, with `timedOut` set to true. If its last check failed, a request may have arrived without being seen. When nothing was collected, the tool returns an error instead of an empty list: `server_error` if webhooks.cc answered with a server error (5xx), `rate_limited` if a rate limit applied, or `validation_error` if the connection failed. Otherwise the result includes `lastCheckFailed` with the `code`, `message` and `retryAfter`. The hosted server at webhooks.cc/mcp does this; `@webhooks-cc/mcp` 2.7.0 and earlier return the requests that arrived, or an empty list, without saying that the last check failed.
 
 ### search_requests
 

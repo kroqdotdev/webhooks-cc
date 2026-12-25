@@ -2629,7 +2629,7 @@ describe("WebhooksCC", () => {
         body?: unknown[];
         cursor?: string;
         afterMs?: number;
-        fail?: "network" | 503;
+        fail?: "network" | 401 | 404 | 503;
       }
 
       /** Serves the answers in turn, then empty holds, and records each call's query and time. */
@@ -2872,6 +2872,29 @@ describe("WebhooksCC", () => {
           client.requests.waitFor("abc123", { timeout: 80, pollInterval: 10 })
         ).rejects.toMatchObject({ name: "TimeoutError", cause: { statusCode: 503 } });
         expect(calls).toBe(2);
+      });
+
+      it("leaves the query out of the path of a refused or failed check", async () => {
+        const cursor = "c".repeat(4_000);
+        for (const status of [401, 404, 503] as const) {
+          const calls = serveHeld([
+            { body: [captured("r1", "GET")], cursor },
+            ...Array.from({ length: 40 }, () => ({ fail: status })),
+          ]);
+          const error = await createClient()
+            .requests.waitFor("abc123", { timeout: 60, pollInterval: 10, match: () => false })
+            .then(
+              () => expect.unreachable(),
+              (caught) => caught
+            );
+          expect(calls[1].query.get("cursor"), String(status)).toBe(cursor);
+          const failed = status === 503 ? error.cause : error;
+          expect(failed, String(status)).toMatchObject({
+            statusCode: status,
+            path: "/endpoints/abc123/requests",
+          });
+          expect(JSON.stringify(failed), String(status)).not.toContain("ccc");
+        }
       });
 
       it("leaves the query of an address out of the reason", async () => {

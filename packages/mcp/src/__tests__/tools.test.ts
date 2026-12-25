@@ -3399,6 +3399,18 @@ describe("email and forwarding tools", () => {
     });
   });
 
+  it("wait_for_requests leaves the query of an address out of the reason", async () => {
+    const address = "https://webhooks.cc/api/endpoints/acme/requests";
+    const cause = new TypeError(`error sending request for url (${address}?wait=20&cursor=ccc)`);
+    const waitForAll = vi.fn().mockRejectedValue(new TimeoutError(1, "out of time", { cause }));
+    const tools = getRegisteredTools(
+      emailClient({ requests: { waitForAll } as unknown as WebhooksCC["requests"] })
+    );
+    const result = await tools.wait_for_requests.handler({ endpointSlug: "acme", count: 1 });
+    const { content } = result as { content: { text: string }[] };
+    expect(JSON.parse(content[0].text).message).toMatch(new RegExp(`for url \\(${address}\\)$`));
+  });
+
   it("wait_for_requests gives an empty list when its checks worked", async () => {
     const waitForAll = vi.fn().mockRejectedValue(new TimeoutError(1));
     const tools = getRegisteredTools(

@@ -3010,7 +3010,9 @@ export function registerTools(
         requests: result.requests.map(compactRequest),
       };
       if (failure !== undefined) {
-        const { code, message, hint, retryAfter } = errorPayload(failure, remote);
+        const { code, message: raw, hint, retryAfter } = errorPayload(failure, remote);
+        // Deno's fetch names the address: leave its query (the cursor) out, as the SDK does.
+        const message = raw.replace(/(https?:\/\/[^\s"'()?]*)\?[^\s"'()]*/g, "$1");
         const reason = `Time ran out and the last check failed, so requests may have arrived without being seen; call wait_for_requests again or look with list_requests: ${message}`;
         // Without an error the agent would take it that nothing was sent.
         if (result.requests.length === 0) {

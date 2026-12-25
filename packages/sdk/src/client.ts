@@ -312,6 +312,8 @@ function mapStatusToError(
   /** The whole body, when `message` was cut short, to find its code in. */
   body?: string
 ): WebhooksCCError {
+  // The route alone: a wait's cursor in the query can be 4 KB.
+  path = path?.split("?")[0];
   const text = errorTextOf(body ?? message);
   // A bare code (`{ "error": "not_found" }`) is no sentence: say the status (see codeText).
   const plain = text === undefined ? message : BARE_CODE.test(text) ? codeText(status, text) : text;
