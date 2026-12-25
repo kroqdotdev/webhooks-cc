@@ -67,8 +67,14 @@ var shareNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
 // ShareOptions configure Share.
 type ShareOptions struct {
-	// Port is the local port to share, 1 to 65535.
+	// Port is the local port to share, 1 to 65535. Give this or Path.
 	Port int
+	// Path is a folder or an HTML file to share instead of a port, with no
+	// server to run (whk 1.23 or later), relative to the working directory.
+	// Anyone with the link can open every web file in the folder; hidden
+	// files and anything outside it never. A folder named like a port is
+	// "./3000"; "3000" is the port.
+	Path string
 	// Name is a name you reserved (Pro and Business): <name>.sharehooks.cc.
 	// Free shares get a random name.
 	Name string
@@ -172,7 +178,7 @@ type LiveShare struct {
 	Notice bool
 	// Password is true when visitors need a password.
 	Password bool
-	// Port is the local port it forwards to.
+	// Port is the local port it forwards to; 0 when it shares a Path.
 	Port int
 
 	events chan ShareEvent
@@ -279,7 +285,13 @@ func (s *LiveShare) escalate() {
 //
 // Use client.Shares.Start to share as a client's account.
 func Share(ctx context.Context, opts ShareOptions) (*LiveShare, error) {
-	if opts.Port < 1 || opts.Port > 65535 {
+	target := opts.Path
+	if target == "" {
+		target = fmt.Sprint(opts.Port)
+	} else if opts.Port != 0 {
+		return nil, &ShareError{Message: "give either a port or a path to share"}
+	}
+	if opts.Path == "" && (opts.Port < 1 || opts.Port > 65535) {
 		return nil, &ShareError{Message: fmt.Sprintf("%d is not a port (1 to 65535)", opts.Port)}
 	}
 	if opts.Name != "" && !shareNamePattern.MatchString(opts.Name) {
@@ -294,7 +306,7 @@ func Share(ctx context.Context, opts ShareOptions) (*LiveShare, error) {
 	if bin == "" {
 		bin = "whk"
 	}
-	args := []string{"share", fmt.Sprint(opts.Port), "--json", "--until-stdin-closes"}
+	args := []string{"share", target, "--json", "--until-stdin-closes"}
 	if opts.Name != "" {
 		args = append(args, "--name", opts.Name)
 	}

@@ -265,9 +265,9 @@ pub enum Command {
         concurrency: u16,
     },
 
-    /// Share a local port at a link anyone can open (https://<name>.sharehooks.cc)
+    /// Share a local port, a folder or a file at a link anyone can open (https://<name>.sharehooks.cc)
     Share {
-        /// Local port to share (e.g. "3000" or "localhost:3000")
+        /// A local port ("3000", "localhost:3000"), or a folder or file for whk to serve ("./mockups"; ./3000 for a folder named like a port)
         target: String,
 
         /// Share under this name: one you keep, or a free one, which is reserved for you now (it counts against your plan's names). Your newer share under a name replaces the older one. A random name otherwise

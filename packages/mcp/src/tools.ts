@@ -2045,7 +2045,7 @@ function shareSummary(live: LiveShare): Record<string, unknown> {
   return {
     url: live.url,
     name: live.name,
-    port: live.port,
+    port: live.port || undefined,
     expiresAt: live.expiresAt,
     notice: live.notice,
     password: live.password,
@@ -4091,16 +4091,28 @@ export function registerTools(
     })
   );
 
-  // Shares this server started, by port, so asking again returns the same
+  // Shares this server started, by port or path, so asking again returns the same
   // link. They run until stop_share, the plan's limit, or this server's end
   // (whk stops when its stdin closes).
-  const started = new Map<number, LiveShare>();
+  const started = new Map<number | string, LiveShare>();
 
   server.tool(
     "share_port",
-    "Share a port on this computer at a public link (https://<name>.sharehooks.cc) by running the webhooks.cc CLI (whk share), so a person can open the site you are building. Returns the link. It keeps running until stop_share, the plan's session limit, or the end of this MCP server. Asking again for the same port without a name or password returns the running link; with a name or password, the running share on that port stops and a new one starts. Free accounts get a random name ending in -free, a 2-hour limit and a notice page before the site; Pro and Business can use a reserved name and a password. Needs whk installed on this computer. For a webhook provider that must get your local app's real answer, use `whk tunnel <port> --live` instead.",
+    "Share a port, a folder or an HTML file on this computer at a public link (https://<name>.sharehooks.cc) by running the webhooks.cc CLI (whk share), so a person can open the site or mockups you are building. A folder or file needs no server: edits show on reload, so send the link once and keep writing; a folder without an index.html lists its pages, and a single file is shared without the files beside it. Anyone with the link can open every web file in the folder, listed or not (never hidden files or anything outside it), so share one that holds only what the person should see. Returns the link. It keeps running until stop_share, the plan's session limit, or the end of this MCP server. Asking again for the same port or path without a name or password returns the running link; with a name or password, the running share of it stops and a new one starts. Free accounts get a random name ending in -free, a 2-hour limit and a notice page before the site; Pro and Business can use a reserved name and a password. Needs whk installed on this computer. For a webhook provider that must get your local app's real answer, use `whk tunnel <port> --live` instead.",
     {
-      port: z.number().int().min(1).max(65535).describe("The local port the site runs on"),
+      port: z
+        .number()
+        .int()
+        .min(1)
+        .max(65535)
+        .optional()
+        .describe("The local port the site runs on. Give this or path"),
+      path: z
+        .string()
+        .optional()
+        .describe(
+          "Full path of a folder or HTML file to share instead, with no server to run (whk 1.23 or later)"
+        ),
       name: z
         .string()
         .optional()
@@ -4112,21 +4124,23 @@ export function registerTools(
         .optional()
         .describe("What visitors must type (Pro and Business), 8 to 200 characters"),
     },
-    withErrorHandling(async ({ port, name, password }) => {
-      const running = started.get(port);
+    withErrorHandling(async ({ port, path, name, password }) => {
+      const target = path || port || 0;
+      const running = started.get(target);
       if (running && !name && !password) {
         return jsonContent({ ...shareSummary(running), alreadyRunning: true });
       }
-      // New options for a port already shared: the running share stops first,
+      // New options for something already shared: the running share stops first,
       // so no whk run is left behind that this server no longer tracks.
       if (running) {
-        started.delete(port);
+        started.delete(target);
         await running.stop();
       }
       let live: LiveShare;
       try {
         live = await client.shares.start({
           port,
+          path,
           ...(name ? { name } : {}),
           ...(password ? { password } : {}),
           ...(process.env.WHK_PATH ? { whkPath: process.env.WHK_PATH } : {}),
@@ -4139,9 +4153,9 @@ export function registerTools(
           `${message} With these tools: list_shares shows what runs and the plan's limits, stop_share frees a slot, list_names shows the names you can use.`
         );
       }
-      started.set(port, live);
+      started.set(target, live);
       void live.closed.then(() => {
-        if (started.get(port) === live) started.delete(port);
+        if (started.get(target) === live) started.delete(target);
       });
       const summary: Record<string, unknown> = shareSummary(live);
       // The plan's limits and this month's data, so the agent knows what is

@@ -182,10 +182,11 @@ Your local server can use these headers to skip its own verification during deve
 
 ## share
 
-Share a local port at a public link, `https://<name>.sharehooks.cc`, until you press Ctrl-C (or the process gets `SIGTERM`). The target is a port on this machine: `3000`, `localhost:3000`, `127.0.0.1:3000` or `http://localhost:3000`; paths and local HTTPS servers are refused. See [Share localhost](/docs/share); the [framework guides](/share#frameworks) list each dev server's default port and the settings that matter behind a public link.
+Share a local port at a public link, `https://<name>.sharehooks.cc`, until you press Ctrl-C (or the process gets `SIGTERM`). The target is a port on this machine: `3000`, `localhost:3000`, `127.0.0.1:3000` or `http://localhost:3000`; paths and local HTTPS servers are refused. With whk 1.23 or later the target can be a folder or a file instead (`./mockups`), which whk serves itself; anyone with the link can open every web file in the folder (see [Folders and files](/docs/share#folders-and-files)). See [Share localhost](/docs/share); the [framework guides](/share#frameworks) list each dev server's default port and the settings that matter behind a public link.
 
 ```bash
 whk share <port>
+whk share <folder or file>
 ```
 
 | Flag         | Description                                                                                  |

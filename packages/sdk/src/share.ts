@@ -54,8 +54,16 @@ export type ShareEvent =
   | { event: "error"; message: string };
 
 export interface ShareOptions {
-  /** The local port to share, 1 to 65535. */
-  port: number;
+  /** The local port to share, 1 to 65535. Give this or `path`. */
+  port?: number;
+  /**
+   * A folder or an HTML file to share instead of a port, with no server to run
+   * (whk 1.23 or later), relative to this process's working directory. Anyone
+   * with the link can open every web file in the folder; hidden files and
+   * anything outside it never. A folder named like a port is `./3000`; `3000`
+   * is the port.
+   */
+  path?: string;
   /** A name you reserved (Pro and Business): `<name>.sharehooks.cc`. Free shares get a random name. */
   name?: string;
   /** What visitors must type to open it (Pro and Business), 8 to 200 characters. Sent through the environment, never the command line. */
@@ -102,7 +110,7 @@ export interface LiveShare {
   notice: boolean;
   /** Whether visitors need a password. */
   password: boolean;
-  /** The port on this computer it forwards to. */
+  /** The port on this computer it forwards to; 0 when it shares a `path`. */
   port: number;
   /** Stops the share and waits for the CLI to exit. */
   stop(): Promise<void>;
@@ -175,8 +183,11 @@ function cliProblem(bin: string, stderr: string, proc: NodeProcess): string | nu
 
 /** Validates the options that never reach the CLI as they are. */
 function checkOptions(options: ShareOptions): void {
-  const { port, password } = options;
-  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+  const { port, path, password } = options;
+  if ((port === undefined) === !path) {
+    throw new WebhooksCCError(0, "Give either a port or a path to share.");
+  }
+  if (port !== undefined && (!Number.isInteger(port) || port < 1 || port > 65535)) {
     throw new WebhooksCCError(0, `${String(port)} is not a port (1 to 65535).`);
   }
   if (options.name !== undefined && !/^[a-z0-9][a-z0-9-]{0,62}$/.test(options.name)) {
@@ -209,9 +220,9 @@ export async function share(options: ShareOptions): Promise<LiveShare> {
   checkOptions(options);
   const { proc, childProcess, readline } = nodeModules();
   const bin = options.whkPath ?? "whk";
-  const port = options.port;
+  const port = options.port ?? 0;
 
-  const args = ["share", String(port), "--json", "--until-stdin-closes"];
+  const args = ["share", options.path || String(port), "--json", "--until-stdin-closes"];
   if (options.name) args.push("--name", options.name);
   const env: Record<string, string | undefined> = { ...proc.env };
   delete env.WHK_SHARE_PASSWORD;

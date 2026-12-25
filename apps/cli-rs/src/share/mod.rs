@@ -12,6 +12,7 @@
 //! closing the session ends it.
 
 pub mod events;
+pub mod files;
 pub mod qr;
 
 use std::time::{Duration, Instant};
@@ -93,14 +94,20 @@ pub struct Session {
     pub tunnel_url: String,
     pub api: ApiClient,
     pub kind: Kind,
-    /// Which address streams go to: `localhost` tries IPv4, then IPv6.
-    pub host: LocalHost,
-    pub port: u16,
+    /// What answers the streams.
+    pub to: Destination,
     pub rewrite: Option<Rewrite>,
     /// What the CLI runs on, for the dashboard: "laptop, Linux".
     pub client: String,
     /// `--live`: see [`OnRelayed`].
     pub on_relayed: Option<OnRelayed>,
+}
+
+/// What answers the edge's streams: a local server, or whk from a folder or file.
+#[derive(Debug, Clone)]
+pub enum Destination {
+    Local(LocalTarget),
+    Files(std::sync::Arc<files::Files>),
 }
 
 /// What happened, for whoever shows it.
@@ -407,7 +414,12 @@ async fn once(
     let headers = request.headers_mut();
     let value = |v: &str| HeaderValue::from_str(v).unwrap_or(HeaderValue::from_static(""));
     headers.insert("authorization", value(&format!("Bearer {bearer}")));
-    headers.insert(HEADER_PORT, value(&session.port.to_string()));
+    // The edge only names the port in its own pages.
+    let port = match &session.to {
+        Destination::Local(target) => target.port,
+        Destination::Files(_) => 0,
+    };
+    headers.insert(HEADER_PORT, value(&port.to_string()));
     headers.insert(HEADER_CLIENT, value(&session.client));
     headers.insert(HEADER_VERSION, value(&PROTOCOL_VERSION.to_string()));
     headers.insert(HEADER_INSTANCE, value(instance));
@@ -474,10 +486,14 @@ async fn once(
     loop {
         tokio::select! {
             stream = inbound.recv() => match stream {
-                Some(stream) => {
-                    let target = LocalTarget { host: session.host, port: session.port };
-                    tokio::spawn(pipe(stream, target, rewrite.clone(), relayed.clone()));
-                }
+                Some(stream) => match &session.to {
+                    Destination::Local(target) => {
+                        tokio::spawn(pipe(stream, *target, rewrite.clone(), relayed.clone()));
+                    }
+                    Destination::Files(files) => {
+                        tokio::spawn(files::serve(stream, files.clone()));
+                    }
+                },
                 None => return Ok(Ended::Dropped),
             },
             message = text.incoming.recv() => {
@@ -879,6 +895,20 @@ pub fn parse_share_target(target: &str) -> Result<LocalTarget> {
         )));
     }
     Ok(local)
+}
+
+/// What a `whk share` target names: a port, else a folder or file that
+/// exists. `./3000` is a folder named like a port.
+pub fn parse_destination(target: &str) -> Result<Destination> {
+    match parse_share_target(target) {
+        Ok(local) => Ok(Destination::Local(local)),
+        Err(_) if std::path::Path::new(target).exists() => {
+            Ok(Destination::Files(files::Files::open(target)?.into()))
+        }
+        Err(problem) => Err(usage(format!(
+            "{problem} There is no file or folder at {target} either."
+        ))),
+    }
 }
 
 #[cfg(test)]

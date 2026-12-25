@@ -172,6 +172,11 @@ const FAQ_ITEMS: FAQItem[] = [
     answer: `On Pro, Business and team plans. Reserve a name with whk names reserve acme and share with whk share 3000 --name acme; the link is acme.sharehooks.cc every time. Pro keeps ${ENTITLEMENTS.pro.reservedNames} names and Business ${ENTITLEMENTS.business.reservedNames}. Free shares get a new random name each session.`,
   },
   {
+    question: "Can I share HTML files without running a server?",
+    answer:
+      "Yes, with whk 1.23 or later. whk share ./mockups shares a folder and whk share ./mockup.html one file; whk serves the files itself, and an edit shows on reload. Hidden files such as .env and anything outside the folder are never served, but every other web file in it can be opened by anyone with the link, so share a folder that holds only what people should see.",
+  },
+  {
     question: "Is whk share an ngrok alternative?",
     answer:
       "For showing a local web app to someone, yes: one command, an HTTPS link, WebSockets and hot reload, with reserved names and passwords on paid plans. It is not a general tunnel: it carries web pages over HTTP, with no TCP tunnels, no domains of your own, and no downloads or video. The ngrok comparison lists both side by side.",
@@ -256,7 +261,15 @@ export default function SharePage() {
           <p className="text-sm text-muted-foreground mt-6">
             The target is a port on this machine: <code className="font-mono">3000</code>,{" "}
             <code className="font-mono">localhost:3000</code> or{" "}
-            <code className="font-mono">127.0.0.1:3000</code>. Other ways to install are on the{" "}
+            <code className="font-mono">127.0.0.1:3000</code>. To show HTML files with no server,
+            share the folder instead: <code className="font-mono">whk share ./mockups</code> (see{" "}
+            <Link
+              href="/docs/share#folders-and-files"
+              className="text-primary font-bold hover:underline"
+            >
+              folders and files
+            </Link>
+            ). Other ways to install are on the{" "}
             <Link href="/installation" className="text-primary font-bold hover:underline">
               installation page
             </Link>

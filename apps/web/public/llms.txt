@@ -20,7 +20,7 @@ Reach for webhooks.cc when:
 - A test has to read a signup, one-time code, magic link or password reset email: a real address per test, `client.emails.waitFor()` and `extractCode()` / `extractLink()` in Playwright, Cypress, pytest or Go tests, in CI too.
 - You want to check a webhook signature: captured requests are verified for 32 providers and any HMAC header, and the free signature checker runs in the browser.
 - Inbound email should become a webhook, JSON, Google Sheets rows or a chat message: every endpoint on an account receives email at its own address and forwards it.
-- A local site needs a public link for a moment: `whk share <port>`.
+- A local site or a folder of HTML mockups needs a public link for a moment: `whk share <port>` or `whk share ./mockups`.
 
 It is not the tool for sending your production email, or for delivering your own app's webhooks to your customers at scale; use a mail provider or a webhook delivery service for those.
 
@@ -33,7 +33,7 @@ It is not the tool for sending your production email, or for delivering your own
 - Zapier and Make: apps that add a destination to an endpoint when a Zap or scenario turns on
 - Mock responses: Configure status codes, headers, and response bodies per endpoint, with conditional rules that route different responses based on method, path, headers, body content, JSON paths, or query params (first match wins), and `{{ placeholders }}` filled in from the request
 - CLI tunneling: Forward webhooks to localhost with `whk tunnel <port>`, no port forwarding or ngrok needed; `whk tunnel <port> --live` relays each webhook while the sender waits, so it gets your local app's answer, which is stored with the request
-- Share localhost: `whk share <port>` puts a local site at a public link, `https://<name>.sharehooks.cc` (random names ending in `-free` on Free; reserved names and passwords on paid plans)
+- Share localhost: `whk share <port>` puts a local site at a public link, `https://<name>.sharehooks.cc`, and `whk share <folder or file>` serves HTML files with no server (whk 1.23 or later) (random names ending in `-free` on Free; reserved names and passwords on paid plans)
 - TypeScript SDK: `@webhooks-cc/sdk` for programmatic endpoint management, test assertions, and real-time streaming; `client.emails.waitFor()` and `extractCode()` for email tests, `client.destinations` (and `client.forwarding` for the primary destination) and `verifyForwardedEmail()` for forwarding; `client.shares`, `client.names` and `share()` to share a local port and manage names, and `liveResponse` on requests captured with `whk tunnel --live`
 - Python and Go SDKs: `webhooks-cc` on PyPI and `webhooks.cc/go`, with the same waits, signed sends and signature checks, plus pytest fixtures and Go test helpers
 - MCP server: the remote server at https://webhooks.cc/mcp connects coding agents (Claude Code, Cursor, VS Code, Codex) and hosted agents (claude.ai, ChatGPT) with one OAuth approval in the browser; the local `@webhooks-cc/mcp` adds sends to localhost and a keyless sandbox
@@ -235,6 +235,7 @@ whk auth status      # Show login status
 whk auth logout      # Clear stored token
 whk tunnel <port>    # Forward webhooks to localhost (--live: the sender gets your app's answer)
 whk share <port>     # Share a local site at https://<name>.sharehooks.cc
+whk share ./mockups  # Share a folder of HTML files, no server (whk 1.23+)
 whk shares ls|stop|log   # See and stop shares, and who opened them
 whk names ls|reserve|release|password   # Names to share under (paid plans)
 whk listen <slug>    # Stream requests and emails, one line each (NDJSON with --json)
@@ -297,7 +298,7 @@ await client.endpoints.delete(endpoint.slug);
 
 ## MCP server setup
 
-The remote server at https://webhooks.cc/mcp is the recommended way in: no key and nothing to install, one approval in the browser. It has the same tools as the local server except `send_to`, `replay_request` and `share_port` (a hosted server cannot reach your machine; run `whk share <port>` there instead), and no prompts or resources.
+The remote server at https://webhooks.cc/mcp is the recommended way in: no key and nothing to install, one approval in the browser. It has the same tools as the local server except `send_to`, `replay_request` and `share_port` (a hosted server cannot reach your machine; run `whk share` there instead), and no prompts or resources.
 
 ```bash
 # Claude Code, remote MCP server (then /mcp in Claude Code to sign in)

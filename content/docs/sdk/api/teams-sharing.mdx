@@ -84,7 +84,7 @@ invites.decline(inviteId: string): Promise<void>
 
 ## Sharing localhost
 
-Public links to ports on this computer ([`whk share`](/docs/share)) and live tunnels ([`whk tunnel --live`](/docs/live-tunnel)). Previews are served at `<name>.sharehooks.cc`; Free previews get a random name ending in `-free` and last 2 hours. Everything the dashboard's Shares page does is here, so an agent never needs it.
+Public links to ports, folders and files on this computer ([`whk share`](/docs/share)) and live tunnels ([`whk tunnel --live`](/docs/live-tunnel)). Previews are served at `<name>.sharehooks.cc`; Free previews get a random name ending in `-free` and last 2 hours. Everything the dashboard's Shares page does is here, so an agent never needs it.
 
 <ApiMethod method="GET" path="/shares" title="client.shares.list">
 
@@ -122,13 +122,15 @@ requests(id: string): Promise<TunnelVisits>
 
 <ApiMethod method="RUN" path="whk share" title="client.shares.start">
 
-Share a local port at a public link as this client's account, by running the `whk` CLI (Node.js only, `whk` on the `PATH`). Resolves once the link is live. A client with an API key passes it to `whk`; a client from `WebhooksCC.connected()` makes `whk` use the same agent credential file, so the share belongs to the account the client sees. Any other client throws.
+Share a local port, or a folder or HTML file (`path`, SDK 1.35.0 and whk 1.23 or later; see [Folders and files](/docs/share#folders-and-files)), at a public link as this client's account, by running the `whk` CLI (Node.js only, `whk` on the `PATH`). Resolves once the link is live. A client with an API key passes it to `whk`; a client from `WebhooksCC.connected()` makes `whk` use the same agent credential file, so the share belongs to the account the client sees. Any other client throws.
 
 ```ts
-start(options: { port: number; name?: string; password?: string; whkPath?: string;
+start(options: { port?: number; path?: string; name?: string; password?: string; whkPath?: string;
   tunnelUrl?: string; onRequest?; onNotice?; onEvent?; timeout?: number }): Promise<LiveShare>
 
 const preview = await client.shares.start({ port: 3000 });
+// or a folder of HTML files, no server (SDK 1.35.0 and whk 1.23 or later); port is then 0
+// const preview = await client.shares.start({ path: "./mockups" });
 console.log(preview.url); // https://sample-preview-1234-free.sharehooks.cc
 await preview.stop();
 ```

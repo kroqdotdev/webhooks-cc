@@ -224,7 +224,7 @@ for request in client.requests.subscribe(endpoint.slug, timeout="10m", reconnect
 
 ## Share a local site
 
-`client.shares.start()` puts a port on this computer at a public link on sharehooks.cc by running the `whk` CLI ([install it](https://webhooks.cc/docs/cli)), as the client's own account (its API key, or the connected agent's credential file). It returns once the link works; leaving the `with` block stops the share.
+`client.shares.start()` puts a port (or, with `path=`, a folder or HTML file; Python SDK 0.13.0 and whk 1.23 or later) on this computer at a public link on sharehooks.cc by running the `whk` CLI ([install it](https://webhooks.cc/docs/cli)), as the client's own account (its API key, or the connected agent's credential file). It returns once the link works; leaving the `with` block stops the share.
 
 ```python
 with client.shares.start(3000) as live:

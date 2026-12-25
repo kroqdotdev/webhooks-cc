@@ -51,6 +51,11 @@ Opens the local site at `https://<name>.sharehooks.cc` for a client, a
 teammate or a phone. `share_port` (local MCP server only) runs it for you
 and keeps it until `stop_share` or the end of the session.
 
+For HTML mockups you write, share the folder (`whk share ./mockups`, or
+`share_port` with its full `path`, MCP server 2.7.0; whk 1.23 or later): send the person one
+link and keep writing, since edits show on reload. Anyone with the link can
+open every web file in the folder, so keep only the mockups in it.
+
 - Free: one share at a time, a random name ending in `-free`, 2 hours, 1 GB
   a month, and a notice page before the site. Say so when you hand over the
   link.
