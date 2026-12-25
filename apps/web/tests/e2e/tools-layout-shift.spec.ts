@@ -10,6 +10,8 @@ import { test, expect, type Locator, type Page } from "@playwright/test";
 const CORS = { "access-control-allow-origin": "*" };
 /** Longer than the 500 ms after a press in which a shift is not counted. */
 const ANSWER_AFTER_MS = 800;
+/** Far under Core Web Vitals' 0.1, so one line pushing the panel down on this small screen fails. */
+const MAX_SHIFT = 0.03;
 
 const SENDER_ANSWER = {
   sent: true,
@@ -207,12 +209,12 @@ test.describe("a tool's page stays still when the answer arrives", () => {
         });
         await button.tap();
         // The room is made at once, before there is anything to show.
-        await expect(panel).toBeVisible();
         await expect(panel.getByRole("status")).toHaveCount(0);
+        await expect(panel).toBeVisible();
         await expect(panel.getByRole("status")).toBeVisible();
         await page.waitForTimeout(200);
         const shift = await page.evaluate(() => (window as unknown as ShiftWindow).__shift);
-        expect.soft(shift, `send ${index + 1}`).toBeLessThan(0.1);
+        expect.soft(shift, `send ${index + 1}`).toBeLessThan(MAX_SHIFT);
       }
     });
   }

@@ -136,13 +136,13 @@ export function Verdict({ explanation }: { explanation: AnswerExplanation }) {
   );
 }
 
-/** The least height held for an answer, in pixels: less than most fill, on a phone or a desktop. */
+/** The least height held for an answer, in pixels, for a panel that opens low on the screen. */
 const RESERVED_HEIGHT = 480;
 
 /**
  * Where a tool shows its result. It opens the moment a request is sent and
- * holds its place until the answer comes: the height it had, or
- * RESERVED_HEIGHT if that is more. An answer that opened or refilled the panel
+ * holds its place until the answer comes: down to the bottom of the screen,
+ * or the height it had or RESERVED_HEIGHT if that is more. An answer that opened or refilled the panel
  * by itself, a second after the press, moved everything below it under the
  * person's finger (on phones a layout shift above 0.5 for every send). An
  * answer shorter than the room held for it, such as a refusal after a full
@@ -173,7 +173,7 @@ export function ResultArea({
     if (!element) return;
     const inView = window.innerHeight - element.getBoundingClientRect().top;
     const held = waiting
-      ? Math.max(height.current, RESERVED_HEIGHT)
+      ? Math.max(height.current, RESERVED_HEIGHT, inView)
       : Math.max(0, Math.min(height.current, inView));
     element.style.minHeight = `${held}px`;
     height.current = element.offsetHeight;
