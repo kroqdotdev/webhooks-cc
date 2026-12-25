@@ -58,8 +58,6 @@ interface RequestDetailProps {
   onTabChange?: (tab: Tab) => void;
   /** Changes whenever the owner sets the tab itself (not through onTabChange). */
   tabWrites?: number;
-  /** Ref forwarded to the cURL copy button (for keyboard shortcuts). */
-  curlBtnRef?: React.RefObject<HTMLButtonElement | null>;
   /** Persisted note for this request. */
   note?: string | null;
   /** Callback when note changes. */
@@ -159,7 +157,6 @@ export function RequestDetail({
   activeTab,
   tabWrites = 0,
   onTabChange,
-  curlBtnRef,
   note,
   onNoteChange,
   onOpenSettings,
@@ -265,7 +262,7 @@ export function RequestDetail({
             <Button
               variant="surface"
               className="py-1.5! px-3! text-xs flex items-center gap-1.5"
-              ref={curlBtnRef}
+              data-shortcut="curl"
               onClick={() => handleCopy(generateCurlCommand(request), "curl")}
             >
               {copied === "curl" ? (

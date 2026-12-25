@@ -121,3 +121,21 @@ test("the layout mounted is the one CSS shows, whatever the default font size", 
     }
   }
 });
+
+test("the shortcuts reach the open request in a window that was narrow from the start", async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.setViewportSize({ width: 600, height: 844 });
+  const slug = await capture("/keys", "application/json", '{"ok":true}');
+  await signInTestUser(page, testUser, `/dashboard?endpoint=${slug}`);
+  const row = page.getByRole("option").filter({ hasText: "/keys" }).filter({ visible: true });
+  await row.click({ timeout: 15000 });
+  await expect(page.getByRole("button", { name: "Back to list" })).toBeVisible();
+
+  await page.keyboard.press("c");
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain("/keys");
+  await page.keyboard.press("r");
+  await expect(page.getByRole("dialog")).toBeVisible();
+});

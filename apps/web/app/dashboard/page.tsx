@@ -142,6 +142,14 @@ function keepTitleFirst(own: HTMLTitleElement | null) {
   return () => observer.disconnect();
 }
 
+/** Clicks an open request's button. Both layouts can be mounted: the one on screen counts. */
+function pressShortcut(name: "curl" | "replay") {
+  const buttons = document.querySelectorAll<HTMLButtonElement>(`[data-shortcut="${name}"]`);
+  Array.from(buttons)
+    .find((button) => button.getClientRects().length > 0)
+    ?.click();
+}
+
 /** The widest the list pane may be at the current window width. */
 function paneMaxWidth(): number {
   return Math.round(window.innerWidth * PANE_MAX_SHARE);
@@ -1474,8 +1482,7 @@ export default function DashboardPage() {
             // no request: one write when following starts, none per arrival.
             // A phone with a request open keeps naming it, so that Back still
             // has something to take away and returns to the list.
-            const phoneDetail =
-              mobileDetailRef.current && window.matchMedia("(max-width: 767px)").matches;
+            const phoneDetail = mobileDetailRef.current && !window.matchMedia(TWO_PANES).matches;
             const next = phoneDetail ? followed : null;
             if (writtenRequestRef.current !== null && writtenRequestRef.current !== next) {
               writeRequestSoon(next);
@@ -1552,7 +1559,7 @@ export default function DashboardPage() {
       setSelectedId(id);
       // On a phone the detail replaces the list: opening it is a history
       // entry, so Back returns to the list rather than leaving the dashboard.
-      const push = window.matchMedia("(max-width: 767px)").matches && !mobileDetailRef.current;
+      const push = !window.matchMedia(TWO_PANES).matches && !mobileDetailRef.current;
       setMobileDetail(true);
       if (push) {
         writtenRequestRef.current = id;
@@ -1713,7 +1720,6 @@ export default function DashboardPage() {
   }, [methodFilter, kindFilter]);
 
   // Ref for cURL button (avoids DOM scraping in keyboard handler)
-  const curlBtnRef = useRef<HTMLButtonElement>(null);
   // Requests or Settings, from ?view=settings (a held way out stays
   // on Settings); links elsewhere open Settings at a section, kept in ?section=.
   const endpointTab: EndpointTab = held || settingsParam ? "settings" : "requests";
@@ -1999,13 +2005,13 @@ export default function DashboardPage() {
         case "c":
           if (displayRequestRef.current) {
             e.preventDefault();
-            curlBtnRef.current?.click();
+            pressShortcut("curl");
           }
           break;
         case "r":
           if (displayRequestRef.current) {
             e.preventDefault();
-            document.querySelector<HTMLButtonElement>('[data-shortcut="replay"]')?.click();
+            pressShortcut("replay");
           }
           break;
         case "n":
@@ -2342,7 +2348,6 @@ export default function DashboardPage() {
                       activeTab={activeTab}
                       tabWrites={tabWrites}
                       onTabChange={setActiveTab}
-                      curlBtnRef={curlBtnRef}
                       note={currentNote}
                       onNoteChange={handleNoteChange}
                       onOpenSettings={handleOpenSettings}
