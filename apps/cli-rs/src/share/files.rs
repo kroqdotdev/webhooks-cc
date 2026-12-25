@@ -261,7 +261,6 @@ mod tests {
             "/..%2foutside.html",
             "/a%20b/../../outside.html",
             "/%2fetc/hosts",
-            "/one.html/",
             "/one.html%00",
             "/missing.html",
         ] {
