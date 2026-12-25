@@ -401,10 +401,12 @@ impl OwnedLiveRequest {
 }
 
 /// Relays a capture in a task of its own and hands what to record to
-/// `on_record`, from that task. A sender that hangs up while the app is
-/// still answering (Slack gives up after 3 seconds) drops the handler, not
-/// the relay: the row still gets the app's answer and the status it gave,
-/// and an answer cut short by the hang-up is recorded as cut.
+/// `on_record`, from that task, so a relay that panics still leaves the
+/// caller to answer and record it. A sender that hangs up while the app is
+/// still answering (Slack gives up after 3 seconds) stops neither: the server
+/// keeps its handler (`serve.rs`), and the row still gets the app's answer
+/// and the status it gave. An answer cut short by the hang-up is recorded as
+/// cut.
 ///
 /// `None` when the edge has been gone for the endpoint past the grace
 /// ([`EdgeHealth`]): nothing is recorded, and the caller answers the capture

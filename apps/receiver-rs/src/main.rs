@@ -7,6 +7,7 @@ pub mod metrics;
 mod object_store;
 mod observability;
 mod posthog;
+mod serve;
 pub mod verification;
 
 use axum::Router;
@@ -203,10 +204,7 @@ async fn run() {
     tracing::info!(port = config.port, "webhook receiver starting");
 
     // Serve with graceful shutdown
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
-        .await
-        .expect("server error");
+    serve::serve(listener, app, shutdown_signal()).await;
 
     if let Some(handle) = mail_server
         && let Err(e) = handle.await

@@ -51,7 +51,8 @@ pub fn capture_result(status: &'static str) {
 }
 
 /// Record a capture that did not complete. `kind` is one of
-/// `transient`, `permanent`, `account_busy`, `parse`, `unknown_status`.
+/// `transient`, `permanent`, `account_busy`, `parse`, `unknown_status`, or
+/// `sender_gone` for one dropped with its sender (`serve.rs`).
 pub fn capture_failed(kind: &'static str) {
     add("capture_failed", kind);
 }

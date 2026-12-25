@@ -1129,8 +1129,8 @@ async fn handle_webhook_inner(
                             .billing_key
                             .clone()
                             .unwrap_or_else(|| CaptureLimiter::slug_key(&slug));
-                        // In a task of its own, so a sender that hangs up
-                        // does not stop the row getting the app's answer.
+                        // In a task of its own, so a panic in it is an
+                        // answer below, not a lost connection.
                         let pool = state.pool.clone();
                         let request_id = capture.request_id.clone();
                         // For a relay task that fails before it records.
