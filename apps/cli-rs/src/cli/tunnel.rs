@@ -1,8 +1,12 @@
 use anyhow::Result;
+use futures::FutureExt;
+use futures::StreamExt;
+use futures::future::BoxFuture;
+use futures::stream::FuturesUnordered;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 use crate::api::ApiClient;
 use crate::api::stream::join_stream;
@@ -40,6 +44,7 @@ pub async fn run(
     headers: Vec<String>,
     emails: Option<EmailOptions>,
     live: bool,
+    concurrency: usize,
     json: bool,
 ) -> Result<()> {
     let target_url = parse_target(target)?;
@@ -193,16 +198,65 @@ pub async fn run(
     // The error itself, so its exit status (usage, not_found, plan) survives.
     let mut live_refused: Option<anyhow::Error> = None;
 
+    // Captures on their way to the local app. By default one at a time, in
+    // the order they were captured, as handlers under test may rely on; with
+    // --concurrency up to that many, and then they may overtake each other.
+    // The loop never waits for one, so an app that hangs holds up nothing but
+    // the captures behind it.
+    let mut in_flight = FuturesUnordered::new();
+    let mut waiting: VecDeque<CapturedRequest> = VecDeque::new();
+    let (stop, stopped) = watch::channel(false);
+    // --live: the API asked which stream copies the relay did not deliver.
+    let mut checking: Option<BoxFuture<'_, Vec<CapturedRequest>>> = None;
+    // Nothing more is read from the stream: finish what is on its way, then end.
+    let mut ending: Option<Ending> = None;
+    // --live: why the relay stopped, said once the last delivery is shown.
+    let mut live_ended: Option<String> = None;
+
     // One for the whole run, so a signal that arrives while an arm is busy
-    // (forwarding a capture) is still seen.
+    // is still seen.
     let shutdown = crate::cli::share::shutdown_signal();
     tokio::pin!(shutdown);
 
     // Process events until Ctrl+C, endpoint deletion, or a terminal stream error
     loop {
+        // --live: the relay is over, so it carries none of the copies still
+        // held for it: they go to the app like any other it missed.
+        if ending.is_some() && live && live_task.is_none() && checking.is_none() {
+            let left = lock(&relay).take_left();
+            if !left.is_empty() {
+                checking = Some(undelivered(client, left, stopped.clone()).boxed());
+            }
+        }
+        while in_flight.len() < concurrency
+            && let Some(req) = waiting.pop_front()
+        {
+            in_flight.push(deliver(&tunnel, req, stopped.clone()));
+        }
+        if let Some(ending) = &ending
+            && in_flight.is_empty()
+            && checking.is_none()
+        {
+            if matches!(ending, Ending::EndpointDeleted) {
+                if json {
+                    crate::outln!("{}", serde_json::json!({ "event": "endpoint_deleted" }));
+                } else {
+                    crate::outln!("\n  {} Endpoint was deleted.", red("●"));
+                }
+            }
+            break;
+        }
+        // While every slot is taken the stream waits, in its own order.
+        let free = in_flight.len() < concurrency;
         tokio::select! {
-            event = rx.recv() => {
-                let Some(event) = event else { break };
+            Some((req, result)) = in_flight.next() => {
+                show_delivery(&req, &result, json, email_format);
+            }
+            event = rx.recv(), if free && ending.is_none() => {
+                let Some(event) = event else {
+                    ending = Some(Ending::Stopped);
+                    continue;
+                };
                 match event {
                     SseEvent::Request(req) => {
                         // --live: HTTP captures come through the edge while
@@ -248,16 +302,9 @@ pub async fn run(
                             }
                             continue;
                         }
-                        deliver(&tunnel, &req, json, email_format).await;
+                        waiting.push_back(req);
                     }
-                    SseEvent::EndpointDeleted => {
-                        if json {
-                            crate::outln!("{}", serde_json::json!({ "event": "endpoint_deleted" }));
-                        } else {
-                            crate::outln!("\n  {} Endpoint was deleted.", red("●"));
-                        }
-                        break;
-                    }
+                    SseEvent::EndpointDeleted => ending = Some(Ending::EndpointDeleted),
                     SseEvent::Reconnecting { attempt, delay_ms, reason } => {
                         reconnecting = true;
                         print_reconnecting(json, attempt, delay_ms, &reason);
@@ -279,7 +326,7 @@ pub async fn run(
                     show_live_update(update, json);
                 }
             }
-            _ = held_check.tick(), if live => {
+            _ = held_check.tick(), if live && checking.is_none() && ending.is_none() => {
                 let (due, dropped) = {
                     let mut relay = lock(&relay);
                     (relay.due(Instant::now()), relay.take_dropped())
@@ -287,13 +334,18 @@ pub async fn run(
                 if dropped > 0 {
                     show_live_update(Update::Notice(dropped_note(dropped)), json);
                 }
-                let due = if due.is_empty() { due } else { undelivered(client, due).await };
+                if !due.is_empty() {
+                    checking = Some(undelivered(client, due, stopped.clone()).boxed());
+                }
+            }
+            due = async { checking.as_mut().expect("guarded").await }, if checking.is_some() => {
+                checking = None;
+                // The relay may have brought one while the API was asked.
+                let due = lock(&relay).without_relayed(due);
                 if !due.is_empty() && !json {
                     crate::outln!("  {} {}", dim("●"), dim(&not_relayed(due.len())));
                 }
-                for req in due {
-                    deliver(&tunnel, &req, json, email_format).await;
-                }
+                waiting.extend(due);
             }
             ended = async { live_task.as_mut().expect("guarded").await }, if live_task.is_some() => {
                 live_task = None;
@@ -302,22 +354,72 @@ pub async fn run(
                     show_live_update(update, json);
                 }
                 match ended {
-                    Ok(Ok(reason)) => live_stopped(json, &reason),
+                    Ok(Ok(reason)) => live_ended = Some(reason),
                     Ok(Err(e)) => live_refused = Some(e),
-                    Err(e) => live_stopped(json, &format!("{e}")),
+                    Err(e) => live_ended = Some(e.to_string()),
                 }
-                break;
+                // The stream brings nothing new, but what it already brought
+                // is still read: an email waiting its turn, or word that the
+                // endpoint was deleted. Its end then ends the tunnel.
+                rx.close();
+                if !in_flight.is_empty()
+                    || checking.is_some()
+                    || !rx.is_empty()
+                    || lock(&relay).holds_any()
+                {
+                    show_live_update(Update::Notice(LIVE_DRAINING.to_string()), json);
+                }
             }
             _ = &mut shutdown => {
                 interrupted = true;
                 // Ctrl-C or SIGTERM ends a live relay as cleanly as the edge
                 // ending it: say so, the way `whk share` prints `stopped`.
                 if live_task.is_some() {
-                    live_stopped(json, STOPPED_HERE);
+                    live_ended = Some(STOPPED_HERE.to_string());
                 }
                 break;
             }
         }
+    }
+    // Interrupted: what the app has not answered yet ends here, and says so,
+    // as does what was about to be sent to it.
+    let _ = stop.send(true);
+    while let Some((req, result)) = in_flight.next().await {
+        show_delivery(&req, &result, json, email_format);
+    }
+    if let Some(checking) = checking {
+        waiting.extend(checking.await);
+    }
+    if live && live_task.is_none() {
+        // The relay is over and the stream closed, so what the stream had
+        // brought and nothing had read yet will not come again. An email that
+        // would only have been listed is not named.
+        while let Ok(event) = rx.try_recv() {
+            let SseEvent::Request(req) = event else {
+                continue;
+            };
+            if !req.is_email() {
+                waiting.extend(lock(&relay).admit(req.request, Instant::now()));
+            } else if email_format.is_some() {
+                waiting.push_back(req.request);
+            }
+        }
+        waiting.extend(lock(&relay).take_left());
+    }
+    let dropped = lock(&relay).take_dropped();
+    if dropped > 0 {
+        show_live_update(Update::Notice(dropped_note(dropped)), json);
+    }
+    for req in waiting {
+        show_delivery(
+            &req,
+            &cut_short(Duration::ZERO, NOT_SENT),
+            json,
+            email_format,
+        );
+    }
+    if let Some(reason) = live_ended {
+        live_stopped(json, &reason);
     }
     if let Some(task) = live_task {
         task.abort();
@@ -328,13 +430,32 @@ pub async fn run(
     // A refused live session ends the run: the stream is stopped as on an
     // interrupt, so whk does not wait for its next capture (keepalives hold
     // it open for up to 30 minutes) before saying why.
-    let stream_result = join_stream(stream_handle, interrupted || live_refused.is_some()).await;
+    let abort_stream = stream_handle.abort_handle();
+    let joined = join_stream(stream_handle, interrupted || live_refused.is_some());
+    let stream_result = tokio::select! {
+        result = joined => result,
+        // The stream may be connecting again, which can take 30 s.
+        _ = &mut shutdown, if !interrupted => {
+            interrupted = true;
+            abort_stream.abort();
+            Ok(())
+        }
+    };
 
     // Cleanup: only endpoints we created, and only when asked to (--ephemeral).
     if created {
         if ephemeral {
-            if let Err(e) = client.delete_endpoint(&slug).await {
-                crate::errln!("  {} Could not delete endpoint {slug}: {e:#}", dim("●"));
+            let deleted = tokio::time::timeout(DELETE_TIMEOUT, client.delete_endpoint(&slug)).await;
+            let error = match deleted {
+                Ok(Ok(())) => None,
+                Ok(Err(e)) => Some(format!("{e:#}")),
+                Err(_) => Some(format!(
+                    "webhooks.cc did not answer within {} s, so it may still exist; run `whk delete {slug} --yes` to try again",
+                    DELETE_TIMEOUT.as_secs()
+                )),
+            };
+            if let Some(error) = error {
+                crate::errln!("  {} Could not delete endpoint {slug}: {error}", dim("●"));
             }
         } else if json {
             crate::outln!(
@@ -371,17 +492,56 @@ pub fn live_target(target: &str) -> Result<(share::LocalTarget, String)> {
     Ok((local, path.trim_end_matches('/').to_string()))
 }
 
-/// Forwards a capture from the stream to the local app and prints how it
-/// went.
+/// Why the tunnel is about to end by itself.
+enum Ending {
+    EndpointDeleted,
+    /// The stream ended, by itself or because the live relay did.
+    Stopped,
+}
+
+/// What a delivery cut short by Ctrl+C says instead of the app's answer.
+const NO_ANSWER_YET: &str = "tunnel stopped before the app answered";
+
+/// The same for one that was still waiting to be sent.
+const NOT_SENT: &str = "tunnel stopped before this was sent to the app";
+
+/// How long an ending tunnel waits for its `--ephemeral` endpoint's delete:
+/// the person pressed Ctrl+C and is waiting for their prompt.
+const DELETE_TIMEOUT: Duration = Duration::from_secs(5);
+
+fn cut_short(duration: Duration, why: &str) -> ForwardResult {
+    ForwardResult {
+        success: false,
+        status_code: None,
+        duration,
+        error: Some(why.to_string()),
+    }
+}
+
+/// Forwards a capture from the stream to the local app, until it answers or
+/// `stopped` turns true.
 async fn deliver(
     tunnel: &Tunnel,
+    req: CapturedRequest,
+    mut stopped: watch::Receiver<bool>,
+) -> (CapturedRequest, ForwardResult) {
+    let start = Instant::now();
+    let result = tokio::select! {
+        result = tunnel.forward(&req) => result,
+        _ = stopped.wait_for(|stopped| *stopped) => cut_short(start.elapsed(), NO_ANSWER_YET),
+    };
+    (req, result)
+}
+
+/// Prints how a delivery went.
+fn show_delivery(
     req: &CapturedRequest,
+    result: &ForwardResult,
     json: bool,
     email_format: Option<EmailFormat>,
 ) {
-    let result = tunnel.forward(req).await;
     if json {
-        crate::outln!("{}", forwarded_event(req, &result, email_format));
+        crate::outln!("{}", forwarded_event(req, result, email_format));
     } else {
         let status = if result.success {
             green(&result.to_string())
@@ -422,6 +582,10 @@ fn not_relayed(count: usize) -> String {
 /// What `whk tunnel --live` says when the relay is down and captures come
 /// from the stream instead.
 const LIVE_FALLBACK: &str = "The live relay is not connected: forwarding captures from the stream like a plain tunnel until it is back (senders get 503 for 2 minutes, then the endpoint's mock).";
+
+/// What `whk tunnel --live` says when the relay ended with deliveries still
+/// to make; why it ended comes after them, as the last line.
+const LIVE_DRAINING: &str = "The live relay has ended: delivering the captures that already arrived, then stopping. Press Ctrl+C to stop now.";
 
 /// How long the edge's line for a relayed capture is remembered, for its
 /// copy on the stream to find. Long, since the stream can be down for a
@@ -666,6 +830,26 @@ impl LiveRelay {
         due
     }
 
+    /// Whether copies still wait for the edge to name them.
+    fn holds_any(&self) -> bool {
+        !self.held.is_empty() || !self.released.is_empty()
+    }
+
+    /// Every copy still waiting, oldest first, once the relay is over and
+    /// will name no more.
+    fn take_left(&mut self) -> Vec<CapturedRequest> {
+        let mut left = std::mem::take(&mut self.released);
+        left.extend(self.held.drain(..).map(|held| held.request));
+        self.held_bytes = 0;
+        left
+    }
+
+    /// Of these copies, those the relay has not carried meanwhile.
+    fn without_relayed(&mut self, mut copies: Vec<CapturedRequest>) -> Vec<CapturedRequest> {
+        copies.retain(|copy| !self.relayed_set.remove(&copy.id));
+        copies
+    }
+
     /// True the first time a capture is forwarded from the stream since the
     /// relay went down, to say so once.
     fn announce(&mut self) -> bool {
@@ -684,15 +868,25 @@ fn relay_dealt_with(live: Option<&LiveResponse>) -> bool {
 /// Of the due stream copies, the ones to forward, in order: each read again
 /// from the API, and skipped when its record shows the relay dealt with it
 /// (an edge line lost under load). A read that fails or takes too long
-/// forwards it: at least once beats never.
-async fn undelivered(client: &ApiClient, due: Vec<CapturedRequest>) -> Vec<CapturedRequest> {
-    use futures::StreamExt;
+/// forwards it: at least once beats never. Once `stopped` turns true it asks
+/// no further and gives back what it has not checked.
+async fn undelivered(
+    client: &ApiClient,
+    due: Vec<CapturedRequest>,
+    stopped: watch::Receiver<bool>,
+) -> Vec<CapturedRequest> {
     futures::stream::iter(due)
-        .map(|request| async move {
-            let read = tokio::time::timeout(CHECK_TIMEOUT, client.get_request(&request.id)).await;
-            match read {
-                Ok(Ok(fresh)) if relay_dealt_with(fresh.live_response.as_deref()) => None,
-                _ => Some(request),
+        .map(|request| {
+            let mut stopped = stopped.clone();
+            async move {
+                let read = tokio::time::timeout(CHECK_TIMEOUT, client.get_request(&request.id));
+                tokio::select! {
+                    read = read => match read {
+                        Ok(Ok(fresh)) if relay_dealt_with(fresh.live_response.as_deref()) => None,
+                        _ => Some(request),
+                    },
+                    _ = stopped.wait_for(|stopped| *stopped) => Some(request),
+                }
             }
         })
         .buffered(CHECKS_AT_ONCE)
@@ -1324,9 +1518,54 @@ mod tests {
         .map(|id| capture(id, "POST", "/hooks"))
         .to_vec();
         assert_eq!(
-            ids(undelivered(&client, due).await),
+            ids(undelivered(&client, due, watch::channel(false).1).await),
             ["offline1", "none", "unreachable1", "fails"]
         );
+    }
+
+    #[tokio::test]
+    async fn a_check_cut_short_gives_its_captures_back() {
+        // Accepts the connection and never answers.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let client =
+            ApiClient::with_credentials(Some(&base), Some(&base), Some("whcc_test".into()), None)
+                .unwrap();
+        // More than are checked at once.
+        let due: Vec<_> = (0..CHECKS_AT_ONCE * 2)
+            .map(|i| capture(&format!("c{i}"), "POST", "/hooks"))
+            .collect();
+        let (stop, stopped) = watch::channel(false);
+        let check = undelivered(&client, due.clone(), stopped);
+        tokio::pin!(check);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), &mut check)
+                .await
+                .is_err()
+        );
+        stop.send(true).unwrap();
+        let back = tokio::time::timeout(Duration::from_secs(5), check)
+            .await
+            .expect("the check went on");
+        assert_eq!(ids(back), ids(due));
+    }
+
+    #[test]
+    fn what_the_relay_leaves_goes_unless_it_carried_it_after_all() {
+        let mut relay = LiveRelay::default();
+        relay.on_update(&Update::Reconnected);
+        assert!(!relay.holds_any());
+        for id in ["l1", "l2", "l3"] {
+            assert!(!forwards(&mut relay, id, "POST", "/hooks"));
+        }
+        relay.relayed_request("l1", Instant::now());
+        assert!(relay.holds_any());
+        let left = relay.take_left();
+        assert_eq!(ids(left.clone()), ["l2", "l3"]);
+        assert!(!relay.holds_any() && relay.held_bytes == 0);
+        // Its request reached the app while the API was asked.
+        relay.relayed_request("l2", Instant::now());
+        assert_eq!(ids(relay.without_relayed(left)), ["l3"]);
     }
 
     #[test]

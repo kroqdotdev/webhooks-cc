@@ -259,6 +259,10 @@ pub enum Command {
         /// Relay each webhook to the local server while the sender waits, so it gets your app's answer (the capture is kept either way; 503 with the reason when whk is not connected or your app takes over 25 s)
         #[arg(long)]
         live: bool,
+
+        /// Deliver up to N captures at the same time instead of one at a time in capture order. Above 1, they may reach the app out of order. With --live, webhooks are each relayed as they arrive whatever N is
+        #[arg(long, value_name = "N", default_value_t = 1, value_parser = clap::value_parser!(u16).range(1..=100))]
+        concurrency: u16,
     },
 
     /// Share a local port at a link anyone can open (https://<name>.sharehooks.cc)
