@@ -65,11 +65,9 @@ pub fn capture_result(status: &'static str) {
 }
 
 /// Record a capture that did not complete. `kind` is one of
-/// `transient`, `permanent`, `account_busy`, `parse`, `unknown_status`,
+/// `transient`, `permanent`, `account_busy`, `parse`, `unknown_status`, or
 /// `no_room`, `slow_body` or `no_turn` for one that was asked to come again
-/// because of the memory it takes or the time (`handlers/bodies.rs`), or
-/// `sender_gone` for one that ended with its sender, past the bound in
-/// `serve.rs`, before it was handed to the database.
+/// because of the memory it takes or the time (`handlers/bodies.rs`).
 pub fn capture_failed(kind: &'static str) {
     add("capture_failed", kind);
 }

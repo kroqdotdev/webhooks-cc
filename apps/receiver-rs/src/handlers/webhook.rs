@@ -618,7 +618,6 @@ fn busy_log_throttle() -> &'static LogThrottle {
 /// The answer to a request there is no room or no turn for now, counted and
 /// logged as `kind`.
 fn busy_response(slug: &str, key: &str, kind: &'static str) -> Response {
-    crate::serve::settled();
     metrics::capture_failed(kind);
     if let Some(suppressed) = busy_log_throttle().check(slug, Instant::now()) {
         tracing::warn!(
@@ -811,7 +810,6 @@ async fn capture(
 
     // 3. Extract request data
     let head = head_takes(&raw_path, raw_query.as_deref(), &headers);
-    crate::serve::takes(head).await;
     let ip = real_ip(&headers);
     let (mut limit_key, looked_up) = match state.capture_limiter.cached_key(&slug) {
         Some(key) => (key, false),
@@ -894,15 +892,11 @@ async fn capture(
     };
     let mut connection = match state.pool.acquire().await {
         Ok(connection) => connection,
-        Err(e) => {
-            crate::serve::settled();
-            return capture_failure_response(&slug, &e);
-        }
+        Err(e) => return capture_failure_response(&slug, &e),
     };
 
     let own_worker = from_own_worker(&headers, &state.config.own_worker_zones);
     let filtered_headers = filter_headers(&headers, own_worker);
-    crate::serve::takes(head + insert_takes(&body)).await;
     // Text copy for `requests.body`; raw bytes only when the text copy is lossy
     // (invalid UTF-8 or NUL bytes, which Postgres text columns reject).
     let (mut body_str, body_raw) = classify_body(&body);
@@ -943,7 +937,6 @@ async fn capture(
     // 4. Call the stored procedure. p_query_raw by name (migration 00058): the
     //    email parameters between keep their defaults. The answer by name too
     //    (migration 00090).
-    crate::serve::settled();
     let result: Result<serde_json::Value, sqlx::Error> = sqlx::query_scalar(
         "SELECT capture_webhook($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, p_query_raw => $11, \
              p_response_status => $12, p_response_rule => $13)",
@@ -1970,19 +1963,6 @@ mod tests {
         covers(insert_takes(list("\"a\",").as_bytes()), 67_000);
     }
 
-    #[tokio::test]
-    async fn a_departed_request_counts_for_its_head() {
-        // Each takes about 12.5 MB, so two have room in the 32 MiB.
-        let pairs = "a&".repeat(30_000);
-        let request = format!("POST /w/new?{pairs} HTTP/1.1\r\ncontent-length: 2\r\n\r\n{{}}");
-        let (address, _, _silent) = served().await;
-        for counted in ["", "", "capture_failed.sender_gone=1"] {
-            drop(send(address, &request).await);
-            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-            assert_eq!(metrics::counted_here(), counted);
-        }
-    }
-
     /// The capture routes on a server of their own, and a database that never
     /// answers. The slug "known" is the account "user:1"'s.
     async fn served() -> (SocketAddr, AppState, TcpListener) {
@@ -2069,10 +2049,28 @@ mod tests {
             senders.push(send(address, &request).await);
         }
         tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-        // All of them are here, and four may be stored at once.
-        let arrived = state.bodies.arrived();
-        assert!((8_000_000..8_400_000).contains(&arrived), "{arrived}");
-        assert_eq!(state.bodies.at_work(), 4 * insert_takes(body.as_bytes()));
+        // All of them are here, and four may be stored at once. They stay
+        // when their senders leave, and take no less.
+        for _ in 0..2 {
+            let arrived = state.bodies.arrived();
+            assert!((8_000_000..8_400_000).contains(&arrived), "{arrived}");
+            assert_eq!(state.bodies.at_work(), 4 * insert_takes(body.as_bytes()));
+            senders.clear();
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_request_counts_for_its_head_and_only_while_it_can_arrive() {
+        let (address, state, _silent) = served().await;
+        let pairs = "a&".repeat(30_000);
+        let request = format!("POST /w/known?{pairs} HTTP/1.1\r\ncontent-length: 9\r\n\r\nhalf");
+        let sender = send(address, &request).await;
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert!(state.bodies.arrived() > 12_000_000);
+        drop(sender);
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert_eq!(state.bodies.arrived(), 0);
     }
 
     #[tokio::test]
