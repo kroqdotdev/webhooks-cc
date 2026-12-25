@@ -1,6 +1,7 @@
+import { renderJsonTemplate } from "@webhooks-cc/sdk";
 import { describe, expect, it } from "vitest";
 import type { RequestRecord } from "@/lib/supabase/requests";
-import { isSmallSend, SMALL_BYTES } from "./small-send";
+import { isSmallSend, SMALL_BODY_BYTES, SMALL_BYTES } from "./small-send";
 
 type Claim = Parameters<typeof isSmallSend>[0];
 
@@ -57,6 +58,51 @@ describe("isSmallSend", () => {
     expect(
       isSmallSend(claim({ destination_filter: { conditions: three } }), request({ body }))
     ).toBe(false);
+  });
+
+  it("takes a template for small only when its filters keep the value small", () => {
+    const both = (template: string) => [
+      isSmallSend(claim({ body_template: { a: [{ b: template }] } }), request()),
+      isSmallSend(claim({ message_template: template }), request()),
+    ];
+    for (const small of [
+      "{{ body }}",
+      "{{ body | json }}",
+      "{{ a | json }} {{ b | json }}",
+      '{{ json.note | default: "a | json | json" | lower | upper | truncate: 9 }}',
+      "{{ body | json | lower | upper | default: 1 | truncate: 9 }}",
+      // Not a placeholder: sent as written.
+      "{{ body | json | json | other }}",
+    ]) {
+      expect(both(small), small).toEqual([true, true]);
+    }
+    for (const large of [
+      "{{ body | json | json }}",
+      "{{ body | json | lower | json }}",
+      "{{ body | json | json | truncate: 9 }}",
+      "Order {{ json.id }}: {{ json.note | json | upper | json }}",
+      '{{ json.note | default: "-" | json | json }}',
+    ]) {
+      expect(both(large), large).toEqual([false, false]);
+    }
+  });
+
+  it("lets no template of many placeholders near the limit grow past what a small send may be", () => {
+    // Quotes are escaped every time; as long a body as each template allows.
+    for (const count of [1, 5, 20, 60]) {
+      for (const filters of ["", " | json", " | upper | json"]) {
+        const template = Array.from({ length: count }, () => `{{ body${filters} }}`).join(" ");
+        const settings = claim({ body_template: { a: template } });
+        let length = SMALL_BYTES;
+        while (length > 0 && !isSmallSend(settings, request({ body: '"'.repeat(length) }))) {
+          length -= 50;
+        }
+        const body = '"'.repeat(length);
+        const built = JSON.stringify(renderJsonTemplate({ a: template }, { body }));
+        expect(length).toBeGreaterThan(0);
+        expect(built.length).toBeLessThanOrEqual(SMALL_BODY_BYTES);
+      }
+    }
   });
 
   it("counts a template's own text", () => {

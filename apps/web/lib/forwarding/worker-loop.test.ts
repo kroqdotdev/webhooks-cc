@@ -38,6 +38,9 @@ const queue = {
   mostSending: 0,
   /** Outcomes that fail to be recorded before one is. */
   failRecords: 0,
+  /** Outcomes that are recorded, but whose answer is lost. */
+  loseRecordAnswers: 0,
+  records: 0,
   /** Destinations whose throttle's slot is taken. */
   slotsTaken: new Set<string>(),
   skipped: 0,
@@ -90,7 +93,12 @@ vi.mock("@/lib/supabase/admin", () => ({
           queue.failRecords--;
           return { data: null, error: { message: "upstream connect error" }, status: 503 };
         }
+        queue.records++;
         if (own >= 0) queue.rows.splice(own, 1);
+        if (queue.loseRecordAnswers > 0) {
+          queue.loseRecordAnswers--;
+          return { data: null, error: { message: "upstream connect error" }, status: 503 };
+        }
         return { data: null, error: null };
       }
       if (name === "release_email_delivery") {
@@ -145,7 +153,20 @@ vi.mock("@/lib/supabase/admin", () => ({
         table === "endpoints"
           ? { in: () => ({ not: async () => ({ data: [], error: null, status: 200 }) }) }
           : {
-              eq: () => ({
+              eq: (_column: string, value: string) => ({
+                maybeSingle: async () => {
+                  const row = queue.rows.find(({ id }) => id === value);
+                  return {
+                    data: row && {
+                      status: "pending",
+                      attempts: row.attempts,
+                      locked_until: row.lockedUntil
+                        ? new Date(row.lockedUntil).toISOString()
+                        : null,
+                    },
+                    error: null,
+                  };
+                },
                 lte: (_column: string, until: string) => ({
                   limit: async () => ({
                     data: queue.rows
@@ -254,6 +275,8 @@ describe("the forwarding loop", () => {
       sending: 0,
       mostSending: 0,
       failRecords: 0,
+      loseRecordAnswers: 0,
+      records: 0,
       slotsTaken: new Set(),
       skipped: 0,
     });
@@ -384,6 +407,62 @@ describe("the forwarding loop", () => {
     for (let i = 0; i < 30; i++) enqueue(`small${i}`, 1);
     await vi.advanceTimersByTimeAsync(1000);
     expect(queue.sending).toBe(32);
+  });
+
+  /** Within the 64 KB a small send may read, but JSON writes each character as six. */
+  const grows = {
+    body: "\u0001".repeat(60 * 1024),
+    claim: { forward_format: "json", forward_secret_encrypted: "x" },
+  };
+
+  it("keeps a send whose body comes out large among the eight", async () => {
+    queue.answersIn.set("*", 5000);
+    for (let i = 0; i < 20; i++) enqueue(`grows${i}`, 1, grows);
+    const rows = [...queue.rows];
+    await start();
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(queue.sending).toBe(8);
+    expect(queue.claims).toBe(1);
+    await vi.advanceTimersByTimeAsync(16_000);
+    expect(queue.mostSending).toBe(8);
+    // None was claimed and put back.
+    expect(rows.map((row) => row.attempts)).toEqual(rows.map(() => 1));
+  });
+
+  it("starts those only on the tick too, and what fails while its body is built", async () => {
+    queue.answersIn.set("*", 1);
+    const fails = { claim: { forward_format: "template", forward_secret_encrypted: "x" } };
+    for (let i = 0; i < 20; i++) {
+      enqueue(`grows${i}`, 10, grows);
+      enqueue(`fails${i}`, 10, fails);
+    }
+    await start();
+    await vi.advanceTimersByTimeAsync(1990);
+    const settled = 400 - queue.rows.length;
+    expect(settled).toBeGreaterThan(70);
+    expect(settled).toBeLessThanOrEqual(80);
+  });
+
+  it("frees the place of what a filter turns down at once", async () => {
+    const claim = {
+      destination_filter: {
+        logic: "and",
+        conditions: [{ field: "method", op: "eq", value: "GET" }],
+      },
+    };
+    for (let i = 0; i < 20; i++) enqueue(`shop${i}`, 10, { claim });
+    await start();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(queue.skipped).toBe(200);
+  });
+
+  it("does not record an outcome again when only the answer was lost", async () => {
+    queue.loseRecordAnswers = 1;
+    enqueue("shop", 1);
+    await start();
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(queue.rows).toHaveLength(0);
+    expect(queue.records).toBe(1);
   });
 
   it("records an outcome again when the database was briefly away", async () => {

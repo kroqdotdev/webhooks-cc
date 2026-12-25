@@ -40,7 +40,7 @@ import { buildRelay, isoMillis, requestBodyBytes, type Outgoing } from "./relay"
 import { buildRequestJson } from "./request-json";
 import { isDelivered, jsonForward, sendForward, type SendResult } from "./send";
 import { forwardHeaders, FORWARD_USER_AGENT } from "./sign";
-import { isSmallSend } from "./small-send";
+import { isSmallSend, SMALL_BODY_BYTES } from "./small-send";
 import { senderTimestamp, type SenderTime } from "./timing";
 import { createFailureStreak, reportLoopFailure } from "@/lib/failure-streak";
 import { reportError } from "@/lib/observability";
@@ -95,7 +95,8 @@ const CONCURRENCY = 32;
  * How many of those may be other than small (small-send.ts), and how many of
  * them one tick may start: each can take tens of megabytes and block the
  * process while it is worked out. A claim cannot tell before it has loaded a
- * request, so it never takes more than may still be large.
+ * request, so it never takes more than may still be large, and every send
+ * counts as large until its body is built and turned out small.
  */
 const LARGE_CONCURRENCY = 8;
 /**
@@ -253,11 +254,24 @@ export function deliveryTarget(url: string, format: ForwardFormat): string | nul
 
 /**
  * An outcome that is not recorded leaves its delivery leased for a minute and
- * then sent again, so a passing failure is tried again. One recorded twice,
- * because the first answer was lost, is only listed twice in the log.
+ * then sent again, so a passing failure is tried again, unless only the
+ * answer was lost: recorded twice, one try would be listed twice in the log.
  */
 const RECORD_TRIES = 3;
 const RECORD_TIMEOUT_MS = 10_000;
+
+/** Whether the delivery no longer waits for the outcome of this claim. Unknown is no. */
+async function isRecorded(claim: Claim): Promise<boolean> {
+  const { data, error } = await withSupabaseCallTimeout(RECORD_TIMEOUT_MS, async () =>
+    createAdminClient()
+      .from("email_deliveries")
+      .select("status, attempts, locked_until")
+      .eq("id", claim.delivery_id)
+      .maybeSingle()
+  );
+  if (error) return false;
+  return data?.status !== "pending" || data.attempts !== claim.attempt || !data.locked_until;
+}
 
 async function record(
   claim: Claim,
@@ -300,6 +314,7 @@ async function record(
     const failure = withStatus(rpcError, status);
     if (tries === RECORD_TRIES || !isTransientDbError(failure)) throw failure;
     await new Promise((resolve) => setTimeout(resolve, tries * 500));
+    if (await isRecorded(claim)) return;
   }
 }
 
@@ -1244,8 +1259,15 @@ async function runFileDrop(
   }
 }
 
-/** Sends one claimed delivery and records the outcome. */
-async function deliver(claim: Claim, request: RequestRecord | undefined): Promise<void> {
+/**
+ * Sends one claimed delivery and records the outcome. `onBuilt` hears how
+ * large the body came out, before it is sent; Infinity when it did not.
+ */
+async function deliver(
+  claim: Claim,
+  request: RequestRecord | undefined,
+  onBuilt: (bytes: number) => void = () => undefined
+): Promise<void> {
   // Deliveries that cannot be sent at all fail at once: retrying will not help.
   const giveUp = (reason: string) =>
     record(claim, { status: null, durationMs: 0, excerpt: null, error: reason }, false);
@@ -1300,6 +1322,7 @@ async function deliver(claim: Claim, request: RequestRecord | undefined): Promis
   } catch (error) {
     // A server problem (SIGNING_SECRET_KEY missing or changed): retried on the
     // usual schedule, so deliveries resume once it is fixed.
+    onBuilt(Infinity);
     reportError("[forwarding] could not prepare delivery", error, { delivery: claim.delivery_id });
     const result = {
       status: null,
@@ -1310,6 +1333,7 @@ async function deliver(claim: Claim, request: RequestRecord | undefined): Promis
     return record(claim, result, true);
   }
   const { facts } = prepared;
+  onBuilt("reason" in prepared ? Infinity : (prepared.outgoing.body?.byteLength ?? 0));
   const noResult = (reason: string) => ({
     status: null,
     durationMs: 0,
@@ -1498,8 +1522,12 @@ async function turnedOffEndpoints(endpointIds: string[]): Promise<Set<string>> {
   return new Set((data ?? []).map((row) => row.id));
 }
 
-function deliverLogged(claim: Claim, request: RequestRecord | undefined): Promise<void> {
-  return deliver(claim, request).catch((err) => {
+function deliverLogged(
+  claim: Claim,
+  request: RequestRecord | undefined,
+  onBuilt?: (bytes: number) => void
+): Promise<void> {
+  return deliver(claim, request, onBuilt).catch((err) => {
     // The lease runs out and the delivery is claimed again.
     reportError("[forwarding] delivery failed to record", err, { delivery: claim.delivery_id });
   });
@@ -1524,7 +1552,7 @@ const globalForWorker = globalThis as unknown as { __emailForwardingWorker?: Nod
 export function startForwardingWorker(): void {
   if (globalForWorker.__emailForwardingWorker) return;
   stop = new AbortController();
-  /** The deliveries being sent, and those of them that are not small. */
+  /** The deliveries being sent, and those of them that are not known to be small. */
   const sending = new Set<Claim>();
   const large = new Set<Claim>();
   /** How many more large ones may start before the next tick. */
@@ -1532,7 +1560,7 @@ export function startForwardingWorker(): void {
   /** Calls that settle a delivery without sending it, and claims still out. */
   const settling = new Set<Promise<unknown>>();
   let claiming = false;
-  /** More may be due already: a slot was freed while a claim ran, or the claim came back full. */
+  /** More may be due: a slot was freed, or a claim came back full, while none could be made. */
   let claimAgain = false;
   let claimedSinceHeartbeat = 0;
   let lastClaimDoneAt = Date.now();
@@ -1551,19 +1579,27 @@ export function startForwardingWorker(): void {
     claimedSinceHeartbeat += claims.length;
     for (const claim of claims) {
       const request = requests.get(claim.request_id);
-      const small = isSmallSend(claim, request);
       // Only a claim whose answer came late can bring more than there is room for.
-      const full = sending.size >= CONCURRENCY || (!small && large.size >= LARGE_CONCURRENCY);
+      const full = sending.size >= CONCURRENCY || large.size >= LARGE_CONCURRENCY;
       if (full || stop.signal.aborted || Date.now() > claim.claimedAt + SEND_WITHIN_MS) {
         settle(handBack(claim).catch(() => undefined));
         continue;
       }
       sending.add(claim);
-      if (!small) {
-        large.add(claim);
-        largeRoom--;
-      }
-      void deliverLogged(claim, request).finally(() => {
+      large.add(claim);
+      largeRoom--;
+      let small = isSmallSend(claim, request);
+      const makeRoom = () => {
+        if (!small || !large.delete(claim)) return;
+        largeRoom++;
+        // Once the others of its claim are built too, so one claim takes all the room.
+        setImmediate(() => void (claimAgain && claimDue()));
+      };
+      void deliverLogged(claim, request, (bytes) => {
+        small &&= bytes <= SMALL_BODY_BYTES;
+        makeRoom();
+      }).finally(() => {
+        makeRoom();
         sending.delete(claim);
         large.delete(claim);
         lastDeliveryDoneAt = Date.now();
@@ -1576,12 +1612,12 @@ export function startForwardingWorker(): void {
   /** Claims for the free slots; one claim runs at a time. */
   const claimDue = async (): Promise<void> => {
     if (stop.signal.aborted) return;
-    if (claiming) {
+    const limit = Math.min(CONCURRENCY - sending.size, largeRoom);
+    if (claiming || limit <= 0) {
       claimAgain = true;
       return;
     }
-    const limit = Math.min(CONCURRENCY - sending.size, largeRoom);
-    if (limit <= 0) return;
+    claimAgain = false;
     claiming = true;
     try {
       if (Date.now() < lostClaimUntil) {
@@ -1601,10 +1637,7 @@ export function startForwardingWorker(): void {
     } finally {
       claiming = false;
     }
-    if (claimAgain) {
-      claimAgain = false;
-      void claimDue();
-    }
+    if (claimAgain) void claimDue();
   };
 
   /**
