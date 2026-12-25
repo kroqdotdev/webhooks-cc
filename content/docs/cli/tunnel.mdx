@@ -3,7 +3,7 @@ title: "whk tunnel: Forward Webhooks to Localhost"
 description: "Forward webhooks and captured emails to your local development server in one command. No port forwarding, no deploy: inspect every request as it arrives."
 section: cli
 order: 3
-lastUpdated: 2026-11-13
+lastUpdated: 2026-12-25
 schema: howto
 keywords: ["webhook tunnel", "localhost forwarding", "webhook forward", "local development", "inbound email testing"]
 seo:
@@ -25,7 +25,7 @@ One line per delivery: the time, the color-coded method, the path (for an email,
 14:32:15 POST /webhook -> FAILED: connection refused
 ```
 
-With `--json` every line is a JSON object (NDJSON) with an `event` field: `forwarded` for a delivery (with the request's `id`, `status`, `duration_ms` and `success`), `skipped`, `reconnecting`, `endpoint_deleted` and the [live relay](/docs/live-tunnel)'s own events, so a script or an agent can follow the tunnel line by line. Read a delivered request in full with `whk requests get <id>`.
+With `--json` every line is a JSON object (NDJSON) with an `event` field: `forwarded` for a delivery (with the request's `id`, `status`, `duration_ms`, `success` and `error`, why it failed), `skipped` with a `reason` (`email` for an email left out by `--no-email`, `too_large` with the request's `id` for a capture too large for the stream), `reconnecting`, `endpoint_deleted` and the [live relay](/docs/live-tunnel)'s own events, so a script or an agent can follow the tunnel line by line. Read a delivered request in full with `whk requests get <id>`.
 
 ## Create and forward
 
@@ -68,6 +68,22 @@ Inject headers into every forwarded request and email with `-H` (repeatable):
 ```bash
 whk tunnel 3000 -H "Authorization: Bearer test-token" -H "X-Custom: value"
 ```
+
+## Order and speed
+
+By default `whk tunnel` delivers one capture at a time, in the order they were captured. This keeps a provider's `created` ahead of its `updated`, and your app gets one call at a time. The cost is that a slow handler holds up the captures behind it. To deliver up to N captures at the same time, pass `--concurrency`:
+
+```bash
+whk tunnel 3000 --concurrency 10
+```
+
+`--concurrency` takes 1 to 100 and defaults to 1. Above 1, captures may reach your app out of order, such as a `created` after its `updated`, and the app gets calls at the same time. With `--live`, webhooks are each relayed as they arrive whatever N is. N then only counts for what comes from the stream, such as emails.
+
+## Stopping the tunnel
+
+Ctrl+C or SIGTERM ends `whk tunnel` at once. A delivery that is still running is cut short: `whk` stops waiting for the app's answer, but the app may still have received and handled the request. The tunnel prints it as failed with `tunnel stopped before the app answered`. Captures still queued behind a slow handler are not delivered and not printed. Find them with `whk requests list <slug>`. Only with `--live` can a capture that was about to be sent be printed, with `tunnel stopped before this was sent to the app`. With `--json` both are `forwarded` events with `"success": false` and that text in `error`. The requests are stored on webhooks.cc. You can send a webhook again with `whk replay <id> --to <url>`. An email cannot be replayed, but it stays stored and you can read it with `whk requests get <id>`. Before `whk` 1.22.0 the running delivery finished first, and captures queued behind it could be delivered too, with up to 30 seconds for each.
+
+With `-e` (`--ephemeral`), the endpoint is deleted on exit and its requests go with it, so a delivery that was cut short cannot be sent again. Without `-e` the requests stay stored. `whk` waits at most 5 seconds on exit for webhooks.cc to delete the endpoint. If there is no answer, it says so and prints the command to try again, `whk delete <slug> --yes`.
 
 ## Listen without forwarding
 
@@ -151,6 +167,7 @@ whk tunnel 3000 --no-email
 - Your local server's response does not affect what the webhook sender receives, unless you add [`--live`](/docs/live-tunnel).
 - Multiple tunnels can run against different endpoints simultaneously.
 - Use `-e` for throwaway sessions that clean up on exit.
+- A capture whose event on the live stream is over 16 MB is not delivered. The tunnel names it with its request id instead. The request is still stored on webhooks.cc, so you can read it with `whk requests get <id>`.
 - Use `whk wait <slug>` in a script to block until the next request arrives instead of reading the stream.
 
 <FAQ>

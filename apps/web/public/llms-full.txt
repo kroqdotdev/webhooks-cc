@@ -873,6 +873,9 @@ whk tunnel <port>[/path]               # Forward webhooks to localhost
   --email-path <path> / --no-email     # Where emails go, or skip them
   --live                               # Relay each webhook while the sender waits; the sender gets your app's answer
                                        # (503 with the reason when whk is not connected or after 25 s), stored with the request
+  --concurrency <n>                    # Deliver up to n captures at the same time (1 to 100, default 1)
+                                       # Above 1, captures may reach the app out of order and at the same time
+                                       # Ctrl+C or SIGTERM stops at once; a running delivery is cut short and printed as failed
 
 whk listen <slug>                      # Stream requests and emails: one line each, NDJSON with --json
 whk wait <slug>                        # Wait for the next request or email, print it, exit

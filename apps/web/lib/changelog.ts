@@ -30,7 +30,7 @@ export const TRACK_LABELS: Record<ChangelogTrack, string> = {
 const RELEASE = release as { version: string | null; entries: ChangelogEntry[] };
 
 export const APP_VERSION: string = RELEASE.version ?? "dev";
-export const CLI_VERSION = "1.21.0";
+export const CLI_VERSION = "1.22.0";
 export const SDK_VERSION = "1.34.0";
 export const PYTHON_SDK_VERSION = "0.12.0";
 export const GO_SDK_VERSION = "0.12.0";
@@ -2144,6 +2144,20 @@ export const CHANGELOG: ChangelogEntry[] = [
   },
 
   // ─── CLI ────────────────────────────────────────────────────────────
+  {
+    version: "1.22.0",
+    date: "2026-12-25",
+    title: "Large Captures Arrive, Tunnel Stops At Once",
+    track: "cli",
+    items: [
+      "A capture whose event on the live stream was over 1 MB never showed up in `whk listen`, `whk tunnel` or `whk wait`, and nothing said so. Events up to 16 MB now arrive. A larger one is named instead of dropped: `whk listen` and `whk tunnel` print its id and how to read it, and `whk wait` names it in its timeout message. The request is still stored on webhooks.cc",
+      "Characters outside ASCII, such as an emoji or an accented letter, that the network cut in two now arrive whole. Before, they could turn into replacement characters",
+      "`whk tunnel` still delivers one capture at a time, in the order they were captured, so a slow handler holds up the captures behind it. The new `--concurrency N` (1 to 100, default 1) delivers up to N at once. Above 1, captures may reach the app out of order and at the same time. With `--live`, webhooks are relayed as they arrive whatever N is",
+      "Change in behaviour: Ctrl+C or SIGTERM ends `whk tunnel` at once and cuts short a delivery that is still running. In 1.21.0 the running delivery finished first, and captures queued behind it could be delivered too, with up to 30 seconds for each. Captures still queued behind a slow handler are not delivered and not printed. The app may still have handled the cut-short request. It is printed as failed, `tunnel stopped before the app answered`, and a webhook can be sent again with `whk replay <id> --to <url>`, unless `--ephemeral` deleted the endpoint",
+      "With `--ephemeral`, whk waits at most 5 seconds on exit for webhooks.cc to delete the endpoint. If there is no answer, it says so and prints `whk delete <slug> --yes` to try again",
+      "When a `--live` relay is ended from elsewhere (stopped on webhooks.cc, replaced by another `whk tunnel --live`, or the endpoint unshared), whk now delivers the captures it had already read from the stream, then ends. In 1.21.0 it ended without delivering them. It holds at most 64 unread stream events; the rest stays stored on webhooks.cc",
+    ],
+  },
   {
     version: "1.21.0",
     date: "2026-12-10",

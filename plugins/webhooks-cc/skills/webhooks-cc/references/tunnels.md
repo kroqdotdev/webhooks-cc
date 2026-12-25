@@ -23,6 +23,15 @@ the sender are dropped). `-e` deletes the endpoint on exit. With `--json`
 each delivery is an NDJSON line with the request `id` and the app's
 `status`.
 
+`whk tunnel` delivers one capture at a time, in capture order. For a slow
+handler, `--concurrency N` (up to 100) delivers up to N at once, but then
+order is not kept. Ctrl+C or SIGTERM ends the tunnel at once; a delivery
+still running is printed as `forwarded` with `success: false`, though the
+app may have handled it. Captures still queued behind it are not
+printed; list them with `whk requests list <slug>`. A `skipped`
+event with `reason: "too_large"` names a capture too large for the live
+stream; read it with `whk requests get <id>`.
+
 Run it in the background, have the person point the provider at the URL,
 and read deliveries with `get_request` or `whk requests get <id>`.
 
