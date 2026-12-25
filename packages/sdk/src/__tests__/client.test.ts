@@ -1532,7 +1532,7 @@ describe("WebhooksCC", () => {
     });
 
     it("types a list by whether it has bodies", () => {
-      const { list, listPaginated } = client.requests;
+      const { list, listPaginated } = createClient().requests;
       const calls = (options: ListRequestsOptions, bodies: boolean) => [
         expectTypeOf(list("a")).resolves.toEqualTypeOf<Request[]>(),
         expectTypeOf(list("a", options)).resolves.toEqualTypeOf<Request[]>(),
