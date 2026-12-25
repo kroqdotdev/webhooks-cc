@@ -15,10 +15,14 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(unix)]
+use std::time::Instant;
 use tokio::io::{AsyncBufReadExt, BufReader, Lines};
 use tokio::process::{Child, ChildStdout, Command};
 
+/// Only the interrupt test needs an app that never answers, and it is Unix's.
+#[cfg(unix)]
 const HANG: Duration = Duration::from_secs(3600);
 
 /// The capture stream of an endpoint with `count` captures, one a millisecond.
@@ -163,7 +167,7 @@ impl Tunnel {
         Some(serde_json::from_str(&line).unwrap())
     }
 
-    /// The deliveries it prints until it ends, by path.
+    /// The deliveries it prints until it ends, which it does with status 0.
     async fn deliveries(&mut self) -> Vec<Value> {
         let mut deliveries = Vec::new();
         while let Some(event) = self.next().await {
@@ -171,10 +175,12 @@ impl Tunnel {
                 deliveries.push(event);
             }
         }
+        assert!(self.child.wait().await.unwrap().success());
         deliveries
     }
 
     /// Resolves once the app has `count` calls.
+    #[cfg(unix)]
     async fn called(&self, count: usize) {
         let until = Instant::now() + Duration::from_secs(20);
         while self.app.lock().unwrap().paths.len() < count {
@@ -281,9 +287,7 @@ async fn an_interrupt_does_not_wait_for_the_app() {
         // SAFETY: a signal to the child this test started and still holds.
         assert_eq!(unsafe { libc::kill(pid, libc::SIGINT) }, 0);
         let deliveries = tunnel.deliveries().await;
-        let status = tunnel.child.wait().await.unwrap();
         assert!(asked.elapsed() < Duration::from_secs(5), "{args:?}");
-        assert!(status.success());
         assert_eq!(deliveries.len(), running);
         for event in &deliveries {
             assert_eq!(event["success"], false);
