@@ -56,7 +56,7 @@ Durations take `"500ms"`, `"30s"`, `"5m"`, `"2h"`, `"7d"`, a `timedelta`, or a n
 
 Matchers combine with `match_all()` and `match_any()`, and any function that takes a `Request` and returns a bool works too: `match_method`, `match_path` (globs: `*` within a segment, `**` across segments, `?` for one character), `match_header`, `match_query_param`, `match_body_path`, `match_body_subset`, `match_content_type`, `match_verified`, `match_unverified` and `match_email`.
 
-Wait functions ask the server to hold each call open for up to 20 seconds until a request or email arrives, and a held call that fails is retried on its own, so nobody normally needs to change this. If a corporate proxy breaks calls that stay open that long, set `WHK_LONG_POLL=0` and the waits will poll at the poll interval instead.
+Wait functions ask the server to hold each call open for up to 20 seconds until a request or email arrives. If a held call fails, for example because a proxy cuts it or times it out, the wait polls at the poll interval for the rest of its time, so you normally don't need to change anything. If a proxy breaks calls that stay open, set `WHK_LONG_POLL=0` to make every wait poll from the start, or pass `long_poll=False` to the client where there are no environment variables, such as Cloudflare Workers; the option wins over the variable. A `match` function can be called more than once for the same request, again when a field that arrives late changes (the signature check's result, the response sent, the local app's answer from a live tunnel, an email's parsed fields), so it should only look at the request and never count or collect. A request that matched is not shown to it again.
 
 ## Favourite endpoints
 

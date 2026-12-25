@@ -1010,10 +1010,18 @@ export function holdWithin(timeoutMs: number): number {
   return Math.min(MAX_HOLD_MS, timeoutMs - Math.min(10_000, timeoutMs / 2));
 }
 
-/** WHK_LONG_POLL=0 makes every wait poll, for a network that breaks held calls. */
-function longPolls(): boolean {
-  const setting = typeof process === "undefined" ? undefined : process.env?.WHK_LONG_POLL;
-  return setting !== "0" && setting !== "false";
+/**
+ * WHK_LONG_POLL=0 makes every wait poll, for a network that breaks held calls.
+ * The variable may be out of reach: Deno throws without --allow-env, and
+ * browsers and some Workers have no process.
+ */
+function longPollsByDefault(): boolean {
+  try {
+    const setting = process.env.WHK_LONG_POLL;
+    return setting !== "0" && setting !== "false";
+  } catch {
+    return true;
+  }
 }
 
 /** What a wait asks of `requests.list()`: to be held until something new arrives. */
@@ -1042,19 +1050,41 @@ export function holding<T extends object>(options: T, hold: Hold | undefined): T
 }
 
 /**
- * Whether a wait sleeps its poll interval before it asks again. Not after an
- * answer with a request it had not seen (`fresh`), nor after an empty one that
- * was held for all of its time. A server that repeats itself is polled.
+ * What a wait does after a held call failed. Something between here and the
+ * server may cut, time out or refuse a call for being held, and still answer a
+ * plain list: from then on the wait polls, `now` after a refusal, which a plain
+ * list tells from one of the API's own, else after a `rest`. Undefined when
+ * holding had no part in it. Judged by status, since the CommonJS build has the
+ * error classes once per entry point.
  */
-export function sleepsBeforeNext(call: {
-  cursor: string | undefined;
-  given: number;
-  fresh: number;
-  tookMs: number;
-  holdMs: number;
-}): boolean {
-  if (!call.cursor) return true;
-  return call.fresh === 0 && (call.given > 0 || call.tookMs < call.holdMs);
+export function afterHeldFailure(error: unknown): "now" | "rest" | undefined {
+  const status = (error as { statusCode?: number } | null)?.statusCode ?? 0;
+  if (status === 401 || status === 404 || status === 429) return undefined;
+  return status >= 400 && status < 500 ? "now" : "rest";
+}
+
+/**
+ * How long a wait sleeps before it asks again. Not at all after an answer
+ * with a request it had not seen (`fresh`). After an empty one that was held
+ * for all of its time, what is left of the poll interval, so a client whose
+ * short timeout allows only short holds asks no more often than it would
+ * polling. Otherwise the poll interval: the server does not hold calls, holds
+ * as many as it may, or repeats itself.
+ */
+export function restBeforeNext(
+  call: {
+    cursor: string | undefined;
+    given: number;
+    fresh: number;
+    tookMs: number;
+    holdMs: number;
+  },
+  pollMs: number
+): number {
+  if (!call.cursor) return pollMs;
+  if (call.fresh > 0) return 0;
+  if (call.given > 0 || call.tookMs < call.holdMs) return pollMs;
+  return Math.max(0, pollMs - call.tookMs);
 }
 
 /**
@@ -1065,6 +1095,11 @@ export function sleepsBeforeNext(call: {
  */
 export function relookIn(knownMs: number, pollMs: number): number | undefined {
   return knownMs < RELOOK_MS ? Math.max(pollMs, knownMs) : undefined;
+}
+
+/** Oldest first. */
+export function byReceived(left: Request, right: Request): number {
+  return left.receivedAt - right.receivedAt;
 }
 
 /** What can still change after a request was captured. */
@@ -1110,7 +1145,8 @@ export async function collectMatchingRequests(
   const seen = new Map<string, string>();
   const MATCHED = "";
   let cursor: string | undefined;
-  let failed = false;
+  // Once a held call failed, the rest of the wait polls.
+  let holds = true;
   let newestSeenAt = start;
   let relookAt: number | undefined;
   let lastError: unknown;
@@ -1118,7 +1154,8 @@ export async function collectMatchingRequests(
   while (Date.now() - start < timeout && iterations < MAX_ITERATIONS) {
     iterations++;
     const askedAt = Date.now();
-    let sleeps = true;
+    let restMs = safePollInterval;
+    let answered = false;
     // Polling lists the last requests every time; only a cursor leaves them out.
     let relooks = false;
     let holdMs = timeout - (askedAt - start);
@@ -1131,16 +1168,12 @@ export async function collectMatchingRequests(
         holdMs = Math.min(holdMs, relookAt - askedAt);
       }
     }
-    // After a failure one call that is not held: a proxy may refuse those that are.
-    const hold: Hold | undefined = relooks ? undefined : { ms: failed ? 0 : holdMs, cursor };
+    const hold: Hold | undefined = relooks || !holds ? undefined : { ms: holdMs, cursor };
 
     try {
-      failed = true;
-      const requests = (await fetchRequests(lastChecked, hold))
-        .slice()
-        .sort((left, right) => left.receivedAt - right.receivedAt);
+      const requests = (await fetchRequests(lastChecked, hold)).slice().sort(byReceived);
       lastError = undefined;
-      failed = false;
+      answered = true;
       const tookMs = Date.now() - askedAt;
 
       // The next poll starts a little before the newest request seen, on the
@@ -1175,7 +1208,8 @@ export async function collectMatchingRequests(
         seen.set(request.id, MATCHED);
         collected.push(request);
         if (collected.length >= desiredCount) {
-          return collected.slice(0, desiredCount);
+          // A capture can become visible after one received later.
+          return collected.sort(byReceived);
         }
       }
 
@@ -1183,17 +1217,24 @@ export async function collectMatchingRequests(
       // given again.
       if (hold) {
         cursor = hold.next;
-        sleeps = sleepsBeforeNext({
-          cursor,
-          given: requests.length,
-          fresh,
-          tookMs,
-          holdMs: hold.ms,
-        });
-      } else {
-        sleeps = false;
+        restMs = restBeforeNext(
+          { cursor, given: requests.length, fresh, tookMs, holdMs: hold.ms },
+          safePollInterval
+        );
+        if (cursor !== undefined && relookAt !== undefined && seen.size > collected.length) {
+          restMs = Math.min(restMs, relookAt - Date.now());
+        }
+      } else if (relooks) {
+        restMs = 0;
       }
     } catch (error) {
+      lastError = error;
+      const next = hold?.sent && !answered ? afterHeldFailure(error) : undefined;
+      if (next) {
+        holds = false;
+        cursor = undefined;
+        if (next === "now") continue;
+      }
       if (error instanceof WebhooksCCError) {
         if (error instanceof UnauthorizedError || error instanceof NotFoundError) {
           throw error;
@@ -1207,12 +1248,11 @@ export async function collectMatchingRequests(
           throw error;
         }
       }
-      lastError = error;
     }
 
-    if (!sleeps) continue;
     // Never sleep past the deadline: a last poll would not come anyway.
-    await sleep(Math.max(0, Math.min(safePollInterval, timeout - (Date.now() - start))));
+    restMs = Math.min(restMs, timeout - (Date.now() - start));
+    if (restMs > 0) await sleep(restMs);
   }
 
   throw waiting
@@ -1258,6 +1298,7 @@ export class WebhooksCC {
   private readonly emailDomain: string;
   private readonly fetchImpl: typeof globalThis.fetch;
   private readonly userAgent: string | undefined;
+  private readonly longPoll: boolean;
   /** For a client from the agent credential file: that file, so whk shares as the same account. */
   private agentShare: { file: string } | null = null;
 
@@ -1281,6 +1322,7 @@ export class WebhooksCC {
     this.emailDomain = options.emailDomain ?? DEFAULT_EMAIL_DOMAIN;
     this.fetchImpl = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
     this.userAgent = apiUserAgent(options.userAgent);
+    this.longPoll = options.longPoll ?? longPollsByDefault();
   }
 
   /** Headers every call to the API carries: the bearer, and the User-Agent outside browsers. */
@@ -4646,7 +4688,7 @@ export class WebhooksCC {
       if (options.since !== undefined) params.set("since", String(options.since));
       if (options.kind !== undefined) params.set("kind", options.kind);
       if (options.bodies === false) params.set("bodies", "false");
-      const hold = longPolls() ? (options as { [HOLD]?: Hold })[HOLD] : undefined;
+      const hold = this.longPoll ? (options as { [HOLD]?: Hold })[HOLD] : undefined;
       if (hold) {
         hold.sent = true;
         hold.ms = Math.min(hold.ms, holdWithin(this.timeout));

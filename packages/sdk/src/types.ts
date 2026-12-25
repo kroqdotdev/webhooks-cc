@@ -974,7 +974,13 @@ export interface WaitForOptions {
    * string) (default: 500, min: 10, max: 60000)
    */
   pollInterval?: number | string;
-  /** Filter function to match specific requests */
+  /**
+   * Filter function to match specific requests. Can be called more than once
+   * for the same request until it matches: again when a field that arrives late
+   * changes (the signature check's result, the response sent, a live tunnel's
+   * answer, an email's parsed fields). So only look at the request, and never
+   * count or collect.
+   */
   match?: (request: Request) => boolean;
   /**
    * Only consider requests received after this timestamp (ms). Defaults to
@@ -1117,6 +1123,13 @@ export interface ClientOptions {
    * keep their own User-Agent.
    */
   userAgent?: string;
+  /**
+   * Ask the server to hold each wait call open until something arrives. Set to
+   * false to poll at the poll interval from the start, when a proxy breaks
+   * calls that stay open. Default: true, or false when WHK_LONG_POLL=0; this
+   * option wins over the variable.
+   */
+  longPoll?: boolean;
 }
 
 /** Description of a single SDK operation. */

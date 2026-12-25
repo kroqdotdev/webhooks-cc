@@ -63,6 +63,7 @@ type Client struct {
 	baseURL     string
 	webhookURL  string
 	timeout     time.Duration
+	longPoll    bool
 	retry       RetryOptions
 	emailDomain string
 	http        *http.Client
@@ -137,6 +138,12 @@ func WithRetry(retry RetryOptions) Option { return func(c *Client) { c.retry = r
 // WithEmailDomain sets the domain of endpoint email addresses (default mailhooks.cc).
 func WithEmailDomain(domain string) Option { return func(c *Client) { c.emailDomain = domain } }
 
+// WithLongPoll says whether a wait asks the server to hold each call open until
+// something arrives (default true, or false with WHK_LONG_POLL=0). Pass false
+// when a proxy breaks calls that stay open, so every wait polls at the poll
+// interval from the start. The option wins over the variable.
+func WithLongPoll(on bool) Option { return func(c *Client) { c.longPoll = on } }
+
 // WithHTTPClient sets the HTTP client to send with. The SDK never follows
 // redirects, whatever the client's CheckRedirect says, so an API key or a
 // signed request only reaches the host it was meant for.
@@ -186,6 +193,7 @@ func configure(opts []Option) (*Client, error) {
 		timeout:     defaultTimeout,
 		emailDomain: DefaultEmailDomain,
 		clientName:  DefaultClientName,
+		longPoll:    longPollsByDefault(),
 	}
 	for _, opt := range opts {
 		opt(c)

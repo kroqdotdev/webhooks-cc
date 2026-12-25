@@ -16,6 +16,7 @@ function createClient(opts?: {
     backoffMs?: number;
     retryOn?: number[];
   };
+  longPoll?: boolean;
 }) {
   return new WebhooksCC({
     apiKey: API_KEY,
@@ -2695,7 +2696,7 @@ describe("WebhooksCC", () => {
         }
       });
 
-      it("asks again with the cursor it has after a failure, and takes no request twice", async () => {
+      it("polls for the rest of the wait after a held call failed, and takes no request twice", async () => {
         const repeated = captured("r1");
         const calls = serveHeld([
           { body: [repeated], cursor: "c1" },
@@ -2709,7 +2710,8 @@ describe("WebhooksCC", () => {
           pollInterval: 10,
         });
         expect(result.map((request) => request.id)).toEqual(["r1", "r2"]);
-        expect(calls.map((call) => call.query.get("cursor"))).toEqual([null, "c1", "c1", "c1"]);
+        expect(calls.map((call) => call.query.get("cursor"))).toEqual([null, "c1", null, null]);
+        expect(calls.map((call) => call.query.has("wait"))).toEqual([true, true, false, false]);
       });
 
       it("goes back to polling when the server stops holding calls", async () => {
@@ -2739,14 +2741,41 @@ describe("WebhooksCC", () => {
       });
     });
 
-    it("polls when long polling is turned off", async () => {
-      vi.stubEnv("WHK_LONG_POLL", "0");
+    it("needs no environment: reading it may throw, or there may be no process", async () => {
+      const real = globalThis.process;
+      const denied = new Proxy(
+        {},
+        {
+          get() {
+            throw new Error('Requires env access to "WHK_LONG_POLL"');
+          },
+        }
+      );
+      serveRequests(() => [{ id: "r1", method: "POST", receivedAt: Date.now() }]);
+      try {
+        for (const process of [{ ...real, env: denied }, {}, undefined]) {
+          vi.stubGlobal("process", process);
+          const client = createClient();
+          expect(await client.requests.list("abc123")).toHaveLength(1);
+          expect((await client.requests.waitFor("abc123")).id).toBe("r1");
+        }
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
+    it.each([
+      ["WHK_LONG_POLL=0", "0", {}],
+      ["longPoll: false", "", { longPoll: false }],
+      ["longPoll: false, whatever the variable says", "1", { longPoll: false }],
+    ])("polls with %s", async (_, setting, options) => {
+      vi.stubEnv("WHK_LONG_POLL", setting);
       let polls = 0;
       serveRequests(() =>
         ++polls < 3 ? [] : [{ id: "r1", method: "POST", receivedAt: Date.now() }]
       );
       try {
-        await createClient().requests.waitFor("abc123", { pollInterval: 10 });
+        await createClient(options).requests.waitFor("abc123", { pollInterval: 10 });
       } finally {
         vi.unstubAllEnvs();
       }

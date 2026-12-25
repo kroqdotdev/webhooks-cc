@@ -3285,6 +3285,24 @@ describe("email and forwarding tools", () => {
     expect(result.complete).toBe(true);
   });
 
+  it.each([
+    ["when all arrived", 3],
+    ["when time ran out", 4],
+  ])("lists what wait_for_requests got oldest first, %s", async (_, count) => {
+    // A capture can become visible after one received later: the SDK sorts what it returns.
+    const captured = [2, 1, 3].map((n) => ({ ...makeEmail(`e${n}`), receivedAt: n }));
+    const waitForAll = vi.fn(async (slug: string, options: WaitForAllOptions) =>
+      (await waitingFor(captured)(slug, options)).sort((a, b) => a.receivedAt - b.receivedAt)
+    );
+    const tools = getRegisteredTools(
+      emailClient({ requests: { waitForAll } as unknown as WebhooksCC["requests"] })
+    );
+    const result = expectValidOutput(
+      await tools.wait_for_requests.handler({ endpointSlug: "acme", count, timeout: "5s" })
+    );
+    expect(result.requests.map(({ id }: { id: string }) => id)).toEqual(["e1", "e2", "e3"]);
+  });
+
   it("returns what wait_for_requests collected when time runs out", async () => {
     const wanted = { ...makeEmail("w1"), method: "POST", receivedAt: Date.now() };
     const other = { ...makeEmail("w2"), method: "GET", receivedAt: Date.now() };

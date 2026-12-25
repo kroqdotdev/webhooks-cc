@@ -14,7 +14,7 @@ import pytest
 
 from tests.conformance import load, vector_id
 from webhooks_cc import errors
-from webhooks_cc.client import WebhooksCC, _hold_within, _relook_in, _sleeps_before_next
+from webhooks_cc.client import WebhooksCC, _hold_within, _relook_in, _rest_before_next
 from webhooks_cc.matchers import Matcher
 from webhooks_cc.models import Request
 from webhooks_cc.testing import capture_during
@@ -32,14 +32,15 @@ def test_rules(vector: dict[str, Any]) -> None:
         assert _relook_in(vector["knownMs"], vector["pollMs"]) == vector["expected"]["inMs"]
     else:
         assert vector["op"] == "pace"
-        sleeps = _sleeps_before_next(
+        rest_ms = _rest_before_next(
             cursor=vector["cursor"],
             given=vector["given"],
             fresh=vector["fresh"],
             took_ms=vector["tookMs"],
             hold_ms=vector["holdMs"],
+            poll_ms=vector["pollMs"],
         )
-        assert sleeps is vector["expected"]["sleeps"]
+        assert rest_ms == vector["expected"]["restMs"]
 
 
 class Server:
@@ -87,19 +88,20 @@ class Server:
         server, query = self.scenario["server"], request.url.params
         holds = server in ("holds", "strips", "refuses")
         wait = float(query.get("wait", 0)) if holds else 0.0
-        if server == "refuses" and wait > 0:
-            return httpx.Response(504, json={"error": "timeout"})
+        if server == "denies" or (server == "refuses" and wait > 0):
+            return httpx.Response(self.scenario.get("status", 504), json={"error": "refused"})
         cursor = query.get("cursor") if holds else None
         limit, until = int(query["limit"]), time.monotonic() + wait
         while True:
             found = self.existing()
-            if cursor:
-                after = int(cursor[1:])
-                listed = found[after : after + limit]
+            since = float(query.get("since", 0))
+            recent = [item for item in found if item["receivedAt"] >= since]
+            if cursor or (holds and "wait" in query and "since" in query):
+                after = int(cursor[1:]) if cursor else len(found) - len(recent)
+                listed = found[after : after + min(100, limit)]
                 covered = after + len(listed)
             else:
-                since = float(query.get("since", 0))
-                listed = [item for item in found if item["receivedAt"] >= since][-limit:][::-1]
+                listed = recent[-limit:][::-1]
                 covered = len(found)
             if listed or time.monotonic() >= until:
                 break
@@ -123,7 +125,9 @@ def run(scenario: dict[str, Any]) -> tuple[dict[str, Any], int, float]:
     """The wait's outcome, its list calls and the ms it took."""
     server = Server(scenario)
     http = httpx.Client(transport=httpx.MockTransport(server))
-    client = WebhooksCC("whcc_test", http_client=http)
+    client = WebhooksCC(
+        "whcc_test", http_client=http, timeout=scenario.get("clientTimeoutMs", 30_000)
+    )
     options: dict[str, Any] = {
         "count": scenario["count"],
         "timeout": scenario["timeoutMs"],
@@ -144,6 +148,8 @@ def run(scenario: dict[str, Any]) -> tuple[dict[str, Any], int, float]:
         outcome = {"timesOut": True}
     except json.JSONDecodeError:
         outcome = {"matcherError": True}
+    except errors.WebhooksCCError as error:
+        outcome = {"status": error.status_code}
     return outcome, server.calls, time.time() * 1000 - server.started
 
 

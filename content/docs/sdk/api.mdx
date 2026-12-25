@@ -37,6 +37,8 @@ const client = new WebhooksCC({
   fetch?: typeof fetch,  // Optional. The fetch every call goes through (proxies, tests).
   userAgent?: string,    // Optional. Your product token, like "my-tool/1.2", sent before
                          // the SDK's (webhooks-cc-sdk/<version>) in the User-Agent.
+  longPoll?: boolean,    // Optional. Hold wait calls open until something arrives (default: true).
+                         // Not in SDK 1.34.0 or earlier.
 });
 ```
 

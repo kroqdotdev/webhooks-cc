@@ -5,6 +5,7 @@
  * one like it, so a change here goes to all of them.
  */
 import { WebhooksCC } from "../client";
+import { WebhooksCCError } from "../errors";
 import { captureDuring } from "../testing";
 import type { Request } from "../types";
 
@@ -24,6 +25,8 @@ export interface Outcome {
   timesOut?: true;
   /** The matcher's own error reaches the caller. */
   matcherError?: true;
+  /** The API's error with this status reaches the caller. */
+  status?: number;
   maxCalls?: number;
   maxMs?: number;
 }
@@ -32,7 +35,11 @@ export interface Scenario {
   name: string;
   op: "wait";
   via: "waitForAll" | "emails" | "capture";
-  server: "holds" | "polls" | "strips" | "blank" | "repeats" | "refuses";
+  server: "holds" | "polls" | "strips" | "blank" | "repeats" | "refuses" | "denies";
+  /** What refuses and denies answer with. */
+  status?: number;
+  /** The client's timeout for one call, when not the default. */
+  clientTimeoutMs?: number;
   count: number;
   timeoutMs: number;
   pollMs: number;
@@ -153,6 +160,49 @@ export const SCENARIOS: Scenario[] = (
       expected: { ids: ["r1", "r2"], maxMs: 900, maxCalls: 4 },
     },
     {
+      name: "requests that become visible out of order are returned oldest first",
+      via: "waitForAll",
+      server: "holds",
+      count: 3,
+      match: null,
+      captures: [
+        { id: "r1", atMs: 300 },
+        { id: "r2", atMs: 0 },
+        { id: "r3", atMs: 150 },
+      ],
+      expected: { ids: ["r1", "r2", "r3"] },
+    },
+    {
+      name: "a capture helper returns requests that become visible out of order oldest first",
+      via: "capture",
+      server: "holds",
+      count: 2,
+      match: null,
+      captures: [
+        { id: "r1", atMs: 300 },
+        { id: "r2", atMs: 0 },
+      ],
+      expected: { ids: ["r1", "r2"] },
+    },
+    {
+      name: "the oldest of the requests that are there, from a server that lists the newest first",
+      via: "waitForAll",
+      server: "polls",
+      count: 2,
+      match: null,
+      captures: burst(5),
+      expected: { ids: ["b1", "b2"], maxCalls: 1 },
+    },
+    {
+      name: "more requests than one answer holds",
+      via: "waitForAll",
+      server: "holds",
+      count: 250,
+      match: null,
+      captures: burst(260),
+      expected: { ids: burst(250).map((capture) => capture.id), maxMs: 900, maxCalls: 3 },
+    },
+    {
       name: "a server that repeats itself is polled",
       via: "waitForAll",
       server: "repeats",
@@ -212,11 +262,85 @@ export const SCENARIOS: Scenario[] = (
       captures: [{ id: "r1", atMs: 200 }],
       expected: { ids: ["r1"], maxCalls: 20 },
     },
+    {
+      name: "a proxy that refuses held calls costs no more than polling",
+      via: "waitForAll",
+      server: "refuses",
+      pollMs: 100,
+      match: null,
+      captures: [],
+      expected: { timesOut: true, maxCalls: 17 },
+    },
+    {
+      name: "a proxy that answers held calls with 403",
+      via: "waitForAll",
+      server: "refuses",
+      status: 403,
+      match: null,
+      captures: [{ id: "r1", atMs: 200 }],
+      expected: { ids: ["r1"], maxCalls: 10 },
+    },
+    {
+      name: "a capture helper behind a proxy that answers held calls with 408",
+      via: "capture",
+      server: "refuses",
+      status: 408,
+      match: null,
+      captures: [{ id: "r1", atMs: 200 }],
+      expected: { ids: ["r1"], maxCalls: 10 },
+    },
+    {
+      name: "a 403 of the API's own ends the wait",
+      via: "waitForAll",
+      server: "denies",
+      status: 403,
+      match: null,
+      captures: [],
+      expected: { status: 403, maxCalls: 2 },
+    },
+    {
+      name: "a 401 of the API's own ends the wait",
+      via: "waitForAll",
+      server: "denies",
+      status: 401,
+      match: null,
+      captures: [],
+      expected: { status: 401, maxCalls: 1 },
+    },
+    {
+      name: "a capture helper's 403 of the API's own ends the wait",
+      via: "capture",
+      server: "denies",
+      status: 403,
+      match: null,
+      captures: [],
+      expected: { status: 403, maxCalls: 2 },
+    },
+    {
+      name: "a client whose short timeout allows only short holds asks no more often than polling",
+      via: "waitForAll",
+      server: "holds",
+      clientTimeoutMs: 200,
+      pollMs: 500,
+      match: null,
+      captures: [],
+      expected: { timesOut: true, maxCalls: 4 },
+    },
+    {
+      name: "a capture helper with a short timeout asks no more often than polling",
+      via: "capture",
+      server: "holds",
+      clientTimeoutMs: 200,
+      pollMs: 500,
+      match: null,
+      captures: [],
+      expected: { timesOut: true, maxCalls: 4 },
+    },
   ] satisfies (Omit<Scenario, "op" | "count" | "timeoutMs" | "pollMs"> & Partial<Scenario>)[]
 ).map((scenario) => ({ op: "wait", count: 1, timeoutMs: 1_500, pollMs: 50, ...scenario }));
 
 export const SERVER_DESCRIPTION =
-  "op wait: a whole wait through the public API, against a server the test runs. via is waitForAll, emails (the email waitForAll) or capture (captureDuring, with an action that does nothing). A capture exists from atMs after the start on; its receivedAt is the start plus its place in the list in ms, and from late.atMs on it also has the fields in late.set. The server's list has what exists now with receivedAt from since on. Without a cursor it gives the newest limit of them, newest first, and a cursor that covers all that exists; with one, those after it, oldest first, at most limit, and a cursor that covers them too. server holds: with wait (seconds), an answer without requests is held until there is one or the time is up; X-Wait-Cursor has the cursor. polls: knows neither wait nor cursor. strips: holds, but the header is missing. blank: polls, and the header is empty. repeats: polls, and the header is always c. refuses: holds, but a call with wait above 0 fails with 504 at once. match: path equals; jsonType is the type of the body parsed as JSON, which fails on a body that is not JSON; has names a field that is not null; null is no matcher. expected: the ids returned, or timesOut, or matcherError (the matcher's own error reaches the caller), within maxMs and at most maxCalls list calls. expectedIn replaces it for a language.";
+  "op wait: a whole wait through the public API, against a server the test runs. via is waitForAll, emails (the email waitForAll) or capture (captureDuring, with an action that does nothing). A capture exists from atMs after the start on; its receivedAt is the start plus its place in the list in ms, and from late.atMs on it also has the fields in late.set. The server's list has what exists now with receivedAt from since on. Without wait and cursor it gives the newest limit of them, newest first. With a cursor, or with wait and since, it gives those the cursor does not cover, in the order they came to exist, at most limit and at most 100, and a cursor that covers them too; with wait and neither, the newest as without wait and a cursor that covers all that exists. The client's own timeout for one call is clientTimeoutMs, else its default. server holds: with wait (seconds), an answer without requests is held until there is one or the time is up; X-Wait-Cursor has the cursor. polls: knows neither wait nor cursor. strips: holds, but the header is missing. blank: polls, and the header is empty. repeats: polls, and the header is always c. refuses: holds, but a call with wait above 0 fails with status (504 when absent) at once. denies: every list call fails with status. match: path equals; jsonType is the type of the body parsed as JSON, which fails on a body that is not JSON; has names a field that is not null; null is no matcher. expected: the ids returned, or timesOut, or matcherError (the matcher's own error reaches the caller), or status (the API's error with that status does), within maxMs and at most maxCalls list calls. expectedIn replaces it for a language.";
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -263,24 +387,25 @@ function serve(scenario: Scenario, startedAt: number) {
     const query = new URL(String(input)).searchParams;
     const holds = ["holds", "strips", "refuses"].includes(scenario.server);
     const wait = holds ? Number(query.get("wait") ?? 0) * 1000 : 0;
-    if (scenario.server === "refuses" && wait > 0) return json({ error: "timeout" }, 504);
+    if (scenario.server === "denies" || (scenario.server === "refuses" && wait > 0)) {
+      return json({ error: "refused" }, scenario.status ?? 504);
+    }
     const cursor = holds ? query.get("cursor") : null;
     const until = Date.now() + wait;
     for (;;) {
       const all = existing();
       const limit = Number(query.get("limit"));
-      const from = Number(query.get("since") ?? 0);
-      const listed = cursor
-        ? all.slice(Number(cursor.slice(1)), Number(cursor.slice(1)) + limit)
-        : all
-            .filter((request) => request.receivedAt >= from)
-            .slice(-limit)
-            .reverse();
+      const recent = all.filter((request) => request.receivedAt >= Number(query.get("since") ?? 0));
+      const onward = cursor !== null || (holds && query.has("wait") && query.has("since"));
+      const from = cursor ? Number(cursor.slice(1)) : all.length - recent.length;
+      const listed = onward
+        ? all.slice(from, from + Math.min(100, limit))
+        : recent.slice(-limit).reverse();
       if (listed.length === 0 && Date.now() < until) {
         await pause(5);
         continue;
       }
-      const covered = cursor ? Number(cursor.slice(1)) + listed.length : all.length;
+      const covered = onward ? from + listed.length : all.length;
       const next = { holds: `n${covered}`, refuses: `n${covered}`, blank: "", repeats: "c" }[
         scenario.server as string
       ];
@@ -306,7 +431,11 @@ export async function runScenario(
 ): Promise<{ outcome: Outcome; calls: number; tookMs: number }> {
   const startedAt = Date.now();
   const { fetch, stats } = serve(scenario, startedAt);
-  const client = new WebhooksCC({ apiKey: "whcc_test", fetch });
+  const client = new WebhooksCC({
+    apiKey: "whcc_test",
+    fetch,
+    ...(scenario.clientTimeoutMs ? { timeout: scenario.clientTimeoutMs } : {}),
+  });
   const options = {
     count: scenario.count,
     timeout: scenario.timeoutMs,
@@ -325,6 +454,7 @@ export async function runScenario(
   } catch (error) {
     if ((error as Error).name === "TimeoutError") outcome = { timesOut: true };
     else if (error instanceof SyntaxError) outcome = { matcherError: true };
+    else if (error instanceof WebhooksCCError) outcome = { status: error.statusCode };
     else throw error;
   }
   return { outcome, calls: stats.calls, tookMs: Date.now() - startedAt };

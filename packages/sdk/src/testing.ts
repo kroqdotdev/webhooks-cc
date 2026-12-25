@@ -1,6 +1,13 @@
 import type { WebhooksCC } from "./client";
 import { diffRequests, type DiffResult } from "./diff";
-import { holding, sleepsBeforeNext, waitTimeoutMessage, type Hold } from "./client";
+import {
+  afterHeldFailure,
+  byReceived,
+  holding,
+  restBeforeNext,
+  waitTimeoutMessage,
+  type Hold,
+} from "./client";
 import { RateLimitError, TimeoutError } from "./errors";
 import type { SandboxClient } from "./sandbox";
 import type {
@@ -221,12 +228,12 @@ export async function captureDuring(
 
       let seen = 0;
       let matchedCount = 0;
-      let heldFailed = false;
+      let holds = true;
 
       /**
        * A list the server may hold until something arrives (past `cursor`, when
-       * given). Null when that failed in a way a plain list may not: a proxy can
-       * cut a held call, and the next one is not held.
+       * given). When that failed because it was held, the rest of the wait
+       * polls, after the rest this returns.
        */
       const listHeld = async (cursor?: string) => {
         const askedAt = Date.now();
@@ -234,26 +241,24 @@ export async function captureDuring(
         try {
           const requests = await client.requests.list(
             endpoint.slug,
-            holding({ limit: requestLimit }, heldFailed ? undefined : hold)
+            holding({ limit: requestLimit }, holds ? hold : undefined)
           );
-          heldFailed = false;
           return { requests, hold, tookMs: Date.now() - askedAt };
         } catch (error) {
-          const status = (error as { statusCode?: number }).statusCode;
-          if (!hold.sent || (status !== undefined && status > 0 && status < 500)) throw error;
-          heldFailed = true;
-          return null;
+          const next = hold.sent ? afterHeldFailure(error) : undefined;
+          if (!next) throw error;
+          holds = false;
+          return { restMs: next === "now" ? 0 : pollIntervalMs };
         }
       };
 
       while (Date.now() - startedAt < timeoutMs) {
         // Held only while the endpoint has nothing: otherwise the newest requests, at once.
         const listed = await listHeld();
-        if (listed) {
+        let restMs = listed.restMs ?? pollIntervalMs;
+        if (listed.requests) {
           const { requests, hold } = listed;
-          const matched = (match ? requests.filter(match) : requests)
-            .slice()
-            .sort((left, right) => left.receivedAt - right.receivedAt);
+          const matched = (match ? requests.filter(match) : requests).slice().sort(byReceived);
 
           if (matched.length >= expectedCount) {
             return matched.slice(0, expectedCount);
@@ -265,31 +270,24 @@ export async function captureDuring(
           // so all of them are listed again every poll interval. Otherwise only
           // a new one helps.
           if (matched.length === requests.length && hold.next) {
-            let last = listed;
             const known = new Set(requests.map((request) => request.id));
-            if (requests.length > 0) {
-              const more = await listHeld(hold.next);
-              if (more) last = more;
-            }
-            const given = last.requests.length;
-            const fresh = last.requests.filter((request) => !known.has(request.id)).length;
-            const { tookMs } = last;
-            if (
-              !heldFailed &&
-              !sleepsBeforeNext({
-                cursor: last.hold.next,
-                given,
-                fresh,
-                tookMs,
-                holdMs: last.hold.ms,
-              })
-            ) {
-              continue;
-            }
+            const last = requests.length > 0 ? await listHeld(hold.next) : listed;
+            restMs = last.requests
+              ? restBeforeNext(
+                  {
+                    cursor: last.hold.next,
+                    given: last.requests.length,
+                    fresh: last.requests.filter((request) => !known.has(request.id)).length,
+                    tookMs: last.tookMs,
+                    holdMs: last.hold.ms,
+                  },
+                  pollIntervalMs
+                )
+              : last.restMs;
           }
         }
 
-        await sleep(pollIntervalMs);
+        if (restMs > 0) await sleep(restMs);
       }
 
       throw new TimeoutError(

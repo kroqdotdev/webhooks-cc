@@ -765,25 +765,36 @@ func TestCaptureDuringCountsTheActionsTimeAndNamesTheTimeoutItWasGiven(t *testin
 }
 
 func TestLongPollingCanBeTurnedOff(t *testing.T) {
-	t.Setenv("WHK_LONG_POLL", "0")
-	api := newFakeAPI(t)
-	var queries []string
-	api.handle("GET /api/endpoints/{slug}/requests", func(w http.ResponseWriter, r *http.Request) {
-		queries = append(queries, r.URL.RawQuery)
-		w.Header().Set("X-Wait-Cursor", "c")
-		if len(queries) < 3 {
-			writeJSON(w, 200, []any{})
-			return
-		}
-		writeJSON(w, 200, []any{requestJSON("r1", time.Now().UnixMilli(), nil)})
-	})
-	if _, err := api.client().Requests.WaitFor(context.Background(), "acme-test", webhookscc.WaitOptions{PollInterval: 10 * time.Millisecond}); err != nil {
-		t.Fatal(err)
-	}
-	for _, query := range queries {
-		if strings.Contains(query, "wait=") || strings.Contains(query, "cursor=") {
-			t.Errorf("query = %q", query)
-		}
+	for _, tc := range []struct {
+		name, setting string
+		options       []webhookscc.Option
+	}{
+		{"WHK_LONG_POLL=0", "0", nil},
+		{"WithLongPoll(false)", "", []webhookscc.Option{webhookscc.WithLongPoll(false)}},
+		{"the option wins", "1", []webhookscc.Option{webhookscc.WithLongPoll(false)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("WHK_LONG_POLL", tc.setting)
+			api := newFakeAPI(t)
+			var queries []string
+			api.handle("GET /api/endpoints/{slug}/requests", func(w http.ResponseWriter, r *http.Request) {
+				queries = append(queries, r.URL.RawQuery)
+				w.Header().Set("X-Wait-Cursor", "c")
+				if len(queries) < 3 {
+					writeJSON(w, 200, []any{})
+					return
+				}
+				writeJSON(w, 200, []any{requestJSON("r1", time.Now().UnixMilli(), nil)})
+			})
+			if _, err := api.client(tc.options...).Requests.WaitFor(context.Background(), "acme-test", webhookscc.WaitOptions{PollInterval: 10 * time.Millisecond}); err != nil {
+				t.Fatal(err)
+			}
+			for _, query := range queries {
+				if strings.Contains(query, "wait=") || strings.Contains(query, "cursor=") {
+					t.Errorf("query = %q", query)
+				}
+			}
+		})
 	}
 }
 

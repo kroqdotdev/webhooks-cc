@@ -52,7 +52,11 @@ type CaptureOptions struct {
 	// Timeout defaults to 30 seconds, PollInterval to 200 milliseconds.
 	Timeout      time.Duration
 	PollInterval time.Duration
-	// Match keeps only matching requests.
+	// Match keeps only matching requests. Can be called more than once for the
+	// same request until it matches: again when a field that arrives late
+	// changes (the signature check's result, the response sent, a live
+	// tunnel's answer, an email's parsed fields). So only look at the request,
+	// and never count or collect.
 	Match Matcher
 }
 
@@ -75,32 +79,38 @@ func (c *Client) CaptureDuring(ctx context.Context, action func(*Endpoint) error
 		if err := action(endpoint); err != nil {
 			return err
 		}
-		heldFailed := false
+		holds, rest := true, poll
 		// listHeld lists what the server may hold until something arrives (past
-		// cursor, when given). It answers false when that failed in a way a
-		// plain list may not: a proxy can cut a held call, and the next one is
-		// not held.
+		// cursor, when given). It answers false when that failed because it was
+		// held: the rest of the wait polls, after rest.
 		listHeld := func(cursor string) (heldList, bool, error) {
 			asked := time.Now()
 			hold := &waitHold{length: max(0, timeout-asked.Sub(started)), cursor: cursor}
 			var err error
 			held := heldList{hold: hold}
-			if heldFailed {
+			if !holds {
 				held.requests, err = c.Requests.List(ctx, endpoint.Slug, ListOptions{Limit: limit})
 			} else {
 				held.requests, err = c.Requests.list(ctx, endpoint.Slug, ListOptions{Limit: limit}, hold)
 			}
 			held.took = time.Since(asked)
-			var apiErr *Error
-			if err != nil && (!hold.sent || ctx.Err() != nil || (errors.As(err, &apiErr) && apiErr.StatusCode < 500)) {
+			if err == nil {
+				return held, true, nil
+			}
+			retry, atOnce := afterHeldFailure(err)
+			if !hold.sent || ctx.Err() != nil || !retry {
 				return held, false, err
 			}
-			heldFailed = err != nil
-			return held, err == nil, nil
+			holds, rest = false, poll
+			if atOnce {
+				rest = 0
+			}
+			return held, false, nil
 		}
 		for time.Since(started) < timeout {
 			// Held only while the endpoint has nothing: otherwise the newest
 			// requests, at once.
+			rest = poll
 			listed, ok, err := listHeld("")
 			if err != nil {
 				return err
@@ -112,7 +122,7 @@ func (c *Client) CaptureDuring(ctx context.Context, action func(*Endpoint) error
 						matched = append(matched, listed.requests[i])
 					}
 				}
-				slices.SortStableFunc(matched, func(a, b Request) int { return a.ReceivedAt.Compare(b.ReceivedAt) })
+				slices.SortStableFunc(matched, byReceived)
 				seen, matchedCount = len(listed.requests), len(matched)
 				if len(matched) >= wanted {
 					captured = matched[:wanted]
@@ -122,22 +132,22 @@ func (c *Client) CaptureDuring(ctx context.Context, action func(*Endpoint) error
 				// parse), so all of them are listed again every poll interval.
 				// Otherwise only a new one helps.
 				if len(matched) == len(listed.requests) && listed.hold.next != "" {
-					last := listed
+					last, ok := listed, true
 					if len(listed.requests) > 0 {
-						more, ok, err := listHeld(listed.hold.next)
+						last, ok, err = listHeld(listed.hold.next)
 						if err != nil {
 							return err
 						}
-						if ok {
-							last = more
-						}
 					}
-					if !heldFailed && !sleepsBeforeNext(last.hold.next, len(last.requests), last.beyond(listed.requests), last.took, last.hold.length) {
-						continue
+					if ok {
+						rest = restBeforeNext(last.hold.next, len(last.requests), last.beyond(listed.requests), last.took, last.hold.length, poll)
 					}
 				}
 			}
-			if err := sleep(ctx, poll); err != nil {
+			if rest <= 0 {
+				continue
+			}
+			if err := sleep(ctx, rest); err != nil {
 				return err
 			}
 		}

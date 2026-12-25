@@ -1512,10 +1512,10 @@ async function waitForMultipleRequests(
     method?: string;
   }
 ): Promise<{ requests: Request[]; complete: boolean; timedOut: boolean; expectedCount: number }> {
-  const requests: Request[] = [];
+  let requests: Request[] = [];
   let complete = false;
   try {
-    await client.requests.waitForAll(endpointSlug, {
+    requests = await client.requests.waitForAll(endpointSlug, {
       count: options.count,
       timeout: options.timeout,
       pollInterval: options.pollInterval,
@@ -1528,8 +1528,9 @@ async function waitForMultipleRequests(
     });
     complete = true;
   } catch (error) {
-    // Out of time: what arrived is still the answer.
+    // Out of time: what arrived is still the answer, oldest first.
     if (!(error instanceof TimeoutError)) throw error;
+    requests.sort((left, right) => left.receivedAt - right.receivedAt);
   }
   return { requests, complete, timedOut: !complete, expectedCount: options.count };
 }

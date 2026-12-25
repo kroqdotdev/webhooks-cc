@@ -11,13 +11,7 @@
  */
 import { createHash, createHmac, createPrivateKey, sign } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  ERROR_CODE_SENTENCES,
-  holdWithin,
-  relookIn,
-  sleepsBeforeNext,
-  WebhooksCC,
-} from "../client";
+import { ERROR_CODE_SENTENCES, holdWithin, relookIn, restBeforeNext, WebhooksCC } from "../client";
 import { WebhookVerificationError, WebhooksCCError } from "../errors";
 import { runScenario, SCENARIOS, SERVER_DESCRIPTION } from "./wait-scenarios";
 import {
@@ -3132,20 +3126,21 @@ describe("conformance vectors", () => {
       ["a short timeout leaves the answer half", 5_000, 2_500],
       ["a very short timeout", 100, 50],
     ] as const;
-    // name, cursor, given, fresh, tookMs, holdMs, sleeps
+    // name, cursor, given, fresh, tookMs, holdMs, restMs, with a poll interval of 500 ms
     const pace = [
-      ["an older server answers without a cursor", null, 0, 0, 40, 20_000, true],
-      ["an older server, with requests", null, 3, 3, 40, 20_000, true],
-      ["a blank cursor is no cursor", "", 3, 3, 40, 20_000, true],
-      ["held until something arrived", "c", 1, 1, 800, 20_000, false],
-      ["requests that were already there", "c", 100, 100, 15, 20_000, false],
-      ["one new request among repeated ones", "c", 3, 1, 15, 20_000, false],
-      ["only requests the wait has seen", "c", 3, 0, 15, 20_000, true],
-      ["only requests the wait has seen, after all of its time", "c", 3, 0, 20_000, 20_000, true],
-      ["held for all of its time, nothing arrived", "c", 0, 0, 20_000, 20_000, false],
-      ["empty before its time: the server holds no more calls", "c", 0, 0, 15, 20_000, true],
-      ["empty before its time: the server is stopping", "c", 0, 0, 9_000, 20_000, true],
-      ["the clock went back during the call", "c", 0, 0, -3_600_000, 20_000, true],
+      ["an older server answers without a cursor", null, 0, 0, 40, 20_000, 500],
+      ["an older server, with requests", null, 3, 3, 40, 20_000, 500],
+      ["a blank cursor is no cursor", "", 3, 3, 40, 20_000, 500],
+      ["held until something arrived", "c", 1, 1, 800, 20_000, 0],
+      ["requests that were already there", "c", 100, 100, 15, 20_000, 0],
+      ["one new request among repeated ones", "c", 3, 1, 15, 20_000, 0],
+      ["only requests the wait has seen", "c", 3, 0, 15, 20_000, 500],
+      ["only requests the wait has seen, after all of its time", "c", 3, 0, 20_000, 20_000, 500],
+      ["held for all of its time, nothing arrived", "c", 0, 0, 20_000, 20_000, 0],
+      ["held for all of its time, which was short", "c", 0, 0, 120, 100, 380],
+      ["empty before its time: the server holds no more calls", "c", 0, 0, 15, 20_000, 500],
+      ["empty before its time: the server is stopping", "c", 0, 0, 9_000, 20_000, 500],
+      ["the clock went back during the call", "c", 0, 0, -3_600_000, 20_000, 500],
     ] as const;
     const relooks = [
       ["a request that just did not match", 0, 500, 500],
@@ -3158,9 +3153,9 @@ describe("conformance vectors", () => {
     for (const [name, clientTimeoutMs, holdMs] of holds) {
       expect(holdWithin(clientTimeoutMs), name).toBe(holdMs);
     }
-    for (const [name, cursor, given, fresh, tookMs, holdMs, sleeps] of pace) {
+    for (const [name, cursor, given, fresh, tookMs, holdMs, restMs] of pace) {
       const call = { cursor: cursor ?? undefined, given, fresh, tookMs, holdMs };
-      expect(sleepsBeforeNext(call), name).toBe(sleeps);
+      expect(restBeforeNext(call, 500), name).toBe(restMs);
     }
     for (const [name, knownMs, pollMs, inMs] of relooks) {
       expect(relookIn(knownMs, pollMs) ?? null, name).toBe(inMs);
@@ -3176,7 +3171,7 @@ describe("conformance vectors", () => {
     );
     await expect(
       file(
-        "How a wait (waitFor and its kin) asks a server that can hold a call open until something arrives. op hold: a client whose calls time out after clientTimeoutMs asks the server to hold a call for at most expected.holdMs (the wait query parameter, in seconds), and for no longer than the wait has left. op pace: after a call answered with cursor (the X-Wait-Cursor header, null when absent), given requests of which fresh were new to the wait, tookMs after it was sent asking for holdMs, expected.sleeps says whether the wait sleeps its poll interval before the next call or asks again at once, with the cursor. The cursor is taken only when every request of the answer was looked at. A call that failed is followed by a sleep, then by one that is not held (wait=0) with the cursor it was sent with. op relook: a wait with requests that did not match lists again, without wait or cursor, expected.inMs after a look at which the newest of them had been known for knownMs (null: no more), and gives its matcher those whose late fields changed (signature, response, live response, parse). " +
+        "How a wait (waitFor and its kin) asks a server that can hold a call open until something arrives. op hold: a client whose calls time out after clientTimeoutMs asks the server to hold a call for at most expected.holdMs (the wait query parameter, in seconds), and for no longer than the wait has left. op pace: after a call answered with cursor (the X-Wait-Cursor header, null when absent), given requests of which fresh were new to the wait, tookMs after it was sent asking for holdMs, expected.restMs is how long the wait, whose poll interval is pollMs, sleeps before the next call with the cursor (less when a relook is due sooner). The cursor is taken only when every request of the answer was looked at. Once a held call failed with anything but 401, 404 or 429, the rest of the wait polls, without wait or cursor: at once after another 4xx, else after a sleep. Requests are returned by receivedAt, whatever order they were given in. op relook: a wait with requests that did not match lists again, without wait or cursor, expected.inMs after a look at which the newest of them had been known for knownMs (null: no more), and gives its matcher those whose late fields changed (signature, response, live response, parse). " +
           SERVER_DESCRIPTION,
         [
           ...holds.map(([name, clientTimeoutMs, holdMs]) => ({
@@ -3185,7 +3180,7 @@ describe("conformance vectors", () => {
             clientTimeoutMs,
             expected: { holdMs },
           })),
-          ...pace.map(([name, cursor, given, fresh, tookMs, holdMs, sleeps]) => ({
+          ...pace.map(([name, cursor, given, fresh, tookMs, holdMs, restMs]) => ({
             name,
             op: "pace",
             cursor,
@@ -3193,7 +3188,8 @@ describe("conformance vectors", () => {
             fresh,
             tookMs,
             holdMs,
-            expected: { sleeps },
+            pollMs: 500,
+            expected: { restMs },
           })),
           ...relooks.map(([name, knownMs, pollMs, inMs]) => ({
             name,

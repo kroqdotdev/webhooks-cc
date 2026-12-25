@@ -1,6 +1,7 @@
 package webhookscc
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -30,6 +31,7 @@ type waitVector struct {
 
 	Via       string `json:"via"`
 	Server    string `json:"server"`
+	Status    int    `json:"status"`
 	Count     int    `json:"count"`
 	TimeoutMs int64  `json:"timeoutMs"`
 	PollMs    int64  `json:"pollMs"`
@@ -56,11 +58,12 @@ type waitVector struct {
 
 type waitOutcome struct {
 	HoldMs int64  `json:"holdMs"`
-	Sleeps bool   `json:"sleeps"`
+	RestMs int64  `json:"restMs"`
 	InMs   *int64 `json:"inMs"`
 
 	IDs      []string `json:"ids"`
 	TimesOut bool     `json:"timesOut"`
+	Status   int      `json:"status"`
 	MaxCalls int64    `json:"maxCalls"`
 	MaxMs    int64    `json:"maxMs"`
 }
@@ -90,8 +93,8 @@ func TestWaitVectors(t *testing.T) {
 				if vector.Cursor != nil {
 					cursor = *vector.Cursor
 				}
-				if got := sleepsBeforeNext(cursor, vector.Given, vector.Fresh, ms(vector.TookMs), ms(vector.HoldMs)); got != vector.Expected.Sleeps {
-					t.Errorf("sleeps %t, want %t", got, vector.Expected.Sleeps)
+				if got := restBeforeNext(cursor, vector.Given, vector.Fresh, ms(vector.TookMs), ms(vector.HoldMs), ms(vector.PollMs)); got != ms(vector.Expected.RestMs) {
+					t.Errorf("rests %s, want %d ms", got, vector.Expected.RestMs)
 				}
 			case "relook":
 				in, more := relookIn(ms(vector.KnownMs), ms(vector.PollMs))
@@ -123,7 +126,11 @@ func runWaitScenario(t *testing.T, scenario waitVector) {
 		}
 	}))
 	defer server.Close()
-	client, err := New(WithAPIKey("whcc_test"), WithBaseURL(server.URL), WithWebhookURL(server.URL))
+	options := []Option{WithAPIKey("whcc_test"), WithBaseURL(server.URL), WithWebhookURL(server.URL)}
+	if scenario.ClientTimeoutMs > 0 {
+		options = append(options, WithTimeout(time.Duration(scenario.ClientTimeoutMs)*time.Millisecond))
+	}
+	client, err := New(options...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +167,12 @@ func runWaitScenario(t *testing.T, scenario waitVector) {
 	if scenario.ExpectedIn.Go != nil {
 		expected = *scenario.ExpectedIn.Go
 	}
-	if expected.TimesOut {
+	if expected.Status != 0 {
+		var apiErr *Error
+		if !errors.As(err, &apiErr) || apiErr.StatusCode != expected.Status {
+			t.Errorf("err = %v, want status %d", err, expected.Status)
+		}
+	} else if expected.TimesOut {
 		if !errors.Is(err, ErrTimeout) {
 			t.Errorf("err = %v, want a timeout", err)
 		}
@@ -195,8 +207,8 @@ func (scenario waitVector) serve(w http.ResponseWriter, r *http.Request, started
 		wait = time.Duration(seconds * float64(time.Second))
 		cursor = query.Get("cursor")
 	}
-	if scenario.Server == "refuses" && wait > 0 {
-		writeWaitJSON(w, http.StatusGatewayTimeout, map[string]any{"error": "timeout"})
+	if scenario.Server == "denies" || (scenario.Server == "refuses" && wait > 0) {
+		writeWaitJSON(w, cmp.Or(scenario.Status, http.StatusGatewayTimeout), map[string]any{"error": "refused"})
 		return
 	}
 	limit, _ := strconv.Atoi(query.Get("limit"))
@@ -205,17 +217,19 @@ func (scenario waitVector) serve(w http.ResponseWriter, r *http.Request, started
 	listed, covered := []map[string]any{}, 0
 	for {
 		existing := scenario.existing(started)
-		if cursor != "" {
-			after, _ := strconv.Atoi(cursor[1:])
-			listed = existing[after:min(len(existing), after+limit)]
-			covered = after + len(listed)
-		} else {
-			listed = listed[:0]
-			for _, request := range slices.Backward(existing) {
-				if request["receivedAt"].(int64) >= since && len(listed) < limit {
-					listed = append(listed, request)
-				}
+		recent := slices.IndexFunc(existing, func(r map[string]any) bool { return r["receivedAt"].(int64) >= since })
+		if recent < 0 {
+			recent = len(existing)
+		}
+		if cursor != "" || (holds && query.Has("wait") && query.Has("since")) {
+			if cursor != "" {
+				recent, _ = strconv.Atoi(cursor[1:])
 			}
+			listed = existing[recent:min(len(existing), recent+min(100, limit))]
+			covered = recent + len(listed)
+		} else {
+			listed = slices.Clone(existing[max(recent, len(existing)-limit):])
+			slices.Reverse(listed)
 			covered = len(existing)
 		}
 		if len(listed) > 0 || !time.Now().Before(until) || r.Context().Err() != nil {

@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 import httpx
 
 from ._sentinel import UNSET
-from .client import _Hold, _holding, _sleeps_before_next
+from .client import _after_held_failure, _Hold, _holding, _received_at, _rest_before_next
 from .durations import Duration, parse_duration
 from .errors import RateLimitError, TimeoutError, WebhooksCCError, wait_timeout_message
 from .matchers import Matcher
@@ -180,36 +180,39 @@ def capture_during(
                 match=match,
             )
         seen = matched_count = 0
-        held_failed = False
+        holds = True
+        rest_ms = poll_ms
 
         def list_held(cursor: str | None = None) -> tuple[list[Request], _Hold, float] | None:
             """A list the server may hold until something arrives (past ``cursor``, when
-            given). None when that failed in a way a plain list may not: a proxy can cut a
-            held call, and the next one is not held."""
-            nonlocal held_failed
+            given). ``None`` when that failed because it was held: the rest of the wait
+            polls, after ``rest_ms``."""
+            nonlocal holds, rest_ms
             asked = time.monotonic()
             hold = _Hold(max(0.0, timeout_ms - (asked - started) * 1000), cursor)
             try:
                 requests = _holding(
-                    None if held_failed else hold,
+                    hold if holds else None,
                     lambda: client.requests.list(endpoint.slug, limit=limit),
                 )
             except (WebhooksCCError, httpx.TransportError) as error:
-                if not hold.sent or 0 < getattr(error, "status_code", 0) < 500:
+                after = _after_held_failure(error) if hold.sent else None
+                if after is None:
                     raise
-                held_failed = True
+                holds = False
+                rest_ms = 0.0 if after == "now" else poll_ms
                 return None
-            held_failed = False
             return requests, hold, (time.monotonic() - asked) * 1000
 
         while (time.monotonic() - started) * 1000 < timeout_ms:
             # Held only while the endpoint has nothing: otherwise the newest requests, at once.
+            rest_ms = poll_ms
             listed = list_held()
             if listed is not None:
                 requests, hold, _ = listed
                 matched = sorted(
                     (request for request in requests if match is None or match(request)),
-                    key=lambda request: request.received_at,
+                    key=_received_at,
                 )
                 if len(matched) >= wanted:
                     return matched[:wanted]
@@ -218,17 +221,19 @@ def capture_during(
                 # of them are listed again every poll interval. Otherwise only a new one helps.
                 if len(matched) == len(requests) and hold.next:
                     known = {request.id for request in requests}
-                    last = (list_held(hold.next) or listed) if requests else listed
-                    given, hold, took_ms = last
-                    if not held_failed and not _sleeps_before_next(
-                        cursor=hold.next,
-                        given=len(given),
-                        fresh=sum(request.id not in known for request in given),
-                        took_ms=took_ms,
-                        hold_ms=hold.ms,
-                    ):
-                        continue
-            time.sleep(poll_ms / 1000)
+                    last = list_held(hold.next) if requests else listed
+                    if last is not None:
+                        given, hold, took_ms = last
+                        rest_ms = _rest_before_next(
+                            cursor=hold.next,
+                            given=len(given),
+                            fresh=sum(request.id not in known for request in given),
+                            took_ms=took_ms,
+                            hold_ms=hold.ms,
+                            poll_ms=poll_ms,
+                        )
+            if rest_ms > 0:
+                time.sleep(rest_ms / 1000)
         raise TimeoutError(
             timeout_ms,
             wait_timeout_message(

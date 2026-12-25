@@ -85,7 +85,7 @@ func (s *RequestsService) list(ctx context.Context, slug string, opts ListOption
 	if opts.WithoutBodies {
 		query.Set("bodies", "false")
 	}
-	if !longPolls() {
+	if !s.c.longPoll {
 		hold = nil
 	}
 	if hold != nil {
@@ -254,7 +254,11 @@ type WaitOptions struct {
 	// PollInterval is the pace when the server cannot hold a call open until
 	// something arrives. It defaults to 500 milliseconds.
 	PollInterval time.Duration
-	// Match keeps only matching requests.
+	// Match keeps only matching requests. Can be called more than once for the
+	// same request until it matches: again when a field that arrives late
+	// changes (the signature check's result, the response sent, a live
+	// tunnel's answer, an email's parsed fields). So only look at the request,
+	// and never count or collect.
 	Match Matcher
 	// Since is where the wait looks back to; by default five minutes before it
 	// starts, so a request that arrived just before still counts.
@@ -304,20 +308,49 @@ func holdWithin(timeout time.Duration) time.Duration {
 	return min(maxHold, timeout-min(10*time.Second, timeout/2))
 }
 
-// longPolls is false with WHK_LONG_POLL=0, which makes every wait poll, for a
-// network that breaks held calls.
-func longPolls() bool {
+// longPollsByDefault is false with WHK_LONG_POLL=0, which makes every wait
+// poll, for a network that breaks held calls.
+func longPollsByDefault() bool {
 	setting := os.Getenv("WHK_LONG_POLL")
 	return setting != "0" && setting != "false"
 }
 
-// sleepsBeforeNext says whether a wait sleeps its poll interval before it asks
-// again. Not after an answer with a request it had not seen (fresh), nor after
-// an empty one that was held for all of its time. A server that repeats itself
-// is polled.
-func sleepsBeforeNext(cursor string, given, fresh int, took, hold time.Duration) bool {
-	return cursor == "" || (fresh == 0 && (given > 0 || took < hold))
+// afterHeldFailure is what a wait does after a held call failed. Something
+// between here and the server may cut, time out or refuse a call for being
+// held, and still answer a plain list: from then on the wait polls (retry), at
+// once after a refusal, which a plain list tells from one of the API's own,
+// else after a rest. Not retry when holding had no part in it.
+func afterHeldFailure(err error) (retry, atOnce bool) {
+	var apiErr *Error
+	if !errors.As(err, &apiErr) {
+		return true, false
+	}
+	switch apiErr.StatusCode {
+	case http.StatusUnauthorized, http.StatusNotFound, http.StatusTooManyRequests:
+		return false, false
+	}
+	return true, apiErr.StatusCode >= 400 && apiErr.StatusCode < 500
 }
+
+// restBeforeNext is how long a wait sleeps before it asks again. Not at all
+// after an answer with a request it had not seen (fresh). After an empty one
+// that was held for all of its time, what is left of the poll interval, so a
+// client whose short timeout allows only short holds asks no more often than
+// it would polling. Otherwise the poll interval: the server does not hold
+// calls, holds as many as it may, or repeats itself.
+func restBeforeNext(cursor string, given, fresh int, took, hold, poll time.Duration) time.Duration {
+	switch {
+	case cursor == "":
+		return poll
+	case fresh > 0:
+		return 0
+	case given > 0 || took < hold:
+		return poll
+	}
+	return max(0, poll-took)
+}
+
+func byReceived(a, b Request) int { return a.ReceivedAt.Compare(b.ReceivedAt) }
 
 // relookIn is when to look again at requests that did not match: a signature
 // verdict, a layout's result or the local app's answer can still come, and a
@@ -420,7 +453,8 @@ func collect(
 	// matched once it was collected.
 	const matched = ""
 	seen := map[string]string{}
-	cursor, failed := "", false
+	cursor := ""
+	holds := true // once a held call failed, the rest of the wait polls
 	newestSeenAt := start
 	var relookAt time.Time
 	var lastErr error
@@ -442,17 +476,20 @@ func collect(
 			}
 		}
 		var hold *waitHold
-		if !relooks {
+		if !relooks && holds {
 			hold = &waitHold{length: length, cursor: cursor}
-			if failed {
-				// One call that is not held: a proxy may refuse those that are.
-				hold.length = 0
-			}
 		}
 		requests, err := fetch(ctx, lastChecked, hold)
 		took := time.Since(askedAt)
-		failed = err != nil
 		lastErr = err
+		if err != nil && ctx.Err() == nil && hold != nil && hold.sent {
+			if retry, atOnce := afterHeldFailure(err); retry {
+				holds, cursor = false, ""
+				if atOnce {
+					continue
+				}
+			}
+		}
 		switch {
 		case err == nil:
 			// The next poll starts a little before the newest request seen, on
@@ -479,7 +516,7 @@ func collect(
 			// A network blip, a poll that timed out or a server error: try
 			// again at the next poll.
 		}
-		slices.SortStableFunc(requests, func(a, b Request) int { return a.ReceivedAt.Compare(b.ReceivedAt) })
+		slices.SortStableFunc(requests, byReceived)
 		fresh := 0
 		for _, request := range requests {
 			late := lateFields(&request)
@@ -501,20 +538,27 @@ func collect(
 			seen[request.ID] = matched
 			collected = append(collected, request)
 			if len(collected) >= wanted {
-				return collected[:wanted], nil
+				// A capture can become visible after one received later.
+				slices.SortStableFunc(collected, byReceived)
+				return collected, nil
 			}
 		}
-		if err == nil {
-			if hold == nil {
-				continue
-			}
+		rest := poll
+		switch {
+		case err != nil:
+		case hold != nil:
 			cursor = hold.next
-			if !sleepsBeforeNext(cursor, len(requests), fresh, took, hold.length) {
-				continue
+			rest = restBeforeNext(cursor, len(requests), fresh, took, hold.length, poll)
+			if cursor != "" && !relookAt.IsZero() && len(seen) > len(collected) {
+				rest = min(rest, time.Until(relookAt))
 			}
+		case relooks:
+			rest = 0
 		}
-		remaining := timeout - time.Since(start)
-		if err := sleep(ctx, min(poll, max(0, remaining))); err != nil {
+		if rest = min(rest, timeout-time.Since(start)); rest <= 0 {
+			continue
+		}
+		if err := sleep(ctx, rest); err != nil {
 			return nil, err
 		}
 	}

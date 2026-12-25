@@ -8,6 +8,7 @@ import re
 import time
 from collections.abc import Callable
 from datetime import timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -1249,8 +1250,14 @@ def test_a_held_call_never_outlasts_the_clients_own_timeout() -> None:
     assert 2 < waits[3] <= 3
 
 
-def test_waits_poll_when_long_polling_is_turned_off(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("WHK_LONG_POLL", "0")
+@pytest.mark.parametrize(
+    ("setting", "options"),
+    [("0", {}), ("", {"long_poll": False}), ("1", {"long_poll": False})],
+)
+def test_waits_poll_when_long_polling_is_turned_off(
+    monkeypatch: pytest.MonkeyPatch, setting: str, options: dict[str, Any]
+) -> None:
+    monkeypatch.setenv("WHK_LONG_POLL", setting)
     calls: list[dict[str, str]] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -1258,9 +1265,16 @@ def test_waits_poll_when_long_polling_is_turned_off(monkeypatch: pytest.MonkeyPa
         items = [captured("r1")] if len(calls) == 3 else []
         return httpx.Response(200, json=items, headers={"X-Wait-Cursor": "c"})
 
-    make_client(handler).requests.wait_for("acme", poll_interval=10)
+    make_client(handler, **options).requests.wait_for("acme", poll_interval=10)
     assert len(calls) == 3
     assert all("wait" not in call and "cursor" not in call for call in calls)
+
+
+def test_a_replaced_list_may_answer_with_stand_ins(monkeypatch: pytest.MonkeyPatch) -> None:
+    client = make_client(lambda request: httpx.Response(500))
+    stand_in = SimpleNamespace(id="r1", received_at=1, path="/x")
+    monkeypatch.setattr(client.requests, "list", lambda slug, **options: [stand_in])
+    assert client.requests.wait_for("acme", match=lambda r: r.path == "/x").id == "r1"
 
 
 def test_a_replaced_list_decides_what_waits_see(monkeypatch: pytest.MonkeyPatch) -> None:

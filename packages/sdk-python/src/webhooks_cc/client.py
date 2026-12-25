@@ -472,6 +472,10 @@ class WebhooksCC:
     connections. Durations (``timeout``, ``poll_interval``) take ``"30s"``,
     ``"500ms"``, ``"5m"``, a ``timedelta``, or a number of milliseconds.
 
+    Pass ``long_poll=False``, or set ``WHK_LONG_POLL=0``, when a proxy breaks calls that
+    stay open: every wait then polls at the poll interval from the start. The argument wins
+    over the variable.
+
     Without ``api_key`` and ``WHK_API_KEY``, the client acts for the account an AI
     agent was connected to (see :meth:`connect`), when the shared agent credential
     file holds such a connection.
@@ -482,6 +486,7 @@ class WebhooksCC:
     _base_url: str
     _http: httpx.Client
     _timeout_ms: float
+    _long_poll: bool
 
     def __init__(
         self,
@@ -493,6 +498,7 @@ class WebhooksCC:
         retry: RetryOptions | None = None,
         email_domain: str = DEFAULT_EMAIL_DOMAIN,
         http_client: httpx.Client | None = None,
+        long_poll: bool | None = None,
     ) -> None:
         # Stripped, because httpx quotes a header with a stray newline in its error.
         key = (api_key if api_key is not None else os.environ.get(API_KEY_ENV, "")).strip()
@@ -515,6 +521,8 @@ class WebhooksCC:
             email_domain=email_domain,
             http_client=http_client,
         )
+        if long_poll is not None:
+            self._long_poll = long_poll
         self._api_key = key or None
         if store is not None and slot is not None:
             self._tokens = AgentTokens(
@@ -543,6 +551,7 @@ class WebhooksCC:
             webhook_url or os.environ.get(WEBHOOK_URL_ENV) or DEFAULT_WEBHOOK_URL
         ).rstrip("/")
         self._timeout_ms = parse_duration(timeout)
+        self._long_poll = _long_polls_by_default()
         self._retry = retry or RetryOptions()
         self._backoff_ms = parse_duration(self._retry.backoff)
         self._email_domain = email_domain
@@ -1403,7 +1412,7 @@ class Requests:
             params["kind"] = kind
         if not bodies:
             params["bodies"] = "false"
-        hold = _HOLD.get() if _long_polls() else None
+        hold = _HOLD.get() if self._client._long_poll else None
         if hold is None:
             items = self._client._api("GET", f"/endpoints/{slug}/requests", params=params)
         else:
@@ -2778,7 +2787,7 @@ def _hold_within(timeout_ms: float) -> float:
     return min(_MAX_HOLD_MS, timeout_ms - min(10_000, timeout_ms / 2))
 
 
-def _long_polls() -> bool:
+def _long_polls_by_default() -> bool:
     """``WHK_LONG_POLL=0`` makes every wait poll, for a network that breaks held calls."""
     return os.environ.get("WHK_LONG_POLL") not in ("0", "false")
 
@@ -2812,15 +2821,38 @@ def _holding(hold: _Hold | None, fetch: Callable[[], list[Request]]) -> list[Req
         _HOLD.reset(token)
 
 
-def _sleeps_before_next(
-    *, cursor: str | None, given: int, fresh: int, took_ms: float, hold_ms: float
-) -> bool:
-    """Whether a wait sleeps its poll interval before it asks again. Not after an answer
-    with a request it had not seen (``fresh``), nor after an empty one that was held for
-    all of its time. A server that repeats itself is polled."""
+def _after_held_failure(error: Exception) -> Literal["now", "rest"] | None:
+    """What a wait does after a held call failed. Something between here and the server
+    may cut, time out or refuse a call for being held, and still answer a plain list: from
+    then on the wait polls, ``now`` after a refusal, which a plain list tells from one of
+    the API's own, else after a ``rest``. ``None`` when holding had no part in it."""
+    status = getattr(error, "status_code", 0)
+    if status in (401, 404, 429):
+        return None
+    return "now" if 400 <= status < 500 else "rest"
+
+
+def _rest_before_next(
+    *,
+    cursor: str | None,
+    given: int,
+    fresh: int,
+    took_ms: float,
+    hold_ms: float,
+    poll_ms: float,
+) -> float:
+    """How long a wait sleeps before it asks again. Not at all after an answer with a
+    request it had not seen (``fresh``). After an empty one that was held for all of its
+    time, what is left of the poll interval, so a client whose short timeout allows only
+    short holds asks no more often than it would polling. Otherwise the poll interval: the
+    server does not hold calls, holds as many as it may, or repeats itself."""
     if not cursor:
-        return True
-    return fresh == 0 and (given > 0 or took_ms < hold_ms)
+        return poll_ms
+    if fresh > 0:
+        return 0.0
+    if given > 0 or took_ms < hold_ms:
+        return poll_ms
+    return max(0.0, poll_ms - took_ms)
 
 
 def _relook_in(known_ms: float, poll_ms: float) -> float | None:
@@ -2831,16 +2863,22 @@ def _relook_in(known_ms: float, poll_ms: float) -> float | None:
     return max(poll_ms, known_ms) if known_ms < _RELOOK_MS else None
 
 
+def _received_at(request: Request) -> float:
+    return request.received_at
+
+
 def _late_fields(request: Request) -> tuple[object, ...]:
-    """What can still change after a request was captured."""
+    """What can still change after a request was captured. A test's stand-in for a request
+    may lack any of it."""
+    raw = getattr(request, "raw", None) or {}
     return (
-        request.signature_verified,
-        request.signature_error,
-        request.signing_provider,
-        request.raw.get("responseStatus"),
-        request.raw.get("responseRule"),
-        request.live_response,
-        request.parsed,
+        getattr(request, "signature_verified", None),
+        getattr(request, "signature_error", None),
+        getattr(request, "signing_provider", None),
+        raw.get("responseStatus"),
+        raw.get("responseRule"),
+        getattr(request, "live_response", None),
+        getattr(request, "parsed", None),
     )
 
 
@@ -2873,7 +2911,8 @@ def _collect(
     # collected.
     seen: dict[str, tuple[object, ...] | None] = {}
     cursor: str | None = None
-    failed = False
+    # Once a held call failed, the rest of the wait polls.
+    holds = True
     newest_seen_at = start
     relook_at: float | None = None
     iterations = 0
@@ -2894,25 +2933,26 @@ def _collect(
                 relook_at = None if gap is None else asked_at + gap
             else:
                 hold_ms = min(hold_ms, relook_at - asked_at)
-        # After a failure one call that is not held: a proxy may refuse those that are.
-        hold = None if relooks else _Hold(0 if failed else hold_ms, cursor)
+        hold = None if relooks or not holds else _Hold(hold_ms, cursor)
+        rest_ms = poll_ms
         failed = True
         try:
-            requests = sorted(
-                _holding(hold, partial(fetch, last_checked)),
-                key=lambda request: request.received_at,
-            )
+            requests = sorted(_holding(hold, partial(fetch, last_checked)), key=_received_at)
             failed = False
-        except (UnauthorizedError, NotFoundError):
-            raise
-        except (RateLimitError, TimeoutError) as error:
-            last_error = error  # a poll that timed out is retried like a network blip
-        except WebhooksCCError as error:
-            if error.status_code < 500:
-                raise
+        except (WebhooksCCError, httpx.TransportError) as error:
             last_error = error
-        except httpx.TransportError as error:
-            last_error = error  # a network blip: try again at the next poll
+            after = _after_held_failure(error) if hold is not None and hold.sent else None
+            if after is not None:
+                holds, cursor = False, None
+                if after == "now":
+                    continue
+            # A poll that timed out is retried like a network blip or a server error.
+            elif (
+                isinstance(error, WebhooksCCError)
+                and error.status_code < 500
+                and not isinstance(error, (RateLimitError, TimeoutError))
+            ):
+                raise
 
         # The next poll starts a little before the newest request seen, on the server's
         # clock. A boundary taken from the local clock would skip whatever arrives in the
@@ -2940,22 +2980,26 @@ def _collect(
             seen[request.id] = None
             collected.append(request)
             if len(collected) >= wanted:
-                return collected[:wanted]
+                # A capture can become visible after one received later.
+                return sorted(collected, key=_received_at)
 
-        if not failed:
-            if hold is None:
-                continue
+        if not failed and hold is not None:
             cursor = hold.next
-            if not _sleeps_before_next(
+            rest_ms = _rest_before_next(
                 cursor=cursor,
                 given=len(requests),
                 fresh=fresh,
                 took_ms=took_ms,
                 hold_ms=hold.ms,
-            ):
-                continue
-        remaining = timeout_ms - (_now_ms() - start)
-        _sleep_ms(min(poll_ms, max(0.0, remaining)))
+                poll_ms=poll_ms,
+            )
+            if cursor is not None and relook_at is not None and len(seen) > len(collected):
+                rest_ms = min(rest_ms, relook_at - _now_ms())
+        elif not failed and relooks:
+            rest_ms = 0.0
+        rest_ms = min(rest_ms, timeout_ms - (_now_ms() - start))
+        if rest_ms > 0:
+            _sleep_ms(rest_ms)
 
     raise TimeoutError(
         timeout_ms,
