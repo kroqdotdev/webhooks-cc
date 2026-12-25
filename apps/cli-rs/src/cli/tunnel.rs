@@ -7,8 +7,8 @@ use tokio::sync::mpsc;
 use crate::api::ApiClient;
 use crate::api::stream::join_stream;
 use crate::cli::output::{
-    bold, dim, green, method_color, print_reconnected, print_reconnecting, red, sanitize,
-    sanitize_line,
+    bold, dim, green, method_color, print_reconnected, print_reconnecting, print_too_large, red,
+    sanitize, sanitize_line,
 };
 use crate::share::{self, Kind, Rewrite, Session, Update};
 use crate::tunnel::{EMAIL_SKIPPED, EmailOptions, Tunnel, email_target_url, parse_target};
@@ -262,6 +262,7 @@ pub async fn run(
                         reconnecting = true;
                         print_reconnecting(json, attempt, delay_ms, &reason);
                     }
+                    SseEvent::TooLarge { id } => print_too_large(json, id.as_deref()),
                     SseEvent::Connected => {
                         if reconnecting {
                             reconnecting = false;

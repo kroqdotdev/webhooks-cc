@@ -911,6 +911,12 @@ pub enum SseEvent {
     /// The server rotated the stream (it closes every connection after 30 minutes).
     /// The stream layer reconnects transparently; consumers can ignore this.
     Timeout,
+    /// A captured request whose event is larger than the CLI reads from the
+    /// stream (more than the server sends today). It was skipped here and is
+    /// still stored; `id` when the event's start named it.
+    TooLarge {
+        id: Option<String>,
+    },
     /// The stream dropped and the stream layer is about to retry.
     Reconnecting {
         attempt: u32,

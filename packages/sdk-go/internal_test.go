@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"webhooks.cc/go/internal/agentfile"
@@ -53,6 +54,16 @@ func TestSSEReaderRefusesOversizedLinesAndEvents(t *testing.T) {
 	many := strings.Repeat("data: "+strings.Repeat("x", 40)+"\n", 5) + "\n"
 	if _, err := read(many); !errors.Is(err, errSSETooLarge) {
 		t.Errorf("an event of many lines: %v", err)
+	}
+}
+
+// A network read can end anywhere, inside a character too, and only a newline
+// ends a line (U+2028 and U+0085 do not).
+func TestSSEReaderKeepsCharactersWhole(t *testing.T) {
+	data := "a\u00e9\u20ac\U0001f600\u2028\u0085z" + strings.Repeat("\u20ac", 100_000)
+	reader := newSSEReader(iotest.OneByteReader(strings.NewReader("event: request\ndata: "+data+"\n\n")), nil)
+	if frame, err := reader.next(); err != nil || frame.event != "request" || frame.data != data {
+		t.Errorf("got %d bytes, %v; want %d", len(frame.data), err, len(data))
 	}
 }
 

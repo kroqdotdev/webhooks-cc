@@ -22,7 +22,7 @@ use tokio::sync::mpsc;
 use tokio::time::Instant;
 
 use crate::api::ApiClient;
-use crate::cli::output::{dim, print_request_detail, print_request_line};
+use crate::cli::output::{dim, print_request_detail, print_request_line, too_large_note};
 use crate::error::{ApiError, CliError, classify};
 use crate::types::{CapturedRequest, SseEvent};
 use crate::util::format::parse_duration;
@@ -246,16 +246,23 @@ pub async fn run(client: &ApiClient, options: WaitOptions, json: bool) -> Result
     let mut seen: HashSet<String> = HashSet::new();
     // Each match's id and the stream's copy of it.
     let mut matched: Vec<(String, Value)> = Vec::new();
+    // Skipped by the stream layer, so never matched: the timeout names them,
+    // also with --json, where nothing else would.
+    let mut too_large: Vec<String> = Vec::new();
     let outcome: Result<()> = loop {
         let event = match tokio::time::timeout_at(deadline, rx.recv()).await {
             Ok(event) => event,
             Err(_) => {
-                break Err(CliError::Timeout(format!(
+                let mut message = format!(
                     "{} of {count} matching request(s) arrived at {slug} within {}. Check that the sender ran.",
                     matched.len(),
                     options.timeout
-                ))
-                .into());
+                );
+                for note in &too_large {
+                    message.push(' ');
+                    message.push_str(note);
+                }
+                break Err(CliError::Timeout(message).into());
             }
         };
         match event {
@@ -289,6 +296,13 @@ pub async fn run(client: &ApiClient, options: WaitOptions, json: bool) -> Result
                         dim(&format!("Reconnecting (attempt {attempt}): {reason}"))
                     );
                 }
+            }
+            Some(SseEvent::TooLarge { id }) => {
+                let note = too_large_note(id.as_deref());
+                if !json {
+                    crate::errln!("  {}", dim(&note));
+                }
+                too_large.push(note);
             }
             Some(SseEvent::Connected | SseEvent::Timeout) => {}
             // The stream ended: its error (a missing endpoint, refused

@@ -39,7 +39,7 @@ from ._agent_tokens import AgentTokens, SlotBinding, cached_token
 from ._crypto import json_body
 from ._js import JS_SPACE, js_to_number, js_trim
 from ._sentinel import UNSET
-from ._sse import parse_sse
+from ._sse import parse_sse, sse_lines
 from .agent import AccessToken, AgentAuthError
 from .credentials import AgentCredentialStore
 from .durations import Duration, parse_duration
@@ -2952,7 +2952,7 @@ def _subscribe(
                 )
                 rotated = False
                 try:
-                    for frame in parse_sse(response.iter_lines()):
+                    for frame in parse_sse(sse_lines(response.iter_bytes())):
                         if expired():
                             return
                         if frame.event == "request":

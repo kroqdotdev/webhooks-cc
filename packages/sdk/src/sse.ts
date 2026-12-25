@@ -60,7 +60,11 @@ export async function* parseSSE(
       const { done, value } = result;
       if (done) break;
 
-      buffer += decoder.decode(value, { stream: true });
+      const text = decoder.decode(value, { stream: true });
+      buffer += text;
+      // Splitting reads the whole buffer: only once a line has ended, or a
+      // large event costs its size again for every chunk it comes in.
+      if (!text.includes("\n")) continue;
       const lines = buffer.split("\n");
       // Keep the last partial line in the buffer
       buffer = lines.pop()!;
