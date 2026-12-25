@@ -1296,7 +1296,8 @@ def verify_standard_webhook_signature(
     ``webhook-timestamp``.
 
     Raises ``ValueError`` when the secret decodes to an empty key (``whsec_``)
-    or a ``whpk_`` key is not 32 bytes of base64.
+    or contains ``whpk_`` anywhere but at its start, exactly so written, or a
+    ``whpk_`` key is not 32 bytes of base64.
     """
     _require_secret(secret, "verify_standard_webhook_signature")
     # Decoded first, so a secret with no key raises whatever the request carries.
@@ -1387,7 +1388,7 @@ def _verify_signed_forward(
     function_name: str,
 ) -> Any:
     _require_secret(secret, function_name)
-    decode_standard_webhook_secret(secret)  # an empty key is a ValueError, never a verdict
+    decode_standard_webhook_secret(secret)  # no HMAC key is a ValueError, never a verdict
     message_id = _get_header(headers, "webhook-id")
     timestamp_header = _get_header(headers, "webhook-timestamp")
     signature_header = _get_header(headers, "webhook-signature")

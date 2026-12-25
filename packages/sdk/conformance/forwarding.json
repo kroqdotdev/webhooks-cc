@@ -1,7 +1,7 @@
 {
   "version": 3,
   "generatedBy": "packages/sdk/src/__tests__/conformance.test.ts",
-  "description": "webhooks.cc's own forwarding signatures. Call the port's equivalent of function with body (or the bytes of bodyBase64), headers and secret, with the clock at now (milliseconds). expected.ok means it returns the parsed event, the parsed body (verifyForwardedJson, for a destination's own JSON, which can be any JSON value) or the relay metadata; expected.error is the error code it raises. expected.invalidSecret means it refuses the secret itself, whatever the request carries, with the error the language uses for a bad argument rather than a verification error: the secret decodes to an empty key, and an HMAC keyed with nothing is one anyone can compute.",
+  "description": "webhooks.cc's own forwarding signatures. Call the port's equivalent of function with body (or the bytes of bodyBase64), headers and secret, with the clock at now (milliseconds). expected.ok means it returns the parsed event, the parsed body (verifyForwardedJson, for a destination's own JSON, which can be any JSON value) or the relay metadata; expected.error is the error code it raises. expected.invalidSecret means it refuses the secret itself, whatever the request carries, with the error the language uses for a bad argument rather than a verification error: the secret decodes to an empty key, and an HMAC keyed with nothing is one anyone can compute, or it holds a whpk_ public key, which is no HMAC key.",
   "vectors": [
     {
       "name": "forwarded email",
@@ -408,6 +408,157 @@
       "now": 1767225660000,
       "body": "{\"id\":\"evt_1\",\"note\":\"café ✓\"}",
       "headers": {},
+      "expected": {
+        "invalidSecret": true
+      }
+    },
+    {
+      "name": "relayed request, a whpk_ key with nothing around it is refused",
+      "function": "verifyRelayedRequest",
+      "secret": "whpk_uWKK13PfwqyOgrqT0OrWKcS2uVD7e89+oUKnkoPjx7w=",
+      "now": 1767225660000,
+      "body": "{\"id\":\"evt_1\",\"note\":\"café ✓\"}",
+      "headers": {
+        "webhooks-cc-request-id": "7b1d9e4a-2c3f-4a5b-9c8d-1e2f3a4b5c6d",
+        "webhooks-cc-received-at": "1767225600123",
+        "webhooks-cc-endpoint": "acme-signup",
+        "webhooks-cc-attempt": "1",
+        "webhooks-cc-signature": "v1,JPNy1ySm2vX3KZoMFp5xS6Y/XeyRFe+9ZfMkitNNFEM="
+      },
+      "expected": {
+        "invalidSecret": true
+      }
+    },
+    {
+      "name": "relayed request, a whpk_ key with a leading space is refused",
+      "function": "verifyRelayedRequest",
+      "secret": " whpk_uWKK13PfwqyOgrqT0OrWKcS2uVD7e89+oUKnkoPjx7w=",
+      "now": 1767225660000,
+      "body": "{\"id\":\"evt_1\",\"note\":\"café ✓\"}",
+      "headers": {
+        "webhooks-cc-request-id": "7b1d9e4a-2c3f-4a5b-9c8d-1e2f3a4b5c6d",
+        "webhooks-cc-received-at": "1767225600123",
+        "webhooks-cc-endpoint": "acme-signup",
+        "webhooks-cc-attempt": "1",
+        "webhooks-cc-signature": "v1,Y9wh1vYzrM35k1te/Nmh/1uj4fwG0Q+gIr0iEZT5dXY="
+      },
+      "expected": {
+        "invalidSecret": true
+      }
+    },
+    {
+      "name": "relayed request, a whpk_ key with a leading newline is refused",
+      "function": "verifyRelayedRequest",
+      "secret": "\nwhpk_uWKK13PfwqyOgrqT0OrWKcS2uVD7e89+oUKnkoPjx7w=",
+      "now": 1767225660000,
+      "body": "{\"id\":\"evt_1\",\"note\":\"café ✓\"}",
+      "headers": {
+        "webhooks-cc-request-id": "7b1d9e4a-2c3f-4a5b-9c8d-1e2f3a4b5c6d",
+        "webhooks-cc-received-at": "1767225600123",
+        "webhooks-cc-endpoint": "acme-signup",
+        "webhooks-cc-attempt": "1",
+        "webhooks-cc-signature": "v1,+UC5S1b4baDg3pcEC9xxr1k/7DSjhItf5EyECCy2clA="
+      },
+      "expected": {
+        "invalidSecret": true
+      }
+    },
+    {
+      "name": "relayed request, a whpk_ key with a leading byte order mark is refused",
+      "function": "verifyRelayedRequest",
+      "secret": "﻿whpk_uWKK13PfwqyOgrqT0OrWKcS2uVD7e89+oUKnkoPjx7w=",
+      "now": 1767225660000,
+      "body": "{\"id\":\"evt_1\",\"note\":\"café ✓\"}",
+      "headers": {
+        "webhooks-cc-request-id": "7b1d9e4a-2c3f-4a5b-9c8d-1e2f3a4b5c6d",
+        "webhooks-cc-received-at": "1767225600123",
+        "webhooks-cc-endpoint": "acme-signup",
+        "webhooks-cc-attempt": "1",
+        "webhooks-cc-signature": "v1,WQZkQvSlUcnXKvC35Lkw/Wsw3fL0xuECztOOHRlybeo="
+      },
+      "expected": {
+        "invalidSecret": true
+      }
+    },
+    {
+      "name": "relayed request, a whpk_ key with a leading quote is refused",
+      "function": "verifyRelayedRequest",
+      "secret": "\"whpk_uWKK13PfwqyOgrqT0OrWKcS2uVD7e89+oUKnkoPjx7w=\"",
+      "now": 1767225660000,
+      "body": "{\"id\":\"evt_1\",\"note\":\"café ✓\"}",
+      "headers": {
+        "webhooks-cc-request-id": "7b1d9e4a-2c3f-4a5b-9c8d-1e2f3a4b5c6d",
+        "webhooks-cc-received-at": "1767225600123",
+        "webhooks-cc-endpoint": "acme-signup",
+        "webhooks-cc-attempt": "1",
+        "webhooks-cc-signature": "v1,H9TKbCP2ZlSD+H8FX9WQtwXUTc8Z/C5/7sONed3XPyk="
+      },
+      "expected": {
+        "invalidSecret": true
+      }
+    },
+    {
+      "name": "relayed request, a whpk_ key with WHPK_ in capitals is refused",
+      "function": "verifyRelayedRequest",
+      "secret": "WHPK_uWKK13PfwqyOgrqT0OrWKcS2uVD7e89+oUKnkoPjx7w=",
+      "now": 1767225660000,
+      "body": "{\"id\":\"evt_1\",\"note\":\"café ✓\"}",
+      "headers": {
+        "webhooks-cc-request-id": "7b1d9e4a-2c3f-4a5b-9c8d-1e2f3a4b5c6d",
+        "webhooks-cc-received-at": "1767225600123",
+        "webhooks-cc-endpoint": "acme-signup",
+        "webhooks-cc-attempt": "1",
+        "webhooks-cc-signature": "v1,HNnGBLNRA3Xiflh9LES6rWCvZC44iOLo1AhyckQaNGo="
+      },
+      "expected": {
+        "invalidSecret": true
+      }
+    },
+    {
+      "name": "relayed request, a whpk_ key with whsec_ before it is refused",
+      "function": "verifyRelayedRequest",
+      "secret": "whsec_whpk_uWKK13PfwqyOgrqT0OrWKcS2uVD7e89+oUKnkoPjx7w=",
+      "now": 1767225660000,
+      "body": "{\"id\":\"evt_1\",\"note\":\"café ✓\"}",
+      "headers": {
+        "webhooks-cc-request-id": "7b1d9e4a-2c3f-4a5b-9c8d-1e2f3a4b5c6d",
+        "webhooks-cc-received-at": "1767225600123",
+        "webhooks-cc-endpoint": "acme-signup",
+        "webhooks-cc-attempt": "1",
+        "webhooks-cc-signature": "v1,dRblNae9K79YyGy8gt2P6mb0HHgxExd6TaSTWU49Fuc="
+      },
+      "expected": {
+        "invalidSecret": true
+      }
+    },
+    {
+      "name": "relayed request, a whpk_ key with whsec_ before it and an endpoint ID after is refused",
+      "function": "verifyRelayedRequest",
+      "secret": "whsec_whpk_uWKK13PfwqyOgrqT0OrWKcS2uVD7e89+oUKnkoPjx7w=:ep_2fVZdC8Kx9TR4ZoCqHWt3NnLgRb",
+      "now": 1767225660000,
+      "body": "{\"id\":\"evt_1\",\"note\":\"café ✓\"}",
+      "headers": {
+        "webhooks-cc-request-id": "7b1d9e4a-2c3f-4a5b-9c8d-1e2f3a4b5c6d",
+        "webhooks-cc-received-at": "1767225600123",
+        "webhooks-cc-endpoint": "acme-signup",
+        "webhooks-cc-attempt": "1",
+        "webhooks-cc-signature": "v1,8t0vfeShC1qEeO61Zv75yrT++W28PkrEP4Mzzpe2Olo="
+      },
+      "expected": {
+        "invalidSecret": true
+      }
+    },
+    {
+      "name": "forwarded email, a whpk_ key is refused",
+      "function": "verifyForwardedEmail",
+      "secret": "whpk_uWKK13PfwqyOgrqT0OrWKcS2uVD7e89+oUKnkoPjx7w=",
+      "now": 1767225660000,
+      "body": "{\"type\":\"email.received\",\"timestamp\":\"2026-01-01T00:00:00.000Z\",\"data\":{\"id\":\"3f6c2a1e-8b7d-4c9e-a2f1-0d5b6e7c8a90\",\"endpoint\":{\"slug\":\"acme-signup\",\"name\":null},\"receivedAt\":\"2026-01-01T00:00:00.000Z\",\"address\":\"acme-signup+run-42@mailhooks.cc\",\"tag\":\"run-42\",\"subject\":\"Confirm your email\",\"text\":\"Your code is 482913\",\"headers\":{\"message-id\":\"<1@example.com>\"}}}",
+      "headers": {
+        "webhook-id": "msg_3f6c2a1e8b7d4c9ea2f10d5b6e7c8a90",
+        "webhook-timestamp": "1767225600",
+        "webhook-signature": "v1,MLsybPN4H0ZaiTqEmktu8ift5YONPJQzKTAympR7HfE="
+      },
       "expected": {
         "invalidSecret": true
       }

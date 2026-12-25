@@ -3125,26 +3125,30 @@ export function buildTwilioSignaturePayload(
   return payload;
 }
 
+const PUBLIC_KEY_SECRET_MESSAGE =
+  "To check Standard Webhooks signatures, pass the key exactly as whpk_<key>. Signing and forwarding checks need the whsec_ secret";
+
 /**
  * The HMAC key for a Standard Webhooks style secret (Standard Webhooks, Clerk,
  * Resend, webhooks.cc forwarding): a leading `whsec_` is stripped and the rest
  * decoded as base64, or, when that fails, the whole secret's UTF-8 bytes.
  *
  * @throws Error when the secret decodes to no key at all ("whsec_",
- *   whitespace): an HMAC keyed with nothing is one anyone can compute.
+ *   whitespace): an HMAC keyed with nothing is one anyone can compute. Also
+ *   when it contains `whpk_` in any case: that is a public key, which is no
+ *   HMAC key. It never decodes as base64, which has no `_`.
  */
 export function decodeStandardWebhookSecret(secret: string): Uint8Array {
-  let rawSecret = secret;
-  const hadPrefix = rawSecret.startsWith("whsec_");
-  if (hadPrefix) {
-    rawSecret = rawSecret.slice(6);
-  }
+  const rawSecret = secret.startsWith("whsec_") ? secret.slice(6) : secret;
 
   let key: Uint8Array;
   try {
     key = fromBase64(rawSecret);
   } catch {
-    key = new TextEncoder().encode(hadPrefix ? secret : rawSecret);
+    if (/whpk_/i.test(secret)) {
+      throw new Error(PUBLIC_KEY_SECRET_MESSAGE);
+    }
+    key = new TextEncoder().encode(secret);
   }
   if (key.byteLength === 0) {
     throw new Error("The secret decodes to an empty key");
