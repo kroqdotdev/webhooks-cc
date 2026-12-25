@@ -2271,6 +2271,22 @@ describe("WebhooksCC", () => {
         }
       });
 
+      it("gives an error that match throws to the caller, at once", async () => {
+        for (const longPoll of [true, false]) {
+          for (const error of [new Error("no such field"), new TimeoutError(1)]) {
+            const calls = serveHeld([{ body: [captured("r1")], cursor: "c1" }]);
+            const client = createClient({ longPoll });
+            const match = () => {
+              throw error;
+            };
+            await expect(
+              client.requests.waitFor("abc123", { timeout: 150, pollInterval: 10, match })
+            ).rejects.toBe(error);
+            expect(calls).toHaveLength(1);
+          }
+        }
+      });
+
       it("says why the last check failed, also a held one, until one succeeds", async () => {
         for (const helper of [false, true]) {
           for (const [answers, reason] of [

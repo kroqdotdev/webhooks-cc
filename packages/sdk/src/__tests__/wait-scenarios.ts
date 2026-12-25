@@ -102,13 +102,13 @@ export const SCENARIOS: Scenario[] = (
       expected: { ids: ["yes"], maxMs: 2_000, maxCalls: 6 },
     },
     {
-      name: "a matcher that fails skips that request only",
+      name: "a matcher that fails is the caller's to see",
       via: "waitForAll",
       server: "holds",
       match: { jsonType: "paid" },
       captures: [ping, paid],
-      expected: { ids: ["paid"] },
-      expectedIn: { python: { matcherError: true }, go: { ids: ["paid"] } },
+      expected: { matcherError: true },
+      expectedIn: { go: { ids: ["paid"] } },
     },
     {
       name: "a capture helper's matcher that fails is the caller's to see",
@@ -118,16 +118,6 @@ export const SCENARIOS: Scenario[] = (
       captures: [ping, paid],
       expected: { matcherError: true },
       expectedIn: { go: { ids: ["paid"] } },
-    },
-    {
-      name: "a matcher that fails leaves the rest of its answer to be given again",
-      via: "waitForAll",
-      server: "holds",
-      match: { jsonType: "paid" },
-      // Too many for a plain list to reach back to the one that matches.
-      captures: [ping, paid, ...burst(150)],
-      expected: { ids: ["paid"] },
-      expectedIn: { python: { matcherError: true }, go: { ids: ["paid"] } },
     },
     {
       name: "a signature verdict that comes late",

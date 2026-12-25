@@ -979,7 +979,7 @@ export interface WaitForOptions {
    * for the same request until it matches: again when a field that arrives late
    * changes (the signature check's result, the response sent, a live tunnel's
    * answer, an email's parsed fields). So only look at the request, and never
-   * count or collect.
+   * count or collect. An error it throws ends the wait and reaches the caller.
    */
   match?: (request: Request) => boolean;
   /**

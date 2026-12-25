@@ -1272,8 +1272,6 @@ export async function collectMatchingRequests(
         }
       }
 
-      // Only now: a match that threw leaves the rest of the answer to be
-      // given again.
       if (hold.sent) {
         cursor = hold.next;
         restMs = restBeforeNext(
@@ -1287,8 +1285,10 @@ export async function collectMatchingRequests(
         restMs = 0;
       }
     } catch (error) {
+      // The caller's match threw: theirs to see, not a check that failed.
+      if (answered) throw error;
       lastError = whyChecksFail(hold, error, lastError);
-      const next = hold.sent && !answered ? afterHeldFailure(error) : undefined;
+      const next = hold.sent ? afterHeldFailure(error) : undefined;
       if (next === "once") {
         plainOnce = true;
       } else if (next) {
