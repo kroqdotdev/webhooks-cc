@@ -1586,7 +1586,12 @@ def verify_relayed_request(
 # --- dispatch ---------------------------------------------------------------------------
 
 #: The providers ``tolerance_seconds`` works for. Refused for others, never ignored.
-_TOLERANCE_PROVIDERS = ("stripe", "calendly", "mux", "workos")
+_TOLERANCE_PROVIDERS = {
+    "stripe": ("stripe-signature", verify_stripe_signature),
+    "calendly": ("calendly-webhook-signature", verify_calendly_signature),
+    "mux": ("mux-signature", verify_mux_signature),
+    "workos": ("workos-signature", verify_workos_signature),
+}
 
 
 def verify_signature(
@@ -1639,18 +1644,15 @@ def verify_signature(
     def need_secret() -> str:
         return secret  # type: ignore[return-value]  # each verifier checks it
 
-    if tolerance_seconds is not None and provider not in _TOLERANCE_PROVIDERS:
+    if provider in _TOLERANCE_PROVIDERS:
+        name, verify = _TOLERANCE_PROVIDERS[provider]
+        return verify(
+            body, header(name), need_secret(), tolerance_seconds=tolerance_seconds, now=now
+        )
+    if tolerance_seconds is not None:
         raise ValueError(
             f"verify_signature: tolerance_seconds works for {', '.join(_TOLERANCE_PROVIDERS)}, "
             f'not "{provider}"'
-        )
-    if provider == "stripe":
-        return verify_stripe_signature(
-            body,
-            header("stripe-signature"),
-            need_secret(),
-            tolerance_seconds=tolerance_seconds,
-            now=now,
         )
     if provider == "github":
         return verify_github_signature(body, header("x-hub-signature-256"), need_secret())
@@ -1751,22 +1753,6 @@ def verify_signature(
         )
     if provider == "mailgun":
         return verify_mailgun_signature(body, need_secret())
-    if provider == "calendly":
-        return verify_calendly_signature(
-            body,
-            header("calendly-webhook-signature"),
-            need_secret(),
-            tolerance_seconds=tolerance_seconds,
-            now=now,
-        )
-    if provider == "mux":
-        return verify_mux_signature(
-            body,
-            header("mux-signature"),
-            need_secret(),
-            tolerance_seconds=tolerance_seconds,
-            now=now,
-        )
     if provider == "sentry":
         return verify_sentry_signature(body, header("sentry-hook-signature"), need_secret())
     if provider == "bitbucket":
@@ -1788,12 +1774,4 @@ def verify_signature(
         )
     if provider == "resend":
         return verify_resend_signature(body, headers, need_secret(), endpoint_id=endpoint_id)
-    if provider == "workos":
-        return verify_workos_signature(
-            body,
-            header("workos-signature"),
-            need_secret(),
-            tolerance_seconds=tolerance_seconds,
-            now=now,
-        )
     raise ValueError(f'Unknown provider "{provider}"')

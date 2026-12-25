@@ -432,7 +432,7 @@ export class SandboxClient {
       }
       // A rate limit is worth waiting out, like the rest of the SDK does.
       if (response.status === 429) {
-        const retryAfter = Number(response.headers.get("retry-after"));
+        const retryAfter = Number(response.headers.get("retry-after") ?? NaN);
         throw new RateLimitError(Number.isFinite(retryAfter) ? retryAfter : undefined);
       }
       if (!response.ok) {

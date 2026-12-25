@@ -23,7 +23,7 @@ Webhook signatures prove a payload came from the expected sender and was not tam
 The webhooks.cc SDK verifies signatures for 32 signed providers with a single function call. This guide walks through the process for each one. SendGrid is supported for templates and provider detection; SendGrid signs Event Webhooks with ECDSA (X-Twilio-Email-Event-Webhook-Signature), which the SDK does not currently verify. Plaid is supported for templates and detection, but JWT/JWK verification requires Plaid API credentials and is not available in the SDK yet.
 
 <Callout type="info">
-Some features on this page need TypeScript SDK 1.35.0, Python SDK 0.13.0 or Go SDK 0.13.0, or later. They are `hubspotLegacy` and `verifyHubSpotLegacySignature`, Twilio SharedKeys with HMAC-SHA256, GitLab signing tokens, Standard Webhooks public keys (`whpk_`), more than one DocuSign signature header, Adyen's `hmacsignature` header, and Mailgun's `parent-signature` and form posts.
+Some features on this page need TypeScript SDK 1.35.0, Python SDK 0.13.0 or Go SDK 0.13.0, or later. They are `hubspotLegacy` and `verifyHubSpotLegacySignature`, Twilio SharedKeys with HMAC-SHA256, GitLab signing tokens, Standard Webhooks public keys (`whpk_`), more than one DocuSign signature header, Adyen's `hmacsignature` header, and Mailgun's `parent-signature` and form posts. The signature age limit, `toleranceSeconds`, needs TypeScript SDK 1.36.0, Python SDK 0.14.0 or Go SDK 0.14.0, or later.
 </Callout>
 
 ## Verify in the dashboard (no code)
@@ -84,6 +84,7 @@ import { verifySignature } from "@webhooks-cc/sdk";
 const result = await verifySignature(request, {
   provider: "stripe",
   secret: process.env.STRIPE_WEBHOOK_SECRET!,
+  toleranceSeconds: 300, // refuse signatures older than five minutes
 });
 
 if (!result.valid) {
@@ -93,6 +94,8 @@ if (!result.valid) {
 // Signature verified: safe to process the payload
 const body = JSON.parse(request.body);
 ```
+
+`toleranceSeconds` works for Stripe, Calendly, Mux and WorkOS; the SDK refuses it for other providers, so leave it out for them. Without it, an old request that was captured and sent again still passes.
 
 Replace `"stripe"` with any supported verification provider name: `"github"`, `"shopify"`, `"twilio"`, `"slack"`, `"paddle"`, `"linear"`, `"clerk"`, `"discord"`, `"vercel"`, `"gitlab"`, `"typeform"`, `"standard-webhooks"`, `"meta"`, `"lemonsqueezy"`, `"coinbase-commerce"`, `"razorpay"`, `"cal"`, `"intercom"`, `"telegram"`, `"square"`, `"hubspot"`, `"mailgun"`, `"calendly"`, `"mux"`, `"sentry"`, `"bitbucket"`, `"docusign"`, `"adyen"`, `"paypal"`, `"resend"`, or `"workos"`.
 
@@ -129,7 +132,8 @@ import { verifyStripeSignature } from "@webhooks-cc/sdk";
 const valid = await verifyStripeSignature(
   request.body, // raw body string
   request.headers["stripe-signature"], // signature header value
-  process.env.STRIPE_WEBHOOK_SECRET! // your signing secret
+  process.env.STRIPE_WEBHOOK_SECRET!, // your signing secret
+  { toleranceSeconds: 300 }
 );
 
 if (!valid) {
@@ -509,6 +513,7 @@ export async function POST(req: NextRequest) {
     {
       provider: "stripe",
       secret: process.env.STRIPE_WEBHOOK_SECRET!,
+      toleranceSeconds: 300,
     }
   );
 

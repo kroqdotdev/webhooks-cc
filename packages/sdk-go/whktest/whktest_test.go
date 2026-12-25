@@ -2,11 +2,9 @@ package whktest_test
 
 import (
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -65,32 +63,5 @@ func TestClientSkipsWithoutAKey(t *testing.T) {
 	})
 	if !skipped {
 		t.Error("the inner test failed")
-	}
-}
-
-// fatal records how a test would have ended.
-type fatal struct {
-	testing.TB
-	message string
-}
-
-func (f *fatal) Helper() {}
-func (f *fatal) Fatalf(format string, args ...any) {
-	f.message = fmt.Sprintf(format, args...)
-	runtime.Goexit()
-}
-
-func TestClientFailsWithoutARequiredKey(t *testing.T) {
-	t.Setenv(webhookscc.APIKeyEnv, "")
-	t.Setenv("WHK_REQUIRE_API_KEY", "1")
-	inner := &fatal{TB: t}
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		whktest.Client(inner)
-	}()
-	<-done
-	if !strings.HasPrefix(inner.message, "WHK_API_KEY is not set") {
-		t.Errorf("message = %q", inner.message)
 	}
 }

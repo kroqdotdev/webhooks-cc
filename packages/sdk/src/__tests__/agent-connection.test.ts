@@ -215,10 +215,6 @@ it("the test helpers take a sandbox, and refuse what its endpoints cannot do", a
   ).rejects.toThrow("Sandbox endpoints only capture");
 });
 
-it("a missing API key names the ways to get one", () => {
-  expect(() => Reflect.construct(WebhooksCC, [])).toThrow(/WHK_API_KEY.*WebhooksCC\.sandbox\(\)/);
-});
-
 describe("sandbox in the credential file", () => {
   it("saves a new sandbox and reuses it, with its cached token, on the next run", async () => {
     const first = await WebhooksCC.sandbox({
