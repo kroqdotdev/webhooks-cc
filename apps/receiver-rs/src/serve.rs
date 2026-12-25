@@ -448,6 +448,31 @@ mod tests {
         drop(futures_util::future::join_all(senders).await);
         tokio::time::sleep(Duration::from_millis(500)).await;
         assert_eq!(server.stop().await / MIB, FIT);
+        let lost = format!("capture_failed.sender_gone={}", 2 * FIT);
+        assert_eq!(metrics::counted_here(), lost);
+    }
+
+    #[tokio::test]
+    async fn only_a_request_that_was_not_handed_over_counts_as_lost() {
+        // Ends past the room, with its capture handed over or not.
+        for (handed_over, counted) in [(false, "capture_failed.sender_gone=1"), (true, "")] {
+            let app = Router::new().route(
+                "/",
+                post(move |_: Bytes| async move {
+                    takes(0).await;
+                    if handed_over {
+                        settled();
+                    }
+                    let _ = HANDLING.try_with(|handling| handling.takes.set(GONE_BYTES));
+                    tokio::time::sleep(Duration::from_secs(60)).await;
+                }),
+            );
+            let server = Server::of(app, Arc::default()).await;
+            drop(server.send(WHOLE).await);
+            tokio::time::sleep(ARRIVES).await;
+            server.stop().await;
+            assert_eq!(metrics::counted_here(), counted);
+        }
     }
 
     #[tokio::test]
@@ -474,6 +499,7 @@ mod tests {
         assert_eq!(&answer, b"HTTP/1.1 200");
         drop(stream);
         assert_eq!(server.stop().await, 5);
+        assert_eq!(metrics::counted_here(), "capture_failed.sender_gone=1");
     }
 
     #[tokio::test]

@@ -219,15 +219,19 @@ pub(crate) fn classify_body(body: &[u8]) -> (String, Option<Vec<u8>>) {
 
 /// The memory a body takes until it is stored, beyond the bytes that arrived:
 /// the copies [`classify_body`] makes of it, and what sqlx copies those into
-/// for the insert. Rounded up from what was measured.
+/// for the insert.
+///
+/// The factors here and in [`head_takes`] are rounded up from measurements,
+/// which the tests hold.
 fn insert_takes(body: &[u8]) -> usize {
     let text_only = std::str::from_utf8(body).is_ok() && !contains_nul(body);
     body.len() * if text_only { 4 } else { 16 }
 }
 
-/// The same for the path, the query and the headers. Many short ones take far
-/// more than their bytes, since each is an entry of its own in the maps they
-/// are read into and in the JSON made of those.
+/// The same for the path, the query and the headers. Each header and each pair
+/// in the query is an entry of its own in the maps they are read into and in
+/// the JSON made of those, so entries count as well as bytes. A name sent many
+/// times is one entry, but counted as many.
 fn head_takes(path: &str, query: Option<&str>, headers: &HeaderMap) -> usize {
     const ENTRY: usize = 400;
     let query = query.map_or(0, |query| {
@@ -1366,6 +1370,7 @@ fn quota_exceeded_response(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::io::AsyncWriteExt;
 
     async fn quota_body(response: Response) -> serde_json::Value {
         let body = axum::body::to_bytes(response.into_body(), 4096)
@@ -1806,6 +1811,61 @@ mod tests {
         assert!(!strip_nul("x\0y\0z").contains('\0'));
     }
 
+    /// `taken` is what was measured, or up to half as much again.
+    #[track_caller]
+    fn covers(taken: usize, measured_kb: usize) {
+        assert!(taken >= measured_kb * 1024, "{taken} < {measured_kb} KB");
+        assert!(taken <= measured_kb * 1536, "{taken}, {measured_kb} KB");
+    }
+
+    #[test]
+    fn insert_takes_covers_what_was_measured() {
+        // Measured with bodies of 1 MB, in KB.
+        const MB: usize = 1024 * 1024;
+        covers(insert_takes(&[b'q'; MB]), 3_480);
+        covers(insert_takes("\"\\\n\u{1}".repeat(MB / 4).as_bytes()), 3_480);
+        covers(insert_takes(&[0; MB]), 12_280);
+        covers(insert_takes(&[0xFF; MB]), 16_380);
+        let every_byte: Vec<u8> = (0..MB).map(|i| i as u8).collect();
+        covers(insert_takes(&every_byte), 11_260);
+    }
+
+    #[tokio::test]
+    async fn a_departed_request_counts_for_its_head_and_its_body() {
+        // Each takes about 12.5 MB, so two have room in the 32 MiB: a query at
+        // an account that is still looked up, and headers with a body, neither
+        // of which is enough by itself.
+        let pairs = "a&".repeat(30_000);
+        let headers: String = (0..90)
+            .map(|i| format!("x-h{i}: {}\r\n", "q".repeat(4_000)))
+            .collect();
+        let body = "q".repeat(2_000_000);
+        for request in [
+            format!("POST /w/new?{pairs} HTTP/1.1\r\ncontent-length: 2\r\n\r\n{{}}"),
+            format!("POST /w/known HTTP/1.1\r\n{headers}content-length: 2000000\r\n\r\n{body}"),
+        ] {
+            // A database that never answers, so that they all wait for it.
+            let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let database = format!("postgres://a@{}/a", silent.local_addr().unwrap());
+            let mut state = crate::mail::handlers::tests::test_state(false);
+            state.pool = sqlx::PgPool::connect_lazy(&database).unwrap();
+            state.capture_limiter.remember("known", "user:1");
+            let routes = axum::routing::any(handle_webhook_no_path);
+            let app = capture_routes(routes.clone(), routes).with_state(state);
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            tokio::spawn(crate::serve::serve(listener, app, std::future::pending()));
+
+            for counted in ["", "", "capture_failed.sender_gone=1"] {
+                let mut sender = tokio::net::TcpStream::connect(address).await.unwrap();
+                sender.write_all(request.as_bytes()).await.unwrap();
+                drop(sender);
+                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                assert_eq!(metrics::counted_here(), counted);
+            }
+        }
+    }
+
     #[test]
     fn head_takes_covers_what_was_measured() {
         // Measured, in KB.
@@ -1818,10 +1878,6 @@ mod tests {
             headers
         };
         let none = HeaderMap::new();
-        let covers = |taken: usize, measured_kb: usize| {
-            assert!(taken >= measured_kb * 1024, "{taken} < {measured_kb} KB");
-            assert!(taken <= measured_kb * 1536, "{taken}, {measured_kb} KB");
-        };
         covers(head_takes("/", None, &headers(12, &[b'"'; 30_000])), 2_310);
         covers(head_takes("/", None, &headers(12, &[0xFF; 30_000])), 4_350);
         covers(head_takes("/", None, &headers(90, &[0xFF; 1_000])), 1_170);
@@ -1829,6 +1885,11 @@ mod tests {
         covers(head_takes("/", Some(&pairs.join("&")), &none), 2_020);
         let short: Vec<String> = (0..9_000).map(|i| format!("{i:x}")).collect();
         covers(head_takes("/", Some(&short.join("&")), &none), 2_700);
+        // Just past a doubling of the map.
+        let doubled: Vec<String> = (0..7_300).map(|i| format!("{i:x}")).collect();
+        covers(head_takes("/", Some(&doubled.join("&")), &none), 2_380);
+        let nuls: Vec<String> = (0..4_500).map(|i| format!("{i:x}%00=%00")).collect();
+        covers(head_takes("/", Some(&nuls.join("&")), &none), 1_770);
         covers(head_takes("/", Some(&"%01".repeat(20_000)), &none), 510);
         covers(head_takes(&"p".repeat(60_000), None, &none), 430);
     }

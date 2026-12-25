@@ -42,6 +42,20 @@ impl Counts {
 
 fn add(group: &'static str, label: &'static str) {
     COUNTS.add(group, label);
+    #[cfg(test)]
+    COUNTED_HERE.with(|counts| counts.add(group, label));
+}
+
+#[cfg(test)]
+thread_local! {
+    static COUNTED_HERE: Counts = Counts::default();
+}
+
+/// What this test has counted since it last asked: each runs on a thread of
+/// its own, so the others' counts are not in it.
+#[cfg(test)]
+pub fn counted_here() -> String {
+    COUNTED_HERE.with(|counts| counts.take_line(0))
 }
 
 /// Record the status returned by `capture_webhook()`: ok, not_found,
