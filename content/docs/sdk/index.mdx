@@ -1,6 +1,6 @@
 ---
 title: "SDK"
-description: "The TypeScript SDK lets you create endpoints, capture and replay requests, stream webhooks in real-time, share local ports at public links, and integrate webhooks.cc into your test suite programmatically."
+description: "The TypeScript SDK lets you create endpoints, capture and replay requests, stream webhooks in real-time, share local ports and folders at public links, and integrate webhooks.cc into your test suite programmatically."
 section: sdk
 order: 1
 lastUpdated: 2026-11-10
@@ -151,7 +151,7 @@ console.log(preview.url); // https://sample-preview-1234-free.sharehooks.cc
 await preview.stop();
 ```
 
-`client.shares.list()` shows what runs, with this month's data and your plan's limits, `client.shares.requests(id)` a preview's visitor log, and `client.names` reserves a name that stays the same every time (Pro and Business). Requests captured while [`whk tunnel --live`](/docs/live-tunnel) relays an endpoint to your app carry `liveResponse`, what your app answered. See [Sharing localhost](/docs/sdk/api/teams-sharing#sharing-localhost).
+To share a folder or an HTML file with no server, pass `path` instead of `port` (SDK 1.35.0 and whk 1.23 or later; see [Folders and files](/docs/share#folders-and-files)). `client.shares.list()` shows what runs, with this month's data and your plan's limits, `client.shares.requests(id)` a preview's visitor log, and `client.names` reserves a name that stays the same every time (Pro and Business). Requests captured while [`whk tunnel --live`](/docs/live-tunnel) relays an endpoint to your app carry `liveResponse`, what your app answered. See [Sharing localhost](/docs/sdk/api/teams-sharing#sharing-localhost).
 
 ## Lifecycle hooks
 

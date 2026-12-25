@@ -932,7 +932,7 @@ const { key } = await approval.wait(); // shown once, never stored
 - `google.connect()` (an approval, finished in the browser), `pick(connectionId)`, `tabs()`,
   `createSpreadsheet()` and `disconnect()` set up Google Sheets destinations
 - `agents.list()` and `disconnect(id)` manage the agents connected to the account
-- `shares.list()`, `stop(id)`, `requests(id)` and `start(options)` manage `whk share` previews;
+- `shares.list()`, `stop(id)`, `requests(id)` and `start(options)` (`{ port }`, or `{ path }` for a folder or HTML file, SDK 1.35.0 and whk 1.23 or later) manage `whk share` previews;
   `names.reserve(name)`, `release`, `setPassword` and `clearPassword` manage reserved preview names
 
 ### AI setup

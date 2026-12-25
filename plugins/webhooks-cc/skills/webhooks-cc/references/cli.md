@@ -29,7 +29,7 @@
 | Stream arrivals                    | `whk listen <slug>`                                                                                               |
 | Read, search, export               | `whk requests list`, `get`, `search`, `count`, `export`, `clear`, `download <id> -o <file>`                       |
 | Send                               | `whk send <slug> -d @body.json`, `whk send-to <url>`, `whk replay <id> --to <url>`, `whk send-email <slug>`       |
-| Local app                          | `whk tunnel <port> [--live]`, `whk share <port>`, `whk shares`, `whk names`                                       |
+| Local app                          | `whk tunnel <port> [--live]`, `whk share <port or folder>`, `whk shares`, `whk names`                             |
 | Forwarding                         | `whk destinations ls`, `add`, `update`, `preview`, `test`, `secret`, `rm`; `whk deliveries ls`, `redeliver`       |
 | Responses and alerts               | `whk mock preview <slug>`, `whk alerts get <slug>`, `whk alerts set <slug> --silence-hours 24`                    |
 | Email setup                        | `whk fields preview`, `whk layouts preview`, `whk layouts`, `whk ai setup`, `whk domains`                         |

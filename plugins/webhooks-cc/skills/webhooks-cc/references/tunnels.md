@@ -52,7 +52,7 @@ teammate or a phone. `share_port` (local MCP server only) runs it for you
 and keeps it until `stop_share` or the end of the session.
 
 For HTML mockups you write, share the folder (`whk share ./mockups`, or
-`share_port` with its full `path`; whk 1.23 or later): send the person one
+`share_port` with its full `path`, MCP server 2.7.0; whk 1.23 or later): send the person one
 link and keep writing, since edits show on reload. Anyone with the link can
 open every web file in the folder, so keep only the mockups in it.
 

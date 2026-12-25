@@ -1,6 +1,6 @@
 ---
 title: "Share localhost"
-description: "Share the site running on your machine at a public HTTPS link with whk share: random or reserved names on sharehooks.cc, passwords, plan limits, and what previews refuse to serve."
+description: "Share the site running on your machine, or a folder of HTML files, at a public HTTPS link with whk share: random or reserved names on sharehooks.cc, passwords, plan limits, and what previews refuse to serve."
 section: cli
 order: 4
 lastUpdated: 2026-12-25
@@ -18,7 +18,7 @@ keywords:
   ]
 seo:
   ogTitle: "whk share: Share Localhost at a Public Link"
-  ogDescription: "Share a local port at https://<name>.sharehooks.cc with one command: reserved names, passwords, live reload and WebSockets, and the limits on each plan."
+  ogDescription: "Share a local port or a folder of HTML files at https://<name>.sharehooks.cc with one command: reserved names, passwords, live reload and WebSockets, and the limits on each plan."
 ---
 
 `whk share` puts the site running on your machine at a public HTTPS link, so you can show work in progress to a client, a teammate or your phone without deploying it:
@@ -57,7 +57,7 @@ Coming from another tunnel? The comparisons with [ngrok](/compare/ngrok), [Cloud
 
 The CLI prints the link and, in a terminal, draws it as a QR code for opening on a phone (`--no-qr` leaves it out). Press Ctrl-C to stop sharing. If the connection drops (a laptop waking up, a network change), the CLI reconnects on its own and the link stays the same.
 
-The target is a port on this machine: `3000`, `localhost:3000`, `127.0.0.1:3000`, `[::1]:3000` or `http://localhost:3000`. `localhost` tries IPv4, then IPv6; `127.0.0.1` and `[::1]` connect to exactly that address. A share is a whole port, so a path is refused: share the port and add the path to the link. Your dev server must speak plain HTTP; a local HTTPS server (`https://localhost:3000`) is refused, because the tunnel copies bytes to the port and cannot speak TLS to it. If nothing answers on the port when you start, the CLI says so once and keeps running; visitors see a waiting page until your server is up.
+To share a port, give `3000`, `localhost:3000`, `127.0.0.1:3000`, `[::1]:3000` or `http://localhost:3000`. `localhost` tries IPv4, then IPv6; `127.0.0.1` and `[::1]` connect to exactly that address. A port share is the whole port, so a path after the port is refused: share the port and add the path to the link. Your dev server must speak plain HTTP; a local HTTPS server (`https://localhost:3000`) is refused, because the tunnel copies bytes to the port and cannot speak TLS to it. If nothing answers on the port when you start, the CLI says so once and keeps running; visitors see a waiting page until your server is up.
 
 You need an account with a confirmed email address. Guest and unclaimed agent sessions cannot share.
 
@@ -239,6 +239,11 @@ Everything about sharing works without the dashboard, so a coding agent can do i
 <FAQItem question="How do I share localhost with a public URL?">
 
 Run `whk share 3000` (or any port). The CLI prints an HTTPS link on sharehooks.cc that forwards every visitor to your local port until you press Ctrl-C.
+
+</FAQItem>
+<FAQItem question="Can I share HTML files without running a server?">
+
+Yes, with whk 1.23 or later: `whk share ./mockups` shares a folder and `whk share ./mockup.html` one file, and an edit shows on reload. Anyone with the link can open every web file in the folder, so share one that holds only what people should see. See [Folders and files](#folders-and-files).
 
 </FAQItem>
 <FAQItem question="Does live reload work through the link?">

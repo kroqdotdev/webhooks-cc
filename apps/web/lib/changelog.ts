@@ -30,7 +30,7 @@ export const TRACK_LABELS: Record<ChangelogTrack, string> = {
 const RELEASE = release as { version: string | null; entries: ChangelogEntry[] };
 
 export const APP_VERSION: string = RELEASE.version ?? "dev";
-export const CLI_VERSION = "1.22.0";
+export const CLI_VERSION = "1.23.0";
 export const SDK_VERSION = "1.34.0";
 export const PYTHON_SDK_VERSION = "0.12.0";
 export const GO_SDK_VERSION = "0.12.0";
@@ -2144,6 +2144,17 @@ export const CHANGELOG: ChangelogEntry[] = [
   },
 
   // ─── CLI ────────────────────────────────────────────────────────────
+  {
+    version: "1.23.0",
+    date: "2026-12-25",
+    title: "Share a Folder or a File",
+    track: "cli",
+    items: [
+      "`whk share` takes a folder or an HTML file as well as a port: `whk share ./mockups` or `whk share ./mockup.html`. whk serves the files itself, so no server needs to run. A folder opens on its `index.html`, or else on a list of its folders and pages, and an edit shows when the page is reloaded",
+      "Only the files web pages are made of are served: HTML, CSS, JavaScript and JSX, JSON, SVG, common images and fonts. Hidden files and folders (`.env`, `.git`), anything outside the folder (symlinks included) and every other type answer 404. Anyone with the link can open every web file in the folder, including ones the list does not show. Your home folder and whole disks are refused",
+      "A target that reads as a port is still a port, and port shares work as before; `./3000` is a folder named `3000`. A target that is neither a port nor an existing file or folder now says that too",
+    ],
+  },
   {
     version: "1.22.0",
     date: "2026-12-25",

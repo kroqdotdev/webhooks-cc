@@ -425,6 +425,8 @@ const { requests } = await client.shares.requests(shares[0].id); // visitor log,
 const preview = await client.shares.start({ port: 3000 });
 console.log(preview.url); // https://sample-preview-1234-free.sharehooks.cc
 await preview.stop();
+// Or a folder of HTML files, no server (SDK 1.35.0 and whk 1.23 or later)
+const mockups = await client.shares.start({ path: "./mockups" });
 
 // Reserved names (Pro and Business): <name>.sharehooks.cc
 await client.names.reserve("acme-demo");           // { team } keeps it inside a team
@@ -697,7 +699,7 @@ The local server has 104 tools once it is connected to an account; the remote se
 - `remove_destination`: Remove a destination
 - `list_deliveries`: With `endpointSlug`, return the endpoint's delivery log with its counts: `{ summary, deliveries, nextCursor }`
 - `redeliver`: Forward again with the current settings: one request or email
-- `share_port`: Share a local port at `https://<name>.sharehooks.cc` by running `whk share` on your computer, and return the link
+- `share_port`: Share a local port, or a folder or HTML file, at `https://<name>.sharehooks.cc` by running `whk share` on your computer, and return the link
 - `list_shares`: List your shares and live tunnels: running ones first
 - `share_requests`: The last requests visitors made to a running preview, newest first
 - `stop_share`: Stop a share or live tunnel by its id (from `list_shares`)
