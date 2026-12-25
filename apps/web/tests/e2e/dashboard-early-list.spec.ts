@@ -447,27 +447,75 @@ test("a suspended account sees nothing of its captures", async ({ page }) => {
   await check();
 });
 
-test("early reads that fail leave no trace: the page reads for itself", async ({ page }) => {
+test("early reads that fail on the way leave no trace: the page reads for itself", async ({
+  page,
+}) => {
   const user = await newUser();
   const slug = await makeEndpoint(user, "failing");
   await capture(slug, "/shown");
   await visitOnce(page, user, "/shown");
-  const failOnce = async (pattern: string | RegExp) => {
+  for (const pattern of [/\/api\/endpoints$/, new RegExp(`/api/endpoints/${slug}/requests`)]) {
     let failed = false;
     await page.route(pattern, (route) => {
       if (failed) return route.continue();
       failed = true;
-      return route.fulfill({ status: 503, json: { error: "unavailable" } });
+      return route.abort("connectionreset");
     });
-  };
-  await failOnce("**/api/endpoints");
-  await failOnce(new RegExp(`/api/endpoints/${slug}/requests`));
-  const check = await neverShows(page, "unavailable");
+  }
+  const check = await neverShows(page, "Could not load");
   await page.goto("/dashboard");
-  // Sooner than the queue's own retry of a failed read, which waits seconds.
   await expect(row(page, "/shown")).toBeVisible({ timeout: 15000 });
   await check();
 });
+
+test("a server that answers nobody is not asked again until the person tries", async ({ page }) => {
+  const user = await newUser();
+  const slug = await makeEndpoint(user, "down");
+  await capture(slug, "/down");
+  await visitOnce(page, user, "/down");
+  let down = true;
+  await page.route(/\/api\/endpoints(\/[^/]+\/requests)?(\?|$)/, (route) =>
+    down ? route.fulfill({ status: 503, json: { error: "unavailable" } }) : route.continue()
+  );
+  const reads = watchReads(page);
+  const lists = watchLists(page);
+  await page.goto("/dashboard");
+  await expect(page.getByText("Could not load your endpoints")).toBeVisible({ timeout: 15000 });
+  await page.waitForTimeout(3000);
+  const perVisit = await listsPerVisit(page);
+  expect(lists).toHaveLength(perVisit);
+  // A development server's second effect finds the first one failed.
+  expect(reads.length).toBeLessThanOrEqual(perVisit);
+  down = false;
+  await page.getByRole("button", { name: /try again/i }).click();
+  await expect(row(page, "/down")).toBeVisible({ timeout: 15000 });
+});
+
+for (const [seconds, times] of [
+  [1, 1],
+  [2.5, 1],
+  [7, 2],
+  [12, 2],
+] as const) {
+  test(`a server that takes ${seconds} s over the requests is asked for them ${times} times at most`, async ({
+    page,
+  }) => {
+    test.setTimeout(60_000);
+    const user = await newUser();
+    const slug = await makeEndpoint(user, "slow");
+    await capture(slug, "/slow");
+    await visitOnce(page, user, "/slow");
+    await page.route(new RegExp(`/api/endpoints/${slug}/requests\\?limit=\\d+$`), async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, seconds * 1000));
+      await route.continue().catch(() => {});
+    });
+    const reads = watchReads(page);
+    await page.goto("/dashboard");
+    await expect(row(page, "/slow")).toBeVisible({ timeout: 30000 });
+    await page.waitForTimeout(1500);
+    expect(reads.filter((read) => read.full).length).toBe(times);
+  });
+}
 
 test("early reads that never answer hold the page up for two seconds at most", async ({ page }) => {
   const user = await newUser();

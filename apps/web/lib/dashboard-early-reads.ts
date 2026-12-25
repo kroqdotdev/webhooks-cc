@@ -29,13 +29,12 @@ export const RECENT_REQUESTS_LIMIT = 50;
 /** An answer the page did not take within this is too old to show. */
 const STALE_MS = 10 * 1000;
 /**
- * An early read silent for this long after it started gets the page's own
- * beside it. Once an answer has shown that the server is slow the wait goes
- * by that, so that it is not asked for everything twice.
+ * A list of endpoints silent for this long after it was asked for gets the
+ * page's own beside it. The requests do not: the page's queue of reads
+ * (recent-requests.ts) decides that for them, and two that did would ask a
+ * slow server for the whole page once more each.
  */
-const PATIENCE_MIN_MS = 2 * 1000;
-const PATIENCE_FACTOR = 3;
-const PATIENCE_MAX_MS = 10 * 1000;
+const PATIENCE_MS = 2 * 1000;
 /**
  * The end of the wait, and at least this much of it: short timers one after
  * the other. An answer may be there that a busy page has not got to, and a
@@ -43,30 +42,30 @@ const PATIENCE_MAX_MS = 10 * 1000;
  */
 const GRACE_TURNS = 10;
 const GRACE_TURN_MS = 10;
-/** What a silent early read still gets once the page's own has failed. */
+/** What a silent early list still gets once the page's own has failed. */
 const LAST_CHANCE_MS = 1000;
 
 interface EarlyRead<T> {
   accessToken: string;
   controller: AbortController;
-  /** Null when it failed: the page reads for itself, and deals with a failure of that. */
+  /**
+   * Rejects when the server could not answer for now, which is what the page
+   * would have been told and no reason to ask again at once. Null when it
+   * failed in any other way: the page reads for itself.
+   */
   answer: Promise<T | null>;
   startedAt: number;
   answeredAt?: number;
+  failed?: boolean;
   receiving: boolean;
   onProgress?: ReadProgress;
 }
 
 type Read<T> = (signal: AbortSignal, onProgress: ReadProgress) => Promise<T>;
 
-/** The longest an answer has taken on this page. */
-let slowestMs = 0;
-
-async function timed<T>(asked: Promise<T>): Promise<T> {
-  const startedAt = Date.now();
-  const answer = await asked;
-  slowestMs = Math.max(slowestMs, Date.now() - startedAt);
-  return answer;
+function isUnavailable(error: unknown): boolean {
+  const status = error instanceof Error && "status" in error ? Number(error.status) : 0;
+  return status >= 500 || status === 429;
 }
 
 function begin<T>(accessToken: string, ask: Read<T>): EarlyRead<T> {
@@ -77,18 +76,23 @@ function begin<T>(accessToken: string, ask: Read<T>): EarlyRead<T> {
     startedAt: Date.now(),
     receiving: false,
   };
-  const answer = timed(
-    ask(controller.signal, (receiving) => {
-      read.receiving = receiving;
-      read.onProgress?.(receiving);
-    })
-  ).then(
+  const answer = ask(controller.signal, (receiving) => {
+    read.receiving = receiving;
+    read.onProgress?.(receiving);
+  }).then(
     (data) => {
       read.answeredAt = Date.now();
       return data;
     },
-    () => null
+    (error) => {
+      read.answeredAt = Date.now();
+      read.failed = true;
+      if (isUnavailable(error)) throw error;
+      return null;
+    }
   );
+  // The page may never take it.
+  answer.catch(() => {});
   return Object.assign(read, { answer });
 }
 
@@ -99,53 +103,14 @@ function isUsable(read: EarlyRead<unknown>, accessToken: string): boolean {
   );
 }
 
-/** How long an early read may be silent, from its start, before the page asks beside it. */
-function patience(): number {
-  return Math.min(Math.max(PATIENCE_MIN_MS, PATIENCE_FACTOR * slowestMs), PATIENCE_MAX_MS);
-}
-
 const after = <T>(ms: number, value: T) =>
   new Promise<T>((resolve) => setTimeout(() => resolve(value), ms));
 
-/** Resolves once `read` has been silent for as long as it may. */
-async function silence(read: EarlyRead<unknown>): Promise<"silent"> {
-  await after(read.startedAt + patience() - Date.now() - GRACE_TURNS * GRACE_TURN_MS, null);
+/** Resolves once the list has been silent for as long as it may. */
+async function silence(startedAt: number): Promise<"silent"> {
+  await after(startedAt + PATIENCE_MS - Date.now() - GRACE_TURNS * GRACE_TURN_MS, null);
   for (let turn = 0; turn < GRACE_TURNS; turn++) await after(GRACE_TURN_MS, null);
-  return read.receiving ? new Promise(() => {}) : "silent";
-}
-
-/**
- * The early read's answer, or `own`'s when it has none. A read that stays
- * silent may be a dead connection's, so `own` then runs beside it and the
- * first of the two to answer counts. When `own` fails, a silent early read
- * gets a moment more, and then the failure is the page's to deal with.
- */
-async function earlyOr<T>(
-  read: EarlyRead<T>,
-  own: Read<T>,
-  signal: AbortSignal,
-  onProgress: ReadProgress
-): Promise<T> {
-  signal.addEventListener("abort", () => read.controller.abort(), { once: true });
-  read.onProgress = onProgress;
-  if (read.receiving) onProgress(true);
-  const first = await Promise.race([read.answer, silence(read)]);
-  if (first !== "silent") return first ?? own(signal, onProgress);
-
-  const beside = new AbortController();
-  signal.addEventListener("abort", () => beside.abort(), { once: true });
-  const mine = timed(own(beside.signal, onProgress)).catch(async (error) => {
-    const early = await Promise.race([read.answer, after(LAST_CHANCE_MS, null)]);
-    if (early === null) throw error;
-    return early;
-  });
-  try {
-    return await Promise.race([read.answer.then((early) => early ?? mine), mine]);
-  } finally {
-    // Whichever of them is still going.
-    read.controller.abort();
-    beside.abort();
-  }
+  return "silent";
 }
 
 let endpoints: EarlyRead<DashboardEndpointsResponse> | null = null;
@@ -201,30 +166,57 @@ export function startEarlyRequests(accessToken: string): void {
   // The address may hold anything, and this goes into another one.
   const named = new URLSearchParams(window.location.search).get("endpoint");
   const slug = named && isValidSlug(named) ? named : rememberedDefaultEndpoint();
-  if (requests && requests.slug === slug && isUsable(requests, accessToken)) return;
+  const same = requests?.slug === slug && !requests.failed;
+  if (requests && same && isUsable(requests, accessToken)) return;
   requests?.controller.abort();
   requests = slug
     ? Object.assign(begin(accessToken, readFirstPage(accessToken, slug)), { slug })
     : null;
 }
 
-/** The dashboard's endpoints: from the early read, once, or read now. */
+/**
+ * The dashboard's endpoints: from the early read, once, or read now. An early
+ * read that stays silent may be a dead connection's, so the page's own then
+ * runs beside it and the first of the two to answer counts. When its own
+ * fails, the early one gets a moment more, and then the failure shows.
+ */
 export async function loadDashboardEndpoints(
   accessToken: string
 ): Promise<DashboardEndpointsResponse> {
   pageAsked = true;
   const read = endpoints;
   endpoints = null;
-  if (read && isUsable(read, accessToken)) {
-    return earlyOr(
-      read,
-      () => fetchDashboardEndpoints(accessToken),
-      new AbortController().signal,
-      () => {}
-    );
+  if (!read || !isUsable(read, accessToken)) {
+    read?.controller.abort();
+    return fetchDashboardEndpoints(accessToken);
   }
-  read?.controller.abort();
-  return fetchDashboardEndpoints(accessToken);
+  const first = await Promise.race([read.answer, silence(read.startedAt)]);
+  if (first !== "silent") return first ?? fetchDashboardEndpoints(accessToken);
+
+  const early = read.answer.catch(() => null);
+  const beside = new AbortController();
+  const own = fetchDashboardEndpoints(accessToken, { signal: beside.signal }).then(
+    (data) => {
+      // So the connection was dead, and the requests were asked for over it.
+      if (requests && !requests.receiving && !requests.answeredAt) {
+        requests.controller.abort();
+        requests = null;
+      }
+      return data;
+    },
+    async (error) => {
+      const late = await Promise.race([early, after(LAST_CHANCE_MS, null)]);
+      if (late === null) throw error;
+      return late;
+    }
+  );
+  try {
+    return await Promise.race([early.then((data) => data ?? own), own]);
+  } finally {
+    // Whichever of them is still going.
+    read.controller.abort();
+    beside.abort();
+  }
 }
 
 /**
@@ -240,6 +232,10 @@ export function takeEarlyRequests(accessToken: string, slug: string): Read<Reque
     read.controller.abort();
     return null;
   }
-  return (signal, onProgress) =>
-    earlyOr(read, readFirstPage(accessToken, slug), signal, onProgress);
+  return async (signal, onProgress) => {
+    signal.addEventListener("abort", () => read.controller.abort(), { once: true });
+    read.onProgress = onProgress;
+    if (read.receiving) onProgress(true);
+    return (await read.answer) ?? readFirstPage(accessToken, slug)(signal, onProgress);
+  };
 }

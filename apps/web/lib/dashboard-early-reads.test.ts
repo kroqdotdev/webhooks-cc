@@ -7,7 +7,9 @@ const auth = vi.hoisted(() => ({
 const createClient = vi.hoisted(() => vi.fn(() => ({ auth })));
 vi.mock("@/lib/supabase/client", () => ({ createClient }));
 
+import { fetchDashboardRecentRequests } from "./dashboard-api";
 import { rememberDefaultEndpoint } from "./default-endpoint";
+import { createReadQueue } from "./recent-requests";
 
 type Module = typeof import("./dashboard-early-reads");
 let early: Module;
@@ -17,6 +19,7 @@ interface Asked {
   token: string | null;
   signal: AbortSignal | null;
   cache?: RequestCache;
+  since?: number;
   answer: (response: Response) => void;
 }
 let asked: Asked[];
@@ -214,16 +217,29 @@ describe("who gets the list of endpoints", () => {
     if (before) asked[0].answer(refused(401, "unauthorized"));
     await flush();
     const own = early.loadDashboardEndpoints("token");
-    if (!before) asked[0].answer(refused(503, "unavailable"));
+    if (!before) asked[0].answer(refused(401, "unauthorized"));
     await flush();
     expect(asked).toHaveLength(2);
     // What the page is told is what its own read says.
-    asked[1].answer(refused(401, "unauthorized"));
-    await expect(own).rejects.toThrow("unauthorized");
+    asked[1].answer(refused(401, "ended"));
+    await expect(own).rejects.toThrow("ended");
+  });
+
+  it.each([503, 500, 429])("the page, when it says %d: that is not asked twice", async (status) => {
+    rememberDefaultEndpoint("one");
+    await early.startEarlyReads();
+    for (const read of asked) read.answer(refused(status, "unavailable"));
+    await flush();
+    await expect(early.loadDashboardEndpoints("token")).rejects.toThrow("unavailable");
+    expect(urls()).toEqual([LIST, PAGE]);
+    // Trying again asks for both again.
+    early.startEarlyRequests("token");
+    void early.loadDashboardEndpoints("token");
+    expect(urls()).toEqual([LIST, PAGE, PAGE, LIST]);
   });
 });
 
-describe("a silent early read", () => {
+describe("a silent early list", () => {
   let own: Promise<{ owned: unknown[] }>;
   beforeEach(async () => {
     await early.startEarlyReads();
@@ -268,29 +284,36 @@ describe("a silent early read", () => {
   });
 });
 
-describe("how long the page waits in all", () => {
-  const visitBoth = async () => {
+describe("a list and requests asked for together", () => {
+  beforeEach(async () => {
     rememberDefaultEndpoint("one");
     await early.startEarlyReads();
-    // The page is ready a second later.
-    await vi.advanceTimersByTimeAsync(1000);
-    return { own: early.loadDashboardEndpoints("token") };
-  };
+  });
 
-  it("goes by when the reads began, so two dead ones cost one wait", async () => {
-    const { own } = await visitBoth();
+  it("are both given up once the list shows their connection is dead", async () => {
+    await vi.advanceTimersByTimeAsync(1000);
+    const own = early.loadDashboardEndpoints("token");
     await vi.advanceTimersByTimeAsync(1000);
     expect(urls()).toEqual([LIST, PAGE, LIST]);
     asked[2].answer(list());
     await own;
-    void early.takeEarlyRequests("token", "one")!(never, ignore);
-    await vi.advanceTimersByTimeAsync(100);
-    expect(urls()).toEqual([LIST, PAGE, LIST, PAGE]);
+    // The page reads for itself, at once.
+    expect(early.takeEarlyRequests("token", "one")).toBeNull();
+    expect(asked[1].signal!.aborted).toBe(true);
   });
 
-  it("leaves a busy page time to find an answer that is there", async () => {
-    rememberDefaultEndpoint("one");
-    await early.startEarlyReads();
+  it("are not when the server is only slow", async () => {
+    const own = early.loadDashboardEndpoints("token");
+    await vi.advanceTimersByTimeAsync(4000);
+    asked[0].answer(list());
+    await own;
+    const read = early.takeEarlyRequests("token", "one")!(never, ignore);
+    asked[1].answer(page());
+    expect(await read).toHaveLength(1);
+    expect(urls()).toEqual([LIST, PAGE, LIST]);
+  });
+
+  it("leave a busy page time to find an answer that is there", async () => {
     // React has the page to itself for three seconds, and then again.
     vi.setSystemTime(Date.now() + 3000);
     const own = early.loadDashboardEndpoints("token");
@@ -300,28 +323,52 @@ describe("how long the page waits in all", () => {
     expect(urls()).toEqual([LIST, PAGE]);
   });
 
-  it("goes by how slow the server is, so a slow one is not asked for all of it twice", async () => {
-    const { own } = await visitBoth();
-    await vi.advanceTimersByTimeAsync(3000);
-    asked[0].answer(list());
-    await own;
-    const read = early.takeEarlyRequests("token", "one")!(never, ignore);
-    await vi.advanceTimersByTimeAsync(5000);
-    expect(urls()).toEqual([LIST, PAGE, LIST]);
-    asked[1].answer(page());
-    expect(await read).toHaveLength(1);
-  });
+  // As the page does it: its queue takes the early read, and a signal comes
+  // once the live connection is up, or after three seconds without one.
+  it.each([
+    [1, 1],
+    [2.5, 1],
+    [4, 1],
+    [7, 2],
+    [12, 2],
+  ])("ask for a whole page that takes %d s %d times", async (seconds, times) => {
+    for (const joined of [500, 3000]) {
+      vi.resetModules();
+      early = await import("./dashboard-early-reads");
+      asked = [];
+      await early.startEarlyReads();
+      const listed = early.loadDashboardEndpoints("token");
+      await vi.advanceTimersByTimeAsync(300);
+      asked[0].answer(list());
+      await listed;
 
-  it("is ten seconds at most", async () => {
-    const { own } = await visitBoth();
-    await vi.advanceTimersByTimeAsync(5000);
-    asked[0].answer(list());
-    await own;
-    void early.takeEarlyRequests("token", "one")!(never, ignore);
-    await vi.advanceTimersByTimeAsync(3999);
-    expect(asked).toHaveLength(3);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(urls()[3]).toBe(PAGE);
+      let shown = false;
+      const reads = createReadQueue(async (signal, _isCurrent, onProgress) => {
+        if (shown) return;
+        const own: ReturnType<Module["takeEarlyRequests"]> = () =>
+          fetchDashboardRecentRequests("token", "one", 50, null, signal, onProgress) as never;
+        await (early.takeEarlyRequests("token", "one") ?? own)!(signal, onProgress);
+        shown = true;
+      });
+      reads.request();
+      setTimeout(() => reads.catchUp(), joined);
+      // A server that takes as long over every one of them.
+      const answered = new Set<Asked>();
+      for (let at = 300; at < 20_000 && !shown; at += 100) {
+        await vi.advanceTimersByTimeAsync(100);
+        for (const read of asked.slice(1)) {
+          read.since ??= at;
+          if (at - read.since >= seconds * 1000 && !answered.has(read)) {
+            answered.add(read);
+            read.answer(page());
+          }
+        }
+      }
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(shown).toBe(true);
+      expect(urls().filter((url) => url === PAGE)).toHaveLength(times);
+      reads.stop();
+    }
   });
 });
 
@@ -366,17 +413,22 @@ describe("who gets the requests", () => {
     expect(early.takeEarlyRequests("token", "one")).toBeNull();
   });
 
-  it.each([
-    [404, "not_found"],
-    [503, "unavailable"],
-  ])("the page's own read, when the early one was answered %s", async (status, error) => {
+  it("the page's own read, when the early one was not found", async () => {
     early.startEarlyRequests("token");
     const read = early.takeEarlyRequests("token", "one")!(never, ignore);
-    asked[0].answer(refused(status, error));
+    asked[0].answer(refused(404, "not_found"));
     await flush();
     expect(urls()).toEqual([PAGE, PAGE]);
     asked[1].answer(page("/own"));
     expect((await read)[0].path).toBe("/own");
+  });
+
+  it("the queue, which tries again later, when the server cannot answer", async () => {
+    early.startEarlyRequests("token");
+    const read = early.takeEarlyRequests("token", "one")!(never, ignore);
+    asked[0].answer(refused(503, "unavailable"));
+    await expect(read).rejects.toThrow("unavailable");
+    expect(asked).toHaveLength(1);
   });
 
   it("ends with the page's signal and reports what is on its way", async () => {
