@@ -1,15 +1,19 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
  * The loop itself, against a queue in memory: the claim hands out what
  * claim_email_deliveries() would (at most p_per_endpoint in flight for one
- * destination, p_limit in all), and each destination answers after its own
- * time.
+ * destination, p_limit in all, and no more to an account than it leaves free),
+ * and each destination answers after its own time.
  */
 
 type Row = {
   id: string;
   destination: string;
+  /** The endpoint's owner; without one the destination counts for itself. */
+  account?: string;
   attempts: number;
   /** When its lease runs out; 0 without one. */
   lockedUntil: number;
@@ -25,6 +29,7 @@ const queue = {
   sent: [] as { id: string; at: number }[],
   mostPerDestination: 0,
   claims: 0,
+  looks: 0,
   claimsRunning: 0,
   mostClaimsRunning: 0,
   claimMs: 5,
@@ -67,9 +72,36 @@ const answered = (row: Row) => ({
   ...row.claim,
 });
 
+const accountOf = (row: Row) => row.account ?? row.destination;
+
 const leased = (row: Row) => row.lockedUntil > Date.now();
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** The query for what came due since a claim that found no room. */
+function newlyDue(since: string) {
+  let known = "";
+  const query = {
+    lte: () => query,
+    not: (_column: string, _in: string, ids: string) => ((known = ids), query),
+    limit: async () => {
+      queue.looks++;
+      const rows = queue.rows.filter(
+        (row) =>
+          row.lockedUntil === 0 &&
+          row.dueAt > Date.parse(since) &&
+          row.dueAt <= Date.now() &&
+          !known.slice(1, -1).split(",").includes(row.destination)
+      );
+      return {
+        data: rows.map((row) => ({ destination_id: row.destination })),
+        error: null,
+        status: 200,
+      };
+    },
+  };
+  return query;
+}
 
 vi.mock("@/lib/supabase/admin", () => ({
   createAdminClient: () => ({
@@ -121,16 +153,30 @@ vi.mock("@/lib/supabase/admin", () => ({
         return { data: null, error: { message: "connection reset", code: "08006" }, status: 503 };
       }
       const claimed: Row[] = [];
+      const under = { all: 0, destination: new Map<string, number>(), account: new Map() };
+      const count = (row: Row) => {
+        under.all++;
+        under.destination.set(row.destination, busy(row) + 1);
+        under.account.set(accountOf(row), holds(row) + 1);
+      };
+      const busy = (row: Row): number => under.destination.get(row.destination) ?? 0;
+      const holds = (row: Row): number => under.account.get(accountOf(row)) ?? 0;
+      queue.rows.filter(leased).forEach(count);
       const due = queue.rows.filter((row) => !leased(row) && row.dueAt <= Date.now());
-      for (const row of due.sort((a, b) => a.dueAt - b.dueAt)) {
-        const busy = queue.rows.filter(
-          (other) => other.destination === row.destination && leased(other)
-        ).length;
-        if (busy >= (args.p_per_endpoint as number)) continue;
-        if (claimed.length >= (args.p_limit as number)) break;
+      due.sort((a, b) => a.dueAt - b.dueAt);
+      while (claimed.length < (args.p_limit as number)) {
+        let row: Row | undefined;
+        for (const other of due) {
+          if (leased(other) || busy(other) >= (args.p_per_endpoint as number)) continue;
+          if (holds(other) + 1 > Math.max(32 - under.all - 1, 1)) continue;
+          const less = row && (holds(other) - holds(row) || busy(other) - busy(row));
+          if (less === undefined || less < 0) row = other;
+        }
+        if (!row) break;
+        count(row);
         row.attempts++;
         row.lockedUntil = Date.now() + (args.p_lease_seconds as number) * 1000;
-        queue.mostPerDestination = Math.max(queue.mostPerDestination, busy + 1);
+        queue.mostPerDestination = Math.max(queue.mostPerDestination, busy(row));
         claimed.push(row);
       }
       queue.largestClaim = Math.max(queue.largestClaim, claimed.length);
@@ -167,6 +213,7 @@ vi.mock("@/lib/supabase/admin", () => ({
                     error: null,
                   };
                 },
+                is: () => ({ gt: (_column: string, since: string) => newlyDue(since) }),
                 lte: (_column: string, until: string) => ({
                   limit: async () => ({
                     data: queue.rows
@@ -264,6 +311,7 @@ describe("the forwarding loop", () => {
       sent: [],
       mostPerDestination: 0,
       claims: 0,
+      looks: 0,
       claimsRunning: 0,
       mostClaimsRunning: 0,
       claimMs: 5,
@@ -316,11 +364,22 @@ describe("the forwarding loop", () => {
   });
 
   it("fills every slot from claims of eight", async () => {
-    for (let i = 0; i < 20; i++) enqueue(`shop${i}`, 40);
+    const { CONCURRENCY } = await import("./worker");
+    for (let i = 0; i < 40; i++) enqueue(`shop${i}`, 40);
     await start();
     await vi.advanceTimersByTimeAsync(1000);
-    expect(queue.mostSending).toBe(32);
+    expect(queue.mostSending).toBe(CONCURRENCY);
     expect(queue.largestClaim).toBe(8);
+  });
+
+  it("has as many slots as the claim shares out between accounts", async () => {
+    const { CONCURRENCY } = await import("./worker");
+    const folder = join(import.meta.dirname, "../../../../supabase/migrations");
+    const claim = readdirSync(folder)
+      .sort()
+      .map((name) => readFileSync(join(folder, name), "utf8"))
+      .findLast((sql) => sql.includes("function public.claim_due_email_deliveries("));
+    expect(claim).toContain(`${CONCURRENCY} - coalesce((select sum(h.n) from held h), 0)`);
   });
 
   it("sends what a late claim brings while its lease allows, once", async () => {
@@ -498,6 +557,40 @@ describe("the forwarding loop", () => {
     expect(queue.skipped).toBe(0);
     expect(second.attempts).toBe(0);
     expect(second.lockedUntil).toBe(0);
+  });
+
+  it("claims once a second while an account is at its share, and at once for others", async () => {
+    for (let i = 0; i < 20; i++) {
+      queue.answersIn.set(`hangs${i}`, 15_000);
+      enqueue(`hangs${i}`, 50, { account: "hangs" });
+    }
+    await start();
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(queue.sending).toBe(16);
+    Object.assign(queue, { claims: 0, looks: 0 });
+    // More for the account itself changes that no more than once a destination.
+    for (let i = 0; i < 10; i++) {
+      enqueue("hangs0", 1, { account: "hangs" });
+      await vi.advanceTimersByTimeAsync(1000);
+    }
+    expect(queue.claims).toBeLessThanOrEqual(12);
+    expect(queue.looks).toBeGreaterThan(30);
+    enqueue("other", 1);
+    const queued = Date.now();
+    await vi.advanceTimersByTimeAsync(300);
+    expect(sentTo("other")[0]!.at - queued).toBeLessThan(250);
+  });
+
+  it("refills a slot at once for an account at its share", async () => {
+    for (let i = 0; i < 20; i++) {
+      queue.answersIn.set(`shop${i}`, 1000);
+      enqueue(`shop${i}`, 50, { account: "shop" });
+    }
+    await start();
+    await vi.advanceTimersByTimeAsync(10_500);
+    // 16 at a time, a second each.
+    expect(queue.sent.length).toBeGreaterThan(150);
+    expect(queue.mostSending).toBe(16);
   });
 
   it("stops claiming on SIGTERM, hands back what waits and exits once sends are done", async () => {

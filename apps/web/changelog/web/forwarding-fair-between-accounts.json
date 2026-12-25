@@ -1,0 +1,7 @@
+{
+  "title": "Hanging destinations in one account no longer slow small deliveries of other accounts",
+  "items": [
+    "One account can now use at most half of the small deliveries that go out at once, so destinations that stop answering in one account no longer hold up small deliveries for other accounts, unless destinations in about 30 or more accounts hang at the same moment. A destination that answers gets its turn beside your own that hang",
+    "Large deliveries (roughly over 64 KB, counting every time a template or condition reads the request), Google Sheets rows, file drops and emails with their files inline are not covered. Only 8 of those go out at once over all accounts, as before, and while 8 of them hang, all deliveries still wait, small ones too, whoever owns them"
+  ]
+}
