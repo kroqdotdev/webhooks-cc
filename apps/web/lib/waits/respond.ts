@@ -17,6 +17,7 @@ import {
   advance,
   decodeWaitCursor,
   encodeWaitCursor,
+  MAX_SEEN,
   startCursor,
   type Arrival,
 } from "@/lib/waits/cursor";
@@ -32,7 +33,8 @@ import { inTurn, shareKey, together } from "@/lib/waits/together";
  * With `since`, or the `cursor` of an answer before, the call gives what its
  * caller has not been given, oldest first, and is held while there is
  * nothing. With neither it answers the newest requests at once, as without
- * `wait`, and its cursor goes on from there. The answer keeps its array
+ * `wait`, and its cursor goes on from there: first with those of the newest
+ * that one answer had no room for, then with what comes. The answer keeps its array
  * body; `X-Wait-Cursor` goes into the next call as `cursor`, and also tells
  * a client that this server holds calls, since older ones ignore `wait` and
  * answer at once.
@@ -68,7 +70,7 @@ export interface AnswerView {
   extracts: boolean;
 }
 
-/** What of a capture's size an answer carries. */
+/** What of a capture's size an answer carries, as far as a look knows it. */
 function sizeIn(_view: AnswerView, arrival: Arrival): number {
   return arrival.size;
 }
@@ -154,12 +156,14 @@ async function respond(input: WaitRequest): Promise<Response> {
     const list = (query: Parameters<typeof listArrivals>[1]) =>
       together(shareKey("list", scope.endpoint.id, query), () => listArrivals(scope, query));
     const sizes = (batch: readonly Arrival[]) => batch.map((arrival) => sizeIn(view, arrival));
+    const limit = options.limit === undefined ? undefined : Math.max(1, Math.floor(options.limit));
     /** The captures' answer, made once for all who are given the same ones. */
     const read = (batch: readonly Arrival[], until: number, newestFirst = false) => {
       const asked = { ...view, ids: batch.map((arrival) => arrival.id), newestFirst };
       const key = shareKey("answer", scope.endpoint.id, asked);
-      return makeAnswer(key, userId, sizes(batch), until, () =>
-        inTurn(() => readAnswer(scope, asked), true)
+      const sized = batch.map((arrival) => ({ id: arrival.id, size: sizeIn(view, arrival) }));
+      return makeAnswer(key, userId, sized, until, (ids) =>
+        inTurn(() => readAnswer(scope, { ...asked, ids }), true)
       );
     };
 
@@ -167,15 +171,18 @@ async function respond(input: WaitRequest): Promise<Response> {
       decodeWaitCursor(options.cursor) ??
       (options.since === undefined ? null : startCursor(options.since));
     if (!cursor) {
-      const limit = Math.min(MOST_NEWEST, Math.max(1, options.limit ?? NEWEST));
-      const newest = await list({ kind, limit });
+      const most = Math.min(MOST_NEWEST, limit ?? NEWEST);
+      const newest = await list({ kind, limit: most });
       cursor = startCursor(Date.now() - START_BEHIND_MS);
       if (newest.length > 0) {
-        const body = await read(newest, Date.now() + ROOM_MS, true);
+        // The cursor names those given while older ones are left, and holds MAX_SEEN.
+        const batch = newest.slice(0, answerLength(sizes(newest), MAX_SEEN));
+        const body = await read(batch, Date.now() + ROOM_MS, true);
         if (!body) throw Object.assign(new Error("no room for the answer"), { status: 503 });
-        const given = newest.toReversed();
-        const start = { ...cursor, from: newest.length === limit ? given[0].at : 0 };
-        cursor = { ...start, ...advance(start, given, given, false), answeredAt: Date.now() };
+        const listed = newest.toReversed();
+        const start = { ...cursor, from: newest.length === most ? listed[0].at : 0 };
+        const given = batch.slice(0, body.covered);
+        cursor = { ...start, ...advance(start, listed, given, false), answeredAt: Date.now() };
         return { body, cursor: encodeWaitCursor(cursor) };
       }
     }
@@ -187,7 +194,7 @@ async function respond(input: WaitRequest): Promise<Response> {
     try {
       return await hold<AnswerBody>(
         {
-          list: ({ from, after }, limit) => list({ from, after, kind, limit }),
+          list: ({ from, after }, most) => list({ from, after, kind, limit: most }),
           fit: (ready, page) => answerLength(sizes(ready), page),
           read,
           recheck: async () => {
@@ -211,7 +218,7 @@ async function respond(input: WaitRequest): Promise<Response> {
         {
           cursor,
           waitMs: slot ? options.waitMs : 0,
-          limit: options.limit ?? PAGE,
+          limit: limit ?? PAGE,
           gone: request.signal,
           stopping: slot?.stopping ?? never,
           off: slot?.off ?? never,

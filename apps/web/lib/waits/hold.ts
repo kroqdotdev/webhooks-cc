@@ -23,7 +23,7 @@ import type { WaitSignal, WaitSubscription } from "@/lib/waits/signals";
  *
  * Captures go out oldest first, at most PAGE at a time and no more bytes than
  * one answer carries (lib/waits/answers.ts): a larger burst is read in full
- * over the next calls instead of losing its oldest.
+ * over the next calls instead of losing any.
  *
  * Under a steady stream of captures the caller does not want, a held call
  * would answer each one, many times the calls polling makes. So when answers
@@ -69,6 +69,8 @@ const nextGap = (gap: number) => Math.min(MAX_GAP_MS, Math.max(MIN_GAP_MS, gap *
 export interface HoldBody {
   /** Captures in it: none when all were deleted since the look. */
   count: number;
+  /** How many of the batch it answers, from the first on: the rest did not fit. */
+  covered: number;
   /** Called instead of sending it. */
   drop: () => void;
 }
@@ -215,7 +217,8 @@ export async function hold<B extends HoldBody>(
         lookAt = Math.min(lookAt, Date.now());
         return Date.now() >= deadline ? { body: null, cursor: encodeWaitCursor(cursor) } : null;
       }
-      const moved = { ...cursor, ...advance(cursor, listed, batch, more) };
+      const given = batch.slice(0, body.covered);
+      const moved = { ...cursor, ...advance(cursor, listed, given, more) };
       if (body.count > 0) {
         // It may have waited long for room.
         if (Date.now() - checkedAt >= RECHECK_MS) {
@@ -227,7 +230,9 @@ export async function hold<B extends HoldBody>(
           }
         }
         const answeredAt = Date.now();
-        const soon = answeredAt - input.cursor.answeredAt < QUIET_MS;
+        // What did not fit comes with the next answer, at once.
+        const soon =
+          given.length === batch.length && answeredAt - input.cursor.answeredAt < QUIET_MS;
         const gapMs = soon ? nextGap(input.cursor.gapMs) : 0;
         return { body, cursor: encodeWaitCursor({ ...moved, answeredAt, gapMs }) };
       }

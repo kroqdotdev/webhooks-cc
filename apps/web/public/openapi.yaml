@@ -365,14 +365,15 @@ paths:
         returned before. This includes requests that arrived between the two calls, and each
         request comes once. With `since` or `cursor`, requests come oldest first. If more
         are waiting than one answer holds, the next calls give the rest. With neither, the
-        first answer gives only the newest requests, up to `limit`, and older ones are not
-        given.
+        first answer gives the newest requests, newest first, up to `limit` and as far as
+        they fit. Those of the newest `limit` that did not fit come with the next calls, sent
+        with the cursor. Requests older than the newest `limit` are never given.
 
-        With `since` or `cursor`, one answer holds at most 100 requests and about 4 MB. A
-        single larger request still comes, alone. So an answer can hold fewer than `limit`
-        while more are waiting: ask again with the cursor. An account can have 25 calls held
-        at once. Past that, a call with `wait` answers at once, so pause before asking
-        again.
+        An answer to a call with `wait` holds about 4 MB at most. With `since` or `cursor`,
+        it also holds at most 100 requests. A single larger request still comes, alone. So
+        an answer can hold fewer than `limit` while more are waiting: ask again with the
+        cursor. An account can have 25 calls held at once. Past that, a call with `wait`
+        answers at once, so pause before asking again.
 
         If the answer has no `X-Wait-Cursor` header, holding is off for now and `wait` was
         ignored. Poll the list instead, for example twice a second, and try `wait` again

@@ -7,23 +7,31 @@ import { ByteBudget, type Reservation } from "@/lib/waits/budget";
  */
 
 /**
- * The most an answer that follows a cursor carries, by the sizes of what
- * is read for it, though always at least one request. The rest comes with the next
+ * The most an answer carries, by the sizes a look knows before anything is
+ * read, though always at least one request. The rest comes with the next
  * call, which is answered at once.
  */
 export const ANSWER_BYTES = 4 * 1024 * 1024;
-/** What a request takes beside its body: headers, an email's fields. */
+/**
+ * What a request is taken to add to its body: headers, query, an email's
+ * fields. Nothing says how much it really is before it is read, so an answer
+ * is measured while it is made, and ends where its room does.
+ */
 const REQUEST_BYTES = 4 * 1024;
 /**
  * An answer being made exists several times over: as the database's reply,
  * as text, as objects, as JSON and as bytes.
  */
 const MAKING = 8;
+/** The least room an answer is given: one request with all the headers a sender can fit. */
+const LEAST_ROOM = 256 * 1024;
+/** Requests read at first. What they turn out to take says how many of the rest are read. */
+const FIRST_READ = 20;
 
 const MB = 1024 * 1024;
 /** Small answers have room of their own, so that large ones never hold them up. */
 const SMALL_BYTES = 4 * MB;
-const small = new ByteBudget(32 * MB, 16 * MB);
+const small = new ByteBudget(32 * MB, 8 * MB);
 const large = new ByteBudget(128 * MB, 64 * MB);
 
 /** An answer is made again for whoever asks later than this: a verdict may have come since. */
@@ -51,6 +59,7 @@ interface Made {
   pieces: Uint8Array[];
   bytes: number;
   count: number;
+  covered: number;
 }
 
 interface Entry {
@@ -64,22 +73,34 @@ const entries = new Map<string, Entry>();
 
 /** One client's part in an answer. Every one must be sent or dropped. */
 export interface AnswerBody {
-  /** Requests in it: fewer than asked for when some were deleted since. */
+  /** Requests in it: fewer than covered when some were deleted since. */
   count: number;
+  /** How many of those asked for it answers, from the first on. The rest did not fit. */
+  covered: number;
   send: (headers: Record<string, string>, gone: AbortSignal) => Response;
   drop: () => void;
 }
 
+/** A request to answer with, and what is known of its size. */
+export interface Asked {
+  id: string;
+  size: number;
+}
+
+/** Requests by id, in the order asked for, without those deleted since. */
+type Read = (ids: string[]) => Promise<{ id: string }[]>;
+
 /**
- * An answer of requests of these sizes, or null when the budget had no room
- * for it by `until`. Callers with the same `key` (shareKey) share one.
+ * An answer of these requests, or of the first of them, as many as fit; null
+ * when the budget had no room for it by `until`. Callers with the same `key`
+ * (shareKey) share one.
  */
 export async function makeAnswer(
   key: string,
   account: string,
-  sizes: readonly number[],
+  asked: readonly Asked[],
   until: number,
-  read: () => Promise<unknown[]>
+  read: Read
 ): Promise<AnswerBody | null> {
   let entry = entries.get(key);
   if (!entry || entry.until < Date.now()) {
@@ -89,7 +110,7 @@ export async function makeAnswer(
       reservation: null,
       until: Number.POSITIVE_INFINITY,
     };
-    created.made = make(created, account, sizes, until, read);
+    created.made = make(created, account, asked, until, read);
     entries.set(key, created);
     entry = created;
   }
@@ -106,7 +127,10 @@ export async function makeAnswer(
   };
   try {
     const made = await mine.made;
-    if (made) return { count: made.count, send: (h, gone) => send(made, h, gone, drop), drop };
+    if (made) {
+      const { count, covered } = made;
+      return { count, covered, send: (h, gone) => send(made, h, gone, drop), drop };
+    }
   } catch (error) {
     drop();
     throw error;
@@ -118,42 +142,65 @@ export async function makeAnswer(
 async function make(
   entry: Entry,
   account: string,
-  sizes: readonly number[],
+  asked: readonly Asked[],
   until: number,
-  read: () => Promise<unknown[]>
+  read: Read
 ): Promise<Made | null> {
-  const bytes = sizes.reduce((sum, size) => sum + size + REQUEST_BYTES, 0) * MAKING;
-  entry.reservation = await (bytes <= SMALL_BYTES ? small : large).reserve(account, bytes, until);
+  const known = asked.reduce((sum, { size }) => sum + size + REQUEST_BYTES, 0);
+  const room = Math.max(LEAST_ROOM, known * MAKING);
+  entry.reservation = await (room <= SMALL_BYTES ? small : large).reserve(account, room, until);
   if (!entry.reservation) return null;
   entry.until = Date.now() + SHARE_MS;
-  const made = await encode(await read());
+  const made = await encode(asked, room, read);
   entry.reservation.resize(made.bytes);
   return made;
 }
 
-/** The records as a JSON array, in pieces, giving way between large ones. */
-async function encode(records: unknown[]): Promise<Made> {
+/**
+ * The requests as a JSON array, in pieces, giving way between large ones. It
+ * ends before the request that would take it past `room`, but has one.
+ */
+async function encode(asked: readonly Asked[], room: number, read: Read): Promise<Made> {
   const pieces: Uint8Array[] = [];
-  const count = records.length;
-  let bytes = 0;
+  let count = 0;
+  let covered = 0;
+  let bytes = 2;
   let text = "[";
   const flush = () => {
-    const piece = Buffer.from(text);
-    pieces.push(piece);
-    bytes += piece.length;
+    pieces.push(Buffer.from(text));
     text = "";
   };
-  for (let i = 0; i < count; i += 1) {
-    text += (i > 0 ? "," : "") + JSON.stringify(records[i]);
-    records[i] = undefined;
-    if (text.length >= PIECE_BYTES) {
-      flush();
-      await new Promise<void>((resolve) => setImmediate(resolve));
+  const done = () => {
+    text += "]";
+    flush();
+    return { pieces, bytes, count, covered };
+  };
+  let next = FIRST_READ;
+  while (next > 0 && covered < asked.length) {
+    const ids = asked.slice(covered, covered + next).map(({ id }) => id);
+    const records: ({ id: string } | undefined)[] = await read(ids);
+    for (let i = 0; i < records.length; i += 1) {
+      const { id } = records[i]!;
+      const json = (count > 0 ? "," : "") + JSON.stringify(records[i]);
+      records[i] = undefined;
+      const length = Buffer.byteLength(json);
+      if (count > 0 && bytes + length > room) {
+        covered += ids.indexOf(id);
+        return done();
+      }
+      text += json;
+      bytes += length;
+      count += 1;
+      if (text.length >= PIECE_BYTES) {
+        flush();
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      }
     }
+    covered += ids.length;
+    // As many more as fit if they are like those before them.
+    next = Math.floor(((room - bytes) * covered) / bytes);
   }
-  text += "]";
-  flush();
-  return { pieces, bytes, count };
+  return done();
 }
 
 function send(

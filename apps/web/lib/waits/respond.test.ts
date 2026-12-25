@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { answerStats } from "./answers";
 import { decodeWaitCursor, encodeWaitCursor, startCursor } from "./cursor";
@@ -108,6 +109,56 @@ describe("answerWait", () => {
     expect(response.headers.get("cache-control")).toBe("no-store");
     expect(response.headers.get("connection")).toBeNull();
     expect(mocks.takeWaitSlot).not.toHaveBeenCalled();
+  });
+
+  it("gives the newest that fit without since, and the older ones with its cursor", async () => {
+    const MB = 1024 * 1024;
+    const now = Date.now();
+    // Newest first, 600 of them: more than a cursor names, and more bytes than an answer has.
+    const all = Array.from({ length: 600 }, (_, i) => ({
+      ...arrived(randomUUID(), now - i * 10),
+      size: i < 10 ? MB : 2,
+    }));
+    mocks.listArrivals.mockImplementation(async (_scope, { from, limit }) =>
+      from === undefined
+        ? all.slice(0, limit)
+        : all
+            .toReversed()
+            .filter(({ at }) => at >= from)
+            .slice(0, limit)
+    );
+    const given = async (response: Response) =>
+      ((await response.json()) as { id: string }[]).map(({ id }) => id);
+    const first = await ask({ since: undefined, limit: 590 });
+    const got = await given(first);
+    expect(got).toEqual(all.slice(0, 4).map(({ id }) => id));
+    let cursor = first.headers.get(WAIT_CURSOR_HEADER);
+    for (let i = 0; i < 40 && got.length < 590; i += 1) {
+      const next = await ask({ cursor });
+      got.push(...(await given(next)));
+      cursor = next.headers.get(WAIT_CURSOR_HEADER);
+    }
+    // Each once, and never the ten older ones that were not asked for.
+    expect(got.toSorted()).toEqual(
+      all
+        .slice(0, 590)
+        .map(({ id }) => id)
+        .toSorted()
+    );
+
+    // Without large ones the cursor is what ends the answer.
+    for (const arrival of all) arrival.size = 2;
+    const many = await ask({ since: undefined, limit: 590 });
+    expect(await given(many)).toHaveLength(480);
+  });
+
+  it("takes part of a request for none, as the plain list does", async () => {
+    const newest = [arrived(), arrived(randomUUID(), Date.now() - 1_000)];
+    mocks.listArrivals.mockResolvedValue(newest);
+    await ask({ since: undefined, limit: 2.5 });
+    expect(mocks.listArrivals.mock.calls[0]![1]).toEqual({ kind: undefined, limit: 2 });
+    mocks.listArrivals.mockResolvedValue([...newest, arrived(randomUUID())]);
+    expect(await (await ask({ limit: 2.5 })).json()).toHaveLength(2);
   });
 
   it("answers an empty array with a cursor when the time is up, and gives the slot back", async () => {

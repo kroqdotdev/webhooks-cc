@@ -12,6 +12,7 @@ interface Row {
 interface Body {
   records: Row[];
   count: number;
+  covered: number;
   drop: () => void;
 }
 
@@ -27,6 +28,8 @@ function endpoint() {
     deletedBeforeRead: false,
     /** Captures an answer has room for. */
     fits: PAGE,
+    /** And how many once they are read. */
+    holds: PAGE,
     /** Set: the answer waits for room, as long as the caller lets it. */
     noRoom: false,
     /** How long an answer takes to be read, waiting for room included. */
@@ -55,8 +58,9 @@ function endpoint() {
       }
       if (state.readMs) await new Promise((resolve) => setTimeout(resolve, state.readMs));
       if (state.deletedBeforeRead) rows.length = 0;
-      const records = batch.filter(({ id }) => rows.some((row) => row.id === id));
-      return { records, count: records.length, drop: () => void (state.dropped += 1) };
+      const covered = Math.min(batch.length, state.holds);
+      const records = batch.slice(0, covered).filter(({ id }) => rows.some((row) => row.id === id));
+      return { records, count: records.length, covered, drop: () => void (state.dropped += 1) };
     },
     recheck: async () => {
       calls.recheck += 1;
@@ -232,22 +236,25 @@ describe("hold", () => {
     expect(got).toEqual(all);
   });
 
-  it("gives what one answer has no room for in the next, at once", async () => {
-    const e = endpoint();
-    e.state.fits = 4;
-    let cursor = now();
-    const base = Date.now() * 1000;
-    const all = Array.from({ length: 10 }, (_, i) => e.capture({ at: base + i, quiet: true }).id);
-    const answers: string[][] = [];
-    for (let i = 0; i < 3; i++) {
-      const answer = track(e.wait(cursor));
-      await vi.advanceTimersByTimeAsync(i < 2 ? 1 : 500);
-      answers.push(ids(answer.value?.records)!);
-      cursor = decodeWaitCursor(answer.value!.cursor)!;
+  it.each(["fits", "holds"] as const)(
+    "gives what one answer has no room for in the next, at once (%s)",
+    async (room) => {
+      const e = endpoint();
+      e.state[room] = 4;
+      let cursor = now();
+      const base = Date.now() * 1000;
+      const all = Array.from({ length: 10 }, (_, i) => e.capture({ at: base + i, quiet: true }).id);
+      const answers: string[][] = [];
+      for (let i = 0; i < 3; i++) {
+        const answer = track(e.wait(cursor));
+        await vi.advanceTimersByTimeAsync(i < 2 ? 1 : 500);
+        answers.push(ids(answer.value?.records)!);
+        cursor = decodeWaitCursor(answer.value!.cursor)!;
+      }
+      expect(answers.map((given) => given.length)).toEqual([4, 4, 2]);
+      expect(answers.flat()).toEqual(all);
     }
-    expect(answers.map((given) => given.length)).toEqual([4, 4, 2]);
-    expect(answers.flat()).toEqual(all);
-  });
+  );
 
   it("answers empty when there is no room in time, and loses nothing by it", async () => {
     const e = endpoint();

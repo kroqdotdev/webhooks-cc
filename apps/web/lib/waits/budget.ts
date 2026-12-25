@@ -6,8 +6,10 @@
  * memory until its client has read it, however slowly. Without a bound a few
  * large captures on endpoints many wait on are enough to end the process,
  * and with it every page and API call. A reservation covers an answer while
- * it is read from the database and encoded, at several times its size, and
- * after that the bytes that are left until the last reader is done.
+ * it is read from the database and encoded, at several times the size known
+ * by then, and after that the bytes that are left until the last reader is
+ * done. Those are never more than was reserved (answers.ts ends an answer
+ * there), unless a single request is.
  *
  * An answer that does not fit waits its turn, in order. An account at its
  * share waits alone, so one with many slow readers holds up nobody else.
