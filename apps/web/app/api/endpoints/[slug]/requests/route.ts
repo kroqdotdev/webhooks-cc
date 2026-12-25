@@ -68,7 +68,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ slug
       since: parsedSince,
       limit: parsedLimit,
       kind: kind ?? undefined,
-      view: { extracts },
+      view: { bodies, extracts },
       waitMs,
       cursor: url.searchParams.get("cursor"),
     });

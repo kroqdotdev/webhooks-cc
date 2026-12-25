@@ -43,6 +43,8 @@ export interface Arrival {
   at: number;
   /** Bytes of its body, and at most of a local app's answer to it: its share of an answer. */
   size: number;
+  /** The same for a call with `bodies=false`: an email's text still goes with its fields. */
+  sizeWithoutBody: number;
   /** Written right after the capture and not there yet: the signature's verdict, an email's parse. */
   awaiting?: "signature" | "parse";
 }

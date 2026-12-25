@@ -67,12 +67,13 @@ export function parseWaitParam(value: string | null): number | null {
  * share an answer.
  */
 export interface AnswerView {
+  bodies: boolean;
   extracts: boolean;
 }
 
 /** What of a capture's size an answer carries, as far as a look knows it. */
-function sizeIn(_view: AnswerView, arrival: Arrival): number {
-  return arrival.size;
+function sizeIn(view: AnswerView, arrival: Arrival): number {
+  return view.bodies ? arrival.size : arrival.sizeWithoutBody;
 }
 
 /** Only from `asked`, which the answer is shared by. */

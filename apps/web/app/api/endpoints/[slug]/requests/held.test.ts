@@ -61,6 +61,7 @@ describe("GET /api/endpoints/{slug}/requests with wait", () => {
       since: 7,
       limit: 3,
       kind: "email",
+      bodies: true,
     });
   });
 
@@ -78,6 +79,7 @@ describe("GET /api/endpoints/{slug}/requests with wait", () => {
   it("passes on every parameter it reads that changes how a request looks", async () => {
     const WHICH = ["limit", "since", "kind", "wait", "cursor", "have"];
     const VIEW: Record<keyof AnswerView, [string, string]> = {
+      bodies: ["bodies=false", ""],
       extracts: ["extracts=true", ""],
     };
     const read = vi.spyOn(URLSearchParams.prototype, "get");

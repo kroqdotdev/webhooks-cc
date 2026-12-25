@@ -47,7 +47,7 @@ function endpoint() {
         .filter((row) => row.at > from || (row.at === from && row.id > (after ?? "")))
         .sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : 1))
         .slice(0, limit)
-        .map((row) => ({ ...row, size: 1 }));
+        .map((row) => ({ ...row, size: 1, sizeWithoutBody: 0 }));
     },
     fit: (ready: readonly Arrival[], page: number) => Math.min(ready.length, page, state.fits),
     read: async (batch: Arrival[], until: number): Promise<Body | null> => {

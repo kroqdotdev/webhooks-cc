@@ -1033,6 +1033,7 @@ export async function listArrivals(
       id: row.id,
       at: toMicros(row.received_at),
       size: row.size + (row.live_outcome ? LIVE_ANSWER_BYTES : 0),
+      sizeWithoutBody: row.kind === "email" ? row.size : 0,
       ...(awaiting ? { awaiting } : {}),
     };
   });
@@ -1041,11 +1042,11 @@ export async function listArrivals(
 /** Requests by id as a list shows them, oldest first unless asked. */
 export async function readArrivals(
   { endpoint, retention }: RequestScope,
-  { ids, newestFirst = false }: { ids: string[]; newestFirst?: boolean }
+  { ids, newestFirst = false, bodies }: { ids: string[]; newestFirst?: boolean; bodies: boolean }
 ): Promise<RequestRecord[]> {
   const query = createAdminClient()
     .from("requests")
-    .select(LIST_REQUEST_COLUMNS)
+    .select(listColumns(bodies))
     .eq("endpoint_id", endpoint.id)
     .in("id", ids);
   query.or(retentionOrFilter(retention.cutoff));
@@ -1053,9 +1054,9 @@ export async function readArrivals(
   const { data, error, status } = await query
     .order("received_at", { ascending: !newestFirst })
     .order("id", { ascending: !newestFirst })
-    .returns<SelectedRequestRow[]>();
+    .returns<(SelectedRequestRow | RowWithoutBody)[]>();
   if (error) throw withStatus(error, status);
-  return (data ?? []).map(normalizeRequest);
+  return normalizeListed(data ?? [], bodies);
 }
 
 export async function listNewRequestsForEndpointByUser(input: {

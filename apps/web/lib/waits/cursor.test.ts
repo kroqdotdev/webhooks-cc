@@ -13,7 +13,7 @@ import {
 } from "./cursor";
 
 const T0 = Date.parse("2026-12-01T00:00:00Z") * 1000;
-const arrival = (at: number): Arrival => ({ id: randomUUID(), at, size: 1 });
+const arrival = (at: number): Arrival => ({ id: randomUUID(), at, size: 1, sizeWithoutBody: 0 });
 
 const order = (a: Arrival, b: Arrival) => a.at - b.at || (a.id < b.id ? -1 : 1);
 const inOrder = (arrivals: Arrival[]) => [...arrivals].sort(order);

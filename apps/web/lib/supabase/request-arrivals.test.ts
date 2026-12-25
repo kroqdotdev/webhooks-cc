@@ -44,7 +44,7 @@ beforeEach(() => {
 describe.each([
   ["the look", () => listArrivals(scope, { from: 0, limit: 10 })],
   ["the newest", () => listArrivals(scope, { limit: 10 })],
-  ["the read", () => readArrivals(scope, { ids: ["r1"] })],
+  ["the read", () => readArrivals(scope, { ids: ["r1"], bodies: true })],
 ])("%s", (_, run) => {
   it("leaves out captures past either retention", async () => {
     await run();
@@ -58,7 +58,9 @@ describe.each([
 
 it("counts a local app's answer to a live capture beside the request's own size", async () => {
   const row = { id: "r1", received_at: "2026-12-19T12:00:00Z", size: 7, kind: "http" };
-  rows = [row, { ...row, id: "r2", live_outcome: "answered" }];
-  const sizes = (await listArrivals(scope, { limit: 10 })).map(({ size }) => size);
-  expect(sizes).toEqual([7, 7 + 64 * 1024]);
+  rows = [row, { ...row, id: "r2", live_outcome: "answered" }, { ...row, id: "r3", kind: "email" }];
+  const listed = await listArrivals(scope, { limit: 10 });
+  expect(listed.map(({ size }) => size)).toEqual([7, 7 + 64 * 1024, 7]);
+  // Without the bodies an email still has its text, among its fields.
+  expect(listed.map(({ sizeWithoutBody }) => sizeWithoutBody)).toEqual([0, 0, 7]);
 });

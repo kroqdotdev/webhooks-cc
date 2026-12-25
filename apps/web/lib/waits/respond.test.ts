@@ -36,7 +36,12 @@ const { answerWait, parseWaitParam, WAIT_CURSOR_HEADER } = await import("./respo
 
 const record = (id: string, receivedAt = Date.now()) => ({ id, receivedAt });
 const ID = "3f0c1c58-6f0e-4d5b-9b0a-2f5a7c1e9d10";
-const arrived = (id = ID, at = Date.now()) => ({ id, at: at * 1000, size: 2 });
+const arrived = (id = ID, at = Date.now()) => ({
+  id,
+  at: at * 1000,
+  size: 2,
+  sizeWithoutBody: 0,
+});
 const signalsOf = () => ({
   stopping: new AbortController().signal,
   off: new AbortController().signal,
@@ -52,7 +57,7 @@ function ask(options: Partial<Parameters<typeof answerWait>[0]> = {}, token = "w
     since: 1000,
     limit: undefined,
     kind: undefined,
-    view: { extracts: false },
+    view: { bodies: true, extracts: false },
     waitMs: 60,
     cursor: null,
     ...options,
@@ -146,6 +151,15 @@ describe("answerWait", () => {
         .toSorted()
     );
 
+    // Without their bodies the large ones are small.
+    const bodiless = await ask({
+      since: undefined,
+      limit: 14,
+      view: { bodies: false, extracts: false },
+    });
+    expect(await given(bodiless)).toHaveLength(14);
+    expect(mocks.readArrivals.mock.lastCall![1]).toMatchObject({ bodies: false });
+
     // The read is what tells how large the headers are.
     mocks.readArrivals.mockImplementation(async (_scope, { ids }: { ids: string[] }) =>
       ids.map((id) => ({ id, headers: "x".repeat(200 * 1024) }))
@@ -224,7 +238,7 @@ describe("answerWait", () => {
     const cursor = encodeWaitCursor(startCursor(1000));
     const answers = await Promise.all([
       ask({ cursor }),
-      ask({ cursor, view: { extracts: true } }),
+      ask({ cursor, view: { bodies: true, extracts: true } }),
       ask({ cursor }),
     ]);
     const bodies = await Promise.all(answers.map((answer) => answer.json()));
@@ -239,7 +253,7 @@ describe("answerWait", () => {
     mocks.listArrivals.mockResolvedValue([arrived()]);
     mocks.readArrivals.mockImplementation(async (_scope, asked) => [{ id: ID, asked }]);
     const cursor = encodeWaitCursor(startCursor(1000));
-    const view = (later: string) => ({ extracts: false, later }) as AnswerView;
+    const view = (later: string) => ({ bodies: true, extracts: false, later }) as AnswerView;
     const answers = await Promise.all([
       ask({ cursor, view: view("one") }),
       ask({ cursor, view: view("other") }),
