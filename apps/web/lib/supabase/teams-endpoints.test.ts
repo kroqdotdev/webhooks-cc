@@ -13,7 +13,7 @@ vi.mock("./teams-gating", () => ({
   requireActiveTeam: mockFns.requireActiveTeam,
 }));
 
-import { listTeamEndpoints } from "./teams-endpoints";
+import { getShareMetadataForOwnedEndpoints, listTeamEndpoints } from "./teams-endpoints";
 
 // ---------------------------------------------------------------------------
 // Minimal supabase-js query-builder double (same shape as
@@ -48,7 +48,15 @@ function createFakeAdmin(responses: Record<string, QueryResult[]>) {
       const builder: Record<string, unknown> = {};
       const chain = () => builder;
 
-      for (const method of ["not", "order", "limit", "select", "neq"] as const) {
+      for (const method of [
+        "not",
+        "order",
+        "limit",
+        "range",
+        "returns",
+        "select",
+        "neq",
+      ] as const) {
         builder[method] = chain;
       }
       for (const method of ["eq", "is", "in"] as const) {
@@ -96,38 +104,32 @@ describe("listTeamEndpoints", () => {
         "team_endpoints:select": [
           {
             data: [
-              { endpoint_id: "ep_1", shared_by: "user_2", shared_at: "2026-10-01T10:00:00Z" },
-              { endpoint_id: "ep_2", shared_by: "user_1", shared_at: "2026-10-02T10:00:00Z" },
-            ],
-          },
-        ],
-        "endpoints:select": [
-          {
-            data: [
               {
-                id: "ep_2",
-                user_id: "user_1",
-                slug: "acme-two",
-                name: null,
-                request_count: 0,
-                disabled_at: null,
+                shared_by: "user_2",
+                shared_at: "2026-10-01T10:00:00Z",
+                endpoints: {
+                  id: "ep_1",
+                  user_id: "user_2",
+                  slug: "acme-one",
+                  name: "Acme",
+                  request_count: 42,
+                  disabled_at: "2026-11-01T00:00:00Z",
+                  users: { email: "member@example.com", name: null },
+                },
               },
               {
-                id: "ep_1",
-                user_id: "user_2",
-                slug: "acme-one",
-                name: "Acme",
-                request_count: 42,
-                disabled_at: "2026-11-01T00:00:00Z",
+                shared_by: "user_1",
+                shared_at: "2026-10-02T10:00:00Z",
+                endpoints: {
+                  id: "ep_2",
+                  user_id: "user_1",
+                  slug: "acme-two",
+                  name: null,
+                  request_count: 0,
+                  disabled_at: null,
+                  users: { email: "owner@example.com", name: "Owner" },
+                },
               },
-            ],
-          },
-        ],
-        "users:select": [
-          {
-            data: [
-              { id: "user_1", email: "owner@example.com", name: "Owner" },
-              { id: "user_2", email: "member@example.com", name: null },
             ],
           },
         ],
@@ -169,18 +171,15 @@ describe("listTeamEndpoints", () => {
     expect(mockFns.requireActiveTeam).not.toHaveBeenCalled();
   });
 
-  test("returns null for a non-member and reads no endpoint details", async () => {
+  test("returns null for a non-member and reads no shares", async () => {
     mockFns.createAdminClient.mockReturnValue(
       createFakeAdmin({
         "team_members:select": [{ data: null }],
-        "team_endpoints:select": [
-          { data: [{ endpoint_id: "ep_1", shared_by: "u", shared_at: "2026-10-01T00:00:00Z" }] },
-        ],
       })
     );
 
     await expect(listTeamEndpoints("user_9", TEAM)).resolves.toBeNull();
-    expect(recorded.some((c) => c.table === "endpoints" || c.table === "users")).toBe(false);
+    expect(recorded.map((c) => c.table)).toEqual(["team_members"]);
   });
 
   test("returns null for a malformed team id without a query", async () => {
@@ -199,26 +198,6 @@ describe("listTeamEndpoints", () => {
     );
 
     await expect(listTeamEndpoints("user_1", TEAM)).resolves.toEqual([]);
-    expect(recorded.some((c) => c.table === "endpoints")).toBe(false);
-  });
-
-  test("skips a share whose endpoint row is gone", async () => {
-    mockFns.createAdminClient.mockReturnValue(
-      createFakeAdmin({
-        "team_members:select": [{ data: { id: "member_1" } }],
-        "team_endpoints:select": [
-          {
-            data: [
-              { endpoint_id: "ep_gone", shared_by: "user_1", shared_at: "2026-10-01T10:00:00Z" },
-            ],
-          },
-        ],
-        "endpoints:select": [{ data: [] }],
-      })
-    );
-
-    await expect(listTeamEndpoints("user_1", TEAM)).resolves.toEqual([]);
-    expect(recorded.some((c) => c.table === "users")).toBe(false);
   });
 
   test("a database error propagates", async () => {
@@ -231,5 +210,65 @@ describe("listTeamEndpoints", () => {
     );
 
     await expect(listTeamEndpoints("user_1", TEAM)).rejects.toBe(dbError);
+  });
+});
+
+describe("getShareMetadataForOwnedEndpoints", () => {
+  const share = (n: number, team: string) => ({
+    team_id: team,
+    endpoint_id: `ep_${n}`,
+    teams: { name: `Team ${team}` },
+    endpoints: { user_id: "user_1" },
+  });
+
+  test("filters by the owner, never by a list of endpoint ids", async () => {
+    mockFns.createAdminClient.mockReturnValue(
+      createFakeAdmin({
+        "team_endpoints:select": [{ data: [share(1, "a"), share(2, "a"), share(1, "b")] }],
+      })
+    );
+
+    await expect(getShareMetadataForOwnedEndpoints("user_1")).resolves.toEqual(
+      new Map([
+        [
+          "ep_1",
+          [
+            { teamId: "a", teamName: "Team a" },
+            { teamId: "b", teamName: "Team b" },
+          ],
+        ],
+        ["ep_2", [{ teamId: "a", teamName: "Team a" }]],
+      ])
+    );
+    expect(recorded).toEqual([
+      { table: "team_endpoints", op: "select", filters: [["eq", "endpoints.user_id", "user_1"]] },
+    ]);
+  });
+
+  test("reads on past PostgREST's 1,000 rows", async () => {
+    const page = (from: number, count: number) => ({
+      data: Array.from({ length: count }, (_, i) => share(from + i, "a")),
+    });
+    mockFns.createAdminClient.mockReturnValue(
+      createFakeAdmin({ "team_endpoints:select": [page(0, 1000), page(1000, 1000), page(2000, 5)] })
+    );
+
+    const shares = await getShareMetadataForOwnedEndpoints("user_1");
+    expect(shares.size).toBe(2005);
+    expect(recorded).toHaveLength(3);
+  });
+
+  test("a database error on a later page propagates", async () => {
+    const dbError = { code: "57014", message: "canceling statement" };
+    mockFns.createAdminClient.mockReturnValue(
+      createFakeAdmin({
+        "team_endpoints:select": [
+          { data: Array.from({ length: 1000 }, (_, i) => share(i, "a")) },
+          { error: dbError },
+        ],
+      })
+    );
+
+    await expect(getShareMetadataForOwnedEndpoints("user_1")).rejects.toBe(dbError);
   });
 });

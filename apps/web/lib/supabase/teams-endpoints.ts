@@ -59,6 +59,28 @@ function normalizeMockResponse(mock_response: Json | null): SharedEndpoint["mock
   };
 }
 
+/** PostgREST caps a read at its max rows (1,000) without an error. */
+const SHARES_PAGE = 1000;
+
+/**
+ * Every row of a share list, in pages. The share lists embed the endpoint (and
+ * its owner or team) in one query instead of reading it by a list of ids: such
+ * a list rides in the URL, and past about 420 endpoints the reply's headers,
+ * which echo it, are too large to read (lib/supabase/in-chunks.ts). `page`
+ * needs an order no two rows share, or a page could repeat or miss one.
+ */
+async function everyShare<Row>(
+  page: (from: number, to: number) => PromiseLike<{ data: Row[] | null; error: unknown }>
+): Promise<Row[]> {
+  const rows: Row[] = [];
+  for (let from = 0; ; from += SHARES_PAGE) {
+    const { data, error } = await page(from, from + SHARES_PAGE - 1);
+    if (error) throw error;
+    if (data) rows.push(...data);
+    if (!data || data.length < SHARES_PAGE) return rows;
+  }
+}
+
 /**
  * Narrows a set of team ids to the subscribed ones. Callers that only need a
  * yes/no answer pass `limit: 1`.
@@ -277,53 +299,45 @@ export async function getSharedEndpointsForUser(userId: string): Promise<SharedE
   const activeTeamIds = activeTeams.map((t) => t.id);
   const teamMap = new Map(activeTeams.map((t) => [t.id, t.name]));
 
-  // Fetch all shared endpoints for active (non-suspended) teams. Ordered by
-  // share time so `fromTeam` (the first share seen per endpoint) is stable
-  // across calls and matches the team capture_webhook() bills.
-  const { data: sharesData, error: sharesError } = await admin
-    .from("team_endpoints")
-    .select("team_id, endpoint_id, shared_by")
-    .in("team_id", activeTeamIds)
-    .order("shared_at", { ascending: true })
-    .order("team_id", { ascending: true });
-
-  if (sharesError) throw sharesError;
-  if (!sharesData || sharesData.length === 0) return [];
-
-  const shares = sharesData as Pick<TeamEndpointRow, "team_id" | "endpoint_id" | "shared_by">[];
-
-  // Fetch endpoint data, excluding user's own endpoints
-  const endpointIds = [...new Set(shares.map((s) => s.endpoint_id))];
-
-  const { data: endpointsData, error: endpointsError } = await admin
-    .from("endpoints")
-    .select(
-      "id, user_id, slug, name, mock_response, is_ephemeral, created_at, show_email_extracts, site, delete_after_delivery, agent_repo, disabled_at, endpoint_destinations(enabled, legacy_role, secret_encrypted)"
-    )
-    .in("id", endpointIds)
-    .neq("user_id", userId);
-
-  if (endpointsError) throw endpointsError;
-  if (!endpointsData || endpointsData.length === 0) return [];
-
-  type EndpointMinRow = {
-    id: string;
-    user_id: string | null;
-    slug: string;
-    name: string | null;
-    mock_response: Json | null;
-    is_ephemeral: boolean;
-    created_at: string;
-    show_email_extracts: boolean;
-    site: string;
-    delete_after_delivery: boolean | null;
-    agent_repo: string | null;
-    disabled_at: string | null;
-    endpoint_destinations:
-      { enabled: boolean; legacy_role: string | null; secret_encrypted: string | null }[] | null;
+  type ShareRow = {
+    team_id: string;
+    endpoint_id: string;
+    endpoints: {
+      id: string;
+      user_id: string | null;
+      slug: string;
+      name: string | null;
+      mock_response: Json | null;
+      is_ephemeral: boolean;
+      created_at: string;
+      show_email_extracts: boolean;
+      site: string;
+      delete_after_delivery: boolean | null;
+      agent_repo: string | null;
+      disabled_at: string | null;
+      endpoint_destinations:
+        { enabled: boolean; legacy_role: string | null; secret_encrypted: string | null }[] | null;
+    };
   };
 
-  const endpointMap = new Map((endpointsData as EndpointMinRow[]).map((e) => [e.id, e]));
+  // Every share of the active (non-suspended) teams with its endpoint, the
+  // user's own endpoints left out. Ordered by share time so `fromTeam` (the
+  // first share seen per endpoint) is stable across calls and matches the
+  // team capture_webhook() bills.
+  const shares = await everyShare<ShareRow>((from, to) =>
+    admin
+      .from("team_endpoints")
+      .select(
+        "team_id, endpoint_id, endpoints!inner(id, user_id, slug, name, mock_response, is_ephemeral, created_at, show_email_extracts, site, delete_after_delivery, agent_repo, disabled_at, endpoint_destinations(enabled, legacy_role, secret_encrypted))"
+      )
+      .in("team_id", activeTeamIds)
+      .neq("endpoints.user_id", userId)
+      .order("shared_at", { ascending: true })
+      .order("team_id", { ascending: true })
+      .order("endpoint_id", { ascending: true })
+      .range(from, to)
+      .returns<ShareRow[]>()
+  );
 
   // One entry per endpoint. `fromTeam` is the oldest share; `fromTeams` lists
   // every one of the caller's subscribed teams the endpoint is shared with, so
@@ -331,9 +345,7 @@ export async function getSharedEndpointsForUser(userId: string): Promise<SharedE
   const byEndpoint = new Map<string, SharedEndpoint>();
 
   for (const share of shares) {
-    const ep = endpointMap.get(share.endpoint_id);
-    if (!ep) continue;
-
+    const ep = share.endpoints;
     const team = { teamId: share.team_id, teamName: teamMap.get(share.team_id) ?? "" };
     const existing = byEndpoint.get(share.endpoint_id);
     if (existing) {
@@ -389,76 +401,47 @@ export async function listTeamEndpoints(
   if (!isUuid(teamId)) return null;
   const admin = createAdminClient();
 
-  // The share list is read alongside the membership check and dropped for a
-  // non-member, which saves a round trip on every team page load.
-  const [{ data: membership, error: memberError }, { data: sharesData, error: sharesError }] =
-    await Promise.all([
-      admin
-        .from("team_members")
-        .select("id")
-        .eq("team_id", teamId)
-        .eq("user_id", userId)
-        .maybeSingle(),
-      admin
-        .from("team_endpoints")
-        .select("endpoint_id, shared_by, shared_at")
-        .eq("team_id", teamId)
-        .order("shared_at", { ascending: true })
-        .order("endpoint_id", { ascending: true }),
-    ]);
+  const { data: membership, error: memberError } = await admin
+    .from("team_members")
+    .select("id")
+    .eq("team_id", teamId)
+    .eq("user_id", userId)
+    .maybeSingle();
 
   if (memberError) throw memberError;
   if (!membership) return null;
-  if (sharesError) throw sharesError;
-  if (!sharesData || sharesData.length === 0) return [];
 
-  const shares = sharesData as Pick<TeamEndpointRow, "endpoint_id" | "shared_by" | "shared_at">[];
-  const endpointIds = [...new Set(shares.map((s) => s.endpoint_id))];
-
-  const { data: endpointsData, error: endpointsError } = await admin
-    .from("endpoints")
-    .select("id, user_id, slug, name, request_count, disabled_at")
-    .in("id", endpointIds);
-
-  if (endpointsError) throw endpointsError;
-
-  type EndpointListRow = {
-    id: string;
-    user_id: string | null;
-    slug: string;
-    name: string | null;
-    request_count: number;
-    disabled_at: string | null;
+  type ShareRow = Pick<TeamEndpointRow, "shared_by" | "shared_at"> & {
+    endpoints: {
+      id: string;
+      user_id: string | null;
+      slug: string;
+      name: string | null;
+      request_count: number;
+      disabled_at: string | null;
+      users: { email: string; name: string | null } | null;
+    };
   };
 
-  const endpointMap = new Map(((endpointsData ?? []) as EndpointListRow[]).map((e) => [e.id, e]));
-  const ownerIds = [
-    ...new Set(
-      [...endpointMap.values()].map((e) => e.user_id).filter((id): id is string => id !== null)
-    ),
-  ];
-
-  let ownerMap = new Map<string, { email: string; name: string | null }>();
-  if (ownerIds.length > 0) {
-    const { data: ownersData, error: ownersError } = await admin
-      .from("users")
-      .select("id, email, name")
-      .in("id", ownerIds);
-
-    if (ownersError) throw ownersError;
-    ownerMap = new Map(
-      ((ownersData ?? []) as { id: string; email: string; name: string | null }[]).map((u) => [
-        u.id,
-        { email: u.email, name: u.name },
-      ])
-    );
-  }
+  // The owner's foreign key is named because endpoint_favorites relates
+  // endpoints to users as well.
+  const shares = await everyShare<ShareRow>((from, to) =>
+    admin
+      .from("team_endpoints")
+      .select(
+        "shared_by, shared_at, endpoints!inner(id, user_id, slug, name, request_count, disabled_at, users!endpoints_user_id_fkey(email, name))"
+      )
+      .eq("team_id", teamId)
+      .order("shared_at", { ascending: true })
+      .order("endpoint_id", { ascending: true })
+      .range(from, to)
+      .returns<ShareRow[]>()
+  );
 
   const result: TeamSharedEndpoint[] = [];
   for (const share of shares) {
-    const ep = endpointMap.get(share.endpoint_id);
-    if (!ep) continue;
-    const owner = ep.user_id ? ownerMap.get(ep.user_id) : undefined;
+    const ep = share.endpoints;
+    const owner = ep.users;
     result.push({
       id: ep.id,
       slug: ep.slug,
@@ -582,39 +565,21 @@ export async function getShareMetadataForOwnedEndpoints(
 ): Promise<Map<string, TeamEndpointShare[]>> {
   const admin = createAdminClient();
 
-  // Fetch all endpoints owned by user
-  const { data: endpointsData, error: endpointsError } = await admin
-    .from("endpoints")
-    .select("id")
-    .eq("user_id", userId);
+  type ShareRow = Pick<TeamEndpointRow, "team_id" | "endpoint_id"> & {
+    teams: { name: string } | null;
+  };
 
-  if (endpointsError) throw endpointsError;
-  if (!endpointsData || endpointsData.length === 0) return new Map();
-
-  const endpointIds = endpointsData.map((e) => e.id);
-
-  // Fetch all team_endpoint shares for those endpoints
-  const { data: sharesData, error: sharesError } = await admin
-    .from("team_endpoints")
-    .select("team_id, endpoint_id, shared_by")
-    .in("endpoint_id", endpointIds);
-
-  if (sharesError) throw sharesError;
-  if (!sharesData || sharesData.length === 0) return new Map();
-
-  const shares = sharesData as Pick<TeamEndpointRow, "team_id" | "endpoint_id" | "shared_by">[];
-  const teamIds = [...new Set(shares.map((s) => s.team_id))];
-
-  // Fetch team names
-  const { data: teamsData, error: teamsError } = await admin
-    .from("teams")
-    .select("id, name")
-    .in("id", teamIds);
-
-  if (teamsError) throw teamsError;
-
-  const teamMap = new Map(
-    ((teamsData ?? []) as { id: string; name: string }[]).map((t) => [t.id, t.name])
+  // The shares of every endpoint the user owns, with each team's name.
+  const shares = await everyShare<ShareRow>((from, to) =>
+    admin
+      .from("team_endpoints")
+      .select("team_id, endpoint_id, teams(name), endpoints!inner(user_id)")
+      .eq("endpoints.user_id", userId)
+      .order("shared_at", { ascending: true })
+      .order("team_id", { ascending: true })
+      .order("endpoint_id", { ascending: true })
+      .range(from, to)
+      .returns<ShareRow[]>()
   );
 
   // Build map of endpointId → TeamEndpointShare[]
@@ -624,7 +589,7 @@ export async function getShareMetadataForOwnedEndpoints(
     const existing = result.get(share.endpoint_id) ?? [];
     existing.push({
       teamId: share.team_id,
-      teamName: teamMap.get(share.team_id) ?? "",
+      teamName: share.teams?.name ?? "",
     });
     result.set(share.endpoint_id, existing);
   }
