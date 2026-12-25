@@ -787,7 +787,6 @@ export default function DashboardPage() {
     const getHeld = () =>
       heldRecentRef.current?.slug === currentSlug ? heldRecentRef.current.requests : null;
     const reads = createReadQueue(async (signal, isCurrent) => {
-      const firstRead = getHeld() === null;
       try {
         const requests = await readRecentRequests(
           (have) =>
@@ -806,12 +805,12 @@ export default function DashboardPage() {
       } catch (error) {
         if (!isCurrent()) return;
         console.error("Failed to load dashboard requests:", error);
-        // A refresh that failed leaves the list as it is, and the next one
-        // makes up for it; only an endpoint that is gone empties it.
-        if (firstRead || (error instanceof Error && error.message === "not_found")) {
-          applyRecentRequests(currentSlug, []);
-          setRequestsLoadedFor(currentSlug);
-        }
+        // Only an endpoint that is gone empties the list. Any other failure
+        // leaves what is on screen, the rows or the loading state, and the
+        // queue tries again: an empty list would claim nothing ever arrived.
+        if (!(error instanceof Error && error.message === "not_found")) throw error;
+        applyRecentRequests(currentSlug, []);
+        setRequestsLoadedFor(currentSlug);
       }
     });
     recentReadsRef.current = reads;

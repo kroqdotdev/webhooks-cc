@@ -272,6 +272,35 @@ describe("createReadQueue", () => {
   }
   const settle = () => vi.advanceTimersByTimeAsync(0);
 
+  test("a failed read is tried again by itself, less and less often", async () => {
+    let failing = true;
+    const read = vi.fn(async () => {
+      if (failing) throw new Error("503");
+    });
+    const queue = createReadQueue(read);
+    queue.request();
+    for (const [i, wait] of [5, 10, 20, 40, 60, 60].entries()) {
+      await vi.advanceTimersByTimeAsync(wait * 1000 - 1);
+      expect(read).toHaveBeenCalledTimes(i + 1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(read).toHaveBeenCalledTimes(i + 2);
+    }
+    // A signal does not wait for the timer, and a read that works ends it.
+    failing = false;
+    queue.request();
+    expect(read).toHaveBeenCalledTimes(8);
+    await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
+    expect(read).toHaveBeenCalledTimes(8);
+    // The next failure starts from the short wait again.
+    failing = true;
+    queue.request();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(read).toHaveBeenCalledTimes(10);
+    queue.stop();
+    await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
+    expect(read).toHaveBeenCalledTimes(10);
+  });
+
   test("signals during a read become one read after it, and never cut it short", async () => {
     const { reads, read } = slowReads();
     const queue = createReadQueue(read);

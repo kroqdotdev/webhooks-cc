@@ -192,3 +192,38 @@ test("a slow read is not overtaken by the arrivals after it", async ({ page }) =
     await page.unrouteAll({ behavior: "ignoreErrors" });
   }
 });
+
+for (const [what, loadedFirst] of [
+  ["a refresh that fails keeps the list", true],
+  ["a first read that fails does not claim nothing arrived", false],
+] as const) {
+  test(`${what}, and the page tries again by itself`, async ({ page }) => {
+    const slug = await makeEndpoint();
+    await capture(slug, "/before-outage");
+    let down = !loadedFirst;
+    let refused = 0;
+    await page.route(`**/api/endpoints/${slug}/requests?*`, async (route) => {
+      if (!down) return route.continue();
+      refused++;
+      await route.fulfill({ status: 503, json: { error: "unavailable" } });
+    });
+    const joined = whenJoined(page);
+    await signInTestUser(page, testUser, `/dashboard?endpoint=${slug}`);
+    if (loadedFirst) {
+      await expect(row(page, "/before-outage")).toBeVisible({ timeout: 15000 });
+      await joined;
+      down = true;
+      await capture(slug, "/during-outage");
+    }
+    await expect.poll(() => refused, { timeout: 15000 }).toBeGreaterThan(0);
+    // Long enough for the page to have drawn what it makes of the failure.
+    await page.waitForTimeout(1000);
+    await expect(page.getByText("Waiting for the first request")).toHaveCount(0);
+    if (loadedFirst) await expect(row(page, "/before-outage")).toBeVisible();
+
+    // Nothing else arrives and the page is not focused again.
+    down = false;
+    const newest = loadedFirst ? "/during-outage" : "/before-outage";
+    await expect(row(page, newest)).toBeVisible({ timeout: 25000 });
+  });
+}

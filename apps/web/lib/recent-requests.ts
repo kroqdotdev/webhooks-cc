@@ -144,11 +144,16 @@ export async function readRecentRequests(
 const READ_DEADLINE_MS = 2 * 60 * 1000;
 /** Coming back to the page starts over a read older than this. */
 const READ_STALE_MS = 10 * 1000;
+/** A failed read is tried again after this, doubling up to a minute. */
+const RETRY_MIN_MS = 5 * 1000;
+const RETRY_MAX_MS = 60 * 1000;
 
 /**
  * Runs one read at a time. A signal during a read asks for one more after it
  * and never replaces it: on a slow connection every read would otherwise be
  * overtaken by the next, and nothing would show until the traffic stopped.
+ * A read that rejects is tried again by itself, since the signal that asked
+ * for it is not sent again; a signal meanwhile reads at once.
  */
 export function createReadQueue(
   read: (signal: AbortSignal, isCurrent: () => boolean) => Promise<void>,
@@ -157,23 +162,33 @@ export function createReadQueue(
   type Run = { controller: AbortController; startedAt: number };
   let running: Run | null = null;
   let queued = false;
+  let failures = 0;
+  let retry: ReturnType<typeof setTimeout> | undefined;
 
   function start() {
+    clearTimeout(retry);
     const run: Run = { controller: new AbortController(), startedAt: now() };
     running = run;
     queued = false;
     const deadline = setTimeout(() => run.controller.abort(), deadlineMs);
-    void read(run.controller.signal, () => running === run)
-      .catch(() => {})
-      .finally(() => {
-        clearTimeout(deadline);
-        if (running !== run) return;
-        running = null;
-        if (queued) start();
-      });
+    const finish = (failed: boolean) => {
+      clearTimeout(deadline);
+      if (running !== run) return;
+      running = null;
+      failures = failed ? failures + 1 : 0;
+      if (queued) start();
+      else if (failed) {
+        retry = setTimeout(start, Math.min(RETRY_MIN_MS * 2 ** (failures - 1), RETRY_MAX_MS));
+      }
+    };
+    void read(run.controller.signal, () => running === run).then(
+      () => finish(false),
+      () => finish(true)
+    );
   }
 
   function stop() {
+    clearTimeout(retry);
     const run = running;
     running = null;
     queued = false;
