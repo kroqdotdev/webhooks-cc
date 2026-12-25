@@ -976,6 +976,7 @@ pub(crate) mod tests {
             config,
             capture_limiter: Arc::new(CaptureLimiter::new(4)),
             answers: Arc::new(crate::handlers::answers::AnswerCache::new()),
+            held_answers: Arc::new(crate::handlers::held_answers::HeldAnswers::new()),
             mail_deliver_slots: Arc::new(tokio::sync::Semaphore::new(DELIVER_CONCURRENCY)),
             object_store: None,
             inbound_domains: Arc::new(crate::mail::domains::InboundDomains::fixed(&[])),

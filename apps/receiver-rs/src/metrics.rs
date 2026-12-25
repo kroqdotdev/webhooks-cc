@@ -73,7 +73,10 @@ pub fn capture_failed(kind: &'static str) {
 }
 
 /// Record a request row whose recorded answer had to be corrected after the
-/// capture (`answer.corrected`), or whose correction failed (`answer.failed`).
+/// capture (`answer.corrected`), or whose correction failed (`answer.failed`);
+/// or an answer there was no room to hold (`held_answers.rs`): sent without
+/// its delay (`answer.not_delayed`), or as its status alone
+/// (`answer.status_only`).
 pub fn answer(outcome: &'static str) {
     add("answer", outcome);
 }

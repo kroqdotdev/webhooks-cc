@@ -206,3 +206,5 @@ Agents use the `update_endpoint` and `preview_response` tools of the MCP server 
 ## Response delay
 
 Set a delay (in milliseconds) to simulate a slow API. The request appears in the dashboard and SSE streams at once; only the answer to the sender waits. Every request gets its own timer, so concurrent requests are handled in parallel. The maximum delay is 30 seconds (30,000 ms); larger values are capped.
+
+Each account can have about 1,800 small delayed answers waiting at once. Past that, an answer goes out right away without its delay, and the request is still captured. Answers over 16 KB also count toward a per-account limit until their senders have read them, and past that limit a sender gets only the status code, with no headers or body.

@@ -1,0 +1,7 @@
+{
+  "title": "Limits for delayed mock responses",
+  "items": [
+    "Each account can have about 1,800 small delayed answers waiting at once; past that, answers are sent without their delay, and every request is still captured.",
+    "Delayed mock responses now take less memory while waiting, and a mock response over 16 KB sent past its limit gets only the status code, without headers or body."
+  ]
+}

@@ -57,6 +57,16 @@ const GONE_BYTES: usize = 32 * 1024 * 1024;
 /// What such a request counts for at least, which bounds how many there are.
 const GONE_LEAST: usize = 32 * 1024;
 
+/// The most that is read from a connection at once. hyper keeps a buffer per
+/// connection, which it doubles, up to 400 KB, when a read has filled 8 KB, 16
+/// KB and so on. One byte less keeps it at 16 KB, also while an answer waits.
+const READ_AT_ONCE: usize = 16 * 1024 - 1;
+
+/// What the kernel takes of an answer before its sender does (it doubles this).
+/// By default that grows to megabytes, which count as our memory. The proxy is
+/// on the same host, so a small one does not slow an answer down.
+const SEND_BUFFER: usize = 16 * 1024;
+
 /// What a connection's handler has said about the request it is handling. The
 /// handler runs in its connection's task.
 #[derive(Default)]
@@ -67,6 +77,8 @@ struct Handling {
     takes: Cell<usize>,
     /// Its capture has been handed to the database, or has failed.
     settled: Cell<bool>,
+    /// What to drop once its answer has been written.
+    writes: Cell<Option<Box<dyn Send>>>,
 }
 
 impl Handling {
@@ -116,6 +128,12 @@ pub async fn for_the_sender<F: Future>(wait: F) -> F::Output {
     output
 }
 
+/// Keeps `held` until the answer has been written to the sender, or the
+/// connection ends. The handler answers right after this, without awaiting.
+pub fn until_written(held: impl Send + 'static) {
+    let _ = HANDLING.try_with(|handling| handling.writes.set(Some(Box::new(held))));
+}
+
 /// A connection that counts what the request being handled has sent: all it
 /// has read since it last wrote. The last read before that counts on, since
 /// it may have brought the start of the next request along.
@@ -133,8 +151,10 @@ impl AsyncRead for Counted {
     ) -> Poll<io::Result<()>> {
         loop {
             ready!(self.stream.poll_read_ready(cx))?;
-            match self.stream.try_read_buf(buf) {
+            let most = buf.remaining().min(READ_AT_ONCE);
+            match self.stream.try_read(buf.initialize_unfilled_to(most)) {
                 Ok(bytes) => {
+                    buf.advance(bytes);
                     self.last = bytes;
                     self.read.fetch_add(bytes, Ordering::Relaxed);
                     return Poll::Ready(Ok(()));
@@ -175,6 +195,8 @@ impl AsyncWrite for Counted {
     }
 
     fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+        // hyper comes here only when it has nothing left to write.
+        let _ = HANDLING.try_with(|handling| handling.writes.take());
         Poll::Ready(Ok(()))
     }
 
@@ -267,6 +289,8 @@ pub async fn serve(mut listener: TcpListener, app: Router, shutdown: impl Future
             accepted = Listener::accept(&mut listener) => accepted,
             () = &mut shutdown => break,
         };
+        // Without it the kernel's own size stands.
+        let _ = SockRef::from(&stream).set_send_buffer_size(SEND_BUFFER);
         let stream = Arc::new(stream);
         let sender = Sender(stream.clone());
         let read = Arc::new(AtomicUsize::new(0));
@@ -418,6 +442,59 @@ mod tests {
 
     /// Long enough for a request that has been sent to reach its handler.
     const ARRIVES: Duration = Duration::from_millis(30);
+
+    #[tokio::test]
+    async fn what_an_answer_holds_is_kept_until_it_is_written() {
+        let held = Arc::new(());
+        let holds = held.clone();
+        let app = Router::new().route(
+            "/",
+            post(move || async move {
+                until_written(holds.clone());
+                "a".repeat(MIB)
+            }),
+        );
+        let server = Server::of(app, Arc::default()).await;
+        // One that does not read keeps it, for as long as it stays: the kernel
+        // does not take the rest of it.
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        socket.set_recv_buffer_size(16 * 1024).unwrap();
+        let mut deaf = socket.connect(server.addr).await.unwrap();
+        deaf.write_all(WHOLE.as_bytes()).await.unwrap();
+        let mut first = [0; 1024];
+        deaf.read_exact(&mut first).await.unwrap();
+        tokio::time::sleep(ARRIVES).await;
+        let kept = Arc::strong_count(&held);
+        drop(deaf);
+        tokio::time::sleep(ARRIVES).await;
+        assert_eq!(Arc::strong_count(&held), kept - 1);
+        // One that reads all of it does not, though it stays connected.
+        let mut reader = server.send(WHOLE).await;
+        let mut read = 0;
+        while read < MIB {
+            read += reader.read(&mut first).await.unwrap();
+        }
+        tokio::time::sleep(ARRIVES).await;
+        assert_eq!(Arc::strong_count(&held), kept - 1);
+    }
+
+    #[tokio::test]
+    async fn only_so_much_is_read_at_once() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut sender = TcpStream::connect(listener.local_addr().unwrap())
+            .await
+            .unwrap();
+        let mut counted = Counted {
+            stream: Arc::new(listener.accept().await.unwrap().0),
+            read: Arc::default(),
+            last: 0,
+        };
+        sender.write_all(&[b'x'; 2 * READ_AT_ONCE]).await.unwrap();
+        tokio::time::sleep(ARRIVES).await;
+        let mut buf = vec![0; 3 * READ_AT_ONCE];
+        assert_eq!(counted.read(&mut buf).await.unwrap(), READ_AT_ONCE);
+        assert_eq!(counted.read(&mut buf).await.unwrap(), READ_AT_ONCE);
+    }
 
     #[tokio::test]
     async fn a_request_is_handled_when_its_sender_hangs_up_after_the_body() {

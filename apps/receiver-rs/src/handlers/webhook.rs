@@ -716,6 +716,20 @@ async fn handle_webhook_inner(
     query: axum::extract::Query<HashMap<String, String>>,
     body: Bytes,
 ) -> Response {
+    // The capture has let go of the request and all it made of it, its own
+    // future too, before the answer waits.
+    let answer = Box::pin(capture(state, method, target, headers, query, body)).await;
+    super::held_answers::send(answer).await
+}
+
+async fn capture(
+    state: AppState,
+    method: Method,
+    target: WebhookTarget,
+    headers: HeaderMap,
+    query: axum::extract::Query<HashMap<String, String>>,
+    body: Bytes,
+) -> Response {
     // 1. Validate and normalize slug to lowercase (case-insensitive matching)
     let slug = target.slug.to_ascii_lowercase();
     if !is_valid_slug(&slug) {
@@ -1112,72 +1126,7 @@ async fn handle_webhook_inner(
                             }
                         });
 
-                    // Pick the response and fill in its placeholders before any
-                    // delay: the parsed body is not held across the await.
-                    let (effective_mock, answer) = {
-                        let content_type =
-                            (!content_type.is_empty()).then_some(content_type.as_str());
-                        let lazy_body = LazyBody::new(&body_str, content_type);
-                        let ctx = RequestContext {
-                            method: method.as_str(),
-                            path: &req_path,
-                            headers: &filtered_headers,
-                            body: &body_str,
-                            query: &query_params,
-                            content_type,
-                            size: Some(body.len() as u64),
-                        };
-                        let rules = parsed_rules.as_deref().unwrap_or_default();
-                        let (answer, rule_index) =
-                            answers::decide(rules, mock_response.as_ref(), &ctx, &lazy_body);
-                        let chosen = match rule_index {
-                            Some(index) => Some(rules[index].response.clone()),
-                            None => mock_response.clone(),
-                        };
-                        let filled = chosen.map(|mock| {
-                            let request_id = capture.request_id.clone().unwrap_or_default();
-                            let received = received_at.to_rfc3339_opts(SecondsFormat::Millis, true);
-                            let now = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
-                            let uuid = uuid::Uuid::new_v4().to_string();
-                            fill_mock_response(
-                                mock,
-                                &TemplateRequest {
-                                    id: &request_id,
-                                    method: method.as_str(),
-                                    path: &req_path,
-                                    headers: &filtered_headers,
-                                    query: &query_params,
-                                    body: &lazy_body,
-                                    body_text: &body_str,
-                                    content_type,
-                                    ip: &ip,
-                                    size: body.len() as u64,
-                                    received_at: &received,
-                                    endpoint_slug: &slug,
-                                    endpoint_name: capture.endpoint_name.as_deref(),
-                                    uuid: &uuid,
-                                    now: &now,
-                                    wholes: Default::default(),
-                                },
-                            )
-                        });
-                        (filled, answer)
-                    };
-
-                    // The row records the status that actually goes out, judged
-                    // on the filled response: one that cannot be built goes out as
-                    // a plain 200, and a 1xx as hyper's 500 (mock_status).
-                    let sent = Answer {
-                        status: answers::response_status(effective_mock.as_ref()),
-                        ..answer
-                    };
-                    let response = match effective_mock {
-                        Some(ref mock) => build_mock_response(mock),
-                        None => (StatusCode::OK, "OK").into_response(),
-                    };
-
-                    // The next capture of this slug predicts from these rules; the
-                    // row is corrected only when the prediction missed.
+                    // The next capture of this slug predicts from these rules.
                     state
                         .answers
                         .remember(&slug, parsed_rules.as_deref(), mock_response.as_ref());
@@ -1246,20 +1195,81 @@ async fn handle_webhook_inner(
                         }
                     }
 
+                    // Pick the response and fill in its placeholders, in a block:
+                    // the parsed body cannot be held across an await.
+                    let (effective_mock, answer) = {
+                        let content_type =
+                            (!content_type.is_empty()).then_some(content_type.as_str());
+                        let lazy_body = LazyBody::new(&body_str, content_type);
+                        let ctx = RequestContext {
+                            method: method.as_str(),
+                            path: &req_path,
+                            headers: &filtered_headers,
+                            body: &body_str,
+                            query: &query_params,
+                            content_type,
+                            size: Some(body.len() as u64),
+                        };
+                        let rules = parsed_rules.as_deref().unwrap_or_default();
+                        let (answer, rule_index) =
+                            answers::decide(rules, mock_response.as_ref(), &ctx, &lazy_body);
+                        let chosen = match rule_index {
+                            Some(index) => Some(rules[index].response.clone()),
+                            None => mock_response.clone(),
+                        };
+                        let filled = chosen.map(|mock| {
+                            let request_id = capture.request_id.clone().unwrap_or_default();
+                            let received = received_at.to_rfc3339_opts(SecondsFormat::Millis, true);
+                            let now = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
+                            let uuid = uuid::Uuid::new_v4().to_string();
+                            fill_mock_response(
+                                mock,
+                                &TemplateRequest {
+                                    id: &request_id,
+                                    method: method.as_str(),
+                                    path: &req_path,
+                                    headers: &filtered_headers,
+                                    query: &query_params,
+                                    body: &lazy_body,
+                                    body_text: &body_str,
+                                    content_type,
+                                    ip: &ip,
+                                    size: body.len() as u64,
+                                    received_at: &received,
+                                    endpoint_slug: &slug,
+                                    endpoint_name: capture.endpoint_name.as_deref(),
+                                    uuid: &uuid,
+                                    now: &now,
+                                    wholes: Default::default(),
+                                },
+                            )
+                        });
+                        (filled, answer)
+                    };
+
+                    // The row records the status that actually goes out, judged
+                    // on the filled response: one that cannot be built goes out as
+                    // a plain 200, and a 1xx as hyper's 500 (mock_status).
+                    let sent = Answer {
+                        status: answers::response_status(effective_mock.as_ref()),
+                        ..answer
+                    };
+                    // Only when the prediction missed.
                     if predicted != sent
                         && let Some(ref request_id) = capture.request_id
                     {
                         correct_answer(&state, request_id, sent);
                     }
 
-                    if let Some(delay) = effective_mock.as_ref().and_then(|mock| mock.delay) {
-                        let capped = delay.min(MAX_DELAY_MS);
-                        if capped > 0 {
-                            let delay = std::time::Duration::from_millis(capped);
-                            crate::serve::for_the_sender(tokio::time::sleep(delay)).await;
-                        }
-                    }
-                    response
+                    let Some(mock) = effective_mock else {
+                        return (StatusCode::OK, "OK").into_response();
+                    };
+                    let delay = mock.delay.unwrap_or(0).min(MAX_DELAY_MS);
+                    state.held_answers.hold(
+                        build_mock_response(&mock),
+                        capture.billing_key.as_deref().unwrap_or(&limit_key),
+                        std::time::Duration::from_millis(delay),
+                    )
                 }
                 "not_found" => {
                     state.answers.forget(&slug);
