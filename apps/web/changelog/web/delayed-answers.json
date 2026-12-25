@@ -3,6 +3,7 @@
   "items": [
     "Each account can have up to about 1,800 small delayed answers waiting at once, fewer when the service is busy. Past that, an answer goes out right away without its delay, and the request is still captured.",
     "Large answers have lower limits, and answers over 16 KB count toward a limit until the sender has read them. Past that, the sender gets the status code and headers but no body.",
-    "The headers of one mock response can take up to 64 KB, or about 250 headers. Headers past that are left out."
+    "The headers of one mock response can take up to 64 KB, or about 250 headers. Headers past that are left out.",
+    "A mock response's own `Transfer-Encoding` or `Content-Length` header is now left out, and the service sets the right one itself. Before, a mock with `Transfer-Encoding` made every POST answer fail with a 502, and a `Content-Length` longer than the body left the sender waiting."
   ]
 }

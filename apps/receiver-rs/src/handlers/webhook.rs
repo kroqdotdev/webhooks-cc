@@ -94,6 +94,10 @@ const BLOCKED_HEADERS: &[&str] = &[
     "strict-transport-security",
     "content-security-policy",
     "x-frame-options",
+    // How the answer is sent. The server sets these itself, and an answer that
+    // says something else about its body cannot be read.
+    "transfer-encoding",
+    "content-length",
 ];
 
 /// Validate slug: alphanumeric + hyphen + underscore, 1-50 chars.
@@ -1681,6 +1685,7 @@ mod tests {
         assert_eq!(of(40_000, ""), MAX_MOCK_HEAD / (HEADER + 7));
         // One that is not sent, but was filled in, counts.
         assert_eq!(of(1000, "{{ body }}{{ body }}"), 0);
+        assert_eq!(metrics::counted_here(), "answer.headers_cut=2");
     }
 
     #[test]
@@ -1932,10 +1937,17 @@ mod tests {
         let state = crate::mail::handlers::tests::test_state(false);
         let routes = axum::routing::any(handle_webhook_no_path);
         let app = capture_routes(routes.clone(), routes).with_state(state);
-        for (query, ends) in [(30_000, false), (33_000, true)] {
+        for (query, header, ends) in [
+            (30_000, 0, false),
+            (33_000, 0, true),
+            (0, 30_000, false),
+            (0, 33_000, true),
+            (17_000, 17_000, true),
+        ] {
             let uri = format!("/w/not.a.slug?{}", "q".repeat(query));
-            let request = axum::http::Request::get(uri).body(axum::body::Body::empty());
-            let answer = app.clone().oneshot(request.unwrap()).await.unwrap();
+            let request = axum::http::Request::get(uri).header("x-a", "a".repeat(header));
+            let request = request.body(axum::body::Body::empty()).unwrap();
+            let answer = app.clone().oneshot(request).await.unwrap();
             assert_eq!(answer.status(), StatusCode::BAD_REQUEST);
             assert_eq!(answer.headers().contains_key("connection"), ends);
         }
@@ -2159,6 +2171,8 @@ mod tests {
                     "content-security-policy".to_string(),
                     "default-src 'self'".to_string(),
                 ),
+                ("Transfer-Encoding".to_string(), "chunked".to_string()),
+                ("Content-Length".to_string(), "9".to_string()),
                 ("x-custom".to_string(), "allowed".to_string()),
             ]),
             delay: None,
@@ -2171,6 +2185,8 @@ mod tests {
         assert!(headers.get("set-cookie").is_none());
         assert!(headers.get("strict-transport-security").is_none());
         assert!(headers.get("content-security-policy").is_none());
+        assert!(headers.get("transfer-encoding").is_none());
+        assert!(headers.get("content-length").is_none());
     }
 
     #[test]

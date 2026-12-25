@@ -362,6 +362,18 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_large_answer_that_waited_keeps_that_place_when_there_is_no_other() {
+        let server = Server::start(MIB, ARRIVES, 0).await;
+        server.held.large.taken().total = LARGE_BYTES;
+        let mut sender = server.ask().await;
+        tokio::time::sleep(4 * ARRIVES).await;
+        server.until(|(delayed, _)| delayed > MIB).await;
+        assert_eq!(read(&mut sender).await.1, MIB);
+        server.until(|(delayed, _)| delayed == 0).await;
+        assert_eq!(metrics::counted_here(), "");
+    }
+
+    #[tokio::test]
     async fn a_large_head_ends_its_connection() {
         const LARGER: usize = LARGE_HEAD + 1;
         let held = HeldAnswers::new();

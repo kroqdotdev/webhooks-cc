@@ -45,7 +45,7 @@ Every answer has the same fields:
 - **Status**: any HTTP status from 100 to 599.
 - **Delay**: milliseconds to wait before answering (0 to 30,000). The request is captured at once; only the answer is delayed.
 - **Body**: JSON, XML, plain text or anything else. It can hold [placeholders](#placeholders) filled in from the request.
-- **Headers**: name and value pairs. Values can hold placeholders too. `Set-Cookie`, `Strict-Transport-Security`, `Content-Security-Policy` and `X-Frame-Options` are never sent.
+- **Headers**: name and value pairs. Values can hold placeholders too. `Set-Cookie`, `Strict-Transport-Security`, `Content-Security-Policy`, `X-Frame-Options`, `Transfer-Encoding` and `Content-Length` are never sent as you set them. The service always sets `Transfer-Encoding` or `Content-Length` itself to match the body.
 
 Under the list, **Preview with** runs your unsaved settings against a request the endpoint captured (the newest one, or any of the last 20) and shows which rule answers and exactly what it sends, placeholders filled in. The row that answers is marked in the list.
 

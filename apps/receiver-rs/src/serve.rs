@@ -69,11 +69,18 @@ const READ_AT_ONCE: usize = 16 * 1024 - 1;
 /// on the same host, so a small one does not slow an answer down.
 const SEND_BUFFER: usize = 16 * 1024;
 
-/// How many new connections may wait to be accepted (the kernel allows this many
-/// by default). tokio asks for 128, which a burst fills while the receiver is
-/// busy for a moment: the proxy then cannot connect, and has already used up the
-/// body it would have to send again.
-const BACKLOG: u32 = 4096;
+/// How many new connections may wait to be accepted. tokio asks for 128, which a
+/// burst fills while the receiver is busy for a moment: the proxy then cannot
+/// connect, and has already used up the body it would have to send again. All
+/// that wait are let in at once, with what they send, so not many more either.
+const BACKLOG: u32 = 1024;
+
+/// At the end, connections are accepted until none has come for [`QUIET`], or
+/// for [`LAST_CALL`] at most: closing the listener resets those that wait. Then
+/// they have [`ARRIVAL`] to begin a request.
+const QUIET: Duration = Duration::from_millis(100);
+const LAST_CALL: Duration = Duration::from_secs(1);
+const ARRIVAL: Duration = Duration::from_millis(200);
 
 /// A sender that does not take [`PACE_BYTES`] more of its answer within this
 /// time loses the connection, so that what the answer holds comes back. That is
@@ -324,19 +331,24 @@ pub fn listen(addr: SocketAddr) -> io::Result<TcpListener> {
     socket.listen(BACKLOG)
 }
 
-/// Serves `app` until `shutdown` resolves, then stops accepting and waits for
-/// the requests that are still being handled.
+/// Serves `app` until `shutdown` resolves, then takes in the connections that
+/// wait and finishes the requests that are still being handled.
 pub async fn serve(mut listener: TcpListener, app: Router, shutdown: impl Future<Output = ()>) {
     let mut http = http1::Builder::new();
     http.half_close(true);
     let connections = GracefulShutdown::new();
     let room = Arc::new(Semaphore::new(GONE_BYTES));
     let mut shutdown = std::pin::pin!(shutdown);
-    loop {
+    let mut end: Option<Instant> = None;
+    while end.is_none_or(|end| Instant::now() < end) {
         let (stream, _) = tokio::select! {
             // Waits out a failed accept (too many open files) by itself.
             accepted = Listener::accept(&mut listener) => accepted,
-            () = &mut shutdown => break,
+            () = &mut shutdown, if end.is_none() => {
+                end = Some(Instant::now() + LAST_CALL);
+                continue;
+            }
+            () = sleep(QUIET), if end.is_some() => break,
         };
         // Without it the kernel's own size stands.
         let _ = SockRef::from(&stream).set_send_buffer_size(SEND_BUFFER);
@@ -394,6 +406,7 @@ pub async fn serve(mut listener: TcpListener, app: Router, shutdown: impl Future
         }));
     }
     drop(listener);
+    sleep(ARRIVAL).await;
     connections.shutdown().await;
 }
 
@@ -578,6 +591,57 @@ mod tests {
             let connect = tokio::time::timeout(ARRIVES * 20, TcpStream::connect(addr));
             waiting.push(connect.await.expect("the queue is full").unwrap());
         }
+    }
+
+    /// Asks for an answer on a connection of its own.
+    async fn asks(addr: SocketAddr) -> bool {
+        let mut answer = Vec::new();
+        if let Ok(mut stream) = TcpStream::connect(addr).await {
+            let request = WHOLE.replace("\r\n\r\n", "\r\nconnection: close\r\n\r\n");
+            let _ = stream.write_all(request.as_bytes()).await;
+            let _ = stream.read_to_end(&mut answer).await;
+        }
+        answer.starts_with(b"HTTP/1.1 200")
+    }
+
+    #[tokio::test]
+    async fn connections_that_wait_at_the_end_are_still_served() {
+        let listener = listen("127.0.0.1:0".parse().unwrap()).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let waiting: Vec<_> = (0..300).map(|_| tokio::spawn(asks(addr))).collect();
+        tokio::time::sleep(ARRIVES).await;
+        let app = Router::new().route("/", post(|_: Bytes| async { "kept" }));
+        serve(listener, app, async {}).await;
+        for asked in waiting {
+            assert!(asked.await.unwrap());
+        }
+    }
+
+    #[tokio::test]
+    async fn the_last_connections_have_a_moment_to_send_their_request() {
+        let server = Server::start().await;
+        let mut late = TcpStream::connect(server.addr).await.unwrap();
+        let stopped = tokio::spawn(server.stop());
+        tokio::time::sleep(QUIET + ARRIVAL / 2).await;
+        late.write_all(WHOLE.as_bytes()).await.unwrap();
+        assert_eq!(stopped.await.unwrap(), 5);
+    }
+
+    #[tokio::test]
+    async fn new_connections_do_not_keep_the_server_from_stopping() {
+        let server = Server::taking(Duration::ZERO, Duration::ZERO).await;
+        let addr = server.addr;
+        let steady = tokio::spawn(async move {
+            while asks(addr).await {
+                tokio::time::sleep(QUIET / 10).await;
+            }
+        });
+        tokio::time::sleep(ARRIVES).await;
+        let start = std::time::Instant::now();
+        server.stop().await;
+        assert!(start.elapsed() >= LAST_CALL, "{:?}", start.elapsed());
+        assert!(start.elapsed() < 2 * LAST_CALL, "{:?}", start.elapsed());
+        steady.await.unwrap();
     }
 
     /// Writes to a sender that does not read, for a moment, and is not cut off.

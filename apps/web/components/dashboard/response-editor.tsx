@@ -31,6 +31,8 @@ const BLOCKED_HEADERS = new Set([
   "strict-transport-security",
   "content-security-policy",
   "x-frame-options",
+  "transfer-encoding",
+  "content-length",
 ]);
 const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 export const MAX_RESPONSE_HEADERS = 20;
