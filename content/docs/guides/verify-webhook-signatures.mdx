@@ -3,7 +3,7 @@ title: "How to Verify Webhook Signatures"
 description: "Step-by-step guide to verifying webhook signatures for Stripe, GitHub, Shopify, Slack, Discord, and 32 providers using HMAC-SHA256, Ed25519, and RSA-SHA256."
 section: guides
 order: 5
-lastUpdated: 2026-12-12
+lastUpdated: 2026-12-25
 schema: howto
 keywords:
   [
@@ -268,8 +268,6 @@ const result = await verifySignature(request, {
 
 Secrets with a `whsec_` prefix are handled automatically. The SDK detects whether the key after the prefix is base64-encoded (Svix) or raw UTF-8 (Polar.sh).
 
-The specification also allows asymmetric Ed25519 signatures (`v1a`, and `v2a`, which covers the endpoint ID too). Pass the sender's public key as `whpk_<base64 key>`, with the endpoint ID after a colon for `v2a` (`whpk_<base64 key>:<endpoint id>`).
-
 </Step>
 <Step title="Handle Meta (WhatsApp / Messenger / Instagram)">
 
@@ -441,7 +439,7 @@ const paypal = await verifySignature(request, {
 | Vercel            | `x-vercel-signature`                                                               | HMAC-SHA1                        | Hex-encoded hash                                                                                                        |
 | GitLab            | `x-gitlab-token`, or `webhook-signature`                                           | Token comparison, or HMAC-SHA256 | Secret token sent as is; a `whsec_` signing token checks Standard Webhooks headers                                      |
 | Typeform          | `typeform-signature`                                                               | HMAC-SHA256                      | `sha256={base64}` format                                                                                                |
-| Standard Webhooks | `webhook-id` + `webhook-timestamp` + `webhook-signature`                           | HMAC-SHA256, or Ed25519          | Used by Polar and other senders; `whpk_` keys check `v1a` and `v2a`                                                     |
+| Standard Webhooks | `webhook-id` + `webhook-timestamp` + `webhook-signature`                           | HMAC-SHA256                      | Used by Polar and other Standard Webhooks senders                                                                       |
 | Meta              | `x-hub-signature-256`                                                              | HMAC-SHA256                      | `sha256=hash`, keyed by app secret                                                                                      |
 | Lemon Squeezy     | `x-signature`                                                                      | HMAC-SHA256                      | Raw hex hash                                                                                                            |
 | Coinbase Commerce | `x-cc-webhook-signature`                                                           | HMAC-SHA256                      | Raw hex hash; Charge API webhooks                                                                                       |

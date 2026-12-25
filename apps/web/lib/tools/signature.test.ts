@@ -150,6 +150,13 @@ describe("provider presets", () => {
   const PAYLOAD = '{"id":"evt_1","type":"ping","amount": 12}';
   const URL = "https://example.com/hooks?source=test";
 
+  it("suggests only a secret that can sign where a signature is made", () => {
+    for (const preset of SIGNATURE_PRESETS) {
+      expect(preset.signingSecretPlaceholder, preset.id).not.toContain("whpk_");
+    }
+    expect(getSignaturePreset("standard-webhooks")?.signingSecretPlaceholder).toBe("whsec_...");
+  });
+
   it("offers every scheme the SDK verifies, bar the ones that are no header HMAC", () => {
     const offered = SIGNATURE_PRESETS.map((preset) => preset.id).sort();
     const leftOut = VERIFY_PROVIDERS.filter((provider) => !getSignaturePreset(provider)).sort();

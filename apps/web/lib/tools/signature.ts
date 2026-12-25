@@ -188,7 +188,10 @@ export interface SignaturePreset {
   header: string;
   /** "HMAC-SHA256", as the provider catalogue names it. */
   algorithm: string;
+  /** For checking a signature. */
   secretPlaceholder: string;
+  /** For making one: a `whpk_` public key checks signatures but cannot sign. */
+  signingSecretPlaceholder: string;
   /** True when the signature also covers the URL the webhook was sent to. */
   needsUrl: boolean;
 }
@@ -199,12 +202,14 @@ export const SIGNATURE_PRESETS: readonly SignaturePreset[] = VERIFY_PROVIDERS.fi
   .map((id) => {
     const meta = TEMPLATE_METADATA[id];
     const info = getWebProviderInfo(id);
+    const secretPlaceholder = info?.secretPlaceholder ?? "your webhook secret";
     return {
       id,
       label: getWebProviderLabel(id) ?? id,
       header: "signatureHeader" in meta ? meta.signatureHeader : "",
       algorithm: info?.algorithm ?? "HMAC",
-      secretPlaceholder: info?.secretPlaceholder ?? "your webhook secret",
+      secretPlaceholder,
+      signingSecretPlaceholder: id === "standard-webhooks" ? "whsec_..." : secretPlaceholder,
       needsUrl: SIGNS_URL.has(id),
     };
   })

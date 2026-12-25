@@ -475,7 +475,7 @@ export function WebhookSender() {
                     setSecret(event.target.value);
                     changed("secret");
                   }}
-                  placeholder={preset?.secretPlaceholder ?? "your webhook secret"}
+                  placeholder={preset?.signingSecretPlaceholder ?? "your webhook secret"}
                   aria-invalid={problems.secret ? true : undefined}
                   aria-describedby={fieldNote("sender-secret")}
                   className={cn(

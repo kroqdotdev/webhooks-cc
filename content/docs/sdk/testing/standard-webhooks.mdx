@@ -3,7 +3,7 @@ title: "Standard Webhooks + Vitest"
 description: "Test Standard Webhooks handlers (Polar, Svix, Clerk, Resend) locally using @webhooks-cc/sdk sendTo with signed payloads and Vitest assertions."
 section: sdk
 order: 4
-lastUpdated: 2026-12-12
+lastUpdated: 2026-12-25
 schema: none
 keywords: ["standard webhooks", "polar webhooks", "svix testing", "webhook signature testing"]
 seo:
@@ -177,7 +177,7 @@ const res = await client.sendTo("http://localhost:3000/api/webhooks", {
 
 The SDK auto-detects the format. If the part after `whsec_` isn't valid base64, it falls back to raw UTF-8 bytes.
 
-The spec also defines asymmetric signatures, signed with an Ed25519 key: `v1a` over the same content, and `v2a` over the SHA-256 of the endpoint id, message id, timestamp and body. Templates sign `v1` only, but `verifySignature` with provider `standard-webhooks` checks asymmetric deliveries when you pass the sender's public key as the secret: `whpk_<base64 key>` for `v1a`, or `whpk_<base64 key>:<endpoint id>` for `v2a` as well. See [Signature Verification](/docs/sdk/signatures#standard-webhooks).
+See [Signature Verification](/docs/sdk/signatures#standard-webhooks).
 
 ## More examples
 
