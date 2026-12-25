@@ -1,5 +1,7 @@
 import * as StatOSS from "@statoss/sdk";
 import type { Breadcrumb, Event } from "@statoss/sdk";
+import { isHydrationMismatch, isNoise } from "./observability-browser-filter";
+import { captureBrowserError } from "./observability-browser-posthog";
 import { redactEvent } from "./observability-redact";
 import { pageWasTranslated } from "./translated-page";
 
@@ -15,49 +17,9 @@ import { pageWasTranslated } from "./translated-page";
  * a token can ride in one) and email addresses. Errors that are not ours
  * (browser extensions, cross-origin scripts, a link scanner's browser, a
  * dropped connection, a stale tab after a deploy, a translator rewriting the
- * page before it hydrated) are dropped.
+ * page before it hydrated) are dropped (`observability-browser-filter.ts`).
+ * `observability-browser-posthog.ts` sends the same errors to PostHog.
  */
-
-/** Messages that say the network, the browser or a stale tab failed, not our code. */
-const NOISE = [
-  /^Script error\.?$/,
-  /ResizeObserver loop/,
-  /^Failed to fetch$/,
-  /^NetworkError when attempting to fetch resource\.?$/,
-  /^Load failed$/,
-  /^The operation was aborted\.?$/,
-  /^Loading (CSS )?chunk [\w-]+ failed/,
-  /the module factory is not available/,
-  // Microsoft's link scanners (Outlook Safe Links, Bing) open pages in a
-  // CefSharp browser whose own .NET bridge rejects with this string.
-  /Object Not Found Matching Id:\d+, MethodName:\w+, ParamCount:\d+/,
-];
-const NOISE_TYPES = new Set(["AbortError", "ChunkLoadError"]);
-const EXTENSION = /^(chrome|moz|safari|safari-web|ms-browser)-extension:\/\//;
-
-/** True for an event about something other than our code. */
-export function isNoise(event: Event): boolean {
-  for (const exception of event.exception?.values ?? []) {
-    if (NOISE_TYPES.has(exception.type)) return true;
-    if (NOISE.some((pattern) => pattern.test(exception.value ?? ""))) return true;
-    const files = (exception.stacktrace?.frames ?? [])
-      .map((frame) => frame.abs_path ?? frame.filename ?? "")
-      .filter(Boolean);
-    // Frames, and none from our own bundles: an extension or a third-party script.
-    if (files.length > 0 && !files.some((file) => file.includes("/_next/"))) return true;
-    if (files.some((file) => EXTENSION.test(file))) return true;
-  }
-  return false;
-}
-
-const HYDRATION_MISMATCH = /Minified React error #418\b|^Hydration failed\b/;
-
-/** True for React's report that the server HTML did not match the first client render. */
-export function isHydrationMismatch(event: Event): boolean {
-  return (event.exception?.values ?? []).some((exception) =>
-    HYDRATION_MISMATCH.test(exception.value ?? "")
-  );
-}
 
 /**
  * A lazy component whose module had no such export. With one build in the tab
@@ -137,9 +99,10 @@ function scrubBreadcrumb(breadcrumb: Breadcrumb): Breadcrumb {
 
 /** The event as it may leave the browser, or null to drop it. */
 export function prepareBrowserEvent(event: Event): Event | null {
-  if (isNoise(event)) return null;
+  const exceptions = event.exception?.values ?? [];
+  if (isNoise(exceptions)) return null;
   // The translator changed the HTML before React read it; see translated-page.ts.
-  if (isHydrationMismatch(event) && pageWasTranslated()) return null;
+  if (isHydrationMismatch(exceptions) && pageWasTranslated()) return null;
   const scrubbed: Event = { ...event };
   if (scrubbed.request) {
     const request = { ...scrubbed.request };
@@ -159,7 +122,7 @@ export function startBrowserObservability(): boolean {
   StatOSS.init({
     dsn,
     environment: process.env.NEXT_PUBLIC_STATOSS_ENVIRONMENT?.trim() || process.env.NODE_ENV,
-    release: process.env.NEXT_PUBLIC_STATOSS_RELEASE,
+    release: process.env.NEXT_PUBLIC_RELEASE,
     beforeSend: (event) => prepareBrowserEvent(event),
   });
   return true;
@@ -170,7 +133,7 @@ export function startBrowserObservability(): boolean {
  * global handler. `boundary` names which one.
  */
 export function reportBoundaryError(error: Error & { digest?: string }, boundary: string): void {
-  StatOSS.captureException(error, {
-    tags: { boundary, ...(error.digest ? { digest: error.digest } : {}) },
-  });
+  const tags = { boundary, ...(error.digest ? { digest: error.digest } : {}) };
+  StatOSS.captureException(error, { tags });
+  captureBrowserError(error, { source: "boundary", ...tags });
 }

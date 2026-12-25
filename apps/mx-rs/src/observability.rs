@@ -1,4 +1,5 @@
-//! Errors and log lines to StatOSS.
+//! Errors and log lines to StatOSS, and to PostHog (`posthog.rs`), which takes
+//! over from it. Each is on when its own variable is set.
 //!
 //! `init` starts the client when `STATOSS_DSN` is set; without it nothing is
 //! sent and `layer` is not installed. The client sends from a thread of its
@@ -29,6 +30,16 @@ const WINDOW: Duration = Duration::from_secs(60);
 const EVENTS_PER_WINDOW: u32 = 1;
 /// Log lines per call site per window.
 const LINES_PER_WINDOW: u32 = 60;
+
+/// Starts the PostHog client, under the same names and release as StatOSS's.
+/// Keep the guard for the life of the process, like `init`'s.
+pub fn init_posthog() -> crate::posthog::Guard {
+    let environment = std::env::var("POSTHOG_ENVIRONMENT")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(environment);
+    crate::posthog::init(SERVICE, environment, release())
+}
 
 /// Starts the StatOSS client before anything else runs, so the runtime's
 /// threads and the panic hook see it. Keep the guard for the life of the
@@ -86,8 +97,8 @@ where
 
 static THROTTLE: LazyLock<Throttle> = LazyLock::new(Throttle::default);
 
-/// Says once a minute how many log lines the throttle kept from StatOSS,
-/// when it kept any.
+/// Says once a minute how many log lines the throttle kept back, when it kept
+/// any. StatOSS and PostHog keep back the same lines, so this is one count.
 pub fn spawn_held_back_reporter() {
     tokio::spawn(async {
         let mut interval = tokio::time::interval(WINDOW);
@@ -95,9 +106,12 @@ pub fn spawn_held_back_reporter() {
         interval.tick().await;
         loop {
             interval.tick().await;
-            let held_back = THROTTLE.held_back.swap(0, Ordering::Relaxed);
+            let held_back = THROTTLE
+                .held_back
+                .swap(0, Ordering::Relaxed)
+                .max(crate::posthog::take_held_back());
             if held_back > 0 {
-                tracing::info!(held_back, "log lines kept from StatOSS");
+                tracing::info!(held_back, "log lines not sent");
             }
         }
     });

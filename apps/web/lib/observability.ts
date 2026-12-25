@@ -1,11 +1,13 @@
 import * as StatOSS from "@statoss/sdk";
+import { capturePostHogError } from "@/lib/observability-posthog";
 import { isRouterStateHeaderError } from "@/lib/router-state-header";
 
 /**
- * Errors to StatOSS, server side. `instrumentation.ts` starts the client
- * (`observability-start.ts`) when STATOSS_DSN is set; without it every call
- * here only logs. The client keeps its state on `globalThis`, so route
- * bundles reach the one instrumentation started.
+ * Errors to PostHog and StatOSS, server side. `instrumentation.ts` starts the
+ * clients (`observability-start.ts`): PostHog's when POSTHOG_KEY is set,
+ * StatOSS's when STATOSS_DSN is. Without either every call here only logs.
+ * Both keep their state on `globalThis`, so route bundles reach the ones
+ * instrumentation started. StatOSS goes once PostHog has proven itself.
  *
  * Report what is our fault and needs someone: a failed query, a billing call
  * that broke, a worker that cannot do its job. Not a 4xx, a rate limit, or a
@@ -14,7 +16,7 @@ import { isRouterStateHeaderError } from "@/lib/router-state-header";
  * One failure can repeat for every request (the database gone fails each
  * route the same way), so each site sends at most one event a minute; the
  * rest are counted onto the next one as `suppressed`. Console lines still go
- * out every time and reach StatOSS as log lines.
+ * out every time and are sent as log lines.
  */
 
 const WINDOW_MS = 60_000;
@@ -78,10 +80,18 @@ export function reportError(where: string, error?: unknown, extra?: Record<strin
   };
   if (error instanceof Error) {
     StatOSS.captureException(error, context);
+    capturePostHogError(error, {
+      fingerprint: where,
+      properties: { ...context.extra, where },
+    });
   } else {
-    StatOSS.captureMessage(error === undefined ? where : `${where}: ${describe(error)}`, {
-      ...context,
-      extra: { ...context.extra, ...(error === undefined ? {} : { detail: error }) },
+    const message = error === undefined ? where : `${where}: ${describe(error)}`;
+    const withDetail = { ...context.extra, ...(error === undefined ? {} : { detail: error }) };
+    StatOSS.captureMessage(message, { ...context, extra: withDetail });
+    // PostHog's error tracking takes errors only; this one's stack leads to the caller.
+    capturePostHogError(new Error(message), {
+      fingerprint: where,
+      properties: { ...withDetail, where },
     });
   }
 }
@@ -91,7 +101,7 @@ export function reportError(where: string, error?: unknown, extra?: Record<strin
  * already. Tagged with the route's pattern (`/api/stream/[slug]`), not the
  * path, so slugs and query strings stay out. Throttled by route and error
  * type, not message, since a message can carry a value from the request;
- * StatOSS groups the issue by type and stack frames.
+ * the issue is grouped by type and stack frames.
  */
 export function reportRequestError(
   error: unknown,
@@ -108,13 +118,15 @@ export function reportRequestError(
     error instanceof Error && "digest" in error && typeof error.digest === "string"
       ? error.digest
       : undefined;
-  StatOSS.captureException(error, {
-    tags: {
-      route: context.routePath,
-      routeType: context.routeType,
-      method: request.method,
-      ...(digest ? { digest } : {}),
-    },
-    extra: suppressed > 0 ? { suppressed } : {},
+  const tags = {
+    route: context.routePath,
+    routeType: context.routeType,
+    method: request.method,
+    ...(digest ? { digest } : {}),
+  };
+  const extra = suppressed > 0 ? { suppressed } : {};
+  StatOSS.captureException(error, { tags, extra });
+  capturePostHogError(error instanceof Error ? error : new Error(describe(error)), {
+    properties: { ...extra, ...tags },
   });
 }

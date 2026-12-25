@@ -32,6 +32,7 @@ mod notice;
 mod observability;
 mod pace;
 mod pages;
+mod posthog;
 mod registry;
 mod relay;
 mod slow;
@@ -88,10 +89,11 @@ pub struct State {
 }
 
 fn main() -> anyhow::Result<()> {
-    // StatOSS first, before the runtime starts its threads, so they and the
-    // panic hook see the client. Dropping the guard at the end sends what is
+    // Error reporting first, before the runtime starts its threads, so they and the
+    // panic hook see the clients. Dropping the guards at the end sends what is
     // queued.
     let statoss = observability::init();
+    let _posthog = observability::init_posthog();
     tracing_subscriber::registry()
         .with(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")))
         // Colours for a terminal, plain text for the journal.
@@ -100,6 +102,7 @@ fn main() -> anyhow::Result<()> {
                 .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stdout())),
         )
         .with(statoss.is_enabled().then(observability::layer))
+        .with(posthog::layer())
         .init();
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()

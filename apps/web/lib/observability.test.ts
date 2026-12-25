@@ -5,6 +5,8 @@ const sdk = vi.hoisted(() => ({
   captureMessage: vi.fn(),
 }));
 vi.mock("@statoss/sdk", () => sdk);
+const posthog = vi.hoisted(() => ({ capturePostHogError: vi.fn() }));
+vi.mock("@/lib/observability-posthog", () => posthog);
 
 import { admit, describe, reportError, reportRequestError, resetThrottle } from "./observability";
 
@@ -12,6 +14,7 @@ beforeEach(() => {
   resetThrottle();
   sdk.captureException.mockClear();
   sdk.captureMessage.mockClear();
+  posthog.capturePostHogError.mockClear();
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
 
@@ -125,5 +128,43 @@ group("reportRequestError", () => {
       { routePath: "/dashboard/page", routeType: "render" }
     );
     expect(sdk.captureException).not.toHaveBeenCalled();
+  });
+});
+
+group("PostHog", () => {
+  it("gets an Error grouped by its site, once a minute", () => {
+    const error = new Error("connection reset");
+    reportError("Failed to list endpoints", error, { teamId: "t1" });
+    reportError("Failed to list endpoints", error, { teamId: "t2" });
+    expect(posthog.capturePostHogError.mock.calls).toEqual([
+      [
+        error,
+        {
+          fingerprint: "Failed to list endpoints",
+          properties: { teamId: "t1", where: "Failed to list endpoints" },
+        },
+      ],
+    ]);
+  });
+
+  it("gets an Error made from a value that is not one", () => {
+    const detail = { message: "relation does not exist", code: "42P01" };
+    reportError("Failed to list endpoints", detail);
+    const [error, context] = posthog.capturePostHogError.mock.calls[0];
+    expect(error).toBeInstanceOf(Error);
+    expect(error.message).toBe("Failed to list endpoints: relation does not exist (42P01)");
+    expect(context.properties).toEqual({ where: "Failed to list endpoints", detail });
+  });
+
+  it("gets what a route threw, with the pattern and never the path", () => {
+    const error = new TypeError("x is undefined");
+    reportRequestError(
+      error,
+      { method: "GET" },
+      { routePath: "/api/stream/[slug]", routeType: "route" }
+    );
+    expect(posthog.capturePostHogError).toHaveBeenCalledWith(error, {
+      properties: { route: "/api/stream/[slug]", routeType: "route", method: "GET" },
+    });
   });
 });

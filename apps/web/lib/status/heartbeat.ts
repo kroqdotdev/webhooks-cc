@@ -1,5 +1,5 @@
 /**
- * Heartbeats for the public status page (status.webhooks.cc, on StatOSS).
+ * Heartbeats for the public status page (status.webhooks.cc, on Phare).
  * A heartbeat monitor there goes down when its URL has not been asked for
  * within its period and grace, so a background job that stops, hangs or
  * fails quietly shows on the page even while every health route answers.
@@ -34,7 +34,7 @@ export async function pingHeartbeat(
   return false;
 }
 
-/** StatOSS being slow or down is not ours to page for: a warning now and then. */
+/** Phare being slow or down is not ours to page for: a warning now and then. */
 function warnOnce(label: string, reason: string) {
   const now = Date.now();
   if (now - (lastWarned.get(label) ?? 0) < WARN_EVERY_MS) return;
