@@ -4125,7 +4125,7 @@ export function registerTools(
         .describe("What visitors must type (Pro and Business), 8 to 200 characters"),
     },
     withErrorHandling(async ({ port, path, name, password }) => {
-      const target = path ?? port ?? 0;
+      const target = path || port || 0;
       const running = started.get(target);
       if (running && !name && !password) {
         return jsonContent({ ...shareSummary(running), alreadyRunning: true });

@@ -221,7 +221,7 @@ export async function share(options: ShareOptions): Promise<LiveShare> {
   const bin = options.whkPath ?? "whk";
   const port = options.port ?? 0;
 
-  const args = ["share", options.path ?? String(port), "--json", "--until-stdin-closes"];
+  const args = ["share", options.path || String(port), "--json", "--until-stdin-closes"];
   if (options.name) args.push("--name", options.name);
   const env: Record<string, string | undefined> = { ...proc.env };
   delete env.WHK_SHARE_PASSWORD;

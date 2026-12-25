@@ -3,8 +3,8 @@
 //!
 //! The link is public, so every request is judged by the file's real path
 //! (symlinks resolved): inside the shared folder, nothing hidden on the way
-//! (`.env`, `.git`), and a type web pages are made of ([`content_type`]), so
-//! keys, databases and other files never leave the machine.
+//! (`.env`, `.git`), and a type web pages are made of ([`content_type`]), which
+//! includes any `.js` and `.json` in the folder.
 
 use std::convert::Infallible;
 use std::path::{Component, Path, PathBuf};
@@ -94,7 +94,7 @@ impl Files {
                 .body(Full::default())
                 .expect("a request path is a header value");
         }
-        match self.find(&format!("{path}index.html")) {
+        match self.visible(&found.join("index.html")) {
             Some(index) => file(&index),
             None => reply(StatusCode::OK, HTML, self.list(&found)),
         }

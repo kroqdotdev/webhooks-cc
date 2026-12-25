@@ -87,7 +87,7 @@ async fn run_inner(client: &ApiClient, mut options: ShareOptions) -> Result<()> 
             name: options.name.clone(),
             password,
         },
-        to: to.clone(),
+        to,
         rewrite: None,
         client: share::client_name(),
         on_relayed: None,
@@ -97,10 +97,10 @@ async fn run_inner(client: &ApiClient, mut options: ShareOptions) -> Result<()> 
 
     // Said once, at the start: the share still opens, and visitors see a
     // waiting page until the local server answers.
-    let (shown, notice) = match to {
+    let (shown, notice) = match &session.to {
         Destination::Local(target) => (
             target.display(),
-            (!share::local_answers(target).await).then(|| nothing_yet(target)),
+            (!share::local_answers(*target).await).then(|| nothing_yet(*target)),
         ),
         Destination::Files(_) => (
             options.target.clone(),
