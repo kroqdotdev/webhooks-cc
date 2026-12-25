@@ -520,13 +520,15 @@ export async function resolveEndpointAccess(
   retentionDays: number | null;
   /** Staff turned it off (migration 00114): it captures and delivers nothing. */
   turnedOff: boolean;
+  /** The receiver checks a provider's signature, and writes the verdict after the capture. */
+  verifiesSignatures: boolean;
 } | null> {
   const admin = createAdminClient();
 
   // Look up endpoint by slug
   const { data: endpoint, error: endpointError } = await admin
     .from("endpoints")
-    .select("id, user_id, retention_days, disabled_at")
+    .select("id, user_id, retention_days, disabled_at, signing_provider")
     .eq("slug", slug.toLowerCase())
     .maybeSingle();
 
@@ -543,6 +545,7 @@ export async function resolveEndpointAccess(
       isOwner: true,
       retentionDays: endpoint.retention_days ?? null,
       turnedOff: endpoint.disabled_at !== null,
+      verifiesSignatures: Boolean(endpoint.signing_provider),
     };
   }
 
@@ -580,6 +583,7 @@ export async function resolveEndpointAccess(
     isOwner: false,
     retentionDays: endpoint.retention_days ?? null,
     turnedOff: endpoint.disabled_at !== null,
+    verifiesSignatures: Boolean(endpoint.signing_provider),
   };
 }
 

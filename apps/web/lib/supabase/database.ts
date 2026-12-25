@@ -9,7 +9,7 @@ export type BillingCheckoutStatus = "open" | "paid" | "expired" | "superseded";
 export type BillingCheckoutExpiredReason = "unsettled";
 
 /** A feature staff can turn off from /ops (migrations 00113, 00122). */
-export type OpsSwitchName = "ai_assists" | "tools_send";
+export type OpsSwitchName = "ai_assists" | "tools_send" | "held_waits";
 /** The entry points a network block refuses (migrations 00119, 00120, 00122). */
 export type NetworkBlockSurface =
   | "guest_endpoints"

@@ -27,6 +27,11 @@ export const OPS_SWITCHES: readonly {
     label: "Free webhook sender",
     off: "The webhook sender and Zapier webhook tester under /tools stop sending: POST /api/tools/send answers 503 and both pages say the sender is paused. Every other tool keeps working, since they run in the browser. A send already under way finishes.",
   },
+  {
+    name: "held_waits",
+    label: "Held waits on the request list",
+    off: "The wait parameter on GET /api/endpoints/{slug}/requests is ignored. Calls answer at once and without X-Wait-Cursor, so the SDKs and the MCP server poll as they did before. Waits get a little slower, and no capture is lost. Calls already held answer empty within a few seconds. New calls are answered the same way while the switch cannot be read.",
+  },
 ];
 
 export interface OpsSwitch {
@@ -126,6 +131,24 @@ async function readSwitch(name: OpsSwitchName): Promise<"on" | "off" | "unknown"
   const off = data?.off === true;
   if ((generation.get(name) ?? 0) === started) remember(name, off);
   return off ? "off" : "on";
+}
+
+/**
+ * The switch as the database has it now, without the cache above and
+ * without a report: for a caller that asks again within seconds and does
+ * without the feature while the answer is "unknown".
+ */
+export async function switchState(name: OpsSwitchName): Promise<"on" | "off" | "unknown"> {
+  const { data, error } = await createAdminClient()
+    .from("ops_switches")
+    .select("off")
+    .eq("name", name)
+    .maybeSingle();
+  if (error) {
+    console.warn(`[ops] the ${name} switch could not be read`);
+    return "unknown";
+  }
+  return data?.off === true ? "off" : "on";
 }
 
 /** Every switch, for /ops; a missing row reads as on. */

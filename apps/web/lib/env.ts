@@ -245,6 +245,11 @@ const serverEnvSchema = z
     // preview domain's reputation (lib/tunnels/reputation.ts) runs only
     // with a key.
     WEB_RISK_API_KEY: blankToUndefined(z.string().optional()),
+    // How many request lists `wait=` may hold open (lib/waits/slots.ts), for
+    // the process and per account; past either a call answers at once. 0
+    // holds none.
+    WAIT_MAX_HELD: z.coerce.number().int().min(0).default(200),
+    WAIT_MAX_HELD_PER_ACCOUNT: z.coerce.number().int().min(0).default(25),
     // AI setup and repair (lib/ai): the Anthropic API key; without it the
     // feature is not offered. AI_API_BASE_URL points tests at a fake model.
     ANTHROPIC_API_KEY: blankToUndefined(z.string().optional()),
@@ -460,6 +465,8 @@ export function serverEnv() {
       TURNSTILE_SITE_KEY: process.env.TURNSTILE_SITE_KEY,
       TURNSTILE_SECRET_KEY: process.env.TURNSTILE_SECRET_KEY,
       WEB_RISK_API_KEY: process.env.WEB_RISK_API_KEY,
+      WAIT_MAX_HELD: process.env.WAIT_MAX_HELD,
+      WAIT_MAX_HELD_PER_ACCOUNT: process.env.WAIT_MAX_HELD_PER_ACCOUNT,
       ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY,
       AI_API_BASE_URL: process.env.AI_API_BASE_URL,
       OBJECT_STORAGE_ENDPOINT: process.env.OBJECT_STORAGE_ENDPOINT,

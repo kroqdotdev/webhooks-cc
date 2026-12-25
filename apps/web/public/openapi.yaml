@@ -355,7 +355,29 @@ paths:
       operationId: listRequests
       tags: [Requests]
       summary: List requests
-      description: List captured requests for an endpoint, newest first.
+      description: |
+        List captured requests for an endpoint, newest first. With `wait`, the call is held
+        open until a request arrives, then answers at once. If none arrives in that time,
+        the answer is an empty array.
+
+        A call with `wait` answers with an `X-Wait-Cursor` header. Pass it as `cursor` in
+        the next call, with the other parameters unchanged, to get only requests not
+        returned before. This includes requests that arrived between the two calls, and each
+        request comes once. With `since` or `cursor`, requests come oldest first. If more
+        are waiting than one answer holds, the next calls give the rest. With neither, the
+        first answer gives only the newest requests, up to `limit`, and older ones are not
+        given.
+
+        With `since` or `cursor`, one answer holds at most 100 requests and about 4 MB. A
+        single larger request still comes, alone. So an answer can hold fewer than `limit`
+        while more are waiting: ask again with the cursor. An account can have 25 calls held
+        at once. Past that, a call with `wait` answers at once, so pause before asking
+        again.
+
+        If the answer has no `X-Wait-Cursor` header, holding is off for now and `wait` was
+        ignored. Poll the list instead, for example twice a second, and try `wait` again
+        later. While a call waits, access is checked again: a revoked key answers 401, a
+        deleted endpoint 404.
       parameters:
         - name: limit
           in: query
@@ -376,9 +398,32 @@ paths:
           description: Only HTTP requests (`http`) or only captured emails (`email`)
         - $ref: "#/components/parameters/extracts"
         - $ref: "#/components/parameters/bodies"
+        - name: wait
+          in: query
+          schema:
+            type: number
+            minimum: 0
+          description: |
+            Seconds to hold the call open until a request arrives. Decimals are allowed, at
+            most 25, and more is treated as 25. If none arrives, the answer is an empty
+            array. With `since`, requests received since then come at once, oldest first.
+            With neither `since` nor `cursor`, the newest requests come at once if there are
+            any.
+        - name: cursor
+          in: query
+          schema:
+            type: string
+          description: |
+            The `X-Wait-Cursor` value from the previous answer, passed back as given. Keep
+            the other parameters unchanged. Returns only requests not returned before,
+            oldest first, each once. This includes requests that arrived between the two
+            calls.
       responses:
         "200":
           description: Array of captured requests
+          headers:
+            X-Wait-Cursor:
+              $ref: "#/components/headers/X-Wait-Cursor"
           content:
             application/json:
               schema:
@@ -386,13 +431,24 @@ paths:
                 items:
                   $ref: "#/components/schemas/Request"
         "400":
-          $ref: "#/components/responses/BadRequest"
+          description: "Invalid parameter, such as `invalid_wait`: `wait` is not a number of seconds of 0 or more"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "404":
           $ref: "#/components/responses/NotFound"
         "500":
           $ref: "#/components/responses/InternalError"
+        "503":
+          description: Briefly unavailable. Try again after `Retry-After` with the same cursor
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+              description: Seconds to wait before trying again
 
     delete:
       operationId: clearRequests
@@ -6018,6 +6074,13 @@ components:
         when a complete search had no bound on that side.
       schema:
         type: integer
+    X-Wait-Cursor:
+      schema:
+        type: string
+      description: |
+        Opaque cursor. Pass it as `cursor` in the next call to get only requests
+        not returned before. If the header is missing, holding is off and `wait`
+        was ignored.
     X-Search-Cursor:
       description: |
         Opaque position to send as `cursor` to continue. Absent when the

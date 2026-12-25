@@ -1,0 +1,8 @@
+{
+  "title": "Wait for requests over the API",
+  "items": [
+    "`GET /api/endpoints/{slug}/requests` takes a new `wait` parameter, in seconds (at most 25). The call is held open until a request arrives. If none arrives in that time, the answer is an empty array.",
+    "Pass the `X-Wait-Cursor` header back as `cursor` to get only requests not returned before. Each comes once, even those that arrive between two calls.",
+    "With `since` or `cursor`, requests come oldest first, starting from `since`. If more are waiting than one answer holds, the next calls give the rest."
+  ]
+}

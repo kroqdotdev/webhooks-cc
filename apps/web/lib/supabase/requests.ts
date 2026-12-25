@@ -20,6 +20,7 @@ import {
   type RequestChanges,
   type RequestHead,
 } from "@/lib/recent-requests";
+import { fromMicros, toMicros, type Arrival } from "@/lib/waits/cursor";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_LIST_LIMIT = 1000;
@@ -477,7 +478,13 @@ async function getOwnedEndpoint(userId: string, slug: string): Promise<OwnedEndp
 async function getAccessibleEndpoint(
   userId: string,
   slug: string
-): Promise<{ id: string; slug: string; ownerId: string; retentionDays: number | null } | null> {
+): Promise<{
+  id: string;
+  slug: string;
+  ownerId: string;
+  retentionDays: number | null;
+  verifiesSignatures: boolean;
+} | null> {
   const access = await resolveEndpointAccess(userId, slug);
   if (!access) return null;
   return {
@@ -485,6 +492,7 @@ async function getAccessibleEndpoint(
     slug,
     ownerId: access.ownerId,
     retentionDays: access.retentionDays,
+    verifiesSignatures: access.verifiesSignatures,
   };
 }
 
@@ -740,6 +748,19 @@ export async function getRequestByIdForUser(
   return { ...normalizeRequest(row), endpointSlug: endpointData.data.slug };
 }
 
+/** What a list of one endpoint's requests may show its reader. */
+export interface RequestScope {
+  endpoint: NonNullable<Awaited<ReturnType<typeof getAccessibleEndpoint>>>;
+  retention: Retention;
+}
+
+/** Null when the user may not read the endpoint (or there is none). */
+export async function requestScope(userId: string, slug: string): Promise<RequestScope | null> {
+  const endpoint = await getAccessibleEndpoint(userId, slug);
+  if (!endpoint) return null;
+  return { endpoint, retention: await getUserRetention(endpoint.ownerId) };
+}
+
 const LIST_REQUEST_COLUMNS =
   "id, endpoint_id, method, path, headers, body, body_raw, query_params, content_type, ip, size, received_at, team_id, signature_verified, signature_error, signing_provider, response_status, response_rule, live_response, kind, email, request_parses(status, summary)";
 
@@ -882,14 +903,14 @@ async function newestRequests<Row>(
 export async function listRequestsForEndpointByUser(
   input: ListRequestsInput
 ): Promise<RequestRecord[] | null> {
-  const endpoint = await getAccessibleEndpoint(input.userId, input.slug);
-  if (!endpoint) {
+  const scope = await requestScope(input.userId, input.slug);
+  if (!scope) {
     return null;
   }
 
   const rows = await newestRequests<SelectedRequestRow | RowWithoutBody>(
-    endpoint,
-    await getUserRetention(endpoint.ownerId),
+    scope.endpoint,
+    scope.retention,
     input,
     listColumns(input.bodies),
     clampLimit(input.limit, 50)
@@ -923,12 +944,13 @@ function toRequestHead(row: HeadRow): RequestHead {
 export async function listRequestChangesForEndpointByUser(
   input: ListRequestsInput & { held: Set<string> }
 ): Promise<RequestChanges<RequestRecord> | null> {
-  const endpoint = await getAccessibleEndpoint(input.userId, input.slug);
-  if (!endpoint) return null;
+  const scope = await requestScope(input.userId, input.slug);
+  if (!scope) return null;
+  const { endpoint, retention } = scope;
 
   const heads = await newestRequests<HeadRow>(
     endpoint,
-    await getUserRetention(endpoint.ownerId),
+    retention,
     input,
     HEAD_COLUMNS,
     Math.min(clampLimit(input.limit, 50), MAX_CHANGES_LIMIT)
@@ -952,6 +974,88 @@ export async function listRequestChangesForEndpointByUser(
     recent: heads.filter((row) => !gone.has(row.id)).map(toRequestHead),
     requests: normalizeListed(data ?? [], input.bodies),
   };
+}
+
+/** The most of a local app's answer that is kept (the receiver's cap). */
+const LIVE_ANSWER_BYTES = 64 * 1024;
+
+/**
+ * What an endpoint received, without contents: a held list's look
+ * (lib/waits). From `from` (epoch microseconds) on and oldest first, or
+ * without it the newest and newest first. `after`: of those received at
+ * exactly `from`, only the ones past this id.
+ */
+export async function listArrivals(
+  { endpoint, retention }: RequestScope,
+  input: { from?: number; after?: string; kind?: RequestKind; limit: number }
+): Promise<Arrival[]> {
+  const oldestFirst = input.from !== undefined;
+  const query = createAdminClient()
+    .from("requests")
+    .select(
+      "id, received_at, size, kind, signature_verified, signing_provider, live_outcome:live_response->>outcome, request_parses(status)"
+    )
+    .eq("endpoint_id", endpoint.id);
+  if (input.from !== undefined) {
+    const from = fromMicros(input.from);
+    query.gte("received_at", from);
+    // Beside the bound above, which the index serves.
+    if (input.after) query.or(`received_at.gt.${from},id.gt.${input.after}`);
+  }
+  query.or(retentionOrFilter(retention.cutoff));
+  applyEndpointCutoff(query, endpoint.retentionDays);
+  if (input.kind) query.eq("kind", input.kind);
+  const { data, error, status } = await query
+    .order("received_at", { ascending: oldestFirst })
+    .order("id", { ascending: oldestFirst })
+    .limit(input.limit)
+    .returns<
+      (Pick<
+        RequestRow,
+        "id" | "received_at" | "size" | "kind" | "signature_verified" | "signing_provider"
+      > & {
+        live_outcome: string | null;
+        request_parses?: SelectedParse | SelectedParse[] | null;
+      })[]
+    >();
+  if (error) throw withStatus(error, status);
+  return (data ?? []).map((row) => {
+    const parse = Array.isArray(row.request_parses) ? row.request_parses[0] : row.request_parses;
+    const awaiting =
+      row.kind === "email"
+        ? parse?.status === "pending" && ("parse" as const)
+        : // Every verdict names the provider, one that skipped the check too.
+          endpoint.verifiesSignatures &&
+          row.signature_verified === null &&
+          row.signing_provider === null &&
+          ("signature" as const);
+    return {
+      id: row.id,
+      at: toMicros(row.received_at),
+      size: row.size + (row.live_outcome ? LIVE_ANSWER_BYTES : 0),
+      ...(awaiting ? { awaiting } : {}),
+    };
+  });
+}
+
+/** Requests by id as a list shows them, oldest first unless asked. */
+export async function readArrivals(
+  { endpoint, retention }: RequestScope,
+  { ids, newestFirst = false }: { ids: string[]; newestFirst?: boolean }
+): Promise<RequestRecord[]> {
+  const query = createAdminClient()
+    .from("requests")
+    .select(LIST_REQUEST_COLUMNS)
+    .eq("endpoint_id", endpoint.id)
+    .in("id", ids);
+  query.or(retentionOrFilter(retention.cutoff));
+  applyEndpointCutoff(query, endpoint.retentionDays);
+  const { data, error, status } = await query
+    .order("received_at", { ascending: !newestFirst })
+    .order("id", { ascending: !newestFirst })
+    .returns<SelectedRequestRow[]>();
+  if (error) throw withStatus(error, status);
+  return (data ?? []).map(normalizeRequest);
 }
 
 export async function listNewRequestsForEndpointByUser(input: {
