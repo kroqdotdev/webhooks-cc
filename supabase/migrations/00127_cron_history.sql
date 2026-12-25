@@ -11,8 +11,10 @@
 --
 -- So prune_cron_run_details() now also deletes successes older than 2 days,
 -- except each job's newest 14 started runs (two weeks of a daily job).
--- Anything that is not a success (failed, or never finished) is kept 14
--- days as before. ops_cron_jobs() answers the same before and after.
+-- Nothing changes for the rest: a started run that failed or never finished
+-- is kept 14 days, and a run without a start_time (one pg_cron marked
+-- 'server restarted', say) until 20,000 newer runs follow it, under 3 days
+-- at 7,500 runs a day. ops_cron_jobs() answers the same before and after.
 --
 -- DELETES ROWS FOR GOOD: applying this file deletes nothing itself, but the
 -- hourly job (minute 53, unchanged) then removes the older successes, at
