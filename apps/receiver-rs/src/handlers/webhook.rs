@@ -225,6 +225,26 @@ fn insert_takes(body: &[u8]) -> usize {
     body.len() * if text_only { 4 } else { 16 }
 }
 
+/// The same for the path, the query and the headers. Many short ones take far
+/// more than their bytes, since each is an entry of its own in the maps they
+/// are read into and in the JSON made of those.
+fn head_takes(path: &str, query: Option<&str>, headers: &HeaderMap) -> usize {
+    const ENTRY: usize = 400;
+    let query = query.map_or(0, |query| {
+        let pairs = 1 + query.bytes().filter(|b| *b == b'&').count();
+        ENTRY * pairs + 9 * query.len()
+    });
+    let headers: usize = headers
+        .iter()
+        .map(|(name, value)| {
+            // Each byte that is not text is stored as a character of three.
+            let copies = if value.to_str().is_ok() { 7 } else { 14 };
+            ENTRY + 6 * name.as_str().len() + copies * value.len()
+        })
+        .sum();
+    8 * path.len() + query + headers
+}
+
 /// Replace NUL in query keys and values (axum percent-decodes `%00`), since
 /// the map is bound as `jsonb`. Returns the map untouched when clean.
 ///
@@ -690,6 +710,8 @@ async fn handle_webhook_inner(
     let req_path = strip_nul(&req_path).into_owned();
 
     // 3. Extract request data
+    let head = head_takes(&raw_path, raw_query.as_deref(), &headers);
+    crate::serve::takes(head).await;
     let ip = real_ip(&headers);
     let (mut limit_key, looked_up) = match state.capture_limiter.cached_key(&slug) {
         Some(key) => (key, false),
@@ -743,7 +765,7 @@ async fn handle_webhook_inner(
     }
     let own_worker = from_own_worker(&headers, &state.config.own_worker_zones);
     let filtered_headers = filter_headers(&headers, own_worker);
-    crate::serve::takes(insert_takes(&body)).await;
+    crate::serve::takes(head + insert_takes(&body)).await;
     // Text copy for `requests.body`; raw bytes only when the text copy is lossy
     // (invalid UTF-8 or NUL bytes, which Postgres text columns reject).
     let (body_str, body_raw) = classify_body(&body);
@@ -1782,6 +1804,33 @@ mod tests {
         assert_eq!(strip_nul("\0\0\0").as_ref(), "\u{FFFD}\u{FFFD}\u{FFFD}");
         // Result never contains a NUL
         assert!(!strip_nul("x\0y\0z").contains('\0'));
+    }
+
+    #[test]
+    fn head_takes_covers_what_was_measured() {
+        // Measured, in KB.
+        let headers = |count: usize, value: &[u8]| {
+            let mut headers = HeaderMap::new();
+            for i in 0..count {
+                let name = axum::http::HeaderName::try_from(format!("x-h{i}")).unwrap();
+                headers.insert(name, HeaderValue::from_bytes(value).unwrap());
+            }
+            headers
+        };
+        let none = HeaderMap::new();
+        let covers = |taken: usize, measured_kb: usize| {
+            assert!(taken >= measured_kb * 1024, "{taken} < {measured_kb} KB");
+            assert!(taken <= measured_kb * 1536, "{taken}, {measured_kb} KB");
+        };
+        covers(head_takes("/", None, &headers(12, &[b'"'; 30_000])), 2_310);
+        covers(head_takes("/", None, &headers(12, &[0xFF; 30_000])), 4_350);
+        covers(head_takes("/", None, &headers(90, &[0xFF; 1_000])), 1_170);
+        let pairs: Vec<String> = (0..5_500).map(|i| format!("k{i}=%FF")).collect();
+        covers(head_takes("/", Some(&pairs.join("&")), &none), 2_020);
+        let short: Vec<String> = (0..9_000).map(|i| format!("{i:x}")).collect();
+        covers(head_takes("/", Some(&short.join("&")), &none), 2_700);
+        covers(head_takes("/", Some(&"%01".repeat(20_000)), &none), 510);
+        covers(head_takes(&"p".repeat(60_000), None, &none), 430);
     }
 
     #[test]
