@@ -16,6 +16,13 @@ import {
 
 const ours = "https://webhooks.cc/_next/static/chunks/app-1a2b.js";
 
+/** An error as a browser makes one, with its stack in `file`. */
+function thrown(message: string, file = ours): Error {
+  return Object.assign(new Error(message), {
+    stack: `Error: ${message}\n    at run (${file}:1:2)`,
+  });
+}
+
 function exceptionEvent(type: string, value: string, files: string[] = [ours]) {
   return {
     uuid: "u1",
@@ -45,13 +52,13 @@ afterEach(() => {
 
 describe("captureBrowserError", () => {
   it("keeps errors until posthog-js is there, then sends them as they come", () => {
-    const early = new Error("while starting");
+    const early = thrown("while starting");
     captureBrowserError(early, { source: "uncaught" });
     const send = vi.fn();
     sendBrowserErrorsWith(send);
     const common = { service: "webhooks-browser", release: "webhooks-web@1.0.0" };
     expect(send.mock.calls).toEqual([[early, { source: "uncaught", ...common }]]);
-    const later = new Error("later");
+    const later = thrown("later");
     captureBrowserError(later, { source: "boundary", boundary: "global" });
     expect(send).toHaveBeenLastCalledWith(later, {
       source: "boundary",
@@ -62,7 +69,7 @@ describe("captureBrowserError", () => {
   });
 
   it("starts posthog-js itself when the page crashed before doing so", async () => {
-    captureBrowserError(new Error("hydration crashed"), {});
+    captureBrowserError(thrown("hydration crashed"), {});
     await vi.advanceTimersByTimeAsync(4_999);
     expect(init.initPostHog).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
@@ -70,7 +77,7 @@ describe("captureBrowserError", () => {
   });
 
   it("leaves posthog-js alone when it started by itself", async () => {
-    captureBrowserError(new Error("early"), {});
+    captureBrowserError(thrown("early"), {});
     sendBrowserErrorsWith(vi.fn());
     await vi.advanceTimersByTimeAsync(10_000);
     expect(init.initPostHog).not.toHaveBeenCalled();
@@ -78,12 +85,37 @@ describe("captureBrowserError", () => {
 
   it("does nothing without a key and never throws", () => {
     const send = vi.fn(() => {
-      throw new Error("blocked");
+      throw thrown("blocked");
     });
     sendBrowserErrorsWith(send);
-    expect(() => captureBrowserError(new Error("a"), {})).not.toThrow();
+    expect(() => captureBrowserError(thrown("a"), {})).not.toThrow();
     vi.stubEnv("NEXT_PUBLIC_POSTHOG_KEY", "");
-    captureBrowserError(new Error("b"), {});
+    captureBrowserError(thrown("b"), {});
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("errors that are not ours", () => {
+  it("never use up the limit", () => {
+    const send = vi.fn();
+    sendBrowserErrorsWith(send);
+    for (let i = 0; i < 20; i++) {
+      captureBrowserError(thrown(`extension ${i}`, "chrome-extension://abc/content.js"), {});
+      captureBrowserError(thrown(`widget ${i}`, "https://other.example/widget.js"), {});
+      captureBrowserError({ type: "error", message: "Script error." }, {});
+    }
+    captureBrowserError(new TypeError("Failed to fetch"), {});
+    expect(send).not.toHaveBeenCalled();
+    const own = thrown("no answer from https://other.example/x.js");
+    captureBrowserError(own, {});
+    expect(send.mock.calls.map(([error]) => error)).toEqual([own]);
+  });
+
+  it("never throw while being looked at", () => {
+    const send = vi.fn();
+    sendBrowserErrorsWith(send);
+    const hostile = Object.create(null);
+    expect(() => captureBrowserError(hostile, {})).not.toThrow();
     expect(send).toHaveBeenCalledTimes(1);
   });
 });
@@ -110,11 +142,11 @@ describe("startBrowserErrorCapture", () => {
     const send = vi.fn();
     sendBrowserErrorsWith(send);
     expect(startBrowserErrorCapture()).toBe(true);
-    const thrown = new Error("thrown");
-    listeners.error({ error: thrown });
+    const uncaught = thrown("uncaught");
+    listeners.error({ error: uncaught });
     listeners.unhandledrejection({ reason: "a string" });
     expect(send.mock.calls.map(([error, { source }]) => [error, source])).toEqual([
-      [thrown, "uncaught"],
+      [uncaught, "uncaught"],
       ["a string", "unhandledrejection"],
     ]);
   });

@@ -58,8 +58,40 @@ export function admitBrowserError(error: unknown, now: number): boolean {
   return true;
 }
 
+/** What the filter needs of an error, before posthog-js has read it. */
+function asException(error: unknown): ReportedException {
+  if (error instanceof Error) {
+    // The stack starts with the message, which may quote a URL of its own.
+    const stack = (error.stack ?? "").replace(error.message, "");
+    const files = stack.match(/[a-z-]+:\/\/[^\s()]+/g) ?? [];
+    return {
+      type: error.name,
+      value: error.message,
+      stacktrace: { frames: files.map((filename) => ({ filename })) },
+    };
+  }
+  const message = (error as { message?: unknown } | null)?.message;
+  return { value: typeof message === "string" ? message : String(error) };
+}
+
+/** Errors that are not ours, or not a fault of the page. */
+function isUnwanted(exceptions: ReportedException[]): boolean {
+  if (isNoise(exceptions)) return true;
+  // The translator changed the HTML before React read it; see translated-page.ts.
+  return isHydrationMismatch(exceptions) && pageWasTranslated();
+}
+
+/** `isUnwanted` for a thrown value, so an extension failing in a loop leaves the limit to ours. */
+function isUnwantedError(error: unknown): boolean {
+  try {
+    return isUnwanted([asException(error)]);
+  } catch {
+    return false;
+  }
+}
+
 export function captureBrowserError(error: unknown, properties: Record<string, unknown>): void {
-  if (!process.env.NEXT_PUBLIC_POSTHOG_KEY) return;
+  if (!process.env.NEXT_PUBLIC_POSTHOG_KEY || isUnwantedError(error)) return;
   if (!admitBrowserError(error, Date.now())) return;
   const report = {
     error,
@@ -129,9 +161,7 @@ export function prepareBrowserException<T extends { event: string; properties: o
   if (!event || event.event !== "$exception") return event;
   const list = (event.properties as { $exception_list?: unknown }).$exception_list;
   const exceptions = Array.isArray(list) ? (list as ReportedException[]) : [];
-  if (isNoise(exceptions)) return null;
-  // The translator changed the HTML before React read it; see translated-page.ts.
-  if (isHydrationMismatch(exceptions) && pageWasTranslated()) return null;
+  if (isUnwanted(exceptions)) return null;
   return { ...event, properties: redactEvent(event.properties) };
 }
 

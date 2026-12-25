@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  admitException,
   capturePostHogError,
   capturePostHogLog,
   resetPostHogErrors,
@@ -96,5 +97,35 @@ describe("startPostHogErrors", () => {
     expect(logs[0].url).toMatch(/^https:\/\/eu\.i\.posthog\.com\//);
     expect(logs[0].body).toContain("slow answer for [email]");
     expect(logs[0].body).toContain("webhooks-web");
+  });
+});
+
+describe("admitException", () => {
+  const event = (handled: boolean, type = "TypeError", lineno = 7) => ({
+    $exception_list: [
+      {
+        type,
+        mechanism: { handled },
+        stacktrace: { frames: [{ filename: "outer.js" }, { filename: "a.js", lineno, colno: 1 }] },
+      },
+    ],
+  });
+
+  it("lets an uncaught error out once a minute per type and place", () => {
+    expect(admitException(event(false), 0)).toBe(true);
+    expect(admitException(event(false), 59_999)).toBe(false);
+    expect(admitException(event(false, "RangeError"), 59_999)).toBe(true);
+    expect(admitException(event(false, "TypeError", 8), 59_999)).toBe(true);
+    expect(admitException(event(false), 60_000)).toBe(true);
+  });
+
+  it("bounds how many different ones go out", () => {
+    const sent = Array.from({ length: 50 }, (_, i) => admitException(event(false, `E${i}`), 0));
+    expect(sent.filter(Boolean)).toHaveLength(20);
+  });
+
+  it("leaves reported errors and other events alone", () => {
+    for (let i = 0; i < 3; i++) expect(admitException(event(true), 0)).toBe(true);
+    expect(admitException({}, 0)).toBe(true);
   });
 });

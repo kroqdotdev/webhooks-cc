@@ -21,6 +21,8 @@ smtp-proto = "0.2.5"
 statoss = { version = "0.2", default-features = false, features = ["ureq", "tracing"] }
 # The same to PostHog (src/posthog.rs); the build ureq already has through statoss.
 ureq = { version = "3", default-features = false, features = ["rustls"] }
+# An id for each error, so one sent twice counts once.
+uuid = { version = "1", features = ["v4"] }
 tokio = { version = "1.53.2", features = ["full"] }
 # STARTTLS on aws-lc-rs for hybrid post-quantum key exchange (tls.rs).
 # mail-auth keeps ring for DKIM, ARC and DNSSEC: signature checks, where a

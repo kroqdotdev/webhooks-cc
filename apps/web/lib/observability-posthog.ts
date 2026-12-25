@@ -16,6 +16,9 @@ import { redactEvent, redactText } from "./observability-redact";
 
 export const DEFAULT_POSTHOG_HOST = "https://eu.i.posthog.com";
 const SERVICE = "webhooks-web";
+const WINDOW_MS = 60_000;
+/** Different kinds of uncaught error in a minute; past it they are dropped. */
+const MAX_UNCAUGHT = 20;
 
 const globalForErrors = globalThis as unknown as { __posthogErrors?: PostHog };
 
@@ -23,6 +26,27 @@ export interface ErrorContext {
   /** Groups the issue, in place of PostHog's own grouping by type and stack. */
   fingerprint?: string;
   properties?: Record<string, unknown>;
+}
+
+const uncaught = new Map<string, number>();
+
+/**
+ * Whether an event may go out. `lib/observability.ts` spaces out what it
+ * reports, but an unhandled rejection comes straight from posthog-node, and
+ * one that repeats for every request would send an event each time: one a
+ * minute per type and place it was thrown.
+ */
+export function admitException(properties: Record<string, unknown>, now: number): boolean {
+  const list = properties.$exception_list;
+  const first = Array.isArray(list) ? list[0] : undefined;
+  if (first?.mechanism?.handled !== false) return true;
+  for (const [key, at] of uncaught) if (now - at >= WINDOW_MS) uncaught.delete(key);
+  const frames = first.stacktrace?.frames;
+  const thrownAt = Array.isArray(frames) ? frames[frames.length - 1] : undefined;
+  const key = [first.type, thrownAt?.filename, thrownAt?.lineno, thrownAt?.colno].join(" ");
+  if (uncaught.has(key) || uncaught.size >= MAX_UNCAUGHT) return false;
+  uncaught.set(key, now);
+  return true;
 }
 
 /** Starts the client, or returns false without POSTHOG_KEY. */
@@ -38,7 +62,7 @@ export function startPostHogErrors(options: { environment?: string; release: str
     // Uncaught exceptions too: Node prints them and exits, past the console bridge.
     enableExceptionAutocapture: true,
     beforeSend: (event) => {
-      if (!event) return event;
+      if (!event || !admitException(event.properties ?? {}, Date.now())) return null;
       return {
         ...event,
         properties: redactEvent({
@@ -87,4 +111,5 @@ export function capturePostHogLog(level: "error" | "warn" | "info", body: string
 /** For tests. */
 export function resetPostHogErrors(): void {
   delete globalForErrors.__posthogErrors;
+  uncaught.clear();
 }

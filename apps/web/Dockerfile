@@ -91,7 +91,10 @@ RUN --mount=type=secret,id=statoss_api_key \
            echo "WARNING: StatOSS source map upload failed or left files out (see above); this release's browser errors may show minified stacks"; \
          fi; \
        fi \
-    && if [ "$POSTHOG_SOURCEMAPS" = 1 ]; then cp -r "$static/." /sourcemaps/; fi \
+    && if [ "$POSTHOG_SOURCEMAPS" = 1 ]; then \
+         cp -r "$static/." /sourcemaps/ \
+           || echo "WARNING: the source maps could not be set aside; this release's browser errors in PostHog may show minified stacks"; \
+       fi \
     && find .next/static "$static" -name '*.map' -delete
 
 # The marked files with their maps, for the deploy to upload:

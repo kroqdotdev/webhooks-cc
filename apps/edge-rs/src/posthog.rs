@@ -258,6 +258,8 @@ impl Client {
             properties.insert(key.into(), value);
         }
         json!({
+            // Kept when the batch is sent again, so PostHog counts it once.
+            "uuid": uuid::Uuid::new_v4().to_string(),
             "event": "$exception",
             "distinct_id": config.service,
             "timestamp": iso8601(at),
@@ -734,6 +736,7 @@ mod tests {
         let first = requests.recv_timeout(Duration::from_secs(5)).unwrap();
         let second = requests.recv_timeout(Duration::from_secs(5)).unwrap();
         assert_eq!(first.2, second.2);
+        assert_eq!(second.2["batch"][0]["uuid"].as_str().unwrap().len(), 36);
         let exception = &second.2["batch"][0]["properties"]["$exception_list"][0];
         assert_eq!(exception["type"], "panic");
         assert_eq!(exception["value"], "boom");
@@ -755,6 +758,35 @@ mod tests {
         }
         with_client(&client, || tracing::error!("still quick"));
         assert!(start.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn a_posthog_that_never_answers_holds_up_neither_the_caller_nor_the_end() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let host = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            // Kept open and never answered.
+            let _held: Vec<_> = listener.incoming().collect();
+        });
+        let client = client(host);
+        let start = Instant::now();
+        with_client(&client, || tracing::error!("still quick"));
+        assert!(start.elapsed() < Duration::from_millis(500));
+        client.flush(Duration::from_millis(300));
+        assert!(start.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn what_the_sending_thread_logs_is_not_sent() {
+        let (host, requests) = fake_posthog(vec![200]);
+        let client = client(host);
+        with_client(&client, || {
+            SENDING.set(true);
+            tracing::error!("could not send");
+            SENDING.set(false);
+        });
+        client.flush(Duration::from_secs(5));
+        assert!(requests.try_recv().is_err());
     }
 
     #[test]
