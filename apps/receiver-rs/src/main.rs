@@ -32,6 +32,7 @@ pub struct AppState {
     pub answers: std::sync::Arc<handlers::answers::AnswerCache>,
     /// Room for answers that are delayed, or large and still being written.
     pub held_answers: std::sync::Arc<handlers::held_answers::HeldAnswers>,
+    pub bodies: std::sync::Arc<handlers::bodies::Bodies>,
     /// Bounds how many mail deliveries are decoded and held in memory at once.
     pub mail_deliver_slots: std::sync::Arc<tokio::sync::Semaphore>,
     /// Object storage for captured email, when configured.
@@ -124,8 +125,9 @@ async fn run() {
         )),
         answers: std::sync::Arc::new(handlers::answers::AnswerCache::new()),
         held_answers: std::sync::Arc::new(handlers::held_answers::HeldAnswers::new()),
+        bodies: std::sync::Arc::new(handlers::bodies::Bodies::new()),
         mail_deliver_slots: std::sync::Arc::new(tokio::sync::Semaphore::new(
-            mail::handlers::DELIVER_CONCURRENCY,
+            mail::handlers::DELIVER_BYTES,
         )),
         inbound_domains: std::sync::Arc::new(mail::domains::InboundDomains::new(
             std::time::Duration::from_secs(config.inbound_domains_refresh_secs),

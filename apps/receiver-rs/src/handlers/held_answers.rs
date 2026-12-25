@@ -25,9 +25,9 @@ use crate::metrics;
 const DELAYED_BYTES: usize = 64 * 1024 * 1024;
 /// Room for large answers that are being written.
 const LARGE_BYTES: usize = 32 * 1024 * 1024;
-/// What a delayed answer counts for beyond its own bytes: about what its
-/// connection takes.
-const CONNECTION: usize = 24 * 1024;
+/// What a request or a delayed answer counts for beyond its own bytes: about
+/// what its connection takes.
+pub(super) const CONNECTION: usize = 24 * 1024;
 /// An answer over this needs a place while it is written. The kernel takes a
 /// smaller one off our hands at once.
 const LARGE: usize = 16 * 1024;
@@ -53,19 +53,19 @@ pub struct HeldAnswers {
     large: Arc<Room>,
 }
 
-struct Room {
+pub(super) struct Room {
     size: usize,
     taken: Mutex<Taken>,
 }
 
 #[derive(Default)]
-struct Taken {
-    total: usize,
+pub(super) struct Taken {
+    pub(super) total: usize,
     by_account: HashMap<String, usize>,
 }
 
-/// An answer's place in a room, given back when it is dropped.
-struct Place {
+/// A place in a room, given back when it is dropped.
+pub struct Place {
     room: Arc<Room>,
     account: String,
     bytes: usize,
@@ -80,31 +80,49 @@ pub struct Mocked {
 }
 
 impl Room {
-    fn new(size: usize) -> Arc<Self> {
+    pub(super) fn new(size: usize) -> Arc<Self> {
         Arc::new(Self {
             size,
             taken: Mutex::default(),
         })
     }
 
-    fn taken(&self) -> MutexGuard<'_, Taken> {
+    pub(super) fn taken(&self) -> MutexGuard<'_, Taken> {
         self.taken.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn place(self: &Arc<Self>, account: &str, bytes: usize) -> Option<Place> {
-        let mut taken = self.taken();
-        let free = self.size - taken.total;
-        let own = taken.by_account.get(account).copied().unwrap_or(0);
-        if bytes > free || own + bytes > 2 * free {
-            return None;
-        }
-        taken.total += bytes;
-        taken.by_account.insert(account.to_owned(), own + bytes);
-        Some(Place {
+    pub(super) fn is_half_full(&self) -> bool {
+        self.taken().total > self.size / 2
+    }
+
+    pub(super) fn place(self: &Arc<Self>, account: &str, bytes: usize) -> Option<Place> {
+        let mut place = Place {
             room: self.clone(),
             account: account.to_owned(),
-            bytes,
-        })
+            bytes: 0,
+        };
+        place.grow(bytes).then_some(place)
+    }
+}
+
+impl Place {
+    /// Takes `more` as well, unless there is no room for it.
+    pub(super) fn grow(&mut self, more: usize) -> bool {
+        let mut taken = self.room.taken();
+        let free = self.room.size - taken.total;
+        let own = taken.by_account.get(&self.account).copied().unwrap_or(0);
+        if more > free || own + more > 2 * free {
+            return false;
+        }
+        taken.total += more;
+        match taken.by_account.get_mut(&self.account) {
+            Some(own) => *own += more,
+            None => {
+                taken.by_account.insert(self.account.clone(), more);
+            }
+        }
+        self.bytes += more;
+        true
     }
 }
 

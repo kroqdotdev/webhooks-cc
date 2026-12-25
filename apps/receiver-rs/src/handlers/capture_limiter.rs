@@ -62,9 +62,12 @@ impl CaptureLimiter {
         }
     }
 
+    /// What the key of a slug whose account could not be resolved starts with.
+    pub const SLUG_KEY: &str = "slug:";
+
     /// Key for a slug whose account could not be resolved.
     pub fn slug_key(slug: &str) -> String {
-        format!("slug:{slug}")
+        format!("{}{slug}", Self::SLUG_KEY)
     }
 
     /// Remember which account `slug` bills to.

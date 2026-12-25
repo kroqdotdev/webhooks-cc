@@ -12,6 +12,8 @@ axum = "0.8"
 hyper = { version = "1", features = ["http1", "server"] }
 # The bytes a socket still holds (serve.rs). Already in the build.
 libc = "0.2"
+# Tells a body over the limit (handlers/bodies.rs). Already in the build.
+http-body-util = "0.1"
 hyper-util = { version = "0.1", features = ["server-graceful", "service", "tokio"] }
 # Closing one side of a shared socket (serve.rs). Already in the build.
 socket2 = "0.6"

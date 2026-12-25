@@ -28,7 +28,10 @@ COPY --from=builder /app/target/release/webhooks-receiver /usr/local/bin/receive
 ARG GIT_SHA=
 # The receiver also writes a daily JSON log file; mount a volume here to keep
 # it across container replacements.
+# Buffers from this size go back to the system when they are freed. glibc would
+# otherwise raise the size to that of the largest buffer so far and keep them.
 ENV GIT_SHA=$GIT_SHA \
+    MALLOC_MMAP_THRESHOLD_=262144 \
     PORT=3001 \
     RECEIVER_LOG_DIR=/var/log/receiver
 
