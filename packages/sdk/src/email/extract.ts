@@ -205,8 +205,11 @@ export function htmlToText(html: string): string {
     .join("\n");
 }
 
+/** Lines or links read before other work may run (extractFromEmailSteps). */
+const STEP = 500;
+
 /** At most MAX_CODES codes, in order of appearance; a Set keeps an email full of them linear. */
-function findCodes(sources: string[]): string[] {
+function* findCodes(sources: string[]): Generator<void, string[], void> {
   const found = new Set<string>();
   const add = (raw: string) => {
     const value = raw.replace(/[ -]/g, "");
@@ -218,6 +221,7 @@ function findCodes(sources: string[]): string[] {
       .map((line) => line.trim())
       .filter(Boolean);
     for (let index = 0; index < lines.length && found.size < MAX_CODES; index++) {
+      if (index % STEP === STEP - 1) yield;
       const line = lines[index];
       // A code alone on its line, under a line that names it ("Your code is").
       const alone = trimNonWord(line);
@@ -307,7 +311,10 @@ function keepLink(url: string, label: string | null): Kept {
  */
 type Kept = "kept" | "rescued" | false;
 
-function findLinks(text: string | null, html: string | null): ExtractedLink[] {
+function* findLinks(
+  text: string | null,
+  html: string | null
+): Generator<void, ExtractedLink[], void> {
   const seen = new Set<string>();
   const links: ExtractedLink[] = [];
   const rescued: ExtractedLink[] = [];
@@ -321,15 +328,22 @@ function findLinks(text: string | null, html: string | null): ExtractedLink[] {
     const fallback = kept === "rescued" || TRACKER_PATH.test(new URL(url).pathname);
     (fallback ? rescued : links).push(link);
   };
+  let read = 0;
   if (html) {
     for (const anchor of findAnchors(html)) {
+      if (++read % STEP === 0) yield;
       const label = htmlToText(anchor.label).trim();
       add(anchor.href, label || null);
     }
   }
+  yield;
   for (const source of [text, html ? htmlToText(html) : null]) {
     if (!source) continue;
-    for (const match of source.matchAll(URL_IN_TEXT)) add(match[0], null);
+    yield;
+    for (const match of source.matchAll(URL_IN_TEXT)) {
+      if (++read % STEP === 0) yield;
+      add(match[0], null);
+    }
   }
   const ranked = [
     ...links.filter((link) => link.action),
@@ -363,12 +377,20 @@ export type EmailContent = Pick<EmailCapture, "subject" | "text" | "html">;
  * with action links (confirm, verify, reset, sign in) first.
  */
 export function extractFromEmail(email: EmailContent): EmailExtracts {
+  const steps = extractFromEmailSteps(email);
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+  }
+}
+
+/** `extractFromEmail()` in steps of a few milliseconds, for a server that does other work in between. */
+export function* extractFromEmailSteps(email: EmailContent): Generator<void, EmailExtracts, void> {
   const text = email.text ?? (email.html ? htmlToText(email.html) : null);
-  const sources = [email.subject ?? "", text ?? ""].filter(Boolean);
-  return {
-    codes: findCodes(sources),
-    links: findLinks(email.text, email.html),
-  };
+  yield;
+  const codes = yield* findCodes([email.subject ?? "", text ?? ""].filter(Boolean));
+  yield;
+  return { codes, links: yield* findLinks(email.text, email.html) };
 }
 
 /** An email, or a captured request that carries one. */

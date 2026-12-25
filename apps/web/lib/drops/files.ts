@@ -113,6 +113,29 @@ export function buildXml(headers: string[], rows: string[][]): Buffer {
   );
 }
 
+/**
+ * How many bytes a cell takes in a CSV or XML file, quotes, separators and
+ * element names left out: rows that are too large by this are not written.
+ */
+export function dropCellBytes(format: "csv" | "xml", value: string): number {
+  let bytes = Buffer.byteLength(value, "utf8");
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (format === "csv") {
+      if (code === 0x22) bytes += 1;
+    } else if (code === 0x26) bytes += 4;
+    else if (code === 0x3c || code === 0x3e) bytes += 3;
+    // What xmlText leaves out.
+    else if (code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d) bytes -= 1;
+    else if (code >= 0xfffe) bytes -= 3;
+    else if (code >= 0xd800 && code <= 0xdfff) {
+      if (value.codePointAt(i)! > 0xffff) i++;
+      else bytes -= 3;
+    }
+  }
+  return bytes;
+}
+
 export function buildJson(documents: unknown[], batch: boolean): Buffer {
   return Buffer.from(`${JSON.stringify(batch ? documents : documents[0], null, 2)}\n`, "utf8");
 }

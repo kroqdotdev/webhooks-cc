@@ -10,7 +10,14 @@ import { emailFieldValues, storedEmailFields } from "@/lib/email-fields";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { Database } from "@/lib/supabase/database";
 import { getRequestsByIds, type RequestRecord } from "@/lib/supabase/requests";
-import { renderJsonTemplate, renderTemplate, type Condition } from "@webhooks-cc/sdk";
+import {
+  jsonByteLength,
+  renderJsonTemplate,
+  renderTemplate,
+  TemplateTooLargeError,
+  templateWork,
+  type Condition,
+} from "@webhooks-cc/sdk";
 import { templateContextFor, ruleSubjectFor } from "@/lib/request-context";
 import { conditionsHold } from "@/lib/rules";
 import type { Json } from "@/lib/supabase/database";
@@ -39,7 +46,12 @@ import { withStatus } from "@/lib/transient-errors";
 import { serverEnv } from "@/lib/env";
 import { startHeartbeat } from "@/lib/status/heartbeat";
 import { withAttachmentPayloads } from "./attachments";
-import { RowsTooLargeError, rowsFor, storedSheetsConfig } from "@/lib/integrations/sheets";
+import {
+  RowsTooLargeError,
+  rowsBytes,
+  rowsFor,
+  storedSheetsConfig,
+} from "@/lib/integrations/sheets";
 import {
   accessToken as googleAccessToken,
   appendRows,
@@ -49,7 +61,7 @@ import {
 import { googleRefreshTokenById } from "@/lib/supabase/google-connections";
 import { dropUrl, storedFileDropConfig, type FileDropConfig } from "@/lib/drops/config";
 import { DropError, dropsOffered } from "@/lib/drops/connect";
-import { dropFile, dropFileName, type DropFile } from "@/lib/drops/files";
+import { dropCellBytes, dropFile, dropFileName, type DropFile } from "@/lib/drops/files";
 import { openDropTarget, type DropTarget } from "@/lib/drops/target";
 import { dropForDestination, trustDropHostKey } from "@/lib/supabase/destinations";
 
@@ -93,6 +105,8 @@ const DROP_LEASE_SECONDS = 300;
 const MAX_DROP_FILE_BYTES = 50 * 1024 * 1024;
 /** The most text one Sheets append carries; rows that do not fit go in the next one. */
 const MAX_SHEETS_APPEND_CHARS = 10 * 1024 * 1024;
+/** The same as JSON: room for that much text in any language (three bytes a character). */
+const MAX_SHEETS_APPEND_BYTES = 32 * 1024 * 1024;
 /** The notify proxy's cap (infra/notify-proxy); a larger body could never be delivered. */
 const MAX_FORWARD_BYTES = 10 * 1024 * 1024;
 /**
@@ -289,6 +303,11 @@ const hmacSha256Hex = (key: string, message: string) =>
 /** The most a template may produce; the notify proxy refuses larger bodies. */
 const MAX_TEMPLATE_BYTES = 10 * 1024 * 1024;
 
+/** A template whose filters read as much as they may (`templateWork()`). */
+function logTemplateStopped(format: string) {
+  console.warn(`[forwarding] a template stopped at its work limit format=${format}`);
+}
+
 /** The sender's own time for a request, as the dashboard reads it too (timing.ts). */
 export function requestSenderTime(
   request: RequestRecord,
@@ -360,10 +379,17 @@ export function outgoingFor(
         withSignature: true,
         fields,
       });
-      const text = renderTemplate(settings.messageTemplate, context, {
-        maxBytes: CHAT_MESSAGE_CHARS * 4,
-      });
-      if (!text.trim()) return { reason: "The message template came out empty.", facts };
+      const maxBytes = CHAT_MESSAGE_CHARS * 4;
+      const work = templateWork(maxBytes);
+      const text = renderTemplate(settings.messageTemplate, context, { maxBytes, work });
+      const stopped = work.left < 0;
+      if (stopped) logTemplateStopped(format);
+      if (!text.trim()) {
+        const reason = stopped
+          ? "The message template reached its size limit before it made any text, so no message was sent."
+          : "The message template came out empty.";
+        return { reason, facts };
+      }
       return {
         outgoing: jsonForward(
           settings.url,
@@ -381,6 +407,7 @@ export function outgoingFor(
       return { reason: "The destination has no template.", facts };
     }
     let body: string;
+    const work = templateWork(MAX_TEMPLATE_BYTES);
     try {
       const context = templateContextFor(request, endpoint, {
         includeExtracts: settings.showEmailExtracts,
@@ -388,9 +415,17 @@ export function outgoingFor(
         fields,
       });
       body = JSON.stringify(
-        renderJsonTemplate(settings.bodyTemplate, context, { maxBytes: MAX_TEMPLATE_BYTES })
+        renderJsonTemplate(settings.bodyTemplate, context, { maxBytes: MAX_TEMPLATE_BYTES, work })
       );
     } catch (error) {
+      if (work.left < 0) logTemplateStopped(format);
+      if (error instanceof TemplateTooLargeError) {
+        return {
+          reason:
+            "The filled-in JSON template is over 10 MB or its filters reached their size limit, so nothing was sent.",
+          facts,
+        };
+      }
       return {
         reason: error instanceof Error ? error.message : "The template could not be filled in.",
         facts,
@@ -742,6 +777,7 @@ async function deliverSheets(claim: Claim, request: RequestRecord): Promise<void
   const endpoint = { slug: claim.endpoint_slug, name: claim.endpoint_name };
   const batch: SheetsBatchItem[] = [];
   let chars = 0;
+  let bytes = 0;
   let full = false;
   await admitBatch(claim, request, more ?? [], fail, async (item) => {
     // What does not fit in this append goes in the next one.
@@ -752,17 +788,28 @@ async function deliverSheets(claim: Claim, request: RequestRecord): Promise<void
         includeExtracts: item.claim.show_email_extracts,
         fields: item.fields,
         maxChars: MAX_SHEETS_APPEND_CHARS,
+        written: { cellBytes: jsonByteLength, max: MAX_SHEETS_APPEND_BYTES },
       });
     } catch (rowsError) {
       if (!(rowsError instanceof RowsTooLargeError)) throw rowsError;
+      if (rowsError.filters) {
+        logTemplateStopped("sheets");
+        return fail(
+          item.claim,
+          "The column templates reached their size limit, so no rows were added.",
+          false
+        );
+      }
       return fail(item.claim, "This request makes more rows than one append can hold.", false);
     }
     const added = rows.reduce((sum, row) => sum + row.reduce((n, value) => n + value.length, 0), 0);
-    if (chars + added > MAX_SHEETS_APPEND_CHARS) {
+    const addedBytes = rowsBytes(rows, jsonByteLength);
+    if (chars + added > MAX_SHEETS_APPEND_CHARS || bytes + addedBytes > MAX_SHEETS_APPEND_BYTES) {
       full = true;
       return release(item.claim, 0);
     }
     chars += added;
+    bytes += addedBytes;
     batch.push({ claim: item.claim, rows });
   });
   if (batch.length === 0) return;
@@ -823,12 +870,14 @@ async function dropContent(
   item: BatchItem,
   config: FileDropConfig,
   endpoint: { slug: string; name: string | null },
-  maxChars: number
+  maxBytes: number
 ): Promise<{ rows: string[][]; document: unknown }> {
   const options = { includeExtracts: item.claim.show_email_extracts, fields: item.fields };
   if (config.file !== "json") {
+    const { file } = config;
+    const written = { cellBytes: (value: string) => dropCellBytes(file, value), max: maxBytes };
     return {
-      rows: rowsFor(item.request, config, endpoint, { ...options, maxChars }),
+      rows: rowsFor(item.request, config, endpoint, { ...options, maxChars: maxBytes, written }),
       document: null,
     };
   }
@@ -992,11 +1041,13 @@ async function runFileDrop(
     }
     await succeeded(claims, file.name);
   };
-  const tooLarge = (claims: Claim[]) =>
-    failed(
-      claims,
-      new DropError("This email is too large for a file drop (at most 50 MB a file).", false)
-    );
+  const tooLarge = (claims: Claim[], filters = false) => {
+    if (filters) logTemplateStopped("file_drop");
+    const message = filters
+      ? "The column templates reached their size limit, so no file was written."
+      : "This email is too large for a file drop (at most 50 MB a file).";
+    return failed(claims, new DropError(message, false));
+  };
 
   try {
     if (config.batch) {
@@ -1018,7 +1069,7 @@ async function runFileDrop(
           content = await dropContent(item, config, endpoint, MAX_DROP_FILE_BYTES);
         } catch (rowsError) {
           if (!(rowsError instanceof RowsTooLargeError)) throw rowsError;
-          return tooLarge([item.claim]);
+          return tooLarge([item.claim], rowsError.filters);
         }
         // What the delivery adds to the file as written (escaping, quoting,
         // element names and separators included): a file of it alone, less
@@ -1069,7 +1120,7 @@ async function runFileDrop(
           content = await dropContent(item, config, endpoint, MAX_DROP_FILE_BYTES);
         } catch (rowsError) {
           if (!(rowsError instanceof RowsTooLargeError)) throw rowsError;
-          return tooLarge([item.claim]);
+          return tooLarge([item.claim], rowsError.filters);
         }
         const file = dropFile(
           config.file,

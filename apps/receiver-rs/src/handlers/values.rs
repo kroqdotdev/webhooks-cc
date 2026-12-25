@@ -8,8 +8,10 @@
 
 use regex::{Regex, RegexBuilder};
 use serde_json::{Map, Number, Value};
-use std::cell::RefCell;
+use std::borrow::Cow;
+use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
+use std::ops::Range;
 use std::sync::Arc;
 
 /// Longest glob or regular expression a rule may use.
@@ -145,15 +147,27 @@ pub(crate) fn structured_body(body: &str, content_type: Option<&str>) -> Option<
 pub(crate) struct LazyBody<'a> {
     body: &'a str,
     content_type: Option<&'a str>,
-    parsed: std::cell::OnceCell<Option<Value>>,
+    parsed: OnceCell<Option<Value>>,
+    json: OnceCell<BodyJson>,
 }
+
+/// The parsed body as JSON, and where in it each long array and object is
+/// (by its address in the parsed body).
+struct BodyJson {
+    text: String,
+    places: HashMap<usize, Range<usize>>,
+}
+
+/// Arrays and objects at least this long in JSON are written once per body.
+const LONG_JSON_BYTES: usize = 4096;
 
 impl<'a> LazyBody<'a> {
     pub(crate) fn new(body: &'a str, content_type: Option<&'a str>) -> Self {
         Self {
             body,
             content_type,
-            parsed: std::cell::OnceCell::new(),
+            parsed: OnceCell::new(),
+            json: OnceCell::new(),
         }
     }
 
@@ -161,6 +175,40 @@ impl<'a> LazyBody<'a> {
         self.parsed
             .get_or_init(|| structured_body(self.body, self.content_type))
             .as_ref()
+    }
+
+    /// What `eq` and friends compare for a value of the parsed body: like
+    /// `value_to_text`, but null reads "null". Long JSON is written once,
+    /// however many conditions read it.
+    pub(crate) fn comparable<'v>(&'v self, value: &'v Value) -> Cow<'v, str> {
+        match value {
+            Value::Null => Cow::Borrowed("null"),
+            Value::String(s) => Cow::Borrowed(s),
+            Value::Array(_) | Value::Object(_) => {
+                let short = to_json_within(value, LONG_JSON_BYTES);
+                if short.len() < LONG_JSON_BYTES {
+                    return Cow::Owned(short);
+                }
+                let json = self.json.get_or_init(|| {
+                    let mut text = String::new();
+                    let mut places = HashMap::new();
+                    if let Some(root) = self.get() {
+                        write_json(root, usize::MAX, &mut text, &mut |value, place| {
+                            if place.len() >= LONG_JSON_BYTES {
+                                places.insert(std::ptr::from_ref(value) as usize, place);
+                            }
+                        });
+                    }
+                    BodyJson { text, places }
+                });
+                let place = json.places.get(&(std::ptr::from_ref(value) as usize));
+                place.map_or_else(
+                    || Cow::Owned(to_json(value)),
+                    |place| Cow::Borrowed(&json.text[place.clone()]),
+                )
+            }
+            other => Cow::Owned(value_to_text(other)),
+        }
     }
 }
 
@@ -209,45 +257,92 @@ fn format_f64(f: f64) -> String {
 /// Compact JSON with keys in their own order and numbers written as
 /// JavaScript writes them (what `JSON.stringify` gives).
 pub(crate) fn to_json(value: &Value) -> String {
+    to_json_within(value, usize::MAX)
+}
+
+/// `to_json`, but no more than the first `max` bytes have to be right: a
+/// longer value is not written in full.
+pub(crate) fn to_json_within(value: &Value, max: usize) -> String {
     let mut out = String::new();
-    write_json(value, &mut out);
+    write_json(value, max, &mut out, &mut |_, _| {});
     out
 }
 
-fn write_json(value: &Value, out: &mut String) {
+/// Tells `written` where in `out` each array and object is.
+fn write_json(
+    value: &Value,
+    max: usize,
+    out: &mut String,
+    written: &mut impl FnMut(&Value, Range<usize>),
+) {
+    let start = out.len();
     match value {
         Value::Null => out.push_str("null"),
         Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
         Value::Number(n) => out.push_str(&format_number(n)),
-        Value::String(s) => out.push_str(&json_string(s)),
+        Value::String(s) => push_json_string(within(s, max), out),
         Value::Array(items) => {
             out.push('[');
             for (index, item) in items.iter().enumerate() {
+                if out.len() >= max {
+                    break;
+                }
                 if index > 0 {
                     out.push(',');
                 }
-                write_json(item, out);
+                write_json(item, max, out, written);
             }
             out.push(']');
+            written(value, start..out.len());
         }
         Value::Object(map) => {
             out.push('{');
             for (index, (key, item)) in map.iter().enumerate() {
+                if out.len() >= max {
+                    break;
+                }
                 if index > 0 {
                     out.push(',');
                 }
-                out.push_str(&json_string(key));
+                push_json_string(within(key, max), out);
                 out.push(':');
-                write_json(item, out);
+                write_json(item, max, out, written);
             }
             out.push('}');
+            written(value, start..out.len());
         }
     }
+}
+
+/// At least the first `max` bytes of a text, cut at a character.
+fn within(text: &str, max: usize) -> &str {
+    if text.len() <= max {
+        return text;
+    }
+    &text[..char_end(text, max)]
+}
+
+/// `at`, or the end of the character it is inside.
+pub(crate) fn char_end(text: &str, at: usize) -> usize {
+    (at..text.len())
+        .find(|&i| text.is_char_boundary(i))
+        .unwrap_or(text.len())
 }
 
 /// A string as a JSON string literal, quotes included.
 pub(crate) fn json_string(s: &str) -> String {
     serde_json::to_string(s).unwrap_or_else(|_| "\"\"".to_string())
+}
+
+/// `json_string` at the end of `out`; most strings need no escaping.
+fn push_json_string(s: &str, out: &mut String) {
+    if s.bytes().any(|b| b < 0x20 || b == b'"' || b == b'\\') {
+        out.push_str(&json_string(s));
+    } else {
+        out.push('"');
+        out.push_str(s);
+        out.push('"');
+    }
 }
 
 /// A value as text: strings as they are, numbers as JavaScript writes them,
@@ -259,14 +354,6 @@ pub(crate) fn value_to_text(value: &Value) -> String {
         Value::Number(n) => format_number(n),
         Value::Bool(b) => b.to_string(),
         other => to_json(other),
-    }
-}
-
-/// What `eq` and friends compare: like `value_to_text`, but null reads "null".
-pub(crate) fn comparable(value: &Value) -> String {
-    match value {
-        Value::Null => "null".to_string(),
-        other => value_to_text(other),
     }
 }
 
@@ -358,6 +445,30 @@ mod tests {
     fn num(text: &str) -> String {
         let value: Value = serde_json::from_str(text).unwrap();
         value_to_text(&value)
+    }
+
+    #[test]
+    fn comparable_reads_long_json_at_its_place() {
+        let rows: Vec<Value> = (0..1000)
+            .map(|i| serde_json::json!({"id": i, "n": "é \"x\"", "e": [], "o": {}}))
+            .collect();
+        let text = serde_json::json!({
+            "first": rows, "deep": {"a": {"b": rows, "s": "text"}}, "short": [1, null],
+        })
+        .to_string();
+        let body = LazyBody::new(&text, None);
+        let root = body.get().unwrap();
+        let paths = [
+            "", "first", "first.7", "deep", "deep.a", "deep.a.b", "short",
+        ];
+        for path in paths.iter().chain(&paths) {
+            let value = walk(root, &parse_path(path, false).unwrap()).unwrap();
+            assert_eq!(body.comparable(value), to_json(value), "{path}");
+        }
+        let long = &root["deep"]["a"]["b"];
+        assert!(matches!(body.comparable(long), Cow::Borrowed(_)));
+        assert_eq!(body.comparable(&root["deep"]["a"]["s"]), "text");
+        assert_eq!(body.comparable(&root["short"][1]), "null");
     }
 
     #[test]

@@ -163,7 +163,12 @@ export type {
 } from "./rules";
 export {
   renderTemplate,
+  renderTemplateSteps,
   renderJsonTemplate,
+  renderJsonTemplateSteps,
+  compileTemplate,
+  bindTemplate,
+  bindTemplateSteps,
   parseTemplate,
   parsePlaceholder,
   hasPlaceholders,
@@ -173,11 +178,14 @@ export {
   requestTemplateContext,
   emailTemplateContext,
   TemplateTooLargeError,
+  templateWork,
+  jsonByteLength,
   RESPONSE_TEMPLATE_ROOTS,
   REQUEST_TEMPLATE_ROOTS,
   EMAIL_TEMPLATE_ROOTS,
 } from "./placeholders";
 export type {
+  CompiledTemplate,
   Placeholder,
   RenderOptions,
   TemplateFilter,

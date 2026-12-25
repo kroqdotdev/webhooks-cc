@@ -2,6 +2,7 @@ import {
   RESPONSE_TEMPLATE_ROOTS,
   renderTemplate,
   responseTemplateMode,
+  templateWork,
   unknownPlaceholders,
   type MockResponse,
   type ResponseRule,
@@ -46,13 +47,25 @@ function fill(
   context: Record<string, unknown>,
   generated: { uuid: string; now: string }
 ): NonNullable<ResponsePreview["response"]> {
-  const headers: Record<string, string> = {};
-  for (const [name, value] of Object.entries(mock.headers ?? {})) {
-    const filled = renderTemplate(value, context, {
+  // One limit for the body and the headers, spent in the receiver's order.
+  const work = templateWork(MAX_FILLED_BODY_BYTES);
+  const body = renderTemplate(mock.body ?? "", context, {
+    ...generated,
+    mode: responseTemplateMode(mock.body ?? "", mock.headers),
+    maxBytes: MAX_FILLED_BODY_BYTES,
+    work,
+  });
+  const values = { ...mock.headers };
+  for (const name of Object.keys(values).sort()) {
+    values[name] = renderTemplate(values[name], context, {
       ...generated,
       mode: "header",
       maxBytes: MAX_HEADER_VALUE_BYTES + 1,
+      work,
     });
+  }
+  const headers: Record<string, string> = {};
+  for (const [name, filled] of Object.entries(values)) {
     // The receiver drops headers that end up too long (in UTF-8 bytes) or hold a line break
     // (header mode encodes one a placeholder fills in, so only the template's own text can).
     if (utf8Bytes(filled) > MAX_HEADER_VALUE_BYTES || /[\r\n]/.test(filled)) continue;
@@ -76,11 +89,7 @@ function fill(
   return {
     status: mock.status,
     headers,
-    body: renderTemplate(mock.body ?? "", context, {
-      ...generated,
-      mode: responseTemplateMode(mock.body ?? "", mock.headers),
-      maxBytes: MAX_FILLED_BODY_BYTES,
-    }),
+    body,
     delay: Math.min(Math.max(mock.delay ?? 0, 0), 30_000),
   };
 }

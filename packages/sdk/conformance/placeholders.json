@@ -1,7 +1,7 @@
 {
   "version": 1,
   "generatedBy": "packages/sdk/src/__tests__/rules-conformance.test.ts",
-  "description": "Placeholders in mock responses. Build the template context from requests[request] with id req_<request>, ip 203.0.113.7, receivedAt 2026-01-01T00:00:00.123Z, endpoint slug acme-orders and name Acme orders (null for empty), uuid 00000000-0000-4000-8000-000000000000 and now 2026-01-01T00:00:00.000Z; render template in mode, stopping at maxBytes when given, and compare with expected. modes: the mode a mock response body gets from its body and headers.",
+  "description": "Placeholders in mock responses. Build the template context from requests[request] with id req_<request>, ip 203.0.113.7, receivedAt 2026-01-01T00:00:00.123Z, endpoint slug acme-orders and name Acme orders (null for empty), uuid 00000000-0000-4000-8000-000000000000 and now 2026-01-01T00:00:00.000Z; render template in mode, stopping at maxBytes when given, and compare with expected; work is what the template counts towards its limit. modes: the mode a mock response body gets from its body and headers.",
   "requests": {
     "order": {
       "method": "POST",
@@ -19,6 +19,17 @@
       "body": "{\"type\":\"order.paid\",\"data\":{\"id\":\"ord_1\",\"amount\":2000,\"rate\":1.5,\"items\":[{\"sku\":\"a-1\"},{\"sku\":\"b-2\"}],\"flag\":true,\"none\":null,\"odd.key\":\"dot\"}}",
       "contentType": "application/json",
       "size": 150
+    },
+    "ligatures": {
+      "method": "POST",
+      "path": "/ligatures",
+      "headers": {
+        "content-type": "text/plain"
+      },
+      "query": {},
+      "body": "ßﬃŉ…s",
+      "contentType": "text/plain",
+      "size": 11
     },
     "form": {
       "method": "POST",
@@ -76,420 +87,504 @@
       "request": "order",
       "template": "plain text",
       "mode": "text",
-      "expected": "plain text"
+      "expected": "plain text",
+      "work": 0
     },
     {
       "name": "body field",
       "request": "order",
       "template": "Order {{ json.data.id }}",
       "mode": "text",
-      "expected": "Order ord_1"
+      "expected": "Order ord_1",
+      "work": 32
     },
     {
       "name": "method and path",
       "request": "order",
       "template": "{{ method }} {{ path }}",
       "mode": "text",
-      "expected": "POST /orders/123/items"
+      "expected": "POST /orders/123/items",
+      "work": 64
     },
     {
       "name": "spaces are optional",
       "request": "order",
       "template": "{{method}}",
       "mode": "text",
-      "expected": "POST"
+      "expected": "POST",
+      "work": 32
     },
     {
       "name": "header in any case",
       "request": "order",
       "template": "{{ headers.X-Event }}",
       "mode": "text",
-      "expected": "order.paid"
+      "expected": "order.paid",
+      "work": 32
     },
     {
       "name": "query parameter",
       "request": "order",
       "template": "{{ query.page }}",
       "mode": "text",
-      "expected": "2"
+      "expected": "2",
+      "work": 32
     },
     {
       "name": "integer",
       "request": "order",
       "template": "{{ json.data.amount }}",
       "mode": "text",
-      "expected": "2000"
+      "expected": "2000",
+      "work": 32
     },
     {
       "name": "decimal",
       "request": "order",
       "template": "{{ json.data.rate }}",
       "mode": "text",
-      "expected": "1.5"
+      "expected": "1.5",
+      "work": 32
     },
     {
       "name": "boolean",
       "request": "order",
       "template": "{{ json.data.flag }}",
       "mode": "text",
-      "expected": "true"
+      "expected": "true",
+      "work": 32
     },
     {
       "name": "null is empty in text",
       "request": "order",
       "template": "[{{ json.data.none }}]",
       "mode": "text",
-      "expected": "[]"
+      "expected": "[]",
+      "work": 32
     },
     {
       "name": "array as JSON",
       "request": "order",
       "template": "{{ json.data.items }}",
       "mode": "text",
-      "expected": "[{\"sku\":\"a-1\"},{\"sku\":\"b-2\"}]"
+      "expected": "[{\"sku\":\"a-1\"},{\"sku\":\"b-2\"}]",
+      "work": 32
     },
     {
       "name": "missing is empty",
       "request": "order",
       "template": "[{{ json.data.missing }}]",
       "mode": "text",
-      "expected": "[]"
+      "expected": "[]",
+      "work": 32
     },
     {
       "name": "default",
       "request": "order",
       "template": "{{ json.data.missing | default: \"none\" }}",
       "mode": "text",
-      "expected": "none"
+      "expected": "none",
+      "work": 32
     },
     {
       "name": "default keeps a value",
       "request": "order",
       "template": "{{ json.data.id | default: \"none\" }}",
       "mode": "text",
-      "expected": "ord_1"
+      "expected": "ord_1",
+      "work": 32
     },
     {
       "name": "default replaces null",
       "request": "order",
       "template": "{{ json.data.none | default: \"-\" }}",
       "mode": "text",
-      "expected": "-"
+      "expected": "-",
+      "work": 32
     },
     {
       "name": "default with a number",
       "request": "order",
       "template": "{{ json.data.missing | default: 0 }}",
       "mode": "text",
-      "expected": "0"
+      "expected": "0",
+      "work": 32
     },
     {
       "name": "unknown root stays",
       "request": "order",
       "template": "Hello {{ name }}!",
       "mode": "text",
-      "expected": "Hello {{ name }}!"
+      "expected": "Hello {{ name }}!",
+      "work": 0
     },
     {
       "name": "upper",
       "request": "order",
       "template": "{{ json.data.id | upper }}",
       "mode": "text",
-      "expected": "ORD_1"
+      "expected": "ORD_1",
+      "work": 37
     },
     {
       "name": "lower",
       "request": "order",
       "template": "{{ method | lower }}",
       "mode": "text",
-      "expected": "post"
+      "expected": "post",
+      "work": 36
     },
     {
       "name": "filters chain",
       "request": "order",
       "template": "{{ json.data.missing | default: \"None\" | upper }}",
       "mode": "text",
-      "expected": "NONE"
+      "expected": "NONE",
+      "work": 36
     },
     {
       "name": "json filter in text",
       "request": "order",
       "template": "{{ json.data.id | json }}",
       "mode": "text",
-      "expected": "\"ord_1\""
+      "expected": "\"ord_1\"",
+      "work": 37
     },
     {
       "name": "json filter on missing",
       "request": "order",
       "template": "{{ json.data.missing | json }}",
       "mode": "text",
-      "expected": "null"
+      "expected": "null",
+      "work": 36
     },
     {
       "name": "truncate",
       "request": "order",
       "template": "{{ body | truncate: 10 }}",
       "mode": "text",
-      "expected": "{\"type\":\"…"
+      "expected": "{\"type\":\"…",
+      "work": 116
     },
     {
       "name": "truncate shorter text",
       "request": "order",
       "template": "{{ method | truncate: 10 }}",
       "mode": "text",
-      "expected": "POST"
+      "expected": "POST",
+      "work": 36
     },
     {
       "name": "json mode escapes strings",
       "request": "order",
       "template": "{\"note\": \"{{ headers.x-note }}\", \"id\": \"{{ json.data.id }}\"}",
       "mode": "json",
-      "expected": "{\"note\": \"say \\\"hi\\\"\\t<b>&</b>\", \"id\": \"ord_1\"}"
+      "expected": "{\"note\": \"say \\\"hi\\\"\\t<b>&</b>\", \"id\": \"ord_1\"}",
+      "work": 64
     },
     {
       "name": "json mode writes other values as JSON",
       "request": "order",
       "template": "{\"amount\": {{ json.data.amount }}, \"items\": {{ json.data.items }}, \"none\": {{ json.data.none }}, \"flag\": {{ json.data.flag }}}",
       "mode": "json",
-      "expected": "{\"amount\": 2000, \"items\": [{\"sku\":\"a-1\"},{\"sku\":\"b-2\"}], \"none\": null, \"flag\": true}"
+      "expected": "{\"amount\": 2000, \"items\": [{\"sku\":\"a-1\"},{\"sku\":\"b-2\"}], \"none\": null, \"flag\": true}",
+      "work": 128
     },
     {
       "name": "json mode missing is empty",
       "request": "order",
       "template": "{\"x\": \"{{ json.data.missing }}\"}",
       "mode": "json",
-      "expected": "{\"x\": \"\"}"
+      "expected": "{\"x\": \"\"}",
+      "work": 32
     },
     {
       "name": "json mode json filter is not escaped again",
       "request": "order",
       "template": "{\"id\": {{ json.data.id | json }}}",
       "mode": "json",
-      "expected": "{\"id\": \"ord_1\"}"
+      "expected": "{\"id\": \"ord_1\"}",
+      "work": 37
     },
     {
       "name": "html mode escapes",
       "request": "order",
       "template": "<p>{{ headers.x-note }}</p>",
       "mode": "html",
-      "expected": "<p>say &quot;hi&quot;\t&lt;b&gt;&amp;&lt;/b&gt;</p>"
+      "expected": "<p>say &quot;hi&quot;\t&lt;b&gt;&amp;&lt;/b&gt;</p>",
+      "work": 32
     },
     {
       "name": "header mode truncate ends with dots",
       "request": "order",
       "template": "{{ body | truncate: 10 }}",
       "mode": "header",
-      "expected": "{\"type\"..."
+      "expected": "{\"type\"...",
+      "work": 116
     },
     {
       "name": "header mode truncate too short for dots",
       "request": "order",
       "template": "{{ json.type | truncate: 3 }}",
       "mode": "header",
-      "expected": "ord"
+      "expected": "ord",
+      "work": 42
     },
     {
       "name": "header mode truncate shorter text",
       "request": "order",
       "template": "{{ method | truncate: 10 }}",
       "mode": "header",
-      "expected": "POST"
+      "expected": "POST",
+      "work": 36
     },
     {
       "name": "header mode encodes what a header cannot carry",
       "request": "text",
       "template": "v={{ body }}",
       "mode": "header",
-      "expected": "v=line one%0Aline two caf%C3%A9"
+      "expected": "v=line one%0Aline two caf%C3%A9",
+      "work": 32
     },
     {
       "name": "header mode truncate counts characters before encoding",
       "request": "text",
       "template": "{{ body | truncate: 21 }}",
       "mode": "header",
-      "expected": "line one%0Aline two ..."
+      "expected": "line one%0Aline two ...",
+      "work": 54
     },
     {
       "name": "header mode encodes a tab and keeps quotes",
       "request": "order",
       "template": "{{ headers.x-note }}",
       "mode": "header",
-      "expected": "say \"hi\"%09<b>&</b>"
+      "expected": "say \"hi\"%09<b>&</b>",
+      "work": 32
     },
     {
       "name": "header mode json filter",
       "request": "text",
       "template": "{{ body | json }}",
       "mode": "header",
-      "expected": "\"line one\\nline two caf%C3%A9\""
+      "expected": "\"line one\\nline two caf%C3%A9\"",
+      "work": 54
     },
     {
       "name": "header mode leaves template text alone",
       "request": "order",
       "template": "café {{ method }}",
       "mode": "header",
-      "expected": "café POST"
+      "expected": "café POST",
+      "work": 32
     },
     {
       "name": "generated values",
       "request": "order",
       "template": "{{ uuid }} {{ now }}",
       "mode": "text",
-      "expected": "00000000-0000-4000-8000-000000000000 2026-01-01T00:00:00.000Z"
+      "expected": "00000000-0000-4000-8000-000000000000 2026-01-01T00:00:00.000Z",
+      "work": 64
     },
     {
       "name": "one uuid per render",
       "request": "order",
       "template": "{{ uuid }}={{ uuid }}",
       "mode": "text",
-      "expected": "00000000-0000-4000-8000-000000000000=00000000-0000-4000-8000-000000000000"
+      "expected": "00000000-0000-4000-8000-000000000000=00000000-0000-4000-8000-000000000000",
+      "work": 64
     },
     {
       "name": "request facts",
       "request": "order",
       "template": "{{ id }} {{ kind }} {{ ip }} {{ size }} {{ receivedAt }} {{ contentType }}",
       "mode": "text",
-      "expected": "req_order http 203.0.113.7 150 2026-01-01T00:00:00.123Z application/json"
+      "expected": "req_order http 203.0.113.7 150 2026-01-01T00:00:00.123Z application/json",
+      "work": 192
     },
     {
       "name": "endpoint",
       "request": "order",
       "template": "{{ endpoint.slug }} / {{ endpoint.name }}",
       "mode": "text",
-      "expected": "acme-orders / Acme orders"
+      "expected": "acme-orders / Acme orders",
+      "work": 64
     },
     {
       "name": "endpoint without a name",
       "request": "empty",
       "template": "[{{ endpoint.name }}]",
       "mode": "text",
-      "expected": "[]"
+      "expected": "[]",
+      "work": 32
+    },
+    {
+      "name": "the query and the endpoint as a whole",
+      "request": "order",
+      "template": "{{ query }} {{ query | truncate: 5 }} {{ endpoint }} {{ endpoint | json | upper }}",
+      "mode": "text",
+      "expected": "{\"page\":\"2\",\"q\":\"blue shoes\"} {\"pa… {\"slug\":\"acme-orders\",\"name\":\"Acme orders\"} {\"SLUG\":\"ACME-ORDERS\",\"NAME\":\"ACME ORDERS\"}",
+      "work": 243
+    },
+    {
+      "name": "an empty query and an endpoint without a name as a whole",
+      "request": "empty",
+      "template": "{{ query }} {{ endpoint }} [{{ endpoint.name | json }}]",
+      "mode": "text",
+      "expected": "{} {\"slug\":\"acme-orders\",\"name\":null} [null]",
+      "work": 100
+    },
+    {
+      "name": "a path past a value leads nowhere",
+      "request": "order",
+      "template": "[{{ id.x }}{{ endpoint.slug.x }}{{ endpoint.x }}{{ size.x }}{{ contentType.x }}{{ query.q.x }}]",
+      "mode": "text",
+      "expected": "[]",
+      "work": 192
     },
     {
       "name": "whole body",
       "request": "text",
       "template": "{{ body }}",
       "mode": "text",
-      "expected": "line one\nline two café"
+      "expected": "line one\nline two café",
+      "work": 32
     },
     {
       "name": "form field",
       "request": "form",
       "template": "{{ json.name }} <{{ json.email }}>",
       "mode": "text",
-      "expected": "Ada Lovelace <ada@example.com>"
+      "expected": "Ada Lovelace <ada@example.com>",
+      "work": 64
     },
     {
       "name": "json of a text body is empty",
       "request": "text",
       "template": "[{{ json.line }}]",
       "mode": "text",
-      "expected": "[]"
+      "expected": "[]",
+      "work": 32
     },
     {
       "name": "json of an empty body is empty",
       "request": "empty",
       "template": "[{{ json }}]",
       "mode": "text",
-      "expected": "[]"
+      "expected": "[]",
+      "work": 32
     },
     {
       "name": "quoted key",
       "request": "order",
       "template": "{{ json.data[\"odd.key\"] }}",
       "mode": "text",
-      "expected": "dot"
+      "expected": "dot",
+      "work": 32
     },
     {
       "name": "bracket index",
       "request": "order",
       "template": "{{ json.data.items[1].sku }}",
       "mode": "text",
-      "expected": "b-2"
+      "expected": "b-2",
+      "work": 32
     },
     {
       "name": "empty braces stay",
       "request": "order",
       "template": "{{ }}",
       "mode": "text",
-      "expected": "{{ }}"
+      "expected": "{{ }}",
+      "work": 0
     },
     {
       "name": "unknown filter stays",
       "request": "order",
       "template": "{{ method | nope }}",
       "mode": "text",
-      "expected": "{{ method | nope }}"
+      "expected": "{{ method | nope }}",
+      "work": 0
     },
     {
       "name": "filter without its argument stays",
       "request": "order",
       "template": "{{ body | truncate }}",
       "mode": "text",
-      "expected": "{{ body | truncate }}"
+      "expected": "{{ body | truncate }}",
+      "work": 0
     },
     {
       "name": "argument on a filter that takes none stays",
       "request": "order",
       "template": "{{ method | upper: 1 }}",
       "mode": "text",
-      "expected": "{{ method | upper: 1 }}"
+      "expected": "{{ method | upper: 1 }}",
+      "work": 0
     },
     {
       "name": "two words stay",
       "request": "order",
       "template": "{{ method path }}",
       "mode": "text",
-      "expected": "{{ method path }}"
+      "expected": "{{ method path }}",
+      "work": 0
     },
     {
       "name": "unclosed stays",
       "request": "order",
       "template": "{{ method",
       "mode": "text",
-      "expected": "{{ method"
+      "expected": "{{ method",
+      "work": 0
     },
     {
       "name": "triple braces",
       "request": "order",
       "template": "{{{ method }}}",
       "mode": "text",
-      "expected": "{POST}"
+      "expected": "{POST}",
+      "work": 32
     },
     {
       "name": "single braces are text",
       "request": "order",
       "template": "{ {{ method }} }",
       "mode": "text",
-      "expected": "{ POST }"
+      "expected": "{ POST }",
+      "work": 32
     },
     {
       "name": "path with a space stays",
       "request": "order",
       "template": "{{ json.data id }}",
       "mode": "text",
-      "expected": "{{ json.data id }}"
+      "expected": "{{ json.data id }}",
+      "work": 0
     },
     {
       "name": "numbers as JavaScript prints them",
       "request": "numbers",
       "template": "{{ json.n }}|{{ json.big }}|{{ json.small }}|{{ json.neg }}|{{ json.int }}",
       "mode": "text",
-      "expected": "1|1e+22|1e-7|-0.5|42"
+      "expected": "1|1e+22|1e-7|-0.5|42",
+      "work": 160
     },
     {
       "name": "numbers inside JSON",
       "request": "numbers",
       "template": "{{ json }}",
       "mode": "text",
-      "expected": "{\"n\":1,\"big\":1e+22,\"small\":1e-7,\"neg\":-0.5,\"int\":42,\"text\":\"42\"}"
+      "expected": "{\"n\":1,\"big\":1e+22,\"small\":1e-7,\"neg\":-0.5,\"int\":42,\"text\":\"42\"}",
+      "work": 32
     },
     {
       "name": "integers beyond 2^53 as JavaScript prints them",
       "request": "bigIntegers",
       "template": "{{ json.id }}|{{ json.pow }}|{{ json.neg }}|{{ json }}",
       "mode": "text",
-      "expected": "12345678901234567000|1152921504606847000|-9007199254740992|{\"id\":12345678901234567000,\"pow\":1152921504606847000,\"neg\":-9007199254740992}"
+      "expected": "12345678901234567000|1152921504606847000|-9007199254740992|{\"id\":12345678901234567000,\"pow\":1152921504606847000,\"neg\":-9007199254740992}",
+      "work": 128
     },
     {
       "name": "output cap",
@@ -497,7 +592,8 @@
       "template": "{{ body }}",
       "mode": "text",
       "maxBytes": 10,
-      "expected": "{\"type\":\"o"
+      "expected": "{\"type\":\"o",
+      "work": 32
     },
     {
       "name": "output cap keeps characters whole",
@@ -505,7 +601,8 @@
       "template": "{{ body }}{{ body }}",
       "mode": "text",
       "maxBytes": 22,
-      "expected": "line one\nline two caf"
+      "expected": "line one\nline two caf",
+      "work": 32
     },
     {
       "name": "output cap applies to text too",
@@ -513,7 +610,76 @@
       "template": "abcdef{{ method }}",
       "mode": "text",
       "maxBytes": 4,
-      "expected": "abcd"
+      "expected": "abcd",
+      "work": 0
+    },
+    {
+      "name": "json filter then truncate",
+      "request": "order",
+      "template": "{{ body | json | truncate: 6 }}",
+      "mode": "text",
+      "expected": "\"{\\\"t…",
+      "work": 248
+    },
+    {
+      "name": "truncate then json filter",
+      "request": "order",
+      "template": "{{ body | truncate: 4 | json }}",
+      "mode": "text",
+      "expected": "\"{\\\"t…\"",
+      "work": 108
+    },
+    {
+      "name": "a value longer than the cap keeps its filters",
+      "request": "order",
+      "template": "{{ body | upper | truncate: 9 | json }}|{{ json.data.items | truncate: 8 }}",
+      "mode": "text",
+      "maxBytes": 20,
+      "expected": "\"{\\\"TYPE\\\":…\"|[{\"s",
+      "work": 330
+    },
+    {
+      "name": "output cap inside escapes",
+      "request": "order",
+      "template": "{{ headers.x-note }}",
+      "mode": "html",
+      "maxBytes": 13,
+      "expected": "say &quot;hi&",
+      "work": 32
+    },
+    {
+      "name": "output cap counts encoded characters",
+      "request": "text",
+      "template": "{{ body | upper }}",
+      "mode": "header",
+      "maxBytes": 12,
+      "expected": "LINE ONE%0AL",
+      "work": 54
+    },
+    {
+      "name": "ligatures in upper case",
+      "request": "ligatures",
+      "template": "{{ body | upper }}",
+      "mode": "text",
+      "expected": "SSFFIʼN…S",
+      "work": 37
+    },
+    {
+      "name": "ligatures in upper case at the cap",
+      "request": "ligatures",
+      "template": "{{ body | upper }}",
+      "mode": "text",
+      "maxBytes": 6,
+      "expected": "SSFFI",
+      "work": 37
+    },
+    {
+      "name": "truncate before and after upper",
+      "request": "ligatures",
+      "template": "{{ body | upper | truncate: 4 }}|{{ body | truncate: 2 | upper }}",
+      "mode": "text",
+      "expected": "SSF…|SS…",
+      "work": 85
     }
   ],
   "modes": [

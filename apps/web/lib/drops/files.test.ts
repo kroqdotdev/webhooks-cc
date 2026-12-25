@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { buildCsv, buildJson, buildXml, cleanPrefix, dropFileName, xmlName } from "./files";
+import {
+  buildCsv,
+  buildJson,
+  buildXml,
+  cleanPrefix,
+  dropCellBytes,
+  dropFileName,
+  xmlName,
+} from "./files";
 
 describe("file drop files", () => {
   it("names a file after the request, stably, with a clean prefix", () => {
@@ -32,6 +40,25 @@ describe("file drop files", () => {
     expect(buildCsv(["a"], [['x;=HYPERLINK("y")'], ["tab\there"]]).toString("utf8")).toBe(
       'a\r\n"x;=HYPERLINK(""y"")"\r\n"tab\there"\r\n'
     );
+  });
+
+  it("knows a cell's size before the file is written", () => {
+    const cells = [
+      "",
+      "plain",
+      'a "b" c',
+      "<a & b>",
+      "æ… 😀",
+      "a\u0001\ufffe\ud83d b\r\n",
+      "\ude00x",
+    ];
+    for (const cell of cells) {
+      const xml = buildXml(["c"], [[cell]]).byteLength - buildXml(["c"], [[""]]).byteLength;
+      expect(dropCellBytes("xml", cell)).toBe(xml);
+      const csv = buildCsv(["c"], [[cell]]).byteLength - buildCsv(["c"], [[""]]).byteLength;
+      const quotes = /[",;\t\r\n]/.test(cell) ? 2 : 0;
+      expect(dropCellBytes("csv", cell) + quotes).toBe(csv);
+    }
   });
 
   it("writes XML with safe element names and escaped values", () => {

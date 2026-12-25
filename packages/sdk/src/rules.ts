@@ -409,12 +409,17 @@ export function globMatch(
 /** The field's value(s): a single value, a list (email recipients), or undefined when absent. */
 type Resolved = { kind: "one"; value: unknown } | { kind: "many"; values: string[] };
 
+/** How much JSON text of a body's arrays and objects is kept, in characters. */
+const MAX_KEPT_JSON_CHARS = 8 * 1024 * 1024;
+
 class Body {
   private parsed: unknown;
   private done = false;
+  private readonly json = new Map<object, string>();
+  private jsonChars = 0;
   constructor(
-    private readonly text: string,
-    private readonly contentType: string | null | undefined
+    readonly text: string,
+    readonly contentType: string | null | undefined
   ) {}
   get(): unknown {
     if (!this.done) {
@@ -423,6 +428,29 @@ class Body {
     }
     return this.parsed;
   }
+  /** What `eq` compares, written once for an array or object that several conditions read. */
+  comparable(value: unknown): string {
+    if (value === null || typeof value !== "object") return comparable(value);
+    let text = this.json.get(value);
+    if (text === undefined) {
+      text = comparable(value);
+      this.jsonChars += text.length;
+      if (this.jsonChars <= MAX_KEPT_JSON_CHARS) this.json.set(value, text);
+    }
+    return text;
+  }
+}
+
+/** Bodies already parsed, so the rules of one endpoint read a request's body once. */
+const bodies = new WeakMap<RuleSubject, Body>();
+
+function bodyOf(subject: RuleSubject): Body {
+  let body = bodies.get(subject);
+  if (body?.text !== subject.body || body.contentType !== subject.contentType) {
+    body = new Body(subject.body, subject.contentType);
+    bodies.set(subject, body);
+  }
+  return body;
 }
 
 function headerValue(headers: Record<string, string>, name: string): string | undefined {
@@ -522,10 +550,12 @@ function compareOne(
   field: ConditionField,
   actual: unknown,
   expected: string,
-  regex: RegexTester
+  regex: RegexTester,
+  body: Body
 ): boolean {
   const caseless = field === "method" || field === "content_type" || field === "kind";
-  let text = comparable(actual);
+  const written = body.comparable(actual);
+  let text = written;
   let target = expected;
   if (caseless) {
     text = text.toLowerCase();
@@ -541,9 +571,9 @@ function compareOne(
     case "ends_with":
       return text.endsWith(target);
     case "matches":
-      return globMatch(expected, comparable(actual), regex);
+      return globMatch(expected, written, regex);
     case "regex":
-      return expected.length <= MAX_PATTERN_CHARS && regex(expected, comparable(actual));
+      return expected.length <= MAX_PATTERN_CHARS && regex(expected, written);
     case "gt":
     case "gte":
     case "lt":
@@ -571,7 +601,7 @@ export function evaluateCondition(
   condition: Condition,
   subject: RuleSubject,
   options: EvaluateOptions = {},
-  body: Body = new Body(subject.body, subject.contentType)
+  body: Body = bodyOf(subject)
 ): boolean {
   const spec = CONDITION_FIELDS[condition.field];
   if (!spec || !spec.ops.includes(condition.op)) return false;
@@ -596,12 +626,12 @@ export function evaluateCondition(
   let held: boolean;
   if (resolved.kind === "many") {
     held = resolved.values.some((value) =>
-      compareOne(positive, condition.field, value, expected, regex)
+      compareOne(positive, condition.field, value, expected, regex, body)
     );
   } else if (resolved.value === undefined) {
     held = false;
   } else {
-    held = compareOne(positive, condition.field, resolved.value, expected, regex);
+    held = compareOne(positive, condition.field, resolved.value, expected, regex, body);
   }
   return negate ? !held : held;
 }
@@ -617,7 +647,7 @@ export function evaluateConditions(
   options: EvaluateOptions = {}
 ): boolean {
   if (group.conditions.length === 0) return true;
-  const body = new Body(subject.body, subject.contentType);
+  const body = bodyOf(subject);
   const test = (condition: Condition) => evaluateCondition(condition, subject, options, body);
   return group.logic === "or" ? group.conditions.some(test) : group.conditions.every(test);
 }

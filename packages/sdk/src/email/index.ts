@@ -7,6 +7,7 @@
 export * from "./types";
 export {
   extractFromEmail,
+  extractFromEmailSteps,
   extractCode,
   extractLink,
   emailAnchors,

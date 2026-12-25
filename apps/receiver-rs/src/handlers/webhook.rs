@@ -356,6 +356,14 @@ fn quota_log_throttle() -> &'static LogThrottle {
     THROTTLE.get_or_init(|| LogThrottle::new(QUOTA_LOG_WINDOW, QUOTA_LOG_MAX_SLUGS))
 }
 
+/// One line per window about templates whose filters read as much as they may.
+const TEMPLATE_LOG_WINDOW: std::time::Duration = std::time::Duration::from_secs(60);
+
+fn template_log_throttle() -> &'static LogThrottle {
+    static THROTTLE: OnceLock<LogThrottle> = OnceLock::new();
+    THROTTLE.get_or_init(|| LogThrottle::new(TEMPLATE_LOG_WINDOW, 1))
+}
+
 /// Largest mock response body placeholders may produce (the largest body
 /// the receiver accepts, so `{{ body }}` fits).
 const MAX_FILLED_BODY_BYTES: usize = 1024 * 1024;
@@ -366,14 +374,33 @@ const MAX_FILLED_BODY_BYTES: usize = 1024 * 1024;
 /// where a header cannot carry it). Headers that end up too long or holding
 /// a line break are dropped by `build_mock_response`.
 fn fill_mock_response(mut mock: MockResponse, request: &TemplateRequest<'_>) -> MockResponse {
+    // One limit for the body and the headers, spent in a fixed order.
+    let mut work = placeholders::work_for(MAX_FILLED_BODY_BYTES);
     if placeholders::may_have_placeholders(&mock.body) {
         let mode = placeholders::response_mode(&mock.body, &mock.headers);
-        mock.body = placeholders::render(&mock.body, request, mode, MAX_FILLED_BODY_BYTES);
+        mock.body =
+            placeholders::render(&mock.body, request, mode, MAX_FILLED_BODY_BYTES, &mut work);
     }
-    for value in mock.headers.values_mut() {
+    let mut headers: Vec<_> = mock.headers.iter_mut().collect();
+    headers.sort();
+    for (_, value) in headers {
         if placeholders::may_have_placeholders(value) {
-            *value = placeholders::render(value, request, Mode::Header, MAX_HEADER_VALUE_LEN + 1);
+            *value = placeholders::render(
+                value,
+                request,
+                Mode::Header,
+                MAX_HEADER_VALUE_LEN + 1,
+                &mut work,
+            );
         }
+    }
+    if work < 0
+        && let Some(suppressed) = template_log_throttle().check("", Instant::now())
+    {
+        tracing::info!(
+            suppressed,
+            "a mock response stopped at its template work limit"
+        );
     }
     mock
 }
@@ -1130,6 +1157,7 @@ async fn handle_webhook_inner(
                                     endpoint_name: capture.endpoint_name.as_deref(),
                                     uuid: &uuid,
                                     now: &now,
+                                    wholes: Default::default(),
                                 },
                             )
                         });
@@ -1553,6 +1581,7 @@ mod tests {
                 endpoint_name: None,
                 uuid: "u",
                 now: "n",
+                wholes: Default::default(),
             },
         )
     }

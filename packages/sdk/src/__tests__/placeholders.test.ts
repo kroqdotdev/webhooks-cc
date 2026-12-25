@@ -3,12 +3,16 @@ import {
   EMAIL_TEMPLATE_ROOTS,
   REQUEST_TEMPLATE_ROOTS,
   RESPONSE_TEMPLATE_ROOTS,
+  bindTemplate,
+  compileTemplate,
+  jsonByteLength,
   TemplateTooLargeError,
   emailTemplateContext,
   hasPlaceholders,
   renderJsonTemplate,
   renderTemplate,
   requestTemplateContext,
+  templateWork,
   unknownJsonPlaceholders,
   unknownPlaceholders,
 } from "../placeholders";
@@ -87,6 +91,54 @@ describe("renderJsonTemplate", () => {
       TemplateTooLargeError
     );
     expect(() => renderJsonTemplate(template, big, { maxBytes: 30_000 })).not.toThrow();
+  });
+});
+
+describe("jsonByteLength", () => {
+  const written = (value: unknown) =>
+    new TextEncoder().encode(JSON.stringify(value) ?? "null").length;
+
+  it("is the size JSON.stringify writes", () => {
+    const every = Array.from({ length: 0x10000 }, (_, i) => String.fromCharCode(i)).join("");
+    const values = [
+      every,
+      "😀 é … \ud83d",
+      ["\ude00\ud83d", "\ud83d\ud83d\ude00"],
+      [],
+      [undefined, null, () => 1, 1.5, -0, NaN, 1e21, true],
+      {},
+      { a: undefined, 'k"\n': "x", é: [{ b: {} }], at: new Date(0) },
+      { a: 1, b: undefined, c: { toJSON: () => "é" } },
+      undefined,
+    ];
+    for (const value of values) expect(jsonByteLength(value)).toBe(written(value));
+  });
+
+  it("stops counting past the limit", () => {
+    const value = { a: "\u0001".repeat(1_000_000) };
+    expect(jsonByteLength(value, 100)).toBeGreaterThan(100);
+    expect(jsonByteLength(value, 100)).toBeLessThan(200);
+  });
+});
+
+describe("the size of a JSON template", () => {
+  const sized = (body: string) => ({ body });
+  const template = { a: "{{ body }}", b: "say {{ body }}" };
+
+  it("counts filled-in values as they are written in the document", () => {
+    for (const body of ["plain", 'a "quoted" \\ line\n', "\u0001\u0002", "æøå 😀"]) {
+      const size = jsonByteLength(body) + jsonByteLength(`say ${body}`);
+      const render = (maxBytes: number) => renderJsonTemplate(template, sized(body), { maxBytes });
+      expect(render(size)).toEqual({ a: body, b: `say ${body}` });
+      expect(() => render(size - 1)).toThrow(TemplateTooLargeError);
+    }
+  });
+
+  it("takes every document that is within the limit as a whole", () => {
+    const body = JSON.stringify({ note: 'He said "æ"\n', path: "C:\\x" }).repeat(50);
+    const document = renderJsonTemplate(template, sized(body));
+    const maxBytes = new TextEncoder().encode(JSON.stringify(document)).length;
+    expect(renderJsonTemplate(template, sized(body), { maxBytes })).toEqual(document);
   });
 });
 
@@ -175,6 +227,105 @@ describe("renderTemplate maxBytes", () => {
       expect(utf8(out)).toBeLessThanOrEqual(max);
       expect(out).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|�/);
       expect("x😀é😀".startsWith(out)).toBe(true);
+    }
+  });
+
+  it("gives the start of the whole output, whatever the filters", () => {
+    const context = {
+      text: 'ΟΔΟΣ "ß" ŉ İ 😀\n\u0001'.repeat(3),
+      data: { a: [1, "é", null, { 'k"': undefined, n: true }], at: new Date(0), e: {}, l: [] },
+    };
+    const filters = ["json", "lower", "upper", "truncate: 1", "truncate: 7", "truncate: 30"];
+    const chains = [
+      "",
+      ...filters.flatMap((a) => [a, ...filters.map((b) => `${a} | ${b} | json`)]),
+    ];
+    for (const mode of ["text", "json", "html", "header"] as const) {
+      for (const key of ["text", "data"]) {
+        for (const chain of chains) {
+          const template = `{{ ${key}${chain && ` | ${chain}`} }}`;
+          const whole = new TextEncoder().encode(renderTemplate(template, context, { mode }));
+          for (const maxBytes of [1, 2, 7, 20, 41]) {
+            const out = new TextEncoder().encode(
+              renderTemplate(template, context, { mode, maxBytes })
+            );
+            expect(out, `${template} ${mode} ${maxBytes}`).toEqual(whole.slice(0, out.length));
+            // At most the character that did not fit is missing.
+            expect(out.length).toBeGreaterThan(Math.min(whole.length, maxBytes) - 4);
+          }
+        }
+      }
+    }
+  });
+});
+
+describe("bindTemplate", () => {
+  it("leaves only what is filled in later, with the same result", () => {
+    const context = { a: 'x "æ🙂"', b: { c: [1, null] }, list: ["{{ item }}"] };
+    const items = [{ n: 1 }, { n: "two" }, null];
+    for (const source of [
+      "",
+      "{{ a | upper }} {{ item.n }}/{{ b }}{{ item | json }}",
+      "{{ list.0 }}{{ a }}",
+      "{{ nope }} {{ item.n | default: a }} {{",
+    ]) {
+      for (const maxBytes of [3, 11, 1000]) {
+        const template = bindTemplate(compileTemplate(source), context, ["item"], { maxBytes });
+        for (const item of items) {
+          expect(renderTemplate(template, { item }, { maxBytes }), source).toBe(
+            renderTemplate(source, { ...context, item }, { maxBytes })
+          );
+        }
+      }
+    }
+    const { parts } = bindTemplate(compileTemplate("{{ a }} {{ b.c.0 }}"), context, ["item"]);
+    expect(parts.every((part) => part.type === "text")).toBe(true);
+  });
+});
+
+describe("the work of a template", () => {
+  const MB = 1024 * 1024;
+  const quickly = <T>(run: () => T): T => {
+    const started = performance.now();
+    const result = run();
+    expect(performance.now() - started).toBeLessThan(2000);
+    return result;
+  };
+  const body = 'aB"é '.repeat(200_000);
+  const json = { rows: Array.from({ length: 50_000 }, (_, i) => ({ id: i, name: `n${i}` })) };
+
+  it("is small for the start of a large value", () => {
+    const render = (template: string, context: Record<string, unknown>) =>
+      quickly(() => renderTemplate(template.repeat(500), context, { maxBytes: MB }));
+    expect(render("{{ body | lower | truncate: 2 }}", { body })).toBe("a…".repeat(500));
+    expect(render("{{ json | json | truncate: 3 }}", { json })).toBe('{"…'.repeat(500));
+    const headers = Object.fromEntries(Array.from({ length: 5000 }, (_, i) => [`x-${i}`, "v"]));
+    expect(render("{{ headers | truncate: 3 }}", { headers })).toBe('{"…'.repeat(500));
+  });
+
+  it("can be counted for several templates together", () => {
+    const work = templateWork(0);
+    const options = { maxBytes: 100, work };
+    expect(renderTemplate("{{ v | upper }}", { v: "ab" }, options)).toBe("AB");
+    // 32 for a placeholder, and what its filters read.
+    expect(work.left).toBe(templateWork(0).left - 34);
+    work.left = 33;
+    expect(renderTemplate("x{{ v | upper }}y", { v: "ab" }, options)).toBe("x");
+    expect(work.left).toBeLessThan(0);
+  });
+
+  it("counts every placeholder", () => {
+    const render = (count: number) =>
+      renderTemplate(`${"{{json}}".repeat(count)}end`, { json: undefined }, { maxBytes: 100 });
+    const most = templateWork(100).left / 32;
+    expect(render(most)).toBe("end");
+    expect(render(most + 1)).toBe("");
+  });
+
+  it("is small for braces that are text", () => {
+    for (const piece of ["{", "{{a", '{{a["', "{{ ", "{{a|", "{{a[0"]) {
+      const text = `${piece.repeat(5_000)}}}`;
+      expect(quickly(() => renderTemplate(text, { v: 1 }))).toBe(text);
     }
   });
 });

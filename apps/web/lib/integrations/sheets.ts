@@ -2,6 +2,7 @@ import {
   EMAIL_TEMPLATE_ROOTS,
   REQUEST_TEMPLATE_ROOTS,
   renderTemplate,
+  templateWork,
   unknownPlaceholders,
 } from "@webhooks-cc/sdk";
 import type { EmailField } from "@webhooks-cc/sdk/email";
@@ -138,15 +139,27 @@ function cell(text: string): string {
  */
 export const MAX_ROWS_CHARS = 50 * 1024 * 1024;
 
+/** The output one request's filters are given work for, all its cells together. */
+const ROWS_WORK_CHARS = 12 * 1024 * 1024;
+
 /** One request's rows would hold more than they may. */
 export class RowsTooLargeError extends Error {
-  constructor() {
+  /** `filters`: the columns' filters read as much as they may, whatever the rows hold. */
+  constructor(readonly filters = false) {
     super("This request makes more rows than fit.");
     this.name = "RowsTooLargeError";
   }
 }
 
-/** The rows one captured request adds; RowsTooLargeError past `maxChars` characters. */
+/** How large rows are as written, by the size of a cell. */
+export function rowsBytes(rows: string[][], cellBytes: (value: string) => number): number {
+  return rows.reduce((sum, row) => row.reduce((n, value) => n + cellBytes(value), sum), 0);
+}
+
+/**
+ * The rows one captured request adds; RowsTooLargeError past `maxChars`
+ * characters, or past `written.max` bytes in the form they are written in.
+ */
 export function rowsFor(
   request: RequestRecord,
   config: Pick<SheetsConfig, "rows" | "columns">,
@@ -155,6 +168,7 @@ export function rowsFor(
     includeExtracts: boolean;
     fields: Record<string, string | null> | null;
     maxChars?: number;
+    written?: { cellBytes: (value: string) => number; max: number };
   }
 ): string[][] {
   const context = templateContextFor(request, endpoint, options);
@@ -168,15 +182,20 @@ export function rowsFor(
         ? items.map((item) => ({ ...context, item }))
         : [{ ...context, item: {} }];
   const maxChars = options.maxChars ?? MAX_ROWS_CHARS;
+  const work = templateWork(ROWS_WORK_CHARS);
+  const { written } = options;
   let total = 0;
+  let bytes = 0;
   return contexts.map((ctx) =>
     config.columns.map((column) => {
       // Each cell is cut while it is filled in, so a long value is never built in full.
       const value = cell(
-        renderTemplate(column.value, ctx, { mode: "text", maxBytes: MAX_CELL_CHARS * 4 })
+        renderTemplate(column.value, ctx, { mode: "text", maxBytes: MAX_CELL_CHARS * 4, work })
       );
+      if (work.left < 0) throw new RowsTooLargeError(true);
       total += value.length;
-      if (total > maxChars) throw new RowsTooLargeError();
+      if (written) bytes += written.cellBytes(value);
+      if (total > maxChars || (written && bytes > written.max)) throw new RowsTooLargeError();
       return value;
     })
   );
