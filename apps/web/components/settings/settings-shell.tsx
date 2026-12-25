@@ -3,7 +3,6 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Plus } from "lucide-react";
-import { APP_VERSION } from "@/lib/changelog";
 import { cn } from "@/lib/utils";
 import {
   Select,
@@ -125,9 +124,15 @@ function useTeamItems(): NavItem[] {
  */
 export function SettingsShell({
   children,
+  version,
   sharing = true,
 }: {
   children: React.ReactNode;
+  /**
+   * The web app's version, handed down by the server: importing it here from
+   * lib/changelog.ts would put the whole changelog in the browser's bundle.
+   */
+  version: string;
   /** Whether this deployment offers sharing (EDGE_SECRET set); off hides Shares. */
   sharing?: boolean;
 }) {
@@ -226,8 +231,9 @@ export function SettingsShell({
               <Link href="/support" className="block py-1 hover:text-foreground">
                 Get support
               </Link>
-              <Link href="/changelog" className="block py-1 hover:text-foreground">
-                Version {APP_VERSION}
+              {/* That page carries the whole changelog, so it is fetched only when opened. */}
+              <Link href="/changelog" prefetch={false} className="block py-1 hover:text-foreground">
+                Version {version}
               </Link>
             </div>
           </nav>

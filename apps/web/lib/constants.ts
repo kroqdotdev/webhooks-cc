@@ -1,10 +1,24 @@
-import { publicEnv } from "./env";
-
 /**
- * Webhook receiver base URL.
- * Validated at startup via centralized env validation.
+ * Webhook receiver base URL, inlined at build time. Checked here rather than
+ * through publicEnv(): the landing page and the dashboard import this file, and
+ * lib/env.ts would bring Zod into the browser with it.
  */
-export const WEBHOOK_BASE_URL = publicEnv().NEXT_PUBLIC_WEBHOOK_URL;
+export const WEBHOOK_BASE_URL = requiredUrl(
+  "NEXT_PUBLIC_WEBHOOK_URL",
+  process.env.NEXT_PUBLIC_WEBHOOK_URL
+);
+
+function requiredUrl(name: string, value: string | undefined): string {
+  try {
+    if (value) {
+      new URL(value);
+      return value;
+    }
+  } catch {
+    // Not a URL: refused below.
+  }
+  throw new Error(`${name} must be set to a URL`);
+}
 
 /** Valid slug format: alphanumeric with hyphens/underscores, 1-50 chars */
 const SLUG_REGEX = /^[a-zA-Z0-9_-]{1,50}$/;

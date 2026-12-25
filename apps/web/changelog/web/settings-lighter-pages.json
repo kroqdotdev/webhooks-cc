@@ -1,0 +1,6 @@
+{
+  "title": "Faster Loading Settings Pages",
+  "items": [
+    "Account and team settings pages now download about 17% less code on a first visit, and every other page downloads 4 to 6% less. Nothing looks or works differently."
+  ]
+}
