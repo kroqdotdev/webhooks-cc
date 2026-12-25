@@ -1,0 +1,8 @@
+{
+  "title": "Faster large request bodies",
+  "items": [
+    "Requests with large bodies open faster in the dashboard, because the page only prepares the view you have open",
+    "Formatted JSON and XML longer than 100,000 characters is shown in full without syntax colors, so the page no longer freezes while coloring it",
+    "A line above the body tells you when colors are turned off for this reason"
+  ]
+}
