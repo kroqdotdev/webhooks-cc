@@ -100,6 +100,11 @@ import {
   type SearchOrder,
   type SearchProgress,
 } from "@/lib/dashboard-search";
+import {
+  RECENT_REQUESTS_LIMIT,
+  rememberEndpoint,
+  takeEarlyRequests,
+} from "@/lib/dashboard-early-requests";
 import { createReadQueue, readRecentRequests } from "@/lib/recent-requests";
 import { createRefreshScheduler } from "@/lib/refresh-scheduler";
 import type {
@@ -320,6 +325,12 @@ export default function DashboardPage() {
   const currentEndpointId = currentEndpoint?.id;
   const currentSlug = currentEndpoint?.slug;
   const currentSite = currentEndpoint?.site;
+  // What /dashboard opens by itself is read early on the next load.
+  const defaultSlug = endpoints ? defaultDashboardEndpoint(endpoints)?.slug : undefined;
+  const userId = session?.user.id;
+  useEffect(() => {
+    if (userId && endpoints) rememberEndpoint(userId, defaultSlug);
+  }, [userId, endpoints, defaultSlug]);
   // The header's site switcher keeps the open endpoint only on a site that lists it.
   useEffect(() => {
     setOpenEndpoint(currentSlug ? { slug: currentSlug, site: currentSite } : null);
@@ -776,6 +787,8 @@ export default function DashboardPage() {
     setRecentRequests(requests);
   }, []);
   const recentReadsRef = useRef<ReturnType<typeof createReadQueue> | null>(null);
+  // The endpoint whose first page was asked for before the page knew it.
+  const readEarlyRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (!accessToken || !currentSlug) {
@@ -788,18 +801,22 @@ export default function DashboardPage() {
       heldRecentRef.current?.slug === currentSlug ? heldRecentRef.current.requests : null;
     const reads = createReadQueue(async (signal, isCurrent, onProgress) => {
       try {
-        const requests = await readRecentRequests(
-          (have) =>
+        const requests = await readRecentRequests(async (have) => {
+          // The first page may be on its way already.
+          const early = have === null ? takeEarlyRequests(accessToken, currentSlug) : null;
+          if (early) readEarlyRef.current = currentSlug;
+          return (
+            (await early?.(signal, onProgress)) ??
             fetchDashboardRecentRequests(
               accessToken,
               currentSlug,
-              CLICKHOUSE_PAGE_SIZE,
+              RECENT_REQUESTS_LIMIT,
               have,
               signal,
               onProgress
-            ),
-          getHeld
-        );
+            )
+          );
+        }, getHeld);
         if (!isCurrent()) return;
         applyRecentRequests(currentSlug, requests);
         setRequestsLoadedFor(currentSlug);
@@ -1315,21 +1332,25 @@ export default function DashboardPage() {
       },
     });
 
-    // Signals sent while the connection was down are not sent again.
-    const onRejoin = () => {
+    // Signals sent while the connection was down are not sent again, nor
+    // are those from before the first join: a first page read early is that
+    // much older by then.
+    const onJoin = (again: boolean) => {
+      if (!again && readEarlyRef.current !== currentSlug) return;
+      readEarlyRef.current = null;
       recentReadsRef.current?.catchUp();
-      searchArrivals();
+      if (again) searchArrivals();
     };
     const unsubscribe = subscribeToEndpointRequestChanges(
       currentEndpointId,
       scheduler.schedule,
-      onRejoin
+      onJoin
     );
     return () => {
       scheduler.cancel();
       unsubscribe();
     };
-  }, [currentEndpointId, refreshRecentRequests, searchArrivals]);
+  }, [currentEndpointId, currentSlug, refreshRecentRequests, searchArrivals]);
 
   const allItems = useMemo((): AnyRequestSummary[] => {
     if (debouncedSearch) {

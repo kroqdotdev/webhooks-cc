@@ -32,6 +32,8 @@ export function createEndpointsLoader(deps: {
   /** Claims a guest endpoint made before signing up; never rejects. */
   claim: (accessToken: string) => Promise<void>;
   fetchList: (accessToken: string) => Promise<DashboardEndpointsResponse>;
+  /** Called as the list is asked for while this account has none on screen yet. */
+  onFirstList?: (accessToken: string, userId: string) => void;
   setState: (update: StateUpdate) => void;
   onError?: (error: unknown) => void;
 }) {
@@ -39,6 +41,7 @@ export function createEndpointsLoader(deps: {
   let seq = 0;
   // The newest load whose list is on screen, and whose account loads now.
   let applied = 0;
+  let listedUser: string | null = null;
   let currentUser: string | null = null;
   let latest: Promise<boolean> = Promise.resolve(false);
 
@@ -50,9 +53,11 @@ export function createEndpointsLoader(deps: {
     }
     await claim.done;
     try {
+      if (listedUser !== userId) deps.onFirstList?.(accessToken, userId);
       const data = await deps.fetchList(accessToken);
       if (mine > applied && userId === currentUser) {
         applied = mine;
+        listedUser = userId;
         deps.setState(() => ({ userId, data, failed: false }));
       }
       return true;

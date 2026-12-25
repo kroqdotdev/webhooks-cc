@@ -8,6 +8,7 @@ import {
   subscribeDashboardEndpointsChanged,
   type DashboardEndpointsResponse,
 } from "@/lib/dashboard-api";
+import { startEarlyRequests } from "@/lib/dashboard-early-requests";
 import {
   createEndpointsLoader,
   type DashboardEndpointsState,
@@ -61,6 +62,7 @@ export function DashboardEndpointsProvider({ children }: { children: React.React
     createEndpointsLoader({
       claim: claimStoredGuestEndpoint,
       fetchList: fetchDashboardEndpoints,
+      onFirstList: startEarlyRequests,
       setState,
       onError: (error) => console.error("Failed to load dashboard endpoints:", error),
     })
