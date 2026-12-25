@@ -360,6 +360,7 @@ def share(
     Give ``path`` instead of ``port`` to share a folder or an HTML file, with no server
     to run (whk 1.23 or later), relative to the working directory. Anyone with the link
     can open every web file in the folder; hidden files and anything outside it never.
+    A folder named like a port is ``"./3000"``; ``"3000"`` is the port.
 
     The share runs until :meth:`LiveShare.stop`, the plan's session limit, a stop
     from elsewhere (``whk shares stop``, the API, an agent), or the end of this

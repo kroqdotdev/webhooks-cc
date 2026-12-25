@@ -170,7 +170,7 @@ There is no text index behind search, so the server reads a long history in page
 
 ## Share a local port
 
-`Share` puts a port on this computer at a public link on sharehooks.cc by running the [whk CLI](https://webhooks.cc/docs/share) (`whk share`), and returns once the link works. `client.Shares.Start` does the same as the client's account:
+`Share` puts a port (or, with `Path`, a folder or HTML file; whk 1.23 or later) on this computer at a public link on sharehooks.cc by running the [whk CLI](https://webhooks.cc/docs/share) (`whk share`), and returns once the link works. `client.Shares.Start` does the same as the client's account:
 
 ```go
 live, err := client.Shares.Start(ctx, webhookscc.ShareOptions{Port: 3000})

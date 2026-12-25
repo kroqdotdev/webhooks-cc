@@ -104,7 +104,7 @@ async fn run_inner(client: &ApiClient, mut options: ShareOptions) -> Result<()> 
         ),
         Destination::Files(_) => (
             options.target.clone(),
-            Some("Anyone with the link can open every web file here, listed or not. Hidden files such as .env, and anything outside the folder, are never served. Reload the page to see an edit.".into()),
+            Some("Anyone with the link can open what you shared: a file, or every web file in a folder, listed or not. Hidden files such as .env, and anything outside, are never served. Reload the page to see an edit.".into()),
         ),
     };
     if let Some(text) = notice {

@@ -60,7 +60,8 @@ export interface ShareOptions {
    * A folder or an HTML file to share instead of a port, with no server to run
    * (whk 1.23 or later), relative to this process's working directory. Anyone
    * with the link can open every web file in the folder; hidden files and
-   * anything outside it never.
+   * anything outside it never. A folder named like a port is `./3000`; `3000`
+   * is the port.
    */
   path?: string;
   /** A name you reserved (Pro and Business): `<name>.sharehooks.cc`. Free shares get a random name. */
