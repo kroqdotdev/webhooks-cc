@@ -57,8 +57,8 @@ const SSL = { method: "http", type: "dv", settings: { min_tls_version: "1.2" } }
 export async function addHostname(domain: string): Promise<{ active: boolean }> {
   let host = await find(domain);
   if (!host) host = await cloudflare<Hostname>("", "POST", { hostname: domain, ssl: SSL });
-  // Cloudflare gave up on it while its record was away: this has it look again.
-  else if (host.status === "moved")
+  // Cloudflare gave up on it, its record away or its certificate refused: this has it look again.
+  else if (["moved", "deleted"].includes(host.status) || host.ssl?.status.endsWith("_timed_out"))
     host = await cloudflare<Hostname>(`/${host.id}`, "PATCH", { ssl: SSL });
   return { active: host.status === "active" && host.ssl?.status === "active" };
 }

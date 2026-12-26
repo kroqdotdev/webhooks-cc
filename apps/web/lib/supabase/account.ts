@@ -140,11 +140,12 @@ export async function deleteAccountForUser(userId: string): Promise<void> {
     }
   }
 
+  await removeDomainsOf({ userId });
+
   // 3. Teams this account created go with it, and their preview names with
   // them: previews under those names stop first. (Names this account kept in
   // other teams pass to those teams' owners, by a trigger on users.)
   await stopSharesUnderTeamNames((createdRows ?? []).map((t) => t.id));
-  await removeDomainsOf({ userId });
 
   // Data, then the auth user (cascades to users, endpoints, api_keys, teams).
   const { error: requestsError } = await admin.from("requests").delete().eq("user_id", userId);

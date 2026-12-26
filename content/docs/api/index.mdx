@@ -1345,7 +1345,7 @@ curl -X POST https://webhooks.cc/api/tunnel-names \
   -d '{"name": "acme-demo"}'
 ```
 
-Returns `201` with `{ "name": { ... } }` in the shape above (`200` when you already held it). Add `"team": "TEAM_ID"` to keep the name inside one of your teams, so every member may share under it. Names are 3 to 40 characters of lowercase letters, digits and single hyphens; they may not end in `-free`, look like a random preview name, or be on the blocklist. Free plans get `403` (reserved names come with Pro and Business), a full plan or team `403` with how to release one, and a name someone else holds `409`.
+Returns `201` with `{ "name": { ... } }` in the shape above (`200` when you already held it). Add `"team": "TEAM_ID"` to keep the name inside one of your teams, so every member may share under it. Names are 3 to 40 characters of lowercase letters, digits and single hyphens; they may not end in `-free`, look like a random preview name, or be on the blocklist. Free plans get `403` (reserved names come with Pro and Business), a full plan or team `403` with how to release one, and a name someone else holds `409`, as does moving your own name into a team while it has a domain (take the domain off first with `DELETE /api/tunnel-names/:name/domain`).
 
 ### Release a name
 
