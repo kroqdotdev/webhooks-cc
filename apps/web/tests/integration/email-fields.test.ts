@@ -1,7 +1,6 @@
 import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/supabase/database";
 import { createEndpointForUser } from "@/lib/supabase/endpoints";
 import { createDestination } from "@/lib/supabase/destinations";
@@ -10,6 +9,7 @@ import { PATCH as patchEndpoint } from "@/app/api/endpoints/[slug]/route";
 import { POST as previewFields } from "@/app/api/endpoints/[slug]/email-fields/preview/route";
 import { GET as getRequest } from "@/app/api/requests/[id]/route";
 import { POST as renderEmail } from "@/app/api/requests/[id]/render/route";
+import { adminClient, anonClient } from "./helpers/clients";
 
 /**
  * Named email fields and the inbound provider shapes (migration 00064),
@@ -17,18 +17,9 @@ import { POST as renderEmail } from "@/app/api/requests/[id]/render/route";
  * the forwarding project (vitest.config.ts): its worker shares the queue.
  */
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SUPABASE_URL = process.env.SUPABASE_URL;
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-const ANON_KEY = process.env.SUPABASE_ANON_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "";
-
-const admin = createClient<Database>(SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient<Database>();
 // capture_webhook() is the receiver's, not in the web app's types.
-const receiver = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const receiver = adminClient();
 
 interface TestUser {
   id: string;
@@ -43,9 +34,7 @@ async function signedInUser(label: string): Promise<TestUser> {
     email_confirm: true,
   });
   if (error) throw error;
-  const anon = createClient<Database>(SUPABASE_URL, ANON_KEY, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  });
+  const anon = anonClient<Database>();
   const signIn = await anon.auth.signInWithPassword({ email, password: "TestPassword123!" });
   if (signIn.error) throw signIn.error;
   return { id: data.user!.id, accessToken: signIn.data.session!.access_token };

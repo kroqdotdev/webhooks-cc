@@ -14,11 +14,9 @@
  */
 import { solveChallenge } from "@webhooks-cc/sdk";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import * as jose from "jose";
 import { randomUUID } from "node:crypto";
 import {
-  adminClient,
   APP,
   bearer,
   cleanupRegistrations,
@@ -33,6 +31,7 @@ import {
   sha256Hex,
   type AgentRoutes,
 } from "./agent-helpers";
+import { adminClient, anonClient } from "./helpers/clients";
 
 configureAgentEnv();
 
@@ -193,13 +192,7 @@ describe("agent identity (auth.md v0.6)", () => {
     });
     if (error) throw error;
     createdUserIds.add(user.user!.id);
-    const anon = createClient(
-      process.env.SUPABASE_URL!,
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-      {
-        auth: { autoRefreshToken: false, persistSession: false },
-      }
-    );
+    const anon = anonClient();
     const { data: signIn, error: signInError } = await anon.auth.signInWithPassword({
       email: USER_EMAIL,
       password: PASSWORD,

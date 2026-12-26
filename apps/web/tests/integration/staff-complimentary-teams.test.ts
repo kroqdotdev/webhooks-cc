@@ -5,7 +5,6 @@
  * refused cleanly by every path that would ask Polar.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/supabase/database";
 
 // Nothing here may reach Polar: a call fails the test.
@@ -32,14 +31,9 @@ import {
   updateTeamSeats,
 } from "@/lib/supabase/team-billing";
 import { createOneTimeBlocksCheckout, getCapacityState } from "@/lib/supabase/capacity-billing";
+import { adminClient } from "./helpers/clients";
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
-if (!SERVICE_ROLE_KEY) throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required");
-
-const admin = createClient<Database>(process.env.SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient<Database>();
 
 const ts = Date.now();
 const userIds: string[] = [];

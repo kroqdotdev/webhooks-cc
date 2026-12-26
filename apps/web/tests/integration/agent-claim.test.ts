@@ -11,10 +11,8 @@
  * wait between polls.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import * as jose from "jose";
 import {
-  adminClient,
   APP,
   bearer,
   cleanupRegistrations,
@@ -27,6 +25,7 @@ import {
   sandboxAgent,
   type AgentRoutes,
 } from "./agent-helpers";
+import { adminClient, anonClient } from "./helpers/clients";
 
 configureAgentEnv();
 
@@ -59,9 +58,7 @@ async function human(label: string): Promise<Human> {
     email_confirm: true,
   });
   if (error) throw error;
-  const anon = createClient(process.env.SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  });
+  const anon = anonClient();
   const { data: signIn, error: signInError } = await anon.auth.signInWithPassword({
     email,
     password: PASSWORD,

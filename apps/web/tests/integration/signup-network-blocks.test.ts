@@ -5,13 +5,13 @@ import * as jose from "jose";
 import { createClient } from "@supabase/supabase-js";
 import { mapAuthError, signupHookMessage } from "@/lib/auth-errors";
 import {
-  adminClient,
   APP,
   configureAgentEnv,
   jsonPost,
   loadAgentRoutes,
   type AgentRoutes,
 } from "./agent-helpers";
+import { adminClient } from "./helpers/clients";
 
 /*
  * Network blocks on sign-ups (migration 00120). GoTrue's before-user-created

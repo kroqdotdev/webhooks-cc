@@ -1,5 +1,4 @@
 import { afterAll, describe, expect, it } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import {
   addDomain,
   listDomains,
@@ -12,6 +11,7 @@ import {
 } from "@/lib/supabase/inbound-domains";
 import { checkLoginHint } from "@/lib/agent/claims";
 import { signedMailPost } from "./helpers/mail";
+import { adminClient } from "./helpers/clients";
 
 /**
  * Custom inbound domains (migration 00072) against the local database: who
@@ -20,13 +20,7 @@ import { signedMailPost } from "./helpers/mail";
  * the plan's allowance, lapsing and coming back.
  */
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
-if (!SERVICE_ROLE_KEY) throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required");
-
-const admin = createClient(process.env.SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient();
 
 const ts = Date.now();
 let counter = 0;

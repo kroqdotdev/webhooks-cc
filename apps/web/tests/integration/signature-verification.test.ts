@@ -1,5 +1,4 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import { buildTemplateSendOptions } from "@webhooks-cc/sdk";
 import type { Database } from "@/lib/supabase/database";
 import {
@@ -8,20 +7,11 @@ import {
   updateEndpointBySlugForUser,
 } from "@/lib/supabase/endpoints";
 import { getRequestByIdForUser, listRequestsForEndpointByUser } from "@/lib/supabase/requests";
+import { adminClient } from "./helpers/clients";
 
 const RECEIVER_URL = process.env.WHK_RECEIVER_URL ?? "http://localhost:3001";
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SUPABASE_URL = process.env.SUPABASE_URL;
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-
-if (!SERVICE_ROLE_KEY) {
-  throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required for integration tests");
-}
-
-const admin = createClient<Database>(SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient<Database>();
 
 const TEST_EMAIL = `test-sigverify-${Date.now()}@webhooks-test.local`;
 const TEST_PASSWORD = "TestPassword123!";

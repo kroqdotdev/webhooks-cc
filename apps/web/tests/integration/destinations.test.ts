@@ -2,7 +2,6 @@ import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { verifyStandardWebhookSignature } from "@webhooks-cc/sdk";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import { createEndpointForUser, updateEndpointBySlugForUser } from "@/lib/supabase/endpoints";
 import {
   createDestination,
@@ -14,6 +13,7 @@ import {
 import { queueDestinationRedelivery } from "@/lib/supabase/forwarding";
 import { saveGoogleConnection } from "@/lib/supabase/google-connections";
 import { runForwardingBatch } from "@/lib/forwarding/worker";
+import { adminClient, anonClient } from "./helpers/clients";
 
 /**
  * Destinations (migration 00063) against the local database and a local
@@ -23,13 +23,7 @@ import { runForwardingBatch } from "@/lib/forwarding/worker";
  * worker; the assertions hold whichever process sends.
  */
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
-if (!SERVICE_ROLE_KEY) throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required");
-
-const admin = createClient(process.env.SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient();
 
 let userId: string;
 const endpointIds: string[] = [];
@@ -425,11 +419,7 @@ describe("destinations through the API: formats and their configs", () => {
       );
     }
     const { data } = await admin.auth.admin.getUserById(userId);
-    const anon = createClient(
-      process.env.NEXT_PUBLIC_SUPABASE_URL ?? process.env.SUPABASE_URL!,
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? process.env.SUPABASE_ANON_KEY!,
-      { auth: { autoRefreshToken: false, persistSession: false } }
-    );
+    const anon = anonClient();
     const { data: session, error } = await anon.auth.signInWithPassword({
       email: data.user!.email!,
       password: "TestPassword123!",

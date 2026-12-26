@@ -11,9 +11,7 @@
  *   cd apps/web && npx vitest run --config vitest.config.ts tests/integration/agent-sandbox.test.ts
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import {
-  adminClient,
   bearer,
   cleanupRegistrations,
   configureAgentEnv,
@@ -23,6 +21,7 @@ import {
   type AgentRoutes,
   loadAgentRoutes,
 } from "./agent-helpers";
+import { adminClient, anonClient } from "./helpers/clients";
 
 configureAgentEnv();
 
@@ -92,13 +91,7 @@ describe("agent sandbox", () => {
     });
     if (error) throw error;
     userId = user.user!.id;
-    const anon = createClient(
-      process.env.SUPABASE_URL!,
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-      {
-        auth: { autoRefreshToken: false, persistSession: false },
-      }
-    );
+    const anon = anonClient();
     const { data: signIn, error: signInError } = await anon.auth.signInWithPassword({
       email: USER_EMAIL,
       password: PASSWORD,

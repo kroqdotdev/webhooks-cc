@@ -1,10 +1,10 @@
 import { createHash, randomBytes } from "node:crypto";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import { createEndpointForUser } from "@/lib/supabase/endpoints";
 import { GET as listRoute, POST as createRoute } from "@/app/api/endpoints/route";
 import { PATCH as updateRoute } from "@/app/api/endpoints/[slug]/route";
 import { POST as guestRoute } from "@/app/api/go/endpoint/route";
+import { adminClient, anonClient } from "./helpers/clients";
 
 /**
  * Where an endpoint is listed (migration 00078, lib/site.ts): the API keeps
@@ -13,15 +13,7 @@ import { POST as guestRoute } from "@/app/api/go/endpoint/route";
  * GoTrue behaviour the header's site switch relies on (lib/site-switch.ts).
  */
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
-if (!SERVICE_ROLE_KEY) throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required");
-const ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? process.env.SUPABASE_ANON_KEY;
-if (!ANON_KEY) throw new Error("NEXT_PUBLIC_SUPABASE_ANON_KEY env var required");
-
-const admin = createClient(process.env.SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient();
 const userIds: string[] = [];
 const teamIds: string[] = [];
 const guestSlugs: string[] = [];
@@ -173,11 +165,6 @@ describe("endpoint site", () => {
 });
 
 describe("site switch sign-in tokens", () => {
-  const client = () =>
-    createClient(process.env.SUPABASE_URL!, ANON_KEY, {
-      auth: { autoRefreshToken: false, persistSession: false },
-    });
-
   it("signs the same account in once, and only with the newest token", async () => {
     const { userId, email } = await account();
     const older = await admin.auth.admin.generateLink({ type: "magiclink", email });
@@ -185,15 +172,18 @@ describe("site switch sign-in tokens", () => {
     const olderHash = older.data.properties!.hashed_token;
     const newerHash = newer.data.properties!.hashed_token;
 
-    const stale = await client().auth.verifyOtp({ type: "magiclink", token_hash: olderHash });
+    const stale = await anonClient().auth.verifyOtp({ type: "magiclink", token_hash: olderHash });
     expect(stale.error).not.toBeNull();
 
-    const signedIn = await client().auth.verifyOtp({ type: "magiclink", token_hash: newerHash });
+    const signedIn = await anonClient().auth.verifyOtp({
+      type: "magiclink",
+      token_hash: newerHash,
+    });
     expect(signedIn.error).toBeNull();
     expect(signedIn.data.user?.id).toBe(userId);
     expect(signedIn.data.session?.access_token).toBeTruthy();
 
-    const replay = await client().auth.verifyOtp({ type: "magiclink", token_hash: newerHash });
+    const replay = await anonClient().auth.verifyOtp({ type: "magiclink", token_hash: newerHash });
     expect(replay.error).not.toBeNull();
   });
 });

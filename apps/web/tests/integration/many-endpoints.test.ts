@@ -1,5 +1,4 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import { listEndpointsForUser } from "@/lib/supabase/endpoints";
 import {
   getSharedEndpointsForUser,
@@ -8,6 +7,7 @@ import {
 } from "@/lib/supabase/teams-endpoints";
 import { replayRequests } from "@/lib/replay";
 import type { Database } from "@/lib/supabase/database";
+import { adminClient } from "./helpers/clients";
 
 /*
  * Accounts and teams with more endpoints than one `.in()` filter carries: the
@@ -20,11 +20,7 @@ const COUNT = 1100;
 /** PostgREST's cap on one answer (max rows). */
 const MAX_ROWS = 1000;
 
-const admin = createClient<Database>(
-  process.env.SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!,
-  { auth: { autoRefreshToken: false, persistSession: false } }
-);
+const admin = adminClient<Database>();
 
 const ts = Date.now();
 let ownerId: string;

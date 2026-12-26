@@ -1,6 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
-import { createClient } from "@supabase/supabase-js";
 
 /**
  * Refunds for charges that bought nothing (migration 00086) against the local
@@ -42,16 +41,12 @@ import { POST as polarWebhookRoute } from "@/app/api/polar-webhook/route";
 import { applyCapacityWebhookEvent } from "@/lib/supabase/capacity-billing";
 import { claimLiveRechecks } from "@/lib/billing/refunds";
 import { polarWebhookRequest } from "./helpers/polar";
+import { adminClient } from "./helpers/clients";
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
-if (!SERVICE_ROLE_KEY) throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required");
 if (!process.env.SUPABASE_DB_URL) throw new Error("SUPABASE_DB_URL env var required");
 const DB_URL = process.env.SUPABASE_DB_URL;
 
-const admin = createClient(process.env.SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient();
 
 const ts = Date.now();
 let counter = 0;

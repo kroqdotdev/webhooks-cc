@@ -1,18 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import { createEndpointForUser } from "@/lib/supabase/endpoints";
+import { adminClient, anonClient } from "./helpers/clients";
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SUPABASE_URL = process.env.SUPABASE_URL;
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-
-if (!SERVICE_ROLE_KEY) {
-  throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required for integration tests");
-}
-
-const admin = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient();
 
 const ts = Date.now();
 const DAY_MS = 24 * 60 * 60_000;
@@ -336,12 +326,8 @@ describe("claim_quota_exhausted_users", () => {
 });
 
 describe("claim_quota_exhausted_users access", () => {
-  const anonKey = process.env.SUPABASE_ANON_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-
-  it.skipIf(!anonKey)("is not callable by anon clients", async () => {
-    const anon = createClient(SUPABASE_URL, anonKey!, {
-      auth: { autoRefreshToken: false, persistSession: false },
-    });
+  it("is not callable by anon clients", async () => {
+    const anon = anonClient();
     const { error } = await anon.rpc("claim_quota_exhausted_users", { p_limit: 1 });
     expect(error).not.toBeNull();
   });

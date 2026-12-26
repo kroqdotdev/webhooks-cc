@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import { createEndpointForUser, createGuestEndpoint } from "@/lib/supabase/endpoints";
 import { MAIL_URL, signedMailPost } from "./helpers/mail";
+import { adminClient } from "./helpers/clients";
 
 /**
  * The receiver's private mail API end to end: signed requests in, rows and
@@ -10,14 +10,9 @@ import { MAIL_URL, signedMailPost } from "./helpers/mail";
  * Override the address with MAIL_INGEST_URL.
  */
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
-if (!SERVICE_ROLE_KEY) throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required");
 if (!process.env.CAPTURE_SHARED_SECRET) throw new Error("CAPTURE_SHARED_SECRET env var required");
 
-const admin = createClient(process.env.SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient();
 
 const ts = Date.now();
 let counter = 0;

@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import { redeemRecoveryCode, replaceRecoveryCodes } from "@/lib/mfa-recovery";
 import { owesSecondFactor, trustSession } from "@/lib/mfa-session";
 import { enrollAuthenticator } from "../e2e/helpers/staff-session";
+import { adminClient, anonClient } from "./helpers/clients";
 
 /**
  * Migration 00087: staff on Business without a subscription, the ticket
@@ -10,13 +10,7 @@ import { enrollAuthenticator } from "../e2e/helpers/staff-session";
  * the ops rollup.
  */
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-if (!SERVICE_ROLE_KEY) throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required");
-
-const admin = createClient(process.env.SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient();
 
 const ts = Date.now();
 const userIds: string[] = [];
@@ -402,11 +396,7 @@ describe("second factor carried by a site switch", () => {
     await enrollAuthenticator({ id: userId, email, password });
 
     // A new password-only session, as a switch's magic link makes.
-    const other = createClient(
-      process.env.SUPABASE_URL!,
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-      { auth: { autoRefreshToken: false, persistSession: false } }
-    );
+    const other = anonClient();
     const { data: signedIn } = await other.auth.signInWithPassword({ email, password });
     const token = signedIn.session!.access_token;
     const { data: user } = await admin.auth.getUser(token);

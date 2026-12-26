@@ -1,7 +1,6 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import { createEndpointForUser, updateEndpointBySlugForUser } from "@/lib/supabase/endpoints";
 import { createDestination } from "@/lib/supabase/destinations";
 import { saveGoogleConnection, listGoogleConnections } from "@/lib/supabase/google-connections";
@@ -12,6 +11,7 @@ import { POST as spreadsheetsRoute } from "@/app/api/integrations/google/spreads
 import { createApproval, decideApproval, pollApproval } from "@/lib/approvals/store";
 import { actionSpec } from "@/lib/approvals/actions";
 import { generateApiKey, hashApiKey } from "@/lib/supabase/api-keys";
+import { adminClient, anonClient } from "./helpers/clients";
 
 /**
  * The Google Sheets destination (migration 00068) against a local fake of
@@ -20,13 +20,7 @@ import { generateApiKey, hashApiKey } from "@/lib/supabase/api-keys";
  * for a retry. Runs in the forwarding group (it drives the worker).
  */
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
-if (!SERVICE_ROLE_KEY) throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required");
-
-const admin = createClient(process.env.SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient();
 
 let userId: string;
 const endpointIds: string[] = [];
@@ -507,11 +501,7 @@ describe("connecting a Google account", () => {
       scopes: "drive.file",
     });
     const { data: user } = await admin.auth.admin.getUserById(userId);
-    const client = createClient(
-      process.env.NEXT_PUBLIC_SUPABASE_URL ?? process.env.SUPABASE_URL!,
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? process.env.SUPABASE_ANON_KEY!,
-      { auth: { autoRefreshToken: false, persistSession: false } }
-    );
+    const client = anonClient();
     const { data: session, error } = await client.auth.signInWithPassword({
       email: user.user!.email!,
       password: "TestPassword123!",

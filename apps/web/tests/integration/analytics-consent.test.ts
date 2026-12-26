@@ -1,9 +1,9 @@
 import { afterAll, describe, expect, it } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import {
   getAccountAnalyticsConsent,
   setAccountAnalyticsConsent,
 } from "@/lib/supabase/analytics-consent";
+import { adminClient } from "./helpers/clients";
 
 /**
  * The analytics choice on the account (migration 00082): every save moves
@@ -12,13 +12,7 @@ import {
  * anything but granted or denied.
  */
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
-if (!SERVICE_ROLE_KEY) throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required");
-
-const admin = createClient(process.env.SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient();
 const userIds: string[] = [];
 
 afterAll(async () => {

@@ -8,7 +8,6 @@
  * everything after that is real. Nothing here may reach Polar.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import { randomBytes } from "node:crypto";
 import type { Database } from "@/lib/supabase/database";
 
@@ -41,13 +40,9 @@ import { hashApiKey } from "@/lib/supabase/api-keys";
 import { createTeam, listTeamsForUser } from "@/lib/supabase/teams-crud";
 import { waitForMail } from "./helpers/mail";
 import { psqlSession } from "./helpers/psql";
+import { adminClient, anonClient } from "./helpers/clients";
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-if (!SERVICE_ROLE_KEY) throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required");
-const admin = createClient<Database>(process.env.SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient<Database>();
 
 type Handler = (r: Request, c: { params: Promise<Record<string, string>> }) => Promise<Response>;
 type Route = { POST?: Handler; GET?: Handler; DELETE?: Handler };
@@ -323,13 +318,7 @@ describe("access", () => {
 
   it("signs the account out everywhere, so an old token stops working", async () => {
     const owner = await createUser();
-    const client = createClient(
-      process.env.SUPABASE_URL!,
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-      {
-        auth: { autoRefreshToken: false, persistSession: false },
-      }
-    );
+    const client = anonClient();
     const { data: signedIn, error } = await client.auth.signInWithPassword({
       email: owner.email,
       password: PASSWORD,

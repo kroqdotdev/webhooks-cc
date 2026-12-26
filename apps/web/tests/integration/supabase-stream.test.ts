@@ -1,33 +1,13 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/supabase/database";
 import { createEndpointForUser } from "@/lib/supabase/endpoints";
 import { GET as streamRoute } from "@/app/api/stream/[slug]/route";
+import { adminClient, anonClient } from "./helpers/clients";
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SUPABASE_URL = process.env.SUPABASE_URL;
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-const ANON_KEY = process.env.SUPABASE_ANON_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "";
 const RECEIVER_URL = process.env.NEXT_PUBLIC_WEBHOOK_URL ?? "http://localhost:3001";
 const TEST_PASSWORD = "TestPassword123!";
 
-if (!SERVICE_ROLE_KEY) {
-  throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required for integration tests");
-}
-
-if (!ANON_KEY) {
-  throw new Error("SUPABASE_ANON_KEY env var required for integration tests");
-}
-
-const admin = createClient<Database>(SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
-
-function createAnonClient() {
-  return createClient<Database>(SUPABASE_URL, ANON_KEY, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  });
-}
+const admin = adminClient<Database>();
 
 function authRequest(path: string, accessToken: string, signal: AbortSignal): Request {
   return new Request(`https://webhooks.cc${path}`, {
@@ -119,8 +99,8 @@ describe("Supabase Stream Route Integration", () => {
 
   /** Opens the stream with a session of its own; close() ends both. */
   async function openStream(slug: string, query = "") {
-    const anonClient = createAnonClient();
-    const signIn = await anonClient.auth.signInWithPassword({
+    const anon = anonClient<Database>();
+    const signIn = await anon.auth.signInWithPassword({
       email: testUserEmail,
       password: TEST_PASSWORD,
     });
@@ -142,7 +122,7 @@ describe("Supabase Stream Route Integration", () => {
       body: response.body!,
       close: async () => {
         controller.abort();
-        await anonClient.auth.signOut();
+        await anon.auth.signOut();
       },
     };
   }

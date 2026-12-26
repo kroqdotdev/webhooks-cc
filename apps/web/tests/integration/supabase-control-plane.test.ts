@@ -1,7 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { aiOffered } from "@/lib/ai/model";
 import { tunnelConfig } from "@/lib/tunnels/config";
-import { createClient } from "@supabase/supabase-js";
 import { hashApiKey, validateApiKeyWithMetadata } from "@/lib/supabase/api-keys";
 import {
   createEndpointForUser,
@@ -11,18 +10,9 @@ import {
   updateEndpointBySlugForUser,
 } from "@/lib/supabase/endpoints";
 import { getUsageForUser } from "@/lib/supabase/usage";
+import { adminClient } from "./helpers/clients";
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SUPABASE_URL = process.env.SUPABASE_URL;
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-
-if (!SERVICE_ROLE_KEY) {
-  throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required for integration tests");
-}
-
-const admin = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient();
 
 const TEST_EMAIL = `test-control-plane-${Date.now()}@webhooks-test.local`;
 const TEST_PASSWORD = "TestPassword123!";

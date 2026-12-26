@@ -1,5 +1,4 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 
 // Polar is faked: a subscription the routes read and change, so nothing
 // reaches Polar (sandbox included) and nothing is charged.
@@ -79,11 +78,9 @@ import {
 } from "@/lib/approvals/store";
 import type { BillingQuote } from "@/lib/billing/change";
 import { generateApiKey, hashApiKey } from "@/lib/supabase/api-keys";
+import { adminClient } from "./helpers/clients";
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const admin = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY!, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient();
 
 const ts = Date.now();
 const SUB = `sub_bca_${ts}`;

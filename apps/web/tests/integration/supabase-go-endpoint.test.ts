@@ -1,35 +1,15 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/supabase/database";
 import { POST as createEndpointRoute } from "@/app/api/endpoints/route";
 import { POST as createGuestEndpointRoute } from "@/app/api/go/endpoint/route";
 import { GET as getGuestEndpointRoute } from "@/app/api/go/endpoint/[slug]/route";
 import { GET as getGuestRequestsRoute } from "@/app/api/go/endpoint/[slug]/requests/route";
 import { createEndpointForUser } from "@/lib/supabase/endpoints";
+import { adminClient, anonClient } from "./helpers/clients";
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SUPABASE_URL = process.env.SUPABASE_URL;
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-const ANON_KEY = process.env.SUPABASE_ANON_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "";
 const TEST_PASSWORD = "TestPassword123!";
 
-if (!SERVICE_ROLE_KEY) {
-  throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required for integration tests");
-}
-
-if (!ANON_KEY) {
-  throw new Error("SUPABASE_ANON_KEY env var required for integration tests");
-}
-
-const admin = createClient<Database>(SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
-
-function createAnonClient() {
-  return createClient<Database>(SUPABASE_URL, ANON_KEY, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  });
-}
+const admin = adminClient<Database>();
 
 const BROWSER_UA =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
@@ -77,8 +57,8 @@ describe("Supabase Guest Endpoint Integration", () => {
     expect(error).toBeNull();
     testUserId = data.user!.id;
 
-    const anonClient = createAnonClient();
-    const signIn = await anonClient.auth.signInWithPassword({
+    const anon = anonClient<Database>();
+    const signIn = await anon.auth.signInWithPassword({
       email: testEmail,
       password: TEST_PASSWORD,
     });
@@ -133,8 +113,8 @@ describe("Supabase Guest Endpoint Integration", () => {
     });
 
     // Anonymous direct reads should be blocked by RLS
-    const anonClient = createAnonClient();
-    const { data: anonEndpoint } = await anonClient
+    const anon = anonClient<Database>();
+    const { data: anonEndpoint } = await anon
       .from("endpoints")
       .select("id")
       .eq("id", endpoint.id)
@@ -159,7 +139,7 @@ describe("Supabase Guest Endpoint Integration", () => {
     expect(requestInsertError).toBeNull();
 
     // Anonymous direct request reads should also be blocked
-    const { data: anonRequests } = await anonClient
+    const { data: anonRequests } = await anon
       .from("requests")
       .select("endpoint_id")
       .eq("endpoint_id", endpoint.id);

@@ -1,14 +1,11 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { createClient } from "@supabase/supabase-js";
+import { adminClient } from "./helpers/clients";
 
 // take_agent_budget() and the functions around it (migration 00107),
 // straight against the database: the take is one conditional statement
 // serialised on the account row, so these run takes at the same time.
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const admin = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY!, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient();
 
 /**
  * A web server running beside the tests sends spend emails too, and once in a

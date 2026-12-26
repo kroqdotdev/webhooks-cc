@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { createClient } from "@supabase/supabase-js";
+import { adminClient } from "./helpers/clients";
 
 /**
  * API read counts (migration 00089): the web app's flush adds counts per
@@ -8,13 +8,7 @@ import { createClient } from "@supabase/supabase-js";
  * whose only activity was reading, with its reads per client.
  */
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
-if (!SERVICE_ROLE_KEY) throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required");
-
-const admin = createClient(process.env.SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient();
 
 // A day no other suite writes to, no account was created on, and the nightly
 // cleanup (rows older than 35 days) never reaches.

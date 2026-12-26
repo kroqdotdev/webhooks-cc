@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import type { EmailMessage } from "@/lib/email/mailer";
 import { enrollAuthenticator } from "../e2e/helpers/staff-session";
+import { adminClient } from "./helpers/clients";
 
 /**
  * Migration 00116: what two staff actions (or a staff action and the
@@ -18,15 +18,8 @@ vi.mock("@/lib/email/mailer", () => ({
   }),
 }));
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SUPABASE_URL = process.env.SUPABASE_URL;
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-if (!SERVICE_ROLE_KEY) throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required");
-
 /** The test's own client: never hooked. */
-const admin = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient();
 
 const ts = Date.now();
 const PASSWORD = "TestPassword123!";

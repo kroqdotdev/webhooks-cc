@@ -1,5 +1,4 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 
 /**
  * A checkout started on mailhooks.cc returns there (sessions are per host,
@@ -28,11 +27,9 @@ vi.mock("@/lib/polar", async (importOriginal) => {
 });
 
 import { POST as checkoutRoute } from "@/app/api/billing/checkout/route";
+import { adminClient, anonClient } from "./helpers/clients";
 
-const admin = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
-const anonKey = process.env.SUPABASE_ANON_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "";
+const admin = adminClient();
 const PASSWORD = "TestPassword123!";
 const userIds: string[] = [];
 const checkoutCreate = vi.fn();
@@ -77,9 +74,7 @@ async function signedIn(fields: Record<string, unknown>): Promise<string> {
   // Unchecked, a failed update would run the Pro case as Free and still pass.
   const { error: updateError } = await admin.from("users").update(fields).eq("id", data.user!.id);
   if (updateError) throw updateError;
-  const client = createClient(process.env.SUPABASE_URL!, anonKey, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  });
+  const client = anonClient();
   const { data: session, error: signInError } = await client.auth.signInWithPassword({
     email,
     password: PASSWORD,

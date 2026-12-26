@@ -1,5 +1,4 @@
 import { afterAll, describe, expect, it } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import { createEndpointForUser } from "@/lib/supabase/endpoints";
 import {
   getNewestRetainedRequestId,
@@ -17,6 +16,7 @@ import { getObjectBytes, isObjectStorageConfigured, listKeys } from "@/lib/stora
 import { deleteQueuedObjects } from "@/lib/storage/deleter";
 import { DELIVER_PATH } from "@/lib/test-email";
 import { signedMailPost } from "./helpers/mail";
+import { adminClient, anonClient } from "./helpers/clients";
 
 /**
  * Migration 00067: the entitlement map, retention per account and endpoint,
@@ -25,14 +25,9 @@ import { signedMailPost } from "./helpers/mail";
  * whole database, as their jobs do; each test only asserts on its own rows.
  */
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
-if (!SERVICE_ROLE_KEY) throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required");
 const SECRET = process.env.CAPTURE_SHARED_SECRET;
 
-const admin = createClient(process.env.SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient();
 
 const ts = Date.now();
 let counter = 0;
@@ -140,10 +135,7 @@ describe("plan_entitlements", () => {
   });
 
   it("is not readable by client roles", async () => {
-    const anon = createClient(
-      process.env.SUPABASE_URL!,
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-    );
+    const anon = anonClient();
     const { data } = await anon.from("plan_entitlements").select("*");
     expect(data ?? []).toEqual([]);
   });

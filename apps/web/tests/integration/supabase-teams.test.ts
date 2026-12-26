@@ -1,5 +1,4 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import { createEndpointForUser } from "@/lib/supabase/endpoints";
 import { createTeam, listTeamsForUser, updateTeam, deleteTeam } from "@/lib/supabase/teams-crud";
 import { listTeamMembers, removeTeamMember, leaveTeam } from "@/lib/supabase/teams-members";
@@ -29,18 +28,9 @@ import {
 } from "@/lib/supabase/requests";
 import { __resetEmailTestStore, getLastMessageForEmail } from "@/lib/email/dev-transport";
 import type { Database } from "@/lib/supabase/database";
+import { adminClient, anonClient } from "./helpers/clients";
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SUPABASE_URL = process.env.SUPABASE_URL;
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-
-if (!SERVICE_ROLE_KEY) {
-  throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required for integration tests");
-}
-
-const admin = createClient<Database>(SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient<Database>();
 
 const SEAT_REQUEST_LIMIT = 100_000;
 
@@ -1876,15 +1866,8 @@ describe("Teams Integration", () => {
     // assertions below are what prove the policies are actually active.
     const TEAM_TABLES = ["teams", "team_members", "team_invites", "team_endpoints"] as const;
 
-    const anonKey = process.env.SUPABASE_ANON_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-    function anonClient() {
-      return createClient(SUPABASE_URL, anonKey!, {
-        auth: { autoRefreshToken: false, persistSession: false },
-      });
-    }
-
     for (const table of TEAM_TABLES) {
-      it.skipIf(!anonKey)(`anon client cannot read ${table} table`, async () => {
+      it(`anon client cannot read ${table} table`, async () => {
         const anon = anonClient();
 
         const { data, error } = await anon.from(table).select("id").limit(1);
@@ -1892,7 +1875,7 @@ describe("Teams Integration", () => {
         expect(data).toEqual([]);
       });
 
-      it.skipIf(!anonKey)(`anon client cannot insert into ${table} table (42501)`, async () => {
+      it(`anon client cannot insert into ${table} table (42501)`, async () => {
         const anon = anonClient();
 
         const { data, error } = await anon.from(table).insert({}).select("id");

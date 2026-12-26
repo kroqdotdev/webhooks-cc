@@ -1,5 +1,4 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import { extractFromEmail } from "@webhooks-cc/sdk/email";
 import {
   createEndpointForUser,
@@ -15,6 +14,7 @@ import { searchRequestsForUser } from "@/lib/supabase/search";
 import { getUsageForUser } from "@/lib/supabase/usage";
 import { buildTestEmail, DELIVER_PATH, testDeliveryBody } from "@/lib/test-email";
 import { signedMailPost } from "./helpers/mail";
+import { adminClient } from "./helpers/clients";
 
 /**
  * What the dashboard reads about captured emails, end to end: a test email
@@ -24,14 +24,9 @@ import { signedMailPost } from "./helpers/mail";
  * (`make dev-receiver`); override the address with MAIL_INGEST_URL.
  */
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
-if (!SERVICE_ROLE_KEY) throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required");
 if (!process.env.CAPTURE_SHARED_SECRET) throw new Error("CAPTURE_SHARED_SECRET env var required");
 
-const admin = createClient(process.env.SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient();
 
 let userId: string;
 let endpointId: string;

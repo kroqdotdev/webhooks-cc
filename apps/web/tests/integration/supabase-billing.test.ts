@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/supabase/database";
 
 const polarMocks = vi.hoisted(() => ({
@@ -35,11 +34,8 @@ import { POST as checkoutBillingRoute } from "@/app/api/billing/checkout/route";
 import { POST as resubscribeBillingRoute } from "@/app/api/billing/resubscribe/route";
 import { POST as polarWebhookRoute } from "@/app/api/polar-webhook/route";
 import { polarWebhookRequest } from "./helpers/polar";
+import { adminClient, anonClient } from "./helpers/clients";
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SUPABASE_URL = process.env.SUPABASE_URL;
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-const ANON_KEY = process.env.SUPABASE_ANON_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "";
 const TEST_PASSWORD = "TestPassword123!";
 // An account holds its Polar customer alone, so a fixed id would fail every
 // later run once one account is left behind.
@@ -47,25 +43,7 @@ const RUN = Math.random().toString(36).slice(2, 10);
 const CUSTOMER_ID = `polar_cust_${RUN}`;
 const SUBSCRIPTION_ID = `polar_sub_${RUN}`;
 
-if (!SERVICE_ROLE_KEY) {
-  throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required for integration tests");
-}
-
-if (!ANON_KEY) {
-  throw new Error(
-    "SUPABASE_ANON_KEY or NEXT_PUBLIC_SUPABASE_ANON_KEY env var required for integration tests"
-  );
-}
-
-const admin = createClient<Database>(SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
-
-function createAnonClient() {
-  return createClient<Database>(SUPABASE_URL, ANON_KEY, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  });
-}
+const admin = adminClient<Database>();
 
 function authRequest(path: string, accessToken: string, init?: RequestInit): Request {
   const headers = new Headers(init?.headers);
@@ -119,8 +97,8 @@ describe("Supabase Billing Integration", () => {
     expect(error).toBeNull();
     testUserId = data.user!.id;
 
-    const anonClient = createAnonClient();
-    const signIn = await anonClient.auth.signInWithPassword({
+    const anon = anonClient<Database>();
+    const signIn = await anon.auth.signInWithPassword({
       email,
       password: TEST_PASSWORD,
     });

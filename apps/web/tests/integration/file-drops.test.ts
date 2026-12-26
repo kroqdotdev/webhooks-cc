@@ -1,12 +1,12 @@
 import { AwsClient } from "aws4fetch";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import { createEndpointForUser } from "@/lib/supabase/endpoints";
 import { createDestination } from "@/lib/supabase/destinations";
 import { runForwardingBatch } from "@/lib/forwarding/worker";
 import { fileDropProblem, parseDestinationInput } from "@/lib/forwarding/destination-input";
 import { dropFileName } from "@/lib/drops/files";
 import { DROP_PASSWORD, reachable, sftp } from "./helpers/drop-servers";
+import { adminClient } from "./helpers/clients";
 
 /**
  * File drop destinations (migration 00074) end to end: captures queue
@@ -16,10 +16,7 @@ import { DROP_PASSWORD, reachable, sftp } from "./helpers/drop-servers";
  * without file drops. Skipped when the test servers are not running.
  */
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const admin = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY!, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient();
 
 const ts = Date.now();
 const userIds: string[] = [];

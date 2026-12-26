@@ -1,5 +1,4 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import { randomBytes } from "node:crypto";
 import { hashApiKey, validateApiKeyWithMetadata } from "@/lib/supabase/api-keys";
 import { setAccountSuspended } from "@/lib/abuse/actions";
@@ -13,6 +12,7 @@ import {
 import { startReportReview, startViewSession, viewRequest, viewRequests } from "@/lib/ops/view";
 import { createRequestShare, getSharedRequest } from "@/lib/supabase/request-shares";
 import { getEndpointBySlugForUser, listEndpointsForUser } from "@/lib/supabase/endpoints";
+import { adminClient } from "./helpers/clients";
 
 /**
  * Migration 00114: turned-off endpoints refuse captures and settle what they
@@ -22,15 +22,9 @@ import { getEndpointBySlugForUser, listEndpointsForUser } from "@/lib/supabase/e
  * year at the decision. Needs the receiver running (make dev-receiver).
  */
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-if (!SERVICE_ROLE_KEY) throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required");
-
 const RECEIVER_URL = process.env.NEXT_PUBLIC_WEBHOOK_URL ?? "http://localhost:3001";
 
-const admin = createClient(process.env.SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient();
 
 const ts = Date.now();
 const userIds: string[] = [];

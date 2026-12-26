@@ -1,5 +1,4 @@
 import { afterAll, describe, expect, it } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import { generateApiKey, hashApiKey } from "@/lib/supabase/api-keys";
 import { createEndpointForUser } from "@/lib/supabase/endpoints";
 import { GET as listRoute } from "@/app/api/endpoints/route";
@@ -8,6 +7,7 @@ import {
   DELETE as unfavoriteRoute,
   PUT as favoriteRoute,
 } from "@/app/api/endpoints/[slug]/favorite/route";
+import { adminClient } from "./helpers/clients";
 
 /**
  * Favourite endpoints (migration 00079): each person's own, team members
@@ -15,13 +15,7 @@ import {
  * endpoint the caller cannot open, and gone with the endpoint.
  */
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
-if (!SERVICE_ROLE_KEY) throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required");
-
-const admin = createClient(process.env.SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient();
 const userIds: string[] = [];
 const teamIds: string[] = [];
 

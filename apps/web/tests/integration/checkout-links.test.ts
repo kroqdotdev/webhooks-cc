@@ -1,5 +1,4 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import {
   bearer,
   cleanupRegistrations,
@@ -81,14 +80,10 @@ configureAgentEnv();
 
 import { generateApiKey, hashApiKey } from "@/lib/supabase/api-keys";
 import { polarWebhookRequest } from "./helpers/polar";
+import { adminClient, anonClient } from "./helpers/clients";
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const admin = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY!, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
-const anon = createClient(process.env.SUPABASE_URL, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient();
+const anon = anonClient();
 
 type Handler = (request: Request) => Promise<Response>;
 type IdHandler = (request: Request, ctx: { params: Promise<{ id: string }> }) => Promise<Response>;
