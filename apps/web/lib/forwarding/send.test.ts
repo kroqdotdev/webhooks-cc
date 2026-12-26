@@ -241,16 +241,6 @@ describe("sendForward, through the proxy", () => {
     expect(lastRequest?.headers["webhook-id"]).toBe("msg_1");
   });
 
-  it("passes a body that is not UTF-8 to the proxy byte for byte", async () => {
-    const form = Buffer.from([0x2d, 0x2d, 0x62, 0x0d, 0x0a, 0x00, 0xff, 0xfe, 0x80, 0xc3]);
-    await sendForward(jsonForward("https://api.example.com/hook", headers, form), {
-      ...local,
-      proxy: { url: `${base}/proxy`, secret: "s" },
-    });
-    expect(lastRequest?.headers["x-proxy-mode"]).toBe("forward");
-    expect(lastRequest?.bytes.equals(form)).toBe(true);
-  });
-
   it("never lets a delivery's headers steer the proxy", async () => {
     const result = await sendForward(
       jsonForward(

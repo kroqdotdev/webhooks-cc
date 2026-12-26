@@ -344,8 +344,6 @@ describe("connecting a Google account", () => {
       new Request(`http://localhost:3000/api/integrations/google/callback?code=abc&state=${state}`)
     );
     expect(new URL(elsewhere.headers.get("location")!).searchParams.get("google")).toBe("expired");
-    const before = calls.filter((call) => call.path === "/token").length;
-    expect(calls.filter((call) => call.path === "/token").length).toBe(before);
 
     const response = await callbackRoute(
       new Request(

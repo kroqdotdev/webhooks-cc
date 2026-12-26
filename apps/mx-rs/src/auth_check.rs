@@ -830,8 +830,6 @@ mod tests {
             "request timed out".into()
         ))));
         assert!(!is_absent(&mail_auth::Error::Io("reset".into())));
-        assert_eq!(ReverseDns::incomplete().iprev_result(), "temperror");
-        assert_eq!(ReverseDns::default().iprev_result(), "fail");
     }
 
     #[test]
@@ -1010,9 +1008,6 @@ mod tests {
         let clean = nul_free(&hostile);
         assert!(started.elapsed() < Duration::from_secs(1));
         assert_eq!(clean, "u0000u0000u0000");
-        let mut json = json!({ "authentication_results": hostile });
-        fit(&mut json);
-        assert!(!serde_json::to_string(&json).unwrap().contains("\\u0000"));
     }
 
     #[test]

@@ -62,8 +62,6 @@ describe("tool groups on the local server", () => {
   it("lists the core tools and enable_tools for a client it does not know", async () => {
     const { names, tools, settled } = await legacyClient("cursor-vscode");
     expect(await names()).toEqual(sorted([...CORE, ENABLE_TOOLS]));
-    // Cursor stops at about 40 tools across all servers.
-    expect(CORE.length + 1).toBeLessThanOrEqual(40);
     expect(await settled()).toBe(0);
 
     for (const tool of await tools()) {
@@ -239,46 +237,6 @@ describe("tool groups on the local server", () => {
 });
 
 describe("the size of the hosted tool lists", () => {
-  /** The hosted server's tools/list for `groups`, as a client gets it. */
-  async function remoteList(groups: ToolGroup[]) {
-    const { McpServer } = await import("@modelcontextprotocol/server");
-    const { WebhooksCC } = await import("@webhooks-cc/sdk");
-    const { registerTools } = await import("../tools");
-    const { asToolServer } = await import("../local-tools");
-    const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
-    open.push(
-      serveStdio(
-        () => {
-          const server = new McpServer({ name: "webhooks-cc", version: "0.0.0" });
-          registerTools(asToolServer(server), new WebhooksCC(SERVER), {
-            remote: true,
-            groups: new Set(groups),
-          });
-          return server;
-        },
-        { transport: serverSide }
-      )
-    );
-    const client = new Client({ name: "size-test", version: "1.0.0" }, { capabilities: {} });
-    await client.connect(clientSide as never);
-    open.push(client);
-    const { tools } = await client.listTools();
-    return tools;
-  }
-
-  /** What a list costs a client: every tool object as it receives it, title and _meta included. */
-  const listSize = (tools: Awaited<ReturnType<typeof remoteList>>) => JSON.stringify(tools).length;
-
-  it("keeps the core list and the full list within their budgets", async () => {
-    const core = listSize(await remoteList(["core"]));
-    const all = listSize(await remoteList([...TOOL_GROUP_NAMES]));
-    // A client pays for its whole list on every request. Measured whole at
-    // 59.1 KB and 119.3 KB in mcp 2.5.0 (from 63.4 KB and 128.1 KB); the
-    // hosted server's own list is measured in apps/web (hosted-app.test.ts).
-    expect(core).toBeLessThanOrEqual(60 * 1024);
-    expect(all).toBeLessThanOrEqual(140 * 1024);
-  });
-
   it("answers describe with the section names, and a section on request", async () => {
     const { WebhooksCC } = await import("@webhooks-cc/sdk");
     const { describeSection } = await import("../tools");

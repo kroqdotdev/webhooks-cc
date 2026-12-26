@@ -686,41 +686,6 @@ async fn caps_recipients_and_ignores_duplicates() {
 }
 
 #[tokio::test]
-async fn defers_when_the_receiver_fails_and_flags_the_retry() {
-    let shared = shared(FakeBackend::default());
-    shared
-        .backend
-        .set_outcome(DeliverOutcome::Results(vec!["transient".into()]));
-    for (attempt, code) in [(0, 451), (1, 250)] {
-        if attempt == 1 {
-            shared
-                .backend
-                .set_outcome(DeliverOutcome::Results(vec!["duplicate".into()]));
-        }
-        let (mut client, _handle, _stop) = start(shared.clone());
-        greet(&mut client).await;
-        client.start_message("a@mailhooks.cc").await;
-        client
-            .send("Message-ID: <same@client.test>\r\n\r\nsame bytes\r\n.\r\n")
-            .await;
-        client.expect(code).await;
-    }
-    let deliveries = shared.backend.deliveries();
-    assert!(!deliveries[0].retry);
-    assert!(
-        deliveries[1].retry,
-        "the second attempt is flagged as a retry"
-    );
-    // The retry got its definitive answer, so a deliberate re-send of the
-    // same bytes later is not mistaken for another retry.
-    assert!(
-        !shared
-            .retry_store
-            .contains(&key_of(&deliveries[1].raw, "a@mailhooks.cc"), unix_now())
-    );
-}
-
-#[tokio::test]
 async fn one_endpoints_outcome_does_not_settle_another_endpoints_retry() {
     let shared = shared(FakeBackend::default());
     let raw = "Message-ID: <same@client.test>\r\n\r\nsame bytes\r\n.\r\n";

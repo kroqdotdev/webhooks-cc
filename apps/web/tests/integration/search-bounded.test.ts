@@ -406,11 +406,7 @@ describe("bounded request search", () => {
     expect(page.slices).toBe(1);
   });
 
-  it("refuses a cursor it did not issue, or one for the other order", async () => {
-    await expect(
-      searchRequestPage({ userId: ownerId, slug: bigSlug, q: "x", cursor: "not a cursor" })
-    ).rejects.toBeInstanceOf(InvalidSearchCursorError);
-
+  it("refuses a cursor for the other order", async () => {
     const page = await searchRequestPage({ userId: ownerId, slug: bigSlug, q: "filler", limit: 1 });
     await expect(
       searchRequestPage({

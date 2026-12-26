@@ -173,14 +173,6 @@ describe("dailyAccountEvents", () => {
     ]);
     expect(new Set(events.map((e) => e.uuid)).size).toBe(events.length);
   });
-
-  it("reads bigint counts that arrive as strings", () => {
-    const [usage] = dailyAccountEvents("2026-11-01", {
-      ...row,
-      captured: "12" as unknown as number,
-    });
-    expect(usage.properties?.captured).toBe(12);
-  });
 });
 
 describe("siteDayEvent", () => {

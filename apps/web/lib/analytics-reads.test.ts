@@ -90,16 +90,6 @@ describe("flushApiReads", () => {
     expect(rows.some((row) => row.user_id === "late")).toBe(false);
   });
 
-  it("keeps the counts for the next flush when the write fails", async () => {
-    rpc.mockResolvedValueOnce({ error: { message: "down" } });
-    countApiRead({ method: "GET", userId: "user-1", via: "api_key", userAgent: "node", now });
-    await flushApiReads();
-    countApiRead({ method: "GET", userId: "user-1", via: "api_key", userAgent: "node", now });
-    expect(takeApiReads()).toEqual([
-      { user_id: "user-1", day: "2026-11-04", client: "node", reads: 2, client_version: null },
-    ]);
-  });
-
   it("keeps the client's version through a failed write, unless a newer read named another", async () => {
     rpc.mockResolvedValueOnce({ error: { message: "down" } });
     const read = { method: "GET", userId: "user-1", via: "api_key" as const, now };

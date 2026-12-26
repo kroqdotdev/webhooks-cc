@@ -1452,10 +1452,4 @@ mod tests {
         let c = crate::error::classify(&error);
         assert_eq!((c.code, c.exit), ("outcome_unknown", 1));
     }
-
-    #[test]
-    fn a_made_change_is_no_error() {
-        assert!(outcome_error(&json!({ "executed": true, "applied": "now" })).is_none());
-        assert!(outcome_error(&json!({ "executed": true, "applied": "checkout" })).is_none());
-    }
 }

@@ -114,9 +114,9 @@ describe("Supabase Billing Period Reset Integration", () => {
   it("downgrades canceled pro users and renews active pro users while skipping free users", async () => {
     const result = await processBillingPeriodResets();
 
-    expect(result.processed).toBeGreaterThanOrEqual(2);
-    expect(result.downgraded).toBeGreaterThanOrEqual(1);
-    expect(result.renewed).toBeGreaterThanOrEqual(1);
+    // pg_cron runs the same job every minute and may have reset these accounts a
+    // moment ago, so the accounts below say what happened, not this run's counts.
+    expect(result.processed).toBe(result.downgraded + result.renewed);
 
     const { data: canceledUser, error: canceledUserError } = await admin
       .from("users")

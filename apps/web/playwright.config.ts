@@ -27,7 +27,14 @@ export default defineConfig({
   outputDir: "./screenshots/test-results",
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
-  retries: process.env.CI ? 2 : 0,
+  // One retry on a developer's machine too: a Docker container that starts or
+  // stops anywhere on it changes a network address, and Chrome then aborts the
+  // page's open requests (net::ERR_NETWORK_CHANGED). A test that needed its
+  // retry is still listed as flaky.
+  retries: process.env.CI ? 2 : 1,
+  // `next dev` compiles a route when it is first asked for, which takes longer
+  // than the default 30 s and 5 s allow.
+  ...(useProductionServer ? {} : { timeout: 90_000, expect: { timeout: 15_000 } }),
   workers: process.env.CI ? 1 : undefined,
   reporter: [["html", { outputFolder: "./screenshots/report" }]],
   use: {

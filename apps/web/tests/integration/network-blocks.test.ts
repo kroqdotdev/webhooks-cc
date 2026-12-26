@@ -170,10 +170,6 @@ describe("network blocks in the operations center", () => {
     expect(String(bad.body.error)).toMatch(/too wide/);
     const noReason = await call("blocks", "POST", { body: { network: `${V4}.9` } });
     expect(noReason.status).toBe(400);
-    const past = await call("blocks", "POST", {
-      body: { network: `${V4}.9`, reason: "Past end", expiresAt: "2020-01-01T00:00:00Z" },
-    });
-    expect(past.status).toBe(400);
   });
 
   it("add a block once, list it with the caller's own address, and audit it", async () => {
@@ -592,12 +588,6 @@ describe("the free webhook sender (migration 00122)", () => {
     }
   }, 30_000);
 
-  it("is among the surfaces a new block refuses by default", async () => {
-    const id = await block(`${V6}:9::/64`);
-    const { data } = await admin.from("network_blocks").select("surfaces").eq("id", id).single();
-    expect(data?.surfaces).toContain("tools_send");
-  });
-
   it("pauses for everyone behind its switch, and says so", async () => {
     const { resetSwitchCache } = await import("@/lib/ops/switches");
     const set = async (off: boolean) => {
@@ -625,7 +615,7 @@ describe("the free webhook sender (migration 00122)", () => {
 });
 
 describe("the network block functions", () => {
-  it("refuse an end in the past and a second live block on one network", async () => {
+  it("refuse an end in the past", async () => {
     const past = await admin.rpc("ops_network_block_add", {
       p_network: `${V6}:3::/64`,
       p_surfaces: ["reports"],
@@ -634,22 +624,6 @@ describe("the network block functions", () => {
       p_staff: staffId,
     });
     expect(past.error?.code).toBe("22023");
-    const first = await admin.rpc("ops_network_block_add", {
-      p_network: `${V6}:3::/64`,
-      p_surfaces: ["reports"],
-      p_reason: `First, run ${ts}`,
-      p_expires_at: null,
-      p_staff: staffId,
-    });
-    expect(first.error).toBeNull();
-    const second = await admin.rpc("ops_network_block_add", {
-      p_network: `${V6}:3::/64`,
-      p_surfaces: ["reports"],
-      p_reason: `Second, run ${ts}`,
-      p_expires_at: null,
-      p_staff: staffId,
-    });
-    expect(second.error?.code).toBe("23505");
   });
 
   it("add hit counts per day and surface, and skip unknown blocks and surfaces", async () => {

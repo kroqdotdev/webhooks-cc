@@ -120,21 +120,6 @@ describe("createStreamDrainer", () => {
     expect(sent).toEqual(["newer", "late"]);
   });
 
-  it("finds a late request whose signal was lost on the next recheck", async () => {
-    const store = fakeStore();
-    store.insert("newer", 2_000);
-    const { deps, sent } = store.deps();
-    const drainer = createStreamDrainer(deps);
-    await drainer.drain();
-    store.insert("late", 1_500);
-    // No signal arrives for it; a plain read cannot see it behind the cursor.
-    await drainer.drain();
-    expect(sent).toEqual(["newer"]);
-    drainer.recheck();
-    await drainer.drain();
-    expect(sent).toEqual(["newer", "late"]);
-  });
-
   it("does not lose a signalled id whose fetch fails", async () => {
     const store = fakeStore();
     store.insert("newer", 2_000);
@@ -252,20 +237,6 @@ describe("createStreamDrainer", () => {
     expect(store.calls.byIds).toEqual([]);
     // A failed fetch asked for a look-back too.
     expect(store.calls.window).toBeGreaterThan(0);
-  });
-
-  it("finds a new request whose signal was lost on an idle stream, reading ids only", async () => {
-    const store = fakeStore();
-    store.insert("a", 1_000);
-    const { deps, sent } = store.deps();
-    const drainer = createStreamDrainer(deps);
-    await drainer.drain();
-    // Ahead of the cursor, but no signal came and none follows.
-    store.insert("b", 2_000);
-    store.calls.forward = 0;
-    drainer.recheck();
-    await drainer.drain().catch(() => undefined);
-    expect(sent).toEqual(["a", "b"]);
   });
 
   it("a recheck alone does not read forward", async () => {

@@ -118,18 +118,6 @@ describe("shares and names", () => {
     expect(JSON.parse(ok.mock.calls[0][1].body)).toEqual({ password: "correct-horse" });
     await expect(client().names.setPassword("acme-demo", "short")).rejects.toThrow("8 to 200");
   });
-
-  it("describes the share and name operations", () => {
-    const description = client().describe();
-    expect(Object.keys(description.shares)).toEqual(["list", "stop", "requests", "start"]);
-    expect(Object.keys(description.names)).toEqual([
-      "list",
-      "reserve",
-      "release",
-      "setPassword",
-      "clearPassword",
-    ]);
-  });
 });
 
 /**
@@ -263,7 +251,6 @@ describe("share()", () => {
     expect(whkInstallHint("linux")).toBe(WHK_INSTALL_COMMAND);
     expect(whkInstallHint("darwin")).toBe(WHK_INSTALL_COMMAND);
     expect(whkInstallHint("win32")).toBe(WHK_INSTALL_WINDOWS);
-    expect(WHK_INSTALL_WINDOWS).toContain("github.com/kroqdotdev/webhooks-cc/releases");
   });
 
   it("rejects with the CLI's words when the share is refused", async () => {

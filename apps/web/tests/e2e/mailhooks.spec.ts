@@ -265,8 +265,8 @@ test("signs up on mailhooks.cc", async ({ page }) => {
     await page.goto(`${MAIL}/login`);
     await expect(page).toHaveTitle(/mailhooks\.cc/);
     await page.getByRole("button", { name: "Create an account" }).click();
-    await page.getByLabel("Email").fill(email);
-    await page.getByLabel("Password").fill("a-long-enough-password");
+    await page.getByLabel("Email", { exact: true }).fill(email);
+    await page.getByLabel("Password", { exact: true }).fill("a-long-enough-password");
     await page.getByRole("button", { name: "Create account" }).click();
     await expect(page.getByText("Check your email")).toBeVisible({ timeout: 20000 });
     await expect(page).toHaveURL(new RegExp(`^${MAIL!.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
@@ -278,8 +278,8 @@ test("signs up on mailhooks.cc", async ({ page }) => {
 
 test("signs in with a password on mailhooks.cc and stays there", async ({ page }) => {
   await page.goto(`${MAIL}/login`);
-  await page.getByLabel("Email").fill(user.email);
-  await page.getByLabel("Password").fill(user.password);
+  await page.getByLabel("Email", { exact: true }).fill(user.email);
+  await page.getByLabel("Password", { exact: true }).fill(user.password);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page).toHaveURL(
     new RegExp(`^${MAIL!.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/dashboard`),

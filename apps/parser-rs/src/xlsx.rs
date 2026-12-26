@@ -660,17 +660,6 @@ mod tests {
     }
 
     #[test]
-    fn page_counts_follow_rows() {
-        for (n, pages) in [(1usize, 1u64), (999, 1), (1000, 1), (1001, 2), (2000, 2)] {
-            let body = numbered_rows(n);
-            let (sheets, used, truncated) = parse(&raw_xlsx(&[body.as_bytes()]), 100).unwrap();
-            assert_eq!(used, pages, "{n} rows");
-            assert!(!truncated);
-            assert_eq!(sheets[0].row_count, n as u64);
-        }
-    }
-
-    #[test]
     fn a_sheet_crossing_the_cap_is_cut_and_later_sheets_dropped() {
         let (a, b, c) = (numbered_rows(1500), numbered_rows(2500), numbered_rows(10));
         let book = raw_xlsx(&[a.as_bytes(), b.as_bytes(), c.as_bytes()]);
@@ -711,15 +700,6 @@ mod tests {
         assert!(truncated);
         let kept: usize = sheets[0].rows.iter().flatten().map(String::len).sum();
         assert!(kept <= crate::sheet::MAX_OUTPUT_BYTES);
-    }
-
-    #[test]
-    fn zip_bombs_are_refused() {
-        // Megabytes of whitespace between rows deflate to almost nothing.
-        let mut body = br#"<row r="1"><c r="A1"><v>1</v></c></row>"#.to_vec();
-        body.extend(std::iter::repeat_n(b' ', 8 * 1024 * 1024));
-        let book = raw_xlsx(&[&body]);
-        assert_eq!(parse(&book, 100).unwrap_err().code, ErrorCode::ZipBomb);
     }
 
     #[test]

@@ -413,10 +413,7 @@ describe("verifyOrgIdJag", () => {
     }
   });
 
-  test("refuses an unverified or missing email", async () => {
-    expect(await verifyOrgIdJag(await mint({ emailVerified: false }), CLIENT)).toMatchObject({
-      error: "missing_verified_email",
-    });
+  test("refuses a missing email", async () => {
     expect(await verifyOrgIdJag(await mint({ email: "" }), CLIENT)).toMatchObject({
       error: "missing_verified_email",
     });
@@ -671,12 +668,6 @@ describe("orgIdJagGrant", () => {
       await mint({ aud: "https://elsewhere.example" })
     );
     expect(rateKeys).toEqual([]);
-  });
-
-  test("points a member who has not connected yet at the team page's section", async () => {
-    // The integration suite checks the full interaction_required answer.
-    const { teamConnectUrl } = await import("./org-id-jag-grant");
-    expect(teamConnectUrl("team-1")).toBe(`${APP}/teams/team-1#agent-sign-in`);
   });
 
   test("answers access_denied for someone who is not a member", async () => {

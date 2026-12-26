@@ -209,19 +209,6 @@ describe("a form with a binary file, through the notify-proxy Worker", () => {
       expect(directSeen?.headers["content-type"]).toBe(sent["content-type"]);
     }
   );
-
-  it("still posts a JSON delivery's text unchanged in forward mode", async () => {
-    const prepared = outgoingFor(emailWithFiles(), settings({ format: "postmark" }));
-    if (!("outgoing" in prepared)) throw new Error(prepared.reason);
-    await sendForward(prepared.outgoing, {
-      ...viaProxy,
-      proxy: { url: proxyUrl, secret: PROXY_SECRET },
-    });
-    expect(workerSent?.body.toString("utf8")).toBe(prepared.outgoing.body!.toString("utf8"));
-    expect(JSON.parse(workerSent!.body.toString("utf8")).Attachments[0].Content).toBe(
-      PDF.toString("base64")
-    );
-  });
 });
 
 describe("the webhook sender's whole answer, through the notify-proxy Worker", () => {

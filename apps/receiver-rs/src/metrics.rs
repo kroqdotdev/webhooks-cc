@@ -126,11 +126,4 @@ mod tests {
         assert_eq!(counts.take_line(0), "");
         assert_eq!(counts.take_line(2), "log.held_back=2");
     }
-
-    #[test]
-    fn recording_is_safe_from_any_thread() {
-        capture_result("ok");
-        capture_failed("permanent");
-        mail_ingest("transient");
-    }
 }

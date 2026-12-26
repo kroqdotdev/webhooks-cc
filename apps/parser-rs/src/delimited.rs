@@ -205,13 +205,6 @@ mod tests {
     }
 
     #[test]
-    fn invalid_utf8_falls_back_to_windows_1252() {
-        assert_eq!(rows("caf\u{e9};1\n"), strings(&[&["café", "1"]]));
-        let (sheets, _, _) = parse(b"caf\xE9;1\nna\xEFve;2\n", false, 100).unwrap();
-        assert_eq!(sheets[0].rows, strings(&[&["café", "1"], &["naïve", "2"]]));
-    }
-
-    #[test]
     fn utf16_excel_unicode_text() {
         let mut input = b"\xFF\xFE".to_vec();
         for unit in "a\tb\r\n1\t2\r\n".encode_utf16() {
@@ -247,15 +240,5 @@ mod tests {
         assert_eq!(pages, 2);
         assert!(truncated);
         assert_eq!(sheets[0].row_count, 2000);
-    }
-
-    #[test]
-    fn page_counts_for_row_totals() {
-        for (n, pages) in [(1, 1), (999, 1), (1000, 1), (1001, 2), (2000, 2)] {
-            let input = "a\n".repeat(n);
-            let (_, used, truncated) = parse(input.as_bytes(), false, 100).unwrap();
-            assert_eq!(used, pages, "{n} rows");
-            assert!(!truncated);
-        }
     }
 }

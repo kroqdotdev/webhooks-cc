@@ -29,8 +29,9 @@ describe("WEBHOOKS_TOP_LEVEL", () => {
   });
 
   it("covers every file and folder in public/", () => {
+    // _pagefind is the search index a local build leaves there, not a page.
     const missing = readdirSync(join(root, "public")).filter(
-      (name) => !existsOnWebhooks(`/${name}`)
+      (name) => name !== "_pagefind" && !existsOnWebhooks(`/${name}`)
     );
     expect(missing).toEqual([]);
   });

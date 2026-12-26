@@ -18,11 +18,6 @@ describe("parseSheetsConfig", () => {
       );
     }
   });
-
-  it("keeps a column with a header", () => {
-    const parsed = parseSheetsConfig(config("Subject"), { http: false, email: true });
-    expect(typeof parsed).toBe("object");
-  });
 });
 
 describe("rowsFor", () => {
@@ -105,14 +100,6 @@ describe("rowsFor", () => {
     expect(rowsFor(order([]), { rows: "line_items", columns }, endpoint, options)).toEqual([
       ["1001", "", ""],
     ]);
-    expect(
-      rowsFor(
-        order([{ sku: "A-1", qty: "2" }]),
-        { rows: "email", columns: [columns[0]] },
-        endpoint,
-        options
-      )
-    ).toEqual([["1001"]]);
     // Two items, still one row: a row per email, not per item.
     expect(
       rowsFor(

@@ -196,6 +196,7 @@ func TestSubscribeStopsWhenTheLoopBreaks(t *testing.T) {
 }
 
 func TestSubscribeSlowLoopBodyIsNotIdle(t *testing.T) {
+	t.Parallel()
 	api := newFakeAPI(t)
 	api.handle("GET /api/stream/{slug}", func(w http.ResponseWriter, r *http.Request) {
 		sseStart(w)

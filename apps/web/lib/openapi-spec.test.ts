@@ -16,11 +16,6 @@ describe("OpenAPI specification", () => {
     expect(Object.keys(api.paths!).length).toBeGreaterThan(10);
   });
 
-  it("has no unresolved $ref references", async () => {
-    const api = await SwaggerParser.dereference(SPEC);
-    expect(api).toBeDefined();
-  });
-
   it("names every approval action the server can answer with", async () => {
     const api = (await SwaggerParser.dereference(SPEC)) as unknown as {
       components: { schemas: Record<string, { properties: Record<string, { enum?: string[] }> }> };

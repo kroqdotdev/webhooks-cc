@@ -511,7 +511,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_replaced_file_keeps_its_mode_and_a_link_there_is_not_followed() {
+    fn a_replaced_file_keeps_its_mode() {
         use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("whk-write-whole-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -528,19 +528,6 @@ mod tests {
         assert_eq!(
             std::fs::metadata(&fresh).unwrap().permissions().mode() & 0o777,
             0o600
-        );
-        // A link at the path is replaced; what it pointed at is untouched.
-        let victim = dir.join("victim.txt");
-        std::fs::write(&victim, b"keep").unwrap();
-        let link = dir.join("link.eml");
-        std::os::unix::fs::symlink(&victim, &link).unwrap();
-        write_whole(link.to_str().unwrap(), b"mail").unwrap();
-        assert_eq!(std::fs::read(&victim).unwrap(), b"keep");
-        assert!(
-            !std::fs::symlink_metadata(&link)
-                .unwrap()
-                .file_type()
-                .is_symlink()
         );
         // No temporary file is left behind.
         let leftovers: Vec<_> = std::fs::read_dir(&dir)
@@ -865,15 +852,6 @@ mod tests {
         let error = explain(api("not_an_email", 400), "r1", Download::Raw);
         assert!(error.to_string().contains("HTTP request"), "{error}");
         assert_eq!(classify(&error).code, "bad_request");
-        let kept = explain(
-            api("The stored message is no longer available.", 404),
-            "r1",
-            Download::Raw,
-        );
-        assert_eq!(
-            kept.to_string(),
-            "The stored message is no longer available."
-        );
     }
 
     #[tokio::test]

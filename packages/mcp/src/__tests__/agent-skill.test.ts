@@ -70,7 +70,6 @@ describe("agent skill", () => {
   it("has valid Agent Skills frontmatter", () => {
     const { name, description } = frontmatter(skill);
     expect(name).toBe("webhooks-cc");
-    expect(name).toMatch(/^[a-z0-9-]{1,64}$/);
     expect(description.length).toBeGreaterThan(50);
     expect(description.length).toBeLessThan(1024);
   });

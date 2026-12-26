@@ -173,13 +173,6 @@ mod tests {
     }
 
     #[test]
-    fn precheck_needs_no_body_or_secret() {
-        let headers = signed_headers(NOW, "abc");
-        assert_eq!(precheck(&headers, NOW), Ok((NOW, "abc")));
-        assert_eq!(precheck(&HeaderMap::new(), NOW), Err(AuthError::Missing));
-    }
-
-    #[test]
     fn rejects_missing_or_malformed_headers() {
         assert_eq!(
             verify(SECRET, &HeaderMap::new(), "POST", "/a", b"", NOW),

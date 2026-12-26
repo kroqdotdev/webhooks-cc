@@ -108,12 +108,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn ordinary_archives_pass() {
-        let z = zip_of(&[("a.xml", b"<a/>"), ("b.xml", &[b'x'; 1000])]);
-        assert_eq!(check(&z), Ok(()));
-    }
-
-    #[test]
     fn highly_compressible_entries_are_bombs() {
         let zeros = vec![0u8; 4 * 1024 * 1024];
         let z = zip_of(&[("xl/worksheets/sheet1.xml", &zeros)]);

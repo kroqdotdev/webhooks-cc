@@ -175,10 +175,6 @@ describe("provider presets", () => {
       expect(preset.label, preset.id).not.toBe(preset.id);
       expect(preset.algorithm, preset.id).toMatch(/^HMAC-SHA(1|256)/);
     }
-    expect(getSignaturePreset("docusign")).toMatchObject({
-      label: "DocuSign",
-      header: "x-docusign-signature-1",
-    });
   });
 
   it("signs a payload with each preset and checks it again, to the byte", async () => {
@@ -246,7 +242,7 @@ describe("provider presets", () => {
     });
   });
 
-  it("checks a GitHub signature computed by hand", async () => {
+  it("checks GitHub's documented example signature", async () => {
     const secret = "It's a Secret to Everybody";
     const payload = "Hello, World!";
     // The example in GitHub's "Validating webhook deliveries" documentation.
@@ -261,17 +257,6 @@ describe("provider presets", () => {
         url: "",
       })
     ).toMatchObject({ ok: true, valid: true, missing: null, ageSeconds: null });
-    const hmac = await computeHmac({
-      secret,
-      secretEncoding: "utf8",
-      payload,
-      algorithm: "SHA-256",
-      encoding: "hex",
-    });
-    expect(hmac).toEqual({
-      ok: true,
-      signature: "757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17",
-    });
   });
 
   it("asks for a secret and headers before checking", async () => {

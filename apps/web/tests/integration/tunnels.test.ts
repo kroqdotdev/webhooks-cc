@@ -768,13 +768,14 @@ describe("edge routes", () => {
 
   it("refuses names shaped like random ones, and name changes while suspended", async () => {
     const pro = await createUser({ plan: "pro", request_limit: 100_000 });
-    for (const drawn of ["amber-badger-0042", "amber-badger-0042-free"]) {
-      const res = await api("/api/tunnel-names", "POST", pro.key, { body: { name: drawn } });
-      expect(res.status).toBeGreaterThanOrEqual(400);
-    }
+    const freeRes = await api("/api/tunnel-names", "POST", pro.key, {
+      body: { name: "amber-badger-0042-free" },
+    });
+    expect(freeRes.status).toBeGreaterThanOrEqual(400);
     const drawnRes = await api("/api/tunnel-names", "POST", pro.key, {
       body: { name: "amber-badger-0042" },
     });
+    expect(drawnRes.status).toBeGreaterThanOrEqual(400);
     expect(((await drawnRes.json()) as { error: string }).error).toMatch(/drawn at random/);
 
     const name = `kept-before-${ts % 100_000}`;
@@ -1127,7 +1128,9 @@ describe("round two: limits, names and access while runs are open", () => {
     expect(again.status).toBe(200);
     expect(again.body.name).toMatch(/-free$/);
     expect(again.body.notice).toBe(true);
-    expect(again.body.expiresIn).toBe(120 * 60);
+    // Free's two hours, less the seconds the request took.
+    expect(again.body.expiresIn).toBeGreaterThan(7_100);
+    expect(again.body.expiresIn).toBeLessThanOrEqual(7_200);
 
     // The kept name is past Free's count: listed, not usable.
     const names = (await (await api("/api/tunnel-names", "GET", user.key)).json()) as {
@@ -1671,16 +1674,6 @@ describe("review: big syncs, plan refusals and reconnects", () => {
     expect(synced.gates).toEqual([{ shareId: gated.body.shareId, gate: gated.body.gate }]);
     expect(gated.body.gate).toEqual(expect.any(String));
     await edge("close", { shareId: gated.body.shareId, reason: "closed" });
-  });
-
-  it("refuses a share past the plan's slots or data with 403, so the CLI stops retrying", async () => {
-    const free = await createUser();
-    const first = await open(free.key);
-    expect(first.status).toBe(200);
-    const second = await open(free.key);
-    expect(second.status).toBe(403);
-    expect(second.body.error).toMatch(/Free allows 1 live share/);
-    await edge("close", { shareId: first.body.shareId, reason: "closed" });
   });
 
   it("never counts a reconnect's own earlier run against the slots", async () => {

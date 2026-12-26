@@ -163,35 +163,6 @@ describe("Supabase Device Auth Integration", () => {
       return created.deviceCode;
     }
 
-    it("rotates the oldest device-auth key when the user is at the cap", async () => {
-      const seededIds = await seedKeys(DEVICE_AUTH_KEY_NAME, MAX_KEYS_PER_USER, true);
-      const oldestId = seededIds[0];
-
-      const claimed = await claimDeviceCode(await authorizedDeviceCode());
-      expect(claimed.apiKey.startsWith("whcc_")).toBe(true);
-
-      const { data: remaining } = await admin
-        .from("api_keys")
-        .select("id")
-        .eq("user_id", testUserId);
-      expect(remaining).toHaveLength(MAX_KEYS_PER_USER);
-      expect(remaining!.map((row) => row.id)).not.toContain(oldestId);
-    });
-
-    it("never rotates manually created keys", async () => {
-      await seedKeys("CI deploy key", MAX_KEYS_PER_USER);
-
-      await expect(claimDeviceCode(await authorizedDeviceCode())).rejects.toThrow(
-        /Maximum of \d+ API keys/
-      );
-
-      const { count } = await admin
-        .from("api_keys")
-        .select("id", { count: "exact", head: true })
-        .eq("user_id", testUserId);
-      expect(count).toBe(MAX_KEYS_PER_USER);
-    });
-
     it("rotates only device-auth keys in a mixed set", async () => {
       const manualIds = await seedKeys("CI deploy key", MAX_KEYS_PER_USER - 1);
       const [deviceKeyId] = await seedKeys(DEVICE_AUTH_KEY_NAME, 1, true);

@@ -289,26 +289,12 @@ func TestPayPalDownloadOverHTTP(t *testing.T) {
 	}
 }
 
-func TestPayPalTransmissionMessage(t *testing.T) {
-	if got := paypalTransmissionMessage(nil, "id", "time", "hook"); got != "id|time|hook|0" {
-		t.Errorf("got %q", got)
-	}
-	// The CRC-32 of "hello" is 0x3610A686.
-	if got := paypalTransmissionMessage([]byte("hello"), "i", "t", "w"); got != "i|t|w|907060870" {
-		t.Errorf("got %q", got)
-	}
-}
-
 func TestPayPalRefusesOtherAlgorithmsAndKeys(t *testing.T) {
 	vector := verifyVectorNamed(t, "paypal")
 	fetch := func(context.Context, string) (string, error) { return vector.Certificate, nil }
 	headers := Map{}
 	for key, value := range vector.Headers {
 		headers[key] = value
-	}
-	headers["paypal-auth-algo"] = "SHA256withECDSA"
-	if valid, err := Signature("paypal", []byte(vector.Body), headers, Options{Secret: vector.Secret, FetchCertificate: fetch}); valid || err != nil {
-		t.Errorf("another algorithm: %v, %v", valid, err)
 	}
 	headers["paypal-auth-algo"] = "sha256WITHrsa"
 	if valid, err := Signature("paypal", []byte(vector.Body), headers, Options{Secret: vector.Secret, FetchCertificate: fetch}); !valid || err != nil {

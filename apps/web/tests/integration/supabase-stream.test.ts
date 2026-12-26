@@ -8,6 +8,7 @@ if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
 const SUPABASE_URL = process.env.SUPABASE_URL;
 const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY!;
 const ANON_KEY = process.env.SUPABASE_ANON_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "";
+const RECEIVER_URL = process.env.NEXT_PUBLIC_WEBHOOK_URL ?? "http://localhost:3001";
 const TEST_PASSWORD = "TestPassword123!";
 
 if (!SERVICE_ROLE_KEY) {
@@ -51,7 +52,9 @@ async function waitForEvent(
     return await new Promise((resolve, reject) => {
       const timeout = setTimeout(() => {
         reject(new Error(`Timed out waiting for ${expectedEvent} event`));
-      }, 10_000);
+        // Longer than the 10 s after which the stream looks back for a capture
+        // whose signal Realtime dropped.
+      }, 15_000);
 
       const parseFrame = (frame: string) => {
         const lines = frame.split("\n");
@@ -249,7 +252,7 @@ describe("Supabase Stream Route Integration", () => {
 
     controller.abort();
     await anonClient.auth.signOut();
-  }, 20_000);
+  }, 30_000);
 
   it("streams a burst of inserts once each, in order", async () => {
     const anonClient = createAnonClient();
@@ -438,7 +441,7 @@ describe("Supabase Stream Route Integration", () => {
 
     controller.abort();
     await anonClient.auth.signOut();
-  }, 20_000);
+  }, 30_000);
 
   it("streams bodyRaw for non-UTF-8 binary payloads via receiver", async () => {
     const anonClient = createAnonClient();
@@ -473,7 +476,7 @@ describe("Supabase Stream Route Integration", () => {
 
     // Send a binary payload through the actual receiver
     const binaryPayload = Buffer.from([0x48, 0x65, 0x6c, 0x6c, 0x6f, 0x80, 0x81, 0x82, 0xff]);
-    const receiverResp = await fetch(`http://localhost:3001/w/${testEndpointSlug}/stream-binary`, {
+    const receiverResp = await fetch(`${RECEIVER_URL}/w/${testEndpointSlug}/stream-binary`, {
       method: "POST",
       headers: { "Content-Type": "application/octet-stream" },
       body: binaryPayload,
@@ -503,7 +506,7 @@ describe("Supabase Stream Route Integration", () => {
 
     controller.abort();
     await anonClient.auth.signOut();
-  }, 20_000);
+  }, 30_000);
 
   it("streams UTF-8 requests without bodyRaw", async () => {
     const anonClient = createAnonClient();
@@ -527,7 +530,7 @@ describe("Supabase Stream Route Integration", () => {
 
     // Send a normal UTF-8 JSON payload through the receiver
     const jsonBody = JSON.stringify({ event: "stream.test", data: { ok: true } });
-    const receiverResp = await fetch(`http://localhost:3001/w/${testEndpointSlug}/stream-utf8`, {
+    const receiverResp = await fetch(`${RECEIVER_URL}/w/${testEndpointSlug}/stream-utf8`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: jsonBody,
@@ -551,5 +554,5 @@ describe("Supabase Stream Route Integration", () => {
 
     controller.abort();
     await anonClient.auth.signOut();
-  }, 20_000);
+  }, 30_000);
 });

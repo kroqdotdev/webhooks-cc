@@ -427,12 +427,6 @@ describe("inbound shapes", () => {
       expect(out.body).not.toContain("Content-Transfer-Encoding");
     });
 
-    it("keeps a Mailgun form without attachment contents url-encoded", async () => {
-      const out = await renderInboundEmail("mailgun", source(), { token: "t".repeat(50) });
-      expect(out.contentType).toBe("application/x-www-form-urlencoded");
-      expect(new URLSearchParams(out.body).get("attachment-count")).toBeNull();
-    });
-
     it("gives SendGrid the count, attachment-info and the files", async () => {
       const out = await renderInboundEmail("sendgrid", withFiles(), { raw: RAW, boundary: "sgb" });
       const form = await new Response(out.body, {

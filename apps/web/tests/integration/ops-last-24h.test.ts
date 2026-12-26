@@ -134,6 +134,12 @@ afterAll(async () => {
 
 describe("ops snapshots", () => {
   it("keep today's counters per account and the paying accounts", async () => {
+    const payerId = await createUser("payer");
+    const { error: planError } = await admin
+      .from("users")
+      .update({ plan: "pro", polar_subscription_id: `sub_ops24_${ts}` })
+      .eq("id", payerId);
+    expect(planError).toBeNull();
     await capture(slug);
     await capture(slug);
     const { data: takenAt, error } = await admin.rpc("ops_take_snapshot");
@@ -153,12 +159,13 @@ describe("ops snapshots", () => {
       .eq("user_id", userId);
     expect(mine).toEqual([{ captured: 2, quota_rejected: 0 }]);
 
-    const { data: paidNow } = await admin.rpc("ops_paid_now");
-    const { count } = await admin
+    // Only our own accounts: other suites start and end subscriptions meanwhile.
+    const { data: paid } = await admin
       .from("ops_snapshot_paid")
-      .select("account", { count: "exact", head: true })
-      .eq("taken_at", takenAt!);
-    expect(count).toBe(paidNow!.length);
+      .select("account")
+      .eq("taken_at", takenAt!)
+      .in("account", [`u:${payerId}`, `u:${userId}`]);
+    expect(paid).toEqual([{ account: `u:${payerId}` }]);
   });
 
   it("drop snapshots older than three days", async () => {
@@ -195,7 +202,6 @@ describe("ops_last_24h", () => {
     expect(row.lost_paid).toBeNull();
     // Counted now, snapshot or not.
     expect(row.signups).toBeGreaterThanOrEqual(1);
-    expect(row.paid_accounts).toBeGreaterThanOrEqual(0);
   });
 
   it("counts from the snapshot nearest to 24 hours ago", async () => {

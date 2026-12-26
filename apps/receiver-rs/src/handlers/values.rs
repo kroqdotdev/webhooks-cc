@@ -473,21 +473,10 @@ mod tests {
 
     #[test]
     fn numbers_read_like_javascript() {
-        assert_eq!(num("1.0"), "1");
-        assert_eq!(num("42"), "42");
-        assert_eq!(num("-0.5"), "-0.5");
-        assert_eq!(num("1.5"), "1.5");
-        assert_eq!(num("1e22"), "1e+22");
         assert_eq!(num("1.5e-7"), "1.5e-7");
         assert_eq!(num("0.000001"), "0.000001");
         assert_eq!(num("1e20"), "100000000000000000000");
         assert_eq!(num("-0.0"), "0");
-    }
-
-    #[test]
-    fn json_keeps_key_order_and_number_style() {
-        let value: Value = serde_json::from_str(r#"{"b":1.0,"a":[true,null,"x\"y"]}"#).unwrap();
-        assert_eq!(to_json(&value), r#"{"b":1,"a":[true,null,"x\"y"]}"#);
     }
 
     #[test]

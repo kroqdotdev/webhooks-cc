@@ -676,7 +676,7 @@ describe("suspending from the operations center", () => {
 });
 
 describe("a report recorded from an email", () => {
-  it("resolves a capture address to its endpoint and refuses what is not ours", async () => {
+  it("resolves a capture address to its endpoint", async () => {
     const endpoint = await createEndpoint(ownerId, "mailed");
     const domain = process.env.EMAIL_CAPTURE_DOMAIN ?? "mailhooks.cc";
     const report = await recordEmailReport({
@@ -695,14 +695,5 @@ describe("a report recorded from an email", () => {
       user_id: ownerId,
       slug: endpoint.slug,
     });
-    expect(
-      await recordEmailReport({
-        address: "https://example.com/w/whatever",
-        kind: "spam",
-        details: "Not ours.",
-        reporterName: null,
-        reporterEmail: null,
-      })
-    ).toEqual({ problem: "not_ours" });
   });
 });

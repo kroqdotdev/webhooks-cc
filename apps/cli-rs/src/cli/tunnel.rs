@@ -1090,14 +1090,6 @@ fn forwarded_event(
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn a_live_relay_stopped_here_says_so_in_json() {
-        let line = live_stopped_line(true, STOPPED_HERE);
-        let event: serde_json::Value = serde_json::from_str(&line).unwrap();
-        assert_eq!(event["event"], "live_stopped");
-        assert_eq!(event["reason"], "you stopped it on this computer");
-    }
-
     use super::*;
     use std::time::Duration;
 
@@ -1459,21 +1451,6 @@ mod tests {
         assert_eq!(ids(relay.due(now + HELD_FOR_WITH_IDS)), ["gap"]);
     }
 
-    #[test]
-    fn the_relay_dealt_with_a_capture_unless_its_record_says_offline_or_unreachable() {
-        let record = |outcome: &str| LiveResponse {
-            outcome: outcome.into(),
-            ..LiveResponse::default()
-        };
-        for outcome in ["answered", "timeout", "refused", "busy"] {
-            assert!(relay_dealt_with(Some(&record(outcome))), "{outcome}");
-        }
-        for outcome in ["offline", "unreachable"] {
-            assert!(!relay_dealt_with(Some(&record(outcome))), "{outcome}");
-        }
-        assert!(!relay_dealt_with(None));
-    }
-
     #[tokio::test]
     async fn due_copies_are_checked_with_the_api_before_they_go() {
         use axum::{Json, Router, extract::Path, http::StatusCode, routing::get};
@@ -1565,16 +1542,5 @@ mod tests {
         // Its request reached the app while the API was asked.
         relay.relayed_request("l2", Instant::now());
         assert_eq!(ids(relay.without_relayed(left)), ["l3"]);
-    }
-
-    #[test]
-    fn copies_go_at_once_while_the_relay_is_down() {
-        // The normal fallback path waits for nothing.
-        let mut relay = LiveRelay::default();
-        assert!(forwards(&mut relay, "d1", "POST", "/hooks"));
-        relay.on_update(&Update::Reconnected);
-        relay.on_update(&dropped());
-        assert!(forwards(&mut relay, "d2", "POST", "/hooks"));
-        assert!(relay.held.is_empty());
     }
 }

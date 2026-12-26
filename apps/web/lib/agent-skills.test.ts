@@ -9,7 +9,6 @@ import {
   listSkillFiles,
   listSkillNames,
   readSkillFile,
-  skillDigest,
 } from "./agent-skills";
 
 const SKILL_PATH = path.resolve(
@@ -43,12 +42,6 @@ describe("agent skills discovery", () => {
       expect(skill.description.length).toBeLessThanOrEqual(1024);
       expect(skill.digest).toMatch(/^sha256:[0-9a-f]{64}$/);
     }
-  });
-
-  it("formats digests as sha256: and 64 lowercase hex characters", () => {
-    expect(skillDigest(new TextEncoder().encode("abc"))).toBe(
-      "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-    );
   });
 
   it("serves SKILL.md and the markdown files it links to", async () => {

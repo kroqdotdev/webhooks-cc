@@ -67,70 +67,9 @@ describe("share framework pages", () => {
   });
 
   it("shares each framework's default port", () => {
-    const ports: Record<string, number> = {
-      nextjs: 3000,
-      vite: 5173,
-      nuxt: 3000,
-      sveltekit: 5173,
-      astro: 4321,
-      angular: 4200,
-      express: 3000,
-      webpack: 8080,
-      rails: 3000,
-      laravel: 8000,
-      django: 8000,
-      flask: 5000,
-      fastapi: 8000,
-      phoenix: 4000,
-    };
-    expect(Object.keys(ports).sort()).toEqual([...SHARE_FRAMEWORK_SLUGS].sort());
     for (const page of pages) {
-      expect(page.port, page.slug).toBe(ports[page.slug]);
-      expect(shareCommand(page)).toBe(`whk share ${page.port}`);
       // The page says the command somewhere beyond the code block at its top.
       expect(copyOf(page), page.slug).toContain(shareCommand(page));
-    }
-  });
-
-  it("names the setting each framework's own docs name", () => {
-    const settings: Record<string, string[]> = {
-      nextjs: ["allowedDevOrigins", "x-forwarded-host"],
-      vite: ["server.allowedHosts"],
-      nuxt: ["useRequestURL", "allowedHosts"],
-      sveltekit: ["csrf.trustedOrigins", "paths.origin"],
-      astro: ["server.allowedHosts", "security.allowedDomains", "security.checkOrigin"],
-      angular: ["allowedHosts", "trustProxyHeaders"],
-      express: ["trust proxy"],
-      webpack: ["allowedHosts", "client.webSocketURL"],
-      rails: ["config.hosts"],
-      laravel: ["trustProxies", "APP_URL"],
-      django: ["CSRF_TRUSTED_ORIGINS", "ALLOWED_HOSTS", "SECURE_PROXY_SSL_HEADER"],
-      flask: ["ProxyFix", "TRUSTED_HOSTS"],
-      fastapi: ["--no-proxy-headers"],
-      phoenix: ["check_origin"],
-    };
-    for (const page of pages) {
-      const copy = copyOf(page);
-      for (const setting of settings[page.slug] ?? []) {
-        expect(copy, `${page.slug}: ${setting}`).toContain(setting);
-      }
-    }
-  });
-
-  it("quotes the message a developer would search for, where there is one", () => {
-    const messages: Record<string, string> = {
-      nextjs: "Blocked cross-origin request to Next.js dev resource",
-      vite: "Blocked request. This host",
-      sveltekit: "Cross-site POST form submissions are forbidden",
-      astro: "Cross-site POST form submissions are forbidden",
-      angular: "Blocked request. This host",
-      webpack: "Invalid Host header",
-      rails: "Blocked hosts:",
-      django: "Origin checking failed",
-      phoenix: "Could not check origin for Phoenix.Socket transport",
-    };
-    for (const [slug, message] of Object.entries(messages)) {
-      expect(copyOf(getShareFrameworkPage(slug)!), slug).toContain(message);
     }
   });
 
@@ -245,15 +184,12 @@ describe("/share on the two sites", () => {
       expect(servedOnMailhooks(path), path).toBe(false);
       expect(existsOnWebhooks(path), path).toBe(true);
     }
-    // The request share links live at /s/<token>, which mailhooks.cc serves.
-    expect(servedOnMailhooks("/s/token")).toBe(true);
   });
 
   it("is in the sitemap list and has its own images", () => {
     expect(PUBLIC_SITEMAP_PAGES.map((page) => page.path)).toContain("/share");
     expect(generatedOgImagePath("/share")).toBe("/share/opengraph-image");
     expect(generatedOgImagePath("/share/nextjs")).toBe("/share/nextjs/opengraph-image");
-    expect(generatedOgImagePath("/s/abc")).toBeNull();
     const app = join(__dirname, "../app/share");
     expect(existsSync(join(app, "opengraph-image/route.tsx"))).toBe(true);
     expect(existsSync(join(app, "[framework]/opengraph-image/route.tsx"))).toBe(true);

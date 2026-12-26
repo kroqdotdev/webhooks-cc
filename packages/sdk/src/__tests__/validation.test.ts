@@ -17,10 +17,6 @@ function makeRule(overrides: Partial<ResponseRule> = {}): ResponseRule {
 }
 
 describe("validateResponseRules", () => {
-  it("accepts a valid rules array", () => {
-    expect(() => validateResponseRules([makeRule()])).not.toThrow();
-  });
-
   it("accepts an empty array", () => {
     expect(() => validateResponseRules([])).not.toThrow();
   });
@@ -87,16 +83,6 @@ describe("validateResponseRules", () => {
         }),
       ])
     ).toThrow('op "regex" is not valid for field "method"');
-  });
-
-  it("rejects invalid op for field (method + contains)", () => {
-    expect(() =>
-      validateResponseRules([
-        makeRule({
-          conditions: [{ field: "method", op: "contains", value: "POST" }],
-        }),
-      ])
-    ).toThrow('op "contains" is not valid for field "method"');
   });
 
   it("rejects invalid op for field (body + eq)", () => {

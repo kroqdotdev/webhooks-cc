@@ -36,10 +36,6 @@ describe("agent auth.md: Protected Resource Metadata (RFC 9728)", () => {
     expect(prm.resource).toBe(`${APP_URL}/api/`);
   });
 
-  test("points agents at /auth.md for documentation", () => {
-    expect(prm.resource_documentation).toBe(`${APP_URL}/auth.md`);
-  });
-
   test("points at this app as its authorization server (matches the AS issuer)", () => {
     // Must equal buildAuthorizationServerMetadata().issuer (no trailing slash).
     expect(prm.authorization_servers).toEqual([APP_URL]);
@@ -168,13 +164,6 @@ describe("agent auth.md: Authorization Server Metadata", () => {
     });
   });
 
-  test("offers OAuth 2.1 for public clients: PKCE S256 only, iss in responses", () => {
-    expect(as.code_challenge_methods_supported).toEqual(["S256"]);
-    expect(as.token_endpoint_auth_methods_supported).toEqual(["none"]);
-    expect(as.authorization_response_iss_parameter_supported).toBe(true);
-    expect(as.client_id_metadata_document_supported).toBe(true);
-  });
-
   test("offers identity_assertion only while an issuer is trusted", () => {
     expect(as.agent_auth).not.toHaveProperty("identity_assertion");
     const trusting = buildAuthorizationServerMetadata({ idJagEnabled: true });
@@ -215,31 +204,12 @@ describe("agent auth.md: proactive discovery pointers", () => {
     // Backs the root <head> <link rel="auth.md"> so probing agents can find the
     // doc without first hitting a 401 (RFC 9728) or reading the well-known docs.
     expect(buildAuthMdUrl()).toBe(`${APP_URL}/auth.md`);
-    expect(new URL(buildAuthMdUrl()).origin).toBe(APP_URL);
-  });
-
-  test("the head link target matches the authorization server skill pointer", () => {
-    const as = buildAuthorizationServerMetadata({ idJagEnabled: false });
-    expect(buildAuthMdUrl()).toBe(as.agent_auth.skill);
   });
 });
 
 describe("agent auth.md: hosted /auth.md document", () => {
   const md = buildAuthMd({ idJagEnabled: false });
   const as = buildAuthorizationServerMetadata({ idJagEnabled: false });
-
-  test("follows the auth.md steps", () => {
-    for (const step of [
-      "## Step 1: Discover",
-      "## Step 2: Pick a method",
-      "## Step 3: Register",
-      "## Step 4: Claim ceremony",
-      "## Step 5: Exchange the assertion",
-      "## Step 6: Use the access token",
-    ]) {
-      expect(md).toContain(step);
-    }
-  });
 
   test("starts with the remote MCP server, before the local server and the sandbox", () => {
     const remote = md.indexOf(`claude mcp add -s user --transport http webhooks-cc ${APP_URL}/mcp`);

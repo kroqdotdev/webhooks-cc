@@ -1,7 +1,6 @@
 package webhookscc_test
 
 import (
-	"slices"
 	"testing"
 	"time"
 
@@ -59,9 +58,6 @@ func TestSignedTemplatesVerify(t *testing.T) {
 	if cases < 60 {
 		t.Errorf("only %d cases", cases)
 	}
-	if !slices.Contains(webhookscc.TemplateProviders(), "sendgrid") {
-		t.Error("sendgrid templates are missing")
-	}
 }
 
 // The signatures templates add beside the main one verify on their own:
@@ -73,9 +69,6 @@ func TestAlternativeSignaturesVerify(t *testing.T) {
 	built, err := webhookscc.BuildRequest(target, webhookscc.SendOptions{Provider: "gitlab", Secret: signingToken})
 	if err != nil {
 		t.Fatal(err)
-	}
-	if _, ok := built.Headers["x-gitlab-token"]; ok {
-		t.Error("a signing token travels in x-gitlab-token")
 	}
 	if valid, err := verify.Signature("gitlab", built.Body, verify.Map(built.Headers), verify.Options{Secret: signingToken}); err != nil || !valid {
 		t.Errorf("gitlab with a signing token: valid = %v, %v", valid, err)

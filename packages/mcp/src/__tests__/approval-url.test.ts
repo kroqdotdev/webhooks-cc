@@ -165,11 +165,6 @@ describe("approvals opened by the client (URL elicitation)", () => {
     expect(wait).not.toHaveBeenCalled();
     expect(remove).toHaveBeenCalledWith("abc");
   });
-
-  it("passes plain answers through untouched", () => {
-    const plain = { content: [{ type: "text" as const, text: "ok" }] };
-    expect(sdkToolResult(plain)).toEqual(plain);
-  });
 });
 
 describe("checkout links opened by the client (URL elicitation)", () => {

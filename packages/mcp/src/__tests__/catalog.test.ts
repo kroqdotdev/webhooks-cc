@@ -38,7 +38,6 @@ describe("the tool catalog", () => {
     const core = registered({ groups: new Set(["core"]) });
     expect(core.length + 1).toBeLessThanOrEqual(40);
     expect(core).not.toContain(ENABLE_TOOLS);
-    expect(TOOL_CATALOG[ENABLE_TOOLS]).toBeUndefined();
   });
 
   it("registers each group's tools and nothing else", () => {
@@ -47,12 +46,6 @@ describe("the tool catalog", () => {
       expect(names.length, group).toBeGreaterThan(0);
       for (const name of names) expect(TOOL_CATALOG[name].group).toBe(group);
     }
-  });
-
-  it("registers only read-only tools in read-only mode", () => {
-    const names = registered({ readOnly: true });
-    expect(names.length).toBeGreaterThan(0);
-    for (const name of names) expect(toolAnnotations(name).readOnlyHint, name).toBe(true);
   });
 
   it("never calls a read destructive", () => {

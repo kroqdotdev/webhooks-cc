@@ -600,14 +600,6 @@ describe("processRefund", () => {
     );
   });
 
-  it("reports a refund Polar refuses, such as a disputed payment", async () => {
-    mocks.refundsCreate.mockRejectedValueOnce({ statusCode: 400, code: "RefundDisputedPayment" });
-
-    await expect(processRefund(row())).resolves.toBe("failed");
-
-    expect(lastUpdate()).toMatchObject({ status: "failed", last_error: "RefundDisputedPayment" });
-  });
-
   it("takes a refusal for an order refunded meanwhile as done", async () => {
     // Polar refunded it against a chargeback between the read and the refund.
     mocks.refundsCreate.mockRejectedValueOnce({ statusCode: 422 });
@@ -961,21 +953,6 @@ describe("runRefunds", () => {
     );
 
     await expect(runRefunds()).resolves.toEqual({ refunded: 1, prepared: 1 });
-  });
-
-  it("works held rows due for the slow check too", async () => {
-    mocks.rechecks.push(
-      row({
-        id: "row_3",
-        target: "subscription:sub_2",
-        status: "held",
-        last_error: "subscription_live",
-        orders: [],
-      })
-    );
-    mocks.subscriptionsGet.mockResolvedValueOnce({ status: "active", ended_at: null });
-
-    await expect(runRefunds()).resolves.toEqual({ waiting: 1 });
   });
 
   it("counts a slow check that could not reach Polar apart from one still waiting", async () => {

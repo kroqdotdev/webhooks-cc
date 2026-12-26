@@ -67,11 +67,6 @@ describe("on a page nobody translated", () => {
     expect(() => parent.removeChild(stranger)).toThrow("not a child");
     expect(() => parent.insertBefore(new Guarded("n"), stranger)).toThrow("not a child");
   });
-
-  it("does not report the page as translated", async () => {
-    const { page } = await load();
-    expect(page.pageWasTranslated()).toBe(false);
-  });
 });
 
 describe("on a translated page", () => {

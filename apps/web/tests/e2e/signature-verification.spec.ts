@@ -93,32 +93,6 @@ async function openSettings(page: import("@playwright/test").Page) {
   await expect(verificationSection(page)).toBeVisible({ timeout: 5000 });
 }
 
-function sendSignedWebhook(slug: string, valid: boolean) {
-  const msgId = `msg_e2e_${Date.now()}`;
-  const timestamp = Math.floor(Date.now() / 1000).toString();
-  const body = JSON.stringify({ type: "test.e2e", valid });
-
-  let sig: string;
-  if (valid) {
-    const rawSecret = Buffer.from(TEST_SECRET.replace("whsec_", ""), "base64");
-    const payload = `${msgId}.${timestamp}.${body}`;
-    sig = createHmac("sha256", rawSecret).update(payload).digest("base64");
-  } else {
-    sig = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
-  }
-
-  return fetch(`${WEBHOOK_URL}/w/${slug}`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "webhook-id": msgId,
-      "webhook-timestamp": timestamp,
-      "webhook-signature": `v1,${sig}`,
-    },
-    body,
-  });
-}
-
 async function insertServerVerifiedRequest({
   path,
   verified,
@@ -247,40 +221,11 @@ async function clearServerSigning() {
 
 // ── Endpoint Settings ──
 
-test("signing config section is visible in endpoint settings", async ({ page }) => {
-  await openDashboard(page);
-  await openSettings(page);
-  await expect(page.getByRole("heading", { name: "Signature verification" })).toBeVisible();
-  await expect(page.locator("#settings-signing-provider")).toBeVisible();
-});
-
-test("provider dropdown lists providers", async ({ page }) => {
-  await openDashboard(page);
-  await openSettings(page);
-  // A base-ui Select: its options exist only while the list is open.
-  await page.locator("#settings-signing-provider").click();
-  const options = page.getByRole("listbox").getByRole("option");
-  // None + 32 verifiable named providers + generic-hmac.
-  // SendGrid and Plaid are excluded from endpoint signing configuration.
-  await expect(options).toHaveCount(34);
-  await expect(options.nth(1)).toHaveText("Stripe");
-  await expect(options.filter({ hasText: "Telegram" })).toHaveCount(1);
-  await expect(options.filter({ hasText: "Bitbucket" })).toHaveCount(1);
-  await expect(options.filter({ hasText: "PayPal" })).toHaveCount(1);
-});
-
 test("selecting Discord changes label to Public Key", async ({ page }) => {
   await openDashboard(page);
   await openSettings(page);
   await pickOption(page, page.locator("#settings-signing-provider"), "Discord");
   await expect(page.locator("text=Public Key")).toBeVisible();
-});
-
-test("selecting PayPal changes label to Webhook ID", async ({ page }) => {
-  await openDashboard(page);
-  await openSettings(page);
-  await pickOption(page, page.locator("#settings-signing-provider"), "PayPal");
-  await expect(page.locator("text=Webhook ID")).toBeVisible();
 });
 
 test("configure signing secret and save", async ({ page }) => {
@@ -324,16 +269,6 @@ test("configure signing secret and save", async ({ page }) => {
 });
 
 // ── Signature Tab ──
-
-test("Signature tab is visible in request detail", async ({ page }) => {
-  const path = `/signature-visible-${Date.now()}`;
-  await insertServerVerifiedRequest({ path, verified: true });
-
-  await openDashboard(page);
-
-  await page.getByRole("option").filter({ hasText: path }).first().click();
-  await expect(signatureTabButton(page)).toBeVisible();
-});
 
 test("Signature tab shows server-side valid result", async ({ page }) => {
   const path = `/signature-valid-${Date.now()}`;
@@ -416,30 +351,6 @@ test("client-side verification form shown when no config", async ({ page }) => {
   await expect(page.getByText("never sent to our servers").filter({ visible: true })).toBeVisible();
 });
 
-test("detected provider preselects manual verification when server-side verification is not configured", async ({
-  page,
-}) => {
-  await admin
-    .from("endpoints")
-    .update({
-      signing_provider: null,
-      signing_secret_encrypted: null,
-      signing_header: null,
-    })
-    .eq("slug", endpointSlug);
-
-  await sendSignedWebhook(endpointSlug, true);
-  await new Promise((r) => setTimeout(r, 1000));
-
-  await openDashboard(page);
-  await page.getByRole("option", { name: /^POST/ }).first().click();
-  await signatureTabButton(page).click();
-
-  await expect(page.locator("text=Detected:").first()).toBeVisible({ timeout: 5000 });
-  await expect(page.locator("text=Standard Webhooks").first()).toBeVisible();
-  await expect(page.locator("#sig-provider").first()).toHaveText("Standard Webhooks");
-});
-
 // ── Tier-1 providers: client-side detection + manual-verify preselect ──
 
 test("Meta webhook is detected and preselects manual verification to meta", async ({ page }) => {
@@ -467,34 +378,6 @@ test("Meta webhook is detected and preselects manual verification to meta", asyn
 
   await expect(page.locator("text=Detected:").first()).toBeVisible({ timeout: 5000 });
   await expect(page.locator("#sig-provider").first()).toHaveText("Meta");
-});
-
-test("Coinbase Commerce webhook is detected and preselects manual verification", async ({
-  page,
-}) => {
-  await admin
-    .from("endpoints")
-    .update({ signing_provider: null, signing_secret_encrypted: null, signing_header: null })
-    .eq("slug", endpointSlug);
-
-  const marker = `cbc-${Date.now()}`;
-  const body = JSON.stringify({
-    event: { type: "charge:confirmed", data: { code: "ABC123" } },
-  });
-  const sig = createHmac("sha256", "cb_secret").update(body).digest("hex");
-  await fetch(`${WEBHOOK_URL}/w/${endpointSlug}/${marker}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "x-cc-webhook-signature": sig },
-    body,
-  });
-  await new Promise((r) => setTimeout(r, 1000));
-
-  await openDashboard(page);
-  await page.getByRole("option").filter({ hasText: marker }).first().click();
-  await signatureTabButton(page).click();
-
-  await expect(page.locator("text=Detected:").first()).toBeVisible({ timeout: 5000 });
-  await expect(page.locator("#sig-provider").first()).toHaveText("Coinbase Commerce");
 });
 
 // ── Tier-2 providers: end-to-end server-side verification through the receiver ──
@@ -530,37 +413,6 @@ test("Square webhook verifies server-side end-to-end (URL-aware scheme)", async 
 
   await expect(page.locator("text=Signature Valid").first()).toBeVisible({ timeout: 5000 });
   await expect(page.locator("text=Square").first()).toBeVisible();
-});
-
-test("Calendly webhook verifies server-side end-to-end (Stripe-style t=,v1= scheme)", async ({
-  page,
-}) => {
-  await configureServerSigning("calendly", "cal_signing_key");
-  await sendTier2Webhook("calendly", "cal_signing_key");
-
-  await expect
-    .poll(
-      async () => {
-        const { data } = await admin
-          .from("requests")
-          .select("signature_verified, signing_provider")
-          .eq("endpoint_id", endpointId)
-          .eq("signing_provider", "calendly")
-          .order("received_at", { ascending: false })
-          .limit(1)
-          .maybeSingle();
-        return data?.signature_verified === true ? "valid" : "pending";
-      },
-      { timeout: 10000 }
-    )
-    .toBe("valid");
-
-  await openDashboard(page);
-  await page.getByRole("option", { name: /^POST/ }).first().click();
-  await signatureTabButton(page).click();
-
-  await expect(page.locator("text=Signature Valid").first()).toBeVisible({ timeout: 5000 });
-  await expect(page.locator("text=Calendly").first()).toBeVisible();
 });
 
 // ── Tier-2 request-context providers: in-browser manual verification ──

@@ -43,6 +43,7 @@ const V6_BASE = randomInt(0x1000, 0xff00);
 const v6 = (n: number) => `2001:db8:${(V6_BASE + n).toString(16)}`;
 // The documentation range the gateway check uses (RFC 5737).
 const GATEWAY_RANGE = "203.0.113.0/24";
+const MAPPED_RANGE = "198.51.100.64/27";
 
 const blockIds: string[] = [];
 const emails: string[] = [];
@@ -183,12 +184,12 @@ describe("network blocks on sign-ups", () => {
     resetNetworkBlocks = blocks.resetNetworkBlocks;
     flushHits = blocks.flushHits;
 
-    // A block on the gateway range left live by an earlier, interrupted run
+    // A block on either fixed range left live by an earlier, interrupted run
     // of this suite would refuse adding it again.
     await admin
       .from("network_blocks")
       .update({ ended_at: new Date().toISOString() })
-      .eq("network", GATEWAY_RANGE)
+      .in("network", [GATEWAY_RANGE, MAPPED_RANGE])
       .like("reason", "signup network block test %")
       .is("ended_at", null);
   });
@@ -288,7 +289,7 @@ describe("network blocks on sign-ups", () => {
     });
 
     it("reads an IPv4-mapped IPv6 address as its IPv4 address", async () => {
-      const id = await block("198.51.100.64/27", ["signups"]);
+      const id = await block(MAPPED_RANGE, ["signups"]);
       expect(refused(hook("::ffff:198.51.100.70"))).toBe(true);
       expect(refused(hook("198.51.100.71"))).toBe(true);
       expect(hook("198.51.100.200")).toEqual({});
@@ -346,7 +347,10 @@ describe("network blocks on sign-ups", () => {
     it("lets a sign-up through rather than wait on a lock on the blocks", async () => {
       const id = await block(`${v6(5)}::/48`, ["signups"]);
       expect(refused(hook(`${v6(5)}::1`))).toBe(true);
-      // Another session holds the table as a migration altering it would.
+      // Another session holds the table as a migration altering it would, only
+      // until the hook has answered: the app's own reads of the blocks wait on
+      // the lock too, and other suites use them. The timeout ends the hold if
+      // the hook waits for it after all.
       const holder = spawn("psql", [DB_URL!, "-At", "-v", "ON_ERROR_STOP=1"], {
         stdio: ["pipe", "pipe", "inherit"],
       });
@@ -356,15 +360,18 @@ describe("network blocks on sign-ups", () => {
         })
       );
       holder.stdin.write(
-        "begin; lock table public.network_blocks in access exclusive mode; select 'locked'; select pg_sleep(4); commit;\n"
+        "set idle_in_transaction_session_timeout = '4s'; begin; lock table public.network_blocks in access exclusive mode; select 'locked';\n"
       );
-      holder.stdin.end();
       const exited = new Promise((resolve) => holder.on("exit", resolve));
       await locked;
       const started = Date.now();
-      expect(hook(`${v6(5)}::1`)).toEqual({});
-      expect(Date.now() - started).toBeLessThan(2_500);
-      await exited;
+      try {
+        expect(hook(`${v6(5)}::1`)).toEqual({});
+        expect(Date.now() - started).toBeLessThan(2_500);
+      } finally {
+        holder.stdin.end("commit;\n");
+        await exited;
+      }
       expect(refused(hook(`${v6(5)}::1`))).toBe(true);
       expect(await hits(id)).toEqual({ signups: 2 });
     });

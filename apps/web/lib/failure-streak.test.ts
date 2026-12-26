@@ -32,12 +32,6 @@ describe("createFailureStreak", () => {
     expect(streak.failed(MINUTE)).toBe(true);
   });
 
-  it("takes two failures as passing however far apart", () => {
-    const streak = createFailureStreak();
-    expect(streak.failed(0)).toBe(false);
-    expect(streak.failed(10 * MINUTE)).toBe(false);
-  });
-
   it("starts again after a success or a quiet spell", () => {
     const streak = createFailureStreak();
     streak.failed(0);

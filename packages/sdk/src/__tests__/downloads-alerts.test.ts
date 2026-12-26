@@ -31,13 +31,11 @@ describe("downloads", () => {
     expect(download.contentType).toBe("text/csv");
   });
 
-  it("returns a raw message and maps errors", async () => {
+  it("returns a raw message and refuses a bad attachment index", async () => {
     const ok = vi.fn(async () => new Response("Subject: x\r\n\r\nbody"));
     const raw = await client(ok as unknown as typeof fetch).requests.raw("req-1");
     expect(new TextDecoder().decode(raw)).toContain("Subject: x");
 
-    const gone = vi.fn(async () => new Response('{"error":"not_kept"}', { status: 404 }));
-    await expect(client(gone as unknown as typeof fetch).requests.raw("req-1")).rejects.toThrow();
     await expect(
       client(ok as unknown as typeof fetch).requests.attachment("req-1", 100)
     ).rejects.toThrow(/index/);

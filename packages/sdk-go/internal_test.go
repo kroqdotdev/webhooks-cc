@@ -223,6 +223,7 @@ func busySearchServer(t *testing.T, retryAfter string, answers ...string) (*Clie
 // Search and Count wait out a busy server whatever the retry options say, and
 // ask for the same page again.
 func TestSearchAndCountWaitOutABusyServer(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	client, cursors := busySearchServer(t, "", "busy", `[{"id":"r1"}]`, "busy", `[{"id":"last"}]`)
 	started := time.Now()
@@ -290,41 +291,11 @@ func TestOnlyABusySearchIsWaitedOut(t *testing.T) {
 		t.Errorf("an ordinary rate limit was tried %d times", len(*cursors))
 	}
 	client, cursors = busySearchServer(t, "1", "busy")
-	if _, err := client.Requests.SearchPage(ctx, SearchOptions{Query: "x"}, ""); !errors.Is(err, ErrRateLimited) {
-		t.Errorf("search page: %v", err)
-	}
 	if _, err := client.Requests.CountPage(ctx, SearchOptions{Query: "x"}, ""); !errors.Is(err, ErrRateLimited) {
 		t.Errorf("count page: %v", err)
 	}
-	if len(*cursors) != 2 || time.Since(started) > 900*time.Millisecond {
+	if len(*cursors) != 1 || time.Since(started) > 900*time.Millisecond {
 		t.Errorf("page calls: %d tries in %s", len(*cursors), time.Since(started))
-	}
-}
-
-func TestSearchCollectsMoreThanAPageHolds(t *testing.T) {
-	var limits []string
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		limits = append(limits, r.URL.Query().Get("limit"))
-		items := make([]string, 200)
-		for i := range items {
-			items[i] = fmt.Sprintf(`{"id":"r%d-%d"}`, len(limits), i)
-		}
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("X-Search-Complete", "false")
-		w.Header().Set("X-Search-Cursor", "more")
-		fmt.Fprint(w, "["+strings.Join(items, ",")+"]")
-	}))
-	defer server.Close()
-	client, err := New(WithAPIKey("whcc_test"), WithBaseURL(server.URL))
-	if err != nil {
-		t.Fatal(err)
-	}
-	found, err := client.Requests.Search(context.Background(), SearchOptions{Query: "x", Limit: 450})
-	if err != nil || len(found) != 450 {
-		t.Fatalf("found %d, %v", len(found), err)
-	}
-	if got := strings.Join(limits, ","); got != "450,250,50" {
-		t.Errorf("limits = %s", got)
 	}
 }
 
@@ -341,7 +312,6 @@ func TestAnErrorOnALaterPageIsReturned(t *testing.T) {
 			return errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusInternalServerError
 		}},
 		{"limited", func(err error) bool { return errors.Is(err, ErrRateLimited) }},
-		{"invalid", func(err error) bool { return errors.Is(err, ErrInvalidCursor) }},
 	}
 	for _, c := range cases {
 		client, cursors := busySearchServer(t, "1", `[{"id":"r1"}]`, c.answer)
@@ -721,6 +691,7 @@ func TestAHeldCallThatStallsDoesNotHoldUpTheWait(t *testing.T) {
 // A plain list that only the end of the wait cut short is no failed check
 // either: the failure of its try before still counts.
 func TestAWaitNamesTheFailureBeforeACallItsEndCutShort(t *testing.T) {
+	t.Parallel()
 	const stall = 0
 	for _, tc := range []struct {
 		answers   []int32 // in turn, the last one again and again

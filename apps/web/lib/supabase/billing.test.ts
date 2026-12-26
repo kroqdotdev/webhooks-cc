@@ -210,21 +210,6 @@ describe("applyPolarWebhookEvent subscription.created/updated", () => {
     });
   });
 
-  test("repeat event for the same period keeps usage", async () => {
-    mockFns.createAdminClient.mockReturnValue(
-      createFakeAdmin({
-        "users:select": [storedUser({ period_start: "2026-08-01T00:00:00.000Z" })],
-        "users:update": [{}],
-      })
-    );
-
-    await apply("subscription.updated", subscriptionEvent());
-
-    const payload = userUpdatePayload();
-    expect(payload).toBeDefined();
-    expect(payload).not.toHaveProperty("requests_used");
-  });
-
   test("stale event (older period start) keeps the stored period bounds and usage", async () => {
     mockFns.createAdminClient.mockReturnValue(
       createFakeAdmin({

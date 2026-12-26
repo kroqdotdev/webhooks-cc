@@ -11,8 +11,7 @@ import {
 /**
  * The agent claim page (/agent/claim?attempt=...): signed-out redirect, the
  * request summary, a wrong code, connecting, declining, the wrong account,
- * an identity provider's link request, and Connected Agents in Account, in
- * both themes.
+ * an identity provider's link request, and Connected Agents in Account.
  * Registrations and attempts are seeded with the service role, hashed the
  * way lib/agent/claims.ts hashes them.
  */
@@ -106,42 +105,37 @@ test("signed out, the claim link goes through login and keeps the attempt", asyn
   expect(redirect).toBe(`/agent/claim?attempt=${attempt}`);
 });
 
-for (const theme of ["light", "dark"] as const) {
-  test(`connects an agent in ${theme}`, async ({ page }) => {
-    const { attempt, code, slug } = await seedAttempt(owner.email, {
-      clientName: `E2E agent ${theme}`,
-    });
-    await openAs(page, owner, `/agent/claim?attempt=${attempt}`, theme);
-    await (theme === "dark"
-      ? expect(page.locator("html")).toHaveClass(/\bdark\b/)
-      : expect(page.locator("html")).not.toHaveClass(/\bdark\b/));
-
-    const panel = page.getByTestId("agent-claim");
-    await expect(panel.getByRole("heading", { name: "Connect an agent" })).toBeVisible({
-      timeout: 15000,
-    });
-    await expect(panel.getByText(`E2E agent ${theme}`)).toBeVisible();
-    await expect(panel.getByText("name given by the agent")).toBeVisible();
-    await expect(panel.getByText(slug!, { exact: false })).toBeVisible();
-
-    const input = panel.getByLabel("Code from the agent");
-    await input.fill(code === "000000" ? "111111" : "000000");
-    await panel.getByRole("button", { name: "Connect" }).click();
-    await expect(panel.getByRole("alert")).toHaveText(/That code is not right\. 4 tries left\./);
-
-    await input.fill(code);
-    await panel.getByRole("button", { name: "Connect" }).click();
-    await expect(panel.getByRole("heading", { name: "Agent connected" })).toBeVisible();
-    await expect(panel.getByText(slug!)).toBeVisible();
-
-    const { data: endpoint } = await admin
-      .from("endpoints")
-      .select("user_id, agent_registration_id")
-      .eq("slug", slug!)
-      .single();
-    expect(endpoint).toEqual({ user_id: owner.id, agent_registration_id: null });
+test("connects an agent", async ({ page }) => {
+  const { attempt, code, slug } = await seedAttempt(owner.email, {
+    clientName: "E2E connecting agent",
   });
-}
+  await openAs(page, owner, `/agent/claim?attempt=${attempt}`);
+
+  const panel = page.getByTestId("agent-claim");
+  await expect(panel.getByRole("heading", { name: "Connect an agent" })).toBeVisible({
+    timeout: 15000,
+  });
+  await expect(panel.getByText("E2E connecting agent")).toBeVisible();
+  await expect(panel.getByText("name given by the agent")).toBeVisible();
+  await expect(panel.getByText(slug!, { exact: false })).toBeVisible();
+
+  const input = panel.getByLabel("Code from the agent");
+  await input.fill(code === "000000" ? "111111" : "000000");
+  await panel.getByRole("button", { name: "Connect" }).click();
+  await expect(panel.getByRole("alert")).toHaveText(/That code is not right\. 4 tries left\./);
+
+  await input.fill(code);
+  await panel.getByRole("button", { name: "Connect" }).click();
+  await expect(panel.getByRole("heading", { name: "Agent connected" })).toBeVisible();
+  await expect(panel.getByText(slug!)).toBeVisible();
+
+  const { data: endpoint } = await admin
+    .from("endpoints")
+    .select("user_id, agent_registration_id")
+    .eq("slug", slug!)
+    .single();
+  expect(endpoint).toEqual({ user_id: owner.id, agent_registration_id: null });
+});
 
 test(`links an identity provider's identity`, async ({ page }) => {
   // No provider is trusted in development, so the page falls back to the

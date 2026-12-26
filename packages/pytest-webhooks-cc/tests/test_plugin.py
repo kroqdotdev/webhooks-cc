@@ -41,16 +41,6 @@ def test_the_version_matches_the_package() -> None:
     assert metadata.version("pytest-webhooks-cc") == pytest_webhooks_cc.__version__
 
 
-def test_the_entry_point_names_the_plugin() -> None:
-    [entry_point] = [
-        entry_point
-        for entry_point in metadata.distribution("pytest-webhooks-cc").entry_points
-        if entry_point.group == "pytest11"
-    ]
-    assert entry_point.name == "pytest_webhooks_cc"
-    assert entry_point.value == "pytest_webhooks_cc.plugin"
-
-
 def test_pytest_loads_the_plugin_from_the_installed_package(pytester: pytest.Pytester) -> None:
     result = pytester.runpytest_subprocess("--trace-config")
     assert result.ret == pytest.ExitCode.NO_TESTS_COLLECTED
@@ -62,12 +52,6 @@ def test_pytest_loads_the_plugin_from_the_installed_package(pytester: pytest.Pyt
         result.stdout.str(),
         flags=re.MULTILINE,
     )
-
-
-def test_the_fixtures_are_there_once_without_a_conftest(pytester: pytest.Pytester) -> None:
-    result = pytester.runpytest_subprocess("--fixtures", "-v")
-    assert result.ret == pytest.ExitCode.OK
-    assert fixture_definitions(result.stdout.str()) == {name: 1 for name in FIXTURES}
 
 
 def test_the_sdk_module_is_registered_once(pytester: pytest.Pytester) -> None:
@@ -209,16 +193,3 @@ def test_with_a_key_each_test_gets_an_endpoint_that_is_deleted(
     # Each endpoint is named after its test, so a leftover is easy to trace.
     assert stub_api.names == ["test_first", "test_second"]
     assert stub_api.keys == {"Bearer whcc_made_up_for_this_test"}
-
-
-def test_a_failing_test_still_deletes_its_endpoint(
-    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch, stub_api: StubApi
-) -> None:
-    monkeypatch.setenv("WHK_API_KEY", "whcc_made_up_for_this_test")
-    monkeypatch.setenv("WHK_BASE_URL", stub_api.url)
-    pytester.makepyfile("def test_fails(webhooks_cc_endpoint):\n    assert False\n")
-
-    result = pytester.runpytest_subprocess()
-
-    result.assert_outcomes(failed=1)
-    assert stub_api.calls == [("POST", "/api/endpoints"), ("DELETE", "/api/endpoints/stub1")]

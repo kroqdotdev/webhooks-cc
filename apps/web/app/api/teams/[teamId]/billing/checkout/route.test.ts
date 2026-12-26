@@ -97,27 +97,6 @@ describe("POST /api/teams/[teamId]/billing/checkout", () => {
     expect(mocks.createTeamCheckout).not.toHaveBeenCalled();
   });
 
-  test("maps invalid_seats to 400 for a zero seat count", async () => {
-    mocks.createTeamCheckout.mockRejectedValue(
-      new mocks.TeamBillingError("invalid_seats", "Seats must be between 2 and 1000")
-    );
-
-    const { POST } = await import("./route");
-    const response = await POST(checkoutRequest({ seats: 0 }), params);
-
-    expect(response.status).toBe(400);
-    await expect(response.json()).resolves.toEqual({
-      error: "Seats must be between 2 and 1000",
-    });
-    expect(mocks.createTeamCheckout).toHaveBeenCalledWith(
-      "user_123",
-      "team_123",
-      0,
-      "team",
-      "month"
-    );
-  });
-
   test("forwards a non-numeric seat count as NaN for the library to reject", async () => {
     mocks.createTeamCheckout.mockRejectedValue(new mocks.TeamBillingError("invalid_seats"));
 

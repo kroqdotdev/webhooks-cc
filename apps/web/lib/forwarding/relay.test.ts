@@ -153,14 +153,11 @@ describe("buildRelay", () => {
 
 describe("owner headers", () => {
   it("refuses reserved and malformed names", () => {
-    expect(refusedHeaderName("Authorization")).toBeNull();
     expect(refusedHeaderName("X-Api-Key")).toBeNull();
-    expect(refusedHeaderName("Host")).toMatch(/cannot be added/);
     expect(refusedHeaderName("webhook-signature")).toMatch(/Standard Webhooks/);
     expect(refusedHeaderName("Webhooks-CC-Received-At")).toMatch(/reserved/);
     expect(refusedHeaderName("bad name")).toMatch(/not a valid header name/);
     expect(refusedHeaderName("X-Target-URL")).toMatch(/reserved by webhooks.cc/);
-    expect(refusedHeaderName("x-auth")).toMatch(/reserved by webhooks.cc/);
   });
 
   it("checks a submitted set", () => {

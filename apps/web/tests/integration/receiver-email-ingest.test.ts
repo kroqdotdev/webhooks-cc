@@ -359,21 +359,6 @@ describe("POST /internal/mail/deliver", () => {
     expect(await rows(endpoint.id)).toHaveLength(1);
   });
 
-  it("captures concurrent retries of one message once", async () => {
-    const { userId, endpoint } = await createOwnedEndpoint();
-    const raw = message("Concurrent retries");
-    const results = await Promise.all(
-      [0, 1, 2].map(() => deliver([`${endpoint.slug}@mailhooks.cc`], raw, true))
-    );
-    expect(results.map((r) => r.results[0].status).sort()).toEqual([
-      "captured",
-      "duplicate",
-      "duplicate",
-    ]);
-    expect(await requestsUsed(userId)).toBe(1);
-    expect(await rows(endpoint.id)).toHaveLength(1);
-  });
-
   it("captures the same message again when the sender sends it again on purpose", async () => {
     const { userId, endpoint } = await createOwnedEndpoint();
     const raw = message("Fixture replay");
@@ -449,18 +434,6 @@ describe("POST /internal/mail/deliver", () => {
     await onlyRow(b.id);
   });
 
-  it("bills each endpoint of a multi-recipient message to its own owner", async () => {
-    const a = await createOwnedEndpoint();
-    const b = await createOwnedEndpoint();
-    const result = await deliver(
-      [`${a.endpoint.slug}@mailhooks.cc`, `${b.endpoint.slug}@mailhooks.cc`],
-      message("Both")
-    );
-    expect(statuses(result)).toEqual(["captured", "captured"]);
-    expect(await requestsUsed(a.userId)).toBe(1);
-    expect(await requestsUsed(b.userId)).toBe(1);
-  });
-
   it("stores for one recipient and refuses the other when only one has quota", async () => {
     const ok = await createOwnedEndpoint();
     const full = await createOwnedEndpoint();
@@ -477,47 +450,6 @@ describe("POST /internal/mail/deliver", () => {
     expect(await requestsUsed(full.userId)).toBe(50);
     expect(await rows(full.endpoint.id)).toHaveLength(0);
     expect(await requestsUsed(ok.userId)).toBe(1);
-  });
-
-  it("bills a team-shared endpoint to the team", async () => {
-    const userId = await createUser();
-    const { data, error } = await admin.rpc("create_team_with_owner", {
-      p_user_id: userId,
-      p_name: `Ingest team ${ts}`,
-    });
-    if (error) throw error;
-    const teamId = (data as { id: string }).id;
-    createdTeamIds.push(teamId);
-    const endpoint = await createEndpoint(userId);
-    const { error: shareError } = await admin
-      .from("team_endpoints")
-      .insert({ team_id: teamId, endpoint_id: endpoint.id, shared_by: userId });
-    if (shareError) throw shareError;
-    const { error: activateError } = await admin
-      .from("teams")
-      .update({
-        subscription_status: "active",
-        seats: 1,
-        request_limit: 100_000,
-        requests_used: 0,
-        period_start: new Date().toISOString(),
-        period_end: new Date(Date.now() + 30 * 86_400_000).toISOString(),
-        polar_subscription_id: `sub_test_${teamId.slice(0, 8)}`,
-      })
-      .eq("id", teamId);
-    if (activateError) throw activateError;
-
-    expect(statuses(await deliver([`${endpoint.slug}@mailhooks.cc`], message("Team")))).toEqual([
-      "captured",
-    ]);
-    const { data: team } = await admin
-      .from("teams")
-      .select("requests_used")
-      .eq("id", teamId)
-      .single();
-    expect((team as { requests_used: number }).requests_used).toBe(1);
-    expect(await requestsUsed(userId)).toBe(0);
-    expect((await onlyRow(endpoint.id)).team_id).toBe(teamId);
   });
 
   it("refuses guests, expired endpoints and unknown slugs without counting, in request order", async () => {

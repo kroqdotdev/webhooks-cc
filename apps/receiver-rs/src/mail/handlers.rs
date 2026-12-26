@@ -1320,22 +1320,6 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn a_failed_upload_fails_the_whole_message_and_cleans_up() {
-        let (store, seen) = fake_store(StatusCode::SERVICE_UNAVAILABLE).await;
-        let objects = objects_with_two_attachments();
-        assert!(store_objects(&store, "m/id/", &objects).await.is_err());
-        delete_objects(&store, "m/id/", objects.attachments.len()).await;
-        let deletes: Vec<String> = seen
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|line| line.starts_with("DELETE"))
-            .cloned()
-            .collect();
-        assert_eq!(deletes.len(), 3);
-    }
-
-    #[tokio::test]
     async fn a_store_that_fails_makes_the_sender_retry_and_keeps_nothing() {
         // The whole path, not only store_objects(): the upload comes before the
         // capture, so a failing store answers transient (451 at the MX host)

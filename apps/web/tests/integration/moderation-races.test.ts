@@ -51,11 +51,16 @@ function totp(secret: string): string {
   return String((hmac.readUInt32BE(offset) & 0x7fffffff) % 1_000_000).padStart(6, "0");
 }
 
+// How many accounts each label has had: a test that runs again needs a new one.
+const made = new Map<string, number>();
+
+/** The address of the label's newest account. */
 function address(label: string): string {
-  return `test-modrace-${label}-${ts}@webhooks-test.local`;
+  return `test-modrace-${label}-${made.get(label)}-${ts}@webhooks-test.local`;
 }
 
 async function createUser(label: string): Promise<string> {
+  made.set(label, (made.get(label) ?? 0) + 1);
   const { data, error } = await admin.auth.admin.createUser({
     email: address(label),
     password: PASSWORD,
@@ -91,7 +96,7 @@ async function createEndpoint(userId: string | null, label: string) {
   const { data, error } = await admin
     .from("endpoints")
     .insert({
-      slug: `modrace-${label}-${ts}`.slice(0, 40),
+      slug: `modrace-${label}-${endpointIds.length}-${ts}`.slice(0, 40),
       user_id: userId,
       name: label,
       ...(userId ? {} : { expires_at: new Date(Date.now() + 86_400_000).toISOString() }),
@@ -520,7 +525,10 @@ describe("a report's lift", () => {
   });
 });
 
-describe("a timeout that ends", () => {
+// A web server running beside the tests ends timeouts once a minute too, and
+// may take a test's row in the moment before the test's own pass. Its hooks then
+// never run, which fails the test, so it gets another turn with a new account.
+describe("a timeout that ends", { retry: 2 }, () => {
   it("leaves GoTrue as the database says when staff suspend and lift during its unban", async () => {
     const owner = await createUser("late-reban");
     const { moderateAccount } = await import("@/lib/moderation/accounts");

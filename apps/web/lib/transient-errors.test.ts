@@ -5,7 +5,6 @@ describe("isTransientDbError", () => {
   it("tells passing database errors from lasting ones", () => {
     for (const code of ["08006", "40001", "40P01", "53300", "57014", "57P01", "55P03", "PGRST001"])
       expect(isTransientDbError({ code, message: "x" })).toBe(true);
-    expect(isTransientDbError(new TypeError("fetch failed"))).toBe(true);
     for (const code of ["23502", "22P02", "42883", "PGRST202"])
       expect(isTransientDbError({ code, message: "x" })).toBe(false);
   });

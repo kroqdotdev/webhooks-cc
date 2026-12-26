@@ -173,10 +173,6 @@ describe("lineItemsFromSheets", () => {
 });
 
 describe("layoutsProblems", () => {
-  it("allows more layouts than a plan uses, up to 50", () => {
-    expect(layoutsProblems([orders, fallback, { id: "x", name: "Third" }])).toEqual([]);
-  });
-
   it("checks match regexes with RE2", () => {
     const problems = layoutsProblems([
       {

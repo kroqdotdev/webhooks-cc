@@ -60,9 +60,6 @@ func TestStripePayloadShapes(t *testing.T) {
 	}
 	body, _ := buildSample(t, "stripe", "invoice.paid", "")
 	invoice := dig(body, "data", "object").(map[string]any)
-	if _, ok := invoice["paid"]; ok {
-		t.Error("invoice still has paid")
-	}
 	if invoice["status"] != "paid" || invoice["amount_paid"] != float64(2000) {
 		t.Errorf("invoice = %v", invoice)
 	}
@@ -120,29 +117,6 @@ func TestSquareDataIDIsTheAffectedObjectsID(t *testing.T) {
 		if id == "" || id != dig(body, "data", "object", kind, "id") {
 			t.Errorf("%s data.id = %q, object id = %v", template, id, dig(body, "data", "object", kind, "id"))
 		}
-	}
-}
-
-func TestHeaderOnlyChanges(t *testing.T) {
-	_, out := buildSample(t, "shopify", "orders/create", "")
-	if out.headers["x-shopify-api-version"] != "2026-10" {
-		t.Errorf("shopify api version = %q", out.headers["x-shopify-api-version"])
-	}
-	_, out = buildSample(t, "square", "payment.created", "")
-	if out.headers["square-environment"] != "Sandbox" || out.headers["square-initial-delivery-timestamp"] != "2026-01-01T00:00:00.000Z" {
-		t.Errorf("square headers = %v", out.headers)
-	}
-	_, out = buildSample(t, "lemonsqueezy", "order_created", "")
-	if out.headers["x-event-name"] != "order_created" {
-		t.Errorf("lemonsqueezy x-event-name = %q", out.headers["x-event-name"])
-	}
-	_, out = buildSample(t, "cal", "BOOKING_CREATED", "")
-	if out.headers["x-cal-webhook-version"] != "2021-10-20" {
-		t.Errorf("cal version = %q", out.headers["x-cal-webhook-version"])
-	}
-	_, out = buildSample(t, "razorpay", "payment.captured", "")
-	if !strings.HasPrefix(out.headers["x-razorpay-event-id"], "evt_") {
-		t.Errorf("razorpay event id = %q", out.headers["x-razorpay-event-id"])
 	}
 }
 

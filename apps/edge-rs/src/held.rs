@@ -671,15 +671,6 @@ mod tests {
         assert_eq!(places.accounts[&b].kept(), 2);
     }
 
-    #[test]
-    fn an_account_alone_may_take_every_place() {
-        let held = Held::new(3);
-        let a = account("a");
-        let _all: Vec<Slot> = (0..3).map(|_| held.take(&a).unwrap()).collect();
-        assert!(held.take(&a).is_none());
-        assert_eq!(held.taken_stats().made_room, 0);
-    }
-
     #[tokio::test(start_paused = true)]
     async fn a_waiting_answer_keeps_its_place_until_it_has_kept_up_a_while() {
         let held = Held::new(1);

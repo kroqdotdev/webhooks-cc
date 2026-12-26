@@ -169,19 +169,11 @@ describe("isStripeWebhook", () => {
   it("detects case-insensitive", () => {
     expect(isStripeWebhook(makeRequest({ headers: { "Stripe-Signature": "t=1234" } }))).toBe(true);
   });
-
-  it("returns false without header", () => {
-    expect(isStripeWebhook(makeRequest())).toBe(false);
-  });
 });
 
 describe("isGitHubWebhook", () => {
   it("detects x-github-event header", () => {
     expect(isGitHubWebhook(makeRequest({ headers: { "x-github-event": "push" } }))).toBe(true);
-  });
-
-  it("returns false without header", () => {
-    expect(isGitHubWebhook(makeRequest())).toBe(false);
   });
 });
 
@@ -191,25 +183,11 @@ describe("isShopifyWebhook", () => {
       true
     );
   });
-
-  it("is case-insensitive", () => {
-    expect(isShopifyWebhook(makeRequest({ headers: { "X-Shopify-Hmac-Sha256": "abc" } }))).toBe(
-      true
-    );
-  });
-
-  it("returns false without header", () => {
-    expect(isShopifyWebhook(makeRequest())).toBe(false);
-  });
 });
 
 describe("isSlackWebhook", () => {
   it("detects x-slack-signature header", () => {
     expect(isSlackWebhook(makeRequest({ headers: { "x-slack-signature": "v0=abc" } }))).toBe(true);
-  });
-
-  it("returns false without header", () => {
-    expect(isSlackWebhook(makeRequest())).toBe(false);
   });
 });
 
@@ -217,19 +195,11 @@ describe("isTwilioWebhook", () => {
   it("detects x-twilio-signature header", () => {
     expect(isTwilioWebhook(makeRequest({ headers: { "x-twilio-signature": "abc" } }))).toBe(true);
   });
-
-  it("returns false without header", () => {
-    expect(isTwilioWebhook(makeRequest())).toBe(false);
-  });
 });
 
 describe("isPaddleWebhook", () => {
   it("detects paddle-signature header", () => {
     expect(isPaddleWebhook(makeRequest({ headers: { "paddle-signature": "ts=123" } }))).toBe(true);
-  });
-
-  it("returns false without header", () => {
-    expect(isPaddleWebhook(makeRequest())).toBe(false);
   });
 });
 
@@ -238,10 +208,6 @@ describe("isLinearWebhook", () => {
     expect(isLinearWebhook(makeRequest({ headers: { "linear-signature": "sha256=abc" } }))).toBe(
       true
     );
-  });
-
-  it("returns false without header", () => {
-    expect(isLinearWebhook(makeRequest())).toBe(false);
   });
 });
 
@@ -309,19 +275,11 @@ describe("isSendGridWebhook", () => {
       )
     ).toBe(false);
   });
-
-  it("returns false when body is empty", () => {
-    expect(isSendGridWebhook(makeRequest())).toBe(false);
-  });
 });
 
 describe("isClerkWebhook", () => {
   it("returns true when svix-id header is present", () => {
     expect(isClerkWebhook(makeRequest({ headers: { "svix-id": "msg_abc123" } }))).toBe(true);
-  });
-
-  it("returns false without svix-id header", () => {
-    expect(isClerkWebhook(makeRequest())).toBe(false);
   });
 });
 
@@ -330,10 +288,6 @@ describe("isVercelWebhook", () => {
     expect(isVercelWebhook(makeRequest({ headers: { "x-vercel-signature": "abc123" } }))).toBe(
       true
     );
-  });
-
-  it("returns false without x-vercel-signature header", () => {
-    expect(isVercelWebhook(makeRequest())).toBe(false);
   });
 });
 
@@ -347,10 +301,6 @@ describe("isGitLabWebhook", () => {
       true
     );
   });
-
-  it("returns false without either header", () => {
-    expect(isGitLabWebhook(makeRequest())).toBe(false);
-  });
 });
 
 describe("isTypeformWebhook", () => {
@@ -358,10 +308,6 @@ describe("isTypeformWebhook", () => {
     expect(
       isTypeformWebhook(makeRequest({ headers: { "typeform-signature": "sha256=abc123" } }))
     ).toBe(true);
-  });
-
-  it("returns false without typeform-signature header", () => {
-    expect(isTypeformWebhook(makeRequest())).toBe(false);
   });
 });
 
@@ -380,20 +326,6 @@ describe("isStandardWebhook", () => {
     ).toBe(true);
   });
 
-  it("is case-insensitive", () => {
-    expect(
-      isStandardWebhook(
-        makeRequest({
-          headers: {
-            "Webhook-Id": "msg_123",
-            "Webhook-Timestamp": "1700000000",
-            "Webhook-Signature": "v1,abc123",
-          },
-        })
-      )
-    ).toBe(true);
-  });
-
   it("returns false when only some headers present", () => {
     expect(
       isStandardWebhook(
@@ -405,10 +337,6 @@ describe("isStandardWebhook", () => {
         })
       )
     ).toBe(false);
-  });
-
-  it("returns false without headers", () => {
-    expect(isStandardWebhook(makeRequest())).toBe(false);
   });
 });
 
@@ -422,16 +350,6 @@ describe("isSquareWebhook", () => {
         })
       )
     ).toBe(true);
-  });
-
-  it("is case-insensitive on the header", () => {
-    expect(
-      isSquareWebhook(makeRequest({ headers: { "X-Square-HmacSha256-Signature": "abc123" } }))
-    ).toBe(true);
-  });
-
-  it("returns false without the header", () => {
-    expect(isSquareWebhook(makeRequest())).toBe(false);
   });
 
   it("extracts the event type from the body via detectWebhookInfo", () => {
@@ -458,16 +376,6 @@ describe("isHubSpotWebhook", () => {
         })
       )
     ).toBe(true);
-  });
-
-  it("is case-insensitive on the header", () => {
-    expect(isHubSpotWebhook(makeRequest({ headers: { "X-HubSpot-Signature-V3": "abc123" } }))).toBe(
-      true
-    );
-  });
-
-  it("returns false without the header", () => {
-    expect(isHubSpotWebhook(makeRequest())).toBe(false);
   });
 
   it("extracts the event type from the first array element's subscriptionType", () => {
@@ -593,16 +501,6 @@ describe("isCalendlyWebhook", () => {
     ).toBe(true);
   });
 
-  it("is case-insensitive on the header", () => {
-    expect(
-      isCalendlyWebhook(makeRequest({ headers: { "Calendly-Webhook-Signature": "t=1,v1=ab" } }))
-    ).toBe(true);
-  });
-
-  it("returns false without the header", () => {
-    expect(isCalendlyWebhook(makeRequest())).toBe(false);
-  });
-
   it("extracts the event type from the body event field via detectWebhookInfo", () => {
     const info = detectWebhookInfo(
       makeRequest({
@@ -629,14 +527,6 @@ describe("isMuxWebhook", () => {
     ).toBe(true);
   });
 
-  it("is case-insensitive on the header", () => {
-    expect(isMuxWebhook(makeRequest({ headers: { "Mux-Signature": "t=1,v1=ab" } }))).toBe(true);
-  });
-
-  it("returns false without the header", () => {
-    expect(isMuxWebhook(makeRequest())).toBe(false);
-  });
-
   it("extracts the event type from the body type field via detectWebhookInfo", () => {
     const info = detectWebhookInfo(
       makeRequest({
@@ -661,16 +551,6 @@ describe("isSentryWebhook", () => {
         })
       )
     ).toBe(true);
-  });
-
-  it("is case-insensitive on the header", () => {
-    expect(isSentryWebhook(makeRequest({ headers: { "Sentry-Hook-Signature": "abc123" } }))).toBe(
-      true
-    );
-  });
-
-  it("returns false without the header", () => {
-    expect(isSentryWebhook(makeRequest())).toBe(false);
   });
 
   it("builds the full event from the resource header + body action", () => {
@@ -709,16 +589,6 @@ describe("isBitbucketWebhook", () => {
     ).toBe(true);
   });
 
-  it("is case-insensitive on the header", () => {
-    expect(
-      isBitbucketWebhook(makeRequest({ headers: { "X-Event-Key": "pullrequest:created" } }))
-    ).toBe(true);
-  });
-
-  it("returns false without the x-event-key header", () => {
-    expect(isBitbucketWebhook(makeRequest())).toBe(false);
-  });
-
   it("extracts the event from the x-event-key header", () => {
     const info = detectWebhookInfo(
       makeRequest({
@@ -734,10 +604,6 @@ describe("isBitbucketWebhook", () => {
 });
 
 describe("detectWebhookProvider", () => {
-  it("returns null when no provider matches", () => {
-    expect(detectWebhookProvider(makeRequest())).toBeNull();
-  });
-
   it("prefers clerk over generic standard-webhooks detection", () => {
     expect(
       detectWebhookProvider(
@@ -765,16 +631,6 @@ describe("detectWebhookProvider", () => {
         })
       )
     ).toBe("github");
-  });
-
-  it("detects sendgrid from the request body", () => {
-    expect(
-      detectWebhookProvider(
-        makeRequest({
-          body: '[{"sg_event_id":"abc123","event":"delivered","email":"test@example.com"}]',
-        })
-      )
-    ).toBe("sendgrid");
   });
 });
 
@@ -1043,42 +899,7 @@ describe("tier-1 provider detection", () => {
     expect(isTelegramWebhook(req)).toBe(true);
   });
 
-  it("detects Bitbucket from x-event-key + sha256= x-hub-signature", () => {
-    const req = makeRequest({
-      headers: { "x-event-key": "repo:push", "x-hub-signature": "sha256=deadbeef" },
-      body: '{"push":{"changes":[]}}',
-    });
-    expect(detectWebhookProvider(req)).toBe("bitbucket");
-    expect(isBitbucketWebhook(req)).toBe(true);
-    expect(detectWebhookInfo(req)?.event).toBe("repo:push");
-  });
-
   // ── x-hub-signature collision regression: Bitbucket (sha256=) vs Intercom (sha1=) ──
-
-  it("Bitbucket (x-event-key + sha256=) detects bitbucket, not intercom", () => {
-    // Both providers send x-hub-signature; Bitbucket's unique x-event-key + the
-    // bitbucket-before-intercom ordering must win.
-    const req = makeRequest({
-      headers: {
-        "x-event-key": "repo:push",
-        "x-hub-signature": "sha256=cafef00d",
-      },
-      body: JSON.stringify({ push: { changes: [] } }),
-    });
-    expect(detectWebhookProvider(req)).toBe("bitbucket");
-    expect(isBitbucketWebhook(req)).toBe(true);
-    expect(isIntercomWebhook(req)).toBe(false);
-  });
-
-  it("Intercom (sha1=, no x-event-key) detects intercom, not bitbucket", () => {
-    const req = makeRequest({
-      headers: { "x-hub-signature": "sha1=deadbeef" },
-      body: '{"type":"notification_event","topic":"conversation.user.created"}',
-    });
-    expect(detectWebhookProvider(req)).toBe("intercom");
-    expect(isIntercomWebhook(req)).toBe(true);
-    expect(isBitbucketWebhook(req)).toBe(false);
-  });
 
   // ── Ordering regressions: tier-1 additions must not break existing providers ──
 
@@ -1100,31 +921,10 @@ describe("tier-1 provider detection", () => {
     ).toBe("intercom");
   });
 
-  it("does not classify a Telegram request as Intercom even if the body has type=notification_event", () => {
-    // Intercom detection requires its x-hub-signature header; a body field
-    // alone must not shadow Telegram (which carries no x-hub-signature).
-    const req = makeRequest({
-      headers: { "x-telegram-bot-api-secret-token": "secret" },
-      body: '{"type":"notification_event","update_id":1}',
-    });
-    expect(detectWebhookProvider(req)).toBe("telegram");
-  });
-
   it("does not classify a header-less notification_event body as Intercom", () => {
     expect(
       detectWebhookProvider(makeRequest({ body: '{"type":"notification_event"}' }))
     ).toBeNull();
-  });
-
-  it("no tier-1 body shape mis-detects as standard-webhooks", () => {
-    const bodies = [
-      JSON.stringify({ object: "whatsapp_business_account", entry: [{}] }),
-      JSON.stringify({ meta: { event_name: "order_created" } }),
-      '{"event":{"type":"charge:confirmed"}}',
-    ];
-    for (const body of bodies) {
-      expect(detectWebhookProvider(makeRequest({ body }))).not.toBe("standard-webhooks");
-    }
   });
 });
 

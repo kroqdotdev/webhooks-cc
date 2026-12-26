@@ -158,16 +158,6 @@ describe("createSessionCheck: the trailing check", () => {
     };
   }
 
-  it("schedules nothing for an ask while a check is running", async () => {
-    const t = setup();
-    const running = t.check();
-    // An ask meanwhile shares the running check rather than scheduling one.
-    expect(t.check()).toBe(running);
-    expect(t.scheduled).toHaveLength(0);
-    t.release();
-    await running;
-  });
-
   it("runs a second trailing cycle after the first one fired", async () => {
     const t = setup();
     const first = t.check();

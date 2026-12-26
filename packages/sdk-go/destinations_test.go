@@ -386,6 +386,7 @@ func TestDestinationInputIsCheckedBeforeSending(t *testing.T) {
 }
 
 func TestADestinationTestOutlastsTheClientTimeout(t *testing.T) {
+	t.Parallel()
 	api := newFakeAPI(t)
 	slow := func(answer any) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {

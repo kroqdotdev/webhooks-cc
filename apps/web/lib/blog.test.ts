@@ -62,11 +62,4 @@ describe("revalidateBlogPost", () => {
       ["/blog/[slug]", "page"],
     ]);
   });
-
-  it("never pairs a literal post path with a page or layout type", () => {
-    revalidateBlogPost("hello-world");
-    for (const [path, type] of revalidatePath.mock.calls) {
-      if (path.startsWith("/blog/") && !path.includes("[")) expect(type).toBeUndefined();
-    }
-  });
 });

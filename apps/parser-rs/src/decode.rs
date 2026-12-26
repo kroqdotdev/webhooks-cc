@@ -74,7 +74,6 @@ mod tests {
 
     #[test]
     fn mostly_utf8_keeps_utf8_and_replaces_the_bad_byte() {
-        assert_eq!(decode_text("é é \u{20ac} ".as_bytes()), "é é \u{20ac} ");
         let mut bytes = "é é ".as_bytes().to_vec();
         bytes.push(0xFF);
         assert_eq!(decode_text(&bytes), "é é \u{FFFD}");

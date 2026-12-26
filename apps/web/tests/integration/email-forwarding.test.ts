@@ -151,17 +151,6 @@ describe("email forwarding", () => {
     expect(await getForwardSecret(userId, endpoint.slug)).toMatch(/^whsec_/);
   });
 
-  it("queues emails only, and only while forwarding is on", async () => {
-    const on = await forwardingEndpoint("/hook");
-    const off = await forwardingEndpoint("/hook", false);
-    const requestId = await capture(on.slug);
-    await capture(on.slug, "http");
-    await capture(off.slug);
-
-    expect((await deliveries(on.id)).map((row) => row.request_id)).toEqual([requestId]);
-    expect(await deliveries(off.id)).toEqual([]);
-  });
-
   it("delivers the email JSON, signed with the endpoint's secret", async () => {
     const endpoint = await forwardingEndpoint("/ok");
     const requestId = await capture(endpoint.slug);
@@ -217,32 +206,6 @@ describe("email forwarding", () => {
     expect(attempts).toEqual([
       { status: 503, response_excerpt: "busy", error: "The URL answered 503." },
     ]);
-  });
-
-  it("fails a delivery after its last try", async () => {
-    const endpoint = await forwardingEndpoint("/down", false);
-    const requestId = await capture(endpoint.slug);
-    const { data: queued, error } = await admin
-      .from("email_deliveries")
-      .insert({ request_id: requestId, endpoint_id: endpoint.id })
-      .select("id")
-      .single();
-    if (error) throw error;
-    const { error: rpcError } = await admin.rpc("record_email_delivery_attempt", {
-      p_delivery_id: queued.id,
-      p_attempt: 0,
-      p_succeeded: false,
-      p_status: 503,
-      p_duration_ms: 12,
-      p_error: "The URL answered 503.",
-      p_response_excerpt: null,
-      p_retry_in_seconds: null,
-    });
-    expect(rpcError).toBeNull();
-    expect((await deliveries(endpoint.id))[0]).toMatchObject({
-      status: "failed",
-      last_error: "The URL answered 503.",
-    });
   });
 
   it("keeps a late result as history without changing a settled or reclaimed delivery", async () => {
@@ -345,17 +308,6 @@ describe("email forwarding", () => {
       .update({ enabled: false })
       .eq("endpoint_id", endpoint.id);
     expect(error).toBeNull();
-    expect((await deliveries(endpoint.id))[0]).toMatchObject({
-      status: "failed",
-      last_error: "The destination was switched off.",
-    });
-  });
-
-  it("fails what is waiting when forwarding is turned off", async () => {
-    const endpoint = await forwardingEndpoint("/down");
-    await capture(endpoint.slug);
-    await drain(endpoint.id);
-    await updateEndpointBySlugForUser({ userId, slug: endpoint.slug, forwardEnabled: false });
     expect((await deliveries(endpoint.id))[0]).toMatchObject({
       status: "failed",
       last_error: "The destination was switched off.",

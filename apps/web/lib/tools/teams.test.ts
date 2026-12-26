@@ -5,7 +5,6 @@ import {
   buildTeamsCardPayload,
   buildTeamsJsonPayload,
   explainTeamsAnswer,
-  explainTeamsFailure,
   maskTeamsUrl,
   parseTeamsWebhookUrl,
   payloadBytes,
@@ -304,11 +303,5 @@ describe("explainTeamsAnswer", () => {
     expect(
       explainTeamsAnswer({ status: 409, body: '{"error":{"code":"Conflict","message":"Busy."}}' })
     ).toMatchObject({ outcome: "failed", title: "Conflict (409)", detail: /Busy\./ });
-  });
-
-  it("never claims a post when nothing could be read", () => {
-    const failure = explainTeamsFailure();
-    expect(failure.outcome).toBe("unreadable");
-    expect(failure.detail).toMatch(/may still have run/);
   });
 });

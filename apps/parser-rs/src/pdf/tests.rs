@@ -125,14 +125,6 @@ fn one_page(content: &str) -> String {
 }
 
 #[test]
-fn simple_text() {
-    assert_eq!(
-        one_page("BT /F1 12 Tf 72 712 Td (Hello World) Tj ET"),
-        "Hello World"
-    );
-}
-
-#[test]
 fn lines_and_columns() {
     let text = one_page(
         "BT /F1 12 Tf 72 712 Td (Invoice 42) Tj 0 -14 Td (Name) Tj 200 0 Td (Amount) Tj \

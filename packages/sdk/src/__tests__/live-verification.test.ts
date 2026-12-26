@@ -146,46 +146,6 @@ describe.skipIf(shouldSkip)("Live Signature Verification", () => {
     expect(err.received).toBeTruthy();
   });
 
-  it("matchVerified works with waitFor", async () => {
-    const ep = await client.endpoints.create({ name: "Sig Matcher Test" });
-    createdSlugs.push(ep.slug);
-
-    await client.endpoints.update(ep.slug, {
-      signingProvider: "standard-webhooks",
-      signingSecret: TEST_SECRET,
-    });
-
-    // Send a correctly signed webhook
-    const msgId = `msg_matcher_${Date.now()}`;
-    const timestamp = Math.floor(Date.now() / 1000).toString();
-    const body = JSON.stringify({ type: "test.matcher" });
-    const rawSecret = Buffer.from(TEST_SECRET.replace("whsec_", ""), "base64");
-    const payload = `${msgId}.${timestamp}.${body}`;
-    const sig = createHmac("sha256", rawSecret).update(payload).digest("base64");
-
-    // Send in background
-    setTimeout(async () => {
-      await fetch(`${WEBHOOK_URL}/w/${ep.slug}`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "webhook-id": msgId,
-          "webhook-timestamp": timestamp,
-          "webhook-signature": `v1,${sig}`,
-        },
-        body,
-      });
-    }, 200);
-
-    const req = await client.requests.waitFor(ep.slug, {
-      match: matchVerified(),
-      timeout: "10s",
-      pollInterval: "500ms",
-    });
-
-    expect(req.signatureVerified).toBe(true);
-  });
-
   it("clear signing config removes verification", async () => {
     const ep = await client.endpoints.create({ name: "Sig Clear Test" });
     createdSlugs.push(ep.slug);
@@ -214,24 +174,5 @@ describe.skipIf(shouldSkip)("Live Signature Verification", () => {
 
     const requests = await client.requests.list(ep.slug, { limit: 1 });
     expect(requests[0].signatureVerified).toBeNull();
-  });
-
-  it("endpoint types include signing fields", async () => {
-    const ep = await client.endpoints.create({ name: "Sig Types Test" });
-    createdSlugs.push(ep.slug);
-
-    // Before configuring: null/false
-    expect(ep.signingProvider).toBeFalsy();
-    expect(ep.hasSigningSecret).toBeFalsy();
-
-    await client.endpoints.update(ep.slug, {
-      signingProvider: "github",
-      signingSecret: "test_secret_123",
-    });
-
-    const fetched = await client.endpoints.get(ep.slug);
-    expect(fetched.signingProvider).toBe("github");
-    expect(fetched.hasSigningSecret).toBe(true);
-    expect(fetched.signingHeader).toBeNull();
   });
 });

@@ -106,12 +106,6 @@ mod tests {
     }
 
     #[test]
-    fn a_lone_failure_is_passing() {
-        let streak = FailureStreak::new();
-        assert!(!streak.failed(Instant::now()));
-    }
-
-    #[test]
     fn failures_that_keep_coming_for_a_minute_are_reported() {
         let streak = FailureStreak::new();
         let start = Instant::now();

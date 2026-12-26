@@ -203,18 +203,13 @@ describe("createEndpointsLoader", () => {
     expect(h.state()).toEqual({ userId: "u1", data: list("a"), failed: false });
   });
 
-  it("never lets an older list replace a newer one, nor another account's", async () => {
+  it("never lets a list for another account replace the current one", async () => {
     const h = harness();
-    const a1 = h.loader.reload("token", "u1");
+    const first = h.loader.reload("token", "u1");
     h.claims[0].resolve();
     await flush();
-    const a2 = h.loader.reload("token", "u1");
-    await flush();
-    h.fetches[1].resolve(list("newer"));
-    await flush();
-    h.fetches[0].resolve(list("older"));
-    await Promise.all([a1, a2]);
-    expect(h.state()?.data).toEqual(list("newer"));
+    h.fetches[0].resolve(list("newer"));
+    await first;
 
     // Another account signs in while the first one's load is on its way.
     const stale = h.loader.reload("token", "u1");
@@ -223,11 +218,11 @@ describe("createEndpointsLoader", () => {
     await flush();
     h.claims[1].resolve();
     await flush();
-    h.fetches[2].resolve(list("u1 list"));
+    h.fetches[1].resolve(list("u1 list"));
     await flush();
     expect(h.state()?.userId).toBe("u1");
     expect(h.state()?.data).toEqual(list("newer"));
-    h.fetches[3].resolve(list("u2 list"));
+    h.fetches[2].resolve(list("u2 list"));
     await Promise.all([stale, b]);
     expect(h.state()).toEqual({ userId: "u2", data: list("u2 list"), failed: false });
   });

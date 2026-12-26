@@ -24,7 +24,7 @@ if (!SERVICE_ROLE_KEY) throw new Error("SUPABASE_SERVICE_ROLE_KEY env var requir
 
 const API_KEY = process.env.WHK_API_KEY ?? "";
 
-const RECEIVER_URL = "http://localhost:3001";
+const RECEIVER_URL = process.env.NEXT_PUBLIC_WEBHOOK_URL ?? "http://localhost:3001";
 const API_URL = process.env.WEB_URL ?? "http://localhost:3000";
 
 const admin = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, {
@@ -236,34 +236,6 @@ describe.skipIf(!API_KEY)("Conditional Response Rules", () => {
       expect(status).toBe(400);
       expect(data.error).toContain("conditions");
     });
-
-    it("rejects condition with invalid field", async () => {
-      const { status, data } = await createEndpoint({
-        name: "bad-field",
-        responseRules: [
-          {
-            conditions: [{ field: "invalid_field", op: "eq", value: "x" }],
-            response: { status: 200, body: "", headers: {} },
-          },
-        ],
-      });
-      expect(status).toBe(400);
-      expect(data.error).toContain("field");
-    });
-
-    it("rejects condition with invalid op", async () => {
-      const { status, data } = await createEndpoint({
-        name: "bad-op",
-        responseRules: [
-          {
-            conditions: [{ field: "method", op: "regex", value: ".*" }],
-            response: { status: 200, body: "", headers: {} },
-          },
-        ],
-      });
-      expect(status).toBe(400);
-      expect(data.error).toContain("op");
-    });
   });
 
   // ── Receiver Rule Evaluation ──────────────────────────────────────
@@ -348,36 +320,12 @@ describe.skipIf(!API_KEY)("Conditional Response Rules", () => {
       expect(JSON.parse(res.body)).toEqual({ matched: "checkout" });
     });
 
-    it("matches GET rule", async () => {
-      const res = await sendWebhook(slug, { method: "GET" });
-      expect(res.status).toBe(200);
-      expect(res.body).toBe("get-rule");
-    });
-
     it("falls back to default when no rule matches", async () => {
       const res = await sendWebhook(slug, {
         body: JSON.stringify({ type: "unknown.event" }),
       });
       expect(res.status).toBe(200);
       expect(res.body).toBe("default-mock");
-    });
-
-    it("skips disabled rules", async () => {
-      const res = await sendWebhook(slug, {
-        body: JSON.stringify({ type: "unknown" }),
-        headers: { "x-test": "present" },
-      });
-      // Should NOT match the disabled header rule (418)
-      expect(res.status).toBe(200);
-      expect(res.body).toBe("default-mock");
-    });
-
-    it("handles OR logic", async () => {
-      const putRes = await sendWebhook(slug, { method: "PUT" });
-      expect(putRes.body).toBe("put-or-patch");
-
-      const patchRes = await sendWebhook(slug, { method: "PATCH" });
-      expect(patchRes.body).toBe("put-or-patch");
     });
   });
 

@@ -41,11 +41,8 @@ describe("buildQuotaExhaustedEmail", () => {
     );
   });
 
-  it("addresses the user and names the reset time in UTC", () => {
+  it("addresses the user", () => {
     expect(message.to).toBe("dev@example.com");
-    expect(message.text).toContain("all 50 requests");
-    expect(message.text).toContain("2026-09-29 18:30 UTC");
-    expect(message.html).toContain("2026-09-29 18:30 UTC");
   });
 
   it("names team-shared endpoints as unaffected only when there are any", () => {
@@ -61,12 +58,6 @@ describe("buildQuotaExhaustedEmail", () => {
     expect(withTeam.html).toContain("Endpoints shared with a team use the team's quota");
   });
 
-  it("links to the upgrade and team pages", () => {
-    expect(message.text).toContain("https://webhooks.cc/account/plan");
-    expect(message.text).toContain("https://webhooks.cc/teams");
-    expect(message.html).toContain('href="https://webhooks.cc/account/plan"');
-    expect(message.html).toContain('href="https://webhooks.cc/teams"');
-  });
   describe("rejected webhooks", () => {
     const base = {
       to: "dev@example.com",

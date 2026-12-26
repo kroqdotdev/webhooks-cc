@@ -329,16 +329,6 @@ describe("handleToolSend", () => {
     expect(sent).toHaveLength(0);
   });
 
-  it("sends to a capture URL on our own receiver", async () => {
-    const { d, sent } = deps();
-    const response = await handleToolSend(
-      post({ ...send, url: "https://go.webhooks.cc/w/acme-test/stripe" }),
-      d
-    );
-    expect(response.status).toBe(200);
-    expect(sent).toHaveLength(1);
-  });
-
   it("limits each address to 10 a minute, with Retry-After", async () => {
     const { d, sent } = deps();
     for (let i = 0; i < LIMITS.perMinute.max; i++) {

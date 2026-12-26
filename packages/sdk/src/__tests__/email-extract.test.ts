@@ -357,9 +357,10 @@ describe("extraction time on hostile input", () => {
 
   for (const [name, email] of Object.entries(hostile)) {
     it(`finishes quickly: ${name}`, () => {
-      const started = performance.now();
+      // CPU time, not the clock: a busy machine must not fail this.
+      const started = process.threadCpuUsage();
       extractFromEmail(email);
-      expect(performance.now() - started).toBeLessThan(1000);
+      expect(process.threadCpuUsage(started).user / 1000).toBeLessThan(1000);
     });
   }
 });

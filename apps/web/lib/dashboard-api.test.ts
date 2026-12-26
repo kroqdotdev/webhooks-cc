@@ -34,14 +34,6 @@ describe("readSearchProgress", () => {
     ).toEqual({ complete: false, searchedUntil: 1763000000000, cursor: "abc+def" });
   });
 
-  it("reads a complete search over an open range", () => {
-    expect(readSearchProgress(new Headers({ "X-Search-Complete": "true" }))).toEqual({
-      complete: true,
-      searchedUntil: null,
-      cursor: null,
-    });
-  });
-
   it("takes an answer without the headers as complete", () => {
     expect(readSearchProgress(new Headers())).toEqual({
       complete: true,

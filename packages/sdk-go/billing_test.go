@@ -66,6 +66,7 @@ func TestCreateCheckoutSendsOnlyWhatIsSet(t *testing.T) {
 }
 
 func TestWaitForCheckout(t *testing.T) {
+	t.Parallel()
 	api := newFakeAPI(t)
 	var polls atomic.Int32
 	api.handle("GET /api/billing/checkouts/"+checkoutID, func(w http.ResponseWriter, r *http.Request) {
@@ -90,6 +91,7 @@ func TestWaitForCheckout(t *testing.T) {
 
 // A payment Polar confirms late can still turn an expired link paid.
 func TestWaitForCheckoutKeepsPollingAnExpiredLink(t *testing.T) {
+	t.Parallel()
 	api := newFakeAPI(t)
 	var polls atomic.Int32
 	api.handle("GET /api/billing/checkouts/"+checkoutID, func(w http.ResponseWriter, r *http.Request) {
@@ -139,6 +141,7 @@ func TestWaitForCheckoutEndsAtOnceWhenNoLatePaymentCanLand(t *testing.T) {
 
 // A poll answering paid after the wait's deadline never makes the wait succeed.
 func TestWaitForCheckoutBoundsEachPollByItsDeadline(t *testing.T) {
+	t.Parallel()
 	api := newFakeAPI(t)
 	api.handle("GET /api/billing/checkouts/"+checkoutID, func(w http.ResponseWriter, r *http.Request) {
 		select {
@@ -161,6 +164,7 @@ func TestWaitForCheckoutBoundsEachPollByItsDeadline(t *testing.T) {
 }
 
 func TestWaitForCheckoutEnds(t *testing.T) {
+	t.Parallel()
 	api := newFakeAPI(t)
 	status := "expired"
 	api.handle("GET /api/billing/checkouts/"+checkoutID, func(w http.ResponseWriter, r *http.Request) {
@@ -195,6 +199,7 @@ func TestWaitForCheckoutEnds(t *testing.T) {
 }
 
 func TestWaitForCheckoutKeepsPollingThroughFailuresForNow(t *testing.T) {
+	t.Parallel()
 	api := newFakeAPI(t)
 	var polls atomic.Int32
 	api.handle("GET /api/billing/checkouts/"+checkoutID, func(w http.ResponseWriter, r *http.Request) {
@@ -221,6 +226,7 @@ func TestWaitForCheckoutKeepsPollingThroughFailuresForNow(t *testing.T) {
 }
 
 func TestWaitForCheckoutKeepsPollingThroughTheNetwork(t *testing.T) {
+	t.Parallel()
 	api := newFakeAPI(t)
 	url := api.server.URL
 	api.server.Close() // every poll fails to connect

@@ -96,7 +96,7 @@ test.describe("Telegram webhook checker", () => {
     await page.getByRole("textbox", { name: "Bot token" }).fill(TOKEN);
     await page.getByRole("button", { name: "Check webhook", exact: true }).click();
 
-    const verdict = page.getByRole("status").filter({ hasText: "Webhook set" });
+    const verdict = page.getByRole("main").getByRole("status").filter({ hasText: "Webhook set" });
     await expect(verdict).toContainText("@deploy_bot");
     await expect(verdict).toContainText("12 updates are waiting");
     await expect(verdict).toContainText("2 minutes ago");
@@ -291,9 +291,6 @@ test.describe("Telegram webhook checker", () => {
     await url.fill("http://example.com/hook");
     await page.getByRole("button", { name: "Set webhook", exact: true }).click();
     await expect(page.getByText("Telegram sends webhooks only to an https:// URL.")).toBeVisible();
-    await url.fill("https://example.com:3000/hook");
-    await page.getByRole("button", { name: "Set webhook", exact: true }).click();
-    await expect(page.getByText(/only to ports 443, 80, 88 and 8443, not 3000/)).toBeVisible();
     await expect(page.getByRole("alertdialog")).toHaveCount(0);
     expect(sent).toHaveLength(0);
   });

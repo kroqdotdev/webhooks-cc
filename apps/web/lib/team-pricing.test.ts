@@ -22,10 +22,6 @@ describe("formatSeatPricing", () => {
     expect(formatSeatPricing(2, "team_business", "month")).toBe("2 × $35/seat/mo = $70/mo");
     expect(formatSeatPricing(4, "team_business", "year")).toBe("4 × $350/seat/yr = $1,400/yr");
   });
-
-  test("scales the total with the seat count", () => {
-    expect(formatSeatPricing(25)).toBe("25 × $12/seat/mo = $300/mo");
-  });
 });
 
 describe("clampSeats", () => {

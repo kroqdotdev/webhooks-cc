@@ -321,11 +321,13 @@ test("a request arriving while a navigation is on its way does not cancel it", a
 
   // Hold the Account page back, so the arrival lands while the router waits for it.
   let held = 0;
+  let release!: () => void;
+  const released = new Promise<void>((done) => (release = done));
   await page.route(
     (url) => url.pathname === "/account",
     async (route) => {
       held++;
-      await new Promise((done) => setTimeout(done, 3000));
+      await released;
       await route.continue();
     }
   );
@@ -342,6 +344,7 @@ test("a request arriving while a navigation is on its way does not cancel it", a
   await page.waitForTimeout(600);
   expect(requestOf(page)).toBe(middleId);
   // ...and the navigation lands.
+  release();
   await expect(page).toHaveURL(/\/account$/, { timeout: 15000 });
   await expect(page.getByRole("heading", { name: "Profile" })).toBeVisible();
   // Nothing from the dashboard writes the address afterwards.

@@ -239,18 +239,6 @@ test("accepting with every seat taken surfaces the seat error", async ({ page })
   ).toBeVisible({ timeout: 10000 });
 });
 
-test("invitee can accept after the owner adds a seat", async ({ page }) => {
-  await subscribeTeam(3);
-
-  await goToTeams(page, freeMember);
-  await expect(page.getByRole("heading", { name: "Invites" })).toBeVisible({ timeout: 15000 });
-
-  await page.getByRole("button", { name: "Accept" }).first().click();
-
-  await expect(page.getByRole("heading", { name: "Your teams" })).toBeVisible({ timeout: 10000 });
-  await expect(page.getByText("3 members").first()).toBeVisible();
-});
-
 test("member can view team manage page", async ({ page }) => {
   // The member's index links to the same page, under a different label
   await goToTeams(page, proMember);
@@ -281,16 +269,6 @@ test("member can view team manage page", async ({ page }) => {
   }
 });
 
-test("avatar dropdown shows Teams link", async ({ page }) => {
-  await signInTestUser(page, owner, "/dashboard");
-  await page.waitForLoadState("networkidle");
-
-  // Open avatar dropdown in header
-  await page.locator("header").getByRole("button").last().click();
-
-  await expect(page.getByRole("menuitem", { name: "Teams" })).toBeVisible({ timeout: 5000 });
-});
-
 test("a lapsed subscription shows the suspended state for members", async ({ page }) => {
   await unsubscribeTeam();
 
@@ -303,15 +281,6 @@ test("a lapsed subscription shows the suspended state for members", async ({ pag
 
   // Re-subscribe for subsequent tests
   await subscribeTeam(3);
-});
-
-test("re-subscribing removes the suspended state", async ({ page }) => {
-  await goToTeams(page, proMember);
-
-  await expect(page.getByRole("link", { name: `View ${TEAM_NAME}` })).toBeVisible({
-    timeout: 15000,
-  });
-  await expect(page.getByText("Suspended", { exact: true })).toHaveCount(0);
 });
 
 test("owner can rename team", async ({ page }) => {

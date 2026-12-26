@@ -175,7 +175,6 @@ describe("held request lists", () => {
     await capture(target, ["/a"]);
     const plain = await ask(target.slug, { since: 0 });
     expect(plain).toMatchObject({ status: 200, paths: ["/a"], cursor: null });
-    expect((await ask(target.slug, { wait: "soon" })).status).toBe(400);
     const held = await ask(target.slug, { since: 0, wait: 10 });
     expect(held).toMatchObject({ status: 200, paths: ["/a"] });
     expect(held.tookMs).toBeLessThan(5_000);

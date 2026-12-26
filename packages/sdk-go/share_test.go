@@ -5,9 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -18,11 +21,20 @@ import (
 // fakeShareEnv makes this test binary act as `whk share` (see TestMain).
 const fakeShareEnv = "WHK_GO_SDK_FAKE_SHARE"
 
+// testStopGrace stands in for the five seconds Stop gives whk.
+const testStopGrace = time.Second
+
 // TestMain lets the test binary stand in for whk: Share runs it with
 // fakeShareEnv set and the share arguments.
 func TestMain(m *testing.M) {
 	if mode := os.Getenv(fakeShareEnv); mode != "" {
 		os.Exit(fakeWhk(mode))
+	}
+	webhookscc.SetShareStopGrace(testStopGrace)
+	// The tests marked parallel mostly sleep, so they need no core each.
+	flag.Parse()
+	if flag.Lookup("test.parallel").Value.String() == strconv.Itoa(runtime.GOMAXPROCS(0)) {
+		_ = flag.Set("test.parallel", "16")
 	}
 	os.Exit(m.Run())
 }
@@ -74,6 +86,8 @@ func fakeWhk(mode string) int {
 func fakeShareOptions(t *testing.T, mode string) webhookscc.ShareOptions {
 	t.Helper()
 	t.Setenv(fakeShareEnv, mode)
+	// A binary built with -race sleeps a second as it exits otherwise.
+	t.Setenv("GORACE", "atexit_sleep_ms=0")
 	return webhookscc.ShareOptions{Port: 3000, WhkPath: os.Args[0], OpenTimeout: 20 * time.Second}
 }
 
@@ -246,9 +260,6 @@ func TestShareEndsWithItsContext(t *testing.T) {
 }
 
 func TestShareStopSignalsAStubbornCLI(t *testing.T) {
-	if testing.Short() {
-		t.Skip("waits for the stop grace")
-	}
 	live, err := webhookscc.Share(context.Background(), fakeShareOptions(t, "stubborn"))
 	if err != nil {
 		t.Fatal(err)
@@ -259,7 +270,7 @@ func TestShareStopSignalsAStubbornCLI(t *testing.T) {
 	if err := live.Stop(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if waited := time.Since(start); waited < 4*time.Second {
+	if waited := time.Since(start); waited < testStopGrace {
 		t.Errorf("stopped after %s, before the grace", waited)
 	}
 }

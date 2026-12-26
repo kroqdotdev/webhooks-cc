@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { execFileSync } from "node:child_process";
 import { createClient } from "@supabase/supabase-js";
 
 /**
@@ -44,6 +45,8 @@ import { claimLiveRechecks } from "@/lib/billing/refunds";
 if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
 const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
 if (!SERVICE_ROLE_KEY) throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required");
+if (!process.env.SUPABASE_DB_URL) throw new Error("SUPABASE_DB_URL env var required");
+const DB_URL = process.env.SUPABASE_DB_URL;
 
 const admin = createClient(process.env.SUPABASE_URL, SERVICE_ROLE_KEY, {
   auth: { autoRefreshToken: false, persistSession: false },
@@ -148,59 +151,37 @@ function subscription(id: string, customer: Record<string, unknown>, product: st
 
 describe("the refund queue", () => {
   it("claims due pending rows and unprepared held rows, once, and counts the attempt", async () => {
-    const pending = await insertRow({
-      target: `order:claim_pending_${ts}`,
-      reason: "deleted_account",
-      status: "pending",
-    });
-    const held = await insertRow({
-      target: `order:claim_held_${ts}`,
-      reason: "deleted_account",
-      status: "held",
-      hold_reason: "manual",
-    });
-    const prepared = await insertRow({
-      target: `order:claim_prepared_${ts}`,
-      reason: "deleted_account",
-      status: "held",
-      hold_reason: "manual",
-      orders: [],
-      planned_cents: 0,
-    });
-    const later = await insertRow({
-      target: `order:claim_later_${ts}`,
-      reason: "deleted_account",
-      status: "pending",
-      next_attempt_at: new Date(Date.now() + 3_600_000).toISOString(),
-    });
-    const done = await insertRow({
-      target: `order:claim_done_${ts}`,
-      reason: "deleted_account",
-      status: "refunded",
-    });
-
-    // Other suites may leave rows of their own: only ours are checked.
-    const { data, error } = await admin.rpc("claim_polar_refunds", {
-      p_limit: 100,
-      p_lease_seconds: 60,
-    });
-    if (error) throw error;
-    const claimed = new Map(
-      (data as Array<{ id: string; attempts: number }>).map((row) => [row.id, row])
+    const names = ["pending", "held", "prepared", "later", "done"].map(
+      (name) => `order:claim_${name}_${ts}`
     );
-    expect(claimed.has(String(pending.id))).toBe(true);
-    expect(claimed.has(String(held.id))).toBe(true);
-    expect(claimed.get(String(pending.id))?.attempts).toBe(1);
-    for (const row of [prepared, later, done]) expect(claimed.has(String(row.id))).toBe(false);
+    targets.push(...names);
+    const [pending, held, prepared, later, done] = names;
+    // Added and claimed in one transaction: a web server running beside the
+    // tests claims once a minute too, and would take rows it can see.
+    const output = execFileSync("psql", [DB_URL, "-qAt", "-v", "ON_ERROR_STOP=1"], {
+      encoding: "utf8",
+      input: `begin;
+insert into public.polar_refunds (target, reason, status, hold_reason, orders, planned_cents, next_attempt_at)
+values
+  ('${pending}', 'deleted_account', 'pending', null, null, null, now()),
+  ('${held}', 'deleted_account', 'held', 'manual', null, null, now()),
+  ('${prepared}', 'deleted_account', 'held', 'manual', '[]', 0, now()),
+  ('${later}', 'deleted_account', 'pending', null, null, null, now() + interval '1 hour'),
+  ('${done}', 'deleted_account', 'refunded', null, null, null, now());
+select target, attempts from public.claim_polar_refunds(100, 60);
+commit;`,
+    });
+    // Other suites may leave rows of their own: only ours are checked.
+    const claimed = output.split("\n").filter((line) => names.includes(line.split("|")[0]!));
+    expect(claimed.sort()).toEqual([`${held}|1`, `${pending}|1`]);
 
     // Leased: a second worker gets neither.
     const { data: again } = await admin.rpc("claim_polar_refunds", {
       p_limit: 100,
       p_lease_seconds: 60,
     });
-    const ids = new Set((again as Array<{ id: string }>).map((row) => row.id));
-    expect(ids.has(String(pending.id))).toBe(false);
-    expect(ids.has(String(held.id))).toBe(false);
+    const taken = (again as Array<{ target: string }>).map((row) => row.target);
+    for (const name of names) expect(taken).not.toContain(name);
   });
 
   it("lets a person approve or dismiss a held row, and nothing else", async () => {
@@ -287,51 +268,58 @@ describe("the refund queue", () => {
     expect(refused).toBe(false);
   });
 
-  it("leases held rows flagged subscription_live for the slow check, once, when due", async () => {
-    const flagged = {
-      reason: "duplicate_plan",
-      status: "held",
-      last_error: "subscription_live",
-      orders: [{ order_id: "o1", net: 2900 }],
-      planned_cents: 2900,
-      next_attempt_at: new Date(Date.now() - 60_000).toISOString(),
-    };
-    const due = await insertRow({ ...flagged, target: `subscription:recheck_due_${ts}` });
-    const later = await insertRow({
-      ...flagged,
-      target: `subscription:recheck_later_${ts}`,
-      next_attempt_at: new Date(Date.now() + 3_600_000).toISOString(),
-    });
-    const leased = await insertRow({
-      ...flagged,
-      target: `subscription:recheck_leased_${ts}`,
-      lease_until: new Date(Date.now() + 60_000).toISOString(),
-    });
-    const unflagged = await insertRow({
-      ...flagged,
-      target: `subscription:recheck_unflagged_${ts}`,
-      last_error: null,
-    });
-    const dismissed = await insertRow({
-      ...flagged,
-      target: `subscription:recheck_dismissed_${ts}`,
-      status: "dismissed",
-    });
+  // A web server running beside the tests looks once a minute too and may lease
+  // the due row first. Each try has rows of its own.
+  it(
+    "leases held rows flagged subscription_live for the slow check, once, when due",
+    { retry: 2 },
+    async () => {
+      const attempt = `${ts}_${Math.random().toString(36).slice(2, 8)}`;
+      const flagged = {
+        reason: "duplicate_plan",
+        status: "held",
+        last_error: "subscription_live",
+        orders: [{ order_id: "o1", net: 2900 }],
+        planned_cents: 2900,
+        next_attempt_at: new Date(Date.now() - 60_000).toISOString(),
+      };
+      const due = await insertRow({ ...flagged, target: `subscription:recheck_due_${attempt}` });
+      const later = await insertRow({
+        ...flagged,
+        target: `subscription:recheck_later_${attempt}`,
+        next_attempt_at: new Date(Date.now() + 3_600_000).toISOString(),
+      });
+      const leased = await insertRow({
+        ...flagged,
+        target: `subscription:recheck_leased_${attempt}`,
+        lease_until: new Date(Date.now() + 60_000).toISOString(),
+      });
+      const unflagged = await insertRow({
+        ...flagged,
+        target: `subscription:recheck_unflagged_${attempt}`,
+        last_error: null,
+      });
+      const dismissed = await insertRow({
+        ...flagged,
+        target: `subscription:recheck_dismissed_${attempt}`,
+        status: "dismissed",
+      });
 
-    // Other suites may leave rows of their own: only ours are checked.
-    const claimed = new Set((await claimLiveRechecks(100)).map((row) => row.id));
-    expect(claimed.has(String(due.id))).toBe(true);
-    for (const row of [later, leased, unflagged, dismissed]) {
-      expect(claimed.has(String(row.id))).toBe(false);
+      // Other suites may leave rows of their own: only ours are checked.
+      const claimed = new Set((await claimLiveRechecks(100)).map((row) => row.id));
+      expect(claimed.has(String(due.id))).toBe(true);
+      for (const row of [later, leased, unflagged, dismissed]) {
+        expect(claimed.has(String(row.id))).toBe(false);
+      }
+      const after = await refundRow(String(due.target));
+      expect(Date.parse(String(after?.lease_until))).toBeGreaterThan(Date.now());
+      expect(after).toMatchObject({ status: "held", last_error: "subscription_live" });
+
+      // Leased: a second worker does not get it.
+      const again = new Set((await claimLiveRechecks(100)).map((row) => row.id));
+      expect(again.has(String(due.id))).toBe(false);
     }
-    const after = await refundRow(String(due.target));
-    expect(Date.parse(String(after?.lease_until))).toBeGreaterThan(Date.now());
-    expect(after).toMatchObject({ status: "held", last_error: "subscription_live" });
-
-    // Leased: a second worker does not get it.
-    const again = new Set((await claimLiveRechecks(100)).map((row) => row.id));
-    expect(again.has(String(due.id))).toBe(false);
-  });
+  );
 
   it("keeps one row per target", async () => {
     await insertRow({ target: `order:unique_${ts}`, reason: "deleted_account", status: "held" });

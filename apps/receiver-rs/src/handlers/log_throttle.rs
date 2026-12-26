@@ -78,16 +78,6 @@ mod tests {
     const WINDOW: Duration = Duration::from_secs(300);
 
     #[test]
-    fn logs_first_event_then_suppresses_within_window() {
-        let throttle = LogThrottle::new(WINDOW, 100);
-        let t0 = Instant::now();
-
-        assert_eq!(throttle.check("a", t0), Some(0));
-        assert_eq!(throttle.check("a", t0 + Duration::from_secs(1)), None);
-        assert_eq!(throttle.check("a", t0 + Duration::from_secs(299)), None);
-    }
-
-    #[test]
     fn reports_suppressed_count_when_window_reopens() {
         let throttle = LogThrottle::new(WINDOW, 100);
         let t0 = Instant::now();

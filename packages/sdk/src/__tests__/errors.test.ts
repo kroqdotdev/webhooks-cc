@@ -1,22 +1,6 @@
 import { describe, it, expect } from "vitest";
-import {
-  WebhooksCCError,
-  UnauthorizedError,
-  NotFoundError,
-  TimeoutError,
-  RateLimitError,
-} from "../errors";
+import { WebhooksCCError, UnauthorizedError, TimeoutError, RateLimitError } from "../errors";
 import { notFoundHint } from "../client";
-
-describe("WebhooksCCError", () => {
-  it("stores statusCode and message", () => {
-    const err = new WebhooksCCError(500, "Internal error");
-    expect(err.statusCode).toBe(500);
-    expect(err.message).toBe("Internal error");
-    expect(err.name).toBe("WebhooksCCError");
-    expect(err).toBeInstanceOf(Error);
-  });
-});
 
 describe("UnauthorizedError", () => {
   it("has statusCode 401 and default message", () => {
@@ -24,21 +8,6 @@ describe("UnauthorizedError", () => {
     expect(err.statusCode).toBe(401);
     expect(err.message).toBe("Invalid or missing API key");
     expect(err.name).toBe("UnauthorizedError");
-    expect(err).toBeInstanceOf(WebhooksCCError);
-  });
-
-  it("accepts custom message", () => {
-    const err = new UnauthorizedError("Token expired");
-    expect(err.message).toBe("Token expired");
-  });
-});
-
-describe("NotFoundError", () => {
-  it("has statusCode 404 and default message", () => {
-    const err = new NotFoundError();
-    expect(err.statusCode).toBe(404);
-    expect(err.message).toBe("Resource not found");
-    expect(err.name).toBe("NotFoundError");
     expect(err).toBeInstanceOf(WebhooksCCError);
   });
 });

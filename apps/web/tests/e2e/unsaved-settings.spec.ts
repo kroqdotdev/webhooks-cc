@@ -319,7 +319,6 @@ test("the favourite star keeps Settings open and the edit in it", async ({ page 
   // then writes the endpoint into the address.
   await signInTestUser(page, user, "/dashboard?view=settings&section=receiving");
   await expect(nameField(page)).toBeVisible({ timeout: 15000 });
-  const saved = await nameField(page).inputValue();
   await nameField(page).fill("Edited before the star");
 
   await page.getByRole("button", { name: /^Add .* to favourites$/ }).click();
@@ -334,7 +333,6 @@ test("the favourite star keeps Settings open and the edit in it", async ({ page 
   await page.getByRole("button", { name: /^Remove .* from favourites$/ }).click();
   await expect(page.getByRole("button", { name: /^Add .* to favourites$/ })).toBeVisible();
   await expect(nameField(page)).toHaveValue("Edited before the star");
-  expect(saved).not.toBe("Edited before the star");
 });
 
 test("Back to Settings without ?endpoint= lets go of the held way out", async ({ page }) => {
@@ -434,7 +432,7 @@ async function holdFirstSave(page: Page, ms: number) {
 }
 
 test("a save that takes too long lets Keep editing out of the question", async ({ page }) => {
-  test.setTimeout(60000);
+  test.setTimeout(90_000);
   await openSettings(page);
   const save = await holdFirstSave(page, 11000);
   await editName(page, `Slow save ${ts}`);
@@ -459,7 +457,7 @@ test("a save that takes too long lets Keep editing out of the question", async (
 });
 
 test("a save that outlives Keep editing does not answer the next question", async ({ page }) => {
-  test.setTimeout(60000);
+  test.setTimeout(90_000);
   await openSettings(page);
   const save = await holdFirstSave(page, 12000);
   await editName(page, `First edit ${ts}`);

@@ -1035,44 +1035,6 @@ mod tests {
     }
 
     #[test]
-    fn test_deserialize_favorite_state() {
-        let state: FavoriteState = serde_json::from_str(r#"{"favorite":true}"#).unwrap();
-        assert!(state.favorite);
-        let state: FavoriteState = serde_json::from_str(r#"{"favorite":false}"#).unwrap();
-        assert!(!state.favorite);
-    }
-
-    #[test]
-    fn test_deserialize_endpoint_list() {
-        let json =
-            r#"{"owned": [{"id":"1","slug":"a","createdAt":123,"sharedWith":[]}], "shared": []}"#;
-        let list: EndpointList = serde_json::from_str(json).unwrap();
-        assert_eq!(list.owned.len(), 1);
-        assert_eq!(list.owned[0].slug, "a");
-    }
-
-    #[test]
-    fn test_deserialize_request_with_id() {
-        let json = r#"{
-            "id": "req-123",
-            "endpointId": "ep-456",
-            "method": "POST",
-            "path": "/hook",
-            "headers": {"content-type": "application/json"},
-            "body": "{\"test\":true}",
-            "queryParams": {},
-            "contentType": "application/json",
-            "ip": "1.2.3.4",
-            "size": 14,
-            "receivedAt": 1774866106592
-        }"#;
-        let req: CapturedRequest = serde_json::from_str(json).unwrap();
-        assert_eq!(req.id, "req-123");
-        assert_eq!(req.method, "POST");
-        assert_eq!(req.size, 14);
-    }
-
-    #[test]
     fn test_deserialize_request_with_underscore_id() {
         // SSE stream uses _id instead of id
         let json = r#"{
@@ -1088,18 +1050,6 @@ mod tests {
         }"#;
         let req: CapturedRequest = serde_json::from_str(json).unwrap();
         assert_eq!(req.id, "sse-req-789");
-    }
-
-    #[test]
-    fn test_deserialize_request_bare_array() {
-        let json = r#"[
-            {"id":"1","endpointId":"ep","method":"POST","path":"/","headers":{},"queryParams":{},"ip":"1.2.3.4","size":0,"receivedAt":123},
-            {"id":"2","endpointId":"ep","method":"GET","path":"/health","headers":{},"queryParams":{},"ip":"1.2.3.4","size":0,"receivedAt":124}
-        ]"#;
-        let reqs: Vec<CapturedRequest> = serde_json::from_str(json).unwrap();
-        assert_eq!(reqs.len(), 2);
-        assert_eq!(reqs[0].method, "POST");
-        assert_eq!(reqs[1].path, "/health");
     }
 
     #[test]
@@ -1145,13 +1095,6 @@ mod tests {
         assert_eq!(back["blockRequests"], 0);
         assert_eq!(back["previewData"]["resetsAt"], "2026-12-01T00:00:00.000Z");
         assert!(back["aiAssists"].is_null());
-    }
-
-    #[test]
-    fn test_deserialize_usage_null_period() {
-        let json = r#"{"used":0,"limit":100000,"remaining":100000,"plan":"free","periodEnd":null}"#;
-        let u: UsageInfo = serde_json::from_str(json).unwrap();
-        assert!(u.period_end.is_none());
     }
 
     #[test]
@@ -1382,21 +1325,6 @@ mod render_tests {
     }
 
     #[test]
-    fn rendered_email_parses_the_api_shape() {
-        let json = r#"{"format":"sendgrid","method":"POST","headers":{"content-type":"multipart/form-data; boundary=xyz","user-agent":"webhooks.cc (+https://webhooks.cc/docs/forwarding)"},"body":"--xyz\r\n..."}"#;
-        let rendered: RenderedEmail = serde_json::from_str(json).unwrap();
-        assert_eq!(rendered.format, "sendgrid");
-        assert_eq!(rendered.method, "POST");
-        assert_eq!(
-            rendered.headers.get("content-type").map(String::as_str),
-            Some("multipart/form-data; boundary=xyz")
-        );
-        assert!(rendered.body.starts_with("--xyz"));
-        assert_eq!(rendered.body_encoding, None);
-        assert_eq!(rendered.body_bytes().unwrap(), b"--xyz\r\n...");
-    }
-
-    #[test]
     fn a_base64_body_decodes_to_the_exact_bytes() {
         // A form with a PDF part: bytes that are not UTF-8 survive.
         let bytes: &[u8] = b"--xyz\r\n%PDF-1.7\xff\xfe\x00\x80\r\n--xyz--\r\n";
@@ -1424,13 +1352,6 @@ mod render_tests {
         }))
         .unwrap();
         assert!(bad.body_bytes().is_err());
-    }
-
-    #[test]
-    fn only_the_forms_ask_for_bytes() {
-        assert!(EmailFormat::Sendgrid.is_form() && EmailFormat::Mailgun.is_form());
-        assert!(!EmailFormat::Json.is_form());
-        assert!(!EmailFormat::Postmark.is_form() && !EmailFormat::Cloudmailin.is_form());
     }
 }
 

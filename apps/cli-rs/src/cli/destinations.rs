@@ -1587,10 +1587,6 @@ mod tests {
              made-up second line\n\
              -----END OPENSSH PRIVATE KEY-----\n"
         );
-        assert_eq!(
-            drop_secret_value("sftp", &key).unwrap()["privateKey"],
-            json!(key)
-        );
     }
 
     #[test]

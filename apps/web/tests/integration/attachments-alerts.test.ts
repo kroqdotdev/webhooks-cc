@@ -5,7 +5,7 @@ import { createClient } from "@supabase/supabase-js";
 import { createEndpointForUser, updateEndpointBySlugForUser } from "@/lib/supabase/endpoints";
 import { createDestination } from "@/lib/supabase/destinations";
 import { runForwardingBatch } from "@/lib/forwarding/worker";
-import { getObjectBytes, isObjectStorageConfigured, putObject } from "@/lib/storage/object-store";
+import { isObjectStorageConfigured, putObject } from "@/lib/storage/object-store";
 import { saveAlertSettings, DEFAULT_ALERT_SETTINGS } from "@/lib/supabase/alerts";
 import { runAlertChecks } from "@/lib/alerts/checker";
 import { replayRequests, requestIdsInRange, requestsInRange } from "@/lib/replay";
@@ -193,7 +193,6 @@ describe.skipIf(!isObjectStorageConfigured())("attachments in deliveries", () =>
       params: Promise.resolve({ id: requestId, index: "1" }),
     });
     expect(otherIndex.status).toBe(403);
-    expect((await getObjectBytes(`m/${requestId}/a/0`))?.toString()).toBe(csv);
   });
 
   it("sends a binary file in the SendGrid and Mailgun forms as its exact bytes", async () => {

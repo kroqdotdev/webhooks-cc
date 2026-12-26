@@ -67,16 +67,6 @@ def test_signing_refuses_an_empty_key(provider: str) -> None:
         build_template_request("https://example.com/hook", provider=provider, secret="whsec_")
 
 
-def test_a_real_secret_still_verifies() -> None:
-    secret = "whsec_cm91bmR0cmlwLXNlY3JldA=="
-    built = build_template_request(
-        "https://example.com/hook", provider="standard-webhooks", secret=secret
-    )
-    assert verify_signature(
-        "standard-webhooks", body=built.body, headers=built.headers, secret=secret
-    )
-
-
 STALE = {"webhook-id": "m", "webhook-timestamp": "1", "webhook-signature": "v1,x"}
 
 

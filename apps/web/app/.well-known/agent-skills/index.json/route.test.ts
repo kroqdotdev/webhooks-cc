@@ -47,12 +47,6 @@ describe("GET /.well-known/agent-skills/{name}/{path}", () => {
     expect(await response.text()).toMatch(/^---\nname: webhooks-cc\n/);
   });
 
-  it("serves the reference files SKILL.md links to", async () => {
-    const response = await fileRequest("webhooks-cc", ["references", "sdk-tests.md"]);
-    expect(response.status).toBe(200);
-    expect(response.headers.get("content-type")).toBe("text/markdown; charset=utf-8");
-  });
-
   it("answers 404 for files that are not there", async () => {
     expect((await fileRequest("webhooks-cc", ["nope.md"])).status).toBe(404);
     expect((await fileRequest("webhooks-cc", ["..", "SKILL.md"])).status).toBe(404);

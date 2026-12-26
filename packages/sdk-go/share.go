@@ -55,13 +55,14 @@ func (e *ShareError) Unwrap() error { return e.Err }
 const (
 	// defaultShareOpenTimeout is how long Share waits for the link.
 	defaultShareOpenTimeout = 60 * time.Second
-	// shareStopGrace is how long Stop waits after closing the CLI's stdin
-	// before it signals it, and again before it kills it.
-	shareStopGrace = 5 * time.Second
 	// shareEventBuffer is how many events wait for a reader before the
 	// oldest unread ones are dropped: a share never waits on its reader.
 	shareEventBuffer = 256
 )
+
+// shareStopGrace is how long Stop waits after closing the CLI's stdin
+// before it signals it, and again before it kills it. A variable for the tests.
+var shareStopGrace = 5 * time.Second
 
 var shareNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
@@ -233,7 +234,7 @@ func (s *LiveShare) Stop(ctx context.Context) error {
 	s.mu.Unlock()
 	if first {
 		_ = s.stdin.Close()
-		go s.escalate()
+		go s.escalate(shareStopGrace)
 	}
 	select {
 	case <-s.done:
@@ -245,8 +246,8 @@ func (s *LiveShare) Stop(ctx context.Context) error {
 
 // escalate signals, then kills, a whk that did not exit after its stdin
 // closed.
-func (s *LiveShare) escalate() {
-	timer := time.NewTimer(shareStopGrace)
+func (s *LiveShare) escalate(grace time.Duration) {
+	timer := time.NewTimer(grace)
 	defer timer.Stop()
 	select {
 	case <-s.done:
@@ -258,7 +259,7 @@ func (s *LiveShare) escalate() {
 			_ = s.cmd.Process.Kill()
 		}
 	}
-	timer.Reset(shareStopGrace)
+	timer.Reset(grace)
 	select {
 	case <-s.done:
 	case <-timer.C:

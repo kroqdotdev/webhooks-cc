@@ -129,7 +129,6 @@ describe("Supabase Cleanup Integration", () => {
     // The cleanup is global, and other suites running alongside call it too,
     // so this call may find the expired endpoint already gone: what counts is
     // the outcome below, not which call deleted it.
-    expect(result.deleted_endpoints).toBeGreaterThanOrEqual(0);
     expect(result.deleted_orphaned_requests).toBe(0);
 
     const { data: endpoints, error: endpointsError } = await admin

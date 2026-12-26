@@ -397,8 +397,17 @@ describe("agent claim ceremony", () => {
       .update({ expires_at: new Date(Date.now() - 1000).toISOString() })
       .eq("id", body.registration_id);
     const gone = await startClaim(body.claim_token, alice.email);
-    expect(gone.status).toBe(410);
-    expect(gone.body.error).toBe("claim_expired");
+    // The database's clean-up job deletes an expired registration, and once in a
+    // while does so right here: then its claim token is simply unknown.
+    const { data: kept } = await admin
+      .from("agent_registrations")
+      .select("id")
+      .eq("id", body.registration_id)
+      .maybeSingle();
+    if (kept || gone.status !== 401) {
+      expect(gone.status).toBe(410);
+      expect(gone.body.error).toBe("claim_expired");
+    }
   });
 
   it("refuses bad claim requests", async () => {

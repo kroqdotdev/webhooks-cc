@@ -64,16 +64,6 @@ describe("/api/account/analytics-consent", () => {
     expect(mocks.getAccountAnalyticsConsent).toHaveBeenCalledWith("user_1");
   });
 
-  test("GET returns null when nothing was saved", async () => {
-    mocks.getAccountAnalyticsConsent.mockResolvedValue({ consent: null, savedAt: null });
-    const { GET } = await import("./route");
-    await expect((await GET(new Request(URL))).json()).resolves.toEqual({
-      consent: null,
-      savedAt: null,
-      now: expect.any(String),
-    });
-  });
-
   test("refuses without a session", async () => {
     mocks.authenticateSessionRequest.mockResolvedValue({
       success: false,

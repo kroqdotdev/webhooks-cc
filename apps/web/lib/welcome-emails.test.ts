@@ -1,13 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const rpc = vi.fn();
-const eq = vi.fn();
-const update = vi.fn(() => ({ eq }));
-const from = vi.fn(() => ({ update }));
 const sendEmail = vi.fn();
 
 vi.mock("@/lib/supabase/admin", () => ({
-  createAdminClient: () => ({ rpc, from }),
+  createAdminClient: () => ({ rpc }),
 }));
 vi.mock("@/lib/email/mailer", () => ({ sendEmail: (...args: unknown[]) => sendEmail(...args) }));
 
@@ -30,7 +27,6 @@ describe("sendWelcomeEmails", () => {
     vi.unstubAllEnvs();
     vi.stubEnv("NEXT_PUBLIC_APP_URL", "https://webhooks.cc");
     vi.stubEnv("NEXT_PUBLIC_MAILHOOKS_URL", "https://mailhooks.cc");
-    eq.mockResolvedValue({ error: null });
     sendEmail.mockResolvedValue(undefined);
   });
 
@@ -48,7 +44,6 @@ describe("sendWelcomeEmails", () => {
     expect(second.text).toContain("https://mailhooks.cc/dashboard");
     expect(rpc).toHaveBeenCalledWith("mark_welcome_email_sent", { p_user_id: "u1" });
     expect(rpc).toHaveBeenCalledWith("mark_welcome_email_sent", { p_user_id: "u2" });
-    expect(update).not.toHaveBeenCalled();
   });
 
   it("sends the webhooks.cc copy to everyone when the app serves one site", async () => {
@@ -84,7 +79,6 @@ describe("sendWelcomeEmails", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
 
     await expect(sendWelcomeEmails()).resolves.toEqual({ sent: 1, failed: 1 });
-    expect(update).not.toHaveBeenCalled();
   });
 
   it("does not send when another poller already recorded the account", async () => {
@@ -110,7 +104,6 @@ describe("sendWelcomeEmails", () => {
     await expect(sendWelcomeEmails()).resolves.toEqual({ sent: 1, failed: 1 });
     expect(sendEmail).toHaveBeenCalledTimes(1);
     expect(sendEmail.mock.calls[0][0].to).toBe("b@example.com");
-    expect(update).not.toHaveBeenCalled();
   });
 
   it("throws when the claim fails", async () => {

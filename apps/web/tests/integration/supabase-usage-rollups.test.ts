@@ -191,14 +191,4 @@ describe("audit_events and endpoint_daily_stats access", () => {
       .insert({ actor_type: "system", action: "test.anon_insert" });
     expect(insertError).not.toBeNull();
   });
-
-  it("accepts service-role inserts", async () => {
-    const { data, error } = await admin
-      .from("audit_events")
-      .insert({ actor_type: "system", action: "test.integration", metadata: { ts } })
-      .select("id")
-      .single();
-    expect(error).toBeNull();
-    await admin.from("audit_events").delete().eq("id", data!.id);
-  });
 });

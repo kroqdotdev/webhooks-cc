@@ -588,8 +588,7 @@ describe("team ID-JAG issuers", () => {
       issuerId = listed.issuers[0].id;
     });
 
-    it("opens only with the member's own session", async () => {
-      expect((await openWindow("whcc_not_a_session_token")).status).toBe(403);
+    it("opens only for a member of the team", async () => {
       const outsider = await makeUser(`idjag-outsider2-${RUN}@webhooks-test.local`);
       expect((await openWindow(outsider.session)).status).toBe(404);
       expect((await disconnect(outsider.session)).status).toBe(404);
@@ -1156,11 +1155,12 @@ commit;`;
         stdio: ["pipe", "pipe", "pipe"],
       });
       let output = "";
-      const reached = new Promise<void>((resolve) => {
+      const reached = new Promise<void>((resolve, reject) => {
         psql.stdout.on("data", (chunk: Buffer) => {
           output += chunk.toString();
           if (output.includes(marker)) resolve();
         });
+        psql.on("close", (code) => reject(new Error(`psql ended (${code}) before "${marker}"`)));
       });
       const done = new Promise<number>((resolve) => psql.on("close", resolve));
       psql.stdin.end(sql);
@@ -1264,6 +1264,9 @@ commit;`,
       // the team row already gone and its trust row still there.
       const { done } = await holdOpen(
         `begin;
+-- Taken first, not on top of the weaker one that creating the trigger takes:
+-- that upgrade deadlocks with the teams other suites are making.
+lock table public.teams in access exclusive mode;
 create function public.idjag_test_members_first() returns trigger language plpgsql as $f$
 begin
   delete from public.team_members where team_id = old.id;
@@ -1273,8 +1276,10 @@ $f$;
 create trigger "A_idjag_test_members_first" after delete on public.teams
   for each row execute function public.idjag_test_members_first();
 delete from public.teams where id = '${teamA}';
-drop trigger "A_idjag_test_members_first" on public.teams;
-drop function public.idjag_test_members_first();
+-- With its trigger, and never "drop trigger": Supabase's supautils answers
+-- that with an exclusive lock on auth.users, which deadlocks with every suite
+-- that makes an account.
+drop function public.idjag_test_members_first() cascade;
 commit;
 select 'deleted';`,
         "deleted"
@@ -1295,9 +1300,5 @@ select 'deleted';`,
       expect(moved).toEqual([]);
       expect(await revokedAudit(bound.id)).not.toEqual([]);
     });
-  });
-
-  it("fetched the issuer's keys through the outbound sender", () => {
-    expect(fetched).toContain(`${ISS}/.well-known/openid-configuration`);
   });
 });

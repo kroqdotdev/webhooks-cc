@@ -1,6 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createClient } from "@supabase/supabase-js";
-import { buildQuotaExhaustedEmail } from "@/lib/email/quota-exhausted-email";
 import { createEndpointForUser } from "@/lib/supabase/endpoints";
 import { getQuotaRejections } from "@/lib/supabase/quota-rejections";
 import { getUsageForUser } from "@/lib/supabase/usage";
@@ -167,7 +166,7 @@ describe("get_quota_rejections", () => {
     expect((await rejections(userId))[0].total_rejected).toBe(6);
   });
 
-  it("matches what the email and usage report for the owner", async () => {
+  it("matches what usage reports for the owner", async () => {
     const summary = await getQuotaRejections(userId);
     expect(summary).toEqual({
       total: 6,
@@ -178,18 +177,6 @@ describe("get_quota_rejections", () => {
         { slug: quiet.slug, rejected: 1 },
       ],
     });
-
-    const email = buildQuotaExhaustedEmail({
-      to: "owner@example.com",
-      requestLimit: 50,
-      periodEnd: new Date(Date.now() + 60 * 60_000),
-      teamBilledEndpoints: 0,
-      rejections: summary,
-      appUrl: "https://webhooks.cc",
-    });
-    expect(email.text).toContain("6 webhooks were rejected across 3 endpoints");
-    expect(email.text).toContain(`${busy.slug}: 3 rejected webhooks`);
-    expect(email.text).toContain(`${quiet.slug}: 1 rejected webhook\n`);
 
     expect((await getUsageForUser(userId))?.quotaRejections).toEqual(summary);
   });

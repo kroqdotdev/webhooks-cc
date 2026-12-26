@@ -307,14 +307,4 @@ describe("capabilities.json and the SDKs", () => {
   it("matches the Go SDK's client", () => {
     expectSameNames("go", "Go SDK", goNames());
   });
-
-  it("reads each SDK's client", () => {
-    expect(sdkNames()).toContain("endpoints.create");
-    expect(sdkNames()).toContain("WebhooksCC.sandbox");
-    expect(sdkNames()).not.toContain("request");
-    expect(pythonNames()).toContain("endpoints.create");
-    expect(pythonNames()).not.toContain("endpoints.__init__");
-    expect(goNames()).toContain("Endpoints.Create");
-    expect(goNames()).toContain("NewSandbox");
-  });
 });

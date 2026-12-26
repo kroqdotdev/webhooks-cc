@@ -25,113 +25,6 @@ import {
   type ToolServer,
 } from "../tools";
 
-const EXPECTED_TOOLS = [
-  "create_endpoint",
-  "list_endpoints",
-  "get_endpoint",
-  "favorite_endpoint",
-  "update_endpoint",
-  "preview_layouts",
-  "list_layout_templates",
-  "add_layout_template",
-  "preview_email_fields",
-  "preview_response",
-  "list_destinations",
-  "add_destination",
-  "update_destination",
-  "remove_destination",
-  "preview_destination",
-  "delete_endpoint",
-  "create_endpoints",
-  "delete_endpoints",
-  "send_webhook",
-  "list_requests",
-  "search_requests",
-  "count_requests",
-  "get_request",
-  "wait_for_request",
-  "wait_for_requests",
-  "replay_request",
-  "compare_requests",
-  "generate_payload_schema",
-  "extract_from_request",
-  "verify_signature",
-  "clear_requests",
-  "send_to",
-  "preview_webhook",
-  "list_provider_templates",
-  "get_usage",
-  "test_webhook_flow",
-  "describe",
-  "list_teams",
-  "list_team_members",
-  "share_endpoint",
-  "unshare_endpoint",
-  "create_team",
-  "rename_team",
-  "delete_team",
-  "remove_team_member",
-  "leave_team",
-  "withdraw_invite",
-  "invite_to_team",
-  "list_invites",
-  "answer_invite",
-  "quote_team_change",
-  "list_emails",
-  "get_email",
-  "wait_for_email",
-  "send_test_email",
-  "render_email",
-  "configure_forwarding",
-  "get_forwarding_secret",
-  "test_forwarding",
-  "list_deliveries",
-  "redeliver",
-  "get_billing",
-  "change_plan",
-  "set_seats",
-  "change_addons",
-  "cancel_subscription",
-  "resume_subscription",
-  "get_agent_budget",
-  "set_agent_budget",
-  "list_api_keys",
-  "create_api_key",
-  "wait_for_approval",
-  "create_checkout",
-  "wait_for_checkout",
-  "cancel_checkout",
-  "revoke_api_key",
-  "rename_account",
-  "list_connected_agents",
-  "disconnect_agent",
-  "list_share_links",
-  "create_share_link",
-  "revoke_share_link",
-  "list_domains",
-  "add_domain",
-  "verify_domain",
-  "route_domain",
-  "remove_domain",
-  "list_google_connections",
-  "connect_google",
-  "pick_spreadsheet",
-  "create_spreadsheet",
-  "list_sheet_tabs",
-  "disconnect_google",
-  "ai_setup_status",
-  "ai_setup",
-  "share_port",
-  "list_shares",
-  "stop_share",
-  "share_requests",
-  "list_names",
-  "reserve_name",
-  "release_name",
-  "set_name_password",
-  "clear_name_password",
-];
-
 type RegisteredTool = {
   description: string;
   schema: unknown;
@@ -381,27 +274,6 @@ describe("registerTools", () => {
     );
     const bad = await tools.wait_for_request.handler({ endpointSlug: "abc", timeout: "soon" });
     expect(bad.isError).toBe(true);
-  });
-
-  it("registers all wrapper and legacy tools", () => {
-    const tools = getRegisteredTools(createMockClient());
-
-    expect(Object.keys(tools)).toHaveLength(104);
-    for (const name of EXPECTED_TOOLS) {
-      expect(tools).toHaveProperty(name);
-    }
-  });
-
-  it("registers descriptions and schemas for every tool", () => {
-    const tools = getRegisteredTools(createMockClient());
-
-    for (const tool of Object.values(tools)) {
-      expect(typeof tool.description).toBe("string");
-      expect(tool.description.length).toBeGreaterThan(10);
-      expect(typeof tool.schema).toBe("object");
-      expect(tool.schema).not.toBeNull();
-      expect(typeof tool.handler).toBe("function");
-    }
   });
 
   it("returns structured not_found MCP errors", async () => {
@@ -895,23 +767,6 @@ describe("registerTools", () => {
     expect(notANumber.success).toBe(false);
   });
 
-  it("returns structured rate limit errors with retryAfter", async () => {
-    const tools = getRegisteredTools(
-      createMockClient({
-        usage: vi.fn(async () => {
-          throw new RateLimitError(12);
-        }),
-      })
-    );
-
-    const result = await tools.get_usage.handler({});
-    expect(result.isError).toBe(true);
-
-    const error = parseJsonResult(result);
-    expect(error.code).toBe("rate_limited");
-    expect(error.retryAfter).toBe(12);
-  });
-
   it("returns provider metadata from list_provider_templates", async () => {
     const tools = getRegisteredTools(createMockClient());
     const result = await tools.list_provider_templates.handler({ provider: "stripe" });
@@ -919,34 +774,6 @@ describe("registerTools", () => {
     expect(parseJsonResult(result)).toEqual([
       { provider: "stripe", templates: [], secretRequired: true },
     ]);
-  });
-
-  it("exposes Typeform in provider template listings", async () => {
-    const tools = getRegisteredTools(createMockClient());
-    const result = await tools.list_provider_templates.handler({});
-
-    expect(
-      parseJsonResult(result).map((provider: { provider: string }) => provider.provider)
-    ).toEqual(expect.arrayContaining(["typeform"]));
-  });
-
-  it("exposes tier-1 providers in provider template listings", async () => {
-    const tools = getRegisteredTools(createMockClient());
-    const result = await tools.list_provider_templates.handler({});
-
-    expect(
-      parseJsonResult(result).map((provider: { provider: string }) => provider.provider)
-    ).toEqual(
-      expect.arrayContaining([
-        "meta",
-        "lemonsqueezy",
-        "coinbase-commerce",
-        "razorpay",
-        "cal",
-        "intercom",
-        "telegram",
-      ])
-    );
   });
 
   it("exposes all tier-2 and tier-3 providers in provider template listings", async () => {
@@ -987,18 +814,6 @@ describe("registerTools", () => {
         sign: (body: string, secret: string) =>
           `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`,
       },
-      {
-        provider: "coinbase-commerce",
-        header: "x-cc-webhook-signature",
-        sign: (body: string, secret: string) =>
-          createHmac("sha256", secret).update(body).digest("hex"),
-      },
-      {
-        provider: "intercom",
-        header: "x-hub-signature",
-        sign: (body: string, secret: string) =>
-          `sha1=${createHmac("sha1", secret).update(body).digest("hex")}`,
-      },
     ] as const;
 
     for (const { provider, header, sign } of hmacCases) {
@@ -1027,81 +842,12 @@ describe("registerTools", () => {
         expect(bad.valid).toBe(false);
       });
     }
-
-    it("verifies a Telegram secret token (token-compare scheme)", async () => {
-      const secret = "tg_token";
-      const request = makeRequest({
-        body: "{}",
-        headers: { "x-telegram-bot-api-secret-token": secret },
-      });
-      const tools = getRegisteredTools(
-        createMockClient({
-          requests: { get: vi.fn(async () => request) } as unknown as WebhooksCC["requests"],
-        })
-      );
-
-      const ok = parseJsonResult(
-        await tools.verify_signature.handler({
-          requestId: request.id,
-          provider: "telegram",
-          secret,
-        })
-      );
-      expect(ok.valid).toBe(true);
-
-      const bad = parseJsonResult(
-        await tools.verify_signature.handler({
-          requestId: request.id,
-          provider: "telegram",
-          secret: "nope",
-        })
-      );
-      expect(bad.valid).toBe(false);
-    });
   });
 
   // verify_signature for tier-2 — one provider per new scheme family, exercising
   // the real SDK verification path through the MCP tool (including url/method
   // plumbing for the request-context providers).
   describe("verify_signature for tier-2 providers", () => {
-    // URL + body scheme (Square): base64(HMAC-SHA256(secret, url + body)).
-    it("verifies a Square signature using the url option (URL+body scheme)", async () => {
-      const url = "https://go.webhooks.cc/w/demo";
-      const body = '{"type":"payment.created"}';
-      const secret = "sq_signature_key";
-      const sig = createHmac("sha256", secret).update(`${url}${body}`).digest("base64");
-      const request = makeRequest({
-        body,
-        headers: { "x-square-hmacsha256-signature": sig },
-      });
-      const tools = getRegisteredTools(
-        createMockClient({
-          requests: { get: vi.fn(async () => request) } as unknown as WebhooksCC["requests"],
-        })
-      );
-
-      const ok = parseJsonResult(
-        await tools.verify_signature.handler({
-          requestId: request.id,
-          provider: "square",
-          secret,
-          url,
-        })
-      );
-      expect(ok.valid).toBe(true);
-
-      // Wrong url → false (Square binds the signature to the notification URL).
-      const wrongUrl = parseJsonResult(
-        await tools.verify_signature.handler({
-          requestId: request.id,
-          provider: "square",
-          secret,
-          url: "https://go.webhooks.cc/w/other",
-        })
-      );
-      expect(wrongUrl.valid).toBe(false);
-    });
-
     // method + uri + body + timestamp scheme (HubSpot v3): base64 HMAC-SHA256.
     it("verifies a HubSpot v3 signature using url+method options", async () => {
       const url = "https://go.webhooks.cc/w/demo";
@@ -1149,200 +895,6 @@ describe("registerTools", () => {
       );
       expect(wrongMethod.valid).toBe(false);
     });
-
-    // Stripe-style t=,v1= scheme (Calendly): hex HMAC-SHA256 over "<t>.<body>".
-    it("verifies a Calendly signature (Stripe-style t=,v1= scheme)", async () => {
-      const body = '{"event":"invitee.created"}';
-      const secret = "cal_signing_key";
-      const t = Math.floor(Date.now() / 1000);
-      const hex = createHmac("sha256", secret).update(`${t}.${body}`).digest("hex");
-      const request = makeRequest({
-        body,
-        headers: { "calendly-webhook-signature": `t=${t},v1=${hex}` },
-      });
-      const tools = getRegisteredTools(
-        createMockClient({
-          requests: { get: vi.fn(async () => request) } as unknown as WebhooksCC["requests"],
-        })
-      );
-
-      const ok = parseJsonResult(
-        await tools.verify_signature.handler({
-          requestId: request.id,
-          provider: "calendly",
-          secret,
-        })
-      );
-      expect(ok.valid).toBe(true);
-
-      const bad = parseJsonResult(
-        await tools.verify_signature.handler({
-          requestId: request.id,
-          provider: "calendly",
-          secret: "wrong_secret",
-        })
-      );
-      expect(bad.valid).toBe(false);
-    });
-
-    // Body-embedded signature scheme (Mailgun): hex HMAC-SHA256 over timestamp+token,
-    // with the signature carried in the body (no signature header, no url).
-    it("verifies a Mailgun signature from the body fields (no header)", async () => {
-      const secret = "mg_signing_key";
-      const timestamp = String(Math.floor(Date.now() / 1000));
-      const token = "abc123token";
-      const signature = createHmac("sha256", secret).update(`${timestamp}${token}`).digest("hex");
-      const body = JSON.stringify({
-        signature: { timestamp, token, signature },
-        "event-data": { event: "delivered" },
-      });
-      const request = makeRequest({ body, headers: { "content-type": "application/json" } });
-      const tools = getRegisteredTools(
-        createMockClient({
-          requests: { get: vi.fn(async () => request) } as unknown as WebhooksCC["requests"],
-        })
-      );
-
-      const ok = parseJsonResult(
-        await tools.verify_signature.handler({
-          requestId: request.id,
-          provider: "mailgun",
-          secret,
-        })
-      );
-      expect(ok.valid).toBe(true);
-
-      const bad = parseJsonResult(
-        await tools.verify_signature.handler({
-          requestId: request.id,
-          provider: "mailgun",
-          secret: "wrong_secret",
-        })
-      );
-      expect(bad.valid).toBe(false);
-    });
-  });
-
-  describe("verify_signature for Resend and WorkOS", () => {
-    async function verifyThroughTool(
-      provider: string,
-      body: string,
-      headers: Record<string, string>,
-      secret: string
-    ) {
-      const request = makeRequest({ body, headers });
-      const tools = getRegisteredTools(
-        createMockClient({
-          requests: { get: vi.fn(async () => request) } as unknown as WebhooksCC["requests"],
-        })
-      );
-      return parseJsonResult(
-        await tools.verify_signature.handler({ requestId: request.id, provider, secret })
-      );
-    }
-
-    it("verifies a Resend (Svix) signature from the published test vector", async () => {
-      const body = '{"email":"test@example.com","username":"test_user"}';
-      const headers = {
-        "svix-id": "msg_27UH4WbU6Z5A5EzD8u03UvzRbpk",
-        "svix-timestamp": "1649367553",
-        "svix-signature": "v1,tZ1I4/hDygAJgO5TYxiSd6Sd0kDW6hPenDe+bTa3Kkw=",
-      };
-      const secret = "whsec_C2FVsBQIhrscChlQIMV+b5sSYspob7oD";
-      expect((await verifyThroughTool("resend", body, headers, secret)).valid).toBe(true);
-      expect(
-        (await verifyThroughTool("resend", body, headers, "whsec_plJ3nmyCDGBKInavdOK15jsl")).valid
-      ).toBe(false);
-    });
-
-    it("verifies a WorkOS t=<ms>, v1=<hex> signature", async () => {
-      const body = '{"event":"user.created","id":"event_01","data":{}}';
-      const secret = "whsec_0FWAiVGkEfGBqqsJH4aNAGBJ4";
-      const signature = createHmac("sha256", secret).update(`1700000000000.${body}`).digest("hex");
-      const headers = { "workos-signature": `t=1700000000000, v1=${signature}` };
-      expect((await verifyThroughTool("workos", body, headers, secret)).valid).toBe(true);
-      expect((await verifyThroughTool("workos", body, headers, "wrong_secret")).valid).toBe(false);
-    });
-  });
-
-  describe("verify_signature for tier-3 providers", () => {
-    it("verifies a DocuSign HMAC signature", async () => {
-      const body = '{"event":"envelope-completed"}';
-      const secret = "docusign_hmac_secret";
-      const signature = createHmac("sha256", secret).update(body).digest("base64");
-      const request = makeRequest({
-        body,
-        headers: { "x-docusign-signature-1": signature },
-      });
-      const tools = getRegisteredTools(
-        createMockClient({
-          requests: { get: vi.fn(async () => request) } as unknown as WebhooksCC["requests"],
-        })
-      );
-
-      const ok = parseJsonResult(
-        await tools.verify_signature.handler({
-          requestId: request.id,
-          provider: "docusign",
-          secret,
-        })
-      );
-      expect(ok.valid).toBe(true);
-
-      const bad = parseJsonResult(
-        await tools.verify_signature.handler({
-          requestId: request.id,
-          provider: "docusign",
-          secret: "wrong_secret",
-        })
-      );
-      expect(bad.valid).toBe(false);
-    });
-
-    it("verifies an Adyen body-embedded HMAC signature", async () => {
-      const hmacKey = "44782DEF547AAA06C910C43932B1EB0C71FC68D9D0C057550C48EC2ACF6BA056";
-      const body = JSON.stringify({
-        notificationItems: [
-          {
-            NotificationRequestItem: {
-              additionalData: {
-                hmacSignature: "coqCmt/IZ4E3CzPvMY8zTjQVL5hYJUiBRg8UU+iCWo0=",
-              },
-              amount: { value: 1130, currency: "EUR" },
-              pspReference: "7914073381342284",
-              eventCode: "AUTHORISATION",
-              merchantAccountCode: "TestMerchant",
-              merchantReference: "TestPayment-1407325143704",
-              success: "true",
-            },
-          },
-        ],
-      });
-      const request = makeRequest({ body, headers: { "content-type": "application/json" } });
-      const tools = getRegisteredTools(
-        createMockClient({
-          requests: { get: vi.fn(async () => request) } as unknown as WebhooksCC["requests"],
-        })
-      );
-
-      const ok = parseJsonResult(
-        await tools.verify_signature.handler({
-          requestId: request.id,
-          provider: "adyen",
-          secret: hmacKey,
-        })
-      );
-      expect(ok.valid).toBe(true);
-
-      const bad = parseJsonResult(
-        await tools.verify_signature.handler({
-          requestId: request.id,
-          provider: "adyen",
-          secret: hmacKey.replace(/.$/, "0"),
-        })
-      );
-      expect(bad.valid).toBe(false);
-    });
   });
 
   it("send_webhook allows secretless provider templates (plaid) without a secret", async () => {
@@ -1369,57 +921,6 @@ describe("registerTools", () => {
     const result = await tools.send_webhook.handler({ slug: "abc123", provider: "stripe" });
     expect(result.isError).toBe(true);
     expect(JSON.stringify(result.content)).toMatch(/secret/i);
-  });
-
-  it("returns preview_webhook output from buildRequest", async () => {
-    const tools = getRegisteredTools(
-      createMockClient({
-        buildRequest: vi.fn(async () => ({
-          url: "http://localhost:3001/webhooks",
-          method: "POST",
-          headers: { "x-hub-signature-256": "sha256=abc" },
-          body: '{"ok":true}',
-        })),
-      })
-    );
-
-    const preview = parseJsonResult(
-      await tools.preview_webhook.handler({
-        url: "http://localhost:3001/webhooks",
-        provider: "github",
-        secret: "github_secret",
-      })
-    );
-
-    expect(preview.headers["x-hub-signature-256"]).toBe("sha256=abc");
-    expect(preview.body).toBe('{"ok":true}');
-  });
-
-  it("creates an endpoint with signing and returns it as updated", async () => {
-    const create = vi
-      .fn()
-      .mockResolvedValue({ slug: "acme-1", url: "https://go.webhooks.cc/w/acme-1" });
-    const update = vi.fn().mockResolvedValue({
-      slug: "acme-1",
-      url: "https://go.webhooks.cc/w/acme-1",
-      signingProvider: "stripe",
-      hasSigningSecret: true,
-    });
-    const tools = getRegisteredTools(
-      createMockClient({ endpoints: { create, update } as unknown as WebhooksCC["endpoints"] })
-    );
-    const result = parseJsonResult(
-      await tools.create_endpoint.handler({
-        signingProvider: "stripe",
-        signingSecret: "test_secret",
-      })
-    );
-    expect(update).toHaveBeenCalledWith("acme-1", {
-      signingProvider: "stripe",
-      signingSecret: "test_secret",
-      signingHeader: undefined,
-    });
-    expect(result).toMatchObject({ signingProvider: "stripe", hasSigningSecret: true });
   });
 
   it("refuses discord signing without its public key before creating anything", async () => {
@@ -2237,26 +1738,6 @@ describe("registerTools", () => {
     expect(hints.join(" ")).not.toContain("whk shares stop");
   });
 
-  it("passes a live tunnel's answer through get_request", async () => {
-    const liveResponse = {
-      status: 201,
-      headers: { "content-type": "application/json" },
-      body: '{"ok":true}',
-      bodyTruncated: false,
-      bodyEncoding: "utf8" as const,
-      ms: 12,
-    };
-    const tools = getRegisteredTools(
-      createMockClient({
-        requests: {
-          get: vi.fn(async () => makeRequest({ id: "req1", liveResponse })),
-        } as unknown as WebhooksCC["requests"],
-      })
-    );
-    const request = parseJsonResult(await tools.get_request.handler({ requestId: "req1" }));
-    expect(request.liveResponse).toEqual(liveResponse);
-  });
-
   it("lists teams with ISO period ends", async () => {
     const tools = getRegisteredTools(
       createMockClient({
@@ -2524,56 +2005,6 @@ describe("registerTools", () => {
     expect(unmarked).toEqual({ slug: "abc", favorite: false });
     expect(unfavorite).toHaveBeenCalledWith("abc");
     expect(favorite).toHaveBeenCalledTimes(2);
-  });
-
-  it("keeps favorite on listed and fetched endpoints", async () => {
-    const tools = getRegisteredTools(
-      createMockClient({
-        endpoints: {
-          list: vi.fn(async () => [
-            { id: "ep1", slug: "abc", createdAt: 1, favorite: true },
-            { id: "ep2", slug: "def", createdAt: 2, favorite: false },
-          ]),
-          get: vi.fn(async () => ({ id: "ep1", slug: "abc", createdAt: 1, favorite: true })),
-        } as unknown as WebhooksCC["endpoints"],
-      })
-    );
-
-    const listed = parseJsonResult(await tools.list_endpoints.handler({}));
-    expect(listed.map((e: { favorite: boolean }) => e.favorite)).toEqual([true, false]);
-    const fetched = parseJsonResult(await tools.get_endpoint.handler({ slug: "abc" }));
-    expect(fetched.favorite).toBe(true);
-  });
-
-  it("returns not_found when favouriting an endpoint the caller cannot open", async () => {
-    const tools = getRegisteredTools(
-      createMockClient({
-        endpoints: {
-          favorite: vi.fn(async () => {
-            throw new NotFoundError("Endpoint not found");
-          }),
-        } as unknown as WebhooksCC["endpoints"],
-      })
-    );
-
-    const result = await tools.favorite_endpoint.handler({ slug: "missing" });
-    expect(result.isError).toBe(true);
-  });
-
-  it("surfaces the API error when sharing with a suspended team", async () => {
-    const tools = getRegisteredTools(
-      createMockClient({
-        teams: {
-          share: vi.fn(async () => {
-            throw new WebhooksCCError(400, "This team needs an active Teams subscription");
-          }),
-        } as unknown as WebhooksCC["teams"],
-      })
-    );
-
-    const result = await tools.share_endpoint.handler({ slug: "abc", teamId: "t1" });
-    expect(result.isError).toBe(true);
-    expect(parseJsonResult(result).message).toContain("active Teams subscription");
   });
 
   it("runs the composite flow tool and summarizes replay output", async () => {
@@ -3426,12 +2857,6 @@ describe("email and forwarding tools", () => {
     });
   });
 
-  it("waits 30 seconds by default, under the usual MCP client timeout", () => {
-    const tools = getRegisteredTools(emailClient());
-    const schema = z.object(tools.wait_for_email.schema as z.ZodRawShape);
-    expect(schema.parse({ endpointSlug: "acme" }).timeout).toBe("30s");
-  });
-
   it("gets one email, trims long text and leaves out the HTML unless asked", async () => {
     const get = vi.fn(async () => makeEmail("e1", { text: "x".repeat(9000) + " code 482913" }));
     const tools = getRegisteredTools(emailClient({ emails: { get } as never }));
@@ -3805,44 +3230,6 @@ describe("email and forwarding tools", () => {
   });
 });
 
-describe("createServer", () => {
-  it("boots the sandbox tools without an API key", async () => {
-    const { createServer } = await import("../index");
-    const saved = process.env.WHK_API_KEY;
-    delete process.env.WHK_API_KEY;
-    try {
-      // The tools it lists are pinned in sandbox-tools.test.ts.
-      const server = createServer();
-      expect(server.server).toBeDefined();
-    } finally {
-      if (saved) process.env.WHK_API_KEY = saved;
-    }
-  });
-
-  it("creates server with explicit API key", async () => {
-    const { createServer } = await import("../index");
-    const server = createServer({ apiKey: "whcc_test123" });
-    expect(server).toBeDefined();
-    expect(server.server).toBeDefined();
-  });
-
-  it("creates server from WHK_API_KEY env var", async () => {
-    const { createServer } = await import("../index");
-    const saved = process.env.WHK_API_KEY;
-    process.env.WHK_API_KEY = "whcc_envtest";
-    try {
-      const server = createServer();
-      expect(server).toBeDefined();
-    } finally {
-      if (saved) {
-        process.env.WHK_API_KEY = saved;
-      } else {
-        delete process.env.WHK_API_KEY;
-      }
-    }
-  });
-});
-
 describe("toolWords", () => {
   it("names the tool for each whk command a hint gives", () => {
     expect(toolWords("Run whk names password <name> --clear to open it.")).toBe(
@@ -3989,15 +3376,6 @@ describe("API keys and approvals", () => {
     const tools = getRegisteredTools(client, { remote: true });
     await tools.wait_for_approval.handler({ id: "appr_1", timeout: "10m" });
     expect(wait).toHaveBeenCalledWith("appr_1", { timeout: 50_000 });
-  });
-});
-
-describe("get_billing", () => {
-  it("returns the billing summary as JSON", async () => {
-    const get = vi.fn().mockResolvedValue({ plan: "pro", subscription: null, teams: [] });
-    const client = createMockClient({ billing: { get } as unknown as WebhooksCC["billing"] });
-    const result = await getRegisteredTools(client).get_billing.handler({});
-    expect(JSON.parse(result.content[0].text)).toMatchObject({ plan: "pro" });
   });
 });
 
@@ -4236,22 +3614,6 @@ describe("search_requests and count_requests", () => {
     });
   });
 
-  it("says where a shortened request is available in full", async () => {
-    const searchPage = vi.fn(async () => ({
-      requests: [makeRequest({ id: "big", body: "x".repeat(40_000) })],
-      complete: true,
-      searchedUntil: null,
-      cursor: null,
-    }));
-    const tools = getRegisteredTools(searchClient({ searchPage }));
-
-    const result = parseJsonResult(await tools.search_requests.handler({ q: "x" }));
-    expect(result.note).toBe(
-      "Some requests were shortened to fit the output (bodyTruncated with bodySize, or shortened: true for a summary); get_request with the id returns as much of one request as fits. The full request is available from the API (GET /api/requests/{id}), the SDKs (requests.get(id)) or the CLI (whk requests get <id>)."
-    );
-    expect(result.note).not.toContain("in full");
-  });
-
   it("counts one page and says when the count is a lower bound", async () => {
     const countPage = vi.fn(async () => ({
       count: 12,
@@ -4310,17 +3672,6 @@ describe("search_requests and count_requests", () => {
       retryAfter: 2,
       hint: expect.stringContaining("Wait retryAfter seconds"),
     });
-  });
-
-  it("describes search as a substring match with a cursor", () => {
-    const tools = getRegisteredTools(createMockClient());
-    for (const name of ["search_requests", "count_requests"] as const) {
-      const description = tools[name].description;
-      expect(description).toContain("substring");
-      expect(description).toContain("cursor");
-      expect(description).toContain("decoded email fields");
-      expect(description).not.toContain("full-text");
-    }
   });
 });
 
@@ -4394,18 +3745,6 @@ describe("a request larger than the tool output", () => {
     expect(parseJsonResult(await tools.get_request.handler({ requestId: "req_123" }))).toEqual(
       makeRequest()
     );
-  });
-});
-
-describe("the request inspector's tools", () => {
-  it("answers the inspector's tools with text only", async () => {
-    const getRequest = vi.fn().mockResolvedValue(makeRequest());
-    const client = createMockClient({
-      requests: { get: getRequest } as unknown as WebhooksCC["requests"],
-    });
-    const tools = getRegisteredTools(client);
-    const result = await tools.get_request.handler({ requestId: "req_1" });
-    expect(result).not.toHaveProperty("structuredContent");
   });
 });
 

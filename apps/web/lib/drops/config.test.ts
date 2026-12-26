@@ -43,7 +43,11 @@ describe("parseFileDropConfig, S3", () => {
 
 describe("parseDropSecret, SFTP keys", () => {
   // Throwaway keys made for each run, never real ones.
-  const openssh = sshUtils.generateKeyPairSync("ed25519");
+  // ssh2 writes a malformed OpenSSH key about once in 300 tries: try again.
+  let openssh = sshUtils.generateKeyPairSync("ed25519");
+  while (sshUtils.parseKey(openssh.private) instanceof Error) {
+    openssh = sshUtils.generateKeyPairSync("ed25519");
+  }
   const rsa = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey;
   const ec = generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey;
   const sftp = (privateKey: string) => parseDropSecret({ privateKey }, "sftp");

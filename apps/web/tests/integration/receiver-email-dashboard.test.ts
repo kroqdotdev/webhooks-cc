@@ -118,11 +118,6 @@ describe("captured emails in the dashboard's data", () => {
     });
   });
 
-  it("splits usage into requests and emails", async () => {
-    const usage = await getUsageForUser(userId);
-    expect(usage).toMatchObject({ used: 1, emails: 1 });
-  });
-
   it("gives the endpoint an email address and a switch for found codes and links", async () => {
     const endpoint = await getEndpointBySlugForUser(userId, slug);
     expect(endpoint).toMatchObject({

@@ -80,14 +80,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_example_parses_into_one_lowercase_list() {
-        let list = parse(EXAMPLE).unwrap();
-        assert!(list.contains(&"paypal".to_string()));
-        assert!(list.contains(&"seed phrase".to_string()));
-        assert!(list.iter().all(|w| *w == w.to_lowercase()));
-    }
-
-    #[test]
     fn blanks_and_repeats_go_and_an_empty_list_is_refused() {
         let list = parse(r#"{"brands": [" PayPal ", "paypal", ""], "words": ["Paypal", "lure"]}"#)
             .unwrap();

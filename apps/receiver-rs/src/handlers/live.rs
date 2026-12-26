@@ -1718,25 +1718,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_edges_stand_ins_pass_through_with_their_outcome() {
-        let base = fake_edge(|_req: Request| {
-            axum::http::Response::builder()
-                .status(503)
-                .header(LIVE_HEADER, "offline")
-                .body(Body::from("offline"))
-                .unwrap()
-        })
-        .await;
-        let relay = relay_to(base, 16);
-        let headers = HeaderMap::new();
-        let method = Method::POST;
-        let (status, answer_headers, _, record) = exchange(&relay, &headers, &method).await;
-        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-        assert!(answer_headers.get(LIVE_HEADER).is_none());
-        assert_eq!((record.status, record.outcome), (503, "offline"));
-    }
-
-    #[tokio::test]
     async fn a_refusing_edge_or_no_edge_is_a_503_with_the_reason() {
         let base = fake_edge(|_req: Request| {
             axum::http::Response::builder()

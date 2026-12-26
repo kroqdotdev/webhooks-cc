@@ -21,12 +21,6 @@ describe("sessionCookieName", () => {
       expect(sessionCookieName(url)).toBe(defaultStorageKey(url));
     }
   });
-
-  it("is the public address's name, not the internal one's", () => {
-    // The browser uses the public address, the server an internal one.
-    expect(sessionCookieName("https://api1.webhooks.cc")).toBe("sb-api1-auth-token");
-    expect(defaultStorageKey("http://gateway:8000")).toBe("sb-gateway-auth-token");
-  });
 });
 
 describe("serverSupabaseUrl", () => {

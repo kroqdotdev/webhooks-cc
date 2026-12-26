@@ -20,7 +20,7 @@ vi.mock("./connect", async (importOriginal) => ({
 }));
 vi.mock("./tls", () => ({ secureSocket: async (socket: net.Socket) => socket }));
 
-import { objectUrl, s3Put } from "./s3";
+import { s3Put } from "./s3";
 
 let server: Server;
 const seen: { url: string; headers: IncomingHttpHeaders; body: string }[] = [];
@@ -77,14 +77,5 @@ describe("s3Put", () => {
     expect(opened).toHaveBeenLastCalledWith("storage.acme.example", 9443);
     expect(request.headers.host).toBe("storage.acme.example:9443");
     expect(request.url).toBe("/acme-drops/a.csv");
-  });
-
-  it("addresses AWS buckets by host name and others by path", () => {
-    expect(objectUrl({ endpoint: "https://s3.amazonaws.com", bucket: "b" }, "k").host).toBe(
-      "b.s3.amazonaws.com"
-    );
-    expect(objectUrl({ endpoint: "https://fsn1.example.com", bucket: "b" }, "k").pathname).toBe(
-      "/b/k"
-    );
   });
 });

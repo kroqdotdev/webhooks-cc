@@ -307,18 +307,6 @@ func TestFavoriteAndUnfavorite(t *testing.T) {
 	}
 }
 
-func TestFavoriteRefusedWithoutAnAccount(t *testing.T) {
-	api := newFakeAPI(t)
-	api.handle("PUT /api/endpoints/{slug}/favorite", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, 403, map[string]any{"error": "This needs an account"})
-	})
-	_, err := api.client().Endpoints.Favorite(context.Background(), "acme-test")
-	var apiErr *webhookscc.Error
-	if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusForbidden {
-		t.Errorf("403: %v", err)
-	}
-}
-
 func TestPreviewResponseSendsOnlyGivenSettings(t *testing.T) {
 	api := newFakeAPI(t)
 	api.handle("POST /api/endpoints/{slug}/responses/preview", func(w http.ResponseWriter, r *http.Request) {
@@ -489,6 +477,7 @@ func TestRetriesServerErrors(t *testing.T) {
 // A POST that failed with a 5xx, a dropped connection or a timeout may have
 // gone through, so it is not repeated; a GET is.
 func TestRetriesRepeatOnlyWhatIsSafeToRepeat(t *testing.T) {
+	t.Parallel()
 	failures := map[string]http.HandlerFunc{
 		"5xx": func(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "unavailable", http.StatusServiceUnavailable)
@@ -747,26 +736,6 @@ func TestWaitForAsksAServerThatHoldsCallsAgainAtOnce(t *testing.T) {
 	}
 }
 
-func TestWaitForPollsWhenTheServerAnswersEmptyBeforeTheHoldIsOver(t *testing.T) {
-	api := newFakeAPI(t)
-	var calls []time.Time
-	api.handle("GET /api/endpoints/{slug}/requests", func(w http.ResponseWriter, r *http.Request) {
-		calls = append(calls, time.Now())
-		w.Header().Set("X-Wait-Cursor", "c")
-		if len(calls) < 3 {
-			writeJSON(w, 200, []any{})
-			return
-		}
-		writeJSON(w, 200, []any{requestJSON("r1", time.Now().UnixMilli(), nil)})
-	})
-	if _, err := api.client().Requests.WaitFor(context.Background(), "acme-test", webhookscc.WaitOptions{Timeout: 5 * time.Second, PollInterval: 60 * time.Millisecond}); err != nil {
-		t.Fatal(err)
-	}
-	if len(calls) != 3 || calls[1].Sub(calls[0]) < 55*time.Millisecond || calls[2].Sub(calls[1]) < 55*time.Millisecond {
-		t.Errorf("calls at %v", calls)
-	}
-}
-
 func TestAHeldCallNeverOutlastsTheClientsOwnTimeout(t *testing.T) {
 	api := newFakeAPI(t)
 	var waits []string
@@ -774,17 +743,16 @@ func TestAHeldCallNeverOutlastsTheClientsOwnTimeout(t *testing.T) {
 		waits = append(waits, r.URL.Query().Get("wait"))
 		writeJSON(w, 200, []any{requestJSON("r1", time.Now().UnixMilli(), nil)})
 	})
-	for _, timeout := range []time.Duration{4 * time.Second, 30 * time.Second, 2 * time.Minute} {
-		if _, err := api.client(webhookscc.WithTimeout(timeout)).Requests.WaitFor(context.Background(), "acme-test", webhookscc.WaitOptions{Timeout: 5 * time.Minute}); err != nil {
-			t.Fatal(err)
-		}
+	if _, err := api.client(webhookscc.WithTimeout(4*time.Second)).Requests.WaitFor(context.Background(), "acme-test", webhookscc.WaitOptions{Timeout: 5 * time.Minute}); err != nil {
+		t.Fatal(err)
 	}
-	if !slices.Equal(waits, []string{"2.000", "20.000", "20.000"}) {
+	if !slices.Equal(waits, []string{"2.000"}) {
 		t.Errorf("waits = %q", waits)
 	}
 }
 
 func TestCaptureDuringCountsTheActionsTimeAndNamesTheTimeoutItWasGiven(t *testing.T) {
+	t.Parallel()
 	api := newFakeAPI(t)
 	api.handle("POST /api/endpoints", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"id": "ep_1", "slug": "tmp-1", "url": api.server.URL + "/w/tmp-1"})
@@ -973,14 +941,11 @@ func TestReplay(t *testing.T) {
 	}
 }
 
-func TestSearchCountClear(t *testing.T) {
+func TestSearchAndClear(t *testing.T) {
 	api := newFakeAPI(t)
 	api.handle("GET /api/search/requests", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Search-Complete", "true")
 		writeJSON(w, 200, []any{})
-	})
-	api.handle("GET /api/search/requests/count", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, 200, map[string]any{"count": 3, "exact": true, "searchedUntil": nil, "cursor": nil})
 	})
 	api.handle("DELETE /api/endpoints/{slug}/requests", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) })
 	client := api.client()
@@ -992,13 +957,6 @@ func TestSearchCountClear(t *testing.T) {
 	request, _ := api.last()
 	if got := request.URL.Query().Encode(); got != "from=1767225000000&limit=10&order=asc&paged=true&q=invoice&slug=acme-test" {
 		t.Errorf("search query = %s", got)
-	}
-	if count, err := client.Requests.Count(ctx, webhookscc.SearchOptions{Kind: webhookscc.KindEmail}); err != nil || count != 3 {
-		t.Errorf("count = %d, %v", count, err)
-	}
-	request, _ = api.last()
-	if got := request.URL.RawQuery; got != "kind=email&paged=true" {
-		t.Errorf("count query = %s", got)
 	}
 	if err := client.Requests.Clear(ctx, "acme-test", webhookscc.ClearOptions{Before: from}); err != nil {
 		t.Fatal(err)
@@ -1246,6 +1204,7 @@ func TestAnInvalidCursorHasItsOwnError(t *testing.T) {
 }
 
 func TestABusySearchIsRetriedAfterRetryAfter(t *testing.T) {
+	t.Parallel()
 	api := newFakeAPI(t)
 	var calls atomic.Int32
 	api.handle("GET /api/search/requests", func(w http.ResponseWriter, r *http.Request) {

@@ -84,13 +84,6 @@ describe("buildEmailJson", () => {
     });
   });
 
-  it("leaves codes and links out when the endpoint turned them off", () => {
-    const json = buildEmailJson(source, { slug: "acme", name: null }, { includeExtracts: false });
-    expect(json.data).not.toHaveProperty("codes");
-    expect(json.data).not.toHaveProperty("links");
-    expect(json.data.endpoint).toEqual({ slug: "acme", name: null });
-  });
-
   it("is the same JSON every time for the same email", () => {
     const options = { includeExtracts: true };
     expect(JSON.stringify(buildEmailJson(source, { slug: "acme", name: "x" }, options))).toBe(

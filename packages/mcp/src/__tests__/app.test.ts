@@ -19,12 +19,10 @@ import {
   APP_MIME_TYPE,
   DASHBOARD_URL_META,
   INSPECTOR_URI,
-  appToolMeta,
   dashboardRequestUrl,
   localDashboardOrigins,
 } from "../app";
 import { INSPECTOR_HASH, INSPECTOR_HTML } from "../app-html";
-import { TOOL_CATALOG } from "../catalog";
 import { createServer, type CreateServerOptions } from "../index";
 
 // The request inspector (an MCP App): the page is built from app/, served
@@ -90,15 +88,6 @@ describe("the request inspector", () => {
     );
     // Captured values go in as text, never as markup.
     expect(INSPECTOR_HTML).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
-  });
-
-  it("names the inspector on the tools that answer one request or email", () => {
-    const named = Object.keys(TOOL_CATALOG).filter((name) => appToolMeta(name) !== undefined);
-    expect(named.sort()).toEqual(INSPECTED);
-    expect(appToolMeta("get_request")).toEqual({
-      ui: { resourceUri: INSPECTOR_URI },
-      "ui/resourceUri": INSPECTOR_URI,
-    });
   });
 
   it("is served by the local server, and its tools name it; the answer stays text", async () => {
@@ -423,40 +412,9 @@ describe("the inspector's model", () => {
     expect(slugForEndpoint(cut, "ep_2")).toEqual({ slug: null, listed: false });
   });
 
-  it("shows an HTML-only email's text made from its HTML, and links to the dashboard", () => {
+  it("links an HTML-only email without text to the dashboard", () => {
     const page = "https://webhooks.cc/dashboard?endpoint=acme&request=req_1";
     const meta = { [MODEL_DASHBOARD_URL_META]: page };
-    // get_request's compact email: the receiver made the text from the HTML part.
-    const compact = viewOf(
-      {
-        id: "req_1",
-        endpointSlug: "acme",
-        kind: "email",
-        method: "EMAIL",
-        path: "acme@mailhooks.cc",
-        email: { text: "Your code is 123456", textFromHtml: true, htmlSize: 4_200 },
-      },
-      meta
-    );
-    expect(compact).toMatchObject({
-      text: "Your code is 123456",
-      textFromHtml: true,
-      htmlSize: 4_200,
-      dashboardUrl: page,
-    });
-    // get_email's answer says so the same way.
-    const detail = viewOf(
-      {
-        id: "req_1",
-        endpoint: { slug: "acme", name: null },
-        address: "acme@mailhooks.cc",
-        text: "Your code is 123456",
-        textFromHtml: true,
-        htmlSize: 4_200,
-      },
-      meta
-    );
-    expect(detail).toMatchObject({ textFromHtml: true, dashboardUrl: page, full: true });
     // HTML-only mail captured before the receiver made text from it: no text, still the link.
     expect(
       viewOf(

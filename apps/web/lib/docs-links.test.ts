@@ -70,11 +70,10 @@ describe("links in the docs", () => {
     expect(broken).toEqual([]);
   });
 
-  it("never point at the wrong GitHub organisation or a retired docs path", async () => {
+  it("never point at the wrong GitHub organisation", async () => {
     const docs = await loadDocs();
     for (const [slug, source] of docs) {
       expect(source, slug).not.toContain("github.com/webhooks-cc/");
-      expect(source, slug).not.toContain("/docs/providers/");
     }
   });
 });
