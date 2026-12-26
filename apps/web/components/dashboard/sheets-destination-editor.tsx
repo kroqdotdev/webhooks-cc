@@ -18,6 +18,7 @@ import {
   type SheetsDestinationConfig,
 } from "@/lib/dashboard-api";
 import { ConditionList } from "./condition-list";
+import { RemoveDestination, useEnabled } from "./forwarding-parts";
 import {
   googleOutcomeMessage,
   googleReturnPath,
@@ -55,6 +56,7 @@ export function SheetsDestinationEditor({
   emailFieldNames = [],
   signingConfigured,
   onSaved,
+  onSaveFailed,
   onDeleted,
   onCancel,
   googleOutcome = null,
@@ -66,6 +68,7 @@ export function SheetsDestinationEditor({
   /** How connecting a Google account just went, back from Google. */
   googleOutcome?: GoogleOutcome | null;
   onSaved: (saved: DashboardDestination) => void;
+  onSaveFailed?: () => void;
   onDeleted?: () => void;
   onCancel?: () => void;
 }) {
@@ -74,7 +77,8 @@ export function SheetsDestinationEditor({
   const stored = (destination?.config ?? null) as SheetsDestinationConfig | null;
   const [google, setGoogle] = useState<GoogleConnectionsInfo | null>(null);
   const [name, setName] = useState(destination?.name ?? "");
-  const [enabled, setEnabled] = useState(destination?.enabled ?? true);
+  const savedEnabled = destination?.enabled ?? true;
+  const [enabled, setEnabled] = useEnabled(savedEnabled);
   const [email, setEmail] = useState(destination?.email ?? true);
   const [http, setHttp] = useState(destination?.http ?? false);
   const [conditions, setConditions] = useState<Condition[]>(destination?.filter?.conditions ?? []);
@@ -250,7 +254,6 @@ export function SheetsDestinationEditor({
   const formState = () =>
     JSON.stringify({
       name,
-      enabled,
       email,
       http,
       conditions,
@@ -262,7 +265,7 @@ export function SheetsDestinationEditor({
       columns,
     });
   const [savedState, setSavedState] = useState(formState);
-  const dirty = formState() !== savedState;
+  const dirty = formState() !== savedState || enabled !== savedEnabled;
 
   // Resolves true once it saved, for a save started from outside the editor.
   const runSave = async (): Promise<boolean> => {
@@ -326,9 +329,14 @@ export function SheetsDestinationEditor({
   // same save, not a second request that would add the destination twice.
   const savingRef = useRef<Promise<boolean> | null>(null);
   const save = (): Promise<boolean> => {
-    savingRef.current ??= runSave().finally(() => {
-      savingRef.current = null;
-    });
+    savingRef.current ??= runSave()
+      .then((ok) => {
+        if (!ok) onSaveFailed?.();
+        return ok;
+      })
+      .finally(() => {
+        savingRef.current = null;
+      });
     return savingRef.current;
   };
 
@@ -367,7 +375,7 @@ export function SheetsDestinationEditor({
   }
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-5" data-unsaved={dirty || undefined}>
       <Field id={`${idPrefix}-name`} label="Name">
         <FieldControl
           className="w-full text-sm py-2!"
@@ -649,16 +657,8 @@ export function SheetsDestinationEditor({
             Cancel
           </button>
         )}
-        {destination && (
-          <button
-            type="button"
-            onClick={() => void remove()}
-            className="text-sm text-destructive-ink ml-auto"
-          >
-            Remove
-          </button>
-        )}
-        {saved && <span className="text-xs text-muted-foreground">Saved.</span>}
+        {destination && <RemoveDestination onRemove={() => void remove()} />}
+        {saved && !dirty && <span className="text-xs text-muted-foreground">Saved.</span>}
         {error && <p className="w-full text-sm text-destructive-ink">{error}</p>}
       </div>
     </div>

@@ -313,7 +313,7 @@ function LineItemsTable({
   return (
     // As wide as its columns need (at least the width on a phone, 60% wider up),
     // so a few narrow columns do not spread across the panel.
-    <div className="overflow-x-auto w-fit max-w-full min-w-full sm:min-w-[60%] border rounded-md">
+    <div className="ph-no-capture overflow-x-auto w-fit max-w-full min-w-full sm:min-w-[60%] border rounded-md">
       <table className="w-full text-xs" aria-label={label}>
         <thead>
           <tr className="bg-muted">
@@ -422,7 +422,7 @@ export function ParsedResult({
   const fieldNames = orderedFieldNames(parsed, layouts);
   const columns = lineItemColumns(parsed);
   return (
-    <div className="space-y-3 text-sm">
+    <div className="ph-no-capture space-y-3 text-sm">
       <p>
         Read by{" "}
         {onOpenLayouts ? (
@@ -1464,11 +1464,11 @@ export function LayoutsSection({ endpoint }: { endpoint: DashboardEndpoint }) {
               >
                 <SelectTrigger
                   aria-label="Email to try the layouts on"
-                  className="h-auto w-auto min-w-0 max-w-full gap-1.5 text-[13px] rounded-md border border-border bg-background px-2 py-1 max-md:py-1.5 text-left cursor-pointer focus:ring-offset-0"
+                  className="ph-no-capture h-auto w-auto min-w-0 max-w-full gap-1.5 text-[13px] rounded-md border border-border bg-background px-2 py-1 max-md:py-1.5 text-left cursor-pointer focus:ring-offset-0"
                 >
                   <SelectValue />
                 </SelectTrigger>
-                <SelectContent className="max-w-[min(32rem,calc(100vw-2rem))] border shadow-float">
+                <SelectContent className="ph-no-capture max-w-[min(32rem,calc(100vw-2rem))] border shadow-float">
                   <SelectItem value={NEWEST_SAMPLE} className="text-[13px]">
                     The newest email
                     {sampleId ? "" : `, "${preview.request.subject || "(no subject)"}"`}

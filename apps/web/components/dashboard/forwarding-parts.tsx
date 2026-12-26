@@ -2,7 +2,8 @@
 
 import { useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { Check, Copy, Eye, EyeOff, Plus, RefreshCw, X } from "lucide-react";
+import { INBOUND_EMAIL_FORMAT_NAMES, isInboundEmailFormat } from "@webhooks-cc/sdk/email";
+import { Check, Copy, Eye, EyeOff, Plus, RefreshCw, Trash2, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useCopyWithFeedback } from "@/hooks/use-copy-with-feedback";
 import type { ForwardTestResult } from "@/lib/dashboard-api";
@@ -21,12 +22,68 @@ import {
 import { FieldControl } from "@/components/ui/field";
 import { Button } from "@/components/ui/button";
 import { CodeBox } from "@/components/ui/code";
+import { useConfirmStep } from "./settings-primitives";
 
 /**
  * Pieces of a destination's editor: the owner's header rows, the signing
  * secret, the headers webhooks.cc always adds, and the result of a test
  * delivery.
  */
+
+/**
+ * An editor's On switch. It follows the saved value, which the switch in the
+ * destination's row changes too, so a save here never turns back on what was
+ * turned off there.
+ */
+export function useEnabled(saved: boolean) {
+  const [state, setState] = useState({ saved, enabled: saved });
+  if (state.saved !== saved) setState({ saved, enabled: saved });
+  return [state.enabled, (enabled: boolean) => setState({ saved, enabled })] as const;
+}
+
+/** Remove in an editor's footer, confirmed in a second step. */
+export function RemoveDestination({ onRemove, note }: { onRemove: () => void; note?: string }) {
+  const { armed, arm, cancel, settled, cancelRef } = useConfirmStep();
+  // Armed, "Keep it" takes Remove's place (and focus) and the confirmation is
+  // a new button before it, so a second press where the first one landed keeps
+  // the destination.
+  return armed ? (
+    <>
+      <Button
+        variant="surface"
+        key="confirm"
+        className="sm:ml-auto py-1.5! px-3! text-xs text-destructive-ink"
+        type="button"
+        onClick={() => {
+          if (settled()) onRemove();
+        }}
+      >
+        Remove destination
+      </Button>
+      <Button
+        variant="surface"
+        key="cancel"
+        className="py-1.5! px-3! text-xs min-w-24"
+        ref={cancelRef}
+        type="button"
+        onClick={cancel}
+      >
+        Keep it
+      </Button>
+      {note && <p className="order-last w-full text-xs text-muted-foreground">{note}</p>}
+    </>
+  ) : (
+    <Button
+      variant="surface"
+      key="arm"
+      className="sm:ml-auto py-1.5! px-3! text-xs inline-flex items-center gap-1.5"
+      type="button"
+      onClick={arm}
+    >
+      <Trash2 className="h-3 w-3" /> Remove
+    </Button>
+  );
+}
 
 // ---------------------------------------------------------------------------
 // Header rows
@@ -548,7 +605,10 @@ export function TestResult({ test }: { test: ForwardTestResult }) {
         : "A sample request, as none has arrived yet.";
   } else if (test.kind === "email") {
     const subject = test.request.subject || "(no subject)";
-    what = `The newest email, ${subject}, ${HOW[test.format] ?? "as signed JSON"}.`;
+    const how = isInboundEmailFormat(test.format)
+      ? `in the ${INBOUND_EMAIL_FORMAT_NAMES[test.format]} shape`
+      : (HOW[test.format] ?? "as signed JSON");
+    what = `The newest email, ${subject}, ${how}.`;
   } else {
     let how = HOW[test.format] ?? "relayed as received";
     if (test.format === "as_received") {

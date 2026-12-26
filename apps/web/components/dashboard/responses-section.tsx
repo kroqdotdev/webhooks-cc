@@ -319,7 +319,7 @@ function PreviewPanel({
               .
             </p>
             <CodeBox
-              className="text-xs! leading-[18px] p-3! whitespace-pre-wrap break-all max-h-72 overflow-auto"
+              className="ph-no-capture text-xs! leading-[18px] p-3! whitespace-pre-wrap break-all max-h-72 overflow-auto"
               render={<pre />}
             >
               <span className="font-bold">{statusLine(result.response?.status ?? 200)}</span>

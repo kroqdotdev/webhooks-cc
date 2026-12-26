@@ -7,7 +7,7 @@ import {
   type InboundEmailFormat,
 } from "@webhooks-cc/sdk/email";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronRight, Send, Trash2 } from "lucide-react";
+import { ChevronRight, Send } from "lucide-react";
 import { conditionIssues, type Condition } from "@webhooks-cc/sdk";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/components/providers/supabase-auth-provider";
@@ -34,6 +34,7 @@ import {
   type DestinationPreviewResult,
   type ForwardTestResult,
 } from "@/lib/dashboard-api";
+import { formatBody } from "@/lib/format";
 import { isChatUrl } from "@/lib/forwarding/format";
 import { checkSentField } from "@/lib/forwarding/timing";
 import { chatServiceName, describeRetryWindow } from "@/lib/forwarding/display";
@@ -41,6 +42,7 @@ import { ConditionList } from "./condition-list";
 import {
   AlwaysAddedHeaders,
   HeaderRowsEditor,
+  RemoveDestination,
   SecretField,
   TestResult,
   headerIssueCount,
@@ -50,7 +52,7 @@ import {
   type HeaderRow,
 } from "./forwarding-parts";
 import { PlaceholderMenu, forwardingPlaceholders, insertAtCursor } from "./placeholder-menu";
-import { Field, Segmented, Switch, SwitchRow, useConfirmStep } from "./settings-primitives";
+import { Field, Segmented, Switch, SwitchRow } from "./settings-primitives";
 import { useReportDirty } from "./dirty-sections";
 import { SheetsDestinationEditor } from "./sheets-destination-editor";
 import type { GoogleOutcome } from "@/lib/integrations/google-return";
@@ -237,14 +239,7 @@ function inputOf(draft: Draft, headersChanged: boolean): DestinationInput | { er
 function prettyBody(body: string | null, contentType: string | undefined): string {
   if (body === null) return "(binary body)";
   if (!body) return "(empty body)";
-  if (contentType?.includes("json")) {
-    try {
-      return JSON.stringify(JSON.parse(body), null, 2);
-    } catch {
-      return body;
-    }
-  }
-  return body;
+  return contentType?.includes("json") ? formatBody(body, "json") : body;
 }
 
 function DeliveryPreview({
@@ -376,11 +371,11 @@ function DeliveryPreview({
           <SelectTrigger
             id={`preview-${destinationId ?? "new"}`}
             field
-            className="h-auto text-[13px] font-mono py-1.5! px-2! min-w-0 flex-1 max-w-[30rem]"
+            className="ph-no-capture h-auto text-[13px] font-mono py-1.5! px-2! min-w-0 flex-1 max-w-[30rem]"
           >
             <SelectValue />
           </SelectTrigger>
-          <SelectContent className="max-h-80">
+          <SelectContent className="ph-no-capture max-h-80">
             <SelectItem value={NEWEST_REQUEST} className="text-[13px] font-mono">
               {options.length === 0 && requests !== null
                 ? "A sample (nothing captured yet)"
@@ -404,7 +399,7 @@ function DeliveryPreview({
             {verdict}
             {delivery && (
               <CodeBox
-                className="text-xs! leading-[18px] p-3! whitespace-pre-wrap break-all max-h-80 overflow-auto"
+                className="ph-no-capture text-xs! leading-[18px] p-3! whitespace-pre-wrap break-all max-h-80 overflow-auto"
                 render={<pre />}
               >
                 <span className="font-bold">
@@ -530,6 +525,7 @@ function GenericDestinationEditor({
   signingConfigured,
   emailFieldNames = [],
   onSaved,
+  onSaveFailed,
   onDeleted,
   onCancel,
 }: {
@@ -544,6 +540,8 @@ function GenericDestinationEditor({
   /** The endpoint's named email fields, for templates and filters. */
   emailFieldNames?: string[];
   onSaved: (saved: DashboardDestination) => void;
+  /** A save was refused or did not work, for one asked for while the editor is closed. */
+  onSaveFailed?: () => void;
   onDeleted?: () => void;
   /** Closes a new destination without saving it. */
   onCancel?: () => void;
@@ -553,27 +551,28 @@ function GenericDestinationEditor({
   // The saved values, replaced only when they change or after a save here. The
   // list is read again every few seconds, which hands this editor a new
   // destination object with the same values; resetting on that would throw
-  // away what is being typed.
+  // away what is being typed. The row's switch changes `enabled` alone, so
+  // only that field follows it.
   const fresh = useMemo(() => draftFrom(destination, preset), [destination, preset]);
   const [savedCount, setSavedCount] = useState(0);
-  const freshKey = `${savedCount}:${JSON.stringify({ ...fresh, rows: serializeRows(fresh.rows) })}`;
+  const freshKey = `${savedCount}:${JSON.stringify({ ...fresh, enabled: null, rows: serializeRows(fresh.rows) })}`;
   const [initialState, setInitialState] = useState({ key: freshKey, draft: fresh });
-  if (initialState.key !== freshKey) setInitialState({ key: freshKey, draft: fresh });
   const initial = initialState.draft;
   const [draft, setDraft] = useState<Draft>(initial);
   const [submitted, setSubmitted] = useState(false);
+  if (initialState.key !== freshKey) {
+    setInitialState({ key: freshKey, draft: fresh });
+    setDraft(fresh);
+    setSubmitted(false);
+  } else if (initial.enabled !== fresh.enabled) {
+    setInitialState({ key: freshKey, draft: { ...initial, enabled: fresh.enabled } });
+    setDraft({ ...draft, enabled: fresh.enabled });
+  }
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   // A URL the server refused, with its reason, shown under the field until the URL changes.
   const [refusedUrl, setRefusedUrl] = useState<{ url: string; message: string } | null>(null);
-  const {
-    armed: confirmArmed,
-    arm: armConfirm,
-    cancel: cancelConfirm,
-    settled: confirmSettled,
-    cancelRef: keepRef,
-  } = useConfirmStep();
   const [testing, setTesting] = useState(false);
   const [test, setTest] = useState<
     (ForwardTestResult & { filterPasses: boolean }) | { error: string } | null
@@ -584,11 +583,6 @@ function GenericDestinationEditor({
   // The URL field can sit far above the save button: focusing it scrolls it into view.
   const focusUrl = () => requestAnimationFrame(() => urlRef.current?.focus());
   const idPrefix = `destination-${destination?.id ?? "new"}`;
-
-  useEffect(() => {
-    setDraft(initial);
-    setSubmitted(false);
-  }, [initial]);
 
   const set = (patch: Partial<Draft>) => {
     setDraft((prev) => ({ ...prev, ...patch }));
@@ -726,9 +720,14 @@ function GenericDestinationEditor({
   // same save, not a second request that would add the destination twice.
   const savingRef = useRef<Promise<boolean> | null>(null);
   const save = (): Promise<boolean> => {
-    savingRef.current ??= runSave().finally(() => {
-      savingRef.current = null;
-    });
+    savingRef.current ??= runSave()
+      .then((ok) => {
+        if (!ok) onSaveFailed?.();
+        return ok;
+      })
+      .finally(() => {
+        savingRef.current = null;
+      });
     return savingRef.current;
   };
 
@@ -802,7 +801,7 @@ function GenericDestinationEditor({
   const showUrlError = submitted || !!draft.url;
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-5" data-unsaved={dirty || undefined}>
       {/* Where */}
       <div className="grid gap-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
         <Field
@@ -1232,7 +1231,7 @@ function GenericDestinationEditor({
                 : "Sends the newest request it would get (or a sample) now, once, whatever the filter says."}
             </span>
           </div>
-          <div role="status" aria-live="polite" className="text-sm space-y-2">
+          <div role="status" aria-live="polite" className="ph-no-capture text-sm space-y-2">
             {test && "delivered" in test ? (
               <>
                 <TestResult test={test} />
@@ -1272,45 +1271,12 @@ function GenericDestinationEditor({
         >
           {error ?? (saved && !dirty ? "Saved." : dirty ? "Not saved yet." : "")}
         </p>
-        {/* Armed, "Keep it" takes Remove's place (and focus) and the
-            confirmation is a new button before it, so a second press where
-            the first one landed keeps the destination. */}
-        {destination &&
-          (confirmArmed ? (
-            <>
-              <Button
-                variant="surface"
-                key="confirm"
-                className="py-1.5! px-3! text-xs text-destructive-ink"
-                type="button"
-                onClick={() => {
-                  if (confirmSettled()) void remove();
-                }}
-              >
-                Remove destination
-              </Button>
-              <Button
-                variant="surface"
-                key="cancel"
-                className="py-1.5! px-3! text-xs min-w-24"
-                ref={keepRef}
-                type="button"
-                onClick={cancelConfirm}
-              >
-                Keep it
-              </Button>
-            </>
-          ) : (
-            <Button
-              variant="surface"
-              key="arm"
-              className="py-1.5! px-3! text-xs inline-flex items-center gap-1.5"
-              type="button"
-              onClick={armConfirm}
-            >
-              <Trash2 className="h-3 w-3" /> Remove
-            </Button>
-          ))}
+        {destination && (
+          <RemoveDestination
+            onRemove={() => void remove()}
+            note="Deliveries still waiting for it are marked failed; its log stays."
+          />
+        )}
         {(dirty || !destination) && (
           <Button
             variant="surface"
@@ -1341,11 +1307,6 @@ function GenericDestinationEditor({
           {saving ? "Saving..." : destination ? "Save destination" : "Add destination"}
         </Button>
       </div>
-      {confirmArmed && (
-        <p className="text-xs text-muted-foreground -mt-2">
-          Deliveries still waiting for it are marked failed; its log stays.
-        </p>
-      )}
     </div>
   );
 }
