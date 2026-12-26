@@ -45,6 +45,7 @@ type fakeAgentServer struct {
 	pendingPolls       int
 	endpointLimit      int
 	rateLimitNext      bool
+	failExchange       bool
 
 	registrations, serviceAuths, exchanges, claimStarts, polls, revokes int
 	clientNames                                                         []string
@@ -228,6 +229,11 @@ func (f *fakeAgentServer) token(w http.ResponseWriter, r *http.Request) {
 	switch r.PostForm.Get("grant_type") {
 	case "urn:ietf:params:oauth:grant-type:jwt-bearer":
 		f.exchanges++
+		if f.failExchange {
+			f.failExchange = false
+			writeJSON(w, 500, map[string]any{"error": "server_error"})
+			return
+		}
 		assertion := r.PostForm.Get("assertion")
 		reg := f.regs[assertion]
 		// A pre-claim assertion stops working once its registration is claimed.
@@ -603,6 +609,41 @@ func TestSandboxInvalidGrantDropsTheSlotAndRegistersAgain(t *testing.T) {
 	}
 	if slot := slotIn(readAgentFile(t, path), f.issuer(), "sandbox"); slot["registration_id"] != sandbox.RegistrationID() {
 		t.Errorf("sandbox slot = %v", slot)
+	}
+}
+
+func TestSandboxWaitEndsWhenTheSandboxWasRevoked(t *testing.T) {
+	isolateAgentFile(t)
+	f := newFakeAgentServer(t)
+	sandbox, err := webhookscc.NewSandbox(t.Context(), f.options()...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.dropTokens()
+	f.mu.Lock()
+	clear(f.regs)
+	f.mu.Unlock()
+	_, err = sandbox.Requests.WaitFor(t.Context(), "sbx-1", webhookscc.WaitOptions{Timeout: time.Second})
+	var refused *webhookscc.AgentAuthError
+	if !errors.As(err, &refused) || refused.Code != "invalid_grant" {
+		t.Errorf("err = %v, want invalid_grant", err)
+	}
+}
+
+func TestSandboxKeepsItsClaimTokenWhenItsFirstTokenFails(t *testing.T) {
+	isolateAgentFile(t)
+	f := newFakeAgentServer(t)
+	f.failExchange = true
+	sandbox, err := webhookscc.NewSandbox(t.Context(), f.options()...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sandbox.Endpoints.Create(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	attempt, err := sandbox.Claim(t.Context(), "jo@example.com")
+	if err != nil || !attempt.MovesEndpoints {
+		t.Errorf("attempt = %+v, err = %v; want one that moves the endpoints", attempt, err)
 	}
 }
 

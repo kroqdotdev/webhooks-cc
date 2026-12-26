@@ -4,6 +4,7 @@ import {
   AgentAuthError,
   AgentCredentialStore,
   SandboxClient,
+  SandboxError,
   WebhooksCC,
   type PendingConnection,
   type Request,
@@ -101,13 +102,63 @@ export interface SandboxToolOptions extends ToolSelectionOptions {
   toolGroups?: LocalToolGroups;
 }
 
-type PendingConnect =
-  | { via: "sandbox"; sandbox: SandboxClient; email: string; attempt: SandboxClaimAttempt }
-  | { via: "connect"; pending: PendingConnection; email: string };
+/** A connection a human was asked for. `again` gives a new code for it. */
+interface Connecting {
+  email: string;
+  /** The sandbox claimed, whose endpoints move; null for a registration made only to connect. */
+  sandbox: SandboxClient | null;
+  attempt: Pick<SandboxClaimAttempt, "verificationUri" | "userCode" | "expiresAt">;
+  again(email: string): Promise<Connecting>;
+  wait(options: { timeout: number }): Promise<WebhooksCC>;
+}
 
+async function connectSandbox(sandbox: SandboxClient, email: string): Promise<Connecting> {
+  return {
+    email,
+    sandbox,
+    attempt: await sandbox.claim({ email }),
+    again: (next) => connectSandbox(sandbox, next),
+    wait: (options) => sandbox.waitForClaim(options),
+  };
+}
+
+function connectPending(pending: PendingConnection, email: string): Connecting {
+  return {
+    email,
+    sandbox: null,
+    attempt: pending,
+    again: async () => connectPending(await pending.restart(), email),
+    wait: (options) => pending.wait(options),
+  };
+}
+
+/** The answers for a sandbox that a human claimed, or that was revoked, before its 24 hours. */
+const SANDBOX_GONE = new Set(["sandbox_closed", "invalid_grant"]);
+/** The answers after which no code can be had for a connection. Any other may hide an approval. */
+const CONNECTION_OVER = new Set(["invalid_claim_token", "claim_expired", "too_many_attempts"]);
+
+function nullWhenOver(error: unknown): null {
+  if (error instanceof AgentAuthError && CONNECTION_OVER.has(error.code)) return null;
+  if (error instanceof AgentAuthError && error.code === "claimed_or_in_flight") {
+    throw new Error(
+      "The human already approved the connection you asked for: call wait_for_connection to finish it."
+    );
+  }
+  throw error;
+}
+
+/**
+ * The sandbox and the connection being made. They end apart: a sandbox that
+ * is gone may have been claimed by the human whose connection still waits to
+ * be collected, so losing one never drops the other.
+ */
 class AgentSession {
   private sandbox: Promise<SandboxClient> | null = null;
-  connect: PendingConnect | null = null;
+  /** Sandboxes that were claimed or revoked. */
+  private readonly gone = new WeakSet<SandboxClient>();
+  connecting: Connecting | null = null;
+  /** The last connect_account. The next waits for it, so two at once register once. */
+  asked: Promise<Connecting | null> = Promise.resolve(null);
 
   constructor(
     readonly baseUrl: string,
@@ -160,7 +211,7 @@ class AgentSession {
       } catch {
         return null;
       }
-      return this.expired(pending, sandbox) ? null : sandbox;
+      if (!this.expired(pending, sandbox)) return sandbox;
     }
     const resumed = await SandboxClient.resume(this.sandboxOptions()).catch(() => null);
     if (!resumed) return null;
@@ -169,27 +220,64 @@ class AgentSession {
     return this.sandbox;
   }
 
-  /** True when the sandbox is past its 24 hours; then it is dropped. */
+  /** True when the sandbox is gone or past its 24 hours; then it is let go. */
   private expired(pending: Promise<SandboxClient>, sandbox: SandboxClient): boolean {
-    if (sandbox.expiresAt.getTime() > Date.now()) return false;
+    if (!this.gone.has(sandbox) && sandbox.expiresAt.getTime() > Date.now()) return false;
     if (this.sandbox === pending) this.sandbox = null;
-    if (this.connect?.via === "sandbox" && this.connect.sandbox === sandbox) {
-      this.connect = null;
-    }
     return true;
   }
 
-  async requireSandbox(): Promise<SandboxClient> {
+  /** Makes a call to `sandbox`, and lets go of it when the answer is that it is gone. */
+  async ask<T>(sandbox: SandboxClient, call: (sandbox: SandboxClient) => Promise<T>): Promise<T> {
+    try {
+      return await call(sandbox);
+    } catch (error) {
+      const known = error instanceof SandboxError || error instanceof AgentAuthError;
+      if (known && SANDBOX_GONE.has(error.code)) this.gone.add(sandbox);
+      throw error;
+    }
+  }
+
+  /** Makes a call to the live sandbox; an error when there is none. */
+  async inSandbox<T>(call: (sandbox: SandboxClient) => Promise<T>): Promise<T> {
     const sandbox = await this.existingSandbox();
     if (!sandbox) {
       throw new Error("No sandbox yet: create_endpoint starts one.");
     }
-    return sandbox;
+    return this.ask(sandbox, call);
+  }
+
+  /**
+   * Asks for a connection to the account of `email`. The one already asked
+   * for goes first, since only its answer says that it was not approved
+   * (and ends its old code); then the live sandbox, whose endpoints move,
+   * is claimed in its place.
+   */
+  async startConnecting(email: string, sandbox: SandboxClient | null): Promise<Connecting> {
+    const previous = this.connecting;
+    const resumed = previous ? await previous.again(email).catch(nullWhenOver) : null;
+    // One from an earlier session has no claim token: it cannot be claimed.
+    const claimed =
+      sandbox?.registration.claimToken && sandbox !== previous?.sandbox
+        ? await connectSandbox(sandbox, email).catch(nullWhenOver)
+        : null;
+    this.connecting =
+      claimed ??
+      // A registration is for one email; a sandbox may be claimed by another.
+      (resumed?.email === email ? resumed : null) ??
+      connectPending(await WebhooksCC.connect({ ...this.sandboxOptions(), email }), email);
+    return this.connecting;
+  }
+
+  /** Forgets a connection that was collected or revoked, and the sandbox it claimed. */
+  endConnecting(ended: Connecting): void {
+    if (this.connecting === ended) this.connecting = null;
+    if (ended.sandbox) this.gone.add(ended.sandbox);
   }
 
   reset(): void {
     this.sandbox = null;
-    this.connect = null;
+    this.connecting = null;
   }
 }
 
@@ -333,7 +421,7 @@ function sandboxToolSet(
           );
         }
         const sandbox = await session.sandboxClient();
-        const endpoint = await sandbox.endpoints.create();
+        const endpoint = await session.ask(sandbox, () => sandbox.endpoints.create());
         const ignored = args.name !== undefined || args.expiresIn !== undefined;
         return jsonContent(
           ignored
@@ -357,7 +445,9 @@ function sandboxToolSet(
           throw new Error("Teams need an account. Call connect_account to connect one.");
         }
         const sandbox = await session.existingSandbox();
-        return jsonContent(sandbox ? await sandbox.endpoints.list() : []);
+        return jsonContent(
+          sandbox ? await session.ask(sandbox, () => sandbox.endpoints.list()) : []
+        );
       })
     )
   );
@@ -368,7 +458,7 @@ function sandboxToolSet(
       "Get one of this agent's sandbox endpoints by slug, with its sandbox limits and usage.",
       getEndpointShape,
       withErrorHandling(async ({ slug }) => {
-        return jsonContent(await (await session.requireSandbox()).endpoints.get(slug));
+        return jsonContent(await session.inSandbox((sandbox) => sandbox.endpoints.get(slug)));
       })
     )
   );
@@ -379,7 +469,7 @@ function sandboxToolSet(
       "Delete one of this agent's sandbox endpoints and its captured requests. Frees a slot; the sandbox's request budget is not refunded.",
       deleteEndpointShape,
       withErrorHandling(async ({ slug }) => {
-        await (await session.requireSandbox()).endpoints.delete(slug);
+        await session.inSandbox((sandbox) => sandbox.endpoints.delete(slug));
         return jsonContent({ deleted: slug });
       })
     )
@@ -391,11 +481,10 @@ function sandboxToolSet(
       "List recent requests captured by a sandbox endpoint, newest first.",
       listRequestsShape,
       withErrorHandling(async ({ endpointSlug, limit, since, kind, bodies }) => {
-        const sandbox = await session.requireSandbox();
-        const requests = onlyKind(
-          await sandbox.requests.list(endpointSlug, { limit, since }),
-          kind
-        ).map(compactRequest);
+        const captured = await session.inSandbox((sandbox) =>
+          sandbox.requests.list(endpointSlug, { limit, since })
+        );
+        const requests = onlyKind(captured, kind).map(compactRequest);
         return bodies ? jsonContent(requests) : listWithoutBodies(requests);
       })
     )
@@ -407,8 +496,8 @@ function sandboxToolSet(
       "Get full details for a request captured by a sandbox endpoint.",
       getRequestShape,
       withErrorHandling(async ({ requestId }) => {
-        const sandbox = await session.requireSandbox();
-        return requestContent(await sandbox.requests.get(requestId), WHOLE_REQUEST_HINT);
+        const request = await session.inSandbox((sandbox) => sandbox.requests.get(requestId));
+        return requestContent(request, WHOLE_REQUEST_HINT);
       })
     )
   );
@@ -419,8 +508,9 @@ function sandboxToolSet(
       "Wait for a request to arrive at a sandbox endpoint.",
       waitForRequestShape,
       withErrorHandling(async ({ endpointSlug, timeout, pollInterval }) => {
-        const sandbox = await session.requireSandbox();
-        const request = await sandbox.requests.waitFor(endpointSlug, { timeout, pollInterval });
+        const request = await session.inSandbox((sandbox) =>
+          sandbox.requests.waitFor(endpointSlug, { timeout, pollInterval })
+        );
         return requestContent(request, WHOLE_REQUEST_HINT);
       })
     )
@@ -432,10 +522,11 @@ function sandboxToolSet(
       "Generate TypeScript interfaces, Zod schemas, Pydantic models, or JSON Schema from the bodies of requests captured by a sandbox endpoint. Several requests of one event teach which fields are optional or nullable.",
       payloadSchemaShape,
       withErrorHandling(async ({ endpointSlug, requestIds, limit, ...args }) => {
-        const sandbox = await session.requireSandbox();
-        const requests = requestIds
-          ? await Promise.all(requestIds.map((id) => sandbox.requests.get(id)))
-          : await sandbox.requests.list(endpointSlug, { limit });
+        const requests = await session.inSandbox((sandbox) =>
+          requestIds
+            ? Promise.all(requestIds.map((id) => sandbox.requests.get(id)))
+            : sandbox.requests.list(endpointSlug, { limit })
+        );
         return payloadSchemaResult(requests, args);
       })
     )
@@ -455,35 +546,12 @@ function sandboxToolSet(
       },
       withErrorHandling(async ({ email }) => {
         const normalized = email.trim().toLowerCase();
-        const previous = session.connect;
         const sandbox = await session.existingSandbox();
-        let attempt: { verificationUri: string; userCode: string; expiresAt: Date };
-        let movesEndpoints = false;
-        if (sandbox) {
-          const claim = await sandbox.claim({ email: normalized });
-          session.connect = { via: "sandbox", sandbox, email: normalized, attempt: claim };
-          attempt = claim;
-          movesEndpoints = claim.movesEndpoints;
-        } else {
-          let pending: PendingConnection | null = null;
-          if (previous?.via === "connect" && previous.email === normalized) {
-            // The same human again: a new code for the same registration.
-            pending = await previous.pending.restart().catch((error: unknown) => {
-              if (error instanceof AgentAuthError) return null;
-              throw error;
-            });
-          }
-          pending ??= await WebhooksCC.connect({
-            baseUrl: session.baseUrl,
-            webhookUrl: session.webhookUrl,
-            email: normalized,
-            clientName: session.clientName,
-            credentialsFile: session.credentialsFile,
-            userAgent: MCP_USER_AGENT,
-          });
-          session.connect = { via: "connect", pending, email: normalized };
-          attempt = pending;
-        }
+        const asked = session.asked
+          .catch(() => null)
+          .then(() => session.startConnecting(normalized, sandbox));
+        session.asked = asked;
+        const { attempt, sandbox: moves } = await asked;
 
         const { verificationUri, userCode, expiresAt } = attempt;
         return jsonContent({
@@ -494,9 +562,9 @@ function sandboxToolSet(
           next: `Show the human that line, then call wait_for_connection. The code works for about ${minutesLeft(expiresAt)} minutes; connect_account gives a new one.`,
           ...(sandbox
             ? {
-                endpoints: movesEndpoints
+                endpoints: moves
                   ? "The sandbox endpoints move into that account with what they captured."
-                  : "The sandbox endpoints were made in an earlier session, so they stay in the sandbox until it expires; the account starts without them.",
+                  : "The sandbox endpoints cannot move to the account: they stay in the sandbox until it expires, and the account starts without them.",
               }
             : {}),
         });
@@ -518,20 +586,16 @@ function sandboxToolSet(
           .describe(`How long to wait, in seconds (default ${DEFAULT_WAIT_SECONDS})`),
       },
       withErrorHandling(async ({ timeoutSeconds }) => {
-        const pending = session.connect;
+        const pending = session.connecting;
         if (!pending) {
           throw new Error("Nothing to wait for: call connect_account first.");
         }
 
         const timeout = (timeoutSeconds ?? DEFAULT_WAIT_SECONDS) * 1000;
-        const expiresAt =
-          pending.via === "sandbox" ? pending.attempt.expiresAt : pending.pending.expiresAt;
+        const { expiresAt } = pending.attempt;
         let client: WebhooksCC;
         try {
-          client =
-            pending.via === "sandbox"
-              ? await pending.sandbox.waitForClaim({ timeout })
-              : await pending.pending.wait({ timeout });
+          client = await pending.wait({ timeout });
         } catch (error) {
           if (!(error instanceof AgentAuthError)) throw error;
           if (error.code === "timeout") {
@@ -555,10 +619,13 @@ function sandboxToolSet(
               message: "The human declined. Call connect_account again only if they ask you to.",
             });
           }
+          // Revoked, or collected by a call whose answer was lost: connect_account starts over.
+          if (error.code === "invalid_grant") session.endConnecting(pending);
           throw error;
         }
 
-        const movedEndpoints = pending.via === "sandbox" && pending.attempt.movesEndpoints;
+        const sandbox = await session.existingSandbox();
+        const staysBehind = sandbox && sandbox !== pending.sandbox;
         session.reset();
         showAccount(client);
 
@@ -569,7 +636,7 @@ function sandboxToolSet(
             groups.loadedGroups().length < TOOL_GROUP_NAMES.length
               ? " More tools load in groups: see enable_tools."
               : ""
-          }${movedEndpoints ? " The sandbox endpoints are now that account's endpoints, with what they captured." : ""} ${
+          }${pending.sandbox ? " The endpoints of the sandbox you connected now belong to that account, with what they captured." : ""}${staysBehind ? " The endpoints in the current sandbox did not move: create them again in this account." : ""} ${
             file
               ? `The connection is saved in ${file}, so later sessions, the whk CLI and the SDKs start connected; it lasts 90 days, and the human can remove it under Account, Connected agents.`
               : "This connection lasts while this MCP server runs; for a lasting setup, the human can create an API key under Account and set WHK_API_KEY."

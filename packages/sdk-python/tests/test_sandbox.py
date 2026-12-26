@@ -279,17 +279,38 @@ def test_invalid_grant_removes_the_slot_and_raises(agent_file: Path) -> None:
     )
     server = Server(
         {
-            "GET /api/agent/sandbox/endpoints": [httpx.Response(401, json={})],
+            "GET /api/agent/sandbox/endpoints/sbx1/requests": [httpx.Response(401, json={})],
             "POST /api/oauth2/token jwt-bearer": [
                 httpx.Response(400, json={"error": "invalid_grant", "error_description": "gone"})
             ],
         }
     )
     sandbox = WebhooksCC.sandbox(base_url=BASE, http_client=server.http())
-    with pytest.raises(AgentAuthError) as caught:
-        sandbox.endpoints.list()
-    assert caught.value.code == "invalid_grant"
+    # A wait ends at once too: no later check can succeed.
+    for use in (sandbox.requests.wait_for, sandbox.requests.list):
+        with pytest.raises(AgentAuthError) as caught:
+            use("sbx1")
+        assert caught.value.code == "invalid_grant"
     assert set(read_file(agent_file)) == {"claimed"}
+
+
+def test_a_new_sandbox_keeps_its_claim_token_when_its_first_token_fails(agent_file: Path) -> None:
+    server = Server(
+        {
+            "POST /api/agent/identity/challenge": [httpx.Response(200, json=challenge("a"))],
+            "POST /api/agent/identity": [httpx.Response(200, json=registration())],
+            "POST /api/oauth2/token jwt-bearer": [httpx.Response(500, json={}), token("whcc_new")],
+            "POST /api/agent/sandbox/endpoints": [httpx.Response(201, json=endpoint())],
+            "POST /api/agent/identity/claim": [
+                httpx.Response(
+                    200, json={"registration_id": "reg-anon", "claim_attempt": attempt()}
+                )
+            ],
+        }
+    )
+    sandbox = WebhooksCC.sandbox(base_url=BASE, http_client=server.http())
+    assert sandbox.endpoints.create().slug == "sbx1"
+    assert sandbox.claim("jo@example.com").moves_endpoints
 
 
 def test_a_dead_saved_sandbox_is_replaced_by_a_new_registration(agent_file: Path) -> None:
