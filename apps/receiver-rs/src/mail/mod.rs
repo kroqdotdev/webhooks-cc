@@ -23,10 +23,15 @@ use crate::AppState;
 
 /// A 10 MiB message is about 13.4 MiB as base64, plus the JSON around it.
 const MAX_INGEST_BODY: usize = 16 * 1024 * 1024;
+/// A check names one recipient.
+const MAX_CHECK_BODY: usize = 64 * 1024;
 
 pub fn router(state: AppState) -> Router {
     Router::new()
-        .route(handlers::CHECK_PATH, post(handlers::check))
+        .route(
+            handlers::CHECK_PATH,
+            post(handlers::check).layer(RequestBodyLimitLayer::new(MAX_CHECK_BODY)),
+        )
         // The delivery slot is taken before the handler reads the body.
         .route(
             handlers::DELIVER_PATH,

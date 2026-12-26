@@ -35,11 +35,20 @@ pub struct CaptureLimiter {
 
 #[derive(Default)]
 struct State {
-    billing_keys: HashMap<String, (String, Instant)>,
+    billing_keys: HashMap<String, Known>,
     slots: HashMap<String, Arc<Semaphore>>,
 }
 
+/// What is remembered of a slug.
+struct Known {
+    key: String,
+    seen: Instant,
+    /// Whether answering it may read the body as JSON or as a form.
+    parses: bool,
+}
+
 /// Held for the duration of one capture query.
+#[derive(Default)]
 pub struct CapturePermit {
     _permit: Option<OwnedSemaphorePermit>,
 }
@@ -57,14 +66,17 @@ impl CaptureLimiter {
     pub fn cached_key(&self, slug: &str) -> Option<String> {
         let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         match state.billing_keys.get(slug) {
-            Some((key, seen)) if seen.elapsed() < BILLING_KEY_TTL => Some(key.clone()),
+            Some(known) if known.seen.elapsed() < BILLING_KEY_TTL => Some(known.key.clone()),
             _ => None,
         }
     }
 
+    /// What the key of a slug whose account could not be resolved starts with.
+    pub const SLUG_KEY: &str = "slug:";
+
     /// Key for a slug whose account could not be resolved.
     pub fn slug_key(slug: &str) -> String {
-        format!("slug:{slug}")
+        format!("{}{slug}", Self::SLUG_KEY)
     }
 
     /// Remember which account `slug` bills to.
@@ -73,18 +85,47 @@ impl CaptureLimiter {
         if state.billing_keys.len() >= MAX_SLUGS && !state.billing_keys.contains_key(slug) {
             state
                 .billing_keys
-                .retain(|_, (_, seen)| seen.elapsed() < BILLING_KEY_TTL);
+                .retain(|_, known| known.seen.elapsed() < BILLING_KEY_TTL);
             if state.billing_keys.len() >= MAX_SLUGS {
                 state.billing_keys.clear();
             }
         }
-        state
-            .billing_keys
-            .insert(slug.to_owned(), (billing_key.to_owned(), Instant::now()));
+        let known = Known {
+            key: billing_key.to_owned(),
+            seen: Instant::now(),
+            // Until a capture has told.
+            parses: state.billing_keys.get(slug).is_none_or(|k| k.parses),
+        };
+        state.billing_keys.insert(slug.to_owned(), known);
+    }
+
+    /// Whether answering `slug` may read the body as JSON or as a form, as far
+    /// as its last capture told. Rules may be newer than that: a request whose
+    /// turn did not cover reading it asks for another once they are known.
+    pub fn parses(&self, slug: &str) -> bool {
+        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.billing_keys.get(slug).is_none_or(|k| k.parses)
+    }
+
+    pub fn set_parses(&self, slug: &str, parses: bool) {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(known) = state.billing_keys.get_mut(slug) {
+            known.parses = parses;
+        }
     }
 
     /// Waits up to `timeout` for a slot under `key`; `None` when it timed out.
     pub async fn acquire(&self, key: &str, timeout: Duration) -> Option<CapturePermit> {
+        self.acquire_many(key, 1, timeout).await
+    }
+
+    /// The same for as many as `permits` slots at once.
+    pub async fn acquire_many(
+        &self,
+        key: &str,
+        permits: u32,
+        timeout: Duration,
+    ) -> Option<CapturePermit> {
         if self.per_key == 0 {
             return Some(CapturePermit { _permit: None });
         }
@@ -100,7 +141,7 @@ impl CaptureLimiter {
                 .or_insert_with(|| Arc::new(Semaphore::new(self.per_key)))
                 .clone()
         };
-        match tokio::time::timeout(timeout, semaphore.acquire_owned()).await {
+        match tokio::time::timeout(timeout, semaphore.acquire_many_owned(permits)).await {
             Ok(Ok(permit)) => Some(CapturePermit {
                 _permit: Some(permit),
             }),
@@ -150,5 +191,10 @@ mod tests {
         assert_eq!(limiter.cached_key("abc").as_deref(), Some("team:t1"));
         assert_eq!(limiter.cached_key("other"), None);
         assert_eq!(CaptureLimiter::slug_key("other"), "slug:other");
+        // Its body counts as parsed until a capture has told.
+        assert!(limiter.parses("abc") && limiter.parses("other"));
+        limiter.set_parses("abc", false);
+        limiter.remember("abc", "team:t1");
+        assert!(!limiter.parses("abc"));
     }
 }

@@ -2,23 +2,22 @@
 //! mock response's delay holds back, and large ones until they have been
 //! written to the sender.
 //!
-//! Each kind has a room of its own, and an account may take twice what stays
-//! free of one: alone two thirds of it, and with others there each still finds
-//! some. Past that an answer is never refused, since its capture is stored: a
-//! delayed one goes out at once, and a large one without its body.
+//! Each kind has a [`Room`] of its own. Past an account's share an answer is
+//! never refused, since its capture is stored: a delayed one goes out at once,
+//! and a large one without its body.
 //!
 //! `serve.rs` ends the connection of a sender that does not read its answer,
 //! so a place is given back in time.
 
-use std::collections::HashMap;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::body::{Body, HttpBody};
 use axum::http::{HeaderMap, HeaderValue, header};
 use axum::response::Response;
 
+use super::room::Room;
 use crate::metrics;
 
 /// Room for delayed answers.
@@ -53,72 +52,12 @@ pub struct HeldAnswers {
     large: Arc<Room>,
 }
 
-struct Room {
-    size: usize,
-    taken: Mutex<Taken>,
-}
-
-#[derive(Default)]
-struct Taken {
-    total: usize,
-    by_account: HashMap<String, usize>,
-}
-
-/// An answer's place in a room, given back when it is dropped.
-struct Place {
-    room: Arc<Room>,
-    account: String,
-    bytes: usize,
-}
-
 /// Goes in the extensions of an answer that an endpoint's owner wrote.
 #[derive(Clone)]
 pub struct Mocked {
     /// Whose rooms it takes a place in.
     pub account: String,
     pub delay: Duration,
-}
-
-impl Room {
-    fn new(size: usize) -> Arc<Self> {
-        Arc::new(Self {
-            size,
-            taken: Mutex::default(),
-        })
-    }
-
-    fn taken(&self) -> MutexGuard<'_, Taken> {
-        self.taken.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
-    fn place(self: &Arc<Self>, account: &str, bytes: usize) -> Option<Place> {
-        let mut taken = self.taken();
-        let free = self.size - taken.total;
-        let own = taken.by_account.get(account).copied().unwrap_or(0);
-        if bytes > free || own + bytes > 2 * free {
-            return None;
-        }
-        taken.total += bytes;
-        taken.by_account.insert(account.to_owned(), own + bytes);
-        Some(Place {
-            room: self.clone(),
-            account: account.to_owned(),
-            bytes,
-        })
-    }
-}
-
-impl Drop for Place {
-    fn drop(&mut self) {
-        let mut taken = self.room.taken();
-        taken.total -= self.bytes;
-        if let Some(own) = taken.by_account.get_mut(&self.account) {
-            *own -= self.bytes;
-            if *own == 0 {
-                taken.by_account.remove(&self.account);
-            }
-        }
-    }
 }
 
 impl HeldAnswers {
@@ -399,31 +338,5 @@ mod tests {
         leave_out_body(&mut answer, head);
         assert_eq!(answer.headers().len(), 1);
         assert_eq!(answer.headers()[header::CONNECTION], "close");
-    }
-
-    #[test]
-    fn an_account_leaves_room_for_others() {
-        let room = Room::new(64 * MIB);
-        let of = |account: &str| -> Vec<Place> {
-            std::iter::from_fn(|| room.place(account, MIB)).collect()
-        };
-        let mut first = of("user:a");
-        assert_eq!(first.len(), 43);
-        assert_eq!(of("user:b").len(), 14);
-        first.pop();
-        assert!(room.place("user:a", MIB).is_some());
-        drop(first);
-        assert_eq!(room.taken().total, 0);
-        assert!(room.taken().by_account.is_empty());
-    }
-
-    #[test]
-    fn many_accounts_together_stay_within_the_room() {
-        let room = Room::new(11);
-        let places: Vec<_> = (0..20)
-            .map(|account| room.place(&account.to_string(), 3))
-            .collect();
-        assert_eq!(places.iter().flatten().count(), 3);
-        assert_eq!(room.taken().total, 9);
     }
 }

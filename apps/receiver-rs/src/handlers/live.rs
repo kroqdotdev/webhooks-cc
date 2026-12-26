@@ -54,6 +54,8 @@ use std::time::{Duration, Instant};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 
 use super::capture_limiter::{CaptureLimiter, CapturePermit};
+use super::held_answers::head_bytes;
+use super::room::{Place, Room};
 use crate::metrics;
 
 /// Request header carrying the shared secret to the edge's relay port.
@@ -101,6 +103,12 @@ pub const RECORDED_BODY_BYTES: usize = 64 * 1024;
 /// JSON or text. The edge refuses a longer stated length and cuts a stream a
 /// little past this, so this cap is the one that ends it and says so.
 pub const MAX_ANSWER_BYTES: usize = 1024 * 1024;
+/// The most of an answer's headers, as for a mock response.
+const MAX_ANSWER_HEAD: usize = 64 * 1024;
+/// Memory for answers until their senders have taken them, which accounts
+/// share. One holds up to all of its body, and its headers several times.
+const ANSWER_BYTES: usize = 32 * 1024 * 1024;
+const HEAD_COPIES: usize = 4;
 /// The edge gives the app 25 s for the head and caps bodies at about 1 MB;
 /// this bounds the whole exchange from the receiver's side.
 const RELAY_TIMEOUT: Duration = Duration::from_secs(60);
@@ -183,6 +191,7 @@ pub struct LiveRelay {
     limiter: CaptureLimiter,
     /// Relays in flight across all accounts.
     total: Option<Arc<Semaphore>>,
+    answers: Arc<Room>,
     /// Endpoints whose relays find the edge gone.
     health: EdgeHealth,
 }
@@ -435,13 +444,14 @@ impl LiveRelay {
             limiter: CaptureLimiter::new(config.max_inflight_per_account),
             total: (config.max_inflight_total > 0)
                 .then(|| Arc::new(Semaphore::new(config.max_inflight_total))),
+            answers: Room::new(ANSWER_BYTES),
             config,
             health: EdgeHealth::default(),
         }
     }
 
     #[cfg(test)]
-    fn with_health(mut self, health: EdgeHealth) -> Self {
+    pub(crate) fn with_health(mut self, health: EdgeHealth) -> Self {
         self.health = health;
         self
     }
@@ -486,8 +496,9 @@ impl LiveRelay {
         request: LiveRequest<'_>,
     ) -> (Response, Result<LiveRecord, Recorded>, Reach) {
         let started = Instant::now();
-        let busy = || {
-            metrics::live("receiver_busy");
+        let busy = |kind| {
+            metrics::live(kind);
+            super::webhook::log_busy(request.slug, request.limit_key, kind);
             let mut response = failed(BUSY);
             response.headers_mut().insert(
                 "retry-after",
@@ -504,12 +515,12 @@ impl LiveRelay {
             .acquire(request.limit_key, Duration::ZERO)
             .await
         else {
-            return busy();
+            return busy("receiver_busy");
         };
         let total_permit = match &self.total {
             Some(total) => match total.clone().try_acquire_owned() {
                 Ok(permit) => Some(permit),
-                Err(_) => return busy(),
+                Err(_) => return busy("receiver_busy"),
             },
             None => None,
         };
@@ -599,6 +610,20 @@ impl LiveRelay {
             let (response, record) = failed_with_record("unreachable", UNREACHABLE, started);
             return (response, Ok(record), Reach::Down);
         }
+        let head = head_bytes(answer.headers());
+        if head > MAX_ANSWER_HEAD {
+            metrics::live("head_too_large");
+            let (response, record) = failed_with_record("refused", LARGE_HEAD, started);
+            return (response, Ok(record), Reach::Reached);
+        }
+        // What the body takes when its length is stated; else it is counted as
+        // it comes.
+        let stated = answer.content_length().unwrap_or(0) as usize;
+        let stated = stated.min(MAX_ANSWER_BYTES);
+        let takes = HEAD_COPIES * head + stated;
+        let Some(place) = self.answers.place(request.limit_key, takes) else {
+            return busy("no_room");
+        };
         // No session there for the endpoint: as good as gone for it.
         let reach = if outcome == "offline" {
             Reach::Down
@@ -637,7 +662,8 @@ impl LiveRelay {
             complete: bodiless,
             too_large: false,
             tx: Some(tx),
-            permits: Some((account_permit, total_permit)),
+            counted: stated,
+            holds: Some((account_permit, total_permit, place)),
         };
         let body = Body::from_stream(answer_stream(answer, recorder));
         match builder.body(body) {
@@ -674,10 +700,20 @@ struct Recorder {
     /// Broken off at [`MAX_ANSWER_BYTES`].
     too_large: bool,
     tx: Option<oneshot::Sender<LiveRecord>>,
-    permits: Option<(CapturePermit, Option<OwnedSemaphorePermit>)>,
+    /// How much of the body its place covers.
+    counted: usize,
+    holds: Option<(CapturePermit, Option<OwnedSemaphorePermit>, Place)>,
 }
 
 impl Recorder {
+    /// Whether there is room for this much more of the body.
+    fn has_room(&mut self, more: usize) -> bool {
+        let uncounted = (self.total + more).saturating_sub(self.counted);
+        self.counted += uncounted;
+        let place = self.holds.as_mut().map(|(_, _, place)| place);
+        uncounted == 0 || place.is_none_or(|place| place.grow(uncounted))
+    }
+
     fn take(&mut self, chunk: &[u8]) {
         self.total += chunk.len();
         let room = RECORDED_BODY_BYTES.saturating_sub(self.kept.len());
@@ -689,7 +725,7 @@ impl Drop for Recorder {
     fn drop(&mut self) {
         // hyper may still hold some hundred KB of the answer. Once the sender
         // has hung up, there is none, and this gives them back at once.
-        crate::serve::until_written(self.permits.take());
+        crate::serve::until_written(self.holds.take());
         let Some(tx) = self.tx.take() else {
             return;
         };
@@ -792,6 +828,11 @@ fn answer_stream(
                     recorder.too_large = true;
                     let _ = state.inner.take();
                     return Some((Err(std::io::Error::other("live answer too large")), None));
+                }
+                if !recorder.has_room(chunk.len()) {
+                    metrics::live("no_room");
+                    let _ = state.inner.take();
+                    return Some((Err(std::io::Error::other("no room for the answer")), None));
                 }
                 recorder.take(&chunk);
                 Some((Ok(chunk), Some(state)))
@@ -1079,6 +1120,7 @@ const UNREACHABLE: &str = "The live tunnel could not be reached.";
 const NO_ANSWER: &str = "The live tunnel did not answer in time.";
 const BUSY: &str = "webhooks.cc is busy relaying to this live tunnel; try again in a few seconds.";
 const BAD_PATH: &str = "The request path cannot be relayed to the live tunnel.";
+const LARGE_HEAD: &str = "The app's answer has more than 64 KB of headers.";
 
 /// What the receiver answers in the app's place when the edge cannot: a 503
 /// with the reason, as the edge's own answers are.
@@ -1461,6 +1503,79 @@ mod tests {
             .expect("live again");
         assert_eq!(response.status(), 200);
         assert_eq!(relay.health.len(), 0);
+    }
+
+    #[tokio::test]
+    async fn answers_have_a_place_until_they_are_read() {
+        let base = fake_edge(|req: Request| {
+            let body = "a".repeat(1_000_000);
+            let answer = axum::http::Response::builder().header(LIVE_HEADER, "answered");
+            let chunks = futures_util::stream::iter([Ok::<_, std::io::Error>(body.clone())]);
+            answer
+                .body(match req.uri().query() {
+                    Some("stated") => Body::from(body),
+                    _ => Body::from_stream(chunks),
+                })
+                .unwrap()
+        })
+        .await;
+        let relay = relay_to(base, 16);
+        let headers = HeaderMap::new();
+        let ask = async |query: &'static str| {
+            let mut request = live_request(&headers, &Method::POST);
+            request.raw_query = Some(query);
+            relay.relay(request).await
+        };
+        let taken = || relay.answers.taken().total;
+        let whole = |response: Response| axum::body::to_bytes(response.into_body(), usize::MAX);
+        for (query, before) in [("stated", 1_000_000), ("chunked", 0)] {
+            let (response, _) = ask(query).await;
+            let head = taken() - before;
+            assert!((1..4096).contains(&head), "{head}");
+            assert_eq!(whole(response).await.unwrap().len(), 1_000_000);
+            assert_eq!(taken(), 0);
+        }
+        // Without room it is refused, or broken off when it came as a surprise.
+        let _full = relay.answers.place("user:2", ANSWER_BYTES * 2 / 3);
+        relay.answers.taken().total = ANSWER_BYTES - 100_000;
+        metrics::counted_here();
+        let (response, recorded) = ask("stated").await;
+        assert_eq!(response.status(), 503);
+        assert_eq!(metrics::counted_here(), "live.no_room=1");
+        assert_eq!(recorded.await.unwrap().outcome, "busy");
+        let (response, recorded) = ask("chunked").await;
+        assert_eq!(response.status(), 200);
+        assert!(whole(response).await.is_err());
+        assert!(recorded.await.unwrap().body_truncated);
+        assert_eq!(taken(), ANSWER_BYTES - 100_000);
+    }
+
+    #[tokio::test]
+    async fn an_answer_with_too_large_a_head_is_refused() {
+        let base = fake_edge(|req: Request| {
+            let size: usize = req.uri().query().unwrap().parse().unwrap();
+            axum::http::Response::builder()
+                .header(LIVE_HEADER, "answered")
+                .header("x-large", "v".repeat(size))
+                .body(Body::from("{}"))
+                .unwrap()
+        })
+        .await;
+        let relay = relay_to(base, 1);
+        let headers = HeaderMap::new();
+        for (size, status, outcome) in [
+            ("60000", 200, "answered"),
+            ("66000", 503, "refused"),
+            ("60000", 200, "answered"),
+        ] {
+            let mut request = live_request(&headers, &Method::POST);
+            request.raw_query = Some(size);
+            let (response, recorded) = relay.relay(request).await;
+            assert_eq!(response.status(), status);
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX).await;
+            assert_eq!(body.unwrap().starts_with(b"{\"error\""), status == 503);
+            assert_eq!(recorded.await.unwrap().outcome, outcome);
+        }
     }
 
     /// A fake edge on a local port; `answer` builds its reply.

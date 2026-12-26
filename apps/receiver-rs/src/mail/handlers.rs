@@ -21,7 +21,7 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use axum::body::Bytes;
+use axum::body::{Bytes, HttpBody};
 use axum::extract::{Request, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::middleware::Next;
@@ -58,8 +58,11 @@ const MAX_RECIPIENTS: usize = 50;
 /// Upper bound for the MX-supplied `tls` and `auth` objects.
 const MAX_META_BYTES: usize = 16 * 1024;
 const MAX_TEXT_FIELD: usize = 255;
-/// Deliveries decoded, parsed and held in memory at the same time.
-pub const DELIVER_CONCURRENCY: usize = 4;
+/// Memory for the deliveries that are decoded, parsed and stored at the same
+/// time: four of them, or two of the largest. One takes up to
+/// [`DELIVERY_COPIES`] times what is sent, and counts for a quarter at least.
+pub const DELIVER_BYTES: usize = 80 * 1024 * 1024;
+const DELIVERY_COPIES: usize = 3;
 const DELIVER_SLOT_WAIT: Duration = Duration::from_secs(10);
 const UNAUTHORIZED_LOG_WINDOW: Duration = Duration::from_secs(60);
 
@@ -335,19 +338,27 @@ fn prepare(raw_base64: String, keep_objects: bool) -> Result<Prepared, PrepareEr
     })
 }
 
+/// What a delivery counts for. One that does not tell its length counts as
+/// one of the largest.
+fn delivery_takes(length: Option<u64>) -> u32 {
+    let takes = length.map_or(usize::MAX, |length| length as usize * DELIVERY_COPIES);
+    takes.clamp(DELIVER_BYTES / 4, DELIVER_BYTES / 2) as u32
+}
+
 /// Holds one of the delivery slots for the whole delivery request, taken
-/// before the body is read: the slots bound how many messages (each up to
-/// about 14 MiB of base64, plus its decoded and parsed copies) are in memory
-/// at once. Waiting longer than `DELIVER_SLOT_WAIT` answers 503, which the MX
-/// host turns into "try later".
+/// before the body is read: the slots bound how much memory messages take
+/// (each up to about 14 MiB of base64, plus its decoded and parsed copies).
+/// Waiting longer than `DELIVER_SLOT_WAIT` answers 503, which the MX host
+/// turns into "try later".
 pub async fn delivery_slot(
     State(state): State<AppState>,
     request: Request,
     next: Next,
 ) -> Response {
+    let takes = delivery_takes(request.body().size_hint().upper());
     let Ok(Ok(_slot)) = tokio::time::timeout(
         DELIVER_SLOT_WAIT,
-        state.mail_deliver_slots.clone().acquire_owned(),
+        (state.mail_deliver_slots.clone()).acquire_many_owned(takes),
     )
     .await
     else {
@@ -691,8 +702,11 @@ async fn capture_for_slug(
     // body_raw keeps the exact bytes of a non-UTF-8 message up to 1 MiB, as
     // before object storage: API, SDK and CLI readers use it.
     let body_raw = input.prepared.stored.raw.as_ref();
+    // Without the endpoint's rules and mock: nothing here reads them, and as a
+    // `Value` they can take 100 times their size.
     let result: Result<Value, sqlx::Error> = sqlx::query_scalar(
-        "SELECT capture_webhook($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, NULL, $16::uuid, $17)",
+        "SELECT capture_webhook($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, NULL, $16::uuid, $17) \
+             - 'response_rules' - 'mock_response'",
     )
     .bind(slug)
     .bind("EMAIL")
@@ -977,7 +991,8 @@ pub(crate) mod tests {
             capture_limiter: Arc::new(CaptureLimiter::new(4)),
             answers: Arc::new(crate::handlers::answers::AnswerCache::new()),
             held_answers: Arc::new(crate::handlers::held_answers::HeldAnswers::new()),
-            mail_deliver_slots: Arc::new(tokio::sync::Semaphore::new(DELIVER_CONCURRENCY)),
+            bodies: Arc::new(crate::handlers::bodies::Bodies::new()),
+            mail_deliver_slots: Arc::new(tokio::sync::Semaphore::new(DELIVER_BYTES)),
             object_store: None,
             inbound_domains: Arc::new(crate::mail::domains::InboundDomains::fixed(&[])),
             live: None,
@@ -1137,6 +1152,21 @@ pub(crate) mod tests {
         );
     }
 
+    #[test]
+    fn four_messages_are_delivered_at_once_or_two_of_the_largest() {
+        let largest = crate::mail::MAX_INGEST_BODY as u64;
+        for (length, at_once) in [
+            (Some(0), 4),
+            (Some(5 * 1024 * 1024), 4),
+            (Some(8 * 1024 * 1024), 3),
+            (Some(largest), 2),
+            (None, 2),
+        ] {
+            let takes = delivery_takes(length) as usize;
+            assert_eq!(DELIVER_BYTES / takes, at_once, "{length:?}");
+        }
+    }
+
     #[tokio::test]
     async fn the_signature_precheck_runs_before_the_slot() {
         let state = test_state(false);
@@ -1160,6 +1190,19 @@ pub(crate) mod tests {
             through_router(state, CHECK_PATH, headers, body).await,
             StatusCode::OK
         );
+    }
+
+    #[tokio::test]
+    async fn a_recipient_check_is_as_large_as_an_address_can_be() {
+        // The MX host reads lines of 4 KB, and JSON may escape every character.
+        for (body, status) in [
+            ("\u{1}".repeat(4096), StatusCode::OK),
+            ("a".repeat(64 * 1024), StatusCode::PAYLOAD_TOO_LARGE),
+        ] {
+            let (headers, body) = signed(CHECK_PATH, &json!({ "address": body }));
+            let answered = through_router(test_state(true), CHECK_PATH, headers, body).await;
+            assert_eq!(answered, status);
+        }
     }
 
     #[tokio::test]

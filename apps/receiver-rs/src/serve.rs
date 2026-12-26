@@ -10,13 +10,10 @@
 //! account's capture slot, the timeouts and a graceful shutdown hold for it
 //! as for any other request.
 //!
-//! What such a request may hold is bounded twice. Once it only waits on its
-//! sender's behalf ([`for_the_sender`]: a mock delay, a live relay's answer)
-//! its connection ends, as it does by default. Until then all of them share
-//! [`GONE_BYTES`] of memory, so that work whose answer nobody waits for has a
-//! fixed share of the server. A request counts for what handling it takes: its
-//! handler says so ([`takes`]). Past the share a connection ends when its
-//! sender goes.
+//! Until then such a request holds what any other does, and is bounded with
+//! them (`handlers/bodies.rs`). Once it only waits on its sender's behalf
+//! ([`for_the_sender`]: a mock delay, a live relay's answer) its connection
+//! ends, as it does by default.
 //!
 //! A sender that only closed its sending side looks the same as one that has
 //! gone. It gets its answer unless there is such a wait before it; by default
@@ -31,15 +28,14 @@ use std::cell::Cell;
 use std::future::poll_fn;
 use std::io;
 use std::net::{Shutdown, SocketAddr};
-use std::os::fd::AsRawFd;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::task::{Context, Poll, ready};
 use std::time::Duration;
 
 use axum::Router;
 use axum::serve::Listener;
+use bytes::BufMut;
 use hyper::server::conn::http1;
 use hyper_util::rt::TokioIo;
 use hyper_util::server::graceful::GracefulShutdown;
@@ -47,17 +43,7 @@ use hyper_util::service::TowerToHyperService;
 use socket2::SockRef;
 use tokio::io::{AsyncRead, AsyncWrite, Interest, ReadBuf};
 use tokio::net::{TcpListener, TcpSocket, TcpStream};
-use tokio::sync::{Semaphore, SemaphorePermit};
 use tokio::time::{Instant, Sleep, sleep};
-
-use crate::metrics;
-
-/// The memory that requests of senders that have gone may take, together,
-/// while they are still being handled: what they sent and what their handlers
-/// said they [take](takes) beyond it.
-const GONE_BYTES: usize = 32 * 1024 * 1024;
-/// What such a request counts for at least, which bounds how many there are.
-const GONE_LEAST: usize = 32 * 1024;
 
 /// The most that is read from a connection at once. hyper keeps a buffer per
 /// connection, which it doubles, up to 400 KB, when a read has filled 8 KB, 16
@@ -68,6 +54,9 @@ const READ_AT_ONCE: usize = 16 * 1024 - 1;
 /// By default that grows to megabytes, which count as our memory. The proxy is
 /// on the same host, so a small one does not slow an answer down.
 const SEND_BUFFER: usize = 16 * 1024;
+/// The same for bytes that we have not read yet, set on the listener because a
+/// connection takes it from there. The kernel may take twice this.
+const RECEIVE_BUFFER: u32 = 32 * 1024;
 
 /// How many new connections may wait to be accepted. tokio asks for 128, which a
 /// burst fills while the receiver is busy for a moment: the proxy then cannot
@@ -97,49 +86,12 @@ const PACE_PARTS: u32 = 10;
 struct Handling {
     /// It is in [`for_the_sender`].
     waits: Cell<bool>,
-    /// Memory beyond the bytes the request sent.
-    takes: Cell<usize>,
-    /// Its capture has been handed to the database, or has failed.
-    settled: Cell<bool>,
     /// What to drop once its answer has been written.
     writes: Cell<Option<Box<dyn Send>>>,
 }
 
-impl Handling {
-    /// Whether it is worth asking the kernel about the sender.
-    fn is_big(&self) -> bool {
-        self.takes.get() > GONE_LEAST
-    }
-}
-
 tokio::task_local! {
     static HANDLING: Handling;
-}
-
-/// The request being handled is about to take `bytes` of memory until it is
-/// stored, on top of what its sender sent. When its sender has gone and there
-/// is no room for that, the handler ends here, before it does the work.
-pub async fn takes(bytes: usize) {
-    let _ = HANDLING.try_with(|handling| {
-        handling.takes.set(bytes);
-        handling.settled.set(false);
-    });
-    still_room().await;
-}
-
-/// Ends the handler here when its sender has gone since and there is no room
-/// for what the request [`takes`].
-pub async fn still_room() {
-    // Pending once, for the connection to look.
-    if HANDLING.try_with(Handling::is_big) == Ok(true) {
-        tokio::task::yield_now().await;
-    }
-}
-
-/// The capture is on its way to the database, or has failed and was counted.
-/// Ending the connection before this loses it.
-pub fn settled() {
-    let _ = HANDLING.try_with(|handling| handling.settled.set(true));
 }
 
 /// Awaits something only the sender's answer needs: when the sender has gone,
@@ -158,34 +110,25 @@ pub fn until_written(held: impl Send + 'static) {
     let _ = HANDLING.try_with(|handling| handling.writes.set(Some(Box::new(held))));
 }
 
-/// A connection that counts what the request being handled has sent: all it
-/// has read since it last wrote. The last read before that counts on, since
-/// it may have brought the start of the next request along.
-struct Counted {
+/// A connection that reads a little at once and does not wait for ever for a
+/// sender to take its answer.
+struct Paced {
     stream: Arc<TcpStream>,
-    read: Arc<AtomicUsize>,
-    last: usize,
     /// While the sender is slow to take its answer: the part of its time that is
     /// running, how many are over, and what it has taken since the first began.
     slow: Option<(Pin<Box<Sleep>>, u32, usize)>,
 }
 
-impl AsyncRead for Counted {
+impl AsyncRead for Paced {
     fn poll_read(
-        mut self: Pin<&mut Self>,
+        self: Pin<&mut Self>,
         cx: &mut Context<'_>,
         buf: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
         loop {
             ready!(self.stream.poll_read_ready(cx))?;
-            let most = buf.remaining().min(READ_AT_ONCE);
-            match self.stream.try_read(buf.initialize_unfilled_to(most)) {
-                Ok(bytes) => {
-                    buf.advance(bytes);
-                    self.last = bytes;
-                    self.read.fetch_add(bytes, Ordering::Relaxed);
-                    return Poll::Ready(Ok(()));
-                }
+            match self.stream.try_read_buf(&mut buf.limit(READ_AT_ONCE)) {
+                Ok(_) => return Poll::Ready(Ok(())),
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
                 Err(e) => return Poll::Ready(Err(e)),
             }
@@ -193,7 +136,7 @@ impl AsyncRead for Counted {
     }
 }
 
-impl AsyncWrite for Counted {
+impl AsyncWrite for Paced {
     fn poll_write(
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -207,7 +150,6 @@ impl AsyncWrite for Counted {
         cx: &mut Context<'_>,
         bufs: &[io::IoSlice<'_>],
     ) -> Poll<io::Result<usize>> {
-        self.read.store(self.last, Ordering::Relaxed);
         loop {
             let Poll::Ready(writable) = self.stream.poll_write_ready(cx) else {
                 let part = PACE_TIME / PACE_PARTS;
@@ -276,57 +218,13 @@ impl Sender {
             tokio::task::yield_now().await;
         }
     }
-
-    /// Whether the sender has gone, asked of the kernel: tokio hears of it
-    /// late when its workers have a lot to do.
-    fn has_gone(&self) -> bool {
-        let mut socket = libc::pollfd {
-            fd: self.0.as_raw_fd(),
-            events: libc::POLLRDHUP,
-            revents: 0,
-        };
-        // SAFETY: one pollfd, and it does not wait.
-        unsafe { libc::poll(&mut socket, 1, 0) > 0 }
-    }
-
-    /// Bytes that have arrived and were not read yet.
-    fn unread(&self) -> usize {
-        let mut bytes: libc::c_int = 0;
-        // SAFETY: the socket is open for as long as `self`, and FIONREAD
-        // writes one int.
-        let done = unsafe { libc::ioctl(self.0.as_raw_fd(), libc::FIONREAD, &mut bytes) };
-        if done == 0 { bytes.max(0) as usize } else { 0 }
-    }
-}
-
-/// The share of [`GONE_BYTES`] that a request holds once its sender has gone.
-struct Share<'a> {
-    of: &'a Semaphore,
-    held: Option<SemaphorePermit<'a>>,
-    sent: usize,
-}
-
-impl Share<'_> {
-    /// Whether there is room for what the request takes now. The share never
-    /// shrinks: a handler takes the most just before it is done.
-    fn fits(&mut self, takes: usize) -> bool {
-        let held = self.held.as_ref().map_or(0, SemaphorePermit::num_permits);
-        let more = (self.sent + takes).max(GONE_LEAST).saturating_sub(held);
-        let Ok(more) = self.of.try_acquire_many(more as u32) else {
-            return false;
-        };
-        match &mut self.held {
-            Some(held) => held.merge(more),
-            None => self.held = Some(more),
-        }
-        true
-    }
 }
 
 /// As `TcpListener::bind`, with a queue of [`BACKLOG`] connections.
 pub fn listen(addr: SocketAddr) -> io::Result<TcpListener> {
     let socket = TcpSocket::new_v4()?;
     socket.set_reuseaddr(true)?;
+    socket.set_recv_buffer_size(RECEIVE_BUFFER)?;
     socket.bind(addr)?;
     socket.listen(BACKLOG)
 }
@@ -345,7 +243,6 @@ pub async fn serve(mut listener: TcpListener, app: Router, shutdown: impl Future
     let mut http = http1::Builder::new();
     http.half_close(true);
     let connections = GracefulShutdown::new();
-    let room = Arc::new(Semaphore::new(GONE_BYTES));
     let mut shutdown = std::pin::pin!(shutdown);
     let mut end: Option<Instant> = None;
     while end.is_none_or(|end| Instant::now() < end) {
@@ -365,49 +262,22 @@ pub async fn serve(mut listener: TcpListener, app: Router, shutdown: impl Future
         let _ = SockRef::from(&stream).set_send_buffer_size(SEND_BUFFER);
         let stream = Arc::new(stream);
         let sender = Sender(stream.clone());
-        let read = Arc::new(AtomicUsize::new(0));
-        let io = TokioIo::new(Counted {
-            stream,
-            read: read.clone(),
-            last: 0,
-            slow: None,
-        });
+        let io = TokioIo::new(Paced { stream, slow: None });
         let connection = http.serve_connection(io, TowerToHyperService::new(app.clone()));
         let connection = connections.watch(connection);
-        let room = room.clone();
         tokio::spawn(HANDLING.scope(Handling::default(), async move {
             let mut connection = std::pin::pin!(connection);
             let mut gone = std::pin::pin!(sender.gone());
-            let mut share: Option<Share> = None;
+            let mut has_gone = false;
             let ended = poll_fn(|cx| {
                 if let Poll::Ready(ended) = connection.as_mut().poll(cx) {
                     return Poll::Ready(ended);
                 }
-                HANDLING.with(|handling| {
-                    if share.is_none()
-                        && (gone.as_mut().poll(cx).is_ready()
-                            || handling.is_big() && sender.has_gone())
-                    {
-                        share = Some(Share {
-                            of: &room,
-                            held: None,
-                            sent: read.load(Ordering::Relaxed) + sender.unread(),
-                        });
-                    }
-                    let Some(share) = &mut share else {
-                        return Poll::Pending;
-                    };
-                    if handling.waits.get() {
-                        return Poll::Ready(Ok(()));
-                    }
-                    if share.fits(handling.takes.get()) {
-                        return Poll::Pending;
-                    }
-                    if !handling.settled.get() {
-                        metrics::capture_failed("sender_gone");
-                    }
-                    Poll::Ready(Ok(()))
-                })
+                has_gone = has_gone || gone.as_mut().poll(cx).is_ready();
+                if has_gone && HANDLING.with(|handling| handling.waits.get()) {
+                    return Poll::Ready(Ok(()));
+                }
+                Poll::Pending
             })
             .await;
             // The sender's end of it: a reset, a cut body, bytes that are not HTTP.
@@ -426,6 +296,7 @@ mod tests {
     use super::*;
     use axum::body::Bytes;
     use axum::routing::post;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::sync::oneshot;
     use tokio::task::JoinHandle;
@@ -451,7 +322,6 @@ mod tests {
             let app = Router::new().route(
                 "/",
                 post(move |body: Bytes| async move {
-                    takes(COPIES * body.len()).await;
                     tokio::time::sleep(time).await;
                     count.fetch_add(body.len(), Ordering::SeqCst);
                     if !delay.is_zero() {
@@ -496,11 +366,7 @@ mod tests {
         }
     }
 
-    /// What the handler takes, in bodies, and how many requests of 1 MiB have
-    /// room at that: each counts for its head too.
-    const COPIES: usize = 3;
     const MIB: usize = 1024 * 1024;
-    const FIT: usize = GONE_BYTES / ((1 + COPIES) * MIB) - 1;
 
     const WHOLE: &str = "POST / HTTP/1.1\r\nhost: a\r\ncontent-length: 5\r\n\r\nhello";
     const CHUNKED: &str =
@@ -665,7 +531,7 @@ mod tests {
     }
 
     /// Writes to a sender that does not read, for a moment, and is not cut off.
-    async fn fill(far: &mut Counted) {
+    async fn fill(far: &mut Paced) {
         let bytes = vec![0; 32 * MIB];
         let write = tokio::time::timeout(ARRIVES, far.write_all(&bytes)).await;
         assert!(write.is_err(), "{write:?}");
@@ -708,10 +574,8 @@ mod tests {
         let mut sender = TcpStream::connect(listener.local_addr().unwrap())
             .await
             .unwrap();
-        let mut counted = Counted {
+        let mut counted = Paced {
             stream: Arc::new(listener.accept().await.unwrap().0),
-            read: Arc::default(),
-            last: 0,
             slow: None,
         };
         sender.write_all(&[b'x'; 2 * READ_AT_ONCE]).await.unwrap();
@@ -741,74 +605,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn what_waits_for_senders_that_have_gone_is_bounded() {
-        let server = Server::taking(Duration::from_secs(1), Duration::ZERO).await;
-        let request = request_of(MIB);
-        // More than there is room for, held by a handler that takes longer
-        // than they do to arrive.
-        let senders: Vec<_> = (0..3 * FIT).map(|_| server.send(&request)).collect();
-        drop(futures_util::future::join_all(senders).await);
-        tokio::time::sleep(Duration::from_millis(500)).await;
-        assert_eq!(server.stop().await / MIB, FIT);
-        let lost = format!("capture_failed.sender_gone={}", 2 * FIT);
-        assert_eq!(metrics::counted_here(), lost);
-    }
-
-    #[tokio::test]
-    async fn only_a_request_that_was_not_handed_over_counts_as_lost() {
-        // Ends past the room, with its capture handed over or not.
-        for (handed_over, counted) in [(false, "capture_failed.sender_gone=1"), (true, "")] {
-            let app = Router::new().route(
-                "/",
-                post(move |_: Bytes| async move {
-                    takes(0).await;
-                    if handed_over {
-                        settled();
-                    }
-                    let _ = HANDLING.try_with(|handling| handling.takes.set(GONE_BYTES));
-                    tokio::time::sleep(Duration::from_secs(60)).await;
-                }),
-            );
-            let server = Server::of(app, Arc::default()).await;
-            drop(server.send(WHOLE).await);
-            tokio::time::sleep(ARRIVES).await;
-            server.stop().await;
-            assert_eq!(metrics::counted_here(), counted);
-        }
-    }
-
-    #[tokio::test]
-    async fn a_request_that_comes_to_take_too_much_ends_with_its_sender() {
-        let handled = Arc::new(AtomicUsize::new(0));
-        let count = handled.clone();
-        let app = Router::new().route(
-            "/",
-            post(move |body: Bytes| async move {
-                // Not known yet when the sender goes.
-                tokio::time::sleep(2 * ARRIVES).await;
-                takes(GONE_BYTES).await;
-                tokio::time::sleep(ARRIVES).await;
-                count.fetch_add(body.len(), Ordering::SeqCst);
-                "kept"
-            }),
-        );
-        let server = Server::of(app, handled).await;
-        drop(server.send(WHOLE).await);
-        // One that stays is handled whatever it takes.
-        let mut stream = server.send(WHOLE).await;
-        let mut answer = [0u8; 12];
-        stream.read_exact(&mut answer).await.unwrap();
-        assert_eq!(&answer, b"HTTP/1.1 200");
-        drop(stream);
-        assert_eq!(server.stop().await, 5);
-        assert_eq!(metrics::counted_here(), "capture_failed.sender_gone=1");
-    }
-
-    #[tokio::test]
-    async fn an_answer_nobody_waits_for_holds_no_room_and_no_shutdown() {
+    async fn an_answer_nobody_waits_for_holds_no_shutdown() {
         let server = Server::taking(Duration::from_millis(100), Duration::from_secs(60)).await;
+        // Each only for as long as it takes to handle it.
+        const FIT: usize = 7;
         let request = request_of(MIB);
-        // The room is only for as long as it takes to handle them.
         for round in 1..=3 {
             let senders: Vec<_> = (0..FIT).map(|_| server.send(&request)).collect();
             drop(futures_util::future::join_all(senders).await);
@@ -848,15 +649,13 @@ mod tests {
     }
 
     /// The two ends of a connection, one of them as hyper gets it.
-    async fn pair() -> (TcpStream, Counted, Sender) {
+    async fn pair() -> (TcpStream, Paced, Sender) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let near = TcpStream::connect(listener.local_addr().unwrap());
         let (near, far) = tokio::join!(near, listener.accept());
         let stream = Arc::new(far.unwrap().0);
-        let counted = Counted {
+        let counted = Paced {
             stream: stream.clone(),
-            read: Arc::default(),
-            last: 0,
             slow: None,
         };
         (near.unwrap(), counted, Sender(stream))
@@ -888,7 +687,6 @@ mod tests {
                         far.read_exact(&mut bytes[..4]).await.unwrap();
                     }
                     near.write_all(b"unread").await.unwrap();
-                    assert!(!sender.has_gone());
                 } => {}
             }
             if reset {
@@ -900,31 +698,13 @@ mod tests {
                 .expect("nobody noticed");
             // Once per wake-up of this task at most, and never in a loop.
             assert!(polls < 200, "{polls}");
-            assert!(sender.has_gone());
             // What arrived before the close can still be read.
             if !reset {
-                assert_eq!(sender.unread(), 6);
                 let mut rest = Vec::new();
                 far.read_to_end(&mut rest).await.unwrap();
                 assert_eq!(rest, b"unread");
             }
         }
-    }
-
-    #[tokio::test]
-    async fn what_was_read_along_with_the_last_request_counts() {
-        let (mut near, mut far, _sender) = pair().await;
-        let read = far.read.clone();
-        let mut buffer = [0u8; 1000];
-        near.write_all(&[0; 1000]).await.unwrap();
-        far.read_exact(&mut buffer).await.unwrap();
-        near.write_all(&[0; 300]).await.unwrap();
-        far.read_exact(&mut buffer[..300]).await.unwrap();
-        assert_eq!(read.load(Ordering::Relaxed), 1300);
-        // The answer: the next request can be in the last read only.
-        far.write_all(b"ok").await.unwrap();
-        far.write_all(b"ok").await.unwrap();
-        assert_eq!(read.load(Ordering::Relaxed), 300);
     }
 
     #[tokio::test]

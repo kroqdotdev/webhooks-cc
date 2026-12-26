@@ -64,10 +64,10 @@ pub fn capture_result(status: &'static str) {
     add("capture", status);
 }
 
-/// Record a capture that did not complete. `kind` is one of
-/// `transient`, `permanent`, `account_busy`, `parse`, `unknown_status`, or
-/// `sender_gone` for one that ended with its sender, past the bound in
-/// `serve.rs`, before it was handed to the database.
+/// Record a capture that did not complete. `kind` is `transient`, `permanent`,
+/// `parse` or `unknown_status` when the database failed it. Before that a
+/// sender may be asked to come again: `account_busy` without a capture slot,
+/// and `no_room`, `no_turn` or `slow_body` (`handlers/bodies.rs`).
 pub fn capture_failed(kind: &'static str) {
     add("capture_failed", kind);
 }
@@ -77,7 +77,9 @@ pub fn capture_failed(kind: &'static str) {
 /// or an answer sent without its delay (`answer.not_delayed`) or its body
 /// (`answer.no_body`) because there was no room to hold it (`held_answers.rs`),
 /// or without all of its headers because they were too many
-/// (`answer.headers_cut`).
+/// (`answer.headers_cut`); or the plain 200 in place of what the endpoint's
+/// rules say, because they were new to the receiver, or a live relay came first,
+/// and no turn to read the body for them came in time (`answer.rules_missed`).
 pub fn answer(outcome: &'static str) {
     add("answer", outcome);
 }
@@ -91,7 +93,7 @@ pub fn mail_ingest(outcome: &'static str) {
 /// Record one live relay outcome (`whk tunnel --live`): `answered`,
 /// `offline`, `timeout`, `unreachable` or `busy` as the edge marked it, or
 /// `receiver_busy`, `edge_unreachable`, `edge_timeout`, `refused`,
-/// `body_failed`, `record_failed`, `relay_task_failed`.
+/// `head_too_large`, `no_room`, `body_failed`, `record_failed`, `relay_task_failed`.
 pub fn live(outcome: &'static str) {
     add("live", outcome);
 }
