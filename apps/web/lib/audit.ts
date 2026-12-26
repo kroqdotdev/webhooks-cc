@@ -349,7 +349,7 @@ export async function auditAgentEvent(
     action: AgentAuditAction;
     /** HTTP status the route answered with; 2xx is ok, 4xx refused, 5xx error. */
     status: number;
-    /** The registration id (agent_claims for the legacy email flow). */
+    /** The registration id. */
     targetId?: string | null;
     actorUserId?: string | null;
     targetUserId?: string | null;

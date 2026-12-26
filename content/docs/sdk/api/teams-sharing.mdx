@@ -292,6 +292,6 @@ WebhooksCC.agent.revoke({ token })
 
 The solver refuses challenges above 2^26 hashes, yields to the event loop about every 50 ms, and works in Node and browsers.
 
-`WebhooksCC.register.*` (auth.md 0.1) is deprecated: anonymous and ID-JAG registration throw `AgentRegisterError` with code `endpoint_moved`, and the email flow stops working on November 30, 2026.
+`WebhooksCC.register.*` (auth.md 0.1) is retired: registering throws `AgentRegisterError` with code `endpoint_moved`.
 
 </ApiMethod>

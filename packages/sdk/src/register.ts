@@ -2,10 +2,9 @@
  * @fileoverview The auth.md v0.1 registration helpers, deprecated.
  *
  * webhooks.cc moved to auth.md v0.6 (`./agent`, `./sandbox`). The v0.1
- * routes under `/api/agent/auth` answer 410 `endpoint_moved`, except the
- * verified_email flow (`registerWithEmail`, `confirmEmailOtp`), which works
- * until 2026-11-30. Every helper here warns once per process and will be
- * removed in the next major version. Use `WebhooksCC.sandbox()`,
+ * routes under `/api/agent/auth` answer 410 `endpoint_moved`, the email flow
+ * (`registerWithEmail`, `confirmEmailOtp`) included. Every helper here warns
+ * once per process and will be removed in the next major version. Use `WebhooksCC.sandbox()`,
  * `WebhooksCC.connect()` or `WebhooksCC.agent.*` instead.
  */
 
@@ -130,7 +129,7 @@ function warnDeprecated(name: string): void {
   if (warned) return;
   warned = true;
   console.warn(
-    `@webhooks-cc/sdk: ${name}() uses auth.md v0.1, which webhooks.cc retired (the email flow stops on 2026-11-30). Use WebhooksCC.sandbox() or WebhooksCC.connect() instead; see https://webhooks.cc/auth.md.`
+    `@webhooks-cc/sdk: ${name}() uses auth.md v0.1, which webhooks.cc retired. Use WebhooksCC.sandbox() or WebhooksCC.connect() instead; see https://webhooks.cc/auth.md.`
   );
 }
 
@@ -250,7 +249,7 @@ export async function waitForClaim(
  * Verified-email flow, step 1: request a 6-digit OTP be emailed to `email`. No
  * credential is returned yet — confirm the OTP with `confirmEmailOtp`.
  *
- * @deprecated The verified_email flow stops on 2026-11-30. Use `WebhooksCC.connect({ email })`.
+ * @deprecated The server answers 410 `endpoint_moved`. Use `WebhooksCC.connect({ email })`.
  */
 export async function registerWithEmail(
   email: string,
@@ -283,7 +282,7 @@ export async function registerWithEmail(
  * Verified-email flow, step 2: confirm the emailed OTP. On success the API key
  * (bound to the verified address) is returned.
  *
- * @deprecated The verified_email flow stops on 2026-11-30. Use `WebhooksCC.connect({ email })`.
+ * @deprecated The server answers 410 `endpoint_moved`. Use `WebhooksCC.connect({ email })`.
  */
 export async function confirmEmailOtp(
   args: { claimToken: string; otp: string },

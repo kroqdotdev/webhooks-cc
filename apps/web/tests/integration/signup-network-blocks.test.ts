@@ -10,7 +10,6 @@ import {
   configureAgentEnv,
   jsonPost,
   loadAgentRoutes,
-  sha256Hex,
   type AgentRoutes,
 } from "./agent-helpers";
 
@@ -47,13 +46,9 @@ const MAPPED_RANGE = "198.51.100.64/27";
 
 const blockIds: string[] = [];
 const emails: string[] = [];
-const claimTokenHashes = new Set<string>();
 const createdJtis = new Set<string>();
 
 let routes: AgentRoutes;
-let verifyOtpPost: (request: Request) => Promise<Response>;
-let registerPost: (request: Request) => Promise<Response>;
-let getLastOtpForEmail: (email: string) => string | null;
 let resetNetworkBlocks: () => void;
 let flushHits: () => Promise<void>;
 let idJagKey: CryptoKey;
@@ -172,15 +167,7 @@ describe("network blocks on sign-ups", () => {
       { iss: TEST_ISS, jwks: { keys: [jwk] }, algs: ["ES256"], display_name: "Test IdP" },
     ]);
     routes = await loadAgentRoutes();
-    const [verifyOtp, register, devTransport, blocks] = await Promise.all([
-      import("@/app/api/agent/auth/claim/verify-otp/route"),
-      import("@/app/api/agent/auth/route"),
-      import("@/lib/email/dev-transport"),
-      import("@/lib/network-blocks"),
-    ]);
-    verifyOtpPost = verifyOtp.POST;
-    registerPost = register.POST;
-    getLastOtpForEmail = devTransport.getLastOtpForEmail;
+    const blocks = await import("@/lib/network-blocks");
     resetNetworkBlocks = blocks.resetNetworkBlocks;
     flushHits = blocks.flushHits;
 
@@ -196,12 +183,6 @@ describe("network blocks on sign-ups", () => {
 
   afterAll(async () => {
     if (blockIds.length > 0) await admin.from("network_blocks").delete().in("id", blockIds);
-    if (claimTokenHashes.size > 0) {
-      await admin
-        .from("agent_claims")
-        .delete()
-        .in("claim_token_hash", [...claimTokenHashes]);
-    }
     if (createdJtis.size > 0) {
       await admin
         .from("agent_idjag_jti")
@@ -384,55 +365,6 @@ describe("network blocks on sign-ups", () => {
   });
 
   describe("the agent paths", () => {
-    it("verified_email refuses a new account from a blocked network, keeps the claim", async () => {
-      const address = email("otp");
-      const id = await block(`${v6(3)}:5::/64`, ["signups"]);
-      const reg = await registerPost(
-        jsonPost(
-          "/api/agent/auth",
-          {
-            type: "identity_assertion",
-            assertion_type: "verified_email",
-            assertion: address,
-            client_name: "signup-block-agent",
-          },
-          { "cf-connecting-ip": "198.18.200.1" }
-        )
-      );
-      expect(reg.status).toBe(200);
-      const { claim_token: claimToken } = await reg.json();
-      claimTokenHashes.add(sha256Hex(claimToken));
-      const otp = getLastOtpForEmail(address);
-      expect(otp).toMatch(/^\d{6}$/);
-
-      const blocked = await verifyOtpPost(
-        jsonPost(
-          "/api/agent/auth/claim/verify-otp",
-          { claim_token: claimToken, otp },
-          { "cf-connecting-ip": `${v6(3)}:5::7` }
-        )
-      );
-      expect(blocked.status).toBe(403);
-      expect(await blocked.json()).toMatchObject({
-        error: "access_denied",
-        error_description: MESSAGE,
-        code: "network_blocked",
-      });
-      expect(await userExists(address)).toBe(false);
-      expect(await hits(id)).toEqual({ signups: 1 });
-
-      // From elsewhere the same claim completes and makes the account.
-      const allowed = await verifyOtpPost(
-        jsonPost(
-          "/api/agent/auth/claim/verify-otp",
-          { claim_token: claimToken, otp },
-          { "cf-connecting-ip": "198.18.200.2" }
-        )
-      );
-      expect(allowed.status).toBe(200);
-      expect(await userExists(address)).toBe(true);
-    });
-
     it("an ID-JAG refuses a new account from a blocked network", async () => {
       const address = email("idjag");
       const sub = `signup-block-${RUN}`;

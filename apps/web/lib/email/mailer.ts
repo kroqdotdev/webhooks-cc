@@ -12,7 +12,7 @@ import { serverEnv } from "@/lib/env";
  * Everywhere else (NODE_ENV !== "production", i.e. tests and local dev) the
  * dev transport is used even when SMTP_HOST is set in .env.local: it logs the
  * message (incl. any code) and records it for the integration tests to read
- * via `getLastOtpForEmail`, and never sends.
+ * via `getLastMessageForEmail`, and never sends.
  */
 
 export interface EmailMessage {

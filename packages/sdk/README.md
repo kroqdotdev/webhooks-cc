@@ -102,7 +102,7 @@ The sandbox and the connection live in `~/.config/whk/agent.json` (`$XDG_CONFIG_
 
 ### Deprecated: the auth.md v0.1 helpers
 
-`registerAnonymous`, `registerWithEmail`, `confirmEmailOtp`, `registerWithIdJag`, `pollClaim` and `waitForClaim` (the standalone functions, also under `WebhooksCC.register`) use auth.md v0.1, which webhooks.cc retired. They log one warning per process and will be removed in the next major version. The server answers them with `410 endpoint_moved`, except the email flow (`registerWithEmail`, `confirmEmailOtp`), which works until November 30, 2026. Use `WebhooksCC.sandbox()` or `WebhooksCC.connect()` instead.
+`registerAnonymous`, `registerWithEmail`, `confirmEmailOtp`, `registerWithIdJag`, `pollClaim` and `waitForClaim` (the standalone functions, also under `WebhooksCC.register`) use auth.md v0.1, which webhooks.cc retired. They log one warning per process and will be removed in the next major version. The server answers them with `410 endpoint_moved`. Use `WebhooksCC.sandbox()` or `WebhooksCC.connect()` instead.
 
 ## Quick start
 

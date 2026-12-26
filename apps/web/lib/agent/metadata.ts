@@ -12,7 +12,6 @@ import {
   MAX_CODE_FAILURES,
   MAX_CONNECTED_AGENTS,
   USER_CODE_TTL_SECONDS,
-  VERIFIED_EMAIL_SUNSET_AT,
   ID_JAG_ASSERTION_TYPE,
   JWT_BEARER_GRANT,
   MAX_LIVE_TOKENS,
@@ -755,10 +754,7 @@ On a 401 with a previously working token, exchange the assertion again
 ## Older clients (auth.md v0.1)
 
 The v0.1 endpoints under \`${appUrl}/api/agent/auth\` answer 410
-\`endpoint_moved\`, except the \`verified_email\` flow, which keeps working for
-older SDK and MCP versions until ${VERIFIED_EMAIL_SUNSET_AT.slice(0, 10)}. Its
-answers carry \`Deprecation\` and \`Sunset\` headers. New agents should follow
-the steps above.
+\`endpoint_moved\`. Follow the steps above instead.
 
 ## For identity providers (ID-JAG)
 

@@ -204,8 +204,7 @@ const nextConfig: NextConfig = {
         ],
       },
       {
-        // The auth.md v0.1 routes are deprecated (RFC 9745); the routes set
-        // Deprecation and Sunset. `:path*` matches the bare /api/agent/auth too.
+        // The auth.md v0.1 routes are retired and answer 410. `:path*` matches the bare /api/agent/auth too.
         source: "/api/agent/auth/:path*",
         headers: [{ key: "Link", value: linkHeader(`<${appUrl}/auth.md>; rel="deprecation"`) }],
       },
