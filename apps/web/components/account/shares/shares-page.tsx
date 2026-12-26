@@ -323,7 +323,7 @@ export function SharesPage({ accessToken }: { accessToken: string | null }) {
                   </p>
                 </div>
                 <p className="shrink-0 text-xs text-muted-foreground tabular-nums">
-                  {formatBytes(share.bytes)}, {share.requests.toLocaleString()} requests
+                  {formatBytes(share.bytes)}, {share.requests.toLocaleString("en-US")} requests
                 </p>
               </li>
             ))}
@@ -473,7 +473,7 @@ function LiveShareRow({
         </div>
       </div>
       <p className="text-xs text-muted-foreground tabular-nums">
-        {formatBytes(share.bytes)} sent, {share.requests.toLocaleString()} requests
+        {formatBytes(share.bytes)} sent, {share.requests.toLocaleString("en-US")} requests
       </p>
     </li>
   );

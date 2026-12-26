@@ -8,6 +8,7 @@ import {
   creditBalanceFromOrders,
   formatCents,
   formatSeatPricing,
+  prorateProductSwitch,
   quotePlanChange,
   quoteSeatChange,
   teamPlanLabel,
@@ -243,6 +244,21 @@ describe("quotePlanChange", () => {
     });
     expect(down.dueNowCents).toBe(0);
     expect(down.renewalCents).toBe(2400);
+
+    // Also to annual billing: Polar takes the year at this period's end.
+    const annual = prorateProductSwitch({
+      interval: "year",
+      currentInterval: "month",
+      currentAmountCents: 1200,
+      newAmountCents: 29000,
+      applies: "renewal",
+      periodStartMs: start,
+      periodEndMs: end,
+      creditBalanceCents: 0,
+      nowMs,
+    });
+    expect(annual.dueNowCents).toBe(0);
+    expect(annual.periodEnd).toBe(new Date(end).toISOString());
 
     const up = quotePlanChange({
       plan: "team_business",

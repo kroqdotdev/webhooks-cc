@@ -1044,6 +1044,21 @@ describe("plan events apply Polar's current state", () => {
     await expect(apply("subscription.updated", subscriptionEvent())).rejects.toThrow(/retry/);
   });
 
+  test("a late active event does not undo a cancellation", async () => {
+    vi.stubEnv("POLAR_PRO_PRODUCT_ID", "prod_pro");
+    mockFns.createAdminClient.mockReturnValue(
+      createFakeAdmin({ "users:select": [{ data: { id: "user_1" } }], "users:update": [{}] })
+    );
+    polarSubscriptions.sub_1 = subscriptionEvent({ cancel_at_period_end: true });
+
+    await apply("subscription.active", subscriptionEvent());
+
+    expect(userUpdatePayload()).toEqual({
+      cancel_at_period_end: true,
+      subscription_status: "canceled",
+    });
+  });
+
   test("a late cancel or uncancel applies the subscription as it is now", async () => {
     vi.stubEnv("POLAR_PRO_PRODUCT_ID", "prod_pro");
     mockFns.createAdminClient.mockReturnValue(

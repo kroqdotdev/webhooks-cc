@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // for its access check anyway, so a client needs no endpoint list to name it.
 
 const rows: Record<string, unknown> = {};
+const failures: Record<string, unknown> = {};
 
 /** A PostgREST query on one table that answers its row whatever the filters. */
 function table(name: string) {
@@ -12,7 +13,10 @@ function table(name: string) {
     eq: () => query,
     gt: () => query,
     returns: () => query,
-    maybeSingle: async () => ({ data: rows[name] ?? null, error: null }),
+    maybeSingle: async () =>
+      failures[name]
+        ? { data: null, error: failures[name] }
+        : { data: rows[name] ?? null, error: null },
   };
   return query;
 }
@@ -46,6 +50,7 @@ const REQUEST_ROW = {
 
 beforeEach(() => {
   for (const key of Object.keys(rows)) delete rows[key];
+  for (const key of Object.keys(failures)) delete failures[key];
   resolveEndpointAccess.mockReset();
   rows.requests = REQUEST_ROW;
   rows.users = { plan: "pro", retention_floor_days: null, retention_floor_until: null };
@@ -68,6 +73,11 @@ describe("a request read by id", () => {
     rows.endpoints = { slug: "acme-orders", user_id: "user_2" };
     resolveEndpointAccess.mockResolvedValue(null);
     expect(await getRequestByIdForUser("user_1", REQUEST_ROW.id)).toBeNull();
+  });
+
+  it("fails, rather than answers not found, when its endpoint could not be read", async () => {
+    failures.endpoints = { message: "gateway timeout" };
+    await expect(getRequestByIdForUser("user_1", REQUEST_ROW.id)).rejects.toBe(failures.endpoints);
   });
 
   it("names the slug of a sandbox endpoint too", async () => {

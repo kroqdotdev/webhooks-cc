@@ -191,7 +191,7 @@ export async function saveAlertSettings(
   if (!settings.enabled || settings.silenceHours === null) off.push("silence");
   if (!settings.enabled || !settings.destinationFailures) off.push("destination");
   if (off.length > 0) {
-    await admin
+    const { error: resolveError } = await admin
       .from("alert_events")
       .update({
         resolved_at: new Date().toISOString(),
@@ -201,6 +201,7 @@ export async function saveAlertSettings(
       .eq("endpoint_id", endpointId)
       .in("kind", off)
       .is("resolved_at", null);
+    if (resolveError) throw resolveError;
   }
   return toAlertSettings(data);
 }

@@ -131,8 +131,8 @@ export function QuotaBanner() {
         <div className="flex-1 min-w-64 space-y-1">
           <p className="text-sm font-medium">
             <span className="font-bold">Request limit reached.</span> You have used all{" "}
-            {(profile.request_limit + profile.block_requests).toLocaleString()} requests in this
-            period. New webhooks to your endpoints are rejected with HTTP 429 until {resetsAt}.
+            {(profile.request_limit + profile.block_requests).toLocaleString("en-US")} requests in
+            this period. New webhooks to your endpoints are rejected with HTTP 429 until {resetsAt}.
             {teamBilledEndpoints > 0 &&
               " Endpoints shared with a team use the team's quota and keep capturing."}
           </p>

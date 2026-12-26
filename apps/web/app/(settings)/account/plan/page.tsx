@@ -393,7 +393,7 @@ export default function PlanPage() {
           />
           {profile.block_requests > 0 && (
             <p className="mt-2 text-xs text-muted-foreground">
-              Includes {profile.block_requests.toLocaleString()} from monthly blocks.
+              Includes {profile.block_requests.toLocaleString("en-US")} from monthly blocks.
             </p>
           )}
           <AllowanceMeters allowances={allowances} showPreviewData={!mailFirst} />
@@ -494,8 +494,8 @@ export default function PlanPage() {
                       compact
                     />
                     <p className="text-xs text-muted-foreground tabular-nums">
-                      {team.requestsUsed.toLocaleString()} of {team.requestLimit.toLocaleString()}{" "}
-                      {counted}
+                      {team.requestsUsed.toLocaleString("en-US")} of{" "}
+                      {team.requestLimit.toLocaleString("en-US")} {counted}
                     </p>
                   </div>
                 </li>

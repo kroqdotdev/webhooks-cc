@@ -3,7 +3,7 @@ import { createClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/supabase/database";
 import { hashApiKey } from "@/lib/supabase/api-keys";
 import { createEndpointForUser } from "@/lib/supabase/endpoints";
-import { getSharedRequest } from "@/lib/supabase/request-shares";
+import { getSharedRequest, listUserShares } from "@/lib/supabase/request-shares";
 import { REDACTED } from "@/lib/request-share";
 import {
   GET as listSharesRoute,
@@ -272,6 +272,9 @@ describe("request share links", () => {
 
     await admin.from("requests").delete().eq("id", requestId);
     expect((await getSharedRequest(link.token))?.snapshot.path).toBe("/hooks/stripe");
+    expect(await listUserShares(owner.id)).toContainEqual(
+      expect.objectContaining({ id: link.id, requestId: null })
+    );
 
     const strangerRevoke = await revokeShareRoute(
       routeRequest(`/api/request-shares/${link.id}`, stranger.accessToken, { method: "DELETE" }),

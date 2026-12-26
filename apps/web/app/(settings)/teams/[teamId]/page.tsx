@@ -136,16 +136,15 @@ function TeamDetailContent() {
         members: TeamMember[];
         pendingInvites: TeamInvite[];
       };
+      const teamEndpoints = teamEndpointsRes.ok
+        ? ((await teamEndpointsRes.json()) as { endpoints: TeamEndpoint[] })
+        : null;
+      const owned = ownedRes.ok ? ((await ownedRes.json()) as { owned: OwnedEndpoint[] }) : null;
+      // Set together once all are read: `members` ends the page's loading state.
       setMembers(memberData.members ?? []);
       setInvites(memberData.pendingInvites ?? []);
-      if (teamEndpointsRes.ok) {
-        const data = (await teamEndpointsRes.json()) as { endpoints: TeamEndpoint[] };
-        setEndpoints(data.endpoints ?? []);
-      }
-      if (ownedRes.ok) {
-        const data = (await ownedRes.json()) as { owned: OwnedEndpoint[] };
-        setOwnedEndpoints(data.owned ?? []);
-      }
+      if (teamEndpoints) setEndpoints(teamEndpoints.endpoints ?? []);
+      if (owned) setOwnedEndpoints(owned.owned ?? []);
       // A failed endpoints read must not pass for "nothing shared yet".
       setDetailError(!teamEndpointsRes.ok || !ownedRes.ok);
     } catch (error) {
@@ -529,7 +528,7 @@ function TeamDetailContent() {
             />
             {team.blockRequests > 0 && (
               <p className="mt-2 text-xs text-muted-foreground">
-                Includes {team.blockRequests.toLocaleString()} from monthly blocks.
+                Includes {team.blockRequests.toLocaleString("en-US")} from monthly blocks.
               </p>
             )}
           </Panel>
@@ -814,6 +813,8 @@ function TeamDetailContent() {
             <p className="p-5 text-sm text-muted-foreground">
               The shared endpoints could not be loaded. Try again above.
             </p>
+          ) : members === null ? (
+            <p className="p-5 text-sm text-muted-foreground">Loading shared endpoints...</p>
           ) : endpoints.length === 0 ? (
             <div className="space-y-1 p-5">
               <p className="text-sm font-medium">Nothing shared yet</p>
@@ -845,7 +846,7 @@ function TeamDetailContent() {
                     </div>
                     <div className="flex items-center gap-4">
                       <span className="text-xs whitespace-nowrap text-muted-foreground tabular-nums">
-                        {endpoint.requestCount.toLocaleString()} requests
+                        {endpoint.requestCount.toLocaleString("en-US")} requests
                       </span>
                       <span className="flex items-center gap-2 text-sm whitespace-nowrap">
                         <Avatar

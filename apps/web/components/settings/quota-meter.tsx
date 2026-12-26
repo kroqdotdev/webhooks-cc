@@ -90,10 +90,10 @@ export function QuotaMeter({
                 nearLimit && "text-destructive-ink"
               )}
             >
-              {used.toLocaleString()}
+              {used.toLocaleString("en-US")}
             </span>{" "}
             <span className="text-muted-foreground">
-              of {safeLimit.toLocaleString()} {what}
+              of {safeLimit.toLocaleString("en-US")} {what}
             </span>
           </p>
           {caption && <p className="text-xs text-muted-foreground">{caption}</p>}
@@ -102,7 +102,7 @@ export function QuotaMeter({
 
       <Meter
         value={Math.round(percent)}
-        aria-label={`${used.toLocaleString()} of ${safeLimit.toLocaleString()} ${what} used`}
+        aria-label={`${used.toLocaleString("en-US")} of ${safeLimit.toLocaleString("en-US")} ${what} used`}
         className={cn("flex", compact ? "gap-0.5" : "gap-1")}
       >
         {blocks.map((_, index) => {
@@ -194,12 +194,15 @@ export function QuotaMeter({
                 nearLimit ? "bg-destructive" : "bg-primary"
               )}
             />
-            HTTP <span className="font-medium text-foreground">{httpEnd.toLocaleString()}</span>
+            HTTP{" "}
+            <span className="font-medium text-foreground">{httpEnd.toLocaleString("en-US")}</span>
           </span>
           <span className="flex items-center gap-1.5">
             <span className="inline-block h-2 w-2 rounded-sm bg-kind-email" />
             Email{" "}
-            <span className="font-medium text-foreground">{shownEmails.toLocaleString()}</span>
+            <span className="font-medium text-foreground">
+              {shownEmails.toLocaleString("en-US")}
+            </span>
           </span>
         </div>
       )}

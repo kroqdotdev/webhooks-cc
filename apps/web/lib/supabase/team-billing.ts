@@ -1,5 +1,6 @@
 import {
   createPolarClient,
+  isEndedSubscriptionError,
   loggablePolarError,
   polarAppUrl,
   polarErrorCode,
@@ -30,6 +31,7 @@ import {
 import {
   asNonEmptyString,
   asRecord,
+  cancellationState,
   duplicateVerdict,
   isLiveSubscriptionState,
   normalizeStoredSubscriptionStatus,
@@ -1518,10 +1520,16 @@ export async function loadTeamPlanQuote(
   };
 }
 
-/** Cancels immediately. Used by team deletion, which revokes before deleting the row. */
+/**
+ * Cancels immediately. Used by team deletion, which revokes before deleting the
+ * row. A subscription Polar already ended (webhook still in flight) is fine to skip.
+ */
 export async function revokeTeamSubscription(polarSubscriptionId: string): Promise<void> {
-  const polar = createPolarClient();
-  await polar.subscriptions.revoke(polarSubscriptionId);
+  try {
+    await createPolarClient().subscriptions.revoke(polarSubscriptionId);
+  } catch (error) {
+    if (!isEndedSubscriptionError(error)) throw error;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -2529,29 +2537,15 @@ export async function applyTeamPolarWebhookEvent(
       await ensureOwnerSeat(teamId);
       return;
 
-    case "subscription.canceled": {
-      const liveId = await liveSubscriptionIdForEvent(teamId, data);
-      if (!liveId) {
-        return;
-      }
-
-      await updateTeamForSubscription(teamId, liveId, {
-        cancel_at_period_end: true,
-        subscription_status: "canceled",
-      });
-      return;
-    }
-
+    case "subscription.canceled":
     case "subscription.uncanceled": {
       const liveId = await liveSubscriptionIdForEvent(teamId, data);
       if (!liveId) {
         return;
       }
 
-      await updateTeamForSubscription(teamId, liveId, {
-        cancel_at_period_end: false,
-        subscription_status: normalizeStoredSubscriptionStatus(data.status) ?? "active",
-      });
+      const { subscription: current } = await currentTeamSubscription(data);
+      await updateTeamForSubscription(teamId, liveId, cancellationState(current, eventType));
       return;
     }
 

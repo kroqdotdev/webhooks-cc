@@ -731,12 +731,12 @@ export async function recheckDomains(
     } catch (updateError) {
       // Restoring collides with another account that verified it meanwhile,
       // or an account signed up at the domain meanwhile: it stays lapsed,
-      // checked again in a week.
+      // checked again in a week. One removed during its check is skipped.
       if (
         !isUniqueViolation(updateError) &&
         !(
           updateError instanceof DomainError &&
-          (updateError.code === "has_accounts" || updateError.code === "busy")
+          ["has_accounts", "busy", "not_found"].includes(updateError.code)
         )
       ) {
         throw updateError;

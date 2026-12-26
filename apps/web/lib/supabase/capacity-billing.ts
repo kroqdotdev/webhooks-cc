@@ -317,6 +317,8 @@ interface AccountRow {
   page_block_pages: number;
   page_overage_active: boolean;
   page_overage_max: number;
+  page_overage_used: number;
+  page_overage_period_start: string | null;
   cancel_at_period_end: boolean;
   polar_customer_id: string | null;
   requests_used: number;
@@ -332,7 +334,7 @@ interface AccountRow {
 }
 
 const ACCOUNT_COLUMNS =
-  "polar_customer_id, cancel_at_period_end, requests_used, request_limit, block_requests, credit_requests, overage_active, overage_max, overage_used, overage_period_start, period_start, period_end, credit_pages, page_block_pages, page_overage_active, page_overage_max, extra_domains";
+  "polar_customer_id, cancel_at_period_end, requests_used, request_limit, block_requests, credit_requests, overage_active, overage_max, overage_used, overage_period_start, period_start, period_end, credit_pages, page_block_pages, page_overage_active, page_overage_max, page_overage_used, page_overage_period_start, extra_domains";
 
 /** Records a refund for the account (lib/billing/refunds.ts). */
 async function refundFor(
@@ -565,7 +567,7 @@ async function requireEligible(
       "plan_ending",
       account.kind === "team"
         ? "The team's subscription is set to end, and monthly blocks and overage end with it. Keep the subscription first."
-        : "Pro is set to end, and monthly blocks and overage end with it. Keep Pro first."
+        : "Your plan is set to end, and monthly blocks and overage end with it. Keep your plan first."
     );
   }
   return row;
@@ -738,9 +740,13 @@ async function pageWindow(account: CapacityAccount, row: AccountRow): Promise<Pa
     allowance: number;
     used: number;
     credits: number;
-    overage_left: number;
   } | null;
-  const overageMax = row.page_overage_max;
+  // Counted as parsed_pages_balance() does. Its overage_left cannot say: it is
+  // 0 once overage is turned off or paused, whatever was used before that.
+  const overageInWindow =
+    balance?.window_start != null &&
+    row.page_overage_period_start !== null &&
+    Date.parse(row.page_overage_period_start) >= Date.parse(balance.window_start);
   return {
     periodStart: balance?.window_start ?? row.period_start,
     periodEnd: row.pages_follow_period
@@ -753,8 +759,8 @@ async function pageWindow(account: CapacityAccount, row: AccountRow): Promise<Pa
     used: Number(balance?.used ?? 0),
     creditPages: Number(row.credit_pages),
     overageActive: row.page_overage_active,
-    overageUsed: Math.max(overageMax - Number(balance?.overage_left ?? overageMax), 0),
-    overageMax,
+    overageUsed: overageInWindow ? row.page_overage_used : 0,
+    overageMax: row.page_overage_max,
   };
 }
 
@@ -1121,9 +1127,7 @@ export async function setOverage(
   resource: CapacityResource = "requests"
 ): Promise<OverageResult> {
   const spec = RESOURCES[resource];
-  const products = requireProducts(resource);
-  if (!spec.overage || !products.overage) throw notOffered(resource);
-  const overageProduct = products.overage;
+  if (!spec.overage) throw notOffered(resource);
   const current = liveOfKind(await liveSubscriptions(account), spec.overage);
   const polar = createPolarClient();
 
@@ -1145,6 +1149,10 @@ export async function setOverage(
     return { kind: "updated" };
   }
 
+  // Only turning it on needs the products: with one withdrawn, overage
+  // turned on before can still be stopped.
+  const overageProduct = requireProducts(resource).overage;
+  if (!overageProduct) throw notOffered(resource);
   const row = await requireEligible(account, { renewing: true, resource });
   const storedMax = resource === "pages" ? row.page_overage_max : row.overage_max;
   const maxRequests = options.maxRequests ?? (storedMax > 0 ? storedMax : spec.defaultOverageMax);

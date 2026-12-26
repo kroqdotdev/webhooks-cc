@@ -25,6 +25,27 @@ export function asNonEmptyString(value: unknown): string | null {
   return typeof value === "string" && value.length > 0 ? value : null;
 }
 
+/**
+ * What a cancel, uncancel or active event writes, from the subscription as
+ * Polar has it now: these events can arrive out of order.
+ */
+export function cancellationState(
+  current: Record<string, unknown>,
+  eventType: string
+): { cancel_at_period_end: boolean; subscription_status: StoredSubscriptionStatus } {
+  // Without the flag (an event that carries no state), the event says it.
+  const ending =
+    typeof current.cancel_at_period_end === "boolean"
+      ? current.cancel_at_period_end || current.status === "canceled"
+      : eventType === "subscription.canceled";
+  return {
+    cancel_at_period_end: ending,
+    subscription_status: ending
+      ? "canceled"
+      : (normalizeStoredSubscriptionStatus(current.status) ?? "active"),
+  };
+}
+
 export function normalizeStoredSubscriptionStatus(status: unknown): StoredSubscriptionStatus {
   switch (status) {
     case "active":

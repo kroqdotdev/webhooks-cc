@@ -22,26 +22,13 @@ export class AccountDeletionBillingError extends Error {
   }
 }
 
-function isAlreadyCanceledError(error: unknown): boolean {
-  return isEndedSubscriptionError(error);
-}
-
 async function revokePersonalSubscription(polarSubscriptionId: string): Promise<void> {
   const polar = createPolarClient();
   try {
     await polar.subscriptions.revoke(polarSubscriptionId);
   } catch (error) {
     // A subscription Polar already ended (webhook still in flight) is fine to skip.
-    if (isAlreadyCanceledError(error)) return;
-    throw error;
-  }
-}
-
-async function revokeOwnedTeamSubscription(polarSubscriptionId: string): Promise<void> {
-  try {
-    await revokeTeamSubscription(polarSubscriptionId);
-  } catch (error) {
-    if (isAlreadyCanceledError(error)) return;
+    if (isEndedSubscriptionError(error)) return;
     throw error;
   }
 }
@@ -100,7 +87,7 @@ export async function deleteAccountForUser(userId: string): Promise<void> {
       }
       if (!team.polar_subscription_id) continue;
       try {
-        await revokeOwnedTeamSubscription(team.polar_subscription_id);
+        await revokeTeamSubscription(team.polar_subscription_id);
       } catch (error) {
         throw new AccountDeletionBillingError(
           `Could not cancel the subscription for team ${team.id}`,
