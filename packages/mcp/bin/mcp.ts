@@ -58,7 +58,7 @@ Get your API key at https://webhooks.cc/account/api-keys
   );
   // A key that cannot be sent ends the process with the reason, which clients
   // show; thrown by createServer it would only be a failed handshake.
-  if (process.env.WHK_API_KEY) {
+  if (process.env.WHK_API_KEY?.trim()) {
     try {
       new WebhooksCC({ apiKey: process.env.WHK_API_KEY });
     } catch (error) {

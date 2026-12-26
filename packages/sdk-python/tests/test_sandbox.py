@@ -1065,3 +1065,10 @@ def test_a_damaged_saved_token_is_refused_without_quoting_it(agent_file: Path) -
             use()
         assert "whcc_" not in str(caught.value) and "sec" not in str(caught.value)
     assert server.requests == []
+
+    # Whitespace after one is left out (one with some in front is exchanged).
+    padded = {"access_token": "whcc_cached \n", "access_token_expires": later(minutes=30)}
+    write_file(agent_file, claimed=saved_claimed(**padded))
+    server = Server({"GET /api/usage": usage_route()})
+    assert WebhooksCC(base_url=BASE, http_client=server.http()).usage().used == 1
+    assert server.bearers("/api/usage") == ["Bearer whcc_cached"]

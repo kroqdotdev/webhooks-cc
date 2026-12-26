@@ -91,7 +91,7 @@ class AgentTokens:
                 raise TimeoutError(timeout_ms)
             left_ms = max(timeout_ms - (time.monotonic() - started) * 1000, 1.0)
         try:
-            token = self._get_locked(force_refresh, left_ms)
+            token = self._get_locked(force_refresh, left_ms).strip()
         finally:
             self._lock.release()
         if re.search(r"[^\x20-\x7e]", token):
