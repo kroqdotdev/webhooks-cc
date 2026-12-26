@@ -67,13 +67,16 @@ pub(super) struct Taken {
 
 /// Once places of this much together were given back, so is their memory, to
 /// the system. glibc keeps that of small buffers otherwise, while large ones,
-/// which have memory of their own, fill the rooms again.
+/// which have memory of their own, fill the rooms again. Only what is given
+/// back while a room is this full counts: glibc never keeps more than was
+/// taken at once.
 const FREED: usize = 64 * 1024 * 1024;
+const FULL: usize = 32 * 1024 * 1024;
 
-fn freed(bytes: usize) {
+fn freed(bytes: usize, taken: usize) {
     static SINCE: AtomicUsize = AtomicUsize::new(0);
     static DUE: AtomicBool = AtomicBool::new(false);
-    if SINCE.fetch_add(bytes, Relaxed) + bytes < FREED || DUE.swap(true, Relaxed) {
+    if taken < FULL || SINCE.fetch_add(bytes, Relaxed) + bytes < FREED || DUE.swap(true, Relaxed) {
         return;
     }
     let Ok(runtime) = tokio::runtime::Handle::try_current() else {
@@ -157,8 +160,8 @@ impl Place {
 
 impl Drop for Place {
     fn drop(&mut self) {
-        freed(self.bytes);
         let mut taken = self.room.taken();
+        freed(self.bytes, taken.total);
         taken.total -= self.bytes;
         if let Some(own) = taken.by_account.get_mut(&self.account) {
             *own -= self.bytes;
