@@ -64,7 +64,8 @@ class Server:
         return reply(request) if callable(reply) else reply
 
     def http(self) -> httpx.Client:
-        return httpx.Client(transport=httpx.MockTransport(self))
+        # It would follow a redirect; the SDK must not.
+        return httpx.Client(transport=httpx.MockTransport(self), follow_redirects=True)
 
     def bearers(self, path: str) -> list[str]:
         return [
@@ -437,7 +438,8 @@ def test_refusals_raise_sandbox_errors_and_429_a_rate_limit(agent_file: Path) ->
                 httpx.Response(429, json={"error": "rate_limited"}, headers={"Retry-After": "30"}),
             ],
             "GET /api/agent/sandbox/requests/r1": [
-                httpx.Response(404, json={"error": "not_found"})
+                httpx.Response(404, json={"error": "not_found"}),
+                httpx.Response(302, headers={"Location": "https://elsewhere.test/r1"}),
             ],
         }
     )
@@ -453,6 +455,8 @@ def test_refusals_raise_sandbox_errors_and_429_a_rate_limit(agent_file: Path) ->
         sandbox.endpoints.create()
     assert limited.value.retry_after == 30
     with pytest.raises(SandboxError, match="Sandbox request failed"):
+        sandbox.requests.get("r1")
+    with pytest.raises(SandboxError, match="HTTP 302"):
         sandbox.requests.get("r1")
 
 
@@ -1019,6 +1023,60 @@ def test_connect_waits_and_saves_the_connection(agent_file: Path) -> None:
     assert saved["email"] == "dev@example.com"
     assert saved["client_name"] == "webhooks-cc-python"
     assert WebhooksCC.connected(base_url=BASE, http_client=server.http()) is not None
+
+
+def test_waits_outlast_a_token_endpoint_that_fails(agent_file: Path) -> None:
+    def times_out(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("slow", request=request)
+
+    frame = f"event: request\ndata: {json.dumps(captured('r1'))}\n\n"
+    listed = httpx.Response(200, json=[captured("r1")])
+    server = Server(
+        {
+            "GET /api/usage": usage_route(),
+            "GET /api/endpoints/sbx1/requests": [listed],
+            "GET /api/agent/sandbox/endpoints/sbx1/requests": [listed],
+            "GET /api/stream/sbx1": [
+                httpx.Response(401, text="Unauthorized"),
+                httpx.Response(
+                    200, content=(frame + "event: endpoint_deleted\ndata: {}\n\n").encode()
+                ),
+            ],
+        }
+    )
+
+    def fail_first() -> None:
+        server.routes["POST /api/oauth2/token jwt-bearer"] = [
+            httpx.Response(503, json={"error": "temporarily_unavailable"}),
+            httpx.Response(429, json={"error": "rate_limited"}),
+            times_out,
+            token("whcc_renewed"),
+        ]
+
+    sandbox = cached_sandbox(agent_file, server)
+    write_file(
+        agent_file,
+        claimed=saved_claimed(access_token="whcc_ok", access_token_expires=later(minutes=30)),
+    )
+    client = WebhooksCC.connected(base_url=BASE, http_client=server.http())
+    assert client is not None
+    fail_first()
+    stream = client.requests.subscribe("sbx1", reconnect=True, reconnect_backoff=1)
+    assert [request.id for request in stream] == ["r1"]
+    for waiting in (client, sandbox):
+        waiting._tokens.drop()
+        fail_first()
+        assert waiting.requests.wait_for("sbx1", timeout="5s", poll_interval=10).id == "r1"
+        # Any other call raises it, and says that it was the token.
+        waiting._tokens.drop()
+        server.routes["POST /api/oauth2/token jwt-bearer"] = [
+            httpx.Response(429, json={"error": "rate_limited"})
+        ]
+        with pytest.raises(RateLimitError) as limited:
+            waiting.requests.list("sbx1")
+        assert limited.value.api_message == (
+            "Could not get an access token: rate_limited (HTTP 429)"
+        )
 
 
 def test_a_stream_401_exchanges_once_more(agent_file: Path) -> None:

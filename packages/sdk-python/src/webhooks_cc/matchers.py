@@ -7,6 +7,7 @@ and :func:`match_any`, or pass any callable of your own.
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
@@ -52,12 +53,19 @@ def _glob(pattern: str) -> re.Pattern[str]:
     return re.compile("".join(source), re.DOTALL)
 
 
+def _js_float(value: float) -> float:
+    try:
+        return float(value)
+    except OverflowError:  # an integer past the largest float
+        return math.inf if value > 0 else -math.inf
+
+
 def _same(expected: Any, actual: Any) -> bool:
     # JSON values compare like JavaScript's Object.is: no 1 == True, no 1 == 1.0 surprises.
     if isinstance(expected, bool) or isinstance(actual, bool):
         return type(expected) is type(actual) and expected == actual
     if isinstance(expected, (int, float)) and isinstance(actual, (int, float)):
-        return float(expected) == float(actual)
+        return _js_float(expected) == _js_float(actual)
     if isinstance(expected, (dict, list)) or isinstance(actual, (dict, list)):
         return False
     return type(expected) is type(actual) and expected == actual

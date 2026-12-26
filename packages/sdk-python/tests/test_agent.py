@@ -327,6 +327,19 @@ def test_wait_for_claim_stops_when_the_code_ends(
     assert caught.value.code == code
 
 
+def test_redirects_are_not_followed_even_with_a_client_that_would() -> None:
+    hosts: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        hosts.append(request.url.host)
+        return httpx.Response(307, headers={"location": "https://elsewhere.test/token"})
+
+    following = httpx.Client(transport=httpx.MockTransport(handler), follow_redirects=True)
+    with pytest.raises(AgentAuthError, match="http_307"):
+        exchange("assertion-1", base_url=BASE, http_client=following)
+    assert hosts == ["agent.test"]
+
+
 def test_wait_for_claim_times_out() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(400, json={"error": "authorization_pending"})

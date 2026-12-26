@@ -65,5 +65,11 @@ def _reject_constant(name: str) -> Any:
 
 
 def json_parse(text: str | bytes) -> Any:
-    """JavaScript's ``JSON.parse``: ``json.loads`` without NaN and Infinity, which it refuses."""
-    return json.loads(text, parse_constant=_reject_constant)
+    """JavaScript's ``JSON.parse``: ``json.loads`` without NaN and Infinity, which it refuses.
+
+    A ``ValueError`` too for nesting deeper than Python parses, so a sender's body
+    never raises ``RecursionError``."""
+    try:
+        return json.loads(text, parse_constant=_reject_constant)
+    except RecursionError:
+        raise ValueError("JSON nested too deeply") from None

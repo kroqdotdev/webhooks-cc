@@ -688,6 +688,28 @@ func TestAHeldCallThatStallsDoesNotHoldUpTheWait(t *testing.T) {
 	}
 }
 
+// A wait that stops at its number of checks says how long it took, not its
+// timeout.
+func TestAWaitStoppedByItsNumberOfChecksSaysHowLongItTook(t *testing.T) {
+	previous := maxWaitIterations
+	maxWaitIterations = 3
+	defer func() { maxWaitIterations = previous }()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, "[]")
+	}))
+	defer server.Close()
+	client, err := New(WithAPIKey("whcc_test"), WithBaseURL(server.URL), WithLongPoll(false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = client.Requests.WaitFor(t.Context(), "acme", WaitOptions{Timeout: 3 * time.Hour, PollInterval: 10 * time.Millisecond})
+	var late *TimeoutError
+	if !errors.As(err, &late) || late.After >= time.Hour {
+		t.Errorf("err = %v", err)
+	}
+}
+
 // A plain list that only the end of the wait cut short is no failed check
 // either: the failure of its try before still counts.
 func TestAWaitNamesTheFailureBeforeACallItsEndCutShort(t *testing.T) {

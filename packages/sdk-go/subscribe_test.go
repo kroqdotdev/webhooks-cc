@@ -14,7 +14,7 @@ import (
 )
 
 func sseRequest(w http.ResponseWriter, id string, receivedAt int64) {
-	data, _ := json.Marshal(requestJSON(id, receivedAt, nil))
+	data, _ := json.Marshal(requestJSON(id, receivedAt, map[string]any{"queryRaw": "a=1&a=%32"}))
 	fmt.Fprintf(w, "event: request\ndata: %s\n\n", data)
 	w.(http.Flusher).Flush()
 }
@@ -182,9 +182,12 @@ func TestSubscribeStopsWhenTheLoopBreaks(t *testing.T) {
 		<-r.Context().Done()
 	})
 	count := 0
-	for _, err := range api.client().Requests.Subscribe(context.Background(), "acme-test", webhookscc.SubscribeOptions{}) {
+	for request, err := range api.client().Requests.Subscribe(context.Background(), "acme-test", webhookscc.SubscribeOptions{}) {
 		if err != nil {
 			t.Fatal(err)
+		}
+		if request.QueryRaw != "a=1&a=%32" {
+			t.Errorf("QueryRaw = %q", request.QueryRaw)
 		}
 		if count++; count == 3 {
 			break

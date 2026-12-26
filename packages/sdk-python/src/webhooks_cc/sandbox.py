@@ -217,6 +217,7 @@ class SandboxClient:
                     content=json.dumps(body) if body is not None else None,
                     headers=headers,
                     timeout=self._timeout_ms / 1000,
+                    follow_redirects=False,
                 )
             except httpx.TimeoutException:
                 raise TimeoutError(self._timeout_ms) from None

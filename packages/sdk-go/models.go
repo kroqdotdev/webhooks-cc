@@ -99,6 +99,11 @@ type Request struct {
 	// BodyOmitted is true when the list was read WithoutBodies: Body (and
 	// that of LiveResponse) was left out, not empty.
 	BodyOmitted bool
+	// QueryRaw is the query string as sent, without the "?", up to its first
+	// 8,192 characters. It keeps the repeated parameters and the encoding that
+	// QueryParams loses. Empty when the request had no query, on search results,
+	// and from older servers.
+	QueryRaw string
 	// Raw is the JSON the request was read from.
 	Raw json.RawMessage
 }
@@ -168,6 +173,7 @@ func (r *Request) UnmarshalJSON(data []byte) error {
 		SigningProvider:   o.str("signingProvider"),
 		ReplyText:         o.str("replyText"),
 		BodyOmitted:       o.boolean("bodyOmitted"),
+		QueryRaw:          o.str("queryRaw"),
 		Raw:               bytes.Clone(data),
 	}
 	if kind := RequestKind(o.str("kind")); kind == KindHTTP || kind == KindEmail {
@@ -234,11 +240,12 @@ func (r Request) MarshalJSON() ([]byte, error) {
 		Parsed            *ParsedEmail       `json:"parsed,omitempty"`
 		LiveResponse      *LiveResponse      `json:"liveResponse,omitempty"`
 		BodyOmitted       bool               `json:"bodyOmitted,omitempty"`
+		QueryRaw          string             `json:"queryRaw,omitempty"`
 	}{
 		r.ID, r.EndpointID, r.Slug, r.Method, r.Path, r.Headers, r.Body, r.QueryParams, r.IP, r.Size,
 		millisOf(r.ReceivedAt), r.ContentType, r.BodyRaw, r.SignatureVerified, r.SignatureError,
 		r.SigningProvider, r.Kind, r.Email, r.Extracts, emailFieldValuesJSON(r.EmailFields), r.ReplyText,
-		r.Parsed, r.LiveResponse, r.BodyOmitted,
+		r.Parsed, r.LiveResponse, r.BodyOmitted, r.QueryRaw,
 	})
 }
 
@@ -484,7 +491,7 @@ type EmailField struct {
 	From string `json:"from"`
 	// Header is the header's name, for From "header".
 	Header string `json:"header,omitempty"`
-	// Pattern is at most 1,000 characters.
+	// Pattern is at most 300 characters.
 	Pattern string `json:"pattern"`
 }
 
@@ -1481,8 +1488,8 @@ type PageOverage struct {
 	Max    int
 }
 
-// PreviewDataUsage is what visitors downloaded from whk share previews this
-// UTC month.
+// PreviewDataUsage is the data that passed through whk share previews this
+// UTC month, both ways (downloads and uploads).
 type PreviewDataUsage struct {
 	Bytes      int64
 	LimitBytes int64

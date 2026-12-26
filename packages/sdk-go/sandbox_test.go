@@ -763,6 +763,27 @@ func TestSandboxRefusalsAreTyped(t *testing.T) {
 	}
 }
 
+func TestSandboxWaitsDoNotOutlastTheirTimeoutInARetry(t *testing.T) {
+	isolateAgentFile(t)
+	f := newFakeAgentServer(t)
+	sandbox, err := webhookscc.NewSandbox(t.Context(), f.options(webhookscc.WithRetry(webhookscc.RetryOptions{MaxAttempts: 2}))...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	endpoint, err := sandbox.Endpoints.Create(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	f.rateLimitNext = true // Retry-After: 7
+	f.mu.Unlock()
+	started := time.Now()
+	_, err = sandbox.Requests.WaitFor(t.Context(), endpoint.Slug, webhookscc.WaitOptions{Timeout: 3 * time.Second, PollInterval: 10 * time.Millisecond})
+	if took := time.Since(started); err != nil || took > 5*time.Second {
+		t.Errorf("WaitFor = %v after %s", err, took)
+	}
+}
+
 func TestConnectedNeedsALiveConnection(t *testing.T) {
 	path := isolateAgentFile(t)
 	f := newFakeAgentServer(t)

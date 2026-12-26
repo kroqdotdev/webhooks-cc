@@ -151,7 +151,14 @@ def test_a_required_key_that_is_missing_fails_the_tests(
     )
 
 
-def test_one_skipped_test_is_counted_as_one(pytester: pytest.Pytester) -> None:
+@pytest.mark.parametrize("key", [None, " \n"], ids=["no key", "only whitespace"])
+def test_one_skipped_test_is_counted_as_one(
+    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch, key: str | None
+) -> None:
+    if key is not None:
+        if not hasattr(webhooks_cc.pytest_plugin, "REQUIRE_API_KEY_ENV"):
+            pytest.skip("needs webhooks-cc 0.14")
+        monkeypatch.setenv("WHK_API_KEY", key)
     pytester.makepyfile("def test_only(webhooks_cc):\n    pass\n")
     result = pytester.runpytest_subprocess()
     result.assert_outcomes(skipped=1)

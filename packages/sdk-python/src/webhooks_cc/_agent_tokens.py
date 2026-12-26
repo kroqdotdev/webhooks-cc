@@ -12,7 +12,7 @@ import httpx
 
 from .agent import AccessToken, AgentAuthError, exchange
 from .credentials import AgentCredentialStore, AgentSlot, SlotName, parse_timestamp
-from .errors import TimeoutError, UnauthorizedError
+from .errors import RateLimitError, TimeoutError, UnauthorizedError
 
 # Exchange again this long before a token expires.
 _REFRESH_MARGIN_S = 60
@@ -122,6 +122,10 @@ class AgentTokens:
                 self._token = None
                 self.revoked = True
                 self._forget_slot()
+            if error.status == 429:
+                raise RateLimitError(
+                    error.retry_after, api_message=f"Could not get an access token: {error}"
+                ) from error
             raise
         self._token = token
         if self._binding is not None:
