@@ -1,12 +1,5 @@
 import { cn } from "@/lib/utils";
-
-const METHOD_COLORS: Record<string, string> = {
-  GET: "bg-method-get/15 text-method-get",
-  POST: "bg-method-post/15 text-method-post",
-  PUT: "bg-method-put/15 text-method-put",
-  PATCH: "bg-method-put/15 text-method-put",
-  DELETE: "bg-method-delete/15 text-method-delete",
-};
+import { getMethodColor } from "@/types/request";
 
 export function ApiMethod({
   method,
@@ -19,7 +12,9 @@ export function ApiMethod({
   title: string;
   children: React.ReactNode;
 }) {
-  const color = METHOD_COLORS[method.toUpperCase()] ?? "bg-muted text-foreground";
+  // RUN, for a call that is not a request, is not a method.
+  const color =
+    method === "RUN" ? "bg-muted text-foreground" : getMethodColor(method.toUpperCase());
 
   return (
     <div className="my-8 rounded-lg border border-border bg-card shadow-surface">

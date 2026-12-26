@@ -1,5 +1,7 @@
+import { CheckList, StepList } from "@/components/content/lists";
 import Link from "next/link";
-import { ArrowRight, Check } from "lucide-react";
+import { TextLink } from "@/components/ui/text-link";
+import { ArrowRight } from "lucide-react";
 import { SiteHeader } from "@/components/nav/site-header";
 import { FAQAccordion } from "@/components/landing/faq-accordion";
 import { PricingCTA } from "@/components/landing/pricing-cta";
@@ -95,25 +97,13 @@ export function FeaturePage({
 
           <section className="mb-12">
             <h2 className="text-2xl md:text-3xl font-bold mb-6">Set it up</h2>
-            <ol className="space-y-4">
-              {feature.steps.map((step, i) => (
-                <li key={step.name} className="flex gap-4">
-                  <span className="w-9 h-9 border rounded-md bg-primary text-primary-foreground flex items-center justify-center font-bold shrink-0 shadow-surface">
-                    {i + 1}
-                  </span>
-                  <div>
-                    <h3 className="font-bold mb-0.5">{step.name}</h3>
-                    <p className="text-muted-foreground text-sm">{step.text}</p>
-                  </div>
-                </li>
-              ))}
-            </ol>
+            <StepList steps={feature.steps} />
             <p className="text-sm text-muted-foreground mt-6">
               Every setting, in full:{" "}
-              <Link href={feature.docs.path} className="text-primary font-bold hover:underline">
+              <TextLink href={feature.docs.path}>
                 {feature.docs.label}
                 <ArrowRight className="inline-block ml-1 h-4 w-4" aria-hidden />
-              </Link>
+              </TextLink>
             </p>
           </section>
 
@@ -121,19 +111,9 @@ export function FeaturePage({
 
           <section className="mb-12">
             <h2 className="text-2xl md:text-3xl font-bold mb-6">What to know</h2>
-            <ul className="grid sm:grid-cols-2 gap-3">
-              {feature.limits.map((item) => (
-                <li key={item} className="flex items-start gap-3">
-                  <Check className="h-5 w-5 text-primary shrink-0 mt-0.5" aria-hidden />
-                  <span className="text-sm">{item}</span>
-                </li>
-              ))}
-            </ul>
+            <CheckList items={feature.limits} />
             <p className="text-sm text-muted-foreground mt-4">
-              Plans, prices and limits:{" "}
-              <Link href="/pricing" className="text-primary font-bold hover:underline">
-                Pricing
-              </Link>
+              Plans, prices and limits: <TextLink href="/pricing">Pricing</TextLink>
             </p>
           </section>
 

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useMemo } from "react";
-import Link from "next/link";
+import { TextLink } from "@/components/ui/text-link";
 import { CopyableCode } from "@/components/docs/copyable-code";
 import { AgentSkillInstall } from "@/components/docs/agent-skill-install";
 import { cn } from "@/lib/utils";
@@ -53,11 +53,7 @@ export function McpInstallGuide({ compact = false }: { compact?: boolean }) {
           aria-label="webhooks.cc API key"
         />
         <p className="text-sm text-muted-foreground mt-2">
-          Get your key from your{" "}
-          <Link href="/account/api-keys" className="text-primary hover:underline font-bold">
-            API keys page
-          </Link>
-          .
+          Get your key from your <TextLink href="/account/api-keys">API keys page</TextLink>.
         </p>
       </section>
 

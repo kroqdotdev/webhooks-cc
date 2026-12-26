@@ -1,11 +1,12 @@
-import Link from "next/link";
-import { ArrowRight, Check } from "lucide-react";
+import { SignUpCard } from "@/components/content/sign-up-card";
+import { CheckList, StepList } from "@/components/content/lists";
+import { TextLink } from "@/components/ui/text-link";
+import { ArrowRight } from "lucide-react";
 import { createPageMetadata } from "@/lib/seo";
 import { mailhooksUrl } from "@/lib/mailhooks-seo";
 import { JsonLd, breadcrumbSchema, faqSchema, howToSchema, type FAQItem } from "@/lib/schemas";
 import { FAQAccordion } from "@/components/landing/faq-accordion";
 import { StartFreeCTA } from "@/components/landing/start-free-cta";
-import { PricingCTA } from "@/components/landing/pricing-cta";
 import { CodeBox } from "@/components/ui/code";
 import { Card } from "@/components/ui/card";
 
@@ -199,29 +200,14 @@ export default function EmailToWebhookPage() {
           </p>
           <StartFreeCTA goCta={null} />
           <p className="text-sm text-muted-foreground mt-4">
-            On every plan. Read the{" "}
-            <Link href="/docs/forwarding" className="text-primary font-bold hover:underline">
-              forwarding docs
-            </Link>{" "}
-            for the full payload and examples in Node and Python.
+            On every plan. Read the <TextLink href="/docs/forwarding">forwarding docs</TextLink> for
+            the full payload and examples in Node and Python.
           </p>
         </div>
 
         <section className="mb-12">
           <h2 className="text-2xl md:text-3xl font-bold mb-6">Set it up</h2>
-          <ol className="space-y-4">
-            {STEPS.map((step, i) => (
-              <li key={step.name} className="flex gap-4">
-                <span className="w-9 h-9 border rounded-md bg-primary text-primary-foreground flex items-center justify-center font-bold shrink-0 shadow-surface">
-                  {i + 1}
-                </span>
-                <div>
-                  <h3 className="font-bold mb-0.5">{step.name}</h3>
-                  <p className="text-muted-foreground text-sm">{step.text}</p>
-                </div>
-              </li>
-            ))}
-          </ol>
+          <StepList steps={STEPS} />
         </section>
 
         <section className="mb-12">
@@ -269,14 +255,8 @@ export default function EmailToWebhookPage() {
               Standard Webhooks libraries
             </a>{" "}
             verify the same headers in Ruby, Java, PHP, Rust, C# and more, and the webhooks.cc{" "}
-            <Link href="/docs/sdk/python" className="text-primary font-bold hover:underline">
-              Python
-            </Link>{" "}
-            and{" "}
-            <Link href="/docs/sdk/go" className="text-primary font-bold hover:underline">
-              Go
-            </Link>{" "}
-            SDKs have the same check.
+            <TextLink href="/docs/sdk/python">Python</TextLink> and{" "}
+            <TextLink href="/docs/sdk/go">Go</TextLink> SDKs have the same check.
           </p>
         </section>
 
@@ -294,8 +274,8 @@ export default function EmailToWebhookPage() {
 
         <section className="mb-12">
           <h2 className="text-2xl md:text-3xl font-bold mb-6">Delivery and limits</h2>
-          <ul className="grid sm:grid-cols-2 gap-3">
-            {[
+          <CheckList
+            items={[
               "Any 2xx accepts a delivery; redirects are not followed",
               "15 seconds for your server to answer",
               "8 retries over about a day, then marked failed",
@@ -304,13 +284,8 @@ export default function EmailToWebhookPage() {
               "Text and HTML up to 256 KB each; attachments as signed links or inline",
               "Every plan, Free included; up to 10 destinations per endpoint",
               "No extra quota: each email counted once when it arrived",
-            ].map((item) => (
-              <li key={item} className="flex items-start gap-3">
-                <Check className="h-5 w-5 text-primary shrink-0 mt-0.5" />
-                <span className="text-sm">{item}</span>
-              </li>
-            ))}
-          </ul>
+            ]}
+          />
           <p className="text-sm text-muted-foreground mt-4">
             Want orders, bookings or reports read out of each email and its CSV, Excel or PDF
             attachments first? That is what layouts do; see{" "}
@@ -321,10 +296,10 @@ export default function EmailToWebhookPage() {
           </p>
           <p className="text-sm text-muted-foreground mt-4">
             Testing the emails your own app sends rather than handling inbound mail? See{" "}
-            <Link href="/email-testing" className="text-primary font-bold hover:underline">
+            <TextLink href="/email-testing">
               email testing
               <ArrowRight className="inline-block ml-1 h-4 w-4" />
-            </Link>
+            </TextLink>
           </p>
         </section>
 
@@ -333,16 +308,9 @@ export default function EmailToWebhookPage() {
           <FAQAccordion items={FAQ_ITEMS} />
         </section>
 
-        <Card interactive className="bg-foreground text-background text-center py-12">
-          <h2 className="text-2xl md:text-3xl font-bold mb-3">Your first forwarded email</h2>
-          <p className="opacity-80 mb-6 max-w-md mx-auto">
-            Sign up free, create an endpoint, add your URL and send it an email.
-          </p>
-          <div className="flex justify-center">
-            <PricingCTA inverted />
-          </div>
-          <p className="text-sm opacity-80 mt-6">No credit card</p>
-        </Card>
+        <SignUpCard heading="Your first forwarded email">
+          Sign up free, create an endpoint, add your URL and send it an email.
+        </SignUpCard>
       </div>
     </main>
   );

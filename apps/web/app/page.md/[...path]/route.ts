@@ -27,13 +27,10 @@ function movedTwin(location: string | null): string | null {
   } catch {
     return null;
   }
-  const ownOrigins = new Set([new URL(internalApiUrl()).origin]);
-  try {
-    ownOrigins.add(new URL(publicEnv().NEXT_PUBLIC_APP_URL).origin);
-  } catch {
-    // An unset or odd app URL only means a redirect there is not followed.
-  }
-  if (!ownOrigins.has(target.origin) || target.search) return null;
+  const ownOrigins = [internalApiUrl(), publicEnv().NEXT_PUBLIC_APP_URL].map(
+    (url) => new URL(url).origin
+  );
+  if (!ownOrigins.includes(target.origin) || target.search) return null;
   return hasRenderedMarkdownTwin(target.pathname) ? `${target.pathname}.md` : null;
 }
 

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { TextLink } from "@/components/ui/text-link";
 import { createPageMetadata } from "@/lib/seo";
 import { ComparisonTable } from "@/components/compare/comparison-table";
 import { ComparisonCTA } from "@/components/compare/comparison-cta";
@@ -133,11 +134,9 @@ export default function CompareCloudflareTunnelPage() {
         Cloudflare Tunnel connects a service to Cloudflare&apos;s network and publishes it on your
         own domain; its Quick Tunnels give a throwaway trycloudflare.com address for testing. If
         what you want is to test webhooks on localhost or to{" "}
-        <Link href="/share" className="text-primary font-bold hover:underline">
-          share localhost
-        </Link>{" "}
-        with a client, webhooks.cc is a Cloudflare Tunnel alternative that needs no domain: it keeps
-        every webhook, forwards it to your machine, and shares a local site with one command.
+        <TextLink href="/share">share localhost</TextLink> with a client, webhooks.cc is a
+        Cloudflare Tunnel alternative that needs no domain: it keeps every webhook, forwards it to
+        your machine, and shares a local site with one command.
       </p>
 
       {/* Feature table */}

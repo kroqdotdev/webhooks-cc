@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { TextLink } from "@/components/ui/text-link";
 import { createPageMetadata } from "@/lib/seo";
 import { ComparisonTable } from "@/components/compare/comparison-table";
 import { ComparisonCTA } from "@/components/compare/comparison-cta";
@@ -133,12 +134,9 @@ export default function ComparePinggyPage() {
         Pinggy opens HTTP, TCP and TLS tunnels to localhost with one ssh command and nothing to
         install, and UDP tunnels with its CLI. webhooks.cc starts from the webhook instead: it
         captures every request at a fixed URL, keeps it, forwards it to your machine and lets a test
-        assert on it, and its CLI can also{" "}
-        <Link href="/share" className="text-primary font-bold hover:underline">
-          share localhost
-        </Link>{" "}
-        at a public link. If you are looking for a Pinggy alternative for webhook work, this is how
-        the two compare.
+        assert on it, and its CLI can also <TextLink href="/share">share localhost</TextLink> at a
+        public link. If you are looking for a Pinggy alternative for webhook work, this is how the
+        two compare.
       </p>
 
       {/* Feature table */}

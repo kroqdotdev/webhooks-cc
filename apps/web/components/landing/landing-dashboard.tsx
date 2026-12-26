@@ -19,7 +19,7 @@ import {
 } from "@/lib/go-dashboard";
 import { parseStoredDemoEndpoint } from "@/lib/go-demo-storage";
 import { useHumanSignal } from "@/lib/use-human-signal";
-import { buildTemplateRequest } from "@/lib/template-send";
+import { buildTemplateRequest, type TemplateRequest } from "@/lib/template-send";
 import type { Request, RequestSummary } from "@/types/request";
 import { trackCTAClick, trackGuestEndpointCreated } from "@/lib/analytics";
 import { signUpHref } from "@/lib/signup-source";
@@ -87,7 +87,7 @@ export function LandingDashboard() {
   const [storageReady, setStorageReady] = useState(false);
   const [upgradeDismissed, setUpgradeDismissed] = useState(false);
 
-  // Dashboard pane state: mirrors the /go inspector
+  // Pane state, as in the signed-in dashboard
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [liveMode, setLiveMode] = useState(true);
   const [sortNewest, setSortNewest] = useState(true);
@@ -804,61 +804,43 @@ function WaitingState({ url, onSent }: { url: string; onSent?: () => void }) {
       if (sentTimeoutRef.current) clearTimeout(sentTimeoutRef.current);
       sentTimeoutRef.current = setTimeout(() => setSent(false), SEND_FEEDBACK_MS);
       setSending(false);
-      // Eagerly poll for the new request: don't wait for realtime
+      // Eagerly poll for the new request rather than wait for the next watchdog tick
       setTimeout(() => onSent?.(), 150);
       setTimeout(() => onSent?.(), 500);
     },
     [onSent]
   );
 
-  const handleSendTest = useCallback(async () => {
+  // The request is built inside the try, so a template that fails still ends the sending state.
+  async function send(build: () => TemplateRequest | Promise<TemplateRequest>) {
     setSending(true);
     let response: Response | null = null;
     try {
+      const { method, headers, body } = await build();
       response = await fetch(url, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          [INTERNAL_TEST_SEND_HEADER]: "1",
-        },
-        body: JSON.stringify({
-          message: "Hello from the browser!",
-          timestamp: new Date().toISOString(),
-        }),
+        method,
+        headers: { ...headers, [INTERNAL_TEST_SEND_HEADER]: "1" },
+        body,
       });
     } catch {
       // CORS may block the response but the request still reaches the receiver
     } finally {
       await finishSend(response);
     }
-  }, [url, finishSend]);
+  }
 
-  const handleSendProvider = useCallback(
-    async (provider: "stripe" | "github" | "shopify") => {
-      setSending(true);
-      let response: Response | null = null;
-      try {
-        const template = await buildTemplateRequest({
-          provider,
-          secret: DEMO_PROVIDER_SECRET,
-          targetUrl: url,
-        });
-        response = await fetch(url, {
-          method: template.method,
-          headers: {
-            ...template.headers,
-            [INTERNAL_TEST_SEND_HEADER]: "1",
-          },
-          body: template.body,
-        });
-      } catch {
-        // CORS may block the response but the request still reaches the receiver
-      } finally {
-        await finishSend(response);
-      }
-    },
-    [url, finishSend]
-  );
+  const handleSendTest = () =>
+    send(() => ({
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        message: "Hello from the browser!",
+        timestamp: new Date().toISOString(),
+      }),
+    }));
+
+  const handleSendProvider = (provider: "stripe" | "github" | "shopify") =>
+    send(() => buildTemplateRequest({ provider, secret: DEMO_PROVIDER_SECRET, targetUrl: url }));
 
   return (
     <div className="h-full overflow-y-auto">

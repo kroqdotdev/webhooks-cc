@@ -1,7 +1,10 @@
+import { SignUpCard } from "@/components/content/sign-up-card";
+import { CheckList, StepList } from "@/components/content/lists";
 import Link from "next/link";
+import { TextLink } from "@/components/ui/text-link";
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
-import { ArrowRight, Check, ShieldCheck } from "lucide-react";
+import { ArrowRight, ShieldCheck } from "lucide-react";
 import { createPageMetadata } from "@/lib/seo";
 import {
   JsonLd,
@@ -15,12 +18,9 @@ import { UpdatedDate } from "@/components/content/updated-date";
 import { CodeSample } from "@/components/content/code-sample";
 import { FAQAccordion } from "@/components/landing/faq-accordion";
 import { StartFreeCTA } from "@/components/landing/start-free-cta";
-import { PricingCTA } from "@/components/landing/pricing-cta";
 import { ProviderIcon } from "@/components/dashboard/provider-icon";
-import { CopyButton } from "@/components/ui/copy-button";
 import { ToolLink } from "@/components/tools/tool-page";
 import { getTool } from "@/lib/tools/catalog";
-import { highlightCode } from "@/lib/highlight";
 import { getWebProviderInfo } from "@/lib/provider-catalog";
 import { providerSecretEnv, providerTestSnippet } from "@/lib/provider-test-snippet";
 import {
@@ -248,21 +248,15 @@ export default async function ProviderWebhookPage({ params }: PageProps) {
           <StartFreeCTA goCta="try the webhook tester without an account" />
           <p className="text-sm text-muted-foreground mt-4">
             Prefer a walkthrough? Read the{" "}
-            <Link
-              href={guide?.href ?? "/docs/guides/test-webhooks-locally"}
-              className="text-primary font-bold hover:underline"
-            >
+            <TextLink href={guide?.href ?? "/docs/guides/test-webhooks-locally"}>
               {guide ? guide.label : "local webhook testing guide"}
-            </Link>
+            </TextLink>
             .
             {comparison && (
               <>
                 {" "}
                 Weighing the alternatives? See{" "}
-                <Link href={comparison.href} className="text-primary font-bold hover:underline">
-                  {comparison.label}
-                </Link>
-                .
+                <TextLink href={comparison.href}>{comparison.label}</TextLink>.
               </>
             )}
           </p>
@@ -323,19 +317,7 @@ export default async function ProviderWebhookPage({ params }: PageProps) {
           <h2 className="text-2xl md:text-3xl font-bold mb-6">
             How to test {webhooksOf(page.label)}
           </h2>
-          <ol className="space-y-4">
-            {howToSteps.map((step, i) => (
-              <li key={step.name} className="flex gap-4">
-                <span className="w-9 h-9 border rounded-md bg-primary text-primary-foreground flex items-center justify-center font-bold shrink-0 shadow-surface">
-                  {i + 1}
-                </span>
-                <div>
-                  <h3 className="font-bold mb-0.5">{step.name}</h3>
-                  <p className="text-muted-foreground text-sm">{step.text}</p>
-                </div>
-              </li>
-            ))}
-          </ol>
+          <StepList steps={howToSteps} />
         </section>
 
         {/* Signature details */}
@@ -392,12 +374,9 @@ export default async function ProviderWebhookPage({ params }: PageProps) {
           {page.signatureChecker && (
             <p className="text-sm text-muted-foreground mt-3">
               Checking one request by hand? Paste its body and headers into the{" "}
-              <Link
-                href={`/tools/webhook-signature-checker?scheme=${page.slug}`}
-                className="text-primary font-bold hover:underline"
-              >
+              <TextLink href={`/tools/webhook-signature-checker?scheme=${page.slug}`}>
                 webhook signature checker
-              </Link>
+              </TextLink>
               , which has the {page.label} scheme built in and runs in your browser.
             </p>
           )}
@@ -420,12 +399,9 @@ export default async function ProviderWebhookPage({ params }: PageProps) {
           )}
           <p className="text-sm text-muted-foreground mt-3">
             New to signature verification? Read the{" "}
-            <Link
-              href="/docs/guides/verify-webhook-signatures"
-              className="text-primary font-bold hover:underline"
-            >
+            <TextLink href="/docs/guides/verify-webhook-signatures">
               webhook signature verification guide
-            </Link>
+            </TextLink>
             .
           </p>
         </section>
@@ -489,26 +465,12 @@ export default async function ProviderWebhookPage({ params }: PageProps) {
               forged signature. Drop the file into a Vitest suite that runs against your app; for
               Jest, delete the first line, since Jest provides the same globals.
             </p>
-            <div className="relative">
-              <CopyButton text={testSnippet} />
-              <CodeBox className="syntax-highlight overflow-x-auto text-sm pr-10" render={<pre />}>
-                {/* Safe: highlightCode returns Prism-encoded tokens for a snippet built from static provider metadata. */}
-                <code
-                  dangerouslySetInnerHTML={{ __html: highlightCode(testSnippet, "typescript") }}
-                />
-              </CodeBox>
-            </div>
+            <CodeSample code={testSnippet} language="typescript" />
             <p className="text-sm text-muted-foreground mt-3">
               Let your coding agent write and run it: the{" "}
-              <Link href="/docs/mcp/skills" className="text-primary font-bold hover:underline">
-                webhooks.cc agent skill
-              </Link>{" "}
-              teaches Claude Code, Cursor, and Codex to test webhook handlers with signed payloads.
-              More patterns in the{" "}
-              <Link href="/docs/sdk/testing" className="text-primary font-bold hover:underline">
-                SDK testing docs
-              </Link>
-              .
+              <TextLink href="/docs/mcp/skills">webhooks.cc agent skill</TextLink> teaches Claude
+              Code, Cursor, and Codex to test webhook handlers with signed payloads. More patterns
+              in the <TextLink href="/docs/sdk/testing">SDK testing docs</TextLink>.
             </p>
           </section>
         )}
@@ -516,8 +478,8 @@ export default async function ProviderWebhookPage({ params }: PageProps) {
         {/* What you get */}
         <section className="mb-12">
           <h2 className="text-2xl md:text-3xl font-bold mb-6">Everything in one place</h2>
-          <ul className="grid sm:grid-cols-2 gap-3">
-            {[
+          <CheckList
+            items={[
               "Live dashboard: see deliveries the moment they arrive",
               "Forward to localhost with whk tunnel",
               "Replay any captured request to any URL",
@@ -525,13 +487,8 @@ export default async function ProviderWebhookPage({ params }: PageProps) {
               "Forward to your servers, Slack or Discord",
               "TypeScript, Python and Go SDKs for CI assertions",
               "MCP server for AI coding agents",
-            ].map((item) => (
-              <li key={item} className="flex items-start gap-3">
-                <Check className="h-5 w-5 text-primary shrink-0 mt-0.5" />
-                <span className="text-sm">{item}</span>
-              </li>
-            ))}
-          </ul>
+            ]}
+          />
         </section>
 
         {/* FAQ */}
@@ -559,31 +516,28 @@ export default async function ProviderWebhookPage({ params }: PageProps) {
             ))}
           </div>
           <p className="mt-4 text-sm">
-            <Link href="/webhooks" className="text-primary font-bold hover:underline">
+            <TextLink href="/webhooks">
               Browse all {WEBHOOK_PROVIDER_SLUGS.length} providers
               <ArrowRight className="inline-block ml-1 h-4 w-4" />
-            </Link>
+            </TextLink>
           </p>
         </section>
 
         {/* CTA */}
-        <Card interactive className="bg-foreground text-background text-center py-12">
-          <h2 className="text-2xl md:text-3xl font-bold mb-3">
-            Your {page.label} webhook URL is seconds away
-          </h2>
-          <p className="opacity-80 mb-6 max-w-md mx-auto">
-            Sign up free, create an endpoint, and point {page.label} at it.
-          </p>
-          <div className="flex justify-center">
-            <PricingCTA inverted />
-          </div>
-          <p className="text-sm opacity-80 mt-6">
-            No credit card &middot; or{" "}
-            <Link href="/" className="font-bold underline hover:no-underline">
-              try the webhook tester without an account
-            </Link>
-          </p>
-        </Card>
+        <SignUpCard
+          heading={`Your ${page.label} webhook URL is seconds away`}
+          note={
+            <>
+              {" "}
+              &middot; or{" "}
+              <Link href="/" className="font-bold underline hover:no-underline">
+                try the webhook tester without an account
+              </Link>
+            </>
+          }
+        >
+          Sign up free, create an endpoint, and point {page.label} at it.
+        </SignUpCard>
       </div>
     </main>
   );

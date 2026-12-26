@@ -28,7 +28,7 @@ import {
   ShieldCheck,
   Mail,
 } from "lucide-react";
-import Link from "next/link";
+import { TextLink } from "@/components/ui/text-link";
 import { WEB_VERIFICATION_PROVIDER_OPTIONS } from "@/lib/provider-catalog";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@/components/ui/tabs";
@@ -470,11 +470,8 @@ const SECTIONS: Section[] = [
     content: (
       <div className="space-y-3">
         <p>
-          Everything the dashboard does is in the{" "}
-          <Link href="/docs/api" className="text-primary hover:underline font-bold">
-            REST API
-          </Link>
-          , which the CLI, the SDKs and the MCP server use too.
+          Everything the dashboard does is in the <TextLink href="/docs/api">REST API</TextLink>,
+          which the CLI, the SDKs and the MCP server use too.
         </p>
         <ul className="space-y-1.5 text-sm">
           <li>Every route, with its parameters, answers and errors, in the API docs</li>
@@ -487,9 +484,7 @@ const SECTIONS: Section[] = [
           </li>
           <li>
             API keys can be created from{" "}
-            <Link href="/account/api-keys" className="text-primary hover:underline font-bold">
-              your API keys page
-            </Link>
+            <TextLink href="/account/api-keys">your API keys page</TextLink>
           </li>
         </ul>
       </div>

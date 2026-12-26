@@ -1,8 +1,8 @@
+import { TextLink } from "@/components/ui/text-link";
 import { GoogleChatWebhookTester } from "@/components/tools/google-chat-webhook-tester";
 import {
   NextStep,
   ReferenceTable,
-  TextLink,
   ToolLink,
   ToolPageFrame,
   ToolSection,

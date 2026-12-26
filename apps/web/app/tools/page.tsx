@@ -1,4 +1,4 @@
-import Link from "next/link";
+import { TextLink } from "@/components/ui/text-link";
 import { ArrowRight } from "lucide-react";
 import { ToolLink } from "@/components/tools/tool-page";
 import { JsonLd, breadcrumbSchema } from "@/lib/schemas";
@@ -111,10 +111,10 @@ export default function ToolsPage() {
               { href: "/docs", label: "Read the docs" },
             ].map((link) => (
               <li key={link.href}>
-                <Link href={link.href} className="font-bold text-primary hover:underline">
+                <TextLink href={link.href}>
                   {link.label}
                   <ArrowRight aria-hidden className="ml-1 inline-block h-4 w-4" />
-                </Link>
+                </TextLink>
               </li>
             ))}
           </ul>

@@ -1,4 +1,4 @@
-import Link from "next/link";
+import { TextLink } from "@/components/ui/text-link";
 import { Check, X } from "lucide-react";
 import { FeaturePage } from "@/components/mailhooks/feature-page";
 import { mailhooksFeature } from "@/lib/mailhooks-features";
@@ -8,12 +8,7 @@ import { Card } from "@/components/ui/card";
 
 const feature = mailhooksFeature("/ai-setup");
 
-export const metadata = mailhooksMetadata({
-  title: feature.title,
-  description: feature.description,
-  path: feature.path,
-  keywords: feature.keywords,
-});
+export const metadata = mailhooksMetadata(feature);
 
 const SENT = [
   "The 1 to 5 emails you picked, from the endpoint's own",
@@ -62,13 +57,7 @@ export default function AiSetupPage() {
         </div>
         <p className="text-sm text-muted-foreground mt-4">
           Anthropic is on our{" "}
-          <Link
-            href={`${webhooksOrigin()}/subprocessors`}
-            className="text-primary font-bold hover:underline"
-          >
-            list of subprocessors
-          </Link>
-          .
+          <TextLink href={`${webhooksOrigin()}/subprocessors`}>list of subprocessors</TextLink>.
         </p>
       </section>
 
@@ -83,10 +72,7 @@ export default function AiSetupPage() {
         <p className="text-muted-foreground">
           The result is the same kind of layout you would write by hand, so you can read it, change
           it and try it on an email in the preview. Start from a{" "}
-          <Link href="/parse" className="text-primary font-bold hover:underline">
-            ready-made layout
-          </Link>{" "}
-          instead when your sender has one.
+          <TextLink href="/parse">ready-made layout</TextLink> instead when your sender has one.
         </p>
       </section>
     </FeaturePage>

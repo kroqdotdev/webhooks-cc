@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { TextLink } from "@/components/ui/text-link";
 import { createPageMetadata } from "@/lib/seo";
 import { ComparisonTable } from "@/components/compare/comparison-table";
 import { ComparisonCTA } from "@/components/compare/comparison-cta";
@@ -145,13 +146,10 @@ export default function CompareNgrokPage() {
         If you use ngrok mainly for webhook development, webhooks.cc is a purpose-built alternative
         that captures, inspects, replays, and forwards webhooks to localhost, with SDKs for
         TypeScript, Python and Go, a CLI tunnel, and an MCP server included. Its CLI also lets you{" "}
-        <Link href="/share" className="text-primary font-bold hover:underline">
-          share localhost
-        </Link>{" "}
-        at a public link (<code>whk share</code>) and lets webhook senders get your local app&apos;s
-        answer (<code>whk tunnel --live</code>). ngrok is a general-purpose tunnel for exposing any
-        local service to the internet, with TCP, your own domains and traffic policies. Different
-        tools, different focus.
+        <TextLink href="/share">share localhost</TextLink> at a public link (<code>whk share</code>)
+        and lets webhook senders get your local app&apos;s answer (<code>whk tunnel --live</code>).
+        ngrok is a general-purpose tunnel for exposing any local service to the internet, with TCP,
+        your own domains and traffic policies. Different tools, different focus.
       </p>
 
       {/* Feature table */}

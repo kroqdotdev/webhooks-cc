@@ -4,8 +4,12 @@ import { useState, useEffect } from "react";
 import { usePathname } from "next/navigation";
 import Link from "next/link";
 import { X } from "lucide-react";
-import { ANNOUNCEMENTS, BANNER_HEIGHT, NO_BANNER_PATH_SOURCE } from "@/lib/announcements";
-import { isMaintenanceBannerEnabled } from "@/components/maintenance-banner";
+import {
+  ANNOUNCEMENTS,
+  BANNER_HEIGHT,
+  NO_BANNER_PATH_SOURCE,
+  getMaintenanceBannerHeight,
+} from "@/lib/announcements";
 import { siteForHost } from "@/lib/site";
 
 function setAnnOffset(h: string) {
@@ -64,8 +68,6 @@ export function AnnouncementBanner() {
     setAnnOffset("0px");
   }
 
-  const maintenanceActive = isMaintenanceBannerEnabled();
-
   return (
     <>
       <div
@@ -73,7 +75,7 @@ export function AnnouncementBanner() {
         role="region"
         aria-label="Announcement"
         className="fixed left-0 right-0 z-[55]"
-        style={{ top: maintenanceActive ? BANNER_HEIGHT : 0 }}
+        style={{ top: getMaintenanceBannerHeight() }}
       >
         <div
           className="flex items-center justify-center bg-primary border-b text-primary-foreground px-4 text-center text-sm font-medium"

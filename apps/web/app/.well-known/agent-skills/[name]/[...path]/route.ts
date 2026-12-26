@@ -30,12 +30,7 @@ export async function GET(
 ) {
   const { name, path } = await params;
   const bytes = await readSkillFile(name, path);
-  if (!bytes) {
-    return new Response("Not Found", {
-      status: 404,
-      headers: { "Content-Type": "text/plain; charset=utf-8" },
-    });
-  }
+  if (!bytes) return new Response("Not Found", { status: 404 });
   return new Response(new Uint8Array(bytes), {
     headers: { ...AGENT_SKILLS_HEADERS, "Content-Type": "text/markdown; charset=utf-8" },
   });

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { TextLink } from "@/components/ui/text-link";
 import { createPageMetadata } from "@/lib/seo";
 import { StartFreeCTA } from "@/components/landing/start-free-cta";
 import { JsonLd, breadcrumbSchema } from "@/lib/schemas";
@@ -50,13 +51,7 @@ export default function WebhooksHubPage() {
           <StartFreeCTA goCta="try the webhook tester without an account" />
           <p className="text-sm text-muted-foreground mt-4">
             Want the details first? Read the{" "}
-            <Link
-              href="/docs/endpoints/provider-templates"
-              className="text-primary font-bold hover:underline"
-            >
-              provider templates docs
-            </Link>
-            .
+            <TextLink href="/docs/endpoints/provider-templates">provider templates docs</TextLink>.
           </p>
         </div>
 
@@ -110,22 +105,13 @@ export default function WebhooksHubPage() {
           <p className="text-muted-foreground">
             Every webhooks.cc endpoint accepts any HTTP webhook; the provider pages just add signed
             sample payloads and signature verification.{" "}
-            <Link href="/" className="text-primary font-bold hover:underline">
-              Create a free endpoint
-            </Link>{" "}
-            and point your service at it, or use the{" "}
-            <Link
-              href="/docs/guides/verify-webhook-signatures"
-              className="text-primary font-bold hover:underline"
-            >
+            <TextLink href="/">Create a free endpoint</TextLink> and point your service at it, or
+            use the{" "}
+            <TextLink href="/docs/guides/verify-webhook-signatures">
               generic HMAC verification
-            </Link>{" "}
+            </TextLink>{" "}
             for custom senders. To post a test message to a Discord or Slack webhook URL, or check
-            one signature by hand, see the{" "}
-            <Link href="/tools" className="text-primary font-bold hover:underline">
-              free webhook tools
-            </Link>
-            .
+            one signature by hand, see the <TextLink href="/tools">free webhook tools</TextLink>.
           </p>
         </Card>
       </div>

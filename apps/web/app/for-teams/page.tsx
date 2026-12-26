@@ -1,8 +1,9 @@
+import { CheckList, StepList } from "@/components/content/lists";
 import Link from "next/link";
+import { TextLink } from "@/components/ui/text-link";
 import {
   ArrowRight,
   Bug,
-  Check,
   FlaskConical,
   Lock,
   Radio,
@@ -200,10 +201,7 @@ export default function ForTeamsPage() {
           <TeamsCTA />
           <p className="text-sm text-muted-foreground mt-4">
             Any account can create a team. Read the{" "}
-            <Link href="/docs/teams" className="text-primary font-bold hover:underline">
-              Teams docs
-            </Link>{" "}
-            for every detail.
+            <TextLink href="/docs/teams">Teams docs</TextLink> for every detail.
           </p>
         </div>
 
@@ -226,31 +224,12 @@ export default function ForTeamsPage() {
 
         <section className="mb-12">
           <h2 className="text-2xl md:text-3xl font-bold mb-6">Feature checklist</h2>
-          <ul className="grid sm:grid-cols-2 gap-3">
-            {CHECKLIST.map((item) => (
-              <li key={item} className="flex items-start gap-3">
-                <Check className="h-5 w-5 text-primary shrink-0 mt-0.5" />
-                <span className="text-sm">{item}</span>
-              </li>
-            ))}
-          </ul>
+          <CheckList items={CHECKLIST} />
         </section>
 
         <section className="mb-12">
           <h2 className="text-2xl md:text-3xl font-bold mb-4">Set up a team in four steps</h2>
-          <ol className="space-y-4">
-            {STEPS.map((step, i) => (
-              <li key={step.name} className="flex gap-4">
-                <span className="w-9 h-9 border rounded-md bg-primary text-primary-foreground flex items-center justify-center font-bold shrink-0 shadow-surface">
-                  {i + 1}
-                </span>
-                <div>
-                  <h3 className="font-bold mb-0.5">{step.name}</h3>
-                  <p className="text-muted-foreground text-sm">{step.text}</p>
-                </div>
-              </li>
-            ))}
-          </ol>
+          <StepList steps={STEPS} />
         </section>
 
         <section className="mb-12">
@@ -312,12 +291,9 @@ export default function ForTeamsPage() {
             file drops, and 90-day retention for team-billed requests. Moving up from Teams applies
             at once, charged for the rest of the period. Members&apos; personal endpoints follow
             their own plan.{" "}
-            <Link
-              href="/docs/plans-limits#teams-and-shared-endpoints"
-              className="text-primary font-bold hover:underline"
-            >
+            <TextLink href="/docs/plans-limits#teams-and-shared-endpoints">
               Plans and limits
-            </Link>
+            </TextLink>
           </p>
           <h3 className="text-lg font-bold mb-3">Team plans compared</h3>
           <Card className="overflow-x-auto">
@@ -358,10 +334,7 @@ export default function ForTeamsPage() {
           </Card>
           <p className="text-sm text-muted-foreground mt-3">
             Other tools&apos; prices as listed on their sites when we compared; check them before
-            you buy.{" "}
-            <Link href="/compare" className="text-primary font-bold hover:underline">
-              All comparisons
-            </Link>
+            you buy. <TextLink href="/compare">All comparisons</TextLink>
           </p>
         </section>
 

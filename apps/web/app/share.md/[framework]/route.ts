@@ -23,12 +23,7 @@ export async function GET(
 ) {
   const { framework } = await params;
   const page = getShareFrameworkPage(framework);
-  if (!page) {
-    return new Response("Not Found", {
-      status: 404,
-      headers: { "Content-Type": "text/plain; charset=utf-8" },
-    });
-  }
+  if (!page) return new Response("Not Found", { status: 404 });
   return new Response(buildShareMarkdown(page, publicEnv().NEXT_PUBLIC_APP_URL), {
     headers: MARKDOWN_RESPONSE_HEADERS,
   });

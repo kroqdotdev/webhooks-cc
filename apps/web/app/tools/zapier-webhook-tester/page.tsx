@@ -1,8 +1,8 @@
+import { TextLink } from "@/components/ui/text-link";
 import { ZapierWebhookTester } from "@/components/tools/zapier-webhook-tester";
 import {
   NextStep,
   ReferenceTable,
-  TextLink,
   ToolLink,
   ToolPageFrame,
   ToolSection,

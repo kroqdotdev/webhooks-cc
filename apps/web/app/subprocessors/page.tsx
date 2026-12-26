@@ -1,3 +1,4 @@
+import { PolicySection } from "@/components/content/policy-section";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { SiteHeader } from "@/components/nav/site-header";
@@ -126,64 +127,52 @@ export default function SubprocessorsPage() {
           </section>
         ))}
 
-        <section className="border-t pt-8 mt-8">
-          <h2 className="text-xl font-bold mb-3">Payments</h2>
-          <div className="space-y-3 text-sm text-muted-foreground">
-            <p>
-              Paid plans are sold by Polar Software, Inc. (United States) as merchant of record: you
-              buy the subscription from Polar, which handles checkout, payment through Stripe,
-              invoices, and sales tax as a separate controller under its{" "}
-              <a
-                href="https://polar.sh/legal/privacy-policy"
-                className={linkClass}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                own privacy policy
-              </a>
-              . To set up a checkout we send Polar your email address, name, and account ID, or for
-              a team subscription the team&apos;s name and ID and the owner&apos;s email address.
-              Polar stores this data in the United States, and the transfer is covered by the
-              European Commission&apos;s Standard Contractual Clauses.
-            </p>
-          </div>
-        </section>
+        <PolicySection title="Payments">
+          <p>
+            Paid plans are sold by Polar Software, Inc. (United States) as merchant of record: you
+            buy the subscription from Polar, which handles checkout, payment through Stripe,
+            invoices, and sales tax as a separate controller under its{" "}
+            <a
+              href="https://polar.sh/legal/privacy-policy"
+              className={linkClass}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              own privacy policy
+            </a>
+            . To set up a checkout we send Polar your email address, name, and account ID, or for a
+            team subscription the team&apos;s name and ID and the owner&apos;s email address. Polar
+            stores this data in the United States, and the transfer is covered by the European
+            Commission&apos;s Standard Contractual Clauses.
+          </p>
+        </PolicySection>
 
-        <section className="border-t pt-8 mt-8">
-          <h2 className="text-xl font-bold mb-3">Sign-In Providers</h2>
-          <div className="space-y-3 text-sm text-muted-foreground">
-            <p>
-              If you choose to sign in with GitHub or Google, that company handles the sign-in as a
-              separate controller under its own privacy policy and shares your email address, name,
-              and profile picture with us. They are not our subprocessors and receive nothing else
-              from webhooks.cc.
-            </p>
-          </div>
-        </section>
+        <PolicySection title="Sign-In Providers">
+          <p>
+            If you choose to sign in with GitHub or Google, that company handles the sign-in as a
+            separate controller under its own privacy policy and shares your email address, name,
+            and profile picture with us. They are not our subprocessors and receive nothing else
+            from webhooks.cc.
+          </p>
+        </PolicySection>
 
-        <section className="border-t pt-8 mt-8">
-          <h2 className="text-xl font-bold mb-3">Software We Run Ourselves</h2>
-          <div className="space-y-3 text-sm text-muted-foreground">
-            <p>
-              Supabase (database and sign-in), Redis (rate limiting), and Caddy (web server) are
-              open-source software running on our own server at Hetzner. The companies behind them
-              receive no data from webhooks.cc.
-            </p>
-          </div>
-        </section>
+        <PolicySection title="Software We Run Ourselves">
+          <p>
+            Supabase (database and sign-in), Redis (rate limiting), and Caddy (web server) are
+            open-source software running on our own server at Hetzner. The companies behind them
+            receive no data from webhooks.cc.
+          </p>
+        </PolicySection>
 
-        <section className="border-t pt-8 mt-8">
-          <h2 className="text-xl font-bold mb-3">Changes</h2>
-          <div className="space-y-3 text-sm text-muted-foreground">
-            <p>
-              We update this list when we add or replace a subprocessor. Questions? Email{" "}
-              <a href="mailto:support@webhooks.cc" className={linkClass}>
-                support@webhooks.cc
-              </a>
-              .
-            </p>
-          </div>
-        </section>
+        <PolicySection title="Changes">
+          <p>
+            We update this list when we add or replace a subprocessor. Questions? Email{" "}
+            <a href="mailto:support@webhooks.cc" className={linkClass}>
+              support@webhooks.cc
+            </a>
+            .
+          </p>
+        </PolicySection>
       </main>
     </div>
   );

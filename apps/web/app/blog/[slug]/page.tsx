@@ -4,7 +4,7 @@ import type { Metadata } from "next";
 import { compileContentMDX } from "@/lib/content-mdx";
 import { pickRelatedPosts } from "@/lib/blog-related";
 import { createDynamicBlogPostMetadata } from "@/lib/seo";
-import { BlogPostShell, type BlogPostData } from "@/components/blog/blog-post-shell";
+import { BlogPostShell } from "@/components/blog/blog-post-shell";
 import { extractHowToSteps } from "@/lib/mdx-schema-extract";
 import { isBlogSlug } from "@/lib/blog-slug";
 import { getPublishedBlogPostBySlug, listPublishedBlogPosts } from "@/lib/supabase/blog-posts";
@@ -36,7 +36,7 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
   const { slug } = await params;
   const post = await getPost(slug);
   if (!post) return {};
-  return createDynamicBlogPostMetadata(post as BlogPostData);
+  return createDynamicBlogPostMetadata(post);
 }
 
 export default async function BlogPostPage({ params }: PageProps) {
@@ -59,7 +59,7 @@ export default async function BlogPostPage({ params }: PageProps) {
 
   return (
     <BlogPostShell
-      post={post as BlogPostData}
+      post={post}
       headings={headings}
       relatedPosts={relatedPosts}
       howToSteps={howToSteps}

@@ -5,22 +5,17 @@ export interface Announcement {
   text: string;
   /** Call-to-action link. */
   cta: { label: string; href: string };
-  /** Also show as a banner inside the dashboard. */
-  dashboard: boolean;
 }
 
 /**
  * Active announcements. Remove entries when the promotion is over.
- * The first entry is used for the public-facing top banner;
- * entries with `dashboard: true` are shown in the dashboard.
+ * The first entry is used for the public-facing top banner.
  */
 export const ANNOUNCEMENTS: Announcement[] = [
   {
     id: "teams-launch",
     text: "Teams: share endpoints with your team.",
     cta: { label: "Try Teams", href: "/for-teams" },
-    // Signed-in accounts already reach Teams from the account menu and Team sharing.
-    dashboard: false,
   },
 ];
 
@@ -57,16 +52,20 @@ export const NO_BANNER_PATH_SOURCE = `^\\/(${NO_BANNER_SECTIONS.join("|")})(\\/|
  */
 export const BANNER_HEIGHT = "42px";
 
+export function isMaintenanceBannerEnabled(): boolean {
+  return (
+    process.env.NEXT_PUBLIC_MAINTENANCE_BANNER_ENABLED === "true" &&
+    !!process.env.NEXT_PUBLIC_MAINTENANCE_BANNER_TEXT
+  );
+}
+
 /**
  * Height of the fixed maintenance banner, or none. The announcement banner's
  * height travels as the `--ann-h` CSS variable instead, set client-side by
  * the AnnouncementBanner component so it responds to dismissal at once.
  */
 export function getMaintenanceBannerHeight(): string {
-  const maintenance =
-    process.env.NEXT_PUBLIC_MAINTENANCE_BANNER_ENABLED === "true" &&
-    !!process.env.NEXT_PUBLIC_MAINTENANCE_BANNER_TEXT;
-  return maintenance ? BANNER_HEIGHT : "0px";
+  return isMaintenanceBannerEnabled() ? BANNER_HEIGHT : "0px";
 }
 
 /** The site header's height, for anything sticky that has to clear it. */
