@@ -30,7 +30,7 @@ interface SearchRpcRow {
   body_raw: string | null;
 }
 
-export interface SearchRequestRecord extends RequestHead {
+export interface SearchRequestRecord extends Omit<RequestHead, "liveOutcome"> {
   slug: string;
   method: string;
   path: string;
@@ -285,7 +285,12 @@ export async function searchRequestPage(
   const rows = data?.requests ?? [];
   const heads = await readRequestHeads(rows.map((row) => row.id));
   return {
-    requests: rows.map((row) => ({ ...normalizeSearchRow(row), ...heads.get(row.id) })),
+    requests: rows.map((row) => ({
+      ...normalizeSearchRow(row),
+      ...heads.get(row.id),
+      // For the live list alone, which then reads the answer itself.
+      liveOutcome: undefined,
+    })),
     complete: data?.complete === true,
     searchedUntil: toMs(data?.searched_until),
     cursor: encodeCursor(data?.cursor),
