@@ -90,6 +90,17 @@ jobs:
         with:
           languages: rust
           build-mode: none
+          # Leaves out what CodeQL measures about itself (code size, consistency
+          # of its own data), over a minute on the larger crates. Every security
+          # query still runs, and so do the checks that a file could be read.
+          config: |
+            query-filters:
+              - exclude:
+                  tags contain: summary
+              - exclude:
+                  id: /^rust\/diagnostics\/.*-consistency-counts$/
+              - exclude:
+                  id: rust/diagnostic/database-quality
 
       - name: Perform CodeQL Analysis
         uses: github/codeql-action/analyze@v4
