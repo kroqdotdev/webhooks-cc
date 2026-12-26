@@ -6,6 +6,7 @@ import { Card } from "@/components/ui/card";
 import type { HealthLevel } from "@/lib/ops/health";
 import { apiFetch } from "@/lib/support/client";
 import { cn } from "@/lib/utils";
+import { LEVEL_TEXT } from "./admin-parts";
 import { useOps } from "./ops-shell";
 
 interface Attention {
@@ -17,12 +18,6 @@ interface Attention {
     flagged: { label: string; level: HealthLevel }[];
   } | null;
 }
-
-const LEVEL_TEXT: Record<HealthLevel, string> = {
-  ok: "text-muted-foreground",
-  warn: "text-amber-700 dark:text-amber-400",
-  bad: "text-destructive-ink",
-};
 
 /**
  * The overview's "Needs attention" strip: open billing exceptions, open

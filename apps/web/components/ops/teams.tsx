@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -8,7 +8,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import type { TeamDetail, TeamSummary } from "@/lib/ops/teams";
 import { apiFetch, shortDateTime, shortDay } from "@/lib/support/client";
 import { cn } from "@/lib/utils";
-import { CopyValue, count, planLabel } from "./admin-parts";
+import { CopyValue, count, Fact, planLabel, useOpsLoad } from "./admin-parts";
 import { CompGrantsPanel, longDay } from "./comp-grants";
 import { useOps } from "./ops-shell";
 
@@ -123,15 +123,6 @@ function Facts({ children }: { children: ReactNode }) {
   );
 }
 
-function Fact({ term, children }: { term: string; children: ReactNode }) {
-  return (
-    <>
-      <dt className="text-muted-foreground">{term}</dt>
-      <dd className="min-w-0">{children}</dd>
-    </>
-  );
-}
-
 function subscriptionText(team: TeamDetail): string {
   if (team.staffOwned && !team.billing.subscriptionId) {
     return "Complimentary while staff own it";
@@ -143,22 +134,7 @@ function subscriptionText(team: TeamDetail): string {
 }
 
 export function TeamInspector({ id }: { id: string }) {
-  const { token } = useOps();
-  const [team, setTeam] = useState<TeamDetail | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
-    try {
-      setTeam(await apiFetch<TeamDetail>(token, `/api/ops/teams/${id}`));
-      setError(null);
-    } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : "The team could not be loaded.");
-    }
-  }, [token, id]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
+  const { data: team, error, load } = useOpsLoad<TeamDetail>(`/api/ops/teams/${id}`);
 
   if (!team) {
     return (

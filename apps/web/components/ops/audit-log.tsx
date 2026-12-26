@@ -18,6 +18,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import type { AuditPage, AuditRowView } from "@/lib/ops/audit-log";
 import { apiFetch, shortDateTime } from "@/lib/support/client";
 import { cn } from "@/lib/utils";
+import { LoadError } from "./admin-parts";
 import { useOps } from "./ops-shell";
 
 type FirstPage = AuditPage & {
@@ -248,14 +249,7 @@ export function OpsAuditLog() {
         </div>
       </form>
       <div role="alert">
-        {error && (
-          <div className="flex flex-wrap items-center gap-3">
-            <p className="text-sm text-destructive-ink">{error}</p>
-            <Button size="sm" variant="outline" onClick={() => void loadFirst()}>
-              Try again
-            </Button>
-          </div>
-        )}
+        {error && <LoadError onRetry={() => void loadFirst()}>{error}</LoadError>}
       </div>
       {rows !== null && accountsCapped && (
         // ACCOUNT_LIMIT in lib/ops/audit-log.ts, which is server-only.

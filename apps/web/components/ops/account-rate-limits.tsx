@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { useAuth } from "@/components/providers/supabase-auth-provider";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -30,6 +30,7 @@ import {
 } from "@/lib/rate-limit-families";
 import type { RateLimitFamily } from "@/lib/supabase/database";
 import { apiFetch, shortDateTime } from "@/lib/support/client";
+import { LoadError, useOpsLoad } from "./admin-parts";
 import { describeEnd, EndPicker, resolveEnd, type EndChoice } from "./end-picker";
 import { useOps } from "./ops-shell";
 
@@ -64,33 +65,16 @@ export function AccountRateLimitsPanel({ userId }: { userId: string }) {
   const { token } = useOps();
   const { session } = useAuth();
   const me = session?.user.id ?? null;
-  const [overrides, setOverrides] = useState<OpsRateLimitOverride[] | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const {
+    data,
+    error: loadError,
+    load,
+  } = useOpsLoad<{ overrides: OpsRateLimitOverride[] }>(`/api/ops/accounts/${userId}/rate-limits`);
+  const overrides = data?.overrides ?? null;
   const [notice, setNotice] = useState<string | null>(null);
   const [editing, setEditing] = useState<Editing | null>(null);
   const [dialogError, setDialogError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-
-  const loads = useRef(0);
-  const load = useCallback(async () => {
-    const mine = ++loads.current;
-    try {
-      const data = await apiFetch<{ overrides: OpsRateLimitOverride[] }>(
-        token,
-        `/api/ops/accounts/${userId}/rate-limits`
-      );
-      if (mine !== loads.current) return;
-      setOverrides(data.overrides);
-      setLoadError(null);
-    } catch (error) {
-      if (mine !== loads.current) return;
-      setLoadError(error instanceof Error ? error.message : "The rate limits could not be loaded.");
-    }
-  }, [token, userId]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
 
   const live = (overrides ?? []).filter((entry) => !entry.ended);
   const firstFree =
@@ -166,12 +150,9 @@ export function AccountRateLimitsPanel({ userId }: { userId: string }) {
         </p>
       </div>
       {loadError && (
-        <div role="alert" className="flex flex-wrap items-center gap-2">
-          <p className="text-destructive-ink">{loadError}</p>
-          <Button size="sm" variant="outline" onClick={() => void load()}>
-            Try again
-          </Button>
-        </div>
+        <LoadError role="alert" className="gap-2" onRetry={() => void load()}>
+          {loadError}
+        </LoadError>
       )}
       {!overrides ? (
         loadError ? null : (
@@ -238,124 +219,7 @@ export function AccountRateLimitsPanel({ userId }: { userId: string }) {
         }}
       >
         <DialogContent className="max-w-[calc(100vw-2rem)] sm:max-w-lg">
-          {editing?.kind === "set" && (
-            <form
-              className="grid gap-4"
-              onSubmit={(event) => {
-                event.preventDefault();
-                if (ready) void save();
-              }}
-            >
-              <DialogHeader>
-                <DialogTitle>Change this account&rsquo;s limits</DialogTitle>
-                <DialogDescription>
-                  Every limit in the family is multiplied, and never drops below one request. The
-                  window already counting keeps counting.
-                </DialogDescription>
-              </DialogHeader>
-              <div className="space-y-2">
-                <Label htmlFor="limit-family">Limits</Label>
-                <Select
-                  value={editing.family}
-                  onValueChange={(value) => {
-                    // Start from the new family's own override, if it has one.
-                    const family = value as RateLimitFamily;
-                    const current = live.find((entry) => entry.family === family);
-                    setEditing({
-                      ...editing,
-                      family,
-                      multiplier: String(current?.multiplier ?? 2),
-                    });
-                  }}
-                >
-                  <SelectTrigger id="limit-family" field className="w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {RATE_LIMIT_FAMILIES.map((entry) => (
-                      <SelectItem key={entry.family} value={entry.family}>
-                        {entry.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <p className="text-xs text-muted-foreground">{covers}</p>
-                {replacing && (
-                  <p className="text-xs">
-                    Replaces {formatMultiplier(replacing.multiplier)}
-                    {replacing.expiresAt ? ` until ${shortDateTime(replacing.expiresAt)}` : ""}.
-                  </p>
-                )}
-              </div>
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div className="space-y-2">
-                  <Label htmlFor="limit-multiplier">Multiply by</Label>
-                  <Select
-                    value={editing.multiplier}
-                    onValueChange={(multiplier) =>
-                      setEditing({ ...editing, multiplier: multiplier as string })
-                    }
-                  >
-                    <SelectTrigger id="limit-multiplier" field className="w-full">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {multiplierChoices(Number(editing.multiplier)).map((preset) => (
-                        <SelectItem key={preset.multiplier} value={String(preset.multiplier)}>
-                          {preset.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="limit-end">Ends</Label>
-                  <EndPicker
-                    id="limit-end"
-                    value={editing.end}
-                    onChange={(end) => setEditing({ ...editing, end })}
-                  />
-                </div>
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="limit-reason">Why, in a few words</Label>
-                <Input
-                  id="limit-reason"
-                  field
-                  value={editing.reason}
-                  maxLength={300}
-                  onChange={(event) => setEditing({ ...editing, reason: event.target.value })}
-                  placeholder="Load test agreed on ticket 4821"
-                />
-              </div>
-              <p className="text-xs text-muted-foreground">
-                {(() => {
-                  const end = resolveEnd(editing.end);
-                  return end === undefined ? "Pick when it ends." : describeEnd(end);
-                })()}{" "}
-                The owner is not emailed. The reason is kept with the change and in the audit log.
-              </p>
-              {dialogError && (
-                <p role="alert" className="text-destructive-ink">
-                  {dialogError}
-                </p>
-              )}
-              <DialogFooter>
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={busy}
-                  onClick={() => setEditing(null)}
-                >
-                  Cancel
-                </Button>
-                <Button type="submit" disabled={busy || !ready}>
-                  {busy ? "Saving..." : "Save limits"}
-                </Button>
-              </DialogFooter>
-            </form>
-          )}
-          {editing?.kind === "clear" && (
+          {editing && (
             <form
               className="grid gap-4"
               onSubmit={(event) => {
@@ -365,24 +229,108 @@ export function AccountRateLimitsPanel({ userId }: { userId: string }) {
             >
               <DialogHeader>
                 <DialogTitle>
-                  Back to the usual {familyLabel(editing.family).toLowerCase()} limits?
+                  {editing.kind === "set"
+                    ? "Change this account’s limits"
+                    : `Back to the usual ${familyLabel(editing.family).toLowerCase()} limits?`}
                 </DialogTitle>
                 <DialogDescription>
-                  The override is removed and the usual limits apply within 30 seconds. The owner is
-                  not emailed.
+                  {editing.kind === "set"
+                    ? "Every limit in the family is multiplied, and never drops below one request. The window already counting keeps counting."
+                    : "The override is removed and the usual limits apply within 30 seconds. The owner is not emailed."}
                 </DialogDescription>
               </DialogHeader>
+              {editing.kind === "set" && (
+                <>
+                  <div className="space-y-2">
+                    <Label htmlFor="limit-family">Limits</Label>
+                    <Select
+                      value={editing.family}
+                      onValueChange={(value) => {
+                        // Start from the new family's own override, if it has one.
+                        const family = value as RateLimitFamily;
+                        const current = live.find((entry) => entry.family === family);
+                        setEditing({
+                          ...editing,
+                          family,
+                          multiplier: String(current?.multiplier ?? 2),
+                        });
+                      }}
+                    >
+                      <SelectTrigger id="limit-family" field className="w-full">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {RATE_LIMIT_FAMILIES.map((entry) => (
+                          <SelectItem key={entry.family} value={entry.family}>
+                            {entry.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <p className="text-xs text-muted-foreground">{covers}</p>
+                    {replacing && (
+                      <p className="text-xs">
+                        Replaces {formatMultiplier(replacing.multiplier)}
+                        {replacing.expiresAt ? ` until ${shortDateTime(replacing.expiresAt)}` : ""}.
+                      </p>
+                    )}
+                  </div>
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <div className="space-y-2">
+                      <Label htmlFor="limit-multiplier">Multiply by</Label>
+                      <Select
+                        value={editing.multiplier}
+                        onValueChange={(multiplier) =>
+                          setEditing({ ...editing, multiplier: multiplier as string })
+                        }
+                      >
+                        <SelectTrigger id="limit-multiplier" field className="w-full">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {multiplierChoices(Number(editing.multiplier)).map((preset) => (
+                            <SelectItem key={preset.multiplier} value={String(preset.multiplier)}>
+                              {preset.label}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="limit-end">Ends</Label>
+                      <EndPicker
+                        id="limit-end"
+                        value={editing.end}
+                        onChange={(end) => setEditing({ ...editing, end })}
+                      />
+                    </div>
+                  </div>
+                </>
+              )}
               <div className="space-y-2">
-                <Label htmlFor="limit-clear-reason">Why, in a few words</Label>
+                <Label htmlFor="limit-reason">Why, in a few words</Label>
                 <Input
-                  id="limit-clear-reason"
+                  id="limit-reason"
                   field
                   value={editing.reason}
                   maxLength={300}
                   onChange={(event) => setEditing({ ...editing, reason: event.target.value })}
-                  placeholder="Load test finished"
+                  placeholder={
+                    editing.kind === "set"
+                      ? "Load test agreed on ticket 4821"
+                      : "Load test finished"
+                  }
                 />
               </div>
+              {editing.kind === "set" && (
+                <p className="text-xs text-muted-foreground">
+                  {(() => {
+                    const end = resolveEnd(editing.end);
+                    return end === undefined ? "Pick when it ends." : describeEnd(end);
+                  })()}{" "}
+                  The owner is not emailed. The reason is kept with the change and in the audit log.
+                </p>
+              )}
               {dialogError && (
                 <p role="alert" className="text-destructive-ink">
                   {dialogError}
@@ -398,7 +346,7 @@ export function AccountRateLimitsPanel({ userId }: { userId: string }) {
                   Cancel
                 </Button>
                 <Button type="submit" disabled={busy || !ready}>
-                  {busy ? "Saving..." : "Back to usual"}
+                  {busy ? "Saving..." : editing.kind === "set" ? "Save limits" : "Back to usual"}
                 </Button>
               </DialogFooter>
             </form>

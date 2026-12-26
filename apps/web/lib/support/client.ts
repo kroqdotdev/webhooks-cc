@@ -30,16 +30,19 @@ export async function apiFetch<T>(
   }
   const response = await fetch(path, { ...init, headers, body, cache: "no-store" });
   if (response.status === 204) return undefined as T;
-  let data: unknown = null;
-  try {
-    data = await response.json();
-  } catch {
-    data = null;
+  // Undefined when the answer is not JSON or was cut off.
+  const data: unknown = await response.json().catch(() => undefined);
+  if (response.ok && data === undefined) {
+    // Not "try again": what was sent may be stored.
+    throw new ApiError(
+      "The server's answer could not be read. If you sent something, reload the page to see whether it was saved.",
+      response.status
+    );
   }
   if (!response.ok) {
     const record = (data ?? {}) as { error?: string; code?: string };
     throw new ApiError(
-      record.error ?? `Something went wrong (${response.status}). Try again.`,
+      record.error ?? `The request failed (${response.status}). Try again.`,
       response.status,
       record.code
     );

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { useAuth } from "@/components/providers/supabase-auth-provider";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -9,6 +9,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { apiFetch, shortDateTime } from "@/lib/support/client";
 import type { OpsSwitch } from "@/lib/ops/switches";
 import { cn } from "@/lib/utils";
+import { LoadError, useOpsLoad } from "./admin-parts";
 import { useOps } from "./ops-shell";
 
 type SwitchView = OpsSwitch & {
@@ -29,32 +30,13 @@ export function OpsSwitches() {
   const { token } = useOps();
   const { session } = useAuth();
   const me = session?.user.id ?? null;
-  const [switches, setSwitches] = useState<SwitchView[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const { data, error, setError, load } = useOpsLoad<{ switches: SwitchView[] }>(
+    "/api/ops/switches"
+  );
+  const switches = data?.switches;
   const [notice, setNotice] = useState<string | null>(null);
   const [reasons, setReasons] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<string | null>(null);
-
-  // Only the latest load is shown: one that answers after a newer one
-  // (a second "Try again", or the reload after a change) is dropped.
-  const loads = useRef(0);
-
-  const load = useCallback(async () => {
-    const mine = ++loads.current;
-    try {
-      const data = await apiFetch<{ switches: SwitchView[] }>(token, "/api/ops/switches");
-      if (mine !== loads.current) return;
-      setSwitches(data.switches);
-      setError(null);
-    } catch (loadError) {
-      if (mine !== loads.current) return;
-      setError(loadError instanceof Error ? loadError.message : "Switches could not be loaded.");
-    }
-  }, [token]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
 
   const change = async (entry: SwitchView) => {
     setBusy(entry.name);
@@ -91,16 +73,7 @@ export function OpsSwitches() {
         {notice && <p className="text-sm text-muted-foreground">{notice}</p>}
       </div>
       <div role="alert">
-        {error && (
-          <div className="flex flex-wrap items-center gap-3">
-            <p className="text-sm text-destructive-ink">{error}</p>
-            {!switches && (
-              <Button size="sm" variant="outline" onClick={() => void load()}>
-                Try again
-              </Button>
-            )}
-          </div>
-        )}
+        {error && <LoadError onRetry={switches ? undefined : () => void load()}>{error}</LoadError>}
       </div>
       {!switches ? (
         error ? null : (

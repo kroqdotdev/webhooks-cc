@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { useCopyWithFeedback } from "@/hooks/use-copy-with-feedback";
 import { getWebProviderInfo } from "@/lib/provider-catalog";
 import { revokeRequestShare } from "@/lib/dashboard-api";
+import { apiFetch } from "@/lib/support/client";
 
 interface ShareLink {
   id: string;
@@ -37,15 +38,8 @@ export function ShareLinks({ accessToken }: { accessToken: string | null }) {
   const refresh = useCallback(async () => {
     if (!accessToken) return;
     try {
-      const response = await fetch("/api/request-shares", {
-        headers: { Authorization: `Bearer ${accessToken}` },
-      });
-      if (response.ok) {
-        setLinks((await response.json()) as ShareLink[]);
-        setError(null);
-      } else {
-        setError("Your share links could not be loaded.");
-      }
+      setLinks(await apiFetch<ShareLink[]>(accessToken, "/api/request-shares"));
+      setError(null);
     } catch {
       setError("Your share links could not be loaded.");
     }

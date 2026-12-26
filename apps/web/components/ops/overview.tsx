@@ -1,14 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Button } from "@/components/ui/button";
-import { apiFetch, waitLabel } from "@/lib/support/client";
+import { waitLabel } from "@/lib/support/client";
 import type { MetricLine, OpsOverview as Overview } from "@/lib/ops/metrics";
 import { cn } from "@/lib/utils";
+import { LoadError, useOpsLoad } from "./admin-parts";
 import { AttentionStrip } from "./attention-strip";
-import { useOps } from "./ops-shell";
 import { Card } from "@/components/ui/card";
 
 const count = new Intl.NumberFormat("en-US");
@@ -92,39 +91,19 @@ function Sparkline({ series, label }: { series: (number | null)[]; label: string
 }
 
 export function OpsOverview() {
-  const { token } = useOps();
-  const [data, setData] = useState<Overview | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const { data, error, load } = useOpsLoad<Overview>("/api/ops/overview");
   const [now] = useState(() => Date.now());
   // Open billing exceptions, endpoint reports and health alerts, once the
   // strip has read every part of them (null until then, or when one failed).
   const [attention, setAttention] = useState<number | null>(null);
 
-  const load = useCallback(async () => {
-    try {
-      setData(await apiFetch<Overview>(token, "/api/ops/overview"));
-      setError(null);
-    } catch (loadError) {
-      setError(
-        loadError instanceof Error ? loadError.message : "The overview could not be loaded."
-      );
-    }
-  }, [token]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
   if (!data) {
     return (
       <div className="p-6 lg:p-8">
         {error ? (
-          <div className="flex items-center gap-3">
-            <p className="text-sm text-destructive-ink">{error}</p>
-            <Button size="sm" variant="outline" onClick={() => void load()}>
-              Try again
-            </Button>
-          </div>
+          <LoadError className="flex-nowrap" onRetry={() => void load()}>
+            {error}
+          </LoadError>
         ) : (
           <div role="status" aria-label="Loading" className="space-y-3">
             <Skeleton className="h-6 w-1/3 rounded-md" />

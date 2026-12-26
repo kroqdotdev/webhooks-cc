@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -10,10 +10,12 @@ import type { AccountAdmin as AccountAdminData, AdminConnection } from "@/lib/op
 import { apiFetch, shortDateTime, shortDay, timeAgo } from "@/lib/support/client";
 import {
   ActionResult,
+  type Confirmation,
   ConfirmDialog,
   CopyValue,
+  Fact,
   useActionNotice,
-  type Confirmation,
+  useOpsLoad,
 } from "./admin-parts";
 import { CompGrantsPanel } from "./comp-grants";
 import { useOps } from "./ops-shell";
@@ -24,8 +26,6 @@ import { useOps } from "./ops-shell";
  * what staff gave it without Polar (billing). Loaded on its own so the
  * account page does not wait for GoTrue and Polar.
  */
-
-type Section = "overview" | "access" | "billing";
 
 interface Done {
   message: string;
@@ -49,24 +49,7 @@ export function AccountAdmin({
   /** Reloads the rest of the account page after a change to its plan or credits. */
   onChanged?: () => Promise<void> | void;
 }) {
-  const { token } = useOps();
-  const [data, setData] = useState<AccountAdminData | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
-    try {
-      setData(await apiFetch<AccountAdminData>(token, `/api/ops/accounts/${userId}/admin`));
-      setError(null);
-    } catch (loadError) {
-      setError(
-        loadError instanceof Error ? loadError.message : "Account administration did not load."
-      );
-    }
-  }, [token, userId]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
+  const { data, error, load } = useOpsLoad<AccountAdminData>(`/api/ops/accounts/${userId}/admin`);
 
   if (tab !== "overview" && tab !== "access" && tab !== "billing") return null;
   if (!data) {
@@ -79,7 +62,6 @@ export function AccountAdmin({
     );
   }
 
-  const section = tab as Section;
   const refresh = async () => {
     await load();
     await onChanged?.();
@@ -92,9 +74,9 @@ export function AccountAdmin({
           {error} What is shown below may be out of date; reload the page.
         </p>
       )}
-      {section === "overview" && <SignInCard userId={userId} data={data} onChanged={refresh} />}
-      {section === "access" && <AccessCard userId={userId} data={data} onChanged={refresh} />}
-      {section === "billing" && (
+      {tab === "overview" && <SignInCard userId={userId} data={data} onChanged={refresh} />}
+      {tab === "access" && <AccessCard userId={userId} data={data} onChanged={refresh} />}
+      {tab === "billing" && (
         <>
           <PolarCard data={data} />
           <CompGrantsPanel
@@ -120,15 +102,6 @@ export function AccountAdmin({
 function Facts({ children }: { children: ReactNode }) {
   return (
     <dl className="grid grid-cols-[minmax(7rem,auto)_1fr] gap-x-6 gap-y-2 text-sm">{children}</dl>
-  );
-}
-
-function Fact({ term, children }: { term: string; children: ReactNode }) {
-  return (
-    <>
-      <dt className="text-muted-foreground">{term}</dt>
-      <dd className="min-w-0">{children}</dd>
-    </>
   );
 }
 
@@ -376,8 +349,7 @@ function ChangeEmail({
               ),
               button: "Change the address",
               destructive: true,
-              run: async (notify) => {
-                void notify;
+              run: async () => {
                 const done = await send({ action: "change_email", email: trimmed });
                 setOpen(false);
                 setAddress("");

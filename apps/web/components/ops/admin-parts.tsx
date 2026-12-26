@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Check, Copy, ExternalLink } from "lucide-react";
 import {
   AlertDialog,
@@ -12,9 +12,14 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { Button } from "@/components/ui/button";
+import { Radio, RadioGroup } from "@/components/ui/radio-group";
 import { Switch } from "@/components/dashboard/settings-primitives";
 import { useCopyWithFeedback } from "@/hooks/use-copy-with-feedback";
+import type { HealthLevel } from "@/lib/ops/health";
+import { apiFetch } from "@/lib/support/client";
 import { cn } from "@/lib/utils";
+import { useOps } from "./ops-shell";
 
 /*
  * Pieces the account and team administration sections share: a result line,
@@ -37,8 +42,60 @@ export function useActionNotice() {
         ok: false,
         text: error instanceof Error ? error.message : "Something went wrong.",
       }),
-    clear: () => setNotice(null),
   };
+}
+
+/**
+ * What a staff route answers for `path`: read at once, again when the path
+ * changes, and whenever `load()` is called. Only the latest read counts, and
+ * an answer is never shown under another path. `onFail` hears a failed read
+ * for a page that shows it as a notice; the others show `error`.
+ */
+export function useOpsLoad<T>(path: string, onFail?: (error: unknown) => void) {
+  const { token } = useOps();
+  const [answer, setAnswer] = useState<{ path: string; data: T } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const reads = useRef(0);
+  // A `load` kept from an earlier render still reads the path shown now.
+  const now = useRef({ path, onFail });
+  useEffect(() => {
+    now.current = { path, onFail };
+  });
+
+  const load = useCallback(async () => {
+    const mine = ++reads.current;
+    const { path } = now.current;
+    try {
+      const data = await apiFetch<T>(token, path);
+      if (mine !== reads.current) return;
+      setAnswer({ path, data });
+      setError(null);
+    } catch (failure) {
+      if (mine !== reads.current) return;
+      setError(failure instanceof Error ? failure.message : "Something went wrong.");
+      now.current.onFail?.(failure);
+    }
+  }, [token]);
+
+  useEffect(() => {
+    void load();
+  }, [load, path]);
+
+  return { data: answer?.path === path ? answer.data : null, error, setError, load };
+}
+
+/** One line under the page's controls: what an action did, or why it failed. */
+export function NoticeLine({ notice, testId }: { notice: ActionNotice | null; testId?: string }) {
+  if (!notice) return null;
+  return (
+    <p
+      role={notice.ok ? "status" : "alert"}
+      className={cn("text-sm", notice.ok ? "text-muted-foreground" : "text-destructive-ink")}
+      data-testid={testId}
+    >
+      {notice.text}
+    </p>
+  );
 }
 
 /** What an action did, and anything it left for staff to finish. */
@@ -61,6 +118,69 @@ export function ActionResult({ notice }: { notice: ActionNotice | null }) {
         </p>
       ))}
     </div>
+  );
+}
+
+/** Why a page did not load, with a button that asks again. */
+export function LoadError({
+  children,
+  onRetry,
+  role,
+  className,
+}: {
+  children: ReactNode;
+  onRetry?: () => void;
+  role?: "alert";
+  className?: string;
+}) {
+  return (
+    <div role={role} className={cn("flex flex-wrap items-center gap-3", className)}>
+      <p className="text-sm text-destructive-ink">{children}</p>
+      {onRetry && (
+        <Button size="sm" variant="outline" onClick={onRetry}>
+          Try again
+        </Button>
+      )}
+    </div>
+  );
+}
+
+/** The switch between a list's views, such as open and resolved. */
+export function ViewSwitch<T extends string>({
+  label,
+  value,
+  onChange,
+  options,
+  className,
+}: {
+  label: string;
+  value: T;
+  onChange: (value: T) => void;
+  options: readonly (readonly [T, string])[];
+  className?: string;
+}) {
+  return (
+    <RadioGroup
+      value={value}
+      onValueChange={(next) => onChange(next as T)}
+      aria-label={label}
+      className={cn("flex items-center gap-1 text-xs", className)}
+    >
+      {options.map(([option, text]) => (
+        <Radio
+          key={option}
+          value={option}
+          className={cn(
+            "rounded-md px-2 py-1 focus-visible:outline-offset-2",
+            value === option
+              ? "bg-selected font-medium text-selected-foreground"
+              : "text-muted-foreground hover:bg-muted"
+          )}
+        >
+          {text}
+        </Radio>
+      ))}
+    </RadioGroup>
   );
 }
 
@@ -203,6 +323,21 @@ export function CopyValue({
     </span>
   );
 }
+
+export function Fact({ term, children }: { term: string; children: ReactNode }) {
+  return (
+    <>
+      <dt className="text-muted-foreground">{term}</dt>
+      <dd className="min-w-0">{children}</dd>
+    </>
+  );
+}
+
+export const LEVEL_TEXT: Record<HealthLevel, string> = {
+  ok: "text-muted-foreground",
+  warn: "text-amber-700 dark:text-amber-400",
+  bad: "text-destructive-ink",
+};
 
 export const count = new Intl.NumberFormat("en-US");
 

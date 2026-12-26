@@ -6,7 +6,6 @@ import { ExternalLink } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
-import { Radio, RadioGroup } from "@/components/ui/radio-group";
 import {
   Select,
   SelectContent,
@@ -19,6 +18,7 @@ import { Textarea } from "@/components/ui/textarea";
 import type { BillingException, BillingExceptionList } from "@/lib/ops/billing-exceptions";
 import { ApiError, apiFetch, shortDateTime, timeAgo } from "@/lib/support/client";
 import { cn } from "@/lib/utils";
+import { LoadError, ViewSwitch } from "./admin-parts";
 import { useOps } from "./ops-shell";
 
 const MAX_NOTE = 1000;
@@ -94,32 +94,18 @@ export function OpsBillingExceptions() {
     <div className="max-w-4xl space-y-4 p-6 lg:p-8">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-lg font-semibold">Billing exceptions</h1>
-        <RadioGroup
+        <ViewSwitch
+          label="Exceptions to show"
           value={view}
-          onValueChange={(next) => {
+          onChange={(next) => {
             setNotice(null);
-            setView(next as typeof view);
+            setView(next);
           }}
-          aria-label="Exceptions to show"
-          className="flex gap-1 text-xs"
-        >
-          {(["open", "handled"] as const).map((value) => (
-            <Radio
-              key={value}
-              value={value}
-              className={cn(
-                "rounded-md px-2 py-1 focus-visible:outline-offset-2",
-                view === value
-                  ? "bg-selected font-medium text-selected-foreground"
-                  : "text-muted-foreground hover:bg-muted"
-              )}
-            >
-              {value === "open"
-                ? `Open${data && view === "open" ? ` (${data.open})` : ""}`
-                : "Handled"}
-            </Radio>
-          ))}
-        </RadioGroup>
+          options={[
+            ["open", `Open${data && view === "open" ? ` (${data.open})` : ""}`],
+            ["handled", "Handled"],
+          ]}
+        />
       </div>
       <p className="max-w-[70ch] text-sm text-muted-foreground">
         What billing left for a person: second subscriptions, changes that may or may not have been
@@ -162,16 +148,7 @@ export function OpsBillingExceptions() {
           </ul>
         )}
       </div>
-      <div role="alert">
-        {error && (
-          <div className="flex flex-wrap items-center gap-3">
-            <p className="text-sm text-destructive-ink">{error}</p>
-            <Button size="sm" variant="outline" onClick={() => void load()}>
-              Try again
-            </Button>
-          </div>
-        )}
-      </div>
+      <div role="alert">{error && <LoadError onRetry={() => void load()}>{error}</LoadError>}</div>
       {!data ? (
         error ? null : (
           <div role="status" aria-label="Loading" className="space-y-3">

@@ -295,7 +295,7 @@ function GrantForm({
         ? `${planLabel(plan)}${owner.kind === "team" ? ` with ${seatCount} seats` : ""} until ${longDay(endOfDay(until))}`
         : `${count.format(amount)} ${kind === "pages" ? "parsed pages" : "requests"}`;
     onAsk({
-      title: kind === "plan" ? `Give ${owner.label} ${what}?` : `Give ${owner.label} ${what}?`,
+      title: `Give ${owner.label} ${what}?`,
       body:
         kind === "plan" ? (
           <>

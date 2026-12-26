@@ -185,21 +185,11 @@ export function TicketView({ number }: { number: string }) {
     setSending(true);
     setError(null);
     try {
-      const { body, json } = supportBody({ body: reply }, images);
-      const response = await fetch(`/api/support/tickets/${number}/messages`, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${token}`,
-          ...(json ? { "Content-Type": "application/json" } : {}),
-        },
-        body,
-      });
-      const data = (await response.json().catch(() => ({}))) as {
-        ticket?: SupportTicketDetail;
-        error?: string;
-        imagesFailed?: number;
-      };
-      if (!response.ok) throw new Error(data.error ?? "The reply could not be sent.");
+      const data = await apiFetch<{ ticket: SupportTicketDetail | null; imagesFailed: number }>(
+        token,
+        `/api/support/tickets/${number}/messages`,
+        { method: "POST", ...supportBody({ body: reply }, images) }
+      );
       if (data.ticket) setTicket(data.ticket);
       else void load();
       setReply("");

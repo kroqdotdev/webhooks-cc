@@ -17,6 +17,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { shortDate } from "@/lib/dates";
+import { apiFetch } from "@/lib/support/client";
 
 interface ConnectedAgent {
   id: string;
@@ -39,15 +40,8 @@ export function ConnectedAgents({ accessToken }: { accessToken: string | null })
   const refresh = useCallback(async () => {
     if (!accessToken) return;
     try {
-      const response = await fetch("/api/agent/registrations", {
-        headers: { Authorization: `Bearer ${accessToken}` },
-      });
-      if (response.ok) {
-        setAgents((await response.json()) as ConnectedAgent[]);
-        setError(null);
-      } else {
-        setError("Your connected agents could not be loaded.");
-      }
+      setAgents(await apiFetch<ConnectedAgent[]>(accessToken, "/api/agent/registrations"));
+      setError(null);
     } catch {
       setError("Your connected agents could not be loaded.");
     }

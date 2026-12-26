@@ -2,22 +2,16 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { CronHealth, HealthLevel, HealthReport, QueueHealth } from "@/lib/ops/health";
 import { apiFetch, shortDateTime, timeAgo, waitLabel } from "@/lib/support/client";
 import { cn } from "@/lib/utils";
+import { LEVEL_TEXT, LoadError } from "./admin-parts";
 import { useOps } from "./ops-shell";
 
 const REFRESH_MS = 30_000;
 const count = new Intl.NumberFormat("en-US");
-
-const LEVEL_TEXT: Record<HealthLevel, string> = {
-  ok: "text-muted-foreground",
-  warn: "text-amber-700 dark:text-amber-400",
-  bad: "text-destructive-ink",
-};
 
 const LEVEL_WORD: Record<HealthLevel, string> = { ok: "OK", warn: "Look", bad: "Act" };
 
@@ -102,15 +96,10 @@ export function OpsHealth() {
       </div>
       <div role="alert">
         {error && (
-          <div className="flex flex-wrap items-center gap-3">
-            <p className="text-sm text-destructive-ink">
-              {error}
-              {data ? " What follows is the last reading." : ""}
-            </p>
-            <Button size="sm" variant="outline" onClick={() => void load()}>
-              Try again
-            </Button>
-          </div>
+          <LoadError onRetry={() => void load()}>
+            {error}
+            {data ? " What follows is the last reading." : ""}
+          </LoadError>
         )}
       </div>
       {!data ? (
