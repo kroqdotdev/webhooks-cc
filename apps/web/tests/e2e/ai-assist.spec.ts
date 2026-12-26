@@ -167,7 +167,9 @@ async function draftAndFind(page: Page) {
   await draft.click();
 
   const panel = section.getByRole("region", { name: "Draft a layout with AI" });
-  await expect(panel.getByText("250 of 250 AI assists left this 30 days.")).toBeVisible();
+  await expect(
+    panel.getByText("250 of 250 AI assists left. Each one counts for 30 days.")
+  ).toBeVisible();
   const propose = panel.getByRole("button", { name: "Propose" });
   // Nothing goes out before the consent box is ticked.
   await expect(propose).toBeDisabled();

@@ -45,7 +45,7 @@ export interface SendAnswer {
   headers: [string, string][] | null;
   /** The body as UTF-8 text (invalid bytes replaced, NUL removed), at most `maxBytes` of it. */
   body: string;
-  /** True when the body went on past `maxBytes`, or (headers null) may have. */
+  /** True when the body went on past `maxBytes` or stopped part way, or (headers null) may have. */
   truncated: boolean;
 }
 
@@ -321,8 +321,9 @@ async function direct(
   return new Promise((resolve, reject) => {
     // Answer mode only (the tools' sender), once the answer has started: from
     // then on the timeout or a dropped connection ends the read with what
-    // arrived, marked as cut short. A forwarded delivery keeps failing on
-    // them, so the worker retries it as before.
+    // arrived, marked as cut short. A forwarded delivery keeps failing on a
+    // timeout or a reset, so the worker retries it as before; an answer the
+    // server closes cleanly before its end counts by its status.
     let finishEarly: (() => void) | null = null;
     // An object, not raw pairs, so Node still sets Host; a repeated name
     // becomes a list.

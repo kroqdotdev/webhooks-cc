@@ -96,6 +96,10 @@ test.beforeAll(async () => {
       .from("api_keys")
       .insert({ user_id: owner.id, name, key_hash: hashApiKey(key), key_prefix: key.slice(0, 12) });
   }
+  const { error: endpointError } = await admin
+    .from("endpoints")
+    .insert({ slug: `e2e-ops-${Date.now()}`, user_id: owner.id });
+  if (endpointError) throw endpointError;
   const created = await createTeam(owner.id, `Acme e2e ${Date.now()}`);
   if ("error" in created) throw new Error(created.error);
   teamId = created.id;
@@ -105,12 +109,20 @@ test.afterAll(async () => {
   await admin.from("comp_grants").delete().eq("team_id", teamId);
   await admin.from("teams").delete().eq("id", teamId);
   await admin.from("comp_grants").delete().eq("user_id", owner.id);
+  await admin.from("endpoints").delete().eq("user_id", owner.id);
   await admin.from("staff").delete().eq("user_id", staff.id);
   await deleteTestUser(owner.id);
   await deleteTestUser(staff.id);
 });
 
 test.describe.configure({ mode: "serial" });
+
+test("scrolls the endpoints table on a phone, not the page", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signInStaff(page, staff, `/ops/accounts/${owner.id}`);
+  await expect(page.getByRole("columnheader", { name: "Failed deliveries" })).toBeAttached();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
 
 test("revokes one API key after a confirmation that names it", async ({ page }) => {
   await signInStaff(page, staff, `/ops/accounts/${owner.id}`);

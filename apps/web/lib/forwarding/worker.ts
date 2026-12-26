@@ -1159,6 +1159,8 @@ async function deliverSheets(claim: Claim, request: RequestRecord): Promise<void
 
   const sendStarted = performance.now();
   const facts: DeliveryFacts = { ...NO_FACTS, format: "sheets", target: "Google Sheets" };
+  let status: number | null = 200;
+  let problem: string | null = null;
   try {
     const { data: owner, error: ownerError } = await createAdminClient()
       .from("endpoints")
@@ -1170,48 +1172,41 @@ async function deliverSheets(claim: Claim, request: RequestRecord): Promise<void
     const refreshToken = owner?.user_id
       ? await googleRefreshTokenById(config.connectionId, owner.user_id)
       : null;
-    if (!refreshToken) {
-      for (const item of batch) {
-        await fail(item.claim, "The Google account was disconnected. Connect it again.", true);
+    if (refreshToken) {
+      const token = await googleAccessToken(google, refreshToken);
+      const rows = batch.flatMap((item) => item.rows);
+      const body = rows.length > 0 ? await appendBody(rows) : null;
+      // An append that the process does not live to record would be made again.
+      if (stop.signal.aborted) {
+        await Promise.all(batch.map((item) => release(item.claim, 0)));
+        return;
       }
-      return;
-    }
-    const token = await googleAccessToken(google, refreshToken);
-    const rows = batch.flatMap((item) => item.rows);
-    const body = rows.length > 0 ? await appendBody(rows) : null;
-    // An append that the process does not live to record would be made again.
-    if (stop.signal.aborted) {
-      await Promise.all(batch.map((item) => release(item.claim, 0)));
-      return;
-    }
-    if (body) await appendRows(token, config.spreadsheetId, config.sheet, body);
-    const durationMs = Math.round(performance.now() - sendStarted);
-    for (const item of batch) {
-      await record(
-        item.claim,
-        {
-          status: 200,
-          durationMs,
-          excerpt: `${item.rows.length} row${item.rows.length === 1 ? "" : "s"} added`,
-          error: null,
-        },
-        true,
-        facts
-      );
+      if (body) await appendRows(token, config.spreadsheetId, config.sheet, body);
+    } else {
+      status = null;
+      problem = "The Google account was disconnected. Connect it again.";
     }
   } catch (sendError) {
-    const message =
+    problem =
       sendError instanceof GoogleError
         ? sendError.reconnect
           ? "Google no longer accepts this connection. Connect the account again."
           : `Google Sheets: ${sendError.message}`
         : "Google Sheets could not be reached.";
-    const status = sendError instanceof GoogleError ? sendError.status : null;
-    const durationMs = Math.round(performance.now() - sendStarted);
-    for (const item of batch) {
-      await record(item.claim, { status, durationMs, excerpt: null, error: message }, true, facts);
-    }
+    status = sendError instanceof GoogleError ? sendError.status : null;
   }
+  // Outside the try, and each on its own: an outcome that cannot be recorded
+  // must not turn rows that were added into failures, which adds them again.
+  // One after the other: a failure's next try counts from when it is recorded,
+  // and the rows must come due in the order they were captured.
+  const durationMs = Math.round(performance.now() - sendStarted);
+  let lost: unknown;
+  for (const { claim: target, rows } of batch) {
+    const added = `${rows.length} row${rows.length === 1 ? "" : "s"} added`;
+    const result = { status, durationMs, excerpt: problem ? null : added, error: problem };
+    await record(target, result, true, facts).catch((error) => (lost ??= error));
+  }
+  if (lost) throw lost;
 }
 
 /** What one delivery adds to a drop's file: its rows (CSV, XML) or its document (JSON). */

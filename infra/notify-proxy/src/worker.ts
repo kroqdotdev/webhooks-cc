@@ -23,8 +23,8 @@
  *   An envelope may also carry `answer: { maxBytes }` (the free webhook
  *   sender, apps/web/app/api/tools/send): the answer then adds the response
  *   headers (without Set-Cookie) and up to maxBytes (64 KB at most) of the body
- *   as text with a `truncated` flag; and `timeoutMs`, which can only shorten
- *   the 15 s wait.
+ *   as text with a `truncated` flag, also when the body stops part way; and
+ *   `timeoutMs`, which can only shorten the 15 s wait.
  */
 
 interface Env {
@@ -113,24 +113,33 @@ function json(value: unknown): Response {
 
 /**
  * Up to `limit` bytes of a response body as text, and whether it went on.
- * One byte past the limit is read to tell the two apart.
+ * One byte past the limit is read to tell the two apart. With `keepPartial`,
+ * a body that stops arriving (the timeout, a dropped connection) counts as
+ * cut short; without, it throws.
  */
 async function readText(
   response: Response,
-  limit: number
+  limit: number,
+  keepPartial: boolean
 ): Promise<{ text: string | null; truncated: boolean }> {
   if (!response.body) return { text: null, truncated: false };
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
   let size = 0;
-  while (size <= limit) {
-    const { done, value } = await reader.read();
-    if (done || !value) break;
-    chunks.push(value);
-    size += value.length;
+  let broken = false;
+  try {
+    while (size <= limit) {
+      const { done, value } = await reader.read();
+      if (done || !value) break;
+      chunks.push(value);
+      size += value.length;
+    }
+  } catch (error) {
+    if (!keepPartial) throw error;
+    broken = true;
   }
   await reader.cancel().catch(() => {});
-  if (size === 0) return { text: null, truncated: false };
+  if (size === 0) return { text: null, truncated: broken };
   const bytes = new Uint8Array(Math.min(size, limit));
   let offset = 0;
   for (const chunk of chunks) {
@@ -142,7 +151,7 @@ async function readText(
   // Postgres text cannot hold NUL, and the web app stores this excerpt.
   return {
     text: new TextDecoder().decode(bytes).replaceAll("\u0000", ""),
-    truncated: size > limit,
+    truncated: broken || size > limit,
   };
 }
 
@@ -173,7 +182,12 @@ async function deliver(
       signal: AbortSignal.timeout(timeoutMs),
     });
     const durationMs = Date.now() - started;
-    const { text, truncated } = await readText(response, answerBytes ?? EXCERPT_BYTES);
+    // The free sender shows what arrived; a forwarded delivery fails and is retried.
+    const { text, truncated } = await readText(
+      response,
+      answerBytes ?? EXCERPT_BYTES,
+      answerBytes !== null
+    );
     return json({
       status: response.status,
       body: text,
