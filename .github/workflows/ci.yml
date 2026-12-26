@@ -705,6 +705,9 @@ jobs:
       - uses: actions/checkout@v7
 
       - uses: docker/setup-buildx-action@v4
+        with:
+          # The runner is thrown away with everything on it.
+          cleanup: false
 
       - name: Build
         uses: docker/build-push-action@v7
@@ -717,4 +720,7 @@ jobs:
             NEXT_PUBLIC_SUPABASE_URL=https://ci-placeholder.supabase.co
             NEXT_PUBLIC_SUPABASE_ANON_KEY=ci-placeholder-anon-key
           cache-from: type=gha,scope=${{ matrix.image }}
-          cache-to: type=gha,scope=${{ matrix.image }},mode=max
+          # Only main saves layers. A pull request's copy is readable by that
+          # pull request alone, takes a minute to write for the web image, and
+          # pushes caches every branch reads out of the repository's 10 GB.
+          cache-to: ${{ github.ref == 'refs/heads/main' && format('type=gha,scope={0},mode=max', matrix.image) || '' }}
