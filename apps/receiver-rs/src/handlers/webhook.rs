@@ -13,14 +13,17 @@ use std::collections::hash_map::Entry;
 use std::sync::OnceLock;
 use std::time::Instant;
 
+use tokio::sync::OwnedSemaphorePermit;
+
 use super::answers::{self, Answer};
 use super::bodies::Unread;
-use super::capture_limiter::CaptureLimiter;
+use super::capture_limiter::{CaptureLimiter, CapturePermit};
 use super::held_answers::{HEADER, Mocked, head_bytes};
 use super::log_throttle::LogThrottle;
 use super::network_blocks;
+use super::patterns::{Found, Searches};
 use super::placeholders::{self, Mode, TemplateRequest};
-use super::rules::{RequestContext, ResponseRule};
+use super::rules::{self, RequestContext, ResponseRule};
 use super::values::LazyBody;
 use crate::AppState; // ResponseRule needed for deserialization
 use crate::metrics;
@@ -587,6 +590,10 @@ pub(crate) fn classify_db_error(e: &sqlx::Error) -> DbFailure {
     }
 }
 
+/// How long a stored request may wait until it was searched for patterns that
+/// take long. Many senders give up after as long.
+const SEARCH_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// Seconds advertised in Retry-After when the capture failed transiently.
 const TRANSIENT_RETRY_AFTER_SECS: &str = "5";
 
@@ -642,6 +649,17 @@ fn busy_log_throttle() -> &'static LogThrottle {
 pub fn log_busy(slug: &str, key: &str, kind: &'static str) {
     if let Some(suppressed) = busy_log_throttle().check(slug, Instant::now()) {
         tracing::warn!(slug, key, kind, suppressed, "no room for a request");
+    }
+}
+
+/// Logs that not all patterns of the rules were tried on a request.
+fn log_cut(slug: &str) {
+    if let Some(suppressed) = busy_log_throttle().check(slug, Instant::now()) {
+        tracing::warn!(
+            slug,
+            suppressed,
+            "too much to search for an endpoint's rules"
+        );
     }
 }
 
@@ -755,6 +773,10 @@ fn read_answers(
             }
         }
     }
+    if rules::limit_patterns(&mut rules) {
+        metrics::answer("patterns_cut");
+        log_cut(slug);
+    }
     (rules, mock)
 }
 
@@ -779,6 +801,23 @@ async fn stored_answers(state: &AppState, slug: &str) -> Result<Answers, sqlx::E
         stored.response_rules,
         stored.mock_response,
     ))
+}
+
+/// What answering takes once more, for a request that let go of all of it while
+/// it waited for something else.
+async fn read_again(
+    state: &AppState,
+    slug: &str,
+    account: &str,
+    takes: usize,
+    wait: std::time::Duration,
+) -> Option<((CapturePermit, Option<OwnedSemaphorePermit>), Answers)> {
+    let share = state.bodies.share(account, takes, wait).await?;
+    let turn = state.bodies.turn(takes, wait).await.ok()?;
+    let stored = stored_answers(state, slug).await.inspect_err(
+        |e| tracing::warn!(slug, error = %e, "reading an endpoint's rules again failed"),
+    );
+    Some(((share, turn), stored.ok()?))
 }
 
 /// The main webhook handler: any method at /w/{slug}/{*path}
@@ -1011,12 +1050,15 @@ async fn capture(
     //     dropped before the query: it cannot be held across an await. Rules
     //     that read it and came while it waited are left to step 5, which
     //     asks for a turn that covers that.
-    let predicted: Answer = if !may_parse && state.capture_limiter.parses(&slug) {
-        Answer::plain_ok()
+    //     `None` when the patterns of the rules take longer: then the answer is
+    //     recorded once it is known.
+    let predicted: Option<Answer> = if !may_parse && state.capture_limiter.parses(&slug) {
+        Some(Answer::plain_ok())
     } else {
         let content_type = (!content_type.is_empty()).then_some(content_type.as_str());
-        let lazy_body = LazyBody::new(&body_str, content_type);
-        state.answers.predict(
+        let searches = Searches::brief(Found::new());
+        let lazy_body = LazyBody::with(&body_str, content_type, searches);
+        let answer = state.answers.predict(
             &slug,
             &RequestContext {
                 method: method.as_str(),
@@ -1028,7 +1070,8 @@ async fn capture(
                 size: Some(body.len() as u64),
             },
             &lazy_body,
-        )
+        );
+        (!lazy_body.searches.is_cut()).then_some(answer)
     };
 
     // 4. Call the stored procedure. p_query_raw by name (migration 00058): the
@@ -1049,8 +1092,8 @@ async fn capture(
     .bind(received_at)
     .bind(body_raw)
     .bind(uri.query())
-    .bind(i32::from(predicted.status))
-    .bind(predicted.rule.as_deref())
+    .bind(predicted.as_ref().map(|answer| i32::from(answer.status)))
+    .bind(predicted.as_ref().and_then(|answer| answer.rule.as_deref()))
     .fetch_one(&mut *connection)
     .await;
     if takes > SHRINKS {
@@ -1077,7 +1120,7 @@ async fn capture(
                     tracing::error!(slug, kind = "parse", error = %e, "failed to parse capture_webhook result");
                     // The sender gets the plain 200, whatever was predicted.
                     if let Some(ref request_id) = inserted_id
-                        && predicted != Answer::plain_ok()
+                        && predicted != Some(Answer::plain_ok())
                     {
                         correct_answer(&state, request_id, Answer::plain_ok());
                     }
@@ -1341,6 +1384,18 @@ async fn capture(
                         }
                     }
 
+                    // It is stored: the plain 200, as before the rules were
+                    // saved.
+                    let missed = || {
+                        metrics::answer("rules_missed");
+                        log_busy(&slug, &limit_key, "rules_missed");
+                        if let Some(ref request_id) = capture.request_id
+                            && predicted != Some(Answer::plain_ok())
+                        {
+                            correct_answer(&state, request_id, Answer::plain_ok());
+                        }
+                        (StatusCode::OK, "OK").into_response()
+                    };
                     // It needs a turn after a relay, and another one when its
                     // own did not cover that the rules read the body.
                     if relayed || parses && !may_parse {
@@ -1362,83 +1417,138 @@ async fn capture(
                             } else {
                                 until
                             };
-                            let again = async {
-                                if turn.is_none() {
-                                    let share = state.bodies.share(account, takes, wait).await;
-                                    _share = share?;
-                                    turn = state.bodies.turn(takes, wait).await.ok();
-                                }
-                                turn.as_ref()?;
-                                stored_answers(&state, &slug)
-                                    .await
-                                    .inspect_err(|e| {
-                                        tracing::warn!(slug, error = %e, "reading an endpoint's rules again failed");
-                                    })
-                                    .ok()
-                            };
-                            match tokio::time::timeout_at(until.into(), again).await {
-                                Ok(Some(stored)) => (rules, mock_response) = stored,
-                                _ => turn = None,
+                            drop(turn.take());
+                            let again = read_again(&state, &slug, account, takes, wait);
+                            if let Ok(Some((held, stored))) =
+                                tokio::time::timeout_at(until.into(), again).await
+                            {
+                                turn = Some(held.1);
+                                _share = held.0;
+                                (rules, mock_response) = stored;
                             }
                         }
                         let Some(turn) = turn else {
-                            // It is stored: the plain 200, as before the rules
-                            // were saved.
-                            metrics::answer("rules_missed");
-                            log_busy(&slug, &limit_key, "rules_missed");
-                            if let Some(ref request_id) = capture.request_id
-                                && predicted != Answer::plain_ok()
-                            {
-                                correct_answer(&state, request_id, Answer::plain_ok());
-                            }
-                            return (StatusCode::OK, "OK").into_response();
+                            return missed();
                         };
                         _turn = turn;
                         (filtered_headers, query_params, (body_str, _)) = read();
                     }
 
+                    // `Err` when the patterns of the rules take longer.
                     let content_type = (!content_type.is_empty()).then_some(content_type.as_str());
-                    let lazy_body = LazyBody::new(&body_str, content_type);
-                    let ctx = RequestContext {
-                        method: method.as_str(),
-                        path: &req_path,
-                        headers: &filtered_headers,
-                        body: &body_str,
-                        query: &query_params,
-                        content_type,
-                        size: Some(body.len() as u64),
+                    let decide = |(mut rules, mock_response): Answers,
+                                  headers: &HashMap<String, String>,
+                                  query: &HashMap<String, String>,
+                                  body_str: &str,
+                                  searches: Searches| {
+                        let lazy_body = LazyBody::with(body_str, content_type, searches);
+                        let ctx = RequestContext {
+                            method: method.as_str(),
+                            path: &req_path,
+                            headers,
+                            body: body_str,
+                            query,
+                            content_type,
+                            size: Some(body.len() as u64),
+                        };
+                        let (decided, rule_index) =
+                            answers::decide(&rules, mock_response.as_ref(), &ctx, &lazy_body);
+                        if lazy_body.searches.is_cut() {
+                            return Err(rules::wanted(&rules, &ctx, &lazy_body));
+                        }
+                        let mock = match rule_index {
+                            Some(index) => Some(rules.swap_remove(index).response),
+                            None => mock_response,
+                        };
+                        let answer = match mock {
+                            Some(mock) => mock_answer(
+                                mock,
+                                &capture,
+                                &TemplateRequest {
+                                    id: capture.request_id.as_deref().unwrap_or_default(),
+                                    method: method.as_str(),
+                                    path: &req_path,
+                                    headers,
+                                    query,
+                                    body: &lazy_body,
+                                    body_text: body_str,
+                                    content_type,
+                                    ip: &ip,
+                                    size: body.len() as u64,
+                                    received_at: &received_at
+                                        .to_rfc3339_opts(SecondsFormat::Millis, true),
+                                    endpoint_slug: &slug,
+                                    endpoint_name: capture.endpoint_name.as_deref(),
+                                    uuid: &uuid::Uuid::new_v4().to_string(),
+                                    now: &Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
+                                    wholes: Default::default(),
+                                },
+                            ),
+                            None => (StatusCode::OK, "OK").into_response(),
+                        };
+                        Ok((answer, decided))
                     };
-                    let (decided, rule_index) =
-                        answers::decide(&rules, mock_response.as_ref(), &ctx, &lazy_body);
-                    let mock = match rule_index {
-                        Some(index) => Some(rules.swap_remove(index).response),
-                        None => mock_response,
+                    let searches = Searches::brief(Found::new());
+                    if predicted.is_none() {
+                        // They did before.
+                        searches.end();
+                    }
+                    let answers = (std::mem::take(&mut rules), mock_response.take());
+                    let answered = decide(
+                        answers,
+                        &filtered_headers,
+                        &query_params,
+                        &body_str,
+                        searches,
+                    );
+                    let answered = match answered {
+                        Ok(answered) => Ok(answered),
+                        // Searched for apart from the request, of which only
+                        // what arrived and the texts to search are kept.
+                        Err(wanted) => {
+                            drop(std::mem::take(&mut body_str));
+                            drop(std::mem::take(&mut filtered_headers));
+                            drop(std::mem::take(&mut query_params));
+                            drop((std::mem::take(&mut _share), _turn.take()));
+                            let keeps = head + body.len() + wanted.bytes();
+                            let searching = state.bodies.searching(account, keeps);
+                            drop(place);
+                            let until = Instant::now() + SEARCH_WAIT;
+                            let again = async {
+                                let searching = searching?;
+                                let turn = state.bodies.search_turn(account, SEARCH_WAIT).await?;
+                                let body = body.clone();
+                                let search = tokio::task::spawn_blocking(move || {
+                                    let _turn = turn;
+                                    wanted.search(&classify_body(&body).0)
+                                });
+                                let found = search.await.ok()?;
+                                let wait = SEARCH_WAIT;
+                                let again = read_again(&state, &slug, account, takes, wait).await?;
+                                Some((searching, found, again))
+                            };
+                            let again = tokio::time::timeout_at(until.into(), again);
+                            let again = crate::serve::for_the_sender(again).await;
+                            let Ok(Some((_searching, (found, cut), (_held, answers)))) = again
+                            else {
+                                return missed();
+                            };
+                            let covers = may_parse || relayed || parses;
+                            if !covers && answers::parses_body(&answers.0, answers.1.as_ref()) {
+                                return missed();
+                            }
+                            if cut {
+                                metrics::answer("patterns_cut");
+                                log_cut(&slug);
+                            }
+                            let (headers, query, (body_str, _)) = read();
+                            let searches = Searches::brief(found);
+                            decide(answers, &headers, &query, &body_str, searches)
+                        }
                     };
-                    let answer = match mock {
-                        Some(mock) => mock_answer(
-                            mock,
-                            &capture,
-                            &TemplateRequest {
-                                id: capture.request_id.as_deref().unwrap_or_default(),
-                                method: method.as_str(),
-                                path: &req_path,
-                                headers: &filtered_headers,
-                                query: &query_params,
-                                body: &lazy_body,
-                                body_text: &body_str,
-                                content_type,
-                                ip: &ip,
-                                size: body.len() as u64,
-                                received_at: &received_at
-                                    .to_rfc3339_opts(SecondsFormat::Millis, true),
-                                endpoint_slug: &slug,
-                                endpoint_name: capture.endpoint_name.as_deref(),
-                                uuid: &uuid::Uuid::new_v4().to_string(),
-                                now: &Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
-                                wholes: Default::default(),
-                            },
-                        ),
-                        None => (StatusCode::OK, "OK").into_response(),
+                    // Only with rules that were saved meanwhile.
+                    let Ok((answer, decided)) = answered else {
+                        return missed();
                     };
 
                     // The row records the status that goes out: a response that
@@ -1448,7 +1558,7 @@ async fn capture(
                         status: answer.status().as_u16(),
                         ..decided
                     };
-                    if predicted != sent
+                    if predicted.as_ref() != Some(&sent)
                         && let Some(ref request_id) = capture.request_id
                     {
                         correct_answer(&state, request_id, sent);
@@ -2177,6 +2287,11 @@ mod tests {
         assert!(state.bodies.arrived() > before);
     }
 
+    thread_local! {
+        /// How many requests were stored without an answer.
+        static STORED_WITHOUT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
     /// A database that answers every query with `result`, a `jsonb`.
     async fn answering(result: serde_json::Value) -> sqlx::PgPool {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -2213,7 +2328,14 @@ mod tests {
                         let row = message(b'T', &[&[0, 1], &column]);
                         [message(b't', &[&parameters]), row].concat()
                     }
-                    b'B' => message(b'2', &[]),
+                    b'B' => {
+                        // Neither a status nor a rule, before the format of
+                        // what is asked for.
+                        if sent.ends_with(&[&[0xFF; 8][..], &[0, 1, 0, 1]].concat()) {
+                            STORED_WITHOUT.set(STORED_WITHOUT.get() + 1);
+                        }
+                        message(b'2', &[])
+                    }
                     b'E' => [row.clone(), message(b'C', &[b"SELECT 1\0"])].concat(),
                     b'S' => ready.clone(),
                     b'Q' => [message(b'I', &[]), ready.clone()].concat(),
@@ -2260,6 +2382,13 @@ mod tests {
     /// A receiver whose database says that `known` is live or not, and that a
     /// rule reads its bodies, which no capture has told yet.
     async fn with_new_rules(live: bool) -> AppState {
+        let condition =
+            serde_json::json!({ "field": "body_path", "op": "eq", "path": "a", "value": "1" });
+        with_rule(live, "and", vec![condition]).await
+    }
+
+    /// The same for a rule with these conditions.
+    async fn with_rule(live: bool, logic: &str, conditions: Vec<serde_json::Value>) -> AppState {
         let mut state = crate::mail::handlers::tests::test_state(false);
         state.capture_limiter.remember("known", "user:1");
         state.capture_limiter.set_parses("known", false);
@@ -2271,8 +2400,8 @@ mod tests {
             "response_rules": [{
                 "name": "Paid",
                 "enabled": true,
-                "logic": "and",
-                "conditions": [{ "field": "body_path", "op": "eq", "path": "a", "value": "1" }],
+                "logic": logic,
+                "conditions": conditions,
                 "response": { "status": 418, "body": "short", "headers": {} },
             }],
         }))
@@ -2291,7 +2420,7 @@ mod tests {
         };
         let headers = HeaderMap::new();
         let request = capture(state.clone(), Method::POST, target, headers, body.into());
-        let soon = std::time::Duration::from_secs(3);
+        let soon = std::time::Duration::from_secs(8);
         let answer = tokio::time::timeout(soon, request).await.unwrap();
         (answer.status(), text_of(answer).await)
     }
@@ -2337,6 +2466,84 @@ mod tests {
         drop(others);
         assert_eq!(answer_by_rules(&state).await, by_the_rule);
         assert_eq!(state.bodies.at_work(), 0);
+    }
+
+    /// Conditions that take longer than a brief search, of which the last holds.
+    fn long_patterns() -> Vec<serde_json::Value> {
+        let patterns = (2..=20).map(|i| format!("(?:[0-9]|,0){{{i}}}[^0]*[1-9]x"));
+        let body = patterns.chain(["(?s)^.*0]}$".to_string()]);
+        let body =
+            body.map(|value| serde_json::json!({ "field": "body", "op": "regex", "value": value }));
+        body.collect()
+    }
+
+    #[tokio::test]
+    async fn patterns_that_take_long_are_searched_in_a_turn_of_their_own() {
+        let mut conditions = long_patterns();
+        let last = conditions.last_mut().unwrap();
+        *last = serde_json::json!(
+            { "field": "body_path", "op": "regex", "path": "b", "value": r"^\[(0,)+0\]$" }
+        );
+        let state = with_rule(false, "or", conditions).await;
+        let by_the_rule = (StatusCode::IM_A_TEAPOT, "short".to_string());
+        assert_eq!(answer_by_rules(&state).await, by_the_rule);
+        // While another request of the account's is searched it waits, and
+        // holds nothing that requests need to be stored.
+        let second = std::time::Duration::from_secs(1);
+        let turn = state.bodies.search_turn("user:1", second).await;
+        assert!(turn.is_some());
+        let mut answer = std::pin::pin!(answer_by_rules(&state));
+        let early = tokio::time::timeout(second * 3 / 2, &mut answer).await;
+        assert!(early.is_err());
+        assert_eq!((state.bodies.at_work(), state.bodies.arrived()), (0, 0));
+        drop(turn);
+        assert_eq!(answer.await, by_the_rule);
+        assert_eq!(metrics::counted_here(), "capture.ok=2");
+        // The rules were known for the second, so it was stored without a guess.
+        assert_eq!(STORED_WITHOUT.get(), 1);
+        // Two at a time, and one for an account.
+        let short = second / 10;
+        let search_turn = |account| state.bodies.search_turn(account, short);
+        let _one = search_turn("user:1").await.unwrap();
+        assert!(search_turn("user:1").await.is_none());
+        let _two = search_turn("user:2").await.unwrap();
+        assert!(search_turn("user:3").await.is_none());
+        // Without room to wait it is answered as if there were no rules.
+        let room = std::iter::from_fn(|| state.bodies.searching("user:1", 64 * 1024));
+        let _full: Vec<_> = room.collect();
+        let plain = (StatusCode::OK, "OK".to_string());
+        assert_eq!(answer_by_rules(&state).await, plain);
+        assert_eq!(
+            metrics::counted_here(),
+            "answer.rules_missed=1 capture.ok=1"
+        );
+    }
+
+    #[test]
+    fn patterns_past_what_an_endpoint_may_have_never_match() {
+        let any = serde_json::json!({ "field": "body", "op": "regex", "value": "" });
+        let post = serde_json::json!({ "field": "method", "op": "eq", "value": "POST" });
+        let response = serde_json::json!({ "status": 201, "body": "", "headers": {} });
+        let rule = |conditions: &[&serde_json::Value]| serde_json::json!({ "logic": "and", "conditions": conditions, "response": response });
+        let mut rules = vec![rule(&[&any; 10]); 5];
+        rules.extend([rule(&[&any]), rule(&[&post])]);
+        let rules = serde_json::value::to_raw_value(&rules).unwrap();
+        let (rules, _) = read_answers("known", Some(rules), None);
+        let none = HashMap::new();
+        let ctx = RequestContext {
+            method: "POST",
+            path: "/",
+            headers: &none,
+            body: "",
+            query: &none,
+            content_type: None,
+            size: Some(0),
+        };
+        let body = LazyBody::new("", None);
+        assert_eq!(rules::matching_rule(&rules, &ctx, &body), Some(0));
+        assert_eq!(rules::matching_rule(&rules[4..], &ctx, &body), Some(0));
+        assert_eq!(rules::matching_rule(&rules[5..], &ctx, &body), Some(1));
+        assert_eq!(metrics::counted_here(), "answer.patterns_cut=1");
     }
 
     #[tokio::test]

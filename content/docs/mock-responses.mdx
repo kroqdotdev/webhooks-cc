@@ -77,7 +77,11 @@ Text operators are **is**, **is not**, **contains**, **does not contain**, **sta
 
 **Matches pattern** is a glob over the whole value: `*` matches within one path segment, `**` across segments, and `?` one character. `/webhooks/*/events` matches `/webhooks/stripe/events`; `/webhooks/**` matches anything under it.
 
-**Matches regex** takes an RE2 regular expression and searches anywhere in the value. Start it with `(?i)` to ignore case. RE2 has no backreferences or lookarounds, and it runs in time linear in the input, so a pattern can never slow the endpoint down.
+**Matches regex** takes an RE2 regular expression and searches anywhere in the value. Start it with `(?i)` to ignore case. RE2 has no backreferences or lookarounds. `\w`, `\d`, `\s` and `\b` match ASCII only, as in RE2. For letters of any language, use `\p{L}`.
+
+A class of many characters, such as `\p{L}`, can appear only a few times in one regular expression, and a count counts each repeat, so `\p{L}{4}` counts as four. About four of `\p{L}` fit. `\p{L}{4}` is accepted, but `\p{L}{5}`, `^\p{L}{2,20}$` and `\p{L}+ \p{L}+ \p{L}+ \p{L}+ \p{L}+` are refused. `\p{L}+` counts once, so use `+` instead of a count. Smaller classes fit more often: `\p{Lu}` about ten times, `\p{Greek}` about thirty. `\w{100}` and `[a-z]{2,20}` are accepted.
+
+A few rare spellings are refused when you save. The message says what to write instead: `\{` for a literal `{`, `\[` for a literal `[` inside brackets, and `\-` for a `-` right after `\w` inside brackets, so `[\w\-.]` rather than `[\w-.]`.
 
 ### Example: route by provider
 
@@ -111,6 +115,9 @@ Simulate different responses for different providers on a single endpoint:
 
 - At most **50 rules** per endpoint and **10 conditions** per rule.
 - Patterns and regular expressions: at most 500 characters. Condition values: at most 4,096 characters.
+- At most **50 patterns** per endpoint, globs and regular expressions together, across all rules, switched-off rules included. Saving more is refused. If an endpoint already has more, the conditions past the first 50 never match.
+- The patterns of all rules together also have a limit on classes such as `\p{L}` and wide ranges such as `[一-龥]` used with `(?i)`. 50 ordinary patterns are far below it.
+- The time spent searching patterns on one request is limited. 50 ordinary patterns on a 1 MB body stay well below it. A condition that is not finished in that time does not match. Most requests are searched at once. When the patterns take longer on a request, it is stored first and then searched, and the sender waits up to 10 seconds. If the search is not done by then, the sender gets a plain `200` with the body `OK`. When too many requests are already waiting to be searched, the sender gets the same plain `200` at once, without the wait. The request is stored in both cases.
 
 ## Placeholders
 

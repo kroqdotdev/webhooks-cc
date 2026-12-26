@@ -33,8 +33,9 @@ sqlx = { version = "0.9", features = ["runtime-tokio", "tls-rustls", "postgres",
 chrono = { version = "0.4", features = ["serde"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 url = "2"
-# Response rule patterns; linear time in the input, so a pattern cannot stall a capture.
-regex = "1"
+# Response rule patterns: linear time in the input, limited in handlers/patterns.rs.
+regex-automata = { version = "0.4", default-features = false, features = ["std", "syntax", "hybrid", "unicode", "perf-literal-substring"] }
+regex-syntax = "0.8"
 uuid = { version = "1", features = ["v4"] }
 # Signature verification
 hmac = "0.13"

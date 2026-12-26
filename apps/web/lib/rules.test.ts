@@ -3,7 +3,14 @@ import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { ConditionGroup, RuleSubject } from "@webhooks-cc/sdk";
 import * as sdk from "@webhooks-cc/sdk";
-import { conditionProblems, conditionsHold, regexMatches, regexProblem } from "./rules";
+import { validateResponseRules } from "./request-validation";
+import {
+  conditionProblems,
+  conditionsHold,
+  regexMatches,
+  regexProblem,
+  responsePatternChecks,
+} from "./rules";
 
 vi.mock("@webhooks-cc/sdk", async (importOriginal) => {
   const sdk = await importOriginal<typeof import("@webhooks-cc/sdk")>();
@@ -100,6 +107,80 @@ describe("conditions with RE2", () => {
     expect(
       await conditionsHold({ conditions: [{ field: "path", op: "matches", value: glob }] }, subject)
     ).toBe(true);
+  });
+
+  it("saves for a response rule only what the receiver runs", async () => {
+    const { vectors: patterns } = JSON.parse(
+      readFileSync(resolve(__dirname, "../../../packages/sdk/conformance/patterns.json"), "utf8")
+    ) as {
+      vectors: { pattern: string; accepted: boolean; matches?: string[]; misses?: string[] }[];
+    };
+    for (const { pattern, accepted, matches = [], misses = [] } of patterns) {
+      const problems = conditionProblems(
+        [{ field: "path", op: "regex", value: pattern }],
+        "response"
+      );
+      expect(problems, pattern).toHaveLength(accepted ? 0 : 1);
+      if (!accepted) continue;
+      for (const text of matches)
+        expect(await regexMatches(pattern, text), `${pattern} on ${text}`).toBe(true);
+      for (const text of misses)
+        expect(await regexMatches(pattern, text), `${pattern} on ${text}`).toBe(false);
+    }
+  });
+
+  it("says how to write what the receiver does not run, and leaves filters alone", () => {
+    const problems = (op: string, value: string, use: "response" | "filter") =>
+      conditionProblems([{ field: "path", op, value }], use).join();
+    expect(problems("regex", "[\\w-.]", "response")).toContain(
+      "- after \\w in brackets does not work"
+    );
+    expect(problems("regex", "[a&&b]", "response")).toContain("write \\&\\&");
+    const many = "^\\p{L}{2,20}$";
+    expect(problems("regex", many, "response")).toContain(
+      "can appear only a few times in one pattern"
+    );
+    for (const pattern of ["[\\w-.]", "[a&&b]", "a{", many])
+      expect(problems("regex", pattern, "filter")).toBe("");
+  });
+
+  it("limits what all patterns of an endpoint take", () => {
+    const accepted = (pattern: string, op = "regex") => {
+      const patterns = responsePatternChecks();
+      for (let i = 0; i < 100; i++) {
+        const condition = { field: "path", op, value: pattern + i };
+        const [problem] = conditionProblems([condition], "response", "", patterns);
+        if (problem) expect(problem).toContain(i === 50 ? "at most 50" : "together are too large");
+        if (problem) return i;
+      }
+      return 100;
+    };
+    for (const pattern of [
+      "(?i)invoice.{0,80}(overdue|unpaid)",
+      "^[\\w.-]{1,64}$",
+      "^\\p{Lu}\\p{L}+ \\p{Lu}\\p{L}+$",
+      "(?i)[一-龥]{3}",
+    ])
+      expect(accepted(pattern), pattern).toBe(50);
+    expect(accepted("/hooks/*/", "matches")).toBe(50);
+    // Wide ranges with (?i) count for more.
+    expect(accepted("(?i)^[一-龥]+ [一-龥]+$")).toBeLessThan(45);
+  });
+
+  it("counts the patterns of all rules together when they are saved", async () => {
+    const rule = (i: number) => ({
+      conditions: Array.from({ length: 10 }, (_, k) => ({
+        field: "body",
+        op: "regex",
+        value: `order ${i} ${k}`,
+      })),
+      response: { status: 201, body: "", headers: {} },
+    });
+    const save = (rules: number) =>
+      validateResponseRules(Array.from({ length: rules }, (_, i) => rule(i)));
+    expect(save(5).valid).toBe(true);
+    const refused = save(6);
+    expect(refused.valid || (await refused.response.json()).error).toContain("at most 50");
   });
 
   it("keeps filter-only fields out of response rules", () => {

@@ -13,6 +13,7 @@ Test data every webhooks.cc SDK must pass. The TypeScript SDK in this package is
 | `errors.json`            | Turn an API error answer (status and body) into the error's text before any hint, say whether a 401 or 404 gets the SDK's hint, and read the error code.                                        |
 | `lists.json`             | List requests with and without bodies (`requests.list`, `requests.listPaginated`): the parameters sent, and a body that was left out told apart from an empty one.                              |
 | `rules.json`             | Evaluate conditions of response rules and forwarding filters. The receiver runs these (Rust); a port needs them only if it evaluates conditions itself.                                         |
+| `patterns.json`          | Which regular expressions a response rule may have, and what they match. Written by hand, for the web app (which refuses the others) and the receiver (Rust); a port does not need them.        |
 | `agent-credentials.json` | Find, read and write the agent credential file the MCP server, the SDKs and the CLI share (`agent-credentials.md`). Written by `src/__tests__/agent-credentials.test.ts`.                       |
 | `placeholders.json`      | Fill in `{{ ... }}` placeholders in mock responses. The receiver runs these (Rust); a port needs them only if it renders templates itself.                                                      |
 

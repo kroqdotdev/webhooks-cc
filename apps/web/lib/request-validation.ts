@@ -12,7 +12,7 @@ import {
 } from "@webhooks-cc/sdk";
 import { z } from "zod";
 import { checkForwardUrl } from "./forwarding/target";
-import { conditionProblems } from "./rules";
+import { conditionProblems, responsePatternChecks } from "./rules";
 
 /**
  * Validate a notificationUrl field from a request body: undefined or null
@@ -164,6 +164,7 @@ export function validateResponseRules(
       ),
     };
   }
+  const patterns = responsePatternChecks();
   for (let i = 0; i < value.length; i++) {
     const rule = value[i] as Record<string, unknown>;
     if (!rule || typeof rule !== "object" || Array.isArray(rule)) {
@@ -210,7 +211,12 @@ export function validateResponseRules(
     }
     // Fields, operators, lengths and patterns: the SDK's rule language, with
     // regular expressions checked by RE2 as the receiver compiles them.
-    const problems = conditionProblems(conditions, "response", `responseRules[${i}].conditions`);
+    const problems = conditionProblems(
+      conditions,
+      "response",
+      `responseRules[${i}].conditions`,
+      patterns
+    );
     if (problems.length > 0) {
       return {
         valid: false,
