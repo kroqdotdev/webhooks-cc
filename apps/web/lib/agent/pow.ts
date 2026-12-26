@@ -197,24 +197,3 @@ export function verifySolution(input: {
 
   return { ok: true, id: payload.id, difficulty: payload.d, count: payload.n };
 }
-
-/**
- * Straightforward solver (one createHash per attempt). The SDK ships the
- * fast one; this one serves tests and scripts.
- */
-export function solveChallenge(challenge: string, difficulty: number, count: number): string[] {
-  const nonces: string[] = [];
-  for (let i = 0; i < count; i += 1) {
-    let nonce = 0;
-    while (
-      !hasLeadingZeroBits(
-        createHash("sha256").update(`${challenge}.${i}.${nonce}`).digest(),
-        difficulty
-      )
-    ) {
-      nonce += 1;
-    }
-    nonces.push(String(nonce));
-  }
-  return nonces;
-}

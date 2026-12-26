@@ -1,9 +1,5 @@
+import "@/tests/env/public";
 import { describe, expect, test } from "vitest";
-
-process.env.NEXT_PUBLIC_APP_URL = "https://webhooks.cc";
-process.env.NEXT_PUBLIC_WEBHOOK_URL = "https://go.webhooks.cc";
-process.env.NEXT_PUBLIC_SUPABASE_URL = "https://supabase.example.test";
-process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "test-anon-key";
 
 const routes = {
   "/api/agent/auth": await import("./route"),

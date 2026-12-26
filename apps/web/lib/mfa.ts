@@ -30,8 +30,3 @@ export function sessionAal(token: string): "aal1" | "aal2" {
 export function hasVerifiedFactor(user: UserWithFactors): boolean {
   return (user.factors ?? []).some((factor) => factor.status === "verified");
 }
-
-/** True when the account has a second factor and this session has not used it. */
-export function needsSecondFactor(user: UserWithFactors, token: string): boolean {
-  return hasVerifiedFactor(user) && sessionAal(token) !== "aal2";
-}

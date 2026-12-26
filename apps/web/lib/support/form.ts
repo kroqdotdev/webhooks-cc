@@ -1,27 +1,7 @@
+import { readBodyUpTo } from "@/lib/request-body";
 import { cleanImage, ImageError } from "./images";
 import { MAX_IMAGE_BYTES, MAX_IMAGES } from "./shared";
 import type { CleanImage } from "./tickets";
-
-/** The whole body, or null once it passes `max` bytes. */
-async function readCapped(
-  stream: ReadableStream<Uint8Array>,
-  max: number
-): Promise<Uint8Array | null> {
-  const reader = stream.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > max) {
-      await reader.cancel().catch(() => undefined);
-      return null;
-    }
-    chunks.push(value);
-  }
-  return Buffer.concat(chunks);
-}
 
 /** The largest form a ticket or reply can be: the images plus text. */
 export const MAX_FORM_BYTES = MAX_IMAGES * MAX_IMAGE_BYTES + 256 * 1024;
@@ -44,12 +24,13 @@ export async function readSupportForm(
   if (length > MAX_FORM_BYTES) return bad("The message and its images are too large.", 413);
   // A chunked body has no length to check up front: read it with a cap.
   if (!request.headers.get("content-length") && request.body) {
-    const capped = await readCapped(request.body, MAX_FORM_BYTES);
-    if (!capped) return bad("The message and its images are too large.", 413);
+    const capped = await readBodyUpTo(request, MAX_FORM_BYTES);
+    if (capped === "too_large") return bad("The message and its images are too large.", 413);
+    if (capped === "unreadable") throw new Error("the support form broke off while it was read");
     request = new Request(request.url, {
       method: request.method,
       headers: request.headers,
-      body: new Uint8Array(capped),
+      body: capped,
     });
   }
 

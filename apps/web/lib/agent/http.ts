@@ -4,45 +4,15 @@ import { assertionSigningConfigured } from "./assertion";
 import { adaptiveDifficulty, issueChallenge, type PowChallenge } from "./pow";
 import { AgentError } from "./errors";
 import { reportError } from "@/lib/observability";
+import { readBodyUpTo } from "@/lib/request-body";
 
 /** Agent request bodies are small: an assertion, a few fields, 32 nonces. */
 export const MAX_AGENT_BODY_BYTES = 16 * 1024;
 
-/**
- * Reads the body, stopping as soon as it passes `max` bytes, whatever the
- * Content-Length says (a chunked body has none). Null when it is longer or
- * cannot be read.
- */
+/** The body, or null when it is longer than `max` bytes or cannot be read. */
 export async function readBoundedBody(request: Request, max: number): Promise<Uint8Array | null> {
-  const declared = Number(request.headers.get("content-length") ?? "0");
-  if (Number.isFinite(declared) && declared > max) return null;
-  if (!request.body) return new Uint8Array(0);
-
-  const reader = request.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      size += value.byteLength;
-      if (size > max) {
-        await reader.cancel().catch(() => {});
-        return null;
-      }
-      chunks.push(value);
-    }
-  } catch {
-    return null;
-  }
-
-  const body = new Uint8Array(size);
-  let offset = 0;
-  for (const chunk of chunks) {
-    body.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return body;
+  const body = await readBodyUpTo(request, max);
+  return typeof body === "string" ? null : body;
 }
 
 /**

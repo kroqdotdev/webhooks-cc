@@ -3,7 +3,7 @@
 import { InlineLoading, PageLoading } from "@/components/page-loading";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Suspense, useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { SiteHeader } from "@/components/nav/site-header";
 import { SupabaseAuthProvider, useAuth } from "@/components/providers/supabase-auth-provider";
@@ -23,7 +23,6 @@ interface RequestView {
   client: {
     name: string | null;
     verifiedHost: string | null;
-    clientUri: string | null;
     kind: "metadata_document" | "registered";
   };
   redirectHost: string;
@@ -43,9 +42,7 @@ export default function OAuthAuthorizePage() {
   return (
     <SupabaseAuthProvider>
       <MfaGate>
-        <Suspense fallback={<PageLoading />}>
-          <AuthorizeContent />
-        </Suspense>
+        <AuthorizeContent />
       </MfaGate>
     </SupabaseAuthProvider>
   );

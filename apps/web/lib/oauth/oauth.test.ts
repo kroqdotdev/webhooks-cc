@@ -137,7 +137,6 @@ describe("checkAuthorizationRequest", () => {
       clientId: CLAUDE,
       name: "Claude",
       verifiedHost: "claude.ai",
-      clientUri: "https://claude.ai",
       redirectUris: ["https://claude.ai/api/mcp/auth_callback"],
       kind: "metadata_document",
     });

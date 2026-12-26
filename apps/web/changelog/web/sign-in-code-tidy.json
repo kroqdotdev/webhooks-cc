@@ -1,0 +1,8 @@
+{
+  "title": "Sign-in errors for screen readers",
+  "items": [
+    "Screen readers announce the error above the GitHub and Google sign-in buttons",
+    "A rate-limited OAuth call also says how much of the limit is left, in the `X-RateLimit-*` headers",
+    "The code behind sign-in, agent registration and OAuth was tidied; it works as before"
+  ]
+}

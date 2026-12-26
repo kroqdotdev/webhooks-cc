@@ -99,13 +99,9 @@ export function signUpHref(from?: string | null, redirect?: string): string {
  * can make an account, and then the source is kept (app/auth/callback); for an
  * existing account a sign-in never records one (shouldRecordSignupSource).
  */
-export function signInHref(from?: string | null, redirect?: string): string {
-  const params = new URLSearchParams();
+export function signInHref(from?: string | null): string {
   const source = parseSignupSource(from);
-  if (source) params.set("from", source);
-  if (redirect) params.set("redirect", redirect);
-  const query = params.toString();
-  return query ? `/login?${query}` : "/login";
+  return source ? `/login?${new URLSearchParams({ from: source })}` : "/login";
 }
 
 /**

@@ -11,6 +11,7 @@ import {
 import {
   InvalidGrantError,
   mintAccessToken,
+  readRegistration,
   revokeAgentToken,
   type RegistrationRow,
 } from "@/lib/agent/registrations";
@@ -54,15 +55,8 @@ export class OAuthGrantError extends Error {
   }
 }
 
-async function loadRegistration(id: string): Promise<RegistrationRow> {
-  const admin = createAdminClient();
-  const { data, error } = await admin.from("agent_registrations").select("*").eq("id", id).single();
-  if (error) throw error;
-  return data;
-}
-
 async function issueTokens(registrationId: string, refreshToken: string): Promise<OAuthTokens> {
-  const registration = await loadRegistration(registrationId);
+  const registration = await readRegistration(registrationId);
   const issuedAtMs = Date.now();
   // Inserted only while the grant is unrevoked (insert_agent_access_token()).
   let token: Awaited<ReturnType<typeof mintAccessToken>>;
@@ -82,7 +76,7 @@ async function issueTokens(registrationId: string, refreshToken: string): Promis
   // The insert holds the grant until it commits, so a revocation either
   // came first or deletes this token too; kept as a second check, since the
   // bearer check never reads the registration.
-  if ((await loadRegistration(registrationId)).revoked_at) {
+  if ((await readRegistration(registrationId)).revoked_at) {
     await revokeAgentToken(token.accessToken);
     throw new OAuthGrantError("invalid_grant", "The connection was ended. Connect again.");
   }

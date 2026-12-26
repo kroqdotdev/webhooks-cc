@@ -9,7 +9,7 @@ import {
   JWT_BEARER_GRANT,
   REFRESH_TOKEN_GRANT,
 } from "@/lib/agent/constants";
-import { oauthError, oauthJson } from "@/lib/agent/errors";
+import { oauthError, oauthJson, rateLimitedResponse } from "@/lib/agent/errors";
 import { issuer, readAgentBody } from "@/lib/agent/http";
 import { exchangeAssertion, hashClaimToken, InvalidGrantError } from "@/lib/agent/registrations";
 import { orgIssuerCandidate } from "@/lib/agent/org-id-jag";
@@ -55,20 +55,10 @@ async function token(request: Request): Promise<Response> {
     return oauthError(400, "invalid_request", "Send grant_type and its parameters.");
   }
 
-  // Hosted MCP clients (claude.ai, ChatGPT) refresh for many users from few
-  // addresses; their codes and refresh tokens cannot be guessed, so they
-  // get a wider budget than the agent grants. So does an issuer a team
-  // trusts, counted per issuer (lib/agent/token-rate-limit.ts).
-  const oauthGrant =
-    body.grant_type === AUTHORIZATION_CODE_GRANT || body.grant_type === REFRESH_TOKEN_GRANT;
   const limit = await tokenRateLimit(request, body);
-  if (limit.response) {
-    return oauthError(429, "rate_limited", "Too many requests. Wait and retry.", {
-      "Retry-After": limit.response.headers.get("Retry-After") ?? "60",
-    });
-  }
+  if (limit.response) return rateLimitedResponse(limit.response);
 
-  if (oauthGrant) {
+  if (body.grant_type === AUTHORIZATION_CODE_GRANT || body.grant_type === REFRESH_TOKEN_GRANT) {
     return oauthTokenGrant(request, body);
   }
   if (body.grant_type === CLAIM_GRANT) {

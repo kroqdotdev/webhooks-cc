@@ -79,7 +79,6 @@ describe("signUpHref", () => {
 describe("signInHref", () => {
   it("names the page without asking for the sign-up form", () => {
     expect(signInHref("page:/compare/smee")).toBe("/login?from=page%3A%2Fcompare%2Fsmee");
-    expect(signInHref("page:/", "/teams")).toBe("/login?from=page%3A%2F&redirect=%2Fteams");
   });
 
   it("is the bare page without a source", () => {

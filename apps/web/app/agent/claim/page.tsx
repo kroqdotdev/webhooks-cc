@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { SiteHeader } from "@/components/nav/site-header";
 import { SupabaseAuthProvider, useAuth } from "@/components/providers/supabase-auth-provider";
 import { MfaGate } from "@/components/auth/mfa-challenge";
+import type { AttemptView } from "@/lib/agent/claims";
 import { createClient } from "@/lib/supabase/client";
 import { Card } from "@/components/ui/card";
 
@@ -18,23 +19,6 @@ import { Card } from "@/components/ui/card";
  * in, checks what is asking, and types the 6-digit code the agent shows.
  * Nothing from the URL is rendered: every label comes from the server.
  */
-
-interface AttemptView {
-  state: "pending" | "expired" | "denied" | "locked";
-  clientName: string | null;
-  kind: "anonymous" | "service_auth" | "identity_assertion";
-  provider: string | null;
-  /** An organisation's ID-JAG: the team it connects through, and the full issuer. */
-  trustedBy?: { team: string; issuer: string } | null;
-  registeredAt: number;
-  attemptExpiresAt: number | null;
-  requestedFor: string;
-  signedInAs: string | null;
-  emailMatches: boolean;
-  codesLeft: number;
-  firstAgent: boolean;
-  endpoints: { slug: string; requestCount: number }[];
-}
 
 type Phase =
   | { kind: "loading" }

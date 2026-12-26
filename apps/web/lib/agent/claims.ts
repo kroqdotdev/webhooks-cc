@@ -323,7 +323,6 @@ export interface AttemptView {
    */
   trustedBy: { team: string; issuer: string } | null;
   registeredAt: number;
-  attemptExpiresAt: number | null;
   requestedFor: string;
   signedInAs: string | null;
   emailMatches: boolean;
@@ -395,7 +394,6 @@ export async function readClaimAttempt(
         : null,
     trustedBy,
     registeredAt: Date.parse(registration.created_at),
-    attemptExpiresAt: attemptExpires,
     requestedFor: maskEmail(hint),
     signedInAs: user.email,
     emailMatches: Boolean(user.email) && user.email === hint,

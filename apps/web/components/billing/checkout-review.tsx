@@ -1,5 +1,6 @@
 "use client";
 
+import { NetworkNoticeBox } from "@/components/form-alert";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { askedAgo, countryName } from "@/lib/asked-from";
@@ -96,18 +97,7 @@ export function CheckoutReview(props: {
         </div>
       </Card>
 
-      {notice && (
-        <div
-          className={
-            notice.level === "warning"
-              ? "text-sm text-destructive-ink bg-destructive/10 border border-destructive/40 rounded-md p-3 mb-4"
-              : "text-sm border rounded-md p-3 mb-4"
-          }
-          role={notice.level === "warning" ? "alert" : "note"}
-        >
-          {notice.text}
-        </div>
-      )}
+      <NetworkNoticeBox notice={notice} />
 
       <p className="text-sm text-muted-foreground mb-4 text-center">
         Nothing is charged here. Continuing takes you to Polar, who handles payments for

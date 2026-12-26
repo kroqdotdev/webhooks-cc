@@ -4,6 +4,7 @@ import { buildApprovalRequestEmail } from "@/lib/email/approval-request-email";
 import { sendEmail } from "@/lib/email/mailer";
 import { reportError } from "@/lib/observability";
 import { loggablePolarError } from "@/lib/polar";
+import { webhooksOrigin } from "@/lib/site";
 import { actionSpec, type ApprovalAction } from "./actions";
 import { ApprovalError, approvalEmailRecipient, createApproval, type Asker } from "./store";
 
@@ -64,7 +65,8 @@ async function notifyOwner(
 ): Promise<void> {
   const to = await approvalEmailRecipient(userId);
   if (!to) return;
-  const appUrl = process.env.NEXT_PUBLIC_APP_URL || "https://webhooks.cc";
   const asker = requester.charAt(0).toUpperCase() + requester.slice(1);
-  await sendEmail(buildApprovalRequestEmail({ to, summary, requester: asker, url, appUrl }));
+  await sendEmail(
+    buildApprovalRequestEmail({ to, summary, requester: asker, url, appUrl: webhooksOrigin() })
+  );
 }

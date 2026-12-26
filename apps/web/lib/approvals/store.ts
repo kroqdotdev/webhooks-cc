@@ -1,4 +1,5 @@
 import { userCodePart } from "@/lib/ids";
+import { webhooksOrigin } from "@/lib/site";
 import { cleanUntrustedName } from "@/lib/untrusted-name";
 import { reportError } from "@/lib/observability";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -71,10 +72,6 @@ type Row = {
 const COLUMNS =
   "id, user_id, action, params, summary, user_code, status, requested_by_key, requested_by_agent, requester, client, country, network, created_at, completed_at, expires_at, result";
 
-function appUrl(): string {
-  return process.env.NEXT_PUBLIC_APP_URL || "https://webhooks.cc";
-}
-
 /** approvals.summary holds at most this many characters (migration 00097). */
 const MAX_SUMMARY = 300;
 
@@ -95,7 +92,7 @@ function view(row: Row): ApprovalView {
     action: row.action,
     summary: row.summary,
     code: row.user_code,
-    url: `${appUrl()}/approve?code=${encodeURIComponent(row.user_code)}`,
+    url: `${webhooksOrigin()}/approve?code=${encodeURIComponent(row.user_code)}`,
     expiresAt: row.expires_at,
   };
 }
@@ -153,7 +150,7 @@ async function requesterLabel(asker: Asker): Promise<string> {
 
 /**
  * Records an approval for the asker's account. The action's parameters were
- * checked by the caller (parseApprovalParams).
+ * checked by the caller (the action's own `parse`, in requestApproval()).
  */
 export async function createApproval(input: {
   asker: Asker;

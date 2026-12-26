@@ -1,10 +1,4 @@
-// publicEnv() validates the whole public schema on first use and is
-// memoized (the redirect URI is the app URL's callback).
-process.env.NEXT_PUBLIC_APP_URL = "https://webhooks.cc";
-process.env.NEXT_PUBLIC_WEBHOOK_URL ??= "https://go.webhooks.cc";
-process.env.NEXT_PUBLIC_SUPABASE_URL ??= "https://example.supabase.co";
-process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ??= "test-anon-key";
-
+import "@/tests/env/public";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({

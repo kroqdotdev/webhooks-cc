@@ -148,8 +148,9 @@ vi.mock("@/lib/forwarding/send", () => ({
   },
 }));
 
-const { verifyOrgIdJag, looksLikeIdJag, orgIssuerCandidate, orgClientName } =
-  await import("./org-id-jag");
+const { verifyIdJag } = await import("./id-jag");
+const { __resetTrustedProviders } = await import("./trusted-providers");
+const { verifyOrgIdJag, orgIssuerCandidate, orgClientName } = await import("./org-id-jag");
 const { orgIdJagGrant, identityRateKey, UNVERIFIED_DESCRIPTION } =
   await import("./org-id-jag-grant");
 const { issuerRateKey } = await import("./token-rate-limit");
@@ -254,6 +255,25 @@ beforeEach(async () => {
   rateKeys.length = 0;
   exhausted.clear();
   failMint = false;
+});
+
+describe("verifyIdJag", () => {
+  test("takes an email only when the provider says it is verified", async () => {
+    const jwks = { keys: [await publicJwk(publicKey, KID)] };
+    env.AGENT_IDJAG_PROVIDERS = JSON.stringify([{ iss: ISS, jwks }]);
+    __resetTrustedProviders();
+    const aud = `${APP}/api/`;
+    expect(await verifyIdJag(await mint({ aud }))).toMatchObject({
+      ok: true,
+      email: "Member@Example.com",
+    });
+    for (const emailVerified of [null, false, "true"]) {
+      expect(await verifyIdJag(await mint({ aud, emailVerified }))).toMatchObject({
+        ok: false,
+        error: "missing_verified_email",
+      });
+    }
+  });
 });
 
 describe("verifyOrgIdJag", () => {
@@ -438,27 +458,6 @@ describe("verifyOrgIdJag", () => {
     expect(await verifyOrgIdJag(await mint(), CLIENT)).toMatchObject({
       error: "keys_unavailable",
     });
-  });
-
-  test("refuses a key set over the size cap", async () => {
-    const jwk = await publicJwk(publicKey, KID);
-    serveIssuer(ISS, { keys: Array.from({ length: 8 }, (_, i) => ({ ...jwk, kid: `k${i}` })) });
-    expect(await verifyOrgIdJag(await mint(), CLIENT)).toMatchObject({
-      error: "keys_too_large",
-    });
-  });
-
-  test("reads the typ: our own assertions carry the ID-JAG typ too", async () => {
-    expect(looksLikeIdJag(await mint())).toBe(true);
-    expect(looksLikeIdJag(await mint({ typ: "JWT" }))).toBe(false);
-    expect(looksLikeIdJag("garbage")).toBe(false);
-    const ours = await signAssertion({
-      registrationId: crypto.randomUUID(),
-      stage: "claimed",
-      expiresAt: new Date(Date.now() + 3600_000),
-      email: "member@example.com",
-    });
-    expect(looksLikeIdJag(ours)).toBe(true);
   });
 });
 
@@ -649,7 +648,11 @@ describe("orgIdJagGrant", () => {
       { client_id: CLIENT },
       await mint({ aud: "https://elsewhere.example" })
     );
-    expect((await res.json()).error_description).toContain("invalid_audience");
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      error: "invalid_grant",
+      error_description: expect.stringContaining("invalid_audience"),
+    });
   });
 
   test("answers 429 once the identity's budget is spent, before linking", async () => {
@@ -676,16 +679,6 @@ describe("orgIdJagGrant", () => {
     const res = await orgIdJagGrant(tokenRequest(), { client_id: CLIENT }, assertion);
     expect(res.status).toBe(400);
     expect(await res.json()).toMatchObject({ error: "access_denied" });
-  });
-
-  test("answers invalid_grant for an assertion that fails a check", async () => {
-    const res = await orgIdJagGrant(
-      tokenRequest(),
-      { client_id: CLIENT },
-      await mint({ aud: "https://elsewhere.example" })
-    );
-    expect(res.status).toBe(400);
-    expect(await res.json()).toMatchObject({ error: "invalid_grant" });
   });
 
   test("audits an unsigned refusal once a minute per address and code, counting the rest", async () => {

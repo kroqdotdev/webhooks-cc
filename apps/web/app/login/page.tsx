@@ -1,5 +1,6 @@
 "use client";
 
+import { FormAlert } from "@/components/form-alert";
 import { PageLoading } from "@/components/page-loading";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
@@ -28,11 +29,6 @@ function LoginContent() {
   const site = useSite();
   const router = useRouter();
   const searchParams = useSearchParams();
-  const [hasMounted, setHasMounted] = useState(false);
-
-  useEffect(() => {
-    setHasMounted(true);
-  }, []);
 
   const rawRedirect = searchParams.get("redirect");
   // A path on this site only (lib/auth-redirect.ts).
@@ -53,7 +49,7 @@ function LoginContent() {
     }
   }, [isAuthenticated, isLoading, router, redirectTo]);
 
-  if (!hasMounted || isLoading || isAuthenticated) {
+  if (isLoading || isAuthenticated) {
     return <PageLoading />;
   }
 
@@ -66,14 +62,7 @@ function LoginContent() {
         <p className="text-muted-foreground">Continue with GitHub, Google, or email</p>
       </div>
 
-      {urlError ? (
-        <div
-          className="text-sm text-destructive-ink bg-destructive/10 border border-destructive/40 rounded-md p-3 mb-4"
-          role="alert"
-        >
-          {urlError}
-        </div>
-      ) : null}
+      {urlError ? <FormAlert className="mb-4">{urlError}</FormAlert> : null}
 
       <OAuthSignInButtons redirectTo={redirectTo} signupSource={signupSource} />
 

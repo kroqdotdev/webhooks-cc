@@ -1,10 +1,4 @@
-// publicEnv() validates the whole public schema on first use and is
-// memoized, so pin the app URL and give the other required values dummies.
-process.env.NEXT_PUBLIC_APP_URL = "https://webhooks.cc";
-process.env.NEXT_PUBLIC_WEBHOOK_URL ??= "https://go.webhooks.cc";
-process.env.NEXT_PUBLIC_SUPABASE_URL ??= "https://example.supabase.co";
-process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ??= "test-anon-key";
-
+import "@/tests/env/public";
 import { describe, expect, it } from "vitest";
 import { GET } from "./route";
 

@@ -5,12 +5,14 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
+import { CODE_PATTERN, EnterCode, formatCode, Notice } from "@/components/auth/code-entry";
+import { FormAlert, NetworkNoticeBox } from "@/components/form-alert";
 import { SiteHeader } from "@/components/nav/site-header";
 import { InlineLoading, PageLoading } from "@/components/page-loading";
 import { SupabaseAuthProvider, useAuth } from "@/components/providers/supabase-auth-provider";
 import { MfaGate } from "@/components/auth/mfa-challenge";
 import { trackCliDeviceAuthorized } from "@/lib/analytics";
+import { askedAgo, countryName } from "@/lib/asked-from";
 import { networkNotice } from "@/lib/device-login-notice";
 
 // The page a device login is approved on. `whk auth login` opens it with the
@@ -49,14 +51,6 @@ type Phase =
   | { kind: "denied" }
   | { kind: "gone"; message: string }
   | { kind: "failed"; message: string };
-
-const CODE_PATTERN = /^[A-Z0-9]{4}-[A-Z0-9]{4}$/;
-
-/** XXXX-XXXX from whatever was typed or pasted. */
-function formatCode(value: string): string {
-  const cleaned = value.toUpperCase().replace(/[^A-Z0-9]/g, "");
-  return cleaned.length <= 4 ? cleaned : `${cleaned.slice(0, 4)}-${cleaned.slice(4, 8)}`;
-}
 
 function CliVerifyContent() {
   const { isAuthenticated, isLoading, user } = useAuth();
@@ -140,10 +134,15 @@ function CliVerifyContent() {
 
           {phase.kind === "enter" && (
             <EnterCode
+              title="Approve a CLI login"
+              inputId="device-code"
               onSubmit={(entered) =>
                 router.replace(`/cli/verify?code=${encodeURIComponent(entered)}`)
               }
-            />
+            >
+              Enter the code your terminal shows. Newer versions of whk open this page with the code
+              already in it.
+            </EnterCode>
           )}
 
           {phase.kind === "review" && (
@@ -199,69 +198,6 @@ function CliVerifyContent() {
   );
 }
 
-function Notice({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <div className="text-center">
-      <h1 className="text-2xl font-bold mb-3">{title}</h1>
-      <p className="text-muted-foreground">{children}</p>
-    </div>
-  );
-}
-
-function EnterCode({ onSubmit }: { onSubmit: (code: string) => void }) {
-  const [value, setValue] = useState("");
-  return (
-    <form
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (CODE_PATTERN.test(value)) onSubmit(value);
-      }}
-    >
-      <h1 className="text-2xl font-bold mb-2 text-center">Approve a CLI login</h1>
-      <p className="text-muted-foreground mb-6 text-center">
-        Enter the code your terminal shows. Newer versions of whk open this page with the code
-        already in it.
-      </p>
-      <label htmlFor="device-code" className="sr-only">
-        Code
-      </label>
-      <Input
-        id="device-code"
-        value={value}
-        onChange={(e) => setValue(formatCode(e.target.value))}
-        placeholder="XXXX-XXXX"
-        className="h-14 text-center text-2xl tracking-[0.3em] font-mono mb-4"
-        maxLength={9}
-        autoComplete="off"
-        autoFocus
-      />
-      <Button type="submit" className="w-full h-12 text-base" disabled={!CODE_PATTERN.test(value)}>
-        Continue
-      </Button>
-    </form>
-  );
-}
-
-function countryName(code: string): string {
-  if (code === "T1") return "the Tor network";
-  try {
-    return new Intl.DisplayNames(["en"], { type: "region" }).of(code) ?? code;
-  } catch {
-    return code;
-  }
-}
-
-function place(login: LoginRequest): string {
-  if (!login.country) return "Unknown";
-  return countryName(login.country);
-}
-
-function ago(timestamp: number): string {
-  const minutes = Math.floor((Date.now() - timestamp) / 60_000);
-  if (minutes < 1) return "Less than a minute ago";
-  return minutes === 1 ? "1 minute ago" : `${minutes} minutes ago`;
-}
-
 function Review(props: {
   login: LoginRequest;
   email: string | null;
@@ -271,7 +207,6 @@ function Review(props: {
   onDeny: () => void;
 }) {
   const { login } = props;
-  const notice = networkNotice(login.network, login.remote);
 
   return (
     <div>
@@ -313,40 +248,22 @@ function Review(props: {
         </div>
         <div className="flex justify-between gap-4">
           <dt className="text-muted-foreground">From</dt>
-          <dd className="text-right">{place(login)}</dd>
+          <dd className="text-right">{login.country ? countryName(login.country) : "Unknown"}</dd>
         </div>
         <div className="flex justify-between gap-4">
           <dt className="text-muted-foreground">Asked</dt>
-          <dd className="text-right">{ago(login.createdAt)}</dd>
+          <dd className="text-right">{askedAgo(login.createdAt)}</dd>
         </div>
       </Card>
 
-      {notice && (
-        <div
-          className={
-            notice.level === "warning"
-              ? "text-sm text-destructive-ink bg-destructive/10 border border-destructive/40 rounded-md p-3 mb-4"
-              : "text-sm border rounded-md p-3 mb-4"
-          }
-          role={notice.level === "warning" ? "alert" : "note"}
-        >
-          {notice.text}
-        </div>
-      )}
+      <NetworkNoticeBox notice={networkNotice(login.network, login.remote)} />
 
       <p className="text-sm text-muted-foreground mb-6">
         Approving gives that terminal an API key with access to your account for 90 days. You can
         revoke it under API keys in your account.
       </p>
 
-      {props.problem && (
-        <div
-          className="text-sm text-destructive-ink bg-destructive/10 border border-destructive/40 rounded-md p-3 mb-4"
-          role="alert"
-        >
-          {props.problem}
-        </div>
-      )}
+      {props.problem && <FormAlert className="mb-4">{props.problem}</FormAlert>}
 
       <div className="grid gap-3">
         <Button

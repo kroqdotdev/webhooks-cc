@@ -148,10 +148,9 @@ export function watchApiUnauthorized(win: Window, onUnauthorized: () => void): v
 export function startSessionChecks(
   auth: SessionAuth,
   win: Window,
-  hasSession: () => boolean,
-  opts: Parameters<typeof createSessionCheck>[1] = {}
+  hasSession: () => boolean
 ): () => Promise<void> {
-  const checkSession = createSessionCheck(auth, { shouldRun: hasSession, ...opts });
+  const checkSession = createSessionCheck(auth, { shouldRun: hasSession });
   watchApiUnauthorized(win, () => {
     if (hasSession()) void checkSession();
   });

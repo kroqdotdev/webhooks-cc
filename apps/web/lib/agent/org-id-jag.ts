@@ -19,6 +19,7 @@ import {
   generateClaimToken,
   issueClaimedAccessToken,
   hashClaimToken,
+  readRegistration,
   type AccessToken,
   type RegistrationRow,
 } from "./registrations";
@@ -121,16 +122,6 @@ export type OrgIdJagFailure = {
 };
 
 export type OrgIdJagResult = OrgIdJagSuccess | OrgIdJagFailure;
-
-/** True when the JWT's header says it is an ID-JAG (decoded, not verified). */
-export function looksLikeIdJag(jwt: string): boolean {
-  try {
-    const header = jose.decodeProtectedHeader(jwt);
-    return normalizedTyp(header.typ) === ID_JAG_TYP;
-  } catch {
-    return false;
-  }
-}
 
 function normalizedTyp(typ: unknown): string {
   // RFC 7515 4.1.9: an "application/" prefix on typ is implied and may be sent.
@@ -334,16 +325,6 @@ export type OrgIdJagLink =
         | "too_many_pending"
         | "too_many_agents";
     };
-
-async function readRegistration(id: string): Promise<RegistrationRow> {
-  const { data, error } = await createAdminClient()
-    .from("agent_registrations")
-    .select("*")
-    .eq("id", id)
-    .single();
-  if (error) throw error;
-  return data;
-}
 
 /**
  * Links a verified organisation assertion to a member of a team that trusts

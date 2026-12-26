@@ -1,13 +1,8 @@
 import { createHash, createHmac } from "node:crypto";
+import { solveChallenge } from "@webhooks-cc/sdk";
 import { describe, expect, test } from "vitest";
-import {
-  adaptiveDifficulty,
-  hasLeadingZeroBits,
-  issueChallenge,
-  solveChallenge,
-  verifySolution,
-} from "./pow";
-// Shared with the SDK's solver tests: both must find these nonces.
+import { adaptiveDifficulty, hasLeadingZeroBits, issueChallenge, verifySolution } from "./pow";
+// Shared with the SDK's solver tests: it must find these nonces, and we must accept them.
 import fixture from "./pow-vectors.json";
 
 const SECRET = "unit-test-secret-at-least-32-characters";
@@ -43,9 +38,6 @@ function resign(
 
 describe("proof of work vectors", () => {
   test.each(fixture.vectors)("difficulty $difficulty x $count", (vector) => {
-    expect(solveChallenge(vector.challenge, vector.difficulty, vector.count)).toEqual(
-      vector.nonces
-    );
     const result = verifySolution({
       challenge: vector.challenge,
       nonces: vector.nonces,
@@ -76,9 +68,9 @@ describe("issueChallenge", () => {
   });
 });
 
-describe("verifySolution", () => {
+describe("verifySolution", async () => {
   const c = issue();
-  const nonces = solveChallenge(c.challenge, c.difficulty, c.count);
+  const nonces = await solveChallenge(c);
 
   test("accepts a solution", () => {
     expect(verify(c.challenge, nonces)).toMatchObject({ ok: true, difficulty: 6, count: 4 });

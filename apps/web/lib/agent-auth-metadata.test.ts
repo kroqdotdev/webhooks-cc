@@ -1,17 +1,4 @@
-// Pin the app URL BEFORE importing anything that calls publicEnv(). publicEnv()
-// is lazy-evaluated and memoized on first call, reading process.env at that
-// point, so these assignments must precede the import below.
-//
-// The metadata builders under test only read NEXT_PUBLIC_APP_URL, but
-// publicEnv() validates the FULL public schema on first access. The unit
-// config loads no .env, so we provide the remaining required public vars here
-// with deterministic dummies (unused by the builders) to keep this a pure,
-// no-DB / no-network shape test.
-process.env.NEXT_PUBLIC_APP_URL = "https://webhooks.cc";
-process.env.NEXT_PUBLIC_WEBHOOK_URL ??= "https://go.webhooks.cc";
-process.env.NEXT_PUBLIC_SUPABASE_URL ??= "https://example.supabase.co";
-process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ??= "test-anon-key";
-
+import "@/tests/env/public";
 import { describe, expect, test } from "vitest";
 
 // PURE builders only. We deliberately do NOT import the route handlers or any

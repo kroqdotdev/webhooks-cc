@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import type { EmailOtpType } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
 import { nextFromRedirectTo, resolveRedirectBase, sanitizeNextPath } from "@/lib/auth-redirect";
-import { mailhooksOrigin, siteForHost } from "@/lib/site";
+import { mailhooksOrigin, siteForHost, webhooksOrigin } from "@/lib/site";
 import { rememberHomeSite } from "@/lib/supabase/home-site";
 
 /**
@@ -23,18 +23,7 @@ const ALLOWED_TYPES = new Set<EmailOtpType>(["email", "signup", "recovery"]);
 
 /** Origins a redirect_to may point at: the resolved public base, the request origin, and the two sites' URLs. */
 function ownOrigins(base: string, origin: string): string[] {
-  const origins = new Set([base, origin]);
-  const mail = mailhooksOrigin();
-  if (mail) origins.add(mail);
-  const appUrl = process.env.NEXT_PUBLIC_APP_URL;
-  if (appUrl) {
-    try {
-      origins.add(new URL(appUrl).origin);
-    } catch {
-      // ignore a malformed NEXT_PUBLIC_APP_URL; the other two still apply
-    }
-  }
-  return [...origins];
+  return [base, origin, webhooksOrigin(), mailhooksOrigin()].filter((own) => own !== null);
 }
 
 export async function GET(request: Request) {
