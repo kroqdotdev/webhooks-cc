@@ -77,7 +77,9 @@ pub fn capture_failed(kind: &'static str) {
 /// or an answer sent without its delay (`answer.not_delayed`) or its body
 /// (`answer.no_body`) because there was no room to hold it (`held_answers.rs`),
 /// or without all of its headers because they were too many
-/// (`answer.headers_cut`).
+/// (`answer.headers_cut`); or the plain 200 in place of what the endpoint's
+/// rules say, because they were new to the receiver, or a live relay came first,
+/// and there was no turn to read the body for them (`answer.rules_missed`).
 pub fn answer(outcome: &'static str) {
     add("answer", outcome);
 }
@@ -91,7 +93,7 @@ pub fn mail_ingest(outcome: &'static str) {
 /// Record one live relay outcome (`whk tunnel --live`): `answered`,
 /// `offline`, `timeout`, `unreachable` or `busy` as the edge marked it, or
 /// `receiver_busy`, `edge_unreachable`, `edge_timeout`, `refused`,
-/// `body_failed`, `record_failed`, `relay_task_failed`.
+/// `head_too_large`, `no_room`, `body_failed`, `record_failed`, `relay_task_failed`.
 pub fn live(outcome: &'static str) {
     add("live", outcome);
 }

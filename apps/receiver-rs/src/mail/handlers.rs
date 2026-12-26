@@ -702,8 +702,11 @@ async fn capture_for_slug(
     // body_raw keeps the exact bytes of a non-UTF-8 message up to 1 MiB, as
     // before object storage: API, SDK and CLI readers use it.
     let body_raw = input.prepared.stored.raw.as_ref();
+    // Without the endpoint's rules and mock: nothing here reads them, and as a
+    // `Value` they can take 100 times their size.
     let result: Result<Value, sqlx::Error> = sqlx::query_scalar(
-        "SELECT capture_webhook($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, NULL, $16::uuid, $17)",
+        "SELECT capture_webhook($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, NULL, $16::uuid, $17) \
+             - 'response_rules' - 'mock_response'",
     )
     .bind(slug)
     .bind("EMAIL")

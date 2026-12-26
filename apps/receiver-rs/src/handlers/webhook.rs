@@ -6,6 +6,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::MethodRouter;
 use chrono::{SecondsFormat, Utc};
 use serde::Deserialize;
+use sqlx::types::JsonRawValue;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
@@ -337,11 +338,13 @@ pub(crate) struct CaptureResult {
     pub(crate) request_id: Option<String>,
     /// Raw JSON, read on its own, so that a malformed stored mock cannot make
     /// the whole result unreadable (and skip the rules and signature checks).
+    /// Never a `Value`, which takes up to 100 times the text, also of fields
+    /// nobody reads.
     #[serde(default)]
-    mock_response: Option<serde_json::Value>,
+    mock_response: Option<Box<JsonRawValue>>,
     /// Raw JSON so that malformed rules don't break mock_response deserialization.
     #[serde(default)]
-    response_rules: Option<serde_json::Value>,
+    response_rules: Option<Box<JsonRawValue>>,
     retry_after: Option<i64>,
     /// Signing provider configured on the endpoint (e.g., "stripe", "github").
     signing_provider: Option<String>,
@@ -721,6 +724,64 @@ fn correct_answer(state: &AppState, request_id: &str, answer: Answer) {
     });
 }
 
+/// What an endpoint answers with: its rules, which come first, and its own
+/// response.
+type Answers = (Vec<ResponseRule>, Option<MockResponse>);
+
+/// Reads them one by one: a stored mock or rule that cannot be read is logged
+/// and left out, the rest stay.
+fn read_answers(
+    slug: &str,
+    rules: Option<Box<JsonRawValue>>,
+    mock: Option<Box<JsonRawValue>>,
+) -> Answers {
+    let mock = mock.and_then(|mock| {
+        serde_json::from_str(mock.get())
+            .inspect_err(|e| tracing::error!(slug, error = %e, "skipping malformed mock response"))
+            .ok()
+    });
+    let items = rules.as_deref().map_or("[]", JsonRawValue::get);
+    let items: Vec<&JsonRawValue> = serde_json::from_str(items)
+        .inspect_err(|e| tracing::error!(slug, error = %e, "response_rules is not an array"))
+        .unwrap_or_default();
+    let mut rules = Vec::with_capacity(items.len());
+    for (idx, item) in items.into_iter().enumerate() {
+        match serde_json::from_str::<ResponseRule>(item.get()) {
+            Ok(rule) => rules.push(ResponseRule {
+                position: idx,
+                ..rule
+            }),
+            Err(e) => {
+                tracing::error!(slug, index = idx, error = %e, "skipping malformed response rule");
+            }
+        }
+    }
+    (rules, mock)
+}
+
+/// The same from the database, as `capture_webhook()` gives them, for a request
+/// that did not hold them while it waited for something else.
+async fn stored_answers(state: &AppState, slug: &str) -> Result<Answers, sqlx::Error> {
+    let stored: Option<Box<JsonRawValue>> = sqlx::query_scalar(
+        "SELECT jsonb_build_object('status', 'ok', 'response_rules', response_rules, \
+             'mock_response', CASE WHEN mock_response ? 'status' THEN mock_response END) \
+         FROM public.endpoints WHERE slug = $1",
+    )
+    .bind(slug)
+    .fetch_optional(&state.pool)
+    .await?;
+    let Some(stored) = stored else {
+        return Ok(Answers::default());
+    };
+    let stored: CaptureResult =
+        serde_json::from_str(stored.get()).map_err(|e| sqlx::Error::Decode(e.into()))?;
+    Ok(read_answers(
+        slug,
+        stored.response_rules,
+        stored.mock_response,
+    ))
+}
+
 /// The main webhook handler: any method at /w/{slug}/{*path}
 pub async fn handle_webhook(
     State(state): State<AppState>,
@@ -896,20 +957,23 @@ async fn capture(
     //     only what arrived. The account's share of the turns comes before its
     //     slots, or its large bodies would keep its small ones waiting. Slot
     //     and connection are held for the query only, never across a mock
-    //     response delay.
+    //     response delay. The first three together take no longer than a
+    //     connection may: many senders give up after 5 to 10 seconds.
     let wait = std::time::Duration::from_secs(state.config.pg_acquire_timeout_secs);
+    let until = Instant::now() + wait;
+    let left = || until.saturating_duration_since(Instant::now());
     let may_parse = state.capture_limiter.parses(&slug);
     let mut takes = head_takes(uri.path(), uri.query(), &headers) + insert_takes(&body);
     if may_parse {
         takes += parsed_takes(&body);
     }
-    let Some(share) = state.bodies.share(account, takes, wait).await else {
+    let Some(share) = state.bodies.share(account, takes, left()).await else {
         return busy_response(&slug, &limit_key, "no_turn");
     };
-    let Some(permit) = state.capture_limiter.acquire(&limit_key, wait).await else {
+    let Some(permit) = state.capture_limiter.acquire(&limit_key, left()).await else {
         return busy_response(&slug, &limit_key, "account_busy");
     };
-    let Ok(mut _turn) = state.bodies.turn(takes, wait).await else {
+    let Ok(mut _turn) = state.bodies.turn(takes, left()).await else {
         return busy_response(&slug, &limit_key, "no_turn");
     };
     // Boxed, or every request that waits before this would hold the 13 KB that
@@ -947,7 +1011,7 @@ async fn capture(
     //     the insert records it in the same write. The body is parsed here and
     //     dropped before the query: it cannot be held across an await. Rules
     //     that read it and came while it waited are left to step 5, which
-    //     waits for a turn that covers that.
+    //     asks for a turn that covers that.
     let predicted: Answer = if !may_parse && state.capture_limiter.parses(&slug) {
         Answer::plain_ok()
     } else {
@@ -971,7 +1035,7 @@ async fn capture(
     // 4. Call the stored procedure. p_query_raw by name (migration 00058): the
     //    email parameters between keep their defaults. The answer by name too
     //    (migration 00090).
-    let result: Result<serde_json::Value, sqlx::Error> = sqlx::query_scalar(
+    let result: Result<Box<JsonRawValue>, sqlx::Error> = sqlx::query_scalar(
         "SELECT capture_webhook($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, p_query_raw => $11, \
              p_response_status => $12, p_response_rule => $13)",
     )
@@ -993,18 +1057,21 @@ async fn capture(
     if takes > SHRINKS {
         sqlx::Connection::shrink_buffers(&mut *connection);
     }
-    drop((connection, headers_json, query_json));
+    drop((permit, connection, headers_json, query_json));
 
-    // 5. Map result to HTTP response
+    // 5. Map result to HTTP response. The rules and the mock may take several
+    //    MB, which nothing counts: they are never held across an await, so
+    //    there are only as many as there are threads.
     match result {
-        Ok(json_value) => {
-            let inserted_id = json_value
-                .get("request_id")
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_string);
-            let mut capture: CaptureResult = match serde_json::from_value(json_value) {
+        Ok(json) => {
+            let mut capture: CaptureResult = match serde_json::from_str(json.get()) {
                 Ok(c) => c,
                 Err(e) => {
+                    let fields: HashMap<&str, &JsonRawValue> =
+                        serde_json::from_str(json.get()).unwrap_or_default();
+                    let inserted_id: Option<String> = fields
+                        .get("request_id")
+                        .and_then(|id| serde_json::from_str(id.get()).ok());
                     // The row was inserted but we cannot read the outcome; fail open
                     // (the sender must not retry), but count and log it loudly.
                     metrics::capture_failed("parse");
@@ -1018,6 +1085,8 @@ async fn capture(
                     return (StatusCode::OK, "OK").into_response();
                 }
             };
+
+            drop(json);
 
             if let Some(ref billing_key) = capture.billing_key {
                 state.capture_limiter.remember(&slug, billing_key);
@@ -1185,59 +1254,18 @@ async fn capture(
                         }
                     }
 
-                    // The endpoint's own response; a stored mock that cannot be
-                    // read is logged and left out, as a malformed rule is.
-                    let mock_response: Option<MockResponse> =
-                        capture.mock_response.take().and_then(|value| {
-                            serde_json::from_value(value)
-                                .inspect_err(|e| {
-                                    tracing::error!(slug, error = %e, "skipping malformed mock response");
-                                })
-                                .ok()
-                        });
-
-                    // Evaluate conditional response rules first, fall back to default mock.
-                    // Parse rules item-by-item so one malformed rule doesn't kill all rules.
-                    let parsed_rules: Option<Vec<ResponseRule>> = capture
-                        .response_rules
-                        .take()
-                        .and_then(|v| match v {
-                            serde_json::Value::Array(items) => {
-                                let mut rules = Vec::with_capacity(items.len());
-                                for (idx, item) in items.into_iter().enumerate() {
-                                    match serde_json::from_value::<ResponseRule>(item) {
-                                        Ok(rule) => rules.push(ResponseRule { position: idx, ..rule }),
-                                        Err(e) => {
-                                            tracing::error!(slug, index = idx, error = %e, "skipping malformed response rule");
-                                        }
-                                    }
-                                }
-                                if rules.is_empty() { None } else { Some(rules) }
-                            }
-                            serde_json::Value::Null => None,
-                            other => {
-                                tracing::error!(slug, kind = %other, "response_rules is not an array");
-                                None
-                            }
-                        });
-
-                    let parses = answers::parses_body(
-                        parsed_rules.as_deref().unwrap_or_default(),
-                        mock_response.as_ref(),
+                    let (mut rules, mut mock_response) = read_answers(
+                        &slug,
+                        capture.response_rules.take(),
+                        capture.mock_response.take(),
                     );
+                    let parses = answers::parses_body(&rules, mock_response.as_ref());
                     state.capture_limiter.set_parses(&slug, parses);
-                    // Its turn did not cover that, so it needs another. It
-                    // keeps its slot, so that few of an account's wait for one.
-                    let mut needs_turn = parses && !may_parse;
-                    if needs_turn {
-                        takes += parsed_takes(&body);
-                    }
-                    let slot = needs_turn.then_some(permit);
 
                     // The next capture of this slug predicts from these rules.
                     state
                         .answers
-                        .remember(&slug, parsed_rules.as_deref(), mock_response.as_ref());
+                        .remember(&slug, Some(&rules), mock_response.as_ref());
 
                     // A live endpoint: the app answers, not the mock or the
                     // rules, and the row records what it said.
@@ -1247,6 +1275,7 @@ async fn capture(
                     // Unless the edge has been gone for this endpoint past
                     // the grace: then it is answered like any capture
                     // (live.rs, EdgeHealth).
+                    let mut relayed = false;
                     if capture.live
                         && let Some(ref live) = state.live
                         && let Some(ref endpoint_id) = capture.endpoint_id
@@ -1265,12 +1294,14 @@ async fn capture(
                         let relay_started = std::time::Instant::now();
                         let held = place.clone();
                         // The app may take a while: of the request only what
-                        // arrived is kept meanwhile.
+                        // arrived is kept meanwhile. The rules are read again
+                        // if they are needed after all.
                         drop(std::mem::take(&mut body_str));
                         drop(std::mem::take(&mut filtered_headers));
                         drop(std::mem::take(&mut query_params));
-                        drop((share, slot, _turn.take()));
-                        let relayed = super::live::spawn_relay(
+                        drop((share, _turn.take()));
+                        drop((std::mem::take(&mut rules), mock_response.take()));
+                        let relay = super::live::spawn_relay(
                             live.clone(),
                             super::live::OwnedLiveRequest {
                                 endpoint_id: endpoint_id.clone(),
@@ -1291,11 +1322,11 @@ async fn capture(
                                 }
                             },
                         );
-                        match crate::serve::for_the_sender(relayed).await {
+                        match crate::serve::for_the_sender(relay).await {
                             Ok(Some(response)) => return response,
                             // The edge is gone past the grace: answered and
                             // recorded below, as if not live.
-                            Ok(None) => needs_turn = true,
+                            Ok(None) => relayed = true,
                             Err(e) => {
                                 tracing::error!(error = %e, "live relay task failed");
                                 // A 503 with the reason, as every live stand-in
@@ -1311,15 +1342,43 @@ async fn capture(
                         }
                     }
 
-                    if needs_turn {
+                    // It needs a turn after a relay, and another one when its
+                    // own did not cover that the rules read the body.
+                    if relayed || parses && !may_parse {
+                        if !may_parse {
+                            takes += parsed_takes(&body);
+                        }
                         drop(std::mem::take(&mut body_str));
                         drop(std::mem::take(&mut filtered_headers));
                         drop(std::mem::take(&mut query_params));
-                        // It is stored, so it is answered however long this
-                        // takes. Nothing that has a turn waits for this one.
                         drop(_turn.take());
-                        let forever = std::time::Duration::MAX;
-                        _turn = state.bodies.turn(takes, forever).await.ok().flatten();
+                        let mut turn = state.bodies.try_turn(takes);
+                        if relayed {
+                            if turn.is_err() {
+                                turn = state.bodies.turn(takes, wait).await;
+                            }
+                            if turn.is_ok() {
+                                match stored_answers(&state, &slug).await {
+                                    Ok(stored) => (rules, mock_response) = stored,
+                                    Err(e) => {
+                                        tracing::warn!(slug, error = %e, "reading an endpoint's rules again failed");
+                                        turn = Err(());
+                                    }
+                                }
+                            }
+                        }
+                        let Ok(turn) = turn else {
+                            // It is stored, and waiting would hold the rules:
+                            // the plain 200, as before they were saved.
+                            metrics::answer("rules_missed");
+                            if let Some(ref request_id) = capture.request_id
+                                && predicted != Answer::plain_ok()
+                            {
+                                correct_answer(&state, request_id, Answer::plain_ok());
+                            }
+                            return (StatusCode::OK, "OK").into_response();
+                        };
+                        _turn = turn;
                         (filtered_headers, query_params, (body_str, _)) = read();
                     }
 
@@ -1334,7 +1393,6 @@ async fn capture(
                         content_type,
                         size: Some(body.len() as u64),
                     };
-                    let mut rules = parsed_rules.unwrap_or_default();
                     let (decided, rule_index) =
                         answers::decide(&rules, mock_response.as_ref(), &ctx, &lazy_body);
                     let mock = match rule_index {
@@ -1690,7 +1748,7 @@ mod tests {
         let capture = serde_json::json!({"status": "ok", "billing_key": "user:a"});
         mock_answer(
             mock,
-            &serde_json::from_value(capture).unwrap(),
+            &serde_json::from_str(&capture.to_string()).unwrap(),
             &TemplateRequest {
                 id: "req_1",
                 method: "POST",
@@ -2164,13 +2222,37 @@ mod tests {
             .unwrap()
     }
 
-    #[tokio::test]
-    async fn a_body_is_parsed_in_a_turn_that_covers_it_when_the_rules_are_new() {
+    #[test]
+    fn a_stored_mock_or_rule_that_cannot_be_read_is_left_out() {
+        let raw = |json: serde_json::Value| JsonRawValue::from_string(json.to_string()).ok();
+        let rule = serde_json::json!({
+            "conditions": [{ "field": "method", "op": "eq", "value": "POST" }],
+            "response": { "status": 201, "unknown": [[], {}] },
+        });
+        let rules = serde_json::json!([{ "conditions": 1 }, rule, 7]);
+        let (rules, mock) = read_answers("a", raw(rules), raw(serde_json::json!({ "body": 1 })));
+        assert!(mock.is_none());
+        let read: Vec<_> = rules
+            .iter()
+            .map(|r| (r.position, r.response.status))
+            .collect();
+        assert_eq!(read, [(1, 201)]);
+        let (rules, mock) = read_answers("a", raw(rule), raw(serde_json::json!({ "status": 204 })));
+        assert_eq!((rules.len(), mock.unwrap().status), (0, 204));
+        assert!(read_answers("a", None, None).0.is_empty());
+    }
+
+    /// A receiver whose database says that `known` is live or not, and that a
+    /// rule reads its bodies, which no capture has told yet.
+    async fn with_new_rules(live: bool) -> AppState {
         let mut state = crate::mail::handlers::tests::test_state(false);
         state.capture_limiter.remember("known", "user:1");
+        state.capture_limiter.set_parses("known", false);
         state.pool = answering(serde_json::json!({
             "status": "ok",
             "billing_key": "user:1",
+            "endpoint_id": "ep_1",
+            "live": live,
             "response_rules": [{
                 "name": "Paid",
                 "enabled": true,
@@ -2180,45 +2262,79 @@ mod tests {
             }],
         }))
         .await;
-        let post = || {
-            let filler = "0,".repeat(60_000);
-            let body = format!("{{\"a\":1,\"b\":[{filler}0]}}");
-            let uri = "/w/known".parse().unwrap();
-            let target = WebhookTarget {
-                slug: "known".into(),
-                path: String::new(),
-                uri,
-            };
-            let request = capture(
-                state.clone(),
-                Method::POST,
-                target,
-                HeaderMap::new(),
-                body.into(),
-            );
-            tokio::spawn(request)
+        state
+    }
+
+    /// Posts what those rules need a turn for. It has to be answered soon.
+    async fn answer_by_rules(state: &AppState) -> (StatusCode, String) {
+        let filler = "0,".repeat(60_000);
+        let body = format!("{{\"a\":1,\"b\":[{filler}0]}}");
+        let target = WebhookTarget {
+            slug: "known".into(),
+            path: String::new(),
+            uri: "/w/known".parse().unwrap(),
         };
-        let short = std::time::Duration::from_millis(100);
-        // With the rules it had, nothing read the body; the second time they
-        // are in the cache, but not yet when the turn is counted.
+        let headers = HeaderMap::new();
+        let request = capture(state.clone(), Method::POST, target, headers, body.into());
+        let soon = std::time::Duration::from_secs(3);
+        let answer = tokio::time::timeout(soon, request).await.unwrap();
+        (answer.status(), text_of(answer).await)
+    }
+
+    #[tokio::test]
+    async fn a_body_is_parsed_in_a_turn_that_covers_it_when_the_rules_are_new() {
+        let state = with_new_rules(false).await;
+        let by_the_rule = (StatusCode::IM_A_TEAPOT, "short".to_string());
+        // The second time they are in the cache, but not yet when the turn is
+        // counted.
         for _ in 0..2 {
             state.capture_limiter.set_parses("known", false);
-            let others = state.bodies.fill_turns();
-            let waits = post();
-            // Until it is stored, and holds no connection.
-            while !state.capture_limiter.parses("known") || state.pool.num_idle() == 0 {
-                tokio::time::sleep(short).await;
-            }
-            tokio::time::sleep(short).await;
-            assert!(!waits.is_finished());
-            drop(others);
-            let answer = waits.await.unwrap();
-            assert_eq!(answer.status(), StatusCode::IM_A_TEAPOT);
-            assert_eq!(text_of(answer).await, "short");
+            assert_eq!(answer_by_rules(&state).await, by_the_rule);
         }
-        // Then it is counted before.
-        let answer = post().await.unwrap();
-        assert_eq!(answer.status(), StatusCode::IM_A_TEAPOT);
+        assert_eq!(metrics::counted_here(), "capture.ok=2");
+        // Without a turn it is stored and answered at once all the same, so
+        // that nothing waits with the rules.
+        state.capture_limiter.set_parses("known", false);
+        let others = state.bodies.fill_turns();
+        let plain = (StatusCode::OK, "OK".to_string());
+        assert_eq!(answer_by_rules(&state).await, plain);
+        let counted = metrics::counted_here();
+        assert_eq!(counted, "answer.rules_missed=1 capture.ok=1");
+        // The next one is counted before.
+        drop(others);
+        assert_eq!(answer_by_rules(&state).await, by_the_rule);
+        assert_eq!(state.bodies.at_work(), 0);
+    }
+
+    #[tokio::test]
+    async fn rules_are_read_again_when_a_live_relay_finds_no_edge() {
+        use super::super::live::{EdgeHealth, LiveConfig, LiveRelay};
+        let mut state = with_new_rules(true).await;
+        let closed = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let relay = LiveRelay::new(LiveConfig {
+            relay_url: format!("http://{}", closed.local_addr().unwrap()),
+            secret: "s3cret".into(),
+            max_inflight_per_account: 16,
+            max_inflight_total: 256,
+            public_host: None,
+            public_https: true,
+        });
+        drop(closed);
+        let zero = std::time::Duration::ZERO;
+        state.live = Some(relay.with_health(EdgeHealth::new(zero, zero, 16)).into());
+        for _ in 0..2 {
+            let (status, body) = answer_by_rules(&state).await;
+            assert_eq!((status.as_u16(), &*body), (418, "short"));
+        }
+        // It holds nothing meanwhile that is not counted, so it waits for a
+        // turn.
+        state.capture_limiter.set_parses("known", false);
+        let others = state.bodies.fill_turns();
+        let (answered, ()) = tokio::join!(answer_by_rules(&state), async {
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            drop(others);
+        });
+        assert_eq!(answered.0, StatusCode::IM_A_TEAPOT);
         assert_eq!(state.bodies.at_work(), 0);
     }
 

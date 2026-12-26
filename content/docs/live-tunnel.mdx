@@ -81,6 +81,7 @@ When the live relay is ended from elsewhere (stopped on webhooks.cc, replaced by
 A live tunnel answers webhook senders, not browsers, so the answer is kept to what an API returns:
 
 - **Up to 1 MB.** An answer that says it is larger gets the sender a `503` instead. One that streams past 1 MB without saying so is cut off there: the sender has already had the status and headers, so it gets a broken stream, and the request is stored with your app's status (often `200`) and the outcome `refused`. Treat `refused` as the sender having seen a failure.
+- **Headers up to 64 KB.** An answer whose headers add up to more than 64 KB gets the sender a `503` instead, and the request is stored with the outcome `refused`.
 - **API-shaped types only:** JSON, XML, text (HTML included, under the sandbox below) and form data. Script, including text types browsers run as script (`text/javascript`, `text/jscript`, `text/livescript` and the like), images, video, files and anything sent as a download (`Content-Disposition: attachment`) get the sender a `503`, and `whk` says why.
 - **Answers without a type** of up to 64 KB are passed on as `text/plain` (an empty `res.end()` included). A larger one without a type gets the sender a `503`.
 - **No cookies or browser security headers.** `Set-Cookie`, `Strict-Transport-Security`, `Content-Security-Policy` and `X-Frame-Options` from your app are not passed on; the sender's copy carries `X-Content-Type-Options: nosniff` and `Content-Security-Policy: sandbox` instead.

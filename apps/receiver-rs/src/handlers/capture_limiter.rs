@@ -100,8 +100,8 @@ impl CaptureLimiter {
     }
 
     /// Whether answering `slug` may read the body as JSON or as a form, as far
-    /// as its last capture told: with rules that are newer than that, a parse
-    /// or two go uncounted.
+    /// as its last capture told. Rules may be newer than that: a request whose
+    /// turn did not cover reading it asks for another once they are known.
     pub fn parses(&self, slug: &str) -> bool {
         let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         state.billing_keys.get(slug).is_none_or(|k| k.parses)

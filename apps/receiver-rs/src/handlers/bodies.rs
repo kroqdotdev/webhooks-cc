@@ -26,8 +26,8 @@ use super::room::{Place, Room};
 const ARRIVED_BYTES: usize = 320 * 1024 * 1024;
 /// How much of that requests may have together while it is looked up whose
 /// they are. Senders share it by address as accounts share the rest, so one
-/// has up to about 900 ordinary requests here at once.
-const LOOKUP_BYTES: usize = 64 * 1024 * 1024;
+/// has up to about 1,800 ordinary requests here at once.
+const LOOKUP_BYTES: usize = 128 * 1024 * 1024;
 /// What a request that waits takes with its connection, beyond its own bytes.
 const WAITING: usize = 40 * 1024;
 const WORK_BYTES: usize = 72 * 1024 * 1024;
@@ -145,28 +145,36 @@ impl Bodies {
         self.shares.acquire_many(account, takes, within).await
     }
 
-    /// Waits up to `within` for a turn to store a request, which `takes` that
-    /// much. `Err` when none came.
+    /// A turn to store a request, which `takes` that much, or to answer it.
+    /// `Err` when there is none now.
+    pub fn try_turn(&self, takes: usize) -> Result<Option<OwnedSemaphorePermit>, ()> {
+        if takes <= SMALL {
+            return Ok(None);
+        }
+        let permits = takes.min(SHARE) as u32;
+        // This never passes one that waits.
+        let of = |work: &Arc<Semaphore>| work.clone().try_acquire_many_owned(permits).ok();
+        of(&self.work)
+            .or_else(|| (takes <= LITTLE).then(|| of(&self.little_work))?)
+            .map(Some)
+            .ok_or(())
+    }
+
+    /// The same, but waits up to `within` for it.
     pub async fn turn(
         &self,
         takes: usize,
         within: Duration,
     ) -> Result<Option<OwnedSemaphorePermit>, ()> {
-        if takes <= SMALL {
-            return Ok(None);
+        if let Ok(turn) = self.try_turn(takes) {
+            return Ok(turn);
         }
-        let little = takes <= LITTLE;
-        let takes = takes.min(SHARE) as u32;
-        // This never passes one that waits.
-        if let Ok(turn) = self.work.clone().try_acquire_many_owned(takes) {
-            return Ok(Some(turn));
-        }
-        let work = if little {
+        let work = if takes <= LITTLE {
             &self.little_work
         } else {
             &self.work
         };
-        let turn = work.clone().acquire_many_owned(takes);
+        let turn = work.clone().acquire_many_owned(takes.min(SHARE) as u32);
         match timeout(within, turn).await {
             Ok(Ok(turn)) => Ok(Some(turn)),
             _ => Err(()),
@@ -395,8 +403,8 @@ mod tests {
             |ip: &str| -> Vec<_> { std::iter::from_fn(|| bodies.lookup(ip, 8 * 1024)).collect() };
         // An ordinary burst from one address fits.
         let one = of("192.0.2.1");
-        assert_eq!(one.len(), 910);
-        assert_eq!(of("192.0.2.2").len(), 304);
+        assert_eq!(one.len(), 1_821);
+        assert_eq!(of("192.0.2.2").len(), 607);
         let network = of("2001:db8::1");
         assert!(!network.is_empty());
         assert!(bodies.lookup("2001:db8::2:1", 8 * 1024).is_none());
