@@ -1,4 +1,4 @@
-import Link from "next/link";
+import { TextLink } from "@/components/ui/text-link";
 import { createPageMetadata } from "@/lib/seo";
 import { ComparisonTable } from "@/components/compare/comparison-table";
 import { ComparisonCTA } from "@/components/compare/comparison-cta";
@@ -201,13 +201,7 @@ export default function CompareWebhookMcpServersPage() {
             webhooks.cc&apos;s <InlineCode>wait_for_email</InlineCode> returns the email with its
             one-time codes and links already picked out, so the agent can finish a signup flow in
             one step. For a whole comparison of inboxes, see{" "}
-            <Link
-              href="/compare/ai-agent-email-inboxes"
-              className="text-primary font-bold hover:underline"
-            >
-              email inboxes for AI agents
-            </Link>
-            .
+            <TextLink href="/compare/ai-agent-email-inboxes">email inboxes for AI agents</TextLink>.
           </p>
         </Card>
         <Card>

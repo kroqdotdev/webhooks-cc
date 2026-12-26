@@ -1,8 +1,10 @@
+import { SignUpCard } from "@/components/content/sign-up-card";
+import { CheckList, StepList } from "@/components/content/lists";
 import Link from "next/link";
+import { TextLink } from "@/components/ui/text-link";
 import {
   ArrowRight,
   Braces,
-  Check,
   Eye,
   KeyRound,
   ListChecks,
@@ -13,7 +15,6 @@ import { createPageMetadata } from "@/lib/seo";
 import { JsonLd, breadcrumbSchema, faqSchema, howToSchema, type FAQItem } from "@/lib/schemas";
 import { FAQAccordion } from "@/components/landing/faq-accordion";
 import { StartFreeCTA } from "@/components/landing/start-free-cta";
-import { PricingCTA } from "@/components/landing/pricing-cta";
 import { CodeBox } from "@/components/ui/code";
 import { Card } from "@/components/ui/card";
 
@@ -282,17 +283,10 @@ export default function EmailTestingPage() {
           <StartFreeCTA goCta={null} />
           <p className="text-sm text-muted-foreground mt-4">
             Free for 50 emails a day, no credit card. Read the{" "}
-            <Link
-              href="/docs/guides/test-signup-emails-playwright"
-              className="text-primary font-bold hover:underline"
-            >
+            <TextLink href="/docs/guides/test-signup-emails-playwright">
               Playwright email testing guide
-            </Link>{" "}
-            or the{" "}
-            <Link href="/docs/email-capture" className="text-primary font-bold hover:underline">
-              email capture docs
-            </Link>
-            .
+            </TextLink>{" "}
+            or the <TextLink href="/docs/email-capture">email capture docs</TextLink>.
           </p>
         </div>
 
@@ -315,12 +309,9 @@ export default function EmailTestingPage() {
             Install with <code className="font-mono">npm install --save-dev @webhooks-cc/sdk</code>{" "}
             and create the API key on your account page. Step by step, with a fixture per test,
             password resets and CI, the{" "}
-            <Link
-              href="/docs/guides/test-signup-emails-playwright"
-              className="text-primary font-bold hover:underline"
-            >
+            <TextLink href="/docs/guides/test-signup-emails-playwright">
               Playwright email testing
-            </Link>{" "}
+            </TextLink>{" "}
             guide has it all.
           </p>
         </section>
@@ -360,51 +351,23 @@ export default function EmailTestingPage() {
             </pre>
           </CodeBox>
           <p className="text-sm text-muted-foreground mt-3">
-            The{" "}
-            <Link href="/docs/sdk/python" className="text-primary font-bold hover:underline">
-              Python
-            </Link>{" "}
-            and{" "}
-            <Link href="/docs/sdk/go" className="text-primary font-bold hover:underline">
-              Go
-            </Link>{" "}
-            SDKs have the same waits and finders for pytest and Go tests, and the{" "}
-            <Link href="/docs/api" className="text-primary font-bold hover:underline">
-              REST API
-            </Link>{" "}
-            returns the same emails with <code className="font-mono">kind=email</code> and{" "}
+            The <TextLink href="/docs/sdk/python">Python</TextLink> and{" "}
+            <TextLink href="/docs/sdk/go">Go</TextLink> SDKs have the same waits and finders for
+            pytest and Go tests, and the <TextLink href="/docs/api">REST API</TextLink> returns the
+            same emails with <code className="font-mono">kind=email</code> and{" "}
             <code className="font-mono">extracts=true</code>, so Selenium or any runner that can
             make an HTTP call works too. AI coding agents get the same through the{" "}
-            <Link href="/docs/mcp" className="text-primary font-bold hover:underline">
-              MCP server
-            </Link>
-            : <code className="font-mono">wait_for_email</code> returns the email with its code and
+            <TextLink href="/docs/mcp">MCP server</TextLink>:{" "}
+            <code className="font-mono">wait_for_email</code> returns the email with its code and
             link. More patterns:{" "}
-            <Link
-              href="/docs/sdk/testing#testing-emails"
-              className="text-primary font-bold hover:underline"
-            >
-              testing emails with the SDK
-            </Link>
+            <TextLink href="/docs/sdk/testing#testing-emails">testing emails with the SDK</TextLink>
             .
           </p>
         </section>
 
         <section className="mb-12">
           <h2 className="text-2xl md:text-3xl font-bold mb-6">How it works</h2>
-          <ol className="space-y-4">
-            {STEPS.map((step, i) => (
-              <li key={step.name} className="flex gap-4">
-                <span className="w-9 h-9 border rounded-md bg-primary text-primary-foreground flex items-center justify-center font-bold shrink-0 shadow-surface">
-                  {i + 1}
-                </span>
-                <div>
-                  <h3 className="font-bold mb-0.5">{step.name}</h3>
-                  <p className="text-muted-foreground text-sm">{step.text}</p>
-                </div>
-              </li>
-            ))}
-          </ol>
+          <StepList steps={STEPS} />
         </section>
 
         <section className="mb-12">
@@ -454,30 +417,25 @@ export default function EmailTestingPage() {
               signed JSON, retried until your server accepts it. No mail server to run and no MIME
               to parse.
             </p>
-            <Link href="/email-to-webhook" className="text-primary font-bold hover:underline">
+            <TextLink href="/email-to-webhook">
               Email to webhook
               <ArrowRight className="inline-block ml-1 h-4 w-4" />
-            </Link>
+            </TextLink>
           </Card>
         </section>
 
         <section className="mb-12">
           <h2 className="text-2xl md:text-3xl font-bold mb-6">Limits</h2>
-          <ul className="grid sm:grid-cols-2 gap-3">
-            {[
+          <CheckList
+            items={[
               "Every plan, Free included; an email counts as one request",
               "Messages up to 10 MB, up to 20 recipients each",
               "Text and HTML stored up to 256 KB each",
               "The original .eml kept whole",
               "Attachments kept and downloadable",
               "Same retention as your HTTP requests",
-            ].map((item) => (
-              <li key={item} className="flex items-start gap-3">
-                <Check className="h-5 w-5 text-primary shrink-0 mt-0.5" />
-                <span className="text-sm">{item}</span>
-              </li>
-            ))}
-          </ul>
+            ]}
+          />
         </section>
 
         <section className="mb-12">
@@ -485,18 +443,9 @@ export default function EmailTestingPage() {
           <FAQAccordion items={FAQ_ITEMS} />
         </section>
 
-        <Card interactive className="bg-foreground text-background text-center py-12">
-          <h2 className="text-2xl md:text-3xl font-bold mb-3">
-            Your test inbox is one signup away
-          </h2>
-          <p className="opacity-80 mb-6 max-w-md mx-auto">
-            Sign up free, create an endpoint, and send your first email to it.
-          </p>
-          <div className="flex justify-center">
-            <PricingCTA inverted />
-          </div>
-          <p className="text-sm opacity-80 mt-6">No credit card</p>
-        </Card>
+        <SignUpCard heading="Your test inbox is one signup away">
+          Sign up free, create an endpoint, and send your first email to it.
+        </SignUpCard>
       </div>
     </main>
   );

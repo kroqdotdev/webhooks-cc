@@ -1,4 +1,6 @@
+import { SignUpCard } from "@/components/content/sign-up-card";
 import Link from "next/link";
+import { TextLink } from "@/components/ui/text-link";
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { ArrowRight } from "lucide-react";
@@ -7,7 +9,6 @@ import { JsonLd, breadcrumbSchema, faqSchema, webPageSchema } from "@/lib/schema
 import { UpdatedDate } from "@/components/content/updated-date";
 import { FAQAccordion } from "@/components/landing/faq-accordion";
 import { StartFreeCTA } from "@/components/landing/start-free-cta";
-import { PricingCTA } from "@/components/landing/pricing-cta";
 import { CodeSample, InlineCode } from "@/components/share/code-sample";
 import {
   getRelatedShareFrameworkPages,
@@ -104,10 +105,7 @@ export default async function ShareFrameworkPageRoute({ params }: PageProps) {
           <p className="text-sm text-muted-foreground mt-3 mb-6">
             The link is <code className="font-mono">https://&lt;name&gt;.sharehooks.cc</code> and
             works until you press Ctrl-C. No <code className="font-mono">whk</code> yet?{" "}
-            <Link href="/share#install" className="text-primary font-bold hover:underline">
-              Install it and log in
-            </Link>
-            , which takes a minute.
+            <TextLink href="/share#install">Install it and log in</TextLink>, which takes a minute.
           </p>
           <StartFreeCTA goCta={null} />
         </div>
@@ -132,13 +130,8 @@ export default async function ShareFrameworkPageRoute({ params }: PageProps) {
             <code className="font-mono">Host: localhost:{page.port}</code>; the public name travels
             in <code className="font-mono">X-Forwarded-Host</code>, with{" "}
             <code className="font-mono">X-Forwarded-Proto: https</code>.{" "}
-            <Link
-              href="/share#what-your-server-sees"
-              className="text-primary font-bold hover:underline"
-            >
-              What your server sees
-            </Link>{" "}
-            has the rest.
+            <TextLink href="/share#what-your-server-sees">What your server sees</TextLink> has the
+            rest.
           </p>
         </section>
 
@@ -176,10 +169,7 @@ export default async function ShareFrameworkPageRoute({ params }: PageProps) {
             The {page.label} settings and messages on this page are from the official documentation
             {page.fromSource ? " and source" : ""} for {page.label} {page.version}, read on{" "}
             {page.checked}. What the link does to a request is from the{" "}
-            <Link href="/docs/share" className="text-primary font-bold hover:underline">
-              whk share docs
-            </Link>
-            .
+            <TextLink href="/docs/share">whk share docs</TextLink>.
           </p>
           <ul className="text-sm space-y-1">
             {page.sources.map((source) => (
@@ -216,25 +206,16 @@ export default async function ShareFrameworkPageRoute({ params }: PageProps) {
             ))}
           </div>
           <p className="mt-4 text-sm">
-            <Link href="/share#frameworks" className="text-primary font-bold hover:underline">
+            <TextLink href="/share#frameworks">
               All {SHARE_FRAMEWORK_SLUGS.length} framework guides
               <ArrowRight className="inline-block ml-1 h-4 w-4" />
-            </Link>
+            </TextLink>
           </p>
         </section>
 
-        <Card interactive className="bg-foreground text-background text-center py-12">
-          <h2 className="text-2xl md:text-3xl font-bold mb-3">
-            Send someone your {page.label} app
-          </h2>
-          <p className="opacity-80 mb-6 max-w-md mx-auto">
-            Sign up free, install the CLI and run {shareCommand(page)}.
-          </p>
-          <div className="flex justify-center">
-            <PricingCTA inverted />
-          </div>
-          <p className="text-sm opacity-80 mt-6">No credit card</p>
-        </Card>
+        <SignUpCard heading={`Send someone your ${page.label} app`}>
+          Sign up free, install the CLI and run {shareCommand(page)}.
+        </SignUpCard>
       </div>
     </main>
   );

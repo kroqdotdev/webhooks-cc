@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { TextLink } from "@/components/ui/text-link";
 import { createPageMetadata } from "@/lib/seo";
 import { ComparisonTable } from "@/components/compare/comparison-table";
 import { ComparisonCTA } from "@/components/compare/comparison-cta";
@@ -114,12 +115,8 @@ export default function CompareLocalTunnelPage() {
         If you need a LocalTunnel alternative with webhook inspection built in, webhooks.cc gives
         you a free public URL that forwards traffic to localhost, and also captures every request,
         stores it for inspection, and lets you replay, search, and assert on payloads. Its CLI can
-        also{" "}
-        <Link href="/share" className="text-primary font-bold hover:underline">
-          share localhost
-        </Link>{" "}
-        at a public link, the job LocalTunnel is best known for. Same starting point, different
-        depth.
+        also <TextLink href="/share">share localhost</TextLink> at a public link, the job
+        LocalTunnel is best known for. Same starting point, different depth.
       </p>
 
       {/* Feature table */}

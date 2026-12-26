@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { TextLink } from "@/components/ui/text-link";
 import { CopyButton } from "@/components/ui/copy-button";
 import { Card } from "@/components/ui/card";
 import { CodeBox } from "@/components/ui/code";
@@ -18,9 +19,7 @@ export function InstallCards() {
         </CodeBox>
         <p className="text-xs text-muted-foreground mt-2">
           Also with{" "}
-          <Link href="/installation" className="text-primary hover:underline font-bold">
-            pnpm, yarn, and bun, or for Python and Go
-          </Link>
+          <TextLink href="/installation">pnpm, yarn, and bun, or for Python and Go</TextLink>
         </p>
       </Card>
       <Card>
@@ -32,10 +31,7 @@ export function InstallCards() {
           </code>
         </CodeBox>
         <p className="text-xs text-muted-foreground mt-2">
-          Also available via{" "}
-          <Link href="/installation" className="text-primary hover:underline font-bold">
-            Homebrew
-          </Link>
+          Also available via <TextLink href="/installation">Homebrew</TextLink>
         </p>
       </Card>
       <Card className="block group" render={<Link href="/docs/mcp" />}>

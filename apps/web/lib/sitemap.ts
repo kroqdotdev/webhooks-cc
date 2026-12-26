@@ -3,7 +3,7 @@ import { CHANGELOG } from "@/lib/changelog";
 import { LAYOUT_TEMPLATES } from "@/lib/layout-templates";
 import { MAILHOOKS_FEATURES } from "@/lib/mailhooks-features";
 import { mailhooksUrl } from "@/lib/mailhooks-seo";
-import { LAST_CONTENT_UPDATE, PUBLIC_SITEMAP_PAGES, SITE_URL } from "@/lib/seo";
+import { LAST_CONTENT_UPDATE, PUBLIC_SITEMAP_PAGES, SITE_NAME, SITE_URL } from "@/lib/seo";
 import {
   getAllShareFrameworkPages,
   getShareFrameworksLastModified,
@@ -151,8 +151,24 @@ export function mailhooksSitemapEntries(): SitemapEntry[] {
   }));
 }
 
+/** webhooks.cc's sitemap in one format. */
+export async function webhooksSitemap(format: SitemapFormat): Promise<Response> {
+  return sitemapResponse(await webhooksSitemapEntries(), format, {
+    title: SITE_NAME,
+    link: SITE_URL,
+  });
+}
+
+/** mailhooks.cc's sitemap in one format. */
+export function mailhooksSitemap(format: SitemapFormat): Response {
+  return sitemapResponse(mailhooksSitemapEntries(), format, {
+    title: "mailhooks.cc",
+    link: mailhooksUrl("/"),
+  });
+}
+
 /** The response for one sitemap format, with Last-Modified from the newest entry. */
-export function sitemapResponse(
+function sitemapResponse(
   entries: readonly SitemapEntry[],
   format: SitemapFormat,
   channel: { title: string; link: string }

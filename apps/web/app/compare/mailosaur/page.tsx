@@ -1,4 +1,4 @@
-import Link from "next/link";
+import { TextLink } from "@/components/ui/text-link";
 import { createPageMetadata } from "@/lib/seo";
 import { ComparisonTable } from "@/components/compare/comparison-table";
 import { ComparisonCTA } from "@/components/compare/comparison-cta";
@@ -161,11 +161,9 @@ export default function CompareMailosaurPage() {
         email address, wait for the message, and hand over the code or the link inside. Mailosaur is
         the wider suite, with SMS numbers, real-device previews and an authenticator, on paid plans
         from $20 a month, billed annually. webhooks.cc does{" "}
-        <Link href="/email-testing" className="text-primary font-bold hover:underline">
-          email testing
-        </Link>{" "}
-        and webhook testing on one endpoint, with a free plan and Pro at $8 a month. If you are
-        looking for a Mailosaur alternative, this is where each one is stronger.
+        <TextLink href="/email-testing">email testing</TextLink> and webhook testing on one
+        endpoint, with a free plan and Pro at $8 a month. If you are looking for a Mailosaur
+        alternative, this is where each one is stronger.
       </p>
 
       {/* Feature table */}

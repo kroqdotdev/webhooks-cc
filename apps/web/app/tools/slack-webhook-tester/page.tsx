@@ -1,8 +1,8 @@
+import { TextLink } from "@/components/ui/text-link";
 import { SlackWebhookTester } from "@/components/tools/slack-webhook-tester";
 import {
   NextStep,
   ReferenceTable,
-  TextLink,
   ToolLink,
   ToolPageFrame,
   ToolSection,

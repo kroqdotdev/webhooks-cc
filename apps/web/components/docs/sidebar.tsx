@@ -14,22 +14,16 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { BookOpen, X, ChevronDown, Search } from "lucide-react";
-import { NAV_SECTIONS, type NavSection } from "@/lib/docs-nav";
+import { NAV_SECTIONS, type NavItem, type NavSection } from "@/lib/docs-nav";
 import { SITE_HEADER_HEIGHT, siteHeaderTop } from "@/lib/announcements";
 
-function sectionHasPage(section: NavSection, pathname: string): boolean {
-  return section.items.some(
-    (item) =>
-      pathname === item.href ||
-      (!item.depth && item.href !== "/docs" && pathname.startsWith(`${item.href}/`))
+function isCurrentPage(item: NavItem, pathname: string): boolean {
+  return (
+    pathname === item.href ||
+    (!item.depth && item.href !== "/docs" && pathname.startsWith(`${item.href}/`))
   );
 }
 
-/**
- * Only the section holding the current page starts open, so the list stays
- * short enough to scan. A section the reader opens or closes by hand keeps
- * that state until they navigate; the next page starts tidy again.
- */
 const noSubscribe = () => () => {};
 /** Whether the search shortcut is Cmd (Apple devices) or Ctrl; the server renders Cmd. */
 function useIsApple(): boolean {
@@ -40,6 +34,11 @@ function useIsApple(): boolean {
   );
 }
 
+/**
+ * Only the section holding the current page starts open, so the list stays
+ * short enough to scan. A section the reader opens or closes by hand keeps
+ * that state until they navigate; the next page starts tidy again.
+ */
 function SidebarContent({
   onNavigate,
   onSearchClick,
@@ -55,7 +54,8 @@ function SidebarContent({
   });
   const open = toggled.path === pathname ? toggled.open : {};
 
-  const isOpen = (section: NavSection) => open[section.id] ?? sectionHasPage(section, pathname);
+  const isOpen = (section: NavSection) =>
+    open[section.id] ?? section.items.some((item) => isCurrentPage(item, pathname));
 
   const setSectionOpen = (section: NavSection, next: boolean) => {
     setToggled((prev) => ({
@@ -95,9 +95,7 @@ function SidebarContent({
             </CollapsibleTrigger>
             <CollapsiblePanel render={<ul className="space-y-0.5 mt-0.5" />}>
               {section.items.map((item) => {
-                const isActive =
-                  pathname === item.href ||
-                  (!item.depth && item.href !== "/docs" && pathname.startsWith(`${item.href}/`));
+                const isActive = isCurrentPage(item, pathname);
 
                 return (
                   <li key={item.href}>

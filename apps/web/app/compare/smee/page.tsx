@@ -1,4 +1,4 @@
-import Link from "next/link";
+import { TextLink } from "@/components/ui/text-link";
 import { createPageMetadata } from "@/lib/seo";
 import { ComparisonTable } from "@/components/compare/comparison-table";
 import { ComparisonCTA } from "@/components/compare/comparison-cta";
@@ -248,15 +248,13 @@ export default function CompareSmeePage() {
       <h2 className="text-2xl font-bold mb-4">The same job with webhooks.cc</h2>
       <div className="space-y-4 text-muted-foreground mb-10">
         <p>
-          <Link href="/docs/cli/tunnel" className="text-primary font-bold hover:underline">
-            whk tunnel
-          </Link>{" "}
-          creates an endpoint, prints its URL, and forwards every request to your local port, from
-          any sender. Each run without <InlineCode>--endpoint</InlineCode> makes a new endpoint, so
-          pass the first one&apos;s slug with <InlineCode>--endpoint</InlineCode> to keep the URL
-          you gave the sender. The difference from Smee is that the endpoint stores what it
-          receives: a webhook that arrives while your laptop is closed is in the dashboard when you
-          come back, and you can search it, replay it to any URL, or assert on it in a test.
+          <TextLink href="/docs/cli/tunnel">whk tunnel</TextLink> creates an endpoint, prints its
+          URL, and forwards every request to your local port, from any sender. Each run without{" "}
+          <InlineCode>--endpoint</InlineCode> makes a new endpoint, so pass the first one&apos;s
+          slug with <InlineCode>--endpoint</InlineCode> to keep the URL you gave the sender. The
+          difference from Smee is that the endpoint stores what it receives: a webhook that arrives
+          while your laptop is closed is in the dashboard when you come back, and you can search it,
+          replay it to any URL, or assert on it in a test.
         </p>
         <CodeBox className="overflow-x-auto">
           <pre className="text-sm">

@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { compileContentMDX } from "@/lib/content-mdx";
-import { BlogPostShell, type BlogPostData } from "@/components/blog/blog-post-shell";
+import { BlogPostShell } from "@/components/blog/blog-post-shell";
 import { getDraftBlogPostBySlug } from "@/lib/supabase/blog-posts";
 
 export const dynamic = "force-dynamic";
@@ -25,7 +25,7 @@ export default async function BlogPreviewPage({ params }: PageProps) {
   const { content, headings } = await compileContentMDX(post.content);
 
   return (
-    <BlogPostShell post={post as BlogPostData} headings={headings} relatedPosts={[]} isDraft>
+    <BlogPostShell post={post} headings={headings} relatedPosts={[]} isDraft>
       {content}
     </BlogPostShell>
   );

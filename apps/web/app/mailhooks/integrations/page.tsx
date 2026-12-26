@@ -1,4 +1,4 @@
-import Link from "next/link";
+import { TextLink } from "@/components/ui/text-link";
 import { FeaturePage, FeatureTable } from "@/components/mailhooks/feature-page";
 import { mailhooksFeature } from "@/lib/mailhooks-features";
 import { mailhooksMetadata } from "@/lib/mailhooks-seo";
@@ -7,12 +7,7 @@ import { CodeBox } from "@/components/ui/code";
 
 const feature = mailhooksFeature("/integrations");
 
-export const metadata = mailhooksMetadata({
-  title: feature.title,
-  description: feature.description,
-  path: feature.path,
-  keywords: feature.keywords,
-});
+export const metadata = mailhooksMetadata(feature);
 
 const SAMPLE = `{
   "type": "email.received",
@@ -85,13 +80,7 @@ export default function IntegrationsPage() {
         <p className="text-sm text-muted-foreground mt-3">
           Shortened. The full JSON also carries the recipients, the text and HTML, the attachments
           (as signed links by default), the sender checks and the headers; see{" "}
-          <Link
-            href="/docs/forwarding#signed-json"
-            className="text-primary font-bold hover:underline"
-          >
-            Signed JSON
-          </Link>
-          .
+          <TextLink href="/docs/forwarding#signed-json">Signed JSON</TextLink>.
         </p>
       </section>
     </FeaturePage>

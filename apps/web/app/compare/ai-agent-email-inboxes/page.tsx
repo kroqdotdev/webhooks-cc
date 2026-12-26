@@ -1,4 +1,4 @@
-import Link from "next/link";
+import { TextLink } from "@/components/ui/text-link";
 import { createPageMetadata } from "@/lib/seo";
 import { ComparisonTable } from "@/components/compare/comparison-table";
 import { ComparisonCTA } from "@/components/compare/comparison-cta";
@@ -205,12 +205,7 @@ export default function CompareAgentEmailInboxesPage() {
             <InlineCode>{"{slug}+{tag}@mailhooks.cc"}</InlineCode>), calls{" "}
             <InlineCode>wait_for_email</InlineCode>, and reads the code from the answer. The same
             calls work in{" "}
-            <Link
-              href="/docs/guides/test-signup-emails-playwright"
-              className="text-primary font-bold hover:underline"
-            >
-              Playwright tests
-            </Link>{" "}
+            <TextLink href="/docs/guides/test-signup-emails-playwright">Playwright tests</TextLink>{" "}
             through the SDK, so what the agent tried becomes a test in CI.
           </p>
         </Card>
@@ -229,12 +224,7 @@ export default function CompareAgentEmailInboxesPage() {
             endpoint: it captures both, and the agent waits for each with{" "}
             <InlineCode>wait_for_request</InlineCode> and <InlineCode>wait_for_email</InlineCode>.
             See{" "}
-            <Link
-              href="/compare/webhook-mcp-servers"
-              className="text-primary font-bold hover:underline"
-            >
-              webhook MCP servers compared
-            </Link>{" "}
+            <TextLink href="/compare/webhook-mcp-servers">webhook MCP servers compared</TextLink>{" "}
             for the webhook side.
           </p>
         </Card>

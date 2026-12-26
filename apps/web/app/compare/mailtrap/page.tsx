@@ -1,4 +1,4 @@
-import Link from "next/link";
+import { TextLink } from "@/components/ui/text-link";
 import { createPageMetadata } from "@/lib/seo";
 import { ComparisonTable } from "@/components/compare/comparison-table";
 import { ComparisonCTA } from "@/components/compare/comparison-cta";
@@ -142,13 +142,10 @@ export default function CompareMailtrapPage() {
       <p className="text-lg text-muted-foreground mb-10">
         Mailtrap Email Sandbox is a fake SMTP server: point your app at it and it traps what the app
         sends, then checks the HTML and the spam score. webhooks.cc takes the other route to{" "}
-        <Link href="/email-testing" className="text-primary font-bold hover:underline">
-          email testing
-        </Link>
-        : every endpoint has a real address, your app sends through its normal provider, and the SDK
-        hands your test the one-time code or the link from the email that arrived. If you are
-        looking for a Mailtrap alternative for end-to-end tests in Playwright, Cypress or CI, this
-        is how the two compare.
+        <TextLink href="/email-testing">email testing</TextLink>: every endpoint has a real address,
+        your app sends through its normal provider, and the SDK hands your test the one-time code or
+        the link from the email that arrived. If you are looking for a Mailtrap alternative for
+        end-to-end tests in Playwright, Cypress or CI, this is how the two compare.
       </p>
 
       <h2 className="text-2xl font-bold mb-4">Mailtrap Email Sandbox alternatives at a glance</h2>

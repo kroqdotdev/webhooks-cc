@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
+import { TextLink } from "@/components/ui/text-link";
 import { ArrowRight, Lock } from "lucide-react";
 import { FAQAccordion } from "@/components/landing/faq-accordion";
 import { UpdatedDate } from "@/components/content/updated-date";
@@ -195,15 +196,6 @@ export function ReferenceTable({ columns, rows, codeColumn, source }: ReferenceT
   );
 }
 
-/** A text link in the pages' link style. */
-export function TextLink({ href, children }: { href: string; children: ReactNode }) {
-  return (
-    <Link href={href} className="font-bold text-primary hover:underline">
-      {children}
-    </Link>
-  );
-}
-
 type NextStepLink =
   | { href: string; label: string }
   /** The sign-up page, with the tool as the account's source (lib/signup-source.ts). */
@@ -278,11 +270,8 @@ function OtherTools({ current }: { current: string }) {
     <section>
       <h2 className="mb-4 text-2xl font-bold">More free tools</h2>
       <p className="mb-6 text-muted-foreground">
-        To see what a service sends you, open the free{" "}
-        <Link href="/" className="font-bold text-primary hover:underline">
-          webhook tester
-        </Link>
-        : it gives you a URL that records every request, no account needed. A{" "}
+        To see what a service sends you, open the free <TextLink href="/">webhook tester</TextLink>:
+        it gives you a URL that records every request, no account needed. A{" "}
         <a
           href={signUpHref(toolSignupSource(current))}
           className="font-bold text-primary hover:underline"

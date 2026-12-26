@@ -2,6 +2,7 @@ import { signInHref, signUpHref } from "@/lib/signup-source";
 import { GITHUB_REPO_URL, STARS_FLOOR } from "@/lib/github";
 import { GitHubIcon } from "@/components/ui/icons";
 import Link from "next/link";
+import { TextLink } from "@/components/ui/text-link";
 import type { ComponentProps } from "react";
 import { CookieSettingsLink } from "@/components/providers/cookie-consent";
 import { SiteHeader } from "@/components/nav/site-header";
@@ -18,6 +19,7 @@ import {
   Star,
   Mail,
   Webhook,
+  type LucideIcon,
 } from "lucide-react";
 import { InstallCards } from "@/components/landing/install-cards";
 import { FAQAccordion } from "@/components/landing/faq-accordion";
@@ -236,6 +238,14 @@ const FOOTER_PROVIDERS = [
   { href: "/webhooks/paypal", label: "PayPal webhooks" },
   { href: "/webhooks", label: "All providers" },
 ];
+
+function FeatureIcon({ icon: Icon }: { icon: LucideIcon }) {
+  return (
+    <div className="w-12 h-12 border rounded-md flex items-center justify-center mb-4 shadow-surface bg-muted">
+      <Icon className="h-6 w-6 text-foreground" />
+    </div>
+  );
+}
 
 function FooterLink(props: ComponentProps<typeof Link>) {
   return (
@@ -484,9 +494,7 @@ export default async function Home() {
           {/* Phones show the titles only, two to a row, to keep the page short. */}
           <div className="grid grid-cols-2 md:grid-cols-3 gap-3 md:gap-6 max-md:[&_.ui-card>p]:hidden max-md:[&_h3]:text-base max-md:[&_h3]:mb-0">
             <Card interactive>
-              <div className="w-12 h-12 border rounded-md flex items-center justify-center mb-4 shadow-surface bg-muted">
-                <Eye className="h-6 w-6 text-foreground" />
-              </div>
+              <FeatureIcon icon={Eye} />
               <h3 className="font-bold text-xl mb-2">See requests the moment they arrive</h3>
               <p className="text-muted-foreground">
                 Headers, body, query params: formatted, searchable, and exportable as JSON or CSV.
@@ -495,35 +503,20 @@ export default async function Home() {
             </Card>
 
             <Card interactive>
-              <div className="w-12 h-12 border rounded-md flex items-center justify-center mb-4 shadow-surface bg-muted">
-                <Zap className="h-6 w-6 text-foreground" />
-              </div>
+              <FeatureIcon icon={Zap} />
               <h3 className="font-bold text-xl mb-2">Send signed provider test webhooks</h3>
               <p className="text-muted-foreground">
                 Realistic payloads with correct signature headers for{" "}
-                <Link href="/webhooks/stripe" className="text-primary font-bold hover:underline">
-                  Stripe
-                </Link>
-                ,{" "}
-                <Link href="/webhooks/github" className="text-primary font-bold hover:underline">
-                  GitHub
-                </Link>
-                ,{" "}
-                <Link href="/webhooks/shopify" className="text-primary font-bold hover:underline">
-                  Shopify
-                </Link>
-                , and{" "}
-                <Link href="/webhooks" className="text-primary font-bold hover:underline">
-                  30+ more
-                </Link>
-                . Test your verification code end-to-end.
+                <TextLink href="/webhooks/stripe">Stripe</TextLink>,{" "}
+                <TextLink href="/webhooks/github">GitHub</TextLink>,{" "}
+                <TextLink href="/webhooks/shopify">Shopify</TextLink>, and{" "}
+                <TextLink href="/webhooks">30+ more</TextLink>. Test your verification code
+                end-to-end.
               </p>
             </Card>
 
             <Card interactive>
-              <div className="w-12 h-12 border rounded-md bg-muted flex items-center justify-center mb-4 shadow-surface">
-                <Reply className="h-6 w-6" />
-              </div>
+              <FeatureIcon icon={Reply} />
               <h3 className="font-bold text-xl mb-2">Return custom mock responses</h3>
               <p className="text-muted-foreground">
                 Set status codes, headers, and body per endpoint, pick one by rules, and fill in{" "}
@@ -533,9 +526,7 @@ export default async function Home() {
             </Card>
 
             <Card interactive>
-              <div className="w-12 h-12 border rounded-md flex items-center justify-center mb-4 shadow-surface bg-muted">
-                <Terminal className="h-6 w-6 text-foreground" />
-              </div>
+              <FeatureIcon icon={Terminal} />
               <h3 className="font-bold text-xl mb-2">Forward to localhost. Assert in CI.</h3>
               <p className="text-muted-foreground">
                 <code className="font-mono font-bold">whk tunnel</code> forwards webhooks to your
@@ -545,9 +536,7 @@ export default async function Home() {
             </Card>
 
             <Card interactive>
-              <div className="w-12 h-12 border rounded-md flex items-center justify-center mb-4 shadow-surface bg-muted">
-                <Bot className="h-6 w-6 text-foreground" />
-              </div>
+              <FeatureIcon icon={Bot} />
               <h3 className="font-bold text-xl mb-2">Let your AI agent debug webhooks</h3>
               <p className="text-muted-foreground">
                 Connect Claude Code, Cursor, VS Code, Codex, claude.ai or ChatGPT to the remote MCP
@@ -557,9 +546,7 @@ export default async function Home() {
             </Card>
 
             <Card interactive>
-              <div className="w-12 h-12 border rounded-md flex items-center justify-center mb-4 shadow-surface bg-muted">
-                <Users className="h-6 w-6 text-foreground" />
-              </div>
+              <FeatureIcon icon={Users} />
               <h3 className="font-bold text-xl mb-2">
                 Collaborate with your team{" "}
                 <span className="inline-block text-xs bg-secondary text-secondary-foreground px-2 py-0.5 border rounded-md align-middle shadow-surface">
@@ -586,9 +573,7 @@ export default async function Home() {
 
             <div className="grid md:grid-cols-2 gap-6">
               <Card interactive className="block group" render={<Link href="/email-testing" />}>
-                <div className="w-12 h-12 border rounded-md flex items-center justify-center mb-4 shadow-surface bg-muted">
-                  <Mail className="h-6 w-6 text-foreground" />
-                </div>
+                <FeatureIcon icon={Mail} />
                 <h4 className="font-bold text-xl mb-2 group-hover:text-primary transition-colors">
                   Test signup, login and reset emails
                 </h4>
@@ -603,9 +588,7 @@ export default async function Home() {
               </Card>
 
               <Card interactive className="block group" render={<Link href="/email-to-webhook" />}>
-                <div className="w-12 h-12 border rounded-md flex items-center justify-center mb-4 shadow-surface bg-muted">
-                  <Webhook className="h-6 w-6 text-foreground" />
-                </div>
+                <FeatureIcon icon={Webhook} />
                 <h4 className="font-bold text-xl mb-2 group-hover:text-primary transition-colors">
                   Turn inbound email into a webhook
                 </h4>

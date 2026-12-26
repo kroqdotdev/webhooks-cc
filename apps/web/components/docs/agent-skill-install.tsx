@@ -1,4 +1,4 @@
-import Link from "next/link";
+import { TextLink } from "@/components/ui/text-link";
 import { CopyableCode } from "@/components/docs/copyable-code";
 import { cn } from "@/lib/utils";
 
@@ -31,10 +31,7 @@ export function AgentSkillInstall({ headingClassName }: { headingClassName?: str
         </p>
         <CopyableCode>{SKILLS_CLI_INSTALL}</CopyableCode>
         <p className="text-sm text-muted-foreground mt-2">
-          More on what the skill does:{" "}
-          <Link href="/docs/mcp/skills" className="text-primary hover:underline font-bold">
-            Agent skill docs
-          </Link>
+          More on what the skill does: <TextLink href="/docs/mcp/skills">Agent skill docs</TextLink>
           .
         </p>
       </section>

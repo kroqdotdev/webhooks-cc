@@ -1,4 +1,4 @@
-import Link from "next/link";
+import { TextLink } from "@/components/ui/text-link";
 import { createPageMetadata } from "@/lib/seo";
 import { ComparisonTable } from "@/components/compare/comparison-table";
 import { ComparisonCTA } from "@/components/compare/comparison-cta";
@@ -162,13 +162,10 @@ export default function CompareMailSlurpPage() {
       <p className="text-lg text-muted-foreground mb-10">
         MailSlurp is an email and SMS API: tests create inboxes, send and receive from them, and
         wait for messages, with SDKs in a long list of languages. webhooks.cc does the receiving
-        half of{" "}
-        <Link href="/email-testing" className="text-primary font-bold hover:underline">
-          email testing
-        </Link>
-        : one endpoint with a real address and a tag per test run, a wait in the SDK, and the code
-        or the link picked out, next to the webhooks the same endpoint captures. If you are looking
-        for a MailSlurp alternative for signup and login tests, this is how they compare.
+        half of <TextLink href="/email-testing">email testing</TextLink>: one endpoint with a real
+        address and a tag per test run, a wait in the SDK, and the code or the link picked out, next
+        to the webhooks the same endpoint captures. If you are looking for a MailSlurp alternative
+        for signup and login tests, this is how they compare.
       </p>
 
       {/* Feature table */}

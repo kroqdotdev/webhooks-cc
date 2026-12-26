@@ -1,10 +1,11 @@
+import { SignUpCard } from "@/components/content/sign-up-card";
 import Link from "next/link";
+import { TextLink } from "@/components/ui/text-link";
 import { ArrowRight } from "lucide-react";
 import { createPageMetadata } from "@/lib/seo";
 import { JsonLd, breadcrumbSchema, faqSchema, howToSchema, type FAQItem } from "@/lib/schemas";
 import { FAQAccordion } from "@/components/landing/faq-accordion";
 import { StartFreeCTA } from "@/components/landing/start-free-cta";
-import { PricingCTA } from "@/components/landing/pricing-cta";
 import { CodeSample } from "@/components/share/code-sample";
 import { ENTITLEMENTS, type Entitlements } from "@/lib/entitlements";
 import { sessionText } from "@/lib/tunnels/plan-text";
@@ -230,15 +231,8 @@ export default function SharePage() {
           </div>
           <StartFreeCTA goCta={null} />
           <p className="text-sm text-muted-foreground mt-4">
-            Every option is in the{" "}
-            <Link href="/docs/share" className="text-primary font-bold hover:underline">
-              whk share docs
-            </Link>
-            . Using a framework? Jump to{" "}
-            <Link href="#frameworks" className="text-primary font-bold hover:underline">
-              its guide
-            </Link>
-            .
+            Every option is in the <TextLink href="/docs/share">whk share docs</TextLink>. Using a
+            framework? Jump to <TextLink href="#frameworks">its guide</TextLink>.
           </p>
         </div>
 
@@ -263,17 +257,9 @@ export default function SharePage() {
             <code className="font-mono">localhost:3000</code> or{" "}
             <code className="font-mono">127.0.0.1:3000</code>. To show HTML files with no server,
             share the folder instead: <code className="font-mono">whk share ./mockups</code> (see{" "}
-            <Link
-              href="/docs/share#folders-and-files"
-              className="text-primary font-bold hover:underline"
-            >
-              folders and files
-            </Link>
+            <TextLink href="/docs/share#folders-and-files">folders and files</TextLink>
             ). Other ways to install are on the{" "}
-            <Link href="/installation" className="text-primary font-bold hover:underline">
-              installation page
-            </Link>
-            .
+            <TextLink href="/installation">installation page</TextLink>.
           </p>
         </section>
 
@@ -377,17 +363,8 @@ export default function SharePage() {
             visitors a short notice page first, once a week per browser; paid links show it only
             during the plan&apos;s first 7 days. Your limits are the best of your own plan and any
             subscribed team you belong to. Prices and the rest of each plan are on the{" "}
-            <Link href="/pricing" className="text-primary font-bold hover:underline">
-              pricing page
-            </Link>
-            ; the full limits are in{" "}
-            <Link
-              href="/docs/plans-limits#sharing-localhost"
-              className="text-primary font-bold hover:underline"
-            >
-              plans and limits
-            </Link>
-            .
+            <TextLink href="/pricing">pricing page</TextLink>; the full limits are in{" "}
+            <TextLink href="/docs/plans-limits#sharing-localhost">plans and limits</TextLink>.
           </p>
         </section>
 
@@ -402,14 +379,8 @@ export default function SharePage() {
           <p className="text-sm text-muted-foreground mt-3">
             Names use lowercase letters, digits and hyphens. A name reserved inside a team belongs
             to the team, and every member can share under it. See{" "}
-            <Link href="/docs/share#names" className="text-primary font-bold hover:underline">
-              names
-            </Link>{" "}
-            and{" "}
-            <Link href="/docs/share#passwords" className="text-primary font-bold hover:underline">
-              passwords
-            </Link>{" "}
-            in the docs.
+            <TextLink href="/docs/share#names">names</TextLink> and{" "}
+            <TextLink href="/docs/share#passwords">passwords</TextLink> in the docs.
           </p>
         </section>
 
@@ -417,10 +388,7 @@ export default function SharePage() {
           <h2 className="text-2xl md:text-3xl font-bold mb-4">whk share or whk tunnel --live</h2>
           <p className="text-muted-foreground mb-6">
             Both reach a port on your machine from the internet, for different callers. A share
-            serves your site to people. A{" "}
-            <Link href="/docs/live-tunnel" className="text-primary font-bold hover:underline">
-              live tunnel
-            </Link>{" "}
+            serves your site to people. A <TextLink href="/docs/live-tunnel">live tunnel</TextLink>{" "}
             answers a webhook sender, such as a Slack slash command or Twilio, with your local
             app&apos;s response, and keeps the request.
           </p>
@@ -455,10 +423,7 @@ export default function SharePage() {
           <p className="text-sm text-muted-foreground mt-3">
             A plain <code className="font-mono">whk tunnel 3000</code> answers the sender at once
             and then replays each webhook to your port; see{" "}
-            <Link href="/docs/cli/tunnel" className="text-primary font-bold hover:underline">
-              the tunnel docs
-            </Link>
-            .
+            <TextLink href="/docs/cli/tunnel">the tunnel docs</TextLink>.
           </p>
         </section>
 
@@ -499,16 +464,9 @@ export default function SharePage() {
           <FAQAccordion items={FAQ_ITEMS} />
         </section>
 
-        <Card interactive className="bg-foreground text-background text-center py-12">
-          <h2 className="text-2xl md:text-3xl font-bold mb-3">Your first link in two minutes</h2>
-          <p className="opacity-80 mb-6 max-w-md mx-auto">
-            Sign up free, install the CLI and run whk share with your port.
-          </p>
-          <div className="flex justify-center">
-            <PricingCTA inverted />
-          </div>
-          <p className="text-sm opacity-80 mt-6">No credit card</p>
-        </Card>
+        <SignUpCard heading="Your first link in two minutes">
+          Sign up free, install the CLI and run whk share with your port.
+        </SignUpCard>
       </div>
     </main>
   );
