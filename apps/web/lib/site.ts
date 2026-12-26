@@ -267,3 +267,5 @@ export function servedOnMailhooks(pathname: string): boolean {
     (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`)
   );
 }
+
+// scratch: measures CI for a change here
