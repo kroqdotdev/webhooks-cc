@@ -40,17 +40,18 @@ async function manageableName(userId: string, teamIds: string[], name: string) {
   return (await nameManageRefusal(userId, row, teamIds, null)) ?? row;
 }
 
-/** False when the name changed hands or domain since `row` was read. */
+/** False when the name changed hands, team or domain since `row` was read. */
 async function store(
   name: string,
-  row: { user_id: string; domain: string | null },
+  row: { user_id: string; team_id: string | null; domain: string | null },
   domain: string | null
 ): Promise<boolean> {
-  const update = createAdminClient()
+  let update = createAdminClient()
     .from("tunnel_names")
     .update({ domain })
     .eq("name", name)
     .eq("user_id", row.user_id);
+  update = row.team_id ? update.eq("team_id", row.team_id) : update.is("team_id", null);
   const { data, error } = await (
     row.domain ? update.eq("domain", row.domain) : update.is("domain", null)
   ).select("name");
@@ -77,8 +78,20 @@ export async function setNameDomain(
   const ours = tunnelConfig()!.previewOrigin.hostname;
   // A bare domain such as example.com cannot have a CNAME.
   const bare = domain?.split(".").length === 2;
-  if (!domain || bare || isReservedDomain(domain) || domain === ours || domain.endsWith(`.${ours}`))
-    return { error: "Give a subdomain of your own, such as preview.example.com.", status: 400 };
+  // Cloudflare's certificates take 64 characters.
+  const long = domain && domain.length > 64;
+  if (
+    !domain ||
+    bare ||
+    long ||
+    isReservedDomain(domain) ||
+    domain === ours ||
+    domain.endsWith(`.${ours}`)
+  )
+    return {
+      error: "Give a subdomain of your own of at most 64 characters, such as preview.example.com.",
+      status: 400,
+    };
 
   const cname = cnameTarget(row.team_id ?? row.user_id);
   if (!(await cnamePointsAt(domain, cname))) return { domain, cname, status: "dns" };

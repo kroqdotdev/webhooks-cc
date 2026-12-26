@@ -375,10 +375,14 @@ describe("edge routes", () => {
         hostnames.set(hostname, made);
         return answer({ ...made, ssl });
       }
+      const named = [...hostnames.values()].find((h) => url.pathname.endsWith(`/${h.id}`))!;
+      if (init?.method === "PATCH") {
+        named.status = "active";
+        return answer({ ...named, ssl });
+      }
       if (init?.method === "DELETE") {
-        const gone = [...hostnames.values()].find((h) => url.pathname.endsWith(`/${h.id}`))!;
-        hostnames.delete(gone.hostname);
-        return answer({ id: gone.id });
+        hostnames.delete(named.hostname);
+        return answer({ id: named.id });
       }
       const found = hostnames.get(url.searchParams.get("hostname")!);
       return answer(found ? [{ ...found, ssl }] : []);
@@ -403,7 +407,15 @@ describe("edge routes", () => {
       const one = await keep();
       const two = await keep();
 
-      for (const bad of ["", "localhost", "example.com", "a.webhooks.cc", "a.sharehooks.localhost"])
+      const long = `${"a".repeat(53)}.example.com`;
+      for (const bad of [
+        "",
+        "localhost",
+        "example.com",
+        "a.webhooks.cc",
+        "a.sharehooks.localhost",
+        long,
+      ])
         expect((await one.put(bad)).code, bad).toBe(400);
 
       // Nothing is made or kept before the record is there.
@@ -419,6 +431,9 @@ describe("edge routes", () => {
       ssl.status = "active";
       expect(await one.put(domain)).toMatchObject({ status: "active" });
       expect([...hostnames.keys()]).toEqual([domain]);
+      // Cloudflare gave up on it while the record was away: asked again, it looks again.
+      hostnames.get(domain)!.status = "moved";
+      expect(await one.put(domain)).toMatchObject({ status: "active" });
 
       // Another account whose record is not the one there gets nothing.
       expect(await two.put(domain)).toMatchObject({ status: "dns" });
@@ -450,11 +465,19 @@ describe("edge routes", () => {
       expect((await two.put(domain)).code).toBe(403);
       expect(hostnames.size).toBe(0);
 
-      // The same for a team's name once its subscription has ended.
+      // Its record names the account, so a name moves into a team without it.
       await admin.from("users").update({ plan: "pro" }).eq("id", two.id);
       const team = await createTeam(two.id, []);
-      const moved = await admin.from("tunnel_names").update({ team_id: team }).eq("name", two.name);
-      expect(moved.error).toBeNull();
+      expect(await two.put(domain)).toMatchObject({ status: "active" });
+      const move = async () =>
+        (await api("/api/tunnel-names", "POST", two.key, { body: { name: two.name, team } }))
+          .status;
+      expect(await move()).toBe(409);
+      expect(await two.clear()).toBe(200);
+      expect(await move()).toBe(201);
+      expect(await two.put(domain)).toMatchObject({ status: "dns" });
+
+      // On a team's name the same goes once its subscription has ended.
       cnames.set(domain, (await two.put(domain)).cname!);
       expect(await two.put(domain)).toMatchObject({ status: "active" });
       await admin.from("teams").update({ subscription_status: null }).eq("id", team);

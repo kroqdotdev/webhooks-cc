@@ -51,14 +51,15 @@ async function find(domain: string): Promise<Hostname | undefined> {
   return found.find((h) => h.hostname === domain);
 }
 
+const SSL = { method: "http", type: "dv", settings: { min_tls_version: "1.2" } };
+
 /** Has Cloudflare serve the domain, once; whether it does yet (its certificate takes a minute or so). */
 export async function addHostname(domain: string): Promise<{ active: boolean }> {
-  const host =
-    (await find(domain)) ??
-    (await cloudflare<Hostname>("", "POST", {
-      hostname: domain,
-      ssl: { method: "http", type: "dv", settings: { min_tls_version: "1.2" } },
-    }));
+  let host = await find(domain);
+  if (!host) host = await cloudflare<Hostname>("", "POST", { hostname: domain, ssl: SSL });
+  // Cloudflare gave up on it while its record was away: this has it look again.
+  else if (host.status === "moved")
+    host = await cloudflare<Hostname>(`/${host.id}`, "PATCH", { ssl: SSL });
   return { active: host.status === "active" && host.ssl?.status === "active" };
 }
 

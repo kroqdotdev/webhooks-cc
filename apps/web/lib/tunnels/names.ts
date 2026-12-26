@@ -328,7 +328,7 @@ async function moveIntoTeam(userId: string, name: string, teamId: string): Promi
   const admin = createAdminClient();
   const { data: row, error } = await admin
     .from("tunnel_names")
-    .select("user_id, team_id")
+    .select("team_id, domain")
     .eq("name", name)
     .maybeSingle();
   if (error) throw error;
@@ -338,6 +338,12 @@ async function moveIntoTeam(userId: string, name: string, teamId: string): Promi
     return {
       error:
         "That name already belongs to another of your teams. Release it there with whk names release <name> first, or pick another name.",
+      status: 409,
+    };
+  // Its record names the member, who could take the domain along on leaving.
+  if (row.domain)
+    return {
+      error: `That name has a domain. Take it off with whk names domain ${name} --clear, then move the name, and set the domain again with the team's new CNAME record.`,
       status: 409,
     };
   const { data, error: moveError } = await admin.rpc("tunnel_move_name_to_team", {
@@ -531,8 +537,8 @@ export async function releaseName(
     .select("domain")
     .maybeSingle();
   if (deleteError) throw deleteError;
-  if (gone?.domain) await removeHostname(gone.domain);
   await stopShares({ name }, "released");
+  if (gone?.domain) await removeHostname(gone.domain);
   return { ok: true };
 }
 

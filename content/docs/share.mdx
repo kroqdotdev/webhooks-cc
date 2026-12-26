@@ -165,10 +165,10 @@ preview.example.com  CNAME  <32 hex characters>.sharehooks.cc
 
 Add it, then run the same command again. It says how far the domain is: the record is not there yet, the certificate is being made (about a minute), or it is ready (with `--json`: `domain`, `cname` and `status`, which is `dns`, `pending` or `active`). From then on, `whk share 3000 --name acme` shows at `https://preview.example.com` as well as `https://acme.sharehooks.cc`, and the CLI prints your domain as the link. The password, the visitor notice, the Report button and the limits work the same at both.
 
-- Use a subdomain. A CNAME record cannot sit on a bare domain such as `example.com`.
+- Use a subdomain of at most 64 characters. A CNAME record cannot sit on a bare domain such as `example.com`.
 - On Cloudflare, set the record to DNS only (grey cloud), not proxied.
 - If the domain has CAA records, they must allow one of the issuers Cloudflare uses for the certificate: Let's Encrypt, Google Trust Services or SSL.com.
-- A name has one domain. The CNAME target is the same for every domain of your account, or of a team.
+- A name has one domain. The CNAME target is the same for every domain of your account, or of a team. To move a name with a domain into a team, take the domain off first (`whk names domain acme --clear`), then set it again once the name is in the team, with the new CNAME record the team's address needs.
 - A dev server or framework setting that lists `*.sharehooks.cc` or your name (allowed hosts, trusted or allowed origins; see the [framework guides](#frameworks)) needs your own domain listed too, since your app sees it as the forwarded host.
 
 A change reaches a share that is already running within 30 seconds. Nothing is hosted for you: when no share runs under the name, visitors to your domain see the "Nothing is shared here" page. `whk names domain acme --clear` takes the domain off; the sharehooks.cc link keeps working.
