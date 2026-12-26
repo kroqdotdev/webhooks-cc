@@ -10,7 +10,6 @@ import { Skeleton } from "@/components/ui/skeleton";
 import type { EndpointModeration } from "@/lib/moderation/endpoints";
 import type { ModerationOverview, OrphanBan } from "@/lib/moderation/overview";
 import { ApiError, apiFetch, shortDateTime } from "@/lib/support/client";
-import { cn } from "@/lib/utils";
 import {
   accountSpecs,
   ByLine,
@@ -22,6 +21,7 @@ import {
   useNow,
 } from "./moderation";
 import { endLabel, ModerationDialog, type DialogSpec } from "./moderation-dialog";
+import { NoticeLine, type ActionNotice } from "./admin-parts";
 import { useOps } from "./ops-shell";
 
 /*
@@ -30,21 +30,6 @@ import { useOps } from "./ops-shell";
  * where GoTrue disagrees with the database, and the sign-up block list.
  * /ops/endpoints/{slug}: one endpoint, with or without an account.
  */
-
-type Notice = { ok: boolean; text: string } | null;
-
-function NoticeLine({ notice }: { notice: Notice }) {
-  if (!notice) return null;
-  return (
-    <p
-      role={notice.ok ? "status" : "alert"}
-      className={cn("text-sm", notice.ok ? "text-muted-foreground" : "text-destructive-ink")}
-      data-testid="moderation-notice"
-    >
-      {notice.text}
-    </p>
-  );
-}
 
 function Section({
   title,
@@ -93,7 +78,7 @@ export function OpsModeration() {
   const { token } = useOps();
   const router = useRouter();
   const [data, setData] = useState<ModerationOverview | null>(null);
-  const [notice, setNotice] = useState<Notice>(null);
+  const [notice, setNotice] = useState<ActionNotice | null>(null);
   const [dialog, setDialog] = useState<DialogSpec | null>(null);
   const [slug, setSlug] = useState("");
   const [domain, setDomain] = useState("");
@@ -126,8 +111,7 @@ export function OpsModeration() {
     void load();
   }, [load]);
 
-  const fail = (error: unknown) =>
-    setNotice({ ok: false, text: error instanceof Error ? error.message : "The action failed." });
+  const fail = (error: unknown) => setNotice({ ok: false, text: failureText(error) });
   const done = (message: string) => {
     setNotice({ ok: true, text: message });
     void load();
@@ -191,7 +175,11 @@ export function OpsModeration() {
     return (
       <div className="max-w-5xl space-y-4 p-6 lg:p-8">
         <h1 className="text-lg font-semibold">Moderation</h1>
-        {notice ? <NoticeLine notice={notice} /> : <Skeleton className="h-40 w-full rounded-md" />}
+        {notice ? (
+          <NoticeLine testId="moderation-notice" notice={notice} />
+        ) : (
+          <Skeleton className="h-40 w-full rounded-md" />
+        )}
       </div>
     );
   }
@@ -232,7 +220,7 @@ export function OpsModeration() {
         </form>
       </div>
 
-      <NoticeLine notice={notice} />
+      <NoticeLine testId="moderation-notice" notice={notice} />
 
       {data.mismatches.length > 0 && (
         <Section
@@ -354,25 +342,7 @@ export function OpsModeration() {
                     variant="outline"
                     disabled={account.deleting}
                     title={account.deleting ? "Its deletion is under way." : undefined}
-                    onClick={() =>
-                      setDialog(
-                        specs.lift({
-                          status: account.status,
-                          suspendedAt: account.suspendedAt,
-                          suspendedUntil: account.suspendedUntil,
-                          current: account.current,
-                          reportId: account.reportId,
-                          category: account.category,
-                          deleting: account.deleting,
-                          // A lift's notice is never held by it (lib/moderation/accounts.ts).
-                          childAbuseHold: null,
-                          authBannedUntil: null,
-                          mismatch: null,
-                          staff: false,
-                          history: [],
-                        })
-                      )
-                    }
+                    onClick={() => setDialog(specs.lift(account))}
                   >
                     {account.status === "banned" ? "Lift ban" : "Lift"}
                   </Button>
@@ -691,7 +661,7 @@ export function EndpointInspector({ slug }: { slug: string }) {
   const [endpoint, setEndpoint] = useState<EndpointModeration | null>(null);
   const [missing, setMissing] = useState(false);
   const [deleted, setDeleted] = useState(false);
-  const [notice, setNotice] = useState<Notice>(null);
+  const [notice, setNotice] = useState<ActionNotice | null>(null);
   const [dialog, setDialog] = useState<DialogSpec | null>(null);
 
   const load = useCallback(async () => {
@@ -730,7 +700,7 @@ export function EndpointInspector({ slug }: { slug: string }) {
         {crumbs}
         <h1 className="ph-no-capture font-mono text-lg font-semibold">{slug}</h1>
         {deleted ? (
-          <NoticeLine notice={notice} />
+          <NoticeLine testId="moderation-notice" notice={notice} />
         ) : (
           <p className="text-sm text-muted-foreground">No endpoint has this slug.</p>
         )}
@@ -741,7 +711,11 @@ export function EndpointInspector({ slug }: { slug: string }) {
     return (
       <div className="max-w-3xl space-y-3 p-6 lg:p-8">
         {crumbs}
-        {notice ? <NoticeLine notice={notice} /> : <Skeleton className="h-40 w-full rounded-md" />}
+        {notice ? (
+          <NoticeLine testId="moderation-notice" notice={notice} />
+        ) : (
+          <Skeleton className="h-40 w-full rounded-md" />
+        )}
       </div>
     );
   }
@@ -757,7 +731,7 @@ export function EndpointInspector({ slug }: { slug: string }) {
       else void load();
     },
     fail: (error) => {
-      setNotice({ ok: false, text: error instanceof Error ? error.message : "The action failed." });
+      setNotice({ ok: false, text: failureText(error) });
       // A delete that failed partway left it off: show that, under the error.
       void load();
     },
@@ -895,7 +869,7 @@ export function EndpointInspector({ slug }: { slug: string }) {
         requests as evidence when deleting it.
       </p>
 
-      <NoticeLine notice={notice} />
+      <NoticeLine testId="moderation-notice" notice={notice} />
       {endpoint.history.length > 0 && <ModerationHistory entries={endpoint.history} />}
       <ModerationDialog spec={dialog} onClose={() => setDialog(null)} />
     </div>

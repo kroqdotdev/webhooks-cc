@@ -302,19 +302,16 @@ export function ImagePicker({
   );
 }
 
-/** A form body for the support routes: JSON without images, multipart with them. */
+/** What `apiFetch` sends to a support route: JSON without images, multipart with them. */
 export function supportBody(
   fields: Record<string, string | boolean>,
   images: File[]
-): {
-  body: BodyInit;
-  json: boolean;
-} {
-  if (images.length === 0) return { body: JSON.stringify(fields), json: true };
+): { json: typeof fields } | { body: FormData } {
+  if (images.length === 0) return { json: fields };
   const form = new FormData();
   for (const [key, value] of Object.entries(fields)) form.set(key, String(value));
   for (const image of images) form.append("images", image);
-  return { body: form, json: false };
+  return { body: form };
 }
 
 /** A checkbox row with a title and an explanation under it. */

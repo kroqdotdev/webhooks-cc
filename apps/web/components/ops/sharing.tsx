@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -10,10 +10,11 @@ import type { AccountSharing, Blocks, OpsReport, OpsShare } from "@/lib/tunnels/
 import { REPORT_KINDS } from "@/lib/tunnels/report-kinds";
 import type { ReputationResult } from "@/lib/tunnels/reputation";
 import { cn } from "@/lib/utils";
+import { formatBytes } from "@/types/request";
+import { NoticeLine, useActionNotice, useOpsLoad, ViewSwitch } from "./admin-parts";
 import { useOps } from "./ops-shell";
 import { Card } from "@/components/ui/card";
 import { FieldControl } from "@/components/ui/field";
-import { Radio, RadioGroup } from "@/components/ui/radio-group";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@/components/ui/tabs";
 
 /*
@@ -40,39 +41,6 @@ const SOURCES: Record<OpsReport["source"], string> = {
   email: "Reported by email",
   staff: "Recorded by staff",
 };
-
-function bytes(n: number): string {
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 ** 2) return `${(n / 1024).toFixed(1)} KB`;
-  if (n < 1024 ** 3) return `${(n / 1024 ** 2).toFixed(1)} MB`;
-  return `${(n / 1024 ** 3).toFixed(2)} GB`;
-}
-
-function useNotice() {
-  const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
-  return {
-    notice,
-    ok: (text: string) => setNotice({ ok: true, text }),
-    fail: (error: unknown) =>
-      setNotice({
-        ok: false,
-        text: error instanceof Error ? error.message : "Something went wrong.",
-      }),
-    clear: () => setNotice(null),
-  };
-}
-
-function Notice({ notice }: { notice: { ok: boolean; text: string } | null }) {
-  if (!notice) return null;
-  return (
-    <p
-      role={notice.ok ? "status" : "alert"}
-      className={cn("text-sm", notice.ok ? "text-muted-foreground" : "text-destructive-ink")}
-    >
-      {notice.text}
-    </p>
-  );
-}
 
 export function OpsSharing() {
   const [tab, setTab] = useState<Tab>("reports");
@@ -109,30 +77,13 @@ export function OpsSharing() {
 function Reports() {
   const { token } = useOps();
   const [view, setView] = useState<"open" | "resolved">("open");
-  const [reports, setReports] = useState<OpsReport[] | null>(null);
   const [matchUrl, setMatchUrl] = useState("");
-  const n = useNotice();
-
-  // Drops an answer once a newer one was asked for, such as for the other view.
-  const loads = useRef(0);
-
-  const load = useCallback(async () => {
-    const mine = ++loads.current;
-    try {
-      const data = await apiFetch<{ reports: OpsReport[] }>(
-        token,
-        `/api/ops/sharing/reports?view=${view}`
-      );
-      if (mine === loads.current) setReports(data.reports);
-    } catch (error) {
-      if (mine === loads.current) n.fail(error);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [token, view]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
+  const n = useActionNotice();
+  const { data, load } = useOpsLoad<{ reports: OpsReport[] }>(
+    `/api/ops/sharing/reports?view=${view}`,
+    n.fail
+  );
+  const reports = data?.reports;
 
   const recordMatch = async () => {
     try {
@@ -150,31 +101,17 @@ function Reports() {
 
   return (
     <div className="space-y-4">
-      <RadioGroup
+      <ViewSwitch
+        label="Reports to show"
         value={view}
-        onValueChange={(next) => {
-          setReports(null);
-          setView(next as typeof view);
-        }}
-        aria-label="Reports to show"
-        className="flex flex-wrap items-center gap-2 text-xs"
-      >
-        {(["open", "resolved"] as const).map((v) => (
-          <Radio
-            key={v}
-            value={v}
-            className={cn(
-              "rounded-md px-2 py-1 focus-visible:outline-offset-2",
-              view === v
-                ? "bg-selected font-medium text-selected-foreground"
-                : "text-muted-foreground hover:bg-muted"
-            )}
-          >
-            {v === "open" ? "Open" : "Resolved"}
-          </Radio>
-        ))}
-      </RadioGroup>
-      <Notice notice={n.notice} />
+        onChange={setView}
+        className="flex-wrap gap-2"
+        options={[
+          ["open", "Open"],
+          ["resolved", "Resolved"],
+        ]}
+      />
+      <NoticeLine notice={n.notice} />
       {!reports ? (
         n.notice?.ok !== false && <Skeleton className="h-32 w-full rounded-md" />
       ) : reports.length === 0 ? (
@@ -214,7 +151,7 @@ function ReportCard({ report, onChanged }: { report: OpsReport; onChanged: () =>
   const { token } = useOps();
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
-  const n = useNotice();
+  const n = useActionNotice();
   const csam = report.kind === "csam";
 
   const act = async (json: Record<string, unknown>, confirmText?: string) => {
@@ -387,28 +324,16 @@ function ReportCard({ report, onChanged }: { report: OpsReport; onChanged: () =>
           </div>
         </div>
       )}
-      <Notice notice={n.notice} />
+      <NoticeLine notice={n.notice} />
     </Card>
   );
 }
 
 function LiveShares() {
   const { token } = useOps();
-  const [shares, setShares] = useState<OpsShare[] | null>(null);
-  const n = useNotice();
-
-  const load = useCallback(async () => {
-    try {
-      setShares((await apiFetch<{ shares: OpsShare[] }>(token, "/api/ops/sharing/shares")).shares);
-    } catch (error) {
-      n.fail(error);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [token]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
+  const n = useActionNotice();
+  const { data, load } = useOpsLoad<{ shares: OpsShare[] }>("/api/ops/sharing/shares", n.fail);
+  const shares = data?.shares;
 
   const stop = async (share: OpsShare) => {
     if (!window.confirm(`Stop ${share.name ?? "this live session"}?`)) return;
@@ -443,7 +368,7 @@ function LiveShares() {
 
   return (
     <div className="space-y-3">
-      <Notice notice={n.notice} />
+      <NoticeLine notice={n.notice} />
       {!shares ? (
         n.notice?.ok !== false && <Skeleton className="h-32 w-full rounded-md" />
       ) : shares.length === 0 ? (
@@ -469,7 +394,7 @@ function LiveShares() {
                   ) : (
                     "a deleted account"
                   )}
-                  , since {timeAgo(share.startedAt)}, {bytes(share.bytes)}, {share.requests}{" "}
+                  , since {timeAgo(share.startedAt)}, {formatBytes(share.bytes)}, {share.requests}{" "}
                   requests, from {share.clientAddress ?? "unknown"}
                 </p>
               </div>
@@ -493,24 +418,11 @@ function LiveShares() {
 
 function BlockedLists() {
   const { token } = useOps();
-  const [blocks, setBlocks] = useState<Blocks | null>(null);
   const [kind, setKind] = useState<"name" | "word">("name");
   const [value, setValue] = useState("");
   const [reason, setReason] = useState("");
-  const n = useNotice();
-
-  const load = useCallback(async () => {
-    try {
-      setBlocks(await apiFetch<Blocks>(token, "/api/ops/sharing/blocks"));
-    } catch (error) {
-      n.fail(error);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [token]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
+  const n = useActionNotice();
+  const { data: blocks, load } = useOpsLoad<Blocks>("/api/ops/sharing/blocks", n.fail);
 
   const add = async () => {
     if (kind === "name" && !window.confirm(`Block ${value}? What runs under it stops now.`)) return;
@@ -584,7 +496,7 @@ function BlockedLists() {
           </Button>
         </div>
       </Card>
-      <Notice notice={n.notice} />
+      <NoticeLine notice={n.notice} />
       {!blocks ? (
         n.notice?.ok !== false && <Skeleton className="h-32 w-full rounded-md" />
       ) : (
@@ -666,22 +578,9 @@ interface ReputationAnswer {
 
 function Reputation() {
   const { token } = useOps();
-  const [data, setData] = useState<ReputationAnswer | null>(null);
   const [busy, setBusy] = useState(false);
-  const n = useNotice();
-
-  const load = useCallback(async () => {
-    try {
-      setData(await apiFetch<ReputationAnswer>(token, "/api/ops/sharing/reputation"));
-    } catch (error) {
-      n.fail(error);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [token]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
+  const n = useActionNotice();
+  const { data, load } = useOpsLoad<ReputationAnswer>("/api/ops/sharing/reputation", n.fail);
 
   const checkNow = async () => {
     setBusy(true);
@@ -697,7 +596,7 @@ function Reputation() {
 
   if (!data) {
     return n.notice ? (
-      <Notice notice={n.notice} />
+      <NoticeLine notice={n.notice} />
     ) : (
       <Skeleton className="h-32 w-full rounded-md" />
     );
@@ -736,7 +635,7 @@ function Reputation() {
           </>
         )}
       </Card>
-      <Notice notice={n.notice} />
+      <NoticeLine notice={n.notice} />
       <div className="space-y-2">
         <h2 className="text-sm font-semibold">Listings</h2>
         {data.listings.length === 0 ? (
@@ -766,7 +665,7 @@ export function AccountSharingPanel({ userId }: { userId: string }) {
   const [account, setAccount] = useState<AccountSharing | null>(null);
   const [off, setOff] = useState(false);
   const [busy, setBusy] = useState(false);
-  const n = useNotice();
+  const n = useActionNotice();
 
   const load = useCallback(async () => {
     try {
@@ -867,7 +766,7 @@ export function AccountSharingPanel({ userId }: { userId: string }) {
           </div>
         </>
       )}
-      <Notice notice={n.notice} />
+      <NoticeLine notice={n.notice} />
     </Card>
   );
 }

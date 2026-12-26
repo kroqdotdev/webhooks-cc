@@ -1,0 +1,6 @@
+{
+  "title": "Tidier support forms and account lists",
+  "items": [
+    "The code behind the support forms and the API key, share link and connected agent lists was tidied; they work as before"
+  ]
+}

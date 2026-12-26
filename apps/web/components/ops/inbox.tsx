@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
@@ -12,6 +12,7 @@ import { BODY_MAX, type SupportTicketDetail } from "@/lib/support/shared";
 import type { QueueItem, QueueView } from "@/lib/ops/tickets";
 import { cn } from "@/lib/utils";
 import { useOps } from "./ops-shell";
+import type { SavedReply } from "./refunds-and-replies";
 import { Card } from "@/components/ui/card";
 import { Radio, RadioGroup } from "@/components/ui/radio-group";
 import {
@@ -27,6 +28,12 @@ const VIEWS: { value: QueueView; label: string }[] = [
   { value: "snoozed", label: "Snoozed" },
   { value: "closed", label: "Closed" },
   { value: "spam", label: "Spam" },
+];
+
+const SNOOZE_OPTIONS = [
+  { label: "Tomorrow", until: () => new Date(Date.now() + 24 * 3_600_000) },
+  { label: "3 days", until: () => new Date(Date.now() + 3 * 24 * 3_600_000) },
+  { label: "A week", until: () => new Date(Date.now() + 7 * 24 * 3_600_000) },
 ];
 
 interface StaffTicket {
@@ -48,12 +55,6 @@ interface StaffTicket {
     requestsUsed: number;
     earlierTickets: number;
   } | null;
-}
-
-interface SavedReply {
-  id: string;
-  title: string;
-  body: string;
 }
 
 function planLabel(plan: string, interval?: string | null): string {
@@ -339,25 +340,14 @@ function TicketPane({
     setSending(true);
     setError(null);
     try {
-      const { body: payload, json } = supportBody({ body, kind: mode, close }, images);
-      const response = await fetch(`/api/ops/tickets/${ticket.number}/messages`, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${token}`,
-          ...(json ? { "Content-Type": "application/json" } : {}),
-        },
-        body: payload,
-      });
-      const fresh = (await response.json().catch(() => null)) as
-        StaffTicket | { error?: string } | null;
-      if (!response.ok) {
-        throw new Error(
-          (fresh as { error?: string } | null)?.error ?? "The reply could not be sent."
-        );
-      }
+      const fresh = await apiFetch<StaffTicket | null>(
+        token,
+        `/api/ops/tickets/${ticket.number}/messages`,
+        { method: "POST", ...supportBody({ body, kind: mode, close }, images) }
+      );
       setBody("");
       setImages([]);
-      onChange(fresh && "ticket" in fresh ? fresh : null);
+      onChange(fresh);
     } catch (sendError) {
       setError(sendError instanceof Error ? sendError.message : "The reply could not be sent.");
     } finally {
@@ -402,14 +392,6 @@ function TicketPane({
     }
   };
 
-  const snoozeOptions = useMemo(
-    () => [
-      { label: "Tomorrow", until: () => new Date(Date.now() + 24 * 3_600_000) },
-      { label: "3 days", until: () => new Date(Date.now() + 3 * 24 * 3_600_000) },
-      { label: "A week", until: () => new Date(Date.now() + 7 * 24 * 3_600_000) },
-    ],
-    []
-  );
   const snoozed = ticket.snoozedUntil && new Date(ticket.snoozedUntil) > new Date();
   const context = ticket.context as { from?: string; appVersion?: string; userAgent?: string };
 
@@ -670,7 +652,7 @@ function TicketPane({
                 Wake now
               </Button>
             ) : (
-              snoozeOptions.map((option) => (
+              SNOOZE_OPTIONS.map((option) => (
                 <Button
                   key={option.label}
                   size="sm"

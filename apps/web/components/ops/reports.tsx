@@ -1,24 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { CodeBox } from "@/components/ui/code";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Radio, RadioGroup } from "@/components/ui/radio-group";
 import {
   Select,
   SelectContent,
@@ -36,6 +25,14 @@ import type {
 import { apiFetch, shortDateTime, timeAgo } from "@/lib/support/client";
 import { REPORT_KINDS, type ReportKind } from "@/lib/tunnels/report-kinds";
 import { cn } from "@/lib/utils";
+import {
+  type Confirmation,
+  ConfirmDialog,
+  NoticeLine,
+  useActionNotice,
+  useOpsLoad,
+  ViewSwitch,
+} from "./admin-parts";
 import { useOps } from "./ops-shell";
 
 /*
@@ -65,74 +62,25 @@ const LOG_ACTIONS: Record<string, string> = {
   evidence_released: "Released the evidence hold",
 };
 
-function useNotice() {
-  const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
-  return {
-    notice,
-    ok: (text: string) => setNotice({ ok: true, text }),
-    fail: (error: unknown) =>
-      setNotice({
-        ok: false,
-        text: error instanceof Error ? error.message : "Something went wrong.",
-      }),
-    clear: () => setNotice(null),
-  };
-}
-
-function Notice({ notice }: { notice: { ok: boolean; text: string } | null }) {
-  if (!notice) return null;
-  return (
-    <p
-      role={notice.ok ? "status" : "alert"}
-      className={cn("text-sm", notice.ok ? "text-muted-foreground" : "text-destructive-ink")}
-    >
-      {notice.text}
-    </p>
-  );
-}
-
-function stateOf(report: OpsEndpointReport): { text: string; bad: boolean } | null {
-  if (report.owner?.suspendedAt) return { text: "account suspended", bad: true };
-  if (!report.endpoint) return { text: "endpoint deleted", bad: true };
-  if (report.endpoint.disabledAt) return { text: "turned off", bad: true };
+function stateOf(report: OpsEndpointReport): string | null {
+  if (report.owner?.suspendedAt) return "account suspended";
+  if (!report.endpoint) return "endpoint deleted";
+  if (report.endpoint.disabledAt) return "turned off";
   return null;
 }
 
 export function OpsReports() {
-  const { token } = useOps();
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const selected = searchParams.get("report");
   const [view, setView] = useState<"open" | "resolved">("open");
-  const [reports, setReports] = useState<OpsEndpointReport[] | null>(null);
-  const n = useNotice();
-
-  // Drops an answer once a newer one was asked for, such as for the other view.
-  const loads = useRef(0);
-
-  const load = useCallback(async () => {
-    const mine = ++loads.current;
-    try {
-      const data = await apiFetch<{ reports: OpsEndpointReport[] }>(
-        token,
-        `/api/ops/reports?view=${view}`
-      );
-      if (mine === loads.current) setReports(data.reports);
-    } catch (error) {
-      if (mine === loads.current) n.fail(error);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [token, view]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  const show = (next: typeof view) => {
-    setReports(null);
-    setView(next);
-  };
+  const n = useActionNotice();
+  const { data, load } = useOpsLoad<{ reports: OpsEndpointReport[] }>(
+    `/api/ops/reports?view=${view}`,
+    n.fail
+  );
+  const reports = data?.reports;
 
   const select = (id: string | null) => {
     router.replace(id ? `${pathname}?report=${id}` : pathname, { scroll: false });
@@ -143,27 +91,15 @@ export function OpsReports() {
       <div className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h1 className="text-lg font-semibold">Reports</h1>
-          <RadioGroup
+          <ViewSwitch
+            label="Reports to show"
             value={view}
-            onValueChange={(next) => show(next as typeof view)}
-            aria-label="Reports to show"
-            className="flex items-center gap-1 text-xs"
-          >
-            {(["open", "resolved"] as const).map((v) => (
-              <Radio
-                key={v}
-                value={v}
-                className={cn(
-                  "rounded-md px-2 py-1 focus-visible:outline-offset-2",
-                  view === v
-                    ? "bg-selected font-medium text-selected-foreground"
-                    : "text-muted-foreground hover:bg-muted"
-                )}
-              >
-                {v === "open" ? "Open" : "Resolved"}
-              </Radio>
-            ))}
-          </RadioGroup>
+            onChange={setView}
+            options={[
+              ["open", "Open"],
+              ["resolved", "Resolved"],
+            ]}
+          />
         </div>
         <p className="text-xs text-muted-foreground">
           Reports about capture endpoints and the addresses they receive mail at. Reports about
@@ -173,7 +109,7 @@ export function OpsReports() {
           </Link>
           .
         </p>
-        <Notice notice={n.notice} />
+        <NoticeLine notice={n.notice} />
         {!reports ? (
           <Skeleton className="h-32 w-full rounded-md" />
         ) : reports.length === 0 ? (
@@ -208,11 +144,7 @@ export function OpsReports() {
                     </span>
                     <span className="ph-no-capture flex items-baseline justify-between gap-2 text-xs text-muted-foreground">
                       <span className="truncate font-mono">{report.slug ?? "unknown"}</span>
-                      {state && (
-                        <span className={cn("shrink-0", state.bad && "text-destructive-ink")}>
-                          {state.text}
-                        </span>
-                      )}
+                      {state && <span className="shrink-0 text-destructive-ink">{state}</span>}
                     </span>
                   </button>
                 </li>
@@ -224,7 +156,7 @@ export function OpsReports() {
           onRecorded={async (id) => {
             // From the other view, the change of view loads the list.
             if (view === "open") await load();
-            else show("open");
+            else setView("open");
             select(id);
           }}
         />
@@ -306,7 +238,7 @@ function ReportDetail({ id, onChanged }: { id: string; onChanged: () => Promise<
   const [confirming, setConfirming] = useState<Confirming | null>(null);
   const [facts, setFacts] = useState("");
   const [note, setNote] = useState("");
-  const n = useNotice();
+  const n = useActionNotice();
 
   const load = useCallback(async () => {
     try {
@@ -368,7 +300,11 @@ function ReportDetail({ id, onChanged }: { id: string; onChanged: () => Promise<
   };
 
   if (!report) {
-    return missing ? <Notice notice={n.notice} /> : <Skeleton className="h-64 w-full rounded-md" />;
+    return missing ? (
+      <NoticeLine notice={n.notice} />
+    ) : (
+      <Skeleton className="h-64 w-full rounded-md" />
+    );
   }
 
   const open = report.status === "open";
@@ -376,6 +312,35 @@ function ReportDetail({ id, onChanged }: { id: string; onChanged: () => Promise<
   const confirm = (action: keyof typeof CONFIRM_COPY) =>
     setConfirming({ ...CONFIRM_COPY[action], json: { action } });
   const factsOk = facts.trim().length >= 20 && facts.trim().length <= 2000;
+  const confirmation: Confirmation | null = confirming && {
+    ...confirming,
+    fields: confirming.facts && (
+      <div className="space-y-1.5">
+        <Label htmlFor="report-facts">The facts you decided on</Label>
+        <Textarea
+          id="report-facts"
+          field
+          value={facts}
+          onChange={(e) => setFacts(e.target.value)}
+          maxLength={2000}
+          rows={5}
+          placeholder="The endpoint received logins sent by a userscript that copies them from a game's sign-in page without the players knowing."
+        />
+        <p className="text-xs text-muted-foreground">
+          {csam
+            ? "Kept with the report. The owner is not sent a statement for child sexual abuse."
+            : "Sent to the owner as the statement of reasons, with the rule in the terms and how to contest it. Describe what you found in your own words; never quote what the endpoint captured."}
+        </p>
+      </div>
+    ),
+    ready: !confirming.facts || factsOk,
+    run: async () => {
+      const done = await (confirming.run?.() ??
+        act({ ...confirming.json, confirm: true, ...(confirming.facts ? { facts } : {}) }));
+      if (done) setFacts("");
+      return done;
+    },
+  };
 
   return (
     <div className="space-y-5">
@@ -495,7 +460,7 @@ function ReportDetail({ id, onChanged }: { id: string; onChanged: () => Promise<
             </>
           )}
         </dl>
-        <Notice notice={n.notice} />
+        <NoticeLine notice={n.notice} />
       </Card>
 
       <section className="space-y-2">
@@ -672,68 +637,7 @@ function ReportDetail({ id, onChanged }: { id: string; onChanged: () => Promise<
         </section>
       )}
 
-      <AlertDialog
-        open={confirming !== null}
-        onOpenChange={(next) => {
-          if (!next && !busy) setConfirming(null);
-        }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{confirming?.title}</AlertDialogTitle>
-            <AlertDialogDescription>{confirming?.body}</AlertDialogDescription>
-          </AlertDialogHeader>
-          {confirming?.facts && (
-            <div className="space-y-1.5">
-              <Label htmlFor="report-facts">The facts you decided on</Label>
-              <Textarea
-                id="report-facts"
-                field
-                value={facts}
-                onChange={(e) => setFacts(e.target.value)}
-                maxLength={2000}
-                rows={5}
-                placeholder="The endpoint received logins sent by a userscript that copies them from a game's sign-in page without the players knowing."
-              />
-              <p className="text-xs text-muted-foreground">
-                {csam
-                  ? "Kept with the report. The owner is not sent a statement for child sexual abuse."
-                  : "Sent to the owner as the statement of reasons, with the rule in the terms and how to contest it. Describe what you found in your own words; never quote what the endpoint captured."}
-              </p>
-            </div>
-          )}
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              disabled={busy || (confirming?.facts === true && !factsOk)}
-              className={cn(
-                confirming?.destructive &&
-                  "bg-destructive text-destructive-foreground hover:bg-destructive/90"
-              )}
-              onClick={(event) => {
-                event.preventDefault();
-                if (!confirming) return;
-                void (
-                  confirming.run
-                    ? confirming.run()
-                    : act({
-                        ...confirming.json,
-                        confirm: true,
-                        ...(confirming.facts ? { facts } : {}),
-                      })
-                ).then((done) => {
-                  if (done) {
-                    setConfirming(null);
-                    setFacts("");
-                  }
-                });
-              }}
-            >
-              {confirming?.button}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ConfirmDialog confirmation={confirmation} onClose={() => setConfirming(null)} />
     </div>
   );
 }
@@ -751,7 +655,7 @@ function Evidence({
 }) {
   const { token } = useOps();
   const [detail, setDetail] = useState<EvidenceDetail | null>(null);
-  const n = useNotice();
+  const n = useActionNotice();
   const held = report.evidence.some((e) => e.legalHold);
   const expires = report.evidence.find((e) => e.expiresAt)?.expiresAt ?? null;
 
@@ -874,7 +778,7 @@ function Evidence({
             </Button>
           ))}
       </div>
-      <Notice notice={n.notice} />
+      <NoticeLine notice={n.notice} />
       {detail && (
         <div className="ph-no-capture space-y-3 rounded-md border p-4 text-sm">
           <p className="text-xs text-muted-foreground">
@@ -939,7 +843,7 @@ function RecordFromEmail({ onRecorded }: { onRecorded: (id: string) => Promise<v
   const [reporterName, setReporterName] = useState("");
   const [reporterEmail, setReporterEmail] = useState("");
   const [busy, setBusy] = useState(false);
-  const n = useNotice();
+  const n = useActionNotice();
 
   const record = async () => {
     setBusy(true);
@@ -1028,7 +932,7 @@ function RecordFromEmail({ onRecorded }: { onRecorded: (id: string) => Promise<v
       >
         Record the report
       </Button>
-      <Notice notice={n.notice} />
+      <NoticeLine notice={n.notice} />
     </Card>
   );
 }

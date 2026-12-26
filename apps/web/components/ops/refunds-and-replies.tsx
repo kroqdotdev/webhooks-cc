@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -8,10 +8,9 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { apiFetch, shortDateTime, waitLabel } from "@/lib/support/client";
 import type { HeldRefund } from "@/lib/ops/refunds";
-import { cn } from "@/lib/utils";
+import { useOpsLoad, ViewSwitch } from "./admin-parts";
 import { useOps } from "./ops-shell";
 import { Card } from "@/components/ui/card";
-import { Radio, RadioGroup } from "@/components/ui/radio-group";
 
 const REASONS: Record<string, string> = {
   duplicate_plan: "A second plan subscription",
@@ -75,31 +74,10 @@ export function RefundHoldLines({
 export function OpsRefunds() {
   const { token } = useOps();
   const [view, setView] = useState<"held" | "recent">("held");
-  const [data, setData] = useState<{ refunds: HeldRefund[] } | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const { data, error, setError, load } = useOpsLoad<{ refunds: HeldRefund[] }>(
+    `/api/ops/refunds?view=${view}`
+  );
   const [busy, setBusy] = useState<string | null>(null);
-  // Drops an answer once a newer one was asked for, such as for the other view.
-  const loads = useRef(0);
-
-  const load = useCallback(async () => {
-    const mine = ++loads.current;
-    try {
-      const fresh = await apiFetch<NonNullable<typeof data>>(
-        token,
-        `/api/ops/refunds?view=${view}`
-      );
-      if (mine !== loads.current) return;
-      setData(fresh);
-      setError(null);
-    } catch (loadError) {
-      if (mine !== loads.current) return;
-      setError(loadError instanceof Error ? loadError.message : "Refunds could not be loaded.");
-    }
-  }, [token, view]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
 
   const decide = async (id: string, decision: "approve" | "dismiss") => {
     setBusy(id);
@@ -119,30 +97,15 @@ export function OpsRefunds() {
     <div className="max-w-4xl space-y-4 p-6 lg:p-8">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-lg font-semibold">Refunds</h1>
-        <RadioGroup
+        <ViewSwitch
+          label="Refunds to show"
           value={view}
-          onValueChange={(next) => {
-            setData(null);
-            setView(next as typeof view);
-          }}
-          aria-label="Refunds to show"
-          className="flex gap-1 text-xs"
-        >
-          {(["held", "recent"] as const).map((value) => (
-            <Radio
-              key={value}
-              value={value}
-              className={cn(
-                "rounded-md px-2 py-1 focus-visible:outline-offset-2",
-                view === value
-                  ? "bg-selected font-medium text-selected-foreground"
-                  : "text-muted-foreground hover:bg-muted"
-              )}
-            >
-              {value === "held" ? "Waiting for you" : "Decided"}
-            </Radio>
-          ))}
-        </RadioGroup>
+          onChange={setView}
+          options={[
+            ["held", "Waiting for you"],
+            ["recent", "Decided"],
+          ]}
+        />
       </div>
       <p className="max-w-[70ch] text-sm text-muted-foreground">
         Approving hands a refund to the refund worker, which refunds exactly the orders listed,
@@ -234,7 +197,7 @@ export function OpsRefunds() {
   );
 }
 
-interface SavedReply {
+export interface SavedReply {
   id: string;
   title: string;
   body: string;
@@ -243,25 +206,15 @@ interface SavedReply {
 /** Reusable answers. {{name}} and {{plan}} are filled in when inserted. */
 export function SavedReplies() {
   const { token } = useOps();
-  const [replies, setReplies] = useState<SavedReply[] | null>(null);
+  const {
+    data: replies,
+    error,
+    setError,
+    load,
+  } = useOpsLoad<SavedReply[]>("/api/ops/saved-replies");
   const [editing, setEditing] = useState<
     SavedReply | { id: null; title: string; body: string } | null
   >(null);
-  const [error, setError] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
-    try {
-      setReplies(await apiFetch<SavedReply[]>(token, "/api/ops/saved-replies"));
-    } catch (loadError) {
-      setError(
-        loadError instanceof Error ? loadError.message : "Saved replies could not be loaded."
-      );
-    }
-  }, [token]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
 
   const save = async () => {
     if (!editing) return;

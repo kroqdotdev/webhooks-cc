@@ -14,7 +14,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { ApiError } from "@/lib/support/client";
+import { apiFetch } from "@/lib/support/client";
 import { isDocsSearchUrl, normalizePagefindUrl } from "@/lib/docs-search";
 import { BODY_MAX, SUBJECT_MAX, SUPPORT_CATEGORIES } from "@/lib/support/shared";
 import type { SupportCategory } from "@/lib/supabase/database";
@@ -96,14 +96,11 @@ export function NewTicketForm() {
   const [attachments, setAttachments] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
-  const loadedDraft = useRef(false);
   const linkedEndpoint = useRef(false);
   const suggestions = useDocSuggestions(subject);
 
   // The draft survives a reload or a detour to the docs.
   useEffect(() => {
-    if (loadedDraft.current) return;
-    loadedDraft.current = true;
     try {
       const saved = JSON.parse(sessionStorage.getItem(DRAFT_KEY) ?? "null") as {
         category?: SupportCategory;
@@ -121,7 +118,6 @@ export function NewTicketForm() {
   }, []);
 
   useEffect(() => {
-    if (!loadedDraft.current) return;
     try {
       sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ category, subject, body }));
     } catch {
@@ -165,40 +161,28 @@ export function NewTicketForm() {
     if (!token) return setError("You are signed out. Sign in again.");
     setSending(true);
     try {
-      const { body: payload, json } = supportBody(
+      const ticket = await apiFetch<{ number: number; imagesFailed: number }>(
+        token,
+        "/api/support/tickets",
         {
-          category,
-          subject,
-          body,
-          endpointId,
-          blocking: blocking === true,
-          notifyEmail,
-          grantAccess,
-          from: params.get("from") ?? "",
-        },
-        images
+          method: "POST",
+          ...supportBody(
+            {
+              category,
+              subject,
+              body,
+              endpointId,
+              blocking: blocking === true,
+              notifyEmail,
+              grantAccess,
+              from: params.get("from") ?? "",
+            },
+            images
+          ),
+        }
       );
-      const response = await fetch("/api/support/tickets", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${token}`,
-          ...(json ? { "Content-Type": "application/json" } : {}),
-        },
-        body: payload,
-      });
-      const data = (await response.json().catch(() => ({}))) as {
-        number?: number;
-        error?: string;
-        imagesFailed?: number;
-      };
-      if (!response.ok || !data.number) {
-        throw new ApiError(
-          data.error ?? "The ticket could not be sent. Try again.",
-          response.status
-        );
-      }
       sessionStorage.removeItem(DRAFT_KEY);
-      router.push(`/support/${data.number}${data.imagesFailed ? "?images=failed" : ""}`);
+      router.push(`/support/${ticket.number}${ticket.imagesFailed ? "?images=failed" : ""}`);
     } catch (submitError) {
       setError(
         submitError instanceof Error ? submitError.message : "The ticket could not be sent."

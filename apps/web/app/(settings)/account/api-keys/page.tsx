@@ -25,6 +25,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { shortDate } from "@/lib/dates";
+import { apiFetch } from "@/lib/support/client";
 
 interface ApiKeyEntry {
   id: string;
@@ -48,14 +49,7 @@ export default function ApiKeysPage() {
   const refresh = useCallback(async () => {
     if (!accessToken) return;
     try {
-      const res = await fetch("/api/api-keys", {
-        headers: { Authorization: `Bearer ${accessToken}` },
-      });
-      if (!res.ok) {
-        setLoadError(true);
-        return;
-      }
-      setKeys((await res.json()) as ApiKeyEntry[]);
+      setKeys(await apiFetch<ApiKeyEntry[]>(accessToken, "/api/api-keys"));
       setNowMs(Date.now());
       setLoadError(false);
     } catch {

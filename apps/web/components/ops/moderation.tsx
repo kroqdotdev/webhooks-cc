@@ -23,6 +23,7 @@ import {
 import type { AccountNote } from "@/lib/moderation/notes";
 import { apiFetch, shortDateTime } from "@/lib/support/client";
 import { cn } from "@/lib/utils";
+import { NoticeLine } from "./admin-parts";
 import { endLabel, ModerationDialog, type DialogSpec } from "./moderation-dialog";
 import { useOps } from "./ops-shell";
 
@@ -131,8 +132,11 @@ export function failureText(error: unknown): string {
   return error instanceof Error ? error.message : "The action failed.";
 }
 
+/** What lifting a restriction needs to know of it: the moderation page lists no more. */
+type Restriction = Pick<AccountModeration, "status" | "category" | "current">;
+
 /** The category the account's current suspension holds, if any. */
-function heldCategory(current: AccountModeration | null): ModerationCategory | null {
+function heldCategory(current: Restriction | null): ModerationCategory | null {
   const value = current?.category ?? current?.current?.category ?? null;
   return isModerationCategory(value) ? value : null;
 }
@@ -287,7 +291,7 @@ export function accountSpecs(input: {
     submit: async (values, until) =>
       run(values.until === "none" ? "suspend" : "timeout")(values, until),
   });
-  const lift = (current: AccountModeration): DialogSpec => ({
+  const lift = (current: Restriction): DialogSpec => ({
     title: current.status === "banned" ? "Lift the ban?" : "Lift the suspension?",
     intro: "The account works again from now.",
     button: current.status === "banned" ? "Lift ban" : "Lift suspension",
@@ -359,13 +363,12 @@ export function AccountModerationPanel({
   /** The account page reloads (endpoints, state) after an action. */
   onChanged: () => Promise<void> | void;
   /** The account was deleted: the page retires everything it showed, with this message. */
-  onDeleted?: (message: string) => void;
+  onDeleted: (message: string) => void;
 }) {
   const { token } = useOps();
   const [state, setState] = useState<AccountModeration | null>(null);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const [dialog, setDialog] = useState<DialogSpec | null>(null);
-  const [gone, setGone] = useState(false);
   const [repairing, setRepairing] = useState(false);
   const now = useNow();
 
@@ -395,23 +398,14 @@ export function AccountModerationPanel({
     childAbuseHeld: state?.childAbuseHold,
     done: (message, extra) => {
       if (extra?.deleted) {
-        if (onDeleted) {
-          onDeleted(message);
-          return;
-        }
-        setNotice({ ok: true, text: message });
-        setGone(true);
+        onDeleted(message);
         return;
       }
       setNotice({ ok: true, text: message });
       void load();
       void onChanged();
     },
-    fail: (error) =>
-      setNotice({
-        ok: false,
-        text: error instanceof Error ? error.message : "The action failed.",
-      }),
+    fail: (error) => setNotice({ ok: false, text: failureText(error) }),
   });
 
   const repair = async (how: "suspend" | "unban" | "reban") => {
@@ -433,16 +427,6 @@ export function AccountModerationPanel({
     }
   };
 
-  if (gone) {
-    return (
-      <Card className="mt-4 space-y-2 text-sm" data-testid="account-moderation">
-        <p role="status">{notice?.text}</p>
-        <Button size="sm" variant="outline" render={<Link href="/ops/accounts" />}>
-          Back to accounts
-        </Button>
-      </Card>
-    );
-  }
   if (!state) {
     return notice ? (
       <p role="alert" className="mt-4 text-sm text-destructive-ink">
@@ -596,15 +580,7 @@ export function AccountModerationPanel({
         </p>
       )}
 
-      {notice && (
-        <p
-          role={notice.ok ? "status" : "alert"}
-          className={cn("text-sm", notice.ok ? "text-muted-foreground" : "text-destructive-ink")}
-          data-testid="moderation-notice"
-        >
-          {notice.text}
-        </p>
-      )}
+      <NoticeLine notice={notice} testId="moderation-notice" />
 
       {state.history.length > 0 && <ModerationHistory entries={state.history} />}
 
@@ -777,7 +753,7 @@ export function EndpointModerationMenu({
       void onChanged();
     },
     fail: (error) => {
-      setNotice({ ok: false, text: error instanceof Error ? error.message : "The action failed." });
+      setNotice({ ok: false, text: failureText(error) });
       // A delete that failed partway left the endpoint off: show that.
       void onChanged();
     },

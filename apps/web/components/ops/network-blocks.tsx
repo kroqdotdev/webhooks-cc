@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -35,6 +35,7 @@ import {
 import type { NetworkBlockSurface } from "@/lib/supabase/database";
 import { apiFetch, shortDateTime, timeAgo } from "@/lib/support/client";
 import { cn } from "@/lib/utils";
+import { LoadError, NoticeLine, useOpsLoad } from "./admin-parts";
 import { describeEnd, EndPicker, resolveEnd, type EndChoice } from "./end-picker";
 import { useOps } from "./ops-shell";
 
@@ -80,8 +81,7 @@ export function OpsNetworkBlocks() {
   const { token } = useOps();
   const { session } = useAuth();
   const me = session?.user.id ?? null;
-  const [data, setData] = useState<BlocksAnswer | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const { data, error: loadError, load } = useOpsLoad<BlocksAnswer>("/api/ops/blocks");
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
 
   const [address, setAddress] = useState("");
@@ -94,25 +94,6 @@ export function OpsNetworkBlocks() {
   const [dialogEnd, setDialogEnd] = useState<EndChoice>({ preset: "7d", date: "" });
   const [dialogError, setDialogError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-
-  // Only the latest load is shown.
-  const loads = useRef(0);
-  const load = useCallback(async () => {
-    const mine = ++loads.current;
-    try {
-      const answer = await apiFetch<BlocksAnswer>(token, "/api/ops/blocks");
-      if (mine !== loads.current) return;
-      setData(answer);
-      setLoadError(null);
-    } catch (error) {
-      if (mine !== loads.current) return;
-      setLoadError(error instanceof Error ? error.message : "Network blocks could not be loaded.");
-    }
-  }, [token]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
 
   const parsed = useMemo(() => (address.trim() ? parseNetwork(address) : null), [address]);
   const you = useMemo(() => (data ? parseAddress(data.you) : null), [data]);
@@ -346,23 +327,13 @@ export function OpsNetworkBlocks() {
       </Card>
 
       <div aria-live="polite">
-        {notice && (
-          <p
-            role={notice.ok ? "status" : "alert"}
-            className={cn("text-sm", notice.ok ? "text-muted-foreground" : "text-destructive-ink")}
-          >
-            {notice.text}
-          </p>
-        )}
+        <NoticeLine notice={notice} />
       </div>
 
       {loadError && (
-        <div role="alert" className="flex flex-wrap items-center gap-3">
-          <p className="text-sm text-destructive-ink">{loadError}</p>
-          <Button size="sm" variant="outline" onClick={() => void load()}>
-            Try again
-          </Button>
-        </div>
+        <LoadError role="alert" onRetry={() => void load()}>
+          {loadError}
+        </LoadError>
       )}
 
       {!data ? (

@@ -7,12 +7,9 @@ import { ShieldAlert } from "lucide-react";
 import { useAuth } from "@/components/providers/supabase-auth-provider";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { useStaff, type StaffStatus } from "./use-staff";
+import { useStaff } from "./use-staff";
 
-const OpsContext = createContext<{ token: string | null; staff: StaffStatus | null }>({
-  token: null,
-  staff: null,
-});
+const OpsContext = createContext<{ token: string | null }>({ token: null });
 
 export function useOps() {
   return useContext(OpsContext);
@@ -87,7 +84,7 @@ export function OpsShell({ children }: { children: React.ReactNode }) {
   if (!staff.aal2) return <NeedsTwoFactor />;
 
   return (
-    <OpsContext.Provider value={{ token, staff }}>
+    <OpsContext.Provider value={{ token }}>
       <div className="lg:grid lg:min-h-[calc(100vh-4rem)] lg:grid-cols-[12rem_minmax(0,1fr)]">
         <nav
           aria-label="Operations"
@@ -99,16 +96,7 @@ export function OpsShell({ children }: { children: React.ReactNode }) {
               const active = item.exact
                 ? pathname === item.href
                 : pathname === item.href || pathname.startsWith(`${item.href}/`);
-              const count =
-                item.count === "waiting"
-                  ? staff.waiting
-                  : item.count === "reports"
-                    ? (staff.reports ?? null)
-                    : item.count === "endpointReports"
-                      ? (staff.endpointReports ?? null)
-                      : item.count === "billing"
-                        ? (staff.billing ?? null)
-                        : null;
+              const count = item.count && staff[item.count];
               return (
                 <li key={item.href}>
                   <Link
