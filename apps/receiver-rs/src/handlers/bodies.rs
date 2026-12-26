@@ -19,7 +19,10 @@ use tokio::time::{Instant, timeout};
 
 use super::held_answers::{CONNECTION, Place, Room};
 
-const ARRIVED_BYTES: usize = 128 * 1024 * 1024;
+/// Sized for a receiver that may take 1 GB of memory. One with 512 MB needs
+/// 128 MiB here: with this much, a burst of 3,000 requests of 100 KB would end
+/// it for want of memory.
+const ARRIVED_BYTES: usize = 384 * 1024 * 1024;
 const WORK_BYTES: usize = 72 * 1024 * 1024;
 /// Bodies that take up to [`LITTLE`] have more room of their own, so that
 /// ordinary ones do not wait behind the largest.
@@ -219,7 +222,10 @@ mod tests {
 
     #[tokio::test]
     async fn an_account_may_take_twice_what_stays_free() {
-        let bodies = Arc::new(Bodies::new());
+        let bodies = Arc::new(Bodies {
+            arrived: Room::new(128 * MIB),
+            ..Bodies::new()
+        });
         let mut held = Vec::new();
         let mut take = async |account: &'static str| {
             for taken in 0.. {
@@ -237,7 +243,7 @@ mod tests {
             }
             0
         };
-        // Two thirds of 128 MiB, then two thirds of what that leaves.
+        // Two thirds of the 128 MiB, then two thirds of what that leaves.
         assert_eq!(take("user:a").await, 84);
         assert_eq!(take("user:b").await, 28);
         assert_eq!(take("user:a").await, 0);
@@ -256,7 +262,7 @@ mod tests {
         let mut sent = 0;
         while sender.send(Bytes::from(vec![b'a'; MIB])).await.is_ok() {
             sent += 1;
-            assert!(sent < 40);
+            assert!(sent < 100);
         }
         assert_eq!(ended_as(reading.await.unwrap()), "no_room");
         assert_eq!(bodies.arrived(), before);
