@@ -200,7 +200,7 @@ async function getDailyStats(endpointId: string) {
 
 type CaptureResult = { status: string; request_id?: string; billing_key?: string };
 
-/** The receiver's email capture call: all 15 arguments. */
+/** An email capture without the arguments added since (object id and prefix): their defaults apply. */
 async function captureEmail(
   slug: string,
   opts: { dedupeKey?: string | null; retry?: boolean; size?: number | null } = {}
@@ -226,7 +226,7 @@ async function captureEmail(
   return data as CaptureResult;
 }
 
-/** The receiver's current HTTP call: exactly the 10 arguments it sends today. */
+/** An HTTP capture without the arguments added since the first 10: their defaults apply. */
 async function captureHttp(slug: string) {
   const { data, error } = await admin.rpc("capture_webhook", {
     p_slug: slug,

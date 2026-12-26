@@ -38,8 +38,6 @@ async function createTestEndpoint(userId: string) {
   return endpoint;
 }
 
-// All 10 parameters are named: the dev database still carries a legacy
-// 9-argument overload (see supabase-team-quota.test.ts).
 async function capture(slug: string) {
   const { data, error } = await admin.rpc("capture_webhook", {
     p_slug: slug,

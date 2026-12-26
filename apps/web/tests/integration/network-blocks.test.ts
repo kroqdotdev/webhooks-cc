@@ -480,8 +480,8 @@ describe("guest captures through the receiver", () => {
           body: JSON.stringify({ run: ts }),
         });
 
-      // The receiver reads the blocks again within its refresh interval: up
-      // to 15 probes a second apart, inside a guest endpoint's 25 captures.
+      // The receiver reads the blocks again every 15 seconds: up to 24 probes
+      // a second apart, inside a guest endpoint's 25 captures.
       let ready = false;
       for (let attempt = 0; attempt < 24 && !ready; attempt += 1) {
         ready = (await send(probeSlug, inside)).status === 403;

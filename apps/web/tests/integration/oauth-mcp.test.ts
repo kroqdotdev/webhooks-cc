@@ -21,6 +21,7 @@ import {
   formPost,
   jsonPost,
   nextIp,
+  sha256Hex,
 } from "./agent-helpers";
 
 configureAgentEnv();
@@ -342,10 +343,7 @@ describe("OAuth for remote MCP clients", () => {
       await admin
         .from("agent_registrations")
         .update({ oauth_refreshed_at: new Date(Date.now() - 120_000).toISOString() })
-        .eq(
-          "oauth_previous_refresh_hash",
-          createHash("sha256").update(own.refresh_token).digest("hex")
-        );
+        .eq("oauth_previous_refresh_hash", sha256Hex(own.refresh_token));
       expect((await refresh(own.refresh_token)).body.error).toBe("invalid_grant");
       expect((await refresh(rotated.body.refresh_token)).body.error).toBe("invalid_grant");
     });
@@ -635,7 +633,7 @@ describe("OAuth for an MCP address with tool settings", () => {
     const { data } = await admin
       .from("oauth_authorization_codes")
       .select("resource")
-      .eq("code_hash", createHash("sha256").update(grant.code).digest("hex"))
+      .eq("code_hash", sha256Hex(grant.code))
       .single();
     expect(data?.resource).toBe(`${APP}/mcp`);
 

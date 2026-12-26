@@ -69,6 +69,24 @@ describe("Raw Body Fidelity & Search", () => {
     await admin.auth.admin.deleteUser(testUserId);
   }, 15000);
 
+  /** Sends a request through the receiver and reads back what it stored for that path. */
+  async function captured(target: string, init: RequestInit) {
+    const resp = await fetch(`${RECEIVER_URL}/w/${endpointSlug}${target}`, init);
+    expect(resp.status).toBe(200);
+
+    // Give the DB a moment to process
+    await new Promise((r) => setTimeout(r, 300));
+
+    const requests = (await listRequestsForEndpointByUser({
+      userId: testUserId,
+      slug: endpointSlug,
+      limit: 50,
+    }))!;
+    const request = requests.find((r) => r.path === target.split("?")[0]);
+    expect(request).toBeDefined();
+    return request!;
+  }
+
   // =========================================================================
   // SECTION 0: byteaToBase64 reads PostgREST's hex
   // =========================================================================
@@ -87,25 +105,11 @@ describe("Raw Body Fidelity & Search", () => {
   describe("normal webhook capture", () => {
     it("captures a JSON POST and stores body as text", async () => {
       const body = JSON.stringify({ event: "test.created", data: { id: 42 } });
-      const resp = await fetch(`${RECEIVER_URL}/w/${endpointSlug}/webhook`, {
+      const req = await captured("/webhook", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-Custom": "hello" },
         body,
       });
-
-      expect(resp.status).toBe(200);
-
-      // Give the DB a moment to process
-      await new Promise((r) => setTimeout(r, 200));
-
-      const requests = (await listRequestsForEndpointByUser({
-        userId: testUserId,
-        slug: endpointSlug,
-        limit: 1,
-      }))!;
-
-      expect(requests.length).toBeGreaterThanOrEqual(1);
-      const req = requests[0];
       expect(req.method).toBe("POST");
       expect(req.path).toBe("/webhook");
       expect(req.body).toBe(body);
@@ -115,25 +119,13 @@ describe("Raw Body Fidelity & Search", () => {
     });
 
     it("captures GET requests without body", async () => {
-      const resp = await fetch(`${RECEIVER_URL}/w/${endpointSlug}/health?foo=bar`, {
+      const getReq = await captured("/health?foo=bar", {
         method: "GET",
       });
-      expect(resp.status).toBe(200);
-
-      await new Promise((r) => setTimeout(r, 200));
-
-      const requests = (await listRequestsForEndpointByUser({
-        userId: testUserId,
-        slug: endpointSlug,
-        limit: 10,
-      }))!;
-
-      const getReq = requests.find((r) => r.method === "GET");
-      expect(getReq).toBeDefined();
-      expect(getReq!.path).toBe("/health");
+      expect(getReq.method).toBe("GET");
       // GET requests may have empty string body (receiver stores "" not null)
-      expect(!getReq!.body || getReq!.body === "").toBe(true);
-      expect(getReq!.bodyRaw).toBeUndefined();
+      expect(!getReq.body || getReq.body === "").toBe(true);
+      expect(getReq.bodyRaw).toBeUndefined();
     });
   });
 
@@ -162,83 +154,48 @@ describe("Raw Body Fidelity & Search", () => {
         0x64, // "World"
       ]);
 
-      const resp = await fetch(`${RECEIVER_URL}/w/${endpointSlug}/binary`, {
+      const binReq = await captured("/binary", {
         method: "POST",
         headers: { "Content-Type": "application/octet-stream" },
         body: binaryPayload,
       });
-      expect(resp.status).toBe(200);
-
-      await new Promise((r) => setTimeout(r, 300));
-
-      const requests = (await listRequestsForEndpointByUser({
-        userId: testUserId,
-        slug: endpointSlug,
-        limit: 10,
-      }))!;
-
-      const binReq = requests.find((r) => r.path === "/binary");
-      expect(binReq).toBeDefined();
 
       // body should be the lossy UTF-8 representation (with replacement chars)
-      expect(binReq!.body).toBeDefined();
-      expect(binReq!.body).toContain("Hello");
-      expect(binReq!.body).toContain("World");
-      expect(binReq!.body).toContain("\ufffd"); // replacement character
+      expect(binReq.body).toBeDefined();
+      expect(binReq.body).toContain("Hello");
+      expect(binReq.body).toContain("World");
+      expect(binReq.body).toContain("\ufffd"); // replacement character
 
       // bodyRaw should be the exact original bytes as base64
-      expect(binReq!.bodyRaw).toBeDefined();
-      const decoded = Buffer.from(binReq!.bodyRaw!, "base64");
+      expect(binReq.bodyRaw).toBeDefined();
+      const decoded = Buffer.from(binReq.bodyRaw!, "base64");
       expect(decoded).toEqual(binaryPayload);
 
       // size should reflect actual byte count, not UTF-8 text length
-      expect(binReq!.size).toBe(binaryPayload.length);
+      expect(binReq.size).toBe(binaryPayload.length);
     });
 
     it("does NOT populate body_raw for valid UTF-8 payloads", async () => {
       const utf8Body = "Ünïcödé text with emojis 🎉🚀 and CJK 你好世界";
-      const resp = await fetch(`${RECEIVER_URL}/w/${endpointSlug}/unicode`, {
+      const uniReq = await captured("/unicode", {
         method: "POST",
         headers: { "Content-Type": "text/plain; charset=utf-8" },
         body: utf8Body,
       });
-      expect(resp.status).toBe(200);
-
-      await new Promise((r) => setTimeout(r, 200));
-
-      const requests = (await listRequestsForEndpointByUser({
-        userId: testUserId,
-        slug: endpointSlug,
-        limit: 10,
-      }))!;
-
-      const uniReq = requests.find((r) => r.path === "/unicode");
-      expect(uniReq).toBeDefined();
-      expect(uniReq!.body).toBe(utf8Body);
-      expect(uniReq!.bodyRaw).toBeUndefined(); // valid UTF-8, no raw bytes
+      expect(uniReq.body).toBe(utf8Body);
+      expect(uniReq.bodyRaw).toBeUndefined(); // valid UTF-8, no raw bytes
     });
 
     it("getRequestByIdForUser returns bodyRaw for binary requests", async () => {
       const binaryPayload = Buffer.from([0x80, 0x81, 0x82, 0xfe, 0xff]);
-      const resp = await fetch(`${RECEIVER_URL}/w/${endpointSlug}/binary-get`, {
+      const binReq = await captured("/binary-get", {
         method: "POST",
         headers: { "Content-Type": "application/octet-stream" },
         body: binaryPayload,
       });
-      expect(resp.status).toBe(200);
-
-      await new Promise((r) => setTimeout(r, 300));
-
-      const requests = (await listRequestsForEndpointByUser({
-        userId: testUserId,
-        slug: endpointSlug,
-        limit: 50,
-      }))!;
-      const binReq = requests.find((r) => r.path === "/binary-get");
-      expect(binReq).toBeDefined();
 
       // Fetch the individual request by ID
-      const detail = await getRequestByIdForUser(testUserId, binReq!.id);
+      const detail = await getRequestByIdForUser(testUserId, binReq.id);
       expect(detail).not.toBeNull();
       expect(detail!.bodyRaw).toBeDefined();
       const decoded = Buffer.from(detail!.bodyRaw!, "base64");
@@ -247,7 +204,7 @@ describe("Raw Body Fidelity & Search", () => {
   });
 
   // =========================================================================
-  // SECTION 3: Search still works (and uses trigram indexes)
+  // SECTION 3: Search still works
   // =========================================================================
 
   describe("search functionality", () => {
@@ -357,26 +314,14 @@ describe("Raw Body Fidelity & Search", () => {
         })),
       });
 
-      const resp = await fetch(`${RECEIVER_URL}/w/${endpointSlug}/large`, {
+      const largeReq = await captured("/large", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: largeBody,
       });
-      expect(resp.status).toBe(200);
-
-      await new Promise((r) => setTimeout(r, 300));
-
-      const requests = (await listRequestsForEndpointByUser({
-        userId: testUserId,
-        slug: endpointSlug,
-        limit: 20,
-      }))!;
-
-      const largeReq = requests.find((r) => r.path === "/large");
-      expect(largeReq).toBeDefined();
-      expect(largeReq!.body).toBe(largeBody);
-      expect(largeReq!.bodyRaw).toBeUndefined(); // valid UTF-8
-      expect(largeReq!.size).toBe(Buffer.byteLength(largeBody));
+      expect(largeReq.body).toBe(largeBody);
+      expect(largeReq.bodyRaw).toBeUndefined(); // valid UTF-8
+      expect(largeReq.size).toBe(Buffer.byteLength(largeBody));
     });
   });
 });

@@ -44,7 +44,8 @@ async function take(
   cents: number,
   change: Record<string, unknown> = BUSINESS,
   facts: Record<string, unknown> = {},
-  periodEnd: string = PERIOD_END
+  periodEnd: string = PERIOD_END,
+  id?: string
 ) {
   const { data, error } = await admin.rpc("take_agent_budget", {
     p_user_id: userId,
@@ -65,6 +66,7 @@ async function take(
       renewalRiseCents: 0,
       ...facts,
     },
+    ...(id && { p_id: id }),
   });
   if (error) throw error;
   return data as TakeResult;
@@ -101,6 +103,48 @@ async function settle(id: string, status: string, outcome: Record<string, unknow
   });
   if (error) throw error;
   return data as string;
+}
+
+/** The subscription now has this many seats, as its event says; the spends that makes. */
+async function settleFromSubscription(seats: number) {
+  const { data, error } = await admin.rpc("settle_agent_budget_from_subscription", {
+    p_subscription_id: SUB,
+    p_seats: seats,
+    p_product_id: "prod_team",
+  });
+  if (error) throw error;
+  return data as string[];
+}
+
+/** Sets the account's budget; the answer and any error are the caller's to check. */
+function setBudget(cents: number, args: Record<string, unknown> = {}) {
+  return admin.rpc("set_agent_budget", {
+    p_user_id: userId,
+    p_team_id: null,
+    p_cents: cents,
+    p_only_lower: false,
+    ...args,
+  });
+}
+
+/** A raise of the budget waiting for its owner; its approval's id. */
+async function askRaise(overrides: Record<string, unknown> = {}) {
+  const { data, error } = await admin
+    .from("approvals")
+    .insert({
+      user_id: userId,
+      action: "billing.agent_budget",
+      params: { teamId: null, budgetCents: 9000 },
+      summary: "Set the agent budget.",
+      user_code: crypto.randomUUID().slice(0, 9),
+      requester: "API key test",
+      expires_at: new Date(Date.now() + 15 * 60_000).toISOString(),
+      ...overrides,
+    })
+    .select("id")
+    .single();
+  if (error) throw error;
+  return data.id as string;
 }
 
 async function spendRow(id: string) {
@@ -451,11 +495,7 @@ describe("take_agent_budget", () => {
 
     // A subscription event showed its target while it ran: the same.
     const seen = await take(`h:seen-${ts}`, 600, { kind: "seats", seats: 5 });
-    const { data: settledNow } = await admin.rpc("settle_agent_budget_from_subscription", {
-      p_subscription_id: SUB,
-      p_seats: 5,
-      p_product_id: "prod_team",
-    });
+    const settledNow = await settleFromSubscription(5);
     expect(settledNow).toEqual([]);
     expect(await settle(seen.id, "unsettled")).toBe("applied");
   });
@@ -469,31 +509,19 @@ describe("take_agent_budget", () => {
       .from("agent_budget_spends")
       .update({ unsettled_at: new Date(Date.now() - 20 * 60_000).toISOString() })
       .eq("id", asked.id);
-    const { data: none } = await admin.rpc("settle_agent_budget_from_subscription", {
-      p_subscription_id: SUB,
-      p_seats: 6,
-      p_product_id: "prod_team",
-    });
+    const none = await settleFromSubscription(6);
     expect(none).toEqual([]);
     expect(
       (await order(`ord_abt_exact6_${ts}`, 600, { productId: null, seats: 6 })).data
     ).toBeNull();
-    const { data: settled } = await admin.rpc("settle_agent_budget_from_subscription", {
-      p_subscription_id: SUB,
-      p_seats: 5,
-      p_product_id: "prod_team",
-    });
+    const settled = await settleFromSubscription(5);
     expect(settled).toEqual([asked.id]);
   });
 
   it("makes an unsettled seat spend from more seats than it asked for, only within 15 minutes", async () => {
     const asked = await take(`h:more-${ts}`, 600, { kind: "seats", seats: 5 });
     // While it runs, more seats are not its target: only exactly 5 is.
-    const { data: running } = await admin.rpc("settle_agent_budget_from_subscription", {
-      p_subscription_id: SUB,
-      p_seats: 6,
-      p_product_id: "prod_team",
-    });
+    const running = await settleFromSubscription(6);
     expect(running).toEqual([]);
     const { data: seen } = await admin
       .from("agent_budget_spends")
@@ -504,11 +532,7 @@ describe("take_agent_budget", () => {
     // Unsettled, and the event comes within 15 minutes: the owner added a
     // seat on top of the agent's change, which was made.
     await settle(asked.id, "unsettled");
-    const { data: settled } = await admin.rpc("settle_agent_budget_from_subscription", {
-      p_subscription_id: SUB,
-      p_seats: 6,
-      p_product_id: "prod_team",
-    });
+    const settled = await settleFromSubscription(6);
     expect(settled).toEqual([asked.id]);
   });
 
@@ -523,18 +547,10 @@ describe("take_agent_budget", () => {
         updated_at: new Date().toISOString(),
       })
       .eq("id", asked.id);
-    const { data: more } = await admin.rpc("settle_agent_budget_from_subscription", {
-      p_subscription_id: SUB,
-      p_seats: 6,
-      p_product_id: "prod_team",
-    });
+    const more = await settleFromSubscription(6);
     expect(more).toEqual([]);
     // Exactly its seats still make it.
-    const { data: exact } = await admin.rpc("settle_agent_budget_from_subscription", {
-      p_subscription_id: SUB,
-      p_seats: 5,
-      p_product_id: "prod_team",
-    });
+    const exact = await settleFromSubscription(5);
     expect(exact).toEqual([asked.id]);
   });
 
@@ -690,12 +706,7 @@ describe("take_agent_budget", () => {
       const seen = await take(`h:undeliverable-seen-${ts}`, 500, { kind: "seats", seats: 9 });
       await settle(seen.id, "unsettled");
       await admin.from("agent_budget_spends").update(givenUp).eq("id", seen.id);
-      const settled = await admin.rpc("settle_agent_budget_from_subscription", {
-        p_subscription_id: SUB,
-        p_seats: 9,
-        p_product_id: "prod_team",
-      });
-      expect(settled.data).toContain(seen.id);
+      expect(await settleFromSubscription(9)).toContain(seen.id);
       await expectSendable(seen.id);
 
       const paid = await take(`h:undeliverable-paid-${ts}`, 500, { ...BUSINESS, n: 3 });
@@ -766,22 +777,9 @@ describe("take_agent_budget", () => {
         })
       ).data
     ).toBe("returned");
-    const late = await admin.rpc("take_agent_budget", {
-      p_user_id: userId,
-      p_team_id: null,
-      p_idempotency_key: `h:late-${ts}`,
-      p_cents: 1000,
-      p_key_id: null,
-      p_agent_registration_id: null,
-      p_change: BUSINESS,
-      p_description: "Change the plan.",
-      p_subscription_id: SUB,
-      p_target: { productId: "prod_business" },
-      p_period_end: PERIOD_END,
-      p_facts: {},
-      p_id: id,
+    await expect(take(`h:late-${ts}`, 1000, BUSINESS, {}, PERIOD_END, id)).rejects.toMatchObject({
+      code: "23505",
     });
-    expect(late.error?.code).toBe("23505");
     const now = await state();
     expect(now.spent).toBe(0);
     expect((now as unknown as { spends: { id: string }[] }).spends).toEqual([]);
@@ -795,21 +793,7 @@ describe("take_agent_budget", () => {
 
     // A take that landed first: its status, for the caller to give back.
     const landed = crypto.randomUUID();
-    await admin.rpc("take_agent_budget", {
-      p_user_id: userId,
-      p_team_id: null,
-      p_idempotency_key: `h:landed-${ts}`,
-      p_cents: 100,
-      p_key_id: null,
-      p_agent_registration_id: null,
-      p_change: { ...BUSINESS, n: 5 },
-      p_description: "Change the plan.",
-      p_subscription_id: SUB,
-      p_target: { productId: "prod_business" },
-      p_period_end: PERIOD_END,
-      p_facts: {},
-      p_id: landed,
-    });
+    await take(`h:landed-${ts}`, 100, { ...BUSINESS, n: 5 }, {}, PERIOD_END, landed);
     expect(
       (
         await admin.rpc("bury_lost_agent_budget_take", {
@@ -872,22 +856,7 @@ describe("take_agent_budget", () => {
   });
 
   it("matches a seat order only when it reaches the target's seats", async () => {
-    const { data, error } = await admin.rpc("take_agent_budget", {
-      p_user_id: userId,
-      p_team_id: null,
-      p_idempotency_key: `h:order-seats-${ts}`,
-      p_cents: 800,
-      p_key_id: null,
-      p_agent_registration_id: null,
-      p_change: { kind: "seats", seats: 5 },
-      p_description: "More seats.",
-      p_subscription_id: SUB,
-      p_target: { seats: 5 },
-      p_period_end: PERIOD_END,
-      p_facts: {},
-    });
-    if (error) throw error;
-    const id = (data as TakeResult).id;
+    const { id } = await take(`h:order-seats-${ts}`, 800, { kind: "seats", seats: 5 });
     expect((await order(`ord_abt_s4_${ts}`, 900, { productId: null, seats: 4 })).data).toBeNull();
     expect(
       (await order(`ord_abt_s5_${ts}`, 900, { productId: null, seats: 5 })).data
@@ -1108,12 +1077,7 @@ describe("take_agent_budget", () => {
     const counted = await take(`h:resend-lowered-other-${ts}`, 3500, { ...BUSINESS, n: 2 });
     expect(counted.status).toBe("taken");
     await settle(counted.id, "applied");
-    await admin.rpc("set_agent_budget", {
-      p_user_id: userId,
-      p_team_id: null,
-      p_cents: 4000,
-      p_only_lower: false,
-    });
+    await setBudget(4000);
     expect(await claimRetry(taken.id, 1000)).toEqual({ amount: 1000, resend: false });
     const { data: row } = await admin
       .from("agent_budget_spends")
@@ -1161,33 +1125,10 @@ describe("take_agent_budget", () => {
 
   it("refuses a raise a two-factor reset finds running, so it never turns the budget back on", async () => {
     await admin.from("users").update({ agent_budget_cents: 0 }).eq("id", userId);
-    const ask = async (status: string) => {
-      const { data, error } = await admin
-        .from("approvals")
-        .insert({
-          user_id: userId,
-          action: "billing.agent_budget",
-          params: { teamId: null, budgetCents: 5000, previousCents: 0 },
-          summary: "Set the agent budget.",
-          user_code: crypto.randomUUID().slice(0, 9),
-          requester: "API key test",
-          status,
-          expires_at: new Date(Date.now() + 15 * 60_000).toISOString(),
-        })
-        .select("id")
-        .single();
-      if (error) throw error;
-      return data.id as string;
-    };
+    const ask = (status: string) =>
+      askRaise({ params: { teamId: null, budgetCents: 5000, previousCents: 0 }, status });
     const setFor = (approvalId: string) =>
-      admin.rpc("set_agent_budget", {
-        p_user_id: userId,
-        p_team_id: null,
-        p_cents: 5000,
-        p_only_lower: false,
-        p_expected: 0,
-        p_approval: approvalId,
-      });
+      setBudget(5000, { p_expected: 0, p_approval: approvalId });
     // Decided and running (completed, no result yet), and approved.
     const running = await ask("completed");
     const approved = await ask("approved");
@@ -1211,80 +1152,44 @@ describe("take_agent_budget", () => {
 
   it("refuses every pending raise of the budget when the budget changes", async () => {
     const ask = (budgetCents: number, teamId: string | null = null) =>
-      admin
-        .from("approvals")
-        .insert({
-          user_id: userId,
-          action: "billing.agent_budget",
-          params: { teamId, budgetCents },
-          summary: "Set the agent budget.",
-          user_code: crypto.randomUUID().slice(0, 9),
-          requester: "API key test",
-          expires_at: new Date(Date.now() + 15 * 60_000).toISOString(),
-        })
-        .select("id")
-        .single();
+      askRaise({ params: { teamId, budgetCents } });
     const raise = await ask(9000);
     const other = await ask(8000, "00000000-0000-4000-8000-000000000001");
-    if (raise.error) throw raise.error;
-    if (other.error) throw other.error;
     const status = async (id: string) => {
       const { data } = await admin.from("approvals").select("status").eq("id", id).single();
       return data!.status;
     };
     // Setting the same budget leaves it waiting.
-    await admin.rpc("set_agent_budget", {
-      p_user_id: userId,
-      p_team_id: null,
-      p_cents: 5000,
-      p_only_lower: false,
-    });
-    expect(await status(raise.data.id)).toBe("pending");
+    await setBudget(5000);
+    expect(await status(raise)).toBe("pending");
     // A lower budget, by a key or a session, refuses it by its status, so
     // no clock can let it be approved after.
-    await admin.rpc("set_agent_budget", {
-      p_user_id: userId,
-      p_team_id: null,
-      p_cents: 3000,
-      p_only_lower: true,
-    });
-    expect(await status(raise.data.id)).toBe("denied");
+    await setBudget(3000, { p_only_lower: true });
+    expect(await status(raise)).toBe("denied");
     // It says why, for the asker's poll.
     const { data: refused } = await admin
       .from("approvals")
       .select("result")
-      .eq("id", raise.data.id)
+      .eq("id", raise)
       .single();
     expect(refused!.result).toEqual({ code: "budget_changed" });
     const { data: decided } = await admin.rpc("decide_approval", {
-      p_id: raise.data.id,
+      p_id: raise,
       p_from: "pending",
       p_status: "completed",
       p_ttl_seconds: 600,
     });
     expect(decided).toBe(false);
     // A team's raise is the team's: lowering the personal budget leaves it.
-    expect(await status(other.data.id)).toBe("pending");
+    expect(await status(other)).toBe("pending");
     // A raise set by a session refuses the rest too: each was asked against the old budget.
     const third = await ask(9500);
-    if (third.error) throw third.error;
-    await admin.rpc("set_agent_budget", {
-      p_user_id: userId,
-      p_team_id: null,
-      p_cents: 4000,
-      p_only_lower: false,
-    });
-    expect(await status(third.data.id)).toBe("denied");
+    await setBudget(4000);
+    expect(await status(third)).toBe("denied");
   });
 
   it("sets an approved raise only from the budget it was asked against", async () => {
-    const { data: changed } = await admin.rpc("set_agent_budget", {
-      p_user_id: userId,
-      p_team_id: null,
-      p_cents: 9000,
-      p_only_lower: false,
-      p_expected: 7000,
-    });
+    const { data: changed } = await setBudget(9000, { p_expected: 7000 });
     expect(changed).toMatchObject({ status: "changed", previous: 5000 });
     const { data: row } = await admin
       .from("users")
@@ -1292,33 +1197,12 @@ describe("take_agent_budget", () => {
       .eq("id", userId)
       .single();
     expect(row!.agent_budget_cents).toBe(5000);
-    const { data: set } = await admin.rpc("set_agent_budget", {
-      p_user_id: userId,
-      p_team_id: null,
-      p_cents: 9000,
-      p_only_lower: false,
-      p_expected: 5000,
-    });
+    const { data: set } = await setBudget(9000, { p_expected: 5000 });
     expect(set).toMatchObject({ status: "ok", previous: 5000, budget: 9000 });
   });
 
   it("decides an approval only while it is pending and unexpired by the database's clock", async () => {
-    const insert = (expiresAt: string) =>
-      admin
-        .from("approvals")
-        .insert({
-          user_id: userId,
-          action: "billing.agent_budget",
-          params: { teamId: null, budgetCents: 9000 },
-          summary: "Set the agent budget.",
-          user_code: crypto.randomUUID().slice(0, 9),
-          requester: "API key test",
-          expires_at: expiresAt,
-        })
-        .select("id")
-        .single();
-    const gone = await insert(new Date(Date.now() - 1000).toISOString());
-    if (gone.error) throw gone.error;
+    const gone = await askRaise({ expires_at: new Date(Date.now() - 1000).toISOString() });
     const decide = (id: string, from = "pending") =>
       admin.rpc("decide_approval", {
         p_id: id,
@@ -1326,12 +1210,11 @@ describe("take_agent_budget", () => {
         p_status: "completed",
         p_ttl_seconds: 600,
       });
-    expect((await decide(gone.data.id)).data).toBe(false);
-    const live = await insert(new Date(Date.now() + 600_000).toISOString());
-    if (live.error) throw live.error;
-    expect((await decide(live.data.id, "approved")).data).toBe(false);
-    expect((await decide(live.data.id)).data).toBe(true);
-    expect((await decide(live.data.id)).data).toBe(false);
+    expect((await decide(gone)).data).toBe(false);
+    const live = await askRaise();
+    expect((await decide(live, "approved")).data).toBe(false);
+    expect((await decide(live)).data).toBe(true);
+    expect((await decide(live)).data).toBe(false);
   });
 
   it("refuses a pending raise when the key that asked is revoked", async () => {
@@ -1346,26 +1229,12 @@ describe("take_agent_budget", () => {
       .select("id")
       .single();
     if (keyError) throw keyError;
-    const { data: approval, error } = await admin
-      .from("approvals")
-      .insert({
-        user_id: userId,
-        action: "billing.agent_budget",
-        params: { teamId: null, budgetCents: 9000 },
-        summary: "Set the agent budget.",
-        user_code: crypto.randomUUID().slice(0, 9),
-        requester: "API key test",
-        requested_by_key: key.id,
-        expires_at: new Date(Date.now() + 600_000).toISOString(),
-      })
-      .select("id")
-      .single();
-    if (error) throw error;
+    const approval = await askRaise({ requested_by_key: key.id });
     await admin.from("api_keys").delete().eq("id", key.id);
     const { data: row } = await admin
       .from("approvals")
       .select("status, result")
-      .eq("id", approval.id)
+      .eq("id", approval)
       .single();
     // Refused with a result, as a changed budget's raises are.
     expect(row).toEqual({ status: "denied", result: { code: "asker_revoked" } });
@@ -1374,19 +1243,9 @@ describe("take_agent_budget", () => {
   it("is off at 0, and set_agent_budget refuses a raise asked to only lower", async () => {
     await admin.from("users").update({ agent_budget_cents: 0 }).eq("id", userId);
     expect((await take(`h:off-${ts}`, 0)).status).toBe("off");
-    const { data: refused } = await admin.rpc("set_agent_budget", {
-      p_user_id: userId,
-      p_team_id: null,
-      p_cents: 100,
-      p_only_lower: true,
-    });
+    const { data: refused } = await setBudget(100, { p_only_lower: true });
     expect(refused).toMatchObject({ status: "raise_needs_owner", previous: 0 });
-    const { error } = await admin.rpc("set_agent_budget", {
-      p_user_id: userId,
-      p_team_id: null,
-      p_cents: 50_001,
-      p_only_lower: false,
-    });
+    const { error } = await setBudget(50_001);
     expect(error).not.toBeNull();
   });
 });

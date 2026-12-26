@@ -75,10 +75,11 @@ async function createUser(label: string) {
 
 /** When an item last happened as the list answers it (its `at`), or null when it is not listed. */
 async function seenOf(key: string): Promise<string | null> {
-  const { data, error } = await admin.rpc(
-    "ops_billing_exception_cases" as never,
-    { p_handled: null, p_limit: 1, p_key: key } as never
-  );
+  const { data, error } = await admin.rpc("ops_billing_exception_cases", {
+    p_handled: null,
+    p_limit: 1,
+    p_key: key,
+  });
   if (error) throw error;
   return ((data ?? []) as { last_at: string }[])[0]?.last_at ?? null;
 }
@@ -145,7 +146,7 @@ beforeAll(async () => {
     health: await import("@/app/api/ops/health/route"),
     audit: await import("@/app/api/ops/audit/route"),
     attention: await import("@/app/api/ops/attention/route"),
-  } as unknown as typeof routes;
+  };
   staffId = (await createUser("staff")).id;
   const customer = await createUser("customer");
   customerId = customer.id;
@@ -259,7 +260,7 @@ describe("the health functions", () => {
       }
     }
     // The service role reaches them.
-    const { error } = await admin.rpc("ops_billing_exception_open_count" as never);
+    const { error } = await admin.rpc("ops_billing_exception_open_count");
     expect(error).toBeNull();
   });
 
@@ -334,11 +335,11 @@ describe("the health functions", () => {
           overage_reporting_to: reported + 5,
           overage_report_lease: new Date(Date.now() + 90_000).toISOString(),
           overage_reporting_since: new Date(Date.now() - 5 * 60_000).toISOString(),
-        } as never)
+        })
         .eq("id", customerId)
         .throwOnError();
-      const { data: health } = await admin.rpc("ops_health_queues" as never).throwOnError();
-      const overage = (health as unknown as { overage: Record<string, unknown> }).overage;
+      const { data: health } = await admin.rpc("ops_health_queues").throwOnError();
+      const overage = (health as { overage: Record<string, unknown> }).overage;
       expect(overage.stuck as number).toBeGreaterThanOrEqual(1);
       expect(overage.requestsWaiting as number).toBeGreaterThanOrEqual(1);
       expect(Date.parse(overage.oldestClaimedAt as string)).toBeLessThanOrEqual(
@@ -346,10 +347,11 @@ describe("the health functions", () => {
       );
 
       await admin
-        .rpc(
-          "complete_overage_report" as never,
-          { p_account_kind: "user", p_account_id: customerId, p_to_total: reported + 5 } as never
-        )
+        .rpc("complete_overage_report", {
+          p_account_kind: "user",
+          p_account_id: customerId,
+          p_to_total: reported + 5,
+        })
         .throwOnError();
       const { data: after } = await admin
         .from("users")
@@ -367,7 +369,7 @@ describe("the health functions", () => {
           overage_reporting_to: null,
           overage_report_lease: null,
           overage_reporting_since: null,
-        } as never)
+        })
         .eq("id", customerId);
     }
   });
@@ -400,17 +402,17 @@ describe("the health functions", () => {
           overage_total: reported + 7,
           overage_reporting_to: reported + 7,
           overage_report_lease: lease,
-        } as never)
+        })
         .eq("id", customerId)
         .throwOnError();
       // Another claim holds the range now (this one's lease ran out and the
       // same range was claimed again): its refusal sets nothing aside.
-      const stale = await admin.rpc(
-        "set_aside_overage_report" as never,
-        { ...args, p_lease: "2099-01-01T00:00:00.123455+00:00" } as never
-      );
+      const stale = await admin.rpc("set_aside_overage_report", {
+        ...args,
+        p_lease: "2099-01-01T00:00:00.123455+00:00",
+      });
       expect(stale).toMatchObject({ data: false, error: null });
-      const first = await admin.rpc("set_aside_overage_report" as never, args as never);
+      const first = await admin.rpc("set_aside_overage_report", args);
       expect(first).toMatchObject({ data: true, error: null });
       const { data: after } = await admin
         .from("users")
@@ -431,7 +433,7 @@ describe("the health functions", () => {
         details: { resource: "requests", amount: 7 },
       });
       // Already set aside (another reporter got there): nothing more.
-      const again = await admin.rpc("set_aside_overage_report" as never, args as never);
+      const again = await admin.rpc("set_aside_overage_report", args);
       expect(again).toMatchObject({ data: false, error: null });
       const { count } = await admin
         .from("audit_events")
@@ -449,7 +451,7 @@ describe("the health functions", () => {
           overage_reporting_to: null,
           overage_report_lease: null,
           overage_reporting_since: null,
-        } as never)
+        })
         .eq("id", customerId);
     }
   });
@@ -580,7 +582,7 @@ describe("billing exceptions", () => {
       .select("id")
       .single();
     if (error) throw error;
-    domainId = data.id as string;
+    domainId = data.id;
     const open = await call("billing", "GET");
     const item = items(open.body).find((i) => i.key.startsWith(`domain:${domainId}:`));
     expect(item?.key).toMatch(/^domain:[0-9a-f-]+:verified:\d+:\d+$/);
@@ -607,7 +609,7 @@ describe("billing exceptions", () => {
     const released = new Date(Date.now() - 3_600_000).toISOString();
     await admin
       .from("inbound_domains")
-      .update({ status: "lapsed", failed_checks: 3, released_at: released } as never)
+      .update({ status: "lapsed", failed_checks: 3, released_at: released })
       .eq("id", domainId)
       .throwOnError();
     expect(
@@ -617,7 +619,7 @@ describe("billing exceptions", () => {
     ).toBe(false);
     await admin
       .from("inbound_domains")
-      .update({ verified_at: new Date().toISOString() } as never)
+      .update({ verified_at: new Date().toISOString() })
       .eq("id", domainId)
       .throwOnError();
     expect(
@@ -745,11 +747,11 @@ describe("billing exceptions", () => {
         requester: "API key itest",
         expires_at: new Date(Date.now() - 30 * 60_000).toISOString(),
         completed_at: new Date(Date.now() - 20 * 60_000).toISOString(),
-      } as never)
+      })
       .select("id")
       .single();
     if (error) throw error;
-    approvalId = (data as { id: string }).id;
+    approvalId = data.id;
     const key = `change:${approvalId}`;
     const first = items((await call("billing", "GET")).body).find((i) => i.key === key);
     expect(first).toMatchObject({ occurrences: 1 });
@@ -786,17 +788,17 @@ describe("billing exceptions", () => {
         requester: "API key itest",
         expires_at: new Date(Date.now() + 30 * 60_000).toISOString(),
         completed_at: new Date().toISOString(),
-      } as never)
+      })
       .select("id")
       .single();
     if (error) throw error;
-    quietApprovalId = (data as { id: string }).id;
+    quietApprovalId = data.id;
     const key = `change:${quietApprovalId}`;
     // In flight: no result yet, and not ten minutes old, so not a case.
     expect(items((await call("billing", "GET")).body).some((i) => i.key === key)).toBe(false);
     await admin
       .from("approvals")
-      .update({ result: { code: "outcome_unknown", change: "Add 2 seats" } } as never)
+      .update({ result: { code: "outcome_unknown", change: "Add 2 seats" } })
       .eq("id", quietApprovalId)
       .throwOnError();
     // No audit event at all (the web app's write could have failed): the
@@ -822,11 +824,11 @@ describe("billing exceptions", () => {
         status: "expired",
         expired_reason: "unsettled",
         expires_at: expiresAt,
-      } as never)
+      })
       .select("id")
       .single();
     if (error) throw error;
-    checkoutId = (data as { id: string }).id;
+    checkoutId = data.id;
     const key = `checkout:unsettled:${checkoutId}`;
     type Kept = Item & { at: string; facts: { label: string; value: string }[] };
     const find = async () =>
@@ -862,16 +864,16 @@ describe("billing exceptions", () => {
         status: "expired",
         expired_reason: "unsettled",
         expires_at: new Date(Date.now() - 60 * 60_000).toISOString(),
-      } as never)
+      })
       .select("id")
       .single();
     if (error) throw error;
-    settledCheckoutId = (data as { id: string }).id;
+    settledCheckoutId = data.id;
     const key = `checkout:unsettled:${settledCheckoutId}`;
     expect(items((await call("billing", "GET")).body).some((i) => i.key === key)).toBe(true);
     await admin
       .from("billing_checkouts")
-      .update({ status: "paid", paid_at: new Date().toISOString() } as never)
+      .update({ status: "paid", paid_at: new Date().toISOString() })
       .eq("id", settledCheckoutId)
       .throwOnError();
     expect(items((await call("billing", "GET")).body).some((i) => i.key === key)).toBe(false);
@@ -892,11 +894,11 @@ describe("billing exceptions", () => {
         status: "expired",
         expired_reason: "unsettled",
         expires_at: new Date(Date.now() - 60 * 60_000).toISOString(),
-      } as never)
+      })
       .select("id")
       .single();
     if (error) throw error;
-    mismatchCheckoutId = (data as { id: string }).id;
+    mismatchCheckoutId = data.id;
     // A late payment of a replaced session: settles the unsettled case, and
     // is a mismatch of its own.
     await admin
@@ -907,7 +909,7 @@ describe("billing exceptions", () => {
         mismatch: "replaced",
         paid_checkout_id: "cs_itest_a",
         bought: { product: "prod_itest", seats: null, units: null, amount: 900, currency: "usd" },
-      } as never)
+      })
       .eq("id", mismatchCheckoutId)
       .throwOnError();
     type Kept = Item & { facts: { label: string; value: string }[] };
@@ -942,11 +944,11 @@ describe("billing exceptions", () => {
         paid_checkout_id: "cs_itest_first",
         expires_at: new Date(Date.now() + 60 * 60_000).toISOString(),
         bought: { product: "prod_itest", seats: null, units: null, amount: 900, currency: "usd" },
-      } as never)
+      })
       .select("id")
       .single();
     if (error) throw error;
-    const link = (data as { id: string }).id;
+    const link = data.id;
     try {
       const first = mismatchKey(link, "cs_itest_first");
       const second = mismatchKey(link, "cs_itest_second");
@@ -956,7 +958,7 @@ describe("billing exceptions", () => {
       // The first purchase undone as a duplicate: its case settles.
       await admin
         .from("billing_checkouts")
-        .update({ status: "superseded" } as never)
+        .update({ status: "superseded" })
         .eq("id", link)
         .throwOnError();
       expect(await seenOf(first)).toBeNull();
@@ -969,7 +971,7 @@ describe("billing exceptions", () => {
           paid_at: new Date().toISOString(),
           paid_checkout_id: "cs_itest_second",
           polar_checkout_id: "cs_itest_second",
-        } as never)
+        })
         .eq("id", link)
         .throwOnError();
       const open = items((await call("billing", "GET")).body);
@@ -984,7 +986,7 @@ describe("billing exceptions", () => {
         .from("billing_checkouts")
         .update({
           bought: { product: "prod_itest", seats: null, units: 1, amount: 900, currency: "usd" },
-        } as never)
+        })
         .eq("id", link)
         .throwOnError();
       const handled = items((await call("billing", "GET", { query: "?view=handled" })).body);
@@ -1025,11 +1027,11 @@ describe("billing exceptions", () => {
             expires_at: new Date(Date.now() + 60 * 60_000).toISOString(),
             expected: c.expected,
             bought: c.bought,
-          } as never)
+          })
           .select("id")
           .single();
         if (error) throw error;
-        ids.push((data as { id: string }).id);
+        ids.push(data.id);
       }
       const { data: rows } = await admin
         .from("billing_exceptions")
@@ -1077,7 +1079,7 @@ describe("billing exceptions", () => {
       // longer a case for a person.
       await admin
         .from("billing_checkouts")
-        .update({ status: "superseded" } as never)
+        .update({ status: "superseded" })
         .eq("id", ids[1])
         .throwOnError();
       const { data: settled } = await admin
@@ -1113,11 +1115,11 @@ describe("billing exceptions", () => {
         amount_cents: 1200,
         status: "running",
         updated_at: new Date(Date.now() - 20 * 60_000).toISOString(),
-      } as never)
+      })
       .select("id")
       .single();
     if (error) throw error;
-    spendId = (data as { id: string }).id;
+    spendId = data.id;
     const item = (items((await call("billing", "GET")).body) as (Item & { what: string })[]).find(
       (i) => i.key === `spend:${spendId}`
     );

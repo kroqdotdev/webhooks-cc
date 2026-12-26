@@ -40,88 +40,7 @@ function authRequest(path: string, accessToken: string, signal: AbortSignal): Re
   });
 }
 
-async function waitForEvent(
-  stream: ReadableStream<Uint8Array>,
-  expectedEvent: string
-): Promise<{ event: string; data: string }> {
-  const reader = stream.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-
-  try {
-    return await new Promise((resolve, reject) => {
-      const timeout = setTimeout(() => {
-        reject(new Error(`Timed out waiting for ${expectedEvent} event`));
-        // Longer than the 10 s after which the stream looks back for a capture
-        // whose signal Realtime dropped.
-      }, 15_000);
-
-      const parseFrame = (frame: string) => {
-        const lines = frame.split("\n");
-        let event = "message";
-        const dataLines: string[] = [];
-
-        for (const line of lines) {
-          if (line.startsWith("event:")) {
-            event = line.slice(6).trim();
-            continue;
-          }
-          if (line.startsWith("data:")) {
-            let value = line.slice(5);
-            if (value.startsWith(" ")) {
-              value = value.slice(1);
-            }
-            dataLines.push(value);
-          }
-        }
-
-        return {
-          event,
-          data: dataLines.join("\n"),
-        };
-      };
-
-      const pump = async () => {
-        while (true) {
-          const { value, done } = await reader.read();
-          if (done) {
-            clearTimeout(timeout);
-            reject(new Error(`Stream closed before ${expectedEvent} event arrived`));
-            return;
-          }
-
-          buffer += decoder.decode(value, { stream: true });
-
-          while (true) {
-            const boundary = buffer.indexOf("\n\n");
-            if (boundary === -1) break;
-
-            const frame = buffer.slice(0, boundary);
-            buffer = buffer.slice(boundary + 2);
-            if (!frame || frame.startsWith(":")) {
-              continue;
-            }
-
-            const parsed = parseFrame(frame);
-            if (parsed.event === expectedEvent) {
-              clearTimeout(timeout);
-              resolve(parsed);
-              return;
-            }
-          }
-        }
-      };
-
-      void pump().catch((error) => {
-        clearTimeout(timeout);
-        reject(error);
-      });
-    });
-  } finally {
-    await reader.cancel();
-  }
-}
-
+/** The data of the first `count` events of a kind, or fewer when time runs out or the stream ends. */
 async function collectEvents(
   stream: ReadableStream<Uint8Array>,
   expectedEvent: string,
@@ -131,6 +50,8 @@ async function collectEvents(
   const decoder = new TextDecoder();
   const collected: string[] = [];
   let buffer = "";
+  // Longer than the 10 s after which the stream looks back for a capture whose
+  // signal Realtime dropped.
   const deadline = Date.now() + 15_000;
 
   try {
@@ -196,28 +117,40 @@ describe("Supabase Stream Route Integration", () => {
     }
   });
 
-  it("streams Supabase request inserts as SSE request events", async () => {
+  /** Opens the stream with a session of its own; close() ends both. */
+  async function openStream(slug: string, query = "") {
     const anonClient = createAnonClient();
     const signIn = await anonClient.auth.signInWithPassword({
       email: testUserEmail,
       password: TEST_PASSWORD,
     });
-
     expect(signIn.error).toBeNull();
-    const accessToken = signIn.data.session!.access_token;
 
     const controller = new AbortController();
     const response = await streamRoute(
-      authRequest(`/api/stream/${testEndpointSlug}`, accessToken, controller.signal),
-      {
-        params: Promise.resolve({ slug: testEndpointSlug }),
-      }
+      authRequest(
+        `/api/stream/${slug}${query}`,
+        signIn.data.session!.access_token,
+        controller.signal
+      ),
+      { params: Promise.resolve({ slug }) }
     );
-
     expect(response.status).toBe(200);
     expect(response.body).toBeTruthy();
 
-    const requestEventPromise = waitForEvent(response.body!, "request");
+    return {
+      body: response.body!,
+      close: async () => {
+        controller.abort();
+        await anonClient.auth.signOut();
+      },
+    };
+  }
+
+  it("streams Supabase request inserts as SSE request events", async () => {
+    const { body, close } = await openStream(testEndpointSlug);
+
+    const requestEventPromise = collectEvents(body, "request", 1);
 
     const { error: insertError } = await admin.from("requests").insert({
       endpoint_id: testEndpointId,
@@ -235,8 +168,9 @@ describe("Supabase Stream Route Integration", () => {
 
     expect(insertError).toBeNull();
 
-    const frame = await requestEventPromise;
-    const payload = JSON.parse(frame.data) as {
+    const [data] = await requestEventPromise;
+    expect(data).toBeDefined();
+    const payload = JSON.parse(data) as {
       _id: string;
       endpointId: string;
       method: string;
@@ -252,31 +186,14 @@ describe("Supabase Stream Route Integration", () => {
       kind: "http",
     });
 
-    controller.abort();
-    await anonClient.auth.signOut();
+    await close();
   }, 30_000);
 
   it("streams a burst of inserts once each, in order", async () => {
-    const anonClient = createAnonClient();
-    const signIn = await anonClient.auth.signInWithPassword({
-      email: testUserEmail,
-      password: TEST_PASSWORD,
-    });
-    expect(signIn.error).toBeNull();
-
-    const controller = new AbortController();
-    const response = await streamRoute(
-      authRequest(
-        `/api/stream/${testEndpointSlug}`,
-        signIn.data.session!.access_token,
-        controller.signal
-      ),
-      { params: Promise.resolve({ slug: testEndpointSlug }) }
-    );
-    expect(response.status).toBe(200);
+    const { body, close } = await openStream(testEndpointSlug);
 
     const burst = 30;
-    const eventsPromise = collectEvents(response.body!, "request", burst);
+    const eventsPromise = collectEvents(body, "request", burst);
     // Let the route subscribe before the burst, so it is served by signals
     // rather than only by the initial backlog read.
     await new Promise((resolve) => setTimeout(resolve, 1000));
@@ -301,30 +218,13 @@ describe("Supabase Stream Route Integration", () => {
       Array.from({ length: burst }, (_, index) => `/stream-burst/${index}`)
     );
 
-    controller.abort();
-    await anonClient.auth.signOut();
+    await close();
   }, 30_000);
 
   it("streams a request that commits after a newer one already went out", async () => {
-    const anonClient = createAnonClient();
-    const signIn = await anonClient.auth.signInWithPassword({
-      email: testUserEmail,
-      password: TEST_PASSWORD,
-    });
-    expect(signIn.error).toBeNull();
+    const { body, close } = await openStream(testEndpointSlug);
 
-    const controller = new AbortController();
-    const response = await streamRoute(
-      authRequest(
-        `/api/stream/${testEndpointSlug}`,
-        signIn.data.session!.access_token,
-        controller.signal
-      ),
-      { params: Promise.resolve({ slug: testEndpointSlug }) }
-    );
-    expect(response.status).toBe(200);
-
-    const eventsPromise = collectEvents(response.body!, "request", 2);
+    const eventsPromise = collectEvents(body, "request", 2);
     await new Promise((resolve) => setTimeout(resolve, 1000));
     const row = (path: string, receivedAt?: string) => ({
       endpoint_id: testEndpointId,
@@ -356,8 +256,7 @@ describe("Supabase Stream Route Integration", () => {
       "/commit-order/late",
     ]);
 
-    controller.abort();
-    await anonClient.auth.signOut();
+    await close();
   }, 30_000);
 
   it("streams every request when more than a page share one timestamp", async () => {
@@ -384,76 +283,37 @@ describe("Supabase Stream Route Integration", () => {
     );
     expect(error).toBeNull();
 
-    const anonClient = createAnonClient();
-    const signIn = await anonClient.auth.signInWithPassword({
-      email: testUserEmail,
-      password: TEST_PASSWORD,
-    });
-    expect(signIn.error).toBeNull();
-
-    const since = Date.parse(receivedAt) - 1;
-    const controller = new AbortController();
-    const response = await streamRoute(
-      authRequest(
-        `/api/stream/${testEndpointSlug}?since=${since}`,
-        signIn.data.session!.access_token,
-        controller.signal
-      ),
-      { params: Promise.resolve({ slug: testEndpointSlug }) }
+    const { body, close } = await openStream(
+      testEndpointSlug,
+      `?since=${Date.parse(receivedAt) - 1}`
     );
-    expect(response.status).toBe(200);
 
-    const paths = (await collectEvents(response.body!, "request", tied + 10))
+    const paths = (await collectEvents(body, "request", tied + 10))
       .map((data) => (JSON.parse(data) as { path: string }).path)
       .filter((path) => path.startsWith("/stream-tied/"));
     expect(paths).toHaveLength(tied);
     expect(new Set(paths).size).toBe(tied);
 
-    controller.abort();
-    await anonClient.auth.signOut();
+    await close();
   }, 30_000);
 
   it("streams endpoint_deleted and closes when the endpoint is deleted", async () => {
     const doomed = await createEndpointForUser({ userId: testUserId, name: "Doomed Stream" });
-    const anonClient = createAnonClient();
-    const signIn = await anonClient.auth.signInWithPassword({
-      email: testUserEmail,
-      password: TEST_PASSWORD,
-    });
-    expect(signIn.error).toBeNull();
+    const { body, close } = await openStream(doomed.slug);
 
-    const controller = new AbortController();
-    const response = await streamRoute(
-      authRequest(
-        `/api/stream/${doomed.slug}`,
-        signIn.data.session!.access_token,
-        controller.signal
-      ),
-      { params: Promise.resolve({ slug: doomed.slug }) }
-    );
-    expect(response.status).toBe(200);
-
-    const deletedPromise = waitForEvent(response.body!, "endpoint_deleted");
+    const deletedPromise = collectEvents(body, "endpoint_deleted", 1);
     await new Promise((resolve) => setTimeout(resolve, 1000));
     const { error } = await admin.from("endpoints").delete().eq("id", doomed.id);
     expect(error).toBeNull();
 
-    const frame = await deletedPromise;
-    expect(JSON.parse(frame.data)).toEqual({ slug: doomed.slug });
+    const [data] = await deletedPromise;
+    expect(data).toBeDefined();
+    expect(JSON.parse(data)).toEqual({ slug: doomed.slug });
 
-    controller.abort();
-    await anonClient.auth.signOut();
+    await close();
   }, 30_000);
 
   it("streams bodyRaw for non-UTF-8 binary payloads via receiver", async () => {
-    const anonClient = createAnonClient();
-    const signIn = await anonClient.auth.signInWithPassword({
-      email: testUserEmail,
-      password: TEST_PASSWORD,
-    });
-    expect(signIn.error).toBeNull();
-    const accessToken = signIn.data.session!.access_token;
-
     // Set user as pro with quota
     await admin
       .from("users")
@@ -465,16 +325,9 @@ describe("Supabase Stream Route Integration", () => {
       })
       .eq("id", testUserId);
 
-    const controller = new AbortController();
-    const response = await streamRoute(
-      authRequest(`/api/stream/${testEndpointSlug}`, accessToken, controller.signal),
-      { params: Promise.resolve({ slug: testEndpointSlug }) }
-    );
+    const { body, close } = await openStream(testEndpointSlug);
 
-    expect(response.status).toBe(200);
-    expect(response.body).toBeTruthy();
-
-    const requestEventPromise = waitForEvent(response.body!, "request");
+    const requestEventPromise = collectEvents(body, "request", 1);
 
     // Send a binary payload through the actual receiver
     const binaryPayload = Buffer.from([0x48, 0x65, 0x6c, 0x6c, 0x6f, 0x80, 0x81, 0x82, 0xff]);
@@ -485,8 +338,9 @@ describe("Supabase Stream Route Integration", () => {
     });
     expect(receiverResp.status).toBe(200);
 
-    const frame = await requestEventPromise;
-    const payload = JSON.parse(frame.data) as {
+    const [data] = await requestEventPromise;
+    expect(data).toBeDefined();
+    const payload = JSON.parse(data) as {
       _id: string;
       endpointId: string;
       method: string;
@@ -506,29 +360,13 @@ describe("Supabase Stream Route Integration", () => {
     const decoded = Buffer.from(payload.bodyRaw!, "base64");
     expect(decoded).toEqual(binaryPayload);
 
-    controller.abort();
-    await anonClient.auth.signOut();
+    await close();
   }, 30_000);
 
   it("streams UTF-8 requests without bodyRaw", async () => {
-    const anonClient = createAnonClient();
-    const signIn = await anonClient.auth.signInWithPassword({
-      email: testUserEmail,
-      password: TEST_PASSWORD,
-    });
-    expect(signIn.error).toBeNull();
-    const accessToken = signIn.data.session!.access_token;
+    const { body, close } = await openStream(testEndpointSlug);
 
-    const controller = new AbortController();
-    const response = await streamRoute(
-      authRequest(`/api/stream/${testEndpointSlug}`, accessToken, controller.signal),
-      { params: Promise.resolve({ slug: testEndpointSlug }) }
-    );
-
-    expect(response.status).toBe(200);
-    expect(response.body).toBeTruthy();
-
-    const requestEventPromise = waitForEvent(response.body!, "request");
+    const requestEventPromise = collectEvents(body, "request", 1);
 
     // Send a normal UTF-8 JSON payload through the receiver
     const jsonBody = JSON.stringify({ event: "stream.test", data: { ok: true } });
@@ -539,8 +377,9 @@ describe("Supabase Stream Route Integration", () => {
     });
     expect(receiverResp.status).toBe(200);
 
-    const frame = await requestEventPromise;
-    const payload = JSON.parse(frame.data) as {
+    const [data] = await requestEventPromise;
+    expect(data).toBeDefined();
+    const payload = JSON.parse(data) as {
       _id: string;
       method: string;
       path: string;
@@ -554,7 +393,6 @@ describe("Supabase Stream Route Integration", () => {
     // UTF-8 payload: bodyRaw should be absent (null/undefined)
     expect(payload.bodyRaw).toBeFalsy();
 
-    controller.abort();
-    await anonClient.auth.signOut();
+    await close();
   }, 30_000);
 });

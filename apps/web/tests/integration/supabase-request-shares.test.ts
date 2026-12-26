@@ -186,11 +186,7 @@ describe("request share links", () => {
     const { data: endpointRow } = await admin
       .from("endpoints")
       .select("slug")
-      .eq(
-        "id",
-        (await admin.from("requests").select("endpoint_id").eq("id", requestId).single()).data!
-          .endpoint_id
-      )
+      .eq("id", endpointId)
       .single();
     expect(asked.approval.summary).toContain(` on `);
     expect(asked.approval.summary).toContain(endpointRow!.slug);

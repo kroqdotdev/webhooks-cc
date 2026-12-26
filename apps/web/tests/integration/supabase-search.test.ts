@@ -23,15 +23,6 @@ const anon = createClient(SUPABASE_URL, ANON_KEY, {
   auth: { autoRefreshToken: false, persistSession: false },
 });
 
-async function callAnonRpc(functionName: string, args: Record<string, unknown>) {
-  const rpc = anon.rpc.bind(anon) as unknown as (
-    name: string,
-    params: Record<string, unknown>
-  ) => Promise<{ data: unknown; error: { message: string; code?: string } | null }>;
-
-  return rpc(functionName, args);
-}
-
 const TEST_EMAIL = `test-search-${Date.now()}@webhooks-test.local`;
 const TEST_PASSWORD = "TestPassword123!";
 
@@ -244,7 +235,7 @@ describe("Supabase Search Integration", () => {
   });
 
   it("does not allow anonymous clients to invoke the search rpc", async () => {
-    const { data, error } = await callAnonRpc("search_requests_page", {
+    const { data, error } = await anon.rpc("search_requests_page", {
       p_user_id: testUserId,
       p_plan: "pro",
     });
@@ -255,7 +246,7 @@ describe("Supabase Search Integration", () => {
   });
 
   it("does not allow anonymous clients to cancel a search", async () => {
-    const { error } = await callAnonRpc("cancel_request_search", {
+    const { error } = await anon.rpc("cancel_request_search", {
       p_token: "00000000-0000-4000-8000-000000000000",
     });
 

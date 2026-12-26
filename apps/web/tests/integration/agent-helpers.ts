@@ -1,6 +1,5 @@
 /**
- * Shared setup for the agent registration suites (agent-identity,
- * agent-sandbox, agent-auth). Route handlers are called directly with real
+ * Shared setup for the suites that register agents. Route handlers are called directly with real
  * Requests against the local Supabase stack.
  *
  * Call `configureAgentEnv()` before anything reads serverEnv(): env is
@@ -48,9 +47,9 @@ export function sha256Hex(input: string): string {
 
 /** A fresh client address per request, so per-IP limits never cross cases. */
 let ipCounter = 0;
-export function nextIp(prefix = "198.18"): string {
+export function nextIp(): string {
   ipCounter += 1;
-  return `${prefix}.${Math.floor(ipCounter / 250) % 250}.${ipCounter % 250}`;
+  return `198.18.${Math.floor(ipCounter / 250) % 250}.${ipCounter % 250}`;
 }
 
 /** The app URL every issuer, audience and advertised URL is built from. */

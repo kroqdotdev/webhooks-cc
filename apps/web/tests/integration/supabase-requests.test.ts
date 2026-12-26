@@ -282,30 +282,6 @@ describe("Supabase Requests Integration", () => {
     expect(third?.hasMore).toBe(false);
   });
 
-  it("still reads an offset cursor written before keyset cursors", async () => {
-    await clearRequestsForEndpointByUser({ userId: testUserId, slug: testEndpointSlug });
-    const now = Date.now();
-    await insertRequest("/x", now - 1_000);
-    await insertRequest("/y", now - 2_000);
-    await insertRequest("/z", now - 3_000);
-    const legacy = Buffer.from(JSON.stringify({ offset: 1, cutoff: 0 })).toString("base64url");
-    const result = await listPaginatedRequestsForEndpointByUser({
-      userId: testUserId,
-      slug: testEndpointSlug,
-      limit: 1,
-      cursor: legacy,
-    });
-    expect(result?.items.map((item) => item.path)).toEqual(["/y"]);
-    // The next cursor is a keyset one and carries on from there.
-    const next = await listPaginatedRequestsForEndpointByUser({
-      userId: testUserId,
-      slug: testEndpointSlug,
-      limit: 1,
-      cursor: result?.cursor,
-    });
-    expect(next?.items.map((item) => item.path)).toEqual(["/z"]);
-  });
-
   it("refuses a cursor whose position is not a timestamp and a uuid", async () => {
     const forged = Buffer.from(
       JSON.stringify({

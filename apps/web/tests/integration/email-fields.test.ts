@@ -249,17 +249,11 @@ describe("email fields", () => {
         }).formData();
         expect(form.get("subject")).toBe("Invoice INV-2041");
       } else {
-        expect(JSON.parse(decoded)).toBeTruthy();
+        const parsed = JSON.parse(decoded);
+        if (format === "postmark") expect(parsed).toEqual(JSON.parse(text.body));
+        else expect(parsed).toBeTruthy();
       }
     }
-    expect(
-      JSON.parse(
-        Buffer.from(
-          (await (await render({ format: "postmark", bodyEncoding: "base64" })).json()).body,
-          "base64"
-        ).toString("utf8")
-      )
-    ).toEqual(JSON.parse(text.body));
     expect((await render({ format: "postmark", bodyEncoding: "hex" })).status).toBe(400);
   });
 
