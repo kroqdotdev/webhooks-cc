@@ -42,7 +42,14 @@ export async function openDropTarget(
   deadlineMs?: number
 ): Promise<DropTarget> {
   const connections = new DropConnections();
-  const timer = deadlineMs ? setTimeout(() => connections.abort(), deadlineMs) : null;
+  const deadline = Promise.withResolvers<never>();
+  deadline.promise.catch(() => undefined);
+  const timer = deadlineMs
+    ? setTimeout(() => {
+        connections.abort();
+        deadline.reject(new DropError("The drop took too long."));
+      }, deadlineMs)
+    : null;
   timer?.unref();
   try {
     const target = await openWith(config, secret, connections);
@@ -51,7 +58,7 @@ export async function openDropTarget(
       put: async (name, data, contentType) => {
         if (connections.isAborted) throw new DropError("The drop took too long.");
         try {
-          return await target.put(name, data, contentType);
+          return await Promise.race([target.put(name, data, contentType), deadline.promise]);
         } catch (error) {
           throw connections.isAborted ? new DropError("The drop took too long.") : error;
         }

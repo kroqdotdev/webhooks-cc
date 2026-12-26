@@ -320,6 +320,12 @@ export class FtpSession {
       raw.destroy();
       throw error;
     }
+    // Closed while the reply was on its way: nothing would say so any more.
+    if (!socket.writable) {
+      this.control.close();
+      raw.destroy();
+      throw new DropError("The data connection closed before the file was sent.");
+    }
     const done = new Promise<void>((resolve) => {
       socket.once("close", () => resolve());
       socket.once("error", () => resolve());
@@ -336,11 +342,14 @@ export class FtpSession {
     try {
       await new Promise<void>((resolve, reject) => {
         let sent = false;
+        const file = fileStream(data);
         socket.once("finish", () => {
+          // It also finishes when the server ends the connection midway.
+          if (!file.readableEnded) return;
           sent = true;
           resolve();
         });
-        fileStream(data).pipe(socket);
+        file.pipe(socket);
         socket.once("error", () => reject(new DropError("The data connection broke.")));
         socket.once("close", () => {
           if (!sent) reject(new DropError("The data connection closed before the file was sent."));
