@@ -16,6 +16,17 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# The Rust jobs keep their built dependencies with Swatinem/rust-cache. Each job
+# has its own cache, because a test build, a plain build and clippy reuse little
+# of one another, and its key holds the compiler version, so a new stable Rust
+# starts a new cache instead of restoring one it cannot use. Only main saves:
+# every pull request reads those, and copies of its own would push them out of
+# the repository's 10 GB.
+env:
+  # Line numbers in backtraces, without the full debug info that makes builds
+  # slower and caches larger.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+
 jobs:
   # Which jobs a pull request can affect (.github/scripts/changed-areas.mjs).
   # The TypeScript jobs do not ask: the web and SDK tests read files from all
@@ -301,14 +312,10 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Cache cargo
-        uses: actions/cache@v6
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            apps/cli-rs/target
-          key: ${{ runner.os }}-cargo-cli-${{ hashFiles('apps/cli-rs/Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-cargo-cli-
+          workspaces: apps/cli-rs
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Build
         run: cargo build
@@ -328,14 +335,10 @@ jobs:
           components: clippy
 
       - name: Cache cargo
-        uses: actions/cache@v6
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            apps/cli-rs/target
-          key: ${{ runner.os }}-cargo-cli-${{ hashFiles('apps/cli-rs/Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-cargo-cli-
+          workspaces: apps/cli-rs
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # The release build is the only other Windows build, and it runs when a
       # version is tagged; this catches a Windows-only break on every PR.
@@ -357,14 +360,10 @@ jobs:
           components: clippy
 
       - name: Cache cargo
-        uses: actions/cache@v6
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            apps/cli-rs/target
-          key: ${{ runner.os }}-cargo-cli-${{ hashFiles('apps/cli-rs/Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-cargo-cli-
+          workspaces: apps/cli-rs
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # The release build is the only other macOS build, and it runs when a
       # version is tagged; this catches a macOS-only break (signals, paths)
@@ -389,14 +388,10 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Cache cargo
-        uses: actions/cache@v6
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            apps/cli-rs/target
-          key: ${{ runner.os }}-cargo-cli-${{ hashFiles('apps/cli-rs/Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-cargo-cli-
+          workspaces: apps/cli-rs
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Run tests
         run: cargo test --verbose
@@ -414,14 +409,10 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Cache cargo
-        uses: actions/cache@v6
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            apps/receiver-rs/target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('apps/receiver-rs/Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-cargo-
+          workspaces: apps/receiver-rs
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Build
         run: cargo build
@@ -439,14 +430,10 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Cache cargo
-        uses: actions/cache@v6
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            apps/receiver-rs/target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('apps/receiver-rs/Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-cargo-
+          workspaces: apps/receiver-rs
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Run tests
         run: cargo test --verbose
@@ -466,14 +453,10 @@ jobs:
           components: clippy
 
       - name: Cache cargo
-        uses: actions/cache@v6
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            apps/receiver-rs/target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('apps/receiver-rs/Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-cargo-
+          workspaces: apps/receiver-rs
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Run clippy
         run: cargo clippy -- -D warnings
@@ -491,14 +474,10 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Cache cargo
-        uses: actions/cache@v6
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            apps/mx-rs/target
-          key: ${{ runner.os }}-cargo-mx-${{ hashFiles('apps/mx-rs/Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-cargo-mx-
+          workspaces: apps/mx-rs
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Run tests
         run: cargo test --locked
@@ -518,14 +497,10 @@ jobs:
           components: clippy, rustfmt
 
       - name: Cache cargo
-        uses: actions/cache@v6
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            apps/mx-rs/target
-          key: ${{ runner.os }}-cargo-mx-${{ hashFiles('apps/mx-rs/Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-cargo-mx-
+          workspaces: apps/mx-rs
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Check formatting
         run: cargo fmt --check
@@ -547,15 +522,12 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Cache cargo
-        uses: actions/cache@v6
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            apps/edge-rs/target
-            crates/tunnel/target
-          key: ${{ runner.os }}-cargo-edge-${{ hashFiles('apps/edge-rs/Cargo.lock', 'crates/tunnel/Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-cargo-edge-
+          workspaces: |
+            apps/edge-rs
+            crates/tunnel
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Test the tunnel protocol crate
         run: cargo test --locked
@@ -579,15 +551,12 @@ jobs:
           components: clippy, rustfmt
 
       - name: Cache cargo
-        uses: actions/cache@v6
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            apps/edge-rs/target
-            crates/tunnel/target
-          key: ${{ runner.os }}-cargo-edge-${{ hashFiles('apps/edge-rs/Cargo.lock', 'crates/tunnel/Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-cargo-edge-
+          workspaces: |
+            apps/edge-rs
+            crates/tunnel
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Check formatting (tunnel crate)
         run: cargo fmt --check
@@ -619,14 +588,10 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Cache cargo
-        uses: actions/cache@v6
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            apps/parser-rs/target
-          key: ${{ runner.os }}-cargo-parser-${{ hashFiles('apps/parser-rs/Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-cargo-parser-
+          workspaces: apps/parser-rs
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Run tests
         run: cargo test --locked
@@ -646,14 +611,10 @@ jobs:
           components: clippy, rustfmt
 
       - name: Cache cargo
-        uses: actions/cache@v6
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            apps/parser-rs/target
-          key: ${{ runner.os }}-cargo-parser-${{ hashFiles('apps/parser-rs/Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-cargo-parser-
+          workspaces: apps/parser-rs
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Check formatting
         run: cargo fmt --check
@@ -677,14 +638,10 @@ jobs:
           components: clippy
 
       - name: Cache cargo
-        uses: actions/cache@v6
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            apps/cli-rs/target
-          key: ${{ runner.os }}-cargo-cli-${{ hashFiles('apps/cli-rs/Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-cargo-cli-
+          workspaces: apps/cli-rs
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Run clippy
         run: cargo clippy -- -D warnings
