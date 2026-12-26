@@ -6,7 +6,6 @@
 
 :root {
   --wh-paper: hsl(216 24% 97.5%);
-  --wh-surface: hsl(0 0% 100%);
   --wh-ink: hsl(218 18% 11%);
   --wh-muted: hsl(218 10% 42%);
   --wh-line: hsl(216 16% 88%);
@@ -28,7 +27,6 @@
 
 :root[data-theme="dark"] {
   --wh-paper: hsl(222 18% 7%);
-  --wh-surface: hsl(222 16% 10%);
   --wh-ink: hsl(216 16% 92%);
   --wh-muted: hsl(218 10% 64%);
   --wh-line: hsl(222 12% 18%);
@@ -51,7 +49,6 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme]) {
     --wh-paper: hsl(222 18% 7%);
-    --wh-surface: hsl(222 16% 10%);
     --wh-ink: hsl(216 16% 92%);
     --wh-muted: hsl(218 10% 64%);
     --wh-line: hsl(222 12% 18%);
@@ -560,9 +557,6 @@ button:focus-visible {
   margin-left: 1ch;
   font-family: var(--sans);
   font-size: 11.5px;
-}
-
-.j-count {
   margin-right: 1ch;
 }
 
@@ -690,19 +684,6 @@ button:focus-visible {
 }
 
 /* Recent requests: a strip along the bottom. */
-
-.recent {
-  border-top: 1px solid var(--line);
-  padding-top: 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.recent .sec-head h2 {
-  font-size: 13px;
-  font-weight: 600;
-}
 
 .recent-list {
   display: grid;

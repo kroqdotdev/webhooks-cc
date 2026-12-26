@@ -12,7 +12,6 @@ import {
   MAX_CONDITION_NAME_LEN,
   MAX_CONDITION_PATH_LEN,
   MAX_RULE_NAME_LEN,
-  AgentRegisterError,
   type Approval,
   ApprovalDeniedError,
   ApprovalExpiredError,
@@ -73,7 +72,6 @@ import { VERSION } from "./version";
 
 const MAX_BODY_SIZE = MAX_OUTPUT;
 const HTTP_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"] as const;
-const TIME_SEPARATOR = " — ";
 
 // GitHub's own rules, as the API checks them (apps/web/lib/fix-prompt.ts): an
 // owner of letters, digits and dashes (not starting with a dash, at most 39),
@@ -92,20 +90,11 @@ function normalizeAgentRepo(input: string): string | null | undefined {
   return AGENT_REPO.test(value) && !/(\.|\.git)$/i.test(value) ? value : undefined;
 }
 
-const httpUrlSchema = z
-  .string()
-  .url()
-  .refine(
-    (value) => {
-      try {
-        const protocol = new URL(value).protocol;
-        return protocol === "http:" || protocol === "https:";
-      } catch {
-        return false;
-      }
-    },
-    { message: "Only http and https URLs are supported" }
-  );
+// Not /^https?$/: zod knows that pattern and then refuses http:/a as well.
+const httpUrlSchema = z.string().url({
+  protocol: /^(http|https)$/,
+  message: "Only http and https URLs are supported",
+});
 // Taken from the SDK's template metadata, so a provider that stops needing a
 // secret (PayPal, which signs with its own RSA key) is named here at once.
 const SECRETLESS_TEMPLATE_PROVIDERS = TEMPLATE_PROVIDERS.filter(
@@ -120,14 +109,7 @@ const kindSchema = z
 /** With a tag, subject or sender filter, `list_emails` searches this many of the newest emails. */
 const EMAIL_SCAN_LIMIT = 100;
 const durationOrTimestampSchema = z.union([z.string(), z.number()]);
-/**
- * A condition of a response rule ("response": the HTTP request) or a
- * forwarding filter ("filter": also kind, email parts, spam score, sender
- * checks and the signature check). Checked with the SDK's rule language, so
- * an agent learns what is wrong before the API is called.
- */
 const CONDITION_FIELD_NAMES = Object.keys(CONDITION_FIELDS) as ConditionField[];
-const CONDITION_OP_NAMES = CONDITION_OPS;
 
 /**
  * How conditions read, said once on each list of them rather than on every
@@ -139,6 +121,12 @@ const CONDITION_OPS_HELP =
 const RESPONSE_CONDITIONS_HELP = `Each condition reads a field and compares it with value. field: method, path, header and query (with name), body, body_path (with path, a dot path such as data.object.status, items.0.sku or a["odd.key"]), content_type, size. ${CONDITION_OPS_HELP}`;
 const FILTER_CONDITIONS_HELP = `Conditions as in response rules, plus field kind (http or email), email (name: subject, from, to, text or tag), spam_score, email_auth (name: spf, dkim or dmarc) and signature (value verified, failed or missing). ${CONDITION_OPS_HELP}`;
 
+/**
+ * A condition of a response rule ("response": the HTTP request) or a
+ * forwarding filter ("filter": also kind, email parts, spam score, sender
+ * checks and the signature check). Checked with the SDK's rule language, so
+ * an agent learns what is wrong before the API is called.
+ */
 function conditionSchema(use: "response" | "filter") {
   const fields =
     use === "response"
@@ -147,7 +135,7 @@ function conditionSchema(use: "response" | "filter") {
   return z
     .object({
       field: z.enum(fields as [ConditionField, ...ConditionField[]]),
-      op: z.enum(CONDITION_OP_NAMES),
+      op: z.enum(CONDITION_OPS),
       value: z.string().max(MAX_CONDITION_VALUE_LEN).optional(),
       name: z.string().max(MAX_CONDITION_NAME_LEN).optional(),
       path: z.string().max(MAX_CONDITION_PATH_LEN).optional(),
@@ -236,6 +224,59 @@ const layoutSchema = z.object({
     .describe("Parse CSV, XLSX, ODS, PDF text and text files into the JSON; uses parsed pages"),
 });
 
+/** What search_requests and count_requests filter by. */
+const requestFilterShape = {
+  slug: z.string().optional().describe("Filter to a specific endpoint slug"),
+  method: z.string().optional().describe("Filter by HTTP method"),
+  kind: kindSchema,
+  q: z
+    .string()
+    .optional()
+    .describe(
+      "Substring to find in the path, headers, body and decoded email fields (up to 1,000 characters)"
+    ),
+  from: durationOrTimestampSchema
+    .optional()
+    .describe(
+      'Start time as a timestamp (Unix ms) or a duration back from now like "1h" or "7d". A duration is counted from each call, so when you continue with a cursor pass a timestamp to keep the same range.'
+    ),
+  to: durationOrTimestampSchema
+    .optional()
+    .describe(
+      'End time as a timestamp (Unix ms) or a duration back from now like "1h" or "7d". A duration is counted from each call, so when you continue with a cursor pass a timestamp to keep the same range.'
+    ),
+};
+
+/** What send_to sends and preview_webhook previews. */
+const sendToShape = {
+  url: httpUrlSchema.describe("Target URL"),
+  method: methodSchema,
+  headers: z.record(z.string(), z.string()).optional().describe("HTTP headers to include"),
+  body: z.unknown().optional().describe("Request body"),
+  provider: z
+    .enum(TEMPLATE_PROVIDERS)
+    .optional()
+    .describe("Optional provider template for signing"),
+  template: z.string().optional().describe("Provider-specific template preset"),
+  event: z.string().optional().describe("Provider event or topic name"),
+  secret: z.string().optional().describe(SECRET_DESCRIPTION),
+};
+
+const destinationFormatSchema = z.enum([
+  "auto",
+  "as_received",
+  "json",
+  "template",
+  "chat",
+  "sheets",
+  "postmark",
+  "sendgrid",
+  "mailgun",
+  "cloudmailin",
+]);
+const destinationFormatHelp = (sheets = "") =>
+  `auto (pick from the URL), as_received (relay HTTP requests unchanged; emails as signed JSON), json (signed JSON envelope), template (your bodyTemplate, signed like json), chat (Slack or Discord message)${sheets}, or an inbound mail provider's shape for emails (postmark, sendgrid, mailgun, cloudmailin; HTTP requests then go as received), to test the inbound handler you wrote for that provider`;
+
 const destinationFields = {
   name: z.string().max(100).nullable().optional().describe("A name for the list and the log"),
   enabled: z.boolean().optional().describe("Send to it (default true)"),
@@ -249,22 +290,7 @@ const destinationFields = {
     .nullable()
     .optional()
     .describe("Send only captures that match (null: everything it takes)"),
-  format: z
-    .enum([
-      "auto",
-      "as_received",
-      "json",
-      "template",
-      "chat",
-      "postmark",
-      "sendgrid",
-      "mailgun",
-      "cloudmailin",
-    ])
-    .optional()
-    .describe(
-      "auto (pick from the URL), as_received (relay HTTP requests unchanged; emails as signed JSON), json (signed JSON envelope), template (your bodyTemplate, signed like json), chat (Slack or Discord message), or an inbound mail provider's shape for emails (postmark, sendgrid, mailgun, cloudmailin; HTTP requests then go as received), to test the inbound handler you wrote for that provider"
-    ),
+  format: destinationFormatSchema.exclude(["sheets"]).optional().describe(destinationFormatHelp()),
   mailgunSigningKey: z
     .string()
     .max(200)
@@ -382,28 +408,12 @@ const sheetsConfigSchema = z
     "For format \"sheets\": the spreadsheet and its columns. The destination's URL becomes the spreadsheet's, so leave url out"
   );
 
-const destinationFormatWithSheetsSchema = z
-  .enum([
-    "auto",
-    "as_received",
-    "json",
-    "template",
-    "chat",
-    "sheets",
-    "postmark",
-    "sendgrid",
-    "mailgun",
-    "cloudmailin",
-  ])
-  .optional()
-  .describe(
-    "auto (pick from the URL), as_received (relay HTTP requests unchanged; emails as signed JSON), json (signed JSON envelope), template (your bodyTemplate, signed like json), chat (Slack or Discord message), sheets (a row in a Google Sheet, set by config), or an inbound mail provider's shape for emails (postmark, sendgrid, mailgun, cloudmailin; HTTP requests then go as received), to test the inbound handler you wrote for that provider"
-  );
-
 /** add_destination's and update_destination's arguments: destinationFields plus a Sheets config. */
 const destinationWriteFields = {
   ...destinationFields,
-  format: destinationFormatWithSheetsSchema,
+  format: destinationFormatSchema
+    .optional()
+    .describe(destinationFormatHelp(", sheets (a row in a Google Sheet, set by config)")),
   config: sheetsConfigSchema.optional(),
 };
 
@@ -826,7 +836,6 @@ export interface ToolCall {
   urlAnswer?: string;
 }
 
-/** Create a text content response for MCP tools. */
 /** A new API key as a tool answer: the key is shown once, so say so. */
 function keyText(key: { key?: string; name?: string; expiresAt?: string }): string {
   return [
@@ -1081,6 +1090,19 @@ const APPROVAL_TOOLS = new Set([
 ]);
 /** How long a retried call waits for the person, within the hosted server's cap. */
 const APPROVAL_RETRY_WAIT_MS = 45_000;
+/** How a retried call finishes what its first call asked the person for. */
+const CHECKOUT_RETRY = {
+  link: "checkout link",
+  foreign: "That checkout link is not one this server made.",
+  linkText: checkoutLinkText,
+  waitText: waitForCheckoutText,
+};
+const APPROVAL_RETRY: typeof CHECKOUT_RETRY = {
+  link: "approval link",
+  foreign: "That approval is not one this server asked for.",
+  linkText: approvalLinkText,
+  waitText: waitForApprovalText,
+};
 
 /**
  * The answer for an action the account's owner must approve first: the
@@ -1114,22 +1136,16 @@ export function textContent(text: string): ToolResult {
  * by fitJson.
  */
 function serializeJson(value: unknown): string {
-  if (!Array.isArray(value) || fits(value, MAX_BODY_SIZE)) {
-    return fitJson(value, MAX_BODY_SIZE);
+  if (Array.isArray(value) && !fits(value, MAX_BODY_SIZE)) {
+    const list = { items: value, truncated: true, total: value.length };
+    return fitJson(fitArrayField(list, "items"), MAX_BODY_SIZE);
   }
-  const cut = (count: number) => ({
-    items: value.slice(0, count),
-    truncated: true,
-    total: value.length,
-    returned: count,
-  });
-  const count = largestThatFits(1, value.length, (n) => fits(cut(n), MAX_BODY_SIZE));
-  return fitJson(cut(count), MAX_BODY_SIZE);
+  return fitJson(value, MAX_BODY_SIZE);
 }
 
 /**
  * `value` with the array `value[key]` cut to as many leading items as fit
- * the output, and at least one, the way serializeJson cuts a top-level array.
+ * the output, and at least one, so an object wrapping a list stays valid JSON.
  * `alongside` gives the fields that depend on which items are left.
  */
 function fitArrayField<T>(
@@ -1284,18 +1300,6 @@ export function jsonContent(value: unknown): ToolResult {
   return textContent(serializeJson(value));
 }
 
-function splitHint(message: string): { message: string; hint: string | null } {
-  const separatorIndex = message.indexOf(TIME_SEPARATOR);
-  if (separatorIndex === -1) {
-    return { message, hint: null };
-  }
-
-  return {
-    message: message.slice(0, separatorIndex),
-    hint: message.slice(separatorIndex + TIME_SEPARATOR.length) || null,
-  };
-}
-
 /** The codes a tool error carries. */
 export type ToolErrorCode =
   | "unauthorized"
@@ -1385,18 +1389,11 @@ const NOT_FOUND_HINTS: ReadonlyArray<readonly [RegExp, string]> = [
 ];
 
 function errorPayload(error: unknown, remote: boolean): ToolErrorPayload {
-  const rawMessage = error instanceof Error ? error.message : String(error);
-  // Only registration errors carry their hint after a dash.
-  const split =
-    error instanceof AgentRegisterError
-      ? splitHint(rawMessage)
-      : { message: rawMessage, hint: null };
-
   const payload: ToolErrorPayload = {
     error: true,
     code: "validation_error",
-    message: split.message,
-    hint: split.hint,
+    message: error instanceof Error ? error.message : String(error),
+    hint: null,
     retryAfter: null,
   };
 
@@ -1476,15 +1473,6 @@ export function withErrorHandling<T>(
 /** withErrorHandling under the name registerTools reaches it by, past its own. */
 const withToolErrors = withErrorHandling;
 
-function filterRequestsByMethod(requests: Request[], method?: string): Request[] {
-  if (!method) {
-    return requests;
-  }
-
-  const target = method.toUpperCase();
-  return requests.filter((request) => request.method.toUpperCase() === target);
-}
-
 async function waitForMultipleRequests(
   client: WebhooksCC,
   endpointSlug: string,
@@ -1502,6 +1490,7 @@ async function waitForMultipleRequests(
   /** Why the last check failed, when it did and time ran out. */
   failure?: unknown;
 }> {
+  const method = options.method?.toUpperCase();
   let requests: Request[] = [];
   let complete = false;
   let failure: unknown;
@@ -1512,7 +1501,7 @@ async function waitForMultipleRequests(
       pollInterval: options.pollInterval,
       since: Date.now(),
       match: (request) => {
-        const matches = filterRequestsByMethod([request], options.method).length > 0;
+        const matches = !method || request.method.toUpperCase() === method;
         if (matches && requests.length < options.count) requests.push(request);
         return matches;
       },
@@ -1752,7 +1741,6 @@ function emailDetail(
   return detail;
 }
 
-/** Register all webhook tools on an MCP server instance. */
 /**
  * What registerTools needs from a server: the stdio server's McpServer has
  * it, and the hosted server at webhooks.cc/mcp adapts its own to it, so both
@@ -1845,65 +1833,34 @@ function toolTarget(
   return {
     tool(name, description, shape, inner) {
       // An approval the client opened for the person comes back as a retry
-      // carrying its id: finish it rather than ask again. Otherwise a new
+      // carrying its id: finish it rather than ask again. A checkout link
+      // comes back the same way: wait for the payment. Otherwise a new
       // approval is asked of a client that can open links as a URL request.
       const handler: typeof inner = async (args, call) => {
-        // A checkout link the client opened for the person comes back the
-        // same way: wait for the payment rather than make a second link.
-        if (call?.requestState !== undefined && CHECKOUT_TOOLS.has(name)) {
-          const id = call.requestState;
-          if (!APPROVAL_ID.test(id)) {
-            return errorResult(
-              "validation_error",
-              "That checkout link is not one this server made."
-            );
-          }
-          if (call.urlAnswer === "decline" || call.urlAnswer === "cancel") {
-            // The link went only into the request the client turned down,
-            // so it reached nobody: hand it to the agent to show.
-            return withErrorHandling(
-              async () =>
-                textContent(
-                  await checkoutLinkText(
-                    client,
-                    id,
-                    "The client did not open the checkout link for the person (it declined or closed the request), so show it to them yourself."
-                  )
-                ),
-              { remote }
-            )(undefined);
-          }
+        const id = call?.requestState;
+        const retry = CHECKOUT_TOOLS.has(name)
+          ? CHECKOUT_RETRY
+          : APPROVAL_TOOLS.has(name)
+            ? APPROVAL_RETRY
+            : null;
+        if (id !== undefined && retry) {
+          if (!APPROVAL_ID.test(id)) return errorResult("validation_error", retry.foreign);
+          const turnedDown = call?.urlAnswer === "decline" || call?.urlAnswer === "cancel";
           return withErrorHandling(
-            async () => textContent(await waitForCheckoutText(client, id, APPROVAL_RETRY_WAIT_MS)),
-            { remote }
-          )(undefined);
-        }
-        if (call?.requestState !== undefined && APPROVAL_TOOLS.has(name)) {
-          const id = call.requestState;
-          if (!APPROVAL_ID.test(id)) {
-            return errorResult(
-              "validation_error",
-              "That approval is not one this server asked for."
-            );
-          }
-          if (call.urlAnswer === "decline" || call.urlAnswer === "cancel") {
-            // The link and the code went only into the request the client
-            // turned down (some decline every URL request on their own), so
-            // they reached nobody: read the approval and hand them over.
-            return withErrorHandling(
-              async () =>
-                textContent(
-                  await approvalLinkText(
-                    client,
-                    id,
-                    "The client did not open the approval link for the person (it declined or closed the request), so show it to them yourself."
-                  )
-                ),
-              { remote }
-            )(undefined);
-          }
-          return withErrorHandling(
-            async () => textContent(await waitForApprovalText(client, id, APPROVAL_RETRY_WAIT_MS)),
+            async () =>
+              textContent(
+                // The link (and an approval's code) went only into the
+                // request the client turned down (some decline every URL
+                // request on their own), so it reached nobody: read it and
+                // hand it to the agent to show.
+                turnedDown
+                  ? await retry.linkText(
+                      client,
+                      id,
+                      `The client did not open the ${retry.link} for the person (it declined or closed the request), so show it to them yourself.`
+                    )
+                  : await retry.waitText(client, id, APPROVAL_RETRY_WAIT_MS)
+              ),
             { remote }
           )(undefined);
         }
@@ -2012,33 +1969,16 @@ const REMOTE_SHARE =
   "`whk share <port>` on the person's computer (or the local MCP server, npx -y @webhooks-cc/mcp, which has share_port)";
 
 /**
- * What an agent can do about the account's sharing limits, from a share
- * list: the next step when slots or data run out, so it never has to send
- * the person to the dashboard. `remote` for the hosted server, which has no
- * share_port.
+ * What an agent can do about the account's sharing limits: the API's own
+ * hints (a suspension, a pause, full slots) in tool words, so it never has to
+ * send the person to the dashboard. `remote` for the hosted server, which has
+ * no share_port.
  */
 export function shareHints(list: TunnelShareList, remote = false): string[] {
-  const start = remote ? REMOTE_SHARE : "share_port";
-  const hints: string[] = [];
-  const limits = list.limits;
-  const usage = list.usage;
-  // Only your own previews take your slots: a teammate's under a team name
-  // counts against theirs.
-  const previews = list.shares.filter((s) => s.kind !== "live" && !s.endedAt && s.mine !== false);
-  // The server's words, which offer a larger plan only where there is one.
-  if (usage?.message) hints.push(usage.message);
-  if (limits && previews.length >= limits.shares) {
-    hints.push(
-      `All ${limits.shares} of the plan's preview slots are in use: stop one with stop_share (its id is in shares) before ${start}.`
-    );
-  }
-  if (limits && limits.sessionMinutes) {
-    hints.push(
-      `Previews on this plan stop after ${limits.sessionMinutes} minutes; ${start} again gives a new link.`
-    );
-  }
-  if (limits && !limits.passwords) {
-    hints.push("Passwords and reserved names come with Pro and Business.");
+  const hints = (list.hints ?? []).map((hint) => toolWords(hint, remote));
+  // The API says which plans have reserved names, not which have passwords.
+  if (list.limits && !list.limits.passwords && !list.suspended) {
+    hints.push("Passwords on previews come with Pro and Business.");
   }
   return hints;
 }
@@ -2062,24 +2002,13 @@ export function toolWords(hint: string, remote = false): string {
   if (remote) return words;
   return words
     .replace(/whk share <port> --password/g, "share_port with a password")
+    .replace(/whk share <port> --name <name>/g, "share_port with that name")
     .replace(/whk share <port>/g, "share_port");
 }
 
-/**
- * A share list with hints for an agent, for list_shares and share_port: the
- * server's own (in tool words) and this server's, without repeats, so
- * nothing the server says (a suspension, a pause) is lost.
- */
+/** A share list with shareHints() in place of the API's hints, for list_shares. */
 export function withShareHints(list: TunnelShareList, remote = false): Record<string, unknown> {
-  const server = (list.hints ?? []).map((h) => toolWords(h, remote));
-  const ours = shareHints(list, remote);
-  if (list.suspended && !server.some((h) => /suspended/i.test(h))) {
-    ours.unshift(
-      `Sharing is suspended on this account: ${remote ? "new previews are" : "share_port is"} refused. The person can write to support@webhooks.cc.`
-    );
-  }
-  const hints = [...new Set([...server, ...ours])];
-  return hints.length > 0 ? { ...list, hints } : { ...list };
+  return { ...list, hints: shareHints(list, remote) };
 }
 
 /** One operation in the SDK's description: it has its own description. */
@@ -2812,25 +2741,7 @@ export function registerTools(
     "search_requests",
     "Search captured requests and emails across endpoints: a substring match on path, headers, body and decoded email fields. One call reads back through history for about 2 seconds and returns { requests, complete, searchedUntil, cursor }. When complete is false, older requests were not searched yet: call again with the cursor and the same filters to continue.",
     {
-      slug: z.string().optional().describe("Filter to a specific endpoint slug"),
-      method: z.string().optional().describe("Filter by HTTP method"),
-      kind: kindSchema,
-      q: z
-        .string()
-        .optional()
-        .describe(
-          "Substring to find in the path, headers, body and decoded email fields (up to 1,000 characters)"
-        ),
-      from: durationOrTimestampSchema
-        .optional()
-        .describe(
-          'Start time as a timestamp (Unix ms) or a duration back from now like "1h" or "7d". A duration is counted from each call, so when you continue with a cursor pass a timestamp to keep the same range.'
-        ),
-      to: durationOrTimestampSchema
-        .optional()
-        .describe(
-          'End time as a timestamp (Unix ms) or a duration back from now like "1h" or "7d". A duration is counted from each call, so when you continue with a cursor pass a timestamp to keep the same range.'
-        ),
+      ...requestFilterShape,
       limit: z.number().int().min(1).max(200).default(50).describe("Max results to return"),
       offset: z
         .number()
@@ -2882,25 +2793,7 @@ export function registerTools(
     "count_requests",
     "Count captured requests and emails that match the given filters (q is a substring match on path, headers, body and decoded email fields). Returns { count, exact, searchedUntil, cursor }. With q or method a call counts back through history for about 2 seconds: when exact is false, count covers history back to searchedUntil only, and calling again with the cursor counts the next stretch (add the counts up).",
     {
-      slug: z.string().optional().describe("Filter to a specific endpoint slug"),
-      method: z.string().optional().describe("Filter by HTTP method"),
-      kind: kindSchema,
-      q: z
-        .string()
-        .optional()
-        .describe(
-          "Substring to find in the path, headers, body and decoded email fields (up to 1,000 characters)"
-        ),
-      from: durationOrTimestampSchema
-        .optional()
-        .describe(
-          'Start time as a timestamp (Unix ms) or a duration back from now like "1h" or "7d". A duration is counted from each call, so when you continue with a cursor pass a timestamp to keep the same range.'
-        ),
-      to: durationOrTimestampSchema
-        .optional()
-        .describe(
-          'End time as a timestamp (Unix ms) or a duration back from now like "1h" or "7d". A duration is counted from each call, so when you continue with a cursor pass a timestamp to keep the same range.'
-        ),
+      ...requestFilterShape,
       cursor: z
         .string()
         .optional()
@@ -3221,29 +3114,9 @@ export function registerTools(
   server.tool(
     "send_to",
     "Send a webhook directly to any URL with optional provider signing.",
-    {
-      url: httpUrlSchema.describe("Target URL"),
-      method: methodSchema,
-      headers: z.record(z.string(), z.string()).optional().describe("HTTP headers to include"),
-      body: z.unknown().optional().describe("Request body"),
-      provider: z
-        .enum(TEMPLATE_PROVIDERS)
-        .optional()
-        .describe("Optional provider template for signing"),
-      template: z.string().optional().describe("Provider-specific template preset"),
-      event: z.string().optional().describe("Provider event or topic name"),
-      secret: z.string().optional().describe(SECRET_DESCRIPTION),
-    },
-    withErrorHandling(async ({ url, method, headers, body, provider, template, event, secret }) => {
-      const response = await client.sendTo(url, {
-        method,
-        headers,
-        body,
-        provider,
-        template,
-        event,
-        secret,
-      });
+    sendToShape,
+    withErrorHandling(async ({ url, ...options }) => {
+      const response = await client.sendTo(url, options);
       return jsonContent(await summarizeResponse(response));
     })
   );
@@ -3251,29 +3124,9 @@ export function registerTools(
   server.tool(
     "preview_webhook",
     "Preview a webhook request without sending it. Returns the exact URL, method, headers, and body.",
-    {
-      url: httpUrlSchema.describe("Target URL"),
-      method: methodSchema,
-      headers: z.record(z.string(), z.string()).optional().describe("HTTP headers to include"),
-      body: z.unknown().optional().describe("Request body"),
-      provider: z
-        .enum(TEMPLATE_PROVIDERS)
-        .optional()
-        .describe("Optional provider template for signing"),
-      template: z.string().optional().describe("Provider-specific template preset"),
-      event: z.string().optional().describe("Provider event or topic name"),
-      secret: z.string().optional().describe(SECRET_DESCRIPTION),
-    },
-    withErrorHandling(async ({ url, method, headers, body, provider, template, event, secret }) => {
-      const preview = await client.buildRequest(url, {
-        method,
-        headers,
-        body,
-        provider,
-        template,
-        event,
-        secret,
-      });
+    sendToShape,
+    withErrorHandling(async ({ url, ...options }) => {
+      const preview = await client.buildRequest(url, options);
       return jsonContent(preview);
     })
   );
@@ -4220,13 +4073,7 @@ export function registerTools(
         .describe('How long to wait for the person, for example "45s"'),
     },
     withErrorHandling(async ({ id, timeout }) =>
-      textContent(
-        await waitForApprovalText(
-          client,
-          id,
-          timeout === undefined ? 45_000 : parseDuration(timeout)
-        )
-      )
+      textContent(await waitForApprovalText(client, id, parseDuration(timeout)))
     )
   );
 
@@ -4287,13 +4134,7 @@ export function registerTools(
         .describe('How long to wait for the payment, for example "45s"'),
     },
     withErrorHandling(async ({ id, timeout }) =>
-      textContent(
-        await waitForCheckoutText(
-          client,
-          id,
-          timeout === undefined ? 45_000 : parseDuration(timeout)
-        )
-      )
+      textContent(await waitForCheckoutText(client, id, parseDuration(timeout)))
     )
   );
 

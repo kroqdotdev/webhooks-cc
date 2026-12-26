@@ -38,10 +38,6 @@ function vscodeServerConfig(apiKey: string | null) {
   return { type: "stdio", ...mcpServerConfig(apiKey) };
 }
 
-function resolveApiKey(flags: Record<string, string>): string | null {
-  return flags["api-key"] ?? process.env.WHK_API_KEY ?? null;
-}
-
 /**
  * Adds the server to a JSON config file and reports whether it wrote. A file
  * that is not plain JSON (some clients allow comments) is left alone: writing
@@ -274,7 +270,6 @@ Examples:
 }
 
 export function runSetup(args: string[]): void {
-  // Parse flags
   const flags: Record<string, string> = {};
   const positional: string[] = [];
   for (let i = 0; i < args.length; i++) {
@@ -297,7 +292,7 @@ export function runSetup(args: string[]): void {
     process.exit(tool ? 1 : 0);
   }
 
-  const apiKey = resolveApiKey(flags);
+  const apiKey = flags["api-key"] ?? process.env.WHK_API_KEY ?? null;
   if (apiKey) validateApiKeyFormat(apiKey);
 
   console.log(`Setting up webhooks-cc MCP server for ${tool}...\n`);

@@ -21,8 +21,6 @@ export default defineConfig([
     format: ["cjs"],
     outDir: "dist/bin",
     banner: { js: "#!/usr/bin/env node" },
-    // Bundle setup.ts into the bin so it's self-contained
-    noExternal: [/^\.\.\/src/],
     define,
   },
 ]);

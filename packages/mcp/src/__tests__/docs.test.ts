@@ -1,25 +1,18 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { McpServer } from "@modelcontextprotocol/server";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import type { WebhooksCC } from "@webhooks-cc/sdk";
 import { asToolServer } from "../local-tools";
 import { registerSandboxTools } from "../sandbox-tools";
 import { registerTools, type RegisterToolsOptions } from "../tools";
 import { ENABLE_TOOLS } from "../catalog";
+import { toolNames } from "./helpers";
 
 // The docs, the README and the pages that compare us state how many tools
 // the servers have, and /docs/mcp/tools documents each one. The tools are
 // the one source: these fail when a tool is added or removed without them.
 const repo = join(__dirname, "..", "..", "..", "..");
 const read = (path: string) => readFileSync(join(repo, path), "utf-8");
-
-function toolNames(register: (server: McpServer) => void): string[] {
-  const server = new McpServer({ name: "test", version: "0.0.0" });
-  const spy = vi.spyOn(server, "registerTool");
-  register(server);
-  return spy.mock.calls.map((call) => call[0] as string);
-}
 
 const tools = (options: RegisterToolsOptions = {}) =>
   toolNames((server) => registerTools(asToolServer(server), {} as WebhooksCC, options));
@@ -88,25 +81,19 @@ describe("the tool reference", () => {
   const sections = new Set(
     [...reference.matchAll(/^### +`?([a-z_]+)`?\s*$/gm)].map((match) => match[1])
   );
+  // enable_tools is the local server's own (local-tools.ts), outside registerTools.
+  const all = new Set([
+    ...tools(),
+    ...toolNames((server) => registerSandboxTools(server, {})),
+    ENABLE_TOOLS,
+  ]);
 
   it("has a section of its own for every tool, sandbox tools included", () => {
-    // enable_tools is the local server's own (local-tools.ts), outside registerTools.
-    const all = new Set([
-      ...tools(),
-      ...toolNames((server) => registerSandboxTools(server, {})),
-      ENABLE_TOOLS,
-    ]);
     const missing = [...all].filter((name) => !sections.has(name));
     expect(missing).toEqual([]);
   });
 
   it("documents no tool the servers do not have", () => {
-    // enable_tools is the local server's own (local-tools.ts), outside registerTools.
-    const all = new Set([
-      ...tools(),
-      ...toolNames((server) => registerSandboxTools(server, {})),
-      ENABLE_TOOLS,
-    ]);
     expect([...sections].filter((name) => !all.has(name))).toEqual([]);
   });
 });

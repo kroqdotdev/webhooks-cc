@@ -1,12 +1,12 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { McpServer } from "@modelcontextprotocol/server";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import type { WebhooksCC } from "@webhooks-cc/sdk";
 import { asToolServer } from "../local-tools";
 import { registerSandboxTools } from "../sandbox-tools";
 import { LOCAL_ONLY_TOOLS, registerTools } from "../tools";
 import { ENABLE_TOOLS } from "../catalog";
+import { toolNames } from "./helpers";
 
 // capabilities.json at the repository root names, for each capability, the
 // MCP tools that reach it ("sandbox/<tool>" for the tools a server without
@@ -18,13 +18,6 @@ const manifest = JSON.parse(readFileSync(join(repo, "capabilities.json"), "utf-8
   capabilities: { id: string; mcp: string[] | string; mcpHosted?: string }[];
   local: { mcp: Record<string, string> };
 };
-
-function toolNames(register: (server: McpServer) => void): string[] {
-  const server = new McpServer({ name: "test", version: "0.0.0" });
-  const spy = vi.spyOn(server, "registerTool");
-  register(server);
-  return spy.mock.calls.map((call) => call[0] as string);
-}
 
 const tools = new Set([
   ...toolNames((server) => registerTools(asToolServer(server), {} as WebhooksCC)),

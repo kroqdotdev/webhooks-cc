@@ -53,7 +53,6 @@ const HOST_NOTIFICATIONS = [
   "ui/notifications/tool-result",
   "ui/notifications/tool-cancelled",
   "ui/notifications/host-context-changed",
-  "ui/resource-teardown",
 ] as const;
 type HostNotification = (typeof HOST_NOTIFICATIONS)[number];
 
@@ -130,8 +129,6 @@ export class HostBridge {
               error: { code: -32601, message: `${message.method} is not supported` },
             }
       );
-      if (message.method === "ui/resource-teardown")
-        this.handlers.get("ui/resource-teardown")?.({});
       return;
     }
 

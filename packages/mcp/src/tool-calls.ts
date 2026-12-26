@@ -29,7 +29,7 @@ export function runAsTool<T>(name: string, run: () => T): T {
  * The header for a request about to go to the API, once per tool call: the
  * tool's name on its first request, nothing after that or outside a tool.
  */
-export function toolHeaderForNextCall(): string | null {
+function toolHeaderForNextCall(): string | null {
   const call = current.getStore();
   if (!call || call.named) return null;
   call.named = true;

@@ -200,7 +200,6 @@ export const TOOL_CATALOG: Record<string, CatalogEntry> = {
     disconnect_google: remove,
   }),
   ...group("names", {
-    // The log of what visitors asked a running preview for.
     list_names: read,
     reserve_name: write,
     release_name: remove,
@@ -243,7 +242,6 @@ export function toolTitle(name: string): string {
 const TITLE_WORDS: Record<string, string> = {
   api: "API",
   ai: "AI",
-  mcp: "MCP",
 };
 
 /**

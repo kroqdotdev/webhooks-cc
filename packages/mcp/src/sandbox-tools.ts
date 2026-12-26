@@ -325,24 +325,25 @@ export function registerSandboxTools(server: McpServer, options: SandboxToolOpti
     handles = register(id);
   };
   const showSandbox = () =>
-    swap(() =>
-      sandboxToolSet(sandboxTarget(target, groups.selection.readOnly), session, showAccount, groups)
-    );
+    swap(() => {
+      const tools: RegisteredToolHandle[] = [];
+      const server = sandboxTarget(target, groups.selection.readOnly, tools);
+      sandboxToolSet(server, session, showAccount, groups);
+      return tools;
+    });
   const savedAccount = (id: number) =>
-    options.credentialsFile === false
-      ? null
-      : WebhooksCC.fromSavedConnection({
-          baseUrl,
-          webhookUrl,
-          credentialsFile: options.credentialsFile,
-          userAgent: MCP_USER_AGENT,
-          // The human disconnected the agent: back to the sandbox, unless a
-          // newer connection is already on display.
-          onRevoked: () =>
-            queueMicrotask(() => {
-              if (shown === id) showSandbox();
-            }),
-        });
+    WebhooksCC.fromSavedConnection({
+      baseUrl,
+      webhookUrl,
+      credentialsFile: options.credentialsFile,
+      userAgent: MCP_USER_AGENT,
+      // The human disconnected the agent: back to the sandbox, unless a
+      // newer connection is already on display.
+      onRevoked: () =>
+        queueMicrotask(() => {
+          if (shown === id) showSandbox();
+        }),
+    });
   function showAccount(client: WebhooksCC): void {
     swap((id) => [groups.show(savedAccount(id) ?? client)]);
     options.onConnected?.(client);
@@ -384,8 +385,15 @@ const SANDBOX_ONLY_TOOLS: Record<string, Omit<ToolAnnotationsHint, "title">> = {
 /** The tools that connect an account, which a read-only server keeps too. */
 const CONNECT_TOOLS = new Set(["connect_account", "wait_for_connection"]);
 
-/** The sandbox tools' view of the server: annotations added, and read-only applied. */
-function sandboxTarget(target: ToolServer, readOnly: boolean): ToolServer {
+/**
+ * The sandbox tools' view of the server: annotations added, read-only applied,
+ * and every tool recorded in `handles` for removal.
+ */
+function sandboxTarget(
+  target: ToolServer,
+  readOnly: boolean,
+  handles: RegisteredToolHandle[]
+): ToolServer {
   return {
     tool(name, description, shape, handler) {
       const own = SANDBOX_ONLY_TOOLS[name];
@@ -393,7 +401,9 @@ function sandboxTarget(target: ToolServer, readOnly: boolean): ToolServer {
       if (readOnly && !annotations.readOnlyHint && !CONNECT_TOOLS.has(name)) {
         return { remove() {} };
       }
-      return target.tool(name, description, shape, handler, annotations, appToolMeta(name));
+      const handle = target.tool(name, description, shape, handler, annotations, appToolMeta(name));
+      handles.push(handle);
+      return handle;
     },
   };
 }
@@ -403,286 +413,259 @@ function sandboxToolSet(
   session: AgentSession,
   showAccount: (client: WebhooksCC) => void,
   groups: LocalToolGroups
-): RegisteredToolHandle[] {
-  const tools: RegisteredToolHandle[] = [];
+): void {
   const limits = `up to ${SANDBOX.maxEndpoints} endpoints at a time, ${SANDBOX.requestsPerEndpoint} captured requests each and ${SANDBOX.requests} in all, deleted ${SANDBOX.lifetimeHours} hours after the sandbox was created`;
   const file = savedTo(session.credentialsFile);
 
-  tools.push(
-    server.tool(
-      "create_endpoint",
-      `Create a temporary webhook capture endpoint in the agent sandbox (no account needed): ${limits}. The first call registers the sandbox, which takes a few seconds of proof of work. Mock responses, notifications and signature verification need an account: see connect_account.`,
-      createEndpointShape,
-      withErrorHandling(async (args) => {
-        const accountOnly = ACCOUNT_ONLY_OPTIONS.filter((key) => args[key] !== undefined);
-        if (accountOnly.length > 0) {
-          throw new Error(
-            `${accountOnly.join(", ")} need an account; sandbox endpoints only capture and answer 200. Call connect_account to connect one.`
-          );
+  server.tool(
+    "create_endpoint",
+    `Create a temporary webhook capture endpoint in the agent sandbox (no account needed): ${limits}. The first call registers the sandbox, which takes a few seconds of proof of work. Mock responses, notifications and signature verification need an account: see connect_account.`,
+    createEndpointShape,
+    withErrorHandling(async (args) => {
+      const accountOnly = ACCOUNT_ONLY_OPTIONS.filter((key) => args[key] !== undefined);
+      if (accountOnly.length > 0) {
+        throw new Error(
+          `${accountOnly.join(", ")} need an account; sandbox endpoints only capture and answer 200. Call connect_account to connect one.`
+        );
+      }
+      const sandbox = await session.sandboxClient();
+      const endpoint = await session.ask(sandbox, () => sandbox.endpoints.create());
+      const ignored = args.name !== undefined || args.expiresIn !== undefined;
+      return jsonContent(
+        ignored
+          ? {
+              ...endpoint,
+              note: "Sandbox endpoints have no name and expire with the sandbox.",
+            }
+          : endpoint
+      );
+    })
+  );
+
+  server.tool(
+    "list_endpoints",
+    "List this agent's sandbox endpoints. Empty until create_endpoint starts the sandbox.",
+    listEndpointsShape,
+    withErrorHandling(async ({ team }) => {
+      if (team !== undefined) {
+        throw new Error("Teams need an account. Call connect_account to connect one.");
+      }
+      const sandbox = await session.existingSandbox();
+      return jsonContent(sandbox ? await session.ask(sandbox, () => sandbox.endpoints.list()) : []);
+    })
+  );
+
+  server.tool(
+    "get_endpoint",
+    "Get one of this agent's sandbox endpoints by slug, with its sandbox limits and usage.",
+    getEndpointShape,
+    withErrorHandling(async ({ slug }) => {
+      return jsonContent(await session.inSandbox((sandbox) => sandbox.endpoints.get(slug)));
+    })
+  );
+
+  server.tool(
+    "delete_endpoint",
+    "Delete one of this agent's sandbox endpoints and its captured requests. Frees a slot; the sandbox's request budget is not refunded.",
+    deleteEndpointShape,
+    withErrorHandling(async ({ slug }) => {
+      await session.inSandbox((sandbox) => sandbox.endpoints.delete(slug));
+      return jsonContent({ deleted: slug });
+    })
+  );
+
+  server.tool(
+    "list_requests",
+    "List recent requests captured by a sandbox endpoint, newest first.",
+    listRequestsShape,
+    withErrorHandling(async ({ endpointSlug, limit, since, kind, bodies }) => {
+      const captured = await session.inSandbox((sandbox) =>
+        sandbox.requests.list(endpointSlug, { limit, since })
+      );
+      const requests = onlyKind(captured, kind).map(compactRequest);
+      return bodies ? jsonContent(requests) : listWithoutBodies(requests);
+    })
+  );
+
+  server.tool(
+    "get_request",
+    "Get full details for a request captured by a sandbox endpoint.",
+    getRequestShape,
+    withErrorHandling(async ({ requestId }) => {
+      const request = await session.inSandbox((sandbox) => sandbox.requests.get(requestId));
+      return requestContent(request, WHOLE_REQUEST_HINT);
+    })
+  );
+
+  server.tool(
+    "wait_for_request",
+    "Wait for a request to arrive at a sandbox endpoint.",
+    waitForRequestShape,
+    withErrorHandling(async ({ endpointSlug, timeout, pollInterval }) => {
+      const request = await session.inSandbox((sandbox) =>
+        sandbox.requests.waitFor(endpointSlug, { timeout, pollInterval })
+      );
+      return requestContent(request, WHOLE_REQUEST_HINT);
+    })
+  );
+
+  server.tool(
+    "generate_payload_schema",
+    "Generate TypeScript interfaces, Zod schemas, Pydantic models, or JSON Schema from the bodies of requests captured by a sandbox endpoint. Several requests of one event teach which fields are optional or nullable.",
+    payloadSchemaShape,
+    withErrorHandling(async ({ endpointSlug, requestIds, limit, ...args }) => {
+      const requests = await session.inSandbox((sandbox) =>
+        requestIds
+          ? Promise.all(requestIds.map((id) => sandbox.requests.get(id)))
+          : sandbox.requests.list(endpointSlug, { limit })
+      );
+      return payloadSchemaResult(requests, args);
+    })
+  );
+
+  server.tool(
+    "connect_account",
+    "Connect this agent to a human's webhooks.cc account, for the full tool set (mock responses, signatures, email, teams) and to keep the sandbox endpoints. Returns a link and a 6-digit code: show both to the human, who signs in or signs up with that email and enters the code. Then call wait_for_connection. Calling again gives a new code.",
+    {
+      email: z
+        .string()
+        .email({ message: "Invalid email address" })
+        .describe(
+          "The email the human signs in to webhooks.cc with (their GitHub or Google primary email if they sign in that way); only someone signed in as it can connect"
+        ),
+    },
+    withErrorHandling(async ({ email }) => {
+      const normalized = email.trim().toLowerCase();
+      const sandbox = await session.existingSandbox();
+      const asked = session.asked
+        .catch(() => null)
+        .then(() => session.startConnecting(normalized, sandbox));
+      session.asked = asked;
+      const { attempt, sandbox: moves } = await asked;
+
+      const { verificationUri, userCode, expiresAt } = attempt;
+      return jsonContent({
+        verificationUri,
+        userCode,
+        expiresAt: expiresAt.toISOString(),
+        tellTheHuman: `Open ${verificationUri}, sign in or sign up as ${normalized}, and enter the code ${userCode}.`,
+        next: `Show the human that line, then call wait_for_connection. The code works for about ${minutesLeft(expiresAt)} minutes; connect_account gives a new one.`,
+        ...(sandbox
+          ? {
+              endpoints: moves
+                ? "The sandbox endpoints move into that account with what they captured."
+                : "The sandbox endpoints cannot move to the account: they stay in the sandbox until it expires, and the account starts without them.",
+            }
+          : {}),
+      });
+    })
+  );
+
+  server.tool(
+    "wait_for_connection",
+    `Wait for the human to enter the code from connect_account. On success the full webhooks.cc tools for their account replace these sandbox tools. Returns after timeoutSeconds (default ${DEFAULT_WAIT_SECONDS}) if they have not finished yet; call it again to keep waiting.`,
+    {
+      timeoutSeconds: z
+        .number()
+        .int()
+        .min(1)
+        .max(MAX_WAIT_SECONDS)
+        .optional()
+        .describe(`How long to wait, in seconds (default ${DEFAULT_WAIT_SECONDS})`),
+    },
+    withErrorHandling(async ({ timeoutSeconds }) => {
+      const pending = session.connecting;
+      if (!pending) {
+        throw new Error("Nothing to wait for: call connect_account first.");
+      }
+
+      const timeout = (timeoutSeconds ?? DEFAULT_WAIT_SECONDS) * 1000;
+      const { expiresAt } = pending.attempt;
+      let client: WebhooksCC;
+      try {
+        client = await pending.wait({ timeout });
+      } catch (error) {
+        if (!(error instanceof AgentAuthError)) throw error;
+        if (error.code === "timeout") {
+          return jsonContent({
+            connected: false,
+            status: "waiting",
+            message: `Not connected yet. The code works until ${expiresAt.toISOString()}; call wait_for_connection again.`,
+          });
         }
-        const sandbox = await session.sandboxClient();
-        const endpoint = await session.ask(sandbox, () => sandbox.endpoints.create());
-        const ignored = args.name !== undefined || args.expiresIn !== undefined;
-        return jsonContent(
-          ignored
-            ? {
-                ...endpoint,
-                note: "Sandbox endpoints have no name and expire with the sandbox.",
-              }
-            : endpoint
-        );
-      })
-    )
-  );
-
-  tools.push(
-    server.tool(
-      "list_endpoints",
-      "List this agent's sandbox endpoints. Empty until create_endpoint starts the sandbox.",
-      listEndpointsShape,
-      withErrorHandling(async ({ team }) => {
-        if (team !== undefined) {
-          throw new Error("Teams need an account. Call connect_account to connect one.");
+        if (error.code === "expired_token") {
+          return jsonContent({
+            connected: false,
+            status: "expired",
+            message: "The code expired. Call connect_account for a new one.",
+          });
         }
-        const sandbox = await session.existingSandbox();
-        return jsonContent(
-          sandbox ? await session.ask(sandbox, () => sandbox.endpoints.list()) : []
-        );
-      })
-    )
-  );
-
-  tools.push(
-    server.tool(
-      "get_endpoint",
-      "Get one of this agent's sandbox endpoints by slug, with its sandbox limits and usage.",
-      getEndpointShape,
-      withErrorHandling(async ({ slug }) => {
-        return jsonContent(await session.inSandbox((sandbox) => sandbox.endpoints.get(slug)));
-      })
-    )
-  );
-
-  tools.push(
-    server.tool(
-      "delete_endpoint",
-      "Delete one of this agent's sandbox endpoints and its captured requests. Frees a slot; the sandbox's request budget is not refunded.",
-      deleteEndpointShape,
-      withErrorHandling(async ({ slug }) => {
-        await session.inSandbox((sandbox) => sandbox.endpoints.delete(slug));
-        return jsonContent({ deleted: slug });
-      })
-    )
-  );
-
-  tools.push(
-    server.tool(
-      "list_requests",
-      "List recent requests captured by a sandbox endpoint, newest first.",
-      listRequestsShape,
-      withErrorHandling(async ({ endpointSlug, limit, since, kind, bodies }) => {
-        const captured = await session.inSandbox((sandbox) =>
-          sandbox.requests.list(endpointSlug, { limit, since })
-        );
-        const requests = onlyKind(captured, kind).map(compactRequest);
-        return bodies ? jsonContent(requests) : listWithoutBodies(requests);
-      })
-    )
-  );
-
-  tools.push(
-    server.tool(
-      "get_request",
-      "Get full details for a request captured by a sandbox endpoint.",
-      getRequestShape,
-      withErrorHandling(async ({ requestId }) => {
-        const request = await session.inSandbox((sandbox) => sandbox.requests.get(requestId));
-        return requestContent(request, WHOLE_REQUEST_HINT);
-      })
-    )
-  );
-
-  tools.push(
-    server.tool(
-      "wait_for_request",
-      "Wait for a request to arrive at a sandbox endpoint.",
-      waitForRequestShape,
-      withErrorHandling(async ({ endpointSlug, timeout, pollInterval }) => {
-        const request = await session.inSandbox((sandbox) =>
-          sandbox.requests.waitFor(endpointSlug, { timeout, pollInterval })
-        );
-        return requestContent(request, WHOLE_REQUEST_HINT);
-      })
-    )
-  );
-
-  tools.push(
-    server.tool(
-      "generate_payload_schema",
-      "Generate TypeScript interfaces, Zod schemas, Pydantic models, or JSON Schema from the bodies of requests captured by a sandbox endpoint. Several requests of one event teach which fields are optional or nullable.",
-      payloadSchemaShape,
-      withErrorHandling(async ({ endpointSlug, requestIds, limit, ...args }) => {
-        const requests = await session.inSandbox((sandbox) =>
-          requestIds
-            ? Promise.all(requestIds.map((id) => sandbox.requests.get(id)))
-            : sandbox.requests.list(endpointSlug, { limit })
-        );
-        return payloadSchemaResult(requests, args);
-      })
-    )
-  );
-
-  tools.push(
-    server.tool(
-      "connect_account",
-      "Connect this agent to a human's webhooks.cc account, for the full tool set (mock responses, signatures, email, teams) and to keep the sandbox endpoints. Returns a link and a 6-digit code: show both to the human, who signs in or signs up with that email and enters the code. Then call wait_for_connection. Calling again gives a new code.",
-      {
-        email: z
-          .string()
-          .email({ message: "Invalid email address" })
-          .describe(
-            "The email the human signs in to webhooks.cc with (their GitHub or Google primary email if they sign in that way); only someone signed in as it can connect"
-          ),
-      },
-      withErrorHandling(async ({ email }) => {
-        const normalized = email.trim().toLowerCase();
-        const sandbox = await session.existingSandbox();
-        const asked = session.asked
-          .catch(() => null)
-          .then(() => session.startConnecting(normalized, sandbox));
-        session.asked = asked;
-        const { attempt, sandbox: moves } = await asked;
-
-        const { verificationUri, userCode, expiresAt } = attempt;
-        return jsonContent({
-          verificationUri,
-          userCode,
-          expiresAt: expiresAt.toISOString(),
-          tellTheHuman: `Open ${verificationUri}, sign in or sign up as ${normalized}, and enter the code ${userCode}.`,
-          next: `Show the human that line, then call wait_for_connection. The code works for about ${minutesLeft(expiresAt)} minutes; connect_account gives a new one.`,
-          ...(sandbox
-            ? {
-                endpoints: moves
-                  ? "The sandbox endpoints move into that account with what they captured."
-                  : "The sandbox endpoints cannot move to the account: they stay in the sandbox until it expires, and the account starts without them.",
-              }
-            : {}),
-        });
-      })
-    )
-  );
-
-  tools.push(
-    server.tool(
-      "wait_for_connection",
-      `Wait for the human to enter the code from connect_account. On success the full webhooks.cc tools for their account replace these sandbox tools. Returns after timeoutSeconds (default ${DEFAULT_WAIT_SECONDS}) if they have not finished yet; call it again to keep waiting.`,
-      {
-        timeoutSeconds: z
-          .number()
-          .int()
-          .min(1)
-          .max(MAX_WAIT_SECONDS)
-          .optional()
-          .describe(`How long to wait, in seconds (default ${DEFAULT_WAIT_SECONDS})`),
-      },
-      withErrorHandling(async ({ timeoutSeconds }) => {
-        const pending = session.connecting;
-        if (!pending) {
-          throw new Error("Nothing to wait for: call connect_account first.");
+        if (error.code === "access_denied") {
+          return jsonContent({
+            connected: false,
+            status: "declined",
+            message: "The human declined. Call connect_account again only if they ask you to.",
+          });
         }
+        // Revoked, or collected by a call whose answer was lost: connect_account starts over.
+        if (error.code === "invalid_grant") session.endConnecting(pending);
+        throw error;
+      }
 
-        const timeout = (timeoutSeconds ?? DEFAULT_WAIT_SECONDS) * 1000;
-        const { expiresAt } = pending.attempt;
-        let client: WebhooksCC;
-        try {
-          client = await pending.wait({ timeout });
-        } catch (error) {
-          if (!(error instanceof AgentAuthError)) throw error;
-          if (error.code === "timeout") {
-            return jsonContent({
-              connected: false,
-              status: "waiting",
-              message: `Not connected yet. The code works until ${expiresAt.toISOString()}; call wait_for_connection again.`,
-            });
-          }
-          if (error.code === "expired_token") {
-            return jsonContent({
-              connected: false,
-              status: "expired",
-              message: "The code expired. Call connect_account for a new one.",
-            });
-          }
-          if (error.code === "access_denied") {
-            return jsonContent({
-              connected: false,
-              status: "declined",
-              message: "The human declined. Call connect_account again only if they ask you to.",
-            });
-          }
-          // Revoked, or collected by a call whose answer was lost: connect_account starts over.
-          if (error.code === "invalid_grant") session.endConnecting(pending);
-          throw error;
-        }
+      const sandbox = await session.existingSandbox();
+      const staysBehind = sandbox && sandbox !== pending.sandbox;
+      session.reset();
+      showAccount(client);
 
-        const sandbox = await session.existingSandbox();
-        const staysBehind = sandbox && sandbox !== pending.sandbox;
-        session.reset();
-        showAccount(client);
-
-        return jsonContent({
-          connected: true,
-          email: pending.email,
-          message: `Connected to the webhooks.cc account of ${pending.email}. The account's tools have replaced the sandbox tools (the tool list changed; if your client does not pick that up, ask the user to restart it).${
-            groups.loadedGroups().length < TOOL_GROUP_NAMES.length
-              ? " More tools load in groups: see enable_tools."
-              : ""
-          }${pending.sandbox ? " The endpoints of the sandbox you connected now belong to that account, with what they captured." : ""}${staysBehind ? " The endpoints in the current sandbox did not move: create them again in this account." : ""} ${
-            file
-              ? `The connection is saved in ${file}, so later sessions, the whk CLI and the SDKs start connected; it lasts 90 days, and the human can remove it under Account, Connected agents.`
-              : "This connection lasts while this MCP server runs; for a lasting setup, the human can create an API key under Account and set WHK_API_KEY."
-          }`,
-        });
-      })
-    )
+      return jsonContent({
+        connected: true,
+        email: pending.email,
+        message: `Connected to the webhooks.cc account of ${pending.email}. The account's tools have replaced the sandbox tools (the tool list changed; if your client does not pick that up, ask the user to restart it).${
+          groups.loadedGroups().length < TOOL_GROUP_NAMES.length
+            ? " More tools load in groups: see enable_tools."
+            : ""
+        }${pending.sandbox ? " The endpoints of the sandbox you connected now belong to that account, with what they captured." : ""}${staysBehind ? " The endpoints in the current sandbox did not move: create them again in this account." : ""} ${
+          file
+            ? `The connection is saved in ${file}, so later sessions, the whk CLI and the SDKs start connected; it lasts 90 days, and the human can remove it under Account, Connected agents.`
+            : "This connection lasts while this MCP server runs; for a lasting setup, the human can create an API key under Account and set WHK_API_KEY."
+        }`,
+      });
+    })
   );
 
-  tools.push(
-    server.tool(
-      "about_sandbox",
-      "Explain what this agent can do without a webhooks.cc account, the sandbox limits, and how to connect an account. No network call.",
-      {},
-      withErrorHandling(async () => {
-        return jsonContent({
-          mode: "sandbox (no WHK_API_KEY, no saved connection)",
-          sandbox: {
-            maxEndpoints: SANDBOX.maxEndpoints,
-            requestsPerEndpoint: SANDBOX.requestsPerEndpoint,
-            requestsInAll: SANDBOX.requests,
-            lifetimeHours: SANDBOX.lifetimeHours,
-            startsWith: "create_endpoint (registers the sandbox; a few seconds of proof of work)",
-            captures:
-              "Endpoints answer every request with 200; only this agent can read what they capture.",
-            notAvailable:
-              "Mock responses, response rules, notifications, signature verification, email capture, forwarding, teams and sending webhooks.",
-          },
-          connectAnAccount: [
-            "Call connect_account with the email the human signs in to webhooks.cc with, and show them the link and code it returns.",
-            "Call wait_for_connection until it reports connected; the full tools for their account then replace the sandbox tools.",
-            "Sandbox endpoints registered by this server process move into the account with their captured requests; a sandbox resumed from an earlier session stays in the sandbox (connect_account says which).",
-          ],
-          savedIn: file
-            ? `${file} (shared with the whk CLI and the SDKs): the sandbox and the connection survive restarts.`
-            : "nowhere: this session only.",
-          withAnApiKey:
-            "Set WHK_API_KEY to a whcc_ key (Account > API keys, or create_api_key once connected) and restart for the full tools from the start.",
-          docs: DOCS_URL,
-          protocol: `${session.baseUrl}/auth.md`,
-        });
-      })
-    )
+  server.tool(
+    "about_sandbox",
+    "Explain what this agent can do without a webhooks.cc account, the sandbox limits, and how to connect an account. No network call.",
+    {},
+    withErrorHandling(async () => {
+      return jsonContent({
+        mode: "sandbox (no WHK_API_KEY, no saved connection)",
+        sandbox: {
+          maxEndpoints: SANDBOX.maxEndpoints,
+          requestsPerEndpoint: SANDBOX.requestsPerEndpoint,
+          requestsInAll: SANDBOX.requests,
+          lifetimeHours: SANDBOX.lifetimeHours,
+          startsWith: "create_endpoint (registers the sandbox; a few seconds of proof of work)",
+          captures:
+            "Endpoints answer every request with 200; only this agent can read what they capture.",
+          notAvailable:
+            "Mock responses, response rules, notifications, signature verification, email capture, forwarding, teams and sending webhooks.",
+        },
+        connectAnAccount: [
+          "Call connect_account with the email the human signs in to webhooks.cc with, and show them the link and code it returns.",
+          "Call wait_for_connection until it reports connected; the full tools for their account then replace the sandbox tools.",
+          "Sandbox endpoints registered by this server process move into the account with their captured requests; a sandbox resumed from an earlier session stays in the sandbox (connect_account says which).",
+        ],
+        savedIn: file
+          ? `${file} (shared with the whk CLI and the SDKs): the sandbox and the connection survive restarts.`
+          : "nowhere: this session only.",
+        withAnApiKey:
+          "Set WHK_API_KEY to a whcc_ key (Account > API keys, or create_api_key once connected) and restart for the full tools from the start.",
+        docs: DOCS_URL,
+        protocol: `${session.baseUrl}/auth.md`,
+      });
+    })
   );
-
-  return tools;
 }
 
 /**

@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createHmac } from "node:crypto";
 import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
@@ -53,95 +53,20 @@ function makeRequest(overrides: Partial<Request> = {}): Request {
   };
 }
 
+/** A client with only what `overrides` holds, the provider catalog and no teams. */
 function createMockClient(overrides: Partial<WebhooksCC> = {}): WebhooksCC {
   return {
-    endpoints: {
-      create: vi.fn(),
-      list: vi.fn(),
-      get: vi.fn(),
-      update: vi.fn(),
-      delete: vi.fn(),
-      favorite: vi.fn(),
-      unfavorite: vi.fn(),
-      send: vi.fn(),
-      sendTemplate: vi.fn(),
-      ...(overrides.endpoints ?? {}),
-    },
-    requests: {
-      list: vi.fn(),
-      listPaginated: vi.fn(),
-      get: vi.fn(),
-      waitFor: vi.fn(),
-      waitForAll: vi.fn(),
-      subscribe: vi.fn(),
-      replay: vi.fn(),
-      search: vi.fn(),
-      searchPage: vi.fn(),
-      count: vi.fn(),
-      countPage: vi.fn(),
-      clear: vi.fn(),
-      export: vi.fn(),
-      ...(overrides.requests ?? {}),
-    },
     templates: {
       listProviders: vi.fn(() => [...TEMPLATE_PROVIDERS]),
       get: vi.fn((provider: string) => ({ provider, templates: [], secretRequired: true })),
-      ...(overrides.templates ?? {}),
     },
-    usage: vi.fn(),
-    teams: {
-      list: vi.fn(async () => []),
-      members: vi.fn(),
-      share: vi.fn(),
-      unshare: vi.fn(),
-      invite: vi.fn(),
-      invites: { list: vi.fn(), accept: vi.fn(), decline: vi.fn() },
-      ...(overrides.teams ?? {}),
-    },
-    shares: {
-      list: vi.fn(),
-      stop: vi.fn(),
-      requests: vi.fn(),
-      start: vi.fn(),
-      ...(overrides.shares ?? {}),
-    },
-    names: {
-      list: vi.fn(),
-      reserve: vi.fn(),
-      release: vi.fn(),
-      setPassword: vi.fn(),
-      clearPassword: vi.fn(),
-      ...(overrides.names ?? {}),
-    },
-    emails: {
-      address: vi.fn((slug: string, tag?: string) =>
-        tag ? `${slug}+${tag}@mailhooks.cc` : `${slug}@mailhooks.cc`
-      ),
-      list: vi.fn(),
-      get: vi.fn(),
-      latest: vi.fn(),
-      waitFor: vi.fn(),
-      waitForAll: vi.fn(),
-      sendTest: vi.fn(),
-      toJson: vi.fn(),
-      ...(overrides.emails ?? {}),
-    },
-    forwarding: {
-      configure: vi.fn(),
-      secret: vi.fn(),
-      rotateSecret: vi.fn(),
-      test: vi.fn(),
-      deliveries: vi.fn(),
-      emailDeliveries: vi.fn(),
-      redeliver: vi.fn(),
-      ...(overrides.forwarding ?? {}),
-    },
-    flow: vi.fn(),
-    sendTo: vi.fn(),
-    buildRequest: vi.fn(),
-    describe: vi.fn(),
+    teams: { list: vi.fn(async () => []) },
     ...(overrides as object),
   } as unknown as WebhooksCC;
+}
+
+function requestsClient(requests: Record<string, unknown>) {
+  return createMockClient({ requests: requests as unknown as WebhooksCC["requests"] });
 }
 
 function getRegisteredTools(
@@ -393,8 +318,8 @@ describe("registerTools", () => {
     it("checks the config's ids and columns, and offers no file drops", () => {
       const { tools } = sheetsTools();
       const schema = z.object(tools.add_destination.schema as z.ZodRawShape);
-      const parse = (config: unknown, format = "sheets") =>
-        schema.safeParse({ slug: "acme", format, config }).success;
+      const parse = (config: unknown) =>
+        schema.safeParse({ slug: "acme", format: "sheets", config }).success;
       expect(parse({ connectionId, spreadsheetId, columns })).toBe(true);
       expect(parse({ connectionId: "conn_1", spreadsheetId, columns })).toBe(false);
       expect(parse({ connectionId, spreadsheetId: "short", columns })).toBe(false);
@@ -404,14 +329,11 @@ describe("registerTools", () => {
       );
       expect(parse({ connectionId, spreadsheetId, rows: "attachments", columns })).toBe(false);
       expect(
-        parse(
-          {
-            connectionId,
-            spreadsheetId,
-            columns: Array.from({ length: 51 }, (_, i) => ({ header: `c${i}`, value: "x" })),
-          },
-          "sheets"
-        )
+        parse({
+          connectionId,
+          spreadsheetId,
+          columns: Array.from({ length: 51 }, (_, i) => ({ header: `c${i}`, value: "x" })),
+        })
       ).toBe(false);
       expect(
         schema.safeParse({ slug: "acme", url: "https://api.example.com/in", format: "file_drop" })
@@ -747,96 +669,50 @@ describe("registerTools", () => {
     expect(listed).toHaveLength(34);
   });
 
-  // verify_signature exercises the real SDK verification path through the MCP
-  // tool — one case per tier-1 signature scheme family.
-  describe("verify_signature for tier-1 providers", () => {
-    const hmacCases = [
-      {
-        provider: "meta",
-        header: "x-hub-signature-256",
-        sign: (body: string, secret: string) =>
-          `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`,
-      },
-    ] as const;
-
-    for (const { provider, header, sign } of hmacCases) {
-      it(`verifies a valid ${provider} signature and rejects a wrong secret`, async () => {
-        const body = '{"hello":"world"}';
-        const secret = "tier1_secret";
-        const request = makeRequest({ body, headers: { [header]: sign(body, secret) } });
-        const tools = getRegisteredTools(
-          createMockClient({
-            requests: { get: vi.fn(async () => request) } as unknown as WebhooksCC["requests"],
-          })
-        );
-
-        const ok = parseJsonResult(
-          await tools.verify_signature.handler({ requestId: request.id, provider, secret })
-        );
-        expect(ok.valid).toBe(true);
-
-        const bad = parseJsonResult(
-          await tools.verify_signature.handler({
-            requestId: request.id,
-            provider,
-            secret: "wrong_secret",
-          })
-        );
-        expect(bad.valid).toBe(false);
-      });
+  // The schemes are the SDK's to test (packages/sdk/conformance/verify.json);
+  // these check that the tool hands it the request and its arguments.
+  describe("verify_signature with a credential", () => {
+    async function verifyThroughTool(
+      headers: Record<string, string>,
+      args: { provider: string; secret: string; url?: string; method?: string }
+    ): Promise<boolean> {
+      const get = vi.fn(async () => makeRequest({ body, headers }));
+      const tools = getRegisteredTools(
+        createMockClient({ requests: { get } as unknown as WebhooksCC["requests"] })
+      );
+      const result = await tools.verify_signature.handler({ requestId: "req_123", ...args });
+      return parseJsonResult(result).valid;
     }
-  });
+    const body = '{"hello":"world"}';
+    const secret = "test_secret";
+    const hmac = (content: string) => createHmac("sha256", secret).update(content);
 
-  // verify_signature for tier-2 — one provider per new scheme family, exercising
-  // the real SDK verification path through the MCP tool (including url/method
-  // plumbing for the request-context providers).
-  describe("verify_signature for tier-2 providers", () => {
-    // method + uri + body + timestamp scheme (HubSpot v3): base64 HMAC-SHA256.
-    it("verifies a HubSpot v3 signature using url+method options", async () => {
+    it("tells a valid signature from a wrong secret", async () => {
+      const headers = { "x-hub-signature-256": `sha256=${hmac(body).digest("hex")}` };
+      expect(await verifyThroughTool(headers, { provider: "meta", secret })).toBe(true);
+      expect(await verifyThroughTool(headers, { provider: "meta", secret: "wrong" })).toBe(false);
+    });
+
+    it("passes a shared token and an old capture's timestamp through", async () => {
+      const token = { "x-telegram-bot-api-secret-token": secret };
+      expect(await verifyThroughTool(token, { provider: "telegram", secret })).toBe(true);
+      expect(await verifyThroughTool(token, { provider: "telegram", secret: "nope" })).toBe(false);
+      const signature = hmac(`1700000000000.${body}`).digest("hex");
+      const old = { "workos-signature": `t=1700000000000, v1=${signature}` };
+      expect(await verifyThroughTool(old, { provider: "workos", secret })).toBe(true);
+    });
+
+    it("passes the url and method a HubSpot v3 signature covers", async () => {
       const url = "https://go.webhooks.cc/w/demo";
-      const method = "POST";
-      const body = '[{"subscriptionType":"contact.creation"}]';
-      const secret = "hs_app_client_secret";
       // HubSpot timestamps are milliseconds; keep it fresh so the 5-min window passes.
       const timestamp = String(Date.now());
-      const sig = createHmac("sha256", secret)
-        .update(`${method}${url}${body}${timestamp}`)
-        .digest("base64");
-      const request = makeRequest({
-        body,
-        headers: {
-          "x-hubspot-signature-v3": sig,
-          "x-hubspot-request-timestamp": timestamp,
-        },
-      });
-      const tools = getRegisteredTools(
-        createMockClient({
-          requests: { get: vi.fn(async () => request) } as unknown as WebhooksCC["requests"],
-        })
-      );
-
-      const ok = parseJsonResult(
-        await tools.verify_signature.handler({
-          requestId: request.id,
-          provider: "hubspot",
-          secret,
-          url,
-          method,
-        })
-      );
-      expect(ok.valid).toBe(true);
-
-      // Wrong method → false (HubSpot binds the signature to the HTTP method).
-      const wrongMethod = parseJsonResult(
-        await tools.verify_signature.handler({
-          requestId: request.id,
-          provider: "hubspot",
-          secret,
-          url,
-          method: "GET",
-        })
-      );
-      expect(wrongMethod.valid).toBe(false);
+      const headers = {
+        "x-hubspot-signature-v3": hmac(`PUT${url}${body}${timestamp}`).digest("base64"),
+        "x-hubspot-request-timestamp": timestamp,
+      };
+      const args = { provider: "hubspot", secret, url };
+      expect(await verifyThroughTool(headers, { ...args, method: "PUT" })).toBe(true);
+      expect(await verifyThroughTool(headers, { ...args, method: "GET" })).toBe(false);
     });
   });
 
@@ -941,19 +817,25 @@ describe("registerTools", () => {
     expect(result).toMatchObject({ signingProvider: "discord", hasSigningSecret: true });
   });
 
-  it("deletes the endpoint again and answers the error when signing fails to save", async () => {
-    const create = vi
-      .fn()
-      .mockResolvedValue({ slug: "acme-2", url: "https://go.webhooks.cc/w/acme-2" });
-    const refused = new WebhooksCCError(400, "Invalid signing secret");
-    refused.apiMessage = "Invalid signing secret";
-    const update = vi.fn().mockRejectedValue(refused);
-    const remove = vi.fn().mockResolvedValue(undefined);
+  /** Tools whose create_endpoint makes `slug`, whose signing then fails to save. */
+  function signingTools(slug: string, updateError: Error, removeError?: Error) {
+    const create = vi.fn(async () => ({ slug, url: `https://go.webhooks.cc/w/${slug}` }));
+    const update = vi.fn().mockRejectedValue(updateError);
+    const remove = vi.fn(async () => {
+      if (removeError) throw removeError;
+    });
     const tools = getRegisteredTools(
       createMockClient({
         endpoints: { create, update, delete: remove } as unknown as WebhooksCC["endpoints"],
       })
     );
+    return { tools, update, remove };
+  }
+
+  it("deletes the endpoint again and answers the error when signing fails to save", async () => {
+    const refused = new WebhooksCCError(400, "Invalid signing secret");
+    refused.apiMessage = "Invalid signing secret";
+    const { tools, remove } = signingTools("acme-2", refused);
     const result = await tools.create_endpoint.handler({
       signingProvider: "stripe",
       signingSecret: "abc",
@@ -971,16 +853,7 @@ describe("registerTools", () => {
   });
 
   it("says the endpoint was deleted on a plain error too, keeping its code", async () => {
-    const create = vi
-      .fn()
-      .mockResolvedValue({ slug: "acme-4", url: "https://go.webhooks.cc/w/acme-4" });
-    const update = vi.fn().mockRejectedValue(new Error("socket hang up"));
-    const remove = vi.fn().mockResolvedValue(undefined);
-    const tools = getRegisteredTools(
-      createMockClient({
-        endpoints: { create, update, delete: remove } as unknown as WebhooksCC["endpoints"],
-      })
-    );
+    const { tools, update } = signingTools("acme-4", new Error("socket hang up"));
     const error = parseJsonResult(
       await tools.create_endpoint.handler({ signingProvider: "stripe", signingSecret: "abc" })
     );
@@ -1009,17 +882,8 @@ describe("registerTools", () => {
   });
 
   it("keeps a plain error as the cause of the one it answers", async () => {
-    const create = vi
-      .fn()
-      .mockResolvedValue({ slug: "acme-5", url: "https://go.webhooks.cc/w/acme-5" });
     const original = new Error("socket hang up");
-    const update = vi.fn().mockRejectedValue(original);
-    const remove = vi.fn().mockResolvedValue(undefined);
-    const tools = getRegisteredTools(
-      createMockClient({
-        endpoints: { create, update, delete: remove } as unknown as WebhooksCC["endpoints"],
-      })
-    );
+    const { tools } = signingTools("acme-5", original);
     await tools.create_endpoint.handler({ signingProvider: "stripe", signingSecret: "abc" });
     // The thrown error is a new one; the original keeps its own message.
     expect(original.message).toBe("socket hang up");
@@ -1032,15 +896,10 @@ describe("registerTools", () => {
   });
 
   it("names the endpoint left without signing when it cannot be deleted either", async () => {
-    const create = vi
-      .fn()
-      .mockResolvedValue({ slug: "acme-3", url: "https://go.webhooks.cc/w/acme-3" });
-    const update = vi.fn().mockRejectedValue(new WebhooksCCError(400, "Invalid signing secret"));
-    const remove = vi.fn().mockRejectedValue(new WebhooksCCError(503, "Service unavailable"));
-    const tools = getRegisteredTools(
-      createMockClient({
-        endpoints: { create, update, delete: remove } as unknown as WebhooksCC["endpoints"],
-      })
+    const { tools } = signingTools(
+      "acme-3",
+      new WebhooksCCError(400, "Invalid signing secret"),
+      new WebhooksCCError(503, "Service unavailable")
     );
     const result = await tools.create_endpoint.handler({
       signingProvider: "stripe",
@@ -1057,15 +916,10 @@ describe("registerTools", () => {
   });
 
   it("counts an endpoint already gone as deleted, and blames the options only for their own 4xx", async () => {
-    const create = vi
-      .fn()
-      .mockResolvedValue({ slug: "acme-7", url: "https://go.webhooks.cc/w/acme-7" });
-    const update = vi.fn().mockRejectedValue(new WebhooksCCError(400, "Invalid signing secret"));
-    const remove = vi.fn().mockRejectedValue(new NotFoundError("Endpoint not found"));
-    const tools = getRegisteredTools(
-      createMockClient({
-        endpoints: { create, update, delete: remove } as unknown as WebhooksCC["endpoints"],
-      })
+    const { tools } = signingTools(
+      "acme-7",
+      new WebhooksCCError(400, "Invalid signing secret"),
+      new NotFoundError("Endpoint not found")
     );
     const gone = parseJsonResult(
       await tools.create_endpoint.handler({ signingProvider: "stripe", signingSecret: "abc" })
@@ -1082,15 +936,10 @@ describe("registerTools", () => {
   });
 
   it("keeps a rate limit's retryAfter when the endpoint cannot be deleted either", async () => {
-    const create = vi
-      .fn()
-      .mockResolvedValue({ slug: "acme-6", url: "https://go.webhooks.cc/w/acme-6" });
-    const update = vi.fn().mockRejectedValue(new RateLimitError(9));
-    const remove = vi.fn().mockRejectedValue(new WebhooksCCError(503, "Service unavailable"));
-    const tools = getRegisteredTools(
-      createMockClient({
-        endpoints: { create, update, delete: remove } as unknown as WebhooksCC["endpoints"],
-      })
+    const { tools } = signingTools(
+      "acme-6",
+      new RateLimitError(9),
+      new WebhooksCCError(503, "Service unavailable")
     );
     const error = parseJsonResult(
       await tools.create_endpoint.handler({ signingProvider: "stripe", signingSecret: "abc" })
@@ -1498,61 +1347,37 @@ describe("registerTools", () => {
     expect(third.name).toBe("acme-demo");
   });
 
-  it("adds the next steps when the plan's slots or data run out", async () => {
+  it("gives the API's next steps in tool words, and which plans have passwords", async () => {
     const full = {
-      shares: [
-        { id: "s1", kind: "share", endedAt: null },
-        { id: "s2", kind: "live", endedAt: null },
+      shares: [{ id: "s1", kind: "share", endedAt: null }],
+      limits: { plan: "free", shares: 1, passwords: false },
+      hints: [
+        "Your previews are paused. They open again on 1 December.",
+        "Free allows 1 preview at a time. Stop one with whk shares stop <id or name> to start another.",
       ],
-      usage: {
-        month: "2026-11",
-        bytes: 2,
-        limitBytes: 1,
-        over: true,
-        resetsAt: "2026-12-01",
-        message: "Your previews are paused. They open again on 1 December.",
-      },
-      limits: {
-        plan: "free",
-        shares: 1,
-        reservedNames: 0,
-        sessionMinutes: 120,
-        dataGb: 1,
-        passwords: false,
-        notice: true,
-      },
     };
-    const list = vi.fn(async () => full);
+    const list = vi
+      .fn()
+      .mockResolvedValueOnce(full)
+      .mockResolvedValueOnce({ ...full, suspended: true, hints: ["Sharing is suspended."] })
+      .mockResolvedValueOnce({ ...full, limits: { ...full.limits, passwords: true }, hints: [] });
     const tools = getRegisteredTools(
       createMockClient({ shares: { list } as unknown as WebhooksCC["shares"] })
     );
-    const listed = parseJsonResult(await tools.list_shares.handler({}));
-    const hints = (listed.hints as string[]).join(" ");
-    // The server's own words: it knows whether a larger plan exists.
-    expect(hints).toContain(full.usage.message);
-    expect(hints).not.toContain("larger plan");
-    expect(hints).toContain("stop_share");
-    expect(hints).toContain("120 minutes");
-    expect(hints).toContain("Pro and Business");
-
-    const quiet = vi.fn(async () => ({
-      ...full,
-      shares: [],
-      usage: { ...full.usage, over: false, message: null },
-      limits: { ...full.limits, sessionMinutes: null, passwords: true },
-    }));
-    const calm = getRegisteredTools(
-      createMockClient({ shares: { list: quiet } as unknown as WebhooksCC["shares"] })
-    );
-    expect(parseJsonResult(await calm.list_shares.handler({})).hints).toBeUndefined();
+    const hints = async () => parseJsonResult(await tools.list_shares.handler({})).hints;
+    expect(await hints()).toEqual([
+      "Your previews are paused. They open again on 1 December.",
+      "Free allows 1 preview at a time. Stop one with stop_share to start another.",
+      "Passwords on previews come with Pro and Business.",
+    ]);
+    expect(await hints()).toEqual(["Sharing is suspended."]);
+    expect(await hints()).toEqual([]);
   });
 
   it("never points the hosted server's agents at share_port, which it lacks", async () => {
     const list = vi.fn(async () => ({
-      shares: [{ id: "s1", kind: "share", endedAt: null }],
-      usage: { over: false },
-      limits: { plan: "free", shares: 1, sessionMinutes: 120, passwords: false },
-      suspended: true,
+      shares: [],
+      limits: { plan: "free", passwords: false },
       hints: [
         "Start another with whk share <port> --password, or stop one with whk shares stop <id>.",
       ],
@@ -1568,13 +1393,9 @@ describe("registerTools", () => {
     expect(tools.reserve_name.description).toContain("whk share <port>");
     const listed = parseJsonResult(await tools.list_shares.handler({}));
     const hints = (listed.hints as string[]).join(" ");
-    expect(hints).toContain("whk share <port>` on the person's computer");
     expect(hints).toContain("whk share <port> --password");
     expect(hints).toContain("stop_share");
-    expect(hints).toContain("new previews are refused");
-    expect(hints).not.toMatch(
-      /(?:before|use|with) share_port|share_port (?:again|is refused|with a password)/
-    );
+    expect(hints).not.toContain("share_port");
 
     // The local server keeps naming its own tool.
     const local = getRegisteredTools(
@@ -1584,7 +1405,6 @@ describe("registerTools", () => {
       parseJsonResult(await local.list_shares.handler({})).hints as string[]
     ).join(" ");
     expect(localHints).toContain("share_port with a password");
-    expect(localHints).toContain("before share_port");
     expect(local.list_names.description).toContain("share_port and its name");
   });
 
@@ -1599,7 +1419,7 @@ describe("registerTools", () => {
       stop: vi.fn(),
       closed: new Promise<{ reason: string }>(() => undefined),
     };
-    const limits = { plan: "free", shares: 1, sessionMinutes: 120, passwords: false };
+    const limits = { plan: "free", shares: 1, passwords: true };
     const start = vi
       .fn()
       .mockResolvedValueOnce(live)
@@ -1608,13 +1428,14 @@ describe("registerTools", () => {
       shares: [{ id: "s1", kind: "share", endedAt: null }],
       usage: { over: false },
       limits,
+      hints: ["Stop one with whk shares stop <id or name> to start another."],
     }));
     const tools = getRegisteredTools(
       createMockClient({ shares: { start, list } as unknown as WebhooksCC["shares"] })
     );
     const shared = parseJsonResult(await tools.share_port.handler({ port: 5000 }));
     expect(shared.limits).toEqual(limits);
-    expect((shared.hints as string[]).join(" ")).toContain("stop_share");
+    expect(shared.hints).toEqual(["Stop one with stop_share to start another."]);
 
     const refused = await tools.share_port.handler({ port: 5001 });
     expect(refused.isError).toBe(true);
@@ -1679,30 +1500,6 @@ describe("registerTools", () => {
     const again = parseJsonResult(await tools.stop_share.handler({ id: "s1" }));
     expect(again).toMatchObject({ id: "s1", stopped: false });
     expect(again.note).toContain("already ended");
-  });
-
-  it("counts only your own previews towards slots and keeps the server's hints", async () => {
-    const list = vi.fn(async () => ({
-      shares: [{ id: "t1", kind: "share", endedAt: null, mine: false }],
-      usage: { over: false },
-      limits: { plan: "pro", shares: 1, sessionMinutes: null, passwords: true },
-      suspended: true,
-      hints: [
-        "Sharing is suspended on this account. Write to support@webhooks.cc if this is a mistake.",
-        "Stop one with whk shares stop <id or name> to start another.",
-      ],
-    }));
-    const tools = getRegisteredTools(
-      createMockClient({ shares: { list } as unknown as WebhooksCC["shares"] })
-    );
-    const listed = parseJsonResult(await tools.list_shares.handler({}));
-    const hints = listed.hints as string[];
-    // A teammate's preview does not fill your slot.
-    expect(hints.join(" ")).not.toContain("preview slots are in use");
-    // The server's suspension hint stays, in tool words.
-    expect(hints.join(" ")).toContain("suspended");
-    expect(hints.join(" ")).toContain("stop_share");
-    expect(hints.join(" ")).not.toContain("whk shares stop");
   });
 
   it("lists teams with ISO period ends", async () => {
@@ -1975,29 +1772,13 @@ describe("registerTools", () => {
   });
 
   it("runs the composite flow tool and summarizes replay output", async () => {
-    const sendTemplate = vi.fn();
-    const verify = vi.fn();
-    const replayTo = vi.fn();
-    const cleanup = vi.fn();
-    const run = vi.fn(async () => ({
+    const builder = flowBuilder({
       endpoint: { slug: "flow-ep", url: "https://go.webhooks.cc/w/flow-ep" },
       request: { id: "req_flow" },
       verification: { valid: true },
       replayResponse: new Response('"'.repeat(30_000), { status: 200, statusText: "OK" }),
       cleanedUp: true,
-    }));
-
-    const builder = {
-      createEndpoint: vi.fn().mockReturnThis(),
-      waitForCapture: vi.fn().mockReturnThis(),
-      setMock: vi.fn().mockReturnThis(),
-      send: vi.fn().mockReturnThis(),
-      sendTemplate: sendTemplate.mockReturnThis(),
-      verifySignature: verify.mockReturnThis(),
-      replayTo: replayTo.mockReturnThis(),
-      cleanup: cleanup.mockReturnThis(),
-      run,
-    };
+    });
 
     const tools = getRegisteredTools(
       createMockClient({
@@ -2015,10 +1796,10 @@ describe("registerTools", () => {
       })
     );
 
-    expect(sendTemplate).toHaveBeenCalled();
-    expect(verify).toHaveBeenCalled();
-    expect(replayTo).toHaveBeenCalledWith("http://localhost:3001/webhooks");
-    expect(cleanup).toHaveBeenCalled();
+    expect(builder.sendTemplate).toHaveBeenCalled();
+    expect(builder.verifySignature).toHaveBeenCalled();
+    expect(builder.replayTo).toHaveBeenCalledWith("http://localhost:3001/webhooks");
+    expect(builder.cleanup).toHaveBeenCalled();
     expect(result.replayResponse.status).toBe(200);
     // An answer full of quotes grows when escaped: cut, and still valid JSON.
     expect(result.replayResponse.bodyTruncated).toBe(true);
@@ -2026,22 +1807,11 @@ describe("registerTools", () => {
   });
 
   it("test_webhook_flow allows secretless provider templates (plaid) without a secret", async () => {
-    const sendTemplate = vi.fn();
-    const builder = {
-      createEndpoint: vi.fn().mockReturnThis(),
-      waitForCapture: vi.fn().mockReturnThis(),
-      setMock: vi.fn().mockReturnThis(),
-      send: vi.fn().mockReturnThis(),
-      sendTemplate: sendTemplate.mockReturnThis(),
-      verifySignature: vi.fn().mockReturnThis(),
-      replayTo: vi.fn().mockReturnThis(),
-      cleanup: vi.fn().mockReturnThis(),
-      run: vi.fn(async () => ({
-        endpoint: { slug: "flow-ep", url: "https://go.webhooks.cc/w/flow-ep" },
-        request: { id: "req_flow" },
-        cleanedUp: true,
-      })),
-    };
+    const builder = flowBuilder({
+      endpoint: { slug: "flow-ep", url: "https://go.webhooks.cc/w/flow-ep" },
+      request: { id: "req_flow" },
+      cleanedUp: true,
+    });
     const tools = getRegisteredTools(
       createMockClient({
         flow: vi.fn(() => builder) as unknown as WebhooksCC["flow"],
@@ -2052,10 +1822,27 @@ describe("registerTools", () => {
       await tools.test_webhook_flow.handler({ provider: "plaid", cleanup: true })
     );
 
-    expect(sendTemplate).toHaveBeenCalledWith(expect.objectContaining({ provider: "plaid" }));
+    expect(builder.sendTemplate).toHaveBeenCalledWith(
+      expect.objectContaining({ provider: "plaid" })
+    );
     expect(result.cleanedUp).toBe(true);
   });
 });
+
+/** A flow builder mock whose run() answers `result`. */
+function flowBuilder(result: unknown) {
+  return {
+    createEndpoint: vi.fn().mockReturnThis(),
+    waitForCapture: vi.fn().mockReturnThis(),
+    setMock: vi.fn().mockReturnThis(),
+    send: vi.fn().mockReturnThis(),
+    sendTemplate: vi.fn().mockReturnThis(),
+    verifySignature: vi.fn().mockReturnThis(),
+    replayTo: vi.fn().mockReturnThis(),
+    cleanup: vi.fn().mockReturnThis(),
+    run: vi.fn(async () => result),
+  };
+}
 
 function makeEmail(id: string, overrides: Partial<EmailCapture> = {}): EmailRequest {
   const email: EmailCapture = {
@@ -2723,7 +2510,7 @@ describe("email and forwarding tools", () => {
 
     waitForAll.mockRejectedValue(new NotFoundError("missing"));
     const failed = await tools.wait_for_requests.handler({ endpointSlug: "acme", count: 1 });
-    expect((failed as { isError?: boolean }).isError).toBe(true);
+    expect(failed.isError).toBe(true);
   });
 
   // Through the real SDK, against an API that is down or refuses: held, polled,
@@ -2753,17 +2540,26 @@ describe("email and forwarding tools", () => {
       });
       return getRegisteredTools(client, toolOptions);
     };
-    type Result = { isError?: boolean; content: { text: string }[] };
-    const wait = { endpointSlug: "acme", timeout: 60, pollInterval: 10 };
+    // On a fake clock: a real wait short enough for a test is over before a
+    // busy machine has made the first check.
+    beforeEach(() => void vi.useFakeTimers());
+    afterEach(() => void vi.useRealTimers());
+    const waitWith = async (tool: RegisteredTool, args: object = {}) => {
+      const answer = tool.handler({
+        endpointSlug: "acme",
+        timeout: 5_000,
+        pollInterval: 1_000,
+        ...args,
+      });
+      await vi.advanceTimersByTimeAsync(6_000);
+      return answer;
+    };
 
     it.each([
       [503, "server_error", null],
       [429, "rate_limited", 7],
     ])("wait_for_requests tells a %i from nothing arriving", async (status, code, retryAfter) => {
-      const failed = (await outage(status).wait_for_requests.handler({
-        ...wait,
-        count: 2,
-      })) as Result;
+      const failed = await waitWith(outage(status).wait_for_requests, { count: 2 });
       expect(failed.isError).toBe(true);
       expect(JSON.parse(failed.content[0].text)).toMatchObject({
         error: true,
@@ -2773,10 +2569,7 @@ describe("email and forwarding tools", () => {
       });
 
       const seen = { ...makeEmail("r1"), receivedAt: Date.now() + 1_000 };
-      const some = (await outage(status, [seen]).wait_for_requests.handler({
-        ...wait,
-        count: 2,
-      })) as Result;
+      const some = await waitWith(outage(status, [seen]).wait_for_requests, { count: 2 });
       expect(some.isError).toBeUndefined();
       expect(JSON.parse(some.content[0].text)).toMatchObject({
         requests: [{ id: "r1" }],
@@ -2789,7 +2582,7 @@ describe("email and forwarding tools", () => {
     it.each([503, 429])("the other wait tools name a %i in their error", async (status) => {
       const tools = outage(status);
       for (const name of ["wait_for_request", "wait_for_email"]) {
-        const failed = (await tools[name].handler(wait)) as Result;
+        const failed = await waitWith(tools[name]);
         expect(failed.isError, name).toBe(true);
         expect(JSON.parse(failed.content[0].text), name).toMatchObject({
           code: "timeout",
@@ -2807,8 +2600,7 @@ describe("email and forwarding tools", () => {
       emailClient({ requests: { waitForAll } as unknown as WebhooksCC["requests"] })
     );
     const result = await tools.wait_for_requests.handler({ endpointSlug: "acme", count: 1 });
-    const { content } = result as { content: { text: string }[] };
-    expect(JSON.parse(content[0].text).message).toMatch(new RegExp(`for url \\(${address}\\)$`));
+    expect(parseJsonResult(result).message).toMatch(new RegExp(`for url \\(${address}\\)$`));
   });
 
   it("wait_for_requests gives an empty list when its checks worked", async () => {
@@ -2817,7 +2609,7 @@ describe("email and forwarding tools", () => {
       emailClient({ requests: { waitForAll } as unknown as WebhooksCC["requests"] })
     );
     const result = await tools.wait_for_requests.handler({ endpointSlug: "acme", count: 1 });
-    expect((result as { isError?: boolean }).isError).toBeUndefined();
+    expect(result.isError).toBeUndefined();
     expect(expectValidOutput(result)).toEqual({
       requests: [],
       complete: false,
@@ -2968,6 +2760,37 @@ describe("email and forwarding tools", () => {
       expect(cut.bodyTruncated).toBe(true);
       expect(cut.body.length).toBeGreaterThan(16_000);
       expect(body.startsWith(cut.body)).toBe(true);
+    }
+  });
+
+  it.each(["send_to", "preview_webhook"])("%s passes on every option", async (name) => {
+    const sendTo = vi.fn(async () => new Response("ok"));
+    const buildRequest = vi.fn(async () => ({ url: "http://localhost" }));
+    const tools = getRegisteredTools(
+      createMockClient({ sendTo, buildRequest: buildRequest as never })
+    );
+    const options = {
+      method: "PUT",
+      headers: { "x-a": "1" },
+      body: { a: 1 },
+      provider: "stripe",
+      template: "payment_intent.succeeded",
+      event: "charge.failed",
+      secret: "s",
+    };
+    await tools[name].handler({ url: "https://example.com/in", ...options });
+    const call = name === "send_to" ? sendTo : buildRequest;
+    expect(call).toHaveBeenCalledExactlyOnceWith("https://example.com/in", options);
+
+    const url = z.object(tools[name].schema as z.ZodRawShape).shape.url as z.ZodType;
+    for (const [address, taken] of [
+      ["http://localhost:3000/in", true],
+      ["https://example.com/in", true],
+      ["http:/example.com", true],
+      ["ftp://example.com/in", false],
+      ["example.com", false],
+    ] as const) {
+      expect(url.safeParse(address).success, address).toBe(taken);
     }
   });
 
@@ -3245,6 +3068,9 @@ describe("toolWords", () => {
     expect(toolWords("Stop one with whk shares stop <id or name>.")).toBe(
       "Stop one with stop_share."
     );
+    expect(toolWords("Run whk names reserve <name>, then whk share <port> --name <name>.")).toBe(
+      "Run reserve_name, then share_port with that name."
+    );
   });
 
   it("keeps whk share as a command on the hosted server, which has no share_port", () => {
@@ -3439,10 +3265,6 @@ describe("billing changes", () => {
 });
 
 describe("search_requests and count_requests", () => {
-  function searchClient(requests: Record<string, unknown>) {
-    return createMockClient({ requests: requests as unknown as WebhooksCC["requests"] });
-  }
-
   it("returns one page with how far it read, and says how to continue", async () => {
     const searchPage = vi.fn(async () => ({
       requests: [makeRequest({ id: "r1" })],
@@ -3450,7 +3272,7 @@ describe("search_requests and count_requests", () => {
       searchedUntil: 1_700_000_000_000,
       cursor: "c1",
     }));
-    const tools = getRegisteredTools(searchClient({ searchPage }));
+    const tools = getRegisteredTools(requestsClient({ searchPage }));
 
     const result = parseJsonResult(
       await tools.search_requests.handler({
@@ -3482,7 +3304,7 @@ describe("search_requests and count_requests", () => {
       searchedUntil: null,
       cursor: null,
     }));
-    const tools = getRegisteredTools(searchClient({ searchPage }));
+    const tools = getRegisteredTools(requestsClient({ searchPage }));
 
     const result = parseJsonResult(
       await tools.search_requests.handler({ q: "needle", cursor: "c1" })
@@ -3501,7 +3323,7 @@ describe("search_requests and count_requests", () => {
       searchedUntil: 1_700_000_000_000,
       cursor: "c1",
     }));
-    const tools = getRegisteredTools(searchClient({ searchPage }));
+    const tools = getRegisteredTools(requestsClient({ searchPage }));
     const result = parseJsonResult(
       await tools.search_requests.handler({ q: "needle", order: "asc" })
     );
@@ -3517,7 +3339,7 @@ describe("search_requests and count_requests", () => {
       searchedUntil: null,
       cursor: null,
     }));
-    const tools = getRegisteredTools(searchClient({ searchPage }));
+    const tools = getRegisteredTools(requestsClient({ searchPage }));
 
     const output = await tools.search_requests.handler({ q: "x" });
     expect(output.content[0].text.length).toBeLessThanOrEqual(32_768);
@@ -3543,7 +3365,7 @@ describe("search_requests and count_requests", () => {
       searchedUntil: null,
       cursor: null,
     }));
-    const tools = getRegisteredTools(searchClient({ searchPage }));
+    const tools = getRegisteredTools(requestsClient({ searchPage }));
 
     const output = await tools.search_requests.handler({ q: "x" });
     expect(output.content[0].text.length).toBeLessThanOrEqual(32_768);
@@ -3569,7 +3391,7 @@ describe("search_requests and count_requests", () => {
       searchedUntil: 1_700_000_000_000,
       cursor: "c1",
     }));
-    const tools = getRegisteredTools(searchClient({ searchPage }));
+    const tools = getRegisteredTools(requestsClient({ searchPage }));
 
     const output = await tools.search_requests.handler({ q: "x" });
     expect(output.content[0].text.length).toBeLessThanOrEqual(32_768);
@@ -3605,7 +3427,7 @@ describe("search_requests and count_requests", () => {
       searchedUntil: null,
       cursor: null,
     }));
-    const tools = getRegisteredTools(searchClient({ searchPage }));
+    const tools = getRegisteredTools(requestsClient({ searchPage }));
 
     const output = await tools.search_requests.handler({ q: "x", limit: 200 });
     expect(output.content[0].text.length).toBeLessThanOrEqual(32_768);
@@ -3625,7 +3447,7 @@ describe("search_requests and count_requests", () => {
       searchedUntil: 1_700_000_000_000,
       cursor: "c1",
     }));
-    const tools = getRegisteredTools(searchClient({ countPage }));
+    const tools = getRegisteredTools(requestsClient({ countPage }));
 
     const result = parseJsonResult(
       await tools.count_requests.handler({ slug: "acme", q: "needle", cursor: "c0" })
@@ -3650,7 +3472,7 @@ describe("search_requests and count_requests", () => {
       searchedUntil: null,
       cursor: null,
     }));
-    const tools = getRegisteredTools(searchClient({ countPage }));
+    const tools = getRegisteredTools(requestsClient({ countPage }));
     const result = parseJsonResult(await tools.count_requests.handler({ slug: "acme" }));
     expect(result).toEqual({ count: 7, exact: true, searchedUntil: null, cursor: null });
   });
@@ -3661,7 +3483,7 @@ describe("search_requests and count_requests", () => {
     });
     const busy = Object.assign(new RateLimitError(2), { code: "search_busy" });
     const searchPage = vi.fn().mockRejectedValueOnce(refused).mockRejectedValueOnce(busy);
-    const tools = getRegisteredTools(searchClient({ searchPage }));
+    const tools = getRegisteredTools(requestsClient({ searchPage }));
 
     const first = await tools.search_requests.handler({ q: "needle", cursor: "made-up" });
     expect(first.isError).toBe(true);
@@ -3683,10 +3505,6 @@ describe("a request larger than the tool output", () => {
   const big = () => makeRequest({ id: "big", body: "x".repeat(40_000) });
   const NOTE =
     "This request was cut to fit the output: its body (bodyTruncated, with bodySize), or everything but a summary (shortened: true). The full request is available from the API (GET /api/requests/{id}), the SDKs (requests.get(id)) or the CLI (whk requests get <id>).";
-
-  function requestsClient(requests: Record<string, unknown>) {
-    return createMockClient({ requests: requests as unknown as WebhooksCC["requests"] });
-  }
 
   it("get_request returns valid JSON with the body cut and a note", async () => {
     const tools = getRegisteredTools(requestsClient({ get: vi.fn(async () => big()) }));
@@ -3853,7 +3671,7 @@ describe("the agent spend budget", () => {
           } as unknown as WebhooksCC["billing"],
         })
       );
-      return (await tool.set_seats.handler({ teamId: "t1", seats: 5 })).content[0].text as string;
+      return (await tool.set_seats.handler({ teamId: "t1", seats: 5 })).content[0].text;
     };
     expect(await words({ annual: true, riseCounted: true })).toContain(
       "the charge now plus the rise of the next renewal."

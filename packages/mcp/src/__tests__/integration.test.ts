@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { WebhooksCC } from "@webhooks-cc/sdk";
 import { registerTools, type ToolServer } from "../tools";
 
@@ -27,19 +27,6 @@ function getRegisteredHandlers(client: WebhooksCC): Record<string, ToolHandler> 
   };
   registerTools(server, client);
   return handlers;
-}
-
-async function waitForRetainedSearch(fn: () => Promise<boolean>): Promise<void> {
-  const startedAt = Date.now();
-
-  while (Date.now() - startedAt < 10_000) {
-    if (await fn()) {
-      return;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 250));
-  }
-
-  throw new Error("Timed out waiting for retained search results");
 }
 
 describe.skipIf(!API_KEY)("MCP integration tests", () => {
@@ -182,42 +169,20 @@ describe.skipIf(!API_KEY)("MCP integration tests", () => {
     expect(compared.matches).toBe(false);
     expect(compared.differences.body.type).toBe("json");
 
-    let searchResults = parseJsonResult(
-      await handlers.search_requests({
-        slug: endpoint.slug,
-        q: firstBody.marker,
-        from: "10m",
-        limit: 10,
-      })
-    );
-    let countResult = parseJsonResult(
-      await handlers.count_requests({
-        slug: endpoint.slug,
-        q: firstBody.marker,
-        from: "10m",
-      })
-    );
-
-    if (searchResults.requests.length === 0 || countResult.count === 0) {
-      await waitForRetainedSearch(async () => {
-        searchResults = parseJsonResult(
-          await handlers.search_requests({
-            slug: endpoint.slug,
-            q: firstBody.marker,
-            from: "10m",
-            limit: 10,
-          })
+    const filter = { slug: endpoint.slug, q: firstBody.marker, from: "10m" };
+    const { searchResults, countResult } = await vi.waitUntil(
+      async () => {
+        const searchResults = parseJsonResult(
+          await handlers.search_requests({ ...filter, limit: 10 })
         );
-        countResult = parseJsonResult(
-          await handlers.count_requests({
-            slug: endpoint.slug,
-            q: firstBody.marker,
-            from: "10m",
-          })
+        const countResult = parseJsonResult(await handlers.count_requests(filter));
+        return (
+          searchResults.requests.length > 0 &&
+          countResult.count > 0 && { searchResults, countResult }
         );
-        return searchResults.requests.length > 0 && countResult.count > 0;
-      });
-    }
+      },
+      { timeout: 10_000, interval: 250 }
+    );
 
     expect(
       searchResults.requests.some((result: { body?: string }) =>
@@ -229,20 +194,11 @@ describe.skipIf(!API_KEY)("MCP integration tests", () => {
     const cleared = parseJsonResult(await handlers.clear_requests({ slug: endpoint.slug }));
     expect(cleared.cleared).toBe(true);
 
-    let requestsAfterClear = parseJsonResult(
-      await handlers.list_requests({ endpointSlug: endpoint.slug, limit: 10 })
+    await vi.waitUntil(
+      async () =>
+        parseJsonResult(await handlers.list_requests({ endpointSlug: endpoint.slug, limit: 10 }))
+          .length === 0,
+      { timeout: 5_000, interval: 200 }
     );
-
-    if (requestsAfterClear.length > 0) {
-      const startedAt = Date.now();
-      while (Date.now() - startedAt < 5_000 && requestsAfterClear.length > 0) {
-        await new Promise((resolve) => setTimeout(resolve, 200));
-        requestsAfterClear = parseJsonResult(
-          await handlers.list_requests({ endpointSlug: endpoint.slug, limit: 10 })
-        );
-      }
-    }
-
-    expect(requestsAfterClear).toHaveLength(0);
   }, 30_000);
 });

@@ -4,7 +4,7 @@ import { registerTools, type ToolCall, type ToolResult, type ToolServer } from "
 import { sdkToolResult } from "../sdk-call";
 
 const ID = "2a2a29cc-d875-41aa-b59f-04dbe77c56f8";
-const pending = {
+const view = {
   id: ID,
   status: "pending",
   action: "domains.remove",
@@ -12,8 +12,8 @@ const pending = {
   url: "https://webhooks.cc/approve?code=ABCD-EFGH",
   code: "ABCD-EFGH",
   expiresAt: "2026-11-14T12:15:00.000Z",
-  wait: vi.fn(),
 };
+const pending = { ...view, wait: vi.fn() };
 
 type Handler = (args: unknown, call?: ToolCall) => Promise<ToolResult>;
 
@@ -76,8 +76,6 @@ describe("approvals opened by the client (URL elicitation)", () => {
     "hands the agent the link, code and summary when the client answers %s",
     async (urlAnswer) => {
       const wait = vi.fn();
-      const { wait: _unused, ...view } = pending;
-      void _unused;
       const get = vi.fn(async () => ({ approval: view }));
       const handlers = tools({ approvals: { wait, get } as unknown as WebhooksCC["approvals"] });
       const closed = await handlers.create_api_key(
@@ -96,8 +94,6 @@ describe("approvals opened by the client (URL elicitation)", () => {
   );
 
   it("answers a declined request with what the approval already granted or why it ended", async () => {
-    const { wait: _unused, ...view } = pending;
-    void _unused;
     const get = vi
       .fn()
       .mockResolvedValueOnce({
@@ -125,8 +121,6 @@ describe("approvals opened by the client (URL elicitation)", () => {
 
   it("shows the link and code when a wait times out, since the client may have shown them only to the person", async () => {
     const { TimeoutError } = await import("@webhooks-cc/sdk");
-    const { wait: _unused, ...view } = pending;
-    void _unused;
     const wait = vi.fn().mockRejectedValue(new TimeoutError(45_000));
     const get = vi.fn(async () => ({ approval: view }));
     const handlers = tools({ approvals: { wait, get } as unknown as WebhooksCC["approvals"] });
@@ -292,21 +286,23 @@ describe("checkout links opened by the client (URL elicitation)", () => {
         matches: null,
       });
     const handlers = tools({ billing: { waitForCheckout } as unknown as WebhooksCC["billing"] });
-    const superseded = (await handlers.wait_for_checkout({ id: CHECKOUT })).content[0].text;
+    const superseded = (await handlers.wait_for_checkout({ id: CHECKOUT, timeout: "45s" }))
+      .content[0].text;
     // Refunds are reviewed: the agent is told never to promise one.
     expect(superseded).toContain("a refund of what it charged is under review");
     expect(superseded).not.toMatch(/goes back|back to their card/);
-    expect((await handlers.wait_for_checkout({ id: CHECKOUT })).content[0].text).toContain(
-      "expired"
-    );
-    expect((await handlers.wait_for_checkout({ id: CHECKOUT })).content[0].text).toContain(
-      "Not paid yet"
-    );
-    expect((await handlers.wait_for_checkout({ id: CHECKOUT })).content[0].text).toContain(
-      "What was bought differs from what the link asked for (5 seats)"
-    );
+    expect(
+      (await handlers.wait_for_checkout({ id: CHECKOUT, timeout: "45s" })).content[0].text
+    ).toContain("expired");
+    expect(
+      (await handlers.wait_for_checkout({ id: CHECKOUT, timeout: "45s" })).content[0].text
+    ).toContain("Not paid yet");
+    expect(
+      (await handlers.wait_for_checkout({ id: CHECKOUT, timeout: "45s" })).content[0].text
+    ).toContain("What was bought differs from what the link asked for (5 seats)");
     // Not known yet is no mismatch.
-    const unknown = (await handlers.wait_for_checkout({ id: CHECKOUT })).content[0].text;
+    const unknown = (await handlers.wait_for_checkout({ id: CHECKOUT, timeout: "45s" })).content[0]
+      .text;
     expect(unknown).toContain("Paid:");
     expect(unknown).not.toContain("differs");
   });
@@ -317,7 +313,9 @@ describe("checkout links opened by the client (URL elicitation)", () => {
       .fn()
       .mockRejectedValueOnce(new CheckoutExpiredError(CHECKOUT, undefined, "unsettled"));
     const handlers = tools({ billing: { waitForCheckout } as unknown as WebhooksCC["billing"] });
-    const text = (await handlers.wait_for_checkout({ id: CHECKOUT })).content[0].text;
+    const text = (await handlers.wait_for_checkout({ id: CHECKOUT, timeout: "30s" })).content[0]
+      .text;
+    expect(waitForCheckout).toHaveBeenCalledWith(CHECKOUT, { timeout: 30_000 });
     expect(text).toContain("if the person paid, it is still applied");
     expect(text).toContain("has been alerted");
     expect(text).toContain("Do not tell them nothing was charged");
