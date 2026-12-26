@@ -1,6 +1,6 @@
 {
   "name": "@webhooks-cc/mcp",
-  "version": "2.8.0",
+  "version": "2.8.1",
   "mcpName": "io.github.kroqdotdev/webhooks-cc",
   "description": "MCP server for webhooks.cc: capture, inspect, send and assert on webhooks and inbound email from your coding agent (Claude Code, Codex, Cursor)",
   "main": "dist/index.js",
