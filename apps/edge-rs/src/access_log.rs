@@ -16,7 +16,7 @@
 //! unrecorded.
 
 use std::fs::{self, File, OpenOptions};
-use std::io::{BufWriter, Write};
+use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -179,12 +179,13 @@ fn write_days(dir: &Path, lines: Receiver<(Reach, String)>, dropped: &AtomicU64)
     // Today's lines about requests that reached no share, apart.
     let mut elsewhere = 0u64;
     let mut elsewhere_warned = false;
+    let mut failing = false;
     loop {
         let next = lines.recv_timeout(Duration::from_secs(1));
         let today = date(SystemTime::now());
         if today != day {
             if let Some((mut w, _)) = file.take() {
-                let _ = w.flush();
+                flush(&mut w, &mut failing);
             }
             prune(dir, &today);
             file = open_day(dir, &today);
@@ -208,8 +209,9 @@ fn write_days(dir: &Path, lines: Receiver<(Reach, String)>, dropped: &AtomicU64)
                     }
                     continue;
                 }
-                if writeln!(w, "{line}").is_ok() {
-                    elsewhere += line.len() as u64 + 1;
+                match writeln!(w, "{line}") {
+                    Ok(()) => elsewhere += line.len() as u64 + 1,
+                    Err(e) => not_written(&e, &mut failing),
                 }
             }
             Ok((Reach::Share, line)) => {
@@ -225,13 +227,14 @@ fn write_days(dir: &Path, lines: Receiver<(Reach, String)>, dropped: &AtomicU64)
                     }
                     continue;
                 }
-                if writeln!(w, "{line}").is_ok() {
-                    *size += line.len() as u64 + 1;
+                match writeln!(w, "{line}") {
+                    Ok(()) => *size += line.len() as u64 + 1,
+                    Err(e) => not_written(&e, &mut failing),
                 }
             }
             Err(RecvTimeoutError::Timeout) => {
                 if let Some((w, _)) = file.as_mut() {
-                    let _ = w.flush();
+                    flush(w, &mut failing);
                 }
                 let lost = dropped.swap(0, Ordering::Relaxed);
                 if lost > 0 {
@@ -240,11 +243,27 @@ fn write_days(dir: &Path, lines: Receiver<(Reach, String)>, dropped: &AtomicU64)
             }
             Err(RecvTimeoutError::Disconnected) => {
                 if let Some((mut w, _)) = file.take() {
-                    let _ = w.flush();
+                    flush(&mut w, &mut failing);
                 }
                 return;
             }
         }
+    }
+}
+
+fn flush(w: &mut BufWriter<File>, failing: &mut bool) {
+    match w.flush() {
+        Ok(()) => *failing = false,
+        Err(e) => not_written(&e, failing),
+    }
+}
+
+/// A full or failing disk loses lines: said once, until a flush goes
+/// through again.
+fn not_written(e: &io::Error, failing: &mut bool) {
+    if !*failing {
+        tracing::error!(error = %e, "access log lines lost: the disk does not take them");
+        *failing = true;
     }
 }
 

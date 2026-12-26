@@ -245,7 +245,7 @@ fn fit(json: &mut Value) {
 /// Removes NUL from every string, and the text `\u0000` too: jsonb refuses
 /// the one, and the receiver drops a document whose JSON contains the other
 /// (it cannot tell them apart). Names come from the sender's DNS and headers.
-fn without_nul(json: &mut Value) {
+pub(crate) fn without_nul(json: &mut Value) {
     match json {
         Value::String(text) => {
             if text.contains('\0') || text.contains("\\u0000") {

@@ -274,7 +274,8 @@ impl CellAttrs {
 }
 
 /// Reads the text of a cell up to its end tag. Paragraphs are joined with
-/// newlines; comments (`office:annotation`) are not part of the value.
+/// newlines; comments (`office:annotation`) and the whitespace of indented
+/// markup between paragraphs are not part of the value.
 fn read_cell_text<R: std::io::BufRead>(
     reader: &mut Reader<R>,
     buf: &mut Vec<u8>,
@@ -282,6 +283,8 @@ fn read_cell_text<R: std::io::BufRead>(
     let mut text = String::new();
     let mut depth = 1usize;
     let mut paragraphs = 0usize;
+    // The depth the paragraph being read started at.
+    let mut paragraph: Option<usize> = None;
     let mut skip_buf = Vec::new();
     loop {
         buf.clear();
@@ -307,6 +310,9 @@ fn read_cell_text<R: std::io::BufRead>(
                             push_capped(&mut text, "\n");
                         }
                         paragraphs += 1;
+                        if !empty {
+                            paragraph.get_or_insert(depth);
+                        }
                     }
                     "text:s" => {
                         let n = repeat_attr_named(e, "text:c");
@@ -321,6 +327,7 @@ fn read_cell_text<R: std::io::BufRead>(
                     depth += 1;
                 }
             }
+            Event::Text(_) | Event::CData(_) | Event::GeneralRef(_) if paragraph.is_none() => {}
             Event::Text(t) => push_capped(&mut text, &t.xml10_content()),
             Event::CData(t) => push_capped(&mut text, &t.xml10_content()),
             Event::GeneralRef(r) => {
@@ -335,6 +342,7 @@ fn read_cell_text<R: std::io::BufRead>(
                 if depth == 0 {
                     return Ok(text);
                 }
+                paragraph = paragraph.filter(|&d| d < depth);
             }
             _ => {}
         }
@@ -389,7 +397,11 @@ mod tests {
           </table:table-row>
           <table:table-row>
             <table:table-cell office:value-type="string"><text:p>a<text:s text:c="3"/>b<text:tab/>c</text:p><text:p>second <text:span>line</text:span> &amp; more</text:p><office:annotation><text:p>a comment</text:p></office:annotation></table:table-cell>
-            <table:table-cell office:value-type="string" calcext:value-type="error"><text:p>#DIV/0!</text:p></table:table-cell>
+            <table:table-cell office:value-type="string" calcext:value-type="error">
+              <text:p>#DIV/0!</text:p>
+            </table:table-cell>
+            <table:table-cell>
+            </table:table-cell>
           </table:table-row>"#;
         let file = ods("", &table("Data", rows));
         let (sheets, pages, truncated) = parse(&file, 100).unwrap();

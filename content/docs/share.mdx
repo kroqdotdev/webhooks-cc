@@ -180,7 +180,7 @@ Every page also carries a small **Report** button, which leads to [our report fo
 A share serves web pages, not downloads. To keep previews from being used to hand out downloads or stream media, the edge passes only the media types pages are made of (HTML, CSS, JavaScript, JSON, XML, images, fonts, WebAssembly, text) and refuses with a page of its own:
 
 - videos, audio, documents, archives, installers and other binaries
-- any response sent as a download (`Content-Disposition: attachment`), except images a page loads
+- any response sent as a download (a `Content-Disposition` other than `inline` or a bare file name), except images a page loads
 - responses with no `Content-Type` (an untyped error page, such as SvelteKit's `403`, still shows as plain text, up to 64 KB)
 - responses that state a size (`Content-Length`) over 50 MB
 

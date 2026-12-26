@@ -51,7 +51,7 @@ use hyper_util::rt::{TokioIo, TokioTimer};
 use tokio::net::TcpListener;
 use whk_tunnel::{EdgeMessage, HEADER_NOTHING_LISTENING, HEADER_REQUEST_ID};
 
-use crate::{Body, State, header_str, pages};
+use crate::{Body, State, content, header_str, pages};
 
 /// Where the receiver's relayed requests arrive.
 pub const PATH_PREFIX: &str = "/v1/live/";
@@ -213,14 +213,7 @@ pub fn check(status: StatusCode, headers: &http::HeaderMap) -> Result<Pass, Refu
     {
         return Ok(Pass::AsSent);
     }
-    let attachment = headers.get_all("content-disposition").iter().any(|v| {
-        v.to_str().map_or(true, |d| {
-            d.trim_start()
-                .to_ascii_lowercase()
-                .starts_with("attachment")
-        })
-    });
-    if attachment {
+    if content::is_download(headers) {
         return Err(Refusal::Download);
     }
     let length = header_str(headers, "content-length").and_then(|l| l.parse::<u64>().ok());
