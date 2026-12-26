@@ -7,6 +7,7 @@ pub mod live;
 pub mod log_throttle;
 pub mod network_blocks;
 pub mod placeholders;
+pub mod room;
 pub mod rules;
 pub mod values;
 pub mod webhook;

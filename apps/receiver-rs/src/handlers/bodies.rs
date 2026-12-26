@@ -1,8 +1,7 @@
 //! Memory for requests until their capture is stored.
 //!
 //! While a request waits it takes little more than what has arrived of it, and
-//! all of them share one room by the rule in `held_answers.rs`: an account may
-//! take twice what stays free. Being stored takes many times a body's size, so
+//! all of them share one [`Room`]. Being stored takes many times a body's size, so
 //! only so much of that is done at once. A request that finds no room is asked
 //! to come again, and so is one that arrives too slowly.
 
@@ -16,7 +15,7 @@ use futures_util::StreamExt;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::{Instant, timeout};
 
-use super::held_answers::{Place, Room};
+use super::room::{Place, Room};
 
 /// This needs a receiver that may take 1 GB of memory, of which it took up to
 /// 785 MB in the worst case we could make; 352 MiB took 882. With 512 MB of
