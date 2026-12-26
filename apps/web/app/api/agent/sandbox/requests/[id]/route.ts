@@ -2,8 +2,7 @@ import { agentError } from "@/lib/agent/errors";
 import { authenticateSandbox } from "@/lib/agent/sandbox";
 import { getSandboxRequest } from "@/lib/supabase/requests";
 import { reportError } from "@/lib/observability";
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+import { isUuid } from "@/lib/uuid";
 
 /** One captured request, when one of the bearer's sandbox endpoints captured it. */
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -13,7 +12,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
 
   const notFound = () =>
     agentError(404, "not_found", "No such request in this registration's sandbox.");
-  if (!UUID.test(id)) return notFound();
+  if (!isUuid(id)) return notFound();
 
   try {
     const captured = await getSandboxRequest(authed.registration.id, id);

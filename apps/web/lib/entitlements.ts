@@ -202,11 +202,6 @@ export function planName(plan: string | null | undefined): string {
   }
 }
 
-/** True for a plan someone pays for. */
-export function isPaidPlan(plan: string | null | undefined): boolean {
-  return plan === "pro" || plan === "business";
-}
-
 /**
  * Days a request is kept: the plan's retention, or a longer grace kept for a
  * week after a downgrade (users.retention_floor_days until

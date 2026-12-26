@@ -2,8 +2,7 @@ import { authenticateRequestRequireUser } from "@/lib/api-auth";
 import { askForBillingChange } from "@/lib/billing/ask";
 import { handleCapacityGet, handleCapacityPost, readCapacityAction } from "@/lib/capacity-route";
 import { createAdminClient } from "@/lib/supabase/admin";
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+import { isUuid } from "@/lib/uuid";
 
 function notFound(): Response {
   return Response.json({ error: "Team not found" }, { status: 404 });
@@ -20,7 +19,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ team
   if (!auth.success) return auth.response;
 
   const { teamId } = await params;
-  if (!UUID.test(teamId)) return notFound();
+  if (!isUuid(teamId)) return notFound();
   const { data: membership, error } = await createAdminClient()
     .from("team_members")
     .select("role")
@@ -40,7 +39,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ tea
   if (!auth.success) return auth.response;
 
   const { teamId } = await params;
-  if (!UUID.test(teamId)) return notFound();
+  if (!isUuid(teamId)) return notFound();
   const action = await readCapacityAction(request);
   if (action instanceof Response) return action;
   const asked = await askForBillingChange(request, auth, teamId, {

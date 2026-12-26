@@ -23,6 +23,7 @@ import {
   type RequestHead,
 } from "@/lib/recent-requests";
 import { fromMicros, toMicros, type Arrival } from "@/lib/waits/cursor";
+import { isUuid } from "@/lib/uuid";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_LIST_LIMIT = 1000;
@@ -410,7 +411,6 @@ const CURSOR_PIN_MS = DAY_MS;
 // filter, so only a plain timestamp and a uuid are accepted.
 const CURSOR_TIMESTAMP =
   /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|[+-]\d{2}(:?\d{2})?)?$/;
-const CURSOR_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function decodeCursor(cursor: string | undefined): PageCursor | null {
   if (!cursor) return null;
@@ -438,7 +438,7 @@ function decodeCursor(cursor: string | undefined): PageCursor | null {
       typeof parsed.id === "string" &&
       CURSOR_TIMESTAMP.test(parsed.at) &&
       Number.isFinite(Date.parse(parsed.at)) &&
-      CURSOR_ID.test(parsed.id)
+      isUuid(parsed.id)
     ) {
       return { at: parsed.at, id: parsed.id, cutoff: parsed.cutoff };
     }

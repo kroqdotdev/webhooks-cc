@@ -1,5 +1,6 @@
 import { sendEmail } from "@/lib/email/mailer";
 import { serverEnv } from "@/lib/env";
+import { startLoop } from "@/lib/background-loop";
 import { reportError } from "@/lib/observability";
 import { siteOrigin, webhooksOrigin } from "@/lib/site";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -154,26 +155,13 @@ export async function sendSupportNotifications(): Promise<void> {
   }
 }
 
-const globalForSupport = globalThis as unknown as {
-  __supportNotifier?: ReturnType<typeof setInterval>;
-};
-
 /** Starts the sender once per process. Called from instrumentation.ts. */
 export function startSupportNotifier(): void {
-  if (globalForSupport.__supportNotifier) return;
-  let running = false;
-  const tick = async () => {
-    if (running) return;
-    running = true;
+  startLoop("support-notifier", POLL_MS, async () => {
     try {
       await sendSupportNotifications();
     } catch (error) {
       reportError("[support] notification poll failed", error);
-    } finally {
-      running = false;
     }
-  };
-  globalForSupport.__supportNotifier = setInterval(tick, POLL_MS);
-  globalForSupport.__supportNotifier.unref();
-  void tick();
+  });
 }

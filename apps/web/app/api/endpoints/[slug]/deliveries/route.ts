@@ -6,9 +6,9 @@ import {
 } from "@/lib/supabase/forwarding";
 import { resolveEndpointAccess } from "@/lib/supabase/teams-endpoints";
 import { reportError } from "@/lib/observability";
+import { isUuid } from "@/lib/uuid";
 
 const STATUS_FILTERS: readonly DeliveryStatusFilter[] = ["all", "pending", "failed", "skipped"];
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * The endpoint's deliveries, newest first, for its owner: `limit` (up to
@@ -33,7 +33,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ slug
     );
   }
   const destinationId = search.get("destination");
-  if (destinationId !== null && !UUID.test(destinationId)) {
+  if (destinationId !== null && !isUuid(destinationId)) {
     return Response.json({ error: "Invalid destination" }, { status: 400 });
   }
   const before = search.get("before");

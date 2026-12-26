@@ -4,6 +4,7 @@ import { inChunks } from "@/lib/supabase/in-chunks";
 import { reportError } from "@/lib/observability";
 import { isTransientDbError, withStatus } from "@/lib/transient-errors";
 import { tunnelPlanOf, tunnelPlansOf, type TunnelPlan } from "./plan";
+import { isUuid } from "@/lib/uuid";
 
 /*
  * What visitors take from an account's previews, by the UTC month. The edge
@@ -46,7 +47,6 @@ export interface Batch {
 
 /** No single preview sends more than this between two syncs; anything above is not a count. */
 const MOST_IN_A_BATCH = 10 * 1024 * GB;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function counted(raw: unknown): Counted[] {
   if (!Array.isArray(raw)) return [];
@@ -59,7 +59,7 @@ function counted(raw: unknown): Counted[] {
         typeof u === "object" &&
         u !== null &&
         typeof u.id === "string" &&
-        UUID.test(u.id) &&
+        isUuid(u.id) &&
         // The edge names the kind; only previews are counted here.
         (u.kind === undefined || u.kind === "share") &&
         whole(u.bytes, MOST_IN_A_BATCH) &&

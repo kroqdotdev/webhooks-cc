@@ -75,12 +75,7 @@ export async function POST(request: Request, { params }: Params) {
   // An API key or agent token: the owner sees which emails would go to the
   // model and approves; it runs then.
   if (auth.keyId) {
-    return requestApproval(
-      request,
-      { userId: auth.userId, keyId: auth.keyId, agentRegistrationId: auth.agentRegistrationId },
-      "ai.assist",
-      { slug, ...input }
-    );
+    return requestApproval(request, auth, "ai.assist", { slug, ...input });
   }
 
   if (body.consent !== true) {

@@ -504,7 +504,6 @@ describe("connecting a Google account", () => {
       refreshToken: "rt-good",
       scopes: "drive.file",
     });
-    // The route takes a session, never an API key (it writes to Google Drive).
     const { data: user } = await admin.auth.admin.getUserById(userId);
     const client = createClient(
       process.env.NEXT_PUBLIC_SUPABASE_URL ?? process.env.SUPABASE_URL!,

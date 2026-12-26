@@ -7,7 +7,6 @@ import { parseJsonBodyWith } from "@/lib/request-validation";
 import { getTeamForOwner, TeamBillingError } from "@/lib/supabase/team-billing";
 import { isUuid } from "@/lib/uuid";
 import {
-  AGENT_BUDGET_RENEWAL_NOTE,
   emailBudgetSet,
   getAgentBudgetState,
   MAX_AGENT_BUDGET_CENTS,
@@ -17,6 +16,7 @@ import {
   type BudgetAccount,
   type BudgetSpendView,
 } from "./agent-budget";
+import { AGENT_BUDGET_RENEWAL_NOTE } from "./agent-budget-words";
 
 /**
  * GET and PUT of an agent spend budget, for the account itself
@@ -26,8 +26,6 @@ import {
  * token may lower it (to 0, say) at once, while a raise answers 202 with a
  * `billing.agent_budget` approval for the owner.
  */
-
-export type { BudgetSpendView };
 
 export interface AgentBudgetView extends AgentBudget {
   maxCents: number;
@@ -127,21 +125,12 @@ export async function setAgentBudgetOrAskApproval(
     }
     if (result.status === "raise_needs_owner") {
       // A raise asked with a key: the owner approves it.
-      return requestApproval(
-        request,
-        {
-          userId: auth.userId,
-          keyId: auth.keyId!,
-          agentRegistrationId: auth.agentRegistrationId ?? null,
-        },
-        "billing.agent_budget",
-        {
-          teamId,
-          budgetCents: cents,
-          keyId: auth.keyId,
-          agentRegistrationId: auth.agentRegistrationId ?? null,
-        }
-      );
+      return requestApproval(request, auth, "billing.agent_budget", {
+        teamId,
+        budgetCents: cents,
+        keyId: auth.keyId,
+        agentRegistrationId: auth.agentRegistrationId ?? null,
+      });
     }
     await auditUserAction(request, auth.userId, {
       action: "billing.agent_budget_set",

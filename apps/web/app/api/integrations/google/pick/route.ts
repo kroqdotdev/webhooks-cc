@@ -31,12 +31,7 @@ export async function POST(request: Request) {
   // opens the picker, and the asker reads the chosen spreadsheet.
   if (auth.keyId) {
     return applyRateLimitHeaders(
-      await requestApproval(
-        request,
-        { userId: auth.userId, keyId: auth.keyId, agentRegistrationId: auth.agentRegistrationId },
-        "google.pick",
-        { connectionId: body.connectionId }
-      ),
+      await requestApproval(request, auth, "google.pick", { connectionId: body.connectionId }),
       rateLimit
     );
   }

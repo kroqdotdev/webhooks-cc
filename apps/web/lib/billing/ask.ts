@@ -41,16 +41,7 @@ export async function askForBillingChange(
     attempt = { kind: "none" };
   }
   if (attempt.kind === "done") return attempt.response;
-  const asked = await requestApproval(
-    request,
-    {
-      userId: caller.userId,
-      keyId: caller.keyId,
-      agentRegistrationId: caller.agentRegistrationId ?? null,
-    },
-    "billing.change",
-    { teamId, change }
-  );
+  const asked = await requestApproval(request, caller, "billing.change", { teamId, change });
   if (attempt.kind !== "fallback" || asked.status !== 202) return asked;
   const body = (await asked.json()) as Record<string, unknown>;
   return Response.json({ ...body, budget: attempt.budget }, { status: 202 });

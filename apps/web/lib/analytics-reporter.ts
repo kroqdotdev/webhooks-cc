@@ -6,6 +6,7 @@ import {
   stableEventUuid,
 } from "@/lib/analytics-server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { startLoop } from "@/lib/background-loop";
 import { reportError } from "@/lib/observability";
 import { flushApiReads } from "@/lib/analytics-reads";
 import { flushDailyCounts } from "@/lib/analytics-counts";
@@ -439,50 +440,36 @@ async function runReport(report: Report, now: Date): Promise<void> {
   }
 }
 
-const globalForReporter = globalThis as unknown as { __analyticsReporter?: NodeJS.Timeout };
-
 export function startAnalyticsReporter(): void {
-  if (globalForReporter.__analyticsReporter || !serverAnalyticsEnabled()) return;
+  if (!serverAnalyticsEnabled()) return;
 
-  let running = false;
-  const tick = async () => {
-    if (running) return;
-    running = true;
+  const pass = async () => {
+    const now = new Date();
+    // The CLI's downloads come only as a running total: one snapshot a day.
     try {
-      const now = new Date();
-      // The CLI's downloads come only as a running total: one snapshot a day.
-      try {
-        await snapshotCliDownloads(fetch, now.toISOString().slice(0, 10));
-      } catch (error) {
-        if (error instanceof PackageSourceError) {
-          console.warn("[analytics] could not read the CLI's download total:", error.message);
-        } else {
-          reportError("[analytics] could not store the CLI's download total", error);
-        }
+      await snapshotCliDownloads(fetch, now.toISOString().slice(0, 10));
+    } catch (error) {
+      if (error instanceof PackageSourceError) {
+        console.warn("[analytics] could not read the CLI's download total:", error.message);
+      } else {
+        reportError("[analytics] could not store the CLI's download total", error);
       }
-      for (const report of REPORTS) {
-        try {
-          await runReport(report, now);
-        } catch (error) {
-          // A download source that has not counted the day yet, or did not
-          // answer, is not ours to fix: it is tried again on the next tick.
-          if (error instanceof PackageSourceError) {
-            console.warn(
-              "[analytics] package downloads not ready:",
-              error instanceof Error ? error.message : error
-            );
-          } else {
-            reportError("[analytics] report failed", error, { report });
-          }
-        }
-      }
-      await flushServerAnalytics();
-    } finally {
-      running = false;
     }
+    for (const report of REPORTS) {
+      try {
+        await runReport(report, now);
+      } catch (error) {
+        // A download source that has not counted the day yet, or did not
+        // answer, is not ours to fix: it is tried again on the next tick.
+        if (error instanceof PackageSourceError) {
+          console.warn("[analytics] package downloads not ready:", error.message);
+        } else {
+          reportError("[analytics] report failed", error, { report });
+        }
+      }
+    }
+    await flushServerAnalytics();
   };
 
-  setTimeout(() => void tick(), FIRST_TICK_MS).unref();
-  globalForReporter.__analyticsReporter = setInterval(() => void tick(), TICK_MS);
-  globalForReporter.__analyticsReporter.unref();
+  startLoop("analytics-reporter", TICK_MS, pass, { firstAfterMs: FIRST_TICK_MS });
 }

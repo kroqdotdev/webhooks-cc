@@ -15,9 +15,9 @@ import { readBodyFields } from "@/lib/request-validation";
 
 /**
  * Quotes a plan change for the confirmation dialog:
- * `GET ...?plan=team_business&interval=year`. The owner only, with a session.
+ * `GET ...?plan=team_business&interval=year`. The owner only, with any key of
+ * the account or a session.
  */
-// A read: any key of the account, or a session.
 export async function GET(request: Request, { params }: { params: Promise<{ teamId: string }> }) {
   // Each quote asks Polar, so keys get a limit of their own.
   const rateLimited = await checkRateLimit(request, "team-billing-quote", 20);

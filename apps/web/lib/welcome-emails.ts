@@ -4,6 +4,7 @@ import { parseSite, twoSites } from "@/lib/site";
 import { homeOrigin } from "@/lib/supabase/home-site";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createFailureStreak, reportLoopFailure } from "@/lib/failure-streak";
+import { startLoop } from "@/lib/background-loop";
 import { reportError } from "@/lib/observability";
 import { withStatus } from "@/lib/transient-errors";
 
@@ -69,31 +70,16 @@ export async function sendWelcomeEmails(): Promise<{ sent: number; failed: numbe
   return { sent, failed };
 }
 
-const globalForPoller = globalThis as unknown as { __welcomeEmailPoller?: NodeJS.Timeout };
-
 /** Starts the poll loop once per process. Called from instrumentation.ts. */
 export function startWelcomeEmailPoller(): void {
-  if (globalForPoller.__welcomeEmailPoller) return;
-
-  // A slow mail server can make a batch outlast the interval; skip a tick
-  // rather than run two batches at once.
-  let running = false;
   const pollFailures = createFailureStreak();
-  const tick = async () => {
-    if (running) return;
-    running = true;
+  startLoop("welcome-emails", POLL_INTERVAL_MS, async () => {
     try {
       const { sent, failed } = await sendWelcomeEmails();
       pollFailures.succeeded();
       if (sent || failed) console.info(`[welcome-emails] sent=${sent} failed=${failed}`);
     } catch (error) {
       reportLoopFailure("[welcome-emails] poll failed", error, pollFailures);
-    } finally {
-      running = false;
     }
-  };
-
-  globalForPoller.__welcomeEmailPoller = setInterval(tick, POLL_INTERVAL_MS);
-  globalForPoller.__welcomeEmailPoller.unref();
-  void tick();
+  });
 }

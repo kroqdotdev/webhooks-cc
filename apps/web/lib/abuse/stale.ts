@@ -1,6 +1,7 @@
 import { auditSystemEvent } from "@/lib/audit";
 import { sendEmail } from "@/lib/email/mailer";
 import { serverEnv } from "@/lib/env";
+import { startLoop } from "@/lib/background-loop";
 import { reportError } from "@/lib/observability";
 import { utcDay } from "@/lib/ops/metrics";
 import { webhooksOrigin } from "@/lib/site";
@@ -191,14 +192,7 @@ export async function runStaleReports(now = new Date()): Promise<void> {
   }
 }
 
-const store = globalThis as unknown as { __abuseStaleReports?: ReturnType<typeof setInterval> };
-
 /** Runs once an hour from the web app's start (instrumentation.ts). */
 export function startStaleReports(): void {
-  if (store.__abuseStaleReports) return;
-  const tick = () => void runStaleReports();
-  const first = setTimeout(tick, FIRST_DELAY_MS);
-  first.unref?.();
-  store.__abuseStaleReports = setInterval(tick, POLL_MS);
-  store.__abuseStaleReports.unref?.();
+  startLoop("stale-reports", POLL_MS, () => runStaleReports(), { firstAfterMs: FIRST_DELAY_MS });
 }

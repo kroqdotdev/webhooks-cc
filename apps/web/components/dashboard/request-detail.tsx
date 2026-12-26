@@ -63,7 +63,7 @@ interface RequestDetailProps {
   };
   /** Recent requests the schema view looks through for ones with the same payload. */
   schemaCandidates?: SchemaSource[];
-  /** Shows the Share button, for a signed-in user (share links take a session). */
+  /** Shows the Share button, for a signed-in user. */
   share?: { accessToken: string };
 }
 

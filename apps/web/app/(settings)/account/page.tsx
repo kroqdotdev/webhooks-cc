@@ -71,7 +71,6 @@ function SignInMethod({ provider }: { provider: string }) {
 export default function ProfilePage() {
   const { profile, setProfile, loading, accessToken, authUser } = useAccountProfile();
   const [nameDraft, setNameDraft] = useState("");
-  const [savedName, setSavedName] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<{ tone: "success" | "error"; text: string } | null>(null);
 
@@ -81,7 +80,6 @@ export default function ProfilePage() {
   if (profile && seededFrom !== loadedName) {
     setSeededFrom(loadedName);
     setNameDraft(loadedName);
-    setSavedName(loadedName);
   }
 
   const handleSave = async () => {
@@ -142,7 +140,7 @@ export default function ProfilePage() {
   const providers = Array.from(
     new Set(authUser?.identities?.map((identity) => identity.provider).filter(Boolean) ?? [])
   );
-  const nameChanged = nameDraft.trim() !== (savedName ?? "").trim();
+  const nameChanged = nameDraft.trim() !== loadedName.trim();
   // Counted in characters, as the server counts them, so an emoji is one.
   const tooLong = [...nameDraft.trim()].length > NAME_MAX_LENGTH;
 

@@ -81,19 +81,10 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ i
   if (limited.response) return limited.response;
   // An API key or agent token: the owner approves the removal first.
   if (context.keyId) {
-    return requestApproval(
-      request,
-      {
-        userId: context.userId,
-        keyId: context.keyId,
-        agentRegistrationId: context.agentRegistrationId,
-      },
-      "domains.remove",
-      {
-        domainId: id,
-        teamId: context.account.kind === "team" ? context.account.teamId : null,
-      }
-    );
+    return requestApproval(request, context, "domains.remove", {
+      domainId: id,
+      teamId: context.account.kind === "team" ? context.account.teamId : null,
+    });
   }
   try {
     await deleteDomain(context.account, id);

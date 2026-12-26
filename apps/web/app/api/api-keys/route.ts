@@ -58,12 +58,7 @@ export async function POST(request: Request) {
 
   // An API key or an agent token: a person approves it first.
   if (auth.keyId) {
-    return requestApproval(
-      request,
-      { userId: auth.userId, keyId: auth.keyId, agentRegistrationId: auth.agentRegistrationId },
-      "api_keys.create",
-      body
-    );
+    return requestApproval(request, auth, "api_keys.create", body);
   }
 
   const name = parseKeyName(body.name);

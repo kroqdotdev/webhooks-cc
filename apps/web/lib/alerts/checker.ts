@@ -7,6 +7,7 @@ import { toEmailCapture } from "@/lib/email-capture";
 import { emailFieldValues, storedEmailFields } from "@/lib/email-fields";
 import { storedLayouts } from "@/lib/parsing/stored";
 import type { ParsedEmail } from "@webhooks-cc/sdk/email";
+import { startLoop } from "@/lib/background-loop";
 import { reportError } from "@/lib/observability";
 import { forAccount } from "@/lib/thread";
 import {
@@ -438,25 +439,14 @@ export async function runAlertChecks(): Promise<number> {
   return alerts.length;
 }
 
-const globalForAlerts = globalThis as unknown as { __alertChecker?: NodeJS.Timeout };
-
 export function startAlertChecker(): void {
-  if (globalForAlerts.__alertChecker) return;
-  let running = false;
-  const tick = async () => {
-    if (running) return;
-    running = true;
+  startLoop("alert-checker", POLL_MS, async () => {
     try {
       while ((await runAlertChecks()) === BATCH) {
         // more endpoints are due
       }
     } catch (error) {
       reportError("[alerts] pass failed", error);
-    } finally {
-      running = false;
     }
-  };
-  globalForAlerts.__alertChecker = setInterval(() => void tick(), POLL_MS);
-  globalForAlerts.__alertChecker.unref();
-  void tick();
+  });
 }

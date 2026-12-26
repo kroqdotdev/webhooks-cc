@@ -5,8 +5,7 @@ import { reportError } from "@/lib/observability";
 import { loggablePolarError } from "@/lib/polar";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { ApiKeyLimitError } from "@/lib/supabase/api-keys";
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+import { isUuid } from "@/lib/uuid";
 
 /**
  * GET /api/approvals/{id}: the asker's poll. Answers the approval's status
@@ -25,14 +24,10 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
 
   const { id } = await params;
   const notFound = Response.json({ error: "Approval not found" }, { status: 404 });
-  if (!UUID.test(id) || !auth.keyId) return notFound;
+  if (!isUuid(id) || !auth.keyId) return notFound;
 
   try {
-    const polled = await pollApproval(id, {
-      userId: auth.userId,
-      keyId: auth.keyId,
-      agentRegistrationId: auth.agentRegistrationId,
-    });
+    const polled = await pollApproval(id, auth);
     if (!polled) return notFound;
     if (polled.result && polled.approval.action === "api_keys.create") {
       await auditUserAction(request, auth.userId, {

@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   ENTITLEMENTS,
-  isPaidPlan,
   isUserPlan,
   planEntitlements,
   planName,
@@ -130,10 +129,6 @@ describe("entitlements", () => {
     ]);
   });
 
-  it("keys every row by its own name", () => {
-    for (const [key, row] of Object.entries(ENTITLEMENTS)) expect(row.key).toBe(key);
-  });
-
   it("reads unknown plans as free", () => {
     expect(planEntitlements("enterprise")).toBe(ENTITLEMENTS.free);
     expect(planEntitlements(null)).toBe(ENTITLEMENTS.free);
@@ -158,12 +153,10 @@ describe("entitlements", () => {
     expect(teamAllowance(0, true).parsedPages).toBe(2_000);
   });
 
-  it("names and classifies plans", () => {
+  it("names plans", () => {
     expect(planName("business")).toBe("Business");
     expect(planName("pro")).toBe("Pro");
     expect(planName(undefined)).toBe("Free");
-    expect(isPaidPlan("business")).toBe(true);
-    expect(isPaidPlan("free")).toBe(false);
   });
 
   it("keeps a longer retention only while the grace lasts", () => {

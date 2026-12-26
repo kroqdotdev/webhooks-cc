@@ -49,10 +49,6 @@ export function ManageSubscriptionDialog({
         : "$29.00/month"
       : "$8.00/month";
 
-  const handleCancelClick = () => {
-    setConfirmCancelOpen(true);
-  };
-
   const handleConfirmCancel = async () => {
     if (!accessToken) {
       setError("Your session expired. Please sign in again.");
@@ -153,7 +149,7 @@ export function ManageSubscriptionDialog({
         ) : (
           <Button
             variant="destructive"
-            onClick={handleCancelClick}
+            onClick={() => setConfirmCancelOpen(true)}
             disabled={canceling}
             className="w-full"
           >

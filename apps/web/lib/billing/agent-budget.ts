@@ -29,6 +29,7 @@ import {
   buildAgentBudgetSpentEmail,
   buildAgentBudgetUnknownEmail,
 } from "@/lib/email/agent-budget-email";
+import { startLoop } from "@/lib/background-loop";
 import { reportError } from "@/lib/observability";
 import {
   createPolarClient,
@@ -77,9 +78,6 @@ export const AGENT_BUDGET_WINDOW_DAYS = 30;
  * days away (take_agent_budget, migration 00107).
  */
 export const RISE_COUNTED_DAYS = 31;
-
-/** The words every place that sets a budget, and every budget email, carries. */
-export { AGENT_BUDGET_RENEWAL_NOTE };
 
 const DAY_MS = 86_400_000;
 
@@ -172,18 +170,6 @@ function accountArgs(account: BudgetAccount) {
   return account.teamId
     ? { p_user_id: null, p_team_id: account.teamId }
     : { p_user_id: account.userId, p_team_id: null };
-}
-
-export async function getAgentBudget(account: BudgetAccount): Promise<AgentBudget | null> {
-  const state = await getAgentBudgetState(account);
-  if (!state) return null;
-  return {
-    budgetCents: state.budgetCents,
-    spentCents: state.spentCents,
-    leftCents: state.leftCents,
-    nextReleaseAt: state.nextReleaseAt,
-    windowDays: state.windowDays,
-  };
 }
 
 /** The budget with its spends, both from one read at the database's clock (agent_budget_state). */
@@ -351,7 +337,6 @@ export interface BudgetAccountState {
   cancelAtPeriodEnd: boolean;
   paid: boolean;
   addonPastDue: boolean;
-  homeSite: string | null;
   /**
    * What the derived idempotency key is made of, besides the change and the
    * billing period (periodEnd, from the quote): the subscription and what
@@ -459,7 +444,6 @@ async function readAccountState(account: BudgetAccount): Promise<BudgetAccountSt
       cancelAtPeriodEnd: team.cancel_at_period_end ?? false,
       paid: team.polar_subscription_id !== null,
       addonPastDue: await addonPastDue({ teamId: account.teamId }),
-      homeSite: ownerId ? await homeSiteOf(ownerId) : null,
       version: {
         subscriptionId: team.polar_subscription_id,
         seats: team.seats,
@@ -473,7 +457,7 @@ async function readAccountState(account: BudgetAccount): Promise<BudgetAccountSt
   const { data: user, error } = await admin
     .from("users")
     .select(
-      "agent_budget_cents, plan, pending_plan, polar_subscription_id, subscription_status, cancel_at_period_end, billing_interval, home_site"
+      "agent_budget_cents, plan, pending_plan, polar_subscription_id, subscription_status, cancel_at_period_end, billing_interval"
     )
     .eq("id", account.userId)
     .maybeSingle();
@@ -487,7 +471,6 @@ async function readAccountState(account: BudgetAccount): Promise<BudgetAccountSt
     cancelAtPeriodEnd: user.cancel_at_period_end ?? false,
     paid: user.plan !== "free",
     addonPastDue: await addonPastDue({ userId: account.userId }),
-    homeSite: user.home_site ?? null,
     version: {
       subscriptionId: user.polar_subscription_id,
       plan: user.plan,
@@ -506,15 +489,6 @@ async function addonPastDue(owner: { userId?: string; teamId?: string }): Promis
   const { count, error } = await query;
   if (error) throw error;
   return (count ?? 0) > 0;
-}
-
-async function homeSiteOf(userId: string): Promise<string | null> {
-  const { data } = await createAdminClient()
-    .from("users")
-    .select("home_site")
-    .eq("id", userId)
-    .maybeSingle();
-  return data?.home_site ?? null;
 }
 
 // ---------------------------------------------------------------------------
@@ -867,7 +841,7 @@ async function spendLocked(
       };
     }
     // A budget with nothing left authorises nothing, reductions included.
-    const budget = await getAgentBudget(account);
+    const budget = await getAgentBudgetState(account);
     if (!budget || budget.leftCents <= 0) {
       return {
         kind: "fallback",
@@ -1961,7 +1935,7 @@ async function sendSpendEmail(id: string, kind: SpendEmailKind): Promise<EmailRe
   if (!owner) return "undeliverable";
   const account: BudgetAccount = { userId: ownerId, teamId: row.team_id };
   const facts = (row.facts ?? {}) as Record<string, unknown>;
-  const budget = await getAgentBudget(account);
+  const budget = await getAgentBudgetState(account);
   const common = {
     to: owner.email,
     change: row.description,
@@ -2157,14 +2131,9 @@ export async function sendPendingAgentBudgetEmails(): Promise<{ sent: number; fa
   return { sent, failed };
 }
 
-const globalForPoller = globalThis as unknown as {
-  __agentBudgetEmailPoller?: ReturnType<typeof setInterval>;
-};
-
 /** Starts the poller that sends spend emails that failed or were never sent (instrumentation.ts). */
 export function startAgentBudgetEmailPoller(): void {
-  if (globalForPoller.__agentBudgetEmailPoller) return;
-  const tick = async () => {
+  const pass = async () => {
     try {
       const { sent, failed } = await sendPendingAgentBudgetEmails();
       if (sent || failed) console.info(`[agent-budget] emails sent=${sent} failed=${failed}`);
@@ -2172,8 +2141,7 @@ export function startAgentBudgetEmailPoller(): void {
       reportError("[agent-budget] the email poll failed", error);
     }
   };
-  globalForPoller.__agentBudgetEmailPoller = setInterval(tick, EMAIL_POLL_MS);
-  globalForPoller.__agentBudgetEmailPoller.unref();
+  startLoop("agent-budget-emails", EMAIL_POLL_MS, pass, { firstAfterMs: EMAIL_POLL_MS });
 }
 
 // ---------------------------------------------------------------------------

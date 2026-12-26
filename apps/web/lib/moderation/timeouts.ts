@@ -1,4 +1,5 @@
 import { syncGoTrueBan } from "@/lib/abuse/actions";
+import { startLoop } from "@/lib/background-loop";
 import { reportError } from "@/lib/observability";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { sendAccessRestored } from "./notices";
@@ -165,24 +166,15 @@ export async function notifyEndedTimeouts(): Promise<number> {
   return sent;
 }
 
-const store = globalThis as unknown as { __moderationTimeouts?: ReturnType<typeof setInterval> };
-
 /** Runs every minute from the web app's start (instrumentation.ts). */
 export function startTimeoutNotifier(): void {
-  if (store.__moderationTimeouts) return;
-  let running = false;
-  // A slow pass is never overlapped by the next one in the same process.
-  const tick = () => {
-    if (running) return;
-    running = true;
-    void notifyEndedTimeouts()
-      .catch((error) => reportError("[moderation] ending timeouts failed", error))
-      .finally(() => {
-        running = false;
-      });
-  };
-  const first = setTimeout(tick, FIRST_DELAY_MS);
-  first.unref?.();
-  store.__moderationTimeouts = setInterval(tick, POLL_MS);
-  store.__moderationTimeouts.unref?.();
+  startLoop(
+    "moderation-timeouts",
+    POLL_MS,
+    () =>
+      notifyEndedTimeouts().catch((error) =>
+        reportError("[moderation] ending timeouts failed", error)
+      ),
+    { firstAfterMs: FIRST_DELAY_MS }
+  );
 }

@@ -43,16 +43,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ tea
   // names, so the owner approves each one first.
   if (auth.keyId) {
     return applyRateLimitHeaders(
-      await requestApproval(
-        request,
-        {
-          userId: auth.userId,
-          keyId: auth.keyId,
-          agentRegistrationId: auth.agentRegistrationId ?? null,
-        },
-        "teams.invite",
-        { teamId, email }
-      ),
+      await requestApproval(request, auth, "teams.invite", { teamId, email }),
       rateLimit
     );
   }

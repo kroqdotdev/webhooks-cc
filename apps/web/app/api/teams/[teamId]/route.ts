@@ -55,16 +55,7 @@ export async function DELETE(
   // An API key or agent token: deleting ends the team's subscription and
   // cannot be undone, so the owner approves it first.
   if (auth.keyId) {
-    return requestApproval(
-      request,
-      {
-        userId: auth.userId,
-        keyId: auth.keyId,
-        agentRegistrationId: auth.agentRegistrationId ?? null,
-      },
-      "teams.delete",
-      { teamId }
-    );
+    return requestApproval(request, auth, "teams.delete", { teamId });
   }
 
   try {

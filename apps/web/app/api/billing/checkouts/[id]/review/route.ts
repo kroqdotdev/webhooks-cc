@@ -3,8 +3,7 @@ import { reviewCheckoutLink } from "@/lib/billing/checkout-links";
 import { networkOf } from "@/lib/device-requester";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { checkoutErrorResponse } from "../../shared";
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+import { isUuid } from "@/lib/uuid";
 
 /**
  * GET /api/billing/checkouts/{id}/review: what the checkout link's page
@@ -24,7 +23,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   if (!auth.success) return auth.response;
 
   const { id } = await params;
-  if (!UUID.test(id)) {
+  if (!isUuid(id)) {
     return Response.json(
       { error: "This checkout link does not exist.", code: "not_found" },
       { status: 404 }
