@@ -1,0 +1,7 @@
+{
+  "title": "Answers and signatures on every row",
+  "items": [
+    "The request list shows the status each webhook was answered with and whether its signature was valid on every row, including requests loaded with Load More and search results, and emails read by a layout show their parsed fields there too",
+    "The search API (GET /api/search/requests) returns the same fields: responseStatus, responseRule, signatureVerified, signatureError, signingProvider and parsed"
+  ]
+}

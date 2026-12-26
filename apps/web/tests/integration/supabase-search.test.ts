@@ -181,6 +181,13 @@ describe("Supabase Search Integration", () => {
       receivedAt: now - 500,
     });
 
+    const { error: answerError } = await admin
+      .from("requests")
+      .update({ response_status: 201, signature_verified: true })
+      .eq("endpoint_id", primaryEndpointId)
+      .eq("path", "/second");
+    expect(answerError).toBeNull();
+
     const page = await searchRequests({
       userId: testUserId,
       plan: "free",
@@ -193,6 +200,7 @@ describe("Supabase Search Integration", () => {
 
     expect(page).toHaveLength(2);
     expect(page.map((request) => request.path)).toEqual(["/second", "/first"]);
+    expect(page[0]).toMatchObject({ responseStatus: 201, signatureVerified: true });
 
     const count = await countRequests({
       userId: testUserId,

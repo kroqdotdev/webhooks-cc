@@ -887,6 +887,14 @@ function toRequestHead(row: HeadRow): RequestHead {
   };
 }
 
+/** The heads of these requests by id. The caller has checked who may see them. */
+export async function readRequestHeads(ids: string[]): Promise<Map<string, RequestHead>> {
+  const rows = await inChunks(ids, (chunk) =>
+    createAdminClient().from("requests").select(HEAD_COLUMNS).in("id", chunk).returns<HeadRow[]>()
+  );
+  return new Map(rows.map((row) => [row.id, toRequestHead(row)]));
+}
+
 /**
  * The same page as listRequestsForEndpointByUser() for a caller that holds
  * some of it: every request on it by name, and in full only those whose id
