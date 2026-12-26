@@ -92,6 +92,20 @@ test.describe("Email/password authentication", () => {
     await expect(page).toHaveURL(/\/dashboard/, { timeout: 20000 });
   });
 
+  test("switching to creating an account keeps the email typed so far", async ({ page }) => {
+    await page.goto("/login");
+    // Even when the server cannot be asked for the page once more.
+    await page.route(
+      (url) => url.pathname === "/login" && url.searchParams.has("mode"),
+      (route) => route.abort()
+    );
+    await page.getByLabel("Email", { exact: true }).fill(testUser.email);
+    await page.getByRole("button", { name: "Create an account" }).click();
+    await expect(page).toHaveURL(/\/login\?mode=sign-up$/);
+    await expect(page.getByRole("button", { name: "Create account" })).toBeVisible();
+    await expect(page.getByLabel("Email", { exact: true })).toHaveValue(testUser.email);
+  });
+
   test("sign-up shows the generic check-your-email state", async ({ page }) => {
     const email = `e2e-signup-${Date.now()}-${Math.random().toString(36).slice(2, 8)}@webhooks-test.local`;
     try {
