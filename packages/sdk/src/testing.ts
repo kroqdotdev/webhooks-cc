@@ -10,7 +10,7 @@ import {
   whyChecksFail,
   type Hold,
 } from "./client";
-import { RateLimitError, TimeoutError } from "./errors";
+import { TimeoutError, type RateLimitError } from "./errors";
 import type { SandboxClient } from "./sandbox";
 import type {
   CreateEndpointOptions,
@@ -140,7 +140,7 @@ export async function createTestEndpoint(
     try {
       return await client.endpoints.create(createOptions);
     } catch (error) {
-      if (!(error instanceof RateLimitError)) throw error;
+      if (!isRateLimit(error)) throw error;
       // The per-account limit names when to come back. A 429 without
       // Retry-After is another limit (the site-wide cap on demo endpoints),
       // whose own message says what happened: passed on with it.
@@ -153,32 +153,21 @@ export async function createTestEndpoint(
       }
       const waitMs = error.retryAfter * 1000;
       if (Date.now() - startedAt + waitMs > budgetMs) {
-        throw endpointRateLimitError(error);
+        const allowance =
+          error.limit !== undefined ? `: the limit is ${error.limit} in a rolling window` : "";
+        error.message =
+          `webhooks.cc: too many new endpoints${allowance}; the next one is free in ${error.retryAfter}s. ` +
+          "Share one endpoint between tests (create it in beforeAll), or run fewer tests that create one.";
+        throw error;
       }
       await sleep(waitMs);
     }
   }
 }
 
-/** The 429 from creating an endpoint, saying what to do about it. */
-function endpointRateLimitError(error: RateLimitError): RateLimitError {
-  const limited = new RateLimitError(
-    error.retryAfter,
-    error.limit !== undefined && error.remaining !== undefined && error.reset !== undefined
-      ? { limit: error.limit, remaining: error.remaining, reset: error.reset }
-      : undefined
-  );
-  const allowance =
-    error.limit !== undefined ? `: the limit is ${error.limit} in a rolling window` : "";
-  const next =
-    error.retryAfter !== undefined ? `; the next one is free in ${error.retryAfter}s` : "";
-  limited.message =
-    `webhooks.cc: too many new endpoints${allowance}${next}. ` +
-    "Share one endpoint between tests (create it in beforeAll), or run fewer tests that create one.";
-  limited.apiMessage = error.apiMessage;
-  limited.code = error.code;
-  limited.path = error.path;
-  return limited;
+/** By name: the CommonJS build has the error classes once per entry point. */
+function isRateLimit(error: unknown): error is RateLimitError {
+  return error instanceof Error && error.name === "RateLimitError";
 }
 
 export async function withEndpoint<T>(
@@ -225,7 +214,6 @@ export async function captureDuring(
   return withEndpoint(
     client,
     async (endpoint) => {
-      const startedAt = Date.now();
       await action(endpoint);
       // Not by instanceof: the CommonJS build has a copy of the class per entry point.
       if ("claim" in client) {
@@ -239,7 +227,7 @@ export async function captureDuring(
         });
       }
 
-      const until = startedAt + timeoutMs;
+      const until = Date.now() + timeoutMs;
       let requests: Request[] = [];
       let matched: Request[] = [];
       // Set while everything listed matched: then only a new request helps, and

@@ -322,6 +322,17 @@ def test_hubspot_sends_the_v1_signature_beside_v3_and_real_property_changes() ->
     assert creation["changeFlag"] == "NEW"
 
 
+def test_a_timestamp_override_is_used_in_the_sample_itself() -> None:
+    mailgun = _build("mailgun", timestamp=1_700_000_000)[1]
+    assert mailgun["signature"]["timestamp"] == "1700000000"
+    built, body = _build("linear", timestamp=1_700_000_000)
+    assert body["webhookTimestamp"] == 1_700_000_000_000
+    assert built.headers["linear-timestamp"] == "1700000000000"
+    assert _build("sendgrid", timestamp=1_700_000_000)[1][0]["timestamp"] == 1_700_000_000
+    paypal = _build("paypal", secret=None, timestamp=0)[0]
+    assert paypal.headers["paypal-transmission-time"] == "1970-01-01T00:00:00.000Z"
+
+
 def test_mailgun_events_carry_mailgun_fields_and_a_float_timestamp() -> None:
     failed = _build("mailgun", "failed")[1]["event-data"]
     assert failed["severity"] == "permanent"

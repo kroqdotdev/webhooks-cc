@@ -2,12 +2,13 @@ import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AgentAuthError, exchange, pollClaim, registerAnonymous, waitForClaim } from "../agent";
 import { WebhooksCC } from "../client";
-import { WebhooksCCError } from "../errors";
+import { RateLimitError, UnauthorizedError, WebhooksCCError } from "../errors";
 import { SandboxError } from "../sandbox";
 
 const BASE = "https://agent.test";
 
-type Route = (url: URL, init: RequestInit) => { status: number; body?: unknown } | undefined;
+type Answer = { status: number; body?: unknown; headers?: Record<string, string> };
+type Route = (url: URL, init: RequestInit) => Answer | undefined;
 
 /** Answers fetch calls from a list of handlers; unmatched calls fail the test. */
 function mockFetch(...routes: Route[]) {
@@ -20,7 +21,7 @@ function mockFetch(...routes: Route[]) {
       if (answer) {
         return new Response(answer.body === undefined ? null : JSON.stringify(answer.body), {
           status: answer.status,
-          headers: { "content-type": "application/json" },
+          headers: { "content-type": "application/json", ...answer.headers },
         });
       }
     }
@@ -159,12 +160,15 @@ describe("tokens and claims", () => {
     );
   });
 
-  it("waits through pending and returns the claimed credentials", async () => {
+  it("waits through pending and failed polls and returns the claimed credentials", async () => {
     vi.useFakeTimers();
     let polls = 0;
     mockFetch(() => {
       polls++;
-      return polls < 3
+      if (polls === 1) return { status: 503 };
+      if (polls === 2) throw new TypeError("fetch failed");
+      if (polls === 3) return { status: 429, headers: { "retry-after": "3" } };
+      return polls === 4
         ? { status: 400, body: { error: "authorization_pending" } }
         : {
             status: 200,
@@ -179,12 +183,24 @@ describe("tokens and claims", () => {
           };
     });
     const waiting = waitForClaim({ baseUrl: BASE, claimToken: "clm_token", interval: 1 });
-    await vi.advanceTimersByTimeAsync(5_000);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(polls).toBe(3);
+    await vi.advanceTimersByTimeAsync(2_900);
+    expect(polls).toBe(3);
+    await vi.advanceTimersByTimeAsync(1_100);
     const result = await waiting;
     vi.useRealTimers();
     expect(result).toMatchObject({ status: "claimed", identityAssertion: "claimed-assertion" });
     expect(result.token.accessToken).toBe("whcc_account");
-    expect(polls).toBe(3);
+    expect(polls).toBe(5);
+  });
+
+  it("stops waiting after five failed polls in a row", async () => {
+    const calls = mockFetch(() => ({ status: 503 }));
+    await expect(
+      waitForClaim({ baseUrl: BASE, claimToken: "clm_token", interval: 0 })
+    ).rejects.toMatchObject({ status: 503 });
+    expect(calls).toHaveLength(5);
   });
 
   it("stops waiting when the human declines", async () => {
@@ -317,21 +333,51 @@ describe("sandbox client", () => {
     expect(Date.now() - started).toBeLessThan(5_000);
   });
 
-  it("a client built on getAccessToken renews its token after a 401", async () => {
-    let issued = 0;
+  it.each<[string, (client: WebhooksCC) => Promise<unknown>]>([
+    ["a call", (client) => client.endpoints.list()],
+    ["a download", (client) => client.requests.raw("req-1")],
+    ["a stream", (client) => client.requests.subscribe("abc123")[Symbol.asyncIterator]().next()],
+  ])("renews a token from getAccessToken once after a 401 on %s", async (_, use) => {
+    let token = "whcc_old";
     const getAccessToken = vi.fn(async (options?: { forceRefresh?: boolean }) => {
-      if (options?.forceRefresh || issued === 0) issued++;
-      return `whcc_account${issued}`;
+      if (options?.forceRefresh) token = "whcc_new";
+      return token;
     });
-    mockFetch((url, init) => {
-      if (url.pathname !== "/api/endpoints") return undefined;
-      return new Headers(init.headers).get("authorization") === "Bearer whcc_account1"
-        ? { status: 401, body: { error: "Invalid token" } }
-        : { status: 200, body: { owned: [], shared: [] } };
-    });
-    const client = new WebhooksCC({ baseUrl: BASE, getAccessToken });
-    await client.endpoints.list();
+    mockFetch((_url, init) =>
+      new Headers(init.headers).get("authorization") === "Bearer whcc_new"
+        ? { status: 200, body: { owned: [], shared: [] } }
+        : { status: 401, body: { error: "Invalid token" } }
+    );
+    await use(new WebhooksCC({ baseUrl: BASE, getAccessToken }));
     expect(getAccessToken).toHaveBeenCalledWith({ forceRefresh: true });
+  });
+
+  it("keeps a failing token endpoint apart from a refused token", async () => {
+    const failing = (status: number, details?: Record<string, unknown>) =>
+      new WebhooksCC({
+        baseUrl: BASE,
+        getAccessToken: () =>
+          Promise.reject(new AgentAuthError("failed", status, undefined, details)),
+      }).endpoints.list();
+    await expect(failing(400)).rejects.toBeInstanceOf(UnauthorizedError);
+    await expect(failing(503)).rejects.toMatchObject({
+      statusCode: 503,
+      message: "Could not get an access token: failed (HTTP 503)",
+    });
+    const limited = failing(429, { retry_after: 7 });
+    await expect(limited).rejects.toBeInstanceOf(RateLimitError);
+    await expect(limited).rejects.toMatchObject({ retryAfter: 7 });
+  });
+
+  it.each([429, 503])("a wait goes on after the token endpoint answered %d", async (status) => {
+    mockFetch(() => ({ status: 200, body: [{ id: "req-1", receivedAt: Date.now() }] }));
+    const getAccessToken = vi
+      .fn()
+      .mockRejectedValueOnce(new AgentAuthError("failed", status))
+      .mockResolvedValue("whcc_a");
+    const client = new WebhooksCC({ baseUrl: BASE, getAccessToken });
+    const request = await client.requests.waitFor("abc123", { timeout: 2000, pollInterval: 10 });
+    expect(request.id).toBe("req-1");
   });
 
   it("needs an API key or a token source", () => {

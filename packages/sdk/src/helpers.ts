@@ -130,7 +130,8 @@ export function parseFormBody(request: WebhookLike): ParsedFormBody | undefined 
     return undefined;
   }
 
-  const parsed: ParsedFormBody = {};
+  // Without a prototype, whose members a field could be named like.
+  const parsed: ParsedFormBody = Object.create(null);
   for (const [key, value] of new URLSearchParams(request.body).entries()) {
     const existing = parsed[key];
     if (existing === undefined) {
@@ -144,7 +145,7 @@ export function parseFormBody(request: WebhookLike): ParsedFormBody | undefined 
     parsed[key] = [existing, value];
   }
 
-  return parsed;
+  return { ...parsed };
 }
 
 /**

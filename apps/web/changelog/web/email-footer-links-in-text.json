@@ -1,0 +1,6 @@
+{
+  "title": "Footer links left out of an email's text part",
+  "items": [
+    "An unsubscribe, preferences, help or terms link that was left out of an email's HTML because of its label is now left out of its plain text part too, in the link Found in this email shows and in the links `GET /api/requests/{id}` gives with `extracts=true`. This happens only when the label says nothing else: a link labelled \"Log in to Acme Support\" is still found in the text part"
+  ]
+}

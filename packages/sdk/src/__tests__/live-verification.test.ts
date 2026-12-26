@@ -142,7 +142,7 @@ describe.skipIf(shouldSkip)("Live Signature Verification", () => {
     // Error should be structured JSON with a code field
     const err = JSON.parse(req.signatureError!);
     expect(err.code).toBe("mismatch");
-    expect(err.expected).toBeTruthy();
+    expect(err.expected).toBeUndefined();
     expect(err.received).toBeTruthy();
   });
 

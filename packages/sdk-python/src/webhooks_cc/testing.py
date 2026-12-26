@@ -178,7 +178,6 @@ def capture_during(
     limit = max(_CAPTURE_LIMIT, wanted * 5)
 
     with temporary_endpoint(client, name) as endpoint:
-        until_ms = time.monotonic() * 1000 + timeout_ms
         action(endpoint)
         if isinstance(client, SandboxClient):
             # The sandbox allows 120 reads a minute, and its own wait sits that out.
@@ -190,6 +189,7 @@ def capture_during(
                 since=endpoint.created_at,
                 match=match,
             )
+        until_ms = time.monotonic() * 1000 + timeout_ms
         requests: list[Request] = []
         matched: list[Request] = []
         # Set while everything listed matched: then only a new request helps, and the server

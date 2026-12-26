@@ -47,6 +47,8 @@ the CPU. webhooks.cc never asks for more."""
 _DEFAULT_TIMEOUT_MS = 30_000
 _DEFAULT_CLAIM_TIMEOUT_MS = 15 * 60 * 1000
 _SLOW_DOWN_SECONDS = 5
+# Polls in a row that may fail on the network or with a 5xx before wait_for_claim gives up.
+_MAX_POLL_FAILURES = 5
 
 
 class AgentAuthError(WebhooksCCError):
@@ -623,23 +625,41 @@ def wait_for_claim(
     ``interval`` is in seconds, like :attr:`ClaimAttempt.interval`; ``timeout``
     (default 15 minutes, one code's lifetime) is a duration. Raises
     :class:`AgentAuthError` ``expired_token`` (start a new attempt),
-    ``access_denied`` or ``timeout``.
+    ``access_denied`` or ``timeout``. A poll that fails on the network or with a 5xx is
+    tried again, up to five times in a row. After a 429 (the token endpoint limits each
+    address), it waits as long as Retry-After asks.
     """
-    pause = max(0.0, float(interval))
+    interval = max(0.0, float(interval))
+    failures = 0
     deadline = time.monotonic() + parse_duration(timeout) / 1000
     with _session(http_client) as http:
         while True:
-            result = poll_claim(
-                claim_token, base_url=base_url, timeout=request_timeout, http_client=http
-            )
-            if result.claimed is not None:
-                return result.claimed
-            if result.status == "expired":
-                raise AgentAuthError("expired_token", 400, "The code expired. Start a new claim.")
-            if result.status == "denied":
-                raise AgentAuthError("access_denied", 400, "The human declined.")
-            if result.status == "slow_down":
-                pause += _SLOW_DOWN_SECONDS
+            retry_after = 0
+            try:
+                result = poll_claim(
+                    claim_token, base_url=base_url, timeout=request_timeout, http_client=http
+                )
+            except (WebhooksCCError, httpx.TransportError) as error:
+                if isinstance(error, AgentAuthError) and error.status == 429:
+                    retry_after = error.retry_after or 0
+                else:
+                    failures += 1
+                    refused = isinstance(error, AgentAuthError) and error.status < 500
+                    if refused or failures == _MAX_POLL_FAILURES:
+                        raise
+            else:
+                failures = 0
+                if result.claimed is not None:
+                    return result.claimed
+                if result.status == "expired":
+                    raise AgentAuthError(
+                        "expired_token", 400, "The code expired. Start a new claim."
+                    )
+                if result.status == "denied":
+                    raise AgentAuthError("access_denied", 400, "The human declined.")
+                if result.status == "slow_down":
+                    interval += _SLOW_DOWN_SECONDS
+            pause = max(interval, retry_after)
             if time.monotonic() + pause > deadline:
                 raise AgentAuthError("timeout", 0, "The human did not connect the agent in time.")
             _sleep(pause)

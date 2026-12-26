@@ -225,6 +225,12 @@ export interface Request {
   bodyRaw?: string;
   /** URL query parameters */
   queryParams: Record<string, string>;
+  /**
+   * The query string exactly as sent, up to its first 8,192 characters.
+   * Missing when the request had no query, in search results, and from older
+   * servers.
+   */
+  queryRaw?: string;
   /** Content-Type header value, if present */
   contentType?: string;
   /** Client IP address */
@@ -966,7 +972,11 @@ export interface SearchCountPage {
 
 /** Options for waitFor(). */
 export interface WaitForOptions {
-  /** Maximum time to wait (ms or duration string like "30s", "5m") (default: 30000) */
+  /**
+   * Maximum time to wait (ms or duration string like "30s", "5m") (default: 30000).
+   * When the server does not hold its calls, the wait also ends after
+   * 10,000 checks: about 83 minutes at the default pace.
+   */
   timeout?: number | string;
   /**
    * The server answers a wait the moment something arrives. When it cannot
@@ -1380,7 +1390,11 @@ export interface ListEmailsOptions extends EmailCriteria {
 
 /** Options for `emails.waitFor()`. */
 export interface WaitForEmailOptions extends EmailCriteria {
-  /** Maximum time to wait (ms or duration string like "60s") (default: 60000) */
+  /**
+   * Maximum time to wait (ms or duration string like "60s") (default: 60000).
+   * When the server does not hold its calls, the wait also ends after
+   * 10,000 checks: under three hours at the default pace.
+   */
   timeout?: number | string;
   /** How long to wait before asking again when the server cannot hold the call open (default: 1000) */
   pollInterval?: number | string;

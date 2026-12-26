@@ -302,6 +302,23 @@ function keepLink(url: string, label: string | null): Kept {
   return "kept";
 }
 
+/** Help pages, small print and mail settings, with no other word: "Contact support", "Email preferences". */
+const FOOTER_LABEL =
+  /^[^\p{L}\p{N}]*(?:(?:privacy|policy|terms|of|service|use|conditions|legal|notice|help|support|cent(?:er|re)|contact|visit|get|need|cookies?|preferences|settings|notifications?|subscriptions?|e-?mails?|manage|update|change|edit|view|click|here|to|your|my|our|us|the|and)\b[^\p{L}\p{N}]*)+$/iu;
+
+/**
+ * Whether a label that ruled a link out says for sure that nobody wants it,
+ * so the text part's copy of the URL must go too. A sign-in or confirm link can
+ * be ruled out by its label as well ("Log in to Acme Support", "Confirm your
+ * email preferences"), and then the text part is where it is still found.
+ */
+function isFooterLabel(url: string, label: string): boolean {
+  if (/^\W*(?:unsubscribe|opt-?out)/i.test(label)) return true;
+  // One line about leaving a list, unless it asks for something ("Confirm unsubscribe").
+  if (!label.includes("\n") && /unsubscribe|opt-?out/i.test(label)) return !ACTION.test(label);
+  return FOOTER_LABEL.test(label) && (UNSUBSCRIBE.test(label) || !ACTION.test(url));
+}
+
 /**
  * How a link was kept: by main's rules, or rescued (a help or support host's
  * action path, a social site's action). Rescues read words in paths and
@@ -318,11 +335,15 @@ function* findLinks(
   const seen = new Set<string>();
   const links: ExtractedLink[] = [];
   const rescued: ExtractedLink[] = [];
+  const dropped: string[] = [];
   const add = (rawUrl: string, label: string | null) => {
     const url = cleanUrl(rawUrl);
     if (!url || seen.has(url)) return;
     const kept = keepLink(url, label);
-    if (!kept) return;
+    if (!kept) {
+      if (label !== null && isFooterLabel(url, label)) dropped.push(url);
+      return;
+    }
     seen.add(url);
     const link = { url, label, action: ACTION.test(url) || (label !== null && ACTION.test(label)) };
     const fallback = kept === "rescued" || TRACKER_PATH.test(new URL(url).pathname);
@@ -336,6 +357,8 @@ function* findLinks(
       add(anchor.href, label || null);
     }
   }
+  // The plain text repeats a footer link without the label that ruled it out.
+  for (const url of dropped) seen.add(url);
   yield;
   for (const source of [text, html ? htmlToText(html) : null]) {
     if (!source) continue;

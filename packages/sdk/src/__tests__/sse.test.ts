@@ -46,6 +46,11 @@ describe("parseSSE", () => {
     expect(frames).toEqual([{ event: "message", data: "hello" }]);
   });
 
+  it("forgets the event name at a blank line, also without data", async () => {
+    const frames = await collectFrames(streamFromString("event: ping\n\ndata: hello\n\n"));
+    expect(frames).toEqual([{ event: "message", data: "hello" }]);
+  });
+
   it("handles empty data", async () => {
     const frames = await collectFrames(streamFromString("event: ping\ndata: \n\n"));
     expect(frames).toEqual([{ event: "ping", data: "" }]);

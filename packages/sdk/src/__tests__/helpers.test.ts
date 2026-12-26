@@ -77,13 +77,14 @@ describe("parseFormBody", () => {
     expect(
       parseFormBody(
         makeRequest({
-          body: "foo=bar&foo=baz&hello=world",
+          body: "foo=bar&foo=baz&hello=world&constructor=a",
           contentType: "application/x-www-form-urlencoded",
         })
       )
     ).toEqual({
       foo: ["bar", "baz"],
       hello: "world",
+      constructor: "a",
     });
   });
 

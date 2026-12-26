@@ -5,7 +5,7 @@ import { matchMethod, matchHeader, matchAll } from "../matchers";
 
 const API_KEY = process.env.WHK_API_KEY;
 const BASE_URL = process.env.WHK_BASE_URL ?? "https://webhooks.cc";
-const WEBHOOK_URL = process.env.WHK_WEBHOOK_URL ?? "https://r.webhooks.cc";
+const WEBHOOK_URL = process.env.WHK_WEBHOOK_URL ?? "https://go.webhooks.cc";
 
 describe.skipIf(!API_KEY)("SDK integration tests", () => {
   let client: WebhooksCC;
@@ -333,7 +333,7 @@ describe.skipIf(!API_KEY)("SDK integration tests", () => {
     expect(usage.limit).toBeGreaterThan(0);
     expect(usage.used).toBeGreaterThanOrEqual(0);
     expect(usage.remaining).toBe(Math.max(0, usage.limit - usage.used));
-    expect(["free", "pro"]).toContain(usage.plan);
+    expect(["free", "pro", "business"]).toContain(usage.plan);
   });
 
   it("requests.listPaginated: pages through captured requests with a cursor", async () => {

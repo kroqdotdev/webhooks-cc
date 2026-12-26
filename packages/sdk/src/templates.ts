@@ -3394,7 +3394,7 @@ export async function buildTemplateSendOptions(
       );
     }
 
-    const nowSec = Math.floor(Date.now() / 1000);
+    const nowSec = Math.floor(options.timestamp ?? Date.now() / 1000);
 
     const payloadByTemplate: Record<string, unknown> = {
       delivered: [
@@ -3587,7 +3587,7 @@ export async function buildTemplateSendOptions(
   const method = (options.method ?? "POST").toUpperCase();
   const template = ensureTemplate(provider, options.template);
   const event = options.event ?? defaultEvent(provider, template);
-  const now = new Date();
+  const now = options.timestamp === undefined ? new Date() : new Date(options.timestamp * 1000);
 
   const built = buildTemplatePayload(provider, template, event, now, options.body);
 
@@ -3840,11 +3840,8 @@ export async function buildTemplateSendOptions(
   }
 
   if (provider === "paypal") {
-    const timestamp = options.timestamp
-      ? new Date(options.timestamp * 1000).toISOString()
-      : new Date().toISOString();
     headers["paypal-transmission-id"] = randomUuid();
-    headers["paypal-transmission-time"] = timestamp;
+    headers["paypal-transmission-time"] = now.toISOString();
     headers["paypal-cert-url"] =
       `https://api.sandbox.paypal.com/v1/notifications/certs/CERT-${randomHex(16)}`;
     headers["paypal-auth-algo"] = "SHA256withRSA";

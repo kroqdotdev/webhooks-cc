@@ -3058,12 +3058,6 @@ def _discord_payloads(timestamp_sec: float) -> dict[str, Any]:
     }
 
 
-def _paypal_time(timestamp: float | None) -> str:
-    if timestamp:
-        return _iso(math.trunc(timestamp * 1000))
-    return _iso(_now_ms())
-
-
 def build_template_request(
     url: str,
     *,
@@ -3129,7 +3123,7 @@ def build_template_request(
 
     if provider == "sendgrid":
         resolved_template = _ensure_template(provider, template)
-        now_sec = _now_seconds()
+        now_sec = math.floor(seconds())
 
         def sendgrid_event(email: str, kind: str, **fields: Any) -> list[dict[str, Any]]:
             return [
@@ -3279,7 +3273,8 @@ def build_template_request(
     signing_secret = "" if provider == "paypal" else require_secret()
     resolved_template = _ensure_template(provider, template)
     resolved_event = event if event is not None else _default_event(provider, resolved_template)
-    built = _build_payload(provider, resolved_template, resolved_event, _now_ms(), body)
+    now_ms = _now_ms() if timestamp is None else math.trunc(timestamp * 1000)
+    built = _build_payload(provider, resolved_template, resolved_event, now_ms, body)
 
     out: dict[str, str] = {
         "content-type": built.content_type,
@@ -3450,7 +3445,7 @@ def build_template_request(
 
     if provider == "paypal":
         out["paypal-transmission-id"] = _random_uuid()
-        out["paypal-transmission-time"] = _paypal_time(timestamp)
+        out["paypal-transmission-time"] = _iso(now_ms)
         out["paypal-cert-url"] = (
             f"https://api.sandbox.paypal.com/v1/notifications/certs/CERT-{_random_hex(16)}"
         )

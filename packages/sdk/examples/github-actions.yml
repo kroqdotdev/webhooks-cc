@@ -2,7 +2,7 @@
 # for webhook integration testing in CI.
 #
 # Prerequisites:
-# 1. Create an API key at https://webhooks.cc/settings
+# 1. Create an API key at https://webhooks.cc/account/api-keys
 # 2. Add it as a repository secret named WHK_API_KEY
 
 name: Webhook Integration Tests

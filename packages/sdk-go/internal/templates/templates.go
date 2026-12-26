@@ -362,7 +362,7 @@ func Build(url string, p Params) (*Request, error) {
 		switch provider {
 		case "sendgrid":
 			headers["user-agent"] = "SendGrid/1.0"
-			sample = sendgridPayload(template, time.Now().Unix())
+			sample = sendgridPayload(template, seconds())
 		case "discord":
 			timestamp := seconds()
 			headers["x-signature-timestamp"] = strconv.FormatInt(timestamp, 10)
@@ -400,6 +400,9 @@ func Build(url string, p Params) (*Request, error) {
 		event = defaultEvent(provider, template)
 	}
 	nowMS := time.Now().UnixMilli()
+	if !p.Timestamp.IsZero() {
+		nowMS = p.Timestamp.Unix() * 1000
+	}
 	built, err := buildPayload(payloadContext{
 		provider: provider,
 		template: template,
@@ -552,11 +555,7 @@ func Build(url string, p Params) (*Request, error) {
 	case "workos":
 		// WorkOS signs `${t}.${body}` with t in milliseconds, and the header puts a
 		// space after the comma.
-		ms := time.Now().UnixMilli()
-		if !p.Timestamp.IsZero() {
-			ms = p.Timestamp.Unix() * 1000
-		}
-		t := strconv.FormatInt(ms, 10)
+		t := strconv.FormatInt(nowMS, 10)
 		out["workos-signature"] = "t=" + t + ", v1=" + hexSHA256(t+"."+payload)
 	case "sentry":
 		out["sentry-hook-signature"] = hexSHA256(payload)
@@ -574,12 +573,8 @@ func Build(url string, p Params) (*Request, error) {
 			return nil, err
 		}
 	case "paypal":
-		transmitted := time.Now().UnixMilli()
-		if !p.Timestamp.IsZero() {
-			transmitted = p.Timestamp.Unix() * 1000
-		}
 		out["paypal-transmission-id"] = randomUUID()
-		out["paypal-transmission-time"] = isoTime(transmitted)
+		out["paypal-transmission-time"] = isoTime(nowMS)
 		out["paypal-cert-url"] = "https://api.sandbox.paypal.com/v1/notifications/certs/CERT-" + randomHex(16)
 		out["paypal-auth-algo"] = "SHA256withRSA"
 		// PayPal signs with its own private key, which a test cannot hold. This

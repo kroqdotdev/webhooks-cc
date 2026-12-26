@@ -315,7 +315,8 @@ function multipart(
 
 /** The body as text: every chunk of a text-mode body decodes as UTF-8 (see attachmentFiles). */
 function asText(built: BuiltBody): InboundEmailPayload {
-  const decoder = new TextDecoder("utf-8");
+  // A file's byte order mark is part of the file.
+  const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
   return {
     contentType: built.contentType,
     body: built.chunks

@@ -1638,6 +1638,28 @@ describe("WorkOS templates produce verifiable t=<ms>, v1=<hex> requests", () => 
     });
     expect(result.headers?.["workos-signature"]).toMatch(/^t=1700000000000, v1=[0-9a-f]{64}$/);
   });
+
+  it("uses a timestamp override in the sample itself", async () => {
+    const build = async (
+      provider: "mailgun" | "linear" | "sendgrid" | "paypal",
+      timestamp: number
+    ) => {
+      const built = await buildTemplateSendOptions(ENDPOINT_URL, {
+        provider,
+        secret: TEST_SECRET,
+        timestamp,
+      });
+      return { headers: built.headers ?? {}, body: JSON.parse(String(built.body)) };
+    };
+    const mailgun = await build("mailgun", 1_700_000_000);
+    expect(mailgun.body.signature.timestamp).toBe("1700000000");
+    const linear = await build("linear", 1_700_000_000);
+    expect(linear.body.webhookTimestamp).toBe(1_700_000_000_000);
+    expect(linear.headers["linear-timestamp"]).toBe("1700000000000");
+    expect((await build("sendgrid", 1_700_000_000)).body[0].timestamp).toBe(1_700_000_000);
+    const paypal = await build("paypal", 0);
+    expect(paypal.headers["paypal-transmission-time"]).toBe("1970-01-01T00:00:00.000Z");
+  });
 });
 
 // ─── Payloads and headers matched to each provider's current docs ──────

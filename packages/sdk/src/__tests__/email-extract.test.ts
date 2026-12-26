@@ -274,11 +274,43 @@ describe("extractFromEmail", () => {
     }
   });
 
+  it.each([
+    ["Log in to Acme Support", "https://app.acme.test/login?token=1"],
+    ["Accept the terms and activate your account", "https://app.acme.test/activate?token=1"],
+    ["Confirm your email preferences", "https://click.acme.test/u/1"],
+    ["Join Acme Legal", "https://click.acme.test/u/1"],
+    ["Sign in to manage notifications", "https://click.acme.test/u/1"],
+    ["登录 Support", "https://click.acme.test/u/1"],
+  ])("finds the link of %j in the text part", (label, url) => {
+    const mail = { subject: null, text: `Go to ${url}`, html: `<a href="${url}">${label}</a>` };
+    expect(extractFromEmail(mail).links.map((link) => link.url)).toEqual([url]);
+  });
+
+  it("drops footer links even when the text part repeats them", () => {
+    const url = "https://click.acme.test/u/1";
+    for (const label of [
+      "Unsubscribe",
+      "No longer interested? Unsubscribe here",
+      "Manage your email preferences",
+      "Visit our Help Center",
+      "Terms of Service",
+    ]) {
+      const mail = {
+        subject: null,
+        text: `${label}: ${url}`,
+        html: `<a href="${url}">${label}</a>`,
+      };
+      expect(extractFromEmail(mail).links, label).toEqual([]);
+    }
+  });
+
   it("drops unsubscribe links even when they carry a token", () => {
     const found = extractFromEmail({
       subject: null,
-      text: null,
-      html: `<a href="https://acme.test/email/unsubscribe?token=Zk3q9v">Unsubscribe</a>
+      // The text part repeats the click-tracked link without its label.
+      text: "Unsubscribe: https://click.acme.test/u/abc123",
+      html: `<a href="https://click.acme.test/u/abc123">Unsubscribe</a>
+<a href="https://acme.test/email/unsubscribe?token=Zk3q9v">Unsubscribe</a>
 <a href="https://acme.test/account?auth=Qw81xk">Manage email preferences</a>
 <a href="https://acme.test/confirm?token=Zk3q9v">Confirm</a>`,
     });
@@ -416,6 +448,22 @@ describe("tag handling edge cases", () => {
     });
     expect(links[0]?.url).toBe("https://x.io/confirm?t=9");
   });
+});
+
+describe("a label as long as the email", () => {
+  // The server keeps 256 KB of an email's HTML. Quadratic, one of these takes over ten seconds.
+  it.each(["optout", "unsubscribe ", "help ", "e-mail", "opt-", "- ", "manage "])(
+    "takes linear time on %j repeated",
+    (word) => {
+      const label = word.repeat(256_000 / word.length);
+      const started = performance.now();
+      for (const end of ["<br>x", "x", "!"]) {
+        const html = `<a href="https://x.io/a">help ${label}${end}</a>`;
+        extractFromEmail({ subject: null, text: null, html });
+      }
+      expect(performance.now() - started).toBeLessThan(2_000);
+    }
+  );
 });
 
 describe("emailAnchors", () => {

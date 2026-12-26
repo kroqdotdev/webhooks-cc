@@ -73,10 +73,10 @@ func (c *Client) CaptureDuring(ctx context.Context, action func(*Endpoint) error
 	limit := max(captureListLimit, wanted*5)
 	var captured []Request
 	err := c.WithTemporaryEndpoint(ctx, CreateEndpointOptions{Name: opts.Name}, func(endpoint *Endpoint) error {
-		until := time.Now().Add(timeout)
 		if err := action(endpoint); err != nil {
 			return err
 		}
+		until := time.Now().Add(timeout)
 		var requests, matched []Request
 		// Set while everything listed matched: then only a new request helps,
 		// and the server holds the call until one comes. One that did not match

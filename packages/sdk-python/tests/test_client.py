@@ -1555,6 +1555,10 @@ def test_temporary_endpoint_and_capture_during() -> None:
     assert actions == ["tmp"]
     assert len(deleted) == 2
 
+    # The timeout starts after the action.
+    [request] = capture_during(client, lambda endpoint: time.sleep(0.06), timeout=50)
+    assert request.id == "r1"
+
 
 class _SlowStream:
     """A local SSE server: keepalives every ``interval`` seconds, then one request."""

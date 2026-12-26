@@ -1,5 +1,5 @@
 import { describe, it, expect, expectTypeOf, vi, beforeEach, afterEach } from "vitest";
-import { RecentIdSet, WebhooksCC } from "../client";
+import { collectMatchingRequests, RecentIdSet, WebhooksCC } from "../client";
 import { WebhooksCCError, NotFoundError, TimeoutError } from "../errors";
 import { captureDuring } from "../testing";
 import type { ListRequestsOptions, PaginatedResult, Request, RequestWithoutBody } from "../types";
@@ -1471,11 +1471,11 @@ describe("WebhooksCC", () => {
                     authorization: "Bearer secret",
                     "x-test": "yes",
                   },
-                  body: '{"ok":true}',
+                  body: "@.env",
                   queryParams: { foo: "bar" },
                   contentType: "application/json",
                   ip: "127.0.0.1",
-                  size: 11,
+                  size: 5,
                   receivedAt: 1000,
                 },
               ],
@@ -1494,6 +1494,8 @@ describe("WebhooksCC", () => {
       expect(result[0]).toContain("curl -X POST");
       expect(result[0]).toContain('-H "content-type: application/json"');
       expect(result[0]).toContain('-H "x-test: yes"');
+      // curl reads a leading @ as a file name in -d and --data-binary.
+      expect(result[0]).toContain("--data-raw '@.env'");
       expect(result[0]).not.toContain("authorization");
       expect(result[0]).toContain("https://go.test.webhooks.cc/w/abc123/webhook?foo=bar");
     });
@@ -1586,6 +1588,7 @@ describe("WebhooksCC", () => {
         ...request1,
         _id: "r2",
         body: '{"step":2}',
+        queryRaw: "id=1&id=2",
         receivedAt: 1001,
       };
       const onReconnect = vi.fn();
@@ -1617,6 +1620,7 @@ describe("WebhooksCC", () => {
 
       expect(first.value?.id).toBe("r1");
       expect(second.value?.id).toBe("r2");
+      expect(second.value?.queryRaw).toBe("id=1&id=2");
       expect(done.done).toBe(true);
       expect(onReconnect).toHaveBeenCalledWith(1);
       expect(globalThis.fetch).toHaveBeenCalledTimes(2);
@@ -2781,6 +2785,17 @@ describe("WebhooksCC", () => {
       expect(globalThis.fetch).toHaveBeenCalledTimes(2);
     });
 
+    it("does not repeat a call with a time budget of its own", async () => {
+      globalThis.fetch = vi.fn().mockRejectedValue(new TypeError("fetch failed"));
+      await expect(
+        createClient({ retry: { maxAttempts: 3, backoffMs: 5_000 } }).billing.getCheckout(
+          "2f9f7bb0-8b7f-4a56-9f0e-0c5cbb6a1c11",
+          { timeout: 500 }
+        )
+      ).rejects.toThrow("fetch failed");
+      expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+    });
+
     it("repeats requests.clear() only with a before time", async () => {
       const cleared = {
         ok: true,
@@ -2845,4 +2860,20 @@ describe("WebhooksCC", () => {
       await client.endpoints.get("ABC123");
     });
   });
+});
+
+it("a wait that ran out of checks says how long it waited, not its timeout", async () => {
+  vi.useFakeTimers().setTimerTickMode("nextTimerAsync");
+  const list = vi.fn(async () => []);
+  try {
+    const wait = collectMatchingRequests(
+      list,
+      { timeout: "1h", pollInterval: 10, count: 1 },
+      { slug: "abc", noun: "request" }
+    );
+    await expect(wait).rejects.toThrow("Timed out after 100000ms waiting for a request");
+    expect(list).toHaveBeenCalledTimes(10_000);
+  } finally {
+    vi.useRealTimers();
+  }
 });
