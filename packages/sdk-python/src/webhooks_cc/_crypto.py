@@ -7,7 +7,6 @@ These mirror the TypeScript SDK byte for byte; the conformance vectors in
 from __future__ import annotations
 
 import base64
-import binascii
 import hashlib
 import hmac
 import json
@@ -71,10 +70,7 @@ def from_base64(value: str) -> bytes:
             data = data[:-1]
     if len(data) % 4 == 1 or not _BASE64_ALPHABET.match(data):
         raise ValueError("invalid base64")
-    try:
-        return base64.b64decode(data + "=" * (-len(data) % 4))
-    except binascii.Error as error:  # pragma: no cover - excluded by the checks above
-        raise ValueError("invalid base64") from error
+    return base64.b64decode(data + "=" * (-len(data) % 4))
 
 
 def hex_to_bytes(value: str) -> bytes:
@@ -153,20 +149,12 @@ def build_twilio_signature_payload(url: str, params: Sequence[tuple[str, str]]) 
     return out
 
 
-def _adyen_field(value: Any) -> str:
-    if value is None:
-        return ""
-    if isinstance(value, str):
-        return value
-    return js_string(value)
-
-
 def adyen_data_to_sign(item: Mapping[str, Any]) -> str:
     """The fields of an Adyen notification item that its HMAC covers, joined with ``:``."""
     amount = item.get("amount")
     amount = amount if isinstance(amount, Mapping) else {}
     return ":".join(
-        _adyen_field(value)
+        "" if value is None else js_string(value)
         for value in (
             item.get("pspReference"),
             item.get("originalReference"),
@@ -190,8 +178,6 @@ def adyen_hmac(item: Mapping[str, Any], hex_key: str) -> str:
 
 def js_number(value: float) -> str:
     """Format a number as JavaScript's ``String(number)`` does."""
-    if isinstance(value, bool):
-        raise TypeError("bool is not a number")
     if isinstance(value, int):
         return str(value)
     if math.isnan(value):

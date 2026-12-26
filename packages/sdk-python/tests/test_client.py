@@ -42,8 +42,9 @@ from webhooks_cc.models import (
 from webhooks_cc.testing import capture_during, temporary_endpoint
 from webhooks_cc.verify import verify_signature
 
+from .samples import NOW_MS, captured
+
 Handler = Callable[[httpx.Request], httpx.Response]
-NOW_MS = int(time.time() * 1000)
 
 
 def make_client(handler: Handler, **options: Any) -> WebhooksCC:
@@ -51,21 +52,15 @@ def make_client(handler: Handler, **options: Any) -> WebhooksCC:
     return WebhooksCC("whcc_test", http_client=http, **options)
 
 
-def captured(request_id: str, **fields: Any) -> dict[str, Any]:
-    return {
-        "id": request_id,
-        "endpointId": "e1",
-        "method": "POST",
-        "path": "/",
-        "headers": {"content-type": "application/json"},
-        "body": "{}",
-        "queryParams": {},
-        "ip": "203.0.113.7",
-        "size": 2,
-        "receivedAt": NOW_MS,
-        "kind": "http",
-        **fields,
-    }
+def make_agent_client(handler: Handler, timeout: str = "30s") -> WebhooksCC:
+    return WebhooksCC._for_agent(
+        assertion="assertion",
+        token=None,
+        binding=None,
+        base_url="https://api.test",
+        timeout=timeout,
+        http_client=httpx.Client(transport=httpx.MockTransport(handler)),
+    )
 
 
 def email_record(request_id: str, tag: str | None, subject: str) -> dict[str, Any]:
@@ -1064,6 +1059,7 @@ def test_a_wait_stopped_by_its_number_of_checks_says_how_long_it_took(
     assert caught.value.timeout_ms < 10_000
 
 
+@pytest.mark.usefixtures("fake_clock")
 def test_a_wait_that_ends_while_its_checks_fail_says_so() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("Connection refused", request=request)
@@ -1545,6 +1541,7 @@ def test_subscribe_does_not_retry_a_bad_key() -> None:
     assert len(calls) == 1
 
 
+@pytest.mark.usefixtures("fake_clock")
 def test_temporary_endpoint_and_capture_during() -> None:
     deleted: list[str] = []
     requests_seen = 0
@@ -1732,6 +1729,21 @@ def test_send_to_never_follows_redirects_even_with_a_client_that_would() -> None
     assert hosts == ["handler.test"]
 
 
+def test_endpoints_send_sends_what_it_is_given_to_the_capture_url() -> None:
+    sent: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        return httpx.Response(200)
+
+    client = make_client(handler, webhook_url="https://go.test")
+    client.endpoints.send("acme", method="PUT", headers={"X-Order": "7"}, body={"paid": True})
+    [request] = sent
+    assert (request.method, str(request.url)) == ("PUT", "https://go.test/w/acme")
+    assert request.headers["x-order"] == "7"
+    assert json.loads(request.content) == {"paid": True}
+
+
 def test_update_sends_retention_and_layouts_and_reads_them_back() -> None:
     bodies: list[Any] = []
     layout = {
@@ -1842,21 +1854,11 @@ def test_preview_layouts_reads_the_parsed_result() -> None:
 
 
 def test_requests_carry_the_parse_and_stored_attachments() -> None:
-    from webhooks_cc.models import Request
-
     request = Request.from_dict(
-        {
-            "id": "r1",
-            "endpointId": "e1",
-            "method": "EMAIL",
-            "path": "acme@mailhooks.cc",
-            "headers": {},
-            "queryParams": {},
-            "ip": "192.0.2.1",
-            "size": 10,
-            "receivedAt": 1,
-            "kind": "email",
-            "email": {
+        captured(
+            "r1",
+            kind="email",
+            email={
                 "subject": "Order 1",
                 "stored": True,
                 "attachments": [
@@ -1868,8 +1870,8 @@ def test_requests_carry_the_parse_and_stored_attachments() -> None:
                     }
                 ],
             },
-            "parsed": {"status": "no_layout", "layout": None, "fields": {}, "lineItems": []},
-        }
+            parsed={"status": "no_layout", "layout": None, "fields": {}, "lineItems": []},
+        )
     )
     assert request.email is not None and request.email.stored
     assert request.email.attachments[0].url == "https://x/a"
@@ -1948,28 +1950,18 @@ STORED_BYTES = b"Subject: Order 1\r\n\r\n\x00\xff\xfe not UTF-8\r\n"
 
 
 def test_requests_decode_partial_flag() -> None:
-    from webhooks_cc.models import Request
-
     request = Request.from_dict(
-        {
-            "id": "r1",
-            "endpointId": "e1",
-            "method": "EMAIL",
-            "path": "acme@mailhooks.cc",
-            "headers": {},
-            "queryParams": {},
-            "ip": "192.0.2.1",
-            "size": 10,
-            "receivedAt": 1,
-            "kind": "email",
-            "parsed": {
+        captured(
+            "r1",
+            kind="email",
+            parsed={
                 "status": "matched",
                 "layout": {"id": "orders", "name": "Orders"},
                 "fields": {},
                 "lineItems": [],
                 "partial": True,
             },
-        }
+        )
     )
     assert request.parsed is not None and request.parsed.partial is True
 
@@ -2546,6 +2538,7 @@ def test_a_page_that_times_out_says_how_long_it_had(monkeypatch: pytest.MonkeyPa
     assert 4500 < caught.value.timeout_ms <= 5000
 
 
+@pytest.mark.usefixtures("fake_clock")
 def test_a_later_page_cut_short_by_the_deadline_ends_the_search(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -2623,6 +2616,7 @@ def test_retries_inside_a_search_stay_within_its_deadline(monkeypatch: pytest.Mo
     assert slept == [60_000] * 4
 
 
+@pytest.mark.usefixtures("fake_clock")
 def test_timeout_retries_inside_a_search_get_the_time_that_is_left(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -2639,10 +2633,10 @@ def test_timeout_retries_inside_a_search_get_the_time_that_is_left(
     with pytest.raises(errors.TimeoutError):
         client.requests.search(q="x")
     # Each try had only what was left of the 400 ms, and no try began after them.
-    assert timeouts == sorted(timeouts, reverse=True) and timeouts[0] <= 0.4
-    assert 1 < len(timeouts) < 4
+    assert timeouts == pytest.approx([0.4, 0.15])
 
 
+@pytest.mark.usefixtures("fake_clock")
 def test_a_slow_token_refresh_inside_a_search_ends_at_its_deadline(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -2663,19 +2657,9 @@ def test_a_slow_token_refresh_inside_a_search_ends_at_its_deadline(
             return httpx.Response(200, json={"count": 2, "exact": False, "cursor": "c1"})
         return search_response(["r1"], complete=False, cursor="c1")
 
-    def agent_client(timeout: str) -> WebhooksCC:
-        return WebhooksCC._for_agent(
-            assertion="assertion",
-            token=None,
-            binding=None,
-            base_url="https://api.test",
-            timeout=timeout,
-            http_client=httpx.Client(transport=httpx.MockTransport(handler)),
-        )
-
     # The refresh had what was left of the search, not the client's 30 s, and running
     # out of it ends the search with what it has.
-    client = agent_client("30s")
+    client = make_agent_client(handler)
     assert [r.id for r in client.requests.search(q="x")] == ["r1"]
     assert exchanges[0] <= 1.0 and exchanges[1] <= 1.0
     client._tokens.drop()  # type: ignore[union-attr]
@@ -2687,7 +2671,7 @@ def test_a_slow_token_refresh_inside_a_search_ends_at_its_deadline(
     with pytest.raises(errors.TimeoutError) as caught:
         client.requests.search_page(q="x", cursor="c1")
     assert (exchanges, caught.value.timeout_ms) == ([30.0, 30.0], 30_000)
-    own = agent_client("500ms")
+    own = make_agent_client(handler, "500ms")
     with pytest.raises(errors.TimeoutError) as caught:
         own.requests.search(q="x")
     assert caught.value.timeout_ms == 500
@@ -2706,14 +2690,7 @@ def test_a_held_call_gets_the_room_its_answer_needs_and_a_repeated_one_ends_with
             raise httpx.ReadTimeout("stalled", request=request)
         return httpx.Response(200, json=[captured("r1")])
 
-    client = WebhooksCC._for_agent(
-        assertion="assertion",
-        token=None,
-        binding=None,
-        base_url="https://api.test",
-        timeout="30s",
-        http_client=httpx.Client(transport=httpx.MockTransport(handler)),
-    )
+    client = make_agent_client(handler)
     assert client.requests.wait_for("acme", timeout="3s", poll_interval=10).id == "r1"
     # Held for 3 s and 10 s of room, not the client's 30 s; then what the wait has left;
     # then a plain list.
@@ -2722,6 +2699,7 @@ def test_a_held_call_gets_the_room_its_answer_needs_and_a_repeated_one_ends_with
     assert reads[2] == 30
 
 
+@pytest.mark.usefixtures("fake_clock")
 @pytest.mark.parametrize("renews", [False, True])
 def test_a_held_call_that_the_end_of_the_wait_cut_short_is_no_failed_check(renews: bool) -> None:
     calls = 0
@@ -2736,20 +2714,14 @@ def test_a_held_call_that_the_end_of_the_wait_cut_short_is_no_failed_check(renew
         time.sleep(0.12)
         raise httpx.ReadTimeout("stalled", request=request)
 
-    client = WebhooksCC._for_agent(
-        assertion="assertion",
-        token=None,
-        binding=None,
-        base_url="https://api.test",
-        timeout="30s",
-        http_client=httpx.Client(transport=httpx.MockTransport(handler)),
-    )
+    client = make_agent_client(handler)
     with pytest.raises(errors.TimeoutError) as caught:
         client.requests.wait_for("acme", timeout=100)
     assert calls == (2 if renews else 1)
     assert ("The last check failed" in str(caught.value)) is not renews
 
 
+@pytest.mark.usefixtures("fake_clock")
 @pytest.mark.parametrize("helper", [False, True])
 @pytest.mark.parametrize(
     ("answers", "retries", "slow_token", "failed"),
@@ -2787,14 +2759,7 @@ def test_a_wait_names_the_failure_before_a_call_its_end_cut_short(
             return stall(request)
         return httpx.Response(status, json=[] if status == 200 else {"error": "busy"})
 
-    client = WebhooksCC._for_agent(
-        assertion="assertion",
-        token=None,
-        binding=None,
-        base_url="https://api.test",
-        timeout="30s",
-        http_client=httpx.Client(transport=httpx.MockTransport(handler)),
-    )
+    client = make_agent_client(handler)
     client._long_poll = False
     if retries:
         client._retry, client._backoff_ms = RetryOptions(max_attempts=2), 5
@@ -2807,6 +2772,7 @@ def test_a_wait_names_the_failure_before_a_call_its_end_cut_short(
     assert re.search(pattern, str(caught.value))
 
 
+@pytest.mark.usefixtures("fake_clock")
 @pytest.mark.parametrize("helper", [False, True])
 def test_a_wait_says_why_its_last_check_failed_also_a_held_one(helper: bool) -> None:
     def run(*answers: int | None) -> str:
@@ -2842,8 +2808,6 @@ def test_a_wait_says_why_its_last_check_failed_also_a_held_one(helper: bool) -> 
 
 
 def test_request_carries_endpoint_slug_when_read_by_id() -> None:
-    from webhooks_cc.models import Request
-
     request = Request.from_dict(
         {"id": "r1", "endpointId": "e1", "endpointSlug": "acme", "method": "POST", "path": "/"}
     )

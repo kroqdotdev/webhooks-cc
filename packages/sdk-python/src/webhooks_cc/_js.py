@@ -13,6 +13,7 @@ import json
 import math
 import re
 from typing import Any
+from urllib.parse import parse_qsl
 
 # What String.prototype.trim(), Number() and a regular expression's \s treat as whitespace.
 JS_WHITESPACE = "".join(
@@ -35,6 +36,12 @@ _JS_RADIX = re.compile(r"0(?:[xX]([0-9a-fA-F]+)|[oO]([0-7]+)|[bB]([01]+))")
 def js_trim(value: str) -> str:
     """JavaScript's ``value.trim()``."""
     return value.strip(JS_WHITESPACE)
+
+
+def url_search_params(text: str) -> list[tuple[str, str]]:
+    """The entries of JavaScript's ``new URLSearchParams(text)``: one leading ``?``
+    dropped, repeats and order kept."""
+    return parse_qsl(text.removeprefix("?"), keep_blank_values=True)
 
 
 def js_to_number(value: str | None) -> float:

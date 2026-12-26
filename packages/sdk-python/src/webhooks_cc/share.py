@@ -78,9 +78,6 @@ class ShareRequestEvent:
     ms: int
 
 
-ShareEventName = Literal["live", "reconnected", "request", "notice", "retrying", "stopped", "error"]
-
-
 @dataclass(frozen=True)
 class ShareEvent:
     """One line ``whk share --json`` printed: ``event`` names it, ``data`` holds it all."""

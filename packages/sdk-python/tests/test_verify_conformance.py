@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import json
 from typing import Any
 
 import httpx
@@ -10,7 +11,12 @@ import pytest
 
 from tests.conformance import load, vector_id
 from webhooks_cc import verify as verify_module
-from webhooks_cc._crypto import PUBLIC_KEY_SECRET_MESSAGE, hmac_digest, to_base64
+from webhooks_cc._crypto import (
+    PUBLIC_KEY_SECRET_MESSAGE,
+    decode_standard_webhook_secret,
+    hmac_digest,
+    to_base64,
+)
 from webhooks_cc.errors import WebhookVerificationError
 from webhooks_cc.verify import (
     RelayedRequestInfo,
@@ -120,6 +126,32 @@ def test_forwarded_email_returns_the_event() -> None:
     assert event["data"]["address"].endswith("@mailhooks.cc")
 
 
+@pytest.mark.parametrize(
+    ("name", "missing"),
+    [
+        *(("forwarded email", field) for field in ("type", "timestamp", "data")),
+        *(("forwarded email", f"data.{field}") for field in ("id", "address", "headers")),
+        *(("forwarded request", f"data.{field}") for field in ("id", "method", "path", "headers")),
+    ],
+)
+def test_a_signed_event_without_one_of_its_fields_is_refused(name: str, missing: str) -> None:
+    vector = _vector(FORWARDING, name)
+    event = json.loads(vector["body"])
+    *parents, field = missing.split(".")
+    del (event[parents[0]] if parents else event)[field]
+    body, headers = json.dumps(event), vector["headers"]
+    signed = f"{headers['webhook-id']}.{headers['webhook-timestamp']}.{body}"
+    signature = to_base64(
+        hmac_digest("sha256", decode_standard_webhook_secret(vector["secret"]), signed)
+    )
+    vector = {
+        **vector,
+        "body": body,
+        "headers": {**headers, "webhook-signature": f"v1,{signature}"},
+    }
+    assert _run_forwarding(vector) == {"error": "invalid_payload"}
+
+
 def test_forwarded_email_tolerance_is_adjustable() -> None:
     vector = _vector(FORWARDING, "forwarded email, timestamp more than 300 seconds old")
     event = verify_forwarded_email(
@@ -155,10 +187,7 @@ def test_relayed_request_returns_the_metadata() -> None:
     assert info.request_id == headers["webhooks-cc-request-id"]
     assert info.received_at == headers["webhooks-cc-received-at"]
     assert info.endpoint == headers.get("webhooks-cc-endpoint")
-    expected_attempt = (
-        int(headers["webhooks-cc-attempt"]) if "webhooks-cc-attempt" in headers else None
-    )
-    assert info.attempt == expected_attempt
+    assert info.attempt == 1
 
 
 @pytest.mark.parametrize(
@@ -219,7 +248,7 @@ def test_required_options() -> None:
     ],
 )
 def test_paypal_certificate_urls(url: str, allowed: bool) -> None:
-    assert verify_module._is_allowed_paypal_certificate_url(url) is allowed
+    assert (verify_module._canonical_paypal_certificate_url(url) is not None) is allowed
 
 
 def _paypal_vector() -> dict[str, Any]:

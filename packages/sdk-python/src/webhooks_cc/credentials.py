@@ -30,6 +30,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
 
+from ._js import json_parse
+
 AGENT_FILE_ENV = "WHK_AGENT_FILE"
 """The environment variable that names the file's full path, overriding the default."""
 
@@ -346,15 +348,10 @@ def apply_write(
     return root
 
 
-def _reject_constant(name: str) -> Any:
-    # JSON has no NaN or Infinity; Python's parser accepts them, JavaScript's does not.
-    raise ValueError(f"invalid JSON constant {name}")
-
-
 def parse_file_text(text: str) -> Any:
     """The parsed file, or ``None`` when it is not JSON."""
     try:
-        return json.loads(text, parse_constant=_reject_constant)
+        return json_parse(text)
     except ValueError:
         return None
 

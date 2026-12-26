@@ -21,7 +21,7 @@ import zlib
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, TypeAlias
-from urllib.parse import unquote, urljoin, urlsplit, urlunsplit
+from urllib.parse import urljoin, urlsplit, urlunsplit
 
 import httpx
 
@@ -37,9 +37,9 @@ from ._crypto import (
     to_base64,
     to_hex,
 )
-from ._js import JS_SPACE, js_to_number, js_trim
+from ._js import JS_SPACE, js_to_number, js_trim, url_search_params
 from ._js import json_parse as _parse_json
-from .errors import WebhookVerificationError
+from .errors import WebhookVerificationError, _format_number
 
 HeadersInput: TypeAlias = Mapping[Any, Any] | Iterable[tuple[Any, Any]]
 """Request headers: a mapping, or name and value pairs. Names match in any case."""
@@ -262,30 +262,12 @@ def _parse_paddle_signature(header: str | None) -> tuple[str, list[str]] | None:
     return timestamp, signatures
 
 
-def _url_search_params(text: str) -> list[tuple[str, str]]:
-    """Form parameters as the WHATWG URLSearchParams parser reads them."""
-    if text.startswith("?"):
-        text = text[1:]
-    params: list[tuple[str, str]] = []
-    for piece in text.split("&"):
-        if not piece:
-            continue
-        name, _, value = piece.partition("=")
-        params.append(
-            (
-                unquote(name.replace("+", " "), errors="replace"),
-                unquote(value.replace("+", " "), errors="replace"),
-            )
-        )
-    return params
-
-
 def _twilio_params(body: BodyInput | Mapping[str, Any]) -> list[tuple[str, str]]:
     if body is None:
         return []
     if isinstance(body, Mapping):
         return [(str(key), js_string(value)) for key, value in body.items()]
-    return _url_search_params(_body_text(body))
+    return url_search_params(_body_text(body))
 
 
 # --- per-provider checks ---------------------------------------------------------------
@@ -417,7 +399,7 @@ def _twilio_body_hash(url: str) -> str | None:
         return None
     fragment = url.find("#", query_start)
     query = url[query_start + 1 : None if fragment == -1 else fragment]
-    return next((value for name, value in _url_search_params(query) if name == "bodySHA256"), None)
+    return next((value for name, value in url_search_params(query) if name == "bodySHA256"), None)
 
 
 def verify_twilio_signature(
@@ -709,7 +691,7 @@ def verify_mailgun_signature(body: BodyInput, secret: str) -> bool:
         parsed = _parse_json(text)
     except ValueError:
         form: dict[str, str] = {}
-        for name, value in _url_search_params(text):
+        for name, value in url_search_params(text):
             form.setdefault(name, value)
         return _mailgun_fields_match(
             {key: form[key] for key in ("timestamp", "token", "signature") if key in form},
@@ -970,11 +952,6 @@ def _canonical_paypal_certificate_url(cert_url: str) -> str | None:
     return canonical
 
 
-def _is_allowed_paypal_certificate_url(cert_url: str) -> bool:
-    """An https URL on a PayPal API host whose path starts with ``/v1/notifications/certs/``."""
-    return _canonical_paypal_certificate_url(cert_url) is not None
-
-
 _C0_AND_SPACE = "".join(chr(code) for code in range(0x21))
 _PEM_PATTERN = "-----BEGIN {label}-----([\\s\\S]+?)-----END {label}-----"
 
@@ -1233,13 +1210,6 @@ def verify_resend_signature(
     return verify_clerk_signature(body, headers, secret, endpoint_id=endpoint_id)
 
 
-def _discord_hex(value: str) -> bytes:
-    normalized = js_trim(value).lower()
-    if not re.fullmatch(r"[a-f0-9]+", normalized) or len(normalized) % 2 != 0:
-        raise ValueError("Expected a hex-encoded value")
-    return bytes.fromhex(normalized)
-
-
 def verify_discord_signature(body: BodyInput, headers: HeadersInput, public_key: str) -> bool:
     """Discord: Ed25519 over ``timestamp + body`` with the application's hex public key."""
     if not isinstance(public_key, str) or not public_key:
@@ -1256,8 +1226,8 @@ def verify_discord_signature(body: BodyInput, headers: HeadersInput, public_key:
         raise ImportError(_CRYPTO_MISSING) from error
 
     try:
-        key = Ed25519PublicKey.from_public_bytes(_discord_hex(public_key))
-        key.verify(_discord_hex(signature_header), _encode_text(timestamp) + _body_bytes(body))
+        key = Ed25519PublicKey.from_public_bytes(hex_to_bytes(public_key))
+        key.verify(hex_to_bytes(signature_header), _encode_text(timestamp) + _body_bytes(body))
         return True
     except (InvalidSignature, ValueError, TypeError):
         return False
@@ -1400,31 +1370,15 @@ class RelayedRequestInfo:
     """Which try this is, from 1."""
 
 
-def _is_email_received_event(value: Any) -> bool:
+def _is_event(value: Any, event_type: str, *text_fields: str) -> bool:
     if not isinstance(value, dict):
         return False
-    if value.get("type") != "email.received" or not isinstance(value.get("timestamp"), str):
+    if value.get("type") != event_type or not isinstance(value.get("timestamp"), str):
         return False
     data = value.get("data")
     return (
         isinstance(data, dict)
-        and isinstance(data.get("id"), str)
-        and isinstance(data.get("address"), str)
-        and isinstance(data.get("headers"), (dict, list))
-    )
-
-
-def _is_request_received_event(value: Any) -> bool:
-    if not isinstance(value, dict):
-        return False
-    if value.get("type") != "request.received" or not isinstance(value.get("timestamp"), str):
-        return False
-    data = value.get("data")
-    return (
-        isinstance(data, dict)
-        and isinstance(data.get("id"), str)
-        and isinstance(data.get("method"), str)
-        and isinstance(data.get("path"), str)
+        and all(isinstance(data.get(name), str) for name in text_fields)
         and isinstance(data.get("headers"), (dict, list))
     )
 
@@ -1452,7 +1406,7 @@ def _verify_signed_forward(
     if not math.isfinite(timestamp) or abs(clock - timestamp) > tolerance_seconds:
         raise WebhookVerificationError(
             "timestamp_out_of_range",
-            f"webhook-timestamp is more than {_format_seconds(tolerance_seconds)} seconds from now",
+            f"webhook-timestamp is more than {_format_number(tolerance_seconds)} seconds from now",
         )
 
     if not verify_standard_webhook_signature(body, headers, secret):
@@ -1464,10 +1418,6 @@ def _verify_signed_forward(
         return _parse_json(_body_text(body))
     except ValueError:
         raise WebhookVerificationError("invalid_payload", "The body is not JSON") from None
-
-
-def _format_seconds(value: float) -> str:
-    return str(int(value)) if float(value).is_integer() else str(value)
 
 
 def verify_forwarded_email(
@@ -1491,7 +1441,7 @@ def verify_forwarded_email(
     parsed = _verify_signed_forward(
         body, headers, secret, tolerance_seconds, now, "verify_forwarded_email"
     )
-    if not _is_email_received_event(parsed):
+    if not _is_event(parsed, "email.received", "id", "address"):
         raise WebhookVerificationError("invalid_payload", "The body is not an email.received event")
     result: dict[str, Any] = parsed
     return result
@@ -1512,7 +1462,7 @@ def verify_forwarded_request(
     parsed = _verify_signed_forward(
         body, headers, secret, tolerance_seconds, now, "verify_forwarded_request"
     )
-    if not _is_request_received_event(parsed):
+    if not _is_event(parsed, "request.received", "id", "method", "path"):
         raise WebhookVerificationError(
             "invalid_payload", "The body is not a request.received event"
         )
