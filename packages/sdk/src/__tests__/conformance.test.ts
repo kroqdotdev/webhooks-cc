@@ -38,7 +38,7 @@ import {
   verifyForwardedRequest,
   verifyRelayedRequest,
   verifySignature,
-} from "../verify";
+} from "../index";
 
 const FORMAT_VERSION = 1;
 /** forwarding.json is at 3: version 2 added expected.invalidSecret, version 3 verifyForwardedJson. */
@@ -285,6 +285,19 @@ const SIGNING_CASES: SigningCase[] = [
       "svix-id": "msg_27UH4WbU6Z5A5EzD8u03UvzRbpk",
       "svix-timestamp": "1649367553",
       "svix-signature": "v1,tZ1I4/hDygAJgO5TYxiSd6Sd0kDW6hPenDe+bTa3Kkw=",
+    },
+  }),
+  signingCase("clerk", {
+    name: "clerk, Svix's documented example with its svix-* headers",
+    secret: "whsec_plJ3nmyCDGBKInavdOK15jsl",
+    messageId: "msg_loFOjxBNrRLzqYUf",
+    timestamp: 1731705121,
+    body: '{"event_type":"ping","data":{"success":true}}',
+    source: "https://docs.svix.com/receiving/verifying-payloads/how-manual",
+    published: {
+      "svix-id": "msg_loFOjxBNrRLzqYUf",
+      "svix-timestamp": "1731705121",
+      "svix-signature": "v1,rAvfW3dJ/X/qxhsaXPOyyCGmRKsaKWcsNccKXlIktD0=",
     },
   }),
 ];
@@ -608,6 +621,14 @@ function buildVerifyCases(signing: SigningVector[]): VerifyVector[] {
       "webhook-id": clerk.expected.headers["svix-id"],
       "webhook-timestamp": clerk.expected.headers["svix-timestamp"],
       "webhook-signature": clerk.expected.headers["svix-signature"],
+    },
+    expected: true,
+  });
+
+  fromSigning(clerk, "clerk, any signature in a space-separated list may match", {
+    headers: {
+      ...clerk.expected.headers,
+      "svix-signature": `v1,b2xkLXNlY3JldC1zaWduYXR1cmU= ${clerk.expected.headers["svix-signature"]}`,
     },
     expected: true,
   });
@@ -3072,7 +3093,6 @@ describe("conformance vectors", () => {
   });
 
   it("lists.json", async () => {
-    vi.useRealTimers();
     for (const testCase of LIST_CASES) {
       const { call, options, query, answer, expected } = testCase;
       let asked: URL | undefined;

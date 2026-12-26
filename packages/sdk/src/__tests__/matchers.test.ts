@@ -1,22 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { matchBodyPath, matchQueryParam, matchBodySubset, matchContentType } from "../matchers";
 import { matchJsonField } from "../helpers";
-import type { Request } from "../types";
-
-function makeRequest(overrides: Partial<Request> = {}): Request {
-  return {
-    id: "r1",
-    endpointId: "ep1",
-    method: "POST",
-    path: "/",
-    headers: {},
-    queryParams: {},
-    ip: "127.0.0.1",
-    size: 0,
-    receivedAt: Date.now(),
-    ...overrides,
-  };
-}
+import { makeRequest } from "./fixtures";
 
 describe("matchBodyPath", () => {
   it("handles undefined body", () => {

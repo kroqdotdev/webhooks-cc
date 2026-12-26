@@ -1,29 +1,13 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { WebhooksCC } from "../client";
+import { describe, expect, it, vi } from "vitest";
+import { answer, BASE_URL, testClient } from "./fixtures";
 
-const BASE_URL = "https://test.webhooks.cc";
 const TEAM = "0b8d6a5e-1c2f-4f3a-9d7e-2a1b3c4d5e6f";
 
-function answer(body: unknown) {
-  return {
-    ok: true,
-    status: 200,
-    headers: new Headers({ "content-type": "application/json" }),
-    json: () => Promise.resolve(body),
-    text: () => Promise.resolve(JSON.stringify(body)),
-  };
-}
-
 describe("billing", () => {
-  const originalFetch = globalThis.fetch;
-  afterEach(() => {
-    globalThis.fetch = originalFetch;
-  });
-
   it("reads the summary, add-ons and team quotes from their routes", async () => {
     const fetchMock = vi.fn().mockResolvedValue(answer({ plan: "pro" }));
     globalThis.fetch = fetchMock;
-    const client = new WebhooksCC({ apiKey: "whcc_test", baseUrl: BASE_URL });
+    const client = testClient();
 
     expect(await client.billing.get()).toEqual({ plan: "pro" });
     await client.billing.capacity();

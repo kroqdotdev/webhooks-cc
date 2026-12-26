@@ -5,24 +5,11 @@ import {
   WebhooksCC,
   verifyClerkSignature,
   verifyDiscordSignature,
-  verifyGitHubSignature,
-  verifyGitLabSignature,
-  verifyLinearSignature,
-  verifyPaddleSignature,
-  verifyShopifySignature,
   verifySignature,
   verifySlackSignature,
   verifyStandardWebhookSignature,
-  verifyTypeformSignature,
   verifyTwilioSignature,
-  verifyVercelSignature,
-  verifyMetaSignature,
-  verifyLemonSqueezySignature,
-  verifyCoinbaseCommerceSignature,
-  verifyRazorpaySignature,
-  verifyCalSignature,
   verifyIntercomSignature,
-  verifyTelegramSignature,
   verifySquareSignature,
   verifyHubSpotSignature,
   verifyMailgunSignature,
@@ -30,10 +17,8 @@ import {
   verifyMuxSignature,
   verifySentrySignature,
   verifyBitbucketSignature,
-  verifyDocuSignSignature,
   verifyAdyenSignature,
   verifyPayPalSignature,
-  verifyResendSignature,
   verifyWorkOSSignature,
   buildPayPalTransmissionMessage,
 } from "../index";
@@ -53,39 +38,6 @@ async function exportPublicKeyPem(publicKey: CryptoKey): Promise<string> {
 }
 
 describe("signature verification", () => {
-  it("verifies DocuSign Connect HMAC signatures", async () => {
-    const built = await client.buildRequest("https://example.com/webhooks/docusign", {
-      provider: "docusign",
-      secret: "docusign_secret",
-      body: { event: "envelope-completed", envelopeId: "env_123" },
-    });
-
-    expect(
-      await verifyDocuSignSignature(
-        built.body,
-        built.headers["x-docusign-signature-1"],
-        "docusign_secret"
-      )
-    ).toBe(true);
-    expect(
-      await verifyDocuSignSignature(
-        `${built.body} `,
-        built.headers["x-docusign-signature-1"],
-        "docusign_secret"
-      )
-    ).toBe(false);
-
-    await expect(
-      verifySignature(
-        {
-          body: built.body,
-          headers: { "X-DocuSign-Signature-1": built.headers["x-docusign-signature-1"] },
-        },
-        { provider: "docusign", secret: "docusign_secret" }
-      )
-    ).resolves.toEqual({ valid: true });
-  });
-
   it("verifies Adyen standard notification HMAC signatures from the body", async () => {
     // Adyen's official documented HMAC test vector — public, not a secret
     // (https://docs.adyen.com webhook HMAC examples). Kept verbatim so the
@@ -285,17 +237,12 @@ describe("signature verification", () => {
       "paypal-auth-algo": "SHA256withRSA",
       "paypal-transmission-sig": "c2ln",
     };
-    const originalFetch = globalThis.fetch;
     let receivedSignal: AbortSignal | undefined;
     globalThis.fetch = (async (_url: unknown, init?: { signal?: AbortSignal }) => {
       receivedSignal = init?.signal;
       return new Response("not a certificate", { status: 200 });
     }) as unknown as typeof fetch;
-    try {
-      await verifyPayPalSignature("{}", headers, "WEBHOOK_ID");
-    } finally {
-      globalThis.fetch = originalFetch;
-    }
+    await verifyPayPalSignature("{}", headers, "WEBHOOK_ID");
     expect(receivedSignal).toBeInstanceOf(AbortSignal);
   });
 
@@ -333,42 +280,6 @@ describe("signature verification", () => {
         { provider: "plaid", secret: "plaid_secret" } as VerifySignatureOptions
       )
     ).rejects.toThrow(/Plaid webhook verification/);
-  });
-
-  it("verifies GitHub signatures", async () => {
-    const built = await client.buildRequest("https://example.com/webhooks/github", {
-      provider: "github",
-      secret: "github_secret",
-      body: { action: "opened", pull_request: { id: 42 } },
-    });
-
-    expect(
-      await verifyGitHubSignature(built.body, built.headers["x-hub-signature-256"], "github_secret")
-    ).toBe(true);
-    expect(
-      await verifyGitHubSignature(
-        `${built.body} `,
-        built.headers["x-hub-signature-256"],
-        "github_secret"
-      )
-    ).toBe(false);
-  });
-
-  it("verifies Shopify signatures", async () => {
-    const built = await client.buildRequest("https://example.com/webhooks/shopify", {
-      provider: "shopify",
-      secret: "shopify_secret",
-      body: { id: 123, topic: "orders/create" },
-    });
-
-    expect(
-      await verifyShopifySignature(
-        built.body,
-        built.headers["x-shopify-hmac-sha256"],
-        "shopify_secret"
-      )
-    ).toBe(true);
-    expect(await verifyShopifySignature(built.body, "invalid", "shopify_secret")).toBe(false);
   });
 
   it("verifies Twilio signatures when the signed URL is provided", async () => {
@@ -438,41 +349,6 @@ describe("signature verification", () => {
           },
         },
         { provider: "slack", secret: "slack_signing_secret" }
-      )
-    ).resolves.toEqual({ valid: true });
-  });
-
-  it("verifies Paddle signatures", async () => {
-    const built = await client.buildRequest("https://example.com/webhooks/paddle", {
-      provider: "paddle",
-      secret: "paddle_secret",
-      timestamp: 1700000000,
-    });
-
-    expect(
-      await verifyPaddleSignature(built.body, built.headers["paddle-signature"], "paddle_secret")
-    ).toBe(true);
-    expect(await verifyPaddleSignature(built.body, "ts=1;h1=invalid", "paddle_secret")).toBe(false);
-  });
-
-  it("verifies Linear signatures", async () => {
-    const built = await client.buildRequest("https://example.com/webhooks/linear", {
-      provider: "linear",
-      secret: "linear_secret",
-      body: { action: "create", type: "Issue", data: { id: "issue_123" } },
-    });
-
-    expect(
-      await verifyLinearSignature(built.body, built.headers["linear-signature"], "linear_secret")
-    ).toBe(true);
-
-    await expect(
-      verifySignature(
-        {
-          body: built.body,
-          headers: { "Linear-Signature": built.headers["linear-signature"] },
-        },
-        { provider: "linear", secret: "linear_secret" }
       )
     ).resolves.toEqual({ valid: true });
   });
@@ -604,117 +480,9 @@ describe("signature verification", () => {
       )
     ).resolves.toEqual({ valid: true });
   });
-
-  it("verifies Vercel signatures via HMAC-SHA1 round-trip", async () => {
-    const built = await client.buildRequest("https://example.com/webhooks/vercel", {
-      provider: "vercel",
-      secret: "vercel_secret",
-      body: { type: "deployment.created", payload: { deploymentId: "dpl_123" } },
-    });
-
-    expect(
-      await verifyVercelSignature(built.body, built.headers["x-vercel-signature"], "vercel_secret")
-    ).toBe(true);
-    expect(
-      await verifyVercelSignature(built.body, built.headers["x-vercel-signature"], "wrong_secret")
-    ).toBe(false);
-
-    // Also verify via the generic verifySignature dispatcher
-    await expect(
-      verifySignature(
-        {
-          body: built.body,
-          headers: { "X-Vercel-Signature": built.headers["x-vercel-signature"] },
-        },
-        { provider: "vercel", secret: "vercel_secret" }
-      )
-    ).resolves.toEqual({ valid: true });
-  });
-
-  it("verifies GitLab token matching round-trip", async () => {
-    const built = await client.buildRequest("https://example.com/webhooks/gitlab", {
-      provider: "gitlab",
-      secret: "gitlab_secret_token",
-      body: { object_kind: "push", ref: "refs/heads/main" },
-    });
-
-    expect(
-      await verifyGitLabSignature(
-        built.body,
-        built.headers["x-gitlab-token"],
-        "gitlab_secret_token"
-      )
-    ).toBe(true);
-    expect(
-      await verifyGitLabSignature(built.body, built.headers["x-gitlab-token"], "wrong_secret")
-    ).toBe(false);
-
-    // Also verify via the generic verifySignature dispatcher
-    await expect(
-      verifySignature(
-        {
-          body: built.body,
-          headers: { "X-Gitlab-Token": built.headers["x-gitlab-token"] },
-        },
-        { provider: "gitlab", secret: "gitlab_secret_token" }
-      )
-    ).resolves.toEqual({ valid: true });
-  });
-
-  it("verifies Typeform signatures via HMAC-SHA256 round-trip", async () => {
-    const built = await client.buildRequest("https://example.com/webhooks/typeform", {
-      provider: "typeform",
-      secret: "typeform_secret",
-      body: { event_type: "form_response", form_response: { token: "abc" } },
-    });
-
-    expect(
-      await verifyTypeformSignature(
-        built.body,
-        built.headers["typeform-signature"],
-        "typeform_secret"
-      )
-    ).toBe(true);
-    expect(
-      await verifyTypeformSignature(
-        `${built.body} `,
-        built.headers["typeform-signature"],
-        "typeform_secret"
-      )
-    ).toBe(false);
-
-    await expect(
-      verifySignature(
-        {
-          body: built.body,
-          headers: { "Typeform-Signature": built.headers["typeform-signature"] },
-        },
-        { provider: "typeform", secret: "typeform_secret" }
-      )
-    ).resolves.toEqual({ valid: true });
-  });
-
-  it("dispatches provider verification for captured request-like objects", async () => {
-    const built = await client.buildRequest("https://example.com/webhooks/stripe", {
-      provider: "stripe",
-      secret: "whsec_test_123",
-      body: { type: "checkout.session.completed" },
-      timestamp: 1700000000,
-    });
-
-    await expect(
-      verifySignature(
-        {
-          body: built.body,
-          headers: { "Stripe-Signature": built.headers["stripe-signature"] },
-        },
-        { provider: "stripe", secret: "whsec_test_123" }
-      )
-    ).resolves.toEqual({ valid: true });
-  });
 });
 
-describe("tier-2 Square verification (URL + body scheme)", () => {
+describe("Square verification (URL + body scheme)", () => {
   it("verifies Square signatures over notificationURL + body via round-trip + dispatcher", async () => {
     const url = "https://go.webhooks.cc/w/demo";
     const built = await client.buildRequest(url, {
@@ -771,7 +539,7 @@ describe("tier-2 Square verification (URL + body scheme)", () => {
   });
 });
 
-describe("tier-2 HubSpot verification (method + URI + body + timestamp scheme)", () => {
+describe("HubSpot verification (method + URI + body + timestamp scheme)", () => {
   it("verifies HubSpot v3 signatures via round-trip + dispatcher", async () => {
     const url = "https://go.webhooks.cc/w/demo";
     const nowSec = Math.floor(Date.now() / 1000);
@@ -858,62 +626,6 @@ describe("tier-2 HubSpot verification (method + URI + body + timestamp scheme)",
     ).resolves.toEqual({ valid: true });
   });
 
-  it("decodes HubSpot's reserved-character map in the signed URI", async () => {
-    // HubSpot decodes a documented set of percent-encoded chars before signing.
-    // The signer normalizes the URI, so a request signed for an encoded URL must
-    // verify against both the encoded and the decoded form of that same URL.
-    const encodedUrl = "https://go.webhooks.cc/w/demo%2Fteam%40acme?ids=1%2C2%3B3";
-    const decodedUrl = "https://go.webhooks.cc/w/demo/team@acme?ids=1,2;3";
-    const nowSec = Math.floor(Date.now() / 1000);
-    const built = await client.buildRequest(encodedUrl, {
-      provider: "hubspot",
-      secret: "hs_app_client_secret",
-      body: [{ subscriptionType: "contact.creation", objectId: 1 }],
-      timestamp: nowSec,
-    });
-    const sig = built.headers["x-hubspot-signature-v3"];
-    const ts = built.headers["x-hubspot-request-timestamp"];
-    const wide = 60 * 60 * 1000;
-
-    // Encoded URL verifies (verifier applies the same decode as the signer).
-    expect(
-      await verifyHubSpotSignature(
-        "POST",
-        encodedUrl,
-        built.body,
-        sig,
-        ts,
-        "hs_app_client_secret",
-        wide
-      )
-    ).toBe(true);
-    // Pre-decoded URL also verifies — proving the signature was computed over the
-    // decoded URI, matching what real HubSpot produces.
-    expect(
-      await verifyHubSpotSignature(
-        "POST",
-        decodedUrl,
-        built.body,
-        sig,
-        ts,
-        "hs_app_client_secret",
-        wide
-      )
-    ).toBe(true);
-    // A genuinely different URL still fails.
-    expect(
-      await verifyHubSpotSignature(
-        "POST",
-        "https://go.webhooks.cc/w/demo/other@acme?ids=1,2;3",
-        built.body,
-        sig,
-        ts,
-        "hs_app_client_secret",
-        wide
-      )
-    ).toBe(false);
-  });
-
   it("rejects a stale timestamp (older than the freshness window)", async () => {
     const url = "https://go.webhooks.cc/w/demo";
     // Sign with a deterministic timestamp ~10 minutes in the past.
@@ -998,7 +710,7 @@ describe("unknown providers", () => {
   });
 });
 
-describe("tier-2 Mailgun verification (body-embedded signature scheme)", () => {
+describe("Mailgun verification (body-embedded signature scheme)", () => {
   it("verifies Mailgun signatures over the body signature fields via round-trip + dispatcher", async () => {
     const built = await client.buildRequest("https://go.webhooks.cc/w/demo", {
       provider: "mailgun",
@@ -1058,342 +770,87 @@ describe("tier-2 Mailgun verification (body-embedded signature scheme)", () => {
   });
 });
 
-describe("tier-2 Calendly verification (Stripe-style t=,v1= scheme)", () => {
-  it("verifies Calendly signatures over t.body via round-trip + dispatcher", async () => {
-    const built = await client.buildRequest("https://go.webhooks.cc/w/demo", {
+describe("Calendly, Mux, Sentry, WorkOS and Bitbucket verification", () => {
+  it.each([
+    {
       provider: "calendly",
-      secret: "cal_signing_key",
-    });
-    const sig = built.headers["calendly-webhook-signature"];
-    expect(sig).toBeDefined();
-    // Stripe-style header shape: t=<unix>,v1=<hex>
-    expect(sig).toMatch(/^t=\d+,v1=[0-9a-f]+$/);
-
-    expect(await verifyCalendlySignature(built.body, sig, "cal_signing_key")).toBe(true);
-    // Wrong secret → false
-    expect(await verifyCalendlySignature(built.body, sig, "the_wrong_key")).toBe(false);
-    // Tampered body → false (signature is bound to the exact body)
-    expect(await verifyCalendlySignature(`${built.body} `, sig, "cal_signing_key")).toBe(false);
-    // Missing / malformed header → false (no throw)
-    expect(await verifyCalendlySignature(built.body, undefined, "cal_signing_key")).toBe(false);
-    expect(await verifyCalendlySignature(built.body, "garbage", "cal_signing_key")).toBe(false);
-
-    // Empty secret throws (consistent with other verifiers).
-    await expect(verifyCalendlySignature(built.body, sig, "")).rejects.toThrow(
-      "requires a non-empty secret"
-    );
-
-    // Dispatcher path with a mixed-case header (case-insensitive lookup).
-    await expect(
-      verifySignature(
-        { body: built.body, headers: { "Calendly-Webhook-Signature": sig } },
-        { provider: "calendly", secret: "cal_signing_key" }
-      )
-    ).resolves.toEqual({ valid: true });
-
-    // Dispatcher with wrong secret resolves to false.
-    await expect(
-      verifySignature(
-        { body: built.body, headers: { "calendly-webhook-signature": sig } },
-        { provider: "calendly", secret: "the_wrong_key" }
-      )
-    ).resolves.toEqual({ valid: false });
-  });
-});
-
-describe("tier-2 Mux verification (Stripe-style t=,v1= scheme)", () => {
-  it("verifies Mux signatures over t.body via round-trip + dispatcher", async () => {
-    const built = await client.buildRequest("https://go.webhooks.cc/w/demo", {
+      header: "calendly-webhook-signature",
+      // Stripe-style: t=<unix>,v1=<hex>
+      shape: /^t=\d+,v1=[0-9a-f]+$/,
+      malformed: "garbage",
+      verify: verifyCalendlySignature,
+    },
+    {
       provider: "mux",
-      secret: "mux_signing_secret",
-    });
-    const sig = built.headers["mux-signature"];
-    expect(sig).toBeDefined();
-    // Stripe-style header shape: t=<unix>,v1=<hex>
-    expect(sig).toMatch(/^t=\d+,v1=[0-9a-f]+$/);
-
-    expect(await verifyMuxSignature(built.body, sig, "mux_signing_secret")).toBe(true);
-    // Wrong secret → false
-    expect(await verifyMuxSignature(built.body, sig, "the_wrong_key")).toBe(false);
-    // Tampered body → false (signature is bound to the exact body)
-    expect(await verifyMuxSignature(`${built.body} `, sig, "mux_signing_secret")).toBe(false);
-    // Missing / malformed header → false (no throw)
-    expect(await verifyMuxSignature(built.body, undefined, "mux_signing_secret")).toBe(false);
-    expect(await verifyMuxSignature(built.body, "garbage", "mux_signing_secret")).toBe(false);
-
-    // Empty secret throws (consistent with other verifiers).
-    await expect(verifyMuxSignature(built.body, sig, "")).rejects.toThrow(
-      "requires a non-empty secret"
-    );
-
-    // Dispatcher path with a mixed-case header (case-insensitive lookup).
-    await expect(
-      verifySignature(
-        { body: built.body, headers: { "Mux-Signature": sig } },
-        { provider: "mux", secret: "mux_signing_secret" }
-      )
-    ).resolves.toEqual({ valid: true });
-
-    // Dispatcher with wrong secret resolves to false.
-    await expect(
-      verifySignature(
-        { body: built.body, headers: { "mux-signature": sig } },
-        { provider: "mux", secret: "the_wrong_key" }
-      )
-    ).resolves.toEqual({ valid: false });
-  });
-});
-
-describe("tier-2 Sentry verification (hex HMAC-SHA256 over body)", () => {
-  it("verifies Sentry signatures over the raw body via round-trip + dispatcher", async () => {
-    const built = await client.buildRequest("https://go.webhooks.cc/w/demo", {
+      header: "mux-signature",
+      shape: /^t=\d+,v1=[0-9a-f]+$/,
+      malformed: "garbage",
+      verify: verifyMuxSignature,
+    },
+    {
       provider: "sentry",
-      secret: "sentry_client_secret",
-    });
-    const sig = built.headers["sentry-hook-signature"];
-    expect(sig).toBeDefined();
-    // Raw hex HMAC-SHA256, no prefix.
-    expect(sig).toMatch(/^[0-9a-f]+$/);
-    // Sentry also carries the event resource header.
-    expect(built.headers["sentry-hook-resource"]).toBe("issue");
-
-    expect(await verifySentrySignature(built.body, sig, "sentry_client_secret")).toBe(true);
-    // Wrong secret → false
-    expect(await verifySentrySignature(built.body, sig, "the_wrong_key")).toBe(false);
-    // Tampered body → false (signature is bound to the exact body)
-    expect(await verifySentrySignature(`${built.body} `, sig, "sentry_client_secret")).toBe(false);
-    // Missing header → false (no throw)
-    expect(await verifySentrySignature(built.body, undefined, "sentry_client_secret")).toBe(false);
-
-    // Empty secret throws (consistent with other verifiers).
-    await expect(verifySentrySignature(built.body, sig, "")).rejects.toThrow(
-      "requires a non-empty secret"
-    );
-
-    // Dispatcher path with a mixed-case header (case-insensitive lookup).
-    await expect(
-      verifySignature(
-        { body: built.body, headers: { "Sentry-Hook-Signature": sig } },
-        { provider: "sentry", secret: "sentry_client_secret" }
-      )
-    ).resolves.toEqual({ valid: true });
-
-    // Dispatcher with wrong secret resolves to false.
-    await expect(
-      verifySignature(
-        { body: built.body, headers: { "sentry-hook-signature": sig } },
-        { provider: "sentry", secret: "the_wrong_key" }
-      )
-    ).resolves.toEqual({ valid: false });
-  });
-});
-
-describe("tier-2 Bitbucket verification (sha256= hex over body)", () => {
-  it("verifies Bitbucket signatures over the raw body via round-trip + dispatcher", async () => {
-    const built = await client.buildRequest("https://go.webhooks.cc/w/demo", {
+      header: "sentry-hook-signature",
+      // Raw hex HMAC-SHA256, no prefix.
+      shape: /^[0-9a-f]+$/,
+      malformed: "garbage",
+      verify: verifySentrySignature,
+    },
+    {
+      provider: "workos",
+      header: "workos-signature",
+      // Milliseconds, and a space after the comma.
+      shape: /^t=\d{13}, v1=[0-9a-f]{64}$/,
+      malformed: "garbage",
+      verify: verifyWorkOSSignature,
+    },
+    {
       provider: "bitbucket",
-      secret: "bitbucket_webhook_secret",
-    });
-    const sig = built.headers["x-hub-signature"];
-    expect(sig).toBeDefined();
-    // GitHub-style sha256= hex prefix.
-    expect(sig).toMatch(/^sha256=[0-9a-f]+$/);
-    // Bitbucket carries the event in the x-event-key header.
-    expect(built.headers["x-event-key"]).toBe("repo:push");
-
-    expect(await verifyBitbucketSignature(built.body, sig, "bitbucket_webhook_secret")).toBe(true);
-    // Wrong secret → false
-    expect(await verifyBitbucketSignature(built.body, sig, "the_wrong_key")).toBe(false);
-    // Tampered body → false (signature is bound to the exact body)
-    expect(await verifyBitbucketSignature(`${built.body} `, sig, "bitbucket_webhook_secret")).toBe(
-      false
-    );
-    // Missing header → false (no throw)
-    expect(await verifyBitbucketSignature(built.body, undefined, "bitbucket_webhook_secret")).toBe(
-      false
-    );
-    // A sha1= header (Intercom-style) must not validate as Bitbucket sha256=.
-    expect(
-      await verifyBitbucketSignature(built.body, "sha1=deadbeef", "bitbucket_webhook_secret")
-    ).toBe(false);
-
-    // Empty secret throws (consistent with other verifiers).
-    await expect(verifyBitbucketSignature(built.body, sig, "")).rejects.toThrow(
-      "requires a non-empty secret"
-    );
-
-    // Dispatcher path with a mixed-case header (case-insensitive lookup).
-    await expect(
-      verifySignature(
-        { body: built.body, headers: { "X-Hub-Signature": sig, "x-event-key": "repo:push" } },
-        { provider: "bitbucket", secret: "bitbucket_webhook_secret" }
-      )
-    ).resolves.toEqual({ valid: true });
-
-    // Dispatcher with wrong secret resolves to false.
-    await expect(
-      verifySignature(
-        { body: built.body, headers: { "x-hub-signature": sig } },
-        { provider: "bitbucket", secret: "the_wrong_key" }
-      )
-    ).resolves.toEqual({ valid: false });
-  });
-});
-
-describe("tier-1 provider verification round-trips", () => {
-  const tier1: ReadonlyArray<{
-    provider: TemplateProvider;
-    header: string;
-    verify: (
-      body: string | undefined,
-      header: string | null | undefined,
-      secret: string
-    ) => Promise<boolean>;
-    secret: string;
-    body: Record<string, unknown>;
-    tamperable: boolean;
-  }> = [
-    {
-      provider: "meta",
-      header: "x-hub-signature-256",
-      verify: verifyMetaSignature,
-      secret: "app_secret",
-      body: { object: "whatsapp_business_account", entry: [] },
-      tamperable: true,
-    },
-    {
-      provider: "lemonsqueezy",
-      header: "x-signature",
-      verify: verifyLemonSqueezySignature,
-      secret: "ls_secret",
-      body: { meta: { event_name: "order_created" }, data: {} },
-      tamperable: true,
-    },
-    {
-      provider: "coinbase-commerce",
-      header: "x-cc-webhook-signature",
-      verify: verifyCoinbaseCommerceSignature,
-      secret: "cb_secret",
-      body: { event: { type: "charge:confirmed" } },
-      tamperable: true,
-    },
-    {
-      provider: "razorpay",
-      header: "x-razorpay-signature",
-      verify: verifyRazorpaySignature,
-      secret: "rp_secret",
-      body: { event: "payment.captured" },
-      tamperable: true,
-    },
-    {
-      provider: "cal",
-      header: "x-cal-signature-256",
-      verify: verifyCalSignature,
-      secret: "cal_secret",
-      body: { triggerEvent: "BOOKING_CREATED" },
-      tamperable: true,
-    },
-    {
-      provider: "intercom",
       header: "x-hub-signature",
-      verify: verifyIntercomSignature,
-      secret: "ic_secret",
-      body: { type: "notification_event", topic: "conversation.user.created" },
-      tamperable: true,
+      shape: /^sha256=[0-9a-f]+$/,
+      // A sha1= header (Intercom-style) must not validate as Bitbucket sha256=.
+      malformed: "sha1=deadbeef",
+      verify: verifyBitbucketSignature,
     },
-    {
-      provider: "telegram",
-      header: "x-telegram-bot-api-secret-token",
-      verify: verifyTelegramSignature,
-      secret: "tg_secret",
-      body: { update_id: 1, message: { text: "hi" } },
-      tamperable: false,
-    },
-  ];
-
-  for (const { provider, header, verify, secret, body, tamperable } of tier1) {
-    it(`verifies ${provider} via buildRequest round-trip + dispatcher`, async () => {
-      const built = await client.buildRequest(`https://example.com/${provider}`, {
+  ] as const)(
+    "verifies $provider signatures via round-trip + dispatcher",
+    async ({ provider, header, shape, malformed, verify }) => {
+      const secret = `${provider}_signing_secret`;
+      const { body, headers } = await client.buildRequest("https://go.webhooks.cc/w/demo", {
         provider,
         secret,
-        body,
       });
-      const sig = built.headers[header];
-      expect(sig).toBeDefined();
+      const sig = headers[header];
+      expect(sig).toMatch(shape);
 
-      expect(await verify(built.body, sig, secret)).toBe(true);
-      expect(await verify(built.body, sig, "the_wrong_secret")).toBe(false);
-      if (tamperable) {
-        expect(await verify(`${built.body} `, sig, secret)).toBe(false);
-      }
+      expect(await verify(body, sig, secret)).toBe(true);
+      expect(await verify(body, sig, "the_wrong_key")).toBe(false);
+      // The signature is bound to the exact body.
+      expect(await verify(`${body} `, sig, secret)).toBe(false);
+      // Missing or malformed header: false, no throw.
+      expect(await verify(body, undefined, secret)).toBe(false);
+      expect(await verify(body, malformed, secret)).toBe(false);
+      await expect(verify(body, sig, "")).rejects.toThrow("requires a non-empty secret");
 
+      // Dispatcher path with a mixed-case header (case-insensitive lookup).
+      const mixedCase = header.replace(/\b[a-z]/g, (letter) => letter.toUpperCase());
       await expect(
-        verifySignature({ body: built.body, headers: { [header]: sig! } }, {
-          provider,
-          secret,
-        } as Parameters<typeof verifySignature>[1])
+        verifySignature({ body, headers: { [mixedCase]: sig } }, { provider, secret })
       ).resolves.toEqual({ valid: true });
-    });
-  }
-
-  it("verifyIntercomSignature rejects a sha256= signature (wrong prefix/algorithm)", async () => {
-    const built = await client.buildRequest("https://example.com/intercom", {
-      provider: "intercom",
-      secret: "ic_secret",
-      body: { type: "notification_event", topic: "conversation.user.created" },
-    });
-    const tampered = built.headers["x-hub-signature"].replace(/^sha1=/, "sha256=");
-    expect(await verifyIntercomSignature(built.body, tampered, "ic_secret")).toBe(false);
-  });
+      await expect(
+        verifySignature({ body, headers: { [header]: sig } }, { provider, secret: "the_wrong_key" })
+      ).resolves.toEqual({ valid: false });
+    }
+  );
 });
 
-describe("Resend verification (Svix scheme)", () => {
-  // Published test vectors: the svix-webhooks Rust library and Svix's manual
-  // verification docs.
-  const vectors = [
-    {
-      secret: "whsec_C2FVsBQIhrscChlQIMV+b5sSYspob7oD",
-      id: "msg_27UH4WbU6Z5A5EzD8u03UvzRbpk",
-      timestamp: "1649367553",
-      body: '{"email":"test@example.com","username":"test_user"}',
-      signature: "v1,tZ1I4/hDygAJgO5TYxiSd6Sd0kDW6hPenDe+bTa3Kkw=",
-    },
-    {
-      secret: "whsec_plJ3nmyCDGBKInavdOK15jsl",
-      id: "msg_loFOjxBNrRLzqYUf",
-      timestamp: "1731705121",
-      body: '{"event_type":"ping","data":{"success":true}}',
-      signature: "v1,rAvfW3dJ/X/qxhsaXPOyyCGmRKsaKWcsNccKXlIktD0=",
-    },
-  ];
-
-  for (const vector of vectors) {
-    it(`matches the published vector for ${vector.id}`, async () => {
-      const headers = {
-        "svix-id": vector.id,
-        "svix-timestamp": vector.timestamp,
-        "svix-signature": vector.signature,
-      };
-      expect(await verifyResendSignature(vector.body, headers, vector.secret)).toBe(true);
-      expect(await verifyResendSignature(`${vector.body} `, headers, vector.secret)).toBe(false);
-      await expect(
-        verifySignature(
-          { body: vector.body, headers },
-          { provider: "resend", secret: vector.secret }
-        )
-      ).resolves.toEqual({ valid: true });
-    });
-  }
-
-  it("accepts any signature in a rotation-time list", async () => {
-    const [vector] = vectors;
-    const headers = {
-      "svix-id": vector.id,
-      "svix-timestamp": vector.timestamp,
-      "svix-signature": `v1,b2xkLXNlY3JldC1zaWduYXR1cmU= ${vector.signature}`,
-    };
-    expect(await verifyResendSignature(vector.body, headers, vector.secret)).toBe(true);
+it("verifyIntercomSignature rejects a sha256= signature (wrong prefix/algorithm)", async () => {
+  const built = await client.buildRequest("https://example.com/intercom", {
+    provider: "intercom",
+    secret: "ic_secret",
+    body: { type: "notification_event", topic: "conversation.user.created" },
   });
+  const tampered = built.headers["x-hub-signature"].replace(/^sha1=/, "sha256=");
+  expect(await verifyIntercomSignature(built.body, tampered, "ic_secret")).toBe(false);
 });
 
 describe("WorkOS verification (t=<ms>, v1=<hex>)", () => {
@@ -1419,17 +876,6 @@ describe("WorkOS verification (t=<ms>, v1=<hex>)", () => {
     const wrongKey = createHmac("sha256", decoded).update(`1700000000000.${body}`).digest("hex");
     expect(await verifyWorkOSSignature(body, `t=1700000000000, v1=${wrongKey}`, secret)).toBe(
       false
-    );
-  });
-
-  it("rejects a wrong secret, a tampered body, and a malformed header", async () => {
-    const header = `t=1700000000000, v1=${sign(secret, "1700000000000", body)}`;
-    expect(await verifyWorkOSSignature(body, header, "other_secret")).toBe(false);
-    expect(await verifyWorkOSSignature(`${body} `, header, secret)).toBe(false);
-    expect(await verifyWorkOSSignature(body, "garbage", secret)).toBe(false);
-    expect(await verifyWorkOSSignature(body, undefined, secret)).toBe(false);
-    await expect(verifyWorkOSSignature(body, header, "")).rejects.toThrow(
-      "requires a non-empty secret"
     );
   });
 });

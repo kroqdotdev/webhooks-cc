@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 import { WebhooksCC } from "../client";
 import {
   registerAnonymous,
@@ -7,25 +7,14 @@ import {
   registerWithIdJag,
   pollClaim,
 } from "../register";
-
-const BASE_URL = "https://test.webhooks.cc";
+import { answer, BASE_URL } from "./fixtures";
 
 function mockJson(status: number, body: unknown) {
-  return vi.fn().mockResolvedValue({
-    status,
-    ok: status >= 200 && status < 300,
-    json: async () => body,
-  });
+  return vi.fn().mockResolvedValue(answer(body, status));
 }
 
 describe("agent registration on-ramp", () => {
-  let realFetch: typeof globalThis.fetch;
-
-  beforeEach(() => {
-    realFetch = globalThis.fetch;
-  });
   afterEach(() => {
-    globalThis.fetch = realFetch;
     vi.restoreAllMocks();
   });
 
@@ -40,7 +29,7 @@ describe("agent registration on-ramp", () => {
       claim_token_expires: "2026-01-01T00:00:00Z",
       post_claim_scopes: ["webhooks:read"],
     });
-    globalThis.fetch = fetchMock as unknown as typeof globalThis.fetch;
+    globalThis.fetch = fetchMock;
 
     const reg = await registerAnonymous({ baseUrl: BASE_URL, clientName: "agent" });
     expect(reg.credential).toBe("whcc_anon");
@@ -56,9 +45,7 @@ describe("agent registration on-ramp", () => {
   });
 
   it("throws AgentRegisterError with the auth.md code on non-200", async () => {
-    globalThis.fetch = mockJson(400, {
-      error: "invalid_email",
-    }) as unknown as typeof globalThis.fetch;
+    globalThis.fetch = mockJson(400, { error: "invalid_email" });
     await expect(registerWithEmail("bad", { baseUrl: BASE_URL })).rejects.toMatchObject({
       name: "AgentRegisterError",
       code: "invalid_email",
@@ -74,7 +61,7 @@ describe("agent registration on-ramp", () => {
       claim_token_expires: "2026-01-01T00:00:00Z",
       post_claim_scopes: ["webhooks:read"],
     });
-    globalThis.fetch = fetchMock as unknown as typeof globalThis.fetch;
+    globalThis.fetch = fetchMock;
 
     const challenge = await registerWithEmail("dev@example.com", { baseUrl: BASE_URL });
     expect(challenge.claimToken).toBe("clm_email");
@@ -85,7 +72,7 @@ describe("agent registration on-ramp", () => {
 
   it("confirmEmailOtp posts to verify-otp and returns the credential", async () => {
     const fetchMock = mockJson(200, { credential: "whcc_email", scopes: [] });
-    globalThis.fetch = fetchMock as unknown as typeof globalThis.fetch;
+    globalThis.fetch = fetchMock;
 
     const issued = await confirmEmailOtp(
       { claimToken: "clm_email", otp: "123456" },
@@ -97,7 +84,7 @@ describe("agent registration on-ramp", () => {
 
   it("registerWithIdJag posts the id-jag assertion type", async () => {
     const fetchMock = mockJson(200, { credential: "whcc_idjag", scopes: [] });
-    globalThis.fetch = fetchMock as unknown as typeof globalThis.fetch;
+    globalThis.fetch = fetchMock;
 
     const issued = await registerWithIdJag("eyJ...", { baseUrl: BASE_URL });
     expect(issued.credential).toBe("whcc_idjag");
@@ -106,23 +93,16 @@ describe("agent registration on-ramp", () => {
   });
 
   it("pollClaim maps terminal statuses without throwing", async () => {
-    globalThis.fetch = mockJson(200, {
-      status: "pending",
-      user_code: "ABCD-EFGH",
-    }) as unknown as typeof globalThis.fetch;
+    globalThis.fetch = mockJson(200, { status: "pending", user_code: "ABCD-EFGH" });
     expect(await pollClaim("clm_x", { baseUrl: BASE_URL })).toEqual({
       status: "pending",
       userCode: "ABCD-EFGH",
     });
 
-    globalThis.fetch = mockJson(409, {
-      error: "previously_claimed",
-    }) as unknown as typeof globalThis.fetch;
+    globalThis.fetch = mockJson(409, { error: "previously_claimed" });
     expect((await pollClaim("clm_x", { baseUrl: BASE_URL })).status).toBe("previously_claimed");
 
-    globalThis.fetch = mockJson(410, {
-      error: "claim_expired",
-    }) as unknown as typeof globalThis.fetch;
+    globalThis.fetch = mockJson(410, { error: "claim_expired" });
     expect((await pollClaim("clm_x", { baseUrl: BASE_URL })).status).toBe("expired");
   });
 

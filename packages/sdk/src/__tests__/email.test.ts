@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebhooksCC } from "../client";
 import { NotFoundError, TimeoutError } from "../errors";
@@ -14,26 +15,10 @@ import { detectWebhookInfo } from "../helpers";
 import { captureEmailDuring } from "../testing";
 import { verifyForwardedEmail, verifyStandardWebhookSignature } from "../verify";
 import type { Request } from "../types";
+import { answer, BASE_URL, testClient } from "./fixtures";
 
-const BASE_URL = "https://test.webhooks.cc";
-
-function createClient() {
-  return new WebhooksCC({
-    apiKey: "whcc_testkey123",
-    baseUrl: BASE_URL,
-    retry: { maxAttempts: 1 },
-  });
-}
-
-function jsonResponse(body: unknown, status = 200) {
-  return {
-    ok: status >= 200 && status < 300,
-    status,
-    headers: new Headers({ "content-type": "application/json" }),
-    json: () => Promise.resolve(body),
-    text: () => Promise.resolve(JSON.stringify(body)),
-  };
-}
+/** Without retries, so each call is one fetch. */
+const createClient = () => testClient({ retry: { maxAttempts: 1 } });
 
 function capture(overrides: Partial<EmailCapture> = {}): EmailCapture {
   return {
@@ -179,9 +164,7 @@ describe("email matchers", () => {
 });
 
 describe("client.emails", () => {
-  const originalFetch = globalThis.fetch;
   afterEach(() => {
-    globalThis.fetch = originalFetch;
     vi.useRealTimers();
   });
 
@@ -189,7 +172,7 @@ describe("client.emails", () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValue(
-        jsonResponse([
+        answer([
           emailRequest("e1", { tag: "run-1" }),
           emailRequest("e2", { tag: "run-2" }),
           httpRequest,
@@ -209,9 +192,9 @@ describe("client.emails", () => {
   it("waits for a matching email and ignores others", async () => {
     const fetchMock = vi
       .fn()
-      .mockResolvedValueOnce(jsonResponse([emailRequest("e1", { tag: "other" })]))
+      .mockResolvedValueOnce(answer([emailRequest("e1", { tag: "other" })]))
       .mockResolvedValueOnce(
-        jsonResponse([emailRequest("e1", { tag: "other" }), emailRequest("e2", { tag: "run-9" })])
+        answer([emailRequest("e1", { tag: "other" }), emailRequest("e2", { tag: "run-9" })])
       );
     globalThis.fetch = fetchMock;
 
@@ -226,7 +209,7 @@ describe("client.emails", () => {
   });
 
   it("treats a count that is not a number as 1", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(jsonResponse([emailRequest("e1")]));
+    const fetchMock = vi.fn().mockResolvedValue(answer([emailRequest("e1")]));
     globalThis.fetch = fetchMock;
 
     const emails = await createClient().emails.waitForAll("acme", {
@@ -238,7 +221,7 @@ describe("client.emails", () => {
   });
 
   it("uses the given since instead of the five-minute lookback", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(jsonResponse([emailRequest("e1")]));
+    const fetchMock = vi.fn().mockResolvedValue(answer([emailRequest("e1")]));
     globalThis.fetch = fetchMock;
 
     await createClient().emails.waitFor("acme", { since: 1234, pollInterval: 10 });
@@ -246,7 +229,7 @@ describe("client.emails", () => {
   });
 
   it("times out when no email matches", async () => {
-    globalThis.fetch = vi.fn().mockResolvedValue(jsonResponse([httpRequest]));
+    globalThis.fetch = vi.fn().mockResolvedValue(answer([httpRequest]));
     await expect(
       createClient().emails.waitFor("acme", { timeout: 60, pollInterval: 10 })
     ).rejects.toBeInstanceOf(TimeoutError);
@@ -265,8 +248,8 @@ describe("client.emails", () => {
   it("gets one email and refuses HTTP requests", async () => {
     globalThis.fetch = vi
       .fn()
-      .mockResolvedValueOnce(jsonResponse(emailRequest("e1")))
-      .mockResolvedValueOnce(jsonResponse(httpRequest));
+      .mockResolvedValueOnce(answer(emailRequest("e1")))
+      .mockResolvedValueOnce(answer(httpRequest));
     const client = createClient();
     expect((await client.emails.get("e1")).email.subject).toContain("Confirm");
     const refused = await client.emails.get("http_1").catch((error: unknown) => error);
@@ -281,19 +264,15 @@ describe("client.emails", () => {
   it("returns the newest matching email or null", async () => {
     globalThis.fetch = vi
       .fn()
-      .mockResolvedValueOnce(
-        jsonResponse([emailRequest("old", {}, 1000), emailRequest("new", {}, 2000)])
-      )
-      .mockResolvedValueOnce(jsonResponse([]));
+      .mockResolvedValueOnce(answer([emailRequest("old", {}, 1000), emailRequest("new", {}, 2000)]))
+      .mockResolvedValueOnce(answer([]));
     const client = createClient();
     expect((await client.emails.latest("acme"))?.id).toBe("new");
     expect(await client.emails.latest("acme")).toBeNull();
   });
 
   it("sends a test email, with a validated tag", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValue(jsonResponse({ status: "captured", requestId: "e1" }));
+    const fetchMock = vi.fn().mockResolvedValue(answer({ status: "captured", requestId: "e1" }));
     globalThis.fetch = fetchMock;
 
     const client = createClient();
@@ -354,7 +333,7 @@ describe("client.emails", () => {
   });
 
   it("refuses to replay an email as an HTTP request", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(jsonResponse(emailRequest("e1")));
+    const fetchMock = vi.fn().mockResolvedValue(answer(emailRequest("e1")));
     globalThis.fetch = fetchMock;
     await expect(
       createClient().requests.replay("e1", "http://localhost:3000/hooks")
@@ -365,10 +344,8 @@ describe("client.emails", () => {
   it("exports only HTTP requests", async () => {
     globalThis.fetch = vi
       .fn()
-      .mockResolvedValueOnce(jsonResponse({ id: "ep_1", slug: "acme", createdAt: 1 }))
-      .mockResolvedValueOnce(
-        jsonResponse({ items: [httpRequest, emailRequest("e1")], hasMore: false })
-      );
+      .mockResolvedValueOnce(answer({ id: "ep_1", slug: "acme", createdAt: 1 }))
+      .mockResolvedValueOnce(answer({ items: [httpRequest, emailRequest("e1")], hasMore: false }));
     const curl = (await createClient().requests.export("acme", { format: "curl" })) as string[];
     expect(curl).toHaveLength(1);
     expect(curl[0]).toContain("curl -X POST");
@@ -376,14 +353,10 @@ describe("client.emails", () => {
 });
 
 describe("client.forwarding", () => {
-  const originalFetch = globalThis.fetch;
   let fetchMock: ReturnType<typeof vi.fn>;
   beforeEach(() => {
-    fetchMock = vi.fn().mockResolvedValue(jsonResponse({ secret: "whsec_abc" }));
+    fetchMock = vi.fn().mockResolvedValue(answer({ secret: "whsec_abc" }));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
-  });
-  afterEach(() => {
-    globalThis.fetch = originalFetch;
   });
 
   it("calls the settings, secret and email delivery routes", async () => {
@@ -457,40 +430,22 @@ describe("verifyForwardedEmail", () => {
   const body = JSON.stringify(buildEmailJson({ ...email, email: email.email! }, { slug: "acme" }));
   const messageId = "msg_0b9e5f3a6c1d4f7e9a2b3c4d5e6f7a8b";
 
-  async function sign(payload: string, ts = timestamp): Promise<string> {
-    const key = await crypto.subtle.importKey(
-      "raw",
-      secretBytes,
-      { name: "HMAC", hash: "SHA-256" },
-      false,
-      ["sign"]
-    );
-    const signature = await crypto.subtle.sign(
-      "HMAC",
-      key,
-      new TextEncoder().encode(`${messageId}.${ts}.${payload}`)
-    );
-    return `v1,${Buffer.from(new Uint8Array(signature)).toString("base64")}`;
-  }
-
-  async function headers(payload = body, ts = timestamp) {
-    return {
-      "webhook-id": messageId,
-      "webhook-timestamp": String(ts),
-      "webhook-signature": await sign(payload, ts),
-    };
-  }
+  const mac = createHmac("sha256", secretBytes).update(`${messageId}.${timestamp}.${body}`);
+  const headers = {
+    "webhook-id": messageId,
+    "webhook-timestamp": String(timestamp),
+    "webhook-signature": `v1,${mac.digest("base64")}`,
+  };
 
   it("accepts a Fetch Headers, a plain object, pairs and a byte body", async () => {
-    const plain = await headers();
-    const fromHeaders = await verifyForwardedEmail(body, new Headers(plain), secret, { now });
+    const fromHeaders = await verifyForwardedEmail(body, new Headers(headers), secret, { now });
     expect(fromHeaders.data.codes).toEqual(["482913"]);
-    await expect(verifyForwardedEmail(body, plain, secret, { now })).resolves.toBeTruthy();
+    await expect(verifyForwardedEmail(body, headers, secret, { now })).resolves.toBeTruthy();
     await expect(
-      verifyForwardedEmail(body, Object.entries(plain), secret, { now })
+      verifyForwardedEmail(body, Object.entries(headers), secret, { now })
     ).resolves.toBeTruthy();
     await expect(
-      verifyForwardedEmail(new TextEncoder().encode(body), plain, secret, { now })
+      verifyForwardedEmail(new TextEncoder().encode(body), headers, secret, { now })
     ).resolves.toBeTruthy();
     // Node-style array values and mixed case
     await expect(
@@ -499,7 +454,7 @@ describe("verifyForwardedEmail", () => {
         {
           "Webhook-Id": [messageId],
           "WEBHOOK-TIMESTAMP": String(timestamp),
-          "webhook-signature": plain["webhook-signature"],
+          "webhook-signature": headers["webhook-signature"],
         },
         secret,
         { now }
@@ -508,14 +463,15 @@ describe("verifyForwardedEmail", () => {
   });
 
   it("accepts any one of several signatures", async () => {
-    const plain = await headers();
-    plain["webhook-signature"] = `v1,AAAA ${plain["webhook-signature"]}`;
+    const plain = {
+      ...headers,
+      "webhook-signature": `v1,AAAA ${headers["webhook-signature"]}`,
+    };
     await expect(verifyForwardedEmail(body, plain, secret, { now })).resolves.toBeTruthy();
   });
 
   it("lets verifyStandardWebhookSignature read a Fetch Headers too", async () => {
-    const plain = await headers();
-    await expect(verifyStandardWebhookSignature(body, new Headers(plain), secret)).resolves.toBe(
+    await expect(verifyStandardWebhookSignature(body, new Headers(headers), secret)).resolves.toBe(
       true
     );
   });

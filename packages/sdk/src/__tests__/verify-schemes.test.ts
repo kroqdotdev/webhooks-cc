@@ -125,7 +125,6 @@ describe("asymmetric Standard Webhooks", () => {
     messageId: "msg_2KWPBgLlAfxdpx2AI54pPJ85f4W",
     timestamp: "1674087231",
     body: '{"type":"contact.created","timestamp":"2022-11-03T20:26:10.344522Z","data":{"id":"1f81eb52-5198-4599-803e-771906343485"}}',
-    v1: "v1,K5oZfzN95Z9UVu1EsfQmfVNQhnkZ2pj9o9NDN/H/pI4=",
     v2a: "v2a,kG9XaxZjAEpKB8KeQQb5G1Xp73YH5Rf5gxoWe7cg1kYMiyspdtZXe9w+dAwKeOurAwxfqmlOG/QR4m9s37DzAg==",
   };
   const headers = (signature: string) => ({
@@ -281,6 +280,7 @@ describe("Adyen header HMAC", () => {
     expect(await verifyAdyenSignature(body, key, signature)).toBe(true);
     expect(await verifyAdyenSignature(body, key, signature, "HmacSHA256")).toBe(true);
     expect(await verifyAdyenSignature(body, key, signature, "hmacsha256")).toBe(true);
+    expect(await verifyAdyenSignature(body, key, signature, "HmacSHA512")).toBe(false);
     expect(await verifyAdyenSignature(`${body} `, key, signature)).toBe(false);
     expect(await verifyAdyenSignature(body, "00".repeat(32), signature)).toBe(false);
   });
@@ -313,6 +313,7 @@ describe("HubSpot v1 and v2", () => {
     expect(
       await verifyHubSpotLegacySignature("POST", url, body, v1.toUpperCase(), "v1", secret)
     ).toBe(true);
+    expect(await verifyHubSpotLegacySignature("POST", url, body, v1, "v3", secret)).toBe(false);
     expect(await verifyHubSpotLegacySignature("POST", url, `${body} `, v1, "v1", secret)).toBe(
       false
     );

@@ -1,12 +1,12 @@
 import { describe, it, expect } from "vitest";
 import { parseSSE } from "../sse";
 
-/** Helper to create a ReadableStream from a string. */
-function streamFromString(text: string): ReadableStream<Uint8Array> {
-  const encoder = new TextEncoder();
+/** The text as a stream, in pieces of `size` bytes, characters cut too. */
+function streamFromString(text: string, size = Infinity): ReadableStream<Uint8Array> {
+  const bytes = new TextEncoder().encode(text);
   return new ReadableStream({
     start(controller) {
-      controller.enqueue(encoder.encode(text));
+      for (let i = 0; i < bytes.length; i += size) controller.enqueue(bytes.slice(i, i + size));
       controller.close();
     },
   });
@@ -69,22 +69,11 @@ describe("parseSSE", () => {
     expect(frames).toEqual([{ event: "test", data: "value" }]);
   });
 
-  /** The stream cut into pieces of `size` bytes, characters included. */
-  function streamFromBytes(text: string, size: number): ReadableStream<Uint8Array> {
-    const bytes = new TextEncoder().encode(text);
-    return new ReadableStream({
-      start(controller) {
-        for (let i = 0; i < bytes.length; i += size) controller.enqueue(bytes.slice(i, i + size));
-        controller.close();
-      },
-    });
-  }
-
   it("keeps characters whole however the bytes are cut", async () => {
     const data = JSON.stringify({ body: "a\u00e9\u20ac\u{1f600}\u2028\u0085z" });
     const stream = `event: request\r\ndata: ${data}\r\n\r\n: keepalive\n\ndata: next\n\n`;
     for (let size = 1; size <= 40; size++) {
-      expect(await collectFrames(streamFromBytes(stream, size))).toEqual([
+      expect(await collectFrames(streamFromString(stream, size))).toEqual([
         { event: "request", data },
         { event: "comment", data: "keepalive" },
         { event: "message", data: "next" },
@@ -94,7 +83,7 @@ describe("parseSSE", () => {
 
   it("reads an event of several megabytes that comes in small pieces", async () => {
     const data = "x".repeat(6 * 1024 * 1024);
-    const frames = await collectFrames(streamFromBytes(`data: ${data}\n\n`, 1400));
+    const frames = await collectFrames(streamFromString(`data: ${data}\n\n`, 1400));
     expect(frames).toHaveLength(1);
     expect(frames[0]!.data === data).toBe(true);
   });

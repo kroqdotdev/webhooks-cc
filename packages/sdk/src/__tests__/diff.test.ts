@@ -1,21 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { diffRequests } from "../diff";
-import type { Request } from "../types";
-
-function makeRequest(overrides: Partial<Request> = {}): Request {
-  return {
-    id: "r1",
-    endpointId: "ep1",
-    method: "POST",
-    path: "/webhooks/stripe",
-    headers: { "content-type": "application/json" },
-    queryParams: {},
-    ip: "127.0.0.1",
-    size: 0,
-    receivedAt: Date.now(),
-    ...overrides,
-  };
-}
+import { makeRequest } from "./fixtures";
 
 describe("diffRequests", () => {
   it("returns matches=true when requests are equivalent", () => {

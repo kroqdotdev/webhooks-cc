@@ -4,36 +4,9 @@ import { AgentAuthError, exchange, pollClaim, registerAnonymous, waitForClaim } 
 import { WebhooksCC } from "../client";
 import { RateLimitError, UnauthorizedError, WebhooksCCError } from "../errors";
 import { SandboxError } from "../sandbox";
+import { form, mockFetch, type Route } from "./agent-fetch";
 
 const BASE = "https://agent.test";
-
-type Answer = { status: number; body?: unknown; headers?: Record<string, string> };
-type Route = (url: URL, init: RequestInit) => Answer | undefined;
-
-/** Answers fetch calls from a list of handlers; unmatched calls fail the test. */
-function mockFetch(...routes: Route[]) {
-  const calls: { url: URL; init: RequestInit }[] = [];
-  const fetchMock = vi.fn(async (input: string | URL, init: RequestInit = {}) => {
-    const url = new URL(String(input));
-    calls.push({ url, init });
-    for (const route of routes) {
-      const answer = route(url, init);
-      if (answer) {
-        return new Response(answer.body === undefined ? null : JSON.stringify(answer.body), {
-          status: answer.status,
-          headers: { "content-type": "application/json", ...answer.headers },
-        });
-      }
-    }
-    throw new Error(`Unexpected fetch ${init.method ?? "GET"} ${url.pathname}`);
-  });
-  vi.stubGlobal("fetch", fetchMock);
-  return calls;
-}
-
-function form(init: RequestInit): URLSearchParams {
-  return new URLSearchParams(String(init.body));
-}
 
 function challengeBody(id: string) {
   return { challenge: `pow1.${id}.sig`, algorithm: "sha256-zero-bits", difficulty: 4, count: 2 };

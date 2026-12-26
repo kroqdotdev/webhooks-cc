@@ -1,8 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { WebhooksCC } from "../client";
 import { RateLimitError, TimeoutError, WebhooksCCError } from "../errors";
-
-const BASE_URL = "https://test.webhooks.cc";
+import { answer as jsonAnswer, BASE_URL, hang, settledAfter, testClient } from "./fixtures";
 
 interface Answer {
   status?: number;
@@ -14,13 +13,7 @@ interface Answer {
 
 function answer({ status = 200, body, headers, takesMs }: Answer) {
   if (takesMs) vi.setSystemTime(Date.now() + takesMs);
-  return {
-    ok: status >= 200 && status < 300,
-    status,
-    headers: new Headers({ "content-type": "application/json", ...headers }),
-    json: () => Promise.resolve(body),
-    text: () => Promise.resolve(JSON.stringify(body)),
-  };
+  return jsonAnswer(body, status, headers);
 }
 
 /** A fetch that gives the answers in turn, and repeats the last one. */
@@ -63,19 +56,16 @@ function urlOf(fetchMock: ReturnType<typeof vi.fn>, call: number): URL {
 }
 
 function createClient(retry?: { maxAttempts?: number; backoffMs?: number }) {
-  return new WebhooksCC({ apiKey: "whcc_testkey123", baseUrl: BASE_URL, retry });
+  return testClient({ retry });
 }
 
 describe("search with a cursor", () => {
-  const originalFetch = globalThis.fetch;
-
   beforeEach(() => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-11-14T12:00:00.000Z"));
   });
 
   afterEach(() => {
-    globalThis.fetch = originalFetch;
     vi.useRealTimers();
     vi.restoreAllMocks();
   });
@@ -340,27 +330,13 @@ describe("search with a cursor", () => {
   });
 
   describe("a page begun near the deadline", () => {
-    /** Answers the first call after `firstTakesMs`; later calls hang until aborted. */
+    /** Answers the first call after `first.takesMs`; later calls hang until aborted. */
     function mockThenHang(first: Answer) {
       let call = 0;
       return vi.fn().mockImplementation((_url: string, init: { signal: AbortSignal }) => {
         if (call++ === 0) return Promise.resolve(answer(first));
-        return new Promise((_, reject) => {
-          init.signal.addEventListener("abort", () => {
-            reject(Object.assign(new Error("aborted"), { name: "AbortError" }));
-          });
-        });
+        return hang(init);
       });
-    }
-
-    async function settledAfter(pending: Promise<unknown>, ms: number): Promise<unknown> {
-      let outcome: unknown = "pending";
-      void pending.then(
-        (value) => (outcome = value),
-        (error: unknown) => (outcome = error)
-      );
-      await vi.advanceTimersByTimeAsync(ms);
-      return outcome;
     }
 
     it("search() gives it the time left plus 5 seconds, then returns what it found", async () => {
@@ -389,20 +365,8 @@ describe("search with a cursor", () => {
 
     it("fails when the first page times out", async () => {
       // No page came back: there is nothing to return, even with a short limit.
-      globalThis.fetch = vi
-        .fn()
-        .mockImplementation((_url: string, init: { signal: AbortSignal }) => {
-          return new Promise((_, reject) => {
-            init.signal.addEventListener("abort", () => {
-              reject(Object.assign(new Error("aborted"), { name: "AbortError" }));
-            });
-          });
-        });
-      const client = new WebhooksCC({
-        apiKey: "whcc_testkey123",
-        baseUrl: BASE_URL,
-        timeout: 60_000,
-      });
+      globalThis.fetch = vi.fn((_url, init) => hang(init));
+      const client = testClient({ timeout: 60_000 });
 
       const search = client.requests.search({ q: "needle" });
       const count = client.requests.count({ q: "needle" }).catch((e: unknown) => e);
@@ -414,11 +378,7 @@ describe("search with a cursor", () => {
     it("fails on a later page that used up the client's own timeout", async () => {
       globalThis.fetch = mockThenHang({ body: [hit("r1")], headers: more("c1") });
 
-      const client = new WebhooksCC({
-        apiKey: "whcc_testkey123",
-        baseUrl: BASE_URL,
-        timeout: 3_000,
-      });
+      const client = testClient({ timeout: 3_000 });
       const pending = client.requests.search({ q: "needle" });
       expect(await settledAfter(pending, 2_900)).toBe("pending");
       expect(await settledAfter(pending, 200)).toBeInstanceOf(TimeoutError);
@@ -437,12 +397,7 @@ describe("search with a cursor", () => {
           // The head arrives; the body never does, until the request is aborted.
           return Promise.resolve({
             ...answer({ body: [], headers: more("c2") }),
-            json: () =>
-              new Promise((_, reject) => {
-                init.signal.addEventListener("abort", () => {
-                  reject(Object.assign(new Error("aborted"), { name: "AbortError" }));
-                });
-              }),
+            json: () => hang(init),
           });
         });
 
@@ -579,16 +534,6 @@ describe("search with a cursor", () => {
         client: new WebhooksCC({ getAccessToken, baseUrl: BASE_URL }),
         getAccessToken,
       };
-    }
-
-    async function settledAfter(pending: Promise<unknown>, ms: number): Promise<unknown> {
-      let outcome: unknown = "pending";
-      void pending.then(
-        (value) => (outcome = value),
-        (error: unknown) => (outcome = error)
-      );
-      await vi.advanceTimersByTimeAsync(ms);
-      return outcome;
     }
 
     it("on a later page ends search() at its time with what it found", async () => {

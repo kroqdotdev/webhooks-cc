@@ -11,47 +11,32 @@ import {
   type ShareEvent,
 } from "../share";
 import { WebhooksCCError } from "../errors";
+import { answer, BASE_URL, testClient } from "./fixtures";
 
 const API_KEY = "whcc_testkey123";
-const BASE_URL = "https://test.webhooks.cc";
-
-function client() {
-  return new WebhooksCC({ apiKey: API_KEY, baseUrl: BASE_URL });
-}
 
 function mockFetch(body: unknown, status = 200) {
-  return vi.fn().mockResolvedValue({
-    ok: status >= 200 && status < 300,
-    status,
-    headers: new Headers({ "content-type": "application/json" }),
-    json: () => Promise.resolve(body),
-    text: () => Promise.resolve(JSON.stringify(body)),
-  });
+  return vi.fn().mockResolvedValue(answer(body, status));
 }
 
 describe("shares and names", () => {
-  const originalFetch = globalThis.fetch;
-  afterEach(() => {
-    globalThis.fetch = originalFetch;
-  });
-
   it("lists shares, narrowed by state", async () => {
     const body = { shares: [], usage: { month: "2026-11" }, limits: { plan: "pro" } };
     const fetchMock = mockFetch(body);
     globalThis.fetch = fetchMock;
-    expect(await client().shares.list()).toEqual(body);
-    await client().shares.list({ state: "live" });
+    expect(await testClient().shares.list()).toEqual(body);
+    await testClient().shares.list({ state: "live" });
     expect(fetchMock.mock.calls[0][0]).toBe(`${BASE_URL}/api/shares`);
     expect(fetchMock.mock.calls[1][0]).toBe(`${BASE_URL}/api/shares?state=live`);
     expect(fetchMock.mock.calls[0][1].headers.Authorization).toBe(`Bearer ${API_KEY}`);
-    await expect(client().shares.list({ state: "all" as "live" })).rejects.toThrow("state");
+    await expect(testClient().shares.list({ state: "all" as "live" })).rejects.toThrow("state");
   });
 
   it("stops a share and reads its visitor requests", async () => {
     const fetchMock = mockFetch({ ok: true, stopped: false, edgeReached: true });
     globalThis.fetch = fetchMock;
     // "Already ended" is told apart from "stopped".
-    expect(await client().shares.stop("e1d30211-a47f-4f23-a502-e0931e462d2d")).toEqual({
+    expect(await testClient().shares.stop("e1d30211-a47f-4f23-a502-e0931e462d2d")).toEqual({
       ok: true,
       stopped: false,
       edgeReached: true,
@@ -63,19 +48,19 @@ describe("shares and names", () => {
 
     const visits = { available: true, requests: [{ method: "GET", path: "/", status: 200 }] };
     globalThis.fetch = mockFetch(visits);
-    expect(await client().shares.requests("s1")).toEqual(visits);
-    await expect(client().shares.stop("../x")).rejects.toThrow("Invalid id");
+    expect(await testClient().shares.requests("s1")).toEqual(visits);
+    await expect(testClient().shares.stop("../x")).rejects.toThrow("Invalid id");
   });
 
   it("points a short 404 at the right list", async () => {
     globalThis.fetch = mockFetch({ error: "Share not found" }, 404);
-    const share = await client()
+    const share = await testClient()
       .shares.stop("missing")
       .catch((e: Error) => e);
     expect(String(share)).toContain("client.shares.list()");
     expect(String(share)).not.toContain("client.endpoints.list()");
     globalThis.fetch = mockFetch({ error: "Name not found" }, 404);
-    const name = await client()
+    const name = await testClient()
       .names.release("missing-name")
       .catch((e: Error) => e);
     expect(String(name)).toContain("client.names.list()");
@@ -85,7 +70,7 @@ describe("shares and names", () => {
     const reserved = { name: "acme-demo", url: "https://acme-demo.sharehooks.cc", mine: true };
     const fetchMock = mockFetch({ name: reserved }, 201);
     globalThis.fetch = fetchMock;
-    expect(await client().names.reserve("acme-demo")).toEqual(reserved);
+    expect(await testClient().names.reserve("acme-demo")).toEqual(reserved);
     expect(fetchMock.mock.calls[0][0]).toBe(`${BASE_URL}/api/tunnel-names`);
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ name: "acme-demo" });
 
@@ -99,24 +84,26 @@ describe("shares and names", () => {
       .mockResolvedValueOnce((await mockFetch(teams)())!)
       .mockResolvedValueOnce((await mockFetch({ name: reserved }, 201)())!);
     globalThis.fetch = teamFetch;
-    await client().names.reserve("acme-demo", { team: "acme" });
+    await testClient().names.reserve("acme-demo", { team: "acme" });
     expect(teamFetch.mock.calls[0][0]).toBe(`${BASE_URL}/api/teams`);
     expect(JSON.parse(teamFetch.mock.calls[1][1].body)).toEqual({ name: "acme-demo", team: "t1" });
     globalThis.fetch = mockFetch(teams);
-    await expect(client().names.reserve("acme-demo", { team: "nope" })).rejects.toThrow("No team");
+    await expect(testClient().names.reserve("acme-demo", { team: "nope" })).rejects.toThrow(
+      "No team"
+    );
 
     const ok = mockFetch({ ok: true, password: true });
     globalThis.fetch = ok;
-    await client().names.setPassword("acme-demo", "correct-horse");
-    await client().names.clearPassword("acme-demo");
-    await client().names.release("acme-demo");
+    await testClient().names.setPassword("acme-demo", "correct-horse");
+    await testClient().names.clearPassword("acme-demo");
+    await testClient().names.release("acme-demo");
     expect(ok.mock.calls.map((c) => [c[1].method, c[0]])).toEqual([
       ["PUT", `${BASE_URL}/api/tunnel-names/acme-demo/password`],
       ["DELETE", `${BASE_URL}/api/tunnel-names/acme-demo/password`],
       ["DELETE", `${BASE_URL}/api/tunnel-names/acme-demo`],
     ]);
     expect(JSON.parse(ok.mock.calls[0][1].body)).toEqual({ password: "correct-horse" });
-    await expect(client().names.setPassword("acme-demo", "short")).rejects.toThrow("8 to 200");
+    await expect(testClient().names.setPassword("acme-demo", "short")).rejects.toThrow("8 to 200");
   });
 });
 

@@ -1,23 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { WebhooksCC } from "../client";
 import { CheckoutExpiredError, CheckoutSupersededError } from "../errors";
+import { answer, BASE_URL, hang, testClient } from "./fixtures";
 
-const BASE_URL = "https://test.webhooks.cc";
 const ID = "11111111-2222-4333-8444-555555555555";
-
-function client() {
-  return new WebhooksCC({ apiKey: "whcc_testkey123", baseUrl: BASE_URL });
-}
-
-function answer(body: unknown, status = 200) {
-  return {
-    ok: status >= 200 && status < 300,
-    status,
-    headers: new Headers({ "content-type": "application/json" }),
-    json: () => Promise.resolve(body),
-    text: () => Promise.resolve(JSON.stringify(body)),
-  };
-}
 
 function link(
   status: "open" | "paid" | "expired" | "superseded",
@@ -48,14 +33,12 @@ function link(
 }
 
 describe("billing checkout links", () => {
-  const originalFetch = globalThis.fetch;
   // Waits poll once a second at most, so the clock jumps from timer to timer.
   beforeEach(() => {
     vi.useFakeTimers().setTimerTickMode("nextTimerAsync");
   });
   afterEach(() => {
     vi.useRealTimers();
-    globalThis.fetch = originalFetch;
   });
 
   it("makes a link, then waits until the person pays", async () => {
@@ -66,14 +49,14 @@ describe("billing checkout links", () => {
       .mockResolvedValueOnce(answer(link("paid")));
     globalThis.fetch = fetchMock;
 
-    const checkout = await client().billing.createCheckout({ kind: "plan", plan: "pro" });
+    const checkout = await testClient().billing.createCheckout({ kind: "plan", plan: "pro" });
     // Our page, which the person opens signed in; never Polar's checkout.
     expect(checkout.url).toBe(`https://webhooks.cc/checkout/${ID}`);
     expect(fetchMock.mock.calls[0][0]).toBe(`${BASE_URL}/api/billing/checkouts`);
     expect(fetchMock.mock.calls[0][1].method).toBe("POST");
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ kind: "plan", plan: "pro" });
 
-    const paid = await client().billing.waitForCheckout(ID, { pollInterval: 1_000 });
+    const paid = await testClient().billing.waitForCheckout(ID, { pollInterval: 1_000 });
     expect(paid.status).toBe("paid");
     expect(paid).toMatchObject({ bought: { amount: 900 }, matches: true });
     expect(fetchMock.mock.calls[1][0]).toBe(`${BASE_URL}/api/billing/checkouts/${ID}`);
@@ -81,15 +64,17 @@ describe("billing checkout links", () => {
 
   it("throws when the link expires, or the wait runs out", async () => {
     globalThis.fetch = vi.fn().mockResolvedValue(answer(link("expired")));
-    await expect(client().billing.waitForCheckout(ID, { expiredGrace: 0 })).rejects.toBeInstanceOf(
-      CheckoutExpiredError
-    );
+    await expect(
+      testClient().billing.waitForCheckout(ID, { expiredGrace: 0 })
+    ).rejects.toBeInstanceOf(CheckoutExpiredError);
     // A wait that runs out while the link reads expired says it expired.
     await expect(
-      client().billing.waitForCheckout(ID, { timeout: 1_500, pollInterval: 1_000 })
+      testClient().billing.waitForCheckout(ID, { timeout: 1_500, pollInterval: 1_000 })
     ).rejects.toBeInstanceOf(CheckoutExpiredError);
     globalThis.fetch = vi.fn().mockResolvedValue(answer(link("open")));
-    await expect(client().billing.waitForCheckout(ID, { timeout: 0 })).rejects.toThrow("Timed out");
+    await expect(testClient().billing.waitForCheckout(ID, { timeout: 0 })).rejects.toThrow(
+      "Timed out"
+    );
   });
 
   it("keeps polling a link that reads expired, since a late payment can still turn it paid", async () => {
@@ -98,7 +83,7 @@ describe("billing checkout links", () => {
       .mockResolvedValueOnce(answer(link("expired")))
       .mockResolvedValueOnce(answer(link("paid")));
     globalThis.fetch = fetchMock;
-    const paid = await client().billing.waitForCheckout(ID, { pollInterval: 1_000 });
+    const paid = await testClient().billing.waitForCheckout(ID, { pollInterval: 1_000 });
     expect(paid.status).toBe("paid");
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
@@ -113,7 +98,7 @@ describe("billing checkout links", () => {
       const fetchMock = vi.fn().mockResolvedValue(answer(link("expired", overrides)));
       globalThis.fetch = fetchMock;
       await expect(
-        client().billing.waitForCheckout(ID, { pollInterval: 1_000 })
+        testClient().billing.waitForCheckout(ID, { pollInterval: 1_000 })
       ).rejects.toBeInstanceOf(CheckoutExpiredError);
       expect(fetchMock).toHaveBeenCalledTimes(1);
     }
@@ -124,7 +109,7 @@ describe("billing checkout links", () => {
     globalThis.fetch = vi.fn().mockResolvedValue(answer(link("open")));
     const between = new AbortController();
     const started = Date.now();
-    const waiting = client().billing.waitForCheckout(ID, {
+    const waiting = testClient().billing.waitForCheckout(ID, {
       pollInterval: 30_000,
       signal: between.signal,
     });
@@ -143,25 +128,14 @@ describe("billing checkout links", () => {
           setTimeout(() => resolve(answer(link("paid"))), 10_000);
         })
     );
-    const polling = client().billing.waitForCheckout(ID, { signal: during.signal });
+    const polling = testClient().billing.waitForCheckout(ID, { signal: during.signal });
     setTimeout(() => during.abort(new Error("stop")), 50);
     await expect(polling).rejects.toThrow("stop");
   });
 
   it("never retries a timed poll that ran out after a backoff", async () => {
-    globalThis.fetch = vi.fn().mockImplementation(
-      (_url: string, init: { signal: AbortSignal }) =>
-        new Promise((_resolve, reject) => {
-          init.signal.addEventListener("abort", () =>
-            reject(Object.assign(new Error("aborted"), { name: "AbortError" }))
-          );
-        })
-    );
-    const slow = new WebhooksCC({
-      apiKey: "whcc_testkey123",
-      baseUrl: BASE_URL,
-      retry: { maxAttempts: 3, backoffMs: 5_000 },
-    });
+    globalThis.fetch = vi.fn((_url, init) => hang(init));
+    const slow = testClient({ retry: { maxAttempts: 3, backoffMs: 5_000 } });
     const started = Date.now();
     await expect(slow.billing.getCheckout(ID, { timeout: 200 })).rejects.toThrow();
     expect(Date.now() - started).toBeLessThan(2_000);
@@ -170,11 +144,7 @@ describe("billing checkout links", () => {
 
   it("keeps polling through our side failing, a rate limit or the network", async () => {
     // No retries of the client's own: the wait itself asks again.
-    const once = new WebhooksCC({
-      apiKey: "whcc_testkey123",
-      baseUrl: BASE_URL,
-      retry: { maxAttempts: 1 },
-    });
+    const once = testClient({ retry: { maxAttempts: 1 } });
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(answer({ error: "busy" }, 503))
@@ -204,11 +174,7 @@ describe("billing checkout links", () => {
   it("gives up after ten failures in a row when it has no deadline", async () => {
     vi.useFakeTimers();
     try {
-      const once = new WebhooksCC({
-        apiKey: "whcc_testkey123",
-        baseUrl: BASE_URL,
-        retry: { maxAttempts: 1 },
-      });
+      const once = testClient({ retry: { maxAttempts: 1 } });
       // A failure that keeps coming back ends the wait with that failure.
       const busy = vi.fn().mockResolvedValue(answer({ error: "Server busy" }, 503));
       globalThis.fetch = busy;
@@ -234,11 +200,7 @@ describe("billing checkout links", () => {
   });
 
   it("keeps polling when the connection ends while the body is read", async () => {
-    const once = new WebhooksCC({
-      apiKey: "whcc_testkey123",
-      baseUrl: BASE_URL,
-      retry: { maxAttempts: 1 },
-    });
+    const once = testClient({ retry: { maxAttempts: 1 } });
     // The headers came, then the connection ended: fetch's TypeError "terminated".
     const cut = (status: number) => ({
       ...answer({}, status),
@@ -274,11 +236,7 @@ describe("billing checkout links", () => {
       headers: new Headers({ "content-type": "text/html" }),
     });
     globalThis.fetch = html;
-    const once = new WebhooksCC({
-      apiKey: "whcc_testkey123",
-      baseUrl: BASE_URL,
-      retry: { maxAttempts: 1 },
-    });
+    const once = testClient({ retry: { maxAttempts: 1 } });
     await expect(
       once.billing.waitForCheckout(ID, { pollInterval: 1_000, timeout: 10_000 })
     ).rejects.toThrow("Unexpected content type");
@@ -294,7 +252,7 @@ describe("billing checkout links", () => {
         })
       )
     );
-    const error = await client()
+    const error = await testClient()
       .billing.waitForCheckout(ID)
       .catch((e: unknown) => e);
     expect(error).toBeInstanceOf(CheckoutExpiredError);
@@ -303,7 +261,7 @@ describe("billing checkout links", () => {
     expect((error as Error).message).toContain("has been alerted");
 
     globalThis.fetch = vi.fn().mockResolvedValue(answer(link("expired", { opened: false })));
-    const plain = await client()
+    const plain = await testClient()
       .billing.waitForCheckout(ID)
       .catch((e: unknown) => e);
     expect((plain as CheckoutExpiredError).reason).toBeNull();
@@ -313,7 +271,7 @@ describe("billing checkout links", () => {
     globalThis.fetch = vi
       .fn()
       .mockResolvedValue(answer(link("expired", { opened: false, expiredReason: "cancelled" })));
-    const error = await client()
+    const error = await testClient()
       .billing.waitForCheckout(ID)
       .catch((e: unknown) => e);
     expect(error).toBeInstanceOf(CheckoutExpiredError);
@@ -323,7 +281,7 @@ describe("billing checkout links", () => {
 
   it("throws when the purchase was undone as a duplicate plan", async () => {
     globalThis.fetch = vi.fn().mockResolvedValue(answer(link("superseded")));
-    const error = await client()
+    const error = await testClient()
       .billing.waitForCheckout(ID)
       .catch((e: unknown) => e);
     expect(error).toBeInstanceOf(CheckoutSupersededError);
@@ -337,7 +295,7 @@ describe("billing checkout links", () => {
   it("cancels a link nobody has opened", async () => {
     const fetchMock = vi.fn().mockResolvedValue(answer(link("expired")));
     globalThis.fetch = fetchMock;
-    const cancelled = await client().billing.cancelCheckout(ID);
+    const cancelled = await testClient().billing.cancelCheckout(ID);
     expect(cancelled.status).toBe("expired");
     expect(fetchMock.mock.calls[0][0]).toBe(`${BASE_URL}/api/billing/checkouts/${ID}`);
     expect(fetchMock.mock.calls[0][1].method).toBe("DELETE");
@@ -345,8 +303,8 @@ describe("billing checkout links", () => {
 
   it("refuses an id that is not a path segment", async () => {
     globalThis.fetch = vi.fn();
-    await expect(client().billing.getCheckout("../approvals")).rejects.toThrow();
-    await expect(client().billing.cancelCheckout("../approvals")).rejects.toThrow();
+    await expect(testClient().billing.getCheckout("../approvals")).rejects.toThrow();
+    await expect(testClient().billing.cancelCheckout("../approvals")).rejects.toThrow();
     expect(globalThis.fetch).not.toHaveBeenCalled();
   });
 });

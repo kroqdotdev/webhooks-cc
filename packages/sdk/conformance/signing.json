@@ -706,6 +706,25 @@
         },
         "body": "{\"email\":\"test@example.com\",\"username\":\"test_user\"}"
       }
+    },
+    {
+      "name": "clerk, Svix's documented example with its svix-* headers",
+      "provider": "clerk",
+      "secret": "whsec_plJ3nmyCDGBKInavdOK15jsl",
+      "method": "POST",
+      "url": "https://example.com/webhooks/acme?source=conformance",
+      "body": "{\"event_type\":\"ping\",\"data\":{\"success\":true}}",
+      "timestamp": 1731705121,
+      "messageId": "msg_loFOjxBNrRLzqYUf",
+      "source": "https://docs.svix.com/receiving/verifying-payloads/how-manual",
+      "expected": {
+        "headers": {
+          "svix-id": "msg_loFOjxBNrRLzqYUf",
+          "svix-timestamp": "1731705121",
+          "svix-signature": "v1,rAvfW3dJ/X/qxhsaXPOyyCGmRKsaKWcsNccKXlIktD0="
+        },
+        "body": "{\"event_type\":\"ping\",\"data\":{\"success\":true}}"
+      }
     }
   ],
   "refused": [

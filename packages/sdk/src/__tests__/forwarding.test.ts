@@ -1,35 +1,18 @@
 import { createHmac } from "node:crypto";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { WebhooksCC } from "../client";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { WebhookVerificationError } from "../errors";
 import { REQUEST_RECEIVED } from "../types";
 import { verifyForwardedRequest, verifyRelayedRequest } from "../verify";
-
-const BASE_URL = "https://test.webhooks.cc";
-
-function jsonResponse(body: unknown, status = 200) {
-  return {
-    ok: status >= 200 && status < 300,
-    status,
-    headers: new Headers({ "content-type": "application/json" }),
-    json: () => Promise.resolve(body),
-    text: () => Promise.resolve(JSON.stringify(body)),
-  };
-}
+import { answer, BASE_URL, testClient } from "./fixtures";
 
 describe("client.forwarding, HTTP requests and the delivery log", () => {
-  const originalFetch = globalThis.fetch;
   let fetchMock: ReturnType<typeof vi.fn>;
   beforeEach(() => {
-    fetchMock = vi.fn().mockResolvedValue(jsonResponse({ queued: 3 }));
+    fetchMock = vi.fn().mockResolvedValue(answer({ queued: 3 }));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
   });
-  afterEach(() => {
-    globalThis.fetch = originalFetch;
-  });
 
-  const client = () =>
-    new WebhooksCC({ apiKey: "whcc_testkey123", baseUrl: BASE_URL, retry: { maxAttempts: 1 } });
+  const client = () => testClient({ retry: { maxAttempts: 1 } });
 
   it("maps every setting onto the endpoint update", async () => {
     await client().forwarding.configure("acme", {

@@ -1,24 +1,9 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { WebhooksCC } from "../client";
 import { ApprovalDeniedError, ApprovalExpiredError } from "../errors";
+import { answer, BASE_URL, testClient } from "./fixtures";
 
-const API_KEY = "whcc_testkey123";
-const BASE_URL = "https://test.webhooks.cc";
 const ID = "0b8d6a5e-1c2f-4f3a-9d7e-2a1b3c4d5e6f";
-
-function client() {
-  return new WebhooksCC({ apiKey: API_KEY, baseUrl: BASE_URL });
-}
-
-function answer(body: unknown, status = 200) {
-  return {
-    ok: status >= 200 && status < 300,
-    status,
-    headers: new Headers({ "content-type": "application/json" }),
-    json: () => Promise.resolve(body),
-    text: () => Promise.resolve(JSON.stringify(body)),
-  };
-}
 
 function approval(status: string) {
   return {
@@ -40,11 +25,6 @@ const created = {
 };
 
 describe("apiKeys and approvals", () => {
-  const originalFetch = globalThis.fetch;
-  afterEach(() => {
-    globalThis.fetch = originalFetch;
-  });
-
   it("asks for a key, then collects it once the person approves", async () => {
     const fetchMock = vi
       .fn()
@@ -53,7 +33,7 @@ describe("apiKeys and approvals", () => {
       .mockResolvedValueOnce(answer({ approval: approval("completed"), result: created }));
     globalThis.fetch = fetchMock;
 
-    const pending = await client().apiKeys.create({ name: "CI", expiresInDays: 30 });
+    const pending = await testClient().apiKeys.create({ name: "CI", expiresInDays: 30 });
     expect(pending.url).toBe("https://webhooks.cc/approve?code=ABCD-EFGH");
     expect(pending.code).toBe("ABCD-EFGH");
     expect(await pending.wait({ pollInterval: 1_000 })).toEqual(created);
@@ -65,7 +45,7 @@ describe("apiKeys and approvals", () => {
 
   it("hands a browser session its key at once", async () => {
     globalThis.fetch = vi.fn().mockResolvedValue(answer(created));
-    const { wait, ...made } = await client().apiKeys.create({ name: "CI" });
+    const { wait, ...made } = await testClient().apiKeys.create({ name: "CI" });
     expect(made).toEqual({
       id: "",
       status: "completed",
@@ -80,9 +60,9 @@ describe("apiKeys and approvals", () => {
 
   it("throws when the person refuses, or nobody answers in time", async () => {
     globalThis.fetch = vi.fn().mockResolvedValue(answer({ approval: approval("denied") }));
-    await expect(client().approvals.wait(ID)).rejects.toBeInstanceOf(ApprovalDeniedError);
+    await expect(testClient().approvals.wait(ID)).rejects.toBeInstanceOf(ApprovalDeniedError);
     globalThis.fetch = vi.fn().mockResolvedValue(answer({ approval: approval("expired") }));
-    await expect(client().approvals.wait(ID)).rejects.toBeInstanceOf(ApprovalExpiredError);
+    await expect(testClient().approvals.wait(ID)).rejects.toBeInstanceOf(ApprovalExpiredError);
   });
 
   it("says when a budget raise was refused because the budget changed", async () => {
@@ -91,7 +71,7 @@ describe("apiKeys and approvals", () => {
       .mockResolvedValue(
         answer({ approval: approval("denied"), result: { code: "budget_changed" } })
       );
-    const error = await client()
+    const error = await testClient()
       .approvals.wait(ID)
       .catch((e: unknown) => e);
     expect(error).toBeInstanceOf(ApprovalDeniedError);
@@ -102,14 +82,16 @@ describe("apiKeys and approvals", () => {
   it("never polls past its deadline, since a poll may collect the result", async () => {
     const fetchMock = vi.fn().mockResolvedValue(answer({ approval: approval("pending") }));
     globalThis.fetch = fetchMock;
-    await expect(client().approvals.wait(ID, { timeout: 0 })).rejects.toThrow("Timed out");
+    await expect(testClient().approvals.wait(ID, { timeout: 0 })).rejects.toThrow(
+      "Timed out waiting for the approval"
+    );
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("does not retry a poll that may have collected the result", async () => {
     const fetchMock = vi.fn().mockRejectedValue(new TypeError("fetch failed"));
     globalThis.fetch = fetchMock;
-    await expect(client().approvals.get(ID)).rejects.toThrow();
+    await expect(testClient().approvals.get(ID)).rejects.toThrow();
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
@@ -119,7 +101,7 @@ describe("apiKeys and approvals", () => {
       headers: new Headers({ "content-type": "application/json", "retry-after": "30" }),
     });
     globalThis.fetch = fetchMock;
-    await expect(client().approvals.wait(ID, { timeout: 5_000 })).rejects.toThrow();
+    await expect(testClient().approvals.wait(ID, { timeout: 5_000 })).rejects.toThrow();
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
@@ -155,7 +137,7 @@ describe("apiKeys and approvals", () => {
 
   it("refuses to hand over a result twice", async () => {
     globalThis.fetch = vi.fn().mockResolvedValue(answer({ approval: approval("completed") }));
-    await expect(client().approvals.wait(ID)).rejects.toThrow("already collected");
+    await expect(testClient().approvals.wait(ID)).rejects.toThrow("already collected");
   });
 
   it("lists and revokes keys", async () => {
@@ -175,7 +157,7 @@ describe("apiKeys and approvals", () => {
       .mockResolvedValueOnce(answer({ success: true }));
     globalThis.fetch = fetchMock;
     // camelCase like every other result, with the API's snake_case kept.
-    expect(await client().apiKeys.list()).toEqual([
+    expect(await testClient().apiKeys.list()).toEqual([
       {
         ...list[0],
         keyPrefix: "whcc_abc",
@@ -184,17 +166,13 @@ describe("apiKeys and approvals", () => {
         lastUsedAt: "2026-11-02T00:00:00Z",
       },
     ]);
-    await client().apiKeys.revoke(ID);
+    await testClient().apiKeys.revoke(ID);
     expect(fetchMock.mock.calls[1][0]).toBe(`${BASE_URL}/api/api-keys?id=${ID}`);
     expect(fetchMock.mock.calls[1][1].method).toBe("DELETE");
   });
 });
 
 describe("teams and layouts without the dashboard", () => {
-  const originalFetch = globalThis.fetch;
-  afterEach(() => {
-    globalThis.fetch = originalFetch;
-  });
   const TEAM = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
 
   it("asks to delete a team, then reports it once the owner approves", async () => {
@@ -206,7 +184,7 @@ describe("teams and layouts without the dashboard", () => {
       .mockResolvedValueOnce(answer({ approval: done, result: { deleted: "Acme", teamId: TEAM } }));
     globalThis.fetch = fetchMock;
 
-    const pending = await client().teams.delete(TEAM);
+    const pending = await testClient().teams.delete(TEAM);
     expect(pending.action).toBe("teams.delete");
     expect(await pending.wait({ pollInterval: 1_000 })).toEqual({ deleted: "Acme", teamId: TEAM });
     expect(fetchMock.mock.calls[0][0]).toBe(`${BASE_URL}/api/teams/${TEAM}`);
@@ -221,7 +199,7 @@ describe("teams and layouts without the dashboard", () => {
       json: () => Promise.reject(new Error("no body")),
       text: () => Promise.resolve(""),
     });
-    const pending = await client().teams.delete(TEAM);
+    const pending = await testClient().teams.delete(TEAM);
     expect(pending.status).toBe("completed");
     expect(await pending.wait()).toEqual({ deleted: "", teamId: TEAM });
   });
@@ -229,11 +207,11 @@ describe("teams and layouts without the dashboard", () => {
   it("creates, renames, leaves, removes members and withdraws invites", async () => {
     const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(answer({ id: TEAM })));
     globalThis.fetch = fetchMock;
-    await client().teams.create("Acme");
-    await client().teams.rename(TEAM, "Acme Inc");
-    await client().teams.removeMember(TEAM, "u1");
-    await client().teams.leave(TEAM);
-    await client().teams.withdrawInvite(TEAM, "i1");
+    await testClient().teams.create("Acme");
+    await testClient().teams.rename(TEAM, "Acme Inc");
+    await testClient().teams.removeMember(TEAM, "u1");
+    await testClient().teams.leave(TEAM);
+    await testClient().teams.withdrawInvite(TEAM, "i1");
     const calls = fetchMock.mock.calls.map(([url, opts]) => [
       opts.method,
       url.replace(BASE_URL, ""),
@@ -246,7 +224,7 @@ describe("teams and layouts without the dashboard", () => {
       ["POST", `/api/teams/${TEAM}/leave`, undefined],
       ["DELETE", `/api/teams/${TEAM}/invites/i1`, undefined],
     ]);
-    await expect(client().teams.create(" ")).rejects.toThrow("team name");
+    await expect(testClient().teams.create(" ")).rejects.toThrow("team name");
   });
 
   it("lists and adds layout templates, and previews email fields", async () => {
@@ -266,11 +244,11 @@ describe("teams and layouts without the dashboard", () => {
       .mockResolvedValueOnce(answer({ layoutId: "shopify-orders" }, 201))
       .mockResolvedValueOnce(answer({ problems: [], request: null, values: null }));
     globalThis.fetch = fetchMock;
-    expect(await client().endpoints.layoutTemplates("abc")).toEqual(templates);
-    expect(await client().endpoints.addLayoutTemplate("abc", "shopify-orders")).toEqual({
+    expect(await testClient().endpoints.layoutTemplates("abc")).toEqual(templates);
+    expect(await testClient().endpoints.addLayoutTemplate("abc", "shopify-orders")).toEqual({
       layoutId: "shopify-orders",
     });
-    await client().endpoints.previewEmailFields("abc", { requestId: ID });
+    await testClient().endpoints.previewEmailFields("abc", { requestId: ID });
     expect(fetchMock.mock.calls[0][0]).toBe(`${BASE_URL}/api/endpoints/abc/layouts/template`);
     expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ template: "shopify-orders" });
     expect(fetchMock.mock.calls[2][0]).toBe(`${BASE_URL}/api/endpoints/abc/email-fields/preview`);
@@ -280,11 +258,6 @@ describe("teams and layouts without the dashboard", () => {
 
 describe("billing changes", () => {
   const TEAM = "4f8d6a5e-1c2f-4f3a-9d7e-2a1b3c4d5e6f";
-  const original = globalThis.fetch;
-  afterEach(() => {
-    globalThis.fetch = original;
-  });
-
   it("asks the owner, then hands over what was done", async () => {
     const asked = { ...approval("pending"), action: "billing.change" };
     const done = { ...approval("completed"), action: "billing.change" };
@@ -295,7 +268,7 @@ describe("billing changes", () => {
       .mockResolvedValueOnce(answer({ approval: done, result }));
     globalThis.fetch = fetchMock;
 
-    const pending = await client().billing.setSeats(TEAM, 5);
+    const pending = await testClient().billing.setSeats(TEAM, 5);
     expect(pending.action).toBe("billing.change");
     expect(await pending.wait({ pollInterval: 1_000 })).toEqual(result);
     expect(fetchMock.mock.calls[0][0]).toBe(`${BASE_URL}/api/teams/${TEAM}/billing/seats`);
@@ -311,7 +284,7 @@ describe("billing changes", () => {
         )
       );
     globalThis.fetch = fetchMock;
-    const billing = client().billing;
+    const billing = testClient().billing;
     await billing.changePlan({ plan: "business", interval: "year" });
     await billing.changePlan({ plan: "team_business", teamId: TEAM });
     await billing.keepPlan();
@@ -356,7 +329,7 @@ describe("billing changes", () => {
   it("never treats an empty or invalid teamId as the account's own billing", async () => {
     const fetch = vi.fn();
     globalThis.fetch = fetch;
-    const { billing } = client();
+    const { billing } = testClient();
     for (const teamId of ["", "../billing", "a b"]) {
       await expect(billing.keepPlan({ teamId })).rejects.toThrow("teamId");
       await expect(billing.cancel({ teamId })).rejects.toThrow("teamId");
@@ -374,11 +347,6 @@ describe("billing changes", () => {
 
 describe("the agent spend budget", () => {
   const TEAM = "4f8d6a5e-1c2f-4f3a-9d7e-2a1b3c4d5e6f";
-  const original = globalThis.fetch;
-  afterEach(() => {
-    globalThis.fetch = original;
-  });
-
   const view = {
     budgetCents: 10_000,
     spentCents: 1_250,
@@ -393,8 +361,8 @@ describe("the agent spend budget", () => {
   it("reads the account's budget and a team's", async () => {
     const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(answer(view)));
     globalThis.fetch = fetchMock;
-    expect(await client().billing.getBudget()).toEqual(view);
-    await client().billing.getBudget({ teamId: TEAM });
+    expect(await testClient().billing.getBudget()).toEqual(view);
+    await testClient().billing.getBudget({ teamId: TEAM });
     expect(fetchMock.mock.calls.map(([url]) => url.replace(BASE_URL, ""))).toEqual([
       "/api/billing/agent-budget",
       `/api/teams/${TEAM}/billing/agent-budget`,
@@ -409,15 +377,15 @@ describe("the agent spend budget", () => {
       .mockResolvedValueOnce(answer({ approval: asked }, 202));
     globalThis.fetch = fetchMock;
 
-    const lowered = await client().billing.setBudget({ budgetCents: 0 });
+    const lowered = await testClient().billing.setBudget({ budgetCents: 0 });
     expect(lowered.status).toBe("completed");
     expect(await lowered.wait()).toMatchObject({ budgetCents: 0, previousCents: 10_000 });
-    const raised = await client().billing.setBudget({ budgetCents: 20_000, teamId: TEAM });
+    const raised = await testClient().billing.setBudget({ budgetCents: 20_000, teamId: TEAM });
     expect(raised.action).toBe("billing.agent_budget");
     expect(raised.status).toBe("pending");
     expect(fetchMock.mock.calls[1][1].method).toBe("PUT");
     expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ budgetCents: 20_000 });
-    await expect(client().billing.setBudget({ budgetCents: 50_001 })).rejects.toThrow("50000");
+    await expect(testClient().billing.setBudget({ budgetCents: 50_001 })).rejects.toThrow("50000");
   });
 
   it("hands over a change the budget paid for, and why one went to the owner", async () => {
@@ -444,10 +412,10 @@ describe("the agent spend budget", () => {
           202
         )
       );
-    const made = await client().billing.setSeats(TEAM, 5);
+    const made = await testClient().billing.setSeats(TEAM, 5);
     expect(made.status).toBe("completed");
     expect(await made.wait()).toEqual(spent);
-    const asked = await client().billing.setSeats(TEAM, 9);
+    const asked = await testClient().billing.setSeats(TEAM, 9);
     expect(asked.status).toBe("pending");
     expect(asked.budget).toEqual(fallback);
   });
@@ -465,7 +433,7 @@ describe("the agent spend budget", () => {
         502
       )
     );
-    await expect(client().billing.setSeats(TEAM, 5)).rejects.toMatchObject({
+    await expect(testClient().billing.setSeats(TEAM, 5)).rejects.toMatchObject({
       statusCode: 502,
       code: "outcome_unknown",
     });
