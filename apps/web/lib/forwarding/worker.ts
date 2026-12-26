@@ -8,6 +8,7 @@ import {
 } from "@webhooks-cc/sdk/email";
 import { emailFieldValues, storedEmailFields } from "@/lib/email-fields";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { withDeadline, withSupabaseCallTimeout } from "@/lib/supabase/call-timeout";
 import type { Database } from "@/lib/supabase/database";
 import { getRequestsByIds, type RequestRecord } from "@/lib/supabase/requests";
 import {
@@ -39,10 +40,11 @@ import { buildRelay, isoMillis, requestBodyBytes, type Outgoing } from "./relay"
 import { buildRequestJson } from "./request-json";
 import { isDelivered, jsonForward, sendForward, type SendResult } from "./send";
 import { forwardHeaders, FORWARD_USER_AGENT } from "./sign";
+import { isSmallSend, SMALL_BODY_BYTES } from "./small-send";
 import { senderTimestamp, type SenderTime } from "./timing";
 import { createFailureStreak, reportLoopFailure } from "@/lib/failure-streak";
 import { reportError } from "@/lib/observability";
-import { withStatus } from "@/lib/transient-errors";
+import { isTransientDbError, withStatus } from "@/lib/transient-errors";
 import { serverEnv } from "@/lib/env";
 import { startHeartbeat } from "@/lib/status/heartbeat";
 import { withAttachmentPayloads } from "./attachments";
@@ -81,22 +83,59 @@ import { dropForDestination, trustDropHostKey } from "@/lib/supabase/destination
  * is tried again later.
  */
 
-/** How often to look for work when there was none lately, and while there is. */
-const IDLE_POLL_MS = 1000;
-const BUSY_POLL_MS = 200;
-/** After the last claimed delivery, keep polling fast this long. */
-const BUSY_FOR_MS = 5000;
-/** Deliveries in flight at once, per process. */
-const CONCURRENCY = 8;
+/** How often to look for what became due; half of this is the usual wait of a new delivery. */
+const POLL_MS = 200;
+/**
+ * Deliveries in flight at once, per process. A destination that never answers
+ * holds PER_ENDPOINT of them for up to FORWARD_TIMEOUT_MS, so this is also how
+ * many hanging destinations it takes (half of it) before the others wait.
+ */
+const CONCURRENCY = 32;
+/**
+ * How many of those may be other than small (small-send.ts), and how many of
+ * them one tick may start: each can take tens of megabytes and block the
+ * process while it is worked out. A claim cannot tell before it has loaded a
+ * request, so it never takes more than may still be large, and every send
+ * counts as large until its body is built and turned out small.
+ */
+const LARGE_CONCURRENCY = 8;
+/**
+ * How long a claim may take, its requests included, before the loop claims
+ * again without it. Longer than PostgREST's statement timeout (8 s), so a
+ * claim the database is still working on is not started a second time.
+ */
+const CLAIM_TIMEOUT_MS = 20_000;
 /**
  * How often the loop says it is alive, with what it claimed since. A log
  * alert on this line going missing tells us the process stopped; a loop
  * whose claims stopped completing (a query that never returns) is an error.
  */
 const HEARTBEAT_MS = 5 * 60_000;
+/**
+ * Deliveries in flight at once to one destination, over every process (the
+ * claim counts leases). /docs/forwarding promises it to the people whose
+ * servers these are, so a queue drains faster by refilling a slot at once,
+ * not by raising this.
+ */
 const PER_ENDPOINT = 2;
 /** Longer than a send can take (FORWARD_TIMEOUT_MS plus the proxy's margin). */
 const LEASE_SECONDS = 60;
+/**
+ * From when its claim was asked for, how late a delivery may still start to
+ * be sent, and how late it may still be handed back. Past the first, a send
+ * could outlive the lease; past the second, handing back could reach the
+ * database after another claim took the delivery.
+ */
+const SEND_WITHIN_MS = 35_000;
+const HAND_BACK_WITHIN_MS = 50_000;
+/**
+ * After a stop signal, how long the process may stay, and only while there is
+ * a send that has been out for less than this: most are answered within a
+ * second, and one out for longer probably hangs. The site is down meanwhile,
+ * because Next takes no more requests and a deploy starts the new server when
+ * this one is gone.
+ */
+const STOP_WITHIN_MS = 3_000;
 /** A Sheets batch is up to 50 rows in one append; its lease covers the token refresh and retries of the call. */
 const SHEETS_LEASE_SECONDS = 180;
 /** A file drop's lease, for the whole batch: connecting, logging in and writing up to 50 files or one batch file. */
@@ -128,7 +167,12 @@ const MAX_CHAT_WAIT_MS = 10_000;
 /** The longest Retry-After honoured. */
 const MAX_RETRY_AFTER_SECONDS = 3600;
 
-type Claim = Database["public"]["Functions"]["claim_email_deliveries"]["Returns"][number];
+type Claim = Database["public"]["Functions"]["claim_email_deliveries"]["Returns"][number] & {
+  /** When its claim was asked for: its lease runs from then at the earliest. */
+  claimedAt: number;
+  /** While its request is out: since when. */
+  sendingSince?: number;
+};
 
 /** The forwarded body and its signed headers for one email (the signed JSON format). */
 export function forwardRequest(
@@ -208,6 +252,27 @@ export function deliveryTarget(url: string, format: ForwardFormat): string | nul
   }
 }
 
+/**
+ * An outcome that is not recorded leaves its delivery leased for a minute and
+ * then sent again, so a passing failure is tried again, unless only the
+ * answer was lost: recorded twice, one try would be listed twice in the log.
+ */
+const RECORD_TRIES = 3;
+const RECORD_TIMEOUT_MS = 10_000;
+
+/** Whether the delivery no longer waits for the outcome of this claim. Unknown is no. */
+async function isRecorded(claim: Claim): Promise<boolean> {
+  const { data, error } = await withSupabaseCallTimeout(RECORD_TIMEOUT_MS, async () =>
+    createAdminClient()
+      .from("email_deliveries")
+      .select("status, attempts, locked_until")
+      .eq("id", claim.delivery_id)
+      .maybeSingle()
+  );
+  if (error) return false;
+  return data?.status !== "pending" || data.attempts !== claim.attempt || !data.locked_until;
+}
+
 async function record(
   claim: Claim,
   result: SendResult,
@@ -218,7 +283,7 @@ async function record(
   const error = storable(
     result.error ?? (delivered ? null : `The URL answered ${result.status ?? "nothing"}.`)
   );
-  const { error: rpcError } = await createAdminClient().rpc("record_email_delivery_attempt", {
+  const outcome = {
     p_delivery_id: claim.delivery_id,
     p_attempt: claim.attempt,
     p_succeeded: delivered,
@@ -240,8 +305,17 @@ async function record(
     p_target: facts.target,
     p_sender_at: facts.sent ? new Date(facts.sent.at).toISOString() : null,
     p_sender_source: facts.sent?.source ?? null,
-  });
-  if (rpcError) throw rpcError;
+  };
+  for (let tries = 1; ; tries++) {
+    const { error: rpcError, status } = await withSupabaseCallTimeout(RECORD_TIMEOUT_MS, async () =>
+      createAdminClient().rpc("record_email_delivery_attempt", outcome)
+    );
+    if (!rpcError) return;
+    const failure = withStatus(rpcError, status);
+    if (tries === RECORD_TRIES || !isTransientDbError(failure)) throw failure;
+    await new Promise((resolve) => setTimeout(resolve, tries * 500));
+    if (await isRecorded(claim)) return;
+  }
 }
 
 /** A chat message for one captured request (format.ts picks this for Slack and Discord). */
@@ -544,7 +618,15 @@ async function waitForChatSlot(url: string, wait: number): Promise<void> {
   if (wait <= 0) return;
   chatWaiters.set(url, (chatWaiters.get(url) ?? 0) + 1);
   try {
-    await new Promise((resolve) => setTimeout(resolve, wait));
+    await new Promise<void>((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        stop.signal.removeEventListener("abort", done);
+        resolve();
+      };
+      const timer = setTimeout(done, wait);
+      stop.signal.addEventListener("abort", done);
+    });
   } finally {
     const left = (chatWaiters.get(url) ?? 1) - 1;
     if (left > 0) chatWaiters.set(url, left);
@@ -552,8 +634,24 @@ async function waitForChatSlot(url: string, wait: number): Promise<void> {
   }
 }
 
+/** Aborted by SIGTERM: from then on nothing more is claimed or sent, only finished. */
+let stop = new AbortController();
+
+/**
+ * Puts back a delivery that was claimed but not sent, its try returned.
+ * Left to its lease when that ends soon: by the time the call arrives,
+ * another claim may have the delivery, under the same try.
+ */
+async function handBack(claim: Claim, delayMs = 0): Promise<void> {
+  if (Date.now() > claim.claimedAt + HAND_BACK_WITHIN_MS) return;
+  await withSupabaseCallTimeout(5000, () => release(claim, delayMs));
+}
+
 /** Puts a claimed delivery back without counting a try, due again in `delayMs`. */
-async function release(claim: Claim, delayMs: number): Promise<void> {
+async function release(
+  claim: Pick<Claim, "delivery_id" | "attempt">,
+  delayMs: number
+): Promise<void> {
   const { error } = await createAdminClient().rpc("release_email_delivery", {
     p_delivery_id: claim.delivery_id,
     p_attempt: claim.attempt,
@@ -572,6 +670,20 @@ async function takeSlot(claim: Claim): Promise<boolean> {
   });
   if (error) throw error;
   return data === true;
+}
+
+/**
+ * Frees the slot takeSlot() took at `takenAt`, for a delivery that goes back
+ * to the queue unsent: it would find its own slot used and be skipped. Once
+ * the throttle's time has passed the slot is free again by itself.
+ */
+async function returnSlot(claim: Claim, takenAt: number): Promise<void> {
+  if (Date.now() >= takenAt + claim.throttle_seconds * 1000) return;
+  const { error } = await createAdminClient()
+    .from("endpoint_destinations")
+    .update({ last_queued_at: null })
+    .eq("id", claim.destination_id!);
+  if (error) throw error;
 }
 
 function hasConditions(filter: Json | null): boolean {
@@ -1147,8 +1259,15 @@ async function runFileDrop(
   }
 }
 
-/** Sends one claimed delivery and records the outcome. */
-async function deliver(claim: Claim, request: RequestRecord | undefined): Promise<void> {
+/**
+ * Sends one claimed delivery and records the outcome. `onBuilt` hears how
+ * large the body came out, before it is sent; Infinity when it did not.
+ */
+async function deliver(
+  claim: Claim,
+  request: RequestRecord | undefined,
+  onBuilt: (bytes: number) => void = () => undefined
+): Promise<void> {
   // Deliveries that cannot be sent at all fail at once: retrying will not help.
   const giveUp = (reason: string) =>
     record(claim, { status: null, durationMs: 0, excerpt: null, error: reason }, false);
@@ -1171,12 +1290,10 @@ async function deliver(claim: Claim, request: RequestRecord | undefined): Promis
   if (isStaleHeadsUp(claim)) {
     return skip(claim, "Not sent: a heads-up that could not go out within a minute is dropped.");
   }
-  if (
-    claim.throttle_seconds > 0 &&
-    !claim.bypass_filter &&
-    hasConditions(claim.destination_filter) &&
-    !(await takeSlot(claim))
-  ) {
+  const throttled =
+    claim.throttle_seconds > 0 && !claim.bypass_filter && hasConditions(claim.destination_filter);
+  const slotTakenAt = Date.now();
+  if (throttled && !(await takeSlot(claim))) {
     return skip(
       claim,
       `Not sent: at most one every ${claim.throttle_seconds} s, and one went out less than that before.`
@@ -1205,6 +1322,7 @@ async function deliver(claim: Claim, request: RequestRecord | undefined): Promis
   } catch (error) {
     // A server problem (SIGNING_SECRET_KEY missing or changed): retried on the
     // usual schedule, so deliveries resume once it is fixed.
+    onBuilt(Infinity);
     reportError("[forwarding] could not prepare delivery", error, { delivery: claim.delivery_id });
     const result = {
       status: null,
@@ -1215,6 +1333,7 @@ async function deliver(claim: Claim, request: RequestRecord | undefined): Promis
     return record(claim, result, true);
   }
   const { facts } = prepared;
+  onBuilt("reason" in prepared ? Infinity : (prepared.outgoing.body?.byteLength ?? 0));
   const noResult = (reason: string) => ({
     status: null,
     durationMs: 0,
@@ -1231,12 +1350,15 @@ async function deliver(claim: Claim, request: RequestRecord | undefined): Promis
     );
   }
   const url = prepared.outgoing.url;
-  if (facts.format === "chat") {
-    const slot = reserveChatSlot(url);
-    if ("retryInMs" in slot) return release(claim, slot.retryInMs);
-    await waitForChatSlot(url, slot.wait);
+  const slot = facts.format === "chat" ? reserveChatSlot(url) : { wait: 0 };
+  if ("wait" in slot) await waitForChatSlot(url, slot.wait);
+  if ("retryInMs" in slot || stop.signal.aborted) {
+    if (throttled) await returnSlot(claim, slotTakenAt);
+    return handBack(claim, "retryInMs" in slot ? slot.retryInMs : 0);
   }
+  claim.sendingSince = Date.now();
   const result = await sendForward(prepared.outgoing, sendOptions());
+  claim.sendingSince = undefined;
   if (facts.format === "chat" && result.status === 429) {
     holdChat(url, result.retryAfterSeconds ?? 1);
   }
@@ -1288,31 +1410,98 @@ async function turnOffGoneDestination(destinationId: string, goneUrl: string): P
   if (error) reportError("[forwarding] could not turn off a gone destination", error);
 }
 
+interface Claimed {
+  claims: Claim[];
+  requests: Map<string, RequestRecord>;
+}
+
 /** Claims up to `limit` due deliveries, with the requests they forward. */
-async function claimDeliveries(
-  limit: number
-): Promise<{ claims: Claim[]; requests: Map<string, RequestRecord> }> {
-  const {
-    data: claims,
-    error,
-    status,
-  } = await createAdminClient().rpc("claim_email_deliveries", {
+async function claimDeliveries(limit: number): Promise<Claimed> {
+  const claimedAt = Date.now();
+  const { data, error, status } = await createAdminClient().rpc("claim_email_deliveries", {
     p_limit: limit,
     p_per_endpoint: PER_ENDPOINT,
     p_lease_seconds: LEASE_SECONDS,
     p_all: true,
   });
   if (error) throw withStatus(error, status);
-  if (!claims || claims.length === 0) return { claims: [], requests: new Map() };
-  const off = await turnedOffEndpoints([...new Set(claims.map((claim) => claim.endpoint_id))]);
-  const live: Claim[] = [];
-  for (const claim of claims) {
-    if (off.has(claim.endpoint_id)) await skip(claim, TURNED_OFF_REASON);
-    else live.push(claim);
+  if (!data || data.length === 0) return { claims: [], requests: new Map() };
+  const claims: Claim[] = data.map((row) => ({ ...row, claimedAt }));
+  try {
+    const [off, requests] = await Promise.all([
+      turnedOffEndpoints([...new Set(claims.map((claim) => claim.endpoint_id))]),
+      getRequestsByIds([...new Set(claims.map((claim) => claim.request_id))]),
+    ]);
+    const live: Claim[] = [];
+    for (const claim of claims) {
+      if (off.has(claim.endpoint_id)) await skip(claim, TURNED_OFF_REASON);
+      else live.push(claim);
+    }
+    return { claims: live, requests: new Map(requests.map((request) => [request.id, request])) };
+  } catch (loadError) {
+    // Known but not loaded: none was sent, so none has used a try.
+    await Promise.allSettled(claims.map((claim) => handBack(claim, LOAD_RETRY_MS)));
+    throw loadError;
   }
-  if (live.length === 0) return { claims: [], requests: new Map() };
-  const requests = await getRequestsByIds([...new Set(live.map((claim) => claim.request_id))]);
-  return { claims: live, requests: new Map(requests.map((request) => [request.id, request])) };
+}
+
+/** When deliveries whose requests could not be loaded are claimed again. */
+const LOAD_RETRY_MS = 10_000;
+
+/**
+ * claimDeliveries(), waited for no longer than CLAIM_TIMEOUT_MS, so a claim
+ * that never answers does not stop forwarding for good. An answer that comes
+ * later, while its lease runs, goes to `onLate`.
+ */
+async function claimInTime(limit: number, onLate: (claimed: Claimed) => void): Promise<Claimed> {
+  const claim = withSupabaseCallTimeout(LEASE_SECONDS * 1000, () => claimDeliveries(limit));
+  const claimed = await withDeadline<Claimed | null>(CLAIM_TIMEOUT_MS, claim, () => null);
+  if (claimed) return claimed;
+  // One that fails instead is a lost claim, as this one already counts.
+  claim.then(onLate, () => undefined);
+  // 504, as the gateway answers a call that takes too long: a passing failure.
+  throw withStatus(new Error("The claim did not answer in time."), 504);
+}
+
+/** Leases ending this soon are waited for by returnLostTries(): longer than a claim usually takes. */
+const LEASE_ENDS_SOON_MS = 5000;
+
+/**
+ * Returns the try of every delivery whose lease ran out with nothing
+ * recorded. A claim counts a try, and after a claim whose answer was lost
+ * nobody knows which deliveries it took: twelve of those, and one would fail
+ * without ever being sent. Run before claims for a while after a lost one
+ * only: a delivery whose sends keep stopping the process must still count up.
+ * A lease about to end is waited for, or the claim that follows would take
+ * the delivery first, its lost try still counted.
+ */
+async function returnLostTries(except: () => Set<string>): Promise<void> {
+  for (;;) {
+    const { data, error, status } = await createAdminClient()
+      .from("email_deliveries")
+      .select("id, attempts, locked_until")
+      .eq("status", "pending")
+      .lte("locked_until", new Date(Date.now() + LEASE_ENDS_SOON_MS).toISOString())
+      .limit(200);
+    if (error) throw withStatus(error, status);
+    let returned = 0;
+    let nextEnd = Infinity;
+    const known = except();
+    for (const row of data ?? []) {
+      if (known.has(row.id)) continue;
+      const end = Date.parse(row.locked_until!);
+      if (end < Date.now()) {
+        await release({ delivery_id: row.id, attempt: row.attempts }, 0);
+        returned++;
+      } else {
+        nextEnd = Math.min(nextEnd, end);
+      }
+    }
+    // Returning some took time, in which more may have come near their end.
+    if (returned > 0) continue;
+    if (nextEnd === Infinity) return;
+    await new Promise((resolve) => setTimeout(resolve, nextEnd - Date.now() + 20));
+  }
 }
 
 /** Why a delivery of a turned-off endpoint was put down (migration 00114). */
@@ -1333,15 +1522,19 @@ async function turnedOffEndpoints(endpointIds: string[]): Promise<Set<string>> {
   return new Set((data ?? []).map((row) => row.id));
 }
 
-function deliverLogged(claim: Claim, request: RequestRecord | undefined): Promise<void> {
-  return deliver(claim, request).catch((err) => {
+function deliverLogged(
+  claim: Claim,
+  request: RequestRecord | undefined,
+  onBuilt?: (bytes: number) => void
+): Promise<void> {
+  return deliver(claim, request, onBuilt).catch((err) => {
     // The lease runs out and the delivery is claimed again.
     reportError("[forwarding] delivery failed to record", err, { delivery: claim.delivery_id });
   });
 }
 
 /** Claims up to `limit` due deliveries and sends them; resolves once all are recorded. */
-export async function runForwardingBatch(limit: number = CONCURRENCY): Promise<number> {
+export async function runForwardingBatch(limit: number = LARGE_CONCURRENCY): Promise<number> {
   const { claims, requests } = await claimDeliveries(limit);
   await Promise.all(claims.map((claim) => deliverLogged(claim, requests.get(claim.request_id))));
   return claims.length;
@@ -1350,74 +1543,156 @@ export async function runForwardingBatch(limit: number = CONCURRENCY): Promise<n
 const globalForWorker = globalThis as unknown as { __emailForwardingWorker?: NodeJS.Timeout };
 
 /**
- * Starts the loop once per process. Each tick claims only for free slots and
- * does not wait for the sends, so a slow URL holds one slot, not the loop.
+ * Starts the loop once per process. It claims on a tick, for what became due,
+ * and the moment a delivery finishes, so a queue of small ones drains as fast
+ * as its destination answers; what else is claimed keeps to the tick. Each
+ * claim is only for free slots and does not wait for the sends, so a slow URL
+ * holds its slots, not the loop.
  */
 export function startForwardingWorker(): void {
   if (globalForWorker.__emailForwardingWorker) return;
-  let inFlight = 0;
+  stop = new AbortController();
+  /** The deliveries being sent, and those of them that are not known to be small. */
+  const sending = new Set<Claim>();
+  const large = new Set<Claim>();
+  /** How many more large ones may start before the next tick. */
+  let largeRoom = LARGE_CONCURRENCY;
+  /** Calls that settle a delivery without sending it, and claims still out. */
+  const settling = new Set<Promise<unknown>>();
   let claiming = false;
-  let lastClaimAt = 0;
-  let lastTickAt = 0;
+  /** More may be due: a slot was freed, or a claim came back full, while none could be made. */
+  let claimAgain = false;
   let claimedSinceHeartbeat = 0;
   let lastClaimDoneAt = Date.now();
   let lastDeliveryDoneAt = Date.now();
+  /** Until when leases that run out may be those of a claim whose answer was lost. */
+  let lostClaimUntil = 0;
   const claimFailures = createFailureStreak();
 
-  const tick = async () => {
-    // Every BUSY_POLL_MS while deliveries were claimed lately, else every IDLE_POLL_MS.
-    const now = Date.now();
-    const busy = now - lastClaimAt < BUSY_FOR_MS;
-    if (!busy && now - lastTickAt < IDLE_POLL_MS - BUSY_POLL_MS / 2) return;
-    if (claiming || inFlight >= CONCURRENCY) return;
-    lastTickAt = now;
+  const settle = (work: Promise<unknown>): void => {
+    settling.add(work);
+    void work.finally(() => settling.delete(work));
+  };
+
+  /** Sends what a claim brought; what no slot is free for, or no time left, goes back. */
+  const send = ({ claims, requests }: Claimed): void => {
+    claimedSinceHeartbeat += claims.length;
+    for (const claim of claims) {
+      const request = requests.get(claim.request_id);
+      // Only a claim whose answer came late can bring more than there is room for.
+      const full = sending.size >= CONCURRENCY || large.size >= LARGE_CONCURRENCY;
+      if (full || stop.signal.aborted || Date.now() > claim.claimedAt + SEND_WITHIN_MS) {
+        settle(handBack(claim).catch(() => undefined));
+        continue;
+      }
+      sending.add(claim);
+      large.add(claim);
+      largeRoom--;
+      let small = isSmallSend(claim, request);
+      const makeRoom = () => {
+        if (!small || !large.delete(claim)) return;
+        largeRoom++;
+        // Once the others of its claim are built too, so one claim takes all the room.
+        setImmediate(() => void (claimAgain && claimDue()));
+      };
+      void deliverLogged(claim, request, (bytes) => {
+        small &&= bytes <= SMALL_BODY_BYTES;
+        makeRoom();
+      }).finally(() => {
+        makeRoom();
+        sending.delete(claim);
+        large.delete(claim);
+        lastDeliveryDoneAt = Date.now();
+        // Refill the slot now rather than on the next tick.
+        void claimDue();
+      });
+    }
+  };
+
+  /** Claims for the free slots; one claim runs at a time. */
+  const claimDue = async (): Promise<void> => {
+    if (stop.signal.aborted) return;
+    const limit = Math.min(CONCURRENCY - sending.size, largeRoom);
+    if (claiming || limit <= 0) {
+      claimAgain = true;
+      return;
+    }
+    claimAgain = false;
     claiming = true;
     try {
-      const { claims, requests } = await claimDeliveries(CONCURRENCY - inFlight);
+      if (Date.now() < lostClaimUntil) {
+        const known = () => new Set([...sending].map((claim) => claim.delivery_id));
+        await withSupabaseCallTimeout(CLAIM_TIMEOUT_MS, () => returnLostTries(known));
+        if (stop.signal.aborted) return;
+      }
+      const claimed = await claimInTime(limit, send);
       claimFailures.succeeded();
       lastClaimDoneAt = Date.now();
-      if (claims.length > 0) lastClaimAt = lastClaimDoneAt;
-      claimedSinceHeartbeat += claims.length;
-      for (const claim of claims) {
-        inFlight++;
-        void deliverLogged(claim, requests.get(claim.request_id)).finally(() => {
-          inFlight--;
-          lastDeliveryDoneAt = Date.now();
-        });
-      }
+      if (claimed.claims.length === limit) claimAgain = true;
+      send(claimed);
     } catch (error) {
+      // The claim may have been made all the same: its leases end within this time.
+      lostClaimUntil = Date.now() + 2 * LEASE_SECONDS * 1000;
       reportLoopFailure("[forwarding] claim failed", error, claimFailures);
     } finally {
       claiming = false;
     }
+    if (claimAgain) void claimDue();
   };
 
+  /**
+   * A stop signal: no more claims, what waits goes back to the queue, and the
+   * process stays up to STOP_WITHIN_MS for the latest sends, which would
+   * otherwise be sent again. Next exits as soon as its own requests are done
+   * and offers no hook to wait for more, so its exit is held until then.
+   */
+  const onStopSignal = (): void => {
+    const deadline = Date.now() + STOP_WITHIN_MS;
+    stop.abort();
+    const exit = process.exit.bind(process);
+    process.exit = ((code?: number) => {
+      const exitWhenDone = () => {
+        const now = Date.now();
+        const hangs = (claim: Claim) => now >= (claim.sendingSince ?? now) + STOP_WITHIN_MS;
+        const done = !claiming && settling.size === 0 && [...sending].every(hangs);
+        if (done || now >= deadline) exit(code);
+      };
+      setInterval(exitWhenDone, 50);
+      exitWhenDone();
+    }) as typeof process.exit;
+  };
+  process.once("SIGTERM", onStopSignal);
+
   // The status page's Forwarding monitor: alive while claims complete, or,
-  // with every slot busy (then no claim is tried), while deliveries still
+  // with enough in flight that no claim may be tried, while deliveries still
   // finish; a file drop holds its slot up to about 4 minutes.
   startHeartbeat({
     url: serverEnv().STATUS_HEARTBEAT_FORWARDING_URL,
     label: "forwarding",
     alive: () => {
       const now = Date.now();
-      if (inFlight >= CONCURRENCY) {
+      if (sending.size >= LARGE_CONCURRENCY) {
         return now - Math.max(lastDeliveryDoneAt, lastClaimDoneAt) < 5 * 60_000;
       }
       return now - lastClaimDoneAt < 2 * 60_000;
     },
   });
-  globalForWorker.__emailForwardingWorker = setInterval(() => void tick(), BUSY_POLL_MS);
+  globalForWorker.__emailForwardingWorker = setInterval(() => {
+    if (claiming) return;
+    largeRoom = LARGE_CONCURRENCY - large.size;
+    void claimDue();
+  }, POLL_MS);
   globalForWorker.__emailForwardingWorker.unref();
   setInterval(() => {
     if (Date.now() - lastClaimDoneAt > HEARTBEAT_MS) {
       reportError("[forwarding] no claim has completed in 5 minutes", undefined, {
-        inFlight,
+        inFlight: sending.size,
         claiming,
       });
     } else {
-      console.info(`[forwarding] alive claimed=${claimedSinceHeartbeat} in_flight=${inFlight}`);
+      console.info(`[forwarding] alive claimed=${claimedSinceHeartbeat} in_flight=${sending.size}`);
     }
     claimedSinceHeartbeat = 0;
   }, HEARTBEAT_MS).unref();
-  void tick();
+  void claimDue();
 }

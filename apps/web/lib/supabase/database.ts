@@ -1897,6 +1897,7 @@ export interface Database {
           sent_field?: string | null;
           throttle_seconds?: number;
           delay_seconds?: number;
+          last_queued_at?: string | null;
           legacy_role?: "forward" | "notify" | null;
           updated_at?: string;
           attachments?: DestinationAttachments;
@@ -1923,6 +1924,7 @@ export interface Database {
           sent_field?: string | null;
           throttle_seconds?: number;
           delay_seconds?: number;
+          last_queued_at?: string | null;
           legacy_role?: "forward" | "notify" | null;
           updated_at?: string;
           attachments?: DestinationAttachments;
