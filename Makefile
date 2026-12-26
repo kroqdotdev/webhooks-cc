@@ -1,4 +1,4 @@
-.PHONY: dev dev-all dev-web dev-receiver dev-edge dev-cli build build-receiver build-cli test test-full lint clean
+.PHONY: dev dev-web dev-receiver dev-edge dev-cli build build-receiver build-cli test lint clean
 
 # Development
 dev:
@@ -39,13 +39,6 @@ test:
 	cd crates/tunnel && $$HOME/.cargo/bin/cargo test
 	cd apps/edge-rs && $$HOME/.cargo/bin/cargo test
 	cd apps/cli-rs && cargo test
-
-test-full:
-	pnpm typecheck
-	pnpm build
-	$(MAKE) test
-	cd apps/web && pnpm test:integration
-	cd apps/web && PLAYWRIGHT_USE_PROD_SERVER=1 pnpm test:e2e
 
 # Lint
 lint:

@@ -195,6 +195,15 @@ describe("the Zapier app", () => {
     expect(JSON.parse(thrown.message).delay).toBe(17);
   });
 
+  it("passes on the API's own message for a failed request", () => {
+    const explain = App.afterResponse[0];
+    const z = { errors: zapier.errors };
+    expect(() => explain({ status: 400, data: { error: "Unknown endpoint." } }, z)).toThrow(
+      /Unknown endpoint\./
+    );
+    expect(() => explain({ status: 502, data: undefined }, z)).toThrow(/webhooks\.cc answered 502/);
+  });
+
   it("explains a key that is not accepted", async (context) => {
     if (!running) context.skip();
     await expect(

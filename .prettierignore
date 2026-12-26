@@ -1,27 +1,12 @@
-# Dependencies
-node_modules/
-.pnpm-store/
+# Prettier also leaves out what the root .gitignore lists
 
 # Build outputs
-dist/
-.next/
-.turbo/
-*.tsbuildinfo
-apps/cli-rs/target/
-apps/receiver-rs/target/
 apps/edge-rs/target/
 crates/tunnel/target/
 .claude/
 
 # Generated files
 pnpm-lock.yaml
-
-# Go files (use gofmt instead)
-*.go
-
-# Other
-.git/
-coverage/
 
 # GoTrue Go templates (not plain HTML): prettier splits {{ }} actions across lines
 apps/web/public/email-templates/
