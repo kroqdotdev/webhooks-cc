@@ -14,6 +14,12 @@ import { z } from "zod";
 import { checkForwardUrl } from "./forwarding/target";
 import { conditionProblems, responsePatternChecks } from "./rules";
 
+type FieldCheck = { valid: true } | { valid: false; response: Response };
+
+function refused(error: string): FieldCheck {
+  return { valid: false, response: Response.json({ error }, { status: 400 }) };
+}
+
 /**
  * Validate a notificationUrl field from a request body: undefined or null
  * (skip), empty (clears it), or a URL a destination may send to (max 2048):
@@ -22,24 +28,12 @@ import { conditionProblems, responsePatternChecks } from "./rules";
 export function validateNotificationUrl(
   value: unknown,
   options: { allowPrivate: boolean } = { allowPrivate: false }
-): { valid: true } | { valid: false; response: Response } {
-  if (value === undefined || value === null) {
-    return { valid: true };
-  }
-  if (typeof value !== "string" || value.length > 2048) {
-    return {
-      valid: false,
-      response: Response.json({ error: "Invalid notificationUrl" }, { status: 400 }),
-    };
-  }
+): FieldCheck {
+  if (value === undefined || value === null) return { valid: true };
+  if (typeof value !== "string" || value.length > 2048) return refused("Invalid notificationUrl");
   if (value.length > 0) {
     const check = checkForwardUrl(value, options);
-    if (!check.ok) {
-      return {
-        valid: false,
-        response: Response.json({ error: `notificationUrl: ${check.reason}` }, { status: 400 }),
-      };
-    }
+    if (!check.ok) return refused(`notificationUrl: ${check.reason}`);
   }
   return { valid: true };
 }
@@ -52,76 +46,36 @@ export function validateMockResponseField(
   value: unknown,
   /** When true, status/body/headers are optional (PATCH semantics). */
   partial = false
-): { valid: true } | { valid: false; response: Response } {
+): FieldCheck {
   if (value === undefined || value === null) return { valid: true };
-  if (typeof value !== "object" || Array.isArray(value)) {
-    return {
-      valid: false,
-      response: Response.json({ error: "Invalid mockResponse" }, { status: 400 }),
-    };
-  }
+  if (typeof value !== "object" || Array.isArray(value)) return refused("Invalid mockResponse");
 
   const mr = value as Record<string, unknown>;
 
-  // Status validation
-  if (mr.status !== undefined) {
-    if (
-      typeof mr.status !== "number" ||
+  if (
+    (mr.status !== undefined || !partial) &&
+    (typeof mr.status !== "number" ||
       !Number.isInteger(mr.status) ||
       mr.status < MOCK_RESPONSE_STATUS_MIN ||
-      mr.status > MOCK_RESPONSE_STATUS_MAX
-    ) {
-      return {
-        valid: false,
-        response: Response.json({ error: "Invalid status code" }, { status: 400 }),
-      };
-    }
-  } else if (!partial) {
-    return {
-      valid: false,
-      response: Response.json({ error: "Invalid status code" }, { status: 400 }),
-    };
+      mr.status > MOCK_RESPONSE_STATUS_MAX)
+  ) {
+    return refused("Invalid status code");
   }
 
-  // Body validation
-  if (mr.body !== undefined) {
-    if (typeof mr.body !== "string") {
-      return {
-        valid: false,
-        response: Response.json({ error: "Invalid mockResponse body" }, { status: 400 }),
-      };
-    }
-  } else if (!partial) {
-    return {
-      valid: false,
-      response: Response.json({ error: "Invalid mockResponse body" }, { status: 400 }),
-    };
+  if ((mr.body !== undefined || !partial) && typeof mr.body !== "string") {
+    return refused("Invalid mockResponse body");
   }
 
-  // Headers validation
-  if (mr.headers !== undefined) {
-    if (typeof mr.headers !== "object" || mr.headers === null || Array.isArray(mr.headers)) {
-      return {
-        valid: false,
-        response: Response.json({ error: "Invalid mockResponse headers" }, { status: 400 }),
-      };
-    }
-    for (const val of Object.values(mr.headers as Record<string, unknown>)) {
-      if (typeof val !== "string") {
-        return {
-          valid: false,
-          response: Response.json({ error: "Invalid mockResponse headers" }, { status: 400 }),
-        };
-      }
-    }
-  } else if (!partial) {
-    return {
-      valid: false,
-      response: Response.json({ error: "Invalid mockResponse headers" }, { status: 400 }),
-    };
+  if (
+    (mr.headers !== undefined || !partial) &&
+    (typeof mr.headers !== "object" ||
+      mr.headers === null ||
+      Array.isArray(mr.headers) ||
+      Object.values(mr.headers).some((val) => typeof val !== "string"))
+  ) {
+    return refused("Invalid mockResponse headers");
   }
 
-  // Delay validation
   if (
     mr.delay !== undefined &&
     (typeof mr.delay !== "number" ||
@@ -129,13 +83,9 @@ export function validateMockResponseField(
       mr.delay < MOCK_RESPONSE_DELAY_MIN ||
       mr.delay > MOCK_RESPONSE_DELAY_MAX)
   ) {
-    return {
-      valid: false,
-      response: Response.json(
-        { error: `Invalid delay: must be ${MOCK_RESPONSE_DELAY_MIN}-${MOCK_RESPONSE_DELAY_MAX}ms` },
-        { status: 400 }
-      ),
-    };
+    return refused(
+      `Invalid delay: must be ${MOCK_RESPONSE_DELAY_MIN}-${MOCK_RESPONSE_DELAY_MAX}ms`
+    );
   }
 
   return { valid: true };
@@ -145,69 +95,30 @@ export function validateMockResponseField(
  * Validate a responseRules field from a request body.
  * Accepts undefined/null (skip) or a valid array of rule objects.
  */
-export function validateResponseRules(
-  value: unknown
-): { valid: true } | { valid: false; response: Response } {
+export function validateResponseRules(value: unknown): FieldCheck {
   if (value === undefined || value === null) return { valid: true };
-  if (!Array.isArray(value)) {
-    return {
-      valid: false,
-      response: Response.json({ error: "responseRules must be an array" }, { status: 400 }),
-    };
-  }
+  if (!Array.isArray(value)) return refused("responseRules must be an array");
   if (value.length > MAX_RESPONSE_RULES) {
-    return {
-      valid: false,
-      response: Response.json(
-        { error: `responseRules: max ${MAX_RESPONSE_RULES} rules` },
-        { status: 400 }
-      ),
-    };
+    return refused(`responseRules: max ${MAX_RESPONSE_RULES} rules`);
   }
   const patterns = responsePatternChecks();
   for (let i = 0; i < value.length; i++) {
     const rule = value[i] as Record<string, unknown>;
     if (!rule || typeof rule !== "object" || Array.isArray(rule)) {
-      return {
-        valid: false,
-        response: Response.json(
-          { error: `responseRules[${i}]: must be an object` },
-          { status: 400 }
-        ),
-      };
+      return refused(`responseRules[${i}]: must be an object`);
     }
     const conditions = rule.conditions;
     if (!Array.isArray(conditions) || conditions.length === 0) {
-      return {
-        valid: false,
-        response: Response.json(
-          { error: `responseRules[${i}]: conditions must be a non-empty array` },
-          { status: 400 }
-        ),
-      };
+      return refused(`responseRules[${i}]: conditions must be a non-empty array`);
     }
-    // Validate logic field
     if (rule.logic !== undefined && rule.logic !== "and" && rule.logic !== "or") {
-      return {
-        valid: false,
-        response: Response.json(
-          { error: `responseRules[${i}]: logic must be "and" or "or"` },
-          { status: 400 }
-        ),
-      };
+      return refused(`responseRules[${i}]: logic must be "and" or "or"`);
     }
-    // Validate rule name length
     if (
       rule.name !== undefined &&
       (typeof rule.name !== "string" || rule.name.length > MAX_RULE_NAME_LEN)
     ) {
-      return {
-        valid: false,
-        response: Response.json(
-          { error: `responseRules[${i}]: name must be a string (max ${MAX_RULE_NAME_LEN} chars)` },
-          { status: 400 }
-        ),
-      };
+      return refused(`responseRules[${i}]: name must be a string (max ${MAX_RULE_NAME_LEN} chars)`);
     }
     // Fields, operators, lengths and patterns: the SDK's rule language, with
     // regular expressions checked by RE2 as the receiver compiles them.
@@ -217,25 +128,9 @@ export function validateResponseRules(
       `responseRules[${i}].conditions`,
       patterns
     );
-    if (problems.length > 0) {
-      return {
-        valid: false,
-        response: Response.json({ error: problems[0] }, { status: 400 }),
-      };
-    }
-    // Validate the rule's response (required)
-    if (
-      rule.response === undefined ||
-      rule.response === null ||
-      typeof rule.response !== "object"
-    ) {
-      return {
-        valid: false,
-        response: Response.json(
-          { error: `responseRules[${i}]: response is required` },
-          { status: 400 }
-        ),
-      };
+    if (problems.length > 0) return refused(problems[0]);
+    if (!rule.response || typeof rule.response !== "object") {
+      return refused(`responseRules[${i}]: response is required`);
     }
     const mockCheck = validateMockResponseField(rule.response);
     if (!mockCheck.valid) return mockCheck;

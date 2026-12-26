@@ -91,7 +91,7 @@ describe("validateMockResponseField", () => {
     expect(validateMockResponseField({ status: 200, body: 123, headers: {} }).valid).toBe(false);
   });
 
-  test("accepts empty string body", () => {
+  test("accepts an empty body, empty headers and no delay", () => {
     expect(validateMockResponseField({ status: 200, body: "", headers: {} }).valid).toBe(true);
   });
 
