@@ -151,7 +151,8 @@ export function OpsOverview() {
         timeZone: "UTC",
       })
     : null;
-  const needs = data.needs.tickets.length + data.needs.refunds.length;
+  const refunds = data.needs.refunds ?? [];
+  const needs = data.needs.tickets.length + refunds.length;
   // Revenue rows split from usage rows by a slightly stronger rule.
   const firstMoney = data.lines.findIndex((line) => line.key === "paid");
 
@@ -161,11 +162,16 @@ export function OpsOverview() {
         <h1 id="needs-you" className="text-lg font-semibold">
           {needs > 0 || (attention ?? 0) > 0
             ? "Needs you"
-            : attention === 0
+            : attention === 0 && data.needs.refunds
               ? "Nothing needs you"
               : "What needs you"}
         </h1>
         <AttentionStrip onOpen={setAttention} />
+        {!data.needs.refunds && (
+          <p className="text-sm text-muted-foreground">
+            Held refunds could not be read. The Refunds page lists them.
+          </p>
+        )}
         {needs > 0 && (
           <Card className="p-0! overflow-hidden ph-no-capture" render={<ul />}>
             {data.needs.tickets.map((ticket) => {
@@ -197,7 +203,7 @@ export function OpsOverview() {
                 </li>
               );
             })}
-            {data.needs.refunds.map((refund) => (
+            {refunds.map((refund) => (
               <li key={refund.id} className="border-t first:border-t-0">
                 <Link
                   href="/ops/refunds"

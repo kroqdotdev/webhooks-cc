@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
@@ -91,17 +91,22 @@ export function ViewAs({
   const [endpoints, setEndpoints] = useState<Endpoint[]>([]);
   const [endpointId, setEndpointId] = useState<string | null>(null);
   const [requests, setRequests] = useState<RequestRow[] | null>(null);
+  const [listError, setListError] = useState<string | null>(null);
   const [detail, setDetail] = useState<RequestDetail | null>(null);
   const [ended, setEnded] = useState<string | null>(null);
   const [kept, setKept] = useState<string | null>(null);
   const [keeping, setKeeping] = useState(false);
   const [, setTick] = useState(0);
+  // Drops the answer for a request once another request or endpoint was picked.
+  const opens = useRef(0);
 
-  const handle = useCallback((error: unknown) => {
+  /** Ends the view when the server says it ended; any other failure is `show`n where it happened. */
+  const handle = useCallback((error: unknown, show: (text: string) => void) => {
+    const text = error instanceof Error ? error.message : "The view could not be loaded.";
     if (error instanceof ApiError && (error.status === 410 || error.code === "view_ended")) {
-      setEnded(error.message);
+      setEnded(text);
     } else {
-      setEnded(error instanceof Error ? error.message : "The view could not be loaded.");
+      show(text);
     }
   }, []);
 
@@ -117,20 +122,30 @@ export function ViewAs({
           data.endpoints.find((endpoint) => endpoint.id === initialEndpointId) ?? data.endpoints[0];
         setEndpointId(first?.id ?? null);
       })
-      .catch(handle);
+      .catch((error) => handle(error, setEnded));
   }, [token, sessionId, initialEndpointId, handle]);
 
   useEffect(() => {
     if (!endpointId || ended) return;
+    let cancelled = false;
+    opens.current++;
     setRequests(null);
+    setListError(null);
     setDetail(null);
     setKept(null);
     void apiFetch<RequestRow[]>(
       token,
       `/api/ops/view-sessions/${sessionId}/endpoints/${endpointId}`
     )
-      .then(setRequests)
-      .catch(handle);
+      .then((rows) => {
+        if (!cancelled) setRequests(rows);
+      })
+      .catch((error) => {
+        if (!cancelled) handle(error, setListError);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [token, sessionId, endpointId, ended, handle]);
 
   // The band's countdown, and the end of the view when it runs out.
@@ -148,13 +163,18 @@ export function ViewAs({
   }, [session]);
 
   const openRequest = async (id: string) => {
+    const mine = ++opens.current;
     setKept(null);
     try {
-      setDetail(
-        await apiFetch<RequestDetail>(token, `/api/ops/view-sessions/${sessionId}/requests/${id}`)
+      const opened = await apiFetch<RequestDetail>(
+        token,
+        `/api/ops/view-sessions/${sessionId}/requests/${id}`
       );
+      if (mine === opens.current) setDetail(opened);
     } catch (error) {
-      handle(error);
+      if (mine !== opens.current) return;
+      setDetail(null);
+      handle(error, setKept);
     }
   };
 
@@ -272,7 +292,11 @@ export function ViewAs({
           </nav>
 
           <section aria-label="Requests" className="border-b lg:border-b-0 lg:border-r">
-            {requests === null ? (
+            {listError ? (
+              <p role="alert" className="p-4 text-sm text-destructive-ink">
+                {listError}
+              </p>
+            ) : requests === null ? (
               <div className="p-4">
                 <Skeleton className="h-20 w-full rounded-md" />
               </div>

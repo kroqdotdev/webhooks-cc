@@ -19,6 +19,7 @@ export async function GET(request: Request) {
   ]);
   if (billing.status === "rejected")
     reportError("[ops] billing exception count failed", billing.reason);
+  if (reports.status === "rejected") reportError("[ops] open report count failed", reports.reason);
   if (health.status === "rejected")
     reportError("[ops] reading system health failed", health.reason);
   return opsJson({

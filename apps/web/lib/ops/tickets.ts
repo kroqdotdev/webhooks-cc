@@ -144,6 +144,10 @@ export async function staffTicket(row: TicketRow) {
       .eq("user_id", row.user_id)
       .neq("id", row.id),
   ]);
+  // A ticket goes with its account, so an account that is missing here means
+  // a read that failed.
+  if (user.error) throw user.error;
+  if (earlier.error) throw earlier.error;
   return {
     ticket: {
       ...detail,

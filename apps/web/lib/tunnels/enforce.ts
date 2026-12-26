@@ -119,15 +119,23 @@ export function enforcement(
 /** Holds every open preview to its account's current plan (see above). */
 export async function enforcePlans(now = Date.now()): Promise<Enforcement> {
   const admin = createAdminClient();
-  const { data, error } = await admin
-    .from("tunnel_shares")
-    .select("id, user_id, name, free, notice, password_version, started_at, expires_at")
-    .eq("kind", "share")
-    .is("ended_at", null)
-    .not("user_id", "is", null)
-    .limit(5_000);
-  if (error) throw error;
-  const runs = (data ?? []) as OpenRun[];
+  const runs: OpenRun[] = [];
+  // Page by page after the last id read: PostgREST caps one answer at its
+  // max_rows (1000 by default) and would drop the rest without a word.
+  for (;;) {
+    const after = runs.at(-1)?.id;
+    let query = admin
+      .from("tunnel_shares")
+      .select("id, user_id, name, free, notice, password_version, started_at, expires_at")
+      .eq("kind", "share")
+      .is("ended_at", null)
+      .not("user_id", "is", null);
+    if (after) query = query.gt("id", after);
+    const { data, error } = await query.order("id").limit(1000);
+    if (error) throw error;
+    if (!data?.length) break;
+    runs.push(...(data as OpenRun[]));
+  }
   if (runs.length === 0) return { end: [] };
   const userIds = [...new Set(runs.map((r) => r.user_id))];
   const runNames = [...new Set(runs.flatMap((r) => (r.name ? [r.name] : [])))];

@@ -55,8 +55,14 @@ export async function POST(request: Request, { params }: { params: Promise<{ num
       targetUserId: row.user_id,
       metadata: { close, images: stored },
     });
-    const fresh = await ticketRowByNumber(Number(raw));
-    return opsJson(fresh ? await staffTicket(fresh) : null, { status: 201 });
+    // The reply is stored: a read that fails now must not have it sent twice.
+    const fresh = await ticketRowByNumber(row.number)
+      .then((again) => again && staffTicket(again))
+      .catch((error) => {
+        reportError("[ops] reading a ticket after a reply failed", error);
+        return null;
+      });
+    return opsJson(fresh, { status: 201 });
   } catch (error) {
     reportError("[ops] posting a reply failed", error);
     return opsJson({ error: "The reply could not be sent." }, { status: 500 });

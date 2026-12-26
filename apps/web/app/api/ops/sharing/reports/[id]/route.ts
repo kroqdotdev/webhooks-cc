@@ -68,7 +68,6 @@ export async function POST(request: Request, { params }: Params) {
       return opsJson({
         ok: true,
         message: `Blocked ${report.name}. ${describeStopped(stopped.stopped, stopped.edgeReached)}${told ? " The account was told why." : ""}`,
-        report: await reportForOps(id),
       });
     }
 
@@ -90,7 +89,6 @@ export async function POST(request: Request, { params }: Params) {
       return opsJson({
         ok: true,
         message: `Sharing suspended. ${describeStopped(stopped.stopped, stopped.edgeReached)}${told ? " The account was told why." : ""}`,
-        report: await reportForOps(id),
       });
     }
 
@@ -114,7 +112,6 @@ export async function POST(request: Request, { params }: Params) {
       return opsJson({
         ok: true,
         message: done.reporter_email ? "Resolved. The reporter was told." : "Resolved.",
-        report: await reportForOps(id),
       });
     }
 

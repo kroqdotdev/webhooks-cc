@@ -1,5 +1,6 @@
 import { reportError } from "@/lib/observability";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { inChunks } from "@/lib/supabase/in-chunks";
 import { grantActive } from "@/lib/support/shared";
 
 /**
@@ -192,10 +193,9 @@ export async function accountDetail(userId: string): Promise<AccountDetail | nul
   if (error) throw error;
   if (!user) return null;
 
-  const since = new Date(Date.now() - 7 * 86_400_000);
-  const sinceDay = since.toISOString().slice(0, 10);
+  const sinceDay = new Date(Date.now() - 7 * 86_400_000).toISOString().slice(0, 10);
 
-  const [authUser, staffRow, memberships, endpoints, stats, keys, audit, auditOn, tickets, hold] =
+  const [authUser, staffRow, memberships, endpoints, keys, audit, auditOn, tickets, hold] =
     await Promise.all([
       admin.auth.admin.getUserById(userId),
       admin.from("staff").select("user_id").eq("user_id", userId).maybeSingle(),
@@ -206,11 +206,6 @@ export async function accountDetail(userId: string): Promise<AccountDetail | nul
         .eq("user_id", userId)
         .order("created_at", { ascending: false })
         .limit(200),
-      admin
-        .from("endpoint_daily_stats")
-        .select("endpoint_id, captured, quota_rejected")
-        .eq("user_id", userId)
-        .gte("day", sinceDay),
       admin
         .from("api_keys")
         .select("id, is_agent_issued, agent_registration_id")
@@ -237,33 +232,48 @@ export async function accountDetail(userId: string): Promise<AccountDetail | nul
         .limit(50),
       admin.rpc("ops_child_abuse_hold", { p_user_id: userId }),
     ]);
+  // A read that failed must not look like an account without teams, keys or
+  // two-factor sign-in.
+  for (const read of [authUser, staffRow, memberships, endpoints, keys, audit, auditOn, tickets]) {
+    if (read.error) throw read.error;
+  }
   if (hold.error) reportError("[ops] reading the child sexual abuse hold failed", hold.error);
 
-  const teamIds = (memberships.data ?? []).map((row) => row.team_id);
-  const teamRows = teamIds.length
-    ? ((
-        await admin
-          .from("teams")
-          .select("id, name, subscription_status, business")
-          .in("id", teamIds)
-      ).data ?? [])
-    : [];
+  const teamRows = await inChunks(
+    (memberships.data ?? []).map((row) => row.team_id),
+    (chunk) => admin.from("teams").select("id, name, subscription_status, business").in("id", chunk)
+  );
 
+  // Both tables have a row per endpoint and day, so a chunk of 100 endpoints
+  // is at most 800 rows, under PostgREST's 1000-row cap.
   const endpointIds = (endpoints.data ?? []).map((row) => row.id);
+  const [stats, work] = await Promise.all([
+    inChunks(
+      endpointIds,
+      (chunk) =>
+        admin
+          .from("endpoint_daily_stats")
+          .select("endpoint_id, captured, quota_rejected")
+          .in("endpoint_id", chunk)
+          .gte("day", sinceDay),
+      100
+    ),
+    inChunks(
+      endpointIds,
+      (chunk) =>
+        admin
+          .from("endpoint_daily_work")
+          .select("endpoint_id, deliveries_failed")
+          .in("endpoint_id", chunk)
+          .gte("day", sinceDay),
+      100
+    ),
+  ]);
   const failed = new Map<string, number>();
-  if (endpointIds.length > 0) {
-    const { data } = await admin
-      .from("email_deliveries")
-      .select("endpoint_id")
-      .in("endpoint_id", endpointIds)
-      .eq("status", "failed")
-      .gte("created_at", since.toISOString())
-      .limit(5000);
-    for (const row of data ?? [])
-      failed.set(row.endpoint_id, (failed.get(row.endpoint_id) ?? 0) + 1);
-  }
+  for (const row of work)
+    failed.set(row.endpoint_id, (failed.get(row.endpoint_id) ?? 0) + row.deliveries_failed);
   const captured = new Map<string, { captured: number; rejected: number }>();
-  for (const row of stats.data ?? []) {
+  for (const row of stats) {
     const entry = captured.get(row.endpoint_id) ?? { captured: 0, rejected: 0 };
     entry.captured += row.captured;
     entry.rejected += row.quota_rejected;

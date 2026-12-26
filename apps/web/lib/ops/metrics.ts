@@ -127,23 +127,18 @@ const globalForOps = globalThis as unknown as { __opsRollups?: ReturnType<typeof
 /** Starts the hourly rollup once per process. Called from instrumentation.ts. */
 export function startOpsRollups(): void {
   if (globalForOps.__opsRollups) return;
-  // A database without migration 00087 (or 00111) has nothing to run yet.
-  const missing = (error: unknown) =>
-    /ops_rollup_day|ops_daily_metrics|ops_take_snapshot/.test(
-      error instanceof Error ? error.message : String(error)
-    );
   const tick = async () => {
     // The snapshot first, so its time is the tick's, and on its own: a
     // failed snapshot only leaves a dash in the "Last 24h" column tomorrow.
     try {
       await takeOpsSnapshot();
     } catch (error) {
-      if (!missing(error)) reportError("[ops] snapshot failed", error);
+      reportError("[ops] snapshot failed", error);
     }
     try {
       await runOpsRollups();
     } catch (error) {
-      if (!missing(error)) reportError("[ops] rollup failed", error);
+      reportError("[ops] rollup failed", error);
     }
   };
   globalForOps.__opsRollups = setInterval(tick, POLL_MS);
@@ -227,12 +222,15 @@ export interface OpsOverview {
   lines: MetricLine[];
   needs: {
     tickets: { number: number; subject: string; waitingSince: string; blocking: boolean }[];
-    refunds: {
-      id: string;
-      plannedCents: number | null;
-      reason: string | null;
-      createdAt: string;
-    }[];
+    /** Held refunds; null when they could not be read. */
+    refunds:
+      | {
+          id: string;
+          plannedCents: number | null;
+          reason: string | null;
+          createdAt: string;
+        }[]
+      | null;
   };
 }
 
@@ -377,10 +375,11 @@ export async function opsOverview(now = new Date()): Promise<OpsOverview> {
     admin.rpc("ops_last_24h"),
     admin
       .from("support_tickets")
-      .select("number, subject, waiting_since, blocking, snoozed_until")
+      .select("number, subject, waiting_since, blocking")
       .eq("status", "open")
       .eq("waiting_on", "support")
       .eq("spam", false)
+      .or(`snoozed_until.is.null,snoozed_until.lte.${now.toISOString()}`)
       .order("waiting_since", { ascending: true })
       .limit(20),
   ]);
@@ -412,30 +411,31 @@ export async function opsOverview(now = new Date()): Promise<OpsOverview> {
     },
     lines: buildLines(rows.data ?? [], yesterday, last24h),
     needs: {
-      tickets: (tickets.data ?? [])
-        .filter((row) => !row.snoozed_until || new Date(row.snoozed_until) <= now)
-        .map((row) => ({
-          number: row.number,
-          subject: row.subject,
-          waitingSince: row.waiting_since,
-          blocking: row.blocking,
-        })),
-      refunds: (await heldRefundsSafe()).map((refund) => ({
-        id: refund.id,
-        plannedCents: refund.plannedCents,
-        reason: refund.holdReason,
-        createdAt: refund.createdAt,
+      tickets: (tickets.data ?? []).map((row) => ({
+        number: row.number,
+        subject: row.subject,
+        waitingSince: row.waiting_since,
+        blocking: row.blocking,
       })),
+      refunds:
+        (await heldRefundsSafe())?.map((refund) => ({
+          id: refund.id,
+          plannedCents: refund.plannedCents,
+          reason: refund.holdReason,
+          createdAt: refund.createdAt,
+        })) ?? null,
     },
   };
 }
 
+/** The held refunds, or null when they could not be read. */
 async function heldRefundsSafe() {
   const { listRefunds } = await import("./refunds");
   try {
     const result = await listRefunds("held");
     return result.installed ? result.refunds : [];
-  } catch {
-    return [];
+  } catch (error) {
+    reportError("[ops] reading held refunds failed", error);
+    return null;
   }
 }

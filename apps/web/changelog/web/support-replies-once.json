@@ -1,0 +1,10 @@
+{
+  "title": "Support tickets: one reply per send",
+  "items": [
+    "Pressing Ctrl+Enter more than once no longer sends the same support reply twice",
+    "A rating that could not be saved stays open so you can try again, instead of saying thank you",
+    "The endpoint you pick in a new ticket stays picked",
+    "Numbered steps in a ticket keep their numbers when blank lines or code come between them",
+    "When many replies are waiting, the email about them carries the newest ones"
+  ]
+}

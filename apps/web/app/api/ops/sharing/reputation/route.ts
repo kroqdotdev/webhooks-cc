@@ -57,5 +57,5 @@ export async function POST(request: Request) {
     status: 200,
     metadata: { listed: (last?.threats.length ?? 0) > 0, failed: Boolean(last?.error) },
   });
-  return opsJson({ ok: true, last, listings: await recentListings() });
+  return opsJson({ ok: true, last });
 }

@@ -219,10 +219,11 @@ export async function tellPaused(userIds: string[], now = Date.now()): Promise<v
   }
   for (const { user_id: userId } of newly) {
     try {
-      const [{ data: owner }, plan] = await Promise.all([
+      const [{ data: owner, error }, plan] = await Promise.all([
         admin.from("users").select("email").eq("id", userId).maybeSingle(),
         tunnelPlanOf(userId, now),
       ]);
+      if (error) throw error;
       if (!owner || !plan) continue;
       const u = await usageOf(plan, userId, now);
       await sendEmail({

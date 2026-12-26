@@ -10,6 +10,15 @@ describe("support markdown", () => {
     expect(blocks.map((block) => block.type)).toEqual(["paragraph", "list", "code", "list"]);
   });
 
+  it("keeps the numbers of steps that blank lines or code split", () => {
+    const out = html("1. Open settings\n\n2. Click save\n```\nx\n```\n3. Reload");
+    expect(out.match(/<ol start="\d"/g)).toEqual([
+      '<ol start="1"',
+      '<ol start="2"',
+      '<ol start="3"',
+    ]);
+  });
+
   it("never emits HTML from the text", () => {
     const out = html("<img src=x onerror=alert(1)> <script>alert(1)</script>");
     expect(out).not.toContain("<img");

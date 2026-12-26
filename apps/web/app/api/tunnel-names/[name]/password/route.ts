@@ -44,10 +44,9 @@ async function change(
     });
     return applyRateLimitHeaders(Response.json({ error }, { status }), rateLimit);
   };
-  if (await sharingSuspended(auth.userId)) return refuse(SUSPENDED, 403);
-
-  if (password === undefined) return refuse("password is required", 400);
   try {
+    if (await sharingSuspended(auth.userId)) return refuse(SUSPENDED, 403);
+    if (password === undefined) return refuse("password is required", 400);
     const plan = await tunnelPlanOf(auth.userId);
     if (!plan) return Response.json({ error: "Account not found" }, { status: 404 });
     if (password !== null) {

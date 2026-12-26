@@ -39,6 +39,7 @@ describe("labels", () => {
   it("say how long is left", () => {
     const now = Date.parse("2026-12-04T12:00:00Z");
     expect(timeLeft("2026-12-04T12:20:00Z", now)).toBe("20 minutes left");
+    expect(timeLeft("2026-12-04T12:01:00Z", now)).toBe("1 minute left");
     expect(timeLeft("2026-12-04T17:00:00Z", now)).toBe("5 hours left");
     expect(timeLeft("2026-12-11T12:00:00Z", now)).toBe("7 days left");
     expect(timeLeft("2026-12-04T11:00:00Z", now)).toBe("ending now");

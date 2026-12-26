@@ -97,6 +97,7 @@ export function NewTicketForm() {
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const loadedDraft = useRef(false);
+  const linkedEndpoint = useRef(false);
   const suggestions = useDocSuggestions(subject);
 
   // The draft survives a reload or a detour to the docs.
@@ -142,7 +143,10 @@ export function NewTicketForm() {
       const match = data.endpoints.find(
         (endpoint) => endpoint.slug === wanted || endpoint.id === wanted
       );
-      if (match) setEndpointId(match.id);
+      // Once: this runs again when the session token refreshes, and must not
+      // undo another choice made meanwhile.
+      if (match && !linkedEndpoint.current) setEndpointId(match.id);
+      linkedEndpoint.current = true;
     } catch {
       // The picker stays empty.
     }
