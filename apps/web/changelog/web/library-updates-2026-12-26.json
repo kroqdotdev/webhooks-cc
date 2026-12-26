@@ -1,0 +1,7 @@
+{
+  "title": "Library updates",
+  "items": [
+    "Updated the Anthropic SDK to 1.25 for AI setup of email fields, and posthog-js to 1.467.7 for site analytics and browser error reports",
+    "The attachment parser, which opens XLSX and ODS files, uses zip 9.10.1, which reads archives a little faster. The mail host uses uuid 1.30. Nothing changes for users"
+  ]
+}
