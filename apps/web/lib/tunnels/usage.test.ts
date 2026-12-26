@@ -39,7 +39,6 @@ describe("tunnel usage", () => {
       label: "Free",
       limits: ENTITLEMENTS.free,
       notice: true,
-      teamId: null,
       teamIds: [],
       activeTeamIds: [],
     };

@@ -1,7 +1,7 @@
 import { auditUserAction } from "@/lib/audit";
 import { reportError } from "@/lib/observability";
 import { authenticateStaffRequest, isStaff, opsJson } from "@/lib/staff";
-import { blockName, reportForOps, setSharingSuspended } from "@/lib/tunnels/moderation";
+import { blockName, setSharingSuspended } from "@/lib/tunnels/moderation";
 import { describeStopped, opsBody, sharingOffForOps } from "@/lib/tunnels/ops-request";
 import { REPORT_KINDS } from "@/lib/tunnels/report-kinds";
 import {
@@ -13,22 +13,6 @@ import {
 import { isUuid } from "@/lib/uuid";
 
 type Params = { params: Promise<{ id: string }> };
-
-export async function GET(request: Request, { params }: Params) {
-  const auth = await authenticateStaffRequest(request);
-  if (!auth.success) return auth.response;
-  const off = sharingOffForOps();
-  if (off) return off;
-  const { id } = await params;
-  if (!isUuid(id)) return opsJson({ error: "Not found" }, { status: 404 });
-  try {
-    const report = await reportForOps(id);
-    return report ? opsJson({ report }) : opsJson({ error: "Not found" }, { status: 404 });
-  } catch (error) {
-    reportError("[ops] reading a report failed", error);
-    return opsJson({ error: "The report could not be loaded." }, { status: 500 });
-  }
-}
 
 /**
  * What staff do about a report:

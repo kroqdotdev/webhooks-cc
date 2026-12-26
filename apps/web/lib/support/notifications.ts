@@ -60,7 +60,7 @@ async function staffReplies(ticket: Ticket): Promise<{ replies: Reply[]; newest:
   };
 }
 
-async function sendOne(notification: Notification): Promise<"sent" | "skipped"> {
+async function sendOne(notification: Notification): Promise<void> {
   const admin = createAdminClient();
   const { data: ticket, error } = await admin
     .from("support_tickets")
@@ -68,17 +68,17 @@ async function sendOne(notification: Notification): Promise<"sent" | "skipped"> 
     .eq("id", notification.ticket_id)
     .maybeSingle();
   if (error) throw error;
-  if (!ticket) return "skipped";
+  if (!ticket) return;
   const { data: user, error: userError } = await admin
     .from("users")
     .select("email, plan")
     .eq("id", ticket.user_id)
     .maybeSingle();
   if (userError) throw userError;
-  if (!user) return "skipped";
+  if (!user) return;
 
   if (notification.kind === "staff_new" || notification.kind === "staff_reply") {
-    if (ticket.spam) return "skipped";
+    if (ticket.spam) return;
     await sendEmail(
       buildStaffAlert({
         to: serverEnv().SUPPORT_ALERT_EMAIL,
@@ -90,67 +90,61 @@ async function sendOne(notification: Notification): Promise<"sent" | "skipped"> 
         link: `${webhooksOrigin()}/ops/tickets/${ticket.number}`,
       })
     );
-    return "sent";
+    return;
   }
 
-  if (!ticket.notify_email) return "skipped";
+  if (!ticket.notify_email) return;
   const link = `${siteOrigin(ticket.site)}/support/${ticket.number}`;
-  const subjectTicket = { number: ticket.number, subject: ticket.subject };
 
   if (notification.kind === "reminder") {
-    if (ticket.status !== "open" || ticket.waiting_on !== "user") return "skipped";
+    if (ticket.status !== "open" || ticket.waiting_on !== "user") return;
     await sendEmail(
       buildReminderEmail({
         to: user.email,
-        ticket: subjectTicket,
+        ticket,
         link,
         closesAt: new Date(new Date(ticket.waiting_since).getTime() + 7 * 86_400_000),
       })
     );
-    return "sent";
+    return;
   }
 
   const { replies, newest } = await staffReplies(ticket);
-  if (notification.kind === "reply" && replies.length === 0) return "skipped";
+  if (notification.kind === "reply" && replies.length === 0) return;
   await sendEmail(
     notification.kind === "closed"
       ? buildClosedEmail({
           to: user.email,
-          ticket: subjectTicket,
+          ticket,
           replies,
           link,
           auto: ticket.closed_by === "auto",
         })
-      : buildReplyEmail({ to: user.email, ticket: subjectTicket, replies, link })
+      : buildReplyEmail({ to: user.email, ticket, replies, link })
   );
   // The newest reply this email carried, not the time now: a reply written
   // while it was being sent goes out with the next notice.
-  if (!newest) return "sent";
+  if (!newest) return;
   const { error: markError } = await admin
     .from("support_tickets")
     .update({ user_notified_at: newest })
     .eq("id", ticket.id);
   if (markError) reportError("[support] marking a ticket notified failed", markError.message);
-  return "sent";
 }
 
-export async function sendSupportNotifications(): Promise<{ sent: number; failed: number }> {
+export async function sendSupportNotifications(): Promise<void> {
   const admin = createAdminClient();
   const { data, error } = await admin.rpc("support_claim_notifications", { p_limit: BATCH });
   if (error) throw error;
-  let sent = 0;
-  let failed = 0;
   for (const notification of data ?? []) {
     try {
-      const outcome = await sendOne(notification);
-      if (outcome === "sent") sent++;
+      await sendOne(notification);
       const { error: doneError } = await admin
         .from("support_notifications")
         .update({ sent_at: new Date().toISOString(), locked_until: null })
         .eq("id", notification.id);
       if (doneError) reportError("[support] marking a notice sent failed", doneError.message);
     } catch (sendError) {
-      failed++;
       reportError("[support] sending a notice failed", sendError, { kind: notification.kind });
       await admin
         .from("support_notifications")
@@ -158,7 +152,6 @@ export async function sendSupportNotifications(): Promise<{ sent: number; failed
         .eq("id", notification.id);
     }
   }
-  return { sent, failed };
 }
 
 const globalForSupport = globalThis as unknown as {

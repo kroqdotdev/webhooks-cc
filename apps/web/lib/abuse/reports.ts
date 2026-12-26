@@ -3,6 +3,7 @@ import { reportError } from "@/lib/observability";
 import { reviewAllowed } from "@/lib/ops/view";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { inChunks } from "@/lib/supabase/in-chunks";
+import { userEmails } from "@/lib/supabase/user-emails";
 import { createReport, type ReportRow } from "@/lib/tunnels/reports";
 import type { ReportKind } from "@/lib/tunnels/report-kinds";
 import { resolveReportTarget, type TargetProblem } from "./targets";
@@ -48,7 +49,6 @@ export interface OpsEndpointReport {
     suspendedAt: string | null;
     staff: boolean;
   } | null;
-  evidenceCount: number;
   /** Whether a review of the account can be opened now. */
   reviewOpen: boolean;
   /** Resolved without action: releasing a hold deletes the evidence at once. */
@@ -88,7 +88,7 @@ export interface OpsEndpointReportDetail extends OpsEndpointReport {
   }[];
 }
 
-function captureUrl(slug: string): string {
+export function captureUrl(slug: string): string {
   return `${publicEnv().NEXT_PUBLIC_WEBHOOK_URL}/w/${slug}`;
 }
 
@@ -148,15 +148,7 @@ export async function endpointReportForOps(id: string): Promise<OpsEndpointRepor
   ]);
   if (evidence.error) throw evidence.error;
   if (log.error) throw log.error;
-  const staffIds = [
-    ...new Set((log.data ?? []).flatMap((entry) => (entry.staff_id ? [entry.staff_id] : []))),
-  ];
-  const staffRows = staffIds.length
-    ? ((await inChunks(staffIds, (chunk) =>
-        admin.from("users").select("id, email").in("id", chunk)
-      )) as { id: string; email: string }[])
-    : [];
-  const staffEmail = new Map(staffRows.map((user) => [user.id, user.email]));
+  const staffEmail = await userEmails((log.data ?? []).map((entry) => entry.staff_id));
   return {
     ...report,
     evidence: (evidence.data ?? []).map((e) => ({
@@ -210,8 +202,7 @@ async function describe(rows: ReportRow[]): Promise<OpsEndpointReport[]> {
   const admin = createAdminClient();
   const endpointIds = [...new Set(rows.flatMap((r) => (r.endpoint_id ? [r.endpoint_id] : [])))];
   const userIds = [...new Set(rows.flatMap((r) => (r.user_id ? [r.user_id] : [])))];
-  const reportIds = rows.map((r) => r.id);
-  const [endpointRows, userRows, staffRows, evidenceRows] = await Promise.all([
+  const [endpointRows, userRows, staffRows] = await Promise.all([
     inChunks(endpointIds, (chunk) =>
       admin
         .from("endpoints")
@@ -222,9 +213,6 @@ async function describe(rows: ReportRow[]): Promise<OpsEndpointReport[]> {
       admin.from("users").select("id, email, plan, suspended_at").in("id", chunk)
     ),
     inChunks(userIds, (chunk) => admin.from("staff").select("user_id").in("user_id", chunk)),
-    inChunks(reportIds, (chunk) =>
-      admin.from("abuse_evidence").select("report_id").in("report_id", chunk)
-    ),
   ]);
   type EndpointRow = {
     id: string;
@@ -239,10 +227,6 @@ async function describe(rows: ReportRow[]): Promise<OpsEndpointReport[]> {
   const endpoints = new Map((endpointRows as EndpointRow[]).map((e) => [e.id, e]));
   const users = new Map((userRows as UserRow[]).map((u) => [u.id, u]));
   const staff = new Set((staffRows as { user_id: string }[]).map((s) => s.user_id));
-  const evidence = new Map<string, number>();
-  for (const e of evidenceRows as { report_id: string | null }[]) {
-    if (e.report_id) evidence.set(e.report_id, (evidence.get(e.report_id) ?? 0) + 1);
-  }
   return rows.map((r) => {
     const endpoint = r.endpoint_id ? endpoints.get(r.endpoint_id) : undefined;
     const owner = r.user_id ? users.get(r.user_id) : undefined;
@@ -280,7 +264,6 @@ async function describe(rows: ReportRow[]): Promise<OpsEndpointReport[]> {
             staff: staff.has(owner.id),
           }
         : null,
-      evidenceCount: evidence.get(r.id) ?? 0,
       reviewOpen: !!r.user_id && reviewAllowed(r),
       leftUp: leftUp(r),
     };

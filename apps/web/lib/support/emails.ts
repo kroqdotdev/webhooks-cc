@@ -21,15 +21,6 @@ export function escapeHtml(value: string): string {
     .replace(/'/g, "&#39;");
 }
 
-/** A header-safe subject line: one line, bounded. */
-export function headerText(value: string, max = 120): string {
-  const flat = value
-    .replace(/[\r\n\t]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
-}
-
 function paragraphsHtml(text: string): string {
   return text
     .split(/\n{2,}/)
@@ -46,7 +37,6 @@ function layout(bodyHtml: string): string {
 
 interface Ticket {
   number: number;
-  subject: string;
 }
 
 export interface Reply {

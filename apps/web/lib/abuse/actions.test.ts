@@ -33,6 +33,7 @@ const { AbuseActionError, setAccountSuspended, stopSharesOfSuspended, syncGoTrue
   await import("./actions");
 
 const USER = "00000000-0000-4000-8000-000000000001";
+const REPORT = { id: "report", staffId: USER };
 const readError = { data: null, error: new Error("connection lost") };
 const timedOut = (until: string) => ({
   data: { suspended_at: "2026-12-04T10:00:00Z", suspended_until: until },
@@ -84,7 +85,7 @@ describe("setAccountSuspended", () => {
   it("does not touch GoTrue when the timeout of an account suspended already cannot be read", async () => {
     rpc.mockResolvedValue({ data: { status: "unchanged" }, error: null });
     reads = [readError];
-    const attempt = setAccountSuspended(USER, true);
+    const attempt = setAccountSuspended(USER, true, REPORT);
     await expect(attempt).rejects.toBeInstanceOf(AbuseActionError);
     await expect(attempt).rejects.toMatchObject({ status: 502 });
     expect(updateUserById).not.toHaveBeenCalled();
@@ -94,7 +95,7 @@ describe("setAccountSuspended", () => {
     rpc.mockResolvedValue({ data: { status: "unchanged" }, error: null });
     const until = new Date(Date.now() + 86_400_000).toISOString();
     reads = [timedOut(until), timedOut(until)];
-    await expect(setAccountSuspended(USER, true)).rejects.toMatchObject({ status: 409 });
+    await expect(setAccountSuspended(USER, true, REPORT)).rejects.toMatchObject({ status: 409 });
     expect(updateUserById.mock.calls[0][1].ban_duration).not.toBe("876000h");
   });
 });
@@ -105,7 +106,7 @@ describe("lifting from a report", () => {
     const lifted = { data: { suspended_at: null, suspended_until: null }, error: null };
     reads = [lifted, lifted];
     updateUserById.mockResolvedValue({ error: new Error("GoTrue is down") });
-    const attempt = setAccountSuspended(USER, false, { id: "report", staffId: USER });
+    const attempt = setAccountSuspended(USER, false, REPORT);
     await expect(attempt).rejects.toMatchObject({ status: 502 });
     expect(updateUserById.mock.calls[0][1].ban_duration).toBe("none");
   });

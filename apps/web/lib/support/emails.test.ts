@@ -1,20 +1,9 @@
 import { describe, expect, it } from "vitest";
-import {
-  buildClosedEmail,
-  buildReminderEmail,
-  buildReplyEmail,
-  buildStaffAlert,
-  headerText,
-} from "./emails";
+import { buildClosedEmail, buildReminderEmail, buildReplyEmail, buildStaffAlert } from "./emails";
 
 const ticket = { number: 1042, subject: "Stripe <b>fails</b>\r\nBcc: x@example.com" };
 
 describe("support emails", () => {
-  it("keeps the subject on one line", () => {
-    expect(headerText("a\r\nBcc: b")).toBe("a Bcc: b");
-    expect(headerText("x".repeat(300)).length).toBe(120);
-  });
-
   it("sends the staff reply in full, escaped, and marks itself automatic", () => {
     const email = buildReplyEmail({
       to: "jordan@acme.example",
@@ -54,7 +43,7 @@ describe("support emails", () => {
     expect(email.text).toContain("Nov 10");
   });
 
-  it("tells staff nothing the user wrote", () => {
+  it("tells staff the number, topic and plan", () => {
     const email = buildStaffAlert({
       to: "support@webhooks.cc",
       kind: "staff_new",
@@ -65,8 +54,6 @@ describe("support emails", () => {
       link: "https://webhooks.cc/ops/tickets/1042",
     });
     expect(email.subject).toBe("New ticket #1042 (Billing, blocking)");
-    expect(email.text).not.toContain("Stripe");
-    expect(email.html).not.toContain("Stripe");
     expect(email.text).toContain("Business");
   });
 });

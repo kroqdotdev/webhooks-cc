@@ -1,5 +1,6 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { CompGrantEndReason, CompGrantKind, CompPlan } from "@/lib/supabase/database";
+import { userEmails } from "@/lib/supabase/user-emails";
 
 /*
  * Comp grants (migration 00117): one-time request blocks, parsed-page
@@ -9,9 +10,6 @@ import type { CompGrantEndReason, CompGrantKind, CompPlan } from "@/lib/supabase
  * written for staff.
  */
 
-/** Requests in one block and pages in one page block, as Polar sells them. */
-export const REQUEST_BLOCK = 25_000;
-export const PAGE_BLOCK = 1_000;
 /** The most blocks one grant gives. */
 export const MAX_GRANT_UNITS = 1000;
 /** How far ahead a complimentary plan may end. */
@@ -74,20 +72,7 @@ export async function listCompGrants(owner: {
   const rows = history.data ?? [];
   const livePlan = live.data;
   if (livePlan && !rows.some((row) => row.id === livePlan.id)) rows.push(livePlan);
-  const staffIds = [
-    ...new Set(
-      rows.flatMap((row) => [row.granted_by, row.ended_by]).filter((id): id is string => !!id)
-    ),
-  ];
-  const names = new Map<string, string>();
-  if (staffIds.length > 0) {
-    const { data: staff, error: staffError } = await admin
-      .from("users")
-      .select("id, email")
-      .in("id", staffIds);
-    if (staffError) throw staffError;
-    for (const row of staff ?? []) names.set(row.id, row.email);
-  }
+  const names = await userEmails(rows.flatMap((row) => [row.granted_by, row.ended_by]));
   const name = (id: string | null) => (id ? (names.get(id) ?? "a former staff member") : null);
   return rows.map((row) => ({
     id: row.id,

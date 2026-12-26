@@ -1,7 +1,8 @@
 import { getClientIp } from "@/lib/rate-limit";
+import { createLiveList, READ_DEADLINE_MS } from "@/lib/live-list";
 import { reportError } from "@/lib/observability";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { withDeadline, withSupabaseCallTimeout } from "@/lib/supabase/call-timeout";
+import { withSupabaseCallTimeout } from "@/lib/supabase/call-timeout";
 import type { NetworkBlockSurface } from "@/lib/supabase/database";
 import { networkContains, parseAddress, parseNetwork, type Network } from "./cidr";
 
@@ -36,20 +37,6 @@ export interface LiveBlock {
   /** Epoch ms, or null for a block without an end. */
   expiresAt: number | null;
 }
-
-const CACHE_MS = 15_000;
-/** After a failed read, how long until the next try. */
-const RETRY_MS = 5_000;
-/** How long after the last good read its list may still refuse while reads fail. */
-export const STALE_MS = 120_000;
-/** The most one whole read (every page) may take; past it the read has failed. */
-const READ_DEADLINE_MS = 3_000;
-
-/** `loadedAt`: when the list was read; `until`: when to read again. */
-let cached: { blocks: LiveBlock[]; loadedAt: number; until: number } | null = null;
-let reading: Promise<LiveBlock[]> | null = null;
-/** Moves on every change this process makes, so an older read never overwrites it. */
-let generation = 0;
 
 type Row = {
   id: string;
@@ -110,68 +97,19 @@ async function readBlockRows(): Promise<{ rows: Row[]; error: unknown }> {
   return { rows, error: null };
 }
 
-async function readBlocks(): Promise<LiveBlock[]> {
-  const started = generation;
-  const { rows: data, error } = await withDeadline(
-    READ_DEADLINE_MS,
-    // A throw (no admin client) is a failed read too, with the same retry delay.
-    readBlockRows().catch((thrown: unknown) => ({
-      rows: [],
-      error: thrown ?? new Error("read failed"),
-    })),
-    () => ({
-      rows: [],
-      error: new Error("reading the blocks timed out"),
-    })
-  );
-  if (error) {
-    reportError("[network-blocks] reading the blocks failed", error);
-    // The last list keeps answering while it is younger than STALE_MS, none
-    // after that (or before the first read), and the database is asked again
-    // shortly, not on every request.
-    const now = Date.now();
-    const last =
-      cached && now - cached.loadedAt <= STALE_MS
-        ? cached
-        : { blocks: [] as LiveBlock[], loadedAt: 0 };
-    const until = last.loadedAt
-      ? Math.min(now + RETRY_MS, last.loadedAt + STALE_MS)
-      : now + RETRY_MS;
-    if (generation === started) cached = { blocks: last.blocks, loadedAt: last.loadedAt, until };
-    return last.blocks;
-  }
-  const blocks = data.map(toLiveBlock).filter((block): block is LiveBlock => block !== null);
-  const now = Date.now();
-  if (generation === started) cached = { blocks, loadedAt: now, until: now + CACHE_MS };
-  return blocks;
-}
+const list = createLiveList({
+  cacheMs: 15_000,
+  readRows: readBlockRows,
+  build: (rows) => rows.map(toLiveBlock).filter((block): block is LiveBlock => block !== null),
+  timedOut: "reading the blocks timed out",
+  failed: "[network-blocks] reading the blocks failed",
+});
 
 /** The live blocks, from this process's cache when it is fresh. */
-export async function liveBlocks(): Promise<LiveBlock[]> {
-  const now = Date.now();
-  if (cached && cached.until > now) return cached.blocks;
-  if (!reading) {
-    const read: Promise<LiveBlock[]> = readBlocks().finally(() => {
-      // A forget() meanwhile may have started a newer read: leave that one.
-      if (reading === read) reading = null;
-    });
-    // Callers below may not wait on it; a failure is theirs to see only when they do.
-    read.catch(() => {});
-    reading = read;
-  }
-  // While the list last read is still young enough to apply (STALE_MS), it
-  // answers at once and the read runs behind it, so no check waits on the
-  // database; only a check with nothing usable waits.
-  if (cached && cached.loadedAt > 0 && now - cached.loadedAt <= STALE_MS) return cached.blocks;
-  return reading;
-}
+export const liveBlocks = list.get;
 
 /** After a staff change in this process: the next check reads the table again. */
-export function forgetNetworkBlocks(): void {
-  generation += 1;
-  cached = null;
-  reading = null;
-}
+export const forgetNetworkBlocks = list.forget;
 
 /**
  * The block that refuses `address` at `surface`, the narrowest when several

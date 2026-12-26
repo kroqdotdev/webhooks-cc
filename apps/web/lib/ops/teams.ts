@@ -1,4 +1,5 @@
 import { createAdminClient } from "@/lib/supabase/admin";
+import { userEmails } from "@/lib/supabase/user-emails";
 import { isUuid } from "@/lib/uuid";
 import { listCompGrants, type CompGrant } from "./comp-grants";
 import { polarLinks, polarOrganizationSlug } from "./polar-dashboard";
@@ -33,41 +34,23 @@ export async function searchTeams(query: string): Promise<TeamSummary[]> {
   const admin = createAdminClient();
   const q = query.trim();
   const columns = "id, name, subscription_status, polar_subscription_id, business, created_at";
-  let rows: {
-    id: string;
-    name: string;
-    subscription_status: string | null;
-    polar_subscription_id: string | null;
-    business: boolean;
-    created_at: string;
-  }[];
-  if (!q) {
-    const { data, error } = await admin
+  let found = admin
+    .from("teams")
+    .select(columns)
+    .order("created_at", { ascending: false })
+    .limit(30);
+  if (q) found = found.ilike("name", `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`);
+  const { data, error } = await found;
+  if (error) throw error;
+  const rows = data ?? [];
+  if (isUuid(q) && !rows.some((row) => row.id === q.toLowerCase())) {
+    const { data: byId, error: idError } = await admin
       .from("teams")
       .select(columns)
-      .order("created_at", { ascending: false })
-      .limit(30);
-    if (error) throw error;
-    rows = data ?? [];
-  } else {
-    const pattern = `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
-    const { data, error } = await admin
-      .from("teams")
-      .select(columns)
-      .ilike("name", pattern)
-      .order("created_at", { ascending: false })
-      .limit(30);
-    if (error) throw error;
-    rows = data ?? [];
-    if (isUuid(q) && !rows.some((row) => row.id === q.toLowerCase())) {
-      const { data: byId, error: idError } = await admin
-        .from("teams")
-        .select(columns)
-        .eq("id", q.toLowerCase())
-        .maybeSingle();
-      if (idError) throw idError;
-      if (byId) rows.unshift(byId);
-    }
+      .eq("id", q.toLowerCase())
+      .maybeSingle();
+    if (idError) throw idError;
+    if (byId) rows.unshift(byId);
   }
   if (rows.length === 0) return [];
 
@@ -79,18 +62,9 @@ export async function searchTeams(query: string): Promise<TeamSummary[]> {
       rows.map((row) => row.id)
     );
   if (memberError) throw memberError;
-  const ownerIds = [
-    ...new Set((members ?? []).filter((m) => m.role === "owner").map((m) => m.user_id)),
-  ];
-  const emails = new Map<string, string>();
-  if (ownerIds.length > 0) {
-    const { data: owners, error: ownerError } = await admin
-      .from("users")
-      .select("id, email")
-      .in("id", ownerIds);
-    if (ownerError) throw ownerError;
-    for (const owner of owners ?? []) emails.set(owner.id, owner.email);
-  }
+  const emails = await userEmails(
+    (members ?? []).filter((m) => m.role === "owner").map((m) => m.user_id)
+  );
   return rows.map((row) => {
     const own = (members ?? []).filter((m) => m.team_id === row.id);
     const owner = own.find((m) => m.role === "owner");
@@ -121,9 +95,7 @@ export interface TeamDetail {
     pendingSeats: number | null;
     pendingPlan: string | null;
     cancelAtPeriodEnd: boolean;
-    periodStart: string | null;
     periodEnd: string | null;
-    billingPeriodEnd: string | null;
     customerId: string | null;
     subscriptionId: string | null;
     customerUrl: string | null;
@@ -230,9 +202,7 @@ export async function teamDetail(teamId: string): Promise<TeamDetail | null> {
       pendingSeats: team.pending_seats,
       pendingPlan: team.pending_plan,
       cancelAtPeriodEnd: team.cancel_at_period_end,
-      periodStart: team.period_start,
       periodEnd: team.period_end,
-      billingPeriodEnd: team.billing_period_end,
       customerId: team.polar_customer_id,
       subscriptionId: team.polar_subscription_id,
       ...polarLinks(slug, {

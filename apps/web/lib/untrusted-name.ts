@@ -53,7 +53,7 @@ export function cleanUntrustedName(name: string, max: number): string {
   }
   addText(text.slice(from));
 
-  // Whitespace runs become one space, none at either end.
+  // Whitespace runs become one space, none at the start; the trim below takes one at the end.
   const spaced: string[] = [];
   for (const unit of units) {
     if (/^\s$/u.test(unit)) {
@@ -62,7 +62,6 @@ export function cleanUntrustedName(name: string, max: number): string {
       spaced.push(unit);
     }
   }
-  while (spaced[spaced.length - 1] === " ") spaced.pop();
 
   let out = "";
   let length = 0;

@@ -101,15 +101,8 @@ export async function openShare(input: {
 }
 
 /** "Free allows 1 live share at a time. Stop one with whk shares stop, or on the Shares page." */
-export function slotsMessage(plan: TunnelPlan, kind: "share" | "live", slots: number): string {
-  const what =
-    kind === "live"
-      ? slots === 1
-        ? "live tunnel"
-        : "live tunnels"
-      : slots === 1
-        ? "live share"
-        : "live shares";
+function slotsMessage(plan: TunnelPlan, kind: "share" | "live", slots: number): string {
+  const what = kind === "live" ? "live tunnels" : slots === 1 ? "live share" : "live shares";
   return `${plan.label} allows ${slots} ${what} at a time. Stop one with whk shares stop, or on the Shares page.`;
 }
 

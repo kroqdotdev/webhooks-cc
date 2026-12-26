@@ -39,6 +39,7 @@ export function statementAllowed(category: ModerationCategory): boolean {
 /** Reasons staff write: shorter ones say too little to decide or contest on. */
 export const REASON_MIN = 10;
 export const REASON_MAX = 2000;
+export const REASON_NEEDED = `Write the reason, ${REASON_MIN} to ${REASON_MAX.toLocaleString("en-US")} characters, in your own words.`;
 
 /** A reason as staff wrote it, trimmed, or null when it is too short or long. */
 export function reasonOf(value: unknown): string | null {

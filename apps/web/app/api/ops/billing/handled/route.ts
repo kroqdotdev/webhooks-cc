@@ -9,6 +9,7 @@ import {
   reopenException,
 } from "@/lib/ops/billing-exceptions";
 import { authenticateStaffRequest, opsJson } from "@/lib/staff";
+import { opsBody } from "@/lib/tunnels/ops-request";
 
 const MAX_NOTE = 1000;
 
@@ -30,14 +31,6 @@ const markSchema = z.object({
   }),
 });
 
-async function body(request: Request): Promise<unknown> {
-  try {
-    return (await request.json()) as unknown;
-  } catch {
-    return undefined;
-  }
-}
-
 /**
  * Marks a billing exception handled with a note, or replaces the note. The
  * note stays in ops_exceptions_handled only: the audit event names the item,
@@ -46,11 +39,9 @@ async function body(request: Request): Promise<unknown> {
 export async function POST(request: Request) {
   const auth = await authenticateStaffRequest(request);
   if (!auth.success) return auth.response;
-  const input = await body(request);
-  if (!input || typeof input !== "object") {
-    return opsJson({ error: "Invalid JSON." }, { status: 400 });
-  }
-  const parsed = markSchema.safeParse(input);
+  const body = await opsBody(request);
+  if (body instanceof Response) return body;
+  const parsed = markSchema.safeParse(body);
   if (!parsed.success) {
     return opsJson(
       { error: parsed.error.issues[0]?.message ?? "Invalid request." },

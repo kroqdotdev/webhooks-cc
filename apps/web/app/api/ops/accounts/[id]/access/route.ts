@@ -2,9 +2,9 @@ import { z } from "zod";
 import { auditUserAction, type AuditAction } from "@/lib/audit";
 import { reportError } from "@/lib/observability";
 import { AccountAdminError, runAccessAction, type AccessAction } from "@/lib/ops/account-admin";
+import { accountExists } from "@/lib/ops/accounts";
 import { parseJsonBodyWith } from "@/lib/request-validation";
 import { authenticateStaffRequest, opsJson } from "@/lib/staff";
-import { createAdminClient } from "@/lib/supabase/admin";
 import { isUuid } from "@/lib/uuid";
 
 const body = z.object({
@@ -43,16 +43,13 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   const ids = parsed.data.ids ?? null;
   if (ids && !ids.every(isUuid)) return opsJson({ error: "Unknown ids." }, { status: 400 });
 
-  const { data: exists, error: lookupError } = await createAdminClient()
-    .from("users")
-    .select("id")
-    .eq("id", id)
-    .maybeSingle();
-  if (lookupError) {
-    reportError("[ops] account lookup failed", lookupError);
+  // Before the action, so a failed lookup is not audited as a failed action.
+  try {
+    if (!(await accountExists(id))) return opsJson({ error: "Not found" }, { status: 404 });
+  } catch (error) {
+    reportError("[ops] account lookup failed", error);
     return opsJson({ error: "The account could not be read." }, { status: 500 });
   }
-  if (!exists) return opsJson({ error: "Not found" }, { status: 404 });
 
   try {
     const result = await runAccessAction(id, action, ids, notify);

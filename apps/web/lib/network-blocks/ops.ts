@@ -1,5 +1,6 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { NetworkBlockSurface } from "@/lib/supabase/database";
+import { userEmails } from "@/lib/supabase/user-emails";
 import { forgetNetworkBlocks } from "./index";
 import { describeNetwork, formatNetwork, parseNetwork, type Network } from "./cidr";
 import { DEFAULT_SURFACES, isNetworkBlockSurface } from "./surfaces";
@@ -63,18 +64,6 @@ function display(network: string): string {
   return "problem" in parsed ? network : describeNetwork(parsed);
 }
 
-async function staffEmails(ids: (string | null)[]): Promise<Map<string, string>> {
-  const admin = createAdminClient();
-  const unique = [...new Set(ids.filter((id): id is string => id !== null))];
-  const found = await Promise.all(
-    unique.map(async (id) => {
-      const { data } = await admin.auth.admin.getUserById(id);
-      return [id, data.user?.email ?? null] as const;
-    })
-  );
-  return new Map(found.filter((entry): entry is readonly [string, string] => entry[1] !== null));
-}
-
 function utcDay(time: number): string {
   return new Date(time).toISOString().slice(0, 10);
 }
@@ -101,8 +90,9 @@ async function openBlockRows(): Promise<Row[]> {
 
 /**
  * Blocks whose hits one query reads: a block has at most a row per day and
- * entry point, so 7 days of 20 blocks are 700 rows with today's five entry
- * points (840 with a sixth), under PostgREST's 1000-row cap.
+ * entry point, so 7 days of 20 blocks are 980 rows with today's seven entry
+ * points, just under PostgREST's 1000-row cap. An eighth needs fewer blocks
+ * a query, or counts go missing without an error.
  */
 const HIT_IDS_PER_QUERY = 20;
 
@@ -164,7 +154,9 @@ export async function listNetworkBlocks(now = Date.now()): Promise<{
     counts.set(hit.block_id, entry);
   }
 
-  const emails = await staffEmails(rows.flatMap((row) => [row.created_by, row.ended_by]));
+  const emails = await userEmails(rows.flatMap((row) => [row.created_by, row.ended_by])).catch(
+    () => new Map<string, string>()
+  );
   const view = (row: Row): OpsNetworkBlock => {
     const hit = counts.get(row.id);
     return {

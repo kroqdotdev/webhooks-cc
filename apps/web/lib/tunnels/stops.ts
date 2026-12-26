@@ -112,7 +112,7 @@ export function tellFor(reason: string | null): string {
 export const FINAL_ENDINGS: string[] = [...Object.values(STOPS).map((s) => s.record), "time limit"];
 
 export type StopWhich =
-  | { shareId: string; userId?: string }
+  | { shareId: string }
   /** `startedBefore`: only runs started before then (a suspension's, migration 00116). */
   | { userId: string; startedBefore?: string }
   | { keyId: string; userId: string }
@@ -163,10 +163,7 @@ export async function stopShares(which: StopWhich, kind: StopKind): Promise<Stop
   >(
     query: Q
   ): Q => {
-    if ("shareId" in which) {
-      const q = query.eq("id", which.shareId);
-      return which.userId ? q.eq("user_id", which.userId) : q;
-    }
+    if ("shareId" in which) return query.eq("id", which.shareId);
     if ("keyId" in which) return query.eq("key_id", which.keyId).eq("user_id", which.userId);
     if ("userId" in which) {
       const q = query.eq("user_id", which.userId);

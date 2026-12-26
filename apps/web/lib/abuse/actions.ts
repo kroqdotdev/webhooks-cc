@@ -86,7 +86,9 @@ async function actOnReport(
 
 /**
  * Turns a report's endpoint off, logged in the same transaction. Whether it
- * changed (false: off already), and the log row's id.
+ * changed (false: off already), and the log row's id. A live tunnel for it
+ * stays connected but relays nothing: captures are refused before they are
+ * relayed.
  */
 export async function turnOffForReport(
   reportId: string,
@@ -131,27 +133,6 @@ export async function turnOnForReport(reportId: string, staffId: string): Promis
       deleting: data.deleting === true,
     };
   return data.status === "not_found" ? { status: "not_found" } : { status: "no_endpoint" };
-}
-
-/**
- * Turns an endpoint off, or back on (which, while its account is suspended,
- * leaves it off for the suspension). `abuse` is a report's takedown, `staff`
- * one made on the endpoint's page (migration 00116); each turns on only its
- * own. Whether it changed. A live tunnel for it stays connected but relays
- * nothing: captures are refused before they are relayed.
- */
-export async function setEndpointTurnedOff(
-  endpointId: string,
-  off: boolean,
-  reason: "abuse" | "staff" = "abuse"
-): Promise<boolean> {
-  const { data, error } = await createAdminClient().rpc("ops_set_endpoint_disabled", {
-    p_endpoint_id: endpointId,
-    p_disabled: off,
-    p_reason: reason,
-  });
-  if (error) throw error;
-  return data === true;
 }
 
 /**
@@ -247,41 +228,37 @@ export async function failEndpointDelete(
 }
 
 /**
- * Deletes an endpoint and what it captured, as its owner's delete does.
- * Whether it was there. Throws `EndpointDeleteError` when it fails once the
- * endpoint is off.
+ * Deletes an open report's endpoint and what it captured, as its owner's
+ * delete does. Whether it was there. Throws `EndpointDeleteError` when it
+ * fails once the endpoint is off.
  */
 export async function deleteEndpointForAbuse(
   endpointId: string,
-  /** The open report it is for; staff acting from the operations center have none. */
-  reportId: string | null,
-  /**
-   * Whose takedown it is while the rows go, and so which path turns it back
-   * on if the delete fails: a report's, or staff's from the endpoint's page
-   * (also when staff keep evidence under a report of their own).
-   */
-  takedown: "abuse" | "staff" = reportId ? "abuse" : "staff"
+  reportId: string
 ): Promise<boolean> {
   // Off first, so nothing is captured or sent while the rows go, and only
   // one delete runs (a 409 before the report records anything).
-  const deletion = await beginEndpointDelete(endpointId, takedown);
+  const deletion = await beginEndpointDelete(endpointId, "abuse");
   // Then recorded on the open report, before any row goes, since a delete
   // cannot be undone. A refusal undoes the start, so the endpoint is not
   // left off without the report that would turn it back on.
-  if (reportId) {
-    try {
-      await actOnReport(reportId, "delete");
-    } catch (recordError) {
-      if (deletion) {
-        await failEndpointDelete(endpointId, deletion);
-        if (deletion.turnedOff) {
-          await setEndpointTurnedOff(endpointId, false, takedown).catch((error) =>
-            reportError("[abuse] an endpoint was left off after a refused delete", error)
-          );
-        }
+  try {
+    await actOnReport(reportId, "delete");
+  } catch (recordError) {
+    if (deletion) {
+      await failEndpointDelete(endpointId, deletion);
+      if (deletion.turnedOff) {
+        // Only a report's takedown ('abuse') is undone: staff's own is
+        // turned back on from the endpoint's page.
+        const { error } = await createAdminClient().rpc("ops_set_endpoint_disabled", {
+          p_endpoint_id: endpointId,
+          p_disabled: false,
+          p_reason: "abuse",
+        });
+        if (error) reportError("[abuse] an endpoint was left off after a refused delete", error);
       }
-      throw recordError;
     }
+    throw recordError;
   }
   if (!deletion) return false;
   const finished = await finishEndpointDelete(endpointId, deletion);
@@ -386,28 +363,27 @@ const REPORT_LIFT_REFUSED: Record<string, { message: string; status: number }> =
 };
 
 /**
- * Suspends an account or lifts its suspension. Refuses staff accounts and
- * an account already in that state. With a report, a suspension is made
- * with the report's record in one transaction, and a lift is logged in the
- * same transaction and refused, under the account's lock, while the account
- * is banned (so a ban made meanwhile stands) or when staff suspended it from
+ * Suspends a report's account or lifts its suspension. Refuses staff
+ * accounts and an account already in that state. A suspension is made with
+ * the report's record in one transaction, and a lift is logged in the same
+ * transaction and refused, under the account's lock, while the account is
+ * banned (so a ban made meanwhile stands) or when staff suspended it from
  * its page (a report lifts only what a report did).
  */
 export async function setAccountSuspended(
   userId: string,
   suspended: boolean,
   /** The open report it is for, the staff member acting and the facts they wrote. */
-  report?: { id: string; staffId: string; reason?: string }
+  report: { id: string; staffId: string; reason?: string }
 ): Promise<SuspensionResult> {
-  const admin = createAdminClient();
   let answer: ReportAnswer;
-  if (suspended && report) {
+  if (suspended) {
     answer = await actOnReport(report.id, "suspend", {
       staffId: report.staffId,
       reason: report.reason ?? "",
     });
-  } else if (!suspended && report) {
-    const { data, error } = await admin.rpc("ops_moderate_account", {
+  } else {
+    const { data, error } = await createAdminClient().rpc("ops_moderate_account", {
       p_user_id: userId,
       p_action: "lift",
       p_until: null,
@@ -426,13 +402,6 @@ export async function setAccountSuspended(
     }
     if (refused) throw new AbuseActionError(refused.message, refused.status);
     answer = data;
-  } else {
-    const { data, error } = await admin.rpc("ops_set_account_suspended", {
-      p_user_id: userId,
-      p_suspended: suspended,
-    });
-    if (error) throw error;
-    answer = data;
   }
   if (answer.status === "not_found") throw new AbuseActionError("That account is gone.", 404);
   if (answer.status === "staff")
@@ -445,11 +414,9 @@ export async function setAccountSuspended(
   if (answer.status === "unchanged") {
     if (warnings.length > 0) throw new AbuseActionError(warnings[0], 502);
     throw new AbuseActionError(
-      suspended
-        ? sync.state?.until
-          ? "The account is timed out already. Make the suspension last until lifted from the account's page (Change end)."
-          : "The account is suspended already."
-        : "The account is not suspended.",
+      sync.state?.until
+        ? "The account is timed out already. Make the suspension last until lifted from the account's page (Change end)."
+        : "The account is suspended already.",
       409
     );
   }

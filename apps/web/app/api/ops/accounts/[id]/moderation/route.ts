@@ -1,7 +1,8 @@
 import { AbuseActionError } from "@/lib/abuse/actions";
+import { utcMoment } from "@/lib/abuse/notices";
 import { auditUserAction, type AuditAction } from "@/lib/audit";
 import { reportError } from "@/lib/observability";
-import { isModerationCategory, reasonOf } from "@/lib/moderation/categories";
+import { isModerationCategory, REASON_NEEDED, reasonOf } from "@/lib/moderation/categories";
 import {
   accountModeration,
   moderateAccount,
@@ -9,7 +10,7 @@ import {
   type AccountAction,
 } from "@/lib/moderation/accounts";
 import { confirmsEmail, deleteAccountByStaff } from "@/lib/moderation/deletion";
-import { sendAccountDeleted, utcMoment } from "@/lib/moderation/notices";
+import { sendAccountDeleted } from "@/lib/moderation/notices";
 import { loggablePolarError } from "@/lib/polar";
 import { authenticateStaffRequest, opsJson } from "@/lib/staff";
 import { AccountDeletionBillingError } from "@/lib/supabase/account";
@@ -115,11 +116,7 @@ export async function POST(request: Request, { params }: Params) {
           { status: 400 }
         );
       const deletionReason = reasonOf(body.reason);
-      if (!deletionReason)
-        return opsJson(
-          { error: "Write the reason, 10 to 2,000 characters, in your own words." },
-          { status: 400 }
-        );
+      if (!deletionReason) return opsJson({ error: REASON_NEEDED }, { status: 400 });
       // Deleted only while the account still has the address confirmed, which
       // is the one told.
       const gone = await deleteAccountByStaff(id, body.confirmEmail as string);
@@ -173,11 +170,7 @@ export async function POST(request: Request, { params }: Params) {
       return opsJson({ error: "Unknown action." }, { status: 400 });
 
     const reason = reasonOf(body.reason);
-    if (!reason)
-      return opsJson(
-        { error: "Write the reason, 10 to 2,000 characters, in your own words." },
-        { status: 400 }
-      );
+    if (!reason) return opsJson({ error: REASON_NEEDED }, { status: 400 });
     const category = isModerationCategory(body.category) ? body.category : null;
     if (!category && action !== "lift")
       return opsJson({ error: "Pick what the account broke." }, { status: 400 });

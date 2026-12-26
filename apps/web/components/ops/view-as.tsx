@@ -24,7 +24,6 @@ interface Endpoint {
   id: string;
   slug: string;
   name: string | null;
-  site: string;
   requestCount: number;
 }
 
@@ -34,7 +33,6 @@ interface RequestRow {
   path: string;
   kind: "http" | "email";
   receivedAt: string;
-  size: number;
   email: { subject: string | null; from: string | null } | null;
 }
 

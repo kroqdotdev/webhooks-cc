@@ -11,7 +11,6 @@ function plan(key: PlanKey): TunnelPlan {
     label: key,
     limits: ENTITLEMENTS[key],
     notice: false,
-    teamId: null,
     teamIds: [],
     activeTeamIds: [],
   };

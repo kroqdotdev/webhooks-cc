@@ -292,7 +292,7 @@ export function requestClient(via: AuditRowForAnalytics["via"], userAgent: strin
   return client;
 }
 
-interface AuditRowForAnalytics {
+export interface AuditRowForAnalytics {
   actor_type: "user" | "polar" | "system" | "agent";
   actor_user_id: string | null;
   via: "session" | "api_key" | "agent_token" | null;

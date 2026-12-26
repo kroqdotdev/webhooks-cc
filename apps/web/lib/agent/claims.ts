@@ -628,6 +628,25 @@ export interface ConnectedAgent {
   lastUsedAt: number | null;
 }
 
+/** When each registration's tokens were last used (ISO), for those that were. */
+export async function lastUsedByRegistration(ids: string[]): Promise<Map<string, string>> {
+  const lastUsed = new Map<string, string>();
+  if (ids.length === 0) return lastUsed;
+  const { data, error } = await createAdminClient()
+    .from("api_keys")
+    .select("agent_registration_id, last_used_at")
+    .in("agent_registration_id", ids)
+    .not("last_used_at", "is", null);
+  if (error) throw error;
+  for (const token of data ?? []) {
+    const id = token.agent_registration_id!;
+    const at = token.last_used_at!;
+    const known = lastUsed.get(id);
+    if (!known || Date.parse(at) > Date.parse(known)) lastUsed.set(id, at);
+  }
+  return lastUsed;
+}
+
 export async function listConnectedAgents(userId: string): Promise<ConnectedAgent[]> {
   const admin = createAdminClient();
   const { data, error } = await admin
@@ -639,31 +658,17 @@ export async function listConnectedAgents(userId: string): Promise<ConnectedAgen
     .order("claimed_at", { ascending: false });
   if (error) throw error;
   const rows = data ?? [];
-  if (rows.length === 0) return [];
-
-  const { data: tokens, error: tokenError } = await admin
-    .from("api_keys")
-    .select("agent_registration_id, last_used_at")
-    .in(
-      "agent_registration_id",
-      rows.map((row) => row.id)
-    )
-    .not("last_used_at", "is", null);
-  if (tokenError) throw tokenError;
-  const lastUsed = new Map<string, number>();
-  for (const token of tokens ?? []) {
-    const at = Date.parse(token.last_used_at!);
-    const id = token.agent_registration_id!;
-    if (!lastUsed.has(id) || at > lastUsed.get(id)!) lastUsed.set(id, at);
-  }
-
-  return rows.map((row) => ({
-    id: row.id,
-    clientName: row.client_name,
-    kind: row.kind,
-    connectedAt: Date.parse(row.claimed_at!),
-    lastUsedAt: lastUsed.get(row.id) ?? null,
-  }));
+  const lastUsed = await lastUsedByRegistration(rows.map((row) => row.id));
+  return rows.map((row) => {
+    const at = lastUsed.get(row.id);
+    return {
+      id: row.id,
+      clientName: row.client_name,
+      kind: row.kind,
+      connectedAt: Date.parse(row.claimed_at!),
+      lastUsedAt: at ? Date.parse(at) : null,
+    };
+  });
 }
 
 /** Disconnects an agent: its tokens stop working at once. */

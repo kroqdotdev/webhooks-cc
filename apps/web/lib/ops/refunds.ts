@@ -1,12 +1,10 @@
-import type { SupabaseClient } from "@supabase/supabase-js";
 import { createAdminClient } from "@/lib/supabase/admin";
 
 /**
  * Refunds held for a person (polar_refunds, from the automatic refunds
  * work). With POLAR_AUTO_REFUNDS off every refund waits here; staff approve
  * one (the refund worker then refunds exactly the orders it prepared) or
- * dismiss it. A database without that table answers installed: false and
- * the page says so; nothing else depends on it.
+ * dismiss it.
  */
 
 export interface HeldRefund {
@@ -28,35 +26,6 @@ export interface HeldRefund {
   finishedAt: string | null;
 }
 
-interface RefundRow {
-  id: string;
-  status: string;
-  reason: string;
-  hold_reason: string | null;
-  planned_cents: number | null;
-  refunded_cents: number;
-  orders: unknown;
-  user_id: string | null;
-  team_id: string | null;
-  last_error: string | null;
-  created_at: string;
-  finished_at: string | null;
-}
-
-// The table is not in the generated types on every branch.
-function untyped(): SupabaseClient {
-  return createAdminClient() as unknown as SupabaseClient;
-}
-
-function missingTable(error: { code?: string; message?: string }): boolean {
-  return (
-    error.code === "42P01" ||
-    error.code === "PGRST205" ||
-    error.code === "PGRST202" ||
-    /polar_refunds/.test(error.message ?? "")
-  );
-}
-
 function orderList(value: unknown): HeldRefund["orders"] {
   if (!Array.isArray(value)) return [];
   return value.map((entry) => {
@@ -70,10 +39,9 @@ function orderList(value: unknown): HeldRefund["orders"] {
   });
 }
 
-export async function listRefunds(
-  view: "held" | "recent"
-): Promise<{ installed: boolean; refunds: HeldRefund[] }> {
-  let query = untyped()
+export async function listRefunds(view: "held" | "recent"): Promise<{ refunds: HeldRefund[] }> {
+  const admin = createAdminClient();
+  let query = admin
     .from("polar_refunds")
     .select(
       "id, status, reason, hold_reason, planned_cents, refunded_cents, orders, user_id, team_id, last_error, created_at, finished_at"
@@ -84,13 +52,9 @@ export async function listRefunds(
       ? query.in("status", ["held", "failed"]).order("created_at", { ascending: true })
       : query.not("status", "in", "(held,failed)").order("updated_at", { ascending: false });
   const { data, error } = await query;
-  if (error) {
-    if (missingTable(error)) return { installed: false, refunds: [] };
-    throw error;
-  }
-  const rows = (data ?? []) as RefundRow[];
+  if (error) throw error;
+  const rows = data ?? [];
 
-  const admin = createAdminClient();
   const userIds = [...new Set(rows.map((row) => row.user_id).filter((id): id is string => !!id))];
   const teamIds = [...new Set(rows.map((row) => row.team_id).filter((id): id is string => !!id))];
   const [users, teams] = await Promise.all([
@@ -101,7 +65,6 @@ export async function listRefunds(
   const teamLabel = new Map((teams.data ?? []).map((team) => [team.id, team.name]));
 
   return {
-    installed: true,
     refunds: rows.map((row) => ({
       id: row.id,
       status: row.status,
@@ -124,7 +87,7 @@ export async function listRefunds(
 
 /** Approves or dismisses a held refund. False when it was no longer waiting. */
 export async function decideRefund(id: string, decision: "approve" | "dismiss"): Promise<boolean> {
-  const { data, error } = await untyped().rpc(
+  const { data, error } = await createAdminClient().rpc(
     decision === "approve" ? "approve_polar_refund" : "dismiss_polar_refund",
     { p_id: id }
   );

@@ -221,16 +221,6 @@ export async function ticketRowByNumber(number: number): Promise<TicketRow | nul
   return data;
 }
 
-export async function ticketRowById(id: string): Promise<TicketRow | null> {
-  const { data, error } = await createAdminClient()
-    .from("support_tickets")
-    .select("*")
-    .eq("id", id)
-    .maybeSingle();
-  if (error) throw error;
-  return data;
-}
-
 export interface CleanImage {
   bytes: Buffer;
   type: ImageType;

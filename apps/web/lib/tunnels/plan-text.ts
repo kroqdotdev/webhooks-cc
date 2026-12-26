@@ -8,10 +8,6 @@ import { ENTITLEMENTS, type Entitlements } from "@/lib/entitlements";
 
 type SharePlan = "free" | "pro" | "business";
 
-function limits(plan: SharePlan): Readonly<Entitlements> {
-  return ENTITLEMENTS[plan];
-}
-
 /** "1 at a time", "3 at a time". */
 export function sharesAtOnceText(slots: number): string {
   return `${slots} at a time`;
@@ -49,9 +45,9 @@ export interface ShareRow {
 export function shareComparisonRows(): ShareRow[] {
   const row = (label: string, value: (e: Readonly<Entitlements>) => string): ShareRow => ({
     label,
-    free: value(limits("free")),
-    pro: value(limits("pro")),
-    business: value(limits("business")),
+    free: value(ENTITLEMENTS.free),
+    pro: value(ENTITLEMENTS.pro),
+    business: value(ENTITLEMENTS.business),
   });
   return [
     row("Shared previews at once", (e) => sharesAtOnceText(e.shareSlots)),
@@ -64,7 +60,7 @@ export function shareComparisonRows(): ShareRow[] {
 
 /** A pricing card's lines about sharing. */
 export function shareFeatureLines(plan: SharePlan): string[] {
-  const e = limits(plan);
+  const e = ENTITLEMENTS[plan];
   if (plan === "free") {
     return [
       `Share localhost: ${e.shareSlots} preview at a time, ${sessionText(e.shareSessionMinutes)} each`,

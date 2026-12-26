@@ -39,7 +39,7 @@ export async function takeOpsSnapshot(): Promise<void> {
   if (error) throw error;
 }
 
-/** Fills in the rollups: yesterday (with its snapshot), then gaps. */
+/** Fills in the rollups: gaps from the oldest day on, then yesterday (with its snapshot). */
 export async function runOpsRollups(now = new Date()): Promise<number> {
   const admin = createAdminClient();
   const yesterday = addDays(utcDay(now), -1);
@@ -392,21 +392,20 @@ export async function opsOverview(now = new Date()): Promise<OpsOverview> {
   const last24h = recent.error ? null : shapeLast24h(recent.data?.[0]);
 
   const site = (stats.data ?? {}) as Record<string, unknown>;
-  const num = (value: unknown) => (typeof value === "number" ? value : Number(value ?? 0) || 0);
   const todayRow = today.data?.[0];
 
   return {
     yesterday,
     last24h: last24h ? { since: last24h.since } : null,
     totals: {
-      accounts: num(site.total_users),
-      endpoints: num(site.total_endpoints),
-      webhooks: num(site.total_webhooks),
+      accounts: toCount(site.total_users),
+      endpoints: toCount(site.total_endpoints),
+      webhooks: toCount(site.total_webhooks),
     },
     today: {
-      signups: num(todayRow?.signups),
-      captured: num(todayRow?.captured),
-      activeAccounts: num(todayRow?.active_accounts),
+      signups: toCount(todayRow?.signups),
+      captured: toCount(todayRow?.captured),
+      activeAccounts: toCount(todayRow?.active_accounts),
       asOf: now.toISOString(),
     },
     lines: buildLines(rows.data ?? [], yesterday, last24h),
@@ -432,8 +431,7 @@ export async function opsOverview(now = new Date()): Promise<OpsOverview> {
 async function heldRefundsSafe() {
   const { listRefunds } = await import("./refunds");
   try {
-    const result = await listRefunds("held");
-    return result.installed ? result.refunds : [];
+    return (await listRefunds("held")).refunds;
   } catch (error) {
     reportError("[ops] reading held refunds failed", error);
     return null;

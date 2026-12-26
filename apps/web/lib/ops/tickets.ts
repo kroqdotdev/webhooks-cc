@@ -21,52 +21,34 @@ export interface QueueItem {
   id: string;
   number: number;
   subject: string;
-  category: string;
   categoryLabel: string;
-  status: "open" | "closed";
-  waitingOn: "support" | "user";
   waitingSince: string;
   blocking: boolean;
-  site: string;
-  snoozedUntil: string | null;
   lastMessageAt: string;
-  user: { id: string; email: string; name: string | null; plan: string };
+  user: { plan: string };
 }
 
-async function withUsers(rows: TicketRow[]): Promise<QueueItem[]> {
+async function withPlans(rows: TicketRow[]): Promise<QueueItem[]> {
   const ids = [...new Set(rows.map((row) => row.user_id))];
-  const users = new Map<string, { email: string; name: string | null; plan: string }>();
+  const plans = new Map<string, string>();
   if (ids.length > 0) {
     const { data, error } = await createAdminClient()
       .from("users")
-      .select("id, email, name, plan")
+      .select("id, plan")
       .in("id", ids);
     if (error) throw error;
-    for (const user of data ?? []) users.set(user.id, user);
+    for (const user of data ?? []) plans.set(user.id, user.plan);
   }
-  return rows.map((row) => {
-    const user = users.get(row.user_id);
-    return {
-      id: row.id,
-      number: row.number,
-      subject: row.subject,
-      category: row.category,
-      categoryLabel: categoryLabel(row.category),
-      status: row.status,
-      waitingOn: row.waiting_on,
-      waitingSince: row.waiting_since,
-      blocking: row.blocking,
-      site: row.site,
-      snoozedUntil: row.snoozed_until,
-      lastMessageAt: row.last_message_at,
-      user: {
-        id: row.user_id,
-        email: user?.email ?? "",
-        name: user?.name ?? null,
-        plan: user?.plan ?? "free",
-      },
-    };
-  });
+  return rows.map((row) => ({
+    id: row.id,
+    number: row.number,
+    subject: row.subject,
+    categoryLabel: categoryLabel(row.category),
+    waitingSince: row.waiting_since,
+    blocking: row.blocking,
+    lastMessageAt: row.last_message_at,
+    user: { plan: plans.get(row.user_id) ?? "free" },
+  }));
 }
 
 /** One view of the staff inbox, oldest wait first where waiting matters. */
@@ -109,7 +91,7 @@ export async function listQueue(view: QueueView): Promise<QueueItem[]> {
   }
   const { data, error } = await query;
   if (error) throw error;
-  return withUsers(data ?? []);
+  return withPlans(data ?? []);
 }
 
 /** Counts for the nav: tickets waiting on support (not snoozed or spam). */
@@ -133,9 +115,7 @@ export async function staffTicket(row: TicketRow) {
     ticketDetail(row, "staff"),
     admin
       .from("users")
-      .select(
-        "id, email, name, plan, billing_interval, created_at, request_limit, requests_used, home_site"
-      )
+      .select("id, email, name, plan, billing_interval, created_at, request_limit, requests_used")
       .eq("id", row.user_id)
       .maybeSingle(),
     admin
@@ -168,7 +148,6 @@ export async function staffTicket(row: TicketRow) {
           createdAt: user.data.created_at,
           requestLimit: user.data.request_limit,
           requestsUsed: user.data.requests_used,
-          homeSite: user.data.home_site,
           earlierTickets: earlier.count ?? 0,
         }
       : null,

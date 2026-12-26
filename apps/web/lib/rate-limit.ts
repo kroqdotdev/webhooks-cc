@@ -6,8 +6,9 @@
  * unavailable or unset (development mode).
  */
 
-import { isIPv4, isIPv6 } from "node:net";
+import { isIPv4 } from "node:net";
 import { getRedisClient, isRedisAvailable } from "./redis";
+import { formatAddress, parseAddress } from "@/lib/network-blocks/cidr";
 import { reportError } from "@/lib/observability";
 
 /** In-memory fallback: request times per bucket, with the window each bucket was checked with. */
@@ -64,31 +65,12 @@ export function getClientIp(request: Request): string {
  * IPv4-mapped IPv6 addresses count as their IPv4 address.
  */
 export function rateLimitIpBucket(ip: string): string {
-  const address = ip.split("%")[0].trim().toLowerCase();
-  if (isIPv4(address) || !isIPv6(address)) return address;
-  // The URL parser writes every IPv6 form (an IPv4 tail, uppercase, zero
-  // runs) in one canonical form of hex groups.
-  const canonical = new URL(`http://[${address}]`).hostname.slice(1, -1);
-  const [head, tail] = canonical.split("::");
-  const headGroups = head ? head.split(":") : [];
-  const tailGroups = tail ? tail.split(":") : [];
-  const groups =
-    tail === undefined
-      ? headGroups
-      : [
-          ...headGroups,
-          ...Array(8 - headGroups.length - tailGroups.length).fill("0"),
-          ...tailGroups,
-        ];
-  if (groups.slice(0, 5).every((group) => /^0+$/.test(group)) && groups[5] === "ffff") {
-    const high = parseInt(groups[6], 16);
-    const low = parseInt(groups[7], 16);
-    return [high >> 8, high & 255, low >> 8, low & 255].join(".");
-  }
-  return `${groups
-    .slice(0, 4)
-    .map((group) => group.padStart(4, "0"))
-    .join(":")}::/64`;
+  const text = ip.split("%")[0].trim().toLowerCase();
+  const address = parseAddress(text);
+  if (!address) return text;
+  if (address.family === 4) return formatAddress(address);
+  const hex = address.base.toString(16).padStart(32, "0");
+  return `${hex.slice(0, 16).match(/.{4}/g)!.join(":")}::/64`;
 }
 
 /**
@@ -259,24 +241,7 @@ async function tryRedisRateLimit(
     const reset = Math.ceil((earliest + windowMs) / 1000);
 
     if (count >= maxRequests) {
-      const remaining = 0;
-      const retryAfter = Math.max(1, reset - Math.floor(now / 1000));
-      return {
-        allowed: false,
-        response: new Response(JSON.stringify({ error: "Too many requests" }), {
-          status: 429,
-          headers: {
-            "Content-Type": "application/json",
-            "Retry-After": String(retryAfter),
-            "X-RateLimit-Limit": String(maxRequests),
-            "X-RateLimit-Remaining": String(remaining),
-            "X-RateLimit-Reset": String(reset),
-          },
-        }),
-        limit: maxRequests,
-        remaining,
-        reset,
-      };
+      return refused(maxRequests, reset, now);
     }
 
     return {
@@ -294,6 +259,26 @@ async function tryRedisRateLimit(
     }
     return null;
   }
+}
+
+/** The 429 of a limit that is used up; `now` is the clock reading the count used. */
+function refused(maxRequests: number, reset: number, now: number): RateLimitInfo {
+  return {
+    allowed: false,
+    response: new Response(JSON.stringify({ error: "Too many requests" }), {
+      status: 429,
+      headers: {
+        "Content-Type": "application/json",
+        "Retry-After": String(Math.max(1, reset - Math.floor(now / 1000))),
+        "X-RateLimit-Limit": String(maxRequests),
+        "X-RateLimit-Remaining": "0",
+        "X-RateLimit-Reset": String(reset),
+      },
+    }),
+    limit: maxRequests,
+    remaining: 0,
+    reset,
+  };
 }
 
 /**
@@ -328,24 +313,7 @@ function inMemoryRateLimit(
   const reset = Math.ceil((earliest + windowMs) / 1000);
 
   if (valid.length >= maxRequests) {
-    const remaining = 0;
-    const retryAfter = Math.max(1, reset - Math.floor(now / 1000));
-    return {
-      allowed: false,
-      response: new Response(JSON.stringify({ error: "Too many requests" }), {
-        status: 429,
-        headers: {
-          "Content-Type": "application/json",
-          "Retry-After": String(retryAfter),
-          "X-RateLimit-Limit": String(maxRequests),
-          "X-RateLimit-Remaining": String(remaining),
-          "X-RateLimit-Reset": String(reset),
-        },
-      }),
-      limit: maxRequests,
-      remaining,
-      reset,
-    };
+    return refused(maxRequests, reset, now);
   }
 
   if (peek) {
@@ -371,11 +339,7 @@ function inMemoryRateLimit(
 
 /**
  * Check if a request is rate-limited by its client IP, returning full metadata.
- * @param request - The incoming request (IP extracted from headers)
  * @param scope - Names the limit (usually the route), so each limit counts on its own
- * @param maxRequests - Max requests allowed in the window
- * @param windowMs - Window size in milliseconds
- * @returns RateLimitInfo with allowed status, response, and metadata
  */
 export async function checkRateLimitWithInfo(
   request: Request,
@@ -401,10 +365,6 @@ export async function checkWideRateLimitWithInfo(
 /**
  * Check if a key is rate-limited, returning full metadata.
  * Uses Redis when available, falls back to in-memory.
- * @param key - The rate limit key (e.g. IP address, user ID)
- * @param maxRequests - Max requests allowed in the window
- * @param windowMs - Window size in milliseconds
- * @returns RateLimitInfo with allowed status, response, and metadata
  */
 export async function checkRateLimitByKeyWithInfo(
   key: string,
@@ -449,10 +409,7 @@ async function limitByKey(
 
 /**
  * Check if a request is rate-limited by its client IP.
- * @param request - The incoming request
  * @param scope - Names the limit (usually the route), so each limit counts on its own
- * @param maxRequests - Max requests allowed in the window
- * @param windowMs - Window size in milliseconds
  * @returns Response if rate-limited, null if allowed
  */
 export async function checkRateLimit(

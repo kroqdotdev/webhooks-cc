@@ -1,7 +1,7 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { inChunks } from "@/lib/supabase/in-chunks";
 import { nameManageRefusal, NAME_NOT_FOUND, type NameRefusal } from "./names";
-import { hashPassword, newPasswordVersion, verifyPassword } from "./password-hash";
+import { hashPassword, newPasswordVersion } from "./password-hash";
 
 /*
  * Passwords on links (Pro and Business). A preview gets one from `whk share
@@ -119,10 +119,6 @@ export async function gateVersions(
       !!k && (k.user_id === s.user_id || (!!k.team_id && member.has(`${k.team_id}:${s.user_id}`)));
     return { shareId: s.id, gate: serves ? k!.password_version : null };
   });
-}
-
-export async function passwordMatches(gate: Gate, password: string): Promise<boolean> {
-  return verifyPassword(gate.hash, password);
 }
 
 /**

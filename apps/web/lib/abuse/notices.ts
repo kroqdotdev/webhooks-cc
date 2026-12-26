@@ -79,11 +79,8 @@ const DONE: Record<
   suspended: {
     subject: "We suspended your webhooks.cc account",
     what: (endpoint) =>
-      `Because of your endpoint ${endpoint}, we suspended your webhooks.cc account. You cannot ` +
-      `sign in, your API keys and agent connections are refused, all of your endpoints are ` +
-      `turned off, your shared previews are stopped and your share links show nothing. Your ` +
-      `subscription, if you have one, is ` +
-      `not changed by this; reply to this email about it.`,
+      `Because of your endpoint ${endpoint}, we suspended your webhooks.cc account. ` +
+      `${SUSPENDED_EFFECTS} ${SUBSCRIPTION_KEPT}`,
   },
   account_suspended: {
     subject: "We suspended your webhooks.cc account",
@@ -222,10 +219,6 @@ export async function sendStatement(input: {
 }
 
 /**
- * Sends the owner the statement for an action on a report and records on the
- * report that it went. Whether it went; never throws.
- */
-/**
  * Whether statements to the owner are held back because of child sexual
  * abuse (ops_child_abuse_hold(), migration 00116, says when): the person is
  * never told of that restriction or of what follows from it. Read again
@@ -256,6 +249,10 @@ export async function heldForChildAbuseAfter(
   }
 }
 
+/**
+ * Sends the owner the statement for an action on a report and records on the
+ * report that it went. Whether it went; never throws.
+ */
 export async function sendEndpointStatement(
   report: ReportRow,
   action: EndpointAction,

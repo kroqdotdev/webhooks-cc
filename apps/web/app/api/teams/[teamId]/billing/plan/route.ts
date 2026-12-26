@@ -11,8 +11,7 @@ import {
   TeamBillingError,
 } from "@/lib/supabase/team-billing";
 import { ERROR_STATUS, isInterval, isTeamPlan } from "../shared";
-import { parseJsonBodyWith } from "@/lib/request-validation";
-import { z } from "zod";
+import { readBodyFields } from "@/lib/request-validation";
 
 /**
  * Quotes a plan change for the confirmation dialog:
@@ -49,12 +48,6 @@ export async function GET(request: Request, { params }: { params: Promise<{ team
   }
 }
 
-const planBody = z.object({
-  plan: z.unknown().optional(),
-  interval: z.unknown().optional(),
-  action: z.unknown().optional(),
-});
-
 /**
  * POST /api/teams/{teamId}/billing/plan
  * { plan: "team" | "team_business", interval: "month" | "year" } changes the
@@ -69,8 +62,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ tea
 
   const { teamId } = await params;
   // A body that cannot be read counts as an empty one.
-  const parsed = await parseJsonBodyWith(request, planBody);
-  const body: z.infer<typeof planBody> = "data" in parsed ? parsed.data : {};
+  const body = await readBodyFields(request);
 
   const keep = body.action === "keep";
   const plan = body.plan;

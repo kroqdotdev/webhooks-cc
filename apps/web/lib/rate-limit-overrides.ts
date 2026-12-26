@@ -1,8 +1,9 @@
 import { checkRateLimitByKeyWithInfo, type RateLimitInfo } from "@/lib/rate-limit";
+import { createLiveList, READ_DEADLINE_MS } from "@/lib/live-list";
 import { reportError } from "@/lib/observability";
 import { countDaily } from "@/lib/analytics-counts";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { withDeadline, withSupabaseCallTimeout } from "@/lib/supabase/call-timeout";
+import { withSupabaseCallTimeout } from "@/lib/supabase/call-timeout";
 import type { RateLimitFamily } from "@/lib/supabase/database";
 
 /**
@@ -22,31 +23,12 @@ import type { RateLimitFamily } from "@/lib/supabase/database";
  * gets the plain limits until a read succeeds.
  */
 
-export { RATE_LIMIT_FAMILIES, isRateLimitFamily } from "@/lib/rate-limit-families";
-
 interface Override {
   multiplier: number;
   expiresAt: number | null;
 }
 
-const CACHE_MS = 30_000;
-const RETRY_MS = 5_000;
-/** How long after the last good read its overrides still apply while reads fail. */
-const STALE_MS = 120_000;
-/**
- * The most one whole read (every page) may take. A check with no usable
- * overrides (none read yet, or past STALE_MS) waits on the read, accounts
- * without an override too, so a stalled database must end it as a failure
- * soon.
- */
-const READ_DEADLINE_MS = 3_000;
-
 type ByUser = Map<string, Map<RateLimitFamily, Override>>;
-
-/** `loadedAt`: when the overrides were read; `until`: when to read again. */
-let cached: { byUser: ByUser; loadedAt: number; until: number } | null = null;
-let reading: Promise<Map<string, Map<RateLimitFamily, Override>>> | null = null;
-let generation = 0;
 
 type Row = {
   user_id: string;
@@ -101,35 +83,9 @@ async function readOverrideRows(): Promise<{ rows: Row[]; error: unknown }> {
   return { rows, error: null };
 }
 
-async function readOverrides(): Promise<Map<string, Map<RateLimitFamily, Override>>> {
-  const started = generation;
-  const { rows: data, error } = await withDeadline(
-    READ_DEADLINE_MS,
-    // A throw (no admin client) is a failed read too, with the same retry delay.
-    readOverrideRows().catch((thrown: unknown) => ({
-      rows: [],
-      error: thrown ?? new Error("read failed"),
-    })),
-    () => ({
-      rows: [],
-      error: new Error("reading the overrides timed out"),
-    })
-  );
-  if (error) {
-    reportError("[rate-limit] reading the overrides failed", error);
-    const now = Date.now();
-    const last =
-      cached && now - cached.loadedAt <= STALE_MS
-        ? cached
-        : { byUser: new Map() as ByUser, loadedAt: 0 };
-    const until = last.loadedAt
-      ? Math.min(now + RETRY_MS, last.loadedAt + STALE_MS)
-      : now + RETRY_MS;
-    if (generation === started) cached = { byUser: last.byUser, loadedAt: last.loadedAt, until };
-    return last.byUser;
-  }
-  const byUser = new Map<string, Map<RateLimitFamily, Override>>();
-  for (const row of data) {
+function byUserOf(rows: Row[]): ByUser {
+  const byUser: ByUser = new Map();
+  for (const row of rows) {
     const multiplier = Number(row.multiplier);
     if (!Number.isFinite(multiplier) || multiplier <= 0) continue;
     const families = byUser.get(row.user_id) ?? new Map<RateLimitFamily, Override>();
@@ -139,38 +95,19 @@ async function readOverrides(): Promise<Map<string, Map<RateLimitFamily, Overrid
     });
     byUser.set(row.user_id, families);
   }
-  const now = Date.now();
-  if (generation === started) cached = { byUser, loadedAt: now, until: now + CACHE_MS };
   return byUser;
 }
 
-async function overrides(): Promise<Map<string, Map<RateLimitFamily, Override>>> {
-  const now = Date.now();
-  if (cached && cached.until > now) return cached.byUser;
-  if (!reading) {
-    const read: Promise<Map<string, Map<RateLimitFamily, Override>>> = readOverrides().finally(
-      () => {
-        // A forget() meanwhile may have started a newer read: leave that one.
-        if (reading === read) reading = null;
-      }
-    );
-    // Callers below may not wait on it; a failure is theirs to see only when they do.
-    read.catch(() => {});
-    reading = read;
-  }
-  // While the list last read is still young enough to apply (STALE_MS), it
-  // answers at once and the read runs behind it, so no check waits on the
-  // database; only a check with nothing usable waits.
-  if (cached && cached.loadedAt > 0 && now - cached.loadedAt <= STALE_MS) return cached.byUser;
-  return reading;
-}
+const list = createLiveList({
+  cacheMs: 30_000,
+  readRows: readOverrideRows,
+  build: byUserOf,
+  timedOut: "reading the overrides timed out",
+  failed: "[rate-limit] reading the overrides failed",
+});
 
 /** After a staff change in this process: the next check reads the table again. */
-export function forgetRateLimitOverrides(): void {
-  generation += 1;
-  cached = null;
-  reading = null;
-}
+export const forgetRateLimitOverrides = list.forget;
 
 /** A limit scaled by a multiplier: rounded, and never below one request. */
 export function scaledLimit(max: number, multiplier: number): number {
@@ -179,14 +116,7 @@ export function scaledLimit(max: number, multiplier: number): number {
 
 /** The multiplier in force for an account's family now: 1 when none is. */
 export async function accountMultiplier(userId: string, family: RateLimitFamily): Promise<number> {
-  let byUser: Map<string, Map<RateLimitFamily, Override>>;
-  try {
-    byUser = await overrides();
-  } catch (error) {
-    reportError("[rate-limit] reading the overrides failed", error);
-    return 1;
-  }
-  const entry = byUser.get(userId)?.get(family);
+  const entry = (await list.get()).get(userId)?.get(family);
   if (!entry) return 1;
   if (entry.expiresAt !== null && entry.expiresAt <= Date.now()) return 1;
   return entry.multiplier;
@@ -221,9 +151,4 @@ export async function checkAccountRateLimitResponse(
   windowMs: number = 60_000
 ): Promise<Response | null> {
   return (await checkAccountRateLimit(family, userId, key, maxRequests, windowMs)).response;
-}
-
-/** For tests. */
-export function resetRateLimitOverrides(): void {
-  forgetRateLimitOverrides();
 }

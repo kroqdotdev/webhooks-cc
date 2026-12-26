@@ -1,6 +1,6 @@
 import { auditUserAction } from "@/lib/audit";
 import { reportError } from "@/lib/observability";
-import { reasonOf } from "@/lib/moderation/categories";
+import { REASON_NEEDED, reasonOf } from "@/lib/moderation/categories";
 import { findOrphanBans, moderationOverview } from "@/lib/moderation/overview";
 import { blockDomain, normalizeBlockedDomain, unblockDomain } from "@/lib/moderation/signup";
 import { authenticateStaffRequest, opsJson } from "@/lib/staff";
@@ -59,11 +59,7 @@ export async function POST(request: Request) {
       const banId = typeof body.banId === "string" && isUuid(body.banId) ? body.banId : null;
       if (!banId) return opsJson({ error: "Not found" }, { status: 404 });
       const reason = reasonOf(body.reason);
-      if (!reason)
-        return opsJson(
-          { error: "Write the reason, 10 to 2,000 characters, in your own words." },
-          { status: 400 }
-        );
+      if (!reason) return opsJson({ error: REASON_NEEDED }, { status: 400 });
       const { data: ban, error } = await createAdminClient()
         .from("banned_emails")
         .select("user_id")

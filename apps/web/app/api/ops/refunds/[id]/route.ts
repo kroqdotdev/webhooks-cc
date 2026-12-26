@@ -2,6 +2,7 @@ import { auditUserAction } from "@/lib/audit";
 import { reportError } from "@/lib/observability";
 import { decideRefund } from "@/lib/ops/refunds";
 import { authenticateStaffRequest, opsJson } from "@/lib/staff";
+import { opsBody } from "@/lib/tunnels/ops-request";
 import { isUuid } from "@/lib/uuid";
 
 /** Approve (the worker then refunds exactly the prepared orders) or dismiss. */
@@ -10,12 +11,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   if (!auth.success) return auth.response;
   const { id } = await params;
   if (!isUuid(id)) return opsJson({ error: "Not found" }, { status: 404 });
-  let decision: unknown;
-  try {
-    decision = ((await request.json()) as Record<string, unknown>).decision;
-  } catch {
-    return opsJson({ error: "Invalid JSON." }, { status: 400 });
-  }
+  const body = await opsBody(request);
+  if (body instanceof Response) return body;
+  const { decision } = body;
   if (decision !== "approve" && decision !== "dismiss") {
     return opsJson({ error: "Approve or dismiss." }, { status: 400 });
   }

@@ -1,8 +1,8 @@
 import { auditUserAction } from "@/lib/audit";
 import { reportError } from "@/lib/observability";
+import { accountExists } from "@/lib/ops/accounts";
 import { addNote, listNotes, noteBodyOf, notesAfterWrite, NOTE_MAX } from "@/lib/moderation/notes";
 import { authenticateStaffRequest, opsJson } from "@/lib/staff";
-import { createAdminClient } from "@/lib/supabase/admin";
 import { opsBody } from "@/lib/tunnels/ops-request";
 import { isUuid } from "@/lib/uuid";
 
@@ -37,13 +37,7 @@ export async function POST(request: Request, { params }: Params) {
       { status: 400 }
     );
   try {
-    const { data: user, error } = await createAdminClient()
-      .from("users")
-      .select("id")
-      .eq("id", id)
-      .maybeSingle();
-    if (error) throw error;
-    if (!user) return opsJson({ error: "Not found" }, { status: 404 });
+    if (!(await accountExists(id))) return opsJson({ error: "Not found" }, { status: 404 });
     const noteId = await addNote(id, auth.userId, text);
     await auditUserAction(request, auth.userId, {
       action: "ops.account_note_added",

@@ -16,8 +16,7 @@ import { tunnelPlanOf, type TunnelPlan } from "@/lib/tunnels/plan";
 import { hadRun, openShare, runName, someoneElseSharing, stoppedRun } from "@/lib/tunnels/shares";
 import { tellFor } from "@/lib/tunnels/stops";
 import { overMessage, usageOf } from "@/lib/tunnels/usage";
-import { parseJsonBodyWith } from "@/lib/request-validation";
-import { z } from "zod";
+import { readBodyFields } from "@/lib/request-validation";
 
 /**
  * The edge asks whether a CLI run may open: the key, the name it asked for,
@@ -42,25 +41,12 @@ function cliAgent(raw: unknown): string {
   return raw;
 }
 
-const openBody = z.object({
-  apiKey: z.unknown().optional(),
-  name: z.unknown().optional(),
-  client: z.unknown().optional(),
-  instance: z.unknown().optional(),
-  address: z.unknown().optional(),
-  password: z.unknown().optional(),
-  kind: z.unknown().optional(),
-  endpoint: z.unknown().optional(),
-  userAgent: z.unknown().optional(),
-});
-
 export async function POST(request: Request) {
   if (!fromEdge(request)) return notEdge();
   const config = tunnelConfig();
   if (!config) return notEdge();
   // A body that cannot be read counts as an empty one.
-  const parsed = await parseJsonBodyWith(request, openBody);
-  const body: z.infer<typeof openBody> = "data" in parsed ? parsed.data : {};
+  const body = await readBodyFields(request);
 
   const account = await accountForKey(body.apiKey);
   if ("error" in account)

@@ -2,6 +2,7 @@ import { forgetRateLimitOverrides } from "@/lib/rate-limit-overrides";
 import { MAX_MULTIPLIER, MIN_MULTIPLIER, isRateLimitFamily } from "@/lib/rate-limit-families";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { RateLimitFamily } from "@/lib/supabase/database";
+import { userEmails } from "@/lib/supabase/user-emails";
 import { parseEnd } from "@/lib/network-blocks/ops";
 
 /**
@@ -34,20 +35,14 @@ export async function listRateLimitOverrides(
   userId: string,
   now = Date.now()
 ): Promise<OpsRateLimitOverride[]> {
-  const admin = createAdminClient();
-  const { data, error } = await admin
+  const { data, error } = await createAdminClient()
     .from("rate_limit_overrides")
     .select("family, multiplier, reason, expires_at, set_by, set_at")
     .eq("user_id", userId);
   if (error) throw error;
   const rows = (data ?? []) as Row[];
-  const ids = [...new Set(rows.map((row) => row.set_by))];
-  const emails = new Map<string, string>();
-  await Promise.all(
-    ids.map(async (id) => {
-      const { data: found } = await admin.auth.admin.getUserById(id);
-      if (found.user?.email) emails.set(id, found.user.email);
-    })
+  const emails = await userEmails(rows.map((row) => row.set_by)).catch(
+    () => new Map<string, string>()
   );
   return rows.map((row) => ({
     family: row.family,

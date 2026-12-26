@@ -230,7 +230,7 @@ export async function endViewSession(staffId: string, sessionId: string): Promis
 export async function viewEndpoints(session: ViewSession) {
   const { data, error } = await createAdminClient()
     .from("endpoints")
-    .select("id, slug, name, site, created_at, request_count")
+    .select("id, slug, name, request_count")
     .eq("user_id", session.userId)
     .order("created_at", { ascending: false })
     .limit(200);
@@ -239,7 +239,6 @@ export async function viewEndpoints(session: ViewSession) {
     id: row.id,
     slug: row.slug,
     name: row.name,
-    site: row.site,
     requestCount: row.request_count,
   }));
 }
@@ -277,7 +276,7 @@ export async function viewRequests(staffId: string, session: ViewSession, endpoi
   const endpoint = await ownedEndpoint(session, endpointId);
   const { data, error } = await createAdminClient()
     .from("requests")
-    .select("id, method, path, kind, received_at, size, content_type, email")
+    .select("id, method, path, kind, received_at, email")
     .eq("endpoint_id", endpoint.id)
     .order("received_at", { ascending: false })
     .limit(50);
@@ -289,8 +288,6 @@ export async function viewRequests(staffId: string, session: ViewSession, endpoi
     path: row.path,
     kind: row.kind,
     receivedAt: row.received_at,
-    size: row.size,
-    contentType: row.content_type,
     email: row.kind === "email" ? emailSummary(row.email) : null,
   }));
 }
@@ -299,7 +296,7 @@ export async function viewRequest(staffId: string, session: ViewSession, request
   const { data: row, error } = await createAdminClient()
     .from("requests")
     .select(
-      "id, endpoint_id, method, path, kind, received_at, size, content_type, headers, body, query_raw, email, signature_verified, signature_error"
+      "id, endpoint_id, method, path, kind, received_at, headers, body, query_raw, email, signature_verified, signature_error"
     )
     .eq("id", requestId)
     .maybeSingle();
@@ -322,8 +319,6 @@ export async function viewRequest(staffId: string, session: ViewSession, request
     path: row.path,
     kind: row.kind,
     receivedAt: row.received_at,
-    size: row.size,
-    contentType: row.content_type,
     query: row.query_raw,
     headers: row.headers,
     // Emails show their parsed text, not the raw message.

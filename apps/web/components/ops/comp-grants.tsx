@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Radio, RadioGroup } from "@/components/ui/radio-group";
 import { Textarea } from "@/components/ui/textarea";
+import { BLOCK_PAGES, BLOCK_REQUESTS } from "@/lib/capacity";
 import type { CompGrant } from "@/lib/ops/comp-grants";
 import { apiFetch, shortDateTime } from "@/lib/support/client";
 import { cn } from "@/lib/utils";
@@ -26,9 +27,6 @@ import { useOps } from "./ops-shell";
  * give one-time request blocks, parsed-page credits or a complimentary plan
  * without Polar, and every grant with who gave it, why and how it ended.
  */
-
-const REQUEST_BLOCK = 25_000;
-const PAGE_BLOCK = 1_000;
 
 /** Grants end at the end of a UTC day, so their dates read in UTC everywhere. */
 export function longDay(iso: string): string {
@@ -288,7 +286,7 @@ function GrantForm({
   const reasonOk = reasonLength >= 3 && reasonLength <= 1000;
   const ready = reasonOk && (kind === "plan" ? !planBlocked && untilOk && seatsOk : unitsOk);
 
-  const amount = unitsOk ? unitCount * (kind === "pages" ? PAGE_BLOCK : REQUEST_BLOCK) : 0;
+  const amount = unitsOk ? unitCount * (kind === "pages" ? BLOCK_PAGES : BLOCK_REQUESTS) : 0;
   const fromFree = owner.kind === "account" ? owner.plan === "free" : owner.plan === "suspended";
 
   const ask = () => {
@@ -401,7 +399,7 @@ function GrantForm({
             />
             <p id="grant-units-help" className="text-muted-foreground">
               {unitsOk
-                ? `${count.format(amount)} ${kind === "pages" ? "parsed pages" : "requests"}, ${count.format(kind === "pages" ? PAGE_BLOCK : REQUEST_BLOCK)} a block`
+                ? `${count.format(amount)} ${kind === "pages" ? "parsed pages" : "requests"}, ${count.format(kind === "pages" ? BLOCK_PAGES : BLOCK_REQUESTS)} a block`
                 : "1 to 1,000 blocks"}
             </p>
           </div>

@@ -47,8 +47,8 @@ vi.mock("@/lib/supabase/admin", () => ({
 }));
 vi.mock("@/lib/observability", () => ({ reportError: vi.fn() }));
 
+import { STALE_MS } from "@/lib/live-list";
 import {
-  STALE_MS,
   countHit,
   flushHits,
   matchBlock,
