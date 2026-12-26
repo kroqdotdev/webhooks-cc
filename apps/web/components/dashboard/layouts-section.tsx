@@ -725,6 +725,7 @@ export function LayoutsSection({ endpoint }: { endpoint: DashboardEndpoint }) {
   const [open, setOpen] = useState<number | null>(null);
   const [triedSave, setTriedSave] = useState(false);
   const [preview, setPreview] = useState<LayoutsPreview | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
   // Which email the preview reads: the newest (empty) or one of the recent ones.
   const [sampleId, setSampleId] = useState("");
   const [samples, setSamples] = useState<{ id: string; subject: string; from: string | null }[]>(
@@ -825,8 +826,16 @@ export function LayoutsSection({ endpoint }: { endpoint: DashboardEndpoint }) {
     let cancelled = false;
     const timer = setTimeout(() => {
       previewLayouts(accessToken, endpoint.slug, layouts, sampleId || undefined)
-        .then((result) => !cancelled && setPreview(result))
-        .catch(() => !cancelled && setPreview(null));
+        .then((result) => {
+          if (cancelled) return;
+          setPreview(result);
+          setPreviewError(null);
+        })
+        .catch((error: Error & { status?: number }) => {
+          if (cancelled) return;
+          setPreview(null);
+          setPreviewError(error.status === 503 ? error.message : null);
+        });
     }, 400);
     return () => {
       cancelled = true;
@@ -1438,6 +1447,11 @@ export function LayoutsSection({ endpoint }: { endpoint: DashboardEndpoint }) {
           }}
           onClose={() => setAssist(null)}
         />
+      )}
+      {layouts.length > 0 && previewError && (
+        <p className="pt-4 border-t border-border/20 text-xs text-muted-foreground" role="status">
+          {previewError}
+        </p>
       )}
       {layouts.length > 0 && preview && (
         <div className="pt-4 border-t border-border/20 space-y-2" aria-live="polite">

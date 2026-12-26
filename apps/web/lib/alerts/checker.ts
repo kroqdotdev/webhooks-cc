@@ -8,6 +8,7 @@ import { emailFieldValues, storedEmailFields } from "@/lib/email-fields";
 import { storedLayouts } from "@/lib/parsing/stored";
 import type { ParsedEmail } from "@webhooks-cc/sdk/email";
 import { reportError } from "@/lib/observability";
+import { forAccount } from "@/lib/thread";
 import {
   fieldAlertDue,
   layoutMissing,
@@ -46,6 +47,7 @@ const EMAILS_PER_CHECK = 200;
 type EndpointRow = {
   id: string;
   slug: string;
+  user_id: string | null;
   email_fields: Json;
   last_email_at: string | null;
   layouts: Json;
@@ -212,8 +214,9 @@ async function checkFields(
   let lastMissingLayoutId: string | null = null;
   const counted = layouts.length > 0 ? rows.filter((row) => parseOf(row) !== "none") : rows;
   if (counted.length === 0) return;
-  const outcomes = counted.map((row) => {
-    const values = emailFieldValues(
+  const outcomes: boolean[] = [];
+  for (const row of counted) {
+    const values = await emailFieldValues(
       {
         id: row.id,
         kind: "email",
@@ -237,8 +240,8 @@ async function checkFields(
       lastMissingId = row.id;
       lastMissingLayoutId = typeof parse === "object" ? (parse.layout?.id ?? null) : null;
     }
-    return missing.length === 0;
-  });
+    outcomes.push(missing.length === 0);
+  }
   const state = nextFieldState(
     { streak: alert.failure_streak, recent: alert.recent_outcomes },
     outcomes
@@ -389,12 +392,12 @@ export async function checkEndpointAlerts(alert: AlertRow): Promise<void> {
   try {
     const { data: endpoint, error } = await admin
       .from("endpoints")
-      .select("id, slug, email_fields, last_email_at, layouts")
+      .select("id, slug, user_id, email_fields, last_email_at, layouts")
       .eq("id", alert.endpoint_id)
       .maybeSingle<EndpointRow>();
     if (error) throw error;
     if (!endpoint) return;
-    await checkFields(alert, endpoint, update);
+    await forAccount(endpoint.user_id, () => checkFields(alert, endpoint, update));
     await checkSilence(alert, endpoint);
     await checkDestinations(alert, endpoint, update);
     checked = true;

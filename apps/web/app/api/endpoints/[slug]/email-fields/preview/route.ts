@@ -5,6 +5,7 @@ import { applyRateLimitHeaders, checkRateLimitWithInfo } from "@/lib/rate-limit"
 import { getNewestRetainedRequestId, getRetainedRequestsByIds } from "@/lib/supabase/requests";
 import { reportError } from "@/lib/observability";
 import { isUuid } from "@/lib/uuid";
+import { forAccount } from "@/lib/thread";
 
 /**
  * A dry run of named email fields: what `emailFields` (the saved ones when
@@ -68,7 +69,11 @@ export async function POST(request: Request, { params }: { params: Promise<{ slu
       request: email
         ? { id: email.id, subject: email.email?.subject ?? null, receivedAt: email.receivedAt }
         : null,
-      values: email ? (emailFieldValues(email, fields, { cache: !draft }) ?? {}) : null,
+      values: email
+        ? ((await forAccount(auth.userId, () =>
+            emailFieldValues(email, fields, { cache: !draft })
+          )) ?? {})
+        : null,
     });
   } catch (error) {
     reportError("Failed to preview email fields", error);

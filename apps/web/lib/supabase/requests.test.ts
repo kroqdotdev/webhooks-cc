@@ -143,7 +143,7 @@ describe("withEmailExtracts", () => {
       http,
     ]);
     expect(from).toHaveBeenCalledWith("endpoints");
-    expect(select).toHaveBeenCalledWith("id, show_email_extracts, email_fields");
+    expect(select).toHaveBeenCalledWith("id, user_id, show_email_extracts, email_fields");
     expect(inFilter).toHaveBeenCalledWith("id", ["e1"]);
     expect(result[0].extracts).toEqual(FOUND);
     expect(result[1]).toBe(http);

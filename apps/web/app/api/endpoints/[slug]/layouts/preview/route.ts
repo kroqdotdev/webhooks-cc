@@ -8,6 +8,7 @@ import { getNewestRetainedRequestId, getRetainedRequestsByIds } from "@/lib/supa
 import type { Json } from "@/lib/supabase/database";
 import { reportError } from "@/lib/observability";
 import { isUuid } from "@/lib/uuid";
+import { forAccount, WaitedTooLongError } from "@/lib/thread";
 
 /**
  * A dry run of layouts: which one a captured email (`requestId`, or the
@@ -16,6 +17,8 @@ import { isUuid } from "@/lib/uuid";
  * pages are used: attachments show what an earlier parse stored, never a new
  * parse. Owner only, like the layouts themselves.
  */
+
+/** A preview gets a few seconds, and as many to wait for its turn on the thread; the worker gets more. */
 const PREVIEW_BUDGET_MS = 5_000;
 
 export async function POST(request: Request, { params }: { params: Promise<{ slug: string }> }) {
@@ -34,6 +37,20 @@ export async function POST(request: Request, { params }: { params: Promise<{ slu
   if (rateLimit.response) return rateLimit.response;
   const reply = (body: unknown, status = 200) =>
     applyRateLimitHeaders(Response.json(body, { status }), rateLimit);
+
+  // Never what was found so far: a field left out would read as one not found.
+  const tookTooLong = () => {
+    const response = reply(
+      {
+        error:
+          "The preview took too long, so no result is shown, which says nothing about whether the layout matches. Try again in a moment; arriving emails get more time.",
+        code: "preview_timeout",
+      },
+      503
+    );
+    response.headers.set("Retry-After", "5");
+    return response;
+  };
 
   const body = await jsonObject(request, 600 * 1024);
   if (body instanceof Response) return applyRateLimitHeaders(body, rateLimit);
@@ -68,27 +85,31 @@ export async function POST(request: Request, { params }: { params: Promise<{ slu
     }
     const parsed =
       email && problems.length === 0
-        ? (
-            await parseEmail(
-              email,
-              layouts,
-              endpoint.emailFields as unknown as Json,
-              await accountOf(email.id, auth.userId),
-              false,
-              // A preview gets a few seconds; the worker gets more.
-              Date.now() + PREVIEW_BUDGET_MS
-            )
-          ).result
+        ? await forAccount(
+            auth.userId,
+            async () =>
+              parseEmail(
+                email,
+                layouts,
+                endpoint.emailFields as unknown as Json,
+                await accountOf(email.id, auth.userId),
+                false,
+                PREVIEW_BUDGET_MS
+              ),
+            { mayWaitMs: PREVIEW_BUDGET_MS }
+          )
         : null;
+    if (parsed?.outOfTime) return tookTooLong();
     return reply({
       problems,
       layoutsCap: endpoint.layoutsCap,
       request: email
         ? { id: email.id, subject: email.email?.subject ?? null, receivedAt: email.receivedAt }
         : null,
-      parsed,
+      parsed: parsed?.result ?? null,
     });
   } catch (error) {
+    if (error instanceof WaitedTooLongError) return tookTooLong();
     reportError("Failed to preview layouts", error);
     return reply({ error: "Internal server error" }, 500);
   }

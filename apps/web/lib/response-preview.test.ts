@@ -27,7 +27,7 @@ const rule = (overrides: Partial<ResponseRule>): ResponseRule => ({
 });
 
 describe("previewResponse", () => {
-  it("fills in many headers from one limit and keeps their order", () => {
+  it("fills in many headers from one limit and keeps their order", async () => {
     const chain = " | lower | upper".repeat(8);
     const large = { ...request, body: "aB\u00e9 ".repeat(200_000) };
     const names = Array.from({ length: 500 }, (_, i) => `x-${(i * 7) % 500}`);
@@ -35,7 +35,7 @@ describe("previewResponse", () => {
       names.map((name) => [name, `{{ body${chain} | truncate: 2000 }}`])
     );
     const started = performance.now();
-    const preview = previewResponse(
+    const preview = await previewResponse(
       { mockResponse: { status: 200, body: "{{ method }}", headers }, responseRules: null },
       large,
       endpoint,
@@ -46,8 +46,8 @@ describe("previewResponse", () => {
     expect(Object.keys(preview.response!.headers)).toEqual(names);
   });
 
-  it("names the first rule that matches and fills in its response", () => {
-    const preview = previewResponse(
+  it("names the first rule that matches and fills in its response", async () => {
+    const preview = await previewResponse(
       {
         mockResponse: { status: 200, body: "default", headers: {} },
         responseRules: [
@@ -77,8 +77,8 @@ describe("previewResponse", () => {
     });
   });
 
-  it("fills in header values as ASCII, as the receiver does", () => {
-    const preview = previewResponse(
+  it("fills in header values as ASCII, as the receiver does", async () => {
+    const preview = await previewResponse(
       {
         mockResponse: {
           status: 200,
@@ -96,8 +96,8 @@ describe("previewResponse", () => {
     expect(preview.response?.headers).toEqual({ "x-type": "invoi...", "x-path": "/billing" });
   });
 
-  it("answers a plain 200 when a header's own text is not ASCII, as the receiver does", () => {
-    const preview = previewResponse(
+  it("answers a plain 200 when a header's own text is not ASCII, as the receiver does", async () => {
+    const preview = await previewResponse(
       {
         mockResponse: {
           status: 201,
@@ -114,8 +114,8 @@ describe("previewResponse", () => {
     expect(preview.response).toEqual({ status: 200, headers: {}, body: "OK", delay: 20 });
   });
 
-  it("drops a header over 8192 bytes, as the receiver does", () => {
-    const preview = previewResponse(
+  it("drops a header over 8192 bytes, as the receiver does", async () => {
+    const preview = await previewResponse(
       {
         mockResponse: {
           status: 200,
@@ -131,7 +131,7 @@ describe("previewResponse", () => {
     expect(Object.keys(preview.response?.headers ?? {})).toEqual(["x-fits"]);
   });
 
-  it("leaves out the headers the receiver never sends, whatever their value", () => {
+  it("leaves out the headers the receiver never sends, whatever their value", async () => {
     const headers = {
       "Set-Cookie": "a=\u00e9",
       "Strict-Transport-Security": "max-age=1",
@@ -141,7 +141,7 @@ describe("previewResponse", () => {
       "content-length": "9",
       "x-kept": "{{ method }}",
     };
-    const preview = previewResponse(
+    const preview = await previewResponse(
       { mockResponse: { status: 201, body: "made", headers }, responseRules: null },
       request,
       endpoint,
@@ -155,8 +155,8 @@ describe("previewResponse", () => {
     });
   });
 
-  it("skips rules that are off or have no conditions", () => {
-    const preview = previewResponse(
+  it("skips rules that are off or have no conditions", async () => {
+    const preview = await previewResponse(
       {
         mockResponse: null,
         responseRules: [rule({ enabled: false }), rule({ conditions: [] })],
@@ -169,8 +169,8 @@ describe("previewResponse", () => {
     expect(preview.response).toBeNull();
   });
 
-  it("falls back to the default response", () => {
-    const preview = previewResponse(
+  it("falls back to the default response", async () => {
+    const preview = await previewResponse(
       {
         mockResponse: { status: 418, body: "{{ method }} {{ nope }}", headers: {} },
         responseRules: null,
@@ -183,8 +183,8 @@ describe("previewResponse", () => {
     expect(preview.unknownPlaceholders).toEqual(["{{ nope }}"]);
   });
 
-  it("says emails get the mail-server reply", () => {
-    const preview = previewResponse(
+  it("says emails get the mail-server reply", async () => {
+    const preview = await previewResponse(
       { mockResponse: { status: 500, body: "", headers: {} }, responseRules: null },
       { ...request, kind: "email", email: null },
       endpoint,

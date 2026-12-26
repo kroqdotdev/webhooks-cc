@@ -180,7 +180,7 @@ describe("a form with a binary file, through the notify-proxy Worker", () => {
   ] as const)(
     "%s in %s mode reaches the destination as the same bytes",
     async (format, mode, owner) => {
-      const prepared = outgoingFor(
+      const prepared = await outgoingFor(
         emailWithFiles(),
         settings({ format, ownerHeaders: owner.map(([n, v]) => [n, v] as [string, string]) })
       );

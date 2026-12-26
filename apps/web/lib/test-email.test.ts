@@ -163,7 +163,7 @@ describe("buildTestEmail with a template", () => {
 
   it.each(LAYOUT_TEMPLATES.map((template) => [template.id, template] as const))(
     "%s: the layout reads its sample email as sent",
-    (_id, template) => {
+    async (_id, template) => {
       const read = readMessage(
         buildTestEmail({ to: "a@mailhooks.cc", appUrl: "https://webhooks.cc", now, template }).raw
       );
@@ -183,13 +183,15 @@ describe("buildTestEmail with a template", () => {
       } as unknown as RequestRecord;
       // Among all the templates' layouts, in their order, its own picks it.
       expect(
-        chooseLayout(
-          LAYOUT_TEMPLATES.map((t) => t.layout),
-          50,
-          request
+        (
+          await chooseLayout(
+            LAYOUT_TEMPLATES.map((t) => t.layout),
+            50,
+            request
+          )
         )?.id
       ).toBe(template.id);
-      expect(layoutFieldValues(request, template.layout)).toEqual(template.result.fields);
+      expect(await layoutFieldValues(request, template.layout)).toEqual(template.result.fields);
     }
   );
 });

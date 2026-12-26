@@ -149,11 +149,11 @@ function instructionFor(ask: AssistAsk, count: number): string {
 }
 
 /** The proposal's fields, each checked and run on every sample. */
-function check(
+async function check(
   proposal: Proposal,
   ask: AssistAsk,
   requests: RequestRecord[]
-): { passed: ProposedField[]; failures: string[] } {
+): Promise<{ passed: ProposedField[]; failures: string[] }> {
   const failures: string[] = [];
   const seen = new Set<string>();
   // A field asked for by name keeps that name, whatever the model called
@@ -201,7 +201,8 @@ function check(
     const values: string[] = [];
     let missed = 0;
     for (const [i, request] of requests.entries()) {
-      const value = emailFieldValues(request, [field], { cache: false })?.[field.name] ?? null;
+      const found = await emailFieldValues(request, [field], { cache: false });
+      const value = found?.[field.name] ?? null;
       if (value === null) {
         missed = i + 1;
         break;
@@ -220,7 +221,7 @@ function check(
   return { passed, failures };
 }
 
-function matchFor(proposal: Proposal, requests: RequestRecord[]): Condition | null {
+async function matchFor(proposal: Proposal, requests: RequestRecord[]): Promise<Condition | null> {
   const contains = proposal.match?.contains.trim();
   if (!proposal.match || !contains || contains.length < MIN_MATCH_CHARS || contains.length > 200) {
     return null;
@@ -231,10 +232,10 @@ function matchFor(proposal: Proposal, requests: RequestRecord[]): Condition | nu
     op: "contains",
     value: contains,
   };
-  const holds = requests.every((request) =>
-    conditionsHold({ conditions: [condition] }, ruleSubjectFor(request))
-  );
-  return holds ? condition : null;
+  for (const request of requests) {
+    if (!(await conditionsHold({ conditions: [condition] }, ruleSubjectFor(request)))) return null;
+  }
+  return condition;
 }
 
 export interface PreparedAssist {
@@ -273,7 +274,7 @@ export async function runAssist(
 
   // From here the model has answered: any failure keeps the assist.
   try {
-    let { passed, failures } = check(proposal, ask, requests);
+    let { passed, failures } = await check(proposal, ask, requests);
     const worthAgain =
       passed.length === 0 && failures.length > 0 && deadline - Date.now() >= RETRY_MIN_MS;
     if (worthAgain && !(await mayAskAgain())) {
@@ -295,13 +296,13 @@ export async function runAssist(
         },
         { signal, maxRetries: 0 }
       );
-      const retry = check(proposal, ask, requests);
+      const retry = await check(proposal, ask, requests);
       passed = retry.passed;
       failures = [...failures, ...retry.failures];
     }
     return {
       fields: passed,
-      match: ask.kind === "layout" ? matchFor(proposal, requests) : null,
+      match: ask.kind === "layout" ? await matchFor(proposal, requests) : null,
       layoutName:
         ask.kind === "layout" && proposal.layoutName
           ? proposal.layoutName.trim().slice(0, 60) || null

@@ -78,12 +78,12 @@ export interface PreparedDelivery {
   format: ForwardFormat;
   /** Whether the filter lets the request through (signature still pending counts as yes). */
   passes: boolean;
-  outgoing: ReturnType<typeof outgoingFor>;
+  outgoing: Awaited<ReturnType<typeof outgoingFor>>;
   facts: DeliveryFacts;
 }
 
 /** The outgoing request for one destination and one captured request. */
-export function prepareDelivery(
+export async function prepareDelivery(
   endpoint: Pick<
     EndpointRecord,
     "slug" | "name" | "showEmailExtracts" | "signingProvider" | "emailFields"
@@ -93,15 +93,15 @@ export function prepareDelivery(
   secret: string,
   ownerHeaders: [string, string][],
   mailgunSigningKey: string | null = null
-): PreparedDelivery {
-  const verdict = filterVerdict(
+): Promise<PreparedDelivery> {
+  const verdict = await filterVerdict(
     (destination.filter as never) ?? null,
     request,
     endpoint.signingProvider ?? null,
     Date.now(),
-    emailFieldValues(request, endpoint.emailFields ?? [])
+    await emailFieldValues(request, endpoint.emailFields ?? [])
   );
-  const outgoing = outgoingFor(request, {
+  const outgoing = await outgoingFor(request, {
     url: destination.url,
     format: destination.format === "auto" ? null : destination.format,
     appendPath: destination.appendPath,

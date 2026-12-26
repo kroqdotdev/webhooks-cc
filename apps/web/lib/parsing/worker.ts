@@ -11,6 +11,7 @@ import { serverEnv } from "@/lib/env";
 import { startHeartbeat } from "@/lib/status/heartbeat";
 import { attachmentKey } from "@/lib/storage/attachments";
 import { getObjectBytes, isObjectStorageConfigured, putObject } from "@/lib/storage/object-store";
+import { forAccount, timeWaited } from "@/lib/thread";
 import { clipText, fitParsed } from "./fit";
 import {
   attachmentMatcher,
@@ -42,13 +43,14 @@ import {
  * completes the job with its claim, which queues the deliveries.
  *
  * Every step is bounded: a job has a time budget across its files and its
- * layout work, the result kept inline is cut to about 1 MB (fit.ts), and a
- * job whose process keeps dying is given up by the claim after five tries.
+ * layout work and a limit on its waits for the thread (lib/thread.ts), the
+ * result kept inline is cut to about 1 MB (fit.ts), and a job whose process
+ * keeps dying is given up by the claim after five tries.
  */
 
 const POLL_MS = 1000;
 const CONCURRENCY = 3;
-/** Longer than the most a job can take (its budget plus a parse), so a lease never runs out mid-job. */
+/** Longer than the most a job can take (its budget and waits plus a parse), so a lease never runs out mid-job. */
 const LEASE_SECONDS = 600;
 /** After this many tries a job completes without a result, so its deliveries still go. */
 const MAX_ATTEMPTS = 5;
@@ -56,8 +58,13 @@ const MAX_ATTEMPTS = 5;
 const RETRY_BACKOFF_MS = 15_000;
 /** Attachments parsed per email at most. */
 const MAX_FILES = 20;
-/** One job's time across its files and layouts. */
+/** One job's time across its files and layouts, without what its searches wait for their turn on the thread. */
 const JOB_BUDGET_MS = 90_000;
+/**
+ * How long those may wait, all together. Past it the job is tried again later
+ * instead: parts left out because others kept the threads busy would be wrong.
+ */
+const JOB_WAIT_MS = 120_000;
 /** How far past the budget a stored parse may still be read back. */
 const STORED_READ_GRACE_MS = 60_000;
 /** Rows of each sheet kept in the result inline; the rest stay in the stored parse. */
@@ -325,7 +332,8 @@ async function parseAttachments(
 /**
  * The parsed email for a request and its endpoint's layouts. With
  * `mayCharge` it parses and charges pages; without (the preview) it only
- * reads parses stored earlier.
+ * reads parses stored earlier. Past `budgetMs` of its own time the rest is
+ * left out, and `outOfTime` says so.
  */
 export async function parseEmail(
   request: RequestRecord,
@@ -333,10 +341,16 @@ export async function parseEmail(
   emailFields: Json,
   account: Account,
   mayCharge = true,
-  deadline = Date.now() + JOB_BUDGET_MS
-): Promise<{ result: ParsedEmail; pages: number }> {
-  const fieldValues = emailFieldValues(request, storedEmailFields(emailFields), { cache: false });
-  const layout = chooseLayout(layouts, account.layoutsCap, request, fieldValues, deadline);
+  budgetMs = JOB_BUDGET_MS
+): Promise<{ result: ParsedEmail; pages: number; outOfTime: boolean }> {
+  const started = Date.now() - timeWaited();
+  // Later by every wait for the thread: that is others' time, not this email's.
+  const deadlineNow = () => started + timeWaited() + budgetMs;
+  const outOfTime = () => Date.now() > deadlineNow();
+  const fieldValues = await emailFieldValues(request, storedEmailFields(emailFields), {
+    cache: false,
+  });
+  const layout = await chooseLayout(layouts, account.layoutsCap, request, fieldValues, outOfTime);
   if (!layout) {
     return {
       result: {
@@ -349,9 +363,11 @@ export async function parseEmail(
         pages: 0,
       },
       pages: 0,
+      outOfTime: outOfTime(),
     };
   }
   const spec = layout.lineItems ?? null;
+  const deadline = deadlineNow();
   const files =
     layout.parseAttachments === true
       ? await parseAttachments(request, account, { mayCharge, deadline })
@@ -366,17 +382,22 @@ export async function parseEmail(
           })
         : { results: [], pages: 0 };
   let lineItems: LineItems = { rows: [], columns: [] };
-  if (spec && Date.now() <= deadline) {
+  if (spec && !outOfTime()) {
     lineItems =
       spec.from === "attachment"
         ? lineItemsFromSheets(
             spec,
             files.results.map((item) => ({ parsed: item.parsed, sheets: item.sheets }))
           )
-        : // A short budget of its own: the regex runs on the main thread.
-          lineItemsFromText(request, spec, Math.min(deadline, Date.now() + LINE_ITEMS_BUDGET_MS));
+        : // A short budget of its own: nothing else runs on the thread meanwhile.
+          await lineItemsFromText(
+            request,
+            spec,
+            Math.min(deadline - Date.now(), LINE_ITEMS_BUDGET_MS)
+          );
   }
-  const fields = Date.now() <= deadline ? layoutFieldValues(request, layout) : {};
+  const fields = outOfTime() ? {} : await layoutFieldValues(request, layout);
+  const late = outOfTime();
   return {
     result: fitParsed({
       status: "matched",
@@ -386,9 +407,10 @@ export async function parseEmail(
       lineItemColumns: lineItems.columns,
       attachments: files.results.map((item) => item.parsed),
       pages: files.pages,
-      ...(Date.now() > deadline || lineItems.truncated ? { truncated: true } : {}),
+      ...(late || lineItems.truncated ? { truncated: true } : {}),
     }),
     pages: files.pages,
+    outOfTime: late,
   };
 }
 
@@ -428,11 +450,10 @@ export async function parseJob(job: Job): Promise<void> {
       return;
     }
     const account = await accountOf(request.id, endpoint.user_id);
-    const { result, pages } = await parseEmail(
-      request,
-      storedLayouts(endpoint.layouts),
-      endpoint.email_fields,
-      account
+    const { result, pages } = await forAccount(
+      endpoint.user_id,
+      () => parseEmail(request, storedLayouts(endpoint.layouts), endpoint.email_fields, account),
+      { mayWaitMs: JOB_WAIT_MS }
     );
     await complete(job, "done", result, pages);
   } catch (error) {
@@ -517,11 +538,11 @@ export function startParseWorker(): void {
     alive: () => {
       const now = Date.now();
       if (busy >= CONCURRENCY) {
-        // A job's worst case: its budget, the stored-read grace, and a few
-        // slow storage and database calls past them.
+        // A job's worst case: its budget, its waits, the stored-read grace,
+        // and a few slow storage and database calls past them.
         return (
           now - Math.max(lastJobDoneAt, lastClaimDoneAt) <
-          JOB_BUDGET_MS + STORED_READ_GRACE_MS + 3 * 30_000
+          JOB_BUDGET_MS + JOB_WAIT_MS + STORED_READ_GRACE_MS + 3 * 30_000
         );
       }
       return now - lastClaimDoneAt < 2 * 60_000;
