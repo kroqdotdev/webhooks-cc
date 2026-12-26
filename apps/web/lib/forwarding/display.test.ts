@@ -92,11 +92,13 @@ describe("sender lag", () => {
   });
 
   it("rebuilds a SenderTime from the stored columns", () => {
-    expect(senderTimeFromRecord(NOON, "publishedAt")).toEqual({
-      at: NOON,
+    expect(senderTimeFromRecord(NOON + 115, "publishedAt")).toEqual({
+      at: NOON + 115,
       source: "publishedAt",
       wholeSeconds: false,
     });
+    expect(senderTimeFromRecord(NOON + 115, "date")?.wholeSeconds).toBe(false);
+    expect(senderTimeFromRecord(NOON, "created")?.wholeSeconds).toBe(true);
     expect(senderTimeFromRecord(NOON, "Stripe-Signature")?.wholeSeconds).toBe(true);
     expect(senderTimeFromRecord(NOON, "Date")?.wholeSeconds).toBe(true);
     expect(senderTimeFromRecord(null, "Date")).toBeNull();
@@ -106,6 +108,7 @@ describe("sender lag", () => {
     expect(describeSenderSource("publishedAt")).toBe("from publishedAt");
     expect(describeSenderSource("Stripe-Signature")).toBe("sender's clock, from Stripe-Signature");
     expect(describeSenderSource("Date")).toBe("from the Date header");
+    expect(describeSenderSource("date")).toBe("from date");
   });
 });
 

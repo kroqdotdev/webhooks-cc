@@ -252,6 +252,33 @@ describe("the webhook sender's whole answer, through the notify-proxy Worker", (
     expect(result.answer).toMatchObject({ body: '{"ok":true}', truncated: false });
   });
 
+  it("hands back what arrived when the answer breaks off, and still fails a delivery that does", async () => {
+    workerReply = () => {
+      const chunks = ["partial"];
+      return new Response(
+        new ReadableStream({
+          pull(controller) {
+            const chunk = chunks.pop();
+            if (chunk) controller.enqueue(new TextEncoder().encode(chunk));
+            else controller.error(new Error("The connection dropped"));
+          },
+        }),
+        { status: 200 }
+      );
+    };
+    const options = { ...viaProxy, proxy: { url: proxyUrl, secret: PROXY_SECRET } };
+    const [asked, delivery] = await Promise.all([
+      sendForward(outgoing, { ...options, answer: { maxBytes: 64 * 1024 } }),
+      sendForward(outgoing, options),
+    ]);
+    expect(asked).toMatchObject({
+      status: 200,
+      error: null,
+      answer: { body: "partial", truncated: true },
+    });
+    expect(delivery).toMatchObject({ status: null, error: "The connection failed." });
+  });
+
   it("gives up at the shorter timeout the envelope names", async () => {
     // A destination that never answers: it only learns when the Worker gives up.
     let abortedAfter: number | null = null;

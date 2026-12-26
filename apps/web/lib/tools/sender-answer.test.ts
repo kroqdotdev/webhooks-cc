@@ -28,6 +28,12 @@ describe("explainSenderAnswer", () => {
     }
   });
 
+  it("does not call an answer that broke off delivered, or silent", () => {
+    const broken = { ...answer(200), truncated: true };
+    expect(explainSenderAnswer(broken).detail).toMatch(/^Only the first part/);
+    expect(explainZapierAnswer(broken).title).toBe("200: Zapier accepted the request");
+  });
+
   it("names a redirect's target and a 429's wait", () => {
     expect(explainSenderAnswer(answer(308)).detail).toContain("https://example.com/new");
     expect(explainSenderAnswer(answer(429, "", [["retry-after", "30"]])).detail).toContain(

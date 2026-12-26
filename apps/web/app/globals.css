@@ -258,6 +258,11 @@ body {
   h3 {
     letter-spacing: -0.01em;
   }
+  /* Holds the table's sr-only (absolute) headers and caption: in a table that
+     scrolls sideways they would otherwise widen the whole page. */
+  table {
+    position: relative;
+  }
 }
 
 @layer components {

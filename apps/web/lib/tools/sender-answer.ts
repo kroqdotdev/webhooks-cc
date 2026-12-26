@@ -24,8 +24,10 @@ export function explainSenderAnswer(answer: SenderAnswer): AnswerExplanation {
     return {
       outcome: "ok",
       title: `${status}: the URL accepted the request`,
-      detail:
-        "A webhook provider would count this as delivered. What the handler did with it is in the body below, if it said.",
+      // Cut short by its size, or because it broke off or never ended.
+      detail: answer.truncated
+        ? "Only the first part of the answer was read: it was too long, broke off or did not end. A webhook provider counts the request as delivered only if the whole answer arrives in time."
+        : "A webhook provider would count this as delivered. What the handler did with it is in the body below, if it said.",
     };
   }
   if (status >= 300 && status < 400) {
@@ -165,7 +167,7 @@ export function explainZapierAnswer(answer: SenderAnswer): AnswerExplanation {
         warning: ZAPIER_200_CAVEAT,
       };
     }
-    if (answer.body.trim() === "") {
+    if (answer.body.trim() === "" && !answer.truncated) {
       return {
         outcome: "ok",
         title: `${status}: Zapier accepted the request, silently`,

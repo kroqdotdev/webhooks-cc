@@ -45,6 +45,8 @@ const queue = {
   mostSending: 0,
   /** Outcomes that fail to be recorded before one is. */
   failRecords: 0,
+  /** A delivery whose outcome cannot be recorded. */
+  refuseRecordOf: "",
   /** Outcomes that are recorded, but whose answer is lost. */
   loseRecordAnswers: 0,
   records: 0,
@@ -175,6 +177,9 @@ vi.mock("@/lib/supabase/admin", () => ({
         return { data: null, error: null };
       }
       if (name === "record_email_delivery_attempt") {
+        if (args.p_delivery_id === queue.refuseRecordOf) {
+          return { data: null, error: { message: "value out of range" }, status: 400 };
+        }
         if (queue.failRecords > 0) {
           queue.failRecords--;
           return { data: null, error: { message: "upstream connect error" }, status: 503 };
@@ -506,6 +511,7 @@ describe("the forwarding loop", () => {
       sending: 0,
       mostSending: 0,
       failRecords: 0,
+      refuseRecordOf: "",
       loseRecordAnswers: 0,
       records: 0,
       slotsTaken: new Set(),
@@ -1039,6 +1045,20 @@ describe("the forwarding loop", () => {
       expect(queue.appended).toEqual([]);
       expect(queue.slotsTaken).toEqual(new Set());
     });
+  });
+
+  it("adds a batch's rows once when the outcome of one of them cannot be recorded", async () => {
+    queue.batchesEnd = true;
+    queue.refuseRecordOf = "sheet-1-1";
+    enqueue("sheet", 3, { claim: sheets });
+    const ids = queue.rows.map((row) => row.id);
+    await start();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(queue.appended).toEqual(ids.map((id) => [id]));
+    expect(queue.recorded.map((outcome) => [outcome.p_delivery_id, outcome.p_succeeded])).toEqual([
+      [ids[0], true],
+      [ids[2], true],
+    ]);
   });
 
   it("puts a Sheets batch back when the process stops before its append", async () => {

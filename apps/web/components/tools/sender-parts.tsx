@@ -4,8 +4,6 @@ import { useEffect, useState, type ReactNode } from "react";
 import { CirclePause, TriangleAlert } from "lucide-react";
 import { formatAnswerBody, type AnswerExplanation } from "@/lib/tools/answer";
 import {
-  SENDER_ANSWER_BYTES,
-  formatBytes,
   type SenderAnswer,
   type SenderNoAnswer,
   type SenderRefusal,
@@ -205,7 +203,7 @@ export function SenderResult({ answer, explanation, curl, next, bodyLabel }: Sen
       <DroppedNote dropped={answer.dropped} />
       <CodeSample
         label={bodyLabel}
-        aside={answer.truncated ? `first ${formatBytes(SENDER_ANSWER_BYTES)}` : undefined}
+        aside={answer.truncated ? "only the first part" : undefined}
         code={answer.body ? formatAnswerBody(answer.body) : "(no content)"}
         testId="tool-answer"
       />

@@ -148,33 +148,30 @@ export function formatSenderLag(sent: SenderTime, receivedAt: number): string {
   return lag >= 0 ? formatDuration(lag) : `-${formatDuration(lag)}`;
 }
 
-/** Sources that are headers with whole seconds, or an email's Date header. */
+/** The headers senderTimestamp() reads, spelled as it records them: "date" is a body field. */
 const HEADER_SOURCES = new Set([
   "webhook-timestamp",
   "svix-timestamp",
-  "x-slack-request-timestamp",
-  "stripe-signature",
-  "date",
+  "X-Slack-Request-Timestamp",
+  "Stripe-Signature",
 ]);
 
-/** Whether a recorded sender source is a header (whole seconds) rather than a body field. */
-export function isHeaderSource(source: string): boolean {
-  return HEADER_SOURCES.has(source.toLowerCase());
-}
-
-/** A SenderTime from the columns the API stores for a delivery. */
+/**
+ * A SenderTime from the columns the API stores for a delivery. They do not say
+ * whether the timestamp had a fraction, so one on a whole second counts as without.
+ */
 export function senderTimeFromRecord(
   senderAt: number | null,
   senderSource: string | null
 ): SenderTime | null {
   if (senderAt === null || !senderSource) return null;
-  return { at: senderAt, source: senderSource, wholeSeconds: isHeaderSource(senderSource) };
+  return { at: senderAt, source: senderSource, wholeSeconds: senderAt % 1000 === 0 };
 }
 
 /** The small line under the Sent stop: where the time was read from. */
 export function describeSenderSource(source: string): string {
-  if (source.toLowerCase() === "date") return "from the Date header";
-  if (isHeaderSource(source)) return `sender's clock, from ${source}`;
+  if (source === "Date") return "from the Date header";
+  if (HEADER_SOURCES.has(source)) return `sender's clock, from ${source}`;
   return `from ${source}`;
 }
 

@@ -1,0 +1,9 @@
+{
+  "title": "Google Sheets rows added once, and tables that fit a phone",
+  "items": [
+    "A Google Sheets destination no longer adds the same rows again when the result of one delivery in a batch could not be saved: only that delivery is tried again",
+    "A table that scrolls sideways no longer makes the whole page scroll on a phone",
+    "Request details no longer take a body field named `date` for the email's Date header, and show the milliseconds of a sender's time when it has them",
+    "The free webhook sender and the Zapier tester show the part of an answer that arrived before it broke off, marked as only the first part, and no longer call such an answer delivered or empty"
+  ]
+}
