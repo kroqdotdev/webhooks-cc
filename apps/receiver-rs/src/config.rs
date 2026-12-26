@@ -1,5 +1,6 @@
 use std::env;
 
+/// No `Debug`, which would print its secrets.
 #[derive(Clone)]
 pub struct Config {
     pub database_url: String,
@@ -49,41 +50,11 @@ pub struct Config {
     pub own_worker_zones: Vec<String>,
 }
 
-impl std::fmt::Debug for Config {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Config")
-            .field("database_url", &"[REDACTED]")
-            .field("capture_shared_secret", &"[REDACTED]")
-            .field("port", &self.port)
-            .field("pool_min", &self.pool_min)
-            .field("pool_max", &self.pool_max)
-            .field("pg_acquire_timeout_secs", &self.pg_acquire_timeout_secs)
-            .field(
-                "capture_max_inflight_per_account",
-                &self.capture_max_inflight_per_account,
-            )
-            .field("max_body_size", &self.max_body_size)
-            .field(
-                "signing_secret_key",
-                &self.signing_secret_key.as_ref().map(|_| "[REDACTED]"),
-            )
-            .field("webhook_base_url", &self.webhook_base_url)
-            .field("mail_ingest_addr", &self.mail_ingest_addr)
-            .field("mail_ingest_paused", &self.mail_ingest_paused)
-            .field("mail_domains", &self.mail_domains)
-            .field(
-                "inbound_domains_refresh_secs",
-                &self.inbound_domains_refresh_secs,
-            )
-            .field(
-                "network_blocks_refresh_secs",
-                &self.network_blocks_refresh_secs,
-            )
-            .field("object_store", &self.object_store)
-            .field("live", &self.live)
-            .field("own_worker_zones", &self.own_worker_zones)
-            .finish()
-    }
+/// The variable's value, trimmed, unless it is empty.
+fn env_text(name: &str) -> Option<String> {
+    let value = env::var(name).ok()?;
+    let value = value.trim();
+    (!value.is_empty()).then(|| value.to_string())
 }
 
 fn parse_env_or<T: std::str::FromStr>(name: &str, default: T) -> T {
@@ -138,10 +109,7 @@ impl Config {
                 }
             });
 
-        let mail_ingest_addr = env::var("MAIL_INGEST_ADDR")
-            .ok()
-            .map(|v| v.trim().to_string())
-            .filter(|v| !v.is_empty());
+        let mail_ingest_addr = env_text("MAIL_INGEST_ADDR");
         let mail_ingest_paused = env::var("MAIL_INGEST_PAUSED")
             .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"));
         let mail_domains =
@@ -192,17 +160,11 @@ impl Config {
 /// for the rest of the config) gives the host and scheme the app is told
 /// the sender used.
 fn live_from_env(webhook_base_url: Option<&str>) -> Option<crate::handlers::live::LiveConfig> {
-    let get = |name: &str| {
-        env::var(name)
-            .ok()
-            .map(|v| v.trim().to_string())
-            .filter(|v| !v.is_empty())
-    };
-    let relay_url = get("EDGE_RELAY_URL")?;
+    let relay_url = env_text("EDGE_RELAY_URL")?;
     if !(relay_url.starts_with("http://") || relay_url.starts_with("https://")) {
         panic!("EDGE_RELAY_URL must start with http:// or https://");
     }
-    let secret = get("EDGE_SECRET")
+    let secret = env_text("EDGE_SECRET")
         .unwrap_or_else(|| panic!("EDGE_RELAY_URL is set but EDGE_SECRET is not"));
     let public_url = webhook_base_url.and_then(|u| url::Url::parse(u).ok());
     Some(crate::handlers::live::LiveConfig {
@@ -246,16 +208,10 @@ fn check_object_storage_endpoint(endpoint: &str) -> Result<(), &'static str> {
 /// S3-compatible services accept). Setting some but not all is a mistake
 /// worth stopping for.
 fn object_store_from_env() -> Option<crate::object_store::ObjectStoreConfig> {
-    let get = |name: &str| {
-        env::var(name)
-            .ok()
-            .map(|v| v.trim().to_string())
-            .filter(|v| !v.is_empty())
-    };
-    let endpoint = get("OBJECT_STORAGE_ENDPOINT");
-    let bucket = get("OBJECT_STORAGE_BUCKET");
-    let access_key_id = get("OBJECT_STORAGE_ACCESS_KEY_ID");
-    let secret_access_key = get("OBJECT_STORAGE_SECRET_ACCESS_KEY");
+    let endpoint = env_text("OBJECT_STORAGE_ENDPOINT");
+    let bucket = env_text("OBJECT_STORAGE_BUCKET");
+    let access_key_id = env_text("OBJECT_STORAGE_ACCESS_KEY_ID");
+    let secret_access_key = env_text("OBJECT_STORAGE_SECRET_ACCESS_KEY");
     match (endpoint, bucket, access_key_id, secret_access_key) {
         (None, None, None, None) => None,
         (Some(endpoint), Some(bucket), Some(access_key_id), Some(secret_access_key)) => {
@@ -264,7 +220,7 @@ fn object_store_from_env() -> Option<crate::object_store::ObjectStoreConfig> {
             }
             Some(crate::object_store::ObjectStoreConfig {
                 endpoint: endpoint.trim_end_matches('/').to_string(),
-                region: get("OBJECT_STORAGE_REGION").unwrap_or_else(|| "us-east-1".into()),
+                region: env_text("OBJECT_STORAGE_REGION").unwrap_or_else(|| "us-east-1".into()),
                 bucket,
                 access_key_id,
                 secret_access_key,

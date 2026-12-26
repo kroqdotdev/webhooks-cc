@@ -49,13 +49,15 @@ use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use base64::Engine;
 use bytes::BytesMut;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 
 use super::capture_limiter::{CaptureLimiter, CapturePermit};
 use super::held_answers::head_bytes;
+use super::log_throttle::LogThrottle;
 use super::room::{Place, Room};
+use super::webhook::BLOCKED_HEADERS;
 use crate::metrics;
 
 /// Request header carrying the shared secret to the edge's relay port.
@@ -65,36 +67,22 @@ pub const RELAY_AUTH_HEADER: &str = "x-whk-relay-auth";
 /// off before the app sees the request. A sender's own copy is dropped.
 pub const REQUEST_ID_HEADER: &str = "x-whk-request-id";
 
-/// When the last "live but not configured" warning went out (seconds since
-/// the epoch), to warn at most once a minute.
-static NOT_CONFIGURED_WARNED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
 /// A capture the database calls live while this receiver has no relay
 /// (`EDGE_RELAY_URL` unset): it is answered like any capture, counted as
 /// `live.not_configured`, and warned about at most once a minute, since the
 /// CLI shows "live" while senders get the mock.
 pub fn not_configured() {
-    crate::metrics::live("not_configured");
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    let last = NOT_CONFIGURED_WARNED.load(std::sync::atomic::Ordering::Relaxed);
-    if now.saturating_sub(last) >= 60
-        && NOT_CONFIGURED_WARNED
-            .compare_exchange(
-                last,
-                now,
-                std::sync::atomic::Ordering::Relaxed,
-                std::sync::atomic::Ordering::Relaxed,
-            )
-            .is_ok()
-    {
+    metrics::live("not_configured");
+    if NOT_CONFIGURED_LOG.check("", Instant::now()).is_some() {
         tracing::warn!(
             "a live endpoint captured, but EDGE_RELAY_URL is not set: answered like any capture"
         );
     }
 }
+
+static NOT_CONFIGURED_LOG: LazyLock<LogThrottle> =
+    LazyLock::new(|| LogThrottle::new(Duration::from_secs(60), 1));
+
 /// The edge's mark on its answers.
 pub const LIVE_HEADER: &str = "x-whk-live";
 /// How much of an answer's body the row keeps.
@@ -131,16 +119,7 @@ const HOP_BY_HOP: &[&str] = &[
     "content-length",
 ];
 
-/// Answer headers that never go out on the capture host: a cookie set there
-/// could be scoped to the parent domain, and the security headers are ours
-/// to set (the same list mock responses skip).
-const BLOCKED_ANSWER_HEADERS: &[&str] = &[
-    "set-cookie",
-    "strict-transport-security",
-    "content-security-policy",
-    "x-frame-options",
-];
-
+/// No `Debug`, which would print its secrets.
 #[derive(Clone)]
 pub struct LiveConfig {
     /// The edge's relay listener, without a trailing slash.
@@ -156,19 +135,6 @@ pub struct LiveConfig {
     pub public_host: Option<String>,
     /// Whether the public capture URL is https (`X-Forwarded-Proto`).
     pub public_https: bool,
-}
-
-impl std::fmt::Debug for LiveConfig {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("LiveConfig")
-            .field("relay_url", &self.relay_url)
-            .field("secret", &"[REDACTED]")
-            .field("max_inflight_per_account", &self.max_inflight_per_account)
-            .field("max_inflight_total", &self.max_inflight_total)
-            .field("public_host", &self.public_host)
-            .field("public_https", &self.public_https)
-            .finish()
-    }
 }
 
 /// What a live capture was answered with, for `record_live_response()`.
@@ -357,56 +323,25 @@ impl EdgeHealth {
 pub type Recorded = oneshot::Receiver<LiveRecord>;
 
 /// One live capture to relay.
-pub struct LiveRequest<'a> {
-    pub endpoint_id: &'a str,
-    /// The endpoint's slug, for `X-Forwarded-Prefix: /w/<slug>`.
-    pub slug: &'a str,
-    /// The billing key the capture returned, for the per-account cap.
-    pub limit_key: &'a str,
-    pub method: &'a Method,
-    /// The path after `/w/<slug>` as the sender sent it (still encoded),
-    /// starting with `/`, and the query.
-    pub rest: &'a str,
-    pub raw_query: Option<&'a str>,
-    pub headers: &'a HeaderMap,
-    pub body: Bytes,
-    /// The captured request's id, sent to the edge in [`REQUEST_ID_HEADER`]
-    /// so the CLI knows the relay carried it.
-    pub request_id: Option<&'a str>,
-    /// Sent by one of our own Workers (OWN_WORKER_ZONES): its marks are
-    /// dropped like the other headers our proxies add.
-    pub own_worker: bool,
-}
-
-/// A [`LiveRequest`] that owns its parts, to relay in a task of its own.
-pub struct OwnedLiveRequest {
+pub struct LiveRequest {
     pub endpoint_id: String,
+    /// The endpoint's slug, for `X-Forwarded-Prefix: /w/<slug>`.
     pub slug: String,
+    /// The billing key the capture returned, for the per-account cap.
     pub limit_key: String,
     pub method: Method,
+    /// The path after `/w/<slug>` as the sender sent it (still encoded),
+    /// starting with `/`, and the query.
     pub rest: String,
     pub raw_query: Option<String>,
     pub headers: HeaderMap,
     pub body: Bytes,
+    /// The captured request's id, sent to the edge in [`REQUEST_ID_HEADER`]
+    /// so the CLI knows the relay carried it.
     pub request_id: Option<String>,
+    /// Sent by one of our own Workers (OWN_WORKER_ZONES): its marks are
+    /// dropped like the other headers our proxies add.
     pub own_worker: bool,
-}
-
-impl OwnedLiveRequest {
-    fn borrowed(&self) -> LiveRequest<'_> {
-        LiveRequest {
-            endpoint_id: &self.endpoint_id,
-            slug: &self.slug,
-            limit_key: &self.limit_key,
-            method: &self.method,
-            rest: &self.rest,
-            raw_query: self.raw_query.as_deref(),
-            headers: &self.headers,
-            body: self.body.clone(),
-            request_id: self.request_id.as_deref(),
-            own_worker: self.own_worker,
-        }
-    }
 }
 
 /// Relays a capture in a task of its own and hands what to record to
@@ -420,11 +355,11 @@ impl OwnedLiveRequest {
 /// as if the endpoint were not live.
 pub fn spawn_relay(
     relay: Arc<LiveRelay>,
-    request: OwnedLiveRequest,
+    request: LiveRequest,
     on_record: impl FnOnce(Recorded) + Send + 'static,
 ) -> tokio::task::JoinHandle<Option<Response>> {
     tokio::spawn(async move {
-        let (response, recorded) = relay.relay_unless_edge_down(request.borrowed()).await?;
+        let (response, recorded) = relay.relay_unless_edge_down(&request).await?;
         on_record(recorded);
         Some(response)
     })
@@ -468,23 +403,14 @@ impl LiveRelay {
     }
 
     /// Relays one capture and returns what the sender gets, and what to
-    /// record on the row once the answer has gone out.
-    pub async fn relay(&self, request: LiveRequest<'_>) -> (Response, Recorded) {
-        let endpoint_id = request.endpoint_id;
+    /// record on the row once the answer has gone out; `None` when the edge
+    /// was gone and has been for this endpoint past the grace.
+    async fn relay_unless_edge_down(&self, request: &LiveRequest) -> Option<(Response, Recorded)> {
         let (response, record, reach) = self.relay_inner(request).await;
-        self.health.note(endpoint_id, reach, Instant::now());
-        (response, recorded_of(record))
-    }
-
-    /// As [`Self::relay`], but `None` when the edge was gone and has been
-    /// for this endpoint past the grace.
-    pub async fn relay_unless_edge_down(
-        &self,
-        request: LiveRequest<'_>,
-    ) -> Option<(Response, Recorded)> {
-        let endpoint_id = request.endpoint_id;
-        let (response, record, reach) = self.relay_inner(request).await;
-        if self.health.note(endpoint_id, reach, Instant::now()) {
+        if self
+            .health
+            .note(&request.endpoint_id, reach, Instant::now())
+        {
             metrics::live("edge_down_answered");
             return None;
         }
@@ -493,12 +419,12 @@ impl LiveRelay {
 
     async fn relay_inner(
         &self,
-        request: LiveRequest<'_>,
+        request: &LiveRequest,
     ) -> (Response, Result<LiveRecord, Recorded>, Reach) {
         let started = Instant::now();
         let busy = |kind| {
             metrics::live(kind);
-            super::webhook::log_busy(request.slug, request.limit_key, kind);
+            super::webhook::log_busy(&request.slug, &request.limit_key, kind);
             let mut response = failed(BUSY);
             response.headers_mut().insert(
                 "retry-after",
@@ -512,7 +438,7 @@ impl LiveRelay {
         // answer has been written, so a slow sender keeps its slot until then.
         let Some(account_permit) = self
             .limiter
-            .acquire(request.limit_key, Duration::ZERO)
+            .acquire(&request.limit_key, Duration::ZERO)
             .await
         else {
             return busy("receiver_busy");
@@ -527,9 +453,9 @@ impl LiveRelay {
 
         let Some(url) = relay_url(
             &self.config.relay_url,
-            request.endpoint_id,
-            request.rest,
-            request.raw_query,
+            &request.endpoint_id,
+            &request.rest,
+            request.raw_query.as_deref(),
         ) else {
             metrics::live("bad_path");
             let response = (
@@ -541,7 +467,7 @@ impl LiveRelay {
             let record = stand_in(&response, "refused", BAD_PATH, started);
             return (response, Ok(record), Reach::NotTried);
         };
-        let mut headers = relay_headers(request.headers, request.own_worker);
+        let mut headers = relay_headers(&request.headers, request.own_worker);
         forwarded_headers(
             &mut headers,
             Forwarded {
@@ -551,14 +477,14 @@ impl LiveRelay {
                     .as_deref()
                     .or_else(|| request.headers.get("host").and_then(|h| h.to_str().ok())),
                 https: self.config.public_https,
-                slug: request.slug,
+                slug: &request.slug,
                 // After the prefix, as the docs and the CLI define it: the
                 // signed URL is proto://host + X-Forwarded-Prefix + this.
-                uri: &match request.raw_query.filter(|q| !q.is_empty()) {
+                uri: &match request.raw_query.as_deref().filter(|q| !q.is_empty()) {
                     Some(query) => format!("{}?{query}", request.rest),
-                    None => request.rest.to_string(),
+                    None => request.rest.clone(),
                 },
-                sender: &super::webhook::real_ip(request.headers),
+                sender: &super::webhook::real_ip(&request.headers),
             },
         );
         if let Ok(secret) = HeaderValue::from_str(&self.config.secret) {
@@ -566,6 +492,7 @@ impl LiveRelay {
         }
         if let Some(id) = request
             .request_id
+            .as_deref()
             .and_then(|id| HeaderValue::from_str(id).ok())
         {
             headers.insert(HeaderName::from_static(REQUEST_ID_HEADER), id);
@@ -574,7 +501,7 @@ impl LiveRelay {
             .client
             .request(request.method.clone(), url)
             .headers(headers)
-            .body(request.body)
+            .body(request.body.clone())
             .send()
             .await;
         let answer = match sent {
@@ -621,7 +548,7 @@ impl LiveRelay {
         let stated = answer.content_length().unwrap_or(0) as usize;
         let stated = stated.min(MAX_ANSWER_BYTES);
         let takes = HEAD_COPIES * head + stated;
-        let Some(place) = self.answers.place(request.limit_key, takes) else {
+        let Some(place) = self.answers.place(&request.limit_key, takes) else {
             return busy("no_room");
         };
         // No session there for the endpoint: as good as gone for it.
@@ -632,16 +559,12 @@ impl LiveRelay {
         };
         metrics::live(outcome);
         let sent_headers = sent_answer_headers(answer.headers());
-        let mut builder = axum::http::Response::builder().status(status);
-        for (name, value) in sent_headers.iter() {
-            builder = builder.header(name, value);
-        }
         // An answer with no body (204, 304, HEAD, or a stated length of 0)
         // is whole as soon as its head is: the server never reads such a
         // body, so its end would never be seen.
         let bodiless = status == StatusCode::NO_CONTENT
             || status == StatusCode::NOT_MODIFIED
-            || *request.method == Method::HEAD
+            || request.method == Method::HEAD
             || answer
                 .headers()
                 .get(axum::http::header::CONTENT_LENGTH)
@@ -665,14 +588,10 @@ impl LiveRelay {
             counted: stated,
             holds: Some((account_permit, total_permit, place)),
         };
-        let body = Body::from_stream(answer_stream(answer, recorder));
-        match builder.body(body) {
-            Ok(response) => (response, Err(rx), reach),
-            Err(_) => {
-                let (response, record) = failed_with_record("unreachable", UNREACHABLE, started);
-                (response, Ok(record), reach)
-            }
-        }
+        let mut response = Response::new(Body::from_stream(answer_stream(answer, recorder)));
+        *response.status_mut() = status;
+        *response.headers_mut() = sent_headers;
+        (response, Err(rx), reach)
     }
 }
 
@@ -947,7 +866,7 @@ pub fn relay_headers(headers: &HeaderMap, own_worker: bool) -> HeaderMap {
 }
 
 fn sendable_answer_header(name: &str) -> bool {
-    !(HOP_BY_HOP.contains(&name) || name == LIVE_HEADER || BLOCKED_ANSWER_HEADERS.contains(&name))
+    !(HOP_BY_HOP.contains(&name) || name == LIVE_HEADER || BLOCKED_HEADERS.contains(&name))
 }
 
 /// The headers the sender gets: the app's, without hop-by-hop headers, the
@@ -973,9 +892,7 @@ fn sent_answer_headers(answer: &HeaderMap) -> HeaderMap {
 }
 
 /// Headers a sender may set to steer how an app rebuilds the URL or sees
-/// the client, which our proxies do not add (those go with the proxy
-/// headers, relay_headers): never passed to the app as the sender wrote
-/// them.
+/// the client: never passed to the app as the sender wrote them.
 const SENDER_FORWARDING_HEADERS: &[&str] = &[
     "forwarded",
     "x-forwarded-port",
@@ -1002,7 +919,7 @@ struct Forwarded<'a> {
     host: Option<&'a str>,
     https: bool,
     slug: &'a str,
-    /// The path and query as the sender sent them (`/w/<slug>/...?...`).
+    /// The path and query as the sender sent them, after `/w/<slug>`.
     uri: &'a str,
     /// The sender's address as the receiver records it (from Cloudflare's
     /// header), empty when unknown.
@@ -1013,11 +930,10 @@ struct Forwarded<'a> {
 /// the `/w/<slug>` the edge took off the path (`X-Forwarded-Prefix`), the
 /// path and query as sent after that prefix (`X-Forwarded-Uri`, for an app
 /// behind a base path: `whk tunnel 8080/api --live` puts `/api` in front,
-/// which the signed URL never had),
-/// and the sender's address,
-/// so it can rebuild the public URL a provider signed. Whatever the sender
-/// put in these, or in other headers apps read for the same purpose
-/// (`Forwarded`, `X-Forwarded-Port`, ...), is dropped first.
+/// which the signed URL never had), and the sender's address, so it can
+/// rebuild the public URL a provider signed. Whatever the sender put in
+/// these, or in other headers apps read for the same purpose (`Forwarded`,
+/// `X-Forwarded-Port`, ...), is dropped first.
 fn forwarded_headers(headers: &mut HeaderMap, to: Forwarded<'_>) {
     for name in SENDER_FORWARDING_HEADERS {
         headers.remove(*name);
@@ -1042,20 +958,16 @@ fn forwarded_headers(headers: &mut HeaderMap, to: Forwarded<'_>) {
     }
 }
 
-/// The answer's headers for the row: everything the app sent apart from
-/// hop-by-hop headers and the edge's mark, repeated names joined.
+/// The headers the sender got, for the row, repeated names joined.
 fn recorded_headers(headers: &HeaderMap) -> serde_json::Map<String, serde_json::Value> {
     let mut map = serde_json::Map::new();
     for (name, value) in headers.iter() {
         let key = name.as_str();
-        if HOP_BY_HOP.contains(&key) || key == LIVE_HEADER {
-            continue;
-        }
         let value =
             super::webhook::strip_nul(&String::from_utf8_lossy(value.as_bytes())).into_owned();
         match map.get_mut(key) {
             Some(serde_json::Value::String(existing)) => {
-                existing.push_str(if key == "set-cookie" { "\n" } else { ", " });
+                existing.push_str(", ");
                 existing.push_str(&value);
             }
             _ => {
@@ -1122,8 +1034,6 @@ const BUSY: &str = "webhooks.cc is busy relaying to this live tunnel; try again 
 const BAD_PATH: &str = "The request path cannot be relayed to the live tunnel.";
 const LARGE_HEAD: &str = "The app's answer has more than 64 KB of headers.";
 
-/// What the receiver answers in the app's place when the edge cannot: a 503
-/// with the reason, as the edge's own answers are.
 /// The answer when the relay task itself failed (it panicked, so it never
 /// recorded anything): the tunnel could not be reached, as far as the
 /// sender can tell, and the row says so as for any other stand-in.
@@ -1138,6 +1048,8 @@ fn reason_body(reason: &str) -> String {
     serde_json::json!({ "error": reason }).to_string()
 }
 
+/// What the receiver answers in the app's place when the edge cannot: a 503
+/// with the reason, as the edge's own answers are.
 fn failed(reason: &str) -> Response {
     (
         StatusCode::SERVICE_UNAVAILABLE,
@@ -1186,6 +1098,8 @@ mod tests {
     use axum::Router;
     use axum::extract::Request;
     use axum::routing::any;
+
+    use crate::object_store::tests::serving;
 
     #[tokio::test]
     async fn a_stand_in_records_the_body_the_sender_got() {
@@ -1448,11 +1362,10 @@ mod tests {
             Duration::from_secs(30),
             16,
         ));
-        let headers = HeaderMap::new();
         assert!(relay.relays("ep_1"));
         assert!(
             relay
-                .relay_unless_edge_down(live_request(&headers, &Method::POST))
+                .relay_unless_edge_down(&live_request(Method::POST))
                 .await
                 .is_none(),
             "answered as not live"
@@ -1461,7 +1374,7 @@ mod tests {
         // Within the grace, the sender still gets the 503.
         let fresh = relay_to(base, 16);
         let (response, recorded) = fresh
-            .relay_unless_edge_down(live_request(&headers, &Method::POST))
+            .relay_unless_edge_down(&live_request(Method::POST))
             .await
             .expect("relayed within the grace");
         assert!(response.status().is_server_error());
@@ -1487,10 +1400,9 @@ mod tests {
         .await;
         let relay =
             relay_to(base, 16).with_health(EdgeHealth::new(Duration::ZERO, Duration::ZERO, 16));
-        let headers = HeaderMap::new();
         assert!(
             relay
-                .relay_unless_edge_down(live_request(&headers, &Method::POST))
+                .relay_unless_edge_down(&live_request(Method::POST))
                 .await
                 .is_none()
         );
@@ -1498,7 +1410,7 @@ mod tests {
         offline.store(false, std::sync::atomic::Ordering::SeqCst);
         assert!(relay.relays("ep_1"), "a try is due");
         let (response, _) = relay
-            .relay_unless_edge_down(live_request(&headers, &Method::POST))
+            .relay_unless_edge_down(&live_request(Method::POST))
             .await
             .expect("live again");
         assert_eq!(response.status(), 200);
@@ -1520,10 +1432,9 @@ mod tests {
         })
         .await;
         let relay = relay_to(base, 16);
-        let headers = HeaderMap::new();
         let ask = async |query: &'static str| {
-            let mut request = live_request(&headers, &Method::POST);
-            request.raw_query = Some(query);
+            let mut request = live_request(Method::POST);
+            request.raw_query = Some(query.into());
             relay.relay(request).await
         };
         let taken = || relay.answers.taken().total;
@@ -1562,14 +1473,13 @@ mod tests {
         })
         .await;
         let relay = relay_to(base, 1);
-        let headers = HeaderMap::new();
         for (size, status, outcome) in [
             ("60000", 200, "answered"),
             ("66000", 503, "refused"),
             ("60000", 200, "answered"),
         ] {
-            let mut request = live_request(&headers, &Method::POST);
-            request.raw_query = Some(size);
+            let mut request = live_request(Method::POST);
+            request.raw_query = Some(size.into());
             let (response, recorded) = relay.relay(request).await;
             assert_eq!(response.status(), status);
             let body = axum::body::to_bytes(response.into_body(), usize::MAX).await;
@@ -1583,16 +1493,7 @@ mod tests {
     where
         F: Fn(Request) -> Response + Clone + Send + Sync + 'static,
     {
-        let app = Router::new().fallback(any(move |req: Request| {
-            let answer = answer.clone();
-            async move { answer(req) }
-        }));
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        tokio::spawn(async move {
-            axum::serve(listener, app).await.unwrap();
-        });
-        format!("http://{addr}")
+        serving(Router::new().fallback(any(async move |req: Request| answer(req)))).await
     }
 
     fn relay_to(base: String, per_account: usize) -> LiveRelay {
@@ -1614,10 +1515,9 @@ mod tests {
     /// takes what is recorded.
     async fn exchange(
         relay: &LiveRelay,
-        headers: &HeaderMap,
-        method: &Method,
+        method: Method,
     ) -> (StatusCode, HeaderMap, Bytes, LiveRecord) {
-        let (response, recorded) = relay.relay(live_request(headers, method)).await;
+        let (response, recorded) = relay.relay(live_request(method)).await;
         let status = response.status();
         let answer_headers = response.headers().clone();
         let body = axum::body::to_bytes(response.into_body(), usize::MAX)
@@ -1626,18 +1526,27 @@ mod tests {
         (status, answer_headers, body, recorded.await.unwrap())
     }
 
-    fn live_request<'a>(headers: &'a HeaderMap, method: &'a Method) -> LiveRequest<'a> {
+    fn live_request(method: Method) -> LiveRequest {
         LiveRequest {
-            endpoint_id: "ep_1",
-            slug: "acme-hooks",
-            limit_key: "user:1",
+            endpoint_id: "ep_1".into(),
+            slug: "acme-hooks".into(),
+            limit_key: "user:1".into(),
             method,
-            rest: "/orders",
-            raw_query: Some("x=1"),
-            headers,
+            rest: "/orders".into(),
+            raw_query: Some("x=1".into()),
+            headers: HeaderMap::new(),
             body: Bytes::from_static(br#"{"id":1}"#),
-            request_id: Some("3f2a8c1e-0000-4000-8000-000000000001"),
+            request_id: Some("3f2a8c1e-0000-4000-8000-000000000001".into()),
             own_worker: false,
+        }
+    }
+
+    impl LiveRelay {
+        /// A relay while the edge counts as there.
+        async fn relay(&self, request: LiveRequest) -> (Response, Recorded) {
+            self.relay_unless_edge_down(&request)
+                .await
+                .expect("relayed within the grace")
         }
     }
 
@@ -1653,31 +1562,11 @@ mod tests {
                 .body(Body::from(r#"{"ok":true}"#))
                 .unwrap()
         }));
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        tokio::spawn(async move {
-            axum::serve(listener, app).await.unwrap();
-        });
-        let relay = Arc::new(relay_to(format!("http://{addr}"), 16));
+        let relay = Arc::new(relay_to(serving(app).await, 16));
         let (tx, rx) = oneshot::channel();
-        let handle = spawn_relay(
-            relay,
-            OwnedLiveRequest {
-                endpoint_id: "ep_1".into(),
-                slug: "acme-hooks".into(),
-                limit_key: "user:1".into(),
-                method: Method::POST,
-                rest: "/orders".into(),
-                raw_query: None,
-                headers: HeaderMap::new(),
-                body: Bytes::from_static(b"{}"),
-                request_id: None,
-                own_worker: false,
-            },
-            move |recorded| {
-                let _ = tx.send(recorded);
-            },
-        );
+        let handle = spawn_relay(relay, live_request(Method::POST), move |recorded| {
+            let _ = tx.send(recorded);
+        });
         // The sender gives up at once: its handler, and the handle, go.
         drop(handle);
         let recorded = tokio::time::timeout(Duration::from_secs(5), rx)
@@ -1720,22 +1609,16 @@ mod tests {
             let relay = relay.clone();
             let tx = tx.clone();
             async move {
-                let headers = HeaderMap::new();
-                let method = Method::POST;
-                let (response, recorded) = relay.relay(live_request(&headers, &method)).await;
+                let (response, recorded) = relay.relay(live_request(Method::POST)).await;
                 if let Some(tx) = tx.lock().unwrap().take() {
                     let _ = tx.send(recorded);
                 }
                 response
             }
         }));
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        tokio::spawn(async move {
-            axum::serve(listener, front).await.unwrap();
-        });
+        let front = serving(front).await;
         let sent = reqwest::Client::new()
-            .post(format!("http://{addr}/w/acme-hooks/orders"))
+            .post(format!("{front}/w/acme-hooks/orders"))
             .timeout(Duration::from_secs(1))
             .send()
             .await;
@@ -1759,16 +1642,8 @@ mod tests {
 
     #[test]
     fn a_live_capture_without_a_relay_warns_at_most_once_a_minute() {
-        NOT_CONFIGURED_WARNED.store(0, std::sync::atomic::Ordering::Relaxed);
         not_configured();
-        let first = NOT_CONFIGURED_WARNED.load(std::sync::atomic::Ordering::Relaxed);
-        assert!(first > 0, "the first one warns");
-        not_configured();
-        assert_eq!(
-            NOT_CONFIGURED_WARNED.load(std::sync::atomic::Ordering::Relaxed),
-            first,
-            "the next within the minute does not"
-        );
+        assert!(NOT_CONFIGURED_LOG.check("", Instant::now()).is_none());
     }
 
     #[tokio::test]
@@ -1808,9 +1683,7 @@ mod tests {
         })
         .await;
         let relay = relay_to(base, 16);
-        let headers = HeaderMap::new();
-        let method = Method::POST;
-        let (status, answer_headers, body, record) = exchange(&relay, &headers, &method).await;
+        let (status, answer_headers, body, record) = exchange(&relay, Method::POST).await;
         assert_eq!(status, StatusCode::CREATED);
         assert!(answer_headers.get(LIVE_HEADER).is_none());
         assert!(answer_headers.get("set-cookie").is_none());
@@ -1845,9 +1718,7 @@ mod tests {
                 .unwrap()
         })
         .await;
-        let headers = HeaderMap::new();
-        let method = Method::GET;
-        let (status, _, body, record) = exchange(&relay_to(base, 16), &headers, &method).await;
+        let (status, _, body, record) = exchange(&relay_to(base, 16), Method::GET).await;
         // Not 502: Cloudflare would put its own page in its place.
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(
@@ -1860,7 +1731,7 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let closed = format!("http://{}", listener.local_addr().unwrap());
         drop(listener);
-        let (status, _, _, record) = exchange(&relay_to(closed, 16), &headers, &method).await;
+        let (status, _, _, record) = exchange(&relay_to(closed, 16), Method::GET).await;
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!((record.status, record.outcome), (503, "unreachable"));
     }
@@ -1868,37 +1739,26 @@ mod tests {
     #[tokio::test]
     async fn an_account_past_its_live_relays_is_asked_to_retry() {
         let (release_tx, release_rx) = tokio::sync::watch::channel(false);
-        let base = {
-            let app = Router::new().fallback(any(move || {
-                let mut rx = release_rx.clone();
-                async move {
-                    while !*rx.borrow() {
-                        if rx.changed().await.is_err() {
-                            break;
-                        }
+        let app = Router::new().fallback(any(move || {
+            let mut rx = release_rx.clone();
+            async move {
+                while !*rx.borrow() {
+                    if rx.changed().await.is_err() {
+                        break;
                     }
-                    (StatusCode::OK, "late")
                 }
-            }));
-            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let addr = listener.local_addr().unwrap();
-            tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-            format!("http://{addr}")
-        };
+                (StatusCode::OK, "late")
+            }
+        }));
+        let base = serving(app).await;
         let relay = std::sync::Arc::new(relay_to(base.clone(), 1));
         let first = {
             let relay = relay.clone();
-            tokio::spawn(async move {
-                let headers = HeaderMap::new();
-                let method = Method::POST;
-                exchange(&relay, &headers, &method).await.3
-            })
+            tokio::spawn(async move { exchange(&relay, Method::POST).await.3 })
         };
         // Let the first relay take the account's one slot.
         tokio::time::sleep(Duration::from_millis(100)).await;
-        let headers = HeaderMap::new();
-        let method = Method::POST;
-        let (status, answer_headers, _, record) = exchange(&relay, &headers, &method).await;
+        let (status, answer_headers, _, record) = exchange(&relay, Method::POST).await;
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(answer_headers.get("retry-after").unwrap(), "5");
         assert_eq!(record.outcome, "busy");
@@ -1910,15 +1770,11 @@ mod tests {
         let shared = std::sync::Arc::new(relay_with(base, 16, 1));
         let held = {
             let shared = shared.clone();
-            tokio::spawn(async move {
-                let headers = HeaderMap::new();
-                let method = Method::POST;
-                exchange(&shared, &headers, &method).await.3
-            })
+            tokio::spawn(async move { exchange(&shared, Method::POST).await.3 })
         };
         tokio::time::sleep(Duration::from_millis(100)).await;
-        let mut other = live_request(&headers, &method);
-        other.limit_key = "user:2";
+        let mut other = live_request(Method::POST);
+        other.limit_key = "user:2".into();
         let (response, recorded) = shared.relay(other).await;
         assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(recorded.await.unwrap().outcome, "busy");
@@ -1940,8 +1796,7 @@ mod tests {
         let front = Router::new().fallback(any(move || {
             let (relay, tx) = (relay.clone(), tx.clone());
             async move {
-                let headers = HeaderMap::new();
-                let request = live_request(&headers, &Method::GET);
+                let request = live_request(Method::GET);
                 let (response, recorded) = relay.relay(request).await;
                 let _ = tx.send(recorded);
                 response
@@ -1981,9 +1836,7 @@ mod tests {
                 .unwrap()
         })
         .await;
-        let headers = HeaderMap::new();
-        let method = Method::POST;
-        let (status, _, body, record) = exchange(&relay_to(base, 16), &headers, &method).await;
+        let (status, _, body, record) = exchange(&relay_to(base, 16), Method::POST).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body.len(), 200 * 1024);
         assert_eq!(record.body.len(), RECORDED_BODY_BYTES);
@@ -2019,9 +1872,7 @@ mod tests {
         })
         .await;
         let relay = relay_to(base, 16);
-        let headers = HeaderMap::new();
-        let method = Method::POST;
-        let (response, mut recorded) = relay.relay(live_request(&headers, &method)).await;
+        let (response, mut recorded) = relay.relay(live_request(Method::POST)).await;
         assert_eq!(response.status(), StatusCode::OK);
         let mut body = response.into_body().into_data_stream();
         let first = futures_util::StreamExt::next(&mut body)
@@ -2055,9 +1906,7 @@ mod tests {
         })
         .await;
         let relay = relay_to(base, 16);
-        let headers = HeaderMap::new();
-        let method = Method::POST;
-        let (response, recorded) = relay.relay(live_request(&headers, &method)).await;
+        let (response, recorded) = relay.relay(live_request(Method::POST)).await;
         let mut body = response.into_body().into_data_stream();
         let first = futures_util::StreamExt::next(&mut body)
             .await
@@ -2086,9 +1935,7 @@ mod tests {
         })
         .await;
         let relay = relay_to(base, 16);
-        let headers = HeaderMap::new();
-        let method = Method::POST;
-        let (response, recorded) = relay.relay(live_request(&headers, &method)).await;
+        let (response, recorded) = relay.relay(live_request(Method::POST)).await;
         assert_eq!(response.status(), StatusCode::OK);
         let read = axum::body::to_bytes(response.into_body(), usize::MAX).await;
         assert!(read.is_err(), "the sender must not get a clean, cut answer");
@@ -2111,9 +1958,7 @@ mod tests {
                 .unwrap()
         })
         .await;
-        let headers = HeaderMap::new();
-        let method = Method::POST;
-        let (status, _, body, record) = exchange(&relay_to(base, 16), &headers, &method).await;
+        let (status, _, body, record) = exchange(&relay_to(base, 16), Method::POST).await;
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(&body[..], br#"{"error":"not passed back"}"#);
         assert_eq!((record.status, record.outcome), (503, "refused"));
@@ -2196,8 +2041,7 @@ mod tests {
             })
             .await;
             let relay = relay_to(base, 16);
-            let headers = HeaderMap::new();
-            let (response, recorded) = relay.relay(live_request(&headers, &method)).await;
+            let (response, recorded) = relay.relay(live_request(method.clone())).await;
             assert_eq!(response.status().as_u16(), status);
             drop(response);
             let record = recorded.await.unwrap();
@@ -2215,9 +2059,7 @@ mod tests {
         })
         .await;
         let relay = relay_to(base, 16);
-        let headers = HeaderMap::new();
-        let method = Method::POST;
-        let (response, recorded) = relay.relay(live_request(&headers, &method)).await;
+        let (response, recorded) = relay.relay(live_request(Method::POST)).await;
         drop(response);
         assert!(!recorded.await.unwrap().body_truncated);
     }

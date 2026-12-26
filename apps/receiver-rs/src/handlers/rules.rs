@@ -30,13 +30,10 @@ pub struct RuleCondition {
     /// matches, regex, exists, not_exists, gt, gte, lt, lte
     pub op: String,
     /// Value to compare against (not required for exists and not_exists)
-    #[serde(default)]
     pub value: Option<String>,
     /// Header name or query param name
-    #[serde(default)]
     pub name: Option<String>,
     /// JSON dot-notation path for body_path conditions
-    #[serde(default)]
     pub path: Option<String>,
 }
 
@@ -44,12 +41,8 @@ pub struct RuleCondition {
 #[derive(Debug, Deserialize, Clone)]
 pub struct ResponseRule {
     /// Unique identifier for UI reference
-    #[serde(default)]
-    #[allow(dead_code)]
     pub id: Option<String>,
     /// Human-readable name
-    #[serde(default)]
-    #[allow(dead_code)]
     pub name: Option<String>,
     /// Whether this rule is active (default: true)
     #[serde(default = "default_true")]
@@ -92,18 +85,7 @@ pub struct RequestContext<'a> {
 #[cfg(test)]
 pub fn evaluate_rules(rules: &[ResponseRule], ctx: &RequestContext<'_>) -> Option<MockResponse> {
     let body = LazyBody::new(ctx.body, ctx.content_type);
-    evaluate_rules_with(rules, ctx, &body)
-}
-
-/// `evaluate_rules` with a body the caller parses at most once (the
-/// placeholders of the chosen response read it too).
-#[cfg(test)]
-pub(crate) fn evaluate_rules_with(
-    rules: &[ResponseRule],
-    ctx: &RequestContext<'_>,
-    body: &LazyBody<'_>,
-) -> Option<MockResponse> {
-    matching_rule(rules, ctx, body).map(|index| rules[index].response.clone())
+    matching_rule(rules, ctx, &body).map(|index| rules[index].response.clone())
 }
 
 /// The index of the first enabled rule whose conditions hold, if any.
@@ -432,8 +414,6 @@ mod tests {
         }
     }
 
-    // ── Method matching ──────────────────────────────────────────────
-
     // ── Path matching ────────────────────────────────────────────────
 
     #[test]
@@ -456,12 +436,6 @@ mod tests {
         )];
         assert!(evaluate_rules(&rules, &ctx).is_some());
     }
-
-    // ── Header matching ──────────────────────────────────────────────
-
-    // ── Body contains ────────────────────────────────────────────────
-
-    // ── Body JSON path ───────────────────────────────────────────────
 
     // ── Query param matching ─────────────────────────────────────────
 
@@ -607,8 +581,6 @@ mod tests {
         let val: serde_json::Value = serde_json::json!({"a": "string"});
         assert!(walk_json_path(&val, "a.b").is_none());
     }
-
-    // ── Integration-style tests ──────────────────────────────────────
 
     // ── Shared vectors (packages/sdk/conformance/rules.json) ─────────
 

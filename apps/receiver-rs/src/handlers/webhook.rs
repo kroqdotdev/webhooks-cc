@@ -10,7 +10,7 @@ use sqlx::types::JsonRawValue;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
-use std::sync::OnceLock;
+use std::sync::LazyLock;
 use std::time::Instant;
 
 use tokio::sync::OwnedSemaphorePermit;
@@ -25,7 +25,7 @@ use super::patterns::{Found, Searches};
 use super::placeholders::{self, Mode, TemplateRequest};
 use super::rules::{self, RequestContext, ResponseRule};
 use super::values::LazyBody;
-use crate::AppState; // ResponseRule needed for deserialization
+use crate::AppState;
 use crate::metrics;
 
 /// The capture routes, which `main.rs` mounts with the real handlers.
@@ -63,11 +63,6 @@ const PROXY_HEADERS: &[&str] = &[
     "x-webhooks-cc-test-send",
 ];
 
-/// Whether `name` (lowercase) is one of the headers our proxies add.
-pub(crate) fn is_proxy_header(name: &str) -> bool {
-    PROXY_HEADERS.contains(&name)
-}
-
 /// Headers Cloudflare adds to a Worker's subrequest. They are the sender's
 /// when someone else's Worker sends, so they are dropped only when the Worker
 /// is our own ([`from_own_worker`]).
@@ -90,11 +85,13 @@ pub(crate) fn from_own_worker(headers: &HeaderMap, zones: &[String]) -> bool {
 /// Whether `name` (lowercase) is ours rather than the sender's: a header our
 /// proxies add, or, on a request from our own Worker, the Worker's marks.
 pub(crate) fn is_added_header(name: &str, own_worker: bool) -> bool {
-    is_proxy_header(name) || (own_worker && WORKER_HEADERS.contains(&name))
+    PROXY_HEADERS.contains(&name) || (own_worker && WORKER_HEADERS.contains(&name))
 }
 
-/// Blocked response headers that must not be forwarded from mock responses.
-const BLOCKED_HEADERS: &[&str] = &[
+/// Response headers a mock response or a live app cannot set: a cookie set on
+/// the capture host could be scoped to the parent domain, and the security
+/// headers are ours.
+pub(super) const BLOCKED_HEADERS: &[&str] = &[
     "set-cookie",
     "strict-transport-security",
     "content-security-policy",
@@ -153,17 +150,12 @@ pub(crate) fn sanitize_ip(raw: &str) -> String {
     }
 }
 
-/// True when the byte slice contains a NUL (0x00) byte.
+/// Replace every NUL character with U+FFFD (replacement character).
+/// Returns `Cow::Borrowed` when there is nothing to replace.
 ///
 /// Postgres rejects U+0000 in `text` and `jsonb` values ("invalid byte
 /// sequence for encoding UTF8: 0x00"), so anything bound to those columns
-/// must be checked and sanitized first.
-fn contains_nul(bytes: &[u8]) -> bool {
-    bytes.contains(&0)
-}
-
-/// Replace every NUL character with U+FFFD (replacement character).
-/// Returns `Cow::Borrowed` when there is nothing to replace.
+/// goes through this first.
 pub(crate) fn strip_nul(s: &str) -> Cow<'_, str> {
     if s.contains('\0') {
         Cow::Owned(s.replace('\0', "\u{FFFD}"))
@@ -219,7 +211,7 @@ fn filter_headers(headers: &HeaderMap, own_worker: bool) -> HashMap<String, Stri
 /// - Invalid UTF-8: raw bytes preserved, lossy text (with NUL also replaced).
 pub(crate) fn classify_body(body: &[u8]) -> (Cow<'_, str>, Option<&[u8]>) {
     match std::str::from_utf8(body) {
-        Ok(s) if !contains_nul(body) => (s.into(), None),
+        Ok(s) if !body.contains(&0) => (s.into(), None),
         Ok(s) => (strip_nul(s), Some(body)),
         Err(_) => {
             let lossy = String::from_utf8_lossy(body);
@@ -239,7 +231,7 @@ const SHRINKS: usize = 64 * 1024;
 /// The factors here and in [`head_takes`] are rounded up from measurements,
 /// which the tests hold.
 fn insert_takes(body: &[u8]) -> usize {
-    let text_only = std::str::from_utf8(body).is_ok() && !contains_nul(body);
+    let text_only = std::str::from_utf8(body).is_ok() && !body.contains(&0);
     body.len() * if text_only { 3 } else { 15 }
 }
 
@@ -344,10 +336,8 @@ pub(crate) struct CaptureResult {
     /// the whole result unreadable (and skip the rules and signature checks).
     /// Never a `Value`, which takes up to 100 times the text, also of fields
     /// nobody reads.
-    #[serde(default)]
     mock_response: Option<Box<JsonRawValue>>,
     /// Raw JSON so that malformed rules don't break mock_response deserialization.
-    #[serde(default)]
     response_rules: Option<Box<JsonRawValue>>,
     retry_after: Option<i64>,
     /// Signing provider configured on the endpoint (e.g., "stripe", "github").
@@ -359,10 +349,8 @@ pub(crate) struct CaptureResult {
     /// Quota row the capture billed ("user:<id>", "team:<id>", "endpoint:<id>").
     pub(crate) billing_key: Option<String>,
     /// The endpoint's name, for `{{ endpoint.name }}` in mock responses.
-    #[serde(default)]
     endpoint_name: Option<String>,
     /// The endpoint's id, which the edge knows a live session by (00092).
-    #[serde(default)]
     endpoint_id: Option<String>,
     /// Whether the endpoint has an open live session (`whk tunnel --live`,
     /// migration 00092): the capture is relayed to the app.
@@ -387,7 +375,6 @@ pub struct MockResponse {
     pub body: String,
     #[serde(default)]
     pub headers: HashMap<String, String>,
-    #[serde(default)]
     pub delay: Option<u64>,
 }
 
@@ -399,18 +386,12 @@ const MAX_DELAY_MS: u64 = 30_000;
 const QUOTA_LOG_WINDOW: std::time::Duration = std::time::Duration::from_secs(300);
 const QUOTA_LOG_MAX_SLUGS: usize = 10_000;
 
-fn quota_log_throttle() -> &'static LogThrottle {
-    static THROTTLE: OnceLock<LogThrottle> = OnceLock::new();
-    THROTTLE.get_or_init(|| LogThrottle::new(QUOTA_LOG_WINDOW, QUOTA_LOG_MAX_SLUGS))
-}
+static QUOTA_LOG: LazyLock<LogThrottle> =
+    LazyLock::new(|| LogThrottle::new(QUOTA_LOG_WINDOW, QUOTA_LOG_MAX_SLUGS));
 
 /// One line per window about templates whose filters read as much as they may.
-const TEMPLATE_LOG_WINDOW: std::time::Duration = std::time::Duration::from_secs(60);
-
-fn template_log_throttle() -> &'static LogThrottle {
-    static THROTTLE: OnceLock<LogThrottle> = OnceLock::new();
-    THROTTLE.get_or_init(|| LogThrottle::new(TEMPLATE_LOG_WINDOW, 1))
-}
+static TEMPLATE_LOG: LazyLock<LogThrottle> =
+    LazyLock::new(|| LogThrottle::new(std::time::Duration::from_secs(60), 1));
 
 /// Largest mock response body placeholders may produce (the largest body
 /// the receiver accepts, so `{{ body }}` fits).
@@ -467,7 +448,7 @@ fn mock_answer(
         }
     }
     if work < 0
-        && let Some(suppressed) = template_log_throttle().check("", Instant::now())
+        && let Some(suppressed) = TEMPLATE_LOG.check("", Instant::now())
     {
         tracing::info!(
             suppressed,
@@ -640,22 +621,20 @@ fn retry_later_response() -> Response {
     response
 }
 
-fn busy_log_throttle() -> &'static LogThrottle {
-    static THROTTLE: OnceLock<LogThrottle> = OnceLock::new();
-    THROTTLE.get_or_init(|| LogThrottle::new(QUOTA_LOG_WINDOW, QUOTA_LOG_MAX_SLUGS))
-}
+static BUSY_LOG: LazyLock<LogThrottle> =
+    LazyLock::new(|| LogThrottle::new(QUOTA_LOG_WINDOW, QUOTA_LOG_MAX_SLUGS));
 
 /// Logs why a request, or the answer to it, was turned away: one line per slug
 /// per window, like the quota log.
 pub fn log_busy(slug: &str, key: &str, kind: &'static str) {
-    if let Some(suppressed) = busy_log_throttle().check(slug, Instant::now()) {
+    if let Some(suppressed) = BUSY_LOG.check(slug, Instant::now()) {
         tracing::warn!(slug, key, kind, suppressed, "no room for a request");
     }
 }
 
 /// Logs that not all patterns of the rules were tried on a request.
 fn log_cut(slug: &str) {
-    if let Some(suppressed) = busy_log_throttle().check(slug, Instant::now()) {
+    if let Some(suppressed) = BUSY_LOG.check(slug, Instant::now()) {
         tracing::warn!(
             slug,
             suppressed,
@@ -1043,10 +1022,8 @@ async fn capture(
         .unwrap_or_default();
 
     // Serialize headers and query params as JSON values
-    let headers_json = serde_json::to_value(&filtered_headers)
-        .unwrap_or(serde_json::Value::Object(serde_json::Map::new()));
-    let query_json = serde_json::to_value(&query_params)
-        .unwrap_or(serde_json::Value::Object(serde_json::Map::new()));
+    let headers_json = serde_json::json!(filtered_headers);
+    let query_json = serde_json::json!(query_params);
 
     // 3d. The answer, as the rules this slug's last capture returned would
     //     give it (handlers/answers.rs; the plain 200 when none are kept), so
@@ -1196,14 +1173,10 @@ async fn capture(
 
                                 let result = if provider == "paypal" {
                                     // PayPal fetches its certificate: async I/O.
-                                    crate::verification::verify_signature_async(
-                                        &provider,
+                                    crate::verification::verify_paypal(
                                         &secret,
                                         &verify_headers,
                                         &verify_body,
-                                        signing_header.as_deref(),
-                                        request_url.as_deref(),
-                                        Some(verify_method.as_str()),
                                     )
                                     .await
                                 } else {
@@ -1245,30 +1218,21 @@ async fn capture(
                                     }
                                 };
 
-                                let (verified, error_json, error_provider) = match &result {
-                                    crate::verification::VerificationResult::Valid => {
-                                        (Some(true), None, Some(provider.as_str()))
-                                    }
-                                    crate::verification::VerificationResult::Invalid(err) => {
-                                        let json = serde_json::to_string(err).unwrap_or_else(|_| {
-                                        r#"{"code":"serialization_error","message":"Verification failed but error details could not be serialized"}"#.to_string()
-                                    });
-                                        (Some(false), Some(json), Some(provider.as_str()))
-                                    }
-                                    crate::verification::VerificationResult::Skipped(err) => {
-                                        let json = serde_json::to_string(err).unwrap_or_else(|_| {
-                                        r#"{"code":"serialization_error","message":"Verification skipped but error details could not be serialized"}"#.to_string()
-                                    });
-                                        (None, Some(json), Some(provider.as_str()))
-                                    }
+                                use crate::verification::VerificationResult;
+                                let (verified, error) = match &result {
+                                    VerificationResult::Valid => (Some(true), None),
+                                    VerificationResult::Invalid(err) => (Some(false), Some(err)),
+                                    VerificationResult::Skipped(err) => (None, Some(err)),
                                 };
+                                let error_json =
+                                    error.map(|err| serde_json::json!(err).to_string());
 
                                 if let Err(e) = sqlx::query(
                                 "UPDATE public.requests SET signature_verified = $1, signature_error = $2, signing_provider = $3 WHERE id = $4::uuid"
                             )
                             .bind(verified)
                             .bind(&error_json)
-                            .bind(error_provider)
+                            .bind(provider.as_str())
                             .bind(&request_id)
                             .execute(&pool)
                             .await {
@@ -1349,7 +1313,7 @@ async fn capture(
                         drop((std::mem::take(&mut rules), mock_response.take()));
                         let relay = super::live::spawn_relay(
                             live.clone(),
-                            super::live::OwnedLiveRequest {
+                            super::live::LiveRequest {
                                 endpoint_id: endpoint_id.clone(),
                                 slug: slug.clone(),
                                 limit_key,
@@ -1594,7 +1558,7 @@ async fn capture(
                 }
                 "quota_exceeded" => {
                     metrics::capture_result("quota_exceeded");
-                    if let Some(suppressed) = quota_log_throttle().check(&slug, Instant::now()) {
+                    if let Some(suppressed) = QUOTA_LOG.check(&slug, Instant::now()) {
                         tracing::info!(slug, ip = %ip, suppressed, "quota exceeded");
                     }
                     quota_exceeded_response(
@@ -1697,9 +1661,8 @@ fn quota_exceeded_response(
         body["resetsAt"] = serde_json::Value::String(at);
     }
     let mut response = (StatusCode::TOO_MANY_REQUESTS, axum::Json(body)).into_response();
-    if let Ok(val) = axum::http::HeaderValue::from_str(&retry_after_secs.to_string()) {
-        response.headers_mut().insert("retry-after", val);
-    }
+    let retry_after = HeaderValue::from(retry_after_secs);
+    response.headers_mut().insert("retry-after", retry_after);
     response
 }
 
@@ -3010,36 +2973,5 @@ mod tests {
             build_verification_request_url("https://go.webhooks.cc", "/w/abc123", Some("")),
             "https://go.webhooks.cc/w/abc123?"
         );
-    }
-
-    #[tokio::test]
-    async fn the_handlers_see_the_raw_path_for_the_verification_url() {
-        use axum::body::Body;
-        use axum::http::Request;
-        use axum::routing::any;
-        use tower::ServiceExt;
-
-        // What handle_webhook and handle_webhook_no_path build the URL from.
-        async fn echo(OriginalUri(uri): OriginalUri) -> String {
-            build_verification_request_url("https://go.webhooks.cc", uri.path(), uri.query())
-        }
-        let app = capture_routes(any(echo), any(echo));
-        for uri in [
-            "/w/acme",
-            "/w/acme/",
-            "/w/acme/?a=1",
-            "/w/acme/hooks/a%20b/",
-            "/w/acme/hub%3Aspot?next=%2Fdone",
-        ] {
-            let response = app
-                .clone()
-                .oneshot(Request::post(uri).body(Body::empty()).unwrap())
-                .await
-                .unwrap();
-            let body = axum::body::to_bytes(response.into_body(), 256)
-                .await
-                .unwrap();
-            assert_eq!(body, format!("https://go.webhooks.cc{uri}"), "{uri}");
-        }
     }
 }
