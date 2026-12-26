@@ -8,7 +8,12 @@
  * Kept free of posthog-js, so the root layout can import it.
  */
 
-/** Where posthog-js keeps the choice ("1" or "0"); see lib/analytics-consent.ts. */
+/**
+ * Where posthog-js keeps the choice ("1" or "0") in localStorage: a record of
+ * the choice, which needs no consent itself. Each site keeps its own, since
+ * localStorage is per origin; a switch between the sites carries it over
+ * (applyCarriedConsent in lib/analytics-consent.ts).
+ */
 export const ANALYTICS_CONSENT_KEY = "whk_analytics_consent";
 
 /** The cookie a site switch carries the choice in, `__Host-` over https. */

@@ -5,23 +5,17 @@
 // regenerated copy passes `prettier --check` as written.
 import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, join, relative } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const skill = join(here, "../../../plugins/webhooks-cc/skills/webhooks-cc");
 const out = join(here, "../src/skill-files.ts");
 
-function walk(dir) {
-  return readdirSync(dir).flatMap((name) => {
-    const path = join(dir, name);
-    return statSync(path).isDirectory() ? walk(path) : [path];
-  });
-}
-
 const files = Object.fromEntries(
-  walk(skill)
-    .map((path) => [relative(skill, path).split("\\").join("/"), readFileSync(path, "utf8")])
+  readdirSync(skill, { recursive: true })
+    .filter((file) => statSync(join(skill, file)).isFile())
+    .map((file) => [file.split("\\").join("/"), readFileSync(join(skill, file), "utf8")])
     .sort(([a], [b]) => a.localeCompare(b))
 );
 

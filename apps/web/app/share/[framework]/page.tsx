@@ -15,7 +15,8 @@ import {
   getShareFrameworkPage,
   SHARE_FRAMEWORK_SLUGS,
   shareCommand,
-  type ShareFrameworkPage,
+  shareGlance,
+  shareTerminals,
 } from "@/lib/share-framework-pages";
 import { Card } from "@/components/ui/card";
 
@@ -42,31 +43,12 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
   });
 }
 
-/** The two commands, as they are typed: the dev server, then the share. */
-function commands(page: ShareFrameworkPage): string {
-  return [
-    "# terminal 1: the dev server",
-    page.devCommand,
-    "",
-    "# terminal 2: the link",
-    shareCommand(page),
-  ].join("\n");
-}
-
 export default async function ShareFrameworkPageRoute({ params }: PageProps) {
   const { framework } = await params;
   const page = getShareFrameworkPage(framework);
   if (!page) notFound();
 
   const related = getRelatedShareFrameworkPages(page.slug);
-  const glance: [string, string][] = [
-    ["Dev server", `\`${page.devCommand}\`, port ${page.port}`],
-    ["Share it", `\`${shareCommand(page)}\``],
-    ["Setting to add", page.hostSetting],
-    ["Without it", page.withoutIt],
-    ["Hot reload", page.hotReload],
-    ["URLs and cookies", page.urlsAndCookies],
-  ];
 
   return (
     <main className="min-h-screen pt-12 pb-20 px-4">
@@ -101,7 +83,7 @@ export default async function ShareFrameworkPageRoute({ params }: PageProps) {
           <p className="text-xl text-muted-foreground mb-6">
             <InlineCode text={page.intro} />
           </p>
-          <CodeSample code={commands(page)} copy={shareCommand(page)} />
+          <CodeSample code={shareTerminals(page)} copy={shareCommand(page)} />
           <p className="text-sm text-muted-foreground mt-3 mb-6">
             The link is <code className="font-mono">https://&lt;name&gt;.sharehooks.cc</code> and
             works until you press Ctrl-C. No <code className="font-mono">whk</code> yet?{" "}
@@ -113,7 +95,7 @@ export default async function ShareFrameworkPageRoute({ params }: PageProps) {
         <section className="mb-12">
           <h2 className="text-2xl md:text-3xl font-bold mb-6">{page.label} at a glance</h2>
           <Card className="text-sm divide-y divide-foreground/10" render={<dl />}>
-            {glance.map(([label, value]) => (
+            {shareGlance(page).map(([label, value]) => (
               <div
                 key={label}
                 className="py-2.5 first:pt-0 last:pb-0 sm:grid sm:grid-cols-[9.5rem_1fr] sm:gap-6"

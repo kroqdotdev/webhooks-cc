@@ -1,4 +1,4 @@
-import type { Element, ElementContent, Root, RootContent } from "hast";
+import type { Element, Root, RootContent } from "hast";
 import rehypeParse from "rehype-parse";
 import rehypeRemark from "rehype-remark";
 import remarkGfm from "remark-gfm";
@@ -33,9 +33,7 @@ const DROPPED = new Set([
   "nav",
 ]);
 
-function keep(node: ElementContent | RootContent): boolean {
-  if (node.type === "comment" || node.type === "doctype") return false;
-  if (node.type !== "element") return true;
+function keep(node: Element): boolean {
   if (DROPPED.has(node.tagName)) return false;
   // Decoration hidden from assistive technology is hidden from agents too.
   // A hidden="until-found" FAQ answer is not decoration, and stays.

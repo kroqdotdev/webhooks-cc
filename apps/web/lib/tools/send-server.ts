@@ -3,6 +3,7 @@ import { isbot } from "isbot";
 import type { SendOptions, SendResult } from "@/lib/forwarding/send";
 import type { Outgoing } from "@/lib/forwarding/relay";
 import { checkForwardUrl } from "@/lib/forwarding/target";
+import { isValidSlug } from "@/lib/slug";
 import type { NetworkBlockSurface } from "@/lib/supabase/database";
 import { rateLimitIpBucket, rateLimitWideIpBucket, type RateLimitInfo } from "@/lib/rate-limit";
 import { readBodyUpTo } from "@/lib/request-body";
@@ -333,12 +334,9 @@ function limitsFor(clientIp: string, target: Target): Limit[] {
   ];
 }
 
-/** The receiver's slug rule (is_valid_slug in apps/receiver-rs). */
-const SLUG = /^[a-zA-Z0-9_-]{1,50}$/;
-
 /** True unless the slug names an endpoint that is known to have an account. */
 async function guestEndpointOrUnknown(deps: ToolSendDeps, slug: string): Promise<boolean> {
-  if (!SLUG.test(slug)) return true;
+  if (!isValidSlug(slug)) return true;
   try {
     return await deps.isGuestEndpoint(slug);
   } catch {

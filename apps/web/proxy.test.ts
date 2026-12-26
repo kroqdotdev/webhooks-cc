@@ -270,8 +270,8 @@ describe("proxy: remote MCP server", () => {
     expect(lookAlike.status).toBe(404);
   });
 
-  it("keeps the OAuth consent page out of search results", async () => {
-    const res = await proxy(new NextRequest("https://webhooks.cc/oauth/authorize"));
+  it.each(["/oauth/authorize", "/dashboard"])("keeps %s out of search results", async (path) => {
+    const res = await proxy(new NextRequest(`https://webhooks.cc${path}`));
     expect(res.headers.get("X-Robots-Tag")).toBe("noindex, nofollow");
   });
 });
@@ -331,10 +331,6 @@ describe("proxy: two sites", () => {
   beforeEach(() => {
     vi.stubEnv("NEXT_PUBLIC_APP_URL", "https://webhooks.cc");
     vi.stubEnv("NEXT_PUBLIC_MAILHOOKS_URL", "https://mailhooks.cc");
-  });
-
-  afterEach(() => {
-    vi.unstubAllEnvs();
   });
 
   it("serves mailhooks.cc's own paths and marks the request's site", async () => {

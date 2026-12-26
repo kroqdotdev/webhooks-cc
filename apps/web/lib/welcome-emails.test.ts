@@ -57,7 +57,6 @@ describe("sendWelcomeEmails", () => {
   });
 
   it("records each account before sending, so a failure after the send cannot repeat it", async () => {
-    claimReturns([claimed[0]]);
     const order: string[] = [];
     rpc.mockImplementation(async (fn: string) => {
       order.push(fn);

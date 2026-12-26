@@ -142,11 +142,6 @@ export const NAV_SECTIONS: NavSection[] = [
 // Derived data
 // -------------------------------------------------------------------
 
-/** Flat ordered list of all nav items (for prev/next computation) */
-export function getFlatNavItems(): NavItem[] {
-  return NAV_SECTIONS.flatMap((section) => section.items);
-}
-
 /** Get prev and next pages relative to the given href */
 export function getPrevNext(href: string): {
   prev: (NavItem & { section: string }) | null;

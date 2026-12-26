@@ -26,7 +26,7 @@ export async function register() {
       startWelcomeEmailPoller();
     }
 
-    // Send forwarded email (lib/forwarding/worker.ts); see EMAIL_FORWARDING_WORKER.
+    // Send deliveries to destinations (lib/forwarding/worker.ts); see EMAIL_FORWARDING_WORKER.
     if (serverEnv().EMAIL_FORWARDING_WORKER) {
       const { startForwardingWorker } = await import("./lib/forwarding/worker");
       startForwardingWorker();

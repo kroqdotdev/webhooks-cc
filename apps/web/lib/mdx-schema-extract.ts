@@ -64,9 +64,7 @@ export function extractHowToSteps(source: string): HowToStep[] {
   while ((match = re.exec(source)) !== null) {
     const name = match[1];
     const text = stripToText(match[2]);
-    if (name) {
-      steps.push({ name, text: text || name });
-    }
+    steps.push({ name, text: text || name });
   }
   return steps;
 }

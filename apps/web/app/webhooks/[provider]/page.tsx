@@ -211,7 +211,7 @@ export default async function ProviderWebhookPage({ params }: PageProps) {
                   borderColor: icon.border,
                 }}
               >
-                <ProviderIcon glyph={icon.glyph} fallbackText={icon.text} className="h-7 w-7" />
+                <ProviderIcon glyph={icon.glyph} className="h-7 w-7" />
               </span>
             )}
             <h1 className="text-4xl md:text-5xl font-bold tracking-tight">

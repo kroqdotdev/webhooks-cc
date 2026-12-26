@@ -36,7 +36,7 @@ export function ProviderStrip() {
                     // A near-white brand colour would vanish on the white chip: use the text colour.
                     style={{ color: isNearWhite(icon.background) ? undefined : icon.background }}
                   >
-                    <ProviderIcon glyph={icon.glyph} fallbackText={icon.text} className="h-4 w-4" />
+                    <ProviderIcon glyph={icon.glyph} className="h-4 w-4" />
                   </span>
                 )}
                 {provider.label}

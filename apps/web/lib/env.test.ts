@@ -1,8 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-// serverEnv() parses an explicit list of process.env reads, so a key added to
-// the schema but not to that list silently takes its default. Load the real
-// module, not a mock, so the list is what gets tested.
+// The real module, not a mock: the schema's defaults and blank-value handling
+// are what these tests are about.
 async function loadServerEnv() {
   vi.stubEnv("CAPTURE_SHARED_SECRET", "test-secret");
   vi.stubEnv("SUPABASE_URL", "http://localhost:8000");

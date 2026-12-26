@@ -2,9 +2,9 @@ import { authenticateRequest } from "@/lib/api-auth";
 import { serverEnv } from "@/lib/env";
 import { checkRateLimitWithInfo, applyRateLimitHeaders, getClientIp } from "@/lib/rate-limit";
 import { parseJsonBodyWith } from "@/lib/request-validation";
+import { isValidSlug } from "@/lib/slug";
 import { z } from "zod";
 
-const SLUG_REGEX = /^[a-zA-Z0-9_-]{1,50}$/;
 const ALLOWED_METHODS = new Set(["GET", "POST", "PUT", "PATCH", "DELETE"]);
 const MAX_BODY_LENGTH = 1_048_576; // 1MB, matches receiver limit
 // Room for the largest body allowed however JSON escapes it (six bytes a
@@ -52,7 +52,7 @@ export async function POST(request: Request) {
     return Response.json({ error: "Invalid method" }, { status: 400 });
   }
 
-  if (!slug || !SLUG_REGEX.test(String(slug))) {
+  if (!slug || !isValidSlug(String(slug))) {
     return Response.json({ error: "Invalid slug" }, { status: 400 });
   }
 

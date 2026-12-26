@@ -1,3 +1,5 @@
+import { isValidSlug } from "@/lib/slug";
+
 /**
  * The endpoint /dashboard opens by itself, the first favourite or else the
  * newest, kept in this browser so that the next visit can ask for its
@@ -7,13 +9,6 @@
  * (supabase-auth-provider.tsx).
  */
 const KEY = "dashboard_endpoint";
-// As getWebhookUrl() in lib/constants.ts has it, which would bring the whole
-// environment's validation along to every page.
-const SLUG = /^[a-zA-Z0-9_-]{1,50}$/;
-
-export function isValidSlug(slug: string): boolean {
-  return SLUG.test(slug);
-}
 
 /** Keeps the endpoint for the next visit; none forgets it. */
 export function rememberDefaultEndpoint(slug: string | undefined): void {

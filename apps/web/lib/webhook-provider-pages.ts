@@ -1,6 +1,6 @@
 import { TEMPLATE_METADATA, TEMPLATE_PROVIDERS, type TemplateProvider } from "@webhooks-cc/sdk";
 import { getSignaturePreset } from "@/lib/tools/signature";
-import { getWebProviderCredentialLabel, getWebProviderInfo } from "./provider-catalog";
+import { getWebProviderCredentialLabel, WEB_PROVIDER_CATALOG } from "./provider-catalog";
 import { hasProviderTestSnippet, PROVIDER_TEST_SNIPPET_ADDED } from "./provider-test-snippet";
 
 export type WebhookProviderCategory =
@@ -261,18 +261,11 @@ const PROVIDER_EDITORIAL: Record<TemplateProvider, ProviderEditorial> = {
   },
 };
 
-// Keyed by both the raw SDK algorithm ids and the catalog's formatted strings,
-// so the catalog-first resolution below still yields the most descriptive copy.
+/** What a page says for the catalog's short algorithm names; the others are shown as they are. */
 const ALGORITHM_LABELS: Record<string, string> = {
-  "hmac-sha256": "HMAC-SHA256",
-  "hmac-sha1": "HMAC-SHA1",
-  "rsa-sha256": "RSA-SHA256 (certificate-based)",
   "RSA-SHA256": "RSA-SHA256 (certificate-based)",
-  "jwt-es256": "JWT (ES256)",
   "JWT ES256": "JWT (ES256)",
-  token: "Shared token comparison",
   Token: "Shared token comparison",
-  "token-or-hmac-sha256": "Secret token comparison, or HMAC-SHA256 with a signing token",
   "Token or HMAC-SHA256": "Secret token comparison, or HMAC-SHA256 with a signing token",
 };
 
@@ -3357,8 +3350,8 @@ export const WEBHOOK_PROVIDER_SLUGS: readonly string[] = [
   ...Object.keys(CAPTURE_ONLY_PROVIDERS),
 ];
 
-// All page data derives from static SDK metadata, so build it once at module
-// load and serve lookups from a Map.
+// All page data derives from static SDK metadata, so it is built once, on the
+// first lookup.
 let pagesBySlug: ReadonlyMap<string, WebhookProviderPage> | null = null;
 
 /**
@@ -3399,26 +3392,10 @@ export function getWebhookProviderPage(slug: string): WebhookProviderPage | null
 function buildWebhookProviderPage(provider: TemplateProvider): WebhookProviderPage {
   const meta = TEMPLATE_METADATA[provider];
   const editorial = PROVIDER_EDITORIAL[provider];
-  const info = getWebProviderInfo(provider);
-  const sdkAlgorithm = "signatureAlgorithm" in meta ? meta.signatureAlgorithm : null;
-  const sdkHeader = "signatureHeader" in meta ? (meta.signatureHeader ?? null) : null;
-
-  // The web provider catalog carries hand-tuned overrides the raw SDK template
-  // metadata lacks - e.g. Discord verifies with the x-signature-ed25519 header
-  // using Ed25519, neither of which is in its SDK template. Prefer the catalog
-  // so this page never contradicts the catalog the dashboard verifies against.
-  const catalogHeader = info?.header ? info.header : null;
-  const catalogAlgorithm =
-    info?.algorithm && info.algorithm !== "Not applicable" ? info.algorithm : null;
-  const signatureHeader = catalogHeader ?? sdkHeader;
-  // Catalog overrides win (consistent with signatureHeader above), falling back
-  // to the SDK's raw algorithm id; either form is enriched via ALGORITHM_LABELS.
-  const resolvedAlgorithm = catalogAlgorithm ?? sdkAlgorithm ?? null;
-  const signatureAlgorithmLabel = resolvedAlgorithm
-    ? (ALGORITHM_LABELS[resolvedAlgorithm] ?? resolvedAlgorithm)
-    : null;
-
-  const label = info?.label ?? provider;
+  // The catalog, not the SDK's template metadata, which lacks what the catalog
+  // sets by hand (Discord's Ed25519 and its header).
+  const info = WEB_PROVIDER_CATALOG[provider];
+  const { label } = info;
   const defaultTemplate = "defaultTemplate" in meta ? meta.defaultTemplate : null;
   // A page that shows the CI test snippet changed when the snippet arrived.
   const showsSnippet = hasProviderTestSnippet({
@@ -3444,10 +3421,13 @@ function buildWebhookProviderPage(provider: TemplateProvider): WebhookProviderPa
     category: editorial.category,
     templates: meta.templates,
     defaultTemplate,
-    signatureHeader,
-    signatureAlgorithmLabel,
+    signatureHeader: info.header || null,
+    signatureAlgorithmLabel:
+      info.algorithm === "Not applicable"
+        ? null
+        : (ALGORITHM_LABELS[info.algorithm] ?? info.algorithm),
     secretRequired: meta.secretRequired,
-    verifySupported: info?.verificationMode === "secret" || info?.verificationMode === "publicKey",
+    verifySupported: info.verificationMode !== "unsupported",
     credentialLabel: getWebProviderCredentialLabel(provider),
     signatureNote: PROVIDER_SEO[provider]?.signatureNote ?? null,
     inSdk: true,

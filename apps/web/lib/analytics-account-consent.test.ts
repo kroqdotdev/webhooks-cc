@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { memoryStorage } from "@/lib/test-storage";
 
 let consent = "pending";
 const optIn = vi.fn(() => {
@@ -18,15 +19,6 @@ vi.mock("posthog-js", () => ({
   },
 }));
 
-function memoryStorage() {
-  const map = new Map<string, string>();
-  return {
-    map,
-    getItem: (key: string) => map.get(key) ?? null,
-    setItem: (key: string, value: string) => void map.set(key, value),
-    removeItem: (key: string) => void map.delete(key),
-  };
-}
 const session = memoryStorage();
 const local = memoryStorage();
 vi.stubGlobal("window", {});
