@@ -22,9 +22,10 @@ use crate::cli::output::{
     Cell, bold, dim, green, header_row, print_request_detail, print_request_line, red,
     sanitize_line, table_lines,
 };
+use crate::cli::wait::parse_timeout;
 use crate::error::CliError;
 use crate::types::CapturedRequest;
-use crate::util::format::{format_timestamp, parse_duration};
+use crate::util::format::format_timestamp;
 
 /// Captures one sandbox endpoint takes before it answers 429.
 pub const SANDBOX_REQUESTS_PER_ENDPOINT: u32 = 25;
@@ -348,7 +349,7 @@ pub async fn requests(
 ) -> Result<()> {
     let store = store_for(client);
     let sandbox = require_sandbox(client, &store)?;
-    let list = sandbox
+    let (list, _) = sandbox
         .list_requests(slug, since, limit)
         .await
         .map_err(explain_gone)?;
@@ -408,11 +409,14 @@ pub async fn wait(
     count: u32,
     json: bool,
 ) -> Result<()> {
-    let timeout_ms = parse_duration(timeout)?;
+    let timeout_ms = parse_timeout(timeout)?;
     let store = store_for(client);
     let sandbox = require_sandbox(client, &store)?;
     let deadline = Instant::now() + Duration::from_millis(timeout_ms.max(0) as u64);
-    let mut last_checked = since.unwrap_or_else(|| now_ms() - WAIT_LOOKBACK_MS);
+    // The first list without --since is a whole one (an endpoint holds at most
+    // 25), and its `Date` says where the look-back starts: this machine's
+    // clock may be wrong.
+    let mut last_checked = since;
     let mut seen = HashSet::new();
     let mut collected: Vec<Value> = Vec::new();
     if !json {
@@ -427,17 +431,18 @@ pub async fn wait(
     loop {
         let mut pause = WAIT_POLL;
         match sandbox
-            .list_requests(slug, Some(last_checked), Some(MAX_LIST))
+            .list_requests(slug, last_checked, Some(MAX_LIST))
             .await
         {
-            Ok(list) => {
+            Ok((list, server_time)) => {
+                let from = last_checked
+                    .unwrap_or_else(|| server_time.unwrap_or_else(now_ms) - WAIT_LOOKBACK_MS);
+                let received = |r: &Value| r.get("receivedAt").and_then(Value::as_i64).unwrap_or(0);
                 let mut items = list.as_array().cloned().unwrap_or_default();
-                items.sort_by_key(|r| r.get("receivedAt").and_then(Value::as_i64).unwrap_or(0));
-                for item in &items {
-                    if let Some(at) = item.get("receivedAt").and_then(Value::as_i64) {
-                        last_checked = last_checked.max(at - WAIT_OVERLAP_MS);
-                    }
-                }
+                items.retain(|r| received(r) >= from);
+                items.sort_by_key(received);
+                let newest = items.last().map_or(from, received);
+                last_checked = Some(from.max(newest - WAIT_OVERLAP_MS));
                 for item in items {
                     let Some(id) = request_id(&item) else {
                         continue;
@@ -608,7 +613,7 @@ pub async fn connect(
         }
         return Ok(());
     }
-    let cap_ms = timeout.map(parse_duration).transpose()?;
+    let cap_ms = timeout.map(parse_timeout).transpose()?;
 
     // A sandbox registered by an earlier process cannot be claimed: its
     // claim token was never saved. A service_auth registration asks the

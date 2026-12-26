@@ -168,7 +168,7 @@ pub(crate) async fn collect(
         // A poll may collect the result, which is handed over once: never
         // start one past the deadline.
         if Instant::now() >= deadline {
-            return Err(CliError::Timeout(format!(
+            return Err(CliError::Unanswered(format!(
                 "Not answered yet. Run `whk approvals wait {id}` to keep waiting."
             ))
             .into());

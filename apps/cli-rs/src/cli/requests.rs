@@ -6,6 +6,7 @@ use crate::cli::ExportFormat;
 use crate::cli::output::{
     bold, dim, green, print_request_detail, print_request_line, print_search_hit,
 };
+use crate::tunnel::build_target_url;
 use crate::types::CountResult;
 use crate::util::format::format_timestamp;
 
@@ -38,7 +39,7 @@ pub async fn list(
             crate::outln!("\n  {} --cursor {}", dim("Next page:"), next);
         }
     } else {
-        let result = client.list_requests(slug, Some(limit), since).await?;
+        let result = client.list_requests(slug, Some(limit), since, None).await?;
         if json {
             crate::outln!("{}", serde_json::to_string_pretty(&result.json())?);
             return Ok(());
@@ -376,7 +377,10 @@ pub async fn export(
     output: Option<&str>,
     _json: bool,
 ) -> Result<()> {
-    let result = client.list_requests(slug, Some(limit), since).await?;
+    // Emails are no HTTP requests: neither format can hold one.
+    let result = client
+        .list_requests(slug, Some(limit), since, Some("http"))
+        .await?;
 
     if result.requests.is_empty() {
         crate::outln!("  No requests to export.");
@@ -415,13 +419,13 @@ fn build_har_export(base_url: &str, requests: &[crate::types::CapturedRequest]) 
                 .map(|(k, v)| serde_json::json!({ "name": k, "value": v }))
                 .collect();
 
-            let query: Vec<serde_json::Value> = r
-                .query_params
+            let url = build_target_url(base_url, r);
+            // From the URL, so a name sent twice is listed twice.
+            let query: Vec<serde_json::Value> = reqwest::Url::parse(&url)
                 .iter()
+                .flat_map(|url| url.query_pairs())
                 .map(|(k, v)| serde_json::json!({ "name": k, "value": v }))
                 .collect();
-
-            let url = format!("{}{}", base_url, r.path);
 
             let mut request = serde_json::json!({
                 "method": r.method,
@@ -472,8 +476,9 @@ fn build_curl_export(base_url: &str, requests: &[crate::types::CapturedRequest])
     requests
         .iter()
         .map(|r| {
-            let url = format!("{}{}", base_url, r.path);
-            let mut parts = vec![format!("curl -X {}", shell_escape(&r.method))];
+            let url = build_target_url(base_url, r);
+            // --globoff: curl would read [1-3] or {a,b} in the query as a range.
+            let mut parts = vec![format!("curl --globoff -X {}", shell_word(&r.method))];
 
             for (k, v) in &r.headers {
                 if sensitive.contains(&k.to_lowercase().as_str()) {
@@ -482,8 +487,9 @@ fn build_curl_export(base_url: &str, requests: &[crate::types::CapturedRequest])
                 parts.push(format!("-H '{}: {}'", shell_escape(k), shell_escape(v)));
             }
 
+            // Not -d, which reads a file when the body starts with @.
             if let Some(ref body) = r.body {
-                parts.push(format!("-d '{}'", shell_escape(body)));
+                parts.push(format!("--data-raw '{}'", shell_escape(body)));
             }
 
             parts.push(format!("'{}'", shell_escape(&url)));
@@ -553,6 +559,37 @@ mod search_output_tests {
                 Some("http://localhost:3110")
             ),
             "whk requests count --api-url=http://localhost:3110 --cursor=c"
+        );
+    }
+
+    #[test]
+    fn exports_rebuild_the_captured_request() {
+        let request: crate::types::CapturedRequest = serde_json::from_value(json!({
+            "id": "r1", "endpointId": "e1", "method": "`id`", "path": "/hook[1-3]",
+            "headers": {}, "queryRaw": "a+b=1%262&a='&a=3", "body": "@it's",
+            "ip": "", "size": 0, "receivedAt": 0
+        }))
+        .unwrap();
+        let base = "https://go.webhooks.cc/w/acme";
+        // The shell and curl read none of what the sender chose.
+        assert_eq!(
+            build_curl_export(base, std::slice::from_ref(&request)),
+            "curl --globoff -X '`id`' \\\n  --data-raw '@it'\\''s' \\\n  'https://go.webhooks.cc/w/acme/hook%5B1-3%5D?a+b=1%262&a='\\''&a=3'"
+        );
+        let har: serde_json::Value =
+            serde_json::from_str(&build_har_export(base, &[request])).unwrap();
+        let request = &har["log"]["entries"][0]["request"];
+        assert_eq!(
+            request["url"],
+            "https://go.webhooks.cc/w/acme/hook%5B1-3%5D?a+b=1%262&a='&a=3"
+        );
+        assert_eq!(
+            request["queryString"],
+            json!([
+                { "name": "a b", "value": "1&2" },
+                { "name": "a", "value": "'" },
+                { "name": "a", "value": "3" }
+            ])
         );
     }
 

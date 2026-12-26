@@ -579,7 +579,7 @@ async fn wait_until_paid(
         if expired {
             return expired_error(unsettled);
         }
-        CliError::Timeout(format!(
+        CliError::Unanswered(format!(
             "Not paid yet. Run `whk billing checkout-status {id} --wait` to keep waiting."
         ))
         .into()

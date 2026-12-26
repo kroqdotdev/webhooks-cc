@@ -9041,8 +9041,8 @@ components:
         previewData:
           type: ["object", "null"]
           description: |
-            What visitors downloaded from `whk share` previews this UTC month. Null where sharing
-            is not offered.
+            The data that passed through your `whk share` previews this UTC month, both ways (what
+            visitors download and what they upload). Null where sharing is not offered.
           required: [bytes, limitBytes, over, resetsAt]
           properties:
             bytes:

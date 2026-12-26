@@ -5,7 +5,7 @@
 //!
 //! Run with: cargo test --test sandbox
 
-use axum::extract::{Form, Path, State};
+use axum::extract::{Form, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -224,6 +224,7 @@ async fn sandbox_requests(
     State(fake): State<Shared>,
     headers: HeaderMap,
     Path(slug): Path<String>,
+    Query(query): Query<HashMap<String, i64>>,
 ) -> Response {
     let mut fake = fake.lock().unwrap();
     if bearer(&fake, &headers).is_none() {
@@ -238,8 +239,14 @@ async fn sandbox_requests(
         )
             .into_response();
     }
-    let now = chrono::Utc::now().timestamp_millis();
-    Json(json!([{
+    // The machine whk runs on is an hour ahead of the server's clock.
+    let now = chrono::Utc::now() - chrono::TimeDelta::hours(1);
+    let date = [("date", now.to_rfc2822())];
+    let now = now.timestamp_millis();
+    if query.get("since").is_some_and(|since| *since > now) {
+        return (date, Json(json!([]))).into_response();
+    }
+    let list = json!([{
         "id": "6f1c2d4e-8a1b-4c3d-9e2f-0a1b2c3d4e5f",
         "endpointId": format!("id-{slug}"),
         "method": "POST",
@@ -250,8 +257,8 @@ async fn sandbox_requests(
         "ip": "192.0.2.1",
         "size": 11,
         "receivedAt": now,
-    }]))
-    .into_response()
+    }]);
+    (date, Json(list)).into_response()
 }
 
 async fn api_endpoints(State(fake): State<Shared>, headers: HeaderMap) -> Response {

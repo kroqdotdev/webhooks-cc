@@ -113,7 +113,7 @@ impl Tunnel {
         }
 
         let start = Instant::now();
-        let target_url = build_target_url(&self.target_base, &req.path, &req.query_params);
+        let target_url = build_target_url(&self.target_base, req);
 
         let method: reqwest::Method = req.method.parse().unwrap_or(reqwest::Method::GET);
 
@@ -270,10 +270,17 @@ fn should_filter_header(lower: &str) -> bool {
     lower.starts_with("cf-")
 }
 
-fn build_target_url(base: &str, path: &str, query_params: &HashMap<String, String>) -> String {
-    let mut url = join_path(base, path);
-    if !query_params.is_empty() {
-        let qs: Vec<String> = query_params
+/// The captured path and query added to `base`. The query is stored apart from
+/// the path: as it was sent when the server says so, otherwise from its parameters,
+/// which hold one value a name.
+pub fn build_target_url(base: &str, req: &CapturedRequest) -> String {
+    let mut url = join_path(base, &crate::util::url::encode_path(&req.path));
+    if let Some(raw) = &req.query_raw {
+        url.push('?');
+        url.push_str(raw);
+    } else if !req.query_params.is_empty() {
+        let qs: Vec<String> = req
+            .query_params
             .iter()
             .map(|(k, v)| {
                 format!(
@@ -341,10 +348,16 @@ mod tests {
         assert!(parse_target("example.com:80").is_err());
     }
 
+    fn captured(path: &str) -> CapturedRequest {
+        serde_json::from_value(serde_json::json!({
+            "id": "r1", "endpointId": "e1", "method": "GET", "path": path, "receivedAt": 0
+        }))
+        .unwrap()
+    }
+
     #[test]
     fn test_build_target_url_keeps_the_host_for_paths_without_a_slash() {
-        let params = HashMap::new();
-        let url = build_target_url("http://localhost:8080", "acme+run@mailhooks.cc", &params);
+        let url = build_target_url("http://localhost:8080", &captured("acme+run@mailhooks.cc"));
         assert_eq!(url, "http://localhost:8080/acme+run@mailhooks.cc");
         assert_eq!(
             reqwest::Url::parse(&url).unwrap().host_str(),
@@ -361,14 +374,41 @@ mod tests {
     }
 
     #[test]
-    fn test_build_target_url_encodes_special_chars() {
-        let mut params = HashMap::new();
-        params.insert("q".into(), "hello world&more".into());
-        let url = build_target_url("http://localhost:8080", "/hook", &params);
-        assert!(
-            url.contains("hello%20world%26more"),
-            "URL should encode special chars: {url}"
-        );
+    fn the_target_url_encodes_the_path_and_never_leaves_the_base() {
+        for (path, url) in [
+            ("/a#b", "/base/a%23b?x=1"),
+            ("/a?b", "/base/a%3Fb?x=1"),
+            ("/a b", "/base/a%20b?x=1"),
+            ("/100%", "/base/100%25?x=1"),
+            ("/\u{e6}/v1:run@x", "/base/%C3%A6/v1:run@x?x=1"),
+            ("/../admin", "/base/admin?x=1"),
+            ("/a/./../../b/", "/base/a/b/?x=1"),
+            ("/..\\admin", "/base/..%5Cadmin?x=1"),
+            ("/%2e%2e/admin", "/base/%252e%252e/admin?x=1"),
+            ("/..", "/base?x=1"),
+            ("/", "/base/?x=1"),
+        ] {
+            let mut request = captured(path);
+            request.query_raw = Some("x=1".into());
+            let built = build_target_url("http://localhost:3000/base", &request);
+            assert_eq!(built, format!("http://localhost:3000{url}"), "{path}");
+            // The URL parser changes nothing, so this is what is requested.
+            assert_eq!(reqwest::Url::parse(&built).unwrap().as_str(), built);
+        }
+    }
+
+    #[test]
+    fn the_target_url_has_the_query_as_sent_or_rebuilt_in_a_stable_order() {
+        let mut request = captured("/hook");
+        request.query_params = [("b", "1"), ("c", ""), ("a", "x y&z")]
+            .map(|(k, v)| (k.into(), v.into()))
+            .into();
+        request.query_raw = Some("b=1&a=x+y&a=2&c".into());
+        let url = build_target_url("http://localhost:8080", &request);
+        assert_eq!(url, "http://localhost:8080/hook?b=1&a=x+y&a=2&c");
+        request.query_raw = None;
+        let url = build_target_url("http://localhost:8080", &request);
+        assert_eq!(url, "http://localhost:8080/hook?a=x%20y%26z&b=1&c=");
     }
 
     #[test]
@@ -613,7 +653,7 @@ mod email_live_tests {
         let bytes = axum::body::to_bytes(body, 1024 * 1024).await.unwrap();
         seen.lock().unwrap().deliveries.push(Delivery {
             method: parts.method.to_string(),
-            path: parts.uri.path().to_string(),
+            path: parts.uri.to_string(),
             headers: parts.headers,
             body: bytes.to_vec(),
         });
@@ -647,6 +687,21 @@ mod email_live_tests {
             r#"{{"_id":"{id}","endpointId":"ep","method":"EMAIL","path":"acme+run@mailhooks.cc","headers":{{"subject":"Your code"}},"body":"Subject: Your code\r\n\r\nYour code is 482913","queryParams":{{}},"ip":"192.0.2.1","size":48,"receivedAt":1,"kind":"email"}}"#
         );
         serde_json::from_str(&json).unwrap()
+    }
+
+    #[tokio::test]
+    async fn sends_a_request_to_its_path_and_query_under_the_target() {
+        let (base, seen) = start_server().await;
+        let mut request = email("r1");
+        request.kind = None;
+        request.path = "/../a b#c".into();
+        request.query_params = [("q".to_string(), "1&2".to_string())].into();
+        let tunnel = Tunnel::new(format!("{base}/base"), HashMap::new()).unwrap();
+        assert!(tunnel.forward(&request).await.success);
+        assert_eq!(
+            seen.lock().unwrap().deliveries[0].path,
+            "/base/a%20b%23c?q=1%262"
+        );
     }
 
     #[tokio::test]

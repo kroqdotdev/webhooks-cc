@@ -47,7 +47,7 @@ pub async fn run(client: &ApiClient, request_id: &str, target_url: &str, json: b
     }
 
     let method: reqwest::Method = req.method.parse().unwrap_or(reqwest::Method::POST);
-    let url = crate::tunnel::join_path(target_url, &req.path);
+    let url = crate::tunnel::build_target_url(target_url, &req);
 
     let mut headers = HeaderMap::new();
     for (k, v) in &req.headers {

@@ -5,6 +5,7 @@
 
 use crate::util::url::encode;
 use anyhow::Result;
+use reqwest::header::HeaderMap;
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
@@ -86,7 +87,13 @@ impl Sandbox {
         self.session.registration_id()
     }
 
-    async fn call(&self, method: Method, path: &str, body: Option<Value>) -> Result<Option<Value>> {
+    /// The JSON answer (`None` for 204) and its headers.
+    async fn call(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Value>,
+    ) -> Result<(Option<Value>, HeaderMap)> {
         crate::api::client::checked_path(&format!("/api/agent/sandbox{path}"))?;
         let url = format!("{}/api/agent/sandbox{path}", self.base_url);
         let resp = self
@@ -100,10 +107,10 @@ impl Sandbox {
             })
             .await?;
         let status = resp.status();
-        if status == StatusCode::NO_CONTENT {
-            return Ok(None);
-        }
         let headers = resp.headers().clone();
+        if status == StatusCode::NO_CONTENT {
+            return Ok((None, headers));
+        }
         let text = resp.text().await.unwrap_or_default();
         let parsed: Option<Value> = serde_json::from_str(&text).ok();
         if !status.is_success() {
@@ -114,7 +121,7 @@ impl Sandbox {
             return Err(error.into());
         }
         match parsed {
-            Some(value) => Ok(Some(value)),
+            Some(value) => Ok((Some(value), headers)),
             None => Err(AgentError::new(
                 "invalid_response",
                 status.as_u16(),
@@ -133,7 +140,11 @@ impl Sandbox {
     }
 
     async fn value(&self, method: Method, path: &str, body: Option<Value>) -> Result<Value> {
-        Ok(self.call(method, path, body).await?.unwrap_or(Value::Null))
+        Ok(self
+            .call(method, path, body)
+            .await?
+            .0
+            .unwrap_or(Value::Null))
     }
 
     /// A new capture endpoint. 409 `sandbox_endpoint_limit` at 3 live,
@@ -164,13 +175,14 @@ impl Sandbox {
         .map(|_| ())
     }
 
-    /// Captured requests, newest first (the server returns at most 100).
+    /// Captured requests, newest first (the server returns at most 100), and
+    /// the server's clock in ms.
     pub async fn list_requests(
         &self,
         slug: &str,
         since: Option<i64>,
         limit: Option<u32>,
-    ) -> Result<Value> {
+    ) -> Result<(Value, Option<i64>)> {
         let mut query = Vec::new();
         if let Some(since) = since {
             query.push(format!("since={since}"));
@@ -183,12 +195,12 @@ impl Sandbox {
         } else {
             format!("?{}", query.join("&"))
         };
-        self.value(
-            Method::GET,
-            &format!("/endpoints/{}/requests{suffix}", encode(slug)),
-            None,
-        )
-        .await
+        let path = format!("/endpoints/{}/requests{suffix}", encode(slug));
+        let (list, headers) = self.call(Method::GET, &path, None).await?;
+        Ok((
+            list.unwrap_or(Value::Null),
+            crate::api::stream::server_time_ms(&headers),
+        ))
     }
 
     pub async fn get_request(&self, id: &str) -> Result<Value> {

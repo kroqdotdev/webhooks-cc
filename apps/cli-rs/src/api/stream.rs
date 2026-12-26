@@ -466,7 +466,7 @@ fn with_jitter(base: Duration) -> Duration {
 /// at or before the server's own connection start: a replay floor here can
 /// only over-replay (handled by the recent-id dedup), never skip a request that
 /// was captured in the same second as the drop.
-fn server_time_ms(headers: &HeaderMap) -> Option<i64> {
+pub(crate) fn server_time_ms(headers: &HeaderMap) -> Option<i64> {
     let raw = headers.get(DATE)?.to_str().ok()?;
     let parsed = chrono::DateTime::parse_from_rfc2822(raw).ok()?;
     Some(parsed.timestamp() * 1000)

@@ -1052,7 +1052,7 @@ fn request_line(req: &CapturedRequest, outcome: &str) -> String {
             bold(&sanitize_line(&subject))
         )
     } else {
-        sanitize(&req.path)
+        sanitize_line(&req.path)
     };
     format!(
         "  {} {} {} -> {}",
@@ -1142,11 +1142,17 @@ mod tests {
     }
 
     #[test]
-    fn an_email_line_shows_the_recipient_and_subject_on_one_line() {
+    fn what_a_sender_wrote_stays_on_one_line() {
         let line = request_line(&email(), "204");
         assert!(line.contains("acme+run@mailhooks.cc"), "{line}");
         assert!(line.contains("Your code"), "{line}");
         assert!(!line.contains('\n') && !line.contains('\r'), "{line}");
+        let mut request = email();
+        request.kind = Some("http".into());
+        request.method = "POST".into();
+        request.path = "/a\n  12:00:00 POST /fake".into();
+        let line = request_line(&request, "204");
+        assert!(line.contains("/a   12:00:00 POST /fake"), "{line}");
     }
 
     #[test]

@@ -14,9 +14,9 @@ pub fn sanitize(s: &str) -> String {
         .collect()
 }
 
-/// Like `sanitize`, but for text that must stay on one line, such as an
-/// email's subject or sender, which the sender controls: line breaks and tabs
-/// become spaces, so they cannot fake extra rows in a listing.
+/// Like `sanitize`, but for text that must stay on one line, such as a
+/// request's path or an email's subject, which the sender controls: line
+/// breaks and tabs become spaces, so they cannot fake extra rows in a listing.
 pub fn sanitize_line(s: &str) -> String {
     s.chars()
         .filter_map(|c| match c {
@@ -296,7 +296,7 @@ pub fn print_search_hit(hit: &SearchHit) {
         dim(&time),
         method,
         bold(&sanitize(&hit.slug)),
-        sanitize(&hit.path),
+        sanitize_line(&hit.path),
         dim(&size)
     );
 }
@@ -320,7 +320,7 @@ pub fn print_request_line(req: &CapturedRequest) {
             "  {} {} {} {}",
             dim(&time),
             method,
-            sanitize(&req.path),
+            sanitize_line(&req.path),
             dim(&size)
         ),
     }
@@ -422,6 +422,39 @@ pub fn parsed_section(parsed: Option<&ParsedEmail>) -> Vec<String> {
     out
 }
 
+/// Valid JSON on indented lines, every value as it was sent: printing the
+/// parsed value would round long numbers and drop repeated keys.
+fn indent_json(json: &str) -> String {
+    let opens = |c| matches!(c, '{' | '[');
+    let mut out = String::with_capacity(json.len());
+    let (mut depth, mut last) = (0, ' ');
+    let (mut in_string, mut escaped) = (false, false);
+    for c in json.chars() {
+        if in_string {
+            out.push(c);
+            (in_string, escaped) = (escaped || c != '"', c == '\\' && !escaped);
+            continue;
+        }
+        if c.is_ascii_whitespace() {
+            continue;
+        }
+        let closes = matches!(c, '}' | ']');
+        depth -= usize::from(closes);
+        if last == ',' || opens(last) != closes {
+            out.push('\n');
+            out.push_str(&"  ".repeat(depth));
+        }
+        out.push(c);
+        if c == ':' {
+            out.push(' ');
+        }
+        depth += usize::from(opens(c));
+        in_string = c == '"';
+        last = c;
+    }
+    out
+}
+
 pub fn print_request_detail(req: &CapturedRequest) {
     if let Some(email) = req.email.as_ref().filter(|_| req.is_email()) {
         print_email_detail(req, email);
@@ -433,7 +466,7 @@ pub fn print_request_detail(req: &CapturedRequest) {
         "  {} {} {}",
         dim("Method:"),
         method_color(&req.method),
-        sanitize(&req.path)
+        sanitize_line(&req.path)
     );
     crate::outln!("  {} {}", dim("IP:"), sanitize(&req.ip));
     crate::outln!("  {} {}", dim("Size:"), format_bytes(req.size));
@@ -446,7 +479,7 @@ pub fn print_request_detail(req: &CapturedRequest) {
     if !req.query_params.is_empty() {
         crate::outln!("\n{}", bold("Query Parameters"));
         for (k, v) in &req.query_params {
-            crate::outln!("  {} = {}", bold(&sanitize(k)), sanitize(v));
+            crate::outln!("  {} = {}", bold(&sanitize_line(k)), sanitize_line(v));
         }
     }
 
@@ -462,11 +495,8 @@ pub fn print_request_detail(req: &CapturedRequest) {
     if let Some(ref body) = req.body {
         crate::outln!("\n{}", bold("Body"));
         let sanitized_body = sanitize(body);
-        if let Ok(val) = serde_json::from_str::<serde_json::Value>(&sanitized_body) {
-            crate::outln!(
-                "{}",
-                serde_json::to_string_pretty(&val).unwrap_or(sanitized_body)
-            );
+        if serde_json::from_str::<serde_json::Value>(&sanitized_body).is_ok() {
+            crate::outln!("{}", indent_json(&sanitized_body));
         } else {
             crate::outln!("{sanitized_body}");
         }
@@ -549,6 +579,16 @@ pub fn allowance_lines(usage: &UsageInfo) -> Vec<(&'static str, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_json_body_is_indented_as_it_was_sent() {
+        let body = r#"{"id": 123456789012345678901,"amount":10.00,"a":[],"b":{ },"c":[1,{"d":"x\"{,:"}],"":""}"#;
+        assert_eq!(
+            indent_json(body),
+            "{\n  \"id\": 123456789012345678901,\n  \"amount\": 10.00,\n  \"a\": [],\n  \"b\": {},\n  \"c\": [\n    1,\n    {\n      \"d\": \"x\\\"{,:\"\n    }\n  ],\n  \"\": \"\"\n}"
+        );
+        assert_eq!(indent_json("\"a b\""), "\"a b\"");
+    }
 
     #[test]
     fn allowance_lines_say_when_each_frees_up() {

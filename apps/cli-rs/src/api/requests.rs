@@ -163,6 +163,7 @@ impl ApiClient {
         slug: &str,
         limit: Option<u32>,
         since: Option<i64>,
+        kind: Option<&str>,
     ) -> Result<Fetched<RequestList>> {
         self.require_auth()?;
         let mut params = vec![];
@@ -171,6 +172,9 @@ impl ApiClient {
         }
         if let Some(s) = since {
             params.push(format!("since={s}"));
+        }
+        if let Some(k) = kind {
+            params.push(format!("kind={k}"));
         }
         let qs = if params.is_empty() {
             String::new()

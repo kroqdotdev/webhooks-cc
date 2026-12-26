@@ -232,6 +232,7 @@ async fn run(args: Cli) -> Result<()> {
             mock_headers,
             signing_provider,
             signing_secret,
+            signing_header,
         }) => {
             cli::endpoints::create(
                 &client,
@@ -243,6 +244,7 @@ async fn run(args: Cli) -> Result<()> {
                 mock_headers,
                 signing_provider,
                 signing_secret,
+                signing_header,
                 args.json,
             )
             .await?;
