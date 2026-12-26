@@ -1766,6 +1766,12 @@ describe("subscription management", () => {
     await revokeTeamSubscription("sub_1");
 
     expect(revoke).toHaveBeenCalledWith("sub_1");
+
+    // Ended already, its webhook still on the way: nothing is left to revoke.
+    revoke.mockRejectedValueOnce(new Error("This subscription is already canceled"));
+    await expect(revokeTeamSubscription("sub_1")).resolves.toBeUndefined();
+    revoke.mockRejectedValueOnce(new Error("polar down"));
+    await expect(revokeTeamSubscription("sub_1")).rejects.toThrow("polar down");
   });
 });
 
@@ -2862,6 +2868,36 @@ describe("subscription event guards", () => {
     expect(update!.filters).toContainEqual(["eq", "billing_interval", "month"]);
     // Nothing else was written: the schedule waits for the redelivery.
     expect(teamsUpdates()).toHaveLength(1);
+  });
+
+  test.each([
+    // Kept after all, and the cancel event arrives last.
+    ["subscription.canceled", false, "active"],
+    ["subscription.uncanceled", true, "canceled"],
+  ])("a late %s applies the subscription as it is now", async (eventType, ending, status) => {
+    mockFns.createAdminClient.mockReturnValue(
+      createFakeAdmin({
+        "teams:select": [{ data: { polar_subscription_id: "sub_1" } }],
+        "teams:update": [{}],
+      })
+    );
+    mockFns.createPolarClient.mockReturnValue({
+      subscriptions: {
+        get: vi
+          .fn()
+          .mockResolvedValue(subscriptionEvent("sub_1", { cancel_at_period_end: ending })),
+      },
+    });
+
+    await applyTeamPolarWebhookEvent(
+      eventType,
+      "team_1",
+      subscriptionEvent("sub_1", { cancel_at_period_end: !ending })
+    );
+
+    expect(teamsUpdates().map((call) => call.payload)).toEqual([
+      { cancel_at_period_end: ending, subscription_status: status },
+    ]);
   });
 
   test("terminal transitions are conditioned on the live subscription id", async () => {

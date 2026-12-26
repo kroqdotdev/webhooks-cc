@@ -97,8 +97,11 @@ export function TwoFactor() {
     setMessage(null);
     try {
       const supabase = createClient();
-      // A setup that was never finished blocks a new one.
-      for (const factor of factors ?? []) {
+      // A setup that was never finished blocks a new one. Listed again here:
+      // one just cancelled is not among the factors loaded before it.
+      const { data: listed, error: listError } = await supabase.auth.mfa.listFactors();
+      if (listError) throw listError;
+      for (const factor of listed.all) {
         if (factor.status !== "verified") await supabase.auth.mfa.unenroll({ factorId: factor.id });
       }
       const { data, error: enrollError } = await supabase.auth.mfa.enroll({

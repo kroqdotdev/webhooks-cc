@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "@/components/providers/supabase-auth-provider";
@@ -73,9 +73,12 @@ function NewTeamDialog({
     }
   }, [searchParams, router, setOpen]);
 
+  // Enter submits the form while a create runs, even before `creating` renders.
+  const running = useRef(false);
   const handleCreate = async () => {
     const trimmed = name.trim();
-    if (!trimmed || !session?.access_token) return;
+    if (!trimmed || !session?.access_token || running.current) return;
+    running.current = true;
     setCreating(true);
     setError(null);
     try {
@@ -100,6 +103,7 @@ function NewTeamDialog({
     } catch {
       setError("The team was not created. Check your connection.");
     } finally {
+      running.current = false;
       setCreating(false);
     }
   };
@@ -371,8 +375,8 @@ function TeamsContent() {
                             label="pooled requests"
                           />
                           <p className="text-xs text-muted-foreground tabular-nums">
-                            {team.requestsUsed.toLocaleString()} of{" "}
-                            {team.requestLimit.toLocaleString()} requests
+                            {team.requestsUsed.toLocaleString("en-US")} of{" "}
+                            {team.requestLimit.toLocaleString("en-US")} requests
                           </p>
                         </div>
                       )}

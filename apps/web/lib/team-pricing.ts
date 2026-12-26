@@ -248,9 +248,10 @@ export function prorateProductSwitch(input: {
   const chargeCents = now ? (newYear ? renewalCents : Math.round(renewalCents * left)) : 0;
   const net = Math.max(0, chargeCents - creditCents);
   const creditAppliedCents = Math.min(Math.max(0, input.creditBalanceCents), net);
-  const periodEnd = newYear
-    ? new Date(nowMs).setUTCFullYear(new Date(nowMs).getUTCFullYear() + 1)
-    : input.periodEndMs;
+  const periodEnd =
+    now && newYear
+      ? new Date(nowMs).setUTCFullYear(new Date(nowMs).getUTCFullYear() + 1)
+      : input.periodEndMs;
   return {
     creditCents,
     chargeCents,

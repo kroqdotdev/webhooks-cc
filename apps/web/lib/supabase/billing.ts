@@ -25,6 +25,7 @@ import { createAdminClient } from "./admin";
 import {
   asNonEmptyString,
   asRecord,
+  cancellationState,
   checkoutSession,
   duplicateVerdict,
   isLiveSubscriptionState,
@@ -1242,10 +1243,11 @@ export async function applyPolarWebhookEvent(eventType: string, payload: unknown
       throw new Error("The account kept changing while a plan event was applied; retry it");
     }
 
+    case "subscription.active":
     case "subscription.canceled":
     case "subscription.uncanceled": {
-      // Polar can deliver a cancel and an uncancel out of order: the
-      // subscription as it is now decides.
+      // Polar can deliver these out of order: the subscription as it is now
+      // decides.
       const current = await currentSubscription(event);
       const customerId = asNonEmptyString(current.customer_id);
       if (!customerId) return;
@@ -1253,17 +1255,11 @@ export async function applyPolarWebhookEvent(eventType: string, payload: unknown
       const userId = await findUserIdByPolarCustomerId(customerId);
       if (!userId) return;
 
-      // Without the flag (an event that carries no state), the event says it.
-      const ending =
-        typeof current.cancel_at_period_end === "boolean"
-          ? current.cancel_at_period_end || current.status === "canceled"
-          : eventType === "subscription.canceled";
-      await updateUserForSubscription(userId, asNonEmptyString(current.id), {
-        cancel_at_period_end: ending,
-        subscription_status: ending
-          ? "canceled"
-          : (normalizeStoredSubscriptionStatus(current.status) ?? "active"),
-      });
+      await updateUserForSubscription(
+        userId,
+        asNonEmptyString(current.id),
+        cancellationState(current, eventType)
+      );
       return;
     }
 
@@ -1295,19 +1291,6 @@ export async function applyPolarWebhookEvent(eventType: string, payload: unknown
       });
       // Before the route reconciles add-ons with the row.
       await adoptLivePlanSubscription(userId, customerId, asNonEmptyString(data.id));
-      return;
-    }
-
-    case "subscription.active": {
-      const customerId = asNonEmptyString(data.customer_id);
-      if (!customerId) return;
-
-      const userId = await findUserIdByPolarCustomerId(customerId);
-      if (!userId) return;
-
-      await updateUserForSubscription(userId, asNonEmptyString(data.id), {
-        subscription_status: "active",
-      });
       return;
     }
 

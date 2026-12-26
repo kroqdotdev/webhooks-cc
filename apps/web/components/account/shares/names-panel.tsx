@@ -215,6 +215,7 @@ export function NamesPanel({
                       aria-label={`Set a password on ${entry.name}`}
                       onClick={() => {
                         setPassword("");
+                        setMessage(null);
                         setPasswordFor(entry);
                       }}
                     >
@@ -352,6 +353,9 @@ export function NamesPanel({
               />
               <p className="text-xs text-muted-foreground">At least 8 characters.</p>
             </div>
+            {message?.tone === "error" && (
+              <InlineMessage tone="error">{message.text}</InlineMessage>
+            )}
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setPasswordFor(null)}>
                 Cancel

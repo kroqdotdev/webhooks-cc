@@ -1,0 +1,15 @@
+{
+  "title": "Billing and team pages that show what is true",
+  "items": [
+    "When your plan is set to end, the extra requests and pages panels say that overage is still on until then, and overage can always be turned off, also when its products are no longer offered",
+    "Page overage that you turned off shows how many pages used this period are still billed, and when. While paused by a failed payment, it no longer shows the whole maximum as used",
+    "The add-on panels show the maximum and the monthly blocks you picked, and catch up after a checkout until the payment is recorded",
+    "Business accounts are no longer told that Pro is ending",
+    "Changing from monthly to annual billing at the renewal is quoted for that renewal, not a year from now",
+    "A late event from the payment provider no longer undoes a newer change to your plan or your team's subscription",
+    "A team whose subscription has already ended can be deleted",
+    "Pressing Enter twice in the New team dialog makes one team, and a late seat quote no longer fills the confirmation with the price of another seat count",
+    "Withdrawing support access, setting a preview name's password and starting two-factor setup again say so when they fail, and one failed refresh no longer blanks the plan page",
+    "`GET /api/requests/{id}` answers a server error, not 404, when the request could not be read"
+  ]
+}

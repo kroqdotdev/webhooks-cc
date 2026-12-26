@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { Panel } from "@/components/settings/panel";
+import { InlineMessage, Panel } from "@/components/settings/panel";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { apiFetch, shortDateTime } from "@/lib/support/client";
@@ -60,6 +60,7 @@ export function SupportAccess({ token }: { token: string | null }) {
   }, [load]);
 
   const withdraw = async (number: number) => {
+    setError(null);
     try {
       await apiFetch(token, `/api/support/tickets/${number}`, {
         method: "PATCH",
@@ -93,6 +94,11 @@ export function SupportAccess({ token }: { token: string | null }) {
         description="While a ticket gives access, support can read your endpoints and captured requests and emails, read-only. Access ends 7 days after the ticket closes."
         flush
       >
+        {error && (
+          <div className="px-5 pt-4">
+            <InlineMessage tone="error">{error}</InlineMessage>
+          </div>
+        )}
         {data.grants.length === 0 ? (
           <p className="p-5 text-sm text-muted-foreground">
             Support cannot view your account. You can give access on a ticket when it helps.

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Minus, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Radio, RadioGroup } from "@/components/ui/radio-group";
@@ -213,18 +213,24 @@ export function TeamBillingPanel({
   };
 
   // The dialog shows Polar's exact amount, priced server-side when it opens.
+  // Only the latest quote may fill it: one for an earlier seat count can
+  // answer last.
+  const quoteRequest = useRef(0);
   const openSeatConfirmation = async () => {
     if (!accessToken) {
       setError(SESSION_EXPIRED);
       return;
     }
 
+    const request = ++quoteRequest.current;
     setSeatQuote(null);
     setSeatQuoteError(null);
     setConfirmSeatsOpen(true);
     try {
-      setSeatQuote(await quoteTeamSeats(accessToken, team.id, seatDraft));
+      const quote = await quoteTeamSeats(accessToken, team.id, seatDraft);
+      if (request === quoteRequest.current) setSeatQuote(quote);
     } catch (err) {
+      if (request !== quoteRequest.current) return;
       console.error("Team seat quote error:", err);
       setSeatQuoteError(
         err instanceof Error ? err.message : "Could not price the seat change. Please try again."

@@ -1,7 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { CardUpdate } from "@/components/billing/capacity-panel";
 import { Notice, Panel, PanelRow } from "@/components/settings/panel";
+import { useCheckoutReturn } from "@/hooks/use-checkout-return";
 import { longDate } from "@/lib/dates";
 import { Button } from "@/components/ui/button";
 import {
@@ -15,6 +17,7 @@ import {
 import { changeCapacity, fetchCapacity } from "@/lib/capacity-api";
 import type { CapacityAction } from "@/lib/capacity-route";
 import type { CapacityState } from "@/lib/supabase/capacity-billing";
+import { plural } from "@/lib/plural";
 import { formatCents } from "@/lib/team-pricing";
 import { FieldControl } from "@/components/ui/field";
 
@@ -57,7 +60,8 @@ export function ParsedPagesPanel({
   const [overageMax, setOverageMax] = useState(
     String(DEFAULT_PAGE_OVERAGE_MAX_PAGES / BLOCK_PAGES)
   );
-  const [returned, setReturned] = useState(false);
+  // Once the person picks a maximum, a background reload must not undo it.
+  const overageMaxPicked = useRef(false);
 
   const load = useCallback(async () => {
     if (!accessToken) return;
@@ -67,7 +71,7 @@ export function ParsedPagesPanel({
       if (!monthlyEdited.current) {
         setMonthly(String(next.blocks?.pendingUnits ?? next.blocks?.units ?? 0));
       }
-      if (next.overage.maxRequests > 0) {
+      if (next.overage.maxRequests > 0 && !overageMaxPicked.current) {
         setOverageMax(String(Math.round(next.overage.maxRequests / BLOCK_PAGES)));
       }
     } catch (err) {
@@ -79,21 +83,7 @@ export function ParsedPagesPanel({
     void load();
   }, [load, reloadKey]);
 
-  // Back from a checkout for pages: the purchase lands with Polar's webhook.
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    if (!params.get("capacity") || window.location.hash !== "#extra-pages") return;
-    setReturned(true);
-    params.delete("capacity");
-    const query = params.toString();
-    window.history.replaceState(
-      null,
-      "",
-      `${window.location.pathname}${query ? `?${query}` : ""}#extra-pages`
-    );
-    const timers = [3000, 8000, 15000].map((ms) => setTimeout(() => void load(), ms));
-    return () => timers.forEach(clearTimeout);
-  }, [load]);
+  const { returned } = useCheckoutReturn("extra-pages", [3000, 8000, 15000], () => void load());
 
   const act = async (action: CapacityAction) => {
     if (!accessToken) return;
@@ -124,8 +114,13 @@ export function ParsedPagesPanel({
     ) : null;
   }
 
-  // Without its usage row and with no page blocks for sale, the panel has nothing to say.
-  if (!showUsage && !state.offered) return null;
+  const overage = state.overage;
+  // Ending with the plan it still counts; only turned off is the maximum 0.
+  const overageOn = overage.subscribed && overage.maxRequests > 0;
+
+  // Without its usage row, with no page blocks for sale and no overage to turn
+  // off, the panel has nothing to say.
+  if (!showUsage && !state.offered && !overageOn) return null;
 
   const allowance = state.planRequests + state.blockRequests;
   const monthlyBlocks = Number(monthly ?? 0);
@@ -165,14 +160,16 @@ export function ParsedPagesPanel({
           </p>
           {state.creditRequests > 0 && (
             <p className="text-xs text-muted-foreground mt-1">
-              Plus {pages(state.creditRequests)} one-time pages, used after these.
+              Plus {plural(state.creditRequests, "one-time page")}, used after these.
             </p>
           )}
           {state.overage.active && (
             <p className="text-xs text-muted-foreground mt-1">
-              Overage: {pages(state.overage.usedRequests)} of up to{" "}
-              {pages(state.overage.maxRequests)} pages this period, at{" "}
-              {formatCents(PAGE_OVERAGE_CENTS * 100)} per 100 pages.
+              Overage: {/* 0 once turned off, while it still bills what was used. */}
+              {state.overage.maxRequests > 0
+                ? `${pages(state.overage.usedRequests)} of up to ${plural(state.overage.maxRequests, "page")}`
+                : plural(state.overage.usedRequests, "page")}{" "}
+              this period, at {formatCents(PAGE_OVERAGE_CENTS * 100)} per 100 pages.
             </p>
           )}
         </PanelRow>
@@ -274,62 +271,86 @@ export function ParsedPagesPanel({
               </Button>
             </div>
           </PanelRow>
+        </>
+      )}
 
-          <PanelRow
-            label="Overage"
-            htmlFor="page-overage-max"
-            hint="Pages past everything else, at $0.01 each, billed at the end of the period, up to the most you set."
-          >
-            <div className="flex flex-wrap items-center gap-2">
-              <FieldControl
-                className="text-sm py-1.5!"
-                render={
-                  <select
-                    id="page-overage-max"
-                    value={overageMax}
-                    onChange={(e) => setOverageMax(e.target.value)}
-                  />
-                }
-              >
-                {OVERAGE_MAX_OPTIONS.map((thousands) => (
-                  <option key={thousands} value={String(thousands)}>
-                    Up to {pages(thousands * BLOCK_PAGES)} pages (
-                    {formatCents(thousands * BLOCK_PAGES * PAGE_OVERAGE_CENTS)})
-                  </option>
-                ))}
-              </FieldControl>
-              <Button
-                size="sm"
-                variant={
-                  state.overage.subscribed && !state.overage.cancelAtPeriodEnd
-                    ? "outline"
-                    : "default"
-                }
-                disabled={busy || state.planEnding}
-                onClick={() =>
-                  void act({ action: "set_overage", enabled: true, maxBlocks: Number(overageMax) })
-                }
-              >
-                {state.overage.subscribed && !state.overage.cancelAtPeriodEnd
-                  ? "Save maximum"
-                  : "Turn on"}
-              </Button>
-              {state.overage.subscribed && !state.overage.cancelAtPeriodEnd && (
+      {canManage && (manage || overageOn) && (
+        <PanelRow
+          label="Overage"
+          htmlFor={manage ? "page-overage-max" : undefined}
+          hint="Pages past everything else, at $0.01 each, billed at the end of the period, up to the most you set."
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            {manage ? (
+              <>
+                <FieldControl
+                  className="text-sm py-1.5!"
+                  render={
+                    <select
+                      id="page-overage-max"
+                      value={overageMax}
+                      onChange={(e) => {
+                        overageMaxPicked.current = true;
+                        setOverageMax(e.target.value);
+                      }}
+                    />
+                  }
+                >
+                  {[...new Set([...OVERAGE_MAX_OPTIONS, Number(overageMax)])]
+                    .sort((a, b) => a - b)
+                    .map((thousands) => (
+                      <option key={thousands} value={String(thousands)}>
+                        Up to {pages(thousands * BLOCK_PAGES)} pages (
+                        {formatCents(thousands * BLOCK_PAGES * PAGE_OVERAGE_CENTS)})
+                      </option>
+                    ))}
+                </FieldControl>
                 <Button
                   size="sm"
-                  variant="ghost"
-                  disabled={busy}
-                  onClick={() => void act({ action: "set_overage", enabled: false })}
+                  variant={overageOn ? "outline" : "default"}
+                  disabled={busy || state.planEnding}
+                  onClick={() =>
+                    void act({
+                      action: "set_overage",
+                      enabled: true,
+                      maxBlocks: Number(overageMax),
+                    })
+                  }
                 >
-                  Turn off
+                  {overageOn ? "Save maximum" : "Turn on"}
                 </Button>
-              )}
-            </div>
-            {state.overage.subscribed && state.overage.cancelAtPeriodEnd && (
-              <p className="text-xs text-muted-foreground mt-1">On until {renewal}.</p>
+              </>
+            ) : (
+              <span className="text-sm text-muted-foreground">
+                Up to {pages(overage.maxRequests)} pages (
+                {formatCents(overage.maxRequests * PAGE_OVERAGE_CENTS)})
+              </span>
             )}
-          </PanelRow>
-        </>
+            {overageOn && (
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={busy}
+                onClick={() => void act({ action: "set_overage", enabled: false })}
+              >
+                Turn off
+              </Button>
+            )}
+          </div>
+          {overage.cancelAtPeriodEnd && (overageOn || overage.usedRequests > 0) && (
+            <p className="text-xs text-muted-foreground mt-1">
+              {overageOn
+                ? `On until ${renewal}.`
+                : `Off. The ${plural(overage.usedRequests, "page used this period is", "pages used this period are")} still billed on ${renewal}.`}
+            </p>
+          )}
+          {overage.pastDue && (
+            <p className="text-sm text-destructive-ink mt-1">
+              The last page overage payment failed, so overage is paused.{" "}
+              <CardUpdate accessToken={accessToken} teamId={teamId} canManage={canManage} />
+            </p>
+          )}
+        </PanelRow>
       )}
 
       {error && (

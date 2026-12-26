@@ -786,6 +786,7 @@ export async function getRequestByIdForUser(
     .eq("id", row.endpoint_id)
     .maybeSingle();
 
+  if (endpointData.error) throw endpointData.error;
   if (!endpointData.data || !endpointData.data.user_id) return null;
 
   const access = await resolveEndpointAccess(userId, endpointData.data.slug);
