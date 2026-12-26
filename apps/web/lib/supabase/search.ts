@@ -2,8 +2,9 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { createAdminClient } from "./admin";
 import type { Database, Json } from "./database";
 import type { EmailCapture } from "@/lib/email-capture";
-import { capturedFields } from "./requests";
+import { capturedFields, readRequestHeads } from "./requests";
 import { isUserPlan } from "@/lib/entitlements";
+import type { RequestHead } from "@/lib/recent-requests";
 
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 200;
@@ -29,8 +30,7 @@ interface SearchRpcRow {
   body_raw: string | null;
 }
 
-export interface SearchRequestRecord {
-  id: string;
+export interface SearchRequestRecord extends Omit<RequestHead, "liveOutcome"> {
   slug: string;
   method: string;
   path: string;
@@ -42,7 +42,6 @@ export interface SearchRequestRecord {
   contentType?: string;
   ip: string;
   size: number;
-  receivedAt: number;
   detectedProvider?: string | null;
   detectedEvent?: string | null;
   kind: "http" | "email";
@@ -283,8 +282,15 @@ export async function searchRequestPage(
   input: SearchRequestsInput & SearchRunOptions
 ): Promise<SearchPage> {
   const data = (await callSearchPage({ ...input, count: false })) as PageRpcResult | null;
+  const rows = data?.requests ?? [];
+  const heads = await readRequestHeads(rows.map((row) => row.id));
   return {
-    requests: (data?.requests ?? []).map(normalizeSearchRow),
+    requests: rows.map((row) => ({
+      ...normalizeSearchRow(row),
+      ...heads.get(row.id),
+      // For the live list alone, which then reads the answer itself.
+      liveOutcome: undefined,
+    })),
     complete: data?.complete === true,
     searchedUntil: toMs(data?.searched_until),
     cursor: encodeCursor(data?.cursor),

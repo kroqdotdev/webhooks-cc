@@ -1,0 +1,8 @@
+{
+  "title": "Answers and signatures beyond the newest 50",
+  "items": [
+    "Requests loaded with Load More and search results now show the status each webhook was answered with and whether its signature was valid, as the newest 50 requests always did",
+    "An email read by a layout shows that layout's name in the list, where older rows wrongly said \"no layout\"; its parsed fields show when you open it",
+    "The search API (GET /api/search/requests) returns responseStatus, responseRule, signatureVerified, signatureError, signingProvider and parsed"
+  ]
+}
