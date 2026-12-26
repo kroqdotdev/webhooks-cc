@@ -103,7 +103,7 @@ pub(super) const BLOCKED_HEADERS: &[&str] = &[
 ];
 
 /// Validate slug: alphanumeric + hyphen + underscore, 1-50 chars.
-/// Matches backend SLUG_REGEX = /^[a-zA-Z0-9_-]{1,50}$/.
+/// The web app's isValidSlug (lib/slug.ts) allows the same.
 pub fn is_valid_slug(slug: &str) -> bool {
     if slug.is_empty() || slug.len() > 50 {
         return false;

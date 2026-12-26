@@ -52,9 +52,6 @@ import { auditSystemEvent } from "@/lib/audit";
 import { closeRunsWithoutAccess } from "@/lib/tunnels/access";
 import { handOverTeamNames } from "@/lib/tunnels/names";
 
-/** Pooled request allowance granted per Teams seat, per period. */
-export const TEAM_SEAT_REQUEST_LIMIT = ENTITLEMENTS.team.requestLimit;
-
 /** How long a cached Polar checkout session is reused instead of minting a new one. */
 const PENDING_CHECKOUT_TTL_MS = 30 * 60_000;
 

@@ -1,5 +1,5 @@
 import { captureMail, captureWebhook, type CaptureAnswer } from "../../integration/helpers/capture";
-import { admin } from "./auth";
+import { admin, createTestUser, type TestUser } from "./auth";
 
 /** An ISO time `days` from now; negative for the past. */
 export const daysFromNow = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString();
@@ -7,6 +7,21 @@ export const daysFromNow = (days: number) => new Date(Date.now() + days * 86_400
 export async function updateUser(userId: string, fields: Record<string, unknown>): Promise<void> {
   const { error } = await admin.from("users").update(fields).eq("id", userId);
   if (error) throw error;
+}
+
+/** A test user ten days into a 30-day period, put on `users` for the suite's cleanup. */
+export async function userWith(
+  users: TestUser[],
+  fields: Record<string, unknown>
+): Promise<TestUser> {
+  const user = await createTestUser();
+  users.push(user);
+  await updateUser(user.id, {
+    period_start: daysFromNow(-10),
+    period_end: daysFromNow(20),
+    ...fields,
+  });
+  return user;
 }
 
 /** Puts a test user on Pro, with quota to spare; `fields` override. */

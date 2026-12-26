@@ -5,8 +5,9 @@ import Link from "next/link";
 import { INBOUND_EMAIL_FORMAT_NAMES, isInboundEmailFormat } from "@webhooks-cc/sdk/email";
 import { Check, Copy, Eye, EyeOff, Plus, RefreshCw, Trash2, X } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useAuth } from "@/components/providers/supabase-auth-provider";
 import { useCopyWithFeedback } from "@/hooks/use-copy-with-feedback";
-import type { ForwardTestResult } from "@/lib/dashboard-api";
+import { deleteDestination, type ForwardTestResult } from "@/lib/dashboard-api";
 import { formatDuration } from "@/lib/forwarding/timing";
 import {
   MAX_OWNER_HEADERS,
@@ -42,8 +43,30 @@ export function useEnabled(saved: boolean) {
 }
 
 /** Remove in an editor's footer, confirmed in a second step. */
-export function RemoveDestination({ onRemove, note }: { onRemove: () => void; note?: string }) {
+export function RemoveDestination({
+  slug,
+  id,
+  onDeleted,
+  onError,
+  note,
+}: {
+  slug: string;
+  id: string;
+  onDeleted?: () => void;
+  onError: (message: string) => void;
+  note?: string;
+}) {
+  const accessToken = useAuth().session?.access_token;
   const { armed, arm, cancel, settled, cancelRef } = useConfirmStep();
+  const remove = async () => {
+    if (!accessToken) return;
+    try {
+      await deleteDestination(accessToken, slug, id);
+      onDeleted?.();
+    } catch (err) {
+      onError(err instanceof Error ? err.message : "The destination could not be removed.");
+    }
+  };
   // Armed, "Keep it" takes Remove's place (and focus) and the confirmation is
   // a new button before it, so a second press where the first one landed keeps
   // the destination.
@@ -55,7 +78,7 @@ export function RemoveDestination({ onRemove, note }: { onRemove: () => void; no
         className="sm:ml-auto py-1.5! px-3! text-xs text-destructive-ink"
         type="button"
         onClick={() => {
-          if (settled()) onRemove();
+          if (settled()) void remove();
         }}
       >
         Remove destination

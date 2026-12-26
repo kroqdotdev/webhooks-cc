@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createEndpointForUser } from "@/lib/supabase/endpoints";
-import { countSearchRequestsForUser, searchRequestsForUser } from "@/lib/supabase/search";
+import { countRequests, searchRequests } from "./helpers/search";
 import { adminClient, anonClient } from "./helpers/clients";
 import { createTestAccount } from "./helpers/accounts";
 
@@ -103,7 +103,7 @@ describe("Supabase Search Integration", () => {
       receivedAt: now - 8 * 24 * 60 * 60 * 1000,
     });
 
-    const freeResults = await searchRequestsForUser({
+    const freeResults = await searchRequests({
       userId: testUserId,
       plan: "free",
       q: "stripe",
@@ -115,7 +115,7 @@ describe("Supabase Search Integration", () => {
     expect(freeResults[0]?.slug).toBe(secondaryEndpointSlug);
     expect(freeResults[1]?.slug).toBe(primaryEndpointSlug);
 
-    const bodyResults = await searchRequestsForUser({
+    const bodyResults = await searchRequests({
       userId: testUserId,
       plan: "free",
       slug: primaryEndpointSlug,
@@ -127,7 +127,7 @@ describe("Supabase Search Integration", () => {
     expect(bodyResults[0]?.detectedProvider).toBe("github");
     expect(bodyResults[0]?.detectedEvent).toBe("push");
 
-    const headerResults = await searchRequestsForUser({
+    const headerResults = await searchRequests({
       userId: testUserId,
       plan: "free",
       slug: primaryEndpointSlug,
@@ -136,7 +136,7 @@ describe("Supabase Search Integration", () => {
 
     expect(headerResults).toHaveLength(2);
 
-    const proResults = await searchRequestsForUser({
+    const proResults = await searchRequests({
       userId: testUserId,
       plan: "pro",
       slug: primaryEndpointSlug,
@@ -181,7 +181,7 @@ describe("Supabase Search Integration", () => {
       receivedAt: now - 500,
     });
 
-    const page = await searchRequestsForUser({
+    const page = await searchRequests({
       userId: testUserId,
       plan: "free",
       slug: primaryEndpointSlug,
@@ -194,7 +194,7 @@ describe("Supabase Search Integration", () => {
     expect(page).toHaveLength(2);
     expect(page.map((request) => request.path)).toEqual(["/second", "/first"]);
 
-    const count = await countSearchRequestsForUser({
+    const count = await countRequests({
       userId: testUserId,
       plan: "free",
       slug: primaryEndpointSlug,

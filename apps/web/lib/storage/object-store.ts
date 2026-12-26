@@ -23,7 +23,7 @@ export interface ObjectStorageConfig {
  * A request's objects live under this prefix (requests.object_prefix); a
  * support ticket's screenshots under t/{ticket_id}/ (migration 00087).
  */
-export const OBJECT_PREFIX = /^[mt]\/[0-9a-f-]{36}\/$/;
+const OBJECT_PREFIX = /^[mt]\/[0-9a-f-]{36}\/$/;
 
 /** The settings, or null when object storage is not configured. */
 export function objectStorageConfig(): ObjectStorageConfig | null {
@@ -55,7 +55,7 @@ export function isObjectStorageConfigured(): boolean {
   return objectStorageConfig() !== null;
 }
 
-export class ObjectStorageError extends Error {
+class ObjectStorageError extends Error {
   constructor(
     message: string,
     readonly status?: number

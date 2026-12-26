@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { randomInt } from "node:crypto";
 import { configureAgentEnv } from "./agent-helpers";
 import { adminClient, anonClient } from "./helpers/clients";
+import { blockHits } from "./helpers/network-blocks";
 import { createApiKey, createTestAccount } from "./helpers/accounts";
 import { callOps, type OpsCall, type OpsHandler } from "./helpers/staff";
 
@@ -28,7 +29,6 @@ const admin = adminClient();
 type Route = Partial<Record<"GET" | "POST" | "PUT" | "PATCH" | "DELETE", OpsHandler>>;
 
 let routes: Record<string, Route>;
-let flushHits: () => Promise<void>;
 let forgetNetworkBlocks: () => void;
 
 const ts = Date.now();
@@ -75,16 +75,6 @@ function from(ip: string, url: string, init: RequestInit = {}) {
   });
 }
 
-async function hits(id: string) {
-  await flushHits();
-  const { data, error } = await admin
-    .from("network_block_hits")
-    .select("surface, hits")
-    .eq("block_id", id);
-  if (error) throw error;
-  return Object.fromEntries((data ?? []).map((row) => [row.surface, Number(row.hits)]));
-}
-
 async function audited(action: string, targetId: string) {
   const { data, error } = await admin
     .from("audit_events")
@@ -109,7 +99,7 @@ beforeAll(async () => {
     favorite: await import("@/app/api/endpoints/[slug]/favorite/route"),
     toolSend: await import("@/app/api/tools/send/route"),
   } as unknown as Record<string, Route>;
-  ({ flushHits, forgetNetworkBlocks } = await import("@/lib/network-blocks"));
+  ({ forgetNetworkBlocks } = await import("@/lib/network-blocks"));
   staffId = await createUser();
   const { error } = await admin.from("staff").insert({ user_id: staffId });
   if (error) throw error;
@@ -206,7 +196,7 @@ describe("network blocks in the operations center", () => {
     expect(slug).toEqual(expect.any(String));
     await admin.from("endpoints").delete().eq("slug", slug!);
 
-    expect(await hits(id)).toEqual({
+    expect(await blockHits(id)).toEqual({
       guest_endpoints: 1,
       agent_registration: 1,
       oauth_registration: 1,
@@ -235,7 +225,7 @@ describe("network blocks in the operations center", () => {
       { params: Promise.resolve({}) }
     );
     expect(challenge.status).toBe(200);
-    expect((await hits(id)).reports).toBe(1);
+    expect((await blockHits(id)).reports).toBe(1);
   });
 
   it("change a block's end, and stop refusing once it has passed or it is lifted", async () => {
@@ -519,7 +509,7 @@ describe("the free webhook sender (migration 00122)", () => {
     const refused = await toolSend(`${V6}:7::9`, "https://example.com/hook");
     expect(refused.status).toBe(403);
     expect(await refused.json()).toMatchObject({ code: "network_blocked" });
-    expect(await hits(id)).toEqual({ tools_send: 1 });
+    expect(await blockHits(id)).toEqual({ tools_send: 1 });
   });
 
   it("refuses a send to a guest capture URL from a network blocked from guest captures, never an account's", async () => {
@@ -544,7 +534,7 @@ describe("the free webhook sender (migration 00122)", () => {
       const refused = await toolSend(`${V6}:8::9`, `${receiver}/w/${guestSlug}`);
       expect(refused.status).toBe(403);
       expect(await refused.json()).toMatchObject({ code: "network_blocked" });
-      expect(await hits(id)).toEqual({ guest_captures: 1 });
+      expect(await blockHits(id)).toEqual({ guest_captures: 1 });
       // An account's endpoint is never refused by a block; the send goes out
       // (whatever the receiver then answers).
       const owned = await toolSend(`${V6}:8::9`, `${receiver}/w/${ownedSlug}`);
@@ -613,7 +603,7 @@ describe("the network block functions", () => {
     expect(
       (await add([{ block_id: id, surface: "reports", hits: 2, last_hit_at: now }])).error
     ).toBeNull();
-    expect(await hits(id)).toEqual({ reports: 5 });
+    expect(await blockHits(id)).toEqual({ reports: 5 });
   });
 
   it("are not callable by client roles", async () => {

@@ -12,7 +12,8 @@ import {
   getRequestByIdForUser,
   listRequestsForEndpointByUser,
 } from "@/lib/supabase/requests";
-import { searchRequestsForUser, countSearchRequests } from "@/lib/supabase/search";
+import { countSearchRequests } from "@/lib/supabase/search";
+import { searchRequests } from "./helpers/search";
 import { adminClient } from "./helpers/clients";
 import { createTestAccount } from "./helpers/accounts";
 
@@ -252,7 +253,7 @@ describe("Raw Body Fidelity & Search", () => {
     });
 
     it("search count matches search results", async () => {
-      const results = await searchRequestsForUser({
+      const results = await searchRequests({
         userId: testUserId,
         plan: "pro",
         slug: searchEndpointSlug,
