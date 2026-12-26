@@ -859,7 +859,7 @@ fn an_empty_secret_never_verifies() {
 
 #[tokio::test]
 async fn an_empty_secret_never_verifies_paypal() {
-    // PayPal goes through the async path; an empty webhook ID is refused
+    // PayPal has a path of its own; an empty webhook ID is refused
     // before any certificate is fetched.
     let h = headers(&[
         (
@@ -871,7 +871,7 @@ async fn an_empty_secret_never_verifies_paypal() {
         ("paypal-transmission-sig", "c2lnbmF0dXJl"),
         ("paypal-auth-algo", "SHA256withRSA"),
     ]);
-    let result = verify_signature_async("paypal", b"", &h, b"{}", None, None, None).await;
+    let result = verify_paypal(b"", &h, b"{}").await;
     assert_eq!(skipped_code(&result), Some("missing_secret"));
 }
 

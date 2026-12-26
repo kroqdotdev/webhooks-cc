@@ -301,9 +301,6 @@ fn format_f64(f: f64) -> String {
     if f == 0.0 {
         return "0".to_string();
     }
-    if !f.is_finite() {
-        return "null".to_string();
-    }
     let abs = f.abs();
     if (1e-6..1e21).contains(&abs) {
         // Shortest round-trip digits, padded with zeros: JavaScript's digits.
@@ -381,17 +378,7 @@ fn write_json(
 
 /// At least the first `max` bytes of a text, cut at a character.
 fn within(text: &str, max: usize) -> &str {
-    if text.len() <= max {
-        return text;
-    }
-    &text[..char_end(text, max)]
-}
-
-/// `at`, or the end of the character it is inside.
-pub(crate) fn char_end(text: &str, at: usize) -> usize {
-    (at..text.len())
-        .find(|&i| text.is_char_boundary(i))
-        .unwrap_or(text.len())
+    &text[..text.ceil_char_boundary(max)]
 }
 
 /// A string as a JSON string literal, quotes included.

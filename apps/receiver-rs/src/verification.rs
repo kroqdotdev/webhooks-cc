@@ -523,7 +523,7 @@ pub(crate) fn verify_signature_at(
         "adyen" => verify_adyen(secret, headers, body),
         "paypal" => skipped(
             "unsupported",
-            "PayPal verification requires certificate fetching; use verify_signature_async.",
+            "PayPal verification requires certificate fetching; use verify_paypal.",
         ),
         "plaid" => skipped(
             "unsupported",
@@ -538,11 +538,15 @@ pub(crate) fn verify_signature_at(
     }
 }
 
-async fn verify_paypal(
+/// PayPal's check, on its own because it fetches PayPal's certificate.
+pub(crate) async fn verify_paypal(
     secret: &[u8],
     headers: &HashMap<String, String>,
     body: &[u8],
 ) -> VerificationResult {
+    if secret.is_empty() {
+        return empty_secret();
+    }
     let Some(cert_url) = get_header(headers, "paypal-cert-url") else {
         return VerificationResult::Skipped(SignatureError::missing_header("paypal-cert-url"));
     };
@@ -684,32 +688,6 @@ pub(crate) fn verify_paypal_with_certificate(
                     .to_string(),
             ),
         })
-    }
-}
-
-pub async fn verify_signature_async(
-    provider: &str,
-    secret: &[u8],
-    headers: &HashMap<String, String>,
-    body: &[u8],
-    signing_header: Option<&str>,
-    request_url: Option<&str>,
-    method: Option<&str>,
-) -> VerificationResult {
-    if secret.is_empty() {
-        return empty_secret();
-    }
-    match provider {
-        "paypal" => verify_paypal(secret, headers, body).await,
-        _ => verify_signature(
-            provider,
-            secret,
-            headers,
-            body,
-            signing_header,
-            request_url,
-            method,
-        ),
     }
 }
 
