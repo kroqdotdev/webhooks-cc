@@ -1,0 +1,9 @@
+{
+  "title": "Dependency updates",
+  "items": [
+    "The web app runs on Next.js 16.5.3, which includes the fixes from the 16.5.2 security release",
+    "Updated Base UI to 1.10 for menus, dialogs and other controls, and the Anthropic, Polar, Supabase, PostHog, MCP server, ioredis, isbot, re2js, shiki, lucide-react and simple-icons libraries",
+    "The receiver, the mail host and the tunnel edge run on tokio 1.55 and send their error reports and logs to PostHog with ureq 3.6 and rustls 0.23.49, over connections that now offer hybrid post-quantum key exchange",
+    "The mail host receives email over STARTTLS with the same rustls. A sending server that supports hybrid post-quantum key exchange still gets it; one that does not but supports P-384 now gets P-384 instead of the first group it listed, often X25519, which can cost some TLS 1.3 senders one extra round trip in the handshake. Senders need to change nothing, and what is captured from webhooks and email is unchanged"
+  ]
+}

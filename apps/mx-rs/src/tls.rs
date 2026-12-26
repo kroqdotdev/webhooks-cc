@@ -7,8 +7,10 @@
 //! A sender that supports the hybrid post-quantum key exchange
 //! X25519MLKEM768 gets it, whatever order it lists its groups in, so mail
 //! it hands over cannot be decrypted later by an attack on X25519 alone; any
-//! other sender gets the classic groups. A TLS 1.3 server otherwise takes
-//! the client's order, and many senders still list X25519 first.
+//! other sender gets a classic group: P-384 if it lists it, else the first
+//! it lists of X25519 and P-256. That ranking is rustls's own (since
+//! 0.23.49) and our order of groups does not change it. A TLS 1.3 sender
+//! that lists P-384 without a key share for it pays one HelloRetryRequest.
 //!
 //! Every config here names its crypto provider (aws-lc-rs). The build has
 //! ring too (mail-auth's DKIM, ARC and DNSSEC checks, the HTTP clients), so
@@ -285,7 +287,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_sender_that_supports_the_hybrid_group_gets_it_in_any_order() {
-        use aws_lc_rs::kx_group::{SECP256R1, X25519, X25519MLKEM768};
+        use aws_lc_rs::kx_group::{SECP256R1, SECP384R1, X25519, X25519MLKEM768};
         use tokio_rustls::rustls::version::{TLS12, TLS13};
         let both = &[&TLS13, &TLS12][..];
         assert_eq!(
@@ -301,7 +303,27 @@ mod tests {
         assert_eq!(
             negotiated(vec![X25519, SECP256R1], both).await,
             Some(NamedGroup::X25519),
-            "a classic sender keeps its own choice"
+            "a classic sender"
+        );
+        assert_eq!(
+            negotiated(vec![X25519, SECP256R1, SECP384R1], both).await,
+            Some(NamedGroup::secp384r1),
+            "a classic sender that lists P-384 moves to it, by a HelloRetryRequest"
+        );
+        assert_eq!(
+            negotiated(vec![X25519, SECP256R1, SECP384R1], &[&TLS12]).await,
+            Some(NamedGroup::secp384r1),
+            "and so does one with TLS 1.2"
+        );
+        assert_eq!(
+            negotiated(vec![X25519MLKEM768, X25519, SECP384R1], both).await,
+            Some(NamedGroup::X25519MLKEM768),
+            "P-384 never comes before the hybrid group"
+        );
+        assert_eq!(
+            negotiated(vec![SECP256R1, X25519], both).await,
+            Some(NamedGroup::secp256r1),
+            "X25519 and P-256 rank alike, so the sender's order decides"
         );
         assert_eq!(
             negotiated(vec![SECP256R1], both).await,
