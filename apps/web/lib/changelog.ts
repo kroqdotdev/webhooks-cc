@@ -31,10 +31,10 @@ const RELEASE = release as { version: string | null; entries: ChangelogEntry[] }
 
 export const APP_VERSION: string = RELEASE.version ?? "dev";
 export const CLI_VERSION = "1.23.0";
-export const SDK_VERSION = "1.35.0";
-export const PYTHON_SDK_VERSION = "0.13.0";
-export const GO_SDK_VERSION = "0.13.0";
-export const MCP_VERSION = "2.7.0";
+export const SDK_VERSION = "1.36.0";
+export const PYTHON_SDK_VERSION = "0.14.0";
+export const GO_SDK_VERSION = "0.14.0";
+export const MCP_VERSION = "2.8.0";
 
 export const CHANGELOG: ChangelogEntry[] = [
   ...RELEASE.entries,
@@ -2635,6 +2635,22 @@ export const CHANGELOG: ChangelogEntry[] = [
 
   // ─── SDK ────────────────────────────────────────────────────────────
   {
+    version: "1.36.0",
+    date: "2026-12-26",
+    title: "Waits Without Polling and Signature Age Limits",
+    track: "sdk",
+    items: [
+      "Can behave differently: `waitFor`, `waitForAll` and the email waits return the first matching requests from the last five minutes (or after `since`), oldest first, skipping none. Before 1.36 they checked only the newest 100, so after an upgrade a wait on a busy endpoint can return an older request than before. Pass `since: Date.now()` for new requests only. When nothing matches, a wait downloads every waiting request with its body, which can be a lot of data for a large backlog. `since` limits that too",
+      "Can behave differently: a `match` function can be called more than once for the same request until it matches. This happens when a field that arrives late changes, such as the signature check's result, the response sent, a live tunnel's answer or an email's parsed fields. A `match` function should only look at the request and should never count or collect",
+      "Can behave differently: a call the server holds open is never retried, and the wait carries on by polling instead. With `retry` set, retries of the wait's other calls stop when the wait's timeout is reached. `error.path` is now the API route alone, without the query",
+      "Waits for requests and emails, `captureDuring` and the other capture helpers ask the server to hold each call open for up to 20 seconds, so a wait returns as soon as something arrives and makes far fewer calls. No code changes are needed. `pollInterval` keeps its defaults and now only sets the pace when the server cannot hold the call. If a held call fails, the rest of that wait polls. If a proxy breaks calls that stay open, pass `longPoll: false` to the client or set `WHK_LONG_POLL=0`. The option wins over the variable. Sandbox endpoints still poll",
+      "When a wait times out after its last check failed, the message says why, and the `TimeoutError` has that failure as its `cause`, such as a `RateLimitError`. `waitForAll` returns requests oldest first, also when several arrive at once",
+      "`verifySignature()` takes `toleranceSeconds` for Stripe, Calendly, Mux and WorkOS, and refuses a signed timestamp further than that from now. The same option is the last argument of `verifyStripeSignature()` and the Calendly, Mux and WorkOS helpers, typed as `SignatureAgeOptions`. Without it, signatures never expire, so a captured request still verifies later. Set it in a production handler (Stripe's own libraries use 300). Any other provider throws on it",
+      "`captureDuring(sandbox, ...)` and `withEndpoint(sandbox, ...)` take a sandbox. A mock response there throws a clear error. A sandbox rate limit without `Retry-After` no longer causes an immediate retry. The missing-key error names `WHK_API_KEY`, `sandbox()` and `connect()`",
+      "Templates: a placeholder builds no more of a value than the output has room for. The size limit behind `TemplateTooLargeError` now counts what filters read as well as what they write. Ordinary templates stay far below it. `compileTemplate()`, `bindTemplate()`, `bindTemplateSteps()`, `renderTemplateSteps()`, `renderJsonTemplateSteps()`, `templateWork()`, `jsonByteLength()` and the `CompiledTemplate` type are now exported",
+    ],
+  },
+  {
     version: "1.35.0",
     date: "2026-12-25",
     title: "More Signature Checks and Current Templates",
@@ -3219,6 +3235,23 @@ export const CHANGELOG: ChangelogEntry[] = [
 
   // ─── Python SDK ─────────────────────────────────────────────────────
   {
+    version: "0.14.0",
+    date: "2026-12-26",
+    title: "Waits Without Polling and Signature Age Limits",
+    track: "python",
+    items: [
+      "Can behave differently: `wait_for` and `wait_for_all` return the first matching requests from the last five minutes (or after `since`), oldest first, skipping none. Before 0.14 they checked only the newest 100, so after an upgrade a wait on a busy endpoint can return an older request than before. Pass `since` for new requests only. When nothing matches, a wait downloads every waiting request with its body, which can be a lot of data for a large backlog. `since` limits that too",
+      "Can behave differently: a `match` function can be called more than once for the same request until it matches. This happens when a field that arrives late changes, such as the signature check's result, the response sent, a live tunnel's answer or an email's parsed fields. A `match` function should only look at the request and should never count or collect",
+      "Can behave differently: a held wait keeps one connection busy. An `http_client` limited to one connection per host blocks the client's other calls and other waits for up to 20 seconds at a time. Allow one connection more than the number of waits you run at once, or pass `long_poll=False`. The default client needs neither",
+      "Can behave differently: a call the server holds open is never retried, and the wait carries on by polling instead. With `retry=RetryOptions(...)` set, retries of the wait's other calls stop when the wait's timeout is reached",
+      "Waits for requests and emails, `capture_during` and the other capture helpers ask the server to hold each call open for up to 20 seconds, so a wait returns as soon as something arrives and makes far fewer calls. No code changes are needed. The poll interval keeps its defaults and now only sets the pace when the server cannot hold the call. If a held call fails, the rest of that wait polls. If a proxy breaks calls that stay open, pass `long_poll=False` to the client or set `WHK_LONG_POLL=0`. The option wins over the variable. Sandbox endpoints still poll",
+      "When a wait times out after its last check failed, the `TimeoutError` says why. `wait_for_all` returns requests oldest first, also when several arrive at once",
+      "`verify_signature` takes `tolerance_seconds` for Stripe, Calendly, Mux and WorkOS, and refuses a signed timestamp further than that from now. Without it, signatures never expire, so a captured request still verifies later. Set it in a production handler (Stripe's own libraries use 300). Any other provider raises `ValueError` on it",
+      "pytest: set `WHK_REQUIRE_API_KEY=1` and tests that use the `webhooks_cc` fixtures fail without `WHK_API_KEY` instead of being skipped, so a CI run without the secret cannot pass. Leave it out of jobs that run for forks",
+      "`capture_during(sandbox, ...)` and `temporary_endpoint(sandbox)` take a sandbox. A mock response there raises a `TypeError` that names the option. Stray whitespace around the API key is removed",
+    ],
+  },
+  {
     version: "0.13.0",
     date: "2026-12-25",
     title: "More Signature Checks and Current Templates",
@@ -3429,6 +3462,23 @@ export const CHANGELOG: ChangelogEntry[] = [
 
   // ─── Go SDK ─────────────────────────────────────────────────────────
   {
+    version: "0.14.0",
+    date: "2026-12-26",
+    title: "Waits Without Polling and Signature Age Limits",
+    track: "go",
+    items: [
+      "Can behave differently: `WaitFor` and `WaitForAll` return the first matching requests from the last five minutes (or after `Since`), oldest first, skipping none. Before 0.14 they checked only the newest 100, so after an upgrade a wait on a busy endpoint can return an older request than before. Set `Since` for new requests only. When nothing matches, a wait downloads every waiting request with its body, which can be a lot of data for a large backlog. `Since` limits that too",
+      "Can behave differently: a `Match` function can be called more than once for the same request until it matches. This happens when a field that arrives late changes, such as the signature check's result, the response sent, a live tunnel's answer or an email's parsed fields. A `Match` function should only look at the request and should never count or collect",
+      "Can behave differently: a held wait keeps one connection busy. A client passed to `WithHTTPClient` that allows only one connection per host blocks the client's other calls and other waits for up to 20 seconds at a time. Allow one connection more than the number of waits you run at once, or use `WithLongPoll(false)`. The default client needs neither",
+      "Can behave differently: a call the server holds open is never retried, and the wait carries on by polling instead. With `WithRetry` set, retries of the wait's other calls stop when the wait's timeout is reached",
+      "Waits for requests and emails, `CaptureDuring` and the other capture helpers ask the server to hold each call open for up to 20 seconds, so a wait returns as soon as something arrives and makes far fewer calls. No code changes are needed. The poll interval keeps its defaults and now only sets the pace when the server cannot hold the call. If a held call fails, the rest of that wait polls. If a proxy breaks calls that stay open, use `WithLongPoll(false)` or set `WHK_LONG_POLL=0`. The option wins over the variable. Sandbox endpoints still poll",
+      "When a wait times out after its last check failed, the error that matches `webhookscc.ErrTimeout` says why, without the address's query. `WaitForAll` returns requests oldest first, also when several arrive at once",
+      "`verify.Signature` takes `Options.Tolerance` for Stripe, Calendly, Mux and WorkOS, and refuses a signed timestamp further than that from now. Without it, signatures never expire, so a captured request still verifies later. Set it in a production handler (Stripe's own libraries use `5 * time.Minute`). Any other provider returns an error for it",
+      "Tests: set `WHK_REQUIRE_API_KEY=1` and `whktest.Client` fails the test without `WHK_API_KEY` instead of skipping it, so a CI run without the secret cannot pass. Leave it out of jobs that run for forks",
+      "`Sandbox.CaptureDuring` captures with a sandbox, so you can capture without an account, and the matchers work on what it captures",
+    ],
+  },
+  {
     version: "0.13.0",
     date: "2026-12-25",
     title: "More Signature Checks and Current Templates",
@@ -3612,6 +3662,17 @@ export const CHANGELOG: ChangelogEntry[] = [
   },
 
   // ─── MCP ────────────────────────────────────────────────────────────
+  {
+    version: "2.8.0",
+    date: "2026-12-26",
+    title: "Waits Without Polling and Clearer Wait Failures",
+    track: "mcp",
+    items: [
+      "Can behave differently: when `wait_for_requests` runs out of time and its last check failed, it no longer stops with an error at the first failed check. If nothing was collected, it returns an error with the check's own code: `server_error`, `rate_limited` with `retryAfter`, or `validation_error` when the connection failed. If something was collected, it returns those requests with `timedOut` and `lastCheckFailed`, which holds `code`, `message` and `retryAfter`",
+      "The wait tools, `wait_for_request` and `wait_for_requests` among them, now let the server hold the call until something arrives instead of asking again and again. `pollInterval` only sets the pace when the server cannot hold the call. `wait_for_requests` returns requests oldest first, also when several arrive at once",
+      "Uses SDK 1.36.0",
+    ],
+  },
   {
     version: "2.7.0",
     date: "2026-12-25",
