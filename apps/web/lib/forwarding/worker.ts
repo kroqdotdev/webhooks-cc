@@ -236,6 +236,8 @@ type Claim = Database["public"]["Functions"]["claim_email_deliveries"]["Returns"
   searchMs?: number;
   /** While its request is out: since when. */
   sendingSince?: number;
+  /** While it has its destination's throttle slot (takeSlot()): until when that lasts. */
+  slotUntil?: number;
 };
 
 /** A delivery's email fields, and what its filter says. */
@@ -732,11 +734,15 @@ async function handBack(claim: Claim, delayMs = 0): Promise<void> {
   await withSupabaseCallTimeout(5000, () => release(claim, delayMs));
 }
 
-/** Puts a claimed delivery back without counting a try, due again in `delayMs`. */
+/**
+ * Puts a claimed delivery back without counting a try, due again in `delayMs`.
+ * Its throttle's slot goes back first: the next claim would find it used.
+ */
 async function release(
-  claim: Pick<Claim, "delivery_id" | "attempt">,
+  claim: Pick<Claim, "delivery_id" | "attempt"> & Partial<Claim>,
   delayMs: number
 ): Promise<void> {
+  await returnSlot(claim);
   const { error } = await createAdminClient().rpc("release_email_delivery", {
     p_delivery_id: claim.delivery_id,
     p_attempt: claim.attempt,
@@ -793,25 +799,29 @@ async function keepingLease<T>(claim: Claim, work: () => Promise<T>): Promise<T>
  * delivery through (one without a filter is throttled when queued).
  */
 async function takeSlot(claim: Claim): Promise<boolean> {
+  const until = Date.now() + claim.throttle_seconds * 1000;
   const { data, error } = await createAdminClient().rpc("take_destination_slot", {
     p_destination_id: claim.destination_id,
   });
   if (error) throw error;
-  return data === true;
+  if (data !== true) return false;
+  claim.slotUntil = until;
+  return true;
 }
 
 /**
- * Frees the slot takeSlot() took at `takenAt`, for a delivery that goes back
- * to the queue unsent: it would find its own slot used and be skipped. Once
- * the throttle's time has passed the slot is free again by itself.
+ * Frees the slot takeSlot() took, if it did, for a delivery that goes out from
+ * another claim: it would find its own slot used and be skipped. Once the
+ * throttle's time has passed the slot is free again by itself.
  */
-async function returnSlot(claim: Claim, takenAt: number): Promise<void> {
-  if (Date.now() >= takenAt + claim.throttle_seconds * 1000) return;
+async function returnSlot(claim: Partial<Claim>): Promise<void> {
+  if (claim.slotUntil === undefined || Date.now() >= claim.slotUntil) return;
   const { error } = await createAdminClient()
     .from("endpoint_destinations")
     .update({ last_queued_at: null })
     .eq("id", claim.destination_id!);
   if (error) throw error;
+  claim.slotUntil = undefined;
 }
 
 function hasConditions(filter: Json | null): boolean {
@@ -1037,6 +1047,7 @@ async function admitBatch(
     bypass_filter: row.bypass_filter,
     found: undefined,
     searchMs: undefined,
+    slotUntil: undefined,
   });
   const waiting = Map.groupBy(extra, (row) => row.request_id);
   const admitOthers = async () => {
@@ -1133,7 +1144,14 @@ async function deliverSheets(claim: Claim, request: RequestRecord): Promise<void
   if (performance.now() - started > SHEETS_LEASE_SECONDS * 1000 - SHEETS_SEND_MS) {
     // The searches waited long for their turn. Rows another claim has by now are left to it.
     const held = await Promise.all(
-      batch.map((item) => holdLease(item.claim, SHEETS_LEASE_SECONDS))
+      batch.map(async (item) => {
+        const ours = await holdLease(item.claim, SHEETS_LEASE_SECONDS).catch((leaseError) => {
+          reportError("[forwarding] could not renew a lease", leaseError);
+          return false;
+        });
+        if (!ours) await returnSlot(item.claim);
+        return ours;
+      })
     );
     batch = batch.filter((_, i) => held[i]);
     if (batch.length === 0) return;
@@ -1228,6 +1246,8 @@ async function dropContent(
 
 /** Every connection of one drop ends by then, well inside its lease. */
 const DROP_DEADLINE_MS = 240_000;
+/** Files that failed may take a drop this long together before the rest is not tried. */
+const DROP_LOST_MS = 15_000;
 /** A batch's file is made for this long at most, which leaves time to write it. */
 const DROP_BUILD_MS = 120_000;
 
@@ -1313,8 +1333,8 @@ async function deliverFileDrop(claim: Claim, request: RequestRecord): Promise<vo
     if (settleError) throw settleError;
   };
 
-  // The connection opens with the first file to write; a failure to open
-  // fails every delivery of the drop.
+  // The connection opens with the first file to write, and again after a file
+  // that failed; a failure to open fails every delivery that is left.
   let target: DropTarget | null = null;
   let openError: unknown = null;
   const connect = async (): Promise<DropTarget | null> => {
@@ -1344,12 +1364,24 @@ async function deliverFileDrop(claim: Claim, request: RequestRecord): Promise<vo
     }
     return target;
   };
+  let lostMs = 0;
   const write = async (file: DropFile, claims: Claim[]) => {
-    const open = await connect();
+    const open = stop.signal.aborted ? null : await connect();
+    if (stop.signal.aborted) {
+      for (const stopped of claims) await release(stopped, 0);
+      return;
+    }
     if (!open) return failed(claims, openError);
+    const from = performance.now();
     try {
       await open.put(file.name, file.data, file.contentType);
     } catch (putError) {
+      // The server may have ended this connection. One that does not answer
+      // would take as long again for each file.
+      target = null;
+      await open.close().catch(() => undefined);
+      lostMs += performance.now() - from;
+      if (lostMs > DROP_LOST_MS && !pastDeadline()) openError = putError;
       return failed(claims, putError);
     }
     await succeeded(claims, file.name);
@@ -1517,10 +1549,6 @@ async function deliverOne(
   }
   const throttled =
     claim.throttle_seconds > 0 && !claim.bypass_filter && hasConditions(claim.destination_filter);
-  const slotTakenAt = Date.now();
-  const putBackSlot = async () => {
-    if (throttled) await returnSlot(claim, slotTakenAt);
-  };
   if (throttled && !(await takeSlot(claim))) {
     return skip(
       claim,
@@ -1535,7 +1563,7 @@ async function deliverOne(
   }
   await place.takeBack();
   if (stop.signal.aborted) {
-    await putBackSlot();
+    await returnSlot(claim);
     return handBack(claim);
   }
   let prepared: Awaited<ReturnType<typeof outgoingFor>>;
@@ -1569,7 +1597,7 @@ async function deliverOne(
   try {
     place.built("reason" in prepared ? Infinity : (prepared.outgoing.body?.byteLength ?? 0));
   } catch (putOff) {
-    await putBackSlot();
+    await returnSlot(claim);
     throw putOff;
   }
   const noResult = (reason: string) => ({
@@ -1594,12 +1622,12 @@ async function deliverOne(
   // one, the claim that has the delivery by now takes the throttle's slot itself,
   // and so does the next one when nobody could say.
   const held = await stillHeld(claim).catch(async (error: unknown) => {
-    await putBackSlot();
+    await returnSlot(claim);
     throw error;
   });
-  if (!held) return putBackSlot();
+  if (!held) return returnSlot(claim);
   if ("retryInMs" in slot || stop.signal.aborted) {
-    await putBackSlot();
+    await returnSlot(claim);
     return handBack(claim, "retryInMs" in slot ? slot.retryInMs : 0);
   }
   claim.sendingSince = Date.now();
