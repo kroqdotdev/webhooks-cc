@@ -1,6 +1,6 @@
 {
   "title": "Clearing the forwarding URL removes it",
   "items": [
-    "`PATCH /api/endpoints/{slug}` with `forwardUrl: null` now removes the URL, as the docs said, instead of only turning forwarding off. The destination goes with its settings and signing secret, and the delivery log stays. If another destination sends to a URL, it becomes the primary. The same goes for `forwarding.configure()` with `url: null` in the SDKs and `configure_forwarding` in the MCP server"
+    "`PATCH /api/endpoints/{slug}` with `forwardUrl: null` now removes the URL, as the docs said, instead of only turning forwarding off. The destination goes with its settings and signing secret, and the delivery log stays. An endpoint with several destinations that send to a URL gets `409` and keeps them all. The same goes for `forwarding.configure()` with `url: null` in the SDKs and `configure_forwarding` in the MCP server"
   ]
 }

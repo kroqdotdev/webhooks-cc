@@ -29,7 +29,7 @@ import { resolveEndpointAccess } from "@/lib/supabase/teams-endpoints";
 import { isFavoriteEndpoint } from "@/lib/supabase/endpoint-favorites";
 import { allowPrivateTargets } from "@/lib/forwarding/config";
 import { checkForwardUrl } from "@/lib/forwarding/target";
-import { TooManyDestinationsError } from "@/lib/supabase/destinations";
+import { SeveralDestinationsError, TooManyDestinationsError } from "@/lib/supabase/destinations";
 import { emailFieldsProblems, normalizedEmailFields } from "@/lib/email-fields";
 import type { EmailField, Layout } from "@webhooks-cc/sdk/email";
 import { layoutsProblems } from "@/lib/parsing/layouts";
@@ -437,7 +437,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ sl
     if (error instanceof ForwardHeaderValueMissingError) {
       return Response.json({ error: error.message }, { status: 400 });
     }
-    if (error instanceof TooManyDestinationsError) {
+    if (error instanceof TooManyDestinationsError || error instanceof SeveralDestinationsError) {
       return Response.json({ error: error.message }, { status: 409 });
     }
     reportError("Failed to update endpoint", error);
