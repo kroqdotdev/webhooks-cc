@@ -350,6 +350,12 @@ async function record(
   facts: DeliveryFacts = NO_FACTS
 ): Promise<void> {
   const delivered = isDelivered(result);
+  if (!delivered) {
+    // First: a try that is not recorded is sent again, and needs the slot too.
+    await returnSlot(claim).catch((error: unknown) =>
+      reportError("[forwarding] could not free a throttle slot", error)
+    );
+  }
   const error = storable(
     result.error ?? (delivered ? null : `The URL answered ${result.status ?? "nothing"}.`)
   );
@@ -792,9 +798,9 @@ async function takeSlot(claim: Claim): Promise<boolean> {
 }
 
 /**
- * Frees the slot takeSlot() took, if it did, for a delivery that goes out from
- * another claim: it would find its own slot used and be skipped. Once the
- * throttle's time has passed the slot is free again by itself.
+ * Frees the slot takeSlot() took, if it did, for a delivery that failed or goes
+ * out from another claim: it would find its own slot used and be skipped. Once
+ * the throttle's time has passed the slot is free again by itself.
  */
 async function returnSlot(claim: Partial<Claim>): Promise<void> {
   if (claim.slotUntil === undefined || Date.now() >= claim.slotUntil) return;

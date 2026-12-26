@@ -29,6 +29,8 @@ type Row = {
 const emptyQueue = () => ({
   rows: [] as Row[],
   answersIn: new Map<string, number>(),
+  /** Destinations that answer 500. */
+  failing: new Set<string>(),
   sent: [] as { id: string; at: number }[],
   mostPerDestination: 0,
   claims: 0,
@@ -461,7 +463,8 @@ vi.mock("./send", async (importOriginal) => ({
     queue.mostSending = Math.max(queue.mostSending, ++queue.sending);
     await wait(ms);
     queue.sending--;
-    return { status: 200, durationMs: ms, excerpt: null, error: null };
+    const status = queue.failing.has(destination) ? 500 : 200;
+    return { status, durationMs: ms, excerpt: null, error: null };
   },
 }));
 
@@ -1218,6 +1221,23 @@ describe("the forwarding loop", () => {
     await vi.advanceTimersByTimeAsync(2500);
     expect(queue.rows).toHaveLength(0);
     expect(sentTo("shop")).toHaveLength(1);
+  });
+
+  it("keeps the throttle's slot of a delivery that went out, and frees that of one that failed", async () => {
+    enqueue("works", 1, searched(1, 60, quick));
+    enqueue("fails", 1, searched(1, 60, quick));
+    // Its outcome is not recorded, so it is claimed again when its lease ends.
+    enqueue("fails-unrecorded", 1, searched(1, 60, quick));
+    queue.refuseRecordOf = queue.rows[2]!.id;
+    queue.failing.add("fails").add("fails-unrecorded");
+    await start();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(queue.sent.map((sent) => sent.id).sort()).toEqual([
+      "fails",
+      "fails-unrecorded",
+      "works",
+    ]);
+    expect(queue.slotsTaken).toEqual(new Set(["works"]));
   });
 
   it("returns the throttle's slot of a chat message that waits when the process stops", async () => {
