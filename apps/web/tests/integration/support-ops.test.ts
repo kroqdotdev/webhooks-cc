@@ -330,7 +330,10 @@ describe("deleting", () => {
     await admin.from("storage_deletions").delete().eq("id", data![0].id);
   });
 
-  it("does not bring back access that ran out when a ticket reopens", async () => {
+  it.each([
+    ["user", () => customerId],
+    ["staff", () => staffId],
+  ])("does not bring back access that ran out when a %s reply reopens it", async (by, id) => {
     const created = await newTicket(customerId, true);
     await admin.rpc("support_close_ticket", {
       p_ticket_id: created.ticket_id,
@@ -343,8 +346,8 @@ describe("deleting", () => {
       .eq("id", created.ticket_id);
     await admin.rpc("support_post_message", {
       p_ticket_id: created.ticket_id,
-      p_author: "user",
-      p_author_id: customerId,
+      p_author: by,
+      p_author_id: id(),
       p_kind: "message",
       p_body: "Thanks!",
     });

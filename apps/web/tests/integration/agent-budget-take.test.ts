@@ -957,6 +957,15 @@ describe("take_agent_budget", () => {
     expect((await claim("spent")).data).toBe(false);
   });
 
+  it("does not say a spend may have been made once it was, or was given back", async () => {
+    for (const status of ["applied", "returned"]) {
+      const { id } = await take(`h:mail-${status}-${ts}`, 500);
+      await settle(id, status);
+      const { data } = await admin.rpc("claim_agent_budget_email", { p_id: id, p_kind: "unknown" });
+      expect(data, status).toBe(false);
+    }
+  });
+
   it(
     "puts a failed spend email off by a backoff, and takes an undeliverable one out of the queue",
     BESIDE_THE_POLLER,

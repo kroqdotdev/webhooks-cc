@@ -1,0 +1,7 @@
+{
+  "title": "Support access and agent budget emails",
+  "items": [
+    "Access to your account that you gave support on a ticket stays off once it has run out, also when support replies to the closed ticket later. The ticket shows that the access ended",
+    "When a billing change an agent makes from its budget fails partway, the owner's email says the change was made when that is known, and the \"may have been made\" email no longer goes out once it is known whether the change was made"
+  ]
+}
