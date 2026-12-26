@@ -39,9 +39,11 @@ export async function GET(request: Request) {
       signupRefusalLoginCode(description) ??
       (description?.includes(DEFAULT_EMAIL_DOMAIN)
         ? "capture_domain_email"
-        : providerError === "access_denied"
-          ? "oauth_denied"
-          : "oauth_error");
+        : searchParams.get("error_code") === "user_banned"
+          ? "user_banned"
+          : providerError === "access_denied"
+            ? "oauth_denied"
+            : "oauth_error");
     return loginError(base, code);
   }
 

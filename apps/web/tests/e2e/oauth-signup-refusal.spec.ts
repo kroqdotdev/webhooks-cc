@@ -80,14 +80,14 @@ function goEncode(values: Record<string, string>): string {
     .join("&");
 }
 
-/** Where GoTrue sends the browser when the hook refuses an OAuth sign-up. */
-function refusedCallback(message: string): string {
+/** Where GoTrue sends the browser when it, or the hook, refuses an OAuth sign-in. */
+function refusedCallback(message: string, errorCode = ""): string {
   // What the sign-in buttons pass as redirectTo (components/auth/oauth-signin-buttons.tsx).
   const own = { next: "/dashboard" };
   const query = goEncode({
     ...own,
     error: "access_denied",
-    error_code: "",
+    error_code: errorCode,
     error_description: message,
   });
   const fragment = goEncode({ error: "access_denied", error_description: message, sb: "" });
@@ -210,4 +210,10 @@ test("a provider error that is not the hook's still reads as cancelled", async (
   await page.goto(refusedCallback("The user denied the request."));
   await expect(page).toHaveURL(/\/login\?error=oauth_denied#?$/);
   await expect(page.getByText(LOGIN_ERROR_CODES.oauth_denied, { exact: true })).toBeVisible();
+});
+
+test("a suspended account's sign-in says the account is disabled", async ({ page }) => {
+  await page.goto(refusedCallback("User is banned", "user_banned"));
+  await expect(page).toHaveURL(/\/login\?error=user_banned#?$/);
+  await expect(page.getByText("This account has been disabled", { exact: true })).toBeVisible();
 });
