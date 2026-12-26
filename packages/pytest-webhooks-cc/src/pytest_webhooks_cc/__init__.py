@@ -17,6 +17,6 @@ also ``webhooks_cc_session_endpoint``, one endpoint shared by the whole run,
 for suites larger than the account's endpoint-create limit.
 """
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 __all__ = ["__version__"]

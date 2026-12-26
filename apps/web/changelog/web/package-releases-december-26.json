@@ -1,0 +1,6 @@
+{
+  "title": "whk 1.24.0, TypeScript SDK 1.38.0, Python and Go SDKs 0.15.0 and MCP server 2.9.0",
+  "items": [
+    "The changelog lists whk 1.24.0, TypeScript SDK 1.38.0, Python SDK 0.15.0, Go SDK 0.15.0, MCP server 2.9.0 and pytest-webhooks-cc 0.2.0 and what they bring: the query string as it was sent in every SDK and in whk's replays and exports, waits and sandboxes that hold through short failures, MCP answers that stay readable when they are cut, and a pytest run that starts sooner when its tests do not use the SDK"
+  ]
+}

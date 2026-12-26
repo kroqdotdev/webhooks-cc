@@ -1,6 +1,6 @@
 {
   "name": "@webhooks-cc/sdk",
-  "version": "1.37.0",
+  "version": "1.38.0",
   "description": "TypeScript SDK for webhooks.cc: create endpoints, capture webhooks and email, wait for them in tests (Playwright, Vitest, Jest), verify signatures",
   "main": "dist/index.js",
   "module": "dist/index.mjs",
