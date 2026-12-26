@@ -1,0 +1,6 @@
+{
+  "title": "Dependency updates",
+  "items": [
+    "The webhook receiver runs on hyper 1.13.1, so a webhook sent in chunks with trailers no longer closes the connection afterwards"
+  ]
+}
