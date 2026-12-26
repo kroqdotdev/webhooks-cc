@@ -35,6 +35,7 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::serve::Listener;
+use bytes::BufMut;
 use hyper::server::conn::http1;
 use hyper_util::rt::TokioIo;
 use hyper_util::server::graceful::GracefulShutdown;
@@ -53,6 +54,9 @@ const READ_AT_ONCE: usize = 16 * 1024 - 1;
 /// By default that grows to megabytes, which count as our memory. The proxy is
 /// on the same host, so a small one does not slow an answer down.
 const SEND_BUFFER: usize = 16 * 1024;
+/// The same for bytes that we have not read yet, set on the listener because a
+/// connection takes it from there. The kernel may take twice this.
+const RECEIVE_BUFFER: u32 = 32 * 1024;
 
 /// How many new connections may wait to be accepted. tokio asks for 128, which a
 /// burst fills while the receiver is busy for a moment: the proxy then cannot
@@ -123,12 +127,8 @@ impl AsyncRead for Paced {
     ) -> Poll<io::Result<()>> {
         loop {
             ready!(self.stream.poll_read_ready(cx))?;
-            let most = buf.remaining().min(READ_AT_ONCE);
-            match self.stream.try_read(buf.initialize_unfilled_to(most)) {
-                Ok(bytes) => {
-                    buf.advance(bytes);
-                    return Poll::Ready(Ok(()));
-                }
+            match self.stream.try_read_buf(&mut buf.limit(READ_AT_ONCE)) {
+                Ok(_) => return Poll::Ready(Ok(())),
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
                 Err(e) => return Poll::Ready(Err(e)),
             }
@@ -224,6 +224,7 @@ impl Sender {
 pub fn listen(addr: SocketAddr) -> io::Result<TcpListener> {
     let socket = TcpSocket::new_v4()?;
     socket.set_reuseaddr(true)?;
+    socket.set_recv_buffer_size(RECEIVE_BUFFER)?;
     socket.bind(addr)?;
     socket.listen(BACKLOG)
 }

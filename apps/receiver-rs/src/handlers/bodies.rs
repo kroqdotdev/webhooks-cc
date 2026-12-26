@@ -12,17 +12,19 @@ use std::time::Duration;
 use axum::body::{BodyDataStream, Bytes};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use bytes::BytesMut;
 use futures_util::StreamExt;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::{Instant, timeout};
 
-use super::held_answers::{CONNECTION, Place, Room};
+use super::held_answers::{Place, Room};
 
-/// Sized for a receiver that may take 1 GB of memory. One with 512 MB needs
-/// 128 MiB here: with this much, a burst of 3,000 requests of 100 KB would end
-/// it for want of memory.
+/// This needs a receiver that may take 1 GB of memory: the most it took in tests
+/// was about 850 MB. With 512 MB the kernel ends it while 3,500 requests of 100
+/// KB arrive, and this has to be 128 MiB, which refuses some of a burst that
+/// large.
 const ARRIVED_BYTES: usize = 384 * 1024 * 1024;
+/// What a request that waits takes with its connection, beyond its own bytes.
+const WAITING: usize = 40 * 1024;
 const WORK_BYTES: usize = 72 * 1024 * 1024;
 /// Bodies that take up to [`LITTLE`] have more room of their own, so that
 /// ordinary ones do not wait behind the largest.
@@ -76,16 +78,20 @@ impl Bodies {
         body: &mut BodyDataStream,
     ) -> Result<(Bytes, Place), Unread> {
         const NO_ROOM: Unread = Unread::Later("no_room");
-        let place = self.arrived.place(account, CONNECTION + request_head);
+        let place = self.arrived.place(account, WAITING + request_head);
         let mut place = place.ok_or(NO_ROOM)?;
-        let mut bytes = BytesMut::new();
+        let mut bytes = Vec::new();
         let (mut since, mut sent) = (Instant::now(), 0);
         loop {
             match timeout(QUIET_TIME, body.next()).await {
-                Ok(None) => return Ok((bytes.freeze(), place)),
+                Ok(None) => return Ok((bytes.into_boxed_slice().into(), place)),
                 Ok(Some(Ok(chunk))) => {
                     if !place.grow(chunk.len()) {
                         return Err(NO_ROOM);
+                    }
+                    // By a quarter, since doubling leaves up to half of it unused.
+                    if bytes.capacity() - bytes.len() < chunk.len() {
+                        bytes.reserve_exact(chunk.len().max(bytes.len() / 4));
                     }
                     bytes.extend_from_slice(&chunk);
                     sent += chunk.len();
@@ -208,14 +214,14 @@ mod tests {
         let bodies = Arc::new(Bodies::new());
         let (sender, reading) = reading(&bodies, "user:a");
         tokio::task::yield_now().await;
-        assert_eq!(bodies.arrived(), CONNECTION + 100);
+        assert_eq!(bodies.arrived(), WAITING + 100);
         for chunk in ["hello ", "world"] {
             sender.send(Bytes::from(chunk)).await.unwrap();
         }
         drop(sender);
         let (body, place) = reading.await.unwrap().ok().unwrap();
         assert_eq!(body, "hello world");
-        assert_eq!(bodies.arrived(), CONNECTION + 100 + 11);
+        assert_eq!(bodies.arrived(), WAITING + 100 + 11);
         drop(place);
         assert_eq!(bodies.arrived(), 0);
     }
@@ -244,11 +250,11 @@ mod tests {
             0
         };
         // Two thirds of the 128 MiB, then two thirds of what that leaves.
-        assert_eq!(take("user:a").await, 84);
+        assert_eq!(take("user:a").await, 82);
         assert_eq!(take("user:b").await, 28);
         assert_eq!(take("user:a").await, 0);
-        let each = CONNECTION + 100 + MIB;
-        assert_eq!(bodies.arrived(), 112 * each);
+        let each = WAITING + 100 + MIB;
+        assert_eq!(bodies.arrived(), (82 + 28) * each);
         drop(held);
         assert_eq!(bodies.arrived(), 0);
     }

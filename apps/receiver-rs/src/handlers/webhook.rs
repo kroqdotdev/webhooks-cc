@@ -891,7 +891,9 @@ async fn capture(
     let Ok(mut _turn) = state.bodies.turn(&body, insert_takes, wait).await else {
         return busy_response(&slug, &limit_key, "no_turn");
     };
-    let mut connection = match state.pool.acquire().await {
+    // Boxed, or every request that waits before this would hold the 13 KB that
+    // this takes.
+    let mut connection = match Box::pin(state.pool.acquire()).await {
         Ok(connection) => connection,
         Err(e) => return capture_failure_response(&slug, &e),
     };
