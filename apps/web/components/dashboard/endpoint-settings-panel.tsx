@@ -326,15 +326,13 @@ function SharingSection({ endpointId }: { endpointId: string }) {
           fetch("/api/teams", { headers: { Authorization: `Bearer ${accessToken}` } }),
           fetch("/api/endpoints", { headers: { Authorization: `Bearer ${accessToken}` } }),
         ]);
-        if (teamsRes.ok)
-          setTeams((await teamsRes.json()) as Array<{ id: string; name: string; role: string }>);
-        if (endpointsRes.ok) {
-          const data = (await endpointsRes.json()) as {
-            owned: Array<{ id: string; sharedWith?: Array<{ teamId: string }> }>;
-          };
-          const own = data.owned.find((e) => e.id === endpointId);
-          if (own?.sharedWith) setShared(new Set(own.sharedWith.map((s) => s.teamId)));
-        }
+        if (!teamsRes.ok || !endpointsRes.ok) throw new Error("not loaded");
+        const data = (await endpointsRes.json()) as {
+          owned: Array<{ id: string; sharedWith?: Array<{ teamId: string }> }>;
+        };
+        const own = data.owned.find((e) => e.id === endpointId);
+        if (own?.sharedWith) setShared(new Set(own.sharedWith.map((s) => s.teamId)));
+        setTeams((await teamsRes.json()) as Array<{ id: string; name: string; role: string }>);
       } catch {
         setError("Teams could not be loaded.");
       } finally {

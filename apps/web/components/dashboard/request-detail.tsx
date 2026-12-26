@@ -27,7 +27,7 @@ import { generatePayloadSchema, payloadSample } from "@webhooks-cc/sdk/schema";
 import { hasSchemaSample, schemaRootName, type SchemaSource } from "@/lib/payload-schema";
 import { JsonTree } from "./json-tree";
 import { SectionTabList } from "./section-tabs";
-import { SignatureTab, SignatureVerificationBadge } from "./signature-tab";
+import { capturedUrl, SignatureTab, SignatureVerificationBadge } from "./signature-tab";
 import { ProviderBadge } from "./provider-badge";
 import { DeliveriesPane, type DeliveryEndpoint } from "./delivery-pane";
 import { PayloadSchemaView } from "./payload-schema-view";
@@ -64,7 +64,7 @@ interface RequestDetailProps {
   onNoteChange?: (note: string) => void;
   /** Callback to open endpoint settings (for the "Save to endpoint settings" link). */
   onOpenSettings?: () => void;
-  /** Slug of the endpoint this request belongs to (used to prefill the manual-verify URL). */
+  /** Slug of the endpoint this request belongs to, for its URL; a shared request has none. */
   endpointSlug?: string;
   /** Shows the Deliveries tab: the endpoint's forwarding, and whether this user may redeliver. */
   deliveries?: {
@@ -115,10 +115,11 @@ const VALID_HTTP_METHOD = /^[A-Z]+$/;
  * Skips host (set by curl), content-length (calculated by curl),
  * and connection (managed by curl) headers to avoid conflicts.
  */
-function generateCurlCommand(request: DisplayableRequest): string {
+function generateCurlCommand(request: DisplayableRequest, slug = "your-endpoint"): string {
   // Validate method is alphanumeric to prevent shell injection
   const safeMethod = VALID_HTTP_METHOD.test(request.method) ? request.method : "GET";
-  const parts = [`curl -X ${safeMethod}`];
+  // -g, or curl reads [] and {} in the address as a pattern of several addresses.
+  const parts = [`curl -g -X ${safeMethod}`];
   for (const [key, value] of Object.entries(request.headers)) {
     if (!SKIP_HEADERS_FOR_CURL.includes(key.toLowerCase())) {
       const safeKey = escapeForShellDoubleQuotes(key);
@@ -127,14 +128,10 @@ function generateCurlCommand(request: DisplayableRequest): string {
     }
   }
   if (request.body) {
-    parts.push(`-d '${escapeForShellSingleQuotes(request.body)}'`);
+    // Not -d, which reads a file when the body starts with "@".
+    parts.push(`--data-raw '${escapeForShellSingleQuotes(request.body)}'`);
   }
-  // Ensure path starts with / and normalize
-  const normalizedPath = request.path.startsWith("/") ? request.path : `/${request.path}`;
-  let url = `${WEBHOOK_BASE_URL}${normalizedPath}`;
-  const queryString = new URLSearchParams(request.queryParams).toString();
-  if (queryString) url += `?${queryString}`;
-  parts.push(`"${escapeForShellDoubleQuotes(url)}"`);
+  parts.push(`"${escapeForShellDoubleQuotes(capturedUrl(slug, request))}"`);
   return parts.join(" \\\n  ");
 }
 
@@ -263,7 +260,7 @@ export function RequestDetail({
               variant="surface"
               className="py-1.5! px-3! text-xs flex items-center gap-1.5"
               data-shortcut="curl"
-              onClick={() => handleCopy(generateCurlCommand(request), "curl")}
+              onClick={() => handleCopy(generateCurlCommand(request, endpointSlug), "curl")}
             >
               {copied === "curl" ? (
                 <>
@@ -515,7 +512,7 @@ function BodyPane({
         />
       ) : parsedJson !== null && bodyView === "tree" ? (
         <CodeBox className="overflow-x-auto p-3">
-          <JsonTree data={parsedJson} />
+          <JsonTree key={requestId} data={parsedJson} />
         </CodeBox>
       ) : (
         <FormattedBody body={request.body} format={format} />

@@ -117,6 +117,24 @@ export function mergeRequestChanges(
 }
 
 /**
+ * What arrivals pushed off the newest page between two reads of it. A page
+ * that is not full holds everything, so what it lacks was deleted. Null when
+ * the two share nothing: more than a page arrived, with requests in between
+ * that neither has.
+ */
+export function requestsPushedOff(
+  held: Request[],
+  page: Request[],
+  pageSize: number
+): Request[] | null {
+  if (held.length === 0 || page.length < pageSize) return [];
+  const ids = new Set(page.map((request) => request._id));
+  const oldest = page[page.length - 1].receivedAt;
+  const pushedOff = held.filter((request) => !ids.has(request._id) && request.receivedAt <= oldest);
+  return pushedOff.length === held.length ? null : pushedOff;
+}
+
+/**
  * The requests whose live answer may have been stored since they were read:
  * the newest without one, on a list where others have theirs. Asking for them
  * in full at once saves a second read when the answer is there.

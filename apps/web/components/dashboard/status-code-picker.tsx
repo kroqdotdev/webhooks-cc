@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { cn } from "@/lib/utils";
 import { Label } from "@/components/ui/label";
 import {
@@ -75,6 +75,7 @@ const CUSTOM_VALUE = "__custom__";
 interface StatusCodePickerProps {
   id: string;
   value: string;
+  /** Given a custom code as it is typed: check it with statusCodeProblem() before use. */
   onChange: (value: string) => void;
   label?: string;
 }
@@ -85,39 +86,19 @@ export function StatusCodePicker({
   onChange,
   label = "Status code",
 }: StatusCodePickerProps) {
-  const isPreset = ALL_PRESET_VALUES.includes(value);
-  const [isCustom, setIsCustom] = useState(!isPreset);
-  const [customValue, setCustomValue] = useState(isPreset ? "" : value);
-
-  // Sync when value changes externally
-  useEffect(() => {
-    const preset = ALL_PRESET_VALUES.includes(value);
-    setIsCustom(!preset);
-    if (!preset) setCustomValue(value);
-  }, [value]);
+  // "Custom..." picked while the value is still one of the list's.
+  const [pickedCustom, setPickedCustom] = useState(false);
+  const isCustom = pickedCustom || !ALL_PRESET_VALUES.includes(value);
 
   const handleSelectChange = (selected: string) => {
-    if (selected === CUSTOM_VALUE) {
-      setIsCustom(true);
-      // Keep current value if it's already custom, otherwise default to empty
-      if (!customValue) setCustomValue(value);
-    } else {
-      setIsCustom(false);
-      setCustomValue("");
-      onChange(selected);
-    }
+    setPickedCustom(selected === CUSTOM_VALUE);
+    if (selected !== CUSTOM_VALUE) onChange(selected);
   };
 
   const handleCustomInput = (input: string) => {
+    setPickedCustom(false);
     // Only allow digits, max 3 chars
-    const cleaned = input.replace(/\D/g, "").slice(0, 3);
-    setCustomValue(cleaned);
-    if (cleaned.length === 3) {
-      const num = parseInt(cleaned);
-      if (num >= 100 && num <= 599) {
-        onChange(cleaned);
-      }
-    }
+    onChange(input.replace(/\D/g, "").slice(0, 3));
   };
 
   return (
@@ -168,26 +149,13 @@ export function StatusCodePicker({
             className="flex-1 text-sm font-mono"
             type="text"
             inputMode="numeric"
-            value={customValue}
+            value={value}
             onChange={(e) => handleCustomInput(e.target.value)}
             placeholder="418"
             autoFocus
           />
         )}
       </div>
-      {isCustom &&
-        customValue.length === 3 &&
-        (() => {
-          const num = parseInt(customValue);
-          if (num < 100 || num > 599) {
-            return (
-              <p className="text-xs text-destructive-ink">
-                Status code must be between 100 and 599
-              </p>
-            );
-          }
-          return null;
-        })()}
     </div>
   );
 }

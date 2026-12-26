@@ -649,7 +649,10 @@ export function LandingDashboard() {
                 <div className="flex-1 overflow-hidden">
                   <ErrorBoundary resetKey={selectedId ?? undefined}>
                     {displayDetail ? (
-                      <RequestDetail request={displayDetail} />
+                      <RequestDetail
+                        request={displayDetail}
+                        endpointSlug={endpointSlug ?? undefined}
+                      />
                     ) : (
                       <RequestDetailEmpty />
                     )}
@@ -668,7 +671,10 @@ export function LandingDashboard() {
                     </button>
                     <div className="flex-1 overflow-hidden">
                       <ErrorBoundary resetKey={selectedId ?? undefined}>
-                        <RequestDetail request={displayDetail} />
+                        <RequestDetail
+                          request={displayDetail}
+                          endpointSlug={endpointSlug ?? undefined}
+                        />
                       </ErrorBoundary>
                     </div>
                   </div>

@@ -59,13 +59,14 @@ export function RequestDiff({ left, right, onExit }: RequestDiffProps) {
 
   const changedCount = useMemo(() => {
     let count = 0;
-    if (bodyDiff) count += bodyDiff.filter((e) => e.type !== "unchanged").length;
+    if (bodyDiff) count += changedBodyDiff.length;
+    else if (left.body !== right.body) count++;
     count += headerDiff.filter((e) => e.type !== "unchanged").length;
     count += queryDiff.filter((e) => e.type !== "unchanged").length;
     if (left.method !== right.method) count++;
     if (left.path !== right.path) count++;
     return count;
-  }, [bodyDiff, headerDiff, queryDiff, left.method, right.method, left.path, right.path]);
+  }, [bodyDiff, changedBodyDiff, headerDiff, queryDiff, left, right]);
 
   return (
     <div className="ph-no-capture flex flex-col h-full">

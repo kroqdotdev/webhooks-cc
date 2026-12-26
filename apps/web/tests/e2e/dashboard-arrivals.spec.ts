@@ -19,6 +19,16 @@ let testUser: TestUser;
 
 test.beforeAll(async () => {
   testUser = await createTestUser();
+  // Together the tests capture more than a Free account may.
+  const { error } = await admin
+    .from("users")
+    .update({
+      plan: "pro",
+      request_limit: 10_000,
+      period_end: new Date(Date.now() + 86_400_000).toISOString(),
+    })
+    .eq("id", testUser.id);
+  if (error) throw error;
 });
 
 test.afterAll(async () => {
@@ -132,6 +142,26 @@ test("an arrival is read alone, and brings along what was deleted or verified", 
       .first()
   ).toBeVisible({ timeout: 10000 });
   expect(reads.filter((read) => !read.partial).length).toBe(whole);
+});
+
+test("arrivals leave no gap between the newest page and the older ones loaded", async ({
+  page,
+}) => {
+  const slug = await makeEndpoint();
+  for (let i = 1; i <= 55; i++) await capture(slug, `/n-${i}.`);
+  const joined = whenJoined(page);
+  await signInTestUser(page, testUser, `/dashboard?endpoint=${slug}`);
+  await expect(row(page, "/n-55.")).toBeVisible({ timeout: 15000 });
+  await joined;
+  const rows = page.getByRole("option").filter({ visible: true });
+  await expect(rows).toHaveCount(50);
+  await page.getByRole("button", { name: "Load More" }).filter({ visible: true }).click();
+  await expect(rows).toHaveCount(55);
+
+  // Each one pushes a request off the newest page.
+  for (let i = 56; i <= 58; i++) await capture(slug, `/n-${i}.`);
+  await expect(row(page, "/n-58.")).toBeVisible({ timeout: 10000 });
+  await expect(rows).toHaveCount(58);
 });
 
 test("requests that arrived while the connection was down show once it is back", async ({

@@ -385,7 +385,8 @@ curl https://webhooks.cc/api/requests/REQUEST_ID \
   "path": "/",
   "headers": { "content-type": "application/json", "...": "..." },
   "body": "{\"event\": \"test\"}",
-  "queryParams": {},
+  "queryParams": { "source": "test" },
+  "queryRaw": "source=test",
   "contentType": "application/json",
   "ip": "203.0.113.1",
   "size": 18,
@@ -402,6 +403,8 @@ curl https://webhooks.cc/api/requests/REQUEST_ID \
   "liveResponse": null
 }
 ```
+
+`queryRaw` is there when the request had a query: the query string exactly as sent, up to its first 8,192 characters, with the repeated parameters and the encoding that `queryParams` does not keep. Search results leave it out.
 
 `responseStatus` is the HTTP status the endpoint answered the sender with, and `responseRule` the [response rule](/docs/mock-responses) that chose it: its name, or `Rule 2` for an unnamed one by its place in the list. `responseRule` is `null` when no rule matched and the endpoint's own response or the plain 200 answered. Both are recorded when the request arrives, so later edits to the rules do not change them, and both are `null` for emails and for requests captured before answers were recorded, in November 2026.
 

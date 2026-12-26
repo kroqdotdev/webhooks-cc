@@ -96,6 +96,12 @@ test.describe("Discord webhook tester", () => {
     await expect(verdict).toContainText("as message 111 in channel 222");
     await expect(page.getByTestId("tool-answer")).toContainText('"channel_id": "222"');
     await expect(page.getByTestId("tool-curl")).toContainText("curl -i -X POST");
+    // Copying it does not send the message again (one is sent: see below).
+    await page
+      .getByTestId("tool-curl")
+      .locator("..")
+      .getByRole("button", { name: "Copy to clipboard" })
+      .click();
     // A message that went through gets the next step: send captures to this channel.
     const next = page.getByTestId("tool-next-step");
     await expect(next).toContainText("Forward webhooks from your apps to this Discord channel");

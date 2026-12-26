@@ -13,6 +13,8 @@ export interface Request {
   /** Base64 of the raw bytes when stored: non-UTF-8 HTTP bodies, and emails of 1 MiB or less */
   bodyRaw?: string;
   queryParams: Record<string, string>;
+  /** The query string as sent, where the answer it came in has it. */
+  queryRaw?: string;
   contentType?: string;
   ip: string;
   size: number;
@@ -69,6 +71,7 @@ export interface ClickHouseRequest {
   body?: string;
   bodyRaw?: string;
   queryParams: Record<string, string>;
+  queryRaw?: string;
   contentType?: string;
   ip: string;
   size: number;

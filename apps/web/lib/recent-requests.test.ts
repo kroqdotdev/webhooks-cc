@@ -6,6 +6,7 @@ import {
   heldIdKey,
   mergeRequestChanges,
   readRecentRequests,
+  requestsPushedOff,
   type RequestChanges,
   type RequestHead,
 } from "./recent-requests";
@@ -636,5 +637,24 @@ describe("createReadQueue", () => {
     await wait(20);
     expect(reads).toHaveLength(3);
     queue.stop();
+  });
+});
+
+describe("requestsPushedOff", () => {
+  // Newest first, one a second: at(4, 3) is the requests of seconds 4 and 3.
+  const at = (...seconds: number[]) =>
+    seconds.map((s) => request(String(s).padStart(8, "0"), { receivedAt: s * 1000 }));
+  const endings = (rows: Request[] | null) => rows && rows.map((r) => r.receivedAt / 1000);
+
+  test("names what arrivals pushed off a full page, and not what was deleted", () => {
+    expect(endings(requestsPushedOff(at(4, 3, 2), at(6, 5, 4), 3))).toEqual([3, 2]);
+    // 3 was deleted, and 1 took the place it left.
+    expect(endings(requestsPushedOff(at(4, 3, 2), at(4, 2, 1), 3))).toEqual([]);
+    // A page with room holds everything: the rest was deleted.
+    expect(endings(requestsPushedOff(at(4, 3, 2), at(5), 3))).toEqual([]);
+  });
+
+  test("says when more than a page arrived", () => {
+    expect(requestsPushedOff(at(4, 3, 2), at(9, 8, 7), 3)).toBeNull();
   });
 });

@@ -194,8 +194,10 @@ async function sendTier2WebhookToPath(
   secret: string,
   marker: string
 ): Promise<string> {
-  const signingUrl = `${RECEIVER_BASE_URL}/w/${endpointSlug}/${marker}`;
-  const postUrl = `${WEBHOOK_URL}/w/${endpointSlug}/${marker}`;
+  // A repeated parameter and a %20: the sender signs the query exactly as sent.
+  const target = `/w/${endpointSlug}/${marker}?n=1&n=2&name=a%20b`;
+  const signingUrl = `${RECEIVER_BASE_URL}${target}`;
+  const postUrl = `${WEBHOOK_URL}${target}`;
   const signed = await buildTemplateSendOptions(signingUrl, {
     provider: provider as Parameters<typeof buildTemplateSendOptions>[1]["provider"],
     secret,

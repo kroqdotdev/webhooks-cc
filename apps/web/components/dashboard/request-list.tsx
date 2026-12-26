@@ -65,6 +65,18 @@ function getItemId(item: AnyRequestSummary): string {
   return "_id" in item ? item._id : item.id;
 }
 
+/** The rows as the list shows them: sorted, the pinned ones first, and their ids in that order. */
+export function orderRows(
+  requests: AnyRequestSummary[],
+  sortNewest: boolean,
+  pinnedIds: Set<string> = new Set()
+) {
+  const sorted = sortNewest ? requests : [...requests].reverse();
+  const pinned = sorted.filter((r) => pinnedIds.has(getItemId(r)));
+  const unpinned = pinned.length ? sorted.filter((r) => !pinnedIds.has(getItemId(r))) : sorted;
+  return { pinned, unpinned, ids: [...pinned, ...unpinned].map(getItemId) };
+}
+
 interface RequestListProps {
   requests: AnyRequestSummary[];
   selectedId: string | null;
@@ -233,20 +245,11 @@ export function RequestList({
     setCtxOpen(open);
   }, []);
 
-  // Pin/unpin split
-  const { pinned, unpinned } = useMemo(() => {
-    const sorted = sortNewest ? requests : [...requests].reverse();
-    if (!pinnedIds || pinnedIds.size === 0) {
-      return { pinned: [] as AnyRequestSummary[], unpinned: sorted };
-    }
-    const p: AnyRequestSummary[] = [];
-    const u: AnyRequestSummary[] = [];
-    for (const r of sorted) {
-      if (pinnedIds.has(getItemId(r))) p.push(r);
-      else u.push(r);
-    }
-    return { pinned: p, unpinned: u };
-  }, [requests, sortNewest, pinnedIds]);
+  const {
+    pinned,
+    unpinned,
+    ids: orderedIds,
+  } = useMemo(() => orderRows(requests, sortNewest, pinnedIds), [requests, sortNewest, pinnedIds]);
 
   // Shift-click compare
   const handleRowClick = useCallback(
@@ -297,7 +300,6 @@ export function RequestList({
   // The rows are one listbox: one tab stop (the selected row, else the first),
   // arrow keys, Home and End move the selection and focus with it.
   const listboxRef = useRef<HTMLDivElement>(null);
-  const orderedIds = useMemo(() => [...pinned, ...unpinned].map(getItemId), [pinned, unpinned]);
   const tabStopId =
     selectedId && orderedIds.includes(selectedId) ? selectedId : (orderedIds[0] ?? null);
 
@@ -618,18 +620,18 @@ export function RequestList({
         {/* Request rows. Positioned so this scroller, not the frame, holds each
         row's sr-only answer label, and the label scrolls with its row. */}
         <div className="relative flex-1 overflow-y-auto">
-          {viewMode === "timeline" && timelineSlot ? (
+          {searchLoading ? (
+            <div className="px-3 py-6 text-center text-xs text-muted-foreground font-bold flex items-center justify-center gap-2">
+              <Loader2 className="h-3 w-3 animate-spin" />
+              Searching...
+            </div>
+          ) : viewMode === "timeline" && timelineSlot && !searchError ? (
             <>
               {timelineSlot}
               {/* The timeline pages like the list, so older matches stay reachable. */}
               {loadMore}
               {searchOlderRow}
             </>
-          ) : searchLoading ? (
-            <div className="px-3 py-6 text-center text-xs text-muted-foreground font-bold flex items-center justify-center gap-2">
-              <Loader2 className="h-3 w-3 animate-spin" />
-              Searching...
-            </div>
           ) : pinned.length === 0 &&
             unpinned.length === 0 &&
             talksEmail &&

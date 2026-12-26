@@ -178,6 +178,7 @@ interface Request {
   body?: string;
   bodyRaw?: string; // base64 raw bytes, only for non-UTF-8 payloads
   queryParams: Record<string, string>;
+  queryRaw?: string; // the query string as sent, without the "?", first 8,192 characters
   contentType?: string;
   ip: string;
   size: number;
