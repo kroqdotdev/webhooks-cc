@@ -42,8 +42,6 @@ func Base64(data []byte) string { return base64.StdEncoding.EncodeToString(data)
 // Base64URL is base64url without padding.
 func Base64URL(data []byte) string { return base64.RawURLEncoding.EncodeToString(data) }
 
-var errInvalidBase64 = errors.New("invalid base64")
-
 // DecodeBase64 decodes base64 the way browsers' atob does (WHATWG
 // forgiving-base64): ASCII whitespace is ignored and padding is optional. It
 // fails for a character outside A-Z a-z 0-9 + /, an = anywhere but as one or
@@ -62,15 +60,6 @@ func DecodeBase64(value string) ([]byte, error) {
 			data = data[:len(data)-2]
 		} else if strings.HasSuffix(data, "=") {
 			data = data[:len(data)-1]
-		}
-	}
-	if len(data)%4 == 1 {
-		return nil, errInvalidBase64
-	}
-	for i := 0; i < len(data); i++ {
-		c := data[i]
-		if !(c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '+' || c == '/') {
-			return nil, errInvalidBase64
 		}
 	}
 	// atob ignores bits left over in the last character; RawStdEncoding in
@@ -159,19 +148,15 @@ func TwilioPayload(url string, params [][2]string) string {
 	return out.String()
 }
 
-func adyenField(value any, present bool) string {
-	if !present || value == nil {
-		return ""
-	}
-	return jsonx.String(value)
-}
-
 // AdyenDataToSign joins the fields of an Adyen notification item that its
 // HMAC covers with ":", a missing field as empty.
 func AdyenDataToSign(item jsonx.Object) string {
 	field := func(object jsonx.Object, key string) string {
-		value, ok := object.Get(key)
-		return adyenField(value, ok)
+		value, _ := object.Get(key)
+		if value == nil {
+			return ""
+		}
+		return jsonx.String(value)
 	}
 	var amount jsonx.Object
 	if value, ok := item.Get("amount"); ok {

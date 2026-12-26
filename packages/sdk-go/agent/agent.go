@@ -186,12 +186,9 @@ type ClaimPoll struct {
 
 // Discover reads the authorization server metadata (auth.md Step 1b).
 func (c *Client) Discover(ctx context.Context) (*Discovery, error) {
-	response, err := c.call(ctx, http.MethodGet, "/.well-known/oauth-authorization-server", nil, nil)
+	response, err := c.callOK(ctx, http.MethodGet, "/.well-known/oauth-authorization-server", nil, nil)
 	if err != nil {
 		return nil, err
-	}
-	if response.status != http.StatusOK {
-		return nil, response.fail()
 	}
 	var doc struct {
 		Issuer             string   `json:"issuer"`
@@ -239,12 +236,9 @@ func (c *Client) Discover(ctx context.Context) (*Discovery, error) {
 
 // Challenge fetches a fresh proof-of-work challenge for anonymous registration.
 func (c *Client) Challenge(ctx context.Context) (*Challenge, error) {
-	response, err := c.call(ctx, http.MethodPost, "/api/agent/identity/challenge", struct{}{}, nil)
+	response, err := c.callOK(ctx, http.MethodPost, "/api/agent/identity/challenge", struct{}{}, nil)
 	if err != nil {
 		return nil, err
-	}
-	if response.status != http.StatusOK {
-		return nil, response.fail()
 	}
 	var challenge Challenge
 	if err := response.decode(&challenge); err != nil {
@@ -300,12 +294,9 @@ func (c *Client) RegisterServiceAuth(ctx context.Context, email, clientName stri
 	if clientName != "" {
 		body["client_name"] = clientName
 	}
-	response, err := c.call(ctx, http.MethodPost, "/api/agent/identity", body, nil)
+	response, err := c.callOK(ctx, http.MethodPost, "/api/agent/identity", body, nil)
 	if err != nil {
 		return nil, err
-	}
-	if response.status != http.StatusOK {
-		return nil, response.fail()
 	}
 	var raw struct {
 		RegistrationID    string        `json:"registration_id"`
@@ -341,12 +332,9 @@ func (c *Client) Exchange(ctx context.Context, assertion string) (*Token, error)
 	// No resource parameter: the server compares it with its own public URL,
 	// which a client reaching it under another name would not match.
 	form := url.Values{"grant_type": {jwtBearerGrant}, "assertion": {assertion}}
-	response, err := c.call(ctx, http.MethodPost, "/api/oauth2/token", nil, form)
+	response, err := c.callOK(ctx, http.MethodPost, "/api/oauth2/token", nil, form)
 	if err != nil {
 		return nil, err
-	}
-	if response.status != http.StatusOK {
-		return nil, response.fail()
 	}
 	return response.token()
 }
@@ -354,14 +342,8 @@ func (c *Client) Exchange(ctx context.Context, assertion string) (*Token, error)
 // Revoke drops one access token (RFC 7009). The assertion keeps working.
 func (c *Client) Revoke(ctx context.Context, token string) error {
 	form := url.Values{"token": {token}, "token_type_hint": {"access_token"}}
-	response, err := c.call(ctx, http.MethodPost, "/api/oauth2/revoke", nil, form)
-	if err != nil {
-		return err
-	}
-	if response.status != http.StatusOK {
-		return response.fail()
-	}
-	return nil
+	_, err := c.callOK(ctx, http.MethodPost, "/api/oauth2/revoke", nil, form)
+	return err
 }
 
 // StartClaim starts a claim attempt (auth.md Step 4a). Only someone signed in
@@ -372,12 +354,9 @@ func (c *Client) StartClaim(ctx context.Context, claimToken, email string) (*Cla
 	if email != "" {
 		body["email"] = email
 	}
-	response, err := c.call(ctx, http.MethodPost, "/api/agent/identity/claim", body, nil)
+	response, err := c.callOK(ctx, http.MethodPost, "/api/agent/identity/claim", body, nil)
 	if err != nil {
 		return nil, err
-	}
-	if response.status != http.StatusOK {
-		return nil, response.fail()
 	}
 	var raw struct {
 		RegistrationID string        `json:"registration_id"`
@@ -520,6 +499,16 @@ type response struct {
 	header   http.Header
 	body     []byte
 	received time.Time
+}
+
+// callOK is call for a step with nothing to read in a refusal: any status but
+// 200 is its error.
+func (c *Client) callOK(ctx context.Context, method, path string, jsonBody any, form url.Values) (*response, error) {
+	response, err := c.call(ctx, method, path, jsonBody, form)
+	if err == nil && response.status != http.StatusOK {
+		return nil, response.fail()
+	}
+	return response, err
 }
 
 // call sends one request with a JSON body or a form, and reads the answer.

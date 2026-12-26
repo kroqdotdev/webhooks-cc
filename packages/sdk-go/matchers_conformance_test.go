@@ -103,7 +103,6 @@ func buildMatcher(t *testing.T, spec matcherSpec) webhookscc.Matcher {
 
 func TestMatchersConformance(t *testing.T) {
 	var file struct {
-		Version  int                        `json:"version"`
 		Requests map[string]json.RawMessage `json:"requests"`
 		Vectors  []struct {
 			Name     string      `json:"name"`
@@ -112,10 +111,7 @@ func TestMatchersConformance(t *testing.T) {
 			Expected bool        `json:"expected"`
 		} `json:"vectors"`
 	}
-	conformance.Load(t, "matchers.json", &file)
-	if file.Version != 1 {
-		t.Fatalf("matchers.json version %d; this test reads version 1", file.Version)
-	}
+	conformance.Load(t, "matchers.json", 1, &file)
 	if len(file.Vectors) == 0 {
 		t.Fatal("no vectors")
 	}

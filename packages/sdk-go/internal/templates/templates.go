@@ -432,9 +432,12 @@ func Build(url string, p Params) (*Request, error) {
 	ts := func() string { return strconv.FormatInt(seconds(), 10) }
 
 	switch provider {
-	case "stripe":
+	case "stripe", "calendly", "mux":
 		t := ts()
-		out["stripe-signature"] = "t=" + t + ",v1=" + hexSHA256(t+"."+payload)
+		out[signingByProvider[provider].header] = "t=" + t + ",v1=" + hexSHA256(t+"."+payload)
+	case "linear", "lemonsqueezy", "coinbase-commerce", "razorpay", "cal":
+		// Bare hex, with no sha256= prefix.
+		out[signingByProvider[provider].header] = hexSHA256(payload)
 	case "github":
 		out["x-github-event"] = event
 		out["x-github-delivery"] = randomUUID()
@@ -457,24 +460,24 @@ func Build(url string, p Params) (*Request, error) {
 	case "paddle":
 		t := ts()
 		out["paddle-signature"] = "ts=" + t + ";h1=" + hexSHA256(t+":"+payload)
-	case "linear":
-		// Linear sends bare hex, with no sha256= prefix.
-		out["linear-signature"] = hexSHA256(payload)
-	case "clerk":
+	case "clerk", "resend":
 		messageID := p.MessageID
 		if messageID == "" {
-			messageID = "msg_" + randomHex(16)
+			length := 16
+			if provider == "resend" {
+				length = 24
+			}
+			messageID = "msg_" + randomHex(length)
 		}
 		t := ts()
 		standardKey, err := sigutil.StandardWebhookKey(secret)
 		if err != nil {
 			return nil, fmt.Errorf("provider %q: %w", p.Provider, err)
 		}
-		signature := "v1," + sigutil.Base64(sigutil.HMACSHA256(standardKey, []byte(messageID+"."+t+"."+payload)))
-		// Clerk delivers through Svix, which sends only the svix-* headers.
+		// Both deliver through Svix, which sends only the svix-* headers.
 		out["svix-id"] = messageID
 		out["svix-timestamp"] = t
-		out["svix-signature"] = signature
+		out["svix-signature"] = "v1," + sigutil.Base64(sigutil.HMACSHA256(standardKey, []byte(messageID+"."+t+"."+payload)))
 	case "vercel":
 		out["x-vercel-signature"] = sigutil.Hex(sigutil.HMACSHA1(key, []byte(payload)))
 	case "gitlab":
@@ -503,14 +506,6 @@ func Build(url string, p Params) (*Request, error) {
 		out["typeform-signature"] = "sha256=" + b64SHA256(payload)
 	case "meta":
 		out["x-hub-signature-256"] = "sha256=" + hexSHA256(payload)
-	case "lemonsqueezy":
-		out["x-signature"] = hexSHA256(payload)
-	case "coinbase-commerce":
-		out["x-cc-webhook-signature"] = hexSHA256(payload)
-	case "razorpay":
-		out["x-razorpay-signature"] = hexSHA256(payload)
-	case "cal":
-		out["x-cal-signature-256"] = hexSHA256(payload)
 	case "intercom":
 		out["x-hub-signature"] = "sha1=" + sigutil.Hex(sigutil.HMACSHA1(key, []byte(payload)))
 	case "telegram":
@@ -533,25 +528,6 @@ func Build(url string, p Params) (*Request, error) {
 		if err != nil {
 			return nil, err
 		}
-	case "calendly":
-		t := ts()
-		out["calendly-webhook-signature"] = "t=" + t + ",v1=" + hexSHA256(t+"."+payload)
-	case "mux":
-		t := ts()
-		out["mux-signature"] = "t=" + t + ",v1=" + hexSHA256(t+"."+payload)
-	case "resend":
-		messageID := p.MessageID
-		if messageID == "" {
-			messageID = "msg_" + randomHex(24)
-		}
-		t := ts()
-		out["svix-id"] = messageID
-		out["svix-timestamp"] = t
-		standardKey, err := sigutil.StandardWebhookKey(secret)
-		if err != nil {
-			return nil, fmt.Errorf("provider %q: %w", p.Provider, err)
-		}
-		out["svix-signature"] = "v1," + sigutil.Base64(sigutil.HMACSHA256(standardKey, []byte(messageID+"."+t+"."+payload)))
 	case "workos":
 		// WorkOS signs `${t}.${body}` with t in milliseconds, and the header puts a
 		// space after the comma.

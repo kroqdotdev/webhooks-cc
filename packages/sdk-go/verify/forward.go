@@ -165,10 +165,8 @@ func signedForward(body []byte, headers Headers, secret string, opts []ForwardOp
 		config.now = time.Now()
 	}
 
-	messageID := header(headers, "webhook-id")
-	timestampHeader := header(headers, "webhook-timestamp")
-	signatureHeader := header(headers, "webhook-signature")
-	if messageID == "" || timestampHeader == "" || signatureHeader == "" {
+	messageID, timestampHeader, _, ok := standardWebhookHeaders(headers)
+	if !ok {
 		return "", nil, nil, &Error{CodeMissingHeaders, "missing webhook-id, webhook-timestamp or webhook-signature header"}
 	}
 

@@ -29,8 +29,10 @@
 // secret that starts with whsec_ is a signing token, checked as Standard
 // Webhooks. A Standard Webhooks whpk_ secret is a public key that checks the
 // asymmetric v2a and v1a signatures; give the endpoint ID v2a signs as
-// whpk_<key>:<endpoint id> or in Options.EndpointID. No check limits a
-// signature's age except HubSpot v3's five minutes.
+// whpk_<key>:<endpoint id> or in Options.EndpointID. HubSpot v3 always
+// refuses a signature older than five minutes. For Stripe, Calendly, Mux
+// and WorkOS, set Options.Tolerance to limit a signature's age; it is off by
+// default. The other providers have no age limit.
 //
 // What webhooks.cc forwards is checked with the endpoint's forwarding
 // secret:

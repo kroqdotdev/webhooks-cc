@@ -5,6 +5,7 @@
 package webtext
 
 import (
+	"encoding/hex"
 	"strings"
 	"unicode/utf8"
 )
@@ -92,10 +93,8 @@ func FormDecode(s string) string {
 	out := make([]byte, 0, len(s))
 	for i := 0; i < len(s); i++ {
 		if s[i] == '%' && i+2 < len(s) {
-			high, okHigh := unhex(s[i+1])
-			low, okLow := unhex(s[i+2])
-			if okHigh && okLow {
-				out = append(out, high<<4|low)
+			if escaped, err := hex.DecodeString(s[i+1 : i+3]); err == nil {
+				out = append(out, escaped...)
 				i += 2
 				continue
 			}
@@ -103,16 +102,4 @@ func FormDecode(s string) string {
 		out = append(out, s[i])
 	}
 	return DecodeUTF8(out)
-}
-
-func unhex(c byte) (byte, bool) {
-	switch {
-	case c >= '0' && c <= '9':
-		return c - '0', true
-	case c >= 'a' && c <= 'f':
-		return c - 'a' + 10, true
-	case c >= 'A' && c <= 'F':
-		return c - 'A' + 10, true
-	}
-	return 0, false
 }

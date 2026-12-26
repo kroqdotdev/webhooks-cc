@@ -1703,22 +1703,21 @@ func paddlePayload(c payloadContext) any {
 }
 
 func linearRequest(c payloadContext) (built, error) {
-	nowMS := c.nowMS
 	event := "Issue"
 	if strings.HasPrefix(c.template, "comment.") {
 		event = "Comment"
 	}
-	b, err := c.json(linearPayload(c, nowMS), map[string]string{
+	b, err := c.json(linearPayload(c), map[string]string{
 		"user-agent":       "Linear-Webhook",
 		"linear-delivery":  randomUUID(),
 		"linear-event":     event,
-		"linear-timestamp": strconv.FormatInt(nowMS, 10),
+		"linear-timestamp": strconv.FormatInt(c.nowMS, 10),
 	})
 	b.contentType = contentJSONUTF8
 	return b, err
 }
 
-func linearPayload(c payloadContext, nowMS int64) any {
+func linearPayload(c payloadContext) any {
 	// Linear's envelope: who acted, when, the entity's URL and the webhook
 	// that delivered it. webhookTimestamp is Unix milliseconds, a number.
 	issueID := randomUUID()
@@ -1731,7 +1730,7 @@ func linearPayload(c payloadContext, nowMS int64) any {
 			"type", kind,
 			"url", url,
 			"organizationId", randomUUID(),
-			"webhookTimestamp", nowMS,
+			"webhookTimestamp", c.nowMS,
 			"webhookId", randomUUID(),
 		), o(pairs...)...)
 	}

@@ -350,9 +350,6 @@ func formatNumber(value float64, bitSize int) string {
 	mantissa, exponentText, _ := strings.Cut(formatted, "e")
 	exponent, _ := strconv.Atoi(exponentText)
 	digits := strings.TrimRight(strings.Replace(mantissa, ".", "", 1), "0")
-	if digits == "" {
-		digits = "0"
-	}
 	k := len(digits)
 	n := exponent + 1 // the decimal point's position relative to the digits
 	switch {
@@ -385,12 +382,6 @@ func String(value any) string {
 		return value
 	case float64:
 		return Number(value)
-	case json.Number:
-		number, err := strconv.ParseFloat(string(value), 64)
-		if err != nil {
-			return string(value)
-		}
-		return Number(number)
 	case Object:
 		return "[object Object]"
 	case []any:

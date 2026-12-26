@@ -173,11 +173,7 @@ func (s *RequestsService) Get(ctx context.Context, id string) (*Request, error) 
 	if err := validateSegment(id, "request id"); err != nil {
 		return nil, err
 	}
-	var request Request
-	if err := s.c.api(ctx, http.MethodGet, "/requests/"+id, url.Values{"extracts": {"true"}}, nil, &request); err != nil {
-		return nil, err
-	}
-	return &request, nil
+	return apiAs[Request](ctx, s.c, http.MethodGet, "/requests/"+id, url.Values{"extracts": {"true"}}, nil)
 }
 
 // AttachmentDownload is an attachment of a stored email, downloaded with
@@ -739,22 +735,28 @@ func isBusySearch(err error) bool {
 	return errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusTooManyRequests && apiErr.code == "search_busy"
 }
 
-// waitOutBusySearch sleeps as long as a busy search server asked (a second at
-// least) when the wait still fits before the deadline. It reports whether it
-// slept; the error is the context's, when it ended first.
-func waitOutBusySearch(ctx context.Context, err error, deadline time.Time) (bool, error) {
-	var apiErr *Error
-	if !errors.As(err, &apiErr) {
+// afterFailedPage says what a page of Search or Count that failed with err
+// means: read it again (after waiting as long as a busy server asked, a second
+// at least), fail with the error returned, or, with neither, end with what the
+// pages before it gave.
+func (c *Client) afterFailedPage(ctx context.Context, err error, cursor string, deadline time.Time) (again bool, _ error) {
+	// Cut short by the deadline, not by the client's own timeout.
+	if cursor != "" && c.cutShortByDeadline(ctx, err) {
 		return false, nil
 	}
-	wait := max(apiErr.RetryAfter, time.Second)
-	if !time.Now().Add(wait).Before(deadline) {
-		return false, nil
-	}
-	if err := sleep(ctx, wait); err != nil {
+	// Only a busy search server is waited out, and only a wait that no longer
+	// fits ends the search with what it has.
+	var busy *Error
+	if !isBusySearch(err) || !errors.As(err, &busy) {
 		return false, err
 	}
-	return true, nil
+	if wait := max(busy.RetryAfter, time.Second); time.Now().Add(wait).Before(deadline) {
+		return true, sleep(ctx, wait)
+	}
+	if cursor == "" {
+		return false, err
+	}
+	return false, nil
 }
 
 // SearchPage is one page of a search, as Requests.SearchPage returns it. The
@@ -833,25 +835,12 @@ func (s *RequestsService) Search(ctx context.Context, opts SearchOptions) ([]Req
 		}
 		page, err := s.searchPage(pageContext(ctx, deadline), query, cursor)
 		if err != nil {
-			// Cut short by the deadline, not by the client's own timeout:
-			// the search ends with what it has.
-			if cursor != "" && s.c.cutShortByDeadline(ctx, err) {
-				break
-			}
-			// Only a busy search server is waited out, and only a wait that
-			// no longer fits ends the search with what it has.
-			if !isBusySearch(err) {
+			again, err := s.c.afterFailedPage(ctx, err, cursor, deadline)
+			if err != nil {
 				return nil, err
 			}
-			waited, waitErr := waitOutBusySearch(ctx, err, deadline)
-			if waitErr != nil {
-				return nil, waitErr
-			}
-			if waited {
+			if again {
 				continue
-			}
-			if cursor == "" {
-				return nil, err
 			}
 			break
 		}
@@ -936,25 +925,12 @@ func (s *RequestsService) Count(ctx context.Context, opts SearchOptions) (int, e
 	for {
 		page, err := s.countPage(pageContext(ctx, deadline), query, cursor)
 		if err != nil {
-			// Cut short by the deadline, not by the client's own timeout:
-			// the search ends with what it has.
-			if cursor != "" && s.c.cutShortByDeadline(ctx, err) {
-				return total, nil
-			}
-			// Only a busy search server is waited out, and only a wait that
-			// no longer fits ends the search with what it has.
-			if !isBusySearch(err) {
+			again, err := s.c.afterFailedPage(ctx, err, cursor, deadline)
+			if err != nil {
 				return 0, err
 			}
-			waited, waitErr := waitOutBusySearch(ctx, err, deadline)
-			if waitErr != nil {
-				return 0, waitErr
-			}
-			if waited {
+			if again {
 				continue
-			}
-			if cursor == "" {
-				return 0, err
 			}
 			return total, nil
 		}

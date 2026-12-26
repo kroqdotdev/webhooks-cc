@@ -10,11 +10,6 @@ import (
 	"webhooks.cc/go/internal/conformance"
 )
 
-type verifyFile struct {
-	Version int            `json:"version"`
-	Vectors []verifyVector `json:"vectors"`
-}
-
 type verifyVector struct {
 	Name        string            `json:"name"`
 	Provider    string            `json:"provider"`
@@ -34,11 +29,6 @@ type verifyVector struct {
 	InvalidSecret bool `json:"invalidSecret"`
 }
 
-type forwardingFile struct {
-	Version int                `json:"version"`
-	Vectors []forwardingVector `json:"vectors"`
-}
-
 type forwardingVector struct {
 	Name       string            `json:"name"`
 	Function   string            `json:"function"`
@@ -56,21 +46,19 @@ type forwardingVector struct {
 
 func loadVerifyVectors(t *testing.T) []verifyVector {
 	t.Helper()
-	var file verifyFile
-	conformance.Load(t, "verify.json", &file)
-	if file.Version != 1 {
-		t.Fatalf("verify.json is format version %d; update the port", file.Version)
+	var file struct {
+		Vectors []verifyVector `json:"vectors"`
 	}
+	conformance.Load(t, "verify.json", 1, &file)
 	return file.Vectors
 }
 
 func loadForwardingVectors(t *testing.T) []forwardingVector {
 	t.Helper()
-	var file forwardingFile
-	conformance.Load(t, "forwarding.json", &file)
-	if file.Version != 3 {
-		t.Fatalf("forwarding.json is format version %d; update the port", file.Version)
+	var file struct {
+		Vectors []forwardingVector `json:"vectors"`
 	}
+	conformance.Load(t, "forwarding.json", 3, &file)
 	return file.Vectors
 }
 

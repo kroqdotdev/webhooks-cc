@@ -3,6 +3,7 @@ package verify
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 	"math"
 	"net/http"
 	"strings"
@@ -165,10 +166,7 @@ func TestRelayedRequestReturnsTheMetadata(t *testing.T) {
 	}
 
 	for attempt, want := range map[string]int{"2": 2, "0": 0, "1.5": 0, "x": 0, " 3 ": 3, "0x2": 2, "Infinity": 0, "": 0} {
-		withAttempt := Map{}
-		for key, value := range vector.Headers {
-			withAttempt[key] = value
-		}
+		withAttempt := Map(maps.Clone(vector.Headers))
 		withAttempt["webhooks-cc-attempt"] = attempt
 		relayed, err := RelayedRequest([]byte(vector.Body), withAttempt, vector.Secret)
 		if err != nil || relayed.Attempt != want {
@@ -277,18 +275,10 @@ func TestJSNumber(t *testing.T) {
 
 func TestBodyTextDecodesLikeTextDecoder(t *testing.T) {
 	t.Parallel()
-	cases := map[string]string{
-		"\xEF\xBB\xBFhi":     "hi",
-		"a\xE2\x82b":         "a\ufffdb", // one replacement for a truncated sequence
-		"a\xFFb":             "a\ufffdb",
-		"\xF0\x9F\x98":       "\ufffd",
-		"\xED\xA0\x80":       "\ufffd\ufffd\ufffd", // a surrogate is not a maximal subpart
-		"caf\xC3\xA9 \ufffd": "caf\u00e9 \ufffd",
-	}
-	for input, want := range cases {
-		if got := bodyText([]byte(input)); got != want {
-			t.Errorf("bodyText(%q) = %q, want %q", input, got, want)
-		}
+	// A leading BOM is dropped; a surrogate is not a maximal subpart, so each
+	// of its bytes is replaced.
+	if got := bodyText([]byte("\xEF\xBB\xBFhi\xED\xA0\x80")); got != "hi\ufffd\ufffd\ufffd" {
+		t.Errorf("bodyText = %q", got)
 	}
 }
 

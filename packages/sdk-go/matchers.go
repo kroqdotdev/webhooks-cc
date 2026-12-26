@@ -2,6 +2,7 @@ package webhookscc
 
 import (
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -103,11 +104,6 @@ func MatchBodyPath(path string, value any) Matcher {
 		}
 		current, parsed := parseBody(r)
 		if !parsed {
-			return false
-		}
-		switch current.(type) {
-		case jsonx.Object, []any:
-		default:
 			return false
 		}
 		for _, key := range keys {
@@ -228,27 +224,10 @@ func MatchEmail(q EmailQuery) Matcher {
 }
 
 func matchesAddress(addresses []EmailAddress, address string, pattern *regexp.Regexp) bool {
-	if address != "" {
-		found := false
-		for _, entry := range addresses {
-			if strings.EqualFold(entry.Address, address) {
-				found = true
-				break
-			}
-		}
-		if !found {
-			return false
-		}
-	}
-	if pattern != nil {
-		for _, entry := range addresses {
-			if pattern.MatchString(entry.String()) {
-				return true
-			}
-		}
+	if address != "" && !slices.ContainsFunc(addresses, func(entry EmailAddress) bool { return strings.EqualFold(entry.Address, address) }) {
 		return false
 	}
-	return true
+	return pattern == nil || slices.ContainsFunc(addresses, func(entry EmailAddress) bool { return pattern.MatchString(entry.String()) })
 }
 
 func parseBody(r *Request) (any, bool) {
@@ -273,18 +252,9 @@ func normalizeJSON(value any) (any, bool) {
 // sameJSON compares JSON primitives like JavaScript's Object.is; objects and
 // arrays never match.
 func sameJSON(expected, actual any) bool {
-	switch expected := expected.(type) {
-	case nil:
-		return actual == nil
-	case bool:
-		value, ok := actual.(bool)
-		return ok && value == expected
-	case float64:
-		value, ok := actual.(float64)
-		return ok && value == expected
-	case string:
-		value, ok := actual.(string)
-		return ok && value == expected
+	switch expected.(type) {
+	case nil, bool, float64, string:
+		return expected == actual
 	}
 	return false
 }

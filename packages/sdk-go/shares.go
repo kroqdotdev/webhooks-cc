@@ -51,11 +51,7 @@ func (s *SharesService) List(ctx context.Context, opts ListSharesOptions) (*Shar
 	default:
 		return nil, fmt.Errorf("webhooks.cc: invalid share state %q: use ShareStateLive or ShareStateEnded", opts.State)
 	}
-	var list ShareList
-	if err := s.c.api(ctx, http.MethodGet, "/shares", query, nil, &list); err != nil {
-		return nil, err
-	}
-	return &list, nil
+	return apiAs[ShareList](ctx, s.c, http.MethodGet, "/shares", query, nil)
 }
 
 // StopResult is what Stop reports. Stopped is false when the share had
@@ -72,21 +68,11 @@ func (s *SharesService) Stop(ctx context.Context, id string) (*StopResult, error
 	if err := validateSegment(id, "share id"); err != nil {
 		return nil, err
 	}
-	var out struct {
-		Stopped     *bool `json:"stopped"`
-		EdgeReached *bool `json:"edgeReached"`
-	}
-	if err := s.c.apiRetrying(ctx, http.MethodPost, "/shares/"+id+"/stop", nil, map[string]any{}, &out, true); err != nil {
+	var o rawObject
+	if err := s.c.apiRetrying(ctx, http.MethodPost, "/shares/"+id+"/stop", nil, map[string]any{}, &o, true); err != nil {
 		return nil, err
 	}
-	result := &StopResult{Stopped: true, EdgeReached: true}
-	if out.Stopped != nil {
-		result.Stopped = *out.Stopped
-	}
-	if out.EdgeReached != nil {
-		result.EdgeReached = *out.EdgeReached
-	}
-	return result, nil
+	return &StopResult{Stopped: o.boolOr("stopped", true), EdgeReached: o.boolOr("edgeReached", true)}, nil
 }
 
 // Requests returns the last visitor requests to a preview, newest first,
@@ -95,11 +81,7 @@ func (s *SharesService) Requests(ctx context.Context, id string) (*ShareVisits, 
 	if err := validateSegment(id, "share id"); err != nil {
 		return nil, err
 	}
-	var visits ShareVisits
-	if err := s.c.api(ctx, http.MethodGet, "/shares/"+id+"/requests", nil, nil, &visits); err != nil {
-		return nil, err
-	}
-	return &visits, nil
+	return apiAs[ShareVisits](ctx, s.c, http.MethodGet, "/shares/"+id+"/requests", nil, nil)
 }
 
 // Start shares a local port at a public link as this client's account, by
@@ -135,11 +117,7 @@ type NamesService struct{ c *Client }
 // List returns the account's names and its teams' names, with how many its
 // plan and each team allow.
 func (s *NamesService) List(ctx context.Context) (*NameList, error) {
-	var list NameList
-	if err := s.c.api(ctx, http.MethodGet, "/tunnel-names", nil, nil, &list); err != nil {
-		return nil, err
-	}
-	return &list, nil
+	return apiAs[NameList](ctx, s.c, http.MethodGet, "/tunnel-names", nil, nil)
 }
 
 // Reserve keeps a name. With a team (its ID, see NameList.Teams, or the
@@ -221,19 +199,13 @@ func (l *ShareList) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &o); err != nil {
 		return err
 	}
-	out := ShareList{Shares: []TunnelShare{}, Suspended: o.boolean("suspended"), Hints: o.strList("hints")}
-	for _, raw := range o.array("shares") {
-		var share TunnelShare
-		if isJSONObject(raw) && json.Unmarshal(raw, &share) == nil {
-			out.Shares = append(out.Shares, share)
-		}
+	out := ShareList{
+		Shares:    append([]TunnelShare{}, objects[TunnelShare](o, "shares")...),
+		Suspended: o.boolean("suspended"),
+		Hints:     o.strList("hints"),
 	}
-	if raw := o.raw("usage"); isJSONObject(raw) {
-		_ = json.Unmarshal(raw, &out.Usage)
-	}
-	if raw := o.raw("limits"); isJSONObject(raw) {
-		_ = json.Unmarshal(raw, &out.Limits)
-	}
+	_ = o.optional("usage", &out.Usage)
+	_ = o.optional("limits", &out.Limits)
 	if names := o.object("names"); names != nil {
 		out.Names = &NamesStanding{
 			Limit:  int(names.num("limit")),
@@ -308,11 +280,8 @@ func (s *TunnelShare) UnmarshalJSON(data []byte) error {
 		Requests:     int64(o.num("requests")),
 		Password:     o.boolean("password"),
 		Notice:       o.boolean("notice"),
-		Mine:         true,
+		Mine:         o.boolOr("mine", true),
 		StartedBy:    o.person("startedBy"),
-	}
-	if mine := o.optBool("mine"); mine != nil {
-		s.Mine = *mine
 	}
 	if s.Kind == "" {
 		s.Kind = "share"
@@ -416,15 +385,8 @@ func (v *ShareVisits) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &o); err != nil {
 		return err
 	}
-	out := ShareVisits{Available: true, Requests: []ShareVisit{}}
-	if available := o.optBool("available"); available != nil {
-		out.Available = *available
-	}
-	for _, raw := range o.array("requests") {
-		var r rawObject
-		if !isJSONObject(raw) || json.Unmarshal(raw, &r) != nil {
-			continue
-		}
+	out := ShareVisits{Available: o.boolOr("available", true), Requests: []ShareVisit{}}
+	for _, r := range objects[rawObject](o, "requests") {
 		out.Requests = append(out.Requests, ShareVisit{
 			Method:  r.str("method"),
 			Path:    r.str("path"),
@@ -476,27 +438,19 @@ func (l *NameList) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	out := NameList{
-		Names: []TunnelName{},
+		Names: append([]TunnelName{}, objects[TunnelName](o, "names")...),
 		Limit: int(o.num("limit")),
 		Used:  int(o.num("used")),
 		Plan:  o.str("plan"),
 	}
-	for _, raw := range o.array("names") {
-		var name TunnelName
-		if isJSONObject(raw) && json.Unmarshal(raw, &name) == nil {
-			out.Names = append(out.Names, name)
-		}
-	}
-	for _, raw := range o.array("teams") {
-		var t rawObject
-		if !isJSONObject(raw) || json.Unmarshal(raw, &t) != nil {
-			continue
-		}
-		count := TeamNameCount{ID: t.str("id"), Name: t.str("name"), Active: true, Limit: int(t.num("limit")), Used: int(t.num("used"))}
-		if active := t.optBool("active"); active != nil {
-			count.Active = *active
-		}
-		out.Teams = append(out.Teams, count)
+	for _, t := range objects[rawObject](o, "teams") {
+		out.Teams = append(out.Teams, TeamNameCount{
+			ID:     t.str("id"),
+			Name:   t.str("name"),
+			Active: t.boolOr("active", true),
+			Limit:  int(t.num("limit")),
+			Used:   int(t.num("used")),
+		})
 	}
 	*l = out
 	return nil
@@ -546,20 +500,14 @@ func (n *TunnelName) UnmarshalJSON(data []byte) error {
 		Name:       o.str("name"),
 		URL:        o.str("url"),
 		ReservedBy: o.person("reservedBy"),
-		Mine:       true,
+		Mine:       o.boolOr("mine", true),
 		Password:   o.boolean("password"),
 		Live:       o.boolean("live"),
-		Usable:     true,
+		Usable:     o.boolOr("usable", true),
 		CreatedAt:  o.isoTime("createdAt"),
 	}
 	if team := o.object("team"); team != nil {
 		n.Team = &TunnelTeam{ID: team.str("id"), Name: team.str("name")}
-	}
-	if mine := o.optBool("mine"); mine != nil {
-		n.Mine = *mine
-	}
-	if usable := o.optBool("usable"); usable != nil {
-		n.Usable = *usable
 	}
 	return nil
 }
@@ -582,11 +530,8 @@ func (o rawObject) isoTime(key string) time.Time {
 	return o.millis(key)
 }
 
-// person reads {id, email} (or a bare id string) as a TunnelPerson.
+// person reads {id, email} as a TunnelPerson.
 func (o rawObject) person(key string) *TunnelPerson {
-	if id, ok := o.strOK(key); ok {
-		return &TunnelPerson{ID: id}
-	}
 	if p := o.object(key); p != nil {
 		return &TunnelPerson{ID: p.str("id"), Email: p.str("email")}
 	}

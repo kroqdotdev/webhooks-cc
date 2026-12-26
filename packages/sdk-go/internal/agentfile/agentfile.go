@@ -246,21 +246,22 @@ func versionOne(root map[string]json.RawMessage) bool {
 	return json.Unmarshal(root["version"], &version) == nil && version == formatVersion
 }
 
+// issuerEntry is the slots an issuer has in the file's contents; nil when it
+// has none, or the file is broken or of a newer format.
+func issuerEntry(data []byte, issuer string) map[string]json.RawMessage {
+	root, _ := object(data)
+	if !versionOne(root) {
+		return nil
+	}
+	issuers, _ := object(root["issuers"])
+	entry, _ := object(issuers[NormalizeIssuer(issuer)])
+	return entry
+}
+
 // ReadSlots returns the live slots for an issuer in the file's contents
 // (nil when there is no file). A broken file reads as empty.
 func ReadSlots(data []byte, issuer string, now time.Time) Slots {
-	root, ok := object(data)
-	if !ok || !versionOne(root) {
-		return Slots{}
-	}
-	issuers, ok := object(root["issuers"])
-	if !ok {
-		return Slots{}
-	}
-	entry, ok := object(issuers[NormalizeIssuer(issuer)])
-	if !ok {
-		return Slots{}
-	}
+	entry := issuerEntry(data, issuer)
 	live := func(raw json.RawMessage) *Slot {
 		if slot, ok := parseSlot(raw); ok && slot.Live(now) {
 			return slot
@@ -463,19 +464,7 @@ func (s *Store) write(issuer, name string, slot *Slot, onlyIf string) error {
 
 // currentRegistration is the registration id a slot holds in the file, if any.
 func currentRegistration(data []byte, issuer, name string) string {
-	root, ok := object(data)
-	if !ok || !versionOne(root) {
-		return ""
-	}
-	issuers, ok := object(root["issuers"])
-	if !ok {
-		return ""
-	}
-	entry, ok := object(issuers[NormalizeIssuer(issuer)])
-	if !ok {
-		return ""
-	}
-	slot, ok := parseSlot(entry[name])
+	slot, ok := parseSlot(issuerEntry(data, issuer)[name])
 	if !ok {
 		return ""
 	}

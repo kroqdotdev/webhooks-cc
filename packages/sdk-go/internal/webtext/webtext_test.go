@@ -18,6 +18,7 @@ func TestDecodeUTF8ReplacesLikeTextDecoder(t *testing.T) {
 		"plain":                   "plain",
 		"a\xff\xfeb\xed\xa0\x80c": "a��b���c",
 		"\xe2\x82":                "�",
+		"a\xe2\x82b":              "a�b", // one replacement, and the b stays
 		"\xf0\x9f\x98":            "�",
 		"\xf0\x9f\x98\x80\xc3":    "😀�",
 		"\xe0\x80\xaf":            "���",

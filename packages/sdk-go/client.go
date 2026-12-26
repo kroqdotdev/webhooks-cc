@@ -2,6 +2,7 @@ package webhookscc
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -190,8 +191,8 @@ func New(opts ...Option) (*Client, error) {
 func configure(opts []Option) (*Client, error) {
 	c := &Client{
 		apiKey:      os.Getenv(APIKeyEnv),
-		baseURL:     envOr(BaseURLEnv, DefaultBaseURL),
-		webhookURL:  envOr(WebhookURLEnv, DefaultWebhookURL),
+		baseURL:     cmp.Or(os.Getenv(BaseURLEnv), DefaultBaseURL),
+		webhookURL:  cmp.Or(os.Getenv(WebhookURLEnv), DefaultWebhookURL),
 		timeout:     defaultTimeout,
 		emailDomain: DefaultEmailDomain,
 		clientName:  DefaultClientName,
@@ -231,13 +232,6 @@ func configure(opts []Option) (*Client, error) {
 	c.Names = &NamesService{c: c}
 	c.Billing = &BillingService{c: c}
 	return c, nil
-}
-
-func envOr(name, fallback string) string {
-	if value := os.Getenv(name); value != "" {
-		return value
-	}
-	return fallback
 }
 
 var userAgent = "webhooks-cc-go/" + Version
@@ -286,6 +280,15 @@ func (c *Client) bearerByDeadline(ctx context.Context) (string, error) {
 // api calls an API route and decodes the JSON response into out (when not nil).
 func (c *Client) api(ctx context.Context, method, path string, query url.Values, body, out any) error {
 	return c.apiRetrying(ctx, method, path, query, body, out, idempotentMethods[method])
+}
+
+// apiAs is api for a call that answers with one value.
+func apiAs[T any](ctx context.Context, c *Client, method, path string, query url.Values, body any) (*T, error) {
+	var out T
+	if err := c.api(ctx, method, path, query, body, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
 }
 
 // apiRetrying is api with repeatable saying whether a network error, a
@@ -802,11 +805,7 @@ func sleep(ctx context.Context, d time.Duration) error {
 
 // Usage returns the requests used and left in the current period.
 func (c *Client) Usage(ctx context.Context) (*Usage, error) {
-	var usage Usage
-	if err := c.api(ctx, http.MethodGet, "/usage", nil, nil, &usage); err != nil {
-		return nil, err
-	}
-	return &usage, nil
+	return apiAs[Usage](ctx, c, http.MethodGet, "/usage", nil, nil)
 }
 
 // --- sending -----------------------------------------------------------------------
@@ -892,7 +891,7 @@ func BuildRequest(target string, opts SendOptions) (*BuiltRequest, error) {
 		if body, err = bodyBytes(opts.Body); err != nil {
 			return nil, err
 		}
-		if !hasHeader(headers, "Content-Type") {
+		if _, ok := Headers(headers).Lookup("Content-Type"); !ok {
 			headers["Content-Type"] = "application/json"
 		}
 	}
@@ -961,15 +960,6 @@ func bodyBytes(body any) ([]byte, error) {
 		return nil, fmt.Errorf("webhooks.cc: encoding the body: %w", err)
 	}
 	return []byte(text), nil
-}
-
-func hasHeader(headers map[string]string, name string) bool {
-	for key := range headers {
-		if strings.EqualFold(key, name) {
-			return true
-		}
-	}
-	return false
 }
 
 func checkMethod(method string) (string, error) {

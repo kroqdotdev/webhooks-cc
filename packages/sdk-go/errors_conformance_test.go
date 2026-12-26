@@ -25,7 +25,6 @@ var errorCodeDiffers = map[string]string{
 
 func TestErrorsConformance(t *testing.T) {
 	var file struct {
-		Version int `json:"version"`
 		Vectors []struct {
 			Name     string `json:"name"`
 			Status   int    `json:"status"`
@@ -37,10 +36,7 @@ func TestErrorsConformance(t *testing.T) {
 			} `json:"expected"`
 		} `json:"vectors"`
 	}
-	conformance.Load(t, "errors.json", &file)
-	if file.Version != 1 {
-		t.Fatalf("errors.json version %d; this test reads version 1", file.Version)
-	}
+	conformance.Load(t, "errors.json", 1, &file)
 	if len(file.Vectors) == 0 {
 		t.Fatal("no vectors")
 	}

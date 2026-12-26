@@ -48,11 +48,7 @@ func (s *DestinationsService) Get(ctx context.Context, slug, destinationID strin
 	if err != nil {
 		return nil, err
 	}
-	var destination Destination
-	if err := s.c.api(ctx, http.MethodGet, path, nil, nil, &destination); err != nil {
-		return nil, err
-	}
-	return &destination, nil
+	return apiAs[Destination](ctx, s.c, http.MethodGet, path, nil, nil)
 }
 
 // DestinationInput holds the fields of a destination to create or change.
@@ -194,11 +190,7 @@ func (s *DestinationsService) Create(ctx context.Context, slug string, input Des
 	if err != nil {
 		return nil, err
 	}
-	var destination Destination
-	if err := s.c.api(ctx, http.MethodPost, "/endpoints/"+slug+"/destinations", nil, body, &destination); err != nil {
-		return nil, err
-	}
-	return &destination, nil
+	return apiAs[Destination](ctx, s.c, http.MethodPost, "/endpoints/"+slug+"/destinations", nil, body)
 }
 
 // Update changes a destination; only the fields set in input change.
@@ -213,11 +205,7 @@ func (s *DestinationsService) Update(ctx context.Context, slug, destinationID st
 	if err != nil {
 		return nil, err
 	}
-	var destination Destination
-	if err := s.c.api(ctx, http.MethodPatch, path, nil, body, &destination); err != nil {
-		return nil, err
-	}
-	return &destination, nil
+	return apiAs[Destination](ctx, s.c, http.MethodPatch, path, nil, body)
 }
 
 // Delete removes a destination. What is still waiting for it is marked
@@ -304,12 +292,8 @@ func (s *DestinationsService) Test(ctx context.Context, slug, destinationID stri
 	if opts.RequestID != "" {
 		body["requestId"] = opts.RequestID
 	}
-	var result DestinationTestResult
 	ctx = withAttemptTimeout(ctx, destinationTestTimeout)
-	if err := s.c.api(ctx, http.MethodPost, path+"/test", nil, body, &result); err != nil {
-		return nil, err
-	}
-	return &result, nil
+	return apiAs[DestinationTestResult](ctx, s.c, http.MethodPost, path+"/test", nil, body)
 }
 
 // PreviewDestinationOptions say what DestinationsService.Preview runs.
@@ -350,11 +334,7 @@ func (s *DestinationsService) Preview(ctx context.Context, slug string, opts Pre
 	if opts.RequestID != "" {
 		body["requestId"] = opts.RequestID
 	}
-	var preview DestinationPreview
-	if err := s.c.api(ctx, http.MethodPost, "/endpoints/"+slug+"/destinations/preview", nil, body, &preview); err != nil {
-		return nil, err
-	}
-	return &preview, nil
+	return apiAs[DestinationPreview](ctx, s.c, http.MethodPost, "/endpoints/"+slug+"/destinations/preview", nil, body)
 }
 
 func destinationPath(slug, destinationID string) (string, error) {

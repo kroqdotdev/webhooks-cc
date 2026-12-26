@@ -15,7 +15,6 @@ import (
 
 func TestListsConformance(t *testing.T) {
 	var file struct {
-		Version int `json:"version"`
 		Vectors []struct {
 			Name    string `json:"name"`
 			Call    string `json:"call"`
@@ -36,10 +35,7 @@ func TestListsConformance(t *testing.T) {
 			} `json:"expected"`
 		} `json:"vectors"`
 	}
-	conformance.Load(t, "lists.json", &file)
-	if file.Version != 1 {
-		t.Fatalf("lists.json version %d; this test reads version 1", file.Version)
-	}
+	conformance.Load(t, "lists.json", 1, &file)
 	if len(file.Vectors) == 0 {
 		t.Fatal("no vectors")
 	}

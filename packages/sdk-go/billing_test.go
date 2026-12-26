@@ -2,7 +2,6 @@ package webhookscc_test
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -45,9 +44,7 @@ func checkoutAnswer(status string) map[string]any {
 func TestCreateCheckoutSendsOnlyWhatIsSet(t *testing.T) {
 	api := newFakeAPI(t)
 	api.handle("POST /api/billing/checkouts", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusCreated)
-		_ = json.NewEncoder(w).Encode(checkoutAnswer("open"))
+		writeJSON(w, http.StatusCreated, checkoutAnswer("open"))
 	})
 	link, err := api.client().Billing.CreateCheckout(context.Background(), webhookscc.CheckoutItem{
 		Kind: webhookscc.CheckoutPlan, Plan: "pro",
@@ -66,48 +63,30 @@ func TestCreateCheckoutSendsOnlyWhatIsSet(t *testing.T) {
 }
 
 func TestWaitForCheckout(t *testing.T) {
-	t.Parallel()
-	api := newFakeAPI(t)
-	var polls atomic.Int32
-	api.handle("GET /api/billing/checkouts/"+checkoutID, func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		status := "open"
-		if polls.Add(1) > 1 {
-			status = "paid"
-		}
-		_ = json.NewEncoder(w).Encode(checkoutAnswer(status))
-	})
-	link, err := api.client().Billing.WaitForCheckout(context.Background(), checkoutID, webhookscc.WaitForCheckoutOptions{PollInterval: time.Second})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if link.Status != "paid" || link.URL != "" || polls.Load() != 2 {
-		t.Fatalf("link = %+v after %d polls", link, polls.Load())
-	}
-	if link.Bought == nil || link.Bought.Seats == nil || *link.Bought.Seats != 5 || link.Bought.Units != nil || link.Matches == nil || *link.Matches {
-		t.Fatalf("bought = %+v, matches = %v", link.Bought, link.Matches)
-	}
-}
-
-// A payment Polar confirms late can still turn an expired link paid.
-func TestWaitForCheckoutKeepsPollingAnExpiredLink(t *testing.T) {
-	t.Parallel()
-	api := newFakeAPI(t)
-	var polls atomic.Int32
-	api.handle("GET /api/billing/checkouts/"+checkoutID, func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		status := "expired"
-		if polls.Add(1) > 1 {
-			status = "paid"
-		}
-		_ = json.NewEncoder(w).Encode(checkoutAnswer(status))
-	})
-	link, err := api.client().Billing.WaitForCheckout(context.Background(), checkoutID, webhookscc.WaitForCheckoutOptions{PollInterval: time.Second})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if link.Status != "paid" || polls.Load() != 2 {
-		t.Fatalf("link = %+v after %d polls", link, polls.Load())
+	// A payment Polar confirms late can still turn an expired link paid.
+	for _, first := range []string{"open", "expired"} {
+		t.Run(first, func(t *testing.T) {
+			t.Parallel()
+			api := newFakeAPI(t)
+			var polls atomic.Int32
+			api.handle("GET /api/billing/checkouts/"+checkoutID, func(w http.ResponseWriter, r *http.Request) {
+				status := first
+				if polls.Add(1) > 1 {
+					status = "paid"
+				}
+				writeJSON(w, http.StatusOK, checkoutAnswer(status))
+			})
+			link, err := api.client().Billing.WaitForCheckout(context.Background(), checkoutID, webhookscc.WaitForCheckoutOptions{PollInterval: time.Second})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if link.Status != "paid" || link.URL != "" || polls.Load() != 2 {
+				t.Fatalf("link = %+v after %d polls", link, polls.Load())
+			}
+			if link.Bought == nil || link.Bought.Seats == nil || *link.Bought.Seats != 5 || link.Bought.Units != nil || link.Matches == nil || *link.Matches {
+				t.Fatalf("bought = %+v, matches = %v", link.Bought, link.Matches)
+			}
+		})
 	}
 }
 
@@ -123,13 +102,12 @@ func TestWaitForCheckoutEndsAtOnceWhenNoLatePaymentCanLand(t *testing.T) {
 			api := newFakeAPI(t)
 			var polls atomic.Int32
 			api.handle("GET /api/billing/checkouts/"+checkoutID, func(w http.ResponseWriter, r *http.Request) {
-				w.Header().Set("Content-Type", "application/json")
 				answer := checkoutAnswer("expired")
 				if polls.Add(1) > 1 {
 					answer = checkoutAnswer("paid")
 				}
 				change(answer["checkout"].(map[string]any))
-				_ = json.NewEncoder(w).Encode(answer)
+				writeJSON(w, http.StatusOK, answer)
 			})
 			_, err := api.client().Billing.WaitForCheckout(context.Background(), checkoutID, webhookscc.WaitForCheckoutOptions{PollInterval: time.Second})
 			if !errors.Is(err, webhookscc.ErrCheckoutExpired) || polls.Load() != 1 {
@@ -149,8 +127,7 @@ func TestWaitForCheckoutBoundsEachPollByItsDeadline(t *testing.T) {
 		case <-r.Context().Done():
 			return
 		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(checkoutAnswer("paid"))
+		writeJSON(w, http.StatusOK, checkoutAnswer("paid"))
 	})
 	started := time.Now()
 	link, err := api.client().Billing.WaitForCheckout(context.Background(), checkoutID, webhookscc.WaitForCheckoutOptions{Timeout: 300 * time.Millisecond})
@@ -168,8 +145,7 @@ func TestWaitForCheckoutEnds(t *testing.T) {
 	api := newFakeAPI(t)
 	status := "expired"
 	api.handle("GET /api/billing/checkouts/"+checkoutID, func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(checkoutAnswer(status))
+		writeJSON(w, http.StatusOK, checkoutAnswer(status))
 	})
 	client := api.client()
 	if _, err := client.Billing.WaitForCheckout(context.Background(), checkoutID, webhookscc.WaitForCheckoutOptions{ExpiredGrace: -1}); !errors.Is(err, webhookscc.ErrCheckoutExpired) {
@@ -317,8 +293,7 @@ func TestWaitForCheckoutSaysAnUnsettledLinkMayHaveBeenPaid(t *testing.T) {
 func TestCancelCheckout(t *testing.T) {
 	api := newFakeAPI(t)
 	api.handle("DELETE /api/billing/checkouts/"+checkoutID, func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(checkoutAnswer("expired"))
+		writeJSON(w, http.StatusOK, checkoutAnswer("expired"))
 	})
 	client := api.client()
 	link, err := client.Billing.CancelCheckout(context.Background(), checkoutID)

@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -103,13 +104,8 @@ func usePayPalTransport(t *testing.T, transport http.RoundTripper) {
 func paypalWithHeaders(t *testing.T, override map[string]string) (bool, error) {
 	t.Helper()
 	vector := verifyVectorNamed(t, "paypal")
-	headers := Map{}
-	for key, value := range vector.Headers {
-		headers[key] = value
-	}
-	for key, value := range override {
-		headers[key] = value
-	}
+	headers := Map(maps.Clone(vector.Headers))
+	maps.Copy(headers, override)
 	return Signature("paypal", []byte(vector.Body), headers, Options{Secret: vector.Secret})
 }
 
@@ -233,10 +229,7 @@ func TestPayPalDownloadFailuresAreNotAVerdict(t *testing.T) {
 
 func TestPayPalFetcherGetsTheCanonicalURL(t *testing.T) {
 	vector := verifyVectorNamed(t, "paypal")
-	headers := Map{}
-	for key, value := range vector.Headers {
-		headers[key] = value
-	}
+	headers := Map(maps.Clone(vector.Headers))
 	headers["paypal-cert-url"] = `https://user@API.paypal.com\v1\notifications\certs\x`
 	var got string
 	fetch := func(_ context.Context, url string) (string, error) { got = url; return vector.Certificate, nil }
@@ -292,10 +285,7 @@ func TestPayPalDownloadOverHTTP(t *testing.T) {
 func TestPayPalRefusesOtherAlgorithmsAndKeys(t *testing.T) {
 	vector := verifyVectorNamed(t, "paypal")
 	fetch := func(context.Context, string) (string, error) { return vector.Certificate, nil }
-	headers := Map{}
-	for key, value := range vector.Headers {
-		headers[key] = value
-	}
+	headers := Map(maps.Clone(vector.Headers))
 	headers["paypal-auth-algo"] = "sha256WITHrsa"
 	if valid, err := Signature("paypal", []byte(vector.Body), headers, Options{Secret: vector.Secret, FetchCertificate: fetch}); !valid || err != nil {
 		t.Errorf("the algorithm in another case: %v, %v", valid, err)

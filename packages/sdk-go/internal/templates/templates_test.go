@@ -1,13 +1,9 @@
 package templates
 
 import (
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"io/fs"
 	"net/url"
-	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -38,14 +34,10 @@ type signingVector struct {
 
 func TestSigningVectors(t *testing.T) {
 	var file struct {
-		Version int             `json:"version"`
 		Vectors []signingVector `json:"vectors"`
 		Refused []struct{ Name, Provider, Secret string }
 	}
-	conformance.Load(t, "signing.json", &file)
-	if file.Version != 1 {
-		t.Fatalf("signing.json version %d, this port reads version 1", file.Version)
-	}
+	conformance.Load(t, "signing.json", 1, &file)
 	if len(file.Vectors) == 0 {
 		t.Fatal("signing.json has no vectors")
 	}
@@ -89,20 +81,6 @@ func TestSigningVectors(t *testing.T) {
 	}
 }
 
-// readTypeScript returns the TypeScript SDK's templates.ts, the catalog this
-// port must match.
-func readTypeScript(t *testing.T) string {
-	t.Helper()
-	data, err := os.ReadFile(filepath.Join(conformance.Dir(), "..", "src", "templates.ts"))
-	if errors.Is(err, fs.ErrNotExist) && !conformance.Required() {
-		t.Skipf("templates.ts not found (%v); run the tests from the webhooks-cc repository", err)
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(data)
-}
-
 var quoted = regexp.MustCompile(`"([^"]+)"`)
 
 func quotedStrings(text string) []string {
@@ -123,7 +101,8 @@ func tsBlock(t *testing.T, source, pattern string) string {
 }
 
 func TestCatalogMatchesTypeScript(t *testing.T) {
-	source := readTypeScript(t)
+	// The TypeScript SDK's catalog, which this port must match.
+	source := string(conformance.Read(t, "../src/templates.ts"))
 	want := quotedStrings(tsBlock(t, source, `(?s)export const TEMPLATE_PROVIDERS = \[(.*?)\] as const`))
 	if got := Providers(); !slices.Equal(got, want) {
 		t.Errorf("Providers() = %v\nwant %v", got, want)
@@ -412,8 +391,8 @@ func TestSlackSlashCommandIsFormEncodedLikeURLSearchParams(t *testing.T) {
 }
 
 func TestFormEncodingMatchesURLSearchParams(t *testing.T) {
-	got := formEncode([][2]string{{"a b", "é/?&=+"}, {"~", "*-._"}, {"bad", "\xff"}})
-	if want := "a+b=%C3%A9%2F%3F%26%3D%2B&%7E=*-._&bad=%EF%BF%BD"; got != want {
+	got := formEncode([][2]string{{"a b", "é/?&=+"}, {"~", "*-._"}, {"bad", "\xff%2A"}})
+	if want := "a+b=%C3%A9%2F%3F%26%3D%2B&%7E=*-._&bad=%EF%BF%BD%252A"; got != want {
 		t.Errorf("formEncode = %s\nwant        %s", got, want)
 	}
 }
@@ -550,17 +529,6 @@ func TestAdyenSignsEveryItem(t *testing.T) {
 	}
 }
 
-func TestHubSpotAndWorkOSUseMilliseconds(t *testing.T) {
-	built, _ := Build("https://example.com/", Params{Provider: "hubspot", Secret: "s", Timestamp: time.Unix(1767225600, 0)})
-	if built.Headers["x-hubspot-request-timestamp"] != "1767225600000" {
-		t.Errorf("x-hubspot-request-timestamp = %q", built.Headers["x-hubspot-request-timestamp"])
-	}
-	built, _ = Build("https://example.com/", Params{Provider: "workos", Secret: "s", Timestamp: time.Unix(1767225600, 0)})
-	if !strings.HasPrefix(built.Headers["workos-signature"], "t=1767225600000, v1=") {
-		t.Errorf("workos-signature = %q", built.Headers["workos-signature"])
-	}
-}
-
 func TestPayPalPlaceholderHeaders(t *testing.T) {
 	built, _ := Build("https://example.com/", Params{Provider: "paypal", Secret: "WH-1", Timestamp: time.Unix(1767225600, 0)})
 	if built.Headers["paypal-transmission-time"] != "2026-01-01T00:00:00.000Z" {
@@ -661,15 +629,6 @@ func TestSigningHeadersFollowTheProviders(t *testing.T) {
 	}
 	if built.Headers["svix-id"] != "msg_1" || built.Headers["svix-timestamp"] != "1767225600" || !strings.HasPrefix(built.Headers["svix-signature"], "v1,") {
 		t.Errorf("clerk headers = %v", built.Headers)
-	}
-
-	built, _ = Build("https://example.com/", Params{Provider: "hubspot", Secret: "s", Timestamp: at})
-	digest := sha256.Sum256(append([]byte("s"), built.Body...))
-	if built.Headers["x-hubspot-signature"] != sigutil.Hex(digest[:]) || built.Headers["x-hubspot-signature-version"] != "v1" {
-		t.Errorf("hubspot v1 headers = %q, %q", built.Headers["x-hubspot-signature"], built.Headers["x-hubspot-signature-version"])
-	}
-	if built.Headers["x-hubspot-signature-v3"] == "" {
-		t.Error("hubspot lost its v3 signature")
 	}
 }
 

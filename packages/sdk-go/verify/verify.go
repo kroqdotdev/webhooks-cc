@@ -3,7 +3,6 @@ package verify
 import (
 	"context"
 	"crypto/ed25519"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"math"
@@ -199,7 +198,7 @@ func SignatureContext(ctx context.Context, provider string, body []byte, headers
 			return false, nil
 		}
 		// v1 signs the body alone; v3 and v2 sign the URL too.
-		if opts.URL == "" && (!useLegacy || !hubspotV1(version)) {
+		if opts.URL == "" && (!useLegacy || hubspotVersion(version) != "v1") {
 			return false, errors.New(`verify: provider "hubspot" requires Options.URL`)
 		}
 		if !useLegacy {
@@ -408,15 +407,6 @@ func parseJSON(body []byte) (any, bool) {
 	return value, err == nil
 }
 
-func discordHex(value string) ([]byte, bool) {
-	normalized := strings.ToLower(jsTrim(value))
-	if normalized == "" || len(normalized)%2 != 0 || strings.Trim(normalized, "0123456789abcdef") != "" {
-		return nil, false
-	}
-	decoded, err := hex.DecodeString(normalized)
-	return decoded, err == nil
-}
-
 // discord checks Ed25519 over timestamp + body with the application's key.
 func discord(body []byte, headers Headers, publicKey string) bool {
 	signatureHeader := header(headers, "x-signature-ed25519")
@@ -424,12 +414,12 @@ func discord(body []byte, headers Headers, publicKey string) bool {
 	if signatureHeader == "" || timestamp == "" {
 		return false
 	}
-	key, ok := discordHex(publicKey)
-	if !ok || len(key) != ed25519.PublicKeySize {
+	key, err := sigutil.HexToBytes(publicKey)
+	if err != nil || len(key) != ed25519.PublicKeySize {
 		return false
 	}
-	signature, ok := discordHex(signatureHeader)
-	if !ok || len(signature) != ed25519.SignatureSize {
+	signature, err := sigutil.HexToBytes(signatureHeader)
+	if err != nil || len(signature) != ed25519.SignatureSize {
 		return false
 	}
 	return ed25519.Verify(ed25519.PublicKey(key), concat([]byte(timestamp), body), signature)

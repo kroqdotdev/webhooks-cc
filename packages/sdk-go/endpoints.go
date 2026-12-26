@@ -65,11 +65,7 @@ func (s *EndpointsService) Create(ctx context.Context, opts CreateEndpointOption
 	if opts.ExpiresIn > 0 {
 		body["expiresAt"] = time.Now().Add(opts.ExpiresIn).UnixMilli()
 	}
-	var endpoint Endpoint
-	if err := s.c.api(ctx, http.MethodPost, "/endpoints", nil, body, &endpoint); err != nil {
-		return nil, err
-	}
-	return &endpoint, nil
+	return apiAs[Endpoint](ctx, s.c, http.MethodPost, "/endpoints", nil, body)
 }
 
 // DefaultRateLimitWait is how long, in all, WithTemporaryEndpoint and
@@ -117,10 +113,8 @@ func endpointRateLimitError(apiErr *Error) *Error {
 	if apiErr.RateLimit != nil {
 		limited.Message += fmt.Sprintf(": the limit is %d in a rolling window", apiErr.RateLimit.Limit)
 	}
-	if apiErr.RetryAfter > 0 {
-		limited.Message += fmt.Sprintf("; the next one is free in %s", apiErr.RetryAfter)
-	}
-	limited.Message += ". Share one endpoint between tests (create it in TestMain), or run fewer tests that create one"
+	limited.Message += fmt.Sprintf("; the next one is free in %s", apiErr.RetryAfter) +
+		". Share one endpoint between tests (create it in TestMain), or run fewer tests that create one"
 	return &limited
 }
 
@@ -141,17 +135,13 @@ func (s *EndpointsService) Get(ctx context.Context, slug string) (*Endpoint, err
 	if err := validateSegment(slug, "slug"); err != nil {
 		return nil, err
 	}
-	var endpoint Endpoint
-	if err := s.c.api(ctx, http.MethodGet, "/endpoints/"+slug, nil, nil, &endpoint); err != nil {
-		return nil, err
-	}
-	return &endpoint, nil
+	return apiAs[Endpoint](ctx, s.c, http.MethodGet, "/endpoints/"+slug, nil, nil)
 }
 
 // UpdateEndpointOptions are the settings an update changes. Only the fields
 // set with Value or Null change. Null clears a setting; Name,
-// ShowEmailExtracts and ForwardEnabled always have a value, so they only take
-// Value.
+// ShowEmailExtracts, Site, ForwardEnabled and DeleteAfterDelivery cannot be
+// cleared, so set them only with Value.
 type UpdateEndpointOptions struct {
 	Name            Field[string]
 	MockResponse    Field[MockResponse]
@@ -260,11 +250,7 @@ func (s *EndpointsService) Update(ctx context.Context, slug string, opts UpdateE
 	opts.DeleteAfterDelivery.put(body, "deleteAfterDelivery")
 	opts.Layouts.put(body, "layouts")
 	opts.AgentRepo.put(body, "agentRepo")
-	var endpoint Endpoint
-	if err := s.c.api(ctx, http.MethodPatch, "/endpoints/"+slug, nil, body, &endpoint); err != nil {
-		return nil, err
-	}
-	return &endpoint, nil
+	return apiAs[Endpoint](ctx, s.c, http.MethodPatch, "/endpoints/"+slug, nil, body)
 }
 
 // PreviewResponseOptions say what EndpointsService.PreviewResponse runs. All
@@ -300,11 +286,7 @@ func (s *EndpointsService) PreviewResponse(ctx context.Context, slug string, opt
 	}
 	opts.MockResponse.put(body, "mockResponse")
 	opts.ResponseRules.put(body, "responseRules")
-	var preview ResponsePreview
-	if err := s.c.api(ctx, http.MethodPost, "/endpoints/"+slug+"/responses/preview", nil, body, &preview); err != nil {
-		return nil, err
-	}
-	return &preview, nil
+	return apiAs[ResponsePreview](ctx, s.c, http.MethodPost, "/endpoints/"+slug+"/responses/preview", nil, body)
 }
 
 // Delete deletes an endpoint and everything it captured.
