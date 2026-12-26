@@ -350,14 +350,9 @@ impl Tunnel {
 
     /// The deliveries it prints until it ends, which it does with status 0.
     async fn deliveries(&mut self) -> Vec<Value> {
-        let mut deliveries = Vec::new();
-        while let Some(event) = self.next().await {
-            if event["event"] == "forwarded" {
-                deliveries.push(event);
-            }
-        }
-        assert!(self.child.wait().await.unwrap().success());
-        deliveries
+        let mut events = self.rest().await;
+        events.retain(|event| event["event"] == "forwarded");
+        events
     }
 
     /// Resolves once the app has `count` calls.

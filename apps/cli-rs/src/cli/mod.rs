@@ -845,21 +845,8 @@ pub enum KeysAction {
         #[arg(long, value_parser = clap::value_parser!(u32).range(1..=365))]
         expires_in_days: Option<u32>,
 
-        /// This machine is not the one with your browser: print the link, never open a browser
-        #[arg(long)]
-        remote: bool,
-
-        /// Print the link without opening a browser
-        #[arg(long)]
-        no_browser: bool,
-
-        /// Print the approval and exit; collect the key later with `whk approvals wait <id>`
-        #[arg(long)]
-        no_wait: bool,
-
-        /// How long to wait for the answer, such as 10m
-        #[arg(long, default_value = "16m")]
-        timeout: String,
+        #[command(flatten)]
+        approval: ApprovalArgs,
     },
 
     /// Revoke an API key by its id (from `whk keys list`)
@@ -877,12 +864,7 @@ pub enum KeysAction {
 /// rather than sent, where an empty one would read as every destination.
 fn parse_destination_id(value: &str) -> Result<String, String> {
     let value = value.trim();
-    let uuid = value.len() == 36
-        && value.char_indices().all(|(i, c)| match i {
-            8 | 13 | 18 | 23 => c == '-',
-            _ => c.is_ascii_hexdigit(),
-        });
-    if uuid {
+    if crate::util::is_uuid(value) {
         // The server lists ids in lowercase and compares them as text.
         Ok(value.to_ascii_lowercase())
     } else {
@@ -1792,6 +1774,47 @@ pub enum DeliveriesAction {
     },
 }
 
+/// Which requests `whk requests search` and `count` read.
+#[derive(clap::Args, Debug)]
+pub struct SearchArgs {
+    /// Filter by endpoint slug
+    #[arg(long)]
+    pub slug: Option<String>,
+
+    /// Filter by HTTP method (EMAIL for emails)
+    #[arg(long)]
+    pub method: Option<String>,
+
+    /// Only HTTP requests or only emails
+    #[arg(long, value_parser = ["http", "email"])]
+    pub kind: Option<String>,
+
+    /// Text to find (a substring, at most 1,000 characters)
+    #[arg(short, long)]
+    pub q: Option<String>,
+
+    /// Start time (timestamp in ms, or a duration back from now like "1h")
+    #[arg(long)]
+    pub from: Option<String>,
+
+    /// End time (timestamp in ms, or a duration back from now like "7d")
+    #[arg(long)]
+    pub to: Option<String>,
+}
+
+impl SearchArgs {
+    pub fn filters(&self) -> crate::api::requests::SearchFilters<'_> {
+        crate::api::requests::SearchFilters {
+            slug: self.slug.as_deref(),
+            method: self.method.as_deref(),
+            kind: self.kind.as_deref(),
+            query: self.q.as_deref(),
+            from: self.from.as_deref(),
+            to: self.to.as_deref(),
+        }
+    }
+}
+
 #[derive(Subcommand, Debug)]
 pub enum RequestsAction {
     /// List captured requests for an endpoint
@@ -1824,29 +1847,8 @@ pub enum RequestsAction {
     /// stops before the end it says so on stderr, with the --cursor that
     /// continues it.
     Search {
-        /// Filter by endpoint slug
-        #[arg(long)]
-        slug: Option<String>,
-
-        /// Filter by HTTP method (EMAIL for emails)
-        #[arg(long)]
-        method: Option<String>,
-
-        /// Only HTTP requests or only emails
-        #[arg(long, value_parser = ["http", "email"])]
-        kind: Option<String>,
-
-        /// Text to find (a substring, at most 1,000 characters)
-        #[arg(short, long)]
-        q: Option<String>,
-
-        /// Start time (timestamp in ms, or a duration back from now like "1h")
-        #[arg(long)]
-        from: Option<String>,
-
-        /// End time (timestamp in ms, or a duration back from now like "7d")
-        #[arg(long)]
-        to: Option<String>,
+        #[command(flatten)]
+        filters: SearchArgs,
 
         /// Max results (more than 200 takes several pages)
         #[arg(long, default_value = "50")]
@@ -1870,24 +1872,9 @@ pub enum RequestsAction {
     /// With -q or --method the count reads requests like a search does, for
     /// up to 25 seconds; if that is not all of them it says "at least".
     Count {
-        /// Filter by endpoint slug
-        #[arg(long)]
-        slug: Option<String>,
-        /// Filter by HTTP method (EMAIL for emails)
-        #[arg(long)]
-        method: Option<String>,
-        /// Only HTTP requests or only emails
-        #[arg(long, value_parser = ["http", "email"])]
-        kind: Option<String>,
-        /// Text to find (a substring)
-        #[arg(short, long)]
-        q: Option<String>,
-        /// Start time (timestamp or duration like "1h")
-        #[arg(long)]
-        from: Option<String>,
-        /// End time (timestamp or duration like "7d")
-        #[arg(long)]
-        to: Option<String>,
+        #[command(flatten)]
+        filters: SearchArgs,
+
         /// Count on from where a count stopped: the next stretch only, so add it up
         #[arg(long)]
         cursor: Option<String>,

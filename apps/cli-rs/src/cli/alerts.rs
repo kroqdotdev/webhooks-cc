@@ -7,6 +7,7 @@ use anyhow::Result;
 use serde_json::{Map, Value, json};
 
 use crate::api::ApiClient;
+use crate::cli::account::print_json;
 use crate::cli::output::{bold, dim, green, red, sanitize_line};
 use crate::error::CliError;
 use crate::util::format::format_timestamp;
@@ -129,11 +130,6 @@ pub fn settings_body(fields: &AlertFields) -> Map<String, Value> {
         body.insert("notifyDestinationIds".into(), json!(ids));
     }
     body
-}
-
-fn print_json(answer: &crate::api::client::Fetched<Value>) -> Result<()> {
-    crate::outln!("{}", serde_json::to_string_pretty(&answer.json())?);
-    Ok(())
 }
 
 fn flag(settings: &Value, field: &str) -> bool {
@@ -265,7 +261,7 @@ fn event_lines(events: &[Value]) -> Vec<String> {
 pub async fn get(client: &ApiClient, slug: &str, json: bool) -> Result<()> {
     let answer = client.get_alerts(slug).await?;
     if json {
-        return print_json(&answer);
+        return print_json(&answer.json());
     }
     let settings = answer.value.get("settings").cloned().unwrap_or(Value::Null);
     for line in settings_lines(&settings) {
@@ -299,7 +295,7 @@ pub async fn set(client: &ApiClient, slug: &str, fields: &AlertFields, json: boo
     }
     let answer = client.update_alerts(slug, &Value::Object(body)).await?;
     if json {
-        return print_json(&answer);
+        return print_json(&answer.json());
     }
     crate::outln!(
         "{} Saved the alerts of {}",
@@ -336,6 +332,7 @@ pub async fn set(client: &ApiClient, slug: &str, fields: &AlertFields, json: boo
 mod tests {
     use super::*;
     use crate::error::classify;
+    use crate::test_support::{client, serve};
     use clap::Parser;
 
     #[derive(Parser)]
@@ -419,17 +416,6 @@ mod tests {
             lines.contains("the owner by email; destinations d1"),
             "{lines}"
         );
-    }
-
-    async fn serve(app: axum::Router) -> String {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
-        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        base
-    }
-
-    fn client(base: &str) -> ApiClient {
-        ApiClient::with_credentials(Some(base), Some(base), Some("whcc_test".into()), None).unwrap()
     }
 
     #[tokio::test]

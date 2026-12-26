@@ -341,7 +341,7 @@ pub async fn run(session: &Session, on: &mut (dyn FnMut(Update) + Send)) -> Resu
             // An agent's access token may have run out: one more try with
             // a new one before giving up.
             Err(Failure::Refused { status: 401, .. })
-                if !refreshed && session.api.bearer_refreshes() =>
+                if !refreshed && session.api.can_refresh() =>
             {
                 refreshed = true;
             }

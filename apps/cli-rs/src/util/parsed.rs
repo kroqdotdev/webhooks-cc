@@ -1,7 +1,6 @@
 //! The human view of a captured email's parsed result (`parsed`: what the
-//! endpoint's layouts found). `whk requests get` prints these lines with ANSI
-//! colours and the TUI's request view draws them with its theme, so both say
-//! the same thing; the wording follows the dashboard's parsed tab.
+//! endpoint's layouts found), as `whk requests get` prints it; the wording
+//! follows the dashboard's parsed tab.
 //!
 //! A parsed result comes from the email and its attachments, which the sender
 //! wrote, so every value goes through `sanitize_line` and is cut to a width
@@ -9,9 +8,9 @@
 
 use std::collections::BTreeSet;
 
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+use unicode_width::UnicodeWidthStr;
 
-use crate::cli::output::sanitize_line;
+use crate::cli::output::{fit, sanitize_line};
 use crate::types::{ParsedAttachment, ParsedEmail};
 use crate::util::format::format_bytes;
 
@@ -21,7 +20,7 @@ pub const MAX_LINE_ITEM_ROWS: usize = 50;
 const MAX_CELL_WIDTH: usize = 24;
 /// The line items table and a field's line, in terminal columns, at most:
 /// with its indent it fits a 100-column terminal, and table columns past the
-/// width given (a narrower terminal or panel) are counted instead of wrapped.
+/// width given (a narrower terminal) are counted instead of wrapped.
 pub const MAX_TABLE_WIDTH: usize = 92;
 /// The least a field's value keeps, however long its name.
 const MIN_VALUE_WIDTH: usize = 12;
@@ -63,7 +62,7 @@ impl ParsedLine {
 /// The lines under an email's "Parsed" heading: the layout, its fields, the
 /// line items as a table in `lineItemColumns` order, and one line per parsed
 /// attachment. `width` is the room for a line's text after the caller's
-/// indent (the terminal's or the panel's), capped at `MAX_TABLE_WIDTH`.
+/// indent, capped at `MAX_TABLE_WIDTH`.
 pub fn parsed_lines(parsed: &ParsedEmail, width: usize) -> Vec<ParsedLine> {
     let width = width.min(MAX_TABLE_WIDTH);
     if !parsed.matched() {
@@ -79,10 +78,7 @@ pub fn parsed_lines(parsed: &ParsedEmail, width: usize) -> Vec<ParsedLine> {
         .map(|layout| layout.name.as_str())
         .filter(|name| !name.is_empty())
         .unwrap_or("(unnamed)");
-    lines.push(pair(
-        "Layout",
-        clip(&sanitize_line(layout), MAX_VALUE_WIDTH),
-    ));
+    lines.push(pair("Layout", fit(&sanitize_line(layout), MAX_VALUE_WIDTH)));
     if parsed.pages > 0 {
         lines.push(pair("Pages", parsed.pages.to_string()));
     }
@@ -96,13 +92,13 @@ pub fn parsed_lines(parsed: &ParsedEmail, width: usize) -> Vec<ParsedLine> {
     if !parsed.fields.is_empty() {
         lines.push(title("Fields"));
         for (name, value) in &parsed.fields {
-            let name = clip(&sanitize_line(name), MAX_NAME_WIDTH);
+            let name = fit(&sanitize_line(name), MAX_NAME_WIDTH);
             // The value takes what the name and ": " leave of the line.
             let room = width
                 .saturating_sub(name.width() + 2)
                 .clamp(MIN_VALUE_WIDTH, MAX_VALUE_WIDTH);
             let value = match value {
-                Some(value) => (Tone::Plain, clip(&sanitize_line(value), room)),
+                Some(value) => (Tone::Plain, fit(&sanitize_line(value), room)),
                 None => (Tone::Danger, "not found".into()),
             };
             lines.push(ParsedLine::new(
@@ -157,7 +153,7 @@ fn line_items(parsed: &ParsedEmail, budget: usize, lines: &mut Vec<ParsedLine>) 
 
     let header: Vec<String> = columns
         .iter()
-        .map(|column| clip(&sanitize_line(column), MAX_CELL_WIDTH))
+        .map(|column| fit(&sanitize_line(column), MAX_CELL_WIDTH))
         .collect();
     let rows: Vec<Vec<String>> = shown
         .iter()
@@ -165,7 +161,7 @@ fn line_items(parsed: &ParsedEmail, budget: usize, lines: &mut Vec<ParsedLine>) 
             columns
                 .iter()
                 .map(|column| match row.get(*column) {
-                    Some(Some(value)) => clip(&sanitize_line(value), MAX_CELL_WIDTH),
+                    Some(Some(value)) => fit(&sanitize_line(value), MAX_CELL_WIDTH),
                     _ => String::new(),
                 })
                 .collect()
@@ -180,27 +176,27 @@ fn line_items(parsed: &ParsedEmail, budget: usize, lines: &mut Vec<ParsedLine>) 
     }
     // As many columns as fit, and always the first.
     let mut used = 0;
-    let mut fit = 0;
+    let mut cols = 0;
     for (i, width) in widths.iter().enumerate() {
         let needed = if i == 0 { *width } else { width + GAP.len() };
-        if fit > 0 && used + needed > budget {
+        if cols > 0 && used + needed > budget {
             break;
         }
         used += needed;
-        fit += 1;
+        cols += 1;
     }
 
     lines.push(ParsedLine::new(
         1,
-        vec![(Tone::Muted, table_row(&header[..fit], &widths))],
+        vec![(Tone::Muted, table_row(&header[..cols], &widths))],
     ));
     for row in &rows {
         lines.push(ParsedLine::new(
             1,
-            vec![(Tone::Plain, table_row(&row[..fit], &widths))],
+            vec![(Tone::Plain, table_row(&row[..cols], &widths))],
         ));
     }
-    let hidden = columns.len() - fit;
+    let hidden = columns.len() - cols;
     if hidden > 0 {
         lines.push(note(
             1,
@@ -236,12 +232,12 @@ fn attachment_line(attachment: &ParsedAttachment) -> ParsedLine {
         .as_deref()
         .filter(|name| !name.is_empty())
     {
-        Some(name) => clip(&sanitize_line(name), MAX_NAME_WIDTH),
+        Some(name) => fit(&sanitize_line(name), MAX_NAME_WIDTH),
         None => format!("attachment {}", attachment.index + 1),
     };
     let format = match attachment.format.as_str() {
         "" => "file".to_string(),
-        format => clip(&sanitize_line(format), MAX_CELL_WIDTH),
+        format => fit(&sanitize_line(format), MAX_CELL_WIDTH),
     };
     let (tone, outcome) = match attachment.error.as_deref() {
         // A preview never parses; that is not a failure.
@@ -270,10 +266,7 @@ fn error_note(code: &str) -> String {
         "encrypted" => "is encrypted".into(),
         "zip_bomb" => "refused: it expands too far".into(),
         "empty" => "is empty".into(),
-        other => format!(
-            "not parsed: {}",
-            clip(&sanitize_line(other), MAX_CELL_WIDTH)
-        ),
+        other => format!("not parsed: {}", fit(&sanitize_line(other), MAX_CELL_WIDTH)),
     }
 }
 
@@ -322,26 +315,6 @@ fn plural(n: u64, what: &str) -> String {
     } else {
         format!("{n} {what}s")
     }
-}
-
-/// `text` in at most `max` terminal columns, ending in "..." when cut.
-fn clip(text: &str, max: usize) -> String {
-    if text.width() <= max {
-        return text.to_string();
-    }
-    let room = max.saturating_sub(3);
-    let mut out = String::new();
-    let mut used = 0;
-    for c in text.chars() {
-        let width = c.width().unwrap_or(0);
-        if used + width > room {
-            break;
-        }
-        used += width;
-        out.push(c);
-    }
-    out.push_str("...");
-    out
 }
 
 #[cfg(test)]
@@ -601,10 +574,10 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn clip_counts_terminal_columns() {
-        assert_eq!(clip("abc", 3), "abc");
-        assert_eq!(clip("abcdef", 5), "ab...");
+    fn fit_counts_terminal_columns() {
+        assert_eq!(fit("abc", 3), "abc");
+        assert_eq!(fit("abcdef", 5), "ab...");
         // Wide characters take two columns each.
-        assert_eq!(clip("注文番号注文番号", 9), "注文番...");
+        assert_eq!(fit("注文番号注文番号", 9), "注文番...");
     }
 }

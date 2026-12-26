@@ -50,6 +50,7 @@ impl ApiClient {
 mod tests {
     use super::*;
     use crate::agent::{CredentialStore, Slot, SlotKind};
+    use crate::test_support::serve;
     use axum::Router;
     use axum::http::{HeaderMap, StatusCode};
     use axum::response::IntoResponse;
@@ -99,9 +100,7 @@ mod tests {
                     (StatusCode::SERVICE_UNAVAILABLE, "down").into_response()
                 }),
             );
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
-        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let base = serve(app).await;
 
         let dir = std::env::temp_dir().join(format!("whk-device-{:x}", rand::random::<u64>()));
         let store = CredentialStore::at(Some(dir.join("agent.json")), &base);
@@ -142,9 +141,7 @@ mod tests {
                 )
             }),
         );
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
-        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let base = serve(app).await;
         let client = ApiClient::with_credentials(Some(&base), Some(&base), None, None).unwrap();
 
         let device = client.create_device_code(true).await.unwrap();

@@ -24,6 +24,24 @@ pub fn remote_session(env: impl Fn(&str) -> Option<String>) -> bool {
     cfg!(target_os = "linux") && !wsl && !set("DISPLAY") && !set("WAYLAND_DISPLAY")
 }
 
+/// The link to open and the code its page shows. The browser opens only on
+/// this machine's own desktop, and only for a link that looks right.
+pub(crate) fn show_link(link: &str, code: &str, remote: bool, no_browser: bool) {
+    crate::outln!("    {}\n", bold(link));
+    crate::outln!(
+        "  The page shows the code {}: approve only if it matches.",
+        green(code)
+    );
+    if remote {
+        crate::outln!(
+            "  {}",
+            dim("This looks like another machine: open the link in your own browser.")
+        );
+    } else if !no_browser && link.starts_with("https://") {
+        let _ = open::that(link);
+    }
+}
+
 pub async fn login(
     client: &mut ApiClient,
     json: bool,
@@ -46,7 +64,6 @@ pub async fn login(
 
     let remote = remote_flag || remote_session(|name| std::env::var(name).ok());
 
-    // Step 1: Create device code
     let device = client.create_device_code(remote).await?;
     // The page with the code in it, so the person compares the code rather
     // than typing it; older servers only send the bare page.
@@ -76,30 +93,10 @@ pub async fn login(
         );
     } else {
         crate::outln!("\n  Open this link to approve the login:\n");
-        crate::outln!("    {}\n", bold(&link));
-        crate::outln!(
-            "  The page shows the code {}: approve only if it matches.",
-            green(&device.user_code)
-        );
-        if remote {
-            crate::outln!(
-                "  {}",
-                dim("This looks like another machine: open the link in your own browser.")
-            );
-        }
-    }
-
-    // Open the browser only on this machine's own desktop, and only for a
-    // link that looks right.
-    if !json && !remote && !no_browser && link.starts_with("https://") {
-        let _ = open::that(&link);
-    }
-
-    if !json {
+        show_link(&link, &device.user_code, remote, no_browser);
         crate::outln!("\n  Waiting for approval...");
     }
 
-    // Step 2: Poll until authorized or expired
     loop {
         tokio::time::sleep(Duration::from_secs(5)).await;
 
@@ -112,7 +109,6 @@ pub async fn login(
         }
     }
 
-    // Step 3: Claim the device code
     let claim = client.claim_device_code(&device.device_code).await?;
 
     let token = Token {

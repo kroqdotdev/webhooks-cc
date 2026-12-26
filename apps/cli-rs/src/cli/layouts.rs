@@ -7,14 +7,14 @@ use anyhow::{Context, Result};
 use serde_json::{Value, json};
 
 use crate::api::ApiClient;
+use crate::cli::account::print_json;
 use crate::cli::output::{bold, dim, green, sanitize, sanitize_line};
 use crate::error::CliError;
 
 pub async fn templates(client: &ApiClient, slug: &str, json: bool) -> Result<()> {
     let answer = client.layout_templates(slug).await?;
     if json {
-        crate::outln!("{}", serde_json::to_string_pretty(&answer.json())?);
-        return Ok(());
+        return print_json(&answer.json());
     }
     let list = answer
         .value
@@ -78,8 +78,7 @@ pub async fn add_template(
 ) -> Result<()> {
     let answer = client.add_layout_template(slug, template.trim()).await?;
     if json {
-        crate::outln!("{}", serde_json::to_string_pretty(&answer.json())?);
-        return Ok(());
+        return print_json(&answer.json());
     }
     let id = answer
         .value
@@ -148,8 +147,7 @@ pub async fn preview(
     let body = preview_body(request, fields)?;
     let answer = client.preview_email_fields(slug, &body).await?;
     if json {
-        crate::outln!("{}", serde_json::to_string_pretty(&answer.json())?);
-        return Ok(());
+        return print_json(&answer.json());
     }
     for line in preview_lines(&answer.value) {
         crate::outln!("{line}");

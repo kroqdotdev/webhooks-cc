@@ -15,13 +15,6 @@ fn billing_path(team_id: Option<&str>, route: &str) -> String {
     }
 }
 
-fn raw(resp: super::client::ApiResponse) -> Result<Value> {
-    if resp.body.trim().is_empty() {
-        return Ok(Value::Null);
-    }
-    Ok(serde_json::from_str(&resp.body)?)
-}
-
 impl ApiClient {
     /// What the account pays for (`GET /api/billing`). Read loosely: the
     /// text view picks out a few fields, and `--json` prints the answer as is.
@@ -47,7 +40,7 @@ impl ApiClient {
             Some(body) => self.post(&path, body).await?,
             None => self.delete(&path).await?,
         };
-        raw(resp)
+        resp.json()
     }
 
     /// A checkout link for the person to pay (`POST /api/billing/checkouts`).
@@ -86,7 +79,7 @@ impl ApiClient {
     pub async fn get_agent_budget(&self, team_id: Option<&str>) -> Result<Value> {
         self.require_auth()?;
         let resp = self.get(&billing_path(team_id, "agent-budget")).await?;
-        raw(resp)
+        resp.json()
     }
 
     /// Sets it (`PUT .../billing/agent-budget`). With an API key a lower
@@ -97,6 +90,6 @@ impl ApiClient {
         let resp = self
             .put_json(&billing_path(team_id, "agent-budget"), &body)
             .await?;
-        raw(resp)
+        resp.json()
     }
 }

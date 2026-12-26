@@ -3,7 +3,7 @@
 //! 100 in all, gone after 24 hours. Responses are passed on as the server's
 //! JSON, so `--json` shows every field.
 
-use crate::util::url::encode;
+use crate::util::url::{encode, query_suffix};
 use anyhow::Result;
 use reqwest::header::HeaderMap;
 use reqwest::{Method, StatusCode};
@@ -59,8 +59,8 @@ impl Sandbox {
     }
 
     /// Registers anonymously (with the proof of work) and saves the slot.
-    /// `on_solve` hears about each challenge before it is solved; `on_full`
-    /// when the shared sandbox has no free endpoint right now.
+    /// `on_solve` hears about each challenge before it is solved. The bool is
+    /// true when the shared sandbox has no free endpoint right now.
     pub async fn register(
         http: &reqwest::Client,
         base_url: &str,
@@ -190,11 +190,7 @@ impl Sandbox {
         if let Some(limit) = limit {
             query.push(format!("limit={limit}"));
         }
-        let suffix = if query.is_empty() {
-            String::new()
-        } else {
-            format!("?{}", query.join("&"))
-        };
+        let suffix = query_suffix(&query);
         let path = format!("/endpoints/{}/requests{suffix}", encode(slug));
         let (list, headers) = self.call(Method::GET, &path, None).await?;
         Ok((

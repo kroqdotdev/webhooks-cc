@@ -2,7 +2,8 @@ use anyhow::Result;
 use serde_json::{Value, json};
 
 use crate::api::ApiClient;
-use crate::cli::account::{ApprovalOptions, ask};
+use crate::cli::ApprovalArgs;
+use crate::cli::account::ask;
 use crate::cli::confirm::confirm;
 use crate::cli::output::{
     Cell, bold, dim, green, header_row, red, sanitize, sanitize_line, table_lines,
@@ -255,7 +256,7 @@ pub async fn invite(
     client: &ApiClient,
     team: &str,
     email: &str,
-    opts: ApprovalOptions,
+    opts: ApprovalArgs,
     json: bool,
 ) -> Result<()> {
     let team = find_team(client, team).await?;
@@ -407,12 +408,7 @@ pub async fn rename(client: &ApiClient, team: &str, name: &str, json: bool) -> R
     Ok(())
 }
 
-pub async fn delete(
-    client: &ApiClient,
-    team: &str,
-    opts: ApprovalOptions,
-    json: bool,
-) -> Result<()> {
+pub async fn delete(client: &ApiClient, team: &str, opts: ApprovalArgs, json: bool) -> Result<()> {
     let team = find_team(client, team).await?;
     let answer = client.delete_team(&team.id).await?;
     // A browser session deletes at once and answers 204: say what went.
@@ -559,10 +555,7 @@ fn money(v: &Value) -> String {
 }
 
 fn quote_date(v: &Value) -> String {
-    v.as_str()
-        .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-        .map(|t| format_timestamp(t.timestamp_millis()))
-        .unwrap_or_else(|| "-".into())
+    crate::cli::billing::date(v).unwrap_or_else(|| "-".into())
 }
 
 fn seat_quote_lines(q: &Value) -> Vec<String> {
@@ -660,6 +653,7 @@ fn plan_quote_lines(q: &Value) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{approval_args, client, serve};
 
     fn team(id: &str, name: &str) -> Team {
         Team {
@@ -840,17 +834,6 @@ mod tests {
         assert!(lines.contains("Then $1050.00 a year"), "{lines}");
     }
 
-    async fn serve(app: axum::Router) -> String {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
-        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        base
-    }
-
-    fn client(base: &str) -> ApiClient {
-        ApiClient::with_credentials(Some(base), Some(base), Some("whcc_test".into()), None).unwrap()
-    }
-
     const TEAM: &str = "4f8d6a5e-1c2f-4f3a-9d7e-2a1b3c4d5e6f";
 
     fn teams_route() -> axum::routing::MethodRouter {
@@ -905,12 +888,7 @@ mod tests {
                 }),
             );
         let base = serve(app).await;
-        let opts = ApprovalOptions {
-            remote: true,
-            no_browser: true,
-            no_wait: false,
-            timeout: "1m".into(),
-        };
+        let opts = approval_args();
         delete(&client(&base), "payments", opts, true)
             .await
             .unwrap();
@@ -987,12 +965,7 @@ mod tests {
                 }),
             );
         let base = serve(app).await;
-        let opts = ApprovalOptions {
-            remote: true,
-            no_browser: true,
-            no_wait: false,
-            timeout: "1m".into(),
-        };
+        let opts = approval_args();
         invite(&client(&base), "Payments", " dev@example.com ", opts, true)
             .await
             .unwrap();
@@ -1016,12 +989,7 @@ mod tests {
                 }),
             );
         let base = serve(app).await;
-        let opts = ApprovalOptions {
-            remote: true,
-            no_browser: true,
-            no_wait: false,
-            timeout: "1m".into(),
-        };
+        let opts = approval_args();
         // No approvals route: asking for one would fail the call.
         invite(&client(&base), "Payments", "dev@example.com", opts, false)
             .await

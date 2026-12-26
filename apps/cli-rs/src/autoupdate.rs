@@ -151,7 +151,7 @@ impl Facts {
     }
 }
 
-fn now() -> u64 {
+pub(crate) fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
@@ -324,10 +324,7 @@ pub fn notices(
         let failed = state
             .failed
             .as_ref()
-            .filter(|f| {
-                parse(Some(&f.version)).as_ref() == Some(&target)
-                    && recently_failed(state, facts.now, &target)
-            })
+            .filter(|_| recently_failed(state, facts.now, &target))
             .map(|f| f.error.clone());
         let how = match (blocked(state, facts, &target, &site), failed) {
             // A failed install is not tried again for a day: say why, and

@@ -12,9 +12,10 @@ use axum::response::{Html, IntoResponse};
 use axum::routing::get;
 use futures::StreamExt as _;
 use serde_json::{Value, json};
-use std::path::PathBuf;
 use std::process::Stdio;
-use tokio::process::Command;
+
+mod common;
+use common::{Home, serve};
 
 const MISSING: &str = "11111111-2222-4333-8444-555555555555";
 const BROKEN: &str = "22222222-2222-4333-8444-555555555555";
@@ -43,7 +44,8 @@ async fn server() -> String {
         )
         .route(
             "/api/endpoints/{slug}",
-            axum::routing::patch(|Json(body): Json<Value>| async move {
+            get(|| async { (StatusCode::NOT_FOUND, Json(json!({ "error": "not_found" }))) })
+            .patch(|Json(body): Json<Value>| async move {
                 if body["signingSecret"] == "down" {
                     return (
                         StatusCode::SERVICE_UNAVAILABLE,
@@ -138,45 +140,7 @@ async fn server() -> String {
             )
                 .into_response()
         });
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
-    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    base
-}
-
-/// A home of its own, so no saved login or agent registration is read.
-struct Home(PathBuf);
-
-impl Home {
-    fn new() -> Self {
-        let dir = std::env::temp_dir().join(format!("whk-exit-test-{:x}", rand::random::<u64>()));
-        std::fs::create_dir_all(&dir).unwrap();
-        Self(dir)
-    }
-
-    fn command(&self, base: &str, args: &[&str]) -> Command {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_whk"));
-        cmd.args(args)
-            .env("WHK_API_URL", base)
-            .env("WHK_WEBHOOK_URL", "http://receiver.test")
-            .env("WHK_AUTH", "key")
-            .env("WHK_API_KEY", "whcc_test")
-            .env("WHK_AGENT_FILE", self.0.join("agent.json"))
-            .env("HOME", &self.0)
-            .env("XDG_CONFIG_HOME", self.0.join("config"))
-            .env("APPDATA", self.0.join("config"))
-            .env_remove("NO_COLOR")
-            .env_remove("WHK_SHARE_PASSWORD")
-            .stdin(Stdio::null())
-            .kill_on_drop(true);
-        cmd
-    }
-}
-
-impl Drop for Home {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
+    serve(app).await
 }
 
 struct Ran {
@@ -267,6 +231,7 @@ async fn every_failure_exits_with_its_documented_status() {
         (&["send", "acme", "-d", "@/no/such/file"], "usage", 2),
         (&["send-to", &base, "--method", "PU T"], "usage", 2),
         // Nothing by that name or id.
+        (&["get", "acme-gone"], "not_found", 4),
         (&["shares", "stop", "nope-nope"], "not_found", 4),
         (&["shares", "log", "nope-nope"], "not_found", 4),
         (&["list", "--team", "nope"], "not_found", 4),
@@ -353,10 +318,7 @@ async fn capture_server() -> String {
             }),
         )
         .fallback(|uri: axum::http::Uri| async move { uri.to_string() });
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
-    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    base
+    serve(app).await
 }
 
 #[tokio::test]

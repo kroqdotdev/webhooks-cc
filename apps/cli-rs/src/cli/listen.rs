@@ -4,7 +4,8 @@ use tokio::sync::mpsc;
 use crate::api::ApiClient;
 use crate::api::stream::join_stream;
 use crate::cli::output::{
-    bold, dim, green, method_color, print_reconnected, print_reconnecting, print_too_large, red,
+    bold, capture_target, dim, green, method_color, print_reconnected, print_reconnecting,
+    print_too_large, red,
 };
 use crate::cli::output::{sanitize, sanitize_line};
 use crate::types::{CapturedRequest, SseEvent};
@@ -115,20 +116,6 @@ pub async fn run(client: &ApiClient, slug: &str, json: bool) -> Result<()> {
 /// (for `whk requests get`).
 fn listen_line(req: &CapturedRequest) -> String {
     let time = chrono::Local::now().format("%H:%M:%S").to_string();
-    // The stream sends an email's headers, not its parsed summary, so the
-    // subject comes from either (`email_subject`).
-    let what = if req.is_email() {
-        let subject = req
-            .email_subject()
-            .unwrap_or_else(|| "(no subject)".to_string());
-        format!(
-            "{} {}",
-            sanitize_line(&req.path),
-            bold(&sanitize_line(&subject))
-        )
-    } else {
-        sanitize_line(&req.path)
-    };
     let signature = match req.signature_verified {
         Some(ok) => {
             let provider = sanitize(req.signing_provider.as_deref().unwrap_or("?"));
@@ -141,7 +128,7 @@ fn listen_line(req: &CapturedRequest) -> String {
         "  {} {} {}{}  {}  {}",
         dim(&time),
         method_color(&req.method),
-        what,
+        capture_target(req),
         signature,
         dim(&format_bytes(req.size)),
         dim(&sanitize(&req.id)),

@@ -6,7 +6,6 @@
 //! tokens are never printed.
 
 use anyhow::{Result, bail};
-use chrono::Utc;
 use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::io::Write;
@@ -18,6 +17,7 @@ use crate::agent::protocol::{self, AgentError, ClaimPoll};
 use crate::agent::sandbox::{Sandbox, registration_gone};
 use crate::api::ApiClient;
 use crate::auth;
+use crate::cli::account::{print_json, text};
 use crate::cli::output::{
     Cell, bold, dim, green, header_row, print_request_detail, print_request_line, red,
     sanitize_line, table_lines,
@@ -25,7 +25,7 @@ use crate::cli::output::{
 use crate::cli::wait::parse_timeout;
 use crate::error::CliError;
 use crate::types::CapturedRequest;
-use crate::util::format::format_timestamp;
+use crate::util::format::{format_timestamp, now_ms};
 
 /// Captures one sandbox endpoint takes before it answers 429.
 pub const SANDBOX_REQUESTS_PER_ENDPOINT: u32 = 25;
@@ -39,23 +39,14 @@ const WAIT_POLL: Duration = Duration::from_secs(1);
 /// The server lists at most 100 requests.
 const MAX_LIST: u32 = 100;
 
-fn now_ms() -> i64 {
-    Utc::now().timestamp_millis()
-}
-
 fn store_for(client: &ApiClient) -> CredentialStore {
     CredentialStore::locate(&client.base_url)
 }
 
-fn print_json(value: &Value) -> Result<()> {
-    crate::outln!("{}", serde_json::to_string_pretty(value)?);
-    Ok(())
-}
-
 /// One line of JSON, flushed at once, for a caller reading as it goes.
-/// One NDJSON line. A reader that went away (`| head -1` to take the link)
-/// is not an error here: the command goes on, and its own result (a decline,
-/// an expired code) still decides the exit status.
+/// A reader that went away (`| head -1` to take the link) is not an error
+/// here: the command goes on, and its own result (a decline, an expired
+/// code) still decides the exit status.
 fn print_json_line(value: &Value) {
     let mut out = std::io::stdout().lock();
     crate::stdout_written(writeln!(out, "{value}").and_then(|()| out.flush()));
@@ -125,10 +116,6 @@ fn with_url(client: &ApiClient, mut endpoint: Value) -> Value {
         object.insert("url".into(), url.into());
     }
     endpoint
-}
-
-fn text<'a>(value: &'a Value, key: &str) -> &'a str {
-    value.get(key).and_then(Value::as_str).unwrap_or("")
 }
 
 fn print_endpoint(endpoint: &Value) {
@@ -312,7 +299,6 @@ pub async fn delete(client: &ApiClient, slug: &str, json: bool) -> Result<()> {
     Ok(())
 }
 
-/// Prints requests as the server sent them (`--json`) or one line each.
 fn print_requests(list: &Value) {
     let items = list.as_array().cloned().unwrap_or_default();
     if items.is_empty() {
@@ -394,11 +380,7 @@ fn normalize_email(email: &str) -> String {
 }
 
 fn request_id(request: &Value) -> Option<String> {
-    request
-        .get("id")
-        .or_else(|| request.get("_id"))
-        .and_then(Value::as_str)
-        .map(String::from)
+    request.get("id").and_then(Value::as_str).map(String::from)
 }
 
 pub async fn wait(

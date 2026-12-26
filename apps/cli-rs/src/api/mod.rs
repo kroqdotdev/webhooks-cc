@@ -29,6 +29,10 @@ const DEFAULT_BASE_URL: &str = "https://webhooks.cc";
 const DEFAULT_WEBHOOK_URL: &str = "https://go.webhooks.cc";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
+fn endpoint_path(slug: &str) -> String {
+    format!("/api/endpoints/{}", crate::util::url::encode(slug))
+}
+
 /// Central API client. Holds the HTTP client, base URLs, and auth token.
 #[derive(Clone)]
 pub struct ApiClient {
@@ -260,18 +264,9 @@ impl ApiClient {
 
     /// Build default headers with auth. An agent connection's token is the
     /// cached one, or a new exchange when `refresh` or when it runs out.
-    pub async fn auth_headers(&self) -> Result<HeaderMap> {
-        self.headers_with(false).await
-    }
-
     pub(crate) async fn headers_with(&self, refresh: bool) -> Result<HeaderMap> {
         let mut headers = Self::anonymous_headers()?;
-        let token = match &self.bearer {
-            Bearer::None => None,
-            Bearer::Token(token) => Some(token.clone()),
-            Bearer::Agent(session) => Some(session.token(refresh).await?),
-        };
-        if let Some(token) = token {
+        if let Some(token) = self.bearer_token(refresh).await? {
             headers.insert(
                 AUTHORIZATION,
                 HeaderValue::from_str(&format!("Bearer {token}"))?,
@@ -289,11 +284,6 @@ impl ApiClient {
             Bearer::Token(token) => Some(token.clone()),
             Bearer::Agent(session) => Some(session.token(refresh).await?),
         })
-    }
-
-    /// Whether a refused bearer is worth one more try with a new token.
-    pub fn bearer_refreshes(&self) -> bool {
-        self.can_refresh()
     }
 
     /// The headers without a bearer, for the routes that take none (the
@@ -322,13 +312,6 @@ impl ApiClient {
     /// Full URL for an API path.
     pub fn url(&self, path: &str) -> String {
         format!("{}{}", self.base_url, path)
-    }
-
-    /// The API base URL in use (from `--api-url`, `WHK_API_URL` or the
-    /// default). A command printed for a later run names it, since that run
-    /// may not have the same flags or environment.
-    pub fn base_url(&self) -> &str {
-        &self.base_url
     }
 
     /// Full webhook URL for a slug.
@@ -593,7 +576,7 @@ mod tests {
             assert_eq!(effective_base_url(flag, env), want, "{flag:?} {env:?}");
         }
         let client = ApiClient::with_credentials(Some(dev), None, None, None).unwrap();
-        assert_eq!(client.base_url(), dev);
+        assert_eq!(client.base_url, dev);
     }
 
     /// The SDK's error-message vectors (packages/sdk/conformance/errors.json):

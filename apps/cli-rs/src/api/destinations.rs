@@ -7,8 +7,8 @@ use std::time::Duration;
 use anyhow::Result;
 use serde_json::{Value, json};
 
-use super::ApiClient;
 use super::client::Fetched;
+use super::{ApiClient, endpoint_path};
 
 /// How long `whk destinations test` waits for the answer. The server gives a
 /// file drop's test a minute to connect, log in and write its file, longer
@@ -17,10 +17,7 @@ use super::client::Fetched;
 pub const TEST_TIMEOUT: Duration = Duration::from_secs(90);
 
 fn destinations_path(slug: &str) -> String {
-    format!(
-        "/api/endpoints/{}/destinations",
-        crate::util::url::encode(slug)
-    )
+    format!("{}/destinations", endpoint_path(slug))
 }
 
 fn destination_path(slug: &str, id: &str) -> String {
@@ -32,10 +29,7 @@ fn destination_path(slug: &str, id: &str) -> String {
 }
 
 fn deliveries_path(slug: &str) -> String {
-    format!(
-        "/api/endpoints/{}/deliveries",
-        crate::util::url::encode(slug)
-    )
+    format!("{}/deliveries", endpoint_path(slug))
 }
 
 /// Filters for the endpoint's delivery log.
@@ -62,11 +56,7 @@ impl DeliveryQuery {
                 parts.push(format!("{name}={}", crate::util::url::encode(value)));
             }
         }
-        if parts.is_empty() {
-            String::new()
-        } else {
-            format!("?{}", parts.join("&"))
-        }
+        crate::util::url::query_suffix(&parts)
     }
 }
 
@@ -261,6 +251,7 @@ impl ApiClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{client, serve};
 
     #[test]
     fn a_delivery_query_sends_only_what_was_given() {
@@ -283,13 +274,6 @@ mod tests {
         assert!(TEST_TIMEOUT > super::super::REQUEST_TIMEOUT);
     }
 
-    async fn serve(app: axum::Router) -> String {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
-        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        base
-    }
-
     #[tokio::test]
     async fn post_within_applies_its_own_timeout() {
         let app = axum::Router::new().route(
@@ -300,9 +284,7 @@ mod tests {
             }),
         );
         let base = serve(app).await;
-        let client =
-            ApiClient::with_credentials(Some(&base), Some(&base), Some("whcc_test".into()), None)
-                .unwrap();
+        let client = client(&base);
         let error = client
             .post_within("/slow", &json!({}), Duration::from_millis(100))
             .await

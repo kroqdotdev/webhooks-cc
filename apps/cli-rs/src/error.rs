@@ -415,21 +415,6 @@ fn fd_closed(fd: libc::c_int) -> bool {
     ready > 0 && poll.revents & (libc::POLLERR | libc::POLLHUP) != 0
 }
 
-/// Whether a panic's message is `println!` (or `print!`) failing
-/// because the pipe it wrote to was closed. Rust ignores SIGPIPE, so a
-/// closed pipe comes back as an error, and the print macros panic on it.
-pub fn is_broken_pipe_panic(message: &str) -> bool {
-    // stdout only: notes on stderr go through errln!, which never panics, so
-    // a stderr panic is a bug, never a reason to call a failure a success.
-    let printing = message.starts_with("failed printing to stdout");
-    // EPIPE (32) on Unix; ERROR_BROKEN_PIPE (109) and ERROR_NO_DATA (232)
-    // on Windows, where 32 is a sharing violation, never a closed pipe.
-    let os_pipe = (cfg!(unix) && message.contains("os error 32)"))
-        || message.contains("os error 109)")
-        || message.contains("os error 232)");
-    printing && (message.contains("Broken pipe") || os_pipe)
-}
-
 /// The JSON a failed command writes to stderr under `--json`.
 pub fn error_json(error: &anyhow::Error, c: &Classified) -> Value {
     let mut body = json!({
@@ -687,19 +672,6 @@ mod tests {
 
     #[test]
     fn a_closed_pipe_is_told_apart() {
-        assert!(is_broken_pipe_panic(
-            "failed printing to stdout: Broken pipe (os error 32)"
-        ));
-        assert!(is_broken_pipe_panic(
-            "failed printing to stdout: The pipe is being closed. (os error 232)"
-        ));
-        assert!(!is_broken_pipe_panic(
-            "failed printing to stderr: Broken pipe (os error 32)"
-        ));
-        assert!(!is_broken_pipe_panic(
-            "failed printing to stdout: No space left on device (os error 28)"
-        ));
-        assert!(!is_broken_pipe_panic("Broken pipe somewhere else"));
         let error = anyhow::Error::new(std::io::Error::from(std::io::ErrorKind::BrokenPipe))
             .context("writing the export");
         assert!(is_broken_pipe(&error));

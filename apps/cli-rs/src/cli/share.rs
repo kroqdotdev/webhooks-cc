@@ -16,6 +16,7 @@ use crate::types::{
     NamesResponse, Share, ShareRequestsResponse, SharesResponse, TunnelLimits, TunnelName,
     TunnelUsage,
 };
+use crate::util::format::format_bytes;
 
 pub struct ShareOptions {
     pub target: String,
@@ -325,28 +326,16 @@ pub fn request_line(method: &str, path: &str, status: u16, ms: u64) -> String {
     )
 }
 
-/// "512 B", "3.4 MB", "1.2 GB".
-pub fn data(bytes: u64) -> String {
-    const KB: f64 = 1024.0;
-    let b = bytes as f64;
-    if b < KB {
-        format!("{bytes} B")
-    } else if b < KB * KB {
-        format!("{:.1} KB", b / KB)
-    } else if b < KB * KB * KB {
-        format!("{:.1} MB", b / (KB * KB))
-    } else {
-        format!("{:.2} GB", b / (KB * KB * KB))
-    }
-}
-
 fn usage_line(usage: &TunnelUsage) -> String {
     let limit = usage
         .limit_bytes
-        .map(|l| format!(" of {}", data(l)))
+        .map(|l| format!(" of {}", format_bytes(l as usize)))
         .unwrap_or_default();
     let month = usage.month.as_deref().unwrap_or("this month");
-    let mut line = format!("Data {month}: {}{limit}", data(usage.bytes));
+    let mut line = format!(
+        "Data {month}: {}{limit}",
+        format_bytes(usage.bytes as usize)
+    );
     if usage.over {
         let resets = usage
             .resets_at
@@ -508,7 +497,7 @@ fn print_shares(result: &SharesResponse, ended: bool) {
                     Cell::Plain,
                 ),
                 (started, Cell::Plain),
-                (data(share.bytes), Cell::Right),
+                (format_bytes(share.bytes as usize), Cell::Right),
                 (share.requests.to_string(), Cell::Right),
                 (share.id.clone(), Cell::Dim),
             ]);
@@ -685,7 +674,9 @@ fn print_log(result: &ShareRequestsResponse) {
                 .map(|s| s.to_string())
                 .unwrap_or_else(|| "-".into()),
             r.ms.map(|m| m.to_string()).unwrap_or_else(|| "-".into()),
-            r.bytes.map(data).unwrap_or_else(|| "-".into()),
+            r.bytes
+                .map(|b| format_bytes(b as usize))
+                .unwrap_or_else(|| "-".into()),
             visitor,
             if place.is_empty() {
                 String::new()
@@ -887,6 +878,7 @@ pub async fn password(client: &ApiClient, name: &str, clear: bool, json: bool) -
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{client, serve};
 
     fn share(id: &str, name: &str) -> Share {
         serde_json::from_value(serde_json::json!({ "id": id, "name": name })).unwrap()
@@ -924,14 +916,6 @@ mod tests {
         assert_eq!(back["limits"]["label"], api["limits"]["label"]);
         assert_eq!(back["shares"][0]["notice"], true);
         assert_eq!(back["shares"][0]["future"], 1);
-    }
-
-    #[test]
-    fn data_reads_in_the_right_unit() {
-        assert_eq!(data(512), "512 B");
-        assert_eq!(data(2048), "2.0 KB");
-        assert_eq!(data(5 * 1024 * 1024), "5.0 MB");
-        assert_eq!(data(3 * 1024 * 1024 * 1024 / 2), "1.50 GB");
     }
 
     #[test]
@@ -1027,12 +1011,8 @@ mod tests {
                     }
                 }),
             );
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let base = format!("http://{}", listener.local_addr().unwrap());
-        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let client =
-            ApiClient::with_credentials(Some(&base), Some(&base), Some("whcc_test".into()), None)
-                .unwrap();
+        let base = serve(app).await;
+        let client = client(&base);
         stop(&client, "acme-demo", true).await.unwrap();
         assert_eq!(*stopped.lock().unwrap(), vec!["sh_gap".to_string()]);
         // A name that matches nothing keeps the usual message.

@@ -259,40 +259,6 @@ fn nothing_listening_is_marked_for_the_edge() {
     assert!(v4.ends_with("Nothing is running on 127.0.0.1:5173.\n"));
 }
 
-/// A local server that answers every request with "hello".
-async fn hello_server() -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let port = listener.local_addr().unwrap().port();
-    tokio::spawn(async move {
-        while let Ok((mut socket, _)) = listener.accept().await {
-            tokio::spawn(async move {
-                let mut buf = vec![0u8; 4096];
-                let mut got = Vec::new();
-                while find_head_end(&got).is_none() {
-                    let n = socket.read(&mut buf).await.unwrap_or(0);
-                    if n == 0 {
-                        return;
-                    }
-                    got.extend_from_slice(&buf[..n]);
-                }
-                let line = String::from_utf8_lossy(&got)
-                    .lines()
-                    .next()
-                    .unwrap_or("")
-                    .to_string();
-                let body = format!("hello {line}");
-                let response = format!(
-                    "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-                    body.len()
-                );
-                let _ = socket.write_all(response.as_bytes()).await;
-                let _ = socket.shutdown().await;
-            });
-        }
-    });
-    port
-}
-
 /// A stand-in for the edge: checks the headers, says Ready, opens one
 /// stream with a request, reads the answer, then closes the share.
 #[allow(clippy::result_large_err)]
@@ -371,7 +337,7 @@ fn test_api() -> ApiClient {
 
 #[tokio::test]
 async fn a_share_opens_pipes_a_visitor_and_stops_when_the_edge_says() {
-    let port = hello_server().await;
+    let port = echo_head_server(Arc::default()).await;
     let seen = Arc::new(Mutex::new(Vec::new()));
     let answer = Arc::new(Mutex::new(String::new()));
     let tunnel_url = fake_edge(seen.clone(), answer.clone(), "GET /pricing HTTP/1.1").await;
@@ -400,7 +366,7 @@ async fn a_share_opens_pipes_a_visitor_and_stops_when_the_edge_says() {
         answer
             .lock()
             .unwrap()
-            .ends_with("hello GET /pricing HTTP/1.1")
+            .contains("\r\n\r\nGET /pricing HTTP/1.1\r\n")
     );
     assert!(
         matches!(&updates[0], Update::Ready { name, notice: true, expires_in: Some(7200), .. } if name == "acme")
@@ -429,7 +395,7 @@ async fn a_share_opens_pipes_a_visitor_and_stops_when_the_edge_says() {
 
 #[tokio::test]
 async fn a_live_session_names_its_endpoint_and_rewrites_the_path() {
-    let port = hello_server().await;
+    let port = echo_head_server(Arc::default()).await;
     let seen = Arc::new(Mutex::new(Vec::new()));
     let answer = Arc::new(Mutex::new(String::new()));
     let tunnel_url = fake_edge(seen.clone(), answer.clone(), "POST /stripe HTTP/1.1").await;
@@ -459,7 +425,7 @@ async fn a_live_session_names_its_endpoint_and_rewrites_the_path() {
         answer
             .lock()
             .unwrap()
-            .ends_with("hello POST /api/webhooks/stripe HTTP/1.1")
+            .contains("\r\n\r\nPOST /api/webhooks/stripe HTTP/1.1\r\n")
     );
     let seen = seen.lock().unwrap();
     assert!(seen.contains(&(HEADER_KIND.to_string(), "live".to_string())));
@@ -523,7 +489,8 @@ async fn nothing_listening_gets_the_clis_own_502() {
 
 #[tokio::test]
 async fn a_head_over_the_limit_gets_431_and_never_reaches_the_app() {
-    let port = hello_server().await;
+    let reached = Arc::new(Mutex::new(false));
+    let port = echo_head_server(reached.clone()).await;
     let rewrite = Rewrite {
         base_path: "/api".into(),
         headers: vec![("x-extra".into(), "1".into())],
@@ -561,7 +528,7 @@ async fn a_head_over_the_limit_gets_431_and_never_reaches_the_app() {
             text.ends_with("more than whk passes to the app.\n"),
             "{text}"
         );
-        assert!(!text.contains("hello"), "the app never saw it: {text}");
+        assert!(!*reached.lock().unwrap(), "the app never saw it: {text}");
     }
 }
 

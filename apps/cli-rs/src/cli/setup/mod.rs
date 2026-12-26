@@ -46,6 +46,7 @@ use sha2::{Digest, Sha256};
 
 use crate::cli::confirm;
 use crate::cli::output::bold;
+use crate::util::create_new;
 
 /// The server's name in every agent's config.
 pub const SERVER_NAME: &str = "webhooks-cc";
@@ -220,16 +221,11 @@ impl Env {
 
     /// As `getClaudeDesktopConfigPath()` in setup.ts.
     pub fn claude_desktop_config(&self) -> PathBuf {
-        let dir = match self.os {
-            Os::Mac => self
-                .home
-                .join("Library")
-                .join("Application Support")
-                .join("Claude"),
-            Os::Windows => self.appdata().join("Claude"),
-            Os::Linux => self.home.join(".config").join("Claude"),
+        let base = match self.os {
+            Os::Linux => self.home.join(".config"),
+            _ => self.config_dir(),
         };
-        dir.join("claude_desktop_config.json")
+        base.join("Claude").join("claude_desktop_config.json")
     }
 
     /// Cursor's global MCP file (setup.ts writes the project's
@@ -240,12 +236,7 @@ impl Env {
 
     /// VS Code's user profile directory.
     fn vscode_user_dir(&self) -> PathBuf {
-        let base = match self.os {
-            Os::Mac => self.home.join("Library").join("Application Support"),
-            Os::Windows => self.appdata(),
-            Os::Linux => self.xdg_config(),
-        };
-        base.join("Code").join("User")
+        self.config_dir().join("Code").join("User")
     }
 
     /// VS Code's user-level `mcp.json` (setup.ts writes the project's
@@ -1074,24 +1065,6 @@ fn mode_for(target: &Path) -> io::Result<Option<fs::Permissions>> {
     }
 }
 
-/// Creates `path`, which must not exist yet (so a file or link planted
-/// there is never written through), with `permissions` or `0600`.
-fn create_new(path: &Path, permissions: Option<&fs::Permissions>) -> io::Result<fs::File> {
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-        options.mode(permissions.map_or(0o600, |p| p.mode() & 0o7777));
-    }
-    let file = options.open(path)?;
-    // The umask may have taken bits away; the copy gets the file's own.
-    if let Some(permissions) = permissions {
-        file.set_permissions(permissions.clone())?;
-    }
-    Ok(file)
-}
-
 /// Whether this process may write `path` (false when it is read-only).
 fn writable(path: &Path) -> bool {
     #[cfg(unix)]
@@ -1426,13 +1399,6 @@ fn read_json_doc(path: &Path) -> Result<Option<JsonDoc>, Unreadable> {
         )
         .into()),
     }
-}
-
-/// The object only, for reading a file whk never writes.
-fn read_json_object(path: &Path) -> Result<Option<Map<String, Value>>, String> {
-    read_json_doc(path)
-        .map(|doc| doc.map(|d| d.root))
-        .map_err(|e| e.message)
 }
 
 // ---------------------------------------------------------------------------
@@ -1802,8 +1768,8 @@ fn command_state(tool: Tool, program: Option<&Path>, cx: &mut Cx) -> Result<Opti
         // settings file; reading it avoids `claude mcp get`, which connects.
         Tool::Claude => {
             let path = cx.env.claude_json();
-            let root = read_json_object(&path)?;
-            Ok(root.and_then(|root| root.get("mcpServers")?.get(SERVER_NAME).cloned()))
+            let doc = read_json_doc(&path).map_err(|e| e.message)?;
+            Ok(doc.and_then(|d| d.root.get("mcpServers")?.get(SERVER_NAME).cloned()))
         }
         Tool::Codex => {
             let Some(program) = program else {

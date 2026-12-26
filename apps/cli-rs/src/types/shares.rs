@@ -26,14 +26,8 @@ impl ApiTime {
 
     /// The time for a table: "2026-11-10 14:03", in the local zone.
     pub fn display(&self) -> String {
-        use chrono::{DateTime, Local, TimeZone, Utc};
-        let utc: Option<DateTime<Utc>> = match self {
-            ApiTime::Millis(ms) => Utc.timestamp_millis_opt(*ms).single(),
-            ApiTime::Text(text) => DateTime::parse_from_rfc3339(text)
-                .ok()
-                .map(|t| t.with_timezone(&Utc)),
-        };
-        match (utc, self) {
+        use chrono::Local;
+        match (self.utc(), self) {
             (Some(t), _) => t.with_timezone(&Local).format("%Y-%m-%d %H:%M").to_string(),
             (None, ApiTime::Text(text)) => text.clone(),
             (None, ApiTime::Millis(ms)) => ms.to_string(),
@@ -285,12 +279,7 @@ pub struct NamesResponse {
     pub plan: Option<String>,
     /// Each team's own count, when the API gives it (team names count
     /// against the team, not the person who kept them).
-    #[serde(
-        default,
-        alias = "teamNames",
-        alias = "teamCounts",
-        skip_serializing_if = "Vec::is_empty"
-    )]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub teams: Vec<TeamNameCount>,
 }
 

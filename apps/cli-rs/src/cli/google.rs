@@ -9,7 +9,8 @@ use anyhow::Result;
 use serde_json::{Value, json};
 
 use crate::api::ApiClient;
-use crate::cli::account::{ApprovalOptions, ask, print_json, text, when};
+use crate::cli::ApprovalArgs;
+use crate::cli::account::{ask, print_json, text, when};
 use crate::cli::output::{bold, dim, green, red, sanitize};
 use crate::error::CliError;
 
@@ -48,30 +49,23 @@ pub async fn list(client: &ApiClient, json: bool) -> Result<()> {
     Ok(())
 }
 
-fn browser_session_refusal() -> anyhow::Error {
-    CliError::Usage("a browser session does this in the dashboard; whk uses an API key".into())
-        .into()
+fn browser_session_refusal(_: &Value) {
+    crate::errln!("a browser session does this in the dashboard; whk uses an API key");
 }
 
-pub async fn connect(client: &ApiClient, opts: ApprovalOptions, json: bool) -> Result<()> {
+pub async fn connect(client: &ApiClient, opts: ApprovalArgs, json: bool) -> Result<()> {
     let answer = client.google_connect().await?;
-    ask(client, answer, opts, json, |_| {
-        crate::errln!("{}", browser_session_refusal())
-    })
-    .await
+    ask(client, answer, opts, json, browser_session_refusal).await
 }
 
 pub async fn pick(
     client: &ApiClient,
     connection_id: &str,
-    opts: ApprovalOptions,
+    opts: ApprovalArgs,
     json: bool,
 ) -> Result<()> {
     let answer = client.google_pick(connection_id).await?;
-    ask(client, answer, opts, json, |_| {
-        crate::errln!("{}", browser_session_refusal())
-    })
-    .await
+    ask(client, answer, opts, json, browser_session_refusal).await
 }
 
 pub async fn tabs(
@@ -236,7 +230,7 @@ pub async fn ai_setup(
     slug: &str,
     request_ids: &[String],
     setup: SetupAsk,
-    opts: ApprovalOptions,
+    opts: ApprovalArgs,
     json: bool,
 ) -> Result<()> {
     if request_ids.is_empty() || request_ids.len() > 5 {

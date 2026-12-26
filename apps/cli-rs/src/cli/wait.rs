@@ -25,7 +25,7 @@ use crate::api::ApiClient;
 use crate::cli::output::{dim, print_request_detail, print_request_line, too_large_note};
 use crate::error::{ApiError, CliError, classify};
 use crate::types::{CapturedRequest, SseEvent};
-use crate::util::format::parse_duration;
+use crate::util::format::{now_ms, parse_duration};
 
 /// How far back a wait looks when `--since` is not given (as the SDKs do).
 const LOOKBACK_MS: i64 = 5 * 60 * 1000;
@@ -90,43 +90,24 @@ struct Filter {
 }
 
 impl Filter {
-    fn matches(&self, request: &Value) -> bool {
-        let text = |key: &str| request.get(key).and_then(Value::as_str).unwrap_or("");
+    fn matches(&self, request: &CapturedRequest) -> bool {
         if let Some(method) = &self.method
-            && !text("method").eq_ignore_ascii_case(method)
+            && !request.method.eq_ignore_ascii_case(method)
         {
             return false;
         }
-        if let Some(kind) = self.kind {
-            let is_email = match request.get("kind").and_then(Value::as_str) {
-                Some(kind) => kind == "email",
-                None => {
-                    text("method").eq_ignore_ascii_case("EMAIL") && !text("path").starts_with('/')
-                }
-            };
-            if is_email != (kind == Kind::Email) {
-                return false;
-            }
+        if let Some(kind) = self.kind
+            && request.is_email() != (kind == Kind::Email)
+        {
+            return false;
         }
         if let Some(path) = &self.path
-            && !text("path").to_lowercase().contains(&path.to_lowercase())
+            && !request.path.to_lowercase().contains(&path.to_lowercase())
         {
             return false;
         }
         true
     }
-}
-
-fn request_id(request: &Value) -> Option<String> {
-    request
-        .get("id")
-        .or_else(|| request.get("_id"))
-        .and_then(Value::as_str)
-        .map(String::from)
-}
-
-fn now_ms() -> i64 {
-    chrono::Utc::now().timestamp_millis()
 }
 
 /// The server's clock when the command started: the endpoint is read once
@@ -267,12 +248,8 @@ pub async fn run(client: &ApiClient, options: WaitOptions, json: bool) -> Result
         };
         match event {
             Some(SseEvent::Request(req)) => {
-                let value = req.json();
-                let Some(id) = request_id(&value) else {
-                    continue;
-                };
-                if seen.insert(id.clone()) && filter.matches(&value) {
-                    matched.push((id, value));
+                if seen.insert(req.id.clone()) && filter.matches(&req) {
+                    matched.push((req.id.clone(), req.json()));
                     if matched.len() >= count {
                         break Ok(());
                     }
@@ -316,9 +293,7 @@ pub async fn run(client: &ApiClient, options: WaitOptions, json: bool) -> Result
         }
     };
     drop(rx);
-    if !stream.is_finished() {
-        stream.abort();
-    }
+    stream.abort();
     outcome?;
 
     // Each match in full: the stream leaves out the parsed email, the
@@ -445,8 +420,13 @@ mod tests {
 
     #[test]
     fn filters_match_method_kind_and_path() {
-        let post = json!({"id":"1","method":"POST","path":"/stripe/events","receivedAt":1});
-        let email = json!({"id":"2","method":"EMAIL","path":"orders@mailhooks.cc","kind":"email","receivedAt":2});
+        let request = |value| serde_json::from_value::<CapturedRequest>(value).unwrap();
+        let post = request(
+            json!({"id":"1","endpointId":"ep","method":"POST","path":"/stripe/events","receivedAt":1}),
+        );
+        let email = request(
+            json!({"id":"2","endpointId":"ep","method":"EMAIL","path":"orders@mailhooks.cc","kind":"email","receivedAt":2}),
+        );
         let any = Filter {
             method: None,
             kind: None,
@@ -482,7 +462,9 @@ mod tests {
         assert!(stripe.matches(&post) && !stripe.matches(&email));
 
         // An older answer without `kind` is read the way the server reads it.
-        let legacy = json!({"id":"3","method":"EMAIL","path":"a@mailhooks.cc"});
+        let legacy = request(
+            json!({"id":"3","endpointId":"ep","method":"EMAIL","path":"a@mailhooks.cc","receivedAt":3}),
+        );
         assert!(emails.matches(&legacy));
     }
 }

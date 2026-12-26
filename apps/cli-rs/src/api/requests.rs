@@ -1,4 +1,4 @@
-use crate::util::url::encode;
+use crate::util::url::{encode, query_suffix};
 use anyhow::{Context, Result};
 use reqwest::header::HeaderMap;
 use serde_json::Value;
@@ -176,11 +176,7 @@ impl ApiClient {
         if let Some(k) = kind {
             params.push(format!("kind={k}"));
         }
-        let qs = if params.is_empty() {
-            String::new()
-        } else {
-            format!("?{}", params.join("&"))
-        };
+        let qs = query_suffix(&params);
         let resp = self
             .get(&format!("/api/endpoints/{}/requests{qs}", encode(slug)))
             .await?;
@@ -189,7 +185,6 @@ impl ApiClient {
         let list = resp.parse::<Vec<CapturedRequest>>("request list")?;
         Ok(Fetched {
             value: RequestList {
-                count: None,
                 requests: list.value,
             },
             raw: serde_json::json!({ "requests": list.raw, "count": null }),
@@ -210,11 +205,7 @@ impl ApiClient {
         if let Some(c) = cursor {
             params.push(format!("cursor={}", encode(c)));
         }
-        let qs = if params.is_empty() {
-            String::new()
-        } else {
-            format!("?{}", params.join("&"))
-        };
+        let qs = query_suffix(&params);
         let resp = self
             .get(&format!(
                 "/api/endpoints/{}/requests/paginated{qs}",
@@ -535,6 +526,7 @@ mod page_tests {
 #[cfg(test)]
 mod search_tests {
     use super::*;
+    use crate::test_support::{client, serve};
     use axum::extract::{RawQuery, State};
     use axum::http::{HeaderMap as Headers, HeaderValue, StatusCode};
     use axum::response::IntoResponse;
@@ -581,12 +573,8 @@ mod search_tests {
             .route("/api/search/requests", axum::routing::get(answer))
             .route("/api/search/requests/count", axum::routing::get(answer))
             .with_state(script);
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
-        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let client =
-            ApiClient::with_credentials(Some(&base), Some(&base), Some("whcc_test".into()), None)
-                .unwrap();
+        let base = serve(app).await;
+        let client = client(&base);
         (client, asked)
     }
 
@@ -922,6 +910,7 @@ mod search_tests {
 #[cfg(test)]
 mod deadline_tests {
     use super::*;
+    use crate::test_support::client;
 
     #[test]
     fn a_page_gets_what_is_left_of_the_deadline_and_a_little() {
@@ -944,9 +933,7 @@ mod deadline_tests {
                 held.push(socket);
             }
         });
-        let client =
-            ApiClient::with_credentials(Some(&base), Some(&base), Some("whcc_test".into()), None)
-                .unwrap();
+        let client = client(&base);
         let started = Instant::now();
         let error = client
             .search_requests_page(

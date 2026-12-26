@@ -17,25 +17,7 @@ pub async fn send_to_endpoint(
 ) -> Result<()> {
     let header_map = parse_headers(&headers)?;
 
-    // If data starts with @, read from file
-    let body = match data {
-        Some(d) if d.starts_with('@') => {
-            let path = &d[1..];
-            let file = std::fs::File::open(path)
-                .map_err(|e| CliError::Usage(format!("failed to read {path}: {e}")))?;
-            let mut limited = file.take(10 * 1024 * 1024 + 1);
-            let mut contents = String::new();
-            limited
-                .read_to_string(&mut contents)
-                .map_err(|e| CliError::Usage(format!("failed to read {path}: {e}")))?;
-            if contents.len() > 10 * 1024 * 1024 {
-                return Err(CliError::Usage("file too large (max 10MB)".into()).into());
-            }
-            Some(contents)
-        }
-        Some(d) => Some(d.to_string()),
-        None => None,
-    };
+    let body = read_body(data)?;
 
     let req = SendWebhookRequest {
         method: method.to_uppercase(),
@@ -90,24 +72,7 @@ pub async fn send_to_url(
         .map_err(|_| CliError::Usage(format!("--method {method:?} is not an HTTP method")))?;
     let header_map = parse_headers(&headers)?;
 
-    let body = match data {
-        Some(d) if d.starts_with('@') => {
-            let path = &d[1..];
-            let file = std::fs::File::open(path)
-                .map_err(|e| CliError::Usage(format!("failed to read {path}: {e}")))?;
-            let mut limited = file.take(10 * 1024 * 1024 + 1);
-            let mut contents = String::new();
-            limited
-                .read_to_string(&mut contents)
-                .map_err(|e| CliError::Usage(format!("failed to read {path}: {e}")))?;
-            if contents.len() > 10 * 1024 * 1024 {
-                return Err(CliError::Usage("file too large (max 10MB)".into()).into());
-            }
-            Some(contents)
-        }
-        Some(d) => Some(d.to_string()),
-        None => None,
-    };
+    let body = read_body(data)?;
 
     let resp = client
         .send_to(url, verb, &header_map, body.as_deref())
@@ -134,7 +99,24 @@ pub async fn send_to_url(
     Ok(())
 }
 
-fn parse_headers(headers: &[String]) -> Result<HashMap<String, String>> {
+/// The body `--data` names: `@<file>` is read from the file.
+fn read_body(data: Option<&str>) -> Result<Option<String>> {
+    let Some(path) = data.and_then(|d| d.strip_prefix('@')) else {
+        return Ok(data.map(String::from));
+    };
+    let unreadable = |e| CliError::Usage(format!("failed to read {path}: {e}"));
+    let file = std::fs::File::open(path).map_err(unreadable)?;
+    let mut contents = String::new();
+    file.take(10 * 1024 * 1024 + 1)
+        .read_to_string(&mut contents)
+        .map_err(unreadable)?;
+    if contents.len() > 10 * 1024 * 1024 {
+        return Err(CliError::Usage("file too large (max 10MB)".into()).into());
+    }
+    Ok(Some(contents))
+}
+
+pub(crate) fn parse_headers(headers: &[String]) -> Result<HashMap<String, String>> {
     let mut map = HashMap::new();
     for h in headers {
         let (k, v) = h
@@ -244,6 +226,7 @@ async fn explain_template(
 #[cfg(test)]
 mod test_email_tests {
     use super::*;
+    use crate::test_support::{client, serve};
     use serde_json::json;
 
     #[test]
@@ -269,12 +252,8 @@ mod test_email_tests {
                 },
             ),
         );
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
-        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let client =
-            ApiClient::with_credentials(Some(&base), Some(&base), Some("whcc_test".into()), None)
-                .unwrap();
+        let base = serve(app).await;
+        let client = client(&base);
         send_test_email(&client, "acme", Some("t1"), None, true)
             .await
             .unwrap();

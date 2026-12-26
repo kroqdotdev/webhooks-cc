@@ -1,6 +1,5 @@
 //! `liveResponse` on a request, in short: what the sender got while
-//! `whk tunnel --live` relayed it. The same lines for `whk requests get` and
-//! the TUI's overview; the whole record is in `--json`.
+//! `whk tunnel --live` relayed it. The whole record is in `--json`.
 
 use crate::cli::output::sanitize_line;
 use crate::types::LiveResponse;

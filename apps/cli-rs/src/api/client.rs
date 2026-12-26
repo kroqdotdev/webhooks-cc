@@ -18,6 +18,14 @@ pub struct ApiResponse {
 }
 
 impl ApiResponse {
+    /// The JSON as the server sent it, `null` for an empty body (204).
+    pub fn json(&self) -> Result<Value> {
+        if self.body.trim().is_empty() {
+            return Ok(Value::Null);
+        }
+        Ok(serde_json::from_str(&self.body)?)
+    }
+
     /// The body as `T`, keeping the server's JSON beside it so `--json`
     /// prints exactly what the API answered, fields this build does not know
     /// included.
@@ -104,14 +112,9 @@ impl ApiClient {
     /// client's own request timeout.
     pub async fn get_within(&self, path: &str, timeout: Option<Duration>) -> Result<ApiResponse> {
         let timeout = timeout.map(|t| t.min(super::REQUEST_TIMEOUT));
-        let mut resp = self
-            .send_once_with(&Method::GET, path, &None, false, &HeaderMap::new(), timeout)
+        let resp = self
+            .send_refreshing(&Method::GET, path, &None, &HeaderMap::new(), timeout)
             .await?;
-        if resp.status() == StatusCode::UNAUTHORIZED && self.can_refresh() {
-            resp = self
-                .send_once_with(&Method::GET, path, &None, true, &HeaderMap::new(), timeout)
-                .await?;
-        }
         read_response(resp).await
     }
 
@@ -120,31 +123,15 @@ impl ApiClient {
     /// take `timeout` rather than the client's own request timeout, since a
     /// large file on a slow link takes longer than an answer.
     pub async fn get_file(&self, path: &str, timeout: Duration) -> Result<RawResponse> {
-        let none = HeaderMap::new();
-        let mut resp = self
-            .send_once_with(&Method::GET, path, &None, false, &none, Some(timeout))
+        let resp = self
+            .send_refreshing(&Method::GET, path, &None, &HeaderMap::new(), Some(timeout))
             .await?;
-        if resp.status() == StatusCode::UNAUTHORIZED && self.can_refresh() {
-            resp = self
-                .send_once_with(&Method::GET, path, &None, true, &none, Some(timeout))
-                .await?;
-        }
         let status = resp.status();
         let headers = resp.headers().clone();
         if status.is_client_error() || status.is_server_error() {
             let retry_after = retry_after(&headers);
             let body = resp.text().await.unwrap_or_default();
-            let mut error = api_error(status, &body, retry_after);
-            // These routes answer a code and a sentence (`not_kept` and why);
-            // the sentence says more.
-            if let Some(message) = serde_json::from_str::<Value>(&body)
-                .ok()
-                .and_then(|v| v.get("message")?.as_str().map(str::to_string))
-                .filter(|m| !m.trim().is_empty())
-            {
-                error.message = message;
-            }
-            return Err(error.into());
+            return Err(api_error(status, &body, retry_after).into());
         }
         let body = resp
             .bytes()
@@ -174,15 +161,9 @@ impl ApiClient {
         timeout: Duration,
     ) -> Result<ApiResponse> {
         let body = Some(serde_json::to_vec(body).context("failed to encode request body")?);
-        let none = HeaderMap::new();
-        let mut resp = self
-            .send_once_with(&Method::POST, path, &body, false, &none, Some(timeout))
+        let resp = self
+            .send_refreshing(&Method::POST, path, &body, &HeaderMap::new(), Some(timeout))
             .await?;
-        if resp.status() == StatusCode::UNAUTHORIZED && self.can_refresh() {
-            resp = self
-                .send_once_with(&Method::POST, path, &body, true, &none, Some(timeout))
-                .await?;
-        }
         read_response(resp).await
     }
 
@@ -242,13 +223,10 @@ impl ApiClient {
         read_response(resp).await
     }
 
-    /// Sends a request. With an agent connection, a 401 (the cached token
-    /// was revoked or ran out) is retried once with a newly exchanged token.
     async fn send(&self, method: Method, path: &str, body: Option<Vec<u8>>) -> Result<ApiResponse> {
-        let mut resp = self.send_once(&method, path, &body, false).await?;
-        if resp.status() == StatusCode::UNAUTHORIZED && self.can_refresh() {
-            resp = self.send_once(&method, path, &body, true).await?;
-        }
+        let resp = self
+            .send_refreshing(&method, path, &body, &HeaderMap::new(), None)
+            .await?;
         read_response(resp).await
     }
 
@@ -263,14 +241,9 @@ impl ApiClient {
         body: Option<Vec<u8>>,
         extra_headers: &HeaderMap,
     ) -> Result<RawResponse> {
-        let mut resp = self
-            .send_once_with(&method, path, &body, false, extra_headers, None)
+        let resp = self
+            .send_refreshing(&method, path, &body, extra_headers, None)
             .await?;
-        if resp.status() == StatusCode::UNAUTHORIZED && self.can_refresh() {
-            resp = self
-                .send_once_with(&method, path, &body, true, extra_headers, None)
-                .await?;
-        }
         let status = resp.status();
         let headers = resp.headers().clone();
         let body = resp
@@ -285,18 +258,27 @@ impl ApiClient {
         })
     }
 
-    async fn send_once(
+    /// Sends a request. With an agent connection, a 401 (the cached token
+    /// was revoked or ran out) is retried once with a newly exchanged token.
+    async fn send_refreshing(
         &self,
         method: &Method,
         path: &str,
         body: &Option<Vec<u8>>,
-        refresh: bool,
+        extra: &HeaderMap,
+        timeout: Option<Duration>,
     ) -> Result<Response> {
-        self.send_once_with(method, path, body, refresh, &HeaderMap::new(), None)
+        let resp = self
+            .send_once(method, path, body, false, extra, timeout)
+            .await?;
+        if resp.status() != StatusCode::UNAUTHORIZED || !self.can_refresh() {
+            return Ok(resp);
+        }
+        self.send_once(method, path, body, true, extra, timeout)
             .await
     }
 
-    async fn send_once_with(
+    async fn send_once(
         &self,
         method: &Method,
         path: &str,
@@ -361,12 +343,7 @@ pub(crate) fn checked_path(path: &str) -> Result<()> {
 async fn read_response(resp: Response) -> Result<ApiResponse> {
     let status = resp.status();
     let retry_after = retry_after(resp.headers());
-    let server_time_ms = resp
-        .headers()
-        .get(reqwest::header::DATE)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| chrono::DateTime::parse_from_rfc2822(v).ok())
-        .map(|t| t.timestamp() * 1000);
+    let server_time_ms = super::stream::server_time_ms(resp.headers());
     let headers = resp.headers().clone();
     let body = resp.text().await.context("failed to read response body")?;
 

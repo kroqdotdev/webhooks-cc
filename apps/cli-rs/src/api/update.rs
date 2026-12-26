@@ -47,11 +47,8 @@ impl Release {
     }
 }
 
-/// Check GitHub for a newer release. Returns None if already on latest or dev build.
+/// Check GitHub for a newer release. Returns None if already on latest.
 pub async fn check(current_version: &str) -> Result<Option<Release>> {
-    if current_version == "dev" {
-        return Ok(None);
-    }
     let release = latest(current_version).await?;
     let current = semver::Version::parse(current_version.trim_start_matches('v')).ok();
     match (release.semver(), current) {
@@ -229,10 +226,8 @@ pub async fn apply(release: &Release) -> Result<()> {
     let expected_hash = checksum_for(&checksums_text, &release.archive_name)
         .context("checksum not found for archive")?;
 
-    // Download archive with streaming + size limit
     let resp = client.get(archive_url).send().await?;
 
-    // Check Content-Length before downloading
     if let Some(content_length) = resp.content_length()
         && content_length > MAX_BINARY_SIZE
     {
@@ -249,7 +244,6 @@ pub async fn apply(release: &Release) -> Result<()> {
         }
     }
 
-    // Verify checksum
     let mut hasher = Sha256::new();
     hasher.update(&archive_bytes);
     let actual_hash = hex::encode(hasher.finalize());
@@ -258,7 +252,6 @@ pub async fn apply(release: &Release) -> Result<()> {
         anyhow::bail!("checksum mismatch:\n  expected: {expected_hash}\n  actual:   {actual_hash}");
     }
 
-    // Extract binary
     let binary_bytes = extract_binary(&archive_bytes, &release.archive_name)?;
 
     // Replace current binary (current_exe was resolved via check_install_writability above)
@@ -501,7 +494,6 @@ fn extract_from_tar_gz(data: &[u8]) -> Result<Vec<u8>> {
     for entry in archive.entries()? {
         let mut entry = entry?;
 
-        // Only extract regular files
         if entry.header().entry_type() != tar::EntryType::Regular {
             continue;
         }

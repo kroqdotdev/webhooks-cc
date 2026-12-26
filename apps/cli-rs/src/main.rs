@@ -1,3 +1,6 @@
+// A closed stdout must not panic: print with `outln!` and its kin.
+#![warn(clippy::print_stdout)]
+
 use std::io::Write;
 use std::process::ExitCode;
 
@@ -13,29 +16,8 @@ use whk::cli::{
 };
 use whk::error::{classify, error_json};
 
-/// A closed pipe (`whk usage | head`) ends whk quietly with status 0: the
-/// reader has what it wanted. Rust ignores SIGPIPE, so writing to the closed
-/// pipe fails instead, and `println!` panics on that; every other panic is
-/// reported as usual.
-fn exit_quietly_on_a_closed_pipe() {
-    let report = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |info| {
-        let payload = info.payload();
-        let message = payload
-            .downcast_ref::<String>()
-            .map(String::as_str)
-            .or_else(|| payload.downcast_ref::<&str>().copied())
-            .unwrap_or("");
-        if whk::error::is_broken_pipe_panic(message) {
-            std::process::exit(0);
-        }
-        report(info);
-    }));
-}
-
 #[tokio::main]
 async fn main() -> ExitCode {
-    exit_quietly_on_a_closed_pipe();
     // Post-quantum TLS for every connection (whk::tls).
     whk::tls::install_provider();
     let args = match Cli::try_parse() {
@@ -67,8 +49,8 @@ async fn main() -> ExitCode {
 
     match result {
         Ok(()) => ExitCode::SUCCESS,
-        // A write to a pipe whose reader has gone, through `write!` rather
-        // than `println!`: the same quiet exit.
+        // A write to a pipe whose reader has gone (`whk listen | head`) ends
+        // whk quietly with status 0: the reader has what it wanted.
         // Only when stdout itself is the closed pipe: a broken stderr must not
         // turn a failure into a success.
         Err(error) if whk::error::is_broken_pipe(&error) && whk::error::stdout_closed() => {
@@ -110,7 +92,6 @@ fn argument_error(error: clap::Error) -> ExitCode {
     if informational || !json {
         error.exit();
     }
-    // clap's first line says what was wrong ("error: unexpected argument ...").
     // What clap says before its usage line, on one line.
     let text = error.to_string();
     let message = text
@@ -164,10 +145,6 @@ async fn run(args: Cli) -> Result<()> {
     }
 
     let mut client = ApiClient::new(args.api_url.as_deref(), args.webhook_url.as_deref())?;
-    // A command printed for a later run (a search's continue command) names
-    // the server this run used, default included: the later run may have
-    // other flags or another WHK_API_URL.
-    let api_url_flag = Some(client.base_url().to_string());
 
     match args.command {
         None | Some(Command::Setup { .. }) => unreachable!("handled above"),
@@ -426,62 +403,26 @@ async fn run(args: Cli) -> Result<()> {
                 cli::requests::get(&client, &id, args.json).await?;
             }
             RequestsAction::Search {
-                slug,
-                method,
-                kind,
-                q,
-                from,
-                to,
+                filters,
                 limit,
                 offset,
                 order,
                 cursor,
             } => {
-                let filters = whk::api::requests::SearchFilters {
-                    slug: slug.as_deref(),
-                    method: method.as_deref(),
-                    kind: kind.as_deref(),
-                    query: q.as_deref(),
-                    from: from.as_deref(),
-                    to: to.as_deref(),
-                };
                 cli::requests::search(
                     &client,
-                    &filters,
+                    &filters.filters(),
                     limit,
                     offset,
                     &order,
                     cursor.as_deref(),
-                    api_url_flag.as_deref(),
                     args.json,
                 )
                 .await?;
             }
-            RequestsAction::Count {
-                slug,
-                method,
-                kind,
-                q,
-                from,
-                to,
-                cursor,
-            } => {
-                let filters = whk::api::requests::SearchFilters {
-                    slug: slug.as_deref(),
-                    method: method.as_deref(),
-                    kind: kind.as_deref(),
-                    query: q.as_deref(),
-                    from: from.as_deref(),
-                    to: to.as_deref(),
-                };
-                cli::requests::count(
-                    &client,
-                    &filters,
-                    cursor.as_deref(),
-                    api_url_flag.as_deref(),
-                    args.json,
-                )
-                .await?;
+            RequestsAction::Count { filters, cursor } => {
+                cli::requests::count(&client, &filters.filters(), cursor.as_deref(), args.json)
+                    .await?;
             }
             RequestsAction::Clear {
                 slug,
@@ -497,16 +438,8 @@ async fn run(args: Cli) -> Result<()> {
                 since,
                 output,
             } => {
-                cli::requests::export(
-                    &client,
-                    &slug,
-                    &format,
-                    limit,
-                    since,
-                    output.as_deref(),
-                    args.json,
-                )
-                .await?;
+                cli::requests::export(&client, &slug, &format, limit, since, output.as_deref())
+                    .await?;
             }
             RequestsAction::Download {
                 id,
@@ -599,7 +532,7 @@ async fn run(args: Cli) -> Result<()> {
                         &client,
                         target.team.as_deref(),
                         amount.as_deref(),
-                        target.approval.into(),
+                        target.approval,
                         args.json,
                     )
                     .await?;
@@ -642,7 +575,7 @@ async fn run(args: Cli) -> Result<()> {
                 &client,
                 target.team.as_deref(),
                 change,
-                target.approval.into(),
+                target.approval,
                 args.json,
             )
             .await?
@@ -653,20 +586,8 @@ async fn run(args: Cli) -> Result<()> {
             KeysAction::Create {
                 name,
                 expires_in_days,
-                remote,
-                no_browser,
-                no_wait,
-                timeout,
-            } => {
-                let opts = cli::keys::CreateOptions {
-                    expires_in_days,
-                    remote,
-                    no_browser,
-                    no_wait,
-                    timeout,
-                };
-                cli::keys::create(&client, &name, opts, args.json).await?
-            }
+                approval,
+            } => cli::keys::create(&client, &name, expires_in_days, approval, args.json).await?,
             KeysAction::Revoke { id, yes } => {
                 cli::keys::revoke(&client, &id, yes, args.json).await?
             }
@@ -677,7 +598,7 @@ async fn run(args: Cli) -> Result<()> {
                 name,
                 clear: _,
                 approval,
-            } => cli::account::rename(&client, name.as_deref(), approval.into(), args.json).await?,
+            } => cli::account::rename(&client, name.as_deref(), approval, args.json).await?,
         },
 
         Some(Command::Agents { action }) => match action {
@@ -702,7 +623,7 @@ async fn run(args: Cli) -> Result<()> {
                     &request,
                     days,
                     show_signatures,
-                    approval.into(),
+                    approval,
                     args.json,
                 )
                 .await?
@@ -739,26 +660,20 @@ async fn run(args: Cli) -> Result<()> {
                 .await?
             }
             DomainsAction::Remove { id, team, approval } => {
-                cli::account::domains_remove(
-                    &client,
-                    &id,
-                    team.as_deref(),
-                    approval.into(),
-                    args.json,
-                )
-                .await?
+                cli::account::domains_remove(&client, &id, team.as_deref(), approval, args.json)
+                    .await?
             }
         },
 
         Some(Command::Google { action }) => match action {
             GoogleAction::List => cli::google::list(&client, args.json).await?,
             GoogleAction::Connect { approval } => {
-                cli::google::connect(&client, approval.into(), args.json).await?
+                cli::google::connect(&client, approval, args.json).await?
             }
             GoogleAction::Pick {
                 connection,
                 approval,
-            } => cli::google::pick(&client, &connection, approval.into(), args.json).await?,
+            } => cli::google::pick(&client, &connection, approval, args.json).await?,
             GoogleAction::Tabs {
                 connection,
                 spreadsheet,
@@ -800,8 +715,7 @@ async fn run(args: Cli) -> Result<()> {
                     layout,
                     repair,
                 };
-                cli::google::ai_setup(&client, &slug, &requests, setup, approval.into(), args.json)
-                    .await?
+                cli::google::ai_setup(&client, &slug, &requests, setup, approval, args.json).await?
             }
         },
 
@@ -824,7 +738,7 @@ async fn run(args: Cli) -> Result<()> {
                 team,
                 email,
                 approval,
-            } => cli::teams::invite(&client, &team, &email, approval.into(), args.json).await?,
+            } => cli::teams::invite(&client, &team, &email, approval, args.json).await?,
             TeamsAction::Invites => cli::teams::invites(&client, args.json).await?,
             TeamsAction::Accept { invite_id } => {
                 cli::teams::accept(&client, &invite_id, args.json).await?
@@ -837,7 +751,7 @@ async fn run(args: Cli) -> Result<()> {
                 cli::teams::rename(&client, &team, &name, args.json).await?
             }
             TeamsAction::Delete { team, approval } => {
-                cli::teams::delete(&client, &team, approval.into(), args.json).await?
+                cli::teams::delete(&client, &team, approval, args.json).await?
             }
             TeamsAction::Remove { team, member, yes } => {
                 cli::teams::remove(&client, &team, &member, yes, args.json).await?
@@ -1102,7 +1016,6 @@ async fn run(args: Cli) -> Result<()> {
             // is an error to exit quietly on, not a panic inside clap_complete.
             let mut script = Vec::new();
             clap_complete::generate(shell, &mut Cli::command(), "whk", &mut script);
-            use std::io::Write;
             let mut stdout = std::io::stdout().lock();
             stdout.write_all(&script)?;
             stdout.flush()?;

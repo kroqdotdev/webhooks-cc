@@ -13,50 +13,52 @@
 use base64::Engine;
 use std::collections::HashMap;
 
-/// A client for the server named by WHK_API_URL. Without it the tests skip
-/// (no token): they create, use and delete endpoints, so they never run
-/// against production by default with whatever `whk` session is saved.
-fn make_client() -> whk::api::ApiClient {
-    let explicit = std::env::var("WHK_API_URL")
+/// A client for the server named by WHK_API_URL, or None to skip the test:
+/// these tests create, use and delete endpoints, so they never run against
+/// production by default with whatever `whk` session is saved.
+fn make_client() -> Option<whk::api::ApiClient> {
+    let base = std::env::var("WHK_API_URL")
         .ok()
         .filter(|url| !url.is_empty());
-    let base = explicit
-        .clone()
-        .unwrap_or_else(|| "http://localhost:3000".into());
-    let webhook =
-        std::env::var("WHK_WEBHOOK_URL").unwrap_or_else(|_| "http://localhost:3001".into());
     // Only a `whk auth login` session runs these tests: an agent connection
     // another tool saved in the shared credential file must not.
-    let token = explicit.and_then(|_| {
-        whk::auth::load_token()
-            .ok()
-            .flatten()
-            .map(|t| t.access_token)
-    });
-    whk::api::ApiClient::with_credentials(Some(&base), Some(&webhook), token, None)
-        .expect("failed to create API client")
+    let token = whk::auth::load_token().ok().flatten();
+    let (Some(base), Some(token)) = (base, token) else {
+        eprintln!("SKIPPING: no WHK_API_URL, or no login saved");
+        return None;
+    };
+    let webhook =
+        std::env::var("WHK_WEBHOOK_URL").unwrap_or_else(|_| "http://localhost:3001".into());
+    Some(
+        whk::api::ApiClient::with_credentials(
+            Some(&base),
+            Some(&webhook),
+            Some(token.access_token),
+            None,
+        )
+        .expect("failed to create API client"),
+    )
 }
 
-// ─── Auth ───────────────────────────────────────────────────────────────
+async fn create_endpoint(client: &whk::api::ApiClient, name: &str) -> whk::types::Endpoint {
+    let req = whk::types::CreateEndpointRequest {
+        name: Some(name.into()),
+        is_ephemeral: Some(true),
+        expires_at: None,
+        mock_response: None,
+    };
+    let created = client.create_endpoint(&req).await.expect("create failed");
+    created.value
+}
 
 // ─── Endpoint CRUD ──────────────────────────────────────────────────────
 
 #[tokio::test]
 async fn test_endpoint_create_list_get_delete() {
-    let client = make_client();
-    if client.require_auth().is_err() {
-        eprintln!("SKIPPING: no auth");
-        return;
-    }
+    let Some(client) = make_client() else { return };
 
     // Create
-    let req = whk::types::CreateEndpointRequest {
-        name: Some("integration-test".into()),
-        is_ephemeral: Some(true),
-        expires_at: None,
-        mock_response: None,
-    };
-    let ep = client.create_endpoint(&req).await.expect("create failed");
+    let ep = create_endpoint(&client, "integration-test").await;
     assert!(!ep.slug.is_empty());
     assert_eq!(ep.name.as_deref(), Some("integration-test"));
 
@@ -82,20 +84,10 @@ async fn test_endpoint_create_list_get_delete() {
 
 #[tokio::test]
 async fn test_endpoint_update_mock_response() {
-    let client = make_client();
-    if client.require_auth().is_err() {
-        eprintln!("SKIPPING: no auth");
-        return;
-    }
+    let Some(client) = make_client() else { return };
 
     // Create
-    let req = whk::types::CreateEndpointRequest {
-        name: Some("mock-test".into()),
-        is_ephemeral: Some(true),
-        expires_at: None,
-        mock_response: None,
-    };
-    let ep = client.create_endpoint(&req).await.expect("create failed");
+    let ep = create_endpoint(&client, "mock-test").await;
 
     // Update with mock
     let update = whk::types::UpdateEndpointRequest {
@@ -126,20 +118,10 @@ async fn test_endpoint_update_mock_response() {
 
 #[tokio::test]
 async fn test_send_webhook_and_list_requests() {
-    let client = make_client();
-    if client.require_auth().is_err() {
-        eprintln!("SKIPPING: no auth");
-        return;
-    }
+    let Some(client) = make_client() else { return };
 
     // Create endpoint
-    let req = whk::types::CreateEndpointRequest {
-        name: Some("send-test".into()),
-        is_ephemeral: Some(true),
-        expires_at: None,
-        mock_response: None,
-    };
-    let ep = client.create_endpoint(&req).await.expect("create failed");
+    let ep = create_endpoint(&client, "send-test").await;
 
     // Send a webhook
     let send_req = whk::types::SendWebhookRequest {
@@ -191,11 +173,7 @@ async fn test_send_webhook_and_list_requests() {
 
 #[tokio::test]
 async fn test_mock_response_works() {
-    let client = make_client();
-    if client.require_auth().is_err() {
-        eprintln!("SKIPPING: no auth");
-        return;
-    }
+    let Some(client) = make_client() else { return };
 
     let req = whk::types::CreateEndpointRequest {
         name: Some("mock-resp-test".into()),
@@ -229,11 +207,7 @@ async fn test_mock_response_works() {
 
 #[tokio::test]
 async fn test_usage() {
-    let client = make_client();
-    if client.require_auth().is_err() {
-        eprintln!("SKIPPING: no auth");
-        return;
-    }
+    let Some(client) = make_client() else { return };
 
     let usage = client.get_usage().await.expect("usage failed");
     assert!(usage.limit > 0);
@@ -244,19 +218,9 @@ async fn test_usage() {
 
 #[tokio::test]
 async fn test_endpoint_favorite_roundtrip() {
-    let client = make_client();
-    if client.require_auth().is_err() {
-        eprintln!("SKIPPING: no auth");
-        return;
-    }
+    let Some(client) = make_client() else { return };
 
-    let req = whk::types::CreateEndpointRequest {
-        name: Some("integration-favorite".into()),
-        is_ephemeral: Some(true),
-        expires_at: None,
-        mock_response: None,
-    };
-    let ep = client.create_endpoint(&req).await.expect("create failed");
+    let ep = create_endpoint(&client, "integration-favorite").await;
     let got = client.get_endpoint(&ep.slug).await.expect("get failed");
     assert_eq!(got.favorite, Some(false));
 
@@ -299,11 +263,7 @@ async fn test_endpoint_favorite_roundtrip() {
 
 #[tokio::test]
 async fn test_delete_nonexistent_endpoint() {
-    let client = make_client();
-    if client.require_auth().is_err() {
-        eprintln!("SKIPPING: no auth");
-        return;
-    }
+    let Some(client) = make_client() else { return };
 
     let result = client.delete_endpoint("nonexistent-slug-zzz999").await;
     assert!(result.is_err());
@@ -313,20 +273,10 @@ async fn test_delete_nonexistent_endpoint() {
 
 #[tokio::test]
 async fn test_clear_requests() {
-    let client = make_client();
-    if client.require_auth().is_err() {
-        eprintln!("SKIPPING: no auth");
-        return;
-    }
+    let Some(client) = make_client() else { return };
 
     // Create endpoint and send a webhook
-    let req = whk::types::CreateEndpointRequest {
-        name: Some("clear-test".into()),
-        is_ephemeral: Some(true),
-        expires_at: None,
-        mock_response: None,
-    };
-    let ep = client.create_endpoint(&req).await.expect("create failed");
+    let ep = create_endpoint(&client, "clear-test").await;
 
     let send_req = whk::types::SendWebhookRequest {
         method: "POST".into(),
