@@ -1,16 +1,18 @@
 import type { WebhooksCC } from "./client";
-import { diffRequests, type DiffResult } from "./diff";
+import { diffRequests, isPlainObject, type DiffResult } from "./diff";
 import {
   afterHeldFailure,
   byReceived,
   failedCheckNote,
   holding,
   restBeforeNext,
+  sleep,
   waitTimeoutMessage,
   whyChecksFail,
   type Hold,
 } from "./client";
 import { TimeoutError, type RateLimitError } from "./errors";
+import { parseJsonBody } from "./helpers";
 import type { SandboxClient } from "./sandbox";
 import type {
   CreateEndpointOptions,
@@ -67,10 +69,6 @@ export interface CaptureDuringOptions extends WithEndpointOptions {
   match?: (request: Request) => boolean;
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
-
 function mergeExpectedJson(actual: unknown, expected: unknown): unknown {
   if (Array.isArray(expected)) {
     if (!Array.isArray(actual)) {
@@ -90,18 +88,6 @@ function mergeExpectedJson(actual: unknown, expected: unknown): unknown {
   return expected;
 }
 
-function parseRequestJsonBody(body: string | undefined): unknown {
-  if (!body) {
-    return undefined;
-  }
-
-  try {
-    return JSON.parse(body);
-  } catch {
-    return undefined;
-  }
-}
-
 function formatAssertionError(diff: DiffResult): string {
   return `Request assertion failed:\n${JSON.stringify(diff.differences, null, 2)}`;
 }
@@ -115,10 +101,6 @@ async function cleanupEndpoint(client: TestingClient, slug: string): Promise<voi
       throw error;
     }
   }
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 /**
@@ -395,7 +377,7 @@ export function assertRequest(
   if (expected.body !== undefined) {
     comparable.body = expected.body;
   } else if (expected.bodyJson !== undefined) {
-    const actualJson = parseRequestJsonBody(request.body);
+    const actualJson = parseJsonBody(request);
     comparable.body = JSON.stringify(mergeExpectedJson(actualJson, expected.bodyJson));
   }
 

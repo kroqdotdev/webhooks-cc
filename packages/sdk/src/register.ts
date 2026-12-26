@@ -9,13 +9,7 @@
  * `WebhooksCC.connect()` or `WebhooksCC.agent.*` instead.
  */
 
-const DEFAULT_BASE_URL = "https://webhooks.cc";
-
-function stripTrailingSlashes(url: string): string {
-  let end = url.length;
-  while (end > 0 && url.charCodeAt(end - 1) === 47 /* "/" */) end--;
-  return url.slice(0, end);
-}
+import { DEFAULT_BASE_URL, stripTrailingSlashes } from "./base-url";
 
 /** Shared options accepted by every register helper. */
 export interface RegisterOptions {
@@ -111,15 +105,14 @@ async function postJson(
   baseUrl: string,
   path: string,
   body: unknown,
-  timeout: number,
-  headers?: Record<string, string>
+  timeout: number
 ): Promise<{ status: number; json: Record<string, unknown> }> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeout);
   try {
     const res = await fetch(`${stripTrailingSlashes(baseUrl)}${path}`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", ...headers },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
       signal: controller.signal,
     });

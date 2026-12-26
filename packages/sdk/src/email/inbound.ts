@@ -136,7 +136,7 @@ function text(source: EmailJsonSource): string {
   return email.text ?? (email.html ? htmlToText(email.html) : "");
 }
 
-/** The SPF, DKIM and spam results a provider would report, from what webhooks.cc recorded. */
+/** The spam headers a provider would add, from what webhooks.cc recorded. */
 function spamHeaders(source: EmailJsonSource): [string, string][] {
   const spam = source.email.spam;
   if (!spam || spam.score === null) return [];
@@ -148,7 +148,7 @@ function spamHeaders(source: EmailJsonSource): [string, string][] {
   ];
 }
 
-function postmark(source: EmailJsonSource, raw?: string | null): InboundEmailPayload {
+function postmark(source: EmailJsonSource, raw?: string | null): BuiltBody {
   const { email } = source;
   const reply = parseReply(text(source));
   const from = email.from[0] ?? { name: null, address: null };
@@ -194,10 +194,10 @@ function postmark(source: EmailJsonSource, raw?: string | null): InboundEmailPay
         ContentID: attachment.contentId ?? "",
       })),
   };
-  return { contentType: "application/json", body: JSON.stringify(body) };
+  return textBody("application/json", JSON.stringify(body));
 }
 
-function cloudmailin(source: EmailJsonSource, raw?: string | null): InboundEmailPayload {
+function cloudmailin(source: EmailJsonSource, raw?: string | null): BuiltBody {
   const { email } = source;
   const reply = parseReply(text(source));
   // No prototype: a sender's header named "constructor" or "__proto__" is just a key.
@@ -238,10 +238,10 @@ function cloudmailin(source: EmailJsonSource, raw?: string | null): InboundEmail
           : { url: attachment.url }),
       })),
   };
-  return { contentType: "application/json", body: JSON.stringify(body) };
+  return textBody("application/json", JSON.stringify(body));
 }
 
-function randomString(length: number): string {
+export function randomHex(length: number): string {
   const bytes = new Uint8Array(Math.ceil(length / 2));
   globalThis.crypto.getRandomValues(bytes);
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0"))
@@ -449,7 +449,7 @@ function sendgrid(
     ["SPF", email.auth?.spf?.result ?? "none"],
     ["subject", email.subject ?? ""]
   );
-  return multipart(fields, options.boundary ?? `xYzZY${randomString(24)}`, files);
+  return multipart(fields, options.boundary ?? `xYzZY${randomHex(24)}`, files);
 }
 
 async function hmacSha256Hex(key: string, message: string): Promise<string> {
@@ -471,7 +471,7 @@ function mailgun(source: EmailJsonSource, options: InboundSyncOptions, mode: Fil
   const { email } = source;
   const reply = parseReply(text(source));
   const timestamp = String(Math.floor((options.now ?? Date.now()) / 1000));
-  const token = options.token ?? randomString(50);
+  const token = options.token ?? randomHex(50);
   let signature = "";
   if (options.mailgunSigningKey) {
     if (!options.hmacSha256Hex) {
@@ -501,7 +501,7 @@ function mailgun(source: EmailJsonSource, options: InboundSyncOptions, mode: Fil
   // Mail with attachments comes as multipart/form-data, the files as
   // attachment-1 to attachment-N after attachment-count.
   params.set("attachment-count", String(files.length));
-  return multipart([...params.entries()], options.boundary ?? randomString(30), files);
+  return multipart([...params.entries()], options.boundary ?? randomHex(30), files);
 }
 
 /** For `inboundEmailPayload()`: a synchronous HMAC-SHA256, hex, to sign a Mailgun form with. */
@@ -542,14 +542,10 @@ function build(
   mode: FileMode
 ): BuiltBody {
   switch (format) {
-    case "postmark": {
-      const payload = postmark(source, options.raw);
-      return textBody(payload.contentType, payload.body);
-    }
-    case "cloudmailin": {
-      const payload = cloudmailin(source, options.raw);
-      return textBody(payload.contentType, payload.body);
-    }
+    case "postmark":
+      return postmark(source, options.raw);
+    case "cloudmailin":
+      return cloudmailin(source, options.raw);
     case "sendgrid":
       return sendgrid(source, options, mode);
     case "mailgun":
@@ -564,7 +560,7 @@ async function signedAhead(
 ): Promise<InboundSyncOptions> {
   if (format !== "mailgun" || !options.mailgunSigningKey) return options;
   const timestamp = String(Math.floor((options.now ?? Date.now()) / 1000));
-  const token = options.token ?? randomString(50);
+  const token = options.token ?? randomHex(50);
   const signature = await hmacSha256Hex(options.mailgunSigningKey, timestamp + token);
   return { ...options, now: Number(timestamp) * 1000, token, hmacSha256Hex: () => signature };
 }

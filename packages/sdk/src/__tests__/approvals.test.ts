@@ -63,6 +63,21 @@ describe("apiKeys and approvals", () => {
     expect(fetchMock.mock.calls[1][0]).toBe(`${BASE_URL}/api/approvals/${ID}`);
   });
 
+  it("hands a browser session its key at once", async () => {
+    globalThis.fetch = vi.fn().mockResolvedValue(answer(created));
+    const { wait, ...made } = await client().apiKeys.create({ name: "CI" });
+    expect(made).toEqual({
+      id: "",
+      status: "completed",
+      action: "api_keys.create",
+      summary: 'Created the API key "CI".',
+      code: "",
+      url: "",
+      expiresAt: created.expiresAt,
+    });
+    expect(await wait()).toEqual(created);
+  });
+
   it("throws when the person refuses, or nobody answers in time", async () => {
     globalThis.fetch = vi.fn().mockResolvedValue(answer({ approval: approval("denied") }));
     await expect(client().approvals.wait(ID)).rejects.toBeInstanceOf(ApprovalDeniedError);

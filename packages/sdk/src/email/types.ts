@@ -7,7 +7,7 @@ import type { ParsedEmail } from "./layouts";
  * `email`. These types describe that parsed message and the JSON that
  * forwarding posts to your server (`email.received`).
  *
- * This module imports nothing, so `@webhooks-cc/sdk/email` stays small
+ * This module imports types only, so `@webhooks-cc/sdk/email` stays small
  * enough for a browser bundle.
  */
 

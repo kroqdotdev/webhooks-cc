@@ -14,6 +14,8 @@ import {
   calculateAdyenHmac,
   decodeHubSpotUri,
   decodeStandardWebhookSecret,
+  fromBase64,
+  hexToBytes,
   hmacSign,
   hmacSignRaw,
   toBase64,
@@ -88,25 +90,13 @@ function normalizeBody(body?: string): string {
   return body ?? "";
 }
 
-function bytesFromBase64(str: string): Uint8Array {
-  if (typeof atob === "function") {
-    const binary = atob(str);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) {
-      bytes[i] = binary.charCodeAt(i);
-    }
-    return bytes;
-  }
-  return new Uint8Array(Buffer.from(str, "base64"));
-}
-
 function pemToDer(pem: string, label: "PUBLIC KEY" | "CERTIFICATE"): Uint8Array | null {
   const pattern = new RegExp(`-----BEGIN ${label}-----([\\s\\S]+?)-----END ${label}-----`, "i");
   const match = pem.match(pattern);
   if (!match) {
     return null;
   }
-  return bytesFromBase64(match[1].replace(/\s+/g, ""));
+  return fromBase64(match[1].replace(/\s+/g, ""));
 }
 
 type DerTlv = {
@@ -190,19 +180,6 @@ function publicKeyDerFromPem(pem: string): Uint8Array | null {
     return null;
   }
   return subjectPublicKeyInfoFromCertificate(certDer);
-}
-
-function hexToBytes(hex: string): Uint8Array {
-  const normalized = hex.trim().toLowerCase();
-  if (!/^[a-f0-9]+$/.test(normalized) || normalized.length % 2 !== 0) {
-    throw new Error("Expected a hex-encoded value");
-  }
-
-  const bytes = new Uint8Array(normalized.length / 2);
-  for (let index = 0; index < normalized.length; index += 2) {
-    bytes[index / 2] = parseInt(normalized.slice(index, index + 2), 16);
-  }
-  return bytes;
 }
 
 function timingSafeEqual(left: string, right: string): boolean {
@@ -348,8 +325,16 @@ async function fetchPayPalCertificate(
   return cert;
 }
 
-function parseStripeHeader(
-  signatureHeader: string | null | undefined
+/**
+ * Reads a header such as Stripe's `t=<timestamp>,v1=<hex>` or Paddle's
+ * `ts=<timestamp>;h1=<hex>`, which may list several signatures.
+ */
+function parseSignatureList(
+  signatureHeader: string | null | undefined,
+  separator: string | RegExp,
+  timestampKey: string,
+  signatureKey: string,
+  readKey: (key: string) => string = (key) => key
 ): { timestamp: string; signatures: string[] } | null {
   if (!signatureHeader) {
     return null;
@@ -358,7 +343,7 @@ function parseStripeHeader(
   let timestamp: string | undefined;
   const signatures: string[] = [];
 
-  for (const part of signatureHeader.split(",")) {
+  for (const part of signatureHeader.split(separator)) {
     const trimmed = part.trim();
     if (!trimmed) {
       continue;
@@ -369,17 +354,17 @@ function parseStripeHeader(
       continue;
     }
 
-    const key = trimmed.slice(0, separatorIndex).trim();
+    const key = readKey(trimmed.slice(0, separatorIndex).trim());
     const value = trimmed.slice(separatorIndex + 1).trim();
     if (!value) {
       continue;
     }
 
-    if (key === "t") {
+    if (key === timestampKey) {
       timestamp = value;
       continue;
     }
-    if (key === "v1") {
+    if (key === signatureKey) {
       signatures.push(value.toLowerCase());
     }
   }
@@ -419,49 +404,6 @@ function parseStandardSignatures(signatureHeader: string | null | undefined): st
   return [];
 }
 
-function parsePaddleSignature(
-  signatureHeader: string | null | undefined
-): { timestamp: string; signatures: string[] } | null {
-  if (!signatureHeader) {
-    return null;
-  }
-
-  let timestamp: string | undefined;
-  const signatures: string[] = [];
-
-  for (const part of signatureHeader.split(/[;,]/)) {
-    const trimmed = part.trim();
-    if (!trimmed) {
-      continue;
-    }
-
-    const separatorIndex = trimmed.indexOf("=");
-    if (separatorIndex === -1) {
-      continue;
-    }
-
-    const key = trimmed.slice(0, separatorIndex).trim().toLowerCase();
-    const value = trimmed.slice(separatorIndex + 1).trim();
-    if (!value) {
-      continue;
-    }
-
-    if (key === "ts") {
-      timestamp = value;
-      continue;
-    }
-    if (key === "h1") {
-      signatures.push(value.toLowerCase());
-    }
-  }
-
-  if (!timestamp || signatures.length === 0) {
-    return null;
-  }
-
-  return { timestamp, signatures };
-}
-
 function toTwilioParams(body: string | Record<string, string> | undefined): [string, string][] {
   if (body === undefined) {
     return [];
@@ -494,7 +436,7 @@ async function verifyTimestampedHex(
   { toleranceSeconds, now = Date.now() }: SignatureAgeOptions,
   unitMs = 1000
 ): Promise<boolean> {
-  const parsed = parseStripeHeader(signatureHeader);
+  const parsed = parseSignatureList(signatureHeader, ",", "t", "v1");
   if (!parsed) {
     return false;
   }
@@ -641,9 +583,7 @@ async function sha256Hex(bytes: Uint8Array): Promise<string> {
   if (!globalThis.crypto?.subtle) {
     throw new Error("crypto.subtle is required for signature verification");
   }
-  const copy = new Uint8Array(bytes.byteLength);
-  copy.set(bytes);
-  return toHex(new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256", copy)));
+  return toHex(new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256", bytes.slice())));
 }
 
 /**
@@ -749,7 +689,9 @@ export async function verifyPaddleSignature(
   secret: string
 ): Promise<boolean> {
   requireSecret(secret, "verifyPaddleSignature");
-  const parsed = parsePaddleSignature(signatureHeader);
+  const parsed = parseSignatureList(signatureHeader, /[;,]/, "ts", "h1", (key) =>
+    key.toLowerCase()
+  );
   if (!parsed) {
     return false;
   }
@@ -784,8 +726,7 @@ export async function verifyLinearSignature(
 
 /**
  * Shared verifier for providers that send a raw hex HMAC-SHA256 of the body,
- * optionally with a `prefix=` form (e.g. `sha256=...`). Used by Lemon Squeezy,
- * Coinbase Commerce, Razorpay, and Cal.com.
+ * optionally with a `prefix=` form (e.g. `sha256=...`).
  */
 async function hmacSha256HexMatches(
   body: string | undefined,
@@ -961,11 +902,15 @@ export async function verifyHubSpotSignature(
   }
   const encoder = new TextEncoder();
   const expected = toBase64(
-    await hmacSha256(encoder.encode(secret), [
-      encoder.encode(`${method.toUpperCase()}${decodeHubSpotUri(url)}`),
-      bodyBytes(body ?? ""),
-      encoder.encode(timestamp),
-    ])
+    await hmacSign(
+      "SHA-256",
+      secret,
+      concatBytes([
+        encoder.encode(`${method.toUpperCase()}${decodeHubSpotUri(url)}`),
+        bodyBytes(body ?? ""),
+        encoder.encode(timestamp),
+      ])
+    )
   );
   return timingSafeEqual(signatureHeader.trim(), expected);
 }
@@ -1182,9 +1127,7 @@ export async function verifyDocuSignSignature(
   if (received.length === 0) {
     return false;
   }
-  const expected = toBase64(
-    await hmacSha256(new TextEncoder().encode(secret), [bodyBytes(body ?? "")])
-  );
+  const expected = toBase64(await hmacSign("SHA-256", secret, bodyBytes(body ?? "")));
   let valid = false;
   for (const value of received) {
     if (timingSafeEqual(value, expected)) valid = true;
@@ -1362,14 +1305,9 @@ export async function verifyPayPalSignature(
   }
 
   try {
-    const keyData = new Uint8Array(publicKeyDer.byteLength);
-    keyData.set(publicKeyDer);
-    const decodedSignature = bytesFromBase64(signatureHeader);
-    const signatureData = new Uint8Array(decodedSignature.byteLength);
-    signatureData.set(decodedSignature);
     const key = await globalThis.crypto.subtle.importKey(
       "spki",
-      keyData,
+      publicKeyDer.slice(),
       { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
       false,
       ["verify"]
@@ -1377,7 +1315,7 @@ export async function verifyPayPalSignature(
     return await globalThis.crypto.subtle.verify(
       "RSASSA-PKCS1-v1_5",
       key,
-      signatureData,
+      fromBase64(signatureHeader).slice(),
       new TextEncoder().encode(
         buildPayPalTransmissionMessage(body, transmissionId, transmissionTime, webhookId)
       )
@@ -1513,15 +1451,9 @@ export async function verifyDiscordSignature(
   }
 
   try {
-    const publicKeyBytes = hexToBytes(publicKey);
-    const signatureBytes = hexToBytes(signatureHeader);
-    const publicKeyData = new Uint8Array(publicKeyBytes.byteLength);
-    publicKeyData.set(publicKeyBytes);
-    const signatureData = new Uint8Array(signatureBytes.byteLength);
-    signatureData.set(signatureBytes);
     const key = await globalThis.crypto.subtle.importKey(
       "raw",
-      publicKeyData,
+      hexToBytes(publicKey).slice(),
       { name: "Ed25519" },
       false,
       ["verify"]
@@ -1530,7 +1462,7 @@ export async function verifyDiscordSignature(
     return await globalThis.crypto.subtle.verify(
       "Ed25519",
       key,
-      signatureData,
+      hexToBytes(signatureHeader).slice(),
       new TextEncoder().encode(`${timestamp}${normalizeBody(body)}`)
     );
   } catch {
@@ -1559,11 +1491,7 @@ function parseStandardWebhookPublicKey(secret: string): {
   const endpointId = separator === -1 ? undefined : rest.slice(separator + 1);
   let publicKey: Uint8Array | null = null;
   if (/^[A-Za-z0-9+/]+={0,2}$/.test(encoded) && encoded.length % 4 === 0) {
-    try {
-      publicKey = bytesFromBase64(encoded);
-    } catch {
-      publicKey = null;
-    }
+    publicKey = fromBase64(encoded);
   }
   if (!publicKey || publicKey.byteLength !== 32) {
     throw new Error("A whpk_ public key must be the base64 of a 32-byte Ed25519 key");
@@ -1622,8 +1550,7 @@ function concatBytes(parts: Uint8Array[]): Uint8Array {
  * which is not a signature mismatch, so it throws rather than answer `false`.
  */
 async function importEd25519PublicKey(publicKey: Uint8Array): Promise<CryptoKey> {
-  const keyData = new Uint8Array(publicKey.byteLength);
-  keyData.set(publicKey);
+  const keyData = publicKey.slice();
   try {
     return await globalThis.crypto.subtle.importKey("raw", keyData, { name: "Ed25519" }, false, [
       "verify",
@@ -1643,12 +1570,10 @@ async function ed25519Verifies(
   message: Uint8Array
 ): Promise<boolean> {
   try {
-    const signatureBytes = bytesFromBase64(signature);
+    const signatureBytes = fromBase64(signature);
     if (signatureBytes.byteLength !== 64) return false;
-    const signatureData = new Uint8Array(signatureBytes.byteLength);
-    signatureData.set(signatureBytes);
-    const messageData = new Uint8Array(message.byteLength);
-    messageData.set(message);
+    const signatureData = signatureBytes.slice();
+    const messageData = message.slice();
     return await globalThis.crypto.subtle.verify("Ed25519", key, signatureData, messageData);
   } catch {
     return false;
@@ -1959,29 +1884,6 @@ export async function verifyForwardedJson<T = unknown>(
   return (await verifySignedForward(body, headers, secret, options, "verifyForwardedJson")) as T;
 }
 
-async function hmacSha256(key: Uint8Array, parts: Uint8Array[]): Promise<Uint8Array> {
-  if (!globalThis.crypto?.subtle) {
-    throw new Error("crypto.subtle is required for signature verification");
-  }
-  const length = parts.reduce((sum, part) => sum + part.byteLength, 0);
-  const message = new Uint8Array(length);
-  let offset = 0;
-  for (const part of parts) {
-    message.set(part, offset);
-    offset += part.byteLength;
-  }
-  const cryptoKey = await globalThis.crypto.subtle.importKey(
-    "raw",
-    key.slice().buffer as ArrayBuffer,
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"]
-  );
-  return new Uint8Array(
-    await globalThis.crypto.subtle.sign("HMAC", cryptoKey, message.buffer as ArrayBuffer)
-  );
-}
-
 /**
  * Verifies that a request reached your server through webhooks.cc's
  * forwarding as received (the "As received" format), by its
@@ -2017,10 +1919,11 @@ export async function verifyRelayedRequest(
     );
   }
   const expected = toBase64(
-    await hmacSha256(key, [
-      new TextEncoder().encode(`${requestId}.${receivedAt}.`),
-      bodyBytes(body),
-    ])
+    await hmacSignRaw(
+      "SHA-256",
+      key,
+      concatBytes([new TextEncoder().encode(`${requestId}.${receivedAt}.`), bodyBytes(body)])
+    )
   );
   if (!parseStandardSignatures(signatureHeader).some((given) => timingSafeEqual(given, expected))) {
     throw new WebhookVerificationError(
@@ -2039,7 +1942,7 @@ export async function verifyRelayedRequest(
 
 /** A captured request's exact body: its bytes when it was not UTF-8 text, else its text. */
 function rawBodyOf(request: VerifyableRequest): string | Uint8Array | undefined {
-  return request.bodyRaw ? bytesFromBase64(request.bodyRaw) : request.body;
+  return request.bodyRaw ? fromBase64(request.bodyRaw) : request.body;
 }
 
 /**

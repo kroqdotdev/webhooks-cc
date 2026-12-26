@@ -4,6 +4,7 @@ import type {
   TemplateProvider,
   TemplateProviderInfo,
 } from "./types";
+import { randomHex } from "./email/inbound";
 
 type TwilioParamEntry = [string, string];
 type SignedTemplateProvider = Exclude<
@@ -488,14 +489,6 @@ export const TEMPLATE_METADATA = Object.freeze({
   }),
 }) satisfies Readonly<Record<TemplateProvider, TemplateProviderInfo>>;
 
-function randomHex(length: number): string {
-  const bytes = new Uint8Array(Math.ceil(length / 2));
-  globalThis.crypto.getRandomValues(bytes);
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0"))
-    .join("")
-    .slice(0, length);
-}
-
 function randomToken(prefix: string): string {
   return `${prefix}_${randomHex(8)}`;
 }
@@ -563,7 +556,10 @@ function resolveTemplateAlias(provider: TemplateProvider, template: string): str
     : template;
 }
 
-function ensureTemplate(provider: SignedTemplateProvider, template?: string): string {
+function ensureTemplate(
+  provider: Exclude<TemplateProvider, "standard-webhooks">,
+  template?: string
+): string {
   const resolved =
     template === undefined
       ? DEFAULT_TEMPLATE_BY_PROVIDER[provider]
@@ -602,13 +598,19 @@ function asStringRecord(value: unknown): Record<string, string> | null {
 
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-    if (v == null) {
-      out[k] = "";
-      continue;
-    }
-    out[k] = typeof v === "string" ? v : String(v);
+    out[k] = v == null ? "" : String(v);
   }
   return out;
+}
+
+/** A JSON template's payload: a string goes out as written. */
+function jsonPayload(
+  payload: unknown,
+  headers: Record<string, string> = {},
+  contentType = "application/json"
+) {
+  const body = typeof payload === "string" ? payload : JSON.stringify(payload);
+  return { body, contentType, headers };
 }
 
 function buildTemplatePayload(
@@ -729,15 +731,13 @@ function buildTemplatePayload(
       },
     };
 
-    const payload = bodyOverride ?? payloadByTemplate[template];
-    const body = typeof payload === "string" ? payload : JSON.stringify(payload);
-    return {
-      body,
-      contentType: "application/json; charset=utf-8",
-      headers: {
+    return jsonPayload(
+      bodyOverride ?? payloadByTemplate[template],
+      {
         "user-agent": "Stripe/1.0 (+https://stripe.com/docs/webhooks)",
       },
-    };
+      "application/json; charset=utf-8"
+    );
   }
 
   if (provider === "github") {
@@ -852,18 +852,12 @@ function buildTemplatePayload(
       },
     };
 
-    const payload = bodyOverride ?? payloadByTemplate[template];
-    const body = typeof payload === "string" ? payload : JSON.stringify(payload);
-    return {
-      body,
-      contentType: "application/json",
-      headers: {
-        "user-agent": "GitHub-Hookshot/8f03f6d",
-        "x-github-hook-id": String(hookId),
-        "x-github-hook-installation-target-type": "repository",
-        "x-github-hook-installation-target-id": String(baseRepo.id),
-      },
-    };
+    return jsonPayload(bodyOverride ?? payloadByTemplate[template], {
+      "user-agent": "GitHub-Hookshot/8f03f6d",
+      "x-github-hook-id": String(hookId),
+      "x-github-hook-installation-target-type": "repository",
+      "x-github-hook-installation-target-id": String(baseRepo.id),
+    });
   }
 
   if (provider === "shopify") {
@@ -953,19 +947,13 @@ function buildTemplatePayload(
       },
     };
 
-    const payload = bodyOverride ?? payloadByTemplate[template];
-    const body = typeof payload === "string" ? payload : JSON.stringify(payload);
-    return {
-      body,
-      contentType: "application/json",
-      headers: {
-        "x-shopify-shop-domain": "demo-shop.myshopify.com",
-        "x-shopify-api-version": "2026-10",
-        "x-shopify-webhook-id": randomUuid(),
-        "x-shopify-event-id": randomUuid(),
-        "x-shopify-triggered-at": nowIso,
-      },
-    };
+    return jsonPayload(bodyOverride ?? payloadByTemplate[template], {
+      "x-shopify-shop-domain": "demo-shop.myshopify.com",
+      "x-shopify-api-version": "2026-10",
+      "x-shopify-webhook-id": randomUuid(),
+      "x-shopify-event-id": randomUuid(),
+      "x-shopify-triggered-at": nowIso,
+    });
   }
 
   if (provider === "meta") {
@@ -1042,13 +1030,9 @@ function buildTemplatePayload(
         ],
       },
     };
-    const payload = bodyOverride ?? payloadByTemplate[template];
-    const body = typeof payload === "string" ? payload : JSON.stringify(payload);
-    return {
-      body,
-      contentType: "application/json",
-      headers: { "user-agent": "facebookplatform/1.0 (+http://www.facebook.com/platform)" },
-    };
+    return jsonPayload(bodyOverride ?? payloadByTemplate[template], {
+      "user-agent": "facebookplatform/1.0 (+http://www.facebook.com/platform)",
+    });
   }
 
   if (provider === "lemonsqueezy") {
@@ -1130,14 +1114,9 @@ function buildTemplatePayload(
         custom_data: {},
         webhook_id: randomUuid(),
       },
-      data: dataByTemplate[template] ?? dataByTemplate.order_created,
+      data: dataByTemplate[template],
     };
-    const body = typeof payload === "string" ? payload : JSON.stringify(payload);
-    return {
-      body,
-      contentType: "application/json",
-      headers: { "user-agent": "Lemon Squeezy Webhooks", "x-event-name": event },
-    };
+    return jsonPayload(payload, { "user-agent": "Lemon Squeezy Webhooks", "x-event-name": event });
   }
 
   if (provider === "coinbase-commerce") {
@@ -1169,12 +1148,7 @@ function buildTemplatePayload(
         },
       },
     };
-    const body = typeof payload === "string" ? payload : JSON.stringify(payload);
-    return {
-      body,
-      contentType: "application/json",
-      headers: { "user-agent": "weipay-webhooks" },
-    };
+    return jsonPayload(payload, { "user-agent": "weipay-webhooks" });
   }
 
   if (provider === "razorpay") {
@@ -1244,15 +1218,10 @@ function buildTemplatePayload(
       ...(payloadByTemplate[template] as Record<string, unknown>),
       created_at: nowSec,
     };
-    const body = typeof payload === "string" ? payload : JSON.stringify(payload);
-    return {
-      body,
-      contentType: "application/json",
-      headers: {
-        "user-agent": "Razorpay-Webhook/1.0",
-        "x-razorpay-event-id": `evt_${randomHex(14)}`,
-      },
-    };
+    return jsonPayload(payload, {
+      "user-agent": "Razorpay-Webhook/1.0",
+      "x-razorpay-event-id": `evt_${randomHex(14)}`,
+    });
   }
 
   if (provider === "cal") {
@@ -1280,17 +1249,15 @@ function buildTemplatePayload(
         },
         location: "integrations:daily",
         metadata: {},
-        status: statusByTemplate[template] ?? "ACCEPTED",
+        status: statusByTemplate[template],
         uid,
         iCalUID: `${uid}@Cal.com`,
       },
     };
-    const body = typeof payload === "string" ? payload : JSON.stringify(payload);
-    return {
-      body,
-      contentType: "application/json",
-      headers: { "user-agent": "Cal.com Webhook", "x-cal-webhook-version": "2021-10-20" },
-    };
+    return jsonPayload(payload, {
+      "user-agent": "Cal.com Webhook",
+      "x-cal-webhook-version": "2021-10-20",
+    });
   }
 
   if (provider === "intercom") {
@@ -1333,12 +1300,7 @@ function buildTemplatePayload(
       created_at: nowSec,
       self: null,
     };
-    const body = typeof payload === "string" ? payload : JSON.stringify(payload);
-    return {
-      body,
-      contentType: "application/json",
-      headers: { "user-agent": "Intercom-Webhook/1.1" },
-    };
+    return jsonPayload(payload, { "user-agent": "Intercom-Webhook/1.1" });
   }
 
   if (provider === "telegram") {
@@ -1371,9 +1333,7 @@ function buildTemplatePayload(
         },
       },
     };
-    const payload = bodyOverride ?? payloadByTemplate[template];
-    const body = typeof payload === "string" ? payload : JSON.stringify(payload);
-    return { body, contentType: "application/json", headers: {} };
+    return jsonPayload(bodyOverride ?? payloadByTemplate[template]);
   }
 
   if (provider === "square") {
@@ -1427,17 +1387,11 @@ function buildTemplatePayload(
         },
       },
     };
-    const payload = bodyOverride ?? payloadByTemplate[template];
-    const body = typeof payload === "string" ? payload : JSON.stringify(payload);
-    return {
-      body,
-      contentType: "application/json",
-      headers: {
-        "user-agent": "Square-Webhooks/1.0",
-        "square-environment": "Sandbox",
-        "square-initial-delivery-timestamp": nowIso,
-      },
-    };
+    return jsonPayload(bodyOverride ?? payloadByTemplate[template], {
+      "user-agent": "Square-Webhooks/1.0",
+      "square-environment": "Sandbox",
+      "square-initial-delivery-timestamp": nowIso,
+    });
   }
 
   if (provider === "hubspot") {
@@ -1460,13 +1414,7 @@ function buildTemplatePayload(
     } else if (event.endsWith(".creation")) {
       notification.changeFlag = "NEW";
     }
-    const payload = bodyOverride ?? [notification];
-    const body = typeof payload === "string" ? payload : JSON.stringify(payload);
-    return {
-      body,
-      contentType: "application/json",
-      headers: { "user-agent": "HubSpot-Webhooks/1.0" },
-    };
+    return jsonPayload(bodyOverride ?? [notification], { "user-agent": "HubSpot-Webhooks/1.0" });
   }
 
   if (provider === "mailgun") {
@@ -1552,14 +1500,9 @@ function buildTemplatePayload(
     };
     const payload = bodyOverride ?? {
       signature: { timestamp, token, signature: "" },
-      "event-data": eventDataByTemplate[template] ?? eventDataByTemplate.delivered,
+      "event-data": eventDataByTemplate[template],
     };
-    const body = typeof payload === "string" ? payload : JSON.stringify(payload);
-    return {
-      body,
-      contentType: "application/json",
-      headers: { "user-agent": "Mailgun-Webhooks/1.0" },
-    };
+    return jsonPayload(payload, { "user-agent": "Mailgun-Webhooks/1.0" });
   }
 
   if (provider === "calendly") {
@@ -1641,14 +1584,9 @@ function buildTemplatePayload(
       created_at: nowIso,
       created_by: `${api}/users/${randomHex(16).toUpperCase()}`,
       event,
-      payload: payloadByTemplate[template] ?? payloadByTemplate["invitee.created"],
+      payload: payloadByTemplate[template],
     };
-    const body = typeof payload === "string" ? payload : JSON.stringify(payload);
-    return {
-      body,
-      contentType: "application/json",
-      headers: { "user-agent": "Calendly-Webhooks/1.0" },
-    };
+    return jsonPayload(payload, { "user-agent": "Calendly-Webhooks/1.0" });
   }
 
   if (provider === "mux") {
@@ -1690,12 +1628,7 @@ function buildTemplatePayload(
       accessor: null,
       request_id: null,
     };
-    const body = typeof payload === "string" ? payload : JSON.stringify(payload);
-    return {
-      body,
-      contentType: "application/json",
-      headers: { "user-agent": "Mux-Webhooks/1.0" },
-    };
+    return jsonPayload(payload, { "user-agent": "Mux-Webhooks/1.0" });
   }
 
   if (provider === "resend") {
@@ -1750,12 +1683,7 @@ function buildTemplatePayload(
       created_at: nowIso,
       data: dataByTemplate[template],
     };
-    const body = typeof payload === "string" ? payload : JSON.stringify(payload);
-    return {
-      body,
-      contentType: "application/json",
-      headers: { "user-agent": "Svix-Webhooks/1.0" },
-    };
+    return jsonPayload(payload, { "user-agent": "Svix-Webhooks/1.0" });
   }
 
   if (provider === "workos") {
@@ -1866,8 +1794,7 @@ function buildTemplatePayload(
       created_at: nowIso,
       context,
     };
-    const body = typeof payload === "string" ? payload : JSON.stringify(payload);
-    return { body, contentType: "application/json", headers: {} };
+    return jsonPayload(payload);
   }
 
   if (provider === "sentry") {
@@ -1930,18 +1857,11 @@ function buildTemplatePayload(
         actor: sentryApp,
       },
     };
-    const payload =
-      bodyOverride ?? payloadByTemplate[template] ?? payloadByTemplate["issue.created"];
-    const body = typeof payload === "string" ? payload : JSON.stringify(payload);
-    return {
-      body,
-      contentType: "application/json",
-      headers: {
-        "user-agent": "Sentry-Webhooks/1.0",
-        "sentry-hook-timestamp": String(nowSec),
-        "request-id": randomUuid(),
-      },
-    };
+    return jsonPayload(bodyOverride ?? payloadByTemplate[template], {
+      "user-agent": "Sentry-Webhooks/1.0",
+      "sentry-hook-timestamp": String(nowSec),
+      "request-id": randomUuid(),
+    });
   }
 
   if (provider === "bitbucket") {
@@ -2030,18 +1950,12 @@ function buildTemplatePayload(
       "pullrequest:created": pullRequest("OPEN"),
       "pullrequest:fulfilled": pullRequest("MERGED"),
     };
-    const payload = bodyOverride ?? payloadByTemplate[template] ?? payloadByTemplate["repo:push"];
-    const body = typeof payload === "string" ? payload : JSON.stringify(payload);
-    return {
-      body,
-      contentType: "application/json",
-      headers: {
-        "user-agent": "Bitbucket-Webhooks/2.0",
-        "x-hook-uuid": randomUuid(),
-        "x-request-uuid": randomUuid(),
-        "x-attempt-number": "1",
-      },
-    };
+    return jsonPayload(bodyOverride ?? payloadByTemplate[template], {
+      "user-agent": "Bitbucket-Webhooks/2.0",
+      "x-hook-uuid": randomUuid(),
+      "x-request-uuid": randomUuid(),
+      "x-attempt-number": "1",
+    });
   }
 
   if (provider === "docusign") {
@@ -2054,7 +1968,7 @@ function buildTemplatePayload(
     const accountId = randomUuid();
     const userId = randomUuid();
     const envelopeId = randomUuid();
-    const status = statusByTemplate[template] ?? "completed";
+    const status = statusByTemplate[template];
     const payload = bodyOverride ?? {
       event,
       apiVersion: "v2.1",
@@ -2084,12 +1998,7 @@ function buildTemplatePayload(
         },
       },
     };
-    const body = typeof payload === "string" ? payload : JSON.stringify(payload);
-    return {
-      body,
-      contentType: "application/json",
-      headers: { "user-agent": "DocuSign Connect" },
-    };
+    return jsonPayload(payload, { "user-agent": "DocuSign Connect" });
   }
 
   if (provider === "adyen") {
@@ -2112,12 +2021,7 @@ function buildTemplatePayload(
       live: "false",
       notificationItems: [{ NotificationRequestItem: item }],
     };
-    const body = typeof payload === "string" ? payload : JSON.stringify(payload);
-    return {
-      body,
-      contentType: "application/json",
-      headers: { "user-agent": "Adyen-Webhooks/1.0" },
-    };
+    return jsonPayload(payload, { "user-agent": "Adyen-Webhooks/1.0" });
   }
 
   if (provider === "paypal") {
@@ -2199,7 +2103,7 @@ function buildTemplatePayload(
       resource_version: "2.0",
       event_type: event,
       summary: `Mock PayPal ${event} event`,
-      resource: resourceByTemplate[template] ?? resourceByTemplate["PAYMENT.CAPTURE.COMPLETED"],
+      resource: resourceByTemplate[template],
       links: [
         { href: `${api}/v1/notifications/webhooks-events/${eventId}`, rel: "self", method: "GET" },
         {
@@ -2209,12 +2113,7 @@ function buildTemplatePayload(
         },
       ],
     };
-    const body = typeof payload === "string" ? payload : JSON.stringify(payload);
-    return {
-      body,
-      contentType: "application/json",
-      headers: { "user-agent": "PayPal/AUHD-214.0-56782998" },
-    };
+    return jsonPayload(payload, { "user-agent": "PayPal/AUHD-214.0-56782998" });
   }
 
   if (provider !== "twilio") {
@@ -2293,17 +2192,13 @@ function buildTemplatePayload(
         };
       }
 
-      const payload =
+      return jsonPayload(
         bodyOverride ??
-        (template === "url_verification" ? verificationPayload : eventCallbackPayload);
-      const body = typeof payload === "string" ? payload : JSON.stringify(payload);
-      return {
-        body,
-        contentType: "application/json",
-        headers: {
+          (template === "url_verification" ? verificationPayload : eventCallbackPayload),
+        {
           "user-agent": "Slackbot 1.0 (+https://api.slack.com/robots)",
-        },
-      };
+        }
+      );
     }
 
     if (provider === "paddle") {
@@ -2387,15 +2282,9 @@ function buildTemplatePayload(
         },
       };
 
-      const payload = bodyOverride ?? payloadByTemplate[template];
-      const body = typeof payload === "string" ? payload : JSON.stringify(payload);
-      return {
-        body,
-        contentType: "application/json",
-        headers: {
-          "user-agent": "Paddle/1.0",
-        },
-      };
+      return jsonPayload(bodyOverride ?? payloadByTemplate[template], {
+        "user-agent": "Paddle/1.0",
+      });
     }
 
     if (provider === "linear") {
@@ -2457,18 +2346,16 @@ function buildTemplatePayload(
         },
       };
 
-      const payload = bodyOverride ?? payloadByTemplate[template];
-      const body = typeof payload === "string" ? payload : JSON.stringify(payload);
-      return {
-        body,
-        contentType: "application/json; charset=utf-8",
-        headers: {
+      return jsonPayload(
+        bodyOverride ?? payloadByTemplate[template],
+        {
           "user-agent": "Linear-Webhook",
           "linear-delivery": randomUuid(),
           "linear-event": template.startsWith("comment.") ? "Comment" : "Issue",
           "linear-timestamp": String(nowMs),
         },
-      };
+        "application/json; charset=utf-8"
+      );
     }
 
     if (provider === "clerk") {
@@ -2550,15 +2437,9 @@ function buildTemplatePayload(
         }),
       };
 
-      const payload = bodyOverride ?? payloadByTemplate[template];
-      const body = typeof payload === "string" ? payload : JSON.stringify(payload);
-      return {
-        body,
-        contentType: "application/json",
-        headers: {
-          "user-agent": "Svix-Webhooks/1.0",
-        },
-      };
+      return jsonPayload(bodyOverride ?? payloadByTemplate[template], {
+        "user-agent": "Svix-Webhooks/1.0",
+      });
     }
 
     if (provider === "vercel") {
@@ -2605,15 +2486,9 @@ function buildTemplatePayload(
         "deployment.error": deploymentPayload("deployment.error"),
       };
 
-      const payload = bodyOverride ?? payloadByTemplate[template];
-      const body = typeof payload === "string" ? payload : JSON.stringify(payload);
-      return {
-        body,
-        contentType: "application/json",
-        headers: {
-          "user-agent": "Vercel/1.0",
-        },
-      };
+      return jsonPayload(bodyOverride ?? payloadByTemplate[template], {
+        "user-agent": "Vercel/1.0",
+      });
     }
 
     if (provider === "gitlab") {
@@ -2720,19 +2595,13 @@ function buildTemplatePayload(
         },
       };
 
-      const payload = bodyOverride ?? payloadByTemplate[template];
-      const body = typeof payload === "string" ? payload : JSON.stringify(payload);
-      return {
-        body,
-        contentType: "application/json",
-        headers: {
-          "x-gitlab-event": template === "merge_request" ? "Merge Request Hook" : "Push Hook",
-          "x-gitlab-instance": "https://gitlab.com",
-          "x-gitlab-webhook-uuid": randomUuid(),
-          "x-gitlab-event-uuid": randomUuid(),
-          "user-agent": "GitLab/19.6.0",
-        },
-      };
+      return jsonPayload(bodyOverride ?? payloadByTemplate[template], {
+        "x-gitlab-event": template === "merge_request" ? "Merge Request Hook" : "Push Hook",
+        "x-gitlab-instance": "https://gitlab.com",
+        "x-gitlab-webhook-uuid": randomUuid(),
+        "x-gitlab-event-uuid": randomUuid(),
+        "user-agent": "GitLab/19.6.0",
+      });
     }
 
     if (provider === "typeform") {
@@ -2875,15 +2744,9 @@ function buildTemplatePayload(
         },
       };
 
-      const payload = bodyOverride ?? payloadByTemplate[template];
-      const body = typeof payload === "string" ? payload : JSON.stringify(payload);
-      return {
-        body,
-        contentType: "application/json",
-        headers: {
-          "user-agent": "Typeform Webhooks",
-        },
-      };
+      return jsonPayload(bodyOverride ?? payloadByTemplate[template], {
+        "user-agent": "Typeform Webhooks",
+      });
     }
 
     throw new Error(`Unsupported provider: ${provider}`);
@@ -2977,24 +2840,9 @@ function buildTemplatePayload(
 export async function hmacSign(
   algorithm: "SHA-256" | "SHA-1",
   secret: string,
-  payload: string
+  payload: string | Uint8Array
 ): Promise<Uint8Array> {
-  if (!globalThis.crypto?.subtle) {
-    throw new Error("crypto.subtle is required for template signature generation");
-  }
-  const key = await globalThis.crypto.subtle.importKey(
-    "raw",
-    new TextEncoder().encode(secret),
-    { name: "HMAC", hash: algorithm },
-    false,
-    ["sign"]
-  );
-  const signature = await globalThis.crypto.subtle.sign(
-    "HMAC",
-    key,
-    new TextEncoder().encode(payload)
-  );
-  return new Uint8Array(signature);
+  return hmacSignRaw(algorithm, new TextEncoder().encode(secret), payload);
 }
 
 async function sha256(payload: string): Promise<Uint8Array> {
@@ -3054,7 +2902,7 @@ export function decodeHubSpotUri(uri: string): string {
   return uri.replace(/%(?:3A|2F|3F|40|21|24|27|28|29|2A|2C|3B)/g, (match) => DECODE_MAP[match]);
 }
 
-function fromBase64(str: string): Uint8Array {
+export function fromBase64(str: string): Uint8Array {
   if (typeof atob !== "function") {
     // Buffer skips what it cannot read where atob throws, so check first: an
     // invalid secret must fall back to its raw bytes in every runtime.
@@ -3088,7 +2936,7 @@ export async function hmacSignRaw(
   }
   const key = await globalThis.crypto.subtle.importKey(
     "raw",
-    keyBytes.buffer as ArrayBuffer,
+    keyBytes as Uint8Array<ArrayBuffer>,
     { name: "HMAC", hash: algorithm },
     false,
     ["sign"]
@@ -3156,7 +3004,7 @@ export function decodeStandardWebhookSecret(secret: string): Uint8Array {
   return key;
 }
 
-function hexToBytes(hex: string): Uint8Array {
+export function hexToBytes(hex: string): Uint8Array {
   const normalized = hex.trim();
   if (!/^[a-fA-F0-9]+$/.test(normalized) || normalized.length % 2 !== 0) {
     throw new Error("Expected a hex-encoded value");
@@ -3167,13 +3015,6 @@ function hexToBytes(hex: string): Uint8Array {
     bytes[index / 2] = parseInt(normalized.slice(index, index + 2), 16);
   }
   return bytes;
-}
-
-function adyenField(value: unknown): string {
-  if (value == null) {
-    return "";
-  }
-  return typeof value === "string" ? value : String(value);
 }
 
 export function buildAdyenNotificationDataToSign(item: AdyenNotificationRequestItem): string {
@@ -3187,7 +3028,7 @@ export function buildAdyenNotificationDataToSign(item: AdyenNotificationRequestI
     item.eventCode,
     item.success,
   ]
-    .map(adyenField)
+    .map((value) => (value == null ? "" : String(value)))
     .join(":");
 }
 
@@ -3340,9 +3181,6 @@ export async function buildTemplateSendOptions(
   options: SendTemplateOptions
 ): Promise<SendOptions> {
   assertTemplateProvider(options.provider);
-  // Secretless providers (secretRequired: false) early-return before the
-  // signed paths below, so requireTemplateSecret is only hit when a secret
-  // genuinely participates in signature generation.
   const requireTemplateSecret = (): string => {
     const secret = options.secret;
     if (!secret) {
@@ -3350,17 +3188,17 @@ export async function buildTemplateSendOptions(
     }
     return secret;
   };
+  const method = (options.method ?? "POST").toUpperCase();
+  const timestamp = options.timestamp ?? Math.floor(Date.now() / 1000);
 
   // Standard Webhooks uses a different signing flow — no predefined templates
   if (options.provider === "standard-webhooks") {
-    const method = (options.method ?? "POST").toUpperCase();
     const payload = options.body ?? {};
     const body = typeof payload === "string" ? payload : JSON.stringify(payload);
 
     const msgId =
       options.messageId ??
       (options.event ? `msg_${options.event}_${randomHex(8)}` : `msg_${randomHex(16)}`);
-    const timestamp = options.timestamp ?? Math.floor(Date.now() / 1000);
     const signingInput = `${msgId}.${timestamp}.${body}`;
 
     // Standard Webhooks secrets: strip whsec_ prefix, then try base64 decode.
@@ -3385,14 +3223,7 @@ export async function buildTemplateSendOptions(
 
   // SendGrid — unsigned provider with template payloads
   if (options.provider === "sendgrid") {
-    const method = (options.method ?? "POST").toUpperCase();
-    const supported = PROVIDER_TEMPLATES.sendgrid;
-    const template = options.template ?? DEFAULT_TEMPLATE_BY_PROVIDER.sendgrid;
-    if (!supported.some((item) => item === template)) {
-      throw new Error(
-        `Unsupported template "${template}" for provider "sendgrid". Supported templates: ${supported.join(", ")}`
-      );
-    }
+    const template = ensureTemplate("sendgrid", options.template ?? undefined);
 
     const nowSec = Math.floor(options.timestamp ?? Date.now() / 1000);
 
@@ -3471,16 +3302,7 @@ export async function buildTemplateSendOptions(
 
   // Discord — unsigned provider with template payloads
   if (options.provider === "discord") {
-    const method = (options.method ?? "POST").toUpperCase();
-    const supported = PROVIDER_TEMPLATES.discord;
-    const template = options.template ?? DEFAULT_TEMPLATE_BY_PROVIDER.discord;
-    if (!supported.some((item) => item === template)) {
-      throw new Error(
-        `Unsupported template "${template}" for provider "discord". Supported templates: ${supported.join(", ")}`
-      );
-    }
-
-    const timestamp = options.timestamp ?? Math.floor(Date.now() / 1000);
+    const template = ensureTemplate("discord", options.template ?? undefined);
 
     const payloadByTemplate: Record<string, unknown> = discordPayloads(timestamp);
 
@@ -3505,14 +3327,7 @@ export async function buildTemplateSendOptions(
   // Real Plaid verification requires fetching Plaid's JWK by the JWT kid with
   // Plaid API credentials, so generated test payloads are intentionally unsigned.
   if (options.provider === "plaid") {
-    const method = (options.method ?? "POST").toUpperCase();
-    const supported = PROVIDER_TEMPLATES.plaid;
-    const template = options.template ?? DEFAULT_TEMPLATE_BY_PROVIDER.plaid;
-    if (!supported.some((item) => item === template)) {
-      throw new Error(
-        `Unsupported template "${template}" for provider "plaid". Supported templates: ${supported.join(", ")}`
-      );
-    }
+    const template = ensureTemplate("plaid", options.template ?? undefined);
 
     const payloadByTemplate: Record<string, unknown> = {
       // Shapes follow the examples in Plaid's webhook reference.
@@ -3558,12 +3373,11 @@ export async function buildTemplateSendOptions(
 
     const payload = options.body ?? payloadByTemplate[template];
     const body = typeof payload === "string" ? payload : JSON.stringify(payload);
-    const iat = options.timestamp ?? Math.floor(Date.now() / 1000);
     const jwtHeader = toBase64Url(
       JSON.stringify({ alg: "ES256", kid: `mock-${randomHex(8)}`, typ: "JWT" })
     );
     const jwtPayload = toBase64Url(
-      JSON.stringify({ iat, request_body_sha256: "mock-template-not-verifiable" })
+      JSON.stringify({ iat: timestamp, request_body_sha256: "mock-template-not-verifiable" })
     );
 
     return {
@@ -3584,7 +3398,6 @@ export async function buildTemplateSendOptions(
   const provider = options.provider as SignedTemplateProvider;
   // PayPal's placeholder signature takes no secret.
   const secret = provider === "paypal" ? "" : requireTemplateSecret();
-  const method = (options.method ?? "POST").toUpperCase();
   const template = ensureTemplate(provider, options.template);
   const event = options.event ?? defaultEvent(provider, template);
   const now = options.timestamp === undefined ? new Date() : new Date(options.timestamp * 1000);
@@ -3600,7 +3413,6 @@ export async function buildTemplateSendOptions(
   };
 
   if (provider === "stripe") {
-    const timestamp = options.timestamp ?? Math.floor(Date.now() / 1000);
     const signature = await hmacSign("SHA-256", secret, `${timestamp}.${built.body}`);
     headers["stripe-signature"] = `t=${timestamp},v1=${toHex(signature)}`;
   }
@@ -3621,22 +3433,18 @@ export async function buildTemplateSendOptions(
   }
 
   if (provider === "twilio") {
-    const signaturePayload = built.twilioParams
-      ? buildTwilioSignaturePayload(endpointUrl, built.twilioParams)
-      : `${endpointUrl}${built.body}`;
+    const signaturePayload = buildTwilioSignaturePayload(endpointUrl, built.twilioParams ?? []);
     const signature = await hmacSign("SHA-1", secret, signaturePayload);
     headers["x-twilio-signature"] = toBase64(signature);
   }
 
   if (provider === "slack") {
-    const timestamp = options.timestamp ?? Math.floor(Date.now() / 1000);
     const signature = await hmacSign("SHA-256", secret, `v0:${timestamp}:${built.body}`);
     headers["x-slack-request-timestamp"] = String(timestamp);
     headers["x-slack-signature"] = `v0=${toHex(signature)}`;
   }
 
   if (provider === "paddle") {
-    const timestamp = options.timestamp ?? Math.floor(Date.now() / 1000);
     const signature = await hmacSign("SHA-256", secret, `${timestamp}:${built.body}`);
     headers["paddle-signature"] = `ts=${timestamp};h1=${toHex(signature)}`;
   }
@@ -3649,7 +3457,6 @@ export async function buildTemplateSendOptions(
 
   if (provider === "clerk") {
     const msgId = options.messageId ?? `msg_${randomHex(16)}`;
-    const timestamp = options.timestamp ?? Math.floor(Date.now() / 1000);
     const signingInput = `${msgId}.${timestamp}.${built.body}`;
     const secretBytes = decodeStandardWebhookSecret(secret);
     const signature = await hmacSignRaw("SHA-256", secretBytes, signingInput);
@@ -3669,7 +3476,6 @@ export async function buildTemplateSendOptions(
     // and webhook-timestamp. A signing token (whsec_, GitLab 19.0 and later,
     // generally available in 19.1) signs them with the body the Standard Webhooks way; a secret token is sent as is.
     const msgId = options.messageId ?? randomUuid();
-    const timestamp = options.timestamp ?? Math.floor(Date.now() / 1000);
     headers["webhook-id"] = msgId;
     headers["idempotency-key"] = msgId;
     headers["webhook-timestamp"] = String(timestamp);
@@ -3729,10 +3535,10 @@ export async function buildTemplateSendOptions(
     // HubSpot v3 signs method + request URI + raw body + timestamp (in ms). The
     // URI is decoded with HubSpot's reserved-character map before signing, so
     // the generated signature matches HubSpot for URLs containing those chars.
-    const timestamp = (options.timestamp ?? Math.floor(Date.now() / 1000)) * 1000;
-    const base = `${method}${decodeHubSpotUri(endpointUrl)}${built.body}${timestamp}`;
+    const timestampMs = timestamp * 1000;
+    const base = `${method}${decodeHubSpotUri(endpointUrl)}${built.body}${timestampMs}`;
     const signature = await hmacSign("SHA-256", secret, base);
-    headers["x-hubspot-request-timestamp"] = String(timestamp);
+    headers["x-hubspot-request-timestamp"] = String(timestampMs);
     headers["x-hubspot-signature-v3"] = toBase64(signature);
     // HubSpot also sends the v1 signature on subscription deliveries: the hex
     // SHA-256 (a plain hash, not an HMAC) of the client secret and the body.
@@ -3748,18 +3554,16 @@ export async function buildTemplateSendOptions(
       signature?: { timestamp?: string; token?: string; signature?: string };
       [key: string]: unknown;
     };
-    const timestamp =
-      parsed.signature?.timestamp ?? String(options.timestamp ?? Math.floor(Date.now() / 1000));
+    const signedAt = parsed.signature?.timestamp ?? String(timestamp);
     const token = parsed.signature?.token ?? randomHex(50);
-    const sig = toHex(await hmacSign("SHA-256", secret, `${timestamp}${token}`));
-    parsed.signature = { timestamp, token, signature: sig };
+    const sig = toHex(await hmacSign("SHA-256", secret, `${signedAt}${token}`));
+    parsed.signature = { timestamp: signedAt, token, signature: sig };
     built.body = JSON.stringify(parsed);
   }
 
   if (provider === "calendly") {
     // Calendly uses the Stripe-style `t=<unix>,v1=<hex>` header, signing
     // `${timestamp}.${body}` with HMAC-SHA256 (hex).
-    const timestamp = options.timestamp ?? Math.floor(Date.now() / 1000);
     const signature = await hmacSign("SHA-256", secret, `${timestamp}.${built.body}`);
     headers["calendly-webhook-signature"] = `t=${timestamp},v1=${toHex(signature)}`;
   }
@@ -3767,7 +3571,6 @@ export async function buildTemplateSendOptions(
   if (provider === "mux") {
     // Mux uses the same Stripe-style `t=<unix>,v1=<hex>` header as Calendly,
     // signing `${timestamp}.${body}` with HMAC-SHA256 (hex).
-    const timestamp = options.timestamp ?? Math.floor(Date.now() / 1000);
     const signature = await hmacSign("SHA-256", secret, `${timestamp}.${built.body}`);
     headers["mux-signature"] = `t=${timestamp},v1=${toHex(signature)}`;
   }
@@ -3776,7 +3579,6 @@ export async function buildTemplateSendOptions(
     // Resend delivers through Svix: base64 HMAC-SHA256 of `${id}.${timestamp}.${body}`
     // keyed with the base64-decoded whsec_ secret, sent only as svix-* headers.
     const msgId = options.messageId ?? `msg_${randomHex(24)}`;
-    const timestamp = options.timestamp ?? Math.floor(Date.now() / 1000);
     const signature = await hmacSignRaw(
       "SHA-256",
       decodeStandardWebhookSecret(secret),

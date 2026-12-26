@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { assertSolvable, PowError, sha256Hex, solveChallenge } from "../pow";
+import { assertSolvable, PowError, solveChallenge } from "../pow";
 
 // The server's fixture (apps/web/lib/agent/pow.test.ts reads the same file):
 // both must agree on the nonces, which are the smallest that work.
@@ -10,15 +10,6 @@ const fixture = JSON.parse(
 ) as {
   vectors: { challenge: string; difficulty: number; count: number; nonces: string[] }[];
 };
-
-describe("sha256Hex", () => {
-  it("matches node:crypto across block boundaries", () => {
-    for (const length of [0, 1, 55, 56, 63, 64, 65, 119, 120, 200, 1000]) {
-      const input = "x".repeat(length) + "é".repeat(length % 3);
-      expect(sha256Hex(input)).toBe(createHash("sha256").update(input).digest("hex"));
-    }
-  });
-});
 
 describe("solveChallenge", () => {
   it.each(fixture.vectors)(

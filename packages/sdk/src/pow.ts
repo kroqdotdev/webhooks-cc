@@ -180,25 +180,6 @@ function* solveOne(
   }
 }
 
-/** SHA-256 hex digest of a UTF-8 string, with the solver's own implementation. */
-export function sha256Hex(input: string): string {
-  const bytes = encoder.encode(input);
-  const padded = new Uint8Array(Math.ceil((bytes.length + 9) / 64) * 64);
-  padded.set(bytes);
-  padded[bytes.length] = 0x80;
-  const bits = bytes.length * 8;
-  const view = new DataView(padded.buffer);
-  view.setUint32(padded.length - 8, Math.floor(bits / 2 ** 32));
-  view.setUint32(padded.length - 4, bits >>> 0);
-  const state = new Uint32Array(INITIAL_STATE);
-  const w = new Uint32Array(64);
-  for (let offset = 0; offset < padded.length; offset += 64) {
-    loadBlock(padded, offset, w);
-    compress(state, w);
-  }
-  return Array.from(state, (word) => (word >>> 0).toString(16).padStart(8, "0")).join("");
-}
-
 /** Checks the challenge before spending CPU on it. */
 export function assertSolvable(challenge: PowChallenge): void {
   if (challenge.algorithm !== "sha256-zero-bits") {

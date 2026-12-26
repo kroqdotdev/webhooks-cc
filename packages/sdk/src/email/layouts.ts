@@ -9,8 +9,8 @@ import type { EmailField } from "./fields";
  *
  * Layouts run only on webhooks.cc's servers, with RE2, so the parse is the
  * same in the dashboard, every delivery, the API and the SDKs; this module
- * only describes and checks them. The parsed result appears as `parsed` in
- * the email JSON.
+ * only describes them (the SDK's `layoutIssues()` checks them). The parsed
+ * result appears as `parsed` in the email JSON.
  */
 
 export const MAX_LAYOUTS = 50;

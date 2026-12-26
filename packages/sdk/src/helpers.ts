@@ -7,22 +7,14 @@ import type {
   SearchResult,
   TemplateProvider,
 } from "./types";
+import { formFields } from "./form-fields";
+import { headerValue as getHeaderValue } from "./rules";
 
 type RequestLike = Pick<Request, "headers" | "body" | "contentType"> &
   Partial<Pick<Request, "kind">> &
   Partial<Pick<RequestWithoutBody, "bodyOmitted">>;
 type SearchLike = Pick<SearchResult, "headers" | "body" | "contentType">;
 type WebhookLike = RequestLike | SearchLike;
-
-function getHeaderValue(headers: Record<string, string>, name: string): string | undefined {
-  const target = name.toLowerCase();
-  for (const [key, value] of Object.entries(headers)) {
-    if (key.toLowerCase() === target) {
-      return value;
-    }
-  }
-  return undefined;
-}
 
 function getContentType(request: WebhookLike): string | undefined {
   return request.contentType ?? getHeaderValue(request.headers, "content-type");
@@ -130,22 +122,7 @@ export function parseFormBody(request: WebhookLike): ParsedFormBody | undefined 
     return undefined;
   }
 
-  // Without a prototype, whose members a field could be named like.
-  const parsed: ParsedFormBody = Object.create(null);
-  for (const [key, value] of new URLSearchParams(request.body).entries()) {
-    const existing = parsed[key];
-    if (existing === undefined) {
-      parsed[key] = value;
-      continue;
-    }
-    if (Array.isArray(existing)) {
-      existing.push(value);
-      continue;
-    }
-    parsed[key] = [existing, value];
-  }
-
-  return { ...parsed };
+  return formFields(request.body);
 }
 
 /**
@@ -423,12 +400,6 @@ function normalizeGitLabEvent(event: string | undefined): string | null {
   }
 
   const normalized = event.trim().toLowerCase();
-  if (normalized === "push hook") {
-    return "push";
-  }
-  if (normalized === "merge request hook") {
-    return "merge_request";
-  }
   return normalized.replace(/\s+hook$/, "").replace(/\s+/g, "_");
 }
 

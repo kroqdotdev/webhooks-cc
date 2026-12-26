@@ -13,7 +13,8 @@
  * });
  * ```
  */
-import { apiUserAgent } from "./user-agent";
+import { DEFAULT_BASE_URL, stripTrailingSlashes } from "./base-url";
+import { apiUserAgent, SDK_VERSION } from "./user-agent";
 import type {
   BillingChangeResult,
   BillingTarget,
@@ -144,7 +145,7 @@ import {
   TEMPLATE_METADATA,
   TEMPLATE_PROVIDERS,
 } from "./templates";
-import { buildCurlExport, buildHarExport } from "./request-export";
+import { buildCurlExport, buildHarExport, STRIPPED_HEADERS } from "./request-export";
 import { WebhookFlowBuilder } from "./flow";
 import {
   validateAgentRepo,
@@ -184,7 +185,6 @@ import {
   type SandboxOptions,
 } from "./sandbox";
 
-const DEFAULT_BASE_URL = "https://webhooks.cc";
 const DEFAULT_WEBHOOK_URL = "https://go.webhooks.cc";
 const DEFAULT_TIMEOUT = 30000;
 
@@ -202,8 +202,6 @@ const DEFAULT_RETRY_STATUSES = [429, 500, 502, 503, 504];
 // which the API sends before doing anything: a POST that timed out may have
 // gone through, and repeating POST /endpoints would leave an extra endpoint.
 const IDEMPOTENT_METHODS = new Set(["GET", "HEAD", "OPTIONS", "PUT", "DELETE"]);
-declare const PKG_VERSION: string | undefined;
-const SDK_VERSION = typeof PKG_VERSION !== "undefined" ? PKG_VERSION : "0.0.0-dev";
 const WAIT_FOR_LOOKBACK_MS = 5 * 60 * 1000;
 /**
  * How long waitForCheckout() keeps polling a link that reads expired: a
@@ -240,35 +238,6 @@ const MAX_POLL_INTERVAL = 60000;
 const MAX_WAIT_CHECKS = 10_000;
 
 const ALLOWED_METHODS = new Set(["GET", "HEAD", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"]);
-
-// Headers stripped when replaying requests (hop-by-hop + sensitive)
-const HOP_BY_HOP_HEADERS = new Set([
-  "host",
-  "connection",
-  "content-length",
-  "transfer-encoding",
-  "keep-alive",
-  "te",
-  "trailer",
-  "upgrade",
-]);
-
-const SENSITIVE_HEADERS = new Set(["authorization", "cookie", "proxy-authorization", "set-cookie"]);
-
-// Proxy/CDN headers added by infrastructure — not part of the original request
-const PROXY_HEADERS = new Set([
-  "cdn-loop",
-  "cf-connecting-ip",
-  "cf-ipcountry",
-  "cf-ray",
-  "cf-visitor",
-  "via",
-  "x-forwarded-for",
-  "x-forwarded-host",
-  "x-forwarded-proto",
-  "x-real-ip",
-  "true-client-ip",
-]);
 
 /**
  * @deprecated Use {@link WebhooksCCError} instead. Kept for backward compatibility.
@@ -463,12 +432,7 @@ function statusError(
       return new NotFoundError(hint);
     }
     case 429: {
-      const retryAfterHeader = response.headers.get("retry-after");
-      let retryAfter: number | undefined;
-      if (retryAfterHeader) {
-        const parsed = parseInt(retryAfterHeader, 10);
-        retryAfter = Number.isNaN(parsed) ? undefined : parsed;
-      }
+      const retryAfter = parseRetryAfterHeader(response);
       // Parse X-RateLimit-* headers for structured metadata
       const limitHeader = response.headers.get("x-ratelimit-limit");
       const remainingHeader = response.headers.get("x-ratelimit-remaining");
@@ -718,6 +682,75 @@ type Listed<Options> = Options extends { bodies: false }
       ? Request | RequestWithoutBody
       : Request;
 
+/** Throws unless `url` is an http(s) URL; `label` is what the messages call it. */
+function assertHttpUrl(url: string, label: string): void {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new Error(`Invalid ${label}: "${url}" is not a valid URL`);
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error(`Invalid ${label}: only http and https protocols are supported`);
+  }
+}
+
+type ComposedRequest = { method: string; headers: Record<string, string>; body?: string };
+
+function bodyText(body: unknown): string | undefined {
+  return body === undefined || typeof body === "string" ? body : JSON.stringify(body);
+}
+
+/** A request without provider signing. */
+function composeUnsigned(options: SendOptions): ComposedRequest {
+  const method = (options.method ?? "POST").toUpperCase();
+  if (!ALLOWED_METHODS.has(method)) {
+    throw new Error(
+      `Invalid HTTP method: "${options.method}". Must be one of: ${[...ALLOWED_METHODS].join(", ")}`
+    );
+  }
+  const headers: Record<string, string> = { ...(options.headers ?? {}) };
+  const hasContentType = Object.keys(headers).some((k) => k.toLowerCase() === "content-type");
+  if (options.body !== undefined && !hasContentType) {
+    headers["Content-Type"] = "application/json";
+  }
+  return { method, headers, body: bodyText(options.body) };
+}
+
+/** What buildRequest() returns and sendTo() sends; `caller` names it in the secret message. */
+async function composeRequest(
+  url: string,
+  options: SendToOptions,
+  caller: string
+): Promise<ComposedRequest> {
+  assertHttpUrl(url, "URL");
+  if (!options.provider) return composeUnsigned(options);
+
+  assertTemplateProvider(options.provider);
+  if (
+    TEMPLATE_METADATA[options.provider]?.secretRequired !== false &&
+    (!options.secret || typeof options.secret !== "string")
+  ) {
+    throw new Error(`${caller} with provider "${options.provider}" requires a non-empty secret`);
+  }
+  const sendOptions = await buildTemplateSendOptions(url, {
+    provider: options.provider,
+    template: options.template,
+    secret: options.secret,
+    event: options.event,
+    body: options.body,
+    method: options.method,
+    headers: options.headers,
+    timestamp: options.timestamp,
+    messageId: options.messageId,
+  });
+  return {
+    method: (sendOptions.method ?? "POST").toUpperCase(),
+    headers: sendOptions.headers ?? {},
+    body: bodyText(sendOptions.body),
+  };
+}
+
 function parseRetryAfterHeader(response: Response): number | undefined {
   const retryAfterHeader = response.headers.get("retry-after");
   if (!retryAfterHeader) {
@@ -760,20 +793,6 @@ function buildStreamPath(slug: string, since?: number): string {
   }
   const query = params.toString();
   return `/api/stream/${slug}${query ? `?${query}` : ""}`;
-}
-
-function normalizeReconnectBackoff(value: number | string | undefined): number {
-  if (value === undefined) {
-    return DEFAULT_RETRY_BACKOFF_MS;
-  }
-  return Math.max(0, parseDuration(value));
-}
-
-function normalizeStreamIdleTimeout(value: number | string | undefined): number {
-  if (value === undefined) {
-    return DEFAULT_STREAM_IDLE_TIMEOUT_MS;
-  }
-  return Math.max(0, parseDuration(value));
 }
 
 // Reconnect replay only needs the ids near the resume cursor, so a bounded
@@ -1168,7 +1187,7 @@ function lateFields(request: Request): string {
 export async function collectMatchingRequests(
   fetchRequests: (since: number, limit: number, hold: Hold) => Promise<Request[]>,
   options: WaitForAllOptions,
-  waiting?: WaitDescription
+  waiting: WaitDescription
 ): Promise<Request[]> {
   const timeout = parseDuration(options.timeout ?? 30000);
   const rawPollInterval = parseDuration(options.pollInterval ?? 500);
@@ -1320,18 +1339,16 @@ export async function collectMatchingRequests(
 
   // Less than was asked for when the checks ran out first.
   const waited = Math.min(timeout, Date.now() - start);
-  throw waiting
-    ? new TimeoutError(
-        waited,
-        waitTimeoutMessage(waited, waiting, {
-          wanted: desiredCount,
-          matched: collected.length,
-          seen: seen.size,
-          filtered: waiting.filtered ?? options.match !== undefined,
-        }) + failedCheckNote(lastError),
-        { cause: lastError }
-      )
-    : new TimeoutError(waited, undefined, { cause: lastError });
+  throw new TimeoutError(
+    waited,
+    waitTimeoutMessage(waited, waiting, {
+      wanted: desiredCount,
+      matched: collected.length,
+      seen: seen.size,
+      filtered: waiting.filtered ?? options.match !== undefined,
+    }) + failedCheckNote(lastError),
+    { cause: lastError }
+  );
 }
 
 /**
@@ -1536,10 +1553,6 @@ export class WebhooksCC {
     }
   }
 
-  /**
-   * `repeatable` overrides whether a network error, a timeout or a 5xx is
-   * retried, for a call whose method says otherwise.
-   */
   /** A GET with the client's auth, sent once more with a renewed token after a 401. */
   private async fetchWithAuth(url: string, signal: AbortSignal): Promise<Response> {
     const send = async (forceRefresh: boolean) =>
@@ -1603,6 +1616,10 @@ export class WebhooksCC {
       onceWithinMs,
       signal,
     }: {
+      /**
+       * Overrides whether a network error, a timeout or a 5xx is retried,
+       * for a call whose method says otherwise.
+       */
       repeatable?: boolean;
       timeoutMs?: number;
       /**
@@ -1652,10 +1669,12 @@ export class WebhooksCC {
 
     // The token and its renewal are outside the attempt's timer, so the
     // call's own budget bounds them, or else the time a search must end by.
-    const tokenInTime = (token: Promise<string>): Promise<string> =>
-      deadline !== undefined || stopsAt === undefined
-        ? withinDeadline(token, deadline, timeoutMs)
-        : beforeStop(token, stopsAt, () => failure);
+    const tokenInTime = (token: Promise<string>): Promise<string> => {
+      if (deadline !== undefined) {
+        return rejectAt(token, deadline, () => new TimeoutError(timeoutMs ?? 0));
+      }
+      return stopsAt === undefined ? token : rejectAt(token, stopsAt, () => outOfTime(failure));
+    };
 
     while (true) {
       attempt++;
@@ -1684,11 +1703,7 @@ export class WebhooksCC {
       );
       const start = Date.now();
 
-      try {
-        this.hooks.onRequest?.({ method, url });
-      } catch {
-        // Hooks must not break the request flow
-      }
+      safely(() => this.hooks.onRequest?.({ method, url }));
 
       try {
         const headers = {
@@ -1736,11 +1751,7 @@ export class WebhooksCC {
             path,
             errorText
           );
-          try {
-            this.hooks.onError?.({ method, url, error, durationMs });
-          } catch {
-            // Hooks must not break the request flow
-          }
+          safely(() => this.hooks.onError?.({ method, url, error, durationMs }));
 
           if (
             attempt < maxAttempts &&
@@ -1764,11 +1775,7 @@ export class WebhooksCC {
           throw error;
         }
 
-        try {
-          this.hooks.onResponse?.({ method, url, status: response.status, durationMs });
-        } catch {
-          // Hooks must not break the request flow
-        }
+        safely(() => this.hooks.onResponse?.({ method, url, status: response.status, durationMs }));
 
         onHeaders?.(response.headers);
 
@@ -1809,16 +1816,14 @@ export class WebhooksCC {
             stopsAt !== undefined && attemptTimeout < clientTimeout
               ? deadlineTimeout(new TimeoutError(attemptTimeout, undefined, { cause: failure }))
               : new TimeoutError(attemptTimeout);
-          try {
+          safely(() =>
             this.hooks.onError?.({
               method,
               url,
               error: timeoutError,
               durationMs: Date.now() - start,
-            });
-          } catch {
-            // Hooks must not break the request flow
-          }
+            })
+          );
 
           if (
             attempt < maxAttempts &&
@@ -1839,16 +1844,9 @@ export class WebhooksCC {
 
         const isNetworkError = error instanceof Error;
         if (isNetworkError) {
-          try {
-            this.hooks.onError?.({
-              method,
-              url,
-              error,
-              durationMs: Date.now() - start,
-            });
-          } catch {
-            // Hooks must not break the request flow
-          }
+          safely(() =>
+            this.hooks.onError?.({ method, url, error, durationMs: Date.now() - start })
+          );
         }
 
         if (
@@ -2938,29 +2936,11 @@ export class WebhooksCC {
 
     send: async (slug: string, options: SendOptions = {}): Promise<Response> => {
       validatePathSegment(slug, "slug");
-      const rawMethod = (options.method ?? "POST").toUpperCase();
-      if (!ALLOWED_METHODS.has(rawMethod)) {
-        throw new Error(
-          `Invalid HTTP method: "${options.method}". Must be one of: ${[...ALLOWED_METHODS].join(", ")}`
-        );
-      }
-      const { headers = {}, body } = options;
-      const method = rawMethod;
-      const url = `${this.webhookUrl}/w/${slug}`;
-
-      const fetchHeaders: Record<string, string> = { ...headers };
-      const hasContentType = Object.keys(fetchHeaders).some(
-        (k) => k.toLowerCase() === "content-type"
-      );
-      if (body !== undefined && !hasContentType) {
-        fetchHeaders["Content-Type"] = "application/json";
-      }
-
-      return this.fetchImpl(url, {
+      const { method, headers, body } = composeUnsigned(options);
+      return this.fetchImpl(`${this.webhookUrl}/w/${slug}`, {
         method,
-        headers: fetchHeaders,
-        body:
-          body !== undefined ? (typeof body === "string" ? body : JSON.stringify(body)) : undefined,
+        headers,
+        body,
         signal: AbortSignal.timeout(this.timeout),
       });
     },
@@ -3166,25 +3146,14 @@ export class WebhooksCC {
         options,
         { repeatable: false }
       );
-      if (answer.approval) {
-        const approval = answer.approval;
-        return {
-          ...approval,
-          wait: (waitOptions) => this.approvals.wait<CreatedApiKey>(approval.id, waitOptions),
-        };
-      }
       // A browser session creates the key at once.
-      const created = answer as CreatedApiKey;
-      return {
-        id: "",
-        status: "completed",
-        action: "api_keys.create",
-        summary: `Created the API key "${created.name}".`,
-        code: "",
-        url: "",
-        expiresAt: created.expiresAt,
-        wait: async () => created,
-      };
+      return this.pendingOr(
+        answer,
+        "api_keys.create",
+        `Created the API key "${answer.name}".`,
+        () => answer as CreatedApiKey,
+        answer.expiresAt
+      );
     },
 
     /** Revoke an API key by id (from `list()`). */
@@ -3549,7 +3518,6 @@ export class WebhooksCC {
     route: string,
     body: Record<string, unknown> | null
   ): Promise<PendingApproval<BillingChangeResult>> {
-    if (teamId !== undefined) validatePathSegment(teamId, "teamId");
     const path = teamId !== undefined ? `/teams/${teamId}/billing/${route}` : `/billing/${route}`;
     const answer = await this.request<Record<string, unknown> | undefined>(
       body === null ? "DELETE" : "POST",
@@ -3582,7 +3550,8 @@ export class WebhooksCC {
     answer: { approval?: Approval } | undefined,
     action: string,
     summary: string,
-    immediate: () => T
+    immediate: () => T,
+    expiresAt = new Date().toISOString()
   ): PendingApproval<T> {
     if (answer?.approval) {
       const approval = answer.approval;
@@ -3601,7 +3570,7 @@ export class WebhooksCC {
       summary,
       code: "",
       url: "",
-      expiresAt: new Date().toISOString(),
+      expiresAt,
       wait: async () => done,
     };
   }
@@ -3797,14 +3766,11 @@ export class WebhooksCC {
         {},
         { repeatable: false }
       );
-      if (!answer.approval) {
+      return this.pendingOr<ConnectedGoogleAccount>(answer, "google.connect", "", () => {
         throw new WebhooksCCError(
           400,
           `A browser session connects by going to Google directly: ${answer.url ?? ""}`
         );
-      }
-      return this.pendingOr<ConnectedGoogleAccount>(answer, "google.connect", "", () => {
-        throw new Error("unreachable");
       });
     },
 
@@ -3821,14 +3787,11 @@ export class WebhooksCC {
         { connectionId },
         { repeatable: false }
       );
-      if (!answer.approval) {
+      return this.pendingOr<PickedSpreadsheet>(answer, "google.pick", "", () => {
         throw new WebhooksCCError(
           400,
           "Choosing from Drive in a browser session uses the picker directly."
         );
-      }
-      return this.pendingOr<PickedSpreadsheet>(answer, "google.pick", "", () => {
-        throw new Error("unreachable");
       });
     },
 
@@ -4135,8 +4098,10 @@ export class WebhooksCC {
       return requests.filter(matchEmail(criteria)) as EmailRequest[];
     },
 
-    /** One captured email by request ID. Throws NotFoundError for anything else. */
-    /** A captured email, with the endpoint's named fields and the reply text. */
+    /**
+     * One captured email by request ID, with the endpoint's named fields and
+     * the reply text. Throws NotFoundError when the request is missing or is not an email.
+     */
     get: async (requestId: string): Promise<EmailRequest> => {
       validatePathSegment(requestId, "requestId");
       const request = await this.request<Request>("GET", `/requests/${requestId}?extracts=true`);
@@ -4485,14 +4450,6 @@ export class WebhooksCC {
     },
   };
 
-  /**
-   * Destinations: where an endpoint's captures go. Each one has its own URL,
-   * what it gets (HTTP requests, emails, and a filter of conditions), how it
-   * is sent (as received, signed JSON, a JSON template with {{ placeholders }},
-   * or a chat message), its own signing secret and headers, retries, order,
-   * and optional throttling and delay. `forwarding.*` keeps working on the
-   * endpoint's primary destination. Only the endpoint's owner can manage them.
-   */
   /** Alerts: when an endpoint's email fields stop matching, mail stops, or a delivery fails for good. */
   alerts = {
     get: async (slug: string): Promise<{ settings: AlertSettings; events: AlertEvent[] }> => {
@@ -4512,6 +4469,14 @@ export class WebhooksCC {
     },
   };
 
+  /**
+   * Destinations: where an endpoint's captures go. Each one has its own URL,
+   * what it gets (HTTP requests, emails, and a filter of conditions), how it
+   * is sent (as received, signed JSON, a JSON template with {{ placeholders }},
+   * or a chat message), its own signing secret and headers, retries, order,
+   * and optional throttling and delay. `forwarding.*` keeps working on the
+   * endpoint's primary destination. Only the endpoint's owner can manage them.
+   */
   destinations = {
     /** The endpoint's destinations in order; `summary: true` adds the last 24 hours to each. */
     list: async (
@@ -4652,75 +4617,7 @@ export class WebhooksCC {
     url: string,
     options: SendToOptions = {}
   ): Promise<{ url: string; method: string; headers: Record<string, string>; body?: string }> => {
-    let parsed: URL;
-    try {
-      parsed = new URL(url);
-    } catch {
-      throw new Error(`Invalid URL: "${url}" is not a valid URL`);
-    }
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-      throw new Error("Invalid URL: only http and https protocols are supported");
-    }
-
-    if (options.provider) {
-      assertTemplateProvider(options.provider);
-      if (
-        TEMPLATE_METADATA[options.provider]?.secretRequired !== false &&
-        (!options.secret || typeof options.secret !== "string")
-      ) {
-        throw new Error(
-          `buildRequest with provider "${options.provider}" requires a non-empty secret`
-        );
-      }
-      const sendOptions = await buildTemplateSendOptions(url, {
-        provider: options.provider,
-        template: options.template,
-        secret: options.secret,
-        event: options.event,
-        body: options.body,
-        method: options.method,
-        headers: options.headers,
-        timestamp: options.timestamp,
-        messageId: options.messageId,
-      });
-
-      return {
-        url,
-        method: (sendOptions.method ?? "POST").toUpperCase(),
-        headers: sendOptions.headers ?? {},
-        body:
-          sendOptions.body !== undefined
-            ? typeof sendOptions.body === "string"
-              ? sendOptions.body
-              : JSON.stringify(sendOptions.body)
-            : undefined,
-      };
-    }
-
-    // Plain request without provider signing
-    const method = (options.method ?? "POST").toUpperCase();
-    if (!ALLOWED_METHODS.has(method)) {
-      throw new Error(
-        `Invalid HTTP method: "${options.method}". Must be one of: ${[...ALLOWED_METHODS].join(", ")}`
-      );
-    }
-    const headers: Record<string, string> = { ...(options.headers ?? {}) };
-    const hasContentType = Object.keys(headers).some((k) => k.toLowerCase() === "content-type");
-    if (options.body !== undefined && !hasContentType) {
-      headers["Content-Type"] = "application/json";
-    }
-
-    return {
-      url,
-      method,
-      headers,
-      body:
-        options.body !== undefined
-          ? typeof options.body === "string"
-            ? options.body
-            : JSON.stringify(options.body)
-          : undefined,
-    };
+    return { url, ...(await composeRequest(url, options, "buildRequest")) };
   };
 
   /**
@@ -4733,72 +4630,11 @@ export class WebhooksCC {
    * @returns Raw fetch Response from the target
    */
   sendTo = async (url: string, options: SendToOptions = {}): Promise<Response> => {
-    let parsed: URL;
-    try {
-      parsed = new URL(url);
-    } catch {
-      throw new Error(`Invalid URL: "${url}" is not a valid URL`);
-    }
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-      throw new Error("Invalid URL: only http and https protocols are supported");
-    }
-
-    if (options.provider) {
-      assertTemplateProvider(options.provider);
-      if (
-        TEMPLATE_METADATA[options.provider]?.secretRequired !== false &&
-        (!options.secret || typeof options.secret !== "string")
-      ) {
-        throw new Error(`sendTo with provider "${options.provider}" requires a non-empty secret`);
-      }
-      const sendOptions = await buildTemplateSendOptions(url, {
-        provider: options.provider,
-        template: options.template,
-        secret: options.secret,
-        event: options.event,
-        body: options.body,
-        method: options.method,
-        headers: options.headers,
-        timestamp: options.timestamp,
-        messageId: options.messageId,
-      });
-
-      const method = (sendOptions.method ?? "POST").toUpperCase();
-      return this.fetchImpl(url, {
-        method,
-        headers: sendOptions.headers ?? {},
-        body:
-          sendOptions.body !== undefined
-            ? typeof sendOptions.body === "string"
-              ? sendOptions.body
-              : JSON.stringify(sendOptions.body)
-            : undefined,
-        signal: AbortSignal.timeout(this.timeout),
-      });
-    }
-
-    // Plain request without provider signing
-    const method = (options.method ?? "POST").toUpperCase();
-    if (!ALLOWED_METHODS.has(method)) {
-      throw new Error(
-        `Invalid HTTP method: "${options.method}". Must be one of: ${[...ALLOWED_METHODS].join(", ")}`
-      );
-    }
-    const headers: Record<string, string> = { ...(options.headers ?? {}) };
-    const hasContentType = Object.keys(headers).some((k) => k.toLowerCase() === "content-type");
-    if (options.body !== undefined && !hasContentType) {
-      headers["Content-Type"] = "application/json";
-    }
-
+    const { method, headers, body } = await composeRequest(url, options, "sendTo");
     return this.fetchImpl(url, {
       method,
       headers,
-      body:
-        options.body !== undefined
-          ? typeof options.body === "string"
-            ? options.body
-            : JSON.stringify(options.body)
-          : undefined,
+      body,
       signal: AbortSignal.timeout(this.timeout),
     });
   };
@@ -5051,9 +4887,6 @@ export class WebhooksCC {
         if (!page.hasMore || !page.cursor) {
           break;
         }
-        if (options.limit !== undefined && requests.length >= options.limit) {
-          break;
-        }
         cursor = page.cursor;
       }
 
@@ -5095,16 +4928,7 @@ export class WebhooksCC {
     replay: async (requestId: string, targetUrl: string): Promise<Response> => {
       validatePathSegment(requestId, "requestId");
 
-      // Validate target URL
-      let parsed: URL;
-      try {
-        parsed = new URL(targetUrl);
-      } catch {
-        throw new Error(`Invalid targetUrl: "${targetUrl}" is not a valid URL`);
-      }
-      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-        throw new Error(`Invalid targetUrl: only http and https protocols are supported`);
-      }
+      assertHttpUrl(targetUrl, "targetUrl");
 
       const captured = await this.requests.get(requestId);
       if (isEmailKind(captured)) {
@@ -5115,15 +4939,10 @@ export class WebhooksCC {
         );
       }
 
-      // Strip hop-by-hop and sensitive headers
       const headers: Record<string, string> = {};
       for (const [key, val] of Object.entries(captured.headers)) {
         const lower = key.toLowerCase();
-        if (
-          !HOP_BY_HOP_HEADERS.has(lower) &&
-          !SENSITIVE_HEADERS.has(lower) &&
-          !PROXY_HEADERS.has(lower)
-        ) {
+        if (!STRIPPED_HEADERS.has(lower)) {
           headers[key] = val;
         }
       }
@@ -5180,9 +4999,11 @@ export class WebhooksCC {
       const baseUrl = this.baseUrl;
       const fetchWithAuth = this.fetchWithAuth.bind(this);
       const timeoutMs = timeout !== undefined ? parseDuration(timeout) : undefined;
-      const idleTimeoutMs = normalizeStreamIdleTimeout(options.idleTimeout);
+      const idleTimeoutMs = parseDuration(options.idleTimeout ?? DEFAULT_STREAM_IDLE_TIMEOUT_MS);
       const maxReconnectAttempts = Math.max(0, Math.floor(options.maxReconnectAttempts ?? 5));
-      const reconnectBackoffMs = normalizeReconnectBackoff(options.reconnectBackoffMs);
+      const reconnectBackoffMs = parseDuration(
+        options.reconnectBackoffMs ?? DEFAULT_RETRY_BACKOFF_MS
+      );
 
       return {
         [Symbol.asyncIterator](): AsyncIterableIterator<Request> {
@@ -5391,7 +5212,6 @@ export class WebhooksCC {
                     break;
                   }
 
-                  // Only yield actual request events
                   if (value.event === "request") {
                     const req = parseStreamRequest(value.data);
                     if (!req) {
@@ -5490,42 +5310,31 @@ export class WebhooksCC {
   };
 }
 
-/** Returns a promise that resolves after the specified milliseconds. */
-/** `promise`, or a TimeoutError once `deadline` passes, whichever is first. */
-function withinDeadline<T>(
-  promise: Promise<T>,
-  deadline: number | undefined,
-  budgetMs: number | undefined
-): Promise<T> {
-  if (deadline === undefined) return promise;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<never>((_, reject) => {
-    timer = setTimeout(
-      () => reject(new TimeoutError(budgetMs ?? 0)),
-      Math.max(0, deadline - Date.now())
-    );
-  });
-  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
-}
-
 /** What ends a search's or a wait's call whose time has run out, and why its attempt before failed. */
 function outOfTime(cause: unknown): TimeoutError {
   return deadlineTimeout(new TimeoutError(0, "The call's time ran out", { cause }));
 }
 
-/**
- * `promise`, or a deadline timeout (see deadlineTimeout) once `stopAt` has
- * come: a search or a wait must not wait longer for an access token.
- */
-function beforeStop<T>(promise: Promise<T>, stopAt: number, cause: () => unknown): Promise<T> {
+/** `promise`, or `error()` once the time `at` has come, whichever is first. */
+function rejectAt<T>(promise: Promise<T>, at: number, error: () => Error): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(outOfTime(cause())), Math.max(0, stopAt - Date.now()));
+    timer = setTimeout(() => reject(error()), Math.max(0, at - Date.now()));
   });
   return Promise.race([promise, late]).finally(() => clearTimeout(timer));
 }
 
-function sleep(ms: number): Promise<void> {
+/** Runs a client's hook. */
+function safely(hook: () => void): void {
+  try {
+    hook();
+  } catch {
+    // Hooks must not break the request flow
+  }
+}
+
+/** Returns a promise that resolves after the specified milliseconds. */
+export function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
@@ -5617,10 +5426,4 @@ function mayStillBePaid(checkout: CheckoutLink): boolean {
   if (checkout.opened === false) return false;
   const expiredAt = Date.parse(checkout.expiresAt);
   return !Number.isFinite(expiredAt) || Date.now() - expiredAt < CHECKOUT_LATE_PAYMENT_MS;
-}
-
-function stripTrailingSlashes(url: string): string {
-  let i = url.length;
-  while (i > 0 && url[i - 1] === "/") i--;
-  return i === url.length ? url : url.slice(0, i);
 }

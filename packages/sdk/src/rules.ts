@@ -320,11 +320,6 @@ export function walkPath(root: unknown, keys: readonly string[]): unknown {
 // Values
 // ---------------------------------------------------------------------------
 
-/** A number as JavaScript prints it. */
-export function formatNumber(n: number): string {
-  return String(n);
-}
-
 /**
  * A JSON value as text: strings as they are, numbers as JavaScript prints
  * them, objects and arrays as compact JSON in their own key order.
@@ -332,7 +327,7 @@ export function formatNumber(n: number): string {
 export function valueToText(value: unknown): string {
   if (value === undefined || value === null) return "";
   if (typeof value === "string") return value;
-  if (typeof value === "number") return formatNumber(value);
+  if (typeof value === "number") return String(value);
   if (typeof value === "boolean") return value ? "true" : "false";
   return JSON.stringify(value);
 }
@@ -453,7 +448,8 @@ function bodyOf(subject: RuleSubject): Body {
   return body;
 }
 
-function headerValue(headers: Record<string, string>, name: string): string | undefined {
+/** A header by its name in any case. */
+export function headerValue(headers: Record<string, string>, name: string): string | undefined {
   const lower = name.toLowerCase();
   for (const [key, value] of Object.entries(headers)) {
     if (key.toLowerCase() === lower) return value;
@@ -611,10 +607,7 @@ export function evaluateCondition(
 
   if (op === "exists" || op === "not_exists") {
     const present =
-      resolved.kind === "many"
-        ? resolved.values.length > 0
-        : resolved.value !== undefined &&
-          !(condition.field === "spam_score" && resolved.value === null);
+      resolved.kind === "many" ? resolved.values.length > 0 : resolved.value !== undefined;
     return op === "exists" ? present : !present;
   }
 

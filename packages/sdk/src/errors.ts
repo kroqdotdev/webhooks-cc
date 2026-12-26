@@ -29,7 +29,6 @@ export class WebhooksCCError extends Error {
   ) {
     super(message);
     this.name = "WebhooksCCError";
-    Object.setPrototypeOf(this, new.target.prototype);
   }
 }
 
@@ -205,6 +204,5 @@ export class WebhookVerificationError extends Error {
   ) {
     super(message);
     this.name = "WebhookVerificationError";
-    Object.setPrototypeOf(this, new.target.prototype);
   }
 }
