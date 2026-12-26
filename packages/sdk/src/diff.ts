@@ -45,7 +45,7 @@ type ComparableRequest = Pick<Request, "method" | "path" | "headers" | "body"> &
   Partial<Pick<Request, "queryParams" | "contentType">>;
 type JsonChanges = Record<string, ValueDifference<unknown>>;
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
+export function isPlainObject(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 

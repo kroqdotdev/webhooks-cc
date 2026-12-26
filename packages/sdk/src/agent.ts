@@ -10,8 +10,8 @@
  */
 import { apiUserAgent } from "./user-agent";
 import { solveChallenge, type PowChallenge, type SolveOptions } from "./pow";
+import { DEFAULT_BASE_URL, stripTrailingSlashes } from "./base-url";
 
-const DEFAULT_BASE_URL = "https://webhooks.cc";
 const DEFAULT_TIMEOUT = 30_000;
 const JWT_BEARER_GRANT = "urn:ietf:params:oauth:grant-type:jwt-bearer";
 const CLAIM_GRANT = "urn:workos:agent-auth:grant-type:claim";
@@ -43,9 +43,7 @@ export class AgentAuthError extends Error {
 }
 
 function base(options: AgentRequestOptions): string {
-  let url = options.baseUrl ?? DEFAULT_BASE_URL;
-  while (url.endsWith("/")) url = url.slice(0, -1);
-  return url;
+  return stripTrailingSlashes(options.baseUrl ?? DEFAULT_BASE_URL);
 }
 
 async function call(

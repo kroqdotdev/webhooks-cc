@@ -1,20 +1,7 @@
 import type { EmailAddress } from "./email/types";
 import type { EmailCriteria, EmailRequest, Request } from "./types";
-import { parseJsonBody, matchJsonField } from "./helpers";
-import { globToRegexSource } from "./rules";
-
-// Re-export matchJsonField for convenience
-export { matchJsonField };
-
-function getHeaderValue(headers: Record<string, string>, name: string): string | undefined {
-  const lowerName = name.toLowerCase();
-  for (const [key, value] of Object.entries(headers)) {
-    if (key.toLowerCase() === lowerName) {
-      return value;
-    }
-  }
-  return undefined;
-}
+import { extractJsonField, parseJsonBody } from "./helpers";
+import { globToRegexSource, headerValue as getHeaderValue } from "./rules";
 
 /** The receiver's globs (rules.ts): `*` within a segment, `**` across them, `?` one character. */
 function globToRegExp(pattern: string): RegExp {
@@ -92,28 +79,9 @@ export function matchQueryParam(key: string, value?: string): (request: Request)
  * ```
  */
 export function matchBodyPath(path: string, value: unknown): (request: Request) => boolean {
-  const keys = path.split(".");
-  return (request: Request) => {
-    const body = parseJsonBody(request);
-    if (typeof body !== "object" || body === null) return false;
-
-    let current: unknown = body;
-    for (const key of keys) {
-      if (current === null || current === undefined) return false;
-      if (Array.isArray(current)) {
-        const idx = Number(key);
-        if (!Number.isInteger(idx) || idx < 0 || idx >= current.length) return false;
-        current = current[idx];
-      } else if (typeof current === "object") {
-        if (!Object.prototype.hasOwnProperty.call(current, key)) return false;
-        current = (current as Record<string, unknown>)[key];
-      } else {
-        return false;
-      }
-    }
-
-    return current === value;
-  };
+  return (request: Request) =>
+    // A request without the path never matches, not even for undefined.
+    value !== undefined && extractJsonField(request, path) === value;
 }
 
 /** Match a deep partial subset of the parsed JSON body. */

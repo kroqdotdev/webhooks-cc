@@ -1,11 +1,6 @@
 import { describe, it, expect } from "vitest";
-import {
-  matchBodyPath,
-  matchQueryParam,
-  matchBodySubset,
-  matchContentType,
-  matchJsonField,
-} from "../matchers";
+import { matchBodyPath, matchQueryParam, matchBodySubset, matchContentType } from "../matchers";
+import { matchJsonField } from "../helpers";
 import type { Request } from "../types";
 
 function makeRequest(overrides: Partial<Request> = {}): Request {
@@ -57,7 +52,7 @@ describe("matchContentType", () => {
   });
 });
 
-describe("matchJsonField (re-export)", () => {
+describe("matchJsonField", () => {
   it("matches top-level JSON field", () => {
     const matcher = matchJsonField("action", "created");
     expect(matcher(makeRequest({ body: JSON.stringify({ action: "created" }) }))).toBe(true);

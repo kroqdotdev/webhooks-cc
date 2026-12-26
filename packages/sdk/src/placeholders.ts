@@ -18,7 +18,7 @@
  * between `{{` and `}}` that is not a valid placeholder.
  */
 
-import { formatNumber, parsePath, valueToText, walkPath, parseStructuredBody } from "./rules";
+import { parsePath, valueToText, walkPath, parseStructuredBody } from "./rules";
 
 /** The filters a placeholder can use, in the order they are applied. */
 export type TemplateFilter =
@@ -531,7 +531,7 @@ class Filler {
     if (this.mode === "json" && !raw) {
       if (value === undefined) return "";
       if (typeof value === "string") return jsonEscape(head(value, max));
-      return typeof value === "number" ? formatNumber(value) : this.json(value, max);
+      return typeof value === "number" ? String(value) : this.json(value, max);
     }
     const text = this.text(value, max);
     if (this.mode === "header") return headerSafe(text);

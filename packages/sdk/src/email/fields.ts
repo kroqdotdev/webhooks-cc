@@ -12,8 +12,6 @@ import type { EmailAddress, EmailCapture } from "./types";
  * pattern. Nothing here builds a RegExp from a pattern.
  */
 
-/** The part of an email a field reads. */
-
 /** The first `max` UTF-16 units, one fewer rather than half a surrogate pair. */
 function clipChars(text: string, max: number): string {
   if (text.length <= max) return text;
@@ -21,6 +19,7 @@ function clipChars(text: string, max: number): string {
   return text.slice(0, last >= 0xd800 && last <= 0xdbff ? max - 1 : max);
 }
 
+/** The part of an email a field reads. */
 export type EmailFieldSource = "subject" | "text" | "html" | "from" | "to" | "header";
 
 export const EMAIL_FIELD_SOURCES: readonly EmailFieldSource[] = [

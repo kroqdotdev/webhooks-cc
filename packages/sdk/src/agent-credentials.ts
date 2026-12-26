@@ -9,6 +9,8 @@
  * `node:fs` through `process.getBuiltinModule`, so this module stays safe to
  * bundle for browsers, where there is simply no file.
  */
+import { isPlainObject } from "./diff";
+import { stripTrailingSlashes } from "./base-url";
 
 export type CredentialSlotName = "claimed" | "sandbox";
 
@@ -51,10 +53,6 @@ const OPTIONAL = [
   "access_token",
   "access_token_expires",
 ] as const;
-
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 /** An object's own property, never one it inherits (`__proto__` reads its prototype). */
 function ownValue(object: Record<string, unknown>, key: string): unknown {
@@ -119,9 +117,7 @@ function joinPath(base: string, parts: string[], separator: string): string {
  * lowercased (the path, if any, keeps its case).
  */
 export function normalizeIssuer(baseUrl: string): string {
-  let end = baseUrl.length;
-  while (end > 0 && baseUrl[end - 1] === "/") end--;
-  const url = baseUrl.slice(0, end);
+  const url = stripTrailingSlashes(baseUrl);
   const scheme = url.indexOf("://");
   if (scheme < 0) return url;
   const pathStart = url.indexOf("/", scheme + 3);
@@ -132,7 +128,7 @@ export function normalizeIssuer(baseUrl: string): string {
 
 /** The slot when it is well formed, else null. Says nothing about expiry. */
 function parseSlot(value: unknown): CredentialSlot | null {
-  if (!isObject(value)) return null;
+  if (!isPlainObject(value)) return null;
   for (const key of REQUIRED) {
     if (typeof value[key] !== "string" || value[key] === "") return null;
   }
@@ -164,9 +160,10 @@ export interface CredentialSlots {
 /** The live slots for an issuer in a parsed file (null when there is no file). */
 export function readSlots(file: unknown, issuer: string, now: number): CredentialSlots {
   const none: CredentialSlots = { claimed: null, sandbox: null };
-  if (!isObject(file) || file.version !== FORMAT_VERSION || !isObject(file.issuers)) return none;
+  if (!isPlainObject(file) || file.version !== FORMAT_VERSION || !isPlainObject(file.issuers))
+    return none;
   const entry = ownValue(file.issuers, normalizeIssuer(issuer));
-  if (!isObject(entry)) return none;
+  if (!isPlainObject(entry)) return none;
   const live = (value: unknown) => {
     const slot = parseSlot(value);
     return slot && isSlotLive(slot, now) ? slot : null;
@@ -187,14 +184,14 @@ export function applyWrite(
   write: CredentialWrite,
   now: number
 ): Record<string, unknown> | null | "unchanged" {
-  if (isObject(before) && "version" in before && before.version !== FORMAT_VERSION) {
+  if (isPlainObject(before) && "version" in before && before.version !== FORMAT_VERSION) {
     return "unchanged";
   }
   const root: Record<string, unknown> =
-    isObject(before) && before.version === FORMAT_VERSION
+    isPlainObject(before) && before.version === FORMAT_VERSION
       ? structuredClone(before)
       : { version: FORMAT_VERSION };
-  const issuers: Record<string, unknown> = isObject(root.issuers) ? root.issuers : {};
+  const issuers: Record<string, unknown> = isPlainObject(root.issuers) ? root.issuers : {};
   const key = normalizeIssuer(issuer);
   const slotName = "set" in write ? write.set : write.remove;
   // The issuer and slot name come from the caller: as "__proto__" (and its
@@ -202,7 +199,7 @@ export function applyWrite(
   if (key === "__proto__" || key === "constructor" || key === "prototype") return "unchanged";
   if (slotName !== "claimed" && slotName !== "sandbox") return "unchanged";
   const found = ownValue(issuers, key);
-  const entry: Record<string, unknown> = isObject(found) ? found : {};
+  const entry: Record<string, unknown> = isPlainObject(found) ? found : {};
   if (write.ifRegistration !== undefined) {
     const current = parseSlot(ownValue(entry, slotName));
     if (current?.registration_id !== write.ifRegistration) return "unchanged";
@@ -215,7 +212,7 @@ export function applyWrite(
   issuers[key] = entry;
 
   for (const [name, value] of Object.entries(issuers)) {
-    if (!isObject(value)) {
+    if (!isPlainObject(value)) {
       delete issuers[name];
       continue;
     }
@@ -238,14 +235,14 @@ export function applyWrite(
 type NodeFs = typeof import("node:fs");
 type NodeOs = typeof import("node:os");
 
-interface NodeProcess {
+export interface NodeProcess {
   platform: string;
   env: Record<string, string | undefined>;
-  pid: number;
+  on(event: "exit", listener: () => void): unknown;
   getBuiltinModule?: (id: string) => unknown;
 }
 
-function nodeProcess(): NodeProcess | null {
+export function nodeProcess(): NodeProcess | null {
   const candidate = (globalThis as { process?: NodeProcess }).process;
   return candidate && typeof candidate.getBuiltinModule === "function" ? candidate : null;
 }

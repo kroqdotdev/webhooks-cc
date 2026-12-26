@@ -1,6 +1,6 @@
 declare const PKG_VERSION: string | undefined;
 
-const SDK_VERSION = typeof PKG_VERSION !== "undefined" ? PKG_VERSION : "0.0.0-dev";
+export const SDK_VERSION = typeof PKG_VERSION !== "undefined" ? PKG_VERSION : "0.0.0-dev";
 
 /**
  * The User-Agent for calls to the webhooks.cc API: the caller's own product

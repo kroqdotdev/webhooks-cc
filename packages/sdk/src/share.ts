@@ -6,6 +6,7 @@
  */
 import type { ChildProcess } from "node:child_process";
 import type { Interface } from "node:readline";
+import { nodeProcess, type NodeProcess } from "./agent-credentials";
 import { WebhooksCCError } from "./errors";
 import { sendable } from "./utils";
 
@@ -117,18 +118,6 @@ export interface LiveShare {
   stop(): Promise<void>;
   /** Settles when the share ends, however it ends, with why. */
   closed: Promise<{ reason: string }>;
-}
-
-interface NodeProcess {
-  env: Record<string, string | undefined>;
-  platform?: string;
-  getBuiltinModule?: (id: string) => unknown;
-  on(event: "exit", listener: () => void): unknown;
-}
-
-function nodeProcess(): NodeProcess | null {
-  const candidate = (globalThis as { process?: NodeProcess }).process;
-  return candidate && typeof candidate.getBuiltinModule === "function" ? candidate : null;
 }
 
 /**

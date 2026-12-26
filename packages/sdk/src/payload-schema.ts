@@ -8,6 +8,8 @@
  * `@webhooks-cc/sdk/schema`, so it must not pull in the client.
  */
 
+import { formFields } from "./form-fields";
+
 export type PayloadSchemaFormat = "typescript" | "zod" | "pydantic" | "json-schema";
 
 export const PAYLOAD_SCHEMA_FORMATS: readonly PayloadSchemaFormat[] = [
@@ -392,12 +394,7 @@ function renderTypeScript(model: Model): string {
 /** True when the root is not just an object, so it needs a type alias. */
 function hasOtherKinds(shape: Shape): boolean {
   return (
-    shape.boolean ||
-    shape.string ||
-    shape.number !== null ||
-    shape.array !== null ||
-    shape.deep ||
-    isUntyped(shape)
+    shape.boolean || shape.string || shape.number !== null || shape.array !== null || shape.deep
   );
 }
 
@@ -698,14 +695,7 @@ export function payloadSample(request: SchemaRequestLike): unknown {
     }
   }
   if (contentType === "application/x-www-form-urlencoded") {
-    const fields: Record<string, string | string[]> = Object.create(null);
-    for (const [key, value] of new URLSearchParams(body)) {
-      const existing = fields[key];
-      if (existing === undefined) fields[key] = value;
-      else if (Array.isArray(existing)) existing.push(value);
-      else fields[key] = [existing, value];
-    }
-    return { ...fields };
+    return formFields(body);
   }
   return undefined;
 }

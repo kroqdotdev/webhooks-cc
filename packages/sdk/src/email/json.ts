@@ -18,7 +18,6 @@ import type { ParsedEmail } from "./layouts";
  * in step with the docs.
  */
 
-/** The DKIM verdict across signatures: a pass wins, otherwise the first result. */
 /** The score, threshold and action, when rspamd scored the email. */
 function spamVerdict(email: EmailCapture): EmailReceivedData["spam"] {
   const spam = email.spam;
@@ -28,6 +27,7 @@ function spamVerdict(email: EmailCapture): EmailReceivedData["spam"] {
   return { score: spam.score, required: spam.required, action: spam.action };
 }
 
+/** The DKIM verdict across signatures: a pass wins, otherwise the first result. */
 function dkimVerdict(email: EmailCapture): string | null {
   const results = email.auth?.dkim ?? [];
   if (results.some((check) => check.result === "pass")) return "pass";

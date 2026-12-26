@@ -4,10 +4,6 @@ import type { EmailField } from "./email/fields";
 import type { Layout, ParsedEmail } from "./email/layouts";
 import type { InboundEmailFormat } from "./email/inbound";
 
-/**
- * A webhook endpoint that captures incoming HTTP requests.
- * Create endpoints via the dashboard or SDK to receive webhooks.
- */
 /** Team sharing metadata for an endpoint. */
 export interface TeamShare {
   /** Team identifier */
@@ -22,6 +18,10 @@ export interface TeamShare {
  */
 export type EndpointSite = "webhooks" | "mailhooks" | "both";
 
+/**
+ * A webhook endpoint that captures incoming HTTP requests.
+ * Create endpoints via the dashboard or SDK to receive webhooks.
+ */
 export interface Endpoint {
   /** Unique identifier for this endpoint */
   id: string;
@@ -516,7 +516,7 @@ export interface UsageInfo {
   periodEnd: number | null;
   /** Attachment pages parsed by layouts this page window; null when it could not be read. */
   parsedPages?: ParsedPagesUsage | null;
-  /** What visitors downloaded from `whk share` previews this UTC month; null where sharing is not offered. */
+  /** What passed through `whk share` previews this UTC month, both ways (downloads and uploads); null where sharing is not offered. */
   previewData?: PreviewDataUsage | null;
   /** AI assists over the rolling 30 days on endpoints no team pays for; null where they are not offered. */
   aiAssists?: AiAssistsUsage | null;
@@ -1153,11 +1153,11 @@ export interface OperationDescription {
  * Supports optional provider signing (Standard Webhooks, Stripe, etc.).
  */
 export interface SendToOptions {
-  /** Provider template for signing (optional). When set, secret is required. */
+  /** Provider template for signing (optional). When set, secret is required unless the provider's `secretRequired` is false. */
   provider?: TemplateProvider;
   /** Provider-specific template preset (e.g. "checkout.session.completed" for Stripe) */
   template?: string;
-  /** Secret for provider signature generation (required when provider is set) */
+  /** Secret for provider signature generation (required with a provider that signs with one) */
   secret?: string;
   /** Event name for provider headers */
   event?: string;
@@ -1507,7 +1507,6 @@ export interface DeliveryAttempt {
   responseExcerpt: string | null;
 }
 
-/** One delivery of a captured request or email, with every try. */
 /** The destination a delivery went to, as the log names it. */
 export interface DeliveryDestinationRef {
   id: string;
@@ -1517,6 +1516,7 @@ export interface DeliveryDestinationRef {
   url: string;
 }
 
+/** One delivery of a captured request or email, with every try. */
 export interface ForwardingDelivery {
   id: string;
   requestId: string;
@@ -1607,7 +1607,7 @@ export type DestinationAttachments = "links" | "inline" | "none";
 
 /** A Google Sheets destination's settings (format "sheets"). */
 export interface SheetsConfig {
-  /** One of your connected Google accounts (connected in the dashboard) */
+  /** One of your connected Google accounts (`google.connect()` connects one) */
   connectionId: string;
   spreadsheetId: string;
   /** The tab rows go to */
@@ -2211,7 +2211,7 @@ export interface AiSetupResult {
   used: number;
 }
 
-/** An add-on's state for one account or team (extra requests, parsed pages or domains). */
+/** What an add-on adds: extra requests, parsed pages or domains. */
 export type CapacityResource = "requests" | "pages" | "domains";
 
 /**
@@ -2384,7 +2384,7 @@ export interface CapacityState {
   [field: string]: unknown;
 }
 
-/** What the account pays for (`GET /api/billing`). Changing it still takes a browser session. */
+/** What the account pays for (`GET /api/billing`). With an API key, a change waits for the owner's approval unless the agent budget pays for it. */
 export interface BillingSummary {
   plan: "free" | "pro" | "business";
   /** The plan's subscription; null on Free. */

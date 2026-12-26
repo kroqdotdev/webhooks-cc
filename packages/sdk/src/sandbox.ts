@@ -38,6 +38,7 @@ import {
   type CredentialSlot,
   type CredentialSlotName,
 } from "./agent-credentials";
+import { DEFAULT_BASE_URL, stripTrailingSlashes } from "./base-url";
 import {
   collectMatchingRequests,
   markAgentClient,
@@ -55,7 +56,6 @@ import type {
   WaitForOptions,
 } from "./types";
 
-const DEFAULT_BASE_URL = "https://webhooks.cc";
 const DAMAGED_TOKEN =
   "The agent's access token has a character in it that cannot be sent, such as a line break.";
 /** Re-exchange this long before a token expires. */
@@ -63,7 +63,11 @@ const REFRESH_MARGIN_MS = 60_000;
 /** Captures one sandbox endpoint takes before it answers 429 (as on the server). */
 const SANDBOX_REQUESTS_PER_ENDPOINT = 25;
 /** The sandbox limits webhooks.cc enforces, for a sandbox read back from the file. */
-const SANDBOX_LIMITS = { maxEndpoints: 3, maxRequestsPerEndpoint: 25, maxRequests: 100 };
+const SANDBOX_LIMITS = {
+  maxEndpoints: 3,
+  maxRequestsPerEndpoint: SANDBOX_REQUESTS_PER_ENDPOINT,
+  maxRequests: 100,
+};
 
 /** The registration-wide limits and what is used of them. */
 export interface SandboxLimits {
@@ -132,12 +136,6 @@ export class SandboxError extends WebhooksCCError {
 
 function isInvalidGrant(error: unknown): boolean {
   return error instanceof AgentAuthError && error.code === "invalid_grant";
-}
-
-function stripTrailingSlashes(url: string): string {
-  let end = url.length;
-  while (end > 0 && url.charCodeAt(end - 1) === 47) end--;
-  return url.slice(0, end);
 }
 
 /** A slot in the credential file that a token source keeps up to date. */
@@ -879,5 +877,3 @@ export async function connectAccount(options: ConnectOptions): Promise<PendingCo
     registration.claim
   );
 }
-
-export { AgentAuthError };

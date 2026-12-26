@@ -58,9 +58,8 @@ export async function* parseSSE(
       if (signal?.aborted) return;
 
       const { done, value } = result;
-      if (done) break;
-
-      const text = decoder.decode(value, { stream: true });
+      // The end of the stream ends its last line too.
+      const text = done ? "\n" : decoder.decode(value, { stream: true });
       buffer += text;
       // Splitting reads the whole buffer: only once a line has ended, or a
       // large event costs its size again for every chunk it comes in.
@@ -110,27 +109,7 @@ export async function* parseSSE(
           // Ignore other fields (id, retry, etc.)
         }
       }
-    }
-
-    // Process any remaining data in the buffer (stream ended without trailing newline)
-    if (buffer.length > 0) {
-      const trimmedLine = buffer.endsWith("\r") ? buffer.slice(0, -1) : buffer;
-      if (trimmedLine.startsWith(":")) {
-        const rawComment = trimmedLine.slice(1);
-        yield {
-          event: "comment",
-          data: rawComment.startsWith(" ") ? rawComment.slice(1) : rawComment,
-        };
-      } else {
-        const colonIdx = trimmedLine.indexOf(":");
-        if (colonIdx !== -1) {
-          const field = trimmedLine.slice(0, colonIdx);
-          const rawVal = trimmedLine.slice(colonIdx + 1);
-          const val = rawVal.startsWith(" ") ? rawVal.slice(1) : rawVal;
-          if (field === "event") currentEvent = val;
-          else if (field === "data") dataLines.push(val);
-        }
-      }
+      if (done) break;
     }
 
     // Flush remaining data if stream ends without a trailing blank line

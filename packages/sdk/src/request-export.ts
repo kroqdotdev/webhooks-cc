@@ -1,6 +1,10 @@
 import type { CurlExport, HarExport, Request } from "./types";
 
-const OMITTED_EXPORT_HEADERS = new Set([
+/**
+ * Headers replay() and exports leave out: hop-by-hop ones, credentials, and
+ * what proxies and CDNs added, which was not part of the original request.
+ */
+export const STRIPPED_HEADERS = new Set([
   "host",
   "connection",
   "content-length",
@@ -13,7 +17,6 @@ const OMITTED_EXPORT_HEADERS = new Set([
   "cookie",
   "proxy-authorization",
   "set-cookie",
-  "accept-encoding",
   "cdn-loop",
   "cf-connecting-ip",
   "cf-ipcountry",
@@ -52,7 +55,8 @@ function buildRequestUrl(endpointUrl: string, request: Request): string {
 }
 
 function shouldIncludeHeader(name: string): boolean {
-  return !OMITTED_EXPORT_HEADERS.has(name.toLowerCase());
+  const lower = name.toLowerCase();
+  return lower !== "accept-encoding" && !STRIPPED_HEADERS.has(lower);
 }
 
 function escapeForShellDoubleQuotes(value: string): string {

@@ -115,7 +115,7 @@ const SKIPPED_ELEMENTS = /<(script|style|head)\b/gi;
 
 /**
  * Drops `<script>`, `<style>` and `<head>` elements with their content. An
- * element without its closing tag is left for stripTags, as before; once a
+ * element without its closing tag is left for stripTags; once a
  * name has no closing tag ahead, it is not searched for again.
  */
 function dropSkippedElements(html: string): string {
@@ -268,7 +268,7 @@ const HELP_HOST = /^(?:help|helpcenter|help-?cent(?:er|re)|support|faq|kb)$/i;
 const ARTICLE_PATH = /\/(?:hc|articles?|docs?)(?:\/|$)/i;
 
 /**
- * Whether a link is worth listing. Main's rules, with three exceptions:
+ * Whether a link is worth listing. The usual rules, with three exceptions:
  * - an unsubscribe or preference link is never kept, and an open-tracking
  *   pixel never, whatever else its URL says;
  * - a link the drop list catches (help, support, legal and similar words)
@@ -320,7 +320,7 @@ function isFooterLabel(url: string, label: string): boolean {
 }
 
 /**
- * How a link was kept: by main's rules, or rescued (a help or support host's
+ * How a link was kept: by the usual rules, or rescued (a help or support host's
  * action path, a social site's action). Rescues read words in paths and
  * labels that are often someone's content (a repo, an article or video
  * title), so a rescued link ranks after every other: it only answers when

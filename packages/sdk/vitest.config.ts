@@ -8,7 +8,6 @@ export default defineConfig({
   envDir: "../..",
   envPrefix: ["VITE_", "WHK_"],
   test: {
-    globals: true,
     setupFiles: ["./vitest.setup.ts"],
   },
 });
