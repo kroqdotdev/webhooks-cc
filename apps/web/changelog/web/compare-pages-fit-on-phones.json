@@ -1,0 +1,6 @@
+{
+  "title": "Compare pages fit on phones",
+  "items": [
+    "The pages that compare webhooks.cc with Mailosaur, MailSlurp and the Stripe CLI no longer slide sideways on a phone. Long lines of code now scroll inside their box"
+  ]
+}
