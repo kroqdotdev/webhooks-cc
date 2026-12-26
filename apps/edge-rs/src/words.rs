@@ -37,7 +37,6 @@ fn parse(text: &str) -> anyhow::Result<Vec<String>> {
         .map(|w| w.trim().to_lowercase())
         .filter(|w| !w.is_empty())
         .collect();
-    all.dedup();
     let mut seen = std::collections::HashSet::new();
     all.retain(|w| seen.insert(w.clone()));
     if all.is_empty() {

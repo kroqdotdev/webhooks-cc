@@ -53,7 +53,7 @@ pub fn text(url: &str) -> Option<String> {
     Some(out)
 }
 
-/// Whether to draw it: at a terminal that takes colours (term.rs), unless
+/// Whether to draw it: at a terminal that takes colours, unless
 /// they are off (NO_COLOR), since without them a dark terminal shows the
 /// code inverted.
 pub fn wanted(at_terminal: bool) -> bool {

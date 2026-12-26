@@ -63,7 +63,7 @@ fn utf16_units(bytes: &[u8]) -> Vec<u16> {
         .collect()
 }
 
-fn text_of_units(units: &[u16]) -> String {
+pub(super) fn text_of_units(units: &[u16]) -> String {
     char::decode_utf16(units.iter().copied())
         .map(|c| c.unwrap_or('\u{FFFD}'))
         .collect()

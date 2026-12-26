@@ -72,22 +72,6 @@ pub enum Codec {
     Brotli,
 }
 
-/// What a `Content-Encoding` value asks for: `Ok(None)` for none (or
-/// identity), `Ok(Some)` for one the edge reads, `Err` for anything else,
-/// a list of encodings included.
-pub fn codec(value: Option<&str>) -> Result<Option<Codec>, String> {
-    let Some(value) = value.map(|v| v.trim().to_ascii_lowercase()) else {
-        return Ok(None);
-    };
-    match value.as_str() {
-        "" | "identity" => Ok(None),
-        "gzip" | "x-gzip" => Ok(Some(Codec::Gzip)),
-        "deflate" => Ok(Some(Codec::Deflate)),
-        "br" => Ok(Some(Codec::Brotli)),
-        _ => Err(value),
-    }
-}
-
 /// What an answer's `Content-Encoding` headers ask for, all of them:
 /// every header and every comma-separated part. None (or `identity`) is
 /// `Ok(None)`, exactly one coding the edge reads is `Ok(Some)`, and anything
@@ -105,7 +89,13 @@ pub fn codec_of(headers: &HeaderMap) -> Result<Option<Codec>, String> {
     match parts.as_slice() {
         [] => Ok(None),
         [one] if one.is_empty() => Err("an empty encoding".to_string()),
-        [one] => codec(Some(one)),
+        [one] => match one.as_str() {
+            "identity" => Ok(None),
+            "gzip" | "x-gzip" => Ok(Some(Codec::Gzip)),
+            "deflate" => Ok(Some(Codec::Deflate)),
+            "br" => Ok(Some(Codec::Brotli)),
+            _ => Err(one.clone()),
+        },
         _ => Err(parts.join(", ")),
     }
 }
@@ -350,11 +340,6 @@ mod tests {
         encoder.into_inner()
     }
 
-    #[test]
-    fn deflate_is_read() {
-        assert_eq!(codec(Some("deflate")), Ok(Some(Codec::Deflate)));
-    }
-
     fn slot() -> DecodeSlot {
         Decodes::new(8, 64).take("u").unwrap()
     }
@@ -375,6 +360,7 @@ mod tests {
         assert_eq!(codec_of(&headers(&[])), Ok(None));
         assert_eq!(codec_of(&headers(&["identity"])), Ok(None));
         assert_eq!(codec_of(&headers(&["gzip"])), Ok(Some(Codec::Gzip)));
+        assert_eq!(codec_of(&headers(&["deflate"])), Ok(Some(Codec::Deflate)));
         assert_eq!(codec_of(&headers(&[" BR "])), Ok(Some(Codec::Brotli)));
         // An empty first value hid a gzip body from the edge.
         assert!(codec_of(&headers(&["", "gzip"])).is_err());

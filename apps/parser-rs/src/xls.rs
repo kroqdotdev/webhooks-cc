@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 use std::io::{Cursor, Read};
 
-use encoding_rs::{Encoding, UTF_16LE, WINDOWS_1252};
+use encoding_rs::{Encoding, WINDOWS_1252};
 
 use crate::cell::{
     MAX_CELL_BYTES, MAX_COLUMNS, clip, excel_datetime, excel_duration, excel_error, number,
@@ -262,10 +262,7 @@ impl Globals {
                 FILEPASS => return Err(ENCRYPTED),
                 CODEPAGE => {
                     if let Some(cp) = u16_at(rec, 0) {
-                        g.encoding = match cp {
-                            1200 => UTF_16LE,
-                            _ => codepage::to_encoding(cp).unwrap_or(WINDOWS_1252),
-                        };
+                        g.encoding = codepage::to_encoding(cp).unwrap_or(WINDOWS_1252);
                     }
                 }
                 DATEMODE => g.is_1904 = u16_at(rec, 0) == Some(1),
@@ -878,13 +875,7 @@ pub(crate) mod tests {
 #[cfg(test)]
 mod format_tests {
     use super::*;
-    use crate::testutil::{Xls, compound_file, record};
-
-    fn strings(rows: &[&[&str]]) -> Vec<Vec<String>> {
-        rows.iter()
-            .map(|r| r.iter().map(|c| c.to_string()).collect())
-            .collect()
-    }
+    use crate::testutil::{Xls, compound_file, record, strings};
 
     fn rk_rows(n: u16) -> Vec<u8> {
         (0..n)

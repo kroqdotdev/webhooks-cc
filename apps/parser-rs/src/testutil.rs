@@ -6,6 +6,12 @@ use std::io::{Cursor, Write};
 
 use zip::write::SimpleFileOptions;
 
+pub(crate) fn strings(rows: &[&[&str]]) -> Vec<Vec<String>> {
+    rows.iter()
+        .map(|r| r.iter().map(|c| c.to_string()).collect())
+        .collect()
+}
+
 pub(crate) fn zip_entries(entries: &[(&str, &[u8])], stored_first: bool) -> Vec<u8> {
     let mut w = zip::ZipWriter::new(Cursor::new(Vec::new()));
     for (i, (name, data)) in entries.iter().enumerate() {

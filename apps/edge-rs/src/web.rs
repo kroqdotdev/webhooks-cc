@@ -60,11 +60,9 @@ pub struct Opened {
     #[serde(default)]
     pub notice: bool,
     /// The version of the password visitors need, if any (gate.rs).
-    #[serde(default)]
     pub gate: Option<String>,
     /// The endpoint whose captures come down the tunnel, for a live
     /// session (relay.rs); none for a share.
-    #[serde(default)]
     pub endpoint_id: Option<String>,
 }
 
@@ -265,8 +263,7 @@ impl Web {
             ok: bool,
             version: Option<String>,
         }
-        let mut body = serde_json::json!({ "password": password });
-        body[door.id_field()] = door.id.clone().into();
+        let body = serde_json::json!({ "shareId": door.id, "password": password });
         match self.post("/api/edge/unlock").json(&body).send().await {
             Ok(r) if r.status().is_success() => {
                 let answer = r.json::<Answer>().await.ok()?;
@@ -287,12 +284,12 @@ impl Web {
     /// to look at. Failures are logged; the share is not flagged again.
     pub async fn flag(&self, door: &Door, url: &str, why: &[String], in_browser: bool) {
         let id = door.id.as_str();
-        let mut body = serde_json::json!({
+        let body = serde_json::json!({
+            "shareId": id,
             "url": url,
             "signals": why,
             "seenIn": if in_browser { "browser" } else { "page" },
         });
-        body[door.id_field()] = door.id.clone().into();
         match self.post("/api/edge/flag").json(&body).send().await {
             Ok(r) if r.status().is_success() => {
                 tracing::info!(id, "flagged as possible phishing")

@@ -18,7 +18,7 @@ use smtp_proto::{Error as SmtpError, Request};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 
-use crate::auth_check::{AuthOutcome, AuthRequest, LateReverseDns, ReverseDns, header_section_end};
+use crate::auth_check::{AuthRequest, LateReverseDns, ReverseDns, header_section_end};
 use crate::config::{MAX_MESSAGE_BYTES, MAX_RECIPIENTS, Timeouts};
 use crate::ingest::Delivery;
 use crate::limits::{Client, Limiter, SlotGuard, address_key};
@@ -46,7 +46,7 @@ const READ_CHUNK: usize = 16 * 1024;
 pub trait Backend: Send + Sync + 'static {
     fn check_recipient(&self, address: &str) -> impl Future<Output = CheckStatus> + Send;
     fn deliver(&self, delivery: Delivery) -> impl Future<Output = DeliverOutcome> + Send;
-    fn authenticate(&self, request: AuthRequest) -> impl Future<Output = AuthOutcome> + Send;
+    fn authenticate(&self, request: AuthRequest) -> impl Future<Output = serde_json::Value> + Send;
     /// rspamd's verdict, or None when spam scoring is off.
     fn score(&self, request: SpamRequest)
     -> impl Future<Output = Option<serde_json::Value>> + Send;
@@ -67,6 +67,7 @@ pub struct Shared<B: Backend> {
 /// What is known about the client before the session starts.
 #[derive(Debug, Clone)]
 pub struct Peer {
+    /// Canonical: an IPv4 address never in its IPv6 form.
     pub ip: IpAddr,
     pub client: Client,
     pub reverse_dns: ReverseDns,
@@ -189,10 +190,7 @@ impl<'a, B: Backend, S: AsyncRead + AsyncWrite + Unpin + Send> Session<'a, B, S>
             deadline: Instant::now() + shared.timeouts.session,
             shared,
             conn: Conn::Plain(stream),
-            peer: Peer {
-                ip: peer.ip.to_canonical(),
-                ..peer
-            },
+            peer,
             shutdown,
             pending: Vec::new(),
             receiver: RequestReceiver::default(),
@@ -706,6 +704,10 @@ impl<'a, B: Backend, S: AsyncRead + AsyncWrite + Unpin + Send> Session<'a, B, S>
     /// finished once the reply has been written.
     async fn deliver(&mut self, raw: Vec<u8>) -> (Reply, Vec<Attempt>, bool) {
         self.settle_reverse_dns().await;
+        // Only a forward-confirmed name: an unconfirmed PTR is whatever the
+        // sender's network operator chose to publish.
+        let reverse_dns = &self.peer.reverse_dns;
+        let rdns = reverse_dns.name.clone().filter(|_| reverse_dns.confirmed);
         let raw = Arc::new(raw);
         let helo = self.helo.clone().unwrap_or_default();
         let mail_from = self.tx.mail_from.clone().unwrap_or_default();
@@ -721,12 +723,7 @@ impl<'a, B: Backend, S: AsyncRead + AsyncWrite + Unpin + Send> Session<'a, B, S>
             helo: helo.clone(),
             mail_from: mail_from.clone(),
             recipients: self.tx.recipients.clone(),
-            hostname: self
-                .peer
-                .reverse_dns
-                .confirmed
-                .then(|| self.peer.reverse_dns.name.clone())
-                .flatten(),
+            hostname: rdns.clone(),
             queue_id: format!("{:x}", chrono::Utc::now().timestamp_micros()),
             tls,
             raw: raw.clone(),
@@ -765,20 +762,14 @@ impl<'a, B: Backend, S: AsyncRead + AsyncWrite + Unpin + Send> Session<'a, B, S>
         let (retried, fresh): (Vec<usize>, Vec<usize>) = (0..self.tx.recipients.len())
             .partition(|&i| keys.as_ref().is_some_and(|keys| retry_of[keys[i].as_str()]));
 
-        let reverse_dns = &self.peer.reverse_dns;
         let delivery = Delivery {
             recipients: self.tx.recipients.clone(),
             envelope_from: mail_from,
             client_ip: self.peer.ip.to_string(),
-            // Only a forward-confirmed name: an unconfirmed PTR is whatever
-            // the sender's network operator chose to publish.
-            client_rdns: reverse_dns
-                .confirmed
-                .then(|| reverse_dns.name.clone())
-                .flatten(),
+            client_rdns: rdns,
             helo: self.helo.clone(),
             tls: self.tls_info.clone(),
-            auth: auth.json,
+            auth,
             spam,
             received_at: now,
             retry: !retried.is_empty(),

@@ -32,7 +32,7 @@ pub struct Config {
     /// How often the edge syncs with the web app (control.rs): 30 seconds,
     /// shorter in the browser tests.
     pub sync_every: std::time::Duration,
-    /// How fast shares, sites and accounts may send visitors (pace.rs):
+    /// How fast shares and accounts may send visitors (pace.rs):
     /// SHARE_MIB_PER_SECOND and SHARE_BURST_MIB, ACCOUNT_MIB_PER_SECOND and
     /// ACCOUNT_BURST_MIB; and all of them together, the line (line.rs):
     /// LINE_MIB_PER_SECOND and LINE_BURST_MIB. A rate of 0 is no limit.
@@ -148,8 +148,6 @@ impl Config {
         }
     }
 
-    /// The name in a preview host: `calm-otter-4821` for
-    /// `calm-otter-4821.sharehooks.cc`. One label only.
     /// Whether the host is the preview domain itself, with no name: it
     /// sends visitors to the docs (main.rs).
     pub fn is_bare_domain(&self, host: &str) -> bool {

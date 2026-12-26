@@ -1,0 +1,6 @@
+{
+  "title": "Tidier preview, mail and parser services",
+  "items": [
+    "The code behind `whk share` previews, email capture and attachment parsing was tidied; it works as before"
+  ]
+}

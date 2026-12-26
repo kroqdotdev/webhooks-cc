@@ -114,6 +114,14 @@ pub(crate) fn raw_pdf(objects: &[&[u8]]) -> Vec<u8> {
     out
 }
 
+/// A stream object for [`raw_pdf`], with `extra` in its dictionary.
+fn raw_stream(extra: &str, data: &[u8]) -> Vec<u8> {
+    let mut out = format!("<< /Length {}{extra} >>\nstream\n", data.len()).into_bytes();
+    out.extend_from_slice(data);
+    out.extend_from_slice(b"\nendstream");
+    out
+}
+
 fn text_of(pdf: &[u8]) -> Vec<String> {
     parse(pdf, 100).unwrap().pages
 }
@@ -414,12 +422,7 @@ fn deeply_nested_objects_do_not_overflow_the_stack() {
     content.extend(std::iter::repeat_n(b'[', 200_000));
     content.extend(std::iter::repeat_n(b']', 200_000));
     content.extend_from_slice(b" TJ (deep) Tj ET");
-    let stream = [
-        format!("<< /Length {} >>\nstream\n", content.len()).into_bytes(),
-        content,
-        b"\nendstream".to_vec(),
-    ]
-    .concat();
+    let stream = raw_stream("", &content);
     let pdf = raw_pdf(&[
         b"<< /Type /Catalog /Pages 2 0 R >>",
         b"<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 /Resources << /Font << /F1 6 0 R >> >> >>",
@@ -456,16 +459,7 @@ fn a_decompression_bomb_in_the_content_is_cut_off() {
         z.write_all(&zeros).unwrap();
     }
     let compressed = z.finish().unwrap();
-    let stream = [
-        format!(
-            "<< /Length {} /Filter /FlateDecode >>\nstream\n",
-            compressed.len()
-        )
-        .into_bytes(),
-        compressed,
-        b"\nendstream".to_vec(),
-    ]
-    .concat();
+    let stream = raw_stream(" /Filter /FlateDecode", &compressed);
     let pdf = raw_pdf(&[
         b"<< /Type /Catalog /Pages 2 0 R >>",
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
@@ -480,12 +474,7 @@ fn a_decompression_bomb_in_the_content_is_cut_off() {
 #[test]
 fn hand_written_minimal_pdf() {
     let content = b"BT /F1 12 Tf 72 712 Td (Minimal) Tj ET";
-    let stream = [
-        format!("<< /Length {} >>\nstream\n", content.len()).into_bytes(),
-        content.to_vec(),
-        b"\nendstream".to_vec(),
-    ]
-    .concat();
+    let stream = raw_stream("", content);
     let pdf = raw_pdf(&[
         b"<< /Type /Catalog /Pages 2 0 R >>",
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",

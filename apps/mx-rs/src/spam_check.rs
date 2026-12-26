@@ -251,8 +251,7 @@ fn fit(summary: &mut Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    use tokio::net::TcpListener;
+    use crate::ingest::tests::slow_stub;
 
     fn request() -> SpamRequest {
         SpamRequest {
@@ -267,50 +266,6 @@ mod tests {
         }
     }
 
-    /// Answers one request with `body` after `delay`, and returns what it was sent.
-    async fn stub(
-        status: u16,
-        body: &'static str,
-        delay: Duration,
-    ) -> (String, tokio::task::JoinHandle<String>) {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("http://{}", listener.local_addr().unwrap());
-        let handle = tokio::spawn(async move {
-            let (mut socket, _) = listener.accept().await.unwrap();
-            let mut buf = Vec::new();
-            let mut chunk = [0u8; 8192];
-            loop {
-                let n = socket.read(&mut chunk).await.unwrap();
-                buf.extend_from_slice(&chunk[..n]);
-                let text = String::from_utf8_lossy(&buf).to_string();
-                if let Some(pos) = text.find("\r\n\r\n") {
-                    let length = text[..pos]
-                        .lines()
-                        .find_map(|line| {
-                            line.to_ascii_lowercase()
-                                .strip_prefix("content-length:")
-                                .map(|v| v.trim().parse::<usize>().unwrap())
-                        })
-                        .unwrap_or(0);
-                    if buf.len() >= pos + 4 + length || n == 0 {
-                        break;
-                    }
-                }
-                if n == 0 {
-                    break;
-                }
-            }
-            tokio::time::sleep(delay).await;
-            let reply = format!(
-                "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-                body.len()
-            );
-            let _ = socket.write_all(reply.as_bytes()).await;
-            String::from_utf8_lossy(&buf).to_string()
-        });
-        (url, handle)
-    }
-
     const ANSWER: &str = r#"{"is_skipped":false,"score":7.456,"required_score":15,"action":"add header",
         "symbols":{"GTUBE":{"name":"GTUBE","score":0},"R_DKIM_NA":{"name":"R_DKIM_NA","score":0.1},
         "MISSING_DATE":{"name":"MISSING_DATE","score":1.0,"options":["a\u0000","b\\u0000","c","d"]},
@@ -318,7 +273,7 @@ mod tests {
 
     #[tokio::test]
     async fn sends_the_message_with_rspamds_headers_and_keeps_a_summary() {
-        let (url, seen) = stub(200, ANSWER, Duration::ZERO).await;
+        let (url, seen, _) = slow_stub(200, ANSWER, Duration::ZERO).await;
         let checker = SpamChecker::new(&url, Duration::from_secs(2), 2);
         let verdict = checker.check(request()).await;
         assert_eq!(verdict["score"], json!(7.46));
@@ -346,7 +301,8 @@ mod tests {
             json!(["a", "bu0000", "c"])
         );
 
-        let sent = seen.await.unwrap().to_ascii_lowercase();
+        let seen = seen.lock().unwrap();
+        let sent = seen[0].headers.to_ascii_lowercase();
         assert!(sent.starts_with("post /checkv2 "));
         for header in [
             "ip: 203.0.113.9",
@@ -360,26 +316,26 @@ mod tests {
         ] {
             assert!(sent.contains(header), "missing {header}");
         }
-        assert!(sent.ends_with("subject: hi\r\n\r\nbody\r\n"));
+        assert_eq!(seen[0].body, b"Subject: hi\r\n\r\nbody\r\n");
     }
 
     #[tokio::test]
     async fn records_why_there_is_no_score() {
-        let (url, _) = stub(500, "{}", Duration::ZERO).await;
+        let (url, _, _) = slow_stub(500, "{}", Duration::ZERO).await;
         let checker = SpamChecker::new(&url, Duration::from_secs(2), 2);
         assert_eq!(
             checker.check(request()).await,
             json!({ "error": "unavailable" })
         );
 
-        let (url, _) = stub(200, "not json", Duration::ZERO).await;
+        let (url, _, _) = slow_stub(200, "not json", Duration::ZERO).await;
         let checker = SpamChecker::new(&url, Duration::from_secs(2), 2);
         assert_eq!(
             checker.check(request()).await,
             json!({ "error": "invalid" })
         );
 
-        let (url, _) = stub(200, ANSWER, Duration::from_millis(500)).await;
+        let (url, _, _) = slow_stub(200, ANSWER, Duration::from_millis(500)).await;
         let checker = SpamChecker::new(&url, Duration::from_millis(100), 2);
         assert_eq!(
             checker.check(request()).await,

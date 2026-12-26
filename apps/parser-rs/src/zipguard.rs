@@ -92,25 +92,12 @@ pub(crate) fn kind(input: &[u8]) -> ZipKind {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use std::io::Write;
-    use zip::write::SimpleFileOptions;
-
-    /// Builds a zip archive from (name, contents) pairs, deflated.
-    pub(crate) fn zip_of(entries: &[(&str, &[u8])]) -> Vec<u8> {
-        let mut w = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        let opts =
-            SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
-        for (name, data) in entries {
-            w.start_file(*name, opts).unwrap();
-            w.write_all(data).unwrap();
-        }
-        w.finish().unwrap().into_inner()
-    }
+    use crate::testutil::zip_entries;
 
     #[test]
     fn highly_compressible_entries_are_bombs() {
         let zeros = vec![0u8; 4 * 1024 * 1024];
-        let z = zip_of(&[("xl/worksheets/sheet1.xml", &zeros)]);
+        let z = zip_entries(&[("xl/worksheets/sheet1.xml", &zeros)], false);
         assert!(z.len() < 64 * 1024);
         assert_eq!(check(&z).unwrap_err().code, ErrorCode::ZipBomb);
     }
@@ -119,14 +106,14 @@ pub(crate) mod tests {
     fn too_many_entries_is_a_bomb() {
         let names: Vec<String> = (0..=MAX_ENTRIES).map(|i| format!("f{i}")).collect();
         let entries: Vec<(&str, &[u8])> = names.iter().map(|n| (n.as_str(), &b""[..])).collect();
-        let z = zip_of(&entries);
+        let z = zip_entries(&entries, false);
         assert_eq!(check(&z).unwrap_err().code, ErrorCode::ZipBomb);
     }
 
     #[test]
     fn declared_sizes_over_the_total_are_a_bomb() {
         // A stored entry whose central directory claims 4 GiB.
-        let mut z = zip_of(&[("a.xml", b"hello")]);
+        let mut z = zip_entries(&[("a.xml", b"hello")], false);
         let cd = z
             .windows(4)
             .rposition(|w| w == b"PK\x01\x02")

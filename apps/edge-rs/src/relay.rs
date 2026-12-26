@@ -37,7 +37,6 @@
 //! same word as its `outcome` (all but `offline`, which has no session to
 //! tell), so `whk tunnel --live` can say why a sender got a 503.
 
-use std::convert::Infallible;
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
@@ -45,13 +44,11 @@ use bytes::Bytes;
 use http::{HeaderValue, Request, Response, StatusCode, header};
 use http_body_util::{BodyExt, Limited};
 use hyper::body::Incoming;
-use hyper::server::conn::http1;
-use hyper::service::service_fn;
-use hyper_util::rt::{TokioIo, TokioTimer};
+use hyper_util::rt::TokioIo;
 use tokio::net::TcpListener;
 use whk_tunnel::{EdgeMessage, HEADER_NOTHING_LISTENING, HEADER_REQUEST_ID};
 
-use crate::{Body, State, content, header_str, pages};
+use crate::{Body, State, accept, content, header_str, pages};
 
 /// Where the receiver's relayed requests arrive.
 pub const PATH_PREFIX: &str = "/v1/live/";
@@ -109,34 +106,8 @@ pub const TEXT_TYPES: &[&str] = &[
 pub async fn serve(state: State, address: SocketAddr) -> anyhow::Result<()> {
     let listener = TcpListener::bind(address).await?;
     tracing::info!(listen = %address, "relay up");
-    serve_on(state, listener).await;
+    accept::serve_private("relay", state, listener, handle).await;
     Ok(())
-}
-
-async fn serve_on(state: State, listener: TcpListener) {
-    let mut failures = crate::accept::Failures::new("relay");
-    loop {
-        let (stream, _) = match listener.accept().await {
-            Ok(accepted) => accepted,
-            Err(e) => {
-                failures.failed(&e).await;
-                continue;
-            }
-        };
-        let _ = stream.set_nodelay(true);
-        let state = state.clone();
-        tokio::spawn(async move {
-            let service = service_fn(move |req| {
-                let state = state.clone();
-                async move { Ok::<_, Infallible>(handle(state, req).await) }
-            });
-            let _ = http1::Builder::new()
-                .timer(TokioTimer::new())
-                .header_read_timeout(Duration::from_secs(10))
-                .serve_connection(TokioIo::new(stream), service)
-                .await;
-        });
-    }
 }
 
 /// The endpoint id and the rest of the path (always starting `/`), from
@@ -220,26 +191,11 @@ pub fn check(status: StatusCode, headers: &http::HeaderMap) -> Result<Pass, Refu
     if length.is_some_and(|l| l > MAX_ANSWER as u64) {
         return Err(Refusal::TooLarge);
     }
-    let mut types = headers.get_all(header::CONTENT_TYPE).iter();
-    let kind = match (types.next(), types.next()) {
-        (None, _) => None,
-        (Some(_), Some(_)) => return Err(Refusal::Mixed),
-        (Some(value), None) => {
-            let value = value.to_str().map_err(|_| Refusal::Mixed)?;
-            if value.contains(',') {
-                return Err(Refusal::Mixed);
-            }
-            Some(
-                value
-                    .split(';')
-                    .next()
-                    .unwrap_or("")
-                    .trim()
-                    .to_ascii_lowercase(),
-            )
-            .filter(|k| !k.is_empty())
-        }
-    };
+    // Stricter than content.rs, which takes a comma inside quotes.
+    if header_str(headers, "content-type").is_some_and(|t| t.contains(',')) {
+        return Err(Refusal::Mixed);
+    }
+    let kind = content::media_type(headers).map_err(|_| Refusal::Mixed)?;
     match kind {
         None if length == Some(0) => Ok(Pass::AsSent),
         // `res.end('ok')` with no type: plain text, if it is short.
@@ -540,9 +496,12 @@ impl hyper::body::Body for Holding {
 
 #[cfg(test)]
 mod tests {
+    use std::convert::Infallible;
     use std::sync::Arc;
 
     use http_body_util::Full;
+    use hyper::server::conn::http1;
+    use hyper::service::service_fn;
     use tokio_tungstenite::WebSocketStream;
     use tokio_tungstenite::tungstenite::protocol::Role;
     use whk_tunnel::{mux, ws};
@@ -611,9 +570,12 @@ mod tests {
         port
     }
 
+    type CliText = WebSocketStream<tokio::io::DuplexStream>;
+
     /// A live session for `endpoint`, whose CLI end pipes every stream to
-    /// `port` on this machine, as `whk tunnel --live` does.
-    async fn live_session(state: &State, endpoint: &str, port: u16) -> Arc<Session> {
+    /// `port` on this machine, as `whk tunnel --live` does, and
+    /// that end of the text messages.
+    async fn heard_session(state: &State, endpoint: &str, port: u16) -> (Arc<Session>, CliText) {
         let (edge_io, cli_io) = tokio::io::duplex(1 << 20);
         let (opener, inbound, _task) = mux::spawn(edge_io, yamux::Mode::Client);
         drop(inbound);
@@ -628,9 +590,7 @@ mod tests {
                 });
             }
         });
-        // The CLI's text messages go to a socket nobody reads.
-        let (text_io, _other) = tokio::io::duplex(1 << 16);
-        std::mem::forget(_other);
+        let (text_io, cli_text) = tokio::io::duplex(1 << 16);
         let socket = WebSocketStream::from_raw_socket(text_io, Role::Server, None).await;
         let (_bytes, text) = ws::split(socket);
         std::mem::forget(_bytes);
@@ -651,13 +611,27 @@ mod tests {
         ));
         std::mem::forget(text);
         state.registry.insert(session.clone());
+        let cli = WebSocketStream::from_raw_socket(cli_text, Role::Client, None).await;
+        (session, cli)
+    }
+
+    /// The same with text messages nobody reads.
+    async fn live_session(state: &State, endpoint: &str, port: u16) -> Arc<Session> {
+        let (session, cli) = heard_session(state, endpoint, port).await;
+        // Dropped, it would close the CLI's socket.
+        std::mem::forget(cli);
         session
     }
 
     async fn relay(state: &State) -> String {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
-        tokio::spawn(serve_on(state.clone(), listener));
+        tokio::spawn(accept::serve_private(
+            "relay",
+            state.clone(),
+            listener,
+            handle,
+        ));
         format!("http://{address}")
     }
 
@@ -982,55 +956,8 @@ mod tests {
         assert_eq!(send().await.unwrap().status(), 200);
     }
 
-    /// A live session on `port`, as [`live_session`], with the CLI's end of
-    /// the text messages to read.
-    async fn heard_session(
-        state: &State,
-        endpoint: &str,
-        port: u16,
-    ) -> WebSocketStream<tokio::io::DuplexStream> {
-        let (edge_io, cli_io) = tokio::io::duplex(1 << 20);
-        let (opener, inbound, _task) = mux::spawn(edge_io, yamux::Mode::Client);
-        drop(inbound);
-        let (_cli_opener, mut streams, _cli_task) = mux::spawn(cli_io, yamux::Mode::Server);
-        tokio::spawn(async move {
-            while let Some(mut stream) = streams.recv().await {
-                tokio::spawn(async move {
-                    if let Ok(mut local) = tokio::net::TcpStream::connect(("127.0.0.1", port)).await
-                    {
-                        let _ = tokio::io::copy_bidirectional(&mut stream, &mut local).await;
-                    }
-                });
-            }
-        });
-        let (text_io, cli_text) = tokio::io::duplex(1 << 16);
-        let socket = WebSocketStream::from_raw_socket(text_io, Role::Server, None).await;
-        let (_bytes, text) = ws::split(socket);
-        std::mem::forget(_bytes);
-        let session = Arc::new(Session::new(
-            Opening {
-                share_id: format!("share-{endpoint}"),
-                user_id: "user-1".into(),
-                name: "acme-hooks".into(),
-                port,
-                endpoint_id: Some(endpoint.into()),
-                notice: false,
-                gate: None,
-                run: format!("run-{endpoint}"),
-            },
-            opener,
-            text.sender(),
-            state.registry.account("user-1"),
-        ));
-        std::mem::forget(text);
-        state.registry.insert(session);
-        WebSocketStream::from_raw_socket(cli_text, Role::Client, None).await
-    }
-
     /// The next request line the CLI hears: its status and outcome.
-    async fn next_line(
-        cli: &mut WebSocketStream<tokio::io::DuplexStream>,
-    ) -> (u16, Option<String>) {
+    async fn next_line(cli: &mut CliText) -> (u16, Option<String>) {
         use futures::StreamExt;
         tokio::time::timeout(Duration::from_secs(5), async {
             while let Some(Ok(message)) = cli.next().await {
@@ -1058,7 +985,7 @@ mod tests {
             Response::new(Full::new(Bytes::from_static(b"{}")))
         })
         .await;
-        let mut cli = heard_session(&state, "ep-heard", port).await;
+        let (_, mut cli) = heard_session(&state, "ep-heard", port).await;
         // Nothing listens on this one: bound, then let go.
         let closed = TcpListener::bind("127.0.0.1:0")
             .await
@@ -1066,7 +993,7 @@ mod tests {
             .local_addr()
             .unwrap()
             .port();
-        let mut cli_closed = heard_session(&state, "ep-closed", closed).await;
+        let (_, mut cli_closed) = heard_session(&state, "ep-closed", closed).await;
         let base = relay(&state).await;
         let client = reqwest::Client::new();
         let post = |path: &str| {
@@ -1082,6 +1009,7 @@ mod tests {
         assert_eq!(next_line(&mut cli).await, (200, Some("answered".into())));
 
         let slow = post("ep-heard/slow").await.unwrap();
+        assert_eq!(slow.status(), 503);
         assert_eq!(slow.headers()[LIVE_HEADER], "timeout");
         assert_eq!(next_line(&mut cli).await, (503, Some("timeout".into())));
 
@@ -1132,44 +1060,7 @@ mod tests {
                 });
             }
         });
-        // The session, with the CLI's text messages readable.
-        let (edge_io, cli_io) = tokio::io::duplex(1 << 20);
-        let (opener, inbound, _task) = mux::spawn(edge_io, yamux::Mode::Client);
-        drop(inbound);
-        let (_cli_opener, mut streams, _cli_task) = mux::spawn(cli_io, yamux::Mode::Server);
-        tokio::spawn(async move {
-            while let Some(mut stream) = streams.recv().await {
-                tokio::spawn(async move {
-                    if let Ok(mut local) = tokio::net::TcpStream::connect(("127.0.0.1", port)).await
-                    {
-                        let _ = tokio::io::copy_bidirectional(&mut stream, &mut local).await;
-                    }
-                });
-            }
-        });
-        let (text_io, cli_text) = tokio::io::duplex(1 << 16);
-        let socket = WebSocketStream::from_raw_socket(text_io, Role::Server, None).await;
-        let (_bytes, text) = ws::split(socket);
-        std::mem::forget(_bytes);
-        let session = Arc::new(Session::new(
-            Opening {
-                share_id: "share-9".into(),
-                user_id: "user-1".into(),
-                name: "acme-hooks".into(),
-                port,
-                endpoint_id: Some("ep9".into()),
-                notice: false,
-                gate: None,
-                run: "run-9".into(),
-            },
-            opener,
-            text.sender(),
-            state.registry.account("user-1"),
-        ));
-        std::mem::forget(text);
-        state.registry.insert(session);
-        let mut cli = WebSocketStream::from_raw_socket(cli_text, Role::Client, None).await;
-
+        let (_, mut cli) = heard_session(&state, "ep9", port).await;
         let base = relay(&state).await;
         let response = reqwest::Client::new()
             .post(format!("{base}/v1/live/ep9/big"))

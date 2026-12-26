@@ -93,15 +93,27 @@ pub struct ConnectLimits(Mutex<HashMap<String, Bucket>>);
 
 impl ConnectLimits {
     pub fn allow(&self, network: &str, now: Instant) -> bool {
-        let mut buckets = self.0.lock().unwrap();
-        if buckets.len() >= VISITORS_KEPT {
-            buckets.retain(|_, b| !b.idle(CONNECT_RATE, CONNECT_BURST, now));
-        }
-        buckets
-            .entry(network.to_string())
-            .or_insert_with(|| Bucket::full(CONNECT_BURST, now))
-            .take(CONNECT_RATE, CONNECT_BURST, now)
+        take_one(&self.0, network, CONNECT_RATE, CONNECT_BURST, now)
     }
+}
+
+/// Takes one token from `key`'s bucket, which starts full. Buckets that
+/// filled up again are dropped once [`VISITORS_KEPT`] are kept.
+fn take_one(
+    buckets: &Mutex<HashMap<String, Bucket>>,
+    key: &str,
+    rate: f64,
+    burst: f64,
+    now: Instant,
+) -> bool {
+    let mut buckets = buckets.lock().unwrap();
+    if buckets.len() >= VISITORS_KEPT {
+        buckets.retain(|_, b| !b.idle(rate, burst, now));
+    }
+    buckets
+        .entry(key.to_string())
+        .or_insert_with(|| Bucket::full(burst, now))
+        .take(rate, burst, now)
 }
 
 /// One share's buckets.
@@ -175,51 +187,30 @@ impl ShareLimits {
 
     /// Whether this visitor may send a phishing report now, counting it.
     pub fn try_flag(&self, visitor: &str, now: Instant) -> bool {
-        let mut visitors = self.flags.lock().unwrap();
-        if visitors.len() >= VISITORS_KEPT {
-            visitors.retain(|_, b| !b.idle(FLAG_RATE, FLAG_BURST, now));
-        }
-        visitors
-            .entry(visitor.to_string())
-            .or_insert_with(|| Bucket::full(FLAG_BURST, now))
-            .take(FLAG_RATE, FLAG_BURST, now)
+        take_one(&self.flags, visitor, FLAG_RATE, FLAG_BURST, now)
     }
 
-    /// Whether one more request from this visitor fits, counting it.
+    /// Whether one more request from this visitor fits, counting it. A
+    /// refused visitor never spends the share's tokens.
     pub fn allow(&self, visitor: &str, now: Instant) -> bool {
-        {
-            let mut visitors = self.visitors.lock().unwrap();
-            if visitors.len() >= VISITORS_KEPT {
-                visitors.retain(|_, b| !b.idle(VISITOR_RATE, VISITOR_BURST, now));
-            }
-            let bucket = visitors
-                .entry(visitor.to_string())
-                .or_insert_with(|| Bucket::full(VISITOR_BURST, now));
-            if !bucket.take(VISITOR_RATE, VISITOR_BURST, now) {
-                return false;
-            }
-        }
-        self.share
-            .lock()
-            .unwrap()
-            .take(SHARE_RATE, SHARE_BURST, now)
+        take_one(&self.visitors, visitor, VISITOR_RATE, VISITOR_BURST, now)
+            && self
+                .share
+                .lock()
+                .unwrap()
+                .take(SHARE_RATE, SHARE_BURST, now)
     }
 
     /// Whether this visitor may try a password now, counting the try.
     pub fn try_password(&self, visitor: &str, now: Instant) -> bool {
-        {
-            let mut visitors = self.visitor_tries.lock().unwrap();
-            if visitors.len() >= VISITORS_KEPT {
-                visitors.retain(|_, b| !b.idle(TRY_VISITOR_RATE, TRY_VISITOR_BURST, now));
-            }
-            let bucket = visitors
-                .entry(visitor.to_string())
-                .or_insert_with(|| Bucket::full(TRY_VISITOR_BURST, now));
-            if !bucket.take(TRY_VISITOR_RATE, TRY_VISITOR_BURST, now) {
-                return false;
-            }
-        }
-        self.tries
+        take_one(
+            &self.visitor_tries,
+            visitor,
+            TRY_VISITOR_RATE,
+            TRY_VISITOR_BURST,
+            now,
+        ) && self
+            .tries
             .lock()
             .unwrap()
             .take(TRY_SHARE_RATE, TRY_SHARE_BURST, now)

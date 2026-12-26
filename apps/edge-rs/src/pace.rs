@@ -58,7 +58,7 @@ impl Rate {
     }
 }
 
-/// The rates for each share or site, for each account, and for the line.
+/// The rates for each share, for each account, and for the line.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Rates {
     pub door: Rate,
@@ -67,7 +67,7 @@ pub struct Rates {
 }
 
 impl Default for Rates {
-    /// 5 MiB/s a share or site (42 Mbit/s, a twelfth of the line) after
+    /// 5 MiB/s a share (42 Mbit/s, a twelfth of the line) after
     /// 32 MiB at once, about six cold page loads of a dev server; 8 MiB/s
     /// an account (67 Mbit/s) after 64 MiB. Four accounts at full tilt
     /// take about half the line and leave the rest to everyone else, and
@@ -93,11 +93,27 @@ impl Default for Rates {
     }
 }
 
+/// What a bucket holds, for its [`Rate`].
 #[derive(Debug)]
-struct Level {
+pub(crate) struct Level {
     /// Bytes that may go now; below nothing, the debt still to pay.
-    tokens: f64,
+    pub(crate) tokens: f64,
     at: Instant,
+}
+
+impl Level {
+    pub(crate) fn full(rate: &Rate, now: Instant) -> Self {
+        Self {
+            tokens: rate.burst,
+            at: now,
+        }
+    }
+
+    pub(crate) fn refill(&mut self, rate: &Rate, now: Instant) {
+        let elapsed = now.saturating_duration_since(self.at).as_secs_f64();
+        self.tokens = (self.tokens + elapsed * rate.per_second).min(rate.burst);
+        self.at = now;
+    }
 }
 
 /// One bucket, shared by every answer it paces.
@@ -113,26 +129,16 @@ impl Pace {
         (!rate.is_off()).then(|| {
             Arc::new(Self {
                 rate,
-                level: Mutex::new(Level {
-                    tokens: rate.burst,
-                    at: Instant::now(),
-                }),
+                level: Mutex::new(Level::full(&rate, Instant::now())),
             })
         })
-    }
-
-    fn refilled<'a>(&self, level: &'a mut Level, now: Instant) -> &'a mut Level {
-        let elapsed = now.saturating_duration_since(level.at).as_secs_f64();
-        level.tokens = (level.tokens + elapsed * self.rate.per_second).min(self.rate.burst);
-        level.at = now;
-        level
     }
 
     /// Takes `bytes`, into debt if need be: how long until they are paid
     /// for and may go.
     pub fn take(&self, bytes: usize, now: Instant) -> Duration {
         let mut level = self.level.lock().unwrap_or_else(|e| e.into_inner());
-        let level = self.refilled(&mut level, now);
+        level.refill(&self.rate, now);
         level.tokens -= bytes as f64;
         if level.tokens >= 0.0 {
             Duration::ZERO
@@ -148,7 +154,7 @@ impl Pace {
     }
 }
 
-/// What an answer is paced by: its share's or site's bucket, its
+/// What an answer is paced by: its share's bucket, its
 /// account's, and the line; and where answers waiting for them count as
 /// held up (held.rs), as the account's.
 #[derive(Debug, Clone, Default)]

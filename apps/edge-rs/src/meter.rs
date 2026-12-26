@@ -43,13 +43,12 @@ use serde::Serialize;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 use crate::Body;
-use crate::door::Kind;
 
-/// Requests kept for each share and site.
+/// Requests kept for each share.
 pub const RECENT: usize = 50;
-/// Bytes one visitor may take from one share or site in a UTC day.
+/// Bytes one visitor may take from one share in a UTC day.
 pub const VISITOR_DAILY: u64 = 250 * 1024 * 1024;
-/// Shares and sites whose requests are kept before the longest unused go.
+/// Shares whose requests are kept before the longest unused go.
 const LOGS_KEPT: usize = 5_000;
 /// What their logs may hold in memory together, by [`Log::size`] (within
 /// a few percent of what the process grows by). A share seen by a few
@@ -60,7 +59,7 @@ const LOGS_KEPT: usize = 5_000;
 const LOGS_BYTES: usize = 32 * 1024 * 1024;
 /// What one allocation costs beyond its bytes, give or take.
 const ALLOCATION: usize = 16;
-/// Visitors remembered for one share or site; past it the longest unseen go.
+/// Visitors remembered for one share; past it the longest unseen go.
 const VISITORS_KEPT: usize = 2_000;
 const PATH_KEPT: usize = 300;
 /// Batches kept for a web app that does not answer: two hours of syncs.
@@ -69,15 +68,14 @@ const UNSENT_KEPT: usize = 240;
 const WEBSOCKET_STEP: u64 = 64 * 1024;
 const DAY_MS: u64 = 86_400_000;
 
-/// Whose a counted answer is: the share or site, and its account.
+/// Whose a counted answer is: the share, and its account.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Owner {
-    pub kind: Kind,
     pub id: String,
     pub user_id: String,
 }
 
-/// Counts for one share or site.
+/// Counts for one share.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Usage {
@@ -264,7 +262,7 @@ impl Log {
     }
 }
 
-/// Every share's and site's log, and what they hold together.
+/// Every share's log, and what they hold together.
 #[derive(Default)]
 struct Logs {
     map: HashMap<String, Log>,
@@ -337,7 +335,7 @@ impl Logs {
     }
 }
 
-/// What the dashboard shows of a share or site: its last requests, its
+/// What the dashboard shows of a share: its last requests, its
 /// visitors and what they took since the edge started.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Activity {
@@ -353,7 +351,7 @@ pub struct Totals {
 }
 
 pub struct Meter {
-    pending: Mutex<HashMap<(Kind, String), Usage>>,
+    pending: Mutex<HashMap<String, Usage>>,
     unsent: Mutex<VecDeque<Batch>>,
     /// This start of the edge, for batch ids.
     boot: String,
@@ -410,7 +408,7 @@ impl Meter {
         logs.trim(self.logs_bytes, &owner.id);
     }
 
-    /// Whether this visitor took their day's share from this share or site.
+    /// Whether this visitor took their day's data from this share.
     pub fn visitor_spent(&self, id: &str, visitor_key: &str) -> bool {
         self.visitor_spent_hash(id, self.visitor_hash(visitor_key))
     }
@@ -478,15 +476,13 @@ impl Meter {
 
     fn tally(&self, owner: &Owner, bytes: u64, requests: u64) {
         let mut pending = lock(&self.pending);
-        let usage = pending
-            .entry((owner.kind, owner.id.clone()))
-            .or_insert_with(|| Usage {
-                id: owner.id.clone(),
-                kind: kind_name(owner.kind),
-                user_id: owner.user_id.clone(),
-                bytes: 0,
-                requests: 0,
-            });
+        let usage = pending.entry(owner.id.clone()).or_insert_with(|| Usage {
+            id: owner.id.clone(),
+            kind: "share",
+            user_id: owner.user_id.clone(),
+            bytes: 0,
+            requests: 0,
+        });
         usage.bytes += bytes;
         usage.requests += requests;
     }
@@ -533,7 +529,7 @@ impl Meter {
             .contains(user_id)
     }
 
-    /// A share's or site's last requests (newest first), its visitors and
+    /// A share's last requests (newest first), its visitors and
     /// what they took, since the edge started.
     pub fn activity(&self, id: &str) -> Activity {
         lock(&self.logs)
@@ -548,12 +544,6 @@ impl Meter {
                 },
             })
             .unwrap_or_default()
-    }
-}
-
-fn kind_name(kind: Kind) -> &'static str {
-    match kind {
-        Kind::Share => "share",
     }
 }
 
@@ -585,7 +575,7 @@ fn device_of(headers: &HeaderMap) -> &'static str {
     }
 }
 
-fn unix_ms() -> u64 {
+pub fn unix_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
@@ -786,7 +776,6 @@ pub struct CountedSocket<T> {
     meter: Arc<Meter>,
     owner: Owner,
     visitor: u64,
-    visitor_key: String,
     unsent: u64,
     activity: LastMoved,
 }
@@ -796,26 +785,17 @@ pub struct CountedSocket<T> {
 pub struct LastMoved(Arc<AtomicU64>);
 
 impl LastMoved {
-    fn now_ms() -> u64 {
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_millis() as u64)
-            .unwrap_or(0)
-    }
-
     fn new() -> Self {
-        Self(Arc::new(AtomicU64::new(Self::now_ms())))
+        Self(Arc::new(AtomicU64::new(unix_ms())))
     }
 
     fn touch(&self) {
-        self.0.store(Self::now_ms(), Ordering::Relaxed);
+        self.0.store(unix_ms(), Ordering::Relaxed);
     }
 
     /// How long since it last moved.
     pub fn idle(&self) -> std::time::Duration {
-        std::time::Duration::from_millis(
-            Self::now_ms().saturating_sub(self.0.load(Ordering::Relaxed)),
-        )
+        std::time::Duration::from_millis(unix_ms().saturating_sub(self.0.load(Ordering::Relaxed)))
     }
 }
 
@@ -826,7 +806,6 @@ impl<T> CountedSocket<T> {
             inner,
             meter,
             owner,
-            visitor_key: visitor_key.to_string(),
             unsent: 0,
             activity: LastMoved::new(),
         }
@@ -845,7 +824,7 @@ impl<T> CountedSocket<T> {
     /// socket opened.
     fn spent(&self) -> bool {
         self.meter.is_over(&self.owner.user_id)
-            || self.meter.visitor_spent(&self.owner.id, &self.visitor_key)
+            || self.meter.visitor_spent_hash(&self.owner.id, self.visitor)
     }
 }
 
@@ -922,7 +901,6 @@ mod tests {
 
     fn owner(id: &str) -> Owner {
         Owner {
-            kind: Kind::Share,
             id: id.into(),
             user_id: "user-1".into(),
         }

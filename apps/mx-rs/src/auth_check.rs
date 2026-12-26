@@ -113,10 +113,6 @@ pub struct AuthRequest {
     pub reverse_dns: ReverseDns,
 }
 
-pub struct AuthOutcome {
-    pub json: Value,
-}
-
 #[derive(Clone)]
 pub struct AuthChecker {
     authenticator: Option<MessageAuthenticator>,
@@ -183,11 +179,9 @@ impl AuthChecker {
             .unwrap_or_else(|_| ReverseDns::incomplete())
     }
 
-    pub async fn check(&self, request: AuthRequest) -> AuthOutcome {
+    pub async fn check(&self, request: AuthRequest) -> Value {
         let Some(authenticator) = self.authenticator.clone() else {
-            return AuthOutcome {
-                json: json!({ "error": "unavailable" }),
-            };
+            return json!({ "error": "unavailable" });
         };
         let hostname = self.hostname.clone();
         let runtime = tokio::runtime::Handle::current();
@@ -204,7 +198,7 @@ impl AuthChecker {
         })
         .await;
         fit(&mut json);
-        AuthOutcome { json }
+        json
     }
 }
 
@@ -731,7 +725,7 @@ mod tests {
     async fn reports_unavailable_without_a_resolver() {
         let checker = AuthChecker::disabled("mx.example");
         let outcome = checker.check(request(b"Subject: x\r\n\r\nbody\r\n")).await;
-        assert_eq!(outcome.json, json!({"error": "unavailable"}));
+        assert_eq!(outcome, json!({"error": "unavailable"}));
         assert_eq!(
             checker
                 .reverse_dns("192.0.2.1".parse().unwrap(), Duration::from_secs(1))

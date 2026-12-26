@@ -11,8 +11,18 @@
 //! gave up on before it was taken (aborted, reset) is no fault of ours and
 //! is tried again at once, as hyper and axum do.
 
+use std::convert::Infallible;
 use std::io;
 use std::time::{Duration, Instant};
+
+use http::{Request, Response};
+use hyper::body::Incoming;
+use hyper::server::conn::http1;
+use hyper::service::service_fn;
+use hyper_util::rt::{TokioIo, TokioTimer};
+use tokio::net::TcpListener;
+
+use crate::{Body, State};
 
 /// Before trying again after an error that is not the peer's.
 const PAUSE: Duration = Duration::from_millis(50);
@@ -21,6 +31,42 @@ const PAUSE: Duration = Duration::from_millis(50);
 const PAUSE_OUT_OF_FILES: Duration = Duration::from_millis(250);
 /// The most often a failing accept is written about.
 const SAY_EVERY: Duration = Duration::from_secs(1);
+
+/// Serves a listener of the private network (control.rs, relay.rs), one
+/// task a connection. The visitors' loop in main.rs is apart: it upgrades,
+/// watches what it serves, and stops.
+pub async fn serve_private<F>(
+    name: &'static str,
+    state: State,
+    listener: TcpListener,
+    handle: fn(State, Request<Incoming>) -> F,
+) where
+    F: Future<Output = Response<Body>> + Send + 'static,
+{
+    let mut failures = Failures::new(name);
+    loop {
+        let (stream, _) = match listener.accept().await {
+            Ok(accepted) => accepted,
+            Err(e) => {
+                failures.failed(&e).await;
+                continue;
+            }
+        };
+        let _ = stream.set_nodelay(true);
+        let state = state.clone();
+        tokio::spawn(async move {
+            let service = service_fn(move |req| {
+                let answer = handle(state.clone(), req);
+                async move { Ok::<_, Infallible>(answer.await) }
+            });
+            let _ = http1::Builder::new()
+                .timer(TokioTimer::new())
+                .header_read_timeout(Duration::from_secs(10))
+                .serve_connection(TokioIo::new(stream), service)
+                .await;
+        });
+    }
+}
 
 /// How long to wait before accepting again after `e`.
 pub fn pause_for(e: &io::Error) -> Duration {
@@ -45,15 +91,7 @@ fn is_connection_error(e: &io::Error) -> bool {
 
 /// The process (EMFILE) or the box (ENFILE) has no descriptor left.
 fn out_of_files(e: &io::Error) -> bool {
-    #[cfg(unix)]
-    {
-        matches!(e.raw_os_error(), Some(libc::EMFILE) | Some(libc::ENFILE))
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = e;
-        false
-    }
+    matches!(e.raw_os_error(), Some(libc::EMFILE) | Some(libc::ENFILE))
 }
 
 /// One listener's failed accepts: when it last said so, and how many it
@@ -113,7 +151,6 @@ impl Failures {
 /// system lets it, and returns the soft limit in force. Every tunnel,
 /// visitor request and visitor WebSocket is a descriptor, and Docker starts
 /// a container at 1,024.
-#[cfg(unix)]
 pub fn raise_open_files() -> Option<u64> {
     // SAFETY: getrlimit and setrlimit only read and write the struct given.
     unsafe {
@@ -132,11 +169,6 @@ pub fn raise_open_files() -> Option<u64> {
         }
         Some(limit.rlim_cur as u64)
     }
-}
-
-#[cfg(not(unix))]
-pub fn raise_open_files() -> Option<u64> {
-    None
 }
 
 #[cfg(test)]

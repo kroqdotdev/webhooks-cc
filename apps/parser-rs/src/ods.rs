@@ -362,20 +362,13 @@ fn push_capped(text: &mut String, s: &str) {
     if room == 0 {
         return;
     }
-    let cut = crate::cell::floor_char_boundary(s, room);
-    text.push_str(&s[..cut]);
+    text.push_str(&s[..s.floor_char_boundary(room)]);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testutil::{ods, zip_entries};
-
-    fn strings(rows: &[&[&str]]) -> Vec<Vec<String>> {
-        rows.iter()
-            .map(|r| r.iter().map(|c| c.to_string()).collect())
-            .collect()
-    }
+    use crate::testutil::{ods, strings, zip_entries};
 
     fn table(name: &str, rows: &str) -> String {
         format!(r#"<table:table table:name="{name}">{rows}</table:table>"#)

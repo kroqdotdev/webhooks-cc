@@ -6,7 +6,7 @@ real exporters use: openpyxl (XLSX), xlwt (XLS), odfpy (ODS), reportlab (PDF).
 
 Writes each file and manifest.json with the pages the definition gives it.
 """
-import csv, io, json, math, sys
+import csv, io, json, sys
 from pathlib import Path
 
 out = Path(sys.argv[1])

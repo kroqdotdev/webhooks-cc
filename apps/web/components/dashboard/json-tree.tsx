@@ -34,8 +34,8 @@ export function JsonTree({ data, defaultExpandDepth }: JsonTreeProps) {
       (countNodes(data, OPEN_ALL_BELOW_NODES) < OPEN_ALL_BELOW_NODES ? Infinity : 3),
     [data, defaultExpandDepth]
   );
-  // expandAll uses a version counter: when bumped, every node syncs its
-  // localOpen to expandTarget, then resumes independent control. It starts
+  // toggleAll uses a version counter: when bumped, every node syncs its
+  // isOpen to expandTarget, then resumes independent control. It starts
   // true only when everything is open, so the button names what it will do.
   const [expandTarget, setExpandTarget] = useState(depth === Infinity);
   const [expandVersion, setExpandVersion] = useState(0);

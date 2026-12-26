@@ -39,7 +39,7 @@ export interface AnonymousRegistration {
 /** Result of beginning the verified_email flow (no credential yet). */
 export interface VerifiedEmailChallenge {
   registrationId: string;
-  /** Submit this with the emailed OTP to `confirmEmailOtp` / `verifyOtp`. */
+  /** Submit this with the emailed OTP to `confirmEmailOtp`. */
   claimToken: string;
   claimUrl: string;
   claimTokenExpires: string;

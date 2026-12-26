@@ -42,7 +42,7 @@ mod words;
 use std::convert::Infallible;
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use http::{HeaderMap, HeaderValue, Method, Request, Response, StatusCode, header};
@@ -177,23 +177,25 @@ async fn run() -> anyhow::Result<()> {
             }
         };
         no_delay(&stream);
-        let state = state.clone();
-        tokio::spawn(async move {
-            // Watched once it serves a visitor: counted among the answers
-            // held up when it falls behind, closed when it takes nothing.
-            let conn = Arc::new(held::Conn::default());
-            let stream = held::Watched::new(stream, conn.clone(), state.held.clone());
-            let service = service_fn(move |req| {
-                let state = state.clone();
-                let conn = conn.clone();
-                async move { Ok::<_, Infallible>(handle(state, req, remote, conn).await) }
-            });
-            let _ = server()
-                .serve_connection(TokioIo::new(stream), service)
-                .with_upgrades()
-                .await;
-        });
+        tokio::spawn(serve(state.clone(), stream, remote));
     }
+}
+
+/// Serves one connection. It is watched once it serves a visitor: counted
+/// among the answers held up when it falls behind, closed when it takes
+/// nothing.
+async fn serve(state: State, stream: tokio::net::TcpStream, remote: SocketAddr) {
+    let conn = Arc::new(held::Conn::default());
+    let stream = held::Watched::new(stream, conn.clone(), state.held.clone());
+    let service = service_fn(move |req| {
+        let state = state.clone();
+        let conn = conn.clone();
+        async move { Ok::<_, Infallible>(handle(state, req, remote, conn).await) }
+    });
+    let _ = server()
+        .serve_connection(TokioIo::new(stream), service)
+        .with_upgrades()
+        .await;
 }
 
 /// The kernel's send buffer for each connection (it doubles this for its
@@ -246,17 +248,12 @@ fn no_delay(stream: &tokio::net::TcpStream) {
 
 /// Ctrl-C, or the SIGTERM Docker sends to stop the container.
 async fn stop_signal() {
-    #[cfg(unix)]
-    {
-        let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-            .expect("a SIGTERM handler");
-        tokio::select! {
-            _ = tokio::signal::ctrl_c() => {}
-            _ = term.recv() => {}
-        }
+    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        .expect("a SIGTERM handler");
+    tokio::select! {
+        _ = tokio::signal::ctrl_c() => {}
+        _ = term.recv() => {}
     }
-    #[cfg(not(unix))]
-    let _ = tokio::signal::ctrl_c().await;
 }
 
 /// Previews on sharehooks.cc stay out of search results: what people share
@@ -286,7 +283,6 @@ async fn handle(
         let asked = meter::Asked::of(&state.meter, &req, &key);
         let entry = access_log::Entry::of(&req, &host, address);
         let owner = session.map(|s| meter::Owner {
-            kind: door::Kind::Share,
             id: s.id.clone(),
             user_id: s.user_id.clone(),
         });
@@ -626,7 +622,6 @@ async fn run_session(state: State, upgrade: OnUpgrade, opened: Opened, port: u16
         tokio::time::sleep(Duration::from_millis(300)).await;
         mux_task.abort();
     }
-    state.registry.remove(&session);
     drop(text);
     state.web.closed(&session.id, &reason).await;
     tracing::info!(name = %session.name, reason, "share closed");
@@ -912,7 +907,6 @@ async fn proxy(
         slow::Steady::new(body).boxed(),
         state.meter.clone(),
         meter::Owner {
-            kind: door::Kind::Share,
             id: session.id.clone(),
             user_id: session.user_id.clone(),
         },
@@ -924,14 +918,7 @@ async fn proxy(
         // The CLI answers 502 itself when nothing listens on the port, so
         // this is a server that closed the connection without an answer.
         Err(_) => {
-            session.notify(&EdgeMessage::Request {
-                method,
-                path,
-                status: 503,
-                ms: started.elapsed().as_millis() as u64,
-                request_id: None,
-                outcome: None,
-            });
+            session.log_request(method, path, StatusCode::SERVICE_UNAVAILABLE, started);
             return pages::no_answer(session.port, &report);
         }
     };
@@ -939,14 +926,7 @@ async fn proxy(
     if response.headers().contains_key(HEADER_NOTHING_LISTENING) {
         // The CLI's line shows what the visitor got: the edge's page.
         let page = pages::nothing_running(session.port, &report);
-        session.notify(&EdgeMessage::Request {
-            method,
-            path,
-            status: page.status().as_u16(),
-            ms: started.elapsed().as_millis() as u64,
-            request_id: None,
-            outcome: None,
-        });
+        session.log_request(method, path, page.status(), started);
         return page;
     }
     // Werkzeug's console page, once its answer shows it is (debugger.rs):
@@ -956,14 +936,7 @@ async fn proxy(
         let page = match body.collect().await {
             Ok(page) => page.to_bytes(),
             Err(_) => {
-                session.notify(&EdgeMessage::Request {
-                    method,
-                    path,
-                    status: 503,
-                    ms: started.elapsed().as_millis() as u64,
-                    request_id: None,
-                    outcome: None,
-                });
+                session.log_request(method, path, StatusCode::SERVICE_UNAVAILABLE, started);
                 return pages::no_answer(session.port, &report);
             }
         };
@@ -998,14 +971,7 @@ async fn proxy(
         Ok(pass) => pass,
         Err(refusal) => {
             let page = pages::not_served(&refusal, &report);
-            session.notify(&EdgeMessage::Request {
-                method,
-                path: path.clone(),
-                status: page.status().as_u16(),
-                ms: started.elapsed().as_millis() as u64,
-                request_id: None,
-                outcome: None,
-            });
+            session.log_request(method, path.clone(), page.status(), started);
             if session.limits.should_warn_blocked(Instant::now()) {
                 session.notify(&EdgeMessage::Notice {
                     text: format!(
@@ -1018,21 +984,13 @@ async fn proxy(
             return page;
         }
     };
-    session.notify(&EdgeMessage::Request {
-        method,
-        path: path.clone(),
-        status: status.as_u16(),
-        ms: started.elapsed().as_millis() as u64,
-        request_id: None,
-        outcome: None,
-    });
+    session.log_request(method, path.clone(), status, started);
 
     if status == StatusCode::SWITCHING_PROTOCOLS {
         if let Some(visitor_upgrade) = visitor_upgrade {
             let local_upgrade = hyper::upgrade::on(&mut response);
             let meter = state.meter.clone();
             let owner = meter::Owner {
-                kind: door::Kind::Share,
                 id: session.id.clone(),
                 user_id: session.user_id.clone(),
             };
@@ -1068,7 +1026,6 @@ async fn proxy(
     let (mut parts, body) = response.into_parts();
     // The visitor always gets HTTP/1.1, whatever the local server spoke.
     parts.version = http::Version::HTTP_11;
-    strip_hop_by_hop(&mut parts.headers, false);
     // An error sent with no type, as plain text (content.rs).
     if pass == content::Pass::AsText {
         content::as_text(&mut parts.headers);
@@ -1098,13 +1055,7 @@ async fn proxy(
     // at, though it gets no button. A compressed one is read back first
     // and goes on uncompressed (decode.rs).
     let kind = header_str(&parts.headers, "content-type")
-        .map(|t| {
-            t.split(';')
-                .next()
-                .unwrap_or("")
-                .trim()
-                .to_ascii_lowercase()
-        })
+        .map(content::essence)
         .unwrap_or_default();
     let has_body =
         !(head || status == StatusCode::NO_CONTENT || status == StatusCode::NOT_MODIFIED);
@@ -1200,14 +1151,7 @@ fn debugger_refused(
     report: &str,
 ) -> Response<Body> {
     let page = pages::debugger_refused(report);
-    session.notify(&EdgeMessage::Request {
-        method,
-        path,
-        status: page.status().as_u16(),
-        ms: started.elapsed().as_millis() as u64,
-        request_id: None,
-        outcome: None,
-    });
+    session.log_request(method, path, page.status(), started);
     if session.limits.should_warn_debugger() {
         session.notify(&EdgeMessage::Notice {
             text: debugger::NOTICE.into(),
@@ -1452,13 +1396,7 @@ fn scan(
 /// no cookie. SVG is left out, since it can carry a script.
 pub(crate) fn shared_image(status: StatusCode, headers: &HeaderMap, credentialed: bool) -> bool {
     let kind = header_str(headers, "content-type")
-        .map(|t| {
-            t.split(';')
-                .next()
-                .unwrap_or("")
-                .trim()
-                .to_ascii_lowercase()
-        })
+        .map(content::essence)
         .unwrap_or_default();
     status == StatusCode::OK
         && !credentialed
@@ -1667,10 +1605,7 @@ fn cookie_host(host: &str) -> &str {
 }
 
 fn unix_now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
+    meter::unix_ms() / 1000
 }
 
 /// A redirect to the local server's own address goes to the public one.
@@ -1870,29 +1805,57 @@ mod tests {
                 let Ok((stream, remote)) = listener.accept().await else {
                     return;
                 };
-                let state = serving.clone();
-                tokio::spawn(async move {
-                    let conn = Arc::new(held::Conn::default());
-                    let service = service_fn(move |req| {
-                        let state = state.clone();
-                        let conn = conn.clone();
-                        async move { Ok::<_, Infallible>(handle(state, req, remote, conn).await) }
-                    });
-                    let _ = server()
-                        .serve_connection(TokioIo::new(stream), service)
-                        .with_upgrades()
-                        .await;
-                });
+                tokio::spawn(serve(serving.clone(), stream, remote));
             }
         });
         (format!("http://{address}"), state)
     }
 
-    async fn get(base: &str, host: &str, path: &str) -> reqwest::Response {
+    fn no_redirects() -> reqwest::Client {
         reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .unwrap()
+    }
+
+    async fn gzip(text: &str) -> Vec<u8> {
+        use tokio::io::AsyncWriteExt;
+        let mut encoder = async_compression::tokio::write::GzipEncoder::new(Vec::new());
+        encoder.write_all(text.as_bytes()).await.unwrap();
+        encoder.shutdown().await.unwrap();
+        encoder.into_inner()
+    }
+
+    /// Reads one request: the head, then as much body as it says it has. What
+    /// came, when the stream ends sooner.
+    async fn read_request(stream: &mut (impl tokio::io::AsyncRead + Unpin)) -> Vec<u8> {
+        use tokio::io::AsyncReadExt;
+        let mut buf = vec![0u8; 8192];
+        let mut got = Vec::new();
+        let mut wanted = usize::MAX;
+        while got.len() < wanted {
+            let n = stream.read(&mut buf).await.unwrap_or(0);
+            if n == 0 {
+                break;
+            }
+            got.extend_from_slice(&buf[..n]);
+            if wanted == usize::MAX
+                && let Some(at) = got.windows(4).position(|w| w == b"\r\n\r\n")
+            {
+                let head = String::from_utf8_lossy(&got[..at]).to_ascii_lowercase();
+                let length = head
+                    .lines()
+                    .find_map(|l| l.strip_prefix("content-length:"))
+                    .and_then(|v| v.trim().parse::<usize>().ok())
+                    .unwrap_or(0);
+                wanted = at + 4 + length;
+            }
+        }
+        got
+    }
+
+    async fn get(base: &str, host: &str, path: &str) -> reqwest::Response {
+        no_redirects()
             .get(format!("{base}{path}"))
             .header("host", host)
             .send()
@@ -2024,7 +1987,7 @@ mod tests {
     ) -> Arc<std::sync::Mutex<Vec<String>>> {
         let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
         let record = seen.clone();
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::io::AsyncWriteExt;
         let (edge_io, cli_io) = tokio::io::duplex(1 << 20);
         let (opener, inbound, task) = mux::spawn(edge_io, yamux::Mode::Client);
         drop(inbound);
@@ -2038,33 +2001,7 @@ mod tests {
                 let raw = raw.clone();
                 let record = record.clone();
                 tokio::spawn(async move {
-                    let mut buf = vec![0u8; 8192];
-                    let mut got = Vec::new();
-                    // The head, then as much body as it says it has.
-                    let mut wanted = None;
-                    loop {
-                        if let Some(end) = wanted
-                            && got.len() >= end
-                        {
-                            break;
-                        }
-                        let n = stream.read(&mut buf).await.unwrap_or(0);
-                        if n == 0 {
-                            break;
-                        }
-                        got.extend_from_slice(&buf[..n]);
-                        if wanted.is_none()
-                            && let Some(at) = got.windows(4).position(|w| w == b"\r\n\r\n")
-                        {
-                            let head = String::from_utf8_lossy(&got[..at]).to_ascii_lowercase();
-                            let length = head
-                                .lines()
-                                .find_map(|l| l.strip_prefix("content-length:"))
-                                .and_then(|v| v.trim().parse::<usize>().ok())
-                                .unwrap_or(0);
-                            wanted = Some(at + 4 + length);
-                        }
-                    }
+                    let got = read_request(&mut stream).await;
                     record
                         .lock()
                         .unwrap()
@@ -2105,10 +2042,7 @@ mod tests {
         let mut raw = format!("{head}\r\nconnection: close\r\n\r\n").into_bytes();
         raw.extend_from_slice(body);
         share_answering(&state, raw).await;
-        let r = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .unwrap()
+        let r = no_redirects()
             .get(format!("{base}/x"))
             .header("host", "acme.sharehooks.localhost:4000")
             .header("sec-fetch-mode", "navigate")
@@ -2132,10 +2066,7 @@ mod tests {
         dest: &str,
         cookie: Option<&str>,
     ) -> (u16, String) {
-        let mut req = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .unwrap()
+        let mut req = no_redirects()
             .request(method, format!("{base}/cb"))
             .header("host", "acme.sharehooks.localhost:4000")
             .header("sec-fetch-mode", mode)
@@ -2257,10 +2188,7 @@ mod tests {
 
         // Continue sets both cookies, the second SameSite=None only over
         // HTTPS: in development both are Lax.
-        let r = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .unwrap()
+        let r = no_redirects()
             .post(format!("{base}{}", notice::CONTINUE_PATH))
             .header("host", "acme.sharehooks.localhost:4000")
             .header("origin", "http://acme.sharehooks.localhost:4000")
@@ -2287,33 +2215,13 @@ mod tests {
     /// A web app answering every request with `json`, as `/api/edge/unlock`
     /// does for a wrong password.
     async fn web_answering(json: &'static str) -> String {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::io::AsyncWriteExt;
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         tokio::spawn(async move {
             while let Ok((mut stream, _)) = listener.accept().await {
                 tokio::spawn(async move {
-                    let mut got = Vec::new();
-                    let mut buf = [0u8; 4096];
-                    loop {
-                        let n = stream.read(&mut buf).await.unwrap_or(0);
-                        got.extend_from_slice(&buf[..n]);
-                        let Some(at) = got.windows(4).position(|w| w == b"\r\n\r\n") else {
-                            if n == 0 {
-                                return;
-                            }
-                            continue;
-                        };
-                        let head = String::from_utf8_lossy(&got[..at]).to_ascii_lowercase();
-                        let length = head
-                            .lines()
-                            .find_map(|l| l.strip_prefix("content-length:"))
-                            .and_then(|v| v.trim().parse::<usize>().ok())
-                            .unwrap_or(0);
-                        if got.len() >= at + 4 + length || n == 0 {
-                            break;
-                        }
-                    }
+                    read_request(&mut stream).await;
                     let answer = format!(
                         "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{json}",
                         json.len()
@@ -2398,11 +2306,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_compressed_page_is_read_back_and_gets_the_button() {
-        use tokio::io::AsyncWriteExt;
-        let mut encoder = async_compression::tokio::write::GzipEncoder::new(Vec::new());
-        encoder.write_all(PAGE.as_bytes()).await.unwrap();
-        encoder.shutdown().await.unwrap();
-        let gzipped = encoder.into_inner();
+        let gzipped = gzip(PAGE).await;
         let (status, headers, body) = visit(
             "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncontent-encoding: gzip",
             &gzipped,
@@ -2445,13 +2349,10 @@ mod tests {
 
     #[tokio::test]
     async fn an_empty_encoding_before_gzip_is_refused_not_passed_compressed() {
-        use tokio::io::AsyncWriteExt;
-        let mut encoder = async_compression::tokio::write::GzipEncoder::new(Vec::new());
-        encoder.write_all(PAGE.as_bytes()).await.unwrap();
-        encoder.shutdown().await.unwrap();
+        let gzipped = gzip(PAGE).await;
         let (status, _, body) = visit(
             "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncontent-encoding: \r\ncontent-encoding: gzip",
-            &encoder.into_inner(),
+            &gzipped,
         )
         .await;
         assert_eq!(status, 403);
@@ -2483,13 +2384,10 @@ mod tests {
             assert_eq!(String::from_utf8_lossy(&body), xml, "{kind}");
         }
         // Compressed XML on a page load is read back like a page.
-        use tokio::io::AsyncWriteExt;
-        let mut encoder = async_compression::tokio::write::GzipEncoder::new(Vec::new());
-        encoder.write_all(xml.as_bytes()).await.unwrap();
-        encoder.shutdown().await.unwrap();
+        let gzipped = gzip(xml).await;
         let (status, headers, body) = visit(
             "HTTP/1.1 200 OK\r\ncontent-type: application/xml\r\ncontent-encoding: gzip",
-            &encoder.into_inner(),
+            &gzipped,
         )
         .await;
         assert_eq!(status, 200);

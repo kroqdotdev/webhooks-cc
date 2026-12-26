@@ -269,9 +269,8 @@ impl Ingest {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
-    use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
@@ -291,10 +290,10 @@ mod tests {
         );
     }
 
-    struct Seen {
+    pub(crate) struct Seen {
         path: String,
-        headers: String,
-        body: Vec<u8>,
+        pub(crate) headers: String,
+        pub(crate) body: Vec<u8>,
     }
 
     /// A one-route HTTP stub: answers every request with `status` and `body`
@@ -302,6 +301,15 @@ mod tests {
     async fn stub(
         status: u16,
         body: &'static str,
+    ) -> (String, Arc<Mutex<Vec<Seen>>>, Arc<AtomicUsize>) {
+        slow_stub(status, body, Duration::ZERO).await
+    }
+
+    /// The same, each answer after `delay`.
+    pub(crate) async fn slow_stub(
+        status: u16,
+        body: &'static str,
+        delay: Duration,
     ) -> (String, Arc<Mutex<Vec<Seen>>>, Arc<AtomicUsize>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
@@ -349,6 +357,7 @@ mod tests {
                         body: buf[head_end..head_end + content_length].to_vec(),
                     });
                     hits.fetch_add(1, Ordering::SeqCst);
+                    tokio::time::sleep(delay).await;
                     let reply = format!(
                         "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
                         body.len()

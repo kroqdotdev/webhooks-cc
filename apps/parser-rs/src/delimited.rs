@@ -141,18 +141,13 @@ fn mode_of(counts: &[usize]) -> (usize, usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testutil::strings;
 
     fn rows(input: &str) -> Vec<Vec<String>> {
         let (sheets, _, _) = parse(input.as_bytes(), false, 100).unwrap();
         assert_eq!(sheets.len(), 1);
         assert_eq!(sheets[0].name, None);
         sheets[0].rows.clone()
-    }
-
-    fn strings(rows: &[&[&str]]) -> Vec<Vec<String>> {
-        rows.iter()
-            .map(|r| r.iter().map(|c| c.to_string()).collect())
-            .collect()
     }
 
     #[test]
