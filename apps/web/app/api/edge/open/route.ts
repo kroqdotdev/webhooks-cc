@@ -4,6 +4,7 @@ import { isValidSlug } from "@/lib/slug";
 import { resolveEndpointAccess } from "@/lib/supabase/teams-endpoints";
 import { accountForKey } from "@/lib/tunnels/accounts";
 import { previewUrlFor, tunnelConfig } from "@/lib/tunnels/config";
+import { domainOfName } from "@/lib/tunnels/domains";
 import { fromEdge, notEdge } from "@/lib/tunnels/edge-auth";
 import {
   nameForShare,
@@ -210,11 +211,13 @@ export async function POST(request: Request) {
     password_hash: runPassword?.hash ?? null,
     password_version: runPassword?.version ?? null,
   });
+  const domain = requested ? await domainOfName(name) : null;
   return Response.json({
     shareId: result.shareId,
     userId,
     name,
-    url: previewUrlFor(config.previewOrigin, name),
+    url: domain ? `https://${domain}` : previewUrlFor(config.previewOrigin, name),
+    domain,
     ...expiry(result.expiresAt),
     plan: plan.key,
     notice: plan.notice,

@@ -111,8 +111,8 @@ export async function POST(request: Request) {
   const parsedAddress = parseReportedAddress(parsed.data.url, hosts);
   if (!parsedAddress) return fail(targetProblem("not_ours"));
   const kindInfo = REPORT_KINDS[parsed.data.kind as keyof typeof REPORT_KINDS];
-  if (parsedAddress.kind === "preview" && "endpointOnly" in kindInfo)
-    return fail("Choose what's wrong with it.");
+  const preview = parsedAddress.kind === "preview" || parsedAddress.kind === "other_site";
+  if (preview && "endpointOnly" in kindInfo) return fail("Choose what's wrong with it.");
   const address = getClientIp(request);
   if (!(await passedTurnstile(parsed.data.turnstile ?? null, address)))
     return fail("The browser check didn't pass. Send the report again.", 403);

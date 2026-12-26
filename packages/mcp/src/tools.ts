@@ -4562,6 +4562,30 @@ export function registerTools(
   );
 
   server.tool(
+    "set_name_domain",
+    "Show the previews under a reserved name at your own subdomain too, such as preview.example.com (Pro and Business). Status dns: add a CNAME record from domain to cname (DNS only, not proxied), then call again. pending: the certificate is being made, about a minute. active: ready.",
+    {
+      name: z.string().min(1).max(63).describe("The name, from list_names"),
+      domain: z.string().min(1).max(253).describe("The subdomain, such as preview.example.com"),
+    },
+    withErrorHandling(async ({ name, domain }) => {
+      return jsonContent(await client.names.setDomain(name, domain));
+    })
+  );
+
+  server.tool(
+    "clear_name_domain",
+    "Take your own domain off a reserved name; its sharehooks.cc link keeps working.",
+    {
+      name: z.string().min(1).max(63).describe("The name, from list_names"),
+    },
+    withErrorHandling(async ({ name }) => {
+      await client.names.clearDomain(name);
+      return jsonContent({ name, domain: null });
+    })
+  );
+
+  server.tool(
     "describe",
     "Describe the SDK's operations. Without section: this server's and the SDK's versions and each section's operation names; with section: that section's operations, their parameters and types.",
     {

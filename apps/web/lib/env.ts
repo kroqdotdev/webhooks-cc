@@ -232,6 +232,11 @@ const serverEnvSchema = z
     EDGE_SECRET: blankToUndefined(z.string().min(32).optional()),
     EDGE_URL: blankToUndefined(z.string().url().default("http://127.0.0.1:4001")),
     SHARE_PREVIEW_ORIGIN: blankToUndefined(z.string().url().optional()),
+    // Customers' own domains on previews (lib/tunnels/custom-hostnames.ts):
+    // the preview zone's id and a token with SSL and Certificates write on
+    // it. Off without both.
+    SHARE_CLOUDFLARE_ZONE_ID: blankToUndefined(z.string().optional()),
+    SHARE_CLOUDFLARE_TOKEN: blankToUndefined(z.string().optional()),
     // Cloudflare Turnstile on the public report form (/report): both keys,
     // or neither (no check, as in development without keys).
     TURNSTILE_SITE_KEY: blankToUndefined(z.string().optional()),

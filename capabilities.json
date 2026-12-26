@@ -871,6 +871,16 @@
       "mcp": ["set_name_password", "clear_name_password"]
     },
     {
+      "id": "name.domain",
+      "does": "Show a reserved name's previews at your own domain",
+      "routes": ["PUT /api/tunnel-names/[name]/domain", "DELETE /api/tunnel-names/[name]/domain"],
+      "sdk": ["names.setDomain", "names.clearDomain"],
+      "python": "testing-focused SDK: added on demand",
+      "go": "testing-focused SDK: added on demand",
+      "cli": ["names domain"],
+      "mcp": ["set_name_domain", "clear_name_domain"]
+    },
+    {
       "id": "team.list",
       "does": "List your teams",
       "routes": ["GET /api/teams"],

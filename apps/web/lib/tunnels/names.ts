@@ -1,5 +1,6 @@
 import { ENTITLEMENTS } from "@/lib/entitlements";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { removeHostname } from "./custom-hostnames";
 import { inChunks } from "@/lib/supabase/in-chunks";
 import { userEmails } from "@/lib/supabase/user-emails";
 import { teamRole } from "@/lib/supabase/team-role";
@@ -33,6 +34,7 @@ interface NameRow {
   team_id: string | null;
   password_hash: string | null;
   password_version: string | null;
+  domain: string | null;
   created_at: string;
 }
 
@@ -217,7 +219,7 @@ type NameStanding = { name: string; yours: boolean } | NameRefusal;
  * (or one of its teams) has it already. A name kept before a word was blocked
  * stays usable until staff block the name itself.
  */
-async function nameStanding(
+export async function nameStanding(
   userId: string,
   plan: TunnelPlan,
   requested: string
@@ -385,6 +387,7 @@ export interface UsableName {
   reservedBy: { id: string; email: string } | null;
   mine: boolean;
   password: boolean;
+  domain: string | null;
   /**
    * Whether it can be shared under now: false for one's own names past the
    * plan's count, for a team's names past the team's count, and for names of
@@ -443,6 +446,7 @@ export async function namesView(userId: string, plan: TunnelPlan): Promise<Names
     reservedBy: emails.has(r.user_id) ? { id: r.user_id, email: emails.get(r.user_id)! } : null,
     mine: r.user_id === userId,
     password: r.password_version !== null,
+    domain: r.domain,
     usable:
       r.team_id !== null
         ? plan.activeTeamIds.includes(r.team_id) &&
@@ -513,17 +517,39 @@ export async function releaseName(
   const admin = createAdminClient();
   const { data: row, error } = await admin
     .from("tunnel_names")
-    .select("user_id, team_id")
+    .select("user_id, team_id, domain")
     .eq("name", name)
     .maybeSingle();
   if (error) throw error;
   if (!row) return { error: NAME_NOT_FOUND, status: 404 };
   const refusal = await nameManageRefusal(userId, row, teamIds, null);
   if (refusal) return refusal;
+  if (row.domain) await removeHostname(row.domain);
   const { error: deleteError } = await admin.from("tunnel_names").delete().eq("name", name);
   if (deleteError) throw deleteError;
   await stopShares({ name }, "released");
   return { ok: true };
+}
+
+/**
+ * Before an account or teams go: the domains on their names leave Cloudflare.
+ * Names an account keeps in a team stay with the team. Never throws; the
+ * caller is deleting either way.
+ */
+export async function removeDomainsOf(of: { userId: string } | { teamIds: string[] }) {
+  try {
+    const kept = createAdminClient()
+      .from("tunnel_names")
+      .select("domain")
+      .not("domain", "is", null);
+    const { data, error } = await ("userId" in of
+      ? kept.eq("user_id", of.userId).is("team_id", null)
+      : kept.in("team_id", of.teamIds));
+    if (error) throw error;
+    for (const { domain } of data) await removeHostname(domain!);
+  } catch (err) {
+    reportError("Failed to remove a deleted account's or team's domains", err);
+  }
 }
 
 /**
@@ -534,6 +560,7 @@ export async function releaseName(
  */
 export async function stopSharesUnderTeamNames(teamIds: string[]): Promise<void> {
   if (teamIds.length === 0) return;
+  await removeDomainsOf({ teamIds });
   try {
     const admin = createAdminClient();
     const { data: names, error } = await admin

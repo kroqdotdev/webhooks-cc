@@ -124,15 +124,17 @@ export default function PrivacyPage() {
             local site with <code>whk share</code>, we record the share: its name, when it started
             and ended and why, the computer name and operating system the CLI reports, the address
             it connected from, and how many requests and bytes visitors took. The pages themselves
-            pass through to visitors and are not stored. For each request a visitor makes, our
-            servers write a line to an access log: the time, the visitor&apos;s IP address and
-            country, the method, address and path, the answer&apos;s status, type and size, the
-            browser&apos;s user agent and referrer, and which share and account served it. We use it
-            to look into reports of abuse, such as phishing. For the request list you see, our
-            servers keep a share&apos;s last 50 requests in memory, with a number per visitor
-            instead of their address. Anyone who reports a preview or an endpoint through our report
-            form gives us the report and, if they choose, their name and email; anyone who reports
-            one by email gives us the report and their email address.
+            pass through to visitors and are not stored. A domain you set on a reserved name is
+            stored with the name and registered with Cloudflare, which gets its certificate and
+            carries its traffic. For each request a visitor makes, our servers write a line to an
+            access log: the time, the visitor&apos;s IP address and country, the method, address and
+            path, the answer&apos;s status, type and size, the browser&apos;s user agent and
+            referrer, and which share and account served it. We use it to look into reports of
+            abuse, such as phishing. For the request list you see, our servers keep a share&apos;s
+            last 50 requests in memory, with a number per visitor instead of their address. Anyone
+            who reports a preview or an endpoint through our report form gives us the report and, if
+            they choose, their name and email; anyone who reports one by email gives us the report
+            and their email address.
           </p>
           <p>
             <span className="font-bold text-foreground">Live tunnels.</span> With{" "}
@@ -488,7 +490,9 @@ export default function PrivacyPage() {
             follow it up. The rest of a share&apos;s record (its name, computer name, times and
             counts) is kept while your account exists. When you delete your account, its
             shares&apos; records are no longer linked to you and are deleted 90 days after each
-            share ended (with the same exception for a reported share).
+            share ended (with the same exception for a reported share). A domain set on a reserved
+            name is kept, and registered with Cloudflare, until you take it off, release the name,
+            or the account or team is deleted.
           </p>
           <p>
             <span className="font-bold text-foreground">Abuse reports:</span> When you report a
@@ -563,10 +567,11 @@ export default function PrivacyPage() {
           <p>
             <span className="font-bold text-foreground">Cookies.</span> Supabase sets the cookies
             that keep you signed in. We do not use tracking cookies. On our status page, Phare sets
-            only the security cookies the page needs. On a shared preview (sharehooks.cc), our
-            servers set a cookie when a visitor continues past the preview notice or enters a
-            preview&apos;s password, so they are not asked again for 7 days; each holds only which
-            preview it is for and when it was set, signed so it cannot be forged.
+            only the security cookies the page needs. On a shared preview (sharehooks.cc, or a
+            customer&apos;s own domain), our servers set a cookie when a visitor continues past the
+            preview notice or enters a preview&apos;s password, so they are not asked again for 7
+            days; each holds only which preview it is for and when it was set, signed so it cannot
+            be forged.
           </p>
           <p>
             <span className="font-bold text-foreground">localStorage.</span> Your theme, dashboard

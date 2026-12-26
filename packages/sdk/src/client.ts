@@ -114,6 +114,7 @@ import type {
   RenderEmailOptions,
   RenderedEmail,
   TunnelName,
+  TunnelNameDomain,
   TunnelNameList,
   TunnelShareList,
   TunnelStopResult,
@@ -2739,6 +2740,11 @@ export class WebhooksCC {
           description: "Remove a name's password",
           params: { name: "string" },
         },
+        setDomain: {
+          description: "Show a name's previews at your own domain; call again to follow it",
+          params: { name: "string", domain: "string" },
+        },
+        clearDomain: { description: "Take the domain off a name", params: { name: "string" } },
       },
     };
   }
@@ -4053,6 +4059,22 @@ export class WebhooksCC {
     clearPassword: async (name: string): Promise<void> => {
       validatePathSegment(name, "name");
       await this.request("DELETE", `/tunnel-names/${name}/password`);
+    },
+
+    /**
+     * Show the previews under this name at your own domain too. With status
+     * `dns`, add a CNAME record (DNS only) from `domain` to `cname` and call
+     * again, until it is `active`.
+     */
+    setDomain: async (name: string, domain: string): Promise<TunnelNameDomain> => {
+      validatePathSegment(name, "name");
+      return this.request<TunnelNameDomain>("PUT", `/tunnel-names/${name}/domain`, { domain });
+    },
+
+    /** Take the domain off this name. */
+    clearDomain: async (name: string): Promise<void> => {
+      validatePathSegment(name, "name");
+      await this.request("DELETE", `/tunnel-names/${name}/domain`);
     },
   };
 

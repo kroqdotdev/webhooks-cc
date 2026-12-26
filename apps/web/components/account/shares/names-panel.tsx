@@ -166,6 +166,7 @@ export function NamesPanel({
                 </p>
                 <p className="flex flex-wrap gap-x-3 text-xs text-muted-foreground">
                   {entry.url && <span className="font-mono">{entry.url}</span>}
+                  {entry.domain && <span className="font-mono">https://{entry.domain}</span>}
                   {entry.team && <span>Team {entry.team.name}</span>}
                   {!entry.mine && entry.reservedBy && <span>Kept by {entry.reservedBy.email}</span>}
                   <span>Since {shortDate(entry.createdAt)}</span>

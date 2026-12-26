@@ -178,7 +178,7 @@ Wait functions ask the server to hold each call open for up to 20 seconds until 
 - `client.billing`: `get`, `capacity`, `quoteTeamPlan`, `quoteTeamSeats`, `changePlan`, `keepPlan`, `setSeats`, `setMonthlyBlocks`, `buyBlocks`, `setOverage`, `cancel`, `resubscribe`, `createCheckout`, `getCheckout`, `waitForCheckout`, `cancelCheckout`, `getBudget`, `setBudget`
 - `client.approvals`: `get`, `wait`
 - `client.shares` (`whk share` previews): `list`, `stop`, `requests`, `start`
-- `client.names` (reserved preview names): `list`, `reserve`, `release`, `setPassword`, `clearPassword`
+- `client.names` (reserved preview names): `list`, `reserve`, `release`, `setPassword`, `clearPassword`, `setDomain`, `clearDomain`
 - `client.shareLinks` (frozen copies of a request at `/s/{token}`): `list`, `forRequest`, `create`, `revoke`
 - `client.domains` (your own inbound email domains): `list`, `add`, `verify`, `route`, `remove`
 - `client.google` (Google Sheets destinations): `connections`, `connect`, `pick`, `tabs`, `createSpreadsheet`, `disconnect`
@@ -965,7 +965,7 @@ const { key } = await approval.wait(); // shown once, never stored
   `createSpreadsheet()` and `disconnect()` set up Google Sheets destinations
 - `agents.list()` and `disconnect(id)` manage the agents connected to the account
 - `shares.list()`, `stop(id)`, `requests(id)` and `start(options)` (`{ port }`, or `{ path }` for a folder or HTML file, SDK 1.35.0 and whk 1.23 or later) manage `whk share` previews;
-  `names.reserve(name)`, `release`, `setPassword` and `clearPassword` manage reserved preview names
+  `names.reserve(name)`, `release`, `setPassword`, `clearPassword`, `setDomain` and `clearDomain` manage reserved preview names
 
 ### AI setup
 

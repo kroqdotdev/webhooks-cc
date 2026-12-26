@@ -36,7 +36,7 @@ const SUBPROCESSORS: readonly Subprocessor[] = [
     name: "Cloudflare",
     entity: "Cloudflare, Inc., United States",
     purpose:
-      "DNS, attack protection, and secure delivery for every webhooks.cc address and for the previews shared on sharehooks.cc, the relay that sends endpoint notifications, the Turnstile check that keeps spam off the report form, and the storage that keeps our encrypted backups of the database and of captured emails.",
+      "DNS, attack protection, and secure delivery for every webhooks.cc address and for the previews shared on sharehooks.cc or on a customer's own domain (including their certificates), the relay that sends endpoint notifications, the Turnstile check that keeps spam off the report form, and the storage that keeps our encrypted backups of the database and of captured emails.",
     data: "All traffic in transit, including the webhooks sent to your endpoints, the notifications sent from them, and the pages visitors load from shared previews, and visitor IP addresses. The browser signals Turnstile reads when someone sends a report. Our backups of the database and of captured emails, encrypted on our servers with a key Cloudflare does not have, kept in the European Union and deleted within about ten days. Until mid-April 2027, also StatOSS's backups of the error reports and server logs we sent it until December 2026.",
     location:
       "Cloudflare's global network: requests are handled at the data center nearest the sender, and logs and metadata are kept in the United States and Europe. Our backups are stored in the European Union (R2's EU jurisdiction).",
@@ -91,7 +91,7 @@ export default function SubprocessorsPage() {
 
       <main className="max-w-3xl mx-auto px-6 py-10 md:px-10">
         <h1 className="text-3xl md:text-4xl font-bold mb-4">Subprocessors</h1>
-        <p className="text-sm text-muted-foreground mb-8">Last updated: December 25, 2026</p>
+        <p className="text-sm text-muted-foreground mb-8">Last updated: December 26, 2026</p>
 
         <div className="space-y-3 text-sm text-muted-foreground">
           <p>

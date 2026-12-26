@@ -403,6 +403,15 @@ export interface TunnelVisits {
   requests: TunnelVisit[];
 }
 
+/** How far a name's own domain is (PUT /api/tunnel-names/{name}/domain). */
+export interface TunnelNameDomain {
+  domain: string;
+  /** What the domain's CNAME record must point at. */
+  cname: string;
+  /** `dns`: the record is not there yet. `pending`: the certificate is on its way. `active`: ready. */
+  status: "dns" | "pending" | "active";
+}
+
 /** A reserved preview name (GET /api/tunnel-names). */
 export interface TunnelName {
   name: string;
@@ -415,6 +424,8 @@ export interface TunnelName {
   mine: boolean;
   /** Whether it has a password of its own. */
   password: boolean;
+  /** Your own domain on it, if any. Missing from older servers. */
+  domain?: string | null;
   /** Whether a preview runs under it now. */
   live: boolean;
   /**

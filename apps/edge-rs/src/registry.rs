@@ -136,6 +136,9 @@ pub struct Registry {
     sessions: Arc<RwLock<HashMap<String, Arc<Session>>>>,
     /// Live sessions, by the endpoint id the receiver relays for.
     live: Arc<RwLock<HashMap<String, Arc<Session>>>>,
+    /// Customers' own domains, to the name each shows; set when a share opens
+    /// and on every sync.
+    domains: Arc<RwLock<HashMap<String, String>>>,
     accounts: Arc<Mutex<HashMap<String, Shared>>>,
     rates: Rates,
     /// The box's line, which every share sends
@@ -341,6 +344,23 @@ impl Registry {
                 true
             }
             None => false,
+        }
+    }
+
+    /// The name shown at a customer's own domain.
+    pub fn name_at(&self, host: &str) -> Option<String> {
+        self.domains.read().unwrap().get(host).cloned()
+    }
+
+    /// Shows a share at this domain beside its name, or at none.
+    pub fn set_domain(&self, share_id: &str, domain: Option<String>) {
+        let Some(session) = self.all().into_iter().find(|s| s.id == share_id) else {
+            return;
+        };
+        let mut domains = self.domains.write().unwrap();
+        domains.retain(|_, name| *name != session.name);
+        if let Some(domain) = domain {
+            domains.insert(domain, session.name.clone());
         }
     }
 

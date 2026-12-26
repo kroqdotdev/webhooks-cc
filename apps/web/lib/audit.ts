@@ -117,6 +117,8 @@ export type AuditAction =
   | "tunnel.name_released"
   | "tunnel.name_password_set"
   | "tunnel.name_password_cleared"
+  | "tunnel.name_domain_set"
+  | "tunnel.name_domain_cleared"
   | "ops.share_stopped"
   | "ops.account_shares_stopped"
   | "ops.sharing_suspended"

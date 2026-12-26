@@ -1,0 +1,126 @@
+import { createHmac } from "node:crypto";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { cnamePointsAt, isReservedDomain, normalizeDomain } from "@/lib/supabase/inbound-domains";
+import { tunnelConfig } from "./config";
+import { addHostname, removeHostname } from "./custom-hostnames";
+import { nameManageRefusal, nameStanding, NAME_NOT_FOUND, type NameRefusal } from "./names";
+import type { TunnelPlan } from "./plan";
+
+/*
+ * A customer's own domain on a kept name. Its CNAME is the proof: it points
+ * at an address under the preview domain that is different for every account
+ * (or team), so a record left behind when a domain is removed here never lets
+ * another account take it. Nothing is stored until the record is there.
+ */
+
+export interface NameDomain {
+  domain: string;
+  /** What the domain's CNAME record must point at. */
+  cname: string;
+  /** `dns`: the record is not there yet. `pending`: its certificate is on its way. */
+  status: "dns" | "pending" | "active";
+}
+
+/** Where the account's (or team's) domains point: any name under the preview domain resolves. */
+export function cnameTarget(owner: string): string {
+  const config = tunnelConfig()!;
+  const id = createHmac("sha256", config.edgeSecret).update(`share-domain|${owner}`).digest("hex");
+  return `${id.slice(0, 32)}.${config.previewOrigin.hostname}`;
+}
+
+/** The name's row when the account may change it, whatever its plan covers (as for releasing it). */
+async function manageableName(userId: string, teamIds: string[], name: string) {
+  const { data: row, error } = await createAdminClient()
+    .from("tunnel_names")
+    .select("user_id, team_id, domain")
+    .eq("name", name)
+    .maybeSingle();
+  if (error) throw error;
+  if (!row) return { error: NAME_NOT_FOUND, status: 404 };
+  return (await nameManageRefusal(userId, row, teamIds, null)) ?? row;
+}
+
+async function store(name: string, domain: string | null): Promise<void> {
+  const { error } = await createAdminClient()
+    .from("tunnel_names")
+    .update({ domain })
+    .eq("name", name);
+  if (error) throw error;
+}
+
+/**
+ * Puts a domain on a kept name in place of the one it has. Asked again it
+ * says how far the domain is, so the same call sets it up and follows it.
+ * The plan must cover the name, as for sharing under it.
+ */
+export async function setNameDomain(
+  userId: string,
+  plan: TunnelPlan,
+  name: string,
+  raw: string
+): Promise<NameDomain | NameRefusal> {
+  const row = await manageableName(userId, plan.teamIds, name);
+  if ("error" in row) return row;
+  const standing = await nameStanding(userId, plan, name);
+  if ("error" in standing) return standing;
+  const domain = normalizeDomain(raw);
+  const ours = tunnelConfig()!.previewOrigin.hostname;
+  // A bare domain such as example.com cannot have a CNAME.
+  const bare = domain?.split(".").length === 2;
+  if (!domain || bare || isReservedDomain(domain) || domain === ours || domain.endsWith(`.${ours}`))
+    return { error: "Give a subdomain of your own, such as preview.example.com.", status: 400 };
+
+  const cname = cnameTarget(row.team_id ?? row.user_id);
+  if (!(await cnamePointsAt(domain, cname))) return { domain, cname, status: "dns" };
+
+  const { active } = await addHostname(domain);
+  if (row.domain !== domain) {
+    // Another name had it: the record now names this account, so it moves.
+    const { error } = await createAdminClient()
+      .from("tunnel_names")
+      .update({ domain: null })
+      .eq("domain", domain);
+    if (error) throw error;
+    await store(name, domain);
+    if (row.domain) await removeHostname(row.domain);
+  }
+  return { domain, cname, status: active ? "active" : "pending" };
+}
+
+/** Takes the domain off a kept name, also one the plan no longer covers. */
+export async function clearNameDomain(
+  userId: string,
+  teamIds: string[],
+  name: string
+): Promise<{ ok: true } | NameRefusal> {
+  const row = await manageableName(userId, teamIds, name);
+  if ("error" in row) return row;
+  if (row.domain) {
+    // Cloudflare first: a failure leaves the name's domain to try again with.
+    await removeHostname(row.domain);
+    await store(name, null);
+  }
+  return { ok: true };
+}
+
+/** The domain a kept name has, if any. */
+export async function domainOfName(name: string): Promise<string | null> {
+  const { data, error } = await createAdminClient()
+    .from("tunnel_names")
+    .select("domain")
+    .eq("name", name)
+    .maybeSingle();
+  if (error) throw error;
+  return data?.domain ?? null;
+}
+
+/** The name a customer's domain shows, or null when no name has it. */
+export async function nameAtDomain(domain: string): Promise<string | null> {
+  const { data, error } = await createAdminClient()
+    .from("tunnel_names")
+    .select("name")
+    .eq("domain", domain)
+    .maybeSingle();
+  if (error) throw error;
+  return data?.name ?? null;
+}

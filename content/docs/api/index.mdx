@@ -81,6 +81,7 @@ Every route an API key can call. Timestamps are Unix milliseconds unless a field
 | `GET` `POST /api/tunnel-names`                                                                          | [List](#list-reserved-names) or [reserve](#reserve-a-name) preview names                       |
 | `DELETE /api/tunnel-names/:name`                                                                        | [Release a name](#release-a-name)                                                              |
 | `PUT` `DELETE /api/tunnel-names/:name/password`                                                         | [Set or remove a name's password](#name-passwords)                                             |
+| `PUT` `DELETE /api/tunnel-names/:name/domain`                                                           | [Set or remove a name's own domain](#name-domains)                                             |
 | `GET` `POST` `DELETE /api/api-keys`                                                                     | [API keys](#api-keys): list, ask for one (an approval), revoke                                 |
 | `GET /api/approvals/:id`                                                                                | [Poll an approval](#approvals)                                                                 |
 | `GET /api/billing`                                                                                      | What the account pays for, read only                                                           |
@@ -1320,6 +1321,7 @@ curl https://webhooks.cc/api/tunnel-names \
       "reservedBy": { "id": "...", "email": "you@example.com" },
       "mine": true,
       "password": true,
+      "domain": null,
       "live": true,
       "usable": true,
       "createdAt": "2026-11-10T08:55:00.000Z"
@@ -1367,6 +1369,21 @@ curl -X DELETE https://webhooks.cc/api/tunnel-names/acme-demo/password \
 ```
 
 Returns `{ "ok": true, "password": true }` (or `false` after `DELETE`). Every preview under the name asks visitors for it, a running one included. Passwords are 8 to 200 characters and come with Pro and Business; only a hash is kept, and the API never returns it.
+
+### Name domains
+
+```bash
+curl -X PUT https://webhooks.cc/api/tunnel-names/acme-demo/domain \
+  -H "Authorization: Bearer whcc_..." \
+  -H "Content-Type: application/json" \
+  -d '{"domain": "preview.example.com"}'
+```
+
+```json
+{ "domain": "preview.example.com", "cname": "<32 hex characters>.sharehooks.cc", "status": "dns" }
+```
+
+Shows every preview under the name at your own subdomain as well. `status` is `dns` until the domain has a CNAME record (DNS only) pointing at `cname`, `pending` while its certificate is made (about a minute), then `active`; send the same `PUT` again to follow it. Nothing is kept until the record is there. A name has one domain; `DELETE` on the same path takes it off and returns `{ "ok": true }`. `domain` in the list above is the name's domain, or `null`. See [Your own domain](/docs/share#your-own-domain).
 
 ## Account
 

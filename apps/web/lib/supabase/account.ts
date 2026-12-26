@@ -3,7 +3,7 @@ import { recordRefund } from "@/lib/billing/refunds";
 import { livePlanSubscriptions } from "./billing";
 import { revokeAllAddons } from "./capacity-billing";
 import { closeRunsWithoutAccess } from "@/lib/tunnels/access";
-import { stopSharesUnderTeamNames } from "@/lib/tunnels/names";
+import { removeDomainsOf, stopSharesUnderTeamNames } from "@/lib/tunnels/names";
 import { revokePlanSubscription } from "./team-billing";
 
 /**
@@ -144,6 +144,7 @@ export async function deleteAccountForUser(userId: string): Promise<void> {
   // them: previews under those names stop first. (Names this account kept in
   // other teams pass to those teams' owners, by a trigger on users.)
   await stopSharesUnderTeamNames((createdRows ?? []).map((t) => t.id));
+  await removeDomainsOf({ userId });
 
   // Data, then the auth user (cascades to users, endpoints, api_keys, teams).
   const { error: requestsError } = await admin.from("requests").delete().eq("user_id", userId);

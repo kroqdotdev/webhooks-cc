@@ -56,14 +56,14 @@ export async function gateOf(share: ShareGateColumns): Promise<Gate | null> {
 }
 
 /**
- * The versions the edge should hold for these live previews (sync, every 30
- * seconds): three reads whatever the number of previews (each in chunks of
- * at most 200, lib/supabase/in-chunks.ts), the same answer gateOf() gives
- * for each.
+ * The versions the edge should hold for these live previews, and the domain
+ * each is shown at beside its name (sync, every 30 seconds): three reads
+ * whatever the number of previews (each in chunks of at most 200,
+ * lib/supabase/in-chunks.ts), the same answer gateOf() gives for each.
  */
 export async function gateVersions(
   shareIds: string[]
-): Promise<{ shareId: string; gate: string | null }[]> {
+): Promise<{ shareId: string; gate: string | null; domain: string | null }[]> {
   if (shareIds.length === 0) return [];
   const admin = createAdminClient();
   const shares = await inChunks(shareIds, (chunk) =>
@@ -74,25 +74,28 @@ export async function gateVersions(
       .eq("kind", "share")
       .is("ended_at", null)
   );
-  // Previews without a password of their own follow their name's.
-  const followers = shares.filter((s) => !s.password_version && s.name && s.user_id);
-  const names = [...new Set(followers.map((s) => s.name as string))];
+  const named = shares.filter((s) => s.name && s.user_id);
+  const names = [...new Set(named.map((s) => s.name as string))];
   const kept = new Map<
     string,
-    { user_id: string; team_id: string | null; password_version: string | null }
+    {
+      user_id: string;
+      team_id: string | null;
+      password_version: string | null;
+      domain: string | null;
+    }
   >();
   if (names.length > 0) {
     const rows = await inChunks(names, (chunk) =>
       admin
         .from("tunnel_names")
-        .select("name, user_id, team_id, password_version")
+        .select("name, user_id, team_id, password_version, domain")
         .in("name", chunk)
-        .not("password_version", "is", null)
     );
     for (const r of rows) kept.set(r.name, r);
   }
   // Teammates under a team's name: one membership query for all of them.
-  const teamAsks = followers.filter((s) => {
+  const teamAsks = named.filter((s) => {
     const k = kept.get(s.name as string);
     return k && k.user_id !== s.user_id && k.team_id;
   });
@@ -107,11 +110,16 @@ export async function gateVersions(
     for (const r of rows) if (teamIds.has(r.team_id)) member.add(`${r.team_id}:${r.user_id}`);
   }
   return shares.map((s) => {
-    if (s.password_version && s.password_hash) return { shareId: s.id, gate: s.password_version };
     const k = s.name && s.user_id ? kept.get(s.name) : undefined;
     const serves =
       !!k && (k.user_id === s.user_id || (!!k.team_id && member.has(`${k.team_id}:${s.user_id}`)));
-    return { shareId: s.id, gate: serves ? k!.password_version : null };
+    // A password of the preview's own comes before its name's.
+    const own = s.password_hash ? s.password_version : null;
+    return {
+      shareId: s.id,
+      gate: own ?? (serves ? k!.password_version : null),
+      domain: serves ? k!.domain : null,
+    };
   });
 }
 

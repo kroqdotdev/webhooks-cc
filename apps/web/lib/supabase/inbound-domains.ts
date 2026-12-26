@@ -168,6 +168,24 @@ export const systemResolver: DomainResolver = {
   },
 };
 
+/**
+ * Whether a domain's CNAME record points at this host. People look once
+ * before they add the record, and a resolver remembers that there was none
+ * for up to an hour, so 1.1.1.1 is asked to forget it. A lookup that failed
+ * is a no as well: the asker looks again.
+ */
+export async function cnamePointsAt(domain: string, target: string): Promise<boolean> {
+  const hosts = await resolver()
+    .resolveCname(domain)
+    .catch(() => []);
+  if (hosts.some((host) => host.toLowerCase().replace(/\.$/, "") === target)) return true;
+  await fetch(`https://1.1.1.1/api/v1/purge?domain=${domain}&type=CNAME`, {
+    method: "POST",
+    signal: AbortSignal.timeout(3000),
+  }).catch(() => {});
+  return false;
+}
+
 /** Which of the two records are in place. */
 export async function checkRecords(
   domain: string,

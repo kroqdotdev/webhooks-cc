@@ -92,7 +92,7 @@ function planRow(
   name: string,
   e: Readonly<Entitlements>,
   per: "account" | "member"
-): [string, string, string, string, string, string] {
+): [string, string, string, string, string, string, string] {
   const each = per === "member" ? " per member" : "";
   const names =
     e.reservedNames === 0
@@ -107,6 +107,7 @@ function planRow(
     sessionText(e.shareSessionMinutes),
     `${e.shareDataGb} GB${each}`,
     e.sharePasswords ? "Yes" : "No",
+    e.reservedNames > 0 ? "One per name" : "No",
   ];
 }
 
@@ -121,7 +122,8 @@ const PLAN_ROWS = [
 const NAMES_SAMPLE = `whk names reserve acme          # keep acme.sharehooks.cc
 whk share 3000 --name acme      # the same link every time
 whk share 3000 --password       # ask visitors for a password
-whk names password acme         # or put one on the name itself`;
+whk names password acme         # or put one on the name itself
+whk names domain acme preview.example.com   # also at your own subdomain`;
 
 const TUNNEL_ROWS = [
   [
@@ -180,7 +182,7 @@ const FAQ_ITEMS: FAQItem[] = [
   {
     question: "Is whk share an ngrok alternative?",
     answer:
-      "For showing a local web app to someone, yes: one command, an HTTPS link, WebSockets and hot reload, with reserved names and passwords on paid plans. It is not a general tunnel: it carries web pages over HTTP, with no TCP tunnels, no domains of your own, and no downloads or video. The ngrok comparison lists both side by side.",
+      "For showing a local web app to someone, yes: one command, an HTTPS link, WebSockets and hot reload, with reserved names, passwords and your own domain on paid plans. It is not a general tunnel: it carries web pages over HTTP, with no TCP tunnels and no downloads or video. The ngrok comparison lists both side by side.",
   },
   {
     question: "Can a webhook provider call my local server through the link?",
@@ -337,6 +339,7 @@ export default function SharePage() {
                     "Session",
                     "Data a month",
                     "Passwords",
+                    "Own domains",
                   ].map((column) => (
                     <th key={column} scope="col" className="text-left py-2 pr-6 font-bold">
                       {column}
@@ -369,18 +372,22 @@ export default function SharePage() {
         </section>
 
         <section id="names" className="mb-12">
-          <h2 className="text-2xl md:text-3xl font-bold mb-4">Reserved names and passwords</h2>
+          <h2 className="text-2xl md:text-3xl font-bold mb-4">
+            Reserved names, passwords, own domains
+          </h2>
           <p className="text-muted-foreground mb-6">
             On Pro, Business and team plans, reserve a name once and share under it as often as you
             like, so the link you sent last week still works. A password puts a page in front of the
-            site; a visitor who gets it right is remembered for 7 days.
+            site; a visitor who gets it right is remembered for 7 days. A name can also show at a
+            subdomain of your own, such as preview.example.com.
           </p>
           <CodeSample code={NAMES_SAMPLE} />
           <p className="text-sm text-muted-foreground mt-3">
             Names use lowercase letters, digits and hyphens. A name reserved inside a team belongs
             to the team, and every member can share under it. See{" "}
-            <TextLink href="/docs/share#names">names</TextLink> and{" "}
-            <TextLink href="/docs/share#passwords">passwords</TextLink> in the docs.
+            <TextLink href="/docs/share#names">names</TextLink>,{" "}
+            <TextLink href="/docs/share#passwords">passwords</TextLink> and{" "}
+            <TextLink href="/docs/share#your-own-domain">your own domain</TextLink> in the docs.
           </p>
         </section>
 
@@ -436,7 +443,7 @@ export default function SharePage() {
               </h3>
               <p className="text-sm text-muted-foreground mb-3">
                 Free and paid links side by side: names, data, the browser notice, passwords, and
-                where ngrok&apos;s TCP tunnels and own domains still win.
+                where ngrok&apos;s TCP tunnels and traffic policies still win.
               </p>
               <span className="text-sm font-bold">
                 Read the comparison
