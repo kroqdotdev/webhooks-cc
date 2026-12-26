@@ -301,10 +301,9 @@ async fn handle(
             .extensions()
             .get::<meter::OwnPage>()
             .is_some_and(|p| p.0 == pages::TOO_MANY);
-        let reach = if owner.is_some() && !turned_away {
-            access_log::Reach::Share
-        } else {
-            access_log::Reach::Elsewhere
+        let reach = match &owner {
+            Some(owner) if !turned_away => access_log::Reach::Share(owner.user_id.clone()),
+            _ => access_log::Reach::Elsewhere,
         };
         access.record(
             entry.answered(
