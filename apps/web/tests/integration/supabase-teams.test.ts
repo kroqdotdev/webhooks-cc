@@ -383,6 +383,7 @@ describe("Teams Integration", () => {
   describe("Revoke invite", () => {
     let revokeInviteId: string;
 
+    // The invitee declined an earlier invite above, so this also proves a re-invite works.
     it("only the owner can revoke, and only within the invite's team", async () => {
       const result = await createInvite(ownerId, teamId, THIRD_EMAIL);
       expect(result.invite).toBeDefined();
@@ -613,6 +614,7 @@ describe("Teams Integration", () => {
       expect(member).toBeDefined();
       expect(member!.role).toBe("member");
       expect(member!.email).toBe(MEMBER_EMAIL);
+      expect(member).not.toHaveProperty("plan");
     });
 
     it("member can see the team in their team list", async () => {
@@ -1807,27 +1809,6 @@ describe("Teams Integration", () => {
   });
 
   // ---------------------------------------------------------------------------
-  // API route: GET /api/endpoints returns { owned, shared }
-  // ---------------------------------------------------------------------------
-
-  describe("Endpoints API response shape", () => {
-    it("re-add member and share for API tests", async () => {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      await (admin as any)
-        .from("team_members")
-        .upsert(
-          { team_id: teamId, user_id: memberId, role: "member" },
-          { onConflict: "team_id,user_id" }
-        );
-
-      const result = await shareEndpointWithTeam(ownerId, teamId, endpointId);
-      expect(
-        result.success === true || result.error === "Endpoint is already shared with this team"
-      ).toBe(true);
-    });
-  });
-
-  // ---------------------------------------------------------------------------
   // listTeamMembers exposes membership, never personal plan
   // ---------------------------------------------------------------------------
 
@@ -1963,27 +1944,24 @@ describe("Teams Integration", () => {
     // assertions below are what prove the policies are actually active.
     const TEAM_TABLES = ["teams", "team_members", "team_invites", "team_endpoints"] as const;
 
+    const anonKey = process.env.SUPABASE_ANON_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
     function anonClient() {
-      const anonKey = process.env.SUPABASE_ANON_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-      if (!anonKey) return null; // skip if no anon key
-      return createClient(SUPABASE_URL, anonKey, {
+      return createClient(SUPABASE_URL, anonKey!, {
         auth: { autoRefreshToken: false, persistSession: false },
       });
     }
 
     for (const table of TEAM_TABLES) {
-      it(`anon client cannot read ${table} table`, async () => {
+      it.skipIf(!anonKey)(`anon client cannot read ${table} table`, async () => {
         const anon = anonClient();
-        if (!anon) return;
 
         const { data, error } = await anon.from(table).select("id").limit(1);
         expect(error).toBeNull();
         expect(data).toEqual([]);
       });
 
-      it(`anon client cannot insert into ${table} table (42501)`, async () => {
+      it.skipIf(!anonKey)(`anon client cannot insert into ${table} table (42501)`, async () => {
         const anon = anonClient();
-        if (!anon) return;
 
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const { data, error } = await (anon as any).from(table).insert({}).select("id");

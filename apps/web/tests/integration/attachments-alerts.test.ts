@@ -8,7 +8,7 @@ import { runForwardingBatch } from "@/lib/forwarding/worker";
 import { isObjectStorageConfigured, putObject } from "@/lib/storage/object-store";
 import { saveAlertSettings, DEFAULT_ALERT_SETTINGS } from "@/lib/supabase/alerts";
 import { runAlertChecks } from "@/lib/alerts/checker";
-import { replayRequests, requestIdsInRange, requestsInRange } from "@/lib/replay";
+import { replayRequests, requestsInRange } from "@/lib/replay";
 import { notifyAlerts } from "@/lib/alerts/notify";
 import { getLastMessageForEmail } from "@/lib/email/dev-transport";
 import { GET as attachmentLinkRoute } from "@/app/api/attachments/[id]/[index]/route";
@@ -184,7 +184,8 @@ describe.skipIf(!isObjectStorageConfigured())("attachments in deliveries", () =>
 
     // A changed signature or a later index is refused.
     const forged = new URL(link);
-    forged.searchParams.set("s", "x" + forged.searchParams.get("s")!.slice(1));
+    const signature = forged.searchParams.get("s")!;
+    forged.searchParams.set("s", (signature[0] === "x" ? "y" : "x") + signature.slice(1));
     const refused = await attachmentLinkRoute(new Request(forged), {
       params: Promise.resolve({ id: requestId, index: "0" }),
     });
@@ -292,8 +293,8 @@ describe("replay", () => {
   it("treats a bound of 0 as a bound", async () => {
     const target = await endpoint("replay range");
     await captureEmail(target.slug, "In range");
-    expect(await requestIdsInRange(target.id, { until: 0 })).toEqual([]);
-    expect(await requestIdsInRange(target.id, { since: 0 })).toHaveLength(1);
+    expect((await requestsInRange(target.id, { until: 0 })).ids).toEqual([]);
+    expect((await requestsInRange(target.id, { since: 0 })).ids).toHaveLength(1);
   });
 
   it("ends a range without until at the server's now, and says so", async () => {

@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createClient } from "@supabase/supabase-js";
-import { createHmac } from "node:crypto";
 import type { EmailMessage } from "@/lib/email/mailer";
+import { enrollAuthenticator } from "../e2e/helpers/staff-session";
 
 /**
  * Migration 00116: what two staff actions (or a staff action and the
@@ -21,8 +21,7 @@ vi.mock("@/lib/email/mailer", () => ({
 if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
 const SUPABASE_URL = process.env.SUPABASE_URL;
 const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-const ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
-if (!SERVICE_ROLE_KEY || !ANON_KEY) throw new Error("Supabase keys required");
+if (!SERVICE_ROLE_KEY) throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required");
 
 /** The test's own client: never hooked. */
 const admin = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, {
@@ -35,21 +34,6 @@ const REASON = "Collected sign-in details from a copied login page, seen in the 
 const userIds: string[] = [];
 const endpointIds: string[] = [];
 const reportIds: string[] = [];
-
-function totp(secret: string): string {
-  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
-  let bits = "";
-  for (const c of secret.replace(/=+$/, "").toUpperCase()) {
-    bits += alphabet.indexOf(c).toString(2).padStart(5, "0");
-  }
-  const key: number[] = [];
-  for (let i = 0; i + 8 <= bits.length; i += 8) key.push(parseInt(bits.slice(i, i + 8), 2));
-  const counter = Buffer.alloc(8);
-  counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000)));
-  const hmac = createHmac("sha1", Buffer.from(key)).update(counter).digest();
-  const offset = hmac[19] & 15;
-  return String((hmac.readUInt32BE(offset) & 0x7fffffff) % 1_000_000).padStart(6, "0");
-}
 
 // How many accounts each label has had: a test that runs again needs a new one.
 const made = new Map<string, number>();
@@ -75,31 +59,17 @@ async function staffToken(label: string): Promise<{ id: string; token: string }>
   const id = await createUser(label);
   const { error } = await admin.from("staff").insert({ user_id: id });
   if (error) throw error;
-  const client = createClient(SUPABASE_URL, ANON_KEY, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  });
-  await client.auth.signInWithPassword({ email: address(label), password: PASSWORD });
-  const { data: factor, error: enrollError } = await client.auth.mfa.enroll({
-    factorType: "totp",
-  });
-  if (enrollError) throw enrollError;
-  const { error: verifyError } = await client.auth.mfa.challengeAndVerify({
-    factorId: factor!.id,
-    code: totp(factor!.totp.secret),
-  });
-  if (verifyError) throw verifyError;
-  const { data } = await client.auth.getSession();
-  return { id, token: data.session!.access_token };
+  const session = await enrollAuthenticator({ id, email: address(label), password: PASSWORD });
+  return { id, token: session.access_token };
 }
 
-async function createEndpoint(userId: string | null, label: string) {
+async function createEndpoint(userId: string, label: string) {
   const { data, error } = await admin
     .from("endpoints")
     .insert({
       slug: `modrace-${label}-${endpointIds.length}-${ts}`.slice(0, 40),
       user_id: userId,
       name: label,
-      ...(userId ? {} : { expires_at: new Date(Date.now() + 86_400_000).toISOString() }),
     })
     .select("id, slug")
     .single();
@@ -108,7 +78,7 @@ async function createEndpoint(userId: string | null, label: string) {
   return data as { id: string; slug: string };
 }
 
-async function createReport(endpoint: { id: string; slug: string }, userId: string | null) {
+async function createReport(endpoint: { id: string; slug: string }, userId: string) {
   const { data, error } = await admin
     .from("abuse_reports")
     .insert({

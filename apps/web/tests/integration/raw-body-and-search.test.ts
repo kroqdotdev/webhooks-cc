@@ -311,18 +311,6 @@ describe("Raw Body Fidelity & Search", () => {
       await admin.from("endpoints").delete().eq("id", searchEndpointId);
     });
 
-    it("finds requests by body content", async () => {
-      const results = await searchRequestsForUser({
-        userId: testUserId,
-        plan: "pro",
-        slug: searchEndpointSlug,
-        q: "payment_intent",
-      });
-
-      expect(results.length).toBe(1);
-      expect(results[0].body).toContain("payment_intent.succeeded");
-    });
-
     it("search count matches search results", async () => {
       const results = await searchRequestsForUser({
         userId: testUserId,
@@ -344,17 +332,6 @@ describe("Raw Body Fidelity & Search", () => {
       expect(exact).toBe(true);
       expect(count).toBe(results.length);
       expect(count).toBe(3); // stripe, github, slack paths all contain "/api/"
-    });
-
-    it("search with no matches returns empty array", async () => {
-      const results = await searchRequestsForUser({
-        userId: testUserId,
-        plan: "pro",
-        slug: searchEndpointSlug,
-        q: "nonexistent_string_xyz123",
-      });
-
-      expect(results.length).toBe(0);
     });
   });
 

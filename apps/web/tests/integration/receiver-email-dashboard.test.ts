@@ -13,7 +13,8 @@ import {
 } from "@/lib/supabase/requests";
 import { searchRequestsForUser } from "@/lib/supabase/search";
 import { getUsageForUser } from "@/lib/supabase/usage";
-import { buildTestEmail, DELIVER_PATH, signMailRequest, testDeliveryBody } from "@/lib/test-email";
+import { buildTestEmail, DELIVER_PATH, testDeliveryBody } from "@/lib/test-email";
+import { signedMailPost } from "./helpers/mail";
 
 /**
  * What the dashboard reads about captured emails, end to end: a test email
@@ -25,10 +26,8 @@ import { buildTestEmail, DELIVER_PATH, signMailRequest, testDeliveryBody } from 
 
 if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
 const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
-const SECRET = process.env.CAPTURE_SHARED_SECRET;
 if (!SERVICE_ROLE_KEY) throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required");
-if (!SECRET) throw new Error("CAPTURE_SHARED_SECRET env var required");
-const MAIL_URL = (process.env.MAIL_INGEST_URL ?? "http://127.0.0.1:3002").replace(/\/$/, "");
+if (!process.env.CAPTURE_SHARED_SECRET) throw new Error("CAPTURE_SHARED_SECRET env var required");
 
 const admin = createClient(process.env.SUPABASE_URL, SERVICE_ROLE_KEY, {
   auth: { autoRefreshToken: false, persistSession: false },
@@ -43,16 +42,7 @@ async function deliverTestEmail(to: string) {
   const now = new Date();
   const email = buildTestEmail({ to, appUrl: "https://webhooks.cc", now });
   const body = testDeliveryBody({ to, raw: email.raw, now });
-  const timestamp = Math.floor(now.getTime() / 1000);
-  const res = await fetch(`${MAIL_URL}${DELIVER_PATH}`, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      "x-mail-timestamp": String(timestamp),
-      "x-mail-signature": signMailRequest(SECRET!, timestamp, "POST", DELIVER_PATH, body),
-    },
-    body,
-  });
+  const res = await signedMailPost(DELIVER_PATH, body);
   expect(res.status).toBe(200);
   const data = (await res.json()) as { results: { status: string }[] };
   return { status: data.results[0]?.status, code: email.code };

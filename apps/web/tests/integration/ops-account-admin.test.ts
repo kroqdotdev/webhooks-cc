@@ -10,7 +10,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createClient } from "@supabase/supabase-js";
 import { randomBytes } from "node:crypto";
-import { spawn } from "node:child_process";
 import type { Database } from "@/lib/supabase/database";
 
 vi.mock("@/lib/staff", async (importOriginal) => {
@@ -40,6 +39,8 @@ vi.mock("@/lib/polar", async (importOriginal) => {
 
 import { hashApiKey } from "@/lib/supabase/api-keys";
 import { createTeam, listTeamsForUser } from "@/lib/supabase/teams-crud";
+import { waitForMail } from "./helpers/mail";
+import { psqlSession } from "./helpers/psql";
 
 if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
 const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY!;
@@ -148,48 +149,6 @@ async function teamViews(teamId: string) {
   return data ?? [];
 }
 
-/** Polls the dev Inbucket (mailbox = the address's local part) for a matching message. */
-async function waitForMail(mailbox: string, subject: RegExp) {
-  const base = process.env.INBUCKET_URL ?? "http://localhost:9000";
-  for (let attempt = 0; attempt < 20; attempt++) {
-    const res = await fetch(`${base}/api/v1/mailbox/${encodeURIComponent(mailbox)}`);
-    const messages = res.ok ? ((await res.json()) as { subject: string }[]) : [];
-    const match = messages.find((message) => subject.test(message.subject));
-    if (match) return match;
-    await new Promise((resolve) => setTimeout(resolve, 500));
-  }
-  throw new Error(`No message matching ${subject} in Inbucket mailbox ${mailbox}`);
-}
-
-/**
- * Runs SQL in its own psql session (one transaction when the SQL says so),
- * resolving `marked` once the output shows `marker`. Needs SUPABASE_DB_URL
- * and psql on PATH, as the other held-transaction tests do.
- */
-function psqlSession(sql: string, marker = "started") {
-  const psql = spawn("psql", [process.env.SUPABASE_DB_URL!, "-At", "-v", "ON_ERROR_STOP=1"], {
-    stdio: ["pipe", "pipe", "pipe"],
-  });
-  let output = "";
-  let errors = "";
-  psql.stderr.on("data", (chunk: Buffer) => (errors += chunk.toString()));
-  const done = new Promise<{ code: number | null; output: string; errors: string }>((resolve) =>
-    psql.on("close", (code) => resolve({ code, output, errors }))
-  );
-  // Fails, rather than hangs, when psql ends without printing the marker.
-  const marked = new Promise<void>((resolve, reject) => {
-    psql.stdout.on("data", (chunk: Buffer) => {
-      output += chunk.toString();
-      if (output.includes(marker)) resolve();
-    });
-    void done.then(({ code }) => {
-      if (!output.includes(marker)) reject(new Error(`psql ended (${code}): ${errors}`));
-    });
-  });
-  psql.stdin.end(sql);
-  return { marked, done };
-}
-
 async function apiKey(userId: string, name: string) {
   const key = `whcc_${randomBytes(24).toString("hex")}`;
   const { data, error } = await admin
@@ -211,17 +170,17 @@ async function connection(userId: string, kind: "service_auth" | "oauth", name: 
       expires_at: new Date(Date.now() + 86_400_000).toISOString(),
       claimed_at: new Date().toISOString(),
       ...(kind === "oauth" ? { oauth_client_id: "https://client.example/metadata.json" } : {}),
-    } as never)
+    })
     .select("id")
     .single();
   if (error) throw error;
-  return (data as { id: string }).id;
+  return data.id;
 }
 
 const until = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString();
 
 beforeAll(async () => {
-  ({ getLastMessageForEmail: lastMessage } = (await import("@/lib/email/dev-transport")) as never);
+  ({ getLastMessageForEmail: lastMessage } = await import("@/lib/email/dev-transport"));
   routes = {
     admin: await import("@/app/api/ops/accounts/[id]/admin/route"),
     access: await import("@/app/api/ops/accounts/[id]/access/route"),
@@ -923,7 +882,8 @@ describe("teams", () => {
     expect((byId.body as unknown as { id: string }[])[0].id).toBe(teamId);
     const wild = await call("teams", "GET", { query: `?q=${encodeURIComponent("%")}` });
     expect(wild.status).toBe(200);
-    expect((wild.body as unknown as unknown[]).length).toBeLessThanOrEqual(30);
+    // Unescaped, "%" would match every team and answer the newest, this one among them.
+    expect((wild.body as unknown as { id: string }[]).map((team) => team.id)).not.toContain(teamId);
 
     const viewedBefore = await teamViews(teamId);
     const page = await call("team", "GET", { params: { id: teamId } });

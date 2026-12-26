@@ -208,6 +208,7 @@ describe("edge routes", () => {
     expect(first.body.expiresIn).toBeLessThanOrEqual(7_200);
 
     const second = await open(free.key);
+    // 403, so the CLI stops retrying.
     expect(second.status).toBe(403);
     expect(second.body.error).toMatch(/Free allows 1 live share/);
 

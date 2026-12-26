@@ -189,15 +189,10 @@ describe("agent sandbox", () => {
     const body = await res.json();
     const { data: row } = await admin
       .from("endpoints")
-      .select("name, mock_response")
+      .select("name, mock_response, endpoint_destinations(id)")
       .eq("id", body.id)
       .single();
-    expect(row).toEqual({ name: null, mock_response: null });
-    const { data: destinations } = await admin
-      .from("endpoint_destinations")
-      .select("id")
-      .eq("endpoint_id", body.id);
-    expect(destinations).toEqual([]);
+    expect(row).toEqual({ name: null, mock_response: null, endpoint_destinations: [] });
   });
 
   it("holds three endpoints, and a delete frees a slot", async () => {
@@ -276,11 +271,7 @@ describe("agent sandbox", () => {
     expect((await guestGet(plain, slugParams(mine.slug))).status).toBe(404);
     expect((await guestRequests(plain, slugParams(mine.slug))).status).toBe(404);
     const claim = await claimPost(
-      new Request("https://webhooks.cc/api/endpoints/claim", {
-        method: "POST",
-        headers: { authorization: `Bearer ${userSession}`, "content-type": "application/json" },
-        body: JSON.stringify({ slug: mine.slug }),
-      })
+      bearer("POST", "/api/endpoints/claim", userSession, { slug: mine.slug })
     );
     expect(claim.status).toBe(404);
     const { data: still } = await admin

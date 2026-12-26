@@ -3,7 +3,7 @@ import type { AddressInfo } from "node:net";
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { createClient } from "@supabase/supabase-js";
 import { encryptSigningSecret } from "@/lib/crypto";
-import { DELIVER_PATH, signMailRequest } from "@/lib/test-email";
+import { DELIVER_PATH } from "@/lib/test-email";
 import {
   admin,
   createTestUser,
@@ -11,6 +11,7 @@ import {
   signInTestUser,
   type TestUser,
 } from "./helpers/auth";
+import { signedMailPost } from "../integration/helpers/mail";
 
 /**
  * The features every plan has, in the dashboard: an endpoint's
@@ -128,7 +129,6 @@ async function openSettings(page: Page, section: string) {
   return showSettings(page, section);
 }
 
-/** Delivers a message the way the MX host does, so the receiver stores its objects. */
 /** Delivers an email through the mail listener; its request id and the message as sent. */
 async function deliverMail(
   subject: string,
@@ -167,25 +167,7 @@ async function deliverMail(
     retry: false,
     raw: Buffer.from(raw).toString("base64"),
   });
-  const timestamp = Math.floor(Date.now() / 1000);
-  const response = await fetch(
-    `${process.env.MAIL_INGEST_URL ?? "http://127.0.0.1:3002"}${DELIVER_PATH}`,
-    {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "x-mail-timestamp": String(timestamp),
-        "x-mail-signature": signMailRequest(
-          process.env.CAPTURE_SHARED_SECRET!,
-          timestamp,
-          "POST",
-          DELIVER_PATH,
-          body
-        ),
-      },
-      body,
-    }
-  );
+  const response = await signedMailPost(DELIVER_PATH, body);
   const result = (await response.json()) as {
     results: { status: string; request_id?: string }[];
   };

@@ -233,27 +233,27 @@ describe("Google Sheets destination", () => {
   });
 });
 
-describe("Google Sheets batches", () => {
-  async function sheetsEndpoint(name: string, connectionId: string, filter: unknown = null) {
-    const endpoint = await createEndpointForUser({ userId, name });
-    endpointIds.push(endpoint.id);
-    const destination = await createDestination(endpoint.id, {
-      url: `https://docs.google.com/spreadsheets/d/${SHEET_ID}/edit`,
-      format: "sheets",
-      email: true,
-      http: false,
-      filter: filter as never,
-      config: {
-        connectionId,
-        spreadsheetId: SHEET_ID,
-        sheet: "Sheet1",
-        rows: "email",
-        columns: [{ header: "Subject", value: "{{ subject }}" }],
-      },
-    });
-    return { endpoint, destination };
-  }
+async function sheetsEndpoint(name: string, connectionId: string, filter: unknown = null) {
+  const endpoint = await createEndpointForUser({ userId, name });
+  endpointIds.push(endpoint.id);
+  const destination = await createDestination(endpoint.id, {
+    url: `https://docs.google.com/spreadsheets/d/${SHEET_ID}/edit`,
+    format: "sheets",
+    email: true,
+    http: false,
+    filter: filter as never,
+    config: {
+      connectionId,
+      spreadsheetId: SHEET_ID,
+      sheet: "Sheet1",
+      rows: "email",
+      columns: [{ header: "Subject", value: "{{ subject }}" }],
+    },
+  });
+  return { endpoint, destination };
+}
 
+describe("Google Sheets batches", () => {
   it("filters each row, but sends a hand redelivery whatever the filter says", async () => {
     const connection = await saveGoogleConnection(userId, {
       sub: "sub-filter",
@@ -339,11 +339,13 @@ describe("connecting a Google account", () => {
     expect(url.searchParams.get("access_type")).toBe("offline");
     const state = url.searchParams.get("state")!;
 
-    // Without the starting browser's cookie, nothing is linked.
+    // Without the starting browser's cookie, nothing is linked and no code is exchanged.
+    const before = calls.filter((call) => call.path === "/token").length;
     const elsewhere = await callbackRoute(
       new Request(`http://localhost:3000/api/integrations/google/callback?code=abc&state=${state}`)
     );
     expect(new URL(elsewhere.headers.get("location")!).searchParams.get("google")).toBe("expired");
+    expect(calls.filter((call) => call.path === "/token")).toHaveLength(before);
 
     const response = await callbackRoute(
       new Request(
@@ -555,21 +557,7 @@ describe("connecting a Google account", () => {
       refreshToken: "rt-good",
       scopes: "drive.file",
     });
-    const endpoint = await createEndpointForUser({ userId, name: "sheets off" });
-    endpointIds.push(endpoint.id);
-    const destination = await createDestination(endpoint.id, {
-      url: `https://docs.google.com/spreadsheets/d/${SHEET_ID}/edit`,
-      format: "sheets",
-      email: true,
-      http: false,
-      config: {
-        connectionId: connection.id,
-        spreadsheetId: SHEET_ID,
-        sheet: "Orders",
-        rows: "email",
-        columns: [{ header: "Subject", value: "{{ subject }}" }],
-      },
-    });
+    const { endpoint, destination } = await sheetsEndpoint("sheets off", connection.id);
     await capture(endpoint.slug, "Queued before the switch");
     await admin.from("endpoint_destinations").update({ enabled: false }).eq("id", destination.id);
     const { data, error } = await admin.rpc("claim_destination_deliveries", {

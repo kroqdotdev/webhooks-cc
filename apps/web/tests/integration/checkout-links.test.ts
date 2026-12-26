@@ -80,6 +80,7 @@ vi.mock("@polar-sh/sdk/2026-10", async (importOriginal) => {
 configureAgentEnv();
 
 import { generateApiKey, hashApiKey } from "@/lib/supabase/api-keys";
+import { polarWebhookRequest } from "./helpers/polar";
 
 if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
 const admin = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY!, {
@@ -117,7 +118,6 @@ const users: string[] = [];
 const emails = new Map<string, string>();
 const teams: string[] = [];
 const registrations = new Set<string>();
-const saved: Record<string, string | undefined> = {};
 
 async function makeUser(label: string, fields: Record<string, unknown> = {}): Promise<string> {
   const email = `test-checkout-links-${label}-${ts}@webhooks-test.local`;
@@ -224,38 +224,37 @@ async function cancel(token: string, id: string) {
 }
 
 async function deliver(type: string, data: Record<string, unknown>) {
-  polar.validateEvent.mockResolvedValueOnce({ type, data });
-  const response = await webhookRoute(
-    new Request("https://webhooks.cc/api/polar-webhook", {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "webhook-id": `evt_${Math.random()}`,
-        "webhook-signature": "sig",
-        "webhook-timestamp": `${Math.floor(Date.now() / 1000)}`,
-      },
-      body: "{}",
-    })
-  );
-  expect(response.status).toBe(200);
+  expect(await deliverStatus(type, data)).toBe(200);
 }
 
 /** As deliver(), for an event whose apply fails: the status the route answers. */
 async function deliverStatus(type: string, data: Record<string, unknown>): Promise<number> {
   polar.validateEvent.mockResolvedValueOnce({ type, data });
-  const response = await webhookRoute(
-    new Request("https://webhooks.cc/api/polar-webhook", {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "webhook-id": `evt_${Math.random()}`,
-        "webhook-signature": "sig",
-        "webhook-timestamp": `${Math.floor(Date.now() / 1000)}`,
-      },
-      body: "{}",
-    })
-  );
+  const response = await webhookRoute(polarWebhookRequest());
   return response.status;
+}
+
+/** A live Pro subscription as Polar answers it, from the link's checkout when one is named. */
+function liveProSubscription(
+  id: string,
+  customerId: string,
+  checkout: { id: string; link: string } | null,
+  startedAt?: Date
+) {
+  return {
+    id,
+    status: "active",
+    ...(startedAt && { started_at: startedAt.toISOString() }),
+    ended_at: null,
+    product_id: "prod_pro_test",
+    customer_id: customerId,
+    checkout_id: checkout?.id ?? null,
+    metadata: checkout ? { checkout_link: checkout.link } : {},
+    current_period_start: new Date().toISOString(),
+    current_period_end: new Date(Date.now() + 30 * 86_400_000).toISOString(),
+    cancel_at_period_end: false,
+    pending_update: null,
+  };
 }
 
 async function rows(column: "user_id" | "team_id", id: string) {
@@ -280,8 +279,7 @@ beforeAll(async () => {
     POLAR_BUSINESS_PRODUCT_ID: "prod_business_test",
     POLAR_TEAMS_PRODUCT_ID: "prod_teams_test",
   })) {
-    saved[key] = process.env[key];
-    process.env[key] = value;
+    vi.stubEnv(key, value);
   }
   [createRoute, getRoute, openRoute, reviewRoute, cancelRoute, webhookRoute] = await Promise.all([
     import("@/app/api/billing/checkouts/route").then((m) => m.POST),
@@ -294,10 +292,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  for (const [key, value] of Object.entries(saved)) {
-    if (value === undefined) delete process.env[key];
-    else process.env[key] = value;
-  }
+  vi.unstubAllEnvs();
   await cleanupRegistrations(admin, registrations);
   for (const id of teams) {
     await admin.from("polar_refunds").delete().eq("team_id", id);
@@ -667,22 +662,13 @@ describe("checkout links", () => {
     const duplicate = `sub_dup_${ts}`;
     const session = `polar_checkout_never_stored_${ts}`;
     const state: Record<string, Record<string, unknown>> = {};
-    const live = (subscriptionId: string, checkoutId: string | null, startedAt: Date) => ({
-      id: subscriptionId,
-      status: "active",
-      started_at: startedAt.toISOString(),
-      ended_at: null,
-      product_id: "prod_pro_test",
-      customer_id: customerId,
-      checkout_id: checkoutId,
-      metadata: checkoutId === session ? { checkout_link: id } : {},
-      current_period_start: new Date().toISOString(),
-      current_period_end: new Date(Date.now() + 30 * 86_400_000).toISOString(),
-      cancel_at_period_end: false,
-      pending_update: null,
-    });
-    state[kept] = live(kept, null, new Date(Date.now() - 10 * 60_000));
-    state[duplicate] = live(duplicate, session, new Date());
+    state[kept] = liveProSubscription(kept, customerId, null, new Date(Date.now() - 10 * 60_000));
+    state[duplicate] = liveProSubscription(
+      duplicate,
+      customerId,
+      { id: session, link: id },
+      new Date()
+    );
     polar.subscriptionGet.mockImplementation(
       async (subscriptionId: string) => state[subscriptionId]
     );
@@ -744,22 +730,9 @@ describe("checkout links", () => {
       .eq("id", userId);
     const duplicate = `sub_no_start_dup_${ts}`;
     const session = `polar_checkout_no_start_${ts}`;
-    const live = (subscriptionId: string, checkoutId: string | null) => ({
-      id: subscriptionId,
-      status: "active",
-      ended_at: null,
-      product_id: "prod_pro_test",
-      customer_id: customerId,
-      checkout_id: checkoutId,
-      metadata: checkoutId === session ? { checkout_link: id } : {},
-      current_period_start: new Date().toISOString(),
-      current_period_end: new Date(Date.now() + 30 * 86_400_000).toISOString(),
-      cancel_at_period_end: false,
-      pending_update: null,
-    });
     const state: Record<string, Record<string, unknown>> = {
-      [kept]: live(kept, null),
-      [duplicate]: live(duplicate, session),
+      [kept]: liveProSubscription(kept, customerId, null),
+      [duplicate]: liveProSubscription(duplicate, customerId, { id: session, link: id }),
     };
     polar.subscriptionGet.mockImplementation(
       async (subscriptionId: string) => state[subscriptionId]
@@ -1622,23 +1595,14 @@ describe("checkout links let go of or settled late", () => {
         subscription_status: "active",
       })
       .eq("id", userId);
-    const live = (subscriptionId: string, checkoutId: string | null, startedAt: Date) => ({
-      id: subscriptionId,
-      status: "active",
-      started_at: startedAt.toISOString(),
-      ended_at: null,
-      product_id: "prod_pro_test",
-      customer_id: customerId,
-      checkout_id: checkoutId,
-      metadata: checkoutId === session ? { checkout_link: id } : {},
-      current_period_start: new Date().toISOString(),
-      current_period_end: new Date(Date.now() + 30 * 86_400_000).toISOString(),
-      cancel_at_period_end: false,
-      pending_update: null,
-    });
     const state: Record<string, Record<string, unknown>> = {
-      [kept]: live(kept, null, new Date(Date.now() - 10 * 60_000)),
-      [duplicate]: live(duplicate, session, new Date()),
+      [kept]: liveProSubscription(kept, customerId, null, new Date(Date.now() - 10 * 60_000)),
+      [duplicate]: liveProSubscription(
+        duplicate,
+        customerId,
+        { id: session, link: id },
+        new Date()
+      ),
     };
     polar.subscriptionGet.mockImplementation(
       async (subscriptionId: string) => state[subscriptionId]

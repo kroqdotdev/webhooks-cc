@@ -34,6 +34,7 @@ import { POST as cancelBillingRoute } from "@/app/api/billing/cancel/route";
 import { POST as checkoutBillingRoute } from "@/app/api/billing/checkout/route";
 import { POST as resubscribeBillingRoute } from "@/app/api/billing/resubscribe/route";
 import { POST as polarWebhookRoute } from "@/app/api/polar-webhook/route";
+import { polarWebhookRequest } from "./helpers/polar";
 
 if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
 const SUPABASE_URL = process.env.SUPABASE_URL;
@@ -259,18 +260,7 @@ describe("Supabase Billing Integration", () => {
       },
     });
 
-    const createdResponse = await polarWebhookRoute(
-      new Request("https://webhooks.cc/api/polar-webhook", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "webhook-id": "evt_123",
-          "webhook-signature": "sig_123",
-          "webhook-timestamp": `${Math.floor(Date.now() / 1000)}`,
-        },
-        body: JSON.stringify({}),
-      })
-    );
+    const createdResponse = await polarWebhookRoute(polarWebhookRequest());
 
     expect(createdResponse.status).toBe(200);
 
@@ -301,18 +291,7 @@ describe("Supabase Billing Integration", () => {
       },
     });
 
-    const canceledResponse = await polarWebhookRoute(
-      new Request("https://webhooks.cc/api/polar-webhook", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "webhook-id": "evt_234",
-          "webhook-signature": "sig_234",
-          "webhook-timestamp": `${Math.floor(Date.now() / 1000)}`,
-        },
-        body: JSON.stringify({}),
-      })
-    );
+    const canceledResponse = await polarWebhookRoute(polarWebhookRequest());
 
     expect(canceledResponse.status).toBe(200);
 
@@ -336,18 +315,7 @@ describe("Supabase Billing Integration", () => {
       },
     });
 
-    const revokedResponse = await polarWebhookRoute(
-      new Request("https://webhooks.cc/api/polar-webhook", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "webhook-id": "evt_456",
-          "webhook-signature": "sig_456",
-          "webhook-timestamp": `${Math.floor(Date.now() / 1000)}`,
-        },
-        body: JSON.stringify({}),
-      })
-    );
+    const revokedResponse = await polarWebhookRoute(polarWebhookRequest());
 
     expect(revokedResponse.status).toBe(200);
 

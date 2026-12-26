@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-import net from "node:net";
 import { test, expect, type Page } from "@playwright/test";
 import {
   admin,
@@ -8,6 +6,7 @@ import {
   signInTestUser,
   type TestUser,
 } from "./helpers/auth";
+import { DROP_PASSWORD, reachable } from "../integration/helpers/drop-servers";
 
 /**
  * File drop destinations in the dashboard (migration 00074): a Business
@@ -17,25 +16,6 @@ import {
  * tests/integration/file-drop-servers.test.ts) and the dev server with
  * FORWARDING_ALLOW_PRIVATE_TARGETS=true; skipped without the server.
  */
-
-const PASSWORD = (() => {
-  try {
-    return readFileSync("/tmp/whdev/drops/test-password", "utf8").trim();
-  } catch {
-    return process.env.DROP_TEST_PASSWORD ?? "";
-  }
-})();
-
-function reachable(port: number): Promise<boolean> {
-  return new Promise((resolve) => {
-    const socket = net.connect({ host: "127.0.0.1", port });
-    socket.once("connect", () => {
-      socket.destroy();
-      resolve(true);
-    });
-    socket.once("error", () => resolve(false));
-  });
-}
 
 let user: TestUser;
 let endpointId: string;
@@ -89,7 +69,7 @@ async function openForwarding(page: Page) {
 test("a Business account adds an SFTP drop, tests it, and the password stays hidden", async ({
   page,
 }) => {
-  test.skip(!PASSWORD || !(await reachable(2222)), "the SFTP test server is not running");
+  test.skip(!DROP_PASSWORD || !(await reachable(2222)), "the SFTP test server is not running");
   const section = await openForwarding(page);
   await section.getByRole("button", { name: /^File drop/ }).click();
 
@@ -101,7 +81,7 @@ test("a Business account adds an SFTP drop, tests it, and the password stays hid
   await section.getByLabel("Host", { exact: true }).fill("127.0.0.1");
   await section.getByLabel("Port", { exact: true }).fill("2222");
   await section.getByLabel("Username", { exact: true }).fill("acme");
-  await section.getByLabel("Password", { exact: true }).fill(PASSWORD);
+  await section.getByLabel("Password", { exact: true }).fill(DROP_PASSWORD);
   await section.getByLabel("Folder", { exact: true }).fill("upload");
   await section.getByRole("radio", { name: "A file per batch" }).click();
   await section.getByLabel("Collect for").fill("5");
@@ -121,7 +101,7 @@ test("a Business account adds an SFTP drop, tests it, and the password stays hid
     .single();
   expect(row).toMatchObject({ format: "file_drop", delay_seconds: 300 });
   expect(row?.drop_secret_encrypted).toBeTruthy();
-  expect(JSON.stringify(row?.config)).not.toContain(PASSWORD);
+  expect(JSON.stringify(row?.config)).not.toContain(DROP_PASSWORD);
   expect(row?.url).toBe("sftp://127.0.0.1:2222/upload");
 
   await section.getByRole("button", { name: "Test the connection" }).click();
