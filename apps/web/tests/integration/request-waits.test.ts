@@ -8,6 +8,7 @@ import { GET as listRoute } from "@/app/api/endpoints/[slug]/requests/route";
 import { createEndpointForUser } from "@/lib/supabase/endpoints";
 import { adminClient } from "./helpers/clients";
 import { createApiKey, createTestAccount } from "./helpers/accounts";
+import { activateTeam, createTestTeam, shareEndpoint } from "./helpers/teams";
 
 const admin = adminClient();
 
@@ -115,32 +116,8 @@ describe("held request lists", () => {
   beforeAll(async () => {
     [ownerId, memberId] = await Promise.all([account("owner"), account("member")]);
     [ownerKey, memberKey] = await Promise.all([apiKey(ownerId), apiKey(memberId)]);
-    const team = must(
-      await admin
-        .from("teams")
-        .insert({ name: `Waits ${run}`, created_by: ownerId })
-        .select("id")
-        .single()
-    );
-    teamId = team!.id;
-    must(
-      await admin
-        .from("teams")
-        .update({
-          subscription_status: "active",
-          seats: 2,
-          request_limit: 200_000,
-          period_start: new Date().toISOString(),
-          period_end: new Date(Date.now() + 30 * 86_400_000).toISOString(),
-        })
-        .eq("id", teamId)
-    );
-    must(
-      await admin.from("team_members").insert([
-        { team_id: teamId, user_id: ownerId, role: "owner" },
-        { team_id: teamId, user_id: memberId, role: "member" },
-      ])
-    );
+    teamId = await createTestTeam(ownerId, { members: [memberId] });
+    await activateTeam(teamId, 2);
   }, 30_000);
 
   afterAll(async () => {
@@ -366,11 +343,7 @@ describe("held request lists", () => {
 
   it("serves a team member until the share is withdrawn", async () => {
     const target = await endpoint("shared");
-    must(
-      await admin
-        .from("team_endpoints")
-        .insert({ team_id: teamId, endpoint_id: target.id, shared_by: ownerId })
-    );
+    await shareEndpoint(teamId, target.id, ownerId);
     let cursor = await begin(target.slug, memberKey);
     const first = ask(target.slug, { wait: 9, cursor }, { key: memberKey });
     await nap(1_500);

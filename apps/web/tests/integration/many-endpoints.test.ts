@@ -9,6 +9,7 @@ import { replayRequests } from "@/lib/replay";
 import type { Database } from "@/lib/supabase/database";
 import { adminClient } from "./helpers/clients";
 import { createTestAccount } from "./helpers/accounts";
+import { activateTeam, createTestTeam } from "./helpers/teams";
 
 /*
  * Accounts and teams with more endpoints than one `.in()` filter carries: the
@@ -36,27 +37,16 @@ async function createUser(name: string): Promise<string> {
   return createTestAccount(`test-many-endpoints-${name}-${ts}@webhooks-test.local`);
 }
 
-async function createTeam(name: string, status: "active" | null): Promise<string> {
-  const { data, error } = await admin
-    .from("teams")
-    .insert({ name, created_by: ownerId, subscription_status: status, seats: status ? 2 : 0 })
-    .select("id")
-    .single();
-  if (error) throw error;
-  const { error: memberError } = await admin.from("team_members").insert([
-    { team_id: data.id, user_id: ownerId, role: "owner" },
-    { team_id: data.id, user_id: memberId, role: "member" },
-  ]);
-  if (memberError) throw memberError;
-  return data.id;
-}
-
 beforeAll(async () => {
   [ownerId, memberId, outsiderId] = await Promise.all(
     ["owner", "member", "outsider"].map(createUser)
   );
-  teamId = await createTeam("Many Endpoints", "active");
-  lapsedTeamId = await createTeam("Many Endpoints Lapsed", null);
+  teamId = await createTestTeam(ownerId, { name: "Many Endpoints", members: [memberId] });
+  await activateTeam(teamId, 2);
+  lapsedTeamId = await createTestTeam(ownerId, {
+    name: "Many Endpoints Lapsed",
+    members: [memberId],
+  });
 
   endpoints = [];
   for (let from = 0; from < COUNT; from += 550) {

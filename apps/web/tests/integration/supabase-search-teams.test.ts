@@ -13,6 +13,7 @@ import { createEndpointForUser } from "@/lib/supabase/endpoints";
 import { countSearchRequestsForUser, searchRequestsForUser } from "@/lib/supabase/search";
 import { adminClient } from "./helpers/clients";
 import { createTestAccount } from "./helpers/accounts";
+import { activateTeam, createTestTeam, shareEndpoint } from "./helpers/teams";
 
 const admin = adminClient();
 
@@ -32,25 +33,6 @@ let privateSlug: string;
 
 async function createTestUser(email: string): Promise<string> {
   return createTestAccount(email, { name: email.split("@")[0] });
-}
-
-async function setTeamActive(active: boolean): Promise<void> {
-  const { error } = await admin
-    .from("teams")
-    .update(
-      active
-        ? {
-            subscription_status: "active",
-            seats: 2,
-            request_limit: 200_000,
-            requests_used: 0,
-            period_start: new Date().toISOString(),
-            period_end: new Date(Date.now() + 30 * 86_400_000).toISOString(),
-          }
-        : { subscription_status: null }
-    )
-    .eq("id", teamId);
-  if (error) throw error;
 }
 
 async function insertRequest(input: {
@@ -83,20 +65,8 @@ describe("Search across team-shared endpoints", () => {
     memberId = await createTestUser(MEMBER_EMAIL);
     outsiderId = await createTestUser(OUTSIDER_EMAIL);
 
-    const { data: team, error: teamError } = await admin
-      .from("teams")
-      .insert({ name: `Search Team ${ts}`, created_by: ownerId })
-      .select("id")
-      .single();
-    if (teamError) throw teamError;
-    teamId = team.id;
-
-    const { error: membersError } = await admin.from("team_members").insert([
-      { team_id: teamId, user_id: ownerId, role: "owner" },
-      { team_id: teamId, user_id: memberId, role: "member" },
-    ]);
-    if (membersError) throw membersError;
-    await setTeamActive(true);
+    teamId = await createTestTeam(ownerId, { members: [memberId] });
+    await activateTeam(teamId, 2);
 
     const shared = await createEndpointForUser({ userId: ownerId, name: "shared" });
     sharedSlug = shared.slug;
@@ -104,10 +74,7 @@ describe("Search across team-shared endpoints", () => {
     const priv = await createEndpointForUser({ userId: ownerId, name: "private" });
     privateSlug = priv.slug;
 
-    const { error: shareError } = await admin
-      .from("team_endpoints")
-      .insert({ team_id: teamId, endpoint_id: sharedEndpointId, shared_by: ownerId });
-    if (shareError) throw shareError;
+    await shareEndpoint(teamId, sharedEndpointId, ownerId);
 
     const now = Date.now();
     // Two team-billed rows on the shared endpoint, one of them older than the
@@ -252,12 +219,12 @@ describe("Search across team-shared endpoints", () => {
   });
 
   it("hides shared rows from the member while the team is suspended", async () => {
-    await setTeamActive(false);
+    await admin.from("teams").update({ subscription_status: null }).eq("id", teamId);
     try {
       expect(await searchRequestsForUser({ userId: memberId, q: MARKER })).toEqual([]);
       expect(await countSearchRequestsForUser({ userId: memberId, q: MARKER })).toBe(0);
     } finally {
-      await setTeamActive(true);
+      await activateTeam(teamId, 2);
     }
 
     expect(await countSearchRequestsForUser({ userId: memberId, q: MARKER })).toBe(3);

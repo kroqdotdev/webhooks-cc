@@ -3,7 +3,6 @@ import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createEndpointForUser, updateEndpointBySlugForUser } from "@/lib/supabase/endpoints";
 import { createDestination } from "@/lib/supabase/destinations";
-import { runForwardingBatch } from "@/lib/forwarding/worker";
 import { isObjectStorageConfigured, putObject } from "@/lib/storage/object-store";
 import { saveAlertSettings, DEFAULT_ALERT_SETTINGS } from "@/lib/supabase/alerts";
 import { runAlertChecks } from "@/lib/alerts/checker";
@@ -13,6 +12,8 @@ import { getLastMessageForEmail } from "@/lib/email/dev-transport";
 import { GET as attachmentLinkRoute } from "@/app/api/attachments/[id]/[index]/route";
 import { adminClient } from "./helpers/clients";
 import { createTestAccount } from "./helpers/accounts";
+import { captureMail } from "./helpers/capture";
+import { drainForwarding as drain } from "./helpers/forwarding";
 
 /**
  * Attachment contents in deliveries, replay and alerts (migration 00068),
@@ -68,41 +69,13 @@ async function captureEmail(
   subject: string,
   options: { requestId?: string; attachments?: unknown[]; stored?: boolean } = {}
 ): Promise<string> {
-  const { data, error } = await admin.rpc("capture_webhook", {
-    p_slug: slug,
-    p_method: "EMAIL",
-    p_path: `${slug}@mailhooks.cc`,
-    p_headers: { subject },
-    p_body: `Subject: ${subject}\r\n\r\nbody\r\n`,
-    p_query_params: {},
-    p_content_type: "message/rfc822",
-    p_ip: "192.0.2.10",
-    p_received_at: new Date().toISOString(),
-    p_kind: "email",
-    p_email: {
-      subject,
-      text: "body",
-      attachments: options.attachments ?? [],
-      ...(options.stored ? { raw_stored: true } : {}),
-    },
-    ...(options.requestId
-      ? { p_request_id: options.requestId, p_object_prefix: `m/${options.requestId}/` }
-      : {}),
-  });
-  if (error) throw error;
-  return (data as { request_id: string }).request_id;
-}
-
-async function drain(endpointId: string) {
-  for (let i = 0; i < 20; i++) {
-    await runForwardingBatch(16);
-    const { data } = await admin
-      .from("email_deliveries")
-      .select("id")
-      .eq("endpoint_id", endpointId)
-      .eq("status", "pending");
-    if (!data || data.length === 0) return;
-  }
+  const { requestId, attachments = [], stored } = options;
+  const { request_id } = await captureMail(
+    slug,
+    { subject, text: "body", attachments, ...(stored ? { raw_stored: true } : {}) },
+    requestId ? { p_request_id: requestId, p_object_prefix: `m/${requestId}/` } : {}
+  );
+  return request_id;
 }
 
 describe.skipIf(!isObjectStorageConfigured())("attachments in deliveries", () => {

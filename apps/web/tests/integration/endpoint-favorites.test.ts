@@ -8,6 +8,7 @@ import {
 } from "@/app/api/endpoints/[slug]/favorite/route";
 import { adminClient } from "./helpers/clients";
 import { createApiKey, createTestAccount } from "./helpers/accounts";
+import { activateTeam, createTestTeam, shareEndpoint } from "./helpers/teams";
 
 /**
  * Favourite endpoints (migration 00079): each person's own, team members
@@ -91,31 +92,12 @@ describe("endpoint favourites", () => {
     expect((await favorite(stranger.apiKey, endpoint.slug, true)).status).toBe(404);
     expect((await favorite(stranger.apiKey, "no-such-endpoint", true)).status).toBe(404);
 
-    const { data: team, error: teamError } = await admin
-      .from("teams")
-      .insert({
-        name: `Favourites team ${Date.now()}`,
-        created_by: owner.userId,
-        subscription_status: "active",
-        seats: 2,
-        request_limit: 200_000,
-        requests_used: 0,
-        period_start: new Date().toISOString(),
-        period_end: new Date(Date.now() + 30 * 86_400_000).toISOString(),
-      })
-      .select("id")
-      .single();
-    if (teamError) throw teamError;
-    teamIds.push(team.id);
-    const { error: membersError } = await admin.from("team_members").insert([
-      { team_id: team.id, user_id: owner.userId, role: "owner" },
-      { team_id: team.id, user_id: member.userId, role: "member" },
-    ]);
-    if (membersError) throw membersError;
-    const { error: shareError } = await admin
-      .from("team_endpoints")
-      .insert({ team_id: team.id, endpoint_id: endpoint.id, shared_by: owner.userId });
-    if (shareError) throw shareError;
+    const teamId = await createTestTeam(owner.userId, {
+      members: [member.userId],
+      track: teamIds,
+    });
+    await activateTeam(teamId, 2);
+    await shareEndpoint(teamId, endpoint.id, owner.userId);
 
     expect((await favorite(member.apiKey, endpoint.slug, true)).status).toBe(200);
     const asMember = await listed(member.apiKey);
@@ -140,7 +122,7 @@ describe("endpoint favourites", () => {
     const { error: revokeError } = await admin
       .from("team_endpoints")
       .delete()
-      .eq("team_id", team.id)
+      .eq("team_id", teamId)
       .eq("endpoint_id", endpoint.id);
     if (revokeError) throw revokeError;
     expect((await favorite(member.apiKey, endpoint.slug, false)).status).toBe(404);

@@ -8,22 +8,15 @@ import { resetSwitchCache, setSwitch } from "@/lib/ops/switches";
 import { GET as opsSwitchesGet, POST as opsSwitchesPost } from "@/app/api/ops/switches/route";
 import { adminClient } from "./helpers/clients";
 import { createApiKey, createTestAccount, signIn } from "./helpers/accounts";
+import { captureMail } from "./helpers/capture";
+import { callOps } from "./helpers/staff";
 
 // Staff sign-in (a session past two-factor) is stood in for: the ops routes
 // admit the user id in x-test-staff. The switch is one row for everyone, so
 // its route is tested here, in the one suite that reads it, not beside it.
-vi.mock("@/lib/staff", async (importOriginal) => {
-  const real = await importOriginal<typeof import("@/lib/staff")>();
-  return {
-    ...real,
-    authenticateStaffRequest: async (request: Request) => {
-      const id = request.headers.get("x-test-staff");
-      return id
-        ? { success: true, userId: id }
-        : { success: false, response: Response.json({ error: "Not found" }, { status: 404 }) };
-    },
-  };
-});
+vi.mock("@/lib/staff", async (importOriginal) =>
+  (await import("./helpers/staff")).admitTestStaff(importOriginal)
+);
 
 /**
  * AI setup and repair (migration 00075, lib/ai) against the local database
@@ -123,26 +116,13 @@ async function signedIn(plan = "business") {
 }
 
 async function capture(slug: string, subject: string, text: string): Promise<string> {
-  const { data, error } = await admin.rpc("capture_webhook", {
-    p_slug: slug,
-    p_method: "EMAIL",
-    p_path: `${slug}@mailhooks.cc`,
-    p_headers: { subject },
-    p_body: "raw",
-    p_query_params: {},
-    p_content_type: "message/rfc822",
-    p_ip: "192.0.2.10",
-    p_received_at: new Date().toISOString(),
-    p_kind: "email",
-    p_email: {
-      subject,
-      text,
-      from: [{ name: "Acme Store", address: "orders@acme.example" }],
-      attachments: [{ filename: "invoice.pdf", contentType: "application/pdf", size: 1200 }],
-    },
+  const { request_id } = await captureMail(slug, {
+    subject,
+    text,
+    from: [{ name: "Acme Store", address: "orders@acme.example" }],
+    attachments: [{ filename: "invoice.pdf", contentType: "application/pdf", size: 1200 }],
   });
-  if (error) throw error;
-  return (data as { request_id: string }).request_id;
+  return request_id;
 }
 
 function call(method: "GET" | "POST", slug: string, token: string, body?: unknown) {
@@ -532,29 +512,22 @@ describe("AI setup and repair", () => {
     const big = (n: number) => `x${"\u{1F600}".repeat(n)}`;
     const ids: string[] = [];
     for (let i = 0; i < 5; i++) {
-      const { data, error } = await admin.rpc("capture_webhook", {
-        p_slug: owner.slug,
-        p_method: "EMAIL",
-        p_path: `${owner.slug}@mailhooks.cc`,
-        p_headers: Object.fromEntries(
-          // The index first: names cut to 100 characters stay distinct.
-          Array.from({ length: 60 }, (_, h) => [`x-${h}-${"h".repeat(250)}`, big(400)])
-        ),
-        p_body: "raw",
-        p_query_params: {},
-        p_content_type: "message/rfc822",
-        p_ip: "192.0.2.10",
-        p_received_at: new Date().toISOString(),
-        p_kind: "email",
-        p_email: {
+      const { request_id } = await captureMail(
+        owner.slug,
+        {
           subject: big(3000),
           text: big(60_000),
           html: `<p>${big(60_000)}</p>`,
           from: [{ name: big(2000), address: "orders@acme.example" }],
         },
-      });
-      if (error) throw error;
-      ids.push((data as { request_id: string }).request_id);
+        {
+          p_headers: Object.fromEntries(
+            // The index first: names cut to 100 characters stay distinct.
+            Array.from({ length: 60 }, (_, h) => [`x-${h}-${"h".repeat(250)}`, big(400)])
+          ),
+        }
+      );
+      ids.push(request_id);
     }
     answers = [{ proposal: field("(x)") }];
     const response = await call("POST", owner.slug, owner.token, {
@@ -725,17 +698,8 @@ describe("AI setup and repair", () => {
 });
 
 describe("the AI assists switch in /ops", () => {
-  function opsCall(method: "GET" | "POST", staff: string | null, body?: unknown) {
-    const request = new Request("http://localhost/api/ops/switches", {
-      method,
-      headers: {
-        "content-type": "application/json",
-        ...(staff ? { "x-test-staff": staff } : {}),
-      },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    });
-    return method === "GET" ? opsSwitchesGet(request) : opsSwitchesPost(request);
-  }
+  const opsCall = (method: "GET" | "POST", staff: string | null, body?: unknown) =>
+    callOps(method === "GET" ? opsSwitchesGet : opsSwitchesPost, method, { staff, body });
 
   it("answers 404 to anyone but staff", async () => {
     expect((await opsCall("GET", null)).status).toBe(404);
@@ -770,18 +734,18 @@ describe("the AI assists switch in /ops", () => {
         reason: "model misbehaving",
       });
       expect(off.status).toBe(200);
-      expect(await off.json()).toMatchObject({ changed: true });
+      expect(off.body).toMatchObject({ changed: true });
       // A second tab asking for the same state changes and audits nothing.
       const again = await opsCall("POST", staff.userId, {
         name: "ai_assists",
         off: true,
         reason: "from another tab",
       });
-      expect(await again.json()).toMatchObject({
+      expect(again.body).toMatchObject({
         changed: false,
         switch: { off: true, reason: "model misbehaving" },
       });
-      const listed = (await (await opsCall("GET", staff.userId)).json()) as {
+      const listed = (await opsCall("GET", staff.userId)).body as {
         switches: Record<string, unknown>[];
       };
       expect(listed.switches.find((entry) => entry.name === "ai_assists")).toEqual(

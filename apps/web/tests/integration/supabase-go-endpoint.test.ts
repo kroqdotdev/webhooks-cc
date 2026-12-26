@@ -7,6 +7,7 @@ import { GET as getGuestRequestsRoute } from "@/app/api/go/endpoint/[slug]/reque
 import { createEndpointForUser } from "@/lib/supabase/endpoints";
 import { adminClient, anonClient } from "./helpers/clients";
 import { createTestAccount, signIn } from "./helpers/accounts";
+import { bearerRequest } from "./helpers/request";
 
 const admin = adminClient<Database>();
 
@@ -21,17 +22,6 @@ function guestRequest(ip: string, userAgent: string | null = BROWSER_UA): Reques
   return new Request("https://webhooks.cc/api/go/endpoint", {
     method: "POST",
     headers,
-  });
-}
-
-function authRequest(path: string, accessToken: string, body: unknown): Request {
-  return new Request(`https://webhooks.cc${path}`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(body),
   });
 }
 
@@ -172,11 +162,15 @@ describe("Supabase Guest Endpoint Integration", () => {
   it("rate limits authenticated endpoint creation by user", async () => {
     // ENDPOINT_CREATE_RATE_LIMIT is 30 by default (lib/env.ts)
     for (let i = 0; i < 30; i += 1) {
-      const response = await createEndpointRoute(authRequest("/api/endpoints", accessToken, {}));
+      const response = await createEndpointRoute(
+        bearerRequest("/api/endpoints", accessToken, { method: "POST", body: "{}" })
+      );
       expect(response.status).toBe(200);
     }
 
-    const rateLimited = await createEndpointRoute(authRequest("/api/endpoints", accessToken, {}));
+    const rateLimited = await createEndpointRoute(
+      bearerRequest("/api/endpoints", accessToken, { method: "POST", body: "{}" })
+    );
     expect(rateLimited.status).toBe(429);
     await expect(rateLimited.json()).resolves.toEqual({ error: "Too many requests" });
   });

@@ -23,6 +23,7 @@ import {
 } from "./agent-helpers";
 import { adminClient } from "./helpers/clients";
 import { createApiKey, createTestAccount, signIn } from "./helpers/accounts";
+import { captureWebhook } from "./helpers/capture";
 
 configureAgentEnv();
 
@@ -48,21 +49,8 @@ async function createEndpoint(agent: Agent) {
   return { status: res.status, body: await res.json() };
 }
 
-async function capture(slug: string, path = "/hook") {
-  const { data, error } = await admin.rpc("capture_webhook", {
-    p_slug: slug,
-    p_method: "POST",
-    p_path: path,
-    p_headers: { "content-type": "application/json" },
-    p_body: JSON.stringify({ path }),
-    p_query_params: {},
-    p_content_type: "application/json",
-    p_ip: "203.0.113.9",
-    p_received_at: new Date().toISOString(),
-  });
-  if (error) throw error;
-  return data as { status: string; billing_key?: string; request_id?: string };
-}
+const capture = (slug: string, path = "/hook") =>
+  captureWebhook(slug, { p_path: path, p_body: JSON.stringify({ path }) });
 
 async function registration(id: string) {
   const { data } = await admin.from("agent_registrations").select("*").eq("id", id).single();

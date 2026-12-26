@@ -18,6 +18,7 @@ import { DELIVER_PATH } from "@/lib/test-email";
 import { signedMailPost } from "./helpers/mail";
 import { adminClient, anonClient } from "./helpers/clients";
 import { createTestAccount } from "./helpers/accounts";
+import { captureWebhook } from "./helpers/capture";
 
 /**
  * Migration 00067: the entitlement map, retention per account and endpoint,
@@ -389,19 +390,7 @@ describe("periods", () => {
   it("starts lazy daily periods from the entitlements on capture", async () => {
     const userId = await createUser();
     const endpoint = await createEndpointForUser({ userId, name: "daily" });
-    const { data, error } = await admin.rpc("capture_webhook", {
-      p_slug: endpoint.slug,
-      p_method: "POST",
-      p_path: "/",
-      p_headers: {},
-      p_body: "{}",
-      p_query_params: {},
-      p_content_type: "application/json",
-      p_ip: "127.0.0.1",
-      p_received_at: new Date().toISOString(),
-    });
-    if (error) throw error;
-    expect((data as { status: string }).status).toBe("ok");
+    expect((await captureWebhook(endpoint.slug)).status).toBe("ok");
     const { data: user } = await admin
       .from("users")
       .select("period_end, requests_used")

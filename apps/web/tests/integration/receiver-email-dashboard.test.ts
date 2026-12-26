@@ -16,6 +16,7 @@ import { buildTestEmail, DELIVER_PATH, testDeliveryBody } from "@/lib/test-email
 import { signedMailPost } from "./helpers/mail";
 import { adminClient } from "./helpers/clients";
 import { createTestAccount } from "./helpers/accounts";
+import { captureMail, captureWebhook } from "./helpers/capture";
 
 /**
  * What the dashboard reads about captured emails, end to end: a test email
@@ -134,25 +135,14 @@ describe("captured emails in the dashboard's data", () => {
       .update({ period_end: new Date(Date.now() - 60_000).toISOString() })
       .eq("id", userId);
     expect(expired.error).toBeNull();
-    const { data, error } = await admin.rpc("capture_webhook", {
-      p_slug: slug,
-      p_method: "EMAIL",
-      p_path: `${slug}@mailhooks.cc`,
-      p_headers: { subject: "Retried" },
-      p_body: "Subject: Retried\r\n\r\nx\r\n",
-      p_query_params: {},
-      p_content_type: "message/rfc822",
-      p_ip: "192.0.2.10",
-      p_received_at: new Date(Date.now() - 50 * 60_000).toISOString(),
-      p_body_raw: null,
-      p_kind: "email",
-      p_email: { subject: "Retried" },
-      p_dedupe_key: null,
-      p_retry: false,
-      p_size: null,
-    });
-    expect(error).toBeNull();
-    expect((data as { status: string }).status).toBe("ok");
+    const { status } = await captureMail(
+      slug,
+      { subject: "Retried" },
+      {
+        p_received_at: new Date(Date.now() - 50 * 60_000).toISOString(),
+      }
+    );
+    expect(status).toBe("ok");
     expect(await getUsageForUser(userId)).toMatchObject({ used: 1, emails: 1 });
   });
 
@@ -163,25 +153,15 @@ describe("captured emails in the dashboard's data", () => {
       Buffer.from([0xe9]),
       Buffer.from(" latin1\r\n\r\nx\r\n", "latin1"),
     ]);
-    const { data, error } = await admin.rpc("capture_webhook", {
-      p_slug: slug,
-      p_method: "EMAIL",
-      p_path: `${slug}@mailhooks.cc`,
-      p_headers: { subject: "Caf\ufffd latin1" },
-      p_body: raw.toString("utf8"),
-      p_query_params: {},
-      p_content_type: "message/rfc822",
-      p_ip: "192.0.2.10",
-      p_received_at: new Date().toISOString(),
-      p_body_raw: `\\x${raw.toString("hex")}`,
-      p_kind: "email",
-      p_email: { subject: "Caf\ufffd latin1" },
-      p_dedupe_key: null,
-      p_retry: false,
-      p_size: null,
-    });
-    expect(error).toBeNull();
-    expect((data as { status: string }).status).toBe("ok");
+    const { status } = await captureMail(
+      slug,
+      { subject: "Caf\ufffd latin1" },
+      {
+        p_body: raw.toString("utf8"),
+        p_body_raw: `\\x${raw.toString("hex")}`,
+      }
+    );
+    expect(status).toBe("ok");
 
     const results = await searchRequestsForUser({ userId, slug, q: "latin1" });
     expect(results).toHaveLength(1);
@@ -189,18 +169,7 @@ describe("captured emails in the dashboard's data", () => {
   });
 
   it("lists only emails or only HTTP requests when asked", async () => {
-    const { error } = await admin.rpc("capture_webhook", {
-      p_slug: slug,
-      p_method: "POST",
-      p_path: "/hooks",
-      p_headers: { "content-type": "application/json" },
-      p_body: '{"ok":true}',
-      p_query_params: {},
-      p_content_type: "application/json",
-      p_ip: "192.0.2.10",
-      p_received_at: new Date().toISOString(),
-    });
-    expect(error).toBeNull();
+    await captureWebhook(slug, { p_path: "/hooks", p_body: '{"ok":true}' });
 
     const all = await listRequestsForEndpointByUser({ userId, slug });
     const emails = await listRequestsForEndpointByUser({ userId, slug, kind: "email" });

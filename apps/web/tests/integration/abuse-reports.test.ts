@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { adminClient } from "./helpers/clients";
 import { createTestAccount } from "./helpers/accounts";
+import { captureWebhook } from "./helpers/capture";
+import { callOps, type OpsCall, type OpsHandler } from "./helpers/staff";
 
 /*
  * Reports about capture endpoints in the operations center (/api/ops/reports,
@@ -19,23 +21,13 @@ delete process.env.SHARE_PREVIEW_ORIGIN;
 delete process.env.TURNSTILE_SITE_KEY;
 delete process.env.TURNSTILE_SECRET_KEY;
 
-vi.mock("@/lib/staff", async (importOriginal) => {
-  const real = await importOriginal<typeof import("@/lib/staff")>();
-  return {
-    ...real,
-    authenticateStaffRequest: async (request: Request) => {
-      const id = request.headers.get("x-test-staff");
-      return id
-        ? { success: true, userId: id }
-        : { success: false, response: Response.json({ error: "Not found" }, { status: 404 }) };
-    },
-  };
-});
+vi.mock("@/lib/staff", async (importOriginal) =>
+  (await import("./helpers/staff")).admitTestStaff(importOriginal)
+);
 
 const admin = adminClient();
 
-type Handler = (r: Request, c: { params: Promise<Record<string, string>> }) => Promise<Response>;
-type Route = { POST?: Handler; GET?: Handler };
+type Route = { POST?: OpsHandler; GET?: OpsHandler };
 
 let routes: Record<string, Route>;
 let lastMessage: (email: string) => { subject: string; text: string } | null;
@@ -66,48 +58,15 @@ async function createEndpoint(userId: string) {
   return data as { id: string; slug: string };
 }
 
-async function capture(slug: string) {
-  const { data, error } = await admin.rpc("capture_webhook", {
-    p_slug: slug,
-    p_method: "POST",
+const capture = (slug: string) =>
+  captureWebhook(slug, {
     p_path: "/collect",
-    p_headers: { "content-type": "application/json" },
     p_body: '{"user":"someone","password":"hunter2"}',
-    p_query_params: {},
-    p_content_type: "application/json",
     p_ip: "192.0.2.7",
-    p_received_at: new Date().toISOString(),
-    p_body_raw: null,
   });
-  if (error) throw error;
-  return data as { status: string; request_id?: string };
-}
 
-async function call(
-  route: string,
-  method: "GET" | "POST",
-  opts: {
-    body?: unknown;
-    params?: Record<string, string>;
-    query?: string;
-    staff?: string | null;
-  } = {}
-) {
-  const staff = opts.staff === undefined ? staffId : opts.staff;
-  const res = await routes[route][method]!(
-    new Request(`http://localhost/api/ops/reports${opts.query ?? ""}`, {
-      method,
-      headers: {
-        "content-type": "application/json",
-        "cf-connecting-ip": "198.51.100.40",
-        ...(staff ? { "x-test-staff": staff } : {}),
-      },
-      body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
-    }),
-    { params: Promise.resolve(opts.params ?? {}) }
-  );
-  return { status: res.status, body: (await res.json()) as Record<string, unknown> };
-}
+const call = (route: string, method: "GET" | "POST", opts: OpsCall = {}) =>
+  callOps(routes[route][method]!, method, { staff: staffId, ip: "198.51.100.40", ...opts });
 
 const act = (id: string, body: Record<string, unknown>) =>
   call("report", "POST", { params: { id }, body });

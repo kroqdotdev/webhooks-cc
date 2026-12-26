@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { adminClient } from "./helpers/clients";
 import { createApiKey, createTestAccount } from "./helpers/accounts";
+import { activateTeam, createTestTeam, shareEndpoint } from "./helpers/teams";
 
 /**
  * An endpoint's agent repository (migration 00103, lib/fix-prompt.ts): set,
@@ -113,31 +114,12 @@ describe("endpoint agent repository", () => {
     const created = await api(owner.apiKey, "POST", "/endpoints", { name: "Shared agent repo" });
     const { id, slug } = (await created.json()) as { id: string; slug: string };
 
-    const { data: team, error: teamError } = await admin
-      .from("teams")
-      .insert({
-        name: `Agent repo team ${Date.now()}`,
-        created_by: owner.userId,
-        subscription_status: "active",
-        seats: 2,
-        request_limit: 200_000,
-        requests_used: 0,
-        period_start: new Date().toISOString(),
-        period_end: new Date(Date.now() + 30 * 86_400_000).toISOString(),
-      })
-      .select("id")
-      .single();
-    if (teamError) throw teamError;
-    teamIds.push(team.id);
-    const { error: membersError } = await admin.from("team_members").insert([
-      { team_id: team.id, user_id: owner.userId, role: "owner" },
-      { team_id: team.id, user_id: member.userId, role: "member" },
-    ]);
-    if (membersError) throw membersError;
-    const { error: shareError } = await admin
-      .from("team_endpoints")
-      .insert({ team_id: team.id, endpoint_id: id, shared_by: owner.userId });
-    if (shareError) throw shareError;
+    const teamId = await createTestTeam(owner.userId, {
+      members: [member.userId],
+      track: teamIds,
+    });
+    await activateTeam(teamId, 2);
+    await shareEndpoint(teamId, id, owner.userId);
 
     await api(owner.apiKey, "PATCH", `/endpoints/${slug}`, { agentRepo: "acme/api" });
     const refused = await api(member.apiKey, "PATCH", `/endpoints/${slug}`, {

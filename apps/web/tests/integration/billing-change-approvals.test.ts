@@ -79,6 +79,7 @@ import {
 import type { BillingQuote } from "@/lib/billing/change";
 import { adminClient } from "./helpers/clients";
 import { createApiKey, createTestAccount } from "./helpers/accounts";
+import { activateTeam, createTestTeam } from "./helpers/teams";
 
 const admin = adminClient();
 
@@ -143,29 +144,14 @@ describe("billing changes an agent asks for", () => {
     member = await makeUser("member");
     ownerKey = (await createApiKey(owner)).id;
     memberKey = (await createApiKey(member)).id;
-    const { data, error } = await admin.rpc("create_team_with_owner", {
-      p_user_id: owner,
-      p_name: "Acme agents",
-    });
-    if (error) throw error;
-    teamId = (data as { id: string }).id;
+    teamId = await createTestTeam(owner, { name: "Acme agents", members: [member] });
     const { start, end } = periodNow();
-    const { error: teamError } = await admin
-      .from("teams")
-      .update({
-        polar_customer_id: `cus_bca_${ts}`,
-        polar_subscription_id: SUB,
-        subscription_status: "active",
-        seats: 3,
-        period_start: start,
-        period_end: end,
-      })
-      .eq("id", teamId);
-    if (teamError) throw teamError;
-    const { error: memberError } = await admin
-      .from("team_members")
-      .insert({ team_id: teamId, user_id: member, role: "member" });
-    if (memberError) throw memberError;
+    await activateTeam(teamId, 3, {
+      polar_customer_id: `cus_bca_${ts}`,
+      polar_subscription_id: SUB,
+      period_start: start,
+      period_end: end,
+    });
     const { error: userError } = await admin
       .from("users")
       .update({

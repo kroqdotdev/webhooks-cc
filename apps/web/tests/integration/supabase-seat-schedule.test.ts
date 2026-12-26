@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { applyTeamPolarWebhookEvent } from "@/lib/supabase/team-billing";
 import { adminClient } from "./helpers/clients";
 import { createTestAccount } from "./helpers/accounts";
+import { activateTeam, createTestTeam } from "./helpers/teams";
 
 // Subscription webhooks re-read the subscription from Polar to mirror its
 // pending seat change; this stands in for Polar's current state.
@@ -85,25 +86,8 @@ async function team() {
 
 beforeAll(async () => {
   ownerId = await createTestUser("owner");
-  const { data, error } = await admin.rpc("create_team_with_owner", {
-    p_user_id: ownerId,
-    p_name: `Seat Schedule ${ts}`,
-  });
-  if (error) throw error;
-  teamId = (data as { id: string }).id;
-
-  const { error: activateError } = await admin
-    .from("teams")
-    .update({
-      subscription_status: "active",
-      seats: 4,
-      request_limit: 400_000,
-      period_start: new Date().toISOString(),
-      period_end: new Date(Date.now() + 30 * 86_400_000).toISOString(),
-      polar_subscription_id: `sub_seat_schedule_${ts}`,
-    })
-    .eq("id", teamId);
-  if (activateError) throw activateError;
+  teamId = await createTestTeam(ownerId);
+  await activateTeam(teamId, 4, { polar_subscription_id: `sub_seat_schedule_${ts}` });
 });
 
 afterAll(async () => {

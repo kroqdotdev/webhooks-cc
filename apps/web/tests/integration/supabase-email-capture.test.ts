@@ -2,6 +2,8 @@ import { afterAll, describe, expect, it } from "vitest";
 import { createEndpointForUser, createGuestEndpoint } from "@/lib/supabase/endpoints";
 import { adminClient } from "./helpers/clients";
 import { createTestAccount } from "./helpers/accounts";
+import { captureWebhook as captureHttp } from "./helpers/capture";
+import { activateTeam, createTestTeam, shareEndpoint } from "./helpers/teams";
 
 /**
  * Email capture at the database level (migration 00048).
@@ -40,43 +42,6 @@ async function createTestEndpoint(userId: string, name = "email capture") {
   const endpoint = await createEndpointForUser({ userId, name });
   createdEndpointIds.push(endpoint.id);
   return endpoint;
-}
-
-async function createTestTeam(userId: string): Promise<string> {
-  const { data, error } = await admin.rpc("create_team_with_owner", {
-    p_user_id: userId,
-    p_name: `Email team ${createdTeamIds.length} ${ts}`,
-  });
-  if (error) throw error;
-  const team = data as { id?: string; error?: string };
-  if (!team.id) throw new Error(`create_team_with_owner failed: ${team.error}`);
-  createdTeamIds.push(team.id);
-  return team.id;
-}
-
-async function shareAndActivate(
-  teamId: string,
-  endpointId: string,
-  ownerId: string,
-  requestsUsed = 0
-) {
-  const { error: shareError } = await admin
-    .from("team_endpoints")
-    .insert({ team_id: teamId, endpoint_id: endpointId, shared_by: ownerId });
-  if (shareError) throw shareError;
-  const { error } = await admin
-    .from("teams")
-    .update({
-      subscription_status: "active",
-      seats: 1,
-      request_limit: 100_000,
-      requests_used: requestsUsed,
-      period_start: new Date().toISOString(),
-      period_end: new Date(Date.now() + 30 * 86_400_000).toISOString(),
-      polar_subscription_id: `sub_test_${teamId.slice(0, 8)}`,
-    })
-    .eq("id", teamId);
-  if (error) throw error;
 }
 
 async function setUserQuota(
@@ -208,24 +173,6 @@ async function captureEmail(
   });
   if (error) throw error;
   return data as CaptureResult;
-}
-
-/** An HTTP capture without the arguments added since the first 10: their defaults apply. */
-async function captureHttp(slug: string) {
-  const { data, error } = await admin.rpc("capture_webhook", {
-    p_slug: slug,
-    p_method: "POST",
-    p_path: "/",
-    p_headers: { "content-type": "application/json" },
-    p_body: '{"n":1}',
-    p_query_params: {},
-    p_content_type: "application/json",
-    p_ip: "127.0.0.1",
-    p_received_at: new Date().toISOString(),
-    p_body_raw: null,
-  });
-  if (error) throw error;
-  return data as { status: string };
 }
 
 async function checkRecipient(slug: string) {
@@ -387,9 +334,10 @@ describe("capture_webhook with kind = 'email'", () => {
 
   it("bills a team-shared endpoint to the team pool, not the owner", async () => {
     const userId = await createTestUser();
-    const teamId = await createTestTeam(userId);
+    const teamId = await createTestTeam(userId, { track: createdTeamIds });
     const endpoint = await createTestEndpoint(userId);
-    await shareAndActivate(teamId, endpoint.id, userId);
+    await shareEndpoint(teamId, endpoint.id, userId);
+    await activateTeam(teamId, 1);
 
     const result = await captureEmail(endpoint.slug);
     expect(result.status).toBe("ok");
@@ -406,9 +354,10 @@ describe("capture_webhook with kind = 'email'", () => {
 
   it("refuses when the team pool is full, without falling back to the owner", async () => {
     const userId = await createTestUser();
-    const teamId = await createTestTeam(userId);
+    const teamId = await createTestTeam(userId, { track: createdTeamIds });
     const endpoint = await createTestEndpoint(userId);
-    await shareAndActivate(teamId, endpoint.id, userId, 100_000);
+    await shareEndpoint(teamId, endpoint.id, userId);
+    await activateTeam(teamId, 1, { requests_used: 100_000 });
 
     expect((await captureEmail(endpoint.slug)).status).toBe("quota_exceeded");
     expect(await getTeamUsed(teamId)).toBe(100_000);
@@ -418,9 +367,10 @@ describe("capture_webhook with kind = 'email'", () => {
 
   it("bills the owner when the team is no longer subscribed", async () => {
     const userId = await createTestUser();
-    const teamId = await createTestTeam(userId);
+    const teamId = await createTestTeam(userId, { track: createdTeamIds });
     const endpoint = await createTestEndpoint(userId);
-    await shareAndActivate(teamId, endpoint.id, userId);
+    await shareEndpoint(teamId, endpoint.id, userId);
+    await activateTeam(teamId, 1);
     const { error } = await admin
       .from("teams")
       .update({ subscription_status: null })
@@ -587,9 +537,10 @@ describe("check_email_recipient", () => {
 
   it("follows the team pool for team-shared endpoints", async () => {
     const userId = await createTestUser();
-    const teamId = await createTestTeam(userId);
+    const teamId = await createTestTeam(userId, { track: createdTeamIds });
     const endpoint = await createTestEndpoint(userId);
-    await shareAndActivate(teamId, endpoint.id, userId);
+    await shareEndpoint(teamId, endpoint.id, userId);
+    await activateTeam(teamId, 1);
     expect(await checkRecipient(endpoint.slug)).toMatchObject({ status: "ok" });
 
     const { error } = await admin.from("teams").update({ requests_used: 100_000 }).eq("id", teamId);

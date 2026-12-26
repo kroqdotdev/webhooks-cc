@@ -4,6 +4,8 @@ import { createEndpointForUser } from "@/lib/supabase/endpoints";
 import { getUsageForUser } from "@/lib/supabase/usage";
 import { adminClient } from "./helpers/clients";
 import { createTestAccount } from "./helpers/accounts";
+import { captureWebhook } from "./helpers/capture";
+import { createTestTeam, shareEndpoint } from "./helpers/teams";
 
 // Extra request capacity (migration 00065): the order captures spend it in,
 // the email check that mirrors it, and the RPCs the Polar webhook calls.
@@ -43,18 +45,6 @@ async function createTestEndpoint(userId: string) {
   return endpoint;
 }
 
-async function createTestTeam(ownerId: string): Promise<string> {
-  const { data, error } = await admin.rpc("create_team_with_owner", {
-    p_user_id: ownerId,
-    p_name: `Capacity ${ts}-${++sequence}`,
-  });
-  if (error) throw error;
-  const team = data as { id?: string; error?: string };
-  if (!team.id) throw new Error(`create_team_with_owner failed: ${team.error}`);
-  createdTeamIds.push(team.id);
-  return team.id;
-}
-
 const periodStart = () => new Date(Date.now() - 24 * 3600_000).toISOString();
 const periodEnd = () => new Date(Date.now() + 29 * 24 * 3600_000).toISOString();
 
@@ -75,22 +65,7 @@ async function makePro(userId: string, requestLimit: number) {
   if (error) throw error;
 }
 
-async function capture(slug: string): Promise<string> {
-  const { data, error } = await admin.rpc("capture_webhook", {
-    p_slug: slug,
-    p_method: "POST",
-    p_path: "/",
-    p_headers: { "content-type": "application/json" },
-    p_body: "{}",
-    p_query_params: {},
-    p_content_type: "application/json",
-    p_ip: "127.0.0.1",
-    p_received_at: new Date().toISOString(),
-    p_body_raw: null,
-  });
-  if (error) throw error;
-  return (data as { status: string }).status;
-}
+const capture = async (slug: string) => (await captureWebhook(slug)).status;
 
 async function emailCheck(slug: string): Promise<string> {
   const { data, error } = await admin.rpc("check_email_recipient", { p_slug: slug });
@@ -226,13 +201,9 @@ describe("captures past the allowance", () => {
 describe("a team pool past its allowance", () => {
   it("bills one-time blocks and overage to the team, and stops when the team is inactive", async () => {
     const ownerId = await createTestUser("team-owner");
-    const teamId = await createTestTeam(ownerId);
+    const teamId = await createTestTeam(ownerId, { track: createdTeamIds });
     const endpoint = await createTestEndpoint(ownerId);
-    await admin.from("team_endpoints").insert({
-      team_id: teamId,
-      endpoint_id: endpoint.id,
-      shared_by: ownerId,
-    });
+    await shareEndpoint(teamId, endpoint.id, ownerId);
     await admin
       .from("teams")
       .update({

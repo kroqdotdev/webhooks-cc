@@ -2,6 +2,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { createEndpointForUser } from "@/lib/supabase/endpoints";
 import { adminClient } from "./helpers/clients";
 import { createTestAccount } from "./helpers/accounts";
+import { captureWebhook as capture } from "./helpers/capture";
 
 const admin = adminClient();
 
@@ -16,23 +17,6 @@ async function createFreeUser(): Promise<string> {
     `test-capture-${Date.now()}-${Math.random().toString(36).slice(2, 8)}@webhooks-test.local`,
     { track: createdUserIds }
   );
-}
-
-async function capture(slug: string) {
-  const { data, error } = await admin.rpc("capture_webhook", {
-    p_slug: slug,
-    p_method: "POST",
-    p_path: "/",
-    p_headers: { "content-type": "application/json" },
-    p_body: '{"n":1}',
-    p_query_params: {},
-    p_content_type: "application/json",
-    p_ip: "127.0.0.1",
-    p_received_at: new Date().toISOString(),
-    p_body_raw: null,
-  });
-  if (error) throw error;
-  return data as { status: string; billing_key?: string };
 }
 
 /** What the receiver asks before the first capture of an uncached slug. */

@@ -15,6 +15,8 @@ import { saveGoogleConnection } from "@/lib/supabase/google-connections";
 import { runForwardingBatch } from "@/lib/forwarding/worker";
 import { adminClient } from "./helpers/clients";
 import { createTestAccount, signIn } from "./helpers/accounts";
+import { captureWebhook } from "./helpers/capture";
+import { deleteForwardingEndpoints, deliveries } from "./helpers/forwarding";
 
 /**
  * Destinations (migration 00063) against the local database and a local
@@ -53,12 +55,7 @@ beforeAll(async () => {
 afterAll(async () => {
   server?.closeAllConnections();
   server?.close();
-  for (const id of endpointIds) {
-    await admin.from("endpoint_destinations").update({ enabled: false }).eq("endpoint_id", id);
-    await admin.from("requests").delete().eq("endpoint_id", id);
-    await admin.from("endpoints").update({ request_count: 0 }).eq("id", id);
-    await admin.from("endpoints").delete().eq("id", id);
-  }
+  await deleteForwardingEndpoints(endpointIds);
   if (userId) await admin.auth.admin.deleteUser(userId);
 });
 
@@ -69,32 +66,8 @@ async function endpoint() {
 }
 
 async function capture(slug: string, body: unknown) {
-  const { data, error } = await admin.rpc("capture_webhook", {
-    p_slug: slug,
-    p_method: "POST",
-    p_path: "/events",
-    p_headers: { "content-type": "application/json" },
-    p_body: JSON.stringify(body),
-    p_query_params: {},
-    p_content_type: "application/json",
-    p_ip: "192.0.2.10",
-    p_received_at: new Date().toISOString(),
-    p_body_raw: null,
-  });
-  if (error) throw error;
-  return (data as { request_id: string }).request_id;
-}
-
-async function deliveries(endpointId: string) {
-  const { data, error } = await admin
-    .from("email_deliveries")
-    .select(
-      "id, request_id, destination_id, status, attempts, last_error, next_attempt_at, bypass_filter"
-    )
-    .eq("endpoint_id", endpointId)
-    .order("created_at");
-  if (error) throw error;
-  return data;
+  return (await captureWebhook(slug, { p_path: "/events", p_body: JSON.stringify(body) }))
+    .request_id;
 }
 
 /** Runs the worker until no delivery of the endpoint is due and untried. */

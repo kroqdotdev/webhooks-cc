@@ -4,6 +4,8 @@ import { getQuotaRejections } from "@/lib/supabase/quota-rejections";
 import { getUsageForUser } from "@/lib/supabase/usage";
 import { adminClient, anonClient } from "./helpers/clients";
 import { createTestAccount } from "./helpers/accounts";
+import { captureWebhook as capture } from "./helpers/capture";
+import { activateTeam, createTestTeam, shareEndpoint } from "./helpers/teams";
 
 const admin = adminClient();
 
@@ -22,23 +24,6 @@ async function createTestEndpoint(userId: string) {
   const endpoint = await createEndpointForUser({ userId, name: "quota rejection endpoint" });
   createdEndpointIds.push(endpoint.id);
   return endpoint;
-}
-
-async function capture(slug: string) {
-  const { data, error } = await admin.rpc("capture_webhook", {
-    p_slug: slug,
-    p_method: "POST",
-    p_path: "/",
-    p_headers: { "content-type": "application/json" },
-    p_body: '{"n":1}',
-    p_query_params: {},
-    p_content_type: "application/json",
-    p_ip: "127.0.0.1",
-    p_received_at: new Date().toISOString(),
-    p_body_raw: null,
-  });
-  if (error) throw error;
-  return data as { status: string };
 }
 
 /** Puts a user at their free limit with a period that began a moment ago. */
@@ -166,32 +151,10 @@ describe("get_quota_rejections", () => {
   });
 
   it("leaves out endpoints billed to a subscribed team", async () => {
-    const { data, error } = await admin.rpc("create_team_with_owner", {
-      p_user_id: userId,
-      p_name: `QuotaRej ${ts}`,
-    });
-    if (error) throw error;
-    const teamId = (data as { id: string }).id;
-    createdTeamIds.push(teamId);
+    const teamId = await createTestTeam(userId, { track: createdTeamIds });
+    await activateTeam(teamId, 1);
 
-    const { error: activateError } = await admin
-      .from("teams")
-      .update({
-        subscription_status: "active",
-        seats: 1,
-        request_limit: 100_000,
-        requests_used: 0,
-        period_start: new Date().toISOString(),
-        period_end: new Date(Date.now() + 30 * 86_400_000).toISOString(),
-        polar_subscription_id: `sub_quota_rej_${ts}`,
-      })
-      .eq("id", teamId);
-    if (activateError) throw activateError;
-
-    const { error: shareError } = await admin
-      .from("team_endpoints")
-      .insert({ team_id: teamId, endpoint_id: shared.id, shared_by: userId });
-    if (shareError) throw shareError;
+    await shareEndpoint(teamId, shared.id, userId);
 
     expect(await rejections(userId)).toEqual([
       { slug: busy.slug, quota_rejected: 3, total_rejected: 4, endpoint_count: 2 },

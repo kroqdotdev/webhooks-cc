@@ -13,6 +13,8 @@ import { getRequestByIdForUser } from "@/lib/supabase/requests";
 import { actionSpec } from "@/lib/approvals/actions";
 import { adminClient } from "./helpers/clients";
 import { createApiKey, createTestAccount, signIn } from "./helpers/accounts";
+import { activateTeam, createTestTeam, shareEndpoint } from "./helpers/teams";
+import { bearerRequest } from "./helpers/request";
 
 const admin = adminClient<Database>();
 
@@ -26,13 +28,6 @@ async function createSignedInUser(label: string): Promise<TestUser> {
   return { id: await createTestAccount(email), accessToken: await signIn(email) };
 }
 
-function routeRequest(path: string, bearer: string, init?: RequestInit): Request {
-  const headers = new Headers(init?.headers);
-  headers.set("Authorization", `Bearer ${bearer}`);
-  if (init?.body) headers.set("Content-Type", "application/json");
-  return new Request(`https://webhooks.cc${path}`, { ...init, headers });
-}
-
 const params = (id: string) => ({ params: Promise.resolve({ id }) });
 
 describe("request share links", () => {
@@ -43,7 +38,7 @@ describe("request share links", () => {
 
   async function share(bearer: string, body: unknown, id = requestId) {
     return createShareRoute(
-      routeRequest(`/api/requests/${id}/shares`, bearer, {
+      bearerRequest(`/api/requests/${id}/shares`, bearer, {
         method: "POST",
         body: JSON.stringify(body),
       }),
@@ -107,7 +102,7 @@ describe("request share links", () => {
     expect(JSON.stringify(shared)).not.toContain("203.0.113.7");
 
     const listed = await listSharesRoute(
-      routeRequest(`/api/requests/${requestId}/shares`, owner.accessToken),
+      bearerRequest(`/api/requests/${requestId}/shares`, owner.accessToken),
       params(requestId)
     );
     expect(((await listed.json()) as { id: string }[]).map((entry) => entry.id)).toContain(link.id);
@@ -167,40 +162,10 @@ describe("request share links", () => {
   });
 
   it("lets only the endpoint's owner share, not a team member who can read it", async () => {
-    const { data: team, error: teamError } = await admin.rpc("create_team_with_owner", {
-      p_user_id: owner.id,
-      p_name: `Share test ${Date.now()}`,
-    });
-    if (teamError) throw teamError;
-    const teamId = (team as { id: string }).id;
+    const teamId = await createTestTeam(owner.id, { members: [stranger.id] });
     try {
-      const { error: activateError } = await admin
-        .from("teams")
-        .update({
-          subscription_status: "active",
-          seats: 2,
-          request_limit: 200_000,
-          requests_used: 0,
-          period_start: new Date().toISOString(),
-          period_end: new Date(Date.now() + 30 * 86_400_000).toISOString(),
-          polar_subscription_id: `sub_share_test_${Date.now()}`,
-        })
-        .eq("id", teamId);
-      expect(activateError).toBeNull();
-      expect(
-        (
-          await admin
-            .from("team_members")
-            .insert({ team_id: teamId, user_id: stranger.id, role: "member" })
-        ).error
-      ).toBeNull();
-      expect(
-        (
-          await admin
-            .from("team_endpoints")
-            .insert({ team_id: teamId, endpoint_id: endpointId, shared_by: owner.id })
-        ).error
-      ).toBeNull();
+      await activateTeam(teamId, 2);
+      await shareEndpoint(teamId, endpointId, owner.id);
 
       expect(await getRequestByIdForUser(stranger.id, requestId)).not.toBeNull();
       const refused = await share(stranger.accessToken, { expiresInDays: 7 });
@@ -217,7 +182,7 @@ describe("request share links", () => {
 
   it("lists every live link of the account", async () => {
     const response = await listAllSharesRoute(
-      routeRequest("/api/request-shares", owner.accessToken)
+      bearerRequest("/api/request-shares", owner.accessToken)
     );
     expect(response.status).toBe(200);
     const links = (await response.json()) as { path: string; endpointSlug: string | null }[];
@@ -226,7 +191,7 @@ describe("request share links", () => {
     expect(links[0].endpointSlug).toEqual(expect.any(String));
 
     const strangers = await listAllSharesRoute(
-      routeRequest("/api/request-shares", stranger.accessToken)
+      bearerRequest("/api/request-shares", stranger.accessToken)
     );
     expect(await strangers.json()).toEqual([]);
   });
@@ -242,13 +207,13 @@ describe("request share links", () => {
     );
 
     const strangerRevoke = await revokeShareRoute(
-      routeRequest(`/api/request-shares/${link.id}`, stranger.accessToken, { method: "DELETE" }),
+      bearerRequest(`/api/request-shares/${link.id}`, stranger.accessToken, { method: "DELETE" }),
       params(link.id)
     );
     expect(strangerRevoke.status).toBe(404);
 
     const revoke = await revokeShareRoute(
-      routeRequest(`/api/request-shares/${link.id}`, owner.accessToken, { method: "DELETE" }),
+      bearerRequest(`/api/request-shares/${link.id}`, owner.accessToken, { method: "DELETE" }),
       params(link.id)
     );
     expect(revoke.status).toBe(204);
