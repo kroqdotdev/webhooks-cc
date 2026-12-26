@@ -20,6 +20,8 @@ use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use serde_json::{Map, Value, json};
 use tokio::sync::Semaphore;
 
+use crate::auth_check::without_nul;
+
 /// Rules kept, the heaviest first.
 const MAX_SYMBOLS: usize = 20;
 /// Options kept per rule, and their length.
@@ -224,6 +226,8 @@ fn size(value: &Value) -> usize {
 
 /// Shrinks a summary to MAX_SUMMARY_BYTES: options first, then the lightest rules.
 fn fit(summary: &mut Value) {
+    // Options can quote the message, which the sender wrote.
+    without_nul(summary);
     if size(summary) <= MAX_SUMMARY_BYTES {
         return;
     }
@@ -309,7 +313,7 @@ mod tests {
 
     const ANSWER: &str = r#"{"is_skipped":false,"score":7.456,"required_score":15,"action":"add header",
         "symbols":{"GTUBE":{"name":"GTUBE","score":0},"R_DKIM_NA":{"name":"R_DKIM_NA","score":0.1},
-        "MISSING_DATE":{"name":"MISSING_DATE","score":1.0,"options":["a","b","c","d"]},
+        "MISSING_DATE":{"name":"MISSING_DATE","score":1.0,"options":["a\u0000","b\\u0000","c","d"]},
         "BAYES_HAM":{"name":"BAYES_HAM","score":-3.0},"SUBJ_ALL_CAPS":{"name":"SUBJ_ALL_CAPS","score":3.0}}}"#;
 
     #[tokio::test]
@@ -337,7 +341,10 @@ mod tests {
                 "GTUBE"
             ]
         );
-        assert_eq!(verdict["symbols"][2]["options"], json!(["a", "b", "c"]));
+        assert_eq!(
+            verdict["symbols"][2]["options"],
+            json!(["a", "bu0000", "c"])
+        );
 
         let sent = seen.await.unwrap().to_ascii_lowercase();
         assert!(sent.starts_with("post /checkv2 "));

@@ -296,11 +296,7 @@ impl Globals {
                     }
                 }
                 SST => {
-                    let mut segments = vec![rec];
-                    while let Some(more) = records.next_continue() {
-                        segments.push(more);
-                    }
-                    g.sst = read_sst(&segments);
+                    g.sst = read_sst(&records.with_continues(rec));
                 }
                 _ => {}
             }
@@ -376,7 +372,7 @@ fn read_sheet_cells(
     }
     let mut depth = 0usize;
     let mut pending_string: Option<(u32, u16)> = None;
-    for (typ, rec) in records {
+    while let Some((typ, rec)) = records.next() {
         if *records_left == 0 {
             break;
         }
@@ -398,10 +394,12 @@ fn read_sheet_cells(
         if typ == STRING {
             // The cached text result of the FORMULA record before it.
             if let Some((r, c)) = pending_string.take() {
+                let segments = records.with_continues(rec);
+                *records_left = records_left.saturating_sub(segments.len() - 1);
                 let text = if g.biff8 {
-                    unicode_string(rec, 2)
+                    Segments::new(&segments).string().unwrap_or_default()
                 } else {
-                    g.byte_string(rec, 2)
+                    g.byte_string(&segments.concat(), 2)
                 };
                 kept.push_text(r, c, text);
             }
@@ -561,14 +559,9 @@ fn decode_chars(bytes: &[u8], cch: usize, wide: bool, out: &mut String) -> usize
 }
 
 /// Reads the shared string table, whose strings may be split across the
-/// SST record and the CONTINUE records after it. A string whose characters
-/// cross into a CONTINUE record restarts there with a fresh option byte.
+/// SST record and the CONTINUE records after it.
 fn read_sst(segments: &[&[u8]]) -> Vec<String> {
-    let mut r = Segments {
-        segments,
-        index: 0,
-        pos: 0,
-    };
+    let mut r = Segments::new(segments);
     let (Some(_total), Some(unique)) = (r.u32(), r.u32()) else {
         return Vec::new();
     };
@@ -576,16 +569,39 @@ fn read_sst(segments: &[&[u8]]) -> Vec<String> {
     // Every string takes at least three bytes, which bounds a hostile count.
     let mut strings = Vec::with_capacity((unique as usize).min(available / 3));
     for _ in 0..unique {
-        let (Some(cch), Some(flags)) = (r.u16(), r.u8()) else {
-            break;
-        };
+        let Some(text) = r.string() else { break };
+        strings.push(text);
+    }
+    strings
+}
+
+/// A cursor over a record and its CONTINUE records.
+struct Segments<'a> {
+    segments: &'a [&'a [u8]],
+    index: usize,
+    pos: usize,
+}
+
+impl<'a> Segments<'a> {
+    fn new(segments: &'a [&'a [u8]]) -> Self {
+        Self {
+            segments,
+            index: 0,
+            pos: 0,
+        }
+    }
+
+    /// A string with a two-byte length. One whose characters cross into a
+    /// CONTINUE record restarts there with a fresh option byte.
+    fn string(&mut self) -> Option<String> {
+        let (cch, flags) = (self.u16()?, self.u8()?);
         let runs = if flags & 0x08 != 0 {
-            r.u16().unwrap_or(0)
+            self.u16().unwrap_or(0)
         } else {
             0
         };
         let ext = if flags & 0x04 != 0 {
-            r.u32().unwrap_or(0)
+            self.u32().unwrap_or(0)
         } else {
             0
         };
@@ -593,37 +609,27 @@ fn read_sst(segments: &[&[u8]]) -> Vec<String> {
         let mut remaining = usize::from(cch);
         let mut wide = flags & 0x01 != 0;
         while remaining > 0 {
-            if r.at_segment_end() {
-                if !r.next_segment() {
+            if self.at_segment_end() {
+                if !self.next_segment() {
                     break;
                 }
-                let Some(f) = r.u8() else { break };
+                let Some(f) = self.u8() else { break };
                 wide = f & 0x01 != 0;
             }
-            let chunk = r.rest_of_segment();
+            let chunk = self.rest_of_segment();
             let used = decode_chars(chunk, remaining, wide, &mut text);
             if used == 0 {
                 // An odd byte left for a two-byte character: corrupt.
-                return strings;
+                return None;
             }
-            r.pos += if wide { used * 2 } else { used };
+            self.pos += if wide { used * 2 } else { used };
             remaining -= used;
         }
-        r.skip(usize::from(runs) * 4);
-        r.skip(ext as usize);
-        strings.push(text);
+        self.skip(usize::from(runs) * 4);
+        self.skip(ext as usize);
+        Some(text)
     }
-    strings
-}
 
-/// A cursor over the SST record and its CONTINUE records.
-struct Segments<'a> {
-    segments: &'a [&'a [u8]],
-    index: usize,
-    pos: usize,
-}
-
-impl Segments<'_> {
     fn at_segment_end(&self) -> bool {
         self.segments
             .get(self.index)
@@ -705,14 +711,14 @@ impl<'a> Records<'a> {
         Some((typ, body, start + len))
     }
 
-    fn next_continue(&mut self) -> Option<&'a [u8]> {
-        match self.peek()? {
-            (CONTINUE, body, end) => {
-                self.pos = end;
-                Some(body)
-            }
-            _ => None,
+    /// `first` with the CONTINUE records that follow it.
+    fn with_continues(&mut self, first: &'a [u8]) -> Vec<&'a [u8]> {
+        let mut segments = vec![first];
+        while let Some((CONTINUE, body, end)) = self.peek() {
+            self.pos = end;
+            segments.push(body);
         }
+        segments
     }
 }
 
@@ -961,6 +967,22 @@ mod format_tests {
             sheets[0].rows,
             strings(&[&["string number 0"], &["string number 199"]])
         );
+    }
+
+    #[test]
+    fn a_long_formula_text_goes_on_in_a_continue_record() {
+        // 6 characters, the last 3 as UTF-16 in the next record.
+        let mut cells = Xls::formula_text(0, 0, "");
+        cells.truncate(cells.len() - record(0x0207, &[0; 3]).len());
+        cells.extend(record(0x0207, b"\x06\0\0abc"));
+        cells.extend(record(CONTINUE, b"\x01d\0\xE9\0f\0"));
+        cells.extend(Xls::label(0, 1, "next"));
+        let book = Xls {
+            sheets: vec![("S".into(), 0, cells)],
+            ..Xls::default()
+        };
+        let (sheets, _, _) = parse(&book.build(), 100).unwrap();
+        assert_eq!(sheets[0].rows, strings(&[&["abcd\u{e9}f", "next"]]));
     }
 
     #[test]

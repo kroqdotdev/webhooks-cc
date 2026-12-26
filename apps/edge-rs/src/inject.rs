@@ -55,11 +55,14 @@ fn insert_at(html: &[u8]) -> Option<usize> {
 /// Finds the end of the `<head ...>` opening tag in a buffer that only
 /// grows, looking at each byte once: [`HeadFinder::advance`] takes the
 /// whole buffer every time and goes on where the last call stopped, so a
-/// page sent one byte at a time costs no more than one sent at once.
+/// page sent one byte at a time costs no more than one sent at once. A
+/// `<head>` inside a comment is passed over: a script there would not run.
 #[derive(Default)]
 struct HeadFinder {
     /// Where to look for the next `<head`; everything before it is settled.
     from: usize,
+    /// Where the comment starts that `from` is in: only its end is looked for.
+    comment: Option<usize>,
     /// Where `<head` starts, once the byte after it showed it is the tag
     /// (not `<header>`); then only its closing `>` is looked for.
     head: Option<usize>,
@@ -70,6 +73,15 @@ impl HeadFinder {
     fn advance(&mut self, buf: &[u8]) -> Option<usize> {
         if self.head.is_none() {
             loop {
+                if let Some(start) = self.comment {
+                    let Some(end) = comment_end(buf, start, self.from) else {
+                        // Its last three bytes may be the start of the end.
+                        self.from = buf.len() - 3;
+                        return None;
+                    };
+                    self.from = end;
+                    self.comment = None;
+                }
                 let Some(rel) = buf
                     .get(self.from..)
                     .and_then(|b| b.iter().position(|&c| c == b'<'))
@@ -78,10 +90,16 @@ impl HeadFinder {
                     return None;
                 };
                 let start = self.from + rel;
+                if buf[start..].starts_with(b"<!--") {
+                    self.comment = Some(start);
+                    self.from = start;
+                    continue;
+                }
                 // `<head` and the byte after it decide; wait for them.
                 let Some(next) = buf.get(start + 5) else {
                     let seen = &buf[start + 1..];
-                    if b"head"[..seen.len()].eq_ignore_ascii_case(seen) {
+                    if b"head"[..seen.len()].eq_ignore_ascii_case(seen) || b"!--".starts_with(seen)
+                    {
                         self.from = start;
                         return None;
                     }
@@ -127,10 +145,10 @@ fn fallback_at(html: &[u8]) -> usize {
             at += 1;
         }
         let rest = &html[at..];
-        let close: &[u8] = if rest.starts_with(b"<!--") {
-            b"-->"
+        let end = if rest.starts_with(b"<!--") {
+            comment_end(html, at, at)
         } else if rest.starts_with(b"<?") {
-            b">"
+            find(rest, b">").map(|end| at + end + 1)
         } else if rest.len() >= 9 && rest[..9].eq_ignore_ascii_case(b"<!doctype") {
             return match find(rest, b">") {
                 Some(end) => at + end + 1,
@@ -139,11 +157,24 @@ fn fallback_at(html: &[u8]) -> usize {
         } else {
             return at;
         };
-        match find(rest, close) {
-            Some(end) => at += end + close.len(),
+        match end {
+            Some(end) => at = end,
             None => return 0,
         }
     }
+}
+
+/// The index just after the comment that starts at `start`, looking from
+/// `from`. HTML ends one at `-->` or `--!>`, and `<!-->` is a whole one.
+fn comment_end(html: &[u8], start: usize, from: usize) -> Option<usize> {
+    (from.max(start + 2)..html.len()).find_map(|i| {
+        let rest = &html[i..];
+        if rest.starts_with(b"-->") {
+            Some(i + 3)
+        } else {
+            (i >= start + 4 && rest.starts_with(b"--!>")).then_some(i + 4)
+        }
+    })
 }
 
 fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
@@ -416,6 +447,13 @@ mod tests {
         assert_eq!(insert_at(b"<html><HEAD lang=en><meta>"), Some(20));
         assert_eq!(insert_at(b"<html><header>nav</header><head>"), Some(32));
         assert_eq!(insert_at(b"<p>no head at all</p>"), None);
+        assert_eq!(insert_at(b"<!-- <head> --><html><head>"), Some(27));
+        assert_eq!(insert_at(b"<!--><head><!-- -->"), Some(11));
+        assert_eq!(insert_at(b"<!--!><head>--><head>"), Some(21));
+        assert_eq!(
+            insert_at(b"<!--a--!><html><head></head><body><!--b--><textarea><head></textarea>"),
+            Some(21)
+        );
     }
 
     async fn run(chunks: Vec<&'static str>) -> (String, Bytes) {
@@ -471,7 +509,8 @@ mod tests {
 
     #[test]
     fn the_finder_takes_a_page_in_any_pieces() {
-        let page = b"<!doctype html><HeAder>x</header><head lang=en><title>t</title>";
+        let page =
+            b"<!doctype html><!-- <head> - --><!-- <head> --!><HeAder>x</header><head lang=en><title>t</title>";
         let whole = insert_at(page).unwrap();
         for step in 1..8 {
             let mut finder = HeadFinder::default();
@@ -561,6 +600,7 @@ mod tests {
         assert_eq!(fallback_at(b"<!doctype html><body>"), 15);
         assert_eq!(fallback_at(b"\xEF\xBB\xBF<!DOCTYPE html>x"), 18);
         assert_eq!(fallback_at(b"<!-- a > b --><!doctype html><p>"), 29);
+        assert_eq!(fallback_at(b"<!--a--!><!doctype html><p>"), 24);
         assert_eq!(fallback_at(b"<?xml version=\"1.0\"?>\n<!DOCTYPE html>"), 37);
         assert_eq!(fallback_at(b"<!-- a comment <!doctype html> --><p>"), 34);
         // A start that does not end in what was held: the very beginning.

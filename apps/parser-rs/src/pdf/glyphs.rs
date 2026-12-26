@@ -437,11 +437,22 @@ pub(crate) enum BaseEncoding {
 }
 
 pub(crate) fn base_table(base: BaseEncoding) -> CodeTable {
-    match base {
+    let mut table = match base {
         BaseEncoding::Standard => standard_encoding(),
         BaseEncoding::WinAnsi => single_byte_table(WINDOWS_1252),
         BaseEncoding::MacRoman => single_byte_table(MACINTOSH),
+    };
+    // Plain text, as the glyphs' names give it. WinAnsi has the hyphen a
+    // second time where Windows-1252 has the soft hyphen.
+    for text in table.iter_mut().flatten() {
+        match text.as_str() {
+            "\u{FB01}" => *text = "fi".into(),
+            "\u{FB02}" => *text = "fl".into(),
+            "\u{AD}" => *text = "-".into(),
+            _ => {}
+        }
     }
+    table
 }
 
 fn standard_encoding() -> CodeTable {
@@ -540,11 +551,14 @@ mod tests {
         assert_eq!(win[0x80].as_deref(), Some("€"));
         assert_eq!(win[0xE9].as_deref(), Some("é"));
         assert_eq!(win[0x0A], None);
+        assert_eq!(win[0xAD].as_deref(), Some("-"));
         let std = base_table(BaseEncoding::Standard);
         assert_eq!(std[0x41].as_deref(), Some("A"));
         assert_eq!(std[0x27].as_deref(), Some("’"));
         assert_eq!(std[0xFB].as_deref(), Some("ß"));
+        assert_eq!(std[0xAE].as_deref(), Some("fi"));
         let mac = base_table(BaseEncoding::MacRoman);
         assert_eq!(mac[0x8E].as_deref(), Some("é"));
+        assert_eq!(mac[0xDF].as_deref(), Some("fl"));
     }
 }

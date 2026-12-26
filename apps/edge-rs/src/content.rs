@@ -194,13 +194,16 @@ fn media_type(headers: &HeaderMap) -> Result<Option<String>, Refusal> {
 }
 
 /// Whether any `Content-Disposition` the response carries makes it a
-/// download.
-fn is_attachment(headers: &HeaderMap) -> bool {
+/// download: browsers save anything but `inline`, an unknown type too (RFC
+/// 6266, 4.2). A file name with no type before it they show; any other
+/// parameter there Firefox takes for a type.
+pub fn is_download(headers: &HeaderMap) -> bool {
     headers.get_all("content-disposition").iter().any(|v| {
         v.to_str().map_or(true, |d| {
-            d.trim_start()
-                .to_ascii_lowercase()
-                .starts_with("attachment")
+            let first = d.split(';').next().unwrap_or("").to_ascii_lowercase();
+            let kind = first.split_ascii_whitespace().next().unwrap_or("");
+            let named = kind.starts_with("filename") && first.contains('=');
+            !(kind.is_empty() || kind == "inline" || named)
         })
     })
 }
@@ -209,7 +212,7 @@ fn is_attachment(headers: &HeaderMap) -> bool {
 /// `dest` is what the browser asked for it as (`Sec-Fetch-Dest`): "image"
 /// for an `<img>`.
 pub fn check(status: StatusCode, headers: &HeaderMap, dest: Option<&str>) -> Result<Pass, Refusal> {
-    let attachment = is_attachment(headers);
+    let download = is_download(headers);
     // Nothing to show: informational, no content, not modified.
     if status.is_informational()
         || status == StatusCode::NO_CONTENT
@@ -221,13 +224,13 @@ pub fn check(status: StatusCode, headers: &HeaderMap, dest: Option<&str>) -> Res
     // Location (or as 300, 305 or 306, which browsers do not follow) a 3xx
     // is shown or saved like any answer, so it gets the full checks below.
     if is_redirect(status, headers) {
-        return if attachment {
+        return if download {
             Err(Refusal::Download)
         } else {
             Ok(Pass::AsSent)
         };
     }
-    if dest != Some("image") && attachment {
+    if dest != Some("image") && download {
         return Err(Refusal::Download);
     }
     let length = header_str(headers, "content-length").and_then(|l| l.parse::<u64>().ok());
@@ -443,6 +446,25 @@ mod tests {
             ),
             Err(Refusal::Download)
         );
+        for (disposition, passes) in [
+            ("ATTACHMENT filename=setup.exe", false),
+            // An unknown type is saved like an attachment.
+            ("download; filename=setup.exe", false),
+            ("Inline; filename=a.txt", true),
+            ("filename=a.txt", true),
+            ("filename = \"a.txt\"", true),
+            ("filename*=UTF-8''a.txt", true),
+            ("; filename=a.txt", true),
+            // A type of that name, and one to Firefox.
+            ("filename", false),
+            ("name=\"x\"", false),
+        ] {
+            let headers = [
+                ("content-type", "text/plain"),
+                ("content-disposition", disposition),
+            ];
+            assert_eq!(ok(&headers), passes, "{disposition}");
+        }
         assert_eq!(
             check(
                 StatusCode::OK,

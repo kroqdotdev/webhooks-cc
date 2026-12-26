@@ -92,11 +92,13 @@ impl Failures {
     /// descriptors is an error (it needs someone: the open-files limit or a
     /// flood); anything else a warning.
     pub async fn failed(&mut self, e: &io::Error) {
-        if let Some(unsaid) = self.say_at(Instant::now()) {
+        if !is_connection_error(e)
+            && let Some(unsaid) = self.say_at(Instant::now())
+        {
             let listener = self.listener;
             if out_of_files(e) {
                 tracing::error!(listener, error = %e, unsaid, "accept failed: out of file descriptors");
-            } else if !is_connection_error(e) {
+            } else {
                 tracing::warn!(listener, error = %e, unsaid, "accept failed");
             }
         }

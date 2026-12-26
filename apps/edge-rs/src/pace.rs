@@ -323,10 +323,11 @@ impl HttpBody for Paced {
         cx: &mut Context<'_>,
     ) -> Poll<Option<Result<Frame<Bytes>, Self::Error>>> {
         let this = &mut *self;
-        this.behind.watch(cx.waker());
         loop {
             // Its place among those held up went to another account's
-            // answer.
+            // answer. Watched each time round, since it may just have
+            // taken that place.
+            this.behind.watch(cx.waker());
             if this.behind.is_cut() {
                 return this.cut();
             }
@@ -417,7 +418,9 @@ impl Drop for Paced {
 /// the visitor sent is paid for before the next read, at the same buckets
 /// ([`Paces::for_uploads`]), so a visitor cannot push data at the laptop
 /// faster than the share may send it. Writes and reads are a copy's few
-/// kilobytes, so the first one going unpaid is nothing.
+/// kilobytes, so the first one going unpaid is nothing. Flushing waits for
+/// the last write to be paid too, and then its place among those held up
+/// goes: a socket gone quiet holds nothing.
 pub struct PacedSocket<T> {
     inner: T,
     paces: Paces,
@@ -446,6 +449,35 @@ impl<T> PacedSocket<T> {
             read_wait: None,
             read_owed: 0,
             read_turn: None,
+        }
+    }
+
+    /// Waits until what was written is paid for and let go by the line; an
+    /// error when the place it held meanwhile went to another account.
+    fn poll_paid(&mut self, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        self.behind.watch(cx.waker());
+        loop {
+            if self.behind.is_cut() {
+                return Poll::Ready(Err(self.paces.cut()));
+            }
+            if let Some(wait) = self.wait.as_mut() {
+                ready!(wait.as_mut().poll(cx));
+                self.wait = None;
+                let now = Instant::now();
+                let owed = std::mem::take(&mut self.owed);
+                if let Turn::Wait(turn) = self.paces.turn(owed, now) {
+                    if !self.paces.waits(&mut self.behind, now) {
+                        return Poll::Ready(Err(self.paces.cut()));
+                    }
+                    self.turn = Some(turn);
+                }
+                continue;
+            }
+            if let Some(turn) = self.turn.as_mut() {
+                let _ = ready!(Pin::new(turn).poll(cx));
+                self.turn = None;
+            }
+            return Poll::Ready(Ok(()));
         }
     }
 }
@@ -501,34 +533,7 @@ impl<T: AsyncWrite + Unpin> AsyncWrite for PacedSocket<T> {
         buf: &[u8],
     ) -> Poll<std::io::Result<usize>> {
         let this = &mut *self;
-        this.behind.watch(cx.waker());
-        loop {
-            if this.behind.is_cut() {
-                return Poll::Ready(Err(this.paces.cut()));
-            }
-            if let Some(wait) = this.wait.as_mut() {
-                if wait.as_mut().poll(cx).is_pending() {
-                    return Poll::Pending;
-                }
-                this.wait = None;
-                let now = Instant::now();
-                let owed = std::mem::take(&mut this.owed);
-                if let Turn::Wait(turn) = this.paces.turn(owed, now) {
-                    if !this.paces.waits(&mut this.behind, now) {
-                        return Poll::Ready(Err(this.paces.cut()));
-                    }
-                    this.turn = Some(turn);
-                }
-                continue;
-            }
-            if let Some(turn) = this.turn.as_mut() {
-                if Pin::new(turn).poll(cx).is_pending() {
-                    return Poll::Pending;
-                }
-                this.turn = None;
-            }
-            break;
-        }
+        ready!(this.poll_paid(cx))?;
         let n = ready!(Pin::new(&mut this.inner).poll_write(cx, buf))?;
         if n > 0 {
             let now = Instant::now();
@@ -555,7 +560,10 @@ impl<T: AsyncWrite + Unpin> AsyncWrite for PacedSocket<T> {
     }
 
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
-        Pin::new(&mut self.inner).poll_flush(cx)
+        ready!(Pin::new(&mut self.inner).poll_flush(cx))?;
+        ready!(self.poll_paid(cx))?;
+        self.behind = Behind::default();
+        Poll::Ready(Ok(()))
     }
 
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
@@ -739,6 +747,38 @@ mod tests {
         // The older one goes on.
         let rest = first.collect().await.unwrap().to_bytes();
         assert_eq!(rest.len(), 150 * KIB);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_place_taken_away_ends_the_wait_at_once() {
+        let held = Held::new(2);
+        let account = Pace::new(rate(100 * KIB, 0));
+        let heavy = Paces::new(None, account)
+            .held(held.clone())
+            .of(Account::from("heavy"));
+        let _older = held.take(heavy.owner()).unwrap();
+        // The first poll takes the place and waits ten seconds for its turn.
+        let mut body = Paced::wrap(chunks(1, 1000 * KIB), heavy);
+        let answer = tokio::spawn(async move { body.frame().await.unwrap().is_err() });
+        tokio::task::yield_now().await;
+        let started = Instant::now();
+        let _theirs = held.take(&Account::from("studio")).unwrap();
+        assert!(answer.await.unwrap(), "it is cut off");
+        assert!(started.elapsed() < Duration::from_millis(1), "at once");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_websocket_gone_quiet_lets_its_place_go_once_it_is_paid() {
+        let held = Held::new(1);
+        let (socket, _far) = tokio::io::duplex(1 << 20);
+        let paces = Paces::new(Pace::new(rate(100 * KIB, 0)), None).held(held.clone());
+        let mut socket = PacedSocket::new(socket, paces);
+        let started = Instant::now();
+        socket.write_all(&[0u8; 100 * KIB]).await.unwrap();
+        assert_eq!(held.count(), 1, "it waits for its pace");
+        socket.flush().await.unwrap();
+        assert!(started.elapsed() >= Duration::from_secs(1), "paid");
+        assert_eq!(held.count(), 0);
     }
 
     /// A line of `per_second`, with quiet allowances too small to matter.

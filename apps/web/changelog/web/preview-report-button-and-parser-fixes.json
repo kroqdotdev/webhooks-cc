@@ -1,0 +1,9 @@
+{
+  "title": "Report button on previews, spam scores and attachment texts",
+  "items": [
+    "The Report button now shows on `whk share` previews whose page has a `<head>` inside an HTML comment before the real one",
+    "`whk share` previews and `whk tunnel --live` refuse an answer from your app whose `Content-Disposition` type is unknown, as they already refuse other downloads",
+    "An email keeps its spam score when the spam filter's answer holds an unusual character",
+    "Parsed attachments: long formula texts in XLS files are complete, ODS cells have no stray line breaks or spaces, and `fi`, `fl` and hyphens in some PDFs come out as plain characters that field patterns match"
+  ]
+}
