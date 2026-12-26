@@ -64,10 +64,10 @@ pub fn capture_result(status: &'static str) {
     add("capture", status);
 }
 
-/// Record a capture that did not complete. `kind` is one of
-/// `transient`, `permanent`, `account_busy`, `parse`, `unknown_status`, or
-/// `no_room`, `slow_body` or `no_turn` for one that was asked to come again
-/// because of the memory it takes or the time (`handlers/bodies.rs`).
+/// Record a capture that did not complete. `kind` is `transient`, `permanent`,
+/// `parse` or `unknown_status` when the database failed it. Before that a
+/// sender may be asked to come again: `account_busy` without a capture slot,
+/// and `no_room`, `no_turn` or `slow_body` (`handlers/bodies.rs`).
 pub fn capture_failed(kind: &'static str) {
     add("capture_failed", kind);
 }

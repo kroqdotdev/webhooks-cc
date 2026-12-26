@@ -1,7 +1,7 @@
 use axum::Router;
 use axum::body::Body;
 use axum::extract::{OriginalUri, Path, State};
-use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::MethodRouter;
 use chrono::{SecondsFormat, Utc};
@@ -13,7 +13,7 @@ use std::sync::OnceLock;
 use std::time::Instant;
 
 use super::answers::{self, Answer};
-use super::bodies::{SMALL, Unread};
+use super::bodies::Unread;
 use super::capture_limiter::CaptureLimiter;
 use super::held_answers::{HEADER, Mocked, head_bytes};
 use super::log_throttle::LogThrottle;
@@ -224,6 +224,10 @@ pub(crate) fn classify_body(body: &[u8]) -> (Cow<'_, str>, Option<&[u8]>) {
     }
 }
 
+/// After storing a request that takes more than this, its connection gives its
+/// buffer back, which stays as large as its largest query otherwise.
+const SHRINKS: usize = 64 * 1024;
+
 /// The memory a body takes until it is stored, beyond the bytes that arrived:
 /// the text [`classify_body`] makes of one that is not text, and what sqlx
 /// copies text and bytes into for the insert.
@@ -232,7 +236,7 @@ pub(crate) fn classify_body(body: &[u8]) -> (Cow<'_, str>, Option<&[u8]>) {
 /// which the tests hold.
 fn insert_takes(body: &[u8]) -> usize {
     let text_only = std::str::from_utf8(body).is_ok() && !contains_nul(body);
-    body.len() * if text_only { 3 } else { 15 } + parsed_takes(body)
+    body.len() * if text_only { 3 } else { 15 }
 }
 
 /// What the body takes read as JSON or as a form, which a rule or a mock
@@ -250,10 +254,20 @@ fn parsed_takes(body: &[u8]) -> usize {
     }
 }
 
-/// The same for the path, the query and the headers. Each header and each pair
-/// in the query is an entry of its own in the maps they are read into and in
-/// the JSON made of those, so entries count as well as bytes. A name sent many
-/// times is one entry, but counted as many.
+/// What waits of a request's path, query and headers: the buffer they arrived
+/// in, which has grown by doubling, and what the headers are listed in.
+fn waiting_head(uri: &Uri, headers: &HeaderMap) -> usize {
+    3 * sent_head(uri, headers) + HEADER * headers.len()
+}
+
+fn sent_head(uri: &Uri, headers: &HeaderMap) -> usize {
+    uri.path().len() + uri.query().map_or(0, str::len) + head_bytes(headers)
+}
+
+/// What the path, the query and the headers are copied into. Each header and
+/// each pair in the query is an entry of its own in the maps they are read into
+/// and in the JSON made of those, so entries count as well as bytes. A name
+/// sent many times is one entry, but counted as many.
 fn head_takes(path: &str, query: Option<&str>, headers: &HeaderMap) -> usize {
     const ENTRY: usize = 400;
     let query = query.map_or(0, |query| {
@@ -271,7 +285,13 @@ fn head_takes(path: &str, query: Option<&str>, headers: &HeaderMap) -> usize {
     8 * path.len() + query + headers
 }
 
-/// Replace NUL in query keys and values (axum percent-decodes `%00`), since
+/// The query as a map. A name sent many times keeps its last value.
+fn query_params(query: &str) -> HashMap<String, String> {
+    let pairs = url::form_urlencoded::parse(query.as_bytes());
+    sanitize_query(pairs.into_owned().collect())
+}
+
+/// Replace NUL in query keys and values (decoded from `%00`), since
 /// the map is bound as `jsonb`. Returns the map untouched when clean.
 ///
 /// Two distinct keys can sanitise to the same key (`k\0ey` and `k\u{FFFD}ey`).
@@ -344,12 +364,9 @@ pub(crate) struct CaptureResult {
 struct WebhookTarget {
     slug: String,
     path: String,
-    raw_query: Option<String>,
-    /// The path after `/w/<slug>` as sent, still encoded, for a live relay.
-    raw_rest: String,
-    /// The whole path as sent (`/w/<slug>...`), still encoded and with any
-    /// trailing slash, which URL-bound signatures cover.
-    raw_path: String,
+    /// The path (`/w/<slug>...`) and the query as sent, still encoded and with
+    /// any trailing slash, which URL-bound signatures cover.
+    uri: Uri,
 }
 
 #[derive(Debug, Deserialize, Clone)]
@@ -709,21 +726,13 @@ pub async fn handle_webhook(
     OriginalUri(uri): OriginalUri,
     Path((slug, path)): Path<(String, String)>,
     headers: HeaderMap,
-    query: axum::extract::Query<HashMap<String, String>>,
     body: Body,
 ) -> Response {
     handle_webhook_inner(
         state,
         method,
-        WebhookTarget {
-            slug,
-            path,
-            raw_query: uri.query().map(str::to_string),
-            raw_rest: super::live::path_after_slug(uri.path()).to_string(),
-            raw_path: uri.path().to_string(),
-        },
+        WebhookTarget { slug, path, uri },
         headers,
-        query,
         body,
     )
     .await
@@ -736,7 +745,6 @@ pub async fn handle_webhook_no_path(
     OriginalUri(uri): OriginalUri,
     Path(slug): Path<String>,
     headers: HeaderMap,
-    query: axum::extract::Query<HashMap<String, String>>,
     body: Body,
 ) -> Response {
     handle_webhook_inner(
@@ -745,12 +753,9 @@ pub async fn handle_webhook_no_path(
         WebhookTarget {
             slug,
             path: String::new(),
-            raw_query: uri.query().map(str::to_string),
-            raw_rest: "/".to_string(),
-            raw_path: uri.path().to_string(),
+            uri,
         },
         headers,
-        query,
         body,
     )
     .await
@@ -761,16 +766,13 @@ async fn handle_webhook_inner(
     method: Method,
     target: WebhookTarget,
     headers: HeaderMap,
-    query: axum::extract::Query<HashMap<String, String>>,
     body: Body,
 ) -> Response {
     let held = state.held_answers.clone();
-    let head = target.raw_path.len()
-        + target.raw_query.as_ref().map_or(0, String::len)
-        + head_bytes(&headers);
+    let head = sent_head(&target.uri, &headers);
     held.send(
         head,
-        Box::pin(capture(state, method, target, headers, query, body)),
+        Box::pin(capture(state, method, target, headers, body)),
     )
     .await
 }
@@ -780,14 +782,14 @@ async fn capture(
     method: Method,
     target: WebhookTarget,
     headers: HeaderMap,
-    query: axum::extract::Query<HashMap<String, String>>,
     body: Body,
 ) -> Response {
     let mut body = body.into_data_stream();
     // 1. Validate and normalize slug to lowercase (case-insensitive matching)
     let slug = target.slug.to_ascii_lowercase();
+    let (path, uri) = (target.path, target.uri);
     if !is_valid_slug(&slug) {
-        state.bodies.discard(body).await;
+        state.bodies.discard(body, (uri, headers)).await;
         return (
             StatusCode::BAD_REQUEST,
             axum::Json(serde_json::json!({"error": "invalid_slug"})),
@@ -796,25 +798,29 @@ async fn capture(
     }
 
     // 2. Normalize path (axum percent-decodes %00, so strip NUL for Postgres)
-    let path = target.path;
-    let raw_query = target.raw_query;
-    let raw_rest = target.raw_rest;
-    let raw_path = target.raw_path;
     let req_path = if path.is_empty() {
         "/".to_string()
     } else if path.starts_with('/') {
-        path.clone()
+        path
     } else {
         format!("/{path}")
     };
     let req_path = strip_nul(&req_path).into_owned();
 
     // 3. Extract request data
-    let head = head_takes(&raw_path, raw_query.as_deref(), &headers);
+    let head = waiting_head(&uri, &headers);
     let ip = real_ip(&headers);
     let (mut limit_key, looked_up) = match state.capture_limiter.cached_key(&slug) {
         Some(key) => (key, false),
-        None => (resolve_billing_key(&state, &slug).await, true),
+        None => {
+            // Whose it is is not known yet, so all that wait here are one
+            // account in the room.
+            let Some(_place) = state.bodies.place("lookup", head) else {
+                state.bodies.discard(body, (uri, headers)).await;
+                return busy_response(&slug, "lookup", "no_room");
+            };
+            (resolve_billing_key(&state, &slug).await, true)
+        }
     };
     // 3a. A guest endpoint or an unclaimed agent sandbox refuses senders on
     //     a network staff blocked (migration 00119): an in-memory check on
@@ -850,7 +856,7 @@ async fn capture(
     if let Some(block_id) = block {
         state.network_blocks.count(&block_id);
         metrics::capture_result("network_blocked");
-        state.bodies.discard(body).await;
+        state.bodies.discard(body, (uri, headers)).await;
         return (
             StatusCode::FORBIDDEN,
             axum::Json(serde_json::json!({
@@ -874,21 +880,32 @@ async fn capture(
         Ok((body, place)) => (body, std::sync::Arc::new(place)),
         Err(Unread::Refused(response)) => return response,
         Err(Unread::Later(kind)) => {
-            state.bodies.discard(body).await;
+            state.bodies.discard(body, (uri, headers)).await;
             return busy_response(&slug, &limit_key, kind);
         }
     };
     let received_at = Utc::now();
 
-    // 3c. One of the account's capture slots, a turn when the body is large,
-    //     and a connection, in that order: what waits for them holds only what
-    //     arrived. They are held for the query only, never across a mock
+    // 3c. One of the account's capture slots, a turn when the request takes
+    //     much, and a connection, in that order: what waits for them holds
+    //     only what arrived. The account's share of the turns comes before its
+    //     slots, or its large bodies would keep its small ones waiting. Slot
+    //     and connection are held for the query only, never across a mock
     //     response delay.
     let wait = std::time::Duration::from_secs(state.config.pg_acquire_timeout_secs);
+    let takes = head_takes(uri.path(), uri.query(), &headers)
+        + insert_takes(&body)
+        + match state.capture_limiter.parses(&slug) {
+            true => parsed_takes(&body),
+            false => 0,
+        };
+    let Some(share) = state.bodies.share(account, takes, wait).await else {
+        return busy_response(&slug, &limit_key, "no_turn");
+    };
     let Some(permit) = state.capture_limiter.acquire(&limit_key, wait).await else {
         return busy_response(&slug, &limit_key, "account_busy");
     };
-    let Ok(mut _turn) = state.bodies.turn(&body, insert_takes, wait).await else {
+    let Ok(mut _turn) = state.bodies.turn(takes, wait).await else {
         return busy_response(&slug, &limit_key, "no_turn");
     };
     // Boxed, or every request that waits before this would hold the 13 KB that
@@ -899,15 +916,21 @@ async fn capture(
     };
 
     let own_worker = from_own_worker(&headers, &state.config.own_worker_zones);
-    let filtered_headers = filter_headers(&headers, own_worker);
-    // Text for `requests.body`; raw bytes only when the text is lossy
-    // (invalid UTF-8 or NUL bytes, which Postgres text columns reject).
-    let (mut body_str, body_raw) = classify_body(&body);
+    // Not before it has its turn: a query can take 40 times its size as a map.
+    let read = || {
+        (
+            filter_headers(&headers, own_worker),
+            query_params(uri.query().unwrap_or_default()),
+            // Text for `requests.body`; raw bytes only when the text is lossy
+            // (invalid UTF-8 or NUL bytes, which Postgres text columns reject).
+            classify_body(&body),
+        )
+    };
+    let (mut filtered_headers, mut query_params, (mut body_str, body_raw)) = read();
     let content_type = headers
         .get("content-type")
         .map(header_value_to_string)
         .unwrap_or_default();
-    let query_params = sanitize_query(query.0);
 
     // Serialize headers and query params as JSON values
     let headers_json = serde_json::to_value(&filtered_headers)
@@ -954,16 +977,15 @@ async fn capture(
     .bind(&ip)
     .bind(received_at)
     .bind(body_raw)
-    .bind(raw_query.as_deref())
+    .bind(uri.query())
     .bind(i32::from(predicted.status))
     .bind(predicted.rule.as_deref())
     .fetch_one(&mut *connection)
     .await;
-    if body.len() > SMALL {
-        // It keeps a buffer as large as its largest query otherwise.
+    if takes > SHRINKS {
         sqlx::Connection::shrink_buffers(&mut *connection);
     }
-    drop((connection, permit));
+    drop((connection, permit, headers_json, query_json));
 
     // 5. Map result to HTTP response
     match result {
@@ -1017,11 +1039,7 @@ async fn capture(
                             // The URL as received, for the providers that sign it
                             // (Twilio, Square, HubSpot).
                             let request_url = state.config.webhook_base_url.as_ref().map(|base| {
-                                build_verification_request_url(
-                                    base,
-                                    &raw_path,
-                                    raw_query.as_deref(),
-                                )
+                                build_verification_request_url(base, uri.path(), uri.query())
                             });
 
                             tokio::spawn(async move {
@@ -1195,6 +1213,12 @@ async fn capture(
                             }
                         });
 
+                    let parses = answers::parses_body(
+                        parsed_rules.as_deref().unwrap_or_default(),
+                        mock_response.as_ref(),
+                    );
+                    state.capture_limiter.set_parses(&slug, parses);
+
                     // The next capture of this slug predicts from these rules.
                     state
                         .answers
@@ -1228,7 +1252,9 @@ async fn capture(
                         // The app may take a while: of the request only what
                         // arrived is kept meanwhile.
                         drop(std::mem::take(&mut body_str));
-                        drop(_turn.take());
+                        drop(std::mem::take(&mut filtered_headers));
+                        drop(std::mem::take(&mut query_params));
+                        drop((share, _turn.take()));
                         let relayed = super::live::spawn_relay(
                             live.clone(),
                             super::live::OwnedLiveRequest {
@@ -1236,8 +1262,8 @@ async fn capture(
                                 slug: slug.clone(),
                                 limit_key,
                                 method: method.clone(),
-                                rest: raw_rest.clone(),
-                                raw_query: raw_query.clone(),
+                                rest: super::live::path_after_slug(uri.path()).to_string(),
+                                raw_query: uri.query().map(str::to_string),
                                 headers: headers.clone(),
                                 body: body.clone(),
                                 request_id: request_id.clone(),
@@ -1255,13 +1281,10 @@ async fn capture(
                             // The edge is gone past the grace: answered and
                             // recorded below, as if not live.
                             Ok(None) => {
-                                _turn = state
-                                    .bodies
-                                    .turn(&body, insert_takes, wait)
-                                    .await
-                                    .ok()
-                                    .flatten();
-                                body_str = classify_body(&body).0;
+                                // Without a turn when none comes: it is stored,
+                                // so it has to be answered.
+                                _turn = state.bodies.turn(takes, wait).await.ok().flatten();
+                                (filtered_headers, query_params, (body_str, _)) = read();
                             }
                             Err(e) => {
                                 tracing::error!(error = %e, "live relay task failed");
@@ -1959,6 +1982,7 @@ mod tests {
         assert!(insert_takes(&every_byte) >= 10_236 * 1024);
         // The same with what serde_json takes for it, in a rule.
         let list = |item: &str| format!("[{}0]", item.repeat(MB / item.len()));
+        let insert_takes = |body: &[u8]| insert_takes(body) + parsed_takes(body);
         covers(insert_takes(list("0,").as_bytes()), 113_076);
         covers(insert_takes(list("[0],").as_bytes()), 135_576);
         covers(insert_takes(list("[[[0]]],").as_bytes()), 146_876);
@@ -2030,6 +2054,23 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_request_counts_while_its_account_is_looked_up() {
+        let (address, state, _silent) = served().await;
+        let pairs = "a&".repeat(8_000);
+        let made_up = format!("POST /w/made-up?{pairs} HTTP/1.1\r\ncontent-length: 2\r\n\r\n{{}}");
+        let _waits = send(address, &made_up).await;
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        // For what arrived, not for the map it becomes.
+        let arrived = state.bodies.arrived();
+        assert!((48_000..120_000).contains(&arrived), "{arrived}");
+        let _full = state.bodies.fill("lookup");
+        let mut sender = send(address, &made_up).await;
+        sender.shutdown().await.unwrap();
+        assert!(answer(&mut sender).await.contains("503"));
+        assert_eq!(metrics::counted_here(), "capture_failed.no_room=1");
+    }
+
+    #[tokio::test]
     async fn slugs_nobody_has_share_one_place() {
         let (address, state, _silent) = served().await;
         // Its lookup fails at once.
@@ -2057,10 +2098,44 @@ mod tests {
         for _ in 0..2 {
             let arrived = state.bodies.arrived();
             assert!((8_000_000..8_400_000).contains(&arrived), "{arrived}");
-            assert_eq!(state.bodies.at_work(), 4 * insert_takes(body.as_bytes()));
+            let each = insert_takes(body.as_bytes()) + parsed_takes(body.as_bytes());
+            let at_work = state.bodies.at_work();
+            assert!((4 * each..4 * each + 4_000).contains(&at_work), "{at_work}");
             senders.clear();
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         }
+    }
+
+    #[tokio::test]
+    async fn large_bodies_leave_turns_to_others_and_slots_to_small_ones() {
+        let (address, state, _silent) = served().await;
+        state.capture_limiter.remember("other", "user:2");
+        let post = async |slug: &str, body: &[u8]| {
+            let length = body.len();
+            let head = format!("POST /w/{slug} HTTP/1.1\r\ncontent-length: {length}\r\n\r\n");
+            let mut sender = send(address, &head).await;
+            sender.write_all(body).await.unwrap();
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            (sender, state.bodies.at_work())
+        };
+        let binary = vec![0xFF; 1_000_000];
+        let mut senders = Vec::new();
+        for _ in 0..5 {
+            senders.push(post("known", &binary).await);
+        }
+        let three = senders[4].1;
+        assert_eq!(three / insert_takes(&binary), 3);
+        // The fourth slot is still free.
+        let slot = std::time::Duration::ZERO;
+        assert!(
+            state
+                .capture_limiter
+                .acquire("user:1", slot)
+                .await
+                .is_some()
+        );
+        let (_other, all) = post("other", &binary).await;
+        assert_eq!(all / insert_takes(&binary), 4);
     }
 
     #[tokio::test]
@@ -2070,7 +2145,7 @@ mod tests {
         let request = format!("POST /w/known?{pairs} HTTP/1.1\r\ncontent-length: 9\r\n\r\nhalf");
         let sender = send(address, &request).await;
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        assert!(state.bodies.arrived() > 12_000_000);
+        assert!(state.bodies.arrived() > 180_000);
         drop(sender);
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         assert_eq!(state.bodies.arrived(), 0);
@@ -2141,6 +2216,20 @@ mod tests {
         covers(head_takes("/", Some(&nuls.join("&")), &none), 1_770);
         covers(head_takes("/", Some(&"%01".repeat(20_000)), &none), 510);
         covers(head_takes(&"p".repeat(60_000), None, &none), 430);
+    }
+
+    #[test]
+    fn a_query_is_read_as_a_map() {
+        let read = query_params("a=1&b=%20x+y&a=2&c&&%00=%FF&d=e=f");
+        let expected = [
+            ("a", "2"),
+            ("b", " x y"),
+            ("c", ""),
+            ("\u{FFFD}", "\u{FFFD}"),
+            ("d", "e=f"),
+        ];
+        assert_eq!(read, expected.map(|(k, v)| (k.into(), v.into())).into());
+        assert!(query_params("").is_empty());
     }
 
     #[test]

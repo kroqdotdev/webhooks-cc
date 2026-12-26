@@ -1,9 +1,9 @@
 //! Memory for requests until their capture is stored.
 //!
 //! While a request waits it takes little more than what has arrived of it, and
-//! all of them share one [`Room`]. Being stored takes many times a body's size, so
-//! only so much of that is done at once. A request that finds no room is asked
-//! to come again, and so is one that arrives too slowly.
+//! all of them share one [`Room`]. Being stored takes many times a body's size,
+//! so only so much of that is done at once. A request that finds no room is
+//! asked to come again, and so is one that arrives too slowly.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -15,6 +15,7 @@ use futures_util::StreamExt;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::{Instant, timeout};
 
+use super::capture_limiter::{CaptureLimiter, CapturePermit};
 use super::room::{Place, Room};
 
 /// This needs a receiver that may take 1 GB of memory, of which it took up to
@@ -30,13 +31,18 @@ const WORK_BYTES: usize = 72 * 1024 * 1024;
 const LITTLE_WORK_BYTES: usize = 24 * 1024 * 1024;
 const LITTLE: usize = 4 * 1024 * 1024;
 const _: () = assert!(LITTLE <= LITTLE_WORK_BYTES);
-/// A body up to this size does not wait for others to be stored: what it takes
-/// is little, and each has a database connection by then.
-pub const SMALL: usize = 16 * 1024;
-/// A sender has to send this much in this time, or all of its body.
+/// The most that one account's may have, so that others need not wait for them
+/// while they wait for the account's own rows. One that takes more counts as
+/// this, and two of those never fit.
+const SHARE: usize = WORK_BYTES / 3 * 2;
+/// One that takes no more than this does not wait for others: each has a
+/// database connection by then.
+const SMALL: usize = 1024 * 1024;
+/// Once half the room is taken, a sender has to send this much in this time, or
+/// all of its body.
 const PACE_BYTES: usize = 64 * 1024;
 const PACE_TIME: Duration = Duration::from_millis(if cfg!(test) { 1_000 } else { 30_000 });
-/// One that has sent nothing for this long ends once half the room is taken.
+/// Then one that has sent nothing for this long ends as well.
 const QUIET_TIME: Duration = Duration::from_millis(if cfg!(test) { 200 } else { 5_000 });
 /// What is still to come of a request that was answered early is read and
 /// dropped for this long, for this many at a time: closing a connection with
@@ -48,6 +54,7 @@ pub struct Bodies {
     arrived: Arc<Room>,
     work: Arc<Semaphore>,
     little_work: Arc<Semaphore>,
+    shares: CaptureLimiter,
     discards: Semaphore,
 }
 
@@ -64,21 +71,25 @@ impl Bodies {
             arrived: Room::new(ARRIVED_BYTES),
             work: Arc::new(Semaphore::new(WORK_BYTES)),
             little_work: Arc::new(Semaphore::new(LITTLE_WORK_BYTES)),
+            shares: CaptureLimiter::new(SHARE),
             discards: Semaphore::new(DISCARDS),
         }
     }
 
-    /// The whole body, and the place it has in the room with the
-    /// `request_head`, which counts as it takes.
+    /// The place of a request that waits, with a head that takes `head`.
+    pub fn place(&self, account: &str, head: usize) -> Option<Place> {
+        self.arrived.place(account, WAITING + head)
+    }
+
+    /// The whole body, and the place it has in the room with the head.
     pub async fn read(
         &self,
         account: &str,
-        request_head: usize,
+        head: usize,
         body: &mut BodyDataStream,
     ) -> Result<(Bytes, Place), Unread> {
         const NO_ROOM: Unread = Unread::Later("no_room");
-        let place = self.arrived.place(account, WAITING + request_head);
-        let mut place = place.ok_or(NO_ROOM)?;
+        let mut place = self.place(account, head).ok_or(NO_ROOM)?;
         let mut bytes = Vec::new();
         let (mut since, mut sent) = (Instant::now(), 0);
         loop {
@@ -101,26 +112,40 @@ impl Bodies {
             }
             if sent >= PACE_BYTES {
                 (since, sent) = (Instant::now(), 0);
-            } else if since.elapsed() > PACE_TIME {
+            } else if since.elapsed() > PACE_TIME && self.arrived.is_half_full() {
                 return Err(Unread::Later("slow_body"));
             }
         }
     }
 
-    /// Waits up to `within` for a turn to store a body, which `takes` that
+    /// Waits up to `within` for `account`'s share of the turns, for a request
+    /// that `takes` this much. Little ones need none: an account has few
+    /// capture slots.
+    pub async fn share(
+        &self,
+        account: &str,
+        takes: usize,
+        within: Duration,
+    ) -> Option<CapturePermit> {
+        if takes <= LITTLE {
+            return Some(CapturePermit::default());
+        }
+        let takes = takes.min(SHARE) as u32;
+        self.shares.acquire_many(account, takes, within).await
+    }
+
+    /// Waits up to `within` for a turn to store a request, which `takes` that
     /// much. `Err` when none came.
     pub async fn turn(
         &self,
-        body: &[u8],
-        takes: impl FnOnce(&[u8]) -> usize,
+        takes: usize,
         within: Duration,
     ) -> Result<Option<OwnedSemaphorePermit>, ()> {
-        if body.len() <= SMALL {
+        if takes <= SMALL {
             return Ok(None);
         }
-        let takes = takes(body).min(WORK_BYTES);
         let little = takes <= LITTLE;
-        let takes = takes as u32;
+        let takes = takes.min(SHARE) as u32;
         // This never passes one that waits.
         if let Ok(turn) = self.work.clone().try_acquire_many_owned(takes) {
             return Ok(Some(turn));
@@ -137,8 +162,10 @@ impl Bodies {
         }
     }
 
-    /// Before an answer that does not wait for the body.
-    pub async fn discard(&self, mut body: BodyDataStream) {
+    /// Before an answer that does not wait for the body. What is `kept` of the
+    /// request goes first.
+    pub async fn discard(&self, mut body: BodyDataStream, kept: impl Sized) {
+        drop(kept);
         if let Ok(_turn) = self.discards.try_acquire() {
             let rest = async { while let Some(Ok(_)) = body.next().await {} };
             let _ = timeout(DISCARD_TIME, rest).await;
@@ -275,19 +302,23 @@ mod tests {
 
     #[tokio::test]
     async fn a_sender_keeps_a_pace() {
-        let bodies = Arc::new(Bodies::new());
-        // One that sends little by little, and one that sends enough.
+        // One that sends little by little, and one that sends enough, in a full
+        // room; and one that has the room to itself.
+        let (bodies, idle) = (Arc::new(Bodies::new()), Arc::new(Bodies::new()));
+        let _full = bodies.fill("user:b");
         let (drip, dripping) = reading(&bodies, "user:a");
         let (enough, steady) = reading(&bodies, "user:a");
+        let (alone, waited_for) = reading(&idle, "user:a");
         let send = async |sender: mpsc::Sender<Bytes>, bytes: usize| {
             for _ in 0..30 {
                 let _ = sender.send(Bytes::from(vec![b'a'; bytes])).await;
                 tokio::time::sleep(PACE_TIME / 20).await;
             }
         };
-        tokio::join!(send(drip, 1_000), send(enough, 8_000));
+        tokio::join!(send(drip, 1_000), send(enough, 8_000), send(alone, 1_000));
         assert_eq!(ended_as(dripping.await.unwrap()), "slow_body");
         assert_eq!(ended_as(steady.await.unwrap()), "read");
+        assert_eq!(ended_as(waited_for.await.unwrap()), "read");
     }
 
     #[tokio::test]
@@ -305,25 +336,37 @@ mod tests {
     #[tokio::test]
     async fn only_so_much_is_stored_at_once_and_small_bodies_do_not_wait() {
         let bodies = Bodies::new();
-        let turn = async |size: usize, takes: usize| {
-            let short = Duration::from_millis(20);
-            bodies.turn(&vec![b'a'; size], |_| takes, short).await
-        };
-        // One that takes more than there is has its turn alone.
-        let all = turn(MIB, 2 * WORK_BYTES).await.unwrap();
-        assert!(turn(MIB, LITTLE + 1).await.is_err());
+        let short = Duration::from_millis(20);
+        let turn = async |takes: usize| bodies.turn(takes, short).await;
+        // One that takes more than there is has its turn alone among such.
+        let most = turn(2 * WORK_BYTES).await.unwrap();
+        assert!(turn(2 * WORK_BYTES).await.is_err());
+        // Little ones may have what is free of the rest, and their own.
         let mut little = Vec::new();
-        while let Ok(one) = turn(SMALL + 1, LITTLE).await {
+        while let Ok(one) = turn(LITTLE).await {
             little.push(one);
         }
-        assert_eq!(little.len(), LITTLE_WORK_BYTES / LITTLE);
-        assert!(turn(SMALL, WORK_BYTES).await.unwrap().is_none());
-        drop(all);
-        // Little ones may have what is free of the rest.
-        assert!(turn(SMALL + 1, LITTLE).await.is_ok());
-        let half = turn(MIB, WORK_BYTES / 2).await.unwrap();
-        assert!(half.is_some());
-        assert!(turn(MIB, WORK_BYTES / 2 + 1).await.is_err());
-        assert!(turn(MIB, WORK_BYTES / 2).await.is_ok());
+        let free = WORK_BYTES - SHARE + LITTLE_WORK_BYTES;
+        assert_eq!(little.len(), free / LITTLE);
+        assert!(turn(LITTLE + 1).await.is_err());
+        assert!(turn(SMALL).await.unwrap().is_none());
+        drop(most);
+        assert!(turn(SHARE).await.unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn an_account_has_a_share_of_the_turns() {
+        let bodies = Bodies::new();
+        let share = async |account: &str, takes: usize| {
+            let short = Duration::from_millis(20);
+            bodies.share(account, takes, short).await
+        };
+        let most = share("user:a", 2 * WORK_BYTES).await;
+        assert!(most.is_some());
+        assert!(share("user:a", LITTLE + 1).await.is_none());
+        assert!(share("user:a", LITTLE).await.is_some());
+        assert!(share("user:b", 2 * WORK_BYTES).await.is_some());
+        drop(most);
+        assert!(share("user:a", LITTLE + 1).await.is_some());
     }
 }

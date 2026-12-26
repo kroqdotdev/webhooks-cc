@@ -17,6 +17,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use super::placeholders::may_have_placeholders;
 use super::rules::{self, RequestContext, ResponseRule};
 use super::values::LazyBody;
 use super::webhook::{MockResponse, mock_status};
@@ -97,6 +98,18 @@ pub(crate) fn decide(
             None,
         ),
     }
+}
+
+/// Whether answering with these may read the body as JSON or as a form.
+pub(crate) fn parses_body(rules: &[ResponseRule], default: Option<&MockResponse>) -> bool {
+    let fills_in = |mock: &MockResponse| {
+        let reads = |text: &String| may_have_placeholders(text) && text.contains("json");
+        reads(&mock.body) || mock.headers.values().any(reads)
+    };
+    default.is_some_and(fills_in)
+        || rules.iter().any(|rule| {
+            fills_in(&rule.response) || rule.conditions.iter().any(|c| c.field == "body_path")
+        })
 }
 
 /// What deciding needs from one capture result: the rules without their
@@ -293,6 +306,25 @@ mod tests {
             content_type: None,
             size: Some(0),
         }
+    }
+
+    #[test]
+    fn the_body_is_parsed_for_a_path_in_it_or_a_placeholder() {
+        let says = |body: &str, header: &str| MockResponse {
+            body: body.to_string(),
+            headers: HashMap::from([("x-a".to_string(), header.to_string())]),
+            ..mock(200)
+        };
+        assert!(!parses_body(&rules(&[(None, "POST", 201, true)]), None));
+        assert!(!parses_body(&[], Some(&says("{{ body }}", "{{ id }}"))));
+        assert!(parses_body(&[], Some(&says("{{ json.id }}", ""))));
+        assert!(parses_body(&[], Some(&says("", "{{ json.id }}"))));
+        let mut reads = rules(&[(None, "POST", 201, true)]);
+        reads[0].response.body = "{{json.id}}".to_string();
+        assert!(parses_body(&reads, None));
+        let mut reads = rules(&[(None, "POST", 201, true)]);
+        reads[0].conditions[0].field = "body_path".to_string();
+        assert!(parses_body(&reads, None));
     }
 
     #[test]
