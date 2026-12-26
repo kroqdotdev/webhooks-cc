@@ -1,0 +1,6 @@
+{
+  "title": "Leaving unsaved settings",
+  "items": [
+    "After you choose Keep editing on unsaved changes in an endpoint's settings, trying to leave again asks again instead of keeping you on Settings"
+  ]
+}

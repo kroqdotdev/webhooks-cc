@@ -1,7 +1,7 @@
 "use client";
 
 import { useAnnouncedRouter } from "@/lib/announced-router";
-import { useState, useEffect, useRef, useCallback, useMemo } from "react";
+import { useState, useEffect, useRef, useCallback, useMemo, useTransition } from "react";
 import { useSearchParams, usePathname } from "next/navigation";
 import { useSite } from "@/components/providers/site-provider";
 import { setOpenEndpoint, switchSite } from "@/lib/site-switch-client";
@@ -255,7 +255,11 @@ export default function DashboardPage() {
   // settings stay open, held by the edited endpoint's slug, until the person
   // keeps editing or discards.
   const settingsParam = searchParams.get("view") === "settings";
-  const [heldLeave, setHeldLeave] = useState<{ slug: string; keeping: boolean } | null>(null);
+  const [heldLeave, setHeldLeave] = useState<string | null>(null);
+  // Kept editing: the address is on its way back to the held settings. When it
+  // lands somewhere else instead (another way out right after), the question is
+  // asked again.
+  const [keeping, startKeeping] = useTransition();
   const [seenPlace, setSeenPlace] = useState({ slug: endpointSlugParam, settings: settingsParam });
   let held = heldLeave;
   if (seenPlace.slug !== endpointSlugParam || seenPlace.settings !== settingsParam) {
@@ -272,26 +276,12 @@ export default function DashboardPage() {
         defaultSlug: endpoints ? defaultDashboardEndpoint(endpoints)?.slug : undefined,
       })
     ) {
-      held = { slug: editing, keeping: false };
-      setHeldLeave(held);
-    } else if (
-      // Kept editing, but the address moved on to yet another place before it
-      // came back to these settings (a quick Back): that is a new way out, so
-      // the question is asked again instead of staying answered.
-      held?.keeping &&
-      leavesEditedSettings({
-        editing: held.slug,
-        slug: endpointSlugParam,
-        settings: settingsParam,
-        defaultSlug: endpoints ? defaultDashboardEndpoint(endpoints)?.slug : undefined,
-      })
-    ) {
-      held = { slug: held.slug, keeping: false };
+      held = editing;
       setHeldLeave(held);
     }
   }
   if (held) {
-    const heldSlug = held.slug;
+    const heldSlug = held;
     if (
       // Kept editing, or Back returned there: the URL opens the held
       // endpoint's Settings again, by its slug or as the default endpoint.
@@ -308,7 +298,7 @@ export default function DashboardPage() {
       setHeldLeave(null);
     }
   }
-  const endpointSlug = held ? held.slug : endpointSlugParam;
+  const endpointSlug = held ?? endpointSlugParam;
   // While a way out is held the address already names the place the person
   // was going, not the endpoint still on screen: its ?request= is not this
   // endpoint's, so it is neither followed nor written until the hold ends.
@@ -1846,7 +1836,7 @@ export default function DashboardPage() {
     }
   };
   const hasUnsaved = dirtySections.length > 0;
-  const askingToLeave = discardPrompt !== null || (heldLeave !== null && !heldLeave.keeping);
+  const askingToLeave = discardPrompt !== null || (heldLeave !== null && !keeping);
   // The last unsaved section was saved while the question was up (its own save
   // was already running): nothing is left to ask about, so the way out is taken.
   const finishLeaveRef = useRef(finishLeave);
@@ -2214,8 +2204,7 @@ export default function DashboardPage() {
           }
           if (!heldLeave) return;
           // Back to the endpoint being edited, on its Settings.
-          setHeldLeave({ ...heldLeave, keeping: true });
-          updateParams({ endpoint: heldLeave.slug, view: "settings" });
+          startKeeping(() => updateParams({ endpoint: heldLeave, view: "settings" }));
         }}
         // Discarded, or saved from "Save and leave".
         onDiscard={finishLeave}
