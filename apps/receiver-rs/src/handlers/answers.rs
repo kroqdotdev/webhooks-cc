@@ -54,9 +54,8 @@ impl Answer {
     }
 }
 
-/// The status a response goes out with: what `build_mock_response` sends the
-/// mock with (the plain 200 for an invalid status or header), and 200 when
-/// there is no mock at all.
+/// The status a response goes out with, as `mock_status` tells it, and 200
+/// when there is no mock at all.
 pub(crate) fn response_status(mock: Option<&MockResponse>) -> u16 {
     mock.map_or(200, |m| mock_status(m).as_u16())
 }
@@ -224,8 +223,13 @@ impl AnswerCache {
             rules: rules
                 .iter()
                 .map(|rule| ResponseRule {
+                    id: None,
+                    name: rule.name.clone(),
+                    enabled: rule.enabled,
+                    logic: rule.logic.clone(),
+                    conditions: rule.conditions.clone(),
                     response: status_only(&rule.response),
-                    ..rule.clone()
+                    position: rule.position,
                 })
                 .collect(),
             default: default.map(status_only),
@@ -341,7 +345,7 @@ mod tests {
             |default: Option<&MockResponse>| decide(&rules, default, &ctx("GET", &none), &body);
         assert_eq!(answer(None), (Answer::plain_ok(), None));
         assert_eq!(answer(Some(&mock(201))).0.status, 201);
-        // build_mock_response sends 200 for a status HTTP has no code for.
+        // A mock is sent as 200 for a status HTTP has no code for.
         assert_eq!(answer(Some(&mock(42))).0.status, 200);
     }
 

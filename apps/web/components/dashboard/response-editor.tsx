@@ -6,6 +6,7 @@ import type { MockResponse } from "@webhooks-cc/sdk";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
+import { BLOCKED_RESPONSE_HEADERS } from "@/lib/blocked-response-headers";
 import { parseStatusCode } from "@/lib/http";
 import { StatusCodePicker } from "./status-code-picker";
 import { PlaceholderMenu, REQUEST_PLACEHOLDERS, insertAtCursor } from "./placeholder-menu";
@@ -25,13 +26,6 @@ export interface ResponseDraft {
   headers: { key: string; name: string; value: string }[];
 }
 
-/** Headers the receiver never sends from a mock response. */
-const BLOCKED_HEADERS = new Set([
-  "set-cookie",
-  "strict-transport-security",
-  "content-security-policy",
-  "x-frame-options",
-]);
 const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 export const MAX_RESPONSE_HEADERS = 20;
 
@@ -118,7 +112,7 @@ export function draftIssues(draft: ResponseDraft): string[] {
     }
     const lower = name.toLowerCase();
     if (!HEADER_NAME.test(name)) issues.push(`${name} is not a valid header name.`);
-    else if (BLOCKED_HEADERS.has(lower)) issues.push(`Mock responses cannot set ${name}.`);
+    else if (BLOCKED_RESPONSE_HEADERS.has(lower)) issues.push(`Mock responses cannot set ${name}.`);
     else if (seen.has(lower)) issues.push(`${name} is listed twice.`);
     seen.add(lower);
   }

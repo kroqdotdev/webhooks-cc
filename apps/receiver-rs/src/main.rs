@@ -30,6 +30,8 @@ pub struct AppState {
     pub capture_limiter: std::sync::Arc<handlers::capture_limiter::CaptureLimiter>,
     /// The rules each slug's last capture returned, to record answers in one write.
     pub answers: std::sync::Arc<handlers::answers::AnswerCache>,
+    /// Room for answers that are delayed, or large and still being written.
+    pub held_answers: std::sync::Arc<handlers::held_answers::HeldAnswers>,
     /// Bounds how many mail deliveries are decoded and held in memory at once.
     pub mail_deliver_slots: std::sync::Arc<tokio::sync::Semaphore>,
     /// Object storage for captured email, when configured.
@@ -121,6 +123,7 @@ async fn run() {
             config.capture_max_inflight_per_account,
         )),
         answers: std::sync::Arc::new(handlers::answers::AnswerCache::new()),
+        held_answers: std::sync::Arc::new(handlers::held_answers::HeldAnswers::new()),
         mail_deliver_slots: std::sync::Arc::new(tokio::sync::Semaphore::new(
             mail::handlers::DELIVER_CONCURRENCY,
         )),
@@ -196,10 +199,8 @@ async fn run() {
         .with_state(state);
 
     // Start server
-    let addr = format!("0.0.0.0:{}", config.port);
-    let listener = TcpListener::bind(&addr)
-        .await
-        .expect("failed to bind address");
+    let addr = ([0, 0, 0, 0], config.port).into();
+    let listener = serve::listen(addr).expect("failed to bind address");
 
     tracing::info!(port = config.port, "webhook receiver starting");
 

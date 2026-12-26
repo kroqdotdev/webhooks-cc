@@ -131,6 +131,30 @@ describe("previewResponse", () => {
     expect(Object.keys(preview.response?.headers ?? {})).toEqual(["x-fits"]);
   });
 
+  it("leaves out the headers the receiver never sends, whatever their value", () => {
+    const headers = {
+      "Set-Cookie": "a=\u00e9",
+      "Strict-Transport-Security": "max-age=1",
+      "Content-Security-Policy": "sandbox",
+      "X-Frame-Options": "DENY",
+      "Transfer-Encoding": "chunked",
+      "content-length": "9",
+      "x-kept": "{{ method }}",
+    };
+    const preview = previewResponse(
+      { mockResponse: { status: 201, body: "made", headers }, responseRules: null },
+      request,
+      endpoint,
+      generated
+    );
+    expect(preview.response).toEqual({
+      status: 201,
+      headers: { "x-kept": "POST" },
+      body: "made",
+      delay: 0,
+    });
+  });
+
   it("skips rules that are off or have no conditions", () => {
     const preview = previewResponse(
       {

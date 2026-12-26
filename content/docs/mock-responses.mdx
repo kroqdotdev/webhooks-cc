@@ -45,7 +45,7 @@ Every answer has the same fields:
 - **Status**: any HTTP status from 100 to 599.
 - **Delay**: milliseconds to wait before answering (0 to 30,000). The request is captured at once; only the answer is delayed.
 - **Body**: JSON, XML, plain text or anything else. It can hold [placeholders](#placeholders) filled in from the request.
-- **Headers**: name and value pairs. Values can hold placeholders too. `Set-Cookie`, `Strict-Transport-Security`, `Content-Security-Policy` and `X-Frame-Options` are never sent.
+- **Headers**: name and value pairs. Values can hold placeholders too. `Set-Cookie`, `Strict-Transport-Security`, `Content-Security-Policy`, `X-Frame-Options`, `Transfer-Encoding` and `Content-Length` are never sent as you set them. The service always sets `Transfer-Encoding` or `Content-Length` itself to match the body.
 
 Under the list, **Preview with** runs your unsaved settings against a request the endpoint captured (the newest one, or any of the last 20) and shows which rule answers and exactly what it sends, placeholders filled in. The row that answers is marked in the list.
 
@@ -136,7 +136,7 @@ How a value is written depends on the body:
 
 - In a **JSON body** (a `Content-Type` that mentions JSON, or no `Content-Type` and a body that starts with `{` or `[`), text is escaped for a JSON string, so `"{{ json.note }}"` stays valid JSON whatever the note holds, and numbers, booleans, objects and arrays are written as JSON: `{"echo": {{ json }}, "amount": {{ json.data.amount }}}`.
 - In an **HTML or XML body**, values are HTML-escaped.
-- In a **header value**, a value is written as printable ASCII, which is all a header can carry: any other character (a line break, a tab, an accented letter) is percent-encoded as its UTF-8 bytes, so `Zoë` is sent as `Zo%C3%AB` (a `%` already in the value is sent as it is, so the encoding cannot always be undone), and `| truncate` ends with `...`. The header value's own text is sent as written: a header whose own text holds a line break is not sent, and non-ASCII text of its own makes the receiver answer a plain `200` instead of the mock.
+- In a **header value**, a value is written as printable ASCII, which is all a header can carry: any other character (a line break, a tab, an accented letter) is percent-encoded as its UTF-8 bytes, so `Zoë` is sent as `Zo%C3%AB` (a `%` already in the value is sent as it is, so the encoding cannot always be undone), and `| truncate` ends with `...`. The header value's own text is sent as written: a header whose own text holds a line break is not sent, and non-ASCII text of its own makes the receiver answer a plain `200` instead of the mock. The headers of one mock response can take up to 64 KB in total, or about 250 headers. If a response has more, the headers kept are the first ones by name in alphabetical order (capital letters sort before small ones), not the first ones you wrote, and the rest are left out.
 - Anywhere else, values are written as they are.
 
 A placeholder that leads nowhere (a missing field) becomes empty. A placeholder the request has no field for at all, such as `{{ name }}`, is sent as written, so bodies meant for another template engine pass through unchanged; the preview lists these in case one is a typo. Use **Insert field** next to the body to pick a placeholder instead of typing it.
@@ -206,3 +206,5 @@ Agents use the `update_endpoint` and `preview_response` tools of the MCP server 
 ## Response delay
 
 Set a delay (in milliseconds) to simulate a slow API. The request appears in the dashboard and SSE streams at once; only the answer to the sender waits. Every request gets its own timer, so concurrent requests are handled in parallel. The maximum delay is 30 seconds (30,000 ms); larger values are capped.
+
+Each account can have up to about 1,800 small delayed answers waiting at once, fewer when the service is busy. Large answers have lower limits, for example about 500 at 60 KB or about 40 at 1 MB. Past the limit, an answer goes out right away without its delay, and the request is still captured. Answers over 16 KB also count toward a per-account limit until their senders have read them, and past that limit a sender gets the status code and headers but no body. A sender that reads almost nothing of a large answer for 30 seconds is disconnected.

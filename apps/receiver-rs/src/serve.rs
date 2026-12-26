@@ -30,12 +30,13 @@
 use std::cell::Cell;
 use std::future::poll_fn;
 use std::io;
-use std::net::Shutdown;
+use std::net::{Shutdown, SocketAddr};
 use std::os::fd::AsRawFd;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::task::{Context, Poll, ready};
+use std::time::Duration;
 
 use axum::Router;
 use axum::serve::Listener;
@@ -45,8 +46,9 @@ use hyper_util::server::graceful::GracefulShutdown;
 use hyper_util::service::TowerToHyperService;
 use socket2::SockRef;
 use tokio::io::{AsyncRead, AsyncWrite, Interest, ReadBuf};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::{TcpListener, TcpSocket, TcpStream};
 use tokio::sync::{Semaphore, SemaphorePermit};
+use tokio::time::{Instant, Sleep, sleep};
 
 use crate::metrics;
 
@@ -56,6 +58,38 @@ use crate::metrics;
 const GONE_BYTES: usize = 32 * 1024 * 1024;
 /// What such a request counts for at least, which bounds how many there are.
 const GONE_LEAST: usize = 32 * 1024;
+
+/// The most that is read from a connection at once. hyper keeps a buffer per
+/// connection, which it doubles, up to 400 KB, when a read has filled 8 KB, 16
+/// KB and so on. One byte less keeps it at 16 KB, also while an answer waits.
+const READ_AT_ONCE: usize = 16 * 1024 - 1;
+
+/// What the kernel takes of an answer before its sender does (it doubles this).
+/// By default that grows to megabytes, which count as our memory. The proxy is
+/// on the same host, so a small one does not slow an answer down.
+const SEND_BUFFER: usize = 16 * 1024;
+
+/// How many new connections may wait to be accepted. tokio asks for 128, which a
+/// burst fills while the receiver is busy for a moment: the proxy then cannot
+/// connect, and has already used up the body it would have to send again. All
+/// that wait are let in at once, with what they send, so not many more either.
+const BACKLOG: u32 = 1024;
+
+/// At the end, connections are accepted until none has come for [`QUIET`], or
+/// for [`LAST_CALL`] at most: closing the listener resets those that wait. Then
+/// they have [`ARRIVAL`] to begin a request.
+const QUIET: Duration = Duration::from_millis(100);
+const LAST_CALL: Duration = Duration::from_secs(1);
+const ARRIVAL: Duration = Duration::from_millis(200);
+
+/// A sender that does not take [`PACE_BYTES`] more of its answer within this
+/// time loses the connection, so that what the answer holds comes back. That is
+/// 2 KB a second.
+const PACE_TIME: Duration = Duration::from_millis(if cfg!(test) { 1_000 } else { 30_000 });
+const PACE_BYTES: usize = 64 * 1024;
+/// The time is counted in this many parts, one after the other, so that senders
+/// do not lose it while the receiver itself stands still.
+const PACE_PARTS: u32 = 10;
 
 /// What a connection's handler has said about the request it is handling. The
 /// handler runs in its connection's task.
@@ -67,6 +101,8 @@ struct Handling {
     takes: Cell<usize>,
     /// Its capture has been handed to the database, or has failed.
     settled: Cell<bool>,
+    /// What to drop once its answer has been written.
+    writes: Cell<Option<Box<dyn Send>>>,
 }
 
 impl Handling {
@@ -116,6 +152,12 @@ pub async fn for_the_sender<F: Future>(wait: F) -> F::Output {
     output
 }
 
+/// Keeps `held` until the answer has been written to the sender, or the
+/// connection ends. The handler answers right after this, without awaiting.
+pub fn until_written(held: impl Send + 'static) {
+    let _ = HANDLING.try_with(|handling| handling.writes.set(Some(Box::new(held))));
+}
+
 /// A connection that counts what the request being handled has sent: all it
 /// has read since it last wrote. The last read before that counts on, since
 /// it may have brought the start of the next request along.
@@ -123,6 +165,9 @@ struct Counted {
     stream: Arc<TcpStream>,
     read: Arc<AtomicUsize>,
     last: usize,
+    /// While the sender is slow to take its answer: the part of its time that is
+    /// running, how many are over, and what it has taken since the first began.
+    slow: Option<(Pin<Box<Sleep>>, u32, usize)>,
 }
 
 impl AsyncRead for Counted {
@@ -133,8 +178,10 @@ impl AsyncRead for Counted {
     ) -> Poll<io::Result<()>> {
         loop {
             ready!(self.stream.poll_read_ready(cx))?;
-            match self.stream.try_read_buf(buf) {
+            let most = buf.remaining().min(READ_AT_ONCE);
+            match self.stream.try_read(buf.initialize_unfilled_to(most)) {
                 Ok(bytes) => {
+                    buf.advance(bytes);
                     self.last = bytes;
                     self.read.fetch_add(bytes, Ordering::Relaxed);
                     return Poll::Ready(Ok(()));
@@ -156,16 +203,36 @@ impl AsyncWrite for Counted {
     }
 
     fn poll_write_vectored(
-        self: Pin<&mut Self>,
+        mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
         bufs: &[io::IoSlice<'_>],
     ) -> Poll<io::Result<usize>> {
         self.read.store(self.last, Ordering::Relaxed);
         loop {
-            ready!(self.stream.poll_write_ready(cx))?;
+            let Poll::Ready(writable) = self.stream.poll_write_ready(cx) else {
+                let part = PACE_TIME / PACE_PARTS;
+                let start = || (Box::pin(sleep(part)), 0, 0);
+                let (time, over, _) = self.slow.get_or_insert_with(start);
+                ready!(time.as_mut().poll(cx));
+                *over += 1;
+                if *over == PACE_PARTS {
+                    return Poll::Ready(Err(io::ErrorKind::TimedOut.into()));
+                }
+                time.as_mut().reset(Instant::now() + part);
+                continue;
+            };
+            writable?;
             match self.stream.try_write_vectored(bufs) {
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
-                written => return Poll::Ready(written),
+                written => {
+                    if let (Ok(bytes), Some((_, _, taken))) = (&written, &mut self.slow) {
+                        *taken += bytes;
+                        if *taken >= PACE_BYTES {
+                            self.slow = None;
+                        }
+                    }
+                    return Poll::Ready(written);
+                }
             }
         }
     }
@@ -174,7 +241,10 @@ impl AsyncWrite for Counted {
         true
     }
 
-    fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+    fn poll_flush(mut self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+        // hyper comes here only when it has nothing left to write.
+        self.slow = None;
+        let _ = HANDLING.try_with(|handling| handling.writes.take());
         Poll::Ready(Ok(()))
     }
 
@@ -253,20 +323,46 @@ impl Share<'_> {
     }
 }
 
-/// Serves `app` until `shutdown` resolves, then stops accepting and waits for
-/// the requests that are still being handled.
+/// As `TcpListener::bind`, with a queue of [`BACKLOG`] connections.
+pub fn listen(addr: SocketAddr) -> io::Result<TcpListener> {
+    let socket = TcpSocket::new_v4()?;
+    socket.set_reuseaddr(true)?;
+    socket.bind(addr)?;
+    socket.listen(BACKLOG)
+}
+
+/// A connection that waits, asked of the kernel: after a pause tokio may know
+/// that a time is over before it knows of a connection.
+fn accept_now(listener: &TcpListener) -> Option<TcpStream> {
+    let (stream, _) = SockRef::from(listener).accept().ok()?;
+    stream.set_nonblocking(true).ok()?;
+    TcpStream::from_std(stream.into()).ok()
+}
+
+/// Serves `app` until `shutdown` resolves, then takes in the connections that
+/// wait and finishes the requests that are still being handled.
 pub async fn serve(mut listener: TcpListener, app: Router, shutdown: impl Future<Output = ()>) {
     let mut http = http1::Builder::new();
     http.half_close(true);
     let connections = GracefulShutdown::new();
     let room = Arc::new(Semaphore::new(GONE_BYTES));
     let mut shutdown = std::pin::pin!(shutdown);
-    loop {
-        let (stream, _) = tokio::select! {
+    let mut end: Option<Instant> = None;
+    while end.is_none_or(|end| Instant::now() < end) {
+        let stream = tokio::select! {
             // Waits out a failed accept (too many open files) by itself.
-            accepted = Listener::accept(&mut listener) => accepted,
-            () = &mut shutdown => break,
+            (stream, _) = Listener::accept(&mut listener) => stream,
+            () = &mut shutdown, if end.is_none() => {
+                end = Some(Instant::now() + LAST_CALL);
+                continue;
+            }
+            () = sleep(QUIET), if end.is_some() => match accept_now(&listener) {
+                Some(stream) => stream,
+                None => break,
+            },
         };
+        // Without it the kernel's own size stands.
+        let _ = SockRef::from(&stream).set_send_buffer_size(SEND_BUFFER);
         let stream = Arc::new(stream);
         let sender = Sender(stream.clone());
         let read = Arc::new(AtomicUsize::new(0));
@@ -274,6 +370,7 @@ pub async fn serve(mut listener: TcpListener, app: Router, shutdown: impl Future
             stream,
             read: read.clone(),
             last: 0,
+            slow: None,
         });
         let connection = http.serve_connection(io, TowerToHyperService::new(app.clone()));
         let connection = connections.watch(connection);
@@ -320,6 +417,7 @@ pub async fn serve(mut listener: TcpListener, app: Router, shutdown: impl Future
         }));
     }
     drop(listener);
+    sleep(ARRIVAL).await;
     connections.shutdown().await;
 }
 
@@ -328,7 +426,6 @@ mod tests {
     use super::*;
     use axum::body::Bytes;
     use axum::routing::post;
-    use std::time::Duration;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::sync::oneshot;
     use tokio::task::JoinHandle;
@@ -418,6 +515,211 @@ mod tests {
 
     /// Long enough for a request that has been sent to reach its handler.
     const ARRIVES: Duration = Duration::from_millis(30);
+
+    #[tokio::test]
+    async fn what_an_answer_holds_is_kept_until_it_is_written() {
+        let held = Arc::new(());
+        let holds = held.clone();
+        let app = Router::new().route(
+            "/",
+            post(move || async move {
+                until_written(holds.clone());
+                "a".repeat(MIB)
+            }),
+        );
+        let server = Server::of(app, Arc::default()).await;
+        // One that does not read keeps it, for as long as it stays: the kernel
+        // does not take the rest of it.
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        socket.set_recv_buffer_size(16 * 1024).unwrap();
+        let mut deaf = socket.connect(server.addr).await.unwrap();
+        deaf.write_all(WHOLE.as_bytes()).await.unwrap();
+        let mut first = [0; 1024];
+        deaf.read_exact(&mut first).await.unwrap();
+        tokio::time::sleep(ARRIVES).await;
+        let kept = Arc::strong_count(&held);
+        drop(deaf);
+        tokio::time::sleep(ARRIVES).await;
+        assert_eq!(Arc::strong_count(&held), kept - 1);
+        // One that reads all of it does not, though it stays connected.
+        let mut reader = server.send(WHOLE).await;
+        let mut read = 0;
+        while read < MIB {
+            read += reader.read(&mut first).await.unwrap();
+        }
+        tokio::time::sleep(ARRIVES).await;
+        assert_eq!(Arc::strong_count(&held), kept - 1);
+    }
+
+    #[tokio::test]
+    async fn a_sender_that_does_not_read_its_answer_loses_the_connection() {
+        const SIZE: usize = 32 * MIB;
+        let held = Arc::new(());
+        let holds = held.clone();
+        let app = Router::new().route(
+            "/",
+            post(move || async move {
+                until_written(holds.clone());
+                "a".repeat(SIZE)
+            }),
+        );
+        let server = Server::of(app, Arc::default()).await;
+        let connect = async || {
+            let socket = tokio::net::TcpSocket::new_v4().unwrap();
+            socket.set_recv_buffer_size(16 * 1024).unwrap();
+            let mut sender = socket.connect(server.addr).await.unwrap();
+            sender.write_all(WHOLE.as_bytes()).await.unwrap();
+            sender
+        };
+        let none = Arc::strong_count(&held);
+        let (_deaf, drip, slow) = (connect().await, connect().await, connect().await);
+        while Arc::strong_count(&held) < none + 3 {
+            tokio::time::sleep(ARRIVES).await;
+        }
+        // One takes 40 KB in the time, one all it is given: that one stays.
+        let reads = async |mut sender: TcpStream, bytes: usize| {
+            let mut some = vec![0; bytes];
+            loop {
+                tokio::time::sleep(PACE_TIME / 40).await;
+                if !matches!(sender.read(&mut some).await, Ok(1..)) {
+                    return;
+                }
+            }
+        };
+        tokio::select! {
+            () = reads(slow, 128 * 1024) => panic!("a sender that reads was cut off"),
+            _ = tokio::time::timeout(3 * PACE_TIME, reads(drip, 1024)) => {}
+        }
+        assert_eq!(Arc::strong_count(&held), none + 1);
+    }
+
+    #[tokio::test]
+    async fn many_connections_can_wait_to_be_accepted() {
+        let listener = listen("127.0.0.1:0".parse().unwrap()).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let mut waiting = Vec::new();
+        for _ in 0..500 {
+            let connect = tokio::time::timeout(ARRIVES * 20, TcpStream::connect(addr));
+            waiting.push(connect.await.expect("the queue is full").unwrap());
+        }
+    }
+
+    const LAST: &str =
+        "POST / HTTP/1.1\r\nhost: a\r\nconnection: close\r\ncontent-length: 5\r\n\r\nhello";
+
+    #[tokio::test]
+    async fn connections_that_wait_at_the_end_are_still_served() {
+        use std::io::{Read, Write};
+        // Which comes first, the time or a connection, is up to chance.
+        for _ in 0..8 {
+            let listener = listen("127.0.0.1:0".parse().unwrap()).unwrap();
+            let addr = listener.local_addr().unwrap();
+            let app = Router::new().route("/", post(|_: Bytes| async { "kept" }));
+            let mut served = std::pin::pin!(serve(listener, app, async {}));
+            // It has been told to stop, and stands still while these arrive.
+            let begun = poll_fn(|cx| Poll::Ready(served.as_mut().poll(cx)));
+            assert!(begun.await.is_pending());
+            let mut waiting = Vec::new();
+            for _ in 0..40 {
+                let mut stream = std::net::TcpStream::connect(addr).unwrap();
+                stream.write_all(LAST.as_bytes()).unwrap();
+                waiting.push(stream);
+            }
+            std::thread::sleep(QUIET);
+            served.await;
+            for mut stream in waiting {
+                let mut answer = String::new();
+                stream.read_to_string(&mut answer).unwrap();
+                assert!(answer.starts_with("HTTP/1.1 200"));
+            }
+        }
+    }
+
+    // In the tests with a time of their own, it moves only when all else waits.
+    #[tokio::test(start_paused = true)]
+    async fn the_last_connections_have_a_moment_to_send_their_request() {
+        let server = Server::start().await;
+        let mut late = TcpStream::connect(server.addr).await.unwrap();
+        let stopped = tokio::spawn(server.stop());
+        sleep(QUIET + ARRIVAL / 2).await;
+        late.write_all(WHOLE.as_bytes()).await.unwrap();
+        assert_eq!(stopped.await.unwrap(), 5);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn new_connections_do_not_keep_the_server_from_stopping() {
+        let server = Server::taking(Duration::ZERO, Duration::ZERO).await;
+        let addr = server.addr;
+        let steady = tokio::spawn(async move {
+            while let Ok(mut stream) = TcpStream::connect(addr).await {
+                let _ = stream.write_all(LAST.as_bytes()).await;
+                let _ = stream.read_to_end(&mut Vec::new()).await;
+                sleep(QUIET / 10).await;
+            }
+        });
+        let start = Instant::now();
+        server.stop().await;
+        assert!(start.elapsed() >= LAST_CALL, "{:?}", start.elapsed());
+        assert!(start.elapsed() < 2 * LAST_CALL, "{:?}", start.elapsed());
+        steady.await.unwrap();
+    }
+
+    /// Writes to a sender that does not read, for a moment, and is not cut off.
+    async fn fill(far: &mut Counted) {
+        let bytes = vec![0; 32 * MIB];
+        let write = tokio::time::timeout(ARRIVES, far.write_all(&bytes)).await;
+        assert!(write.is_err(), "{write:?}");
+    }
+
+    #[tokio::test]
+    async fn a_new_answer_has_all_its_time() {
+        let (_near, mut far, _sender) = pair().await;
+        fill(&mut far).await;
+        assert!(far.slow.is_some());
+        far.flush().await.unwrap();
+        assert!(far.slow.is_none());
+    }
+
+    #[tokio::test]
+    async fn time_in_which_the_receiver_stands_still_does_not_count() {
+        let (_near, mut far, _sender) = pair().await;
+        fill(&mut far).await;
+        std::thread::sleep(PACE_TIME);
+        fill(&mut far).await;
+    }
+
+    #[tokio::test]
+    async fn an_answer_is_written_whole_before_its_connection_ends() {
+        let app = Router::new().route(
+            "/",
+            post(|_: Bytes| async { ([("connection", "close")], "a".repeat(MIB)) }),
+        );
+        let server = Server::of(app, Arc::default()).await;
+        let mut slow = server.send(WHOLE).await;
+        tokio::time::sleep(ARRIVES).await;
+        let mut answer = Vec::new();
+        slow.read_to_end(&mut answer).await.unwrap();
+        assert!(answer.len() > MIB, "{}", answer.len());
+    }
+
+    #[tokio::test]
+    async fn only_so_much_is_read_at_once() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut sender = TcpStream::connect(listener.local_addr().unwrap())
+            .await
+            .unwrap();
+        let mut counted = Counted {
+            stream: Arc::new(listener.accept().await.unwrap().0),
+            read: Arc::default(),
+            last: 0,
+            slow: None,
+        };
+        sender.write_all(&[b'x'; 2 * READ_AT_ONCE]).await.unwrap();
+        tokio::time::sleep(ARRIVES).await;
+        let mut buf = vec![0; 3 * READ_AT_ONCE];
+        assert_eq!(counted.read(&mut buf).await.unwrap(), READ_AT_ONCE);
+        assert_eq!(counted.read(&mut buf).await.unwrap(), READ_AT_ONCE);
+    }
 
     #[tokio::test]
     async fn a_request_is_handled_when_its_sender_hangs_up_after_the_body() {
@@ -555,6 +857,7 @@ mod tests {
             stream: stream.clone(),
             read: Arc::default(),
             last: 0,
+            slow: None,
         };
         (near.unwrap(), counted, Sender(stream))
     }
