@@ -35,6 +35,7 @@ let userId: string;
 const endpointIds: string[] = [];
 let server: Server;
 let base: string;
+const failing = new Set<string>();
 const received: { url: string; headers: IncomingHttpHeaders; body: string }[] = [];
 
 beforeAll(async () => {
@@ -52,6 +53,7 @@ beforeAll(async () => {
       received.push({ url: req.url ?? "", headers: req.headers, body });
       // A hook whose Zap or scenario was removed answers 410.
       if (req.url?.startsWith("/gone")) res.writeHead(410).end("gone");
+      else if (failing.has(req.url ?? "")) res.writeHead(500).end("failed");
       else res.writeHead(200).end("ok");
     });
   });
@@ -270,6 +272,38 @@ describe("destinations", () => {
       status: "skipped",
       last_error: "Not sent: at most one every 60 s, and one went out less than that before.",
     });
+  });
+
+  it("counts only what was delivered towards a filtered destination's throttle", async () => {
+    const e = await endpoint();
+    const url = "/failed-throttle/events";
+    failing.add(url);
+    await createDestination(e.id, {
+      url: `${base}/failed-throttle`,
+      throttleSeconds: 600,
+      retrySeconds: 3600,
+      filter: {
+        logic: "and",
+        conditions: [{ field: "body_path", op: "eq", path: "type", value: "order" }],
+      },
+    });
+    const first = await capture(e.slug, { type: "order" });
+    const [failed] = await drain(e.id);
+    expect(failed).toMatchObject({ status: "pending", attempts: 1 });
+    failing.delete(url);
+    await admin
+      .from("email_deliveries")
+      .update({ next_attempt_at: new Date().toISOString() })
+      .eq("id", failed.id);
+    expect(await drain(e.id)).toMatchObject([{ status: "succeeded", attempts: 2 }]);
+    const second = await capture(e.slug, { type: "order" });
+    const byRequest = new Map((await drain(e.id)).map((row) => [row.request_id, row.status]));
+    expect(byRequest).toEqual(
+      new Map([
+        [first, "succeeded"],
+        [second, "skipped"],
+      ])
+    );
   });
 
   it("drops a heads-up that could not go out within a minute", async () => {

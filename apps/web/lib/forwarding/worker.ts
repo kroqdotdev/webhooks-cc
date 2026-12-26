@@ -8,7 +8,11 @@ import {
 } from "@webhooks-cc/sdk/email";
 import { emailFieldValues, storedEmailFields } from "@/lib/email-fields";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { withDeadline, withSupabaseCallTimeout } from "@/lib/supabase/call-timeout";
+import {
+  withDeadline,
+  withSupabaseCallTimeout,
+  withSupabaseDeadline,
+} from "@/lib/supabase/call-timeout";
 import type { Database } from "@/lib/supabase/database";
 import { getRequestsByIds, getRequestsInPieces, type RequestRecord } from "@/lib/supabase/requests";
 import {
@@ -350,6 +354,12 @@ async function record(
   facts: DeliveryFacts = NO_FACTS
 ): Promise<void> {
   const delivered = isDelivered(result);
+  if (!delivered) {
+    // First: a try that is not recorded is sent again, and needs the slot too.
+    await returnSlot(claim).catch((error: unknown) =>
+      reportError("[forwarding] could not free a throttle slot", error)
+    );
+  }
   const error = storable(
     result.error ?? (delivered ? null : `The URL answered ${result.status ?? "nothing"}.`)
   );
@@ -792,18 +802,28 @@ async function takeSlot(claim: Claim): Promise<boolean> {
 }
 
 /**
- * Frees the slot takeSlot() took, if it did, for a delivery that goes out from
- * another claim: it would find its own slot used and be skipped. Once the
- * throttle's time has passed the slot is free again by itself.
+ * Frees the slot takeSlot() took, if it did, for a delivery that failed or goes
+ * out from another claim: it would find its own slot used and be skipped. Once
+ * the throttle's time has passed the slot is free again by itself.
  */
 async function returnSlot(claim: Partial<Claim>): Promise<void> {
-  if (claim.slotUntil === undefined || Date.now() >= claim.slotUntil) return;
-  const { error } = await createAdminClient()
-    .from("endpoint_destinations")
-    .update({ last_queued_at: null })
-    .eq("id", claim.destination_id!);
-  if (error) throw error;
-  claim.slotUntil = undefined;
+  const taken = () => claim.slotUntil !== undefined && Date.now() < claim.slotUntil;
+  // A batch renews no lease meanwhile, and its outcomes wait for this.
+  await withSupabaseDeadline(RECORD_TIMEOUT_MS, async () => {
+    for (let tries = 1; taken(); tries++) {
+      const { error, status } = await createAdminClient()
+        .from("endpoint_destinations")
+        .update({ last_queued_at: null })
+        .eq("id", claim.destination_id!);
+      if (!error) {
+        claim.slotUntil = undefined;
+        return;
+      }
+      const failure = withStatus(error, status);
+      if (tries === RECORD_TRIES || !isTransientDbError(failure)) throw failure;
+      await new Promise((resolve) => setTimeout(resolve, tries * 500));
+    }
+  });
 }
 
 function hasConditions(filter: Json | null): boolean {
@@ -1296,6 +1316,8 @@ async function deliverFileDrop(claim: Claim, request: RequestRecord): Promise<vo
   // Every delivery a file holds is settled at once: some settled and some
   // not would send the rest again in another batch, under another name.
   const succeeded = async (claims: Claim[], name: string) => {
+    // The files are written: their slots stay used, recorded or not.
+    for (const target of claims) target.slotUntil = undefined;
     const { error: settleError } = await admin.rpc("record_drop_deliveries", {
       p_delivery_ids: claims.map((target) => target.delivery_id),
       p_attempts: claims.map((target) => target.attempt),
