@@ -30,11 +30,11 @@ export const TRACK_LABELS: Record<ChangelogTrack, string> = {
 const RELEASE = release as { version: string | null; entries: ChangelogEntry[] };
 
 export const APP_VERSION: string = RELEASE.version ?? "dev";
-export const CLI_VERSION = "1.24.0";
-export const SDK_VERSION = "1.38.0";
+export const CLI_VERSION = "1.25.0";
+export const SDK_VERSION = "1.39.0";
 export const PYTHON_SDK_VERSION = "0.15.0";
 export const GO_SDK_VERSION = "0.15.0";
-export const MCP_VERSION = "2.9.1";
+export const MCP_VERSION = "2.10.0";
 
 export const CHANGELOG: ChangelogEntry[] = [
   ...RELEASE.entries,
@@ -2145,6 +2145,18 @@ export const CHANGELOG: ChangelogEntry[] = [
 
   // ─── CLI ────────────────────────────────────────────────────────────
   {
+    version: "1.25.0",
+    date: "2026-12-26",
+    title: "Shares at your own domain",
+    track: "cli",
+    items: [
+      "`whk names domain <name> <domain>` shows the shares under a reserved name at your own subdomain too, such as `preview.example.com` (Pro, Business and team plans). The first run prints the CNAME record to add; run it again to see whether the certificate is still being made or the domain is ready",
+      "`whk names domain <name> --clear` takes the domain off; the sharehooks.cc link keeps working. With `--json`, setting prints `domain`, `cname` and `status` (`dns`, `pending` or `active`), and clearing prints the name with `domain: null`",
+      "`whk share --name <name>` prints your own domain as the link once the name has one",
+      "`whk names ls` shows each name's domain",
+    ],
+  },
+  {
     version: "1.24.0",
     date: "2026-12-26",
     title: "whk reports failures it hid, and keeps the query string",
@@ -2659,6 +2671,17 @@ export const CHANGELOG: ChangelogEntry[] = [
   },
 
   // ─── SDK ────────────────────────────────────────────────────────────
+  {
+    version: "1.39.0",
+    date: "2026-12-26",
+    title: "Previews at your own domain from the SDK",
+    track: "sdk",
+    items: [
+      "`names.setDomain(name, domain)` shows the previews under a reserved name at your own subdomain too, and returns a `TunnelNameDomain`: `domain`, `cname` (what the CNAME record must point at) and `status` (`dns`, `pending` or `active`). Call it again to see how far it is",
+      "`names.clearDomain(name)` takes the domain off; the sharehooks.cc link keeps working",
+      "`TunnelName` has `domain`, the name's own domain or `null` (missing from older servers)",
+    ],
+  },
   {
     version: "1.38.0",
     date: "2026-12-26",
@@ -3777,6 +3800,18 @@ export const CHANGELOG: ChangelogEntry[] = [
   },
 
   // ─── MCP ────────────────────────────────────────────────────────────
+  {
+    version: "2.10.0",
+    date: "2026-12-26",
+    title: "Previews at your own domain from MCP",
+    track: "mcp",
+    items: [
+      "`set_name_domain` shows the previews under a reserved name at your own subdomain too (Pro, Business and team plans). It answers `domain`, `cname` and `status`: with `dns`, add the CNAME record and call again; `pending` means the certificate is being made; `active` means it is ready",
+      "`clear_name_domain` takes the domain off; the sharehooks.cc link keeps working",
+      "`list_names` shows each name's domain, and `share_port` gives the own domain as the link when the name has one",
+      "Both new tools are in the `names` group, on the local and the hosted server",
+    ],
+  },
   {
     version: "2.9.1",
     date: "2026-12-26",

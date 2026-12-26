@@ -1,0 +1,6 @@
+{
+  "title": "whk 1.25.0, TypeScript SDK 1.39.0 and MCP server 2.10.0",
+  "items": [
+    "The changelog lists whk 1.25.0, TypeScript SDK 1.39.0 and MCP server 2.10.0 and what they bring: the shares under a reserved name can show at your own subdomain, set with `whk names domain`, `names.setDomain` or `set_name_domain`"
+  ]
+}
