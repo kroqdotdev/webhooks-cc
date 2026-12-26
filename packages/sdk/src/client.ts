@@ -136,7 +136,7 @@ import {
   TimeoutError,
 } from "./errors";
 import type { RateLimitMeta } from "./errors";
-import { parseDuration } from "./utils";
+import { parseDuration, sendable } from "./utils";
 import { parseSSE, type SSEFrame } from "./sse";
 import {
   assertTemplateProvider,
@@ -1363,21 +1363,22 @@ export class WebhooksCC {
 
   constructor(options: ClientOptions) {
     if (typeof options?.getAccessToken !== "function") {
-      if (!options?.apiKey || typeof options.apiKey !== "string") {
+      if (typeof options?.apiKey !== "string" || !options.apiKey.trim()) {
         throw new Error(
           "Missing API key: pass apiKey (usually process.env.WHK_API_KEY; create one at " +
             "https://webhooks.cc/account/api-keys). Without an account, WebhooksCC.sandbox() captures for 24 " +
             "hours, and WebhooksCC.connect() asks a person to connect this agent to their account."
         );
       }
-      if (!fitsInHeader(options.apiKey)) {
-        throw new Error(
-          "The API key has a character in it that cannot be sent, such as a line break. " +
-            "This usually happens when copying and pasting. Copy the key again from https://webhooks.cc/account/api-keys."
-        );
-      }
     }
-    this.apiKey = options.apiKey;
+    this.apiKey =
+      typeof options.apiKey === "string"
+        ? sendable(
+            options.apiKey,
+            "The API key has a character in it that cannot be sent, such as a line break. " +
+              "This usually happens when copying and pasting. Copy the key again from https://webhooks.cc/account/api-keys."
+          )
+        : undefined;
     this.getAccessToken = options.getAccessToken;
     this.baseUrl = stripTrailingSlashes(options.baseUrl ?? DEFAULT_BASE_URL);
     this.webhookUrl = stripTrailingSlashes(options.webhookUrl ?? DEFAULT_WEBHOOK_URL);
@@ -1511,13 +1512,10 @@ export class WebhooksCC {
   private async bearer(forceRefresh = false): Promise<string> {
     if (!this.getAccessToken) return this.apiKey as string;
     try {
-      const token = await this.getAccessToken({ forceRefresh });
-      if (!fitsInHeader(token)) {
-        throw new Error(
-          "the token from getAccessToken has a character in it that cannot be sent, such as a line break."
-        );
-      }
-      return token;
+      return sendable(
+        await this.getAccessToken({ forceRefresh }),
+        "the token has a character in it that cannot be sent, such as a line break."
+      );
     } catch (error) {
       if (error instanceof WebhooksCCError) throw error;
       throw new UnauthorizedError(
@@ -5499,15 +5497,6 @@ function withinDeadline<T>(
     );
   });
   return Promise.race([promise, late]).finally(() => clearTimeout(timer));
-}
-
-/**
- * Whether a credential can be sent as a header. fetch refuses one that cannot
- * with an error that quotes it, so that error must never be made. Whitespace
- * around it is fine: fetch leaves it out.
- */
-function fitsInHeader(credential: unknown): boolean {
-  return !/[^\x20-\x7e]/.test(String(credential).trim());
 }
 
 /** What ends a search's or a wait's call whose time has run out, and why its attempt before failed. */

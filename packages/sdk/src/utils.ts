@@ -59,3 +59,15 @@ function finiteDuration(ms: number, input: string): number {
   }
   return ms;
 }
+
+/**
+ * A credential as it can go in a header: without the whitespace around it,
+ * and refused with `problem` when a character inside it cannot be sent.
+ * fetch's own error for such a header quotes the credential, so that error
+ * must never be made.
+ */
+export function sendable(credential: string, problem: string): string {
+  const trimmed = String(credential).trim();
+  if (/[^\x20-\x7e]/.test(trimmed)) throw new Error(problem);
+  return trimmed;
+}

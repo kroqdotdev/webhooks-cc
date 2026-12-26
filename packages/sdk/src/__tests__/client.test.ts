@@ -120,9 +120,15 @@ describe("WebhooksCC", () => {
           }
         }
         expect(globalThis.fetch).not.toHaveBeenCalled();
-        // Whitespace around one was never a problem.
-        await new WebhooksCC({ apiKey: " whcc_secret\n" }).usage();
-        await new WebhooksCC({ getAccessToken: async () => "whcc_secret\r\n" }).usage();
+        // Whitespace around one is left out, also a line break in front.
+        for (const padded of [" whcc_secret\n", "\nwhcc_secret", "\r\n whcc_secret\r\n"]) {
+          for (const options of [{ apiKey: padded }, { getAccessToken: async () => padded }]) {
+            await new WebhooksCC(options).usage();
+            const [, init] = vi.mocked(globalThis.fetch).mock.lastCall!;
+            expect(new Headers(init?.headers).get("authorization")).toBe("Bearer whcc_secret");
+          }
+        }
+        expect(() => new WebhooksCC({ apiKey: " \n" })).toThrow(/Missing API key/);
       } finally {
         globalThis.fetch = real;
       }

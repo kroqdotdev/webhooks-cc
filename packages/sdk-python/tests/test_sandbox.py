@@ -1045,3 +1045,23 @@ def test_a_stream_401_exchanges_once_more(agent_file: Path) -> None:
     assert client is not None
     assert [request.id for request in client.requests.subscribe("sbx1")] == ["r1"]
     assert server.bearers("/api/stream") == ["Bearer whcc_stale", "Bearer whcc_renewed"]
+
+
+def test_a_damaged_saved_token_is_refused_without_quoting_it(agent_file: Path) -> None:
+    damaged = {"access_token": "whcc_sec\nret", "access_token_expires": later(minutes=30)}
+    write_file(agent_file, claimed=saved_claimed(**damaged), sandbox=saved_sandbox(**damaged))
+    server = Server({})
+    uses = [
+        lambda: WebhooksCC(base_url=BASE, http_client=server.http()).usage(),
+        lambda: WebhooksCC(base_url=BASE, http_client=server.http()).requests.wait_for(
+            "abc", timeout="5s"
+        ),
+        lambda: WebhooksCC.sandbox(base_url=BASE, http_client=server.http()).requests.wait_for(
+            "sbx1", timeout="5s"
+        ),
+    ]
+    for use in uses:
+        with pytest.raises(UnauthorizedError, match="such as a line break") as caught:
+            use()
+        assert "whcc_" not in str(caught.value) and "sec" not in str(caught.value)
+    assert server.requests == []

@@ -7,6 +7,7 @@
 import type { ChildProcess } from "node:child_process";
 import type { Interface } from "node:readline";
 import { WebhooksCCError } from "./errors";
+import { sendable } from "./utils";
 
 /** How to install the CLI on macOS and Linux (Homebrew: `brew install kroqdotdev/tap/whk`). */
 export const WHK_INSTALL_COMMAND = "curl -fsSL https://webhooks.cc/install.sh | sh";
@@ -238,7 +239,10 @@ export async function share(options: ShareOptions): Promise<LiveShare> {
   // whk reads WHK_API_KEY only with WHK_AUTH=key, so a key in someone's
   // shell never changes which account their own whk commands act as.
   if (options.apiKey) {
-    env.WHK_API_KEY = options.apiKey;
+    env.WHK_API_KEY = sendable(
+      options.apiKey,
+      "The API key has a character in it that cannot be sent, such as a line break."
+    );
     env.WHK_AUTH = "key";
   } else if (options.auth === "agent") {
     env.WHK_AUTH = "agent";

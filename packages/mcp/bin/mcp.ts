@@ -1,4 +1,5 @@
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
+import { WebhooksCC } from "@webhooks-cc/sdk";
 import { createServer } from "../src/index";
 import { runSetup } from "../src/setup";
 import { namingToolCalls } from "../src/tool-calls";
@@ -55,6 +56,16 @@ Get your API key at https://webhooks.cc/account/api-keys
     globalThis.fetch.bind(globalThis),
     process.env.WHK_BASE_URL || "https://webhooks.cc"
   );
+  // A key that cannot be sent ends the process with the reason, which clients
+  // show; thrown by createServer it would only be a failed handshake.
+  if (process.env.WHK_API_KEY) {
+    try {
+      new WebhooksCC({ apiKey: process.env.WHK_API_KEY });
+    } catch (error) {
+      console.error(`webhooks-cc-mcp: ${(error as Error).message}`);
+      process.exit(1);
+    }
+  }
   // Default: serve stdio, to 2026-07-28 clients and to clients that still
   // open with initialize: one server per connection, from the factory.
   serveStdio(() => createServer(), {
