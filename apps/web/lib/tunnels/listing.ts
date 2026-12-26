@@ -1,5 +1,8 @@
 import { getWebhookUrl } from "@/lib/constants";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { inChunks } from "@/lib/supabase/in-chunks";
+import { userEmails } from "@/lib/supabase/user-emails";
+import { SUSPENDED } from "./accounts";
 import { previewUrl } from "./config";
 import { namesUpsell, type TunnelPlan } from "./plan";
 import type { ShareRow } from "./shares";
@@ -102,10 +105,7 @@ export function shareHints(input: {
   names: ApiNamesSummary;
 }): string[] {
   const { plan, usage, suspended, liveShares, names } = input;
-  if (suspended)
-    return [
-      "Sharing is suspended on this account. Write to support@webhooks.cc if this is a mistake.",
-    ];
+  if (suspended) return [SUSPENDED];
   const hints: string[] = [];
   if (usage.over) hints.push(overMessage(usage));
   if (liveShares >= plan.limits.shareSlots)
@@ -220,29 +220,18 @@ export async function sharesFor(
 export async function describe(rows: ShareRow[], userId: string): Promise<ApiShare[]> {
   if (rows.length === 0) return [];
   const admin = createAdminClient();
-  const userIds = [...new Set(rows.map((r) => r.user_id).filter((x): x is string => !!x))];
-  const endpointIds = [...new Set(rows.map((r) => r.endpoint_id).filter((x): x is string => !!x))];
-  const names = [...new Set(rows.map((r) => r.name).filter((x): x is string => !!x))];
-  const [users, endpoints, kept] = await Promise.all([
-    admin.from("users").select("id, email").in("id", userIds),
-    endpointIds.length > 0
-      ? admin.from("endpoints").select("id, slug").in("id", endpointIds)
-      : Promise.resolve({ data: [] as { id: string; slug: string }[], error: null }),
-    names.length > 0
-      ? admin.from("tunnel_names").select("name, password_version").in("name", names)
-      : Promise.resolve({
-          data: [] as { name: string; password_version: string | null }[],
-          error: null,
-        }),
+  const present = (x: string | null): x is string => !!x;
+  const [emailOf, endpoints, kept] = await Promise.all([
+    userEmails(rows.map((r) => r.user_id)),
+    inChunks(rows.map((r) => r.endpoint_id).filter(present), (ids) =>
+      admin.from("endpoints").select("id, slug").in("id", ids)
+    ),
+    inChunks(rows.map((r) => r.name).filter(present), (names) =>
+      admin.from("tunnel_names").select("name, password_version").in("name", names)
+    ),
   ]);
-  if (users.error) throw users.error;
-  if (endpoints.error) throw endpoints.error;
-  if (kept.error) throw kept.error;
-  const emailOf = new Map((users.data ?? []).map((u) => [u.id, u.email]));
-  const slugOf = new Map((endpoints.data ?? []).map((e) => [e.id, e.slug]));
-  const namePassword = new Set(
-    (kept.data ?? []).filter((n) => n.password_version !== null).map((n) => n.name)
-  );
+  const slugOf = new Map(endpoints.map((e) => [e.id, e.slug]));
+  const namePassword = new Set(kept.filter((n) => n.password_version !== null).map((n) => n.name));
   return rows.map((r) => {
     const slug = r.endpoint_id ? (slugOf.get(r.endpoint_id) ?? null) : null;
     return {

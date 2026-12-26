@@ -46,7 +46,6 @@ interface StaffTicket {
     createdAt: string;
     requestLimit: number;
     requestsUsed: number;
-    homeSite: string;
     earlierTickets: number;
   } | null;
 }

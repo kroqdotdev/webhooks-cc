@@ -322,6 +322,16 @@ export async function parseJsonBody(
   return { data };
 }
 
+/**
+ * The fields of a JSON object body, or none when the body is missing, too
+ * large or not a JSON object: for a route that checks each field itself and
+ * answers a body it cannot read as it answers an empty one.
+ */
+export async function readBodyFields(request: Request): Promise<Record<string, unknown>> {
+  const parsed = await parseJsonBody(request);
+  return "data" in parsed ? (parsed.data as Record<string, unknown>) : {};
+}
+
 export interface ParseJsonBodyWithOptions {
   /** The largest body read, in bytes (64 KB when left out); a larger one is answered 413. */
   maxSize?: number;
@@ -337,11 +347,12 @@ export interface ParseJsonBodyWithOptions {
 }
 
 /**
- * The one way a route handler reads a JSON body: read it with the size
- * limit, parse it, and check it against a zod schema. A route gets either
- * data of the schema's type or the 4xx to return, so a malformed body (not
- * JSON, `null`, an array, a field of the wrong type) can never reach code
- * that would throw on it.
+ * How a route handler reads a JSON body, unless one it cannot read counts as
+ * empty (`readBodyFields()`): read it with the size limit, parse it, and
+ * check it against a zod schema. A route gets either data of the schema's
+ * type or the 4xx to return, so a malformed body (not JSON, `null`, an
+ * array, a field of the wrong type) can never reach code that would throw
+ * on it.
  *
  * The schema decides what is refused, so give it an object schema. Type
  * only the fields the route would otherwise have to check before use, and

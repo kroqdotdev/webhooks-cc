@@ -16,7 +16,6 @@ describe("chooseTunnelPlan", () => {
       NOW
     );
     expect(plan.key).toBe("team_business");
-    expect(plan.teamId).toBe("t1");
     expect(plan.limits.shareSlots).toBe(10);
     expect(plan.notice).toBe(false);
   });
@@ -32,7 +31,6 @@ describe("chooseTunnelPlan", () => {
       NOW
     );
     expect(plan.key).toBe("business");
-    expect(plan.teamId).toBeNull();
   });
 
   it("always shows the notice on Free", () => {

@@ -22,7 +22,7 @@ interface Values {
  * Whether an address looks like a capture endpoint's (its URL or a mail
  * address) rather than a preview's; the server decides for certain.
  */
-export function looksLikeEndpoint(url: string): boolean {
+function looksLikeEndpoint(url: string): boolean {
   const value = url.trim();
   return value.includes("@") || /\/w\/[^/]/.test(value);
 }

@@ -1,5 +1,6 @@
 import { createPolarClient, loggablePolarError } from "@/lib/polar";
 import { reportError } from "@/lib/observability";
+import { withDeadline } from "@/lib/supabase/call-timeout";
 
 /*
  * Links into Polar's own dashboard for a customer or a subscription, so staff
@@ -11,7 +12,10 @@ import { reportError } from "@/lib/observability";
 const CACHE_MS = 60 * 60_000;
 /** A failed read is tried again after a minute, so one Polar error does not hide the links for an hour. */
 const FAILED_CACHE_MS = 60_000;
+/** Pages wait for the slug, and the links are not worth the client's own 30 seconds. */
+const LOOKUP_TIMEOUT_MS = 5_000;
 let cached: { slug: string | null; at: number } | null = null;
+let pending: Promise<string | null> | null = null;
 
 export function polarDashboardHost(sandbox = process.env.POLAR_SANDBOX === "true"): string {
   return sandbox ? "https://sandbox.polar.sh" : "https://polar.sh";
@@ -23,10 +27,19 @@ export async function polarOrganizationSlug(): Promise<string | null> {
   if (cached && Date.now() - cached.at < (cached.slug ? CACHE_MS : FAILED_CACHE_MS)) {
     return cached.slug;
   }
+  pending ??= readSlug().finally(() => (pending = null));
+  return pending;
+}
+
+async function readSlug(): Promise<string | null> {
   let slug: string | null = null;
   try {
-    const page = await createPolarClient().organizations.list({ limit: 1 });
-    slug = page.items[0]?.slug ?? null;
+    const page = await withDeadline(
+      LOOKUP_TIMEOUT_MS,
+      createPolarClient().organizations.list({ limit: 1 }),
+      () => null
+    );
+    slug = page?.items[0]?.slug ?? null;
   } catch (error) {
     reportError("[ops] reading the Polar organization failed", loggablePolarError(error));
   }
@@ -41,7 +54,7 @@ export interface PolarLinks {
 
 export function polarLinks(
   slug: string | null,
-  ids: { customerId: string | null; subscriptionId: string | null },
+  ids: { customerId?: string | null; subscriptionId?: string | null },
   host = polarDashboardHost()
 ): PolarLinks {
   if (!slug) return { customerUrl: null, subscriptionUrl: null };

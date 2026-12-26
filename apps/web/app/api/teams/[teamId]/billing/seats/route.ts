@@ -10,10 +10,7 @@ import {
 } from "@/lib/supabase/team-billing";
 import { ERROR_STATUS } from "../shared";
 import { reportError } from "@/lib/observability";
-import { parseJsonBodyWith } from "@/lib/request-validation";
-import { z } from "zod";
-
-const seatsBody = z.object({ seats: z.unknown().optional() });
+import { readBodyFields } from "@/lib/request-validation";
 
 export async function POST(request: Request, { params }: { params: Promise<{ teamId: string }> }) {
   const auth = await authenticateRequestRequireUser(request);
@@ -24,8 +21,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ tea
   // A missing or non-numeric seat count becomes NaN, which updateTeamSeats
   // rejects as invalid_seats — one place owns the seat range.
   // A body that cannot be read counts as an empty one.
-  const parsed = await parseJsonBodyWith(request, seatsBody);
-  const sent = "data" in parsed ? parsed.data.seats : undefined;
+  const { seats: sent } = await readBodyFields(request);
   const seats = typeof sent === "number" ? sent : NaN;
   // An API key or agent token of the owner: a quoted approval (202).
   if (auth.keyId) {

@@ -1,7 +1,7 @@
 import { AbuseActionError } from "@/lib/abuse/actions";
 import { auditUserAction } from "@/lib/audit";
 import { reportError } from "@/lib/observability";
-import { isModerationCategory, reasonOf } from "@/lib/moderation/categories";
+import { isModerationCategory, REASON_NEEDED, reasonOf } from "@/lib/moderation/categories";
 import {
   endpointModeration,
   moderateEndpoint,
@@ -57,11 +57,7 @@ export async function POST(request: Request, { params }: Params) {
       : null;
   if (!action) return opsJson({ error: "Unknown action." }, { status: 400 });
   const reason = reasonOf(body.reason);
-  if (!reason)
-    return opsJson(
-      { error: "Write the reason, 10 to 2,000 characters, in your own words." },
-      { status: 400 }
-    );
+  if (!reason) return opsJson({ error: REASON_NEEDED }, { status: 400 });
   const category = isModerationCategory(body.category) ? body.category : null;
   if (!category && action !== "turn_on")
     return opsJson({ error: "Pick what the endpoint was used for." }, { status: 400 });

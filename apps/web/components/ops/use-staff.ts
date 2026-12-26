@@ -6,8 +6,6 @@ export interface StaffStatus {
   staff: boolean;
   /** The session passed two-factor sign-in. */
   aal2: boolean;
-  /** The account has an authenticator app set up. */
-  hasFactor: boolean;
   /** Tickets waiting on support, when known. */
   waiting: number | null;
   /** Open reports of shared previews, when known (absent from older answers). */
@@ -42,10 +40,7 @@ export function useStaff(
         staff: boolean;
       } | null;
       if (cached?.userId === userId && !cached.staff) {
-        setStatus({
-          userId,
-          value: { staff: false, aal2: false, hasFactor: false, waiting: null },
-        });
+        setStatus({ userId, value: { staff: false, aal2: false, waiting: null } });
         return;
       }
     } catch {
@@ -59,9 +54,7 @@ export function useStaff(
         // other failure leave it unset and uncached, so a later mount asks again.
         if (response.ok ? !body : response.status !== 404) return;
         const value: StaffStatus =
-          response.ok && body
-            ? body
-            : { staff: false, aal2: false, hasFactor: false, waiting: null };
+          response.ok && body ? body : { staff: false, aal2: false, waiting: null };
         if (cancelled) return;
         setStatus({ userId, value });
         try {

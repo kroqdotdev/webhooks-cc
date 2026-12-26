@@ -1,6 +1,7 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { inChunks } from "@/lib/supabase/in-chunks";
-import { LOG_COLUMNS, staffEmails, toEntry, type ModerationEntry } from "./accounts";
+import { userEmails } from "@/lib/supabase/user-emails";
+import { LOG_COLUMNS, toEntry, type ModerationEntry } from "./accounts";
 import type { BlockedDomain } from "./signup";
 
 /*
@@ -147,7 +148,7 @@ export async function moderationOverview(): Promise<ModerationOverview> {
   const userIds = userRows.map((user) => user.id);
   const endpointIds = endpointRows.map((endpoint) => endpoint.id);
 
-  const [bannedRows, currentRows, owners, suspensions] = await Promise.all([
+  const [bannedRows, currentRows, ownerEmail, suspensions] = await Promise.all([
     // Which listed accounts are banned, asked by id so no list limit hides one.
     inChunks(userIds, (chunk) =>
       admin.from("banned_emails").select("user_id, category").in("user_id", chunk)
@@ -160,10 +161,7 @@ export async function moderationOverview(): Promise<ModerationOverview> {
           p_endpoint_ids: endpointIds,
         })
       : Promise.resolve({ data: [], error: null }),
-    inChunks(
-      endpointRows.flatMap((row) => row.user_id ?? []),
-      (chunk) => admin.from("users").select("id, email").in("id", chunk)
-    ),
+    userEmails(endpointRows.map((row) => row.user_id)),
     // What each suspension is for (a lift never tells the owner of one for
     // child sexual abuse) and whether a ban's deletion is under way.
     inChunks(userIds, (chunk) =>
@@ -187,7 +185,7 @@ export async function moderationOverview(): Promise<ModerationOverview> {
   if (logError) throw logError;
   const logById = new Map((logRows ?? []).map((row) => [row.id, row]));
 
-  const staff = await staffEmails([
+  const staff = await userEmails([
     ...(logRows ?? []).map((row) => row.staff_id),
     ...banRows.map((row) => row.staff_id),
     ...domainRows.map((row) => row.staff_id),
@@ -200,7 +198,6 @@ export async function moderationOverview(): Promise<ModerationOverview> {
     const row = logId ? logById.get(logId) : undefined;
     return row ? toEntry(row, staff) : null;
   };
-  const ownerEmail = new Map(owners.map((row) => [row.id, row.email]));
 
   return {
     accounts: userRows.map((user) => {
@@ -306,6 +303,6 @@ export async function findOrphanBans(email: string): Promise<OrphanBan[]> {
     .in("id", banIds.slice(0, LIMIT))
     .order("created_at", { ascending: false });
   if (rowsError) throw rowsError;
-  const staff = await staffEmails((rows ?? []).map((row) => row.staff_id));
+  const staff = await userEmails((rows ?? []).map((row) => row.staff_id));
   return (rows ?? []).map((row) => orphanBan(row, staff));
 }

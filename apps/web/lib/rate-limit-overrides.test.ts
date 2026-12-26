@@ -59,13 +59,12 @@ import {
   accountMultiplier,
   checkAccountRateLimit,
   forgetRateLimitOverrides,
-  resetRateLimitOverrides,
   scaledLimit,
 } from "./rate-limit-overrides";
 import { parseOverrideInput } from "./ops/rate-limits";
 
 beforeEach(() => {
-  resetRateLimitOverrides();
+  forgetRateLimitOverrides();
   state.rows = [];
   state.reads = 0;
   state.fail = false;

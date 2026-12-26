@@ -1,6 +1,7 @@
 import { ENTITLEMENTS } from "@/lib/entitlements";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { inChunks } from "@/lib/supabase/in-chunks";
+import { userEmails } from "@/lib/supabase/user-emails";
 import { reportError } from "@/lib/observability";
 import {
   drawName,
@@ -65,10 +66,8 @@ export function teamNameCap(seats: number | null, business: boolean): number {
 /** The name caps of these teams (teamNameCap), in one query. */
 export async function teamNameCaps(teamIds: string[]): Promise<Map<string, number>> {
   const caps = new Map<string, number>();
-  const ids = [...new Set(teamIds)];
-  if (ids.length === 0) return caps;
   const admin = createAdminClient();
-  const data = await inChunks(ids, (chunk) =>
+  const data = await inChunks(teamIds, (chunk) =>
     admin.from("teams").select("id, seats, business").in("id", chunk)
   );
   for (const t of data) caps.set(t.id, teamNameCap(t.seats, t.business));
@@ -351,11 +350,6 @@ async function moveIntoTeam(userId: string, name: string, teamId: string): Promi
 }
 
 /**
- * The name a preview runs under. Without a request, a random one; with one,
- * the name as reserveName keeps it (`reserved` when this kept it just now,
- * which the caller audits like the reserve route).
- */
-/**
  * Takes back a name `whk share --name` reserved moments ago when the share
  * itself was refused (no free slot, say), so a refused share never uses up
  * one of the plan's names. Only the account's own, team-less row goes.
@@ -370,6 +364,11 @@ export async function undoShareReservation(userId: string, name: string): Promis
   if (error) throw error;
 }
 
+/**
+ * The name a preview runs under. Without a request, a random one; with one,
+ * the name as reserveName keeps it (`reserved` when this kept it just now,
+ * which the caller audits like the reserve route).
+ */
 export async function nameForShare(
   userId: string,
   plan: TunnelPlan,
@@ -409,11 +408,6 @@ export interface NamesView {
   teams: TeamNameCount[];
 }
 
-/** The names an account sees: its own and its teams'. */
-export async function namesOf(userId: string, plan: TunnelPlan): Promise<UsableName[]> {
-  return (await namesView(userId, plan)).names;
-}
-
 /** The names an account sees, with its own and its teams' counts. */
 export async function namesView(userId: string, plan: TunnelPlan): Promise<NamesView> {
   const { teamIds } = plan;
@@ -428,16 +422,7 @@ export async function namesView(userId: string, plan: TunnelPlan): Promise<Names
   ]);
   if (error) throw error;
   const rows = (data ?? []) as NameRow[];
-  const holders = [...new Set(rows.map((r) => r.user_id))];
-  const emails = new Map<string, string>();
-  if (holders.length > 0) {
-    const { data: users, error: usersError } = await admin
-      .from("users")
-      .select("id, email")
-      .in("id", holders);
-    if (usersError) throw usersError;
-    for (const u of users ?? []) emails.set(u.id, u.email);
-  }
+  const emails = await userEmails(rows.map((r) => r.user_id));
   // One's own names count against one's plan, a team's against the team
   // (as coveredOwnNames and coveredTeamNames): each covers its oldest names.
   const own = rows.filter((r) => r.user_id === userId && r.team_id === null);

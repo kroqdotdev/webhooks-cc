@@ -1,4 +1,5 @@
 import { createAdminClient } from "@/lib/supabase/admin";
+import { userEmails } from "@/lib/supabase/user-emails";
 import { isUuid } from "@/lib/uuid";
 
 /**
@@ -472,17 +473,10 @@ async function describe(rows: Row[]): Promise<AuditRowView[]> {
 
 /** Staff members, for the filter. */
 export async function staffMembers(): Promise<{ id: string; label: string }[]> {
-  const admin = createAdminClient();
-  const { data, error } = await admin.from("staff").select("user_id");
+  const { data, error } = await createAdminClient().from("staff").select("user_id");
   if (error) throw error;
   const ids = (data ?? []).map((row) => row.user_id);
-  if (ids.length === 0) return [];
-  const { data: users, error: usersError } = await admin
-    .from("users")
-    .select("id, email")
-    .in("id", ids);
-  if (usersError) throw usersError;
-  const email = new Map((users ?? []).map((u) => [u.id, u.email]));
+  const email = await userEmails(ids);
   return ids
     .map((id) => ({ id, label: email.get(id) ?? id }))
     .sort((a, b) => a.label.localeCompare(b.label));

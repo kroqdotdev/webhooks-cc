@@ -191,20 +191,10 @@ export async function createFlag(input: FlagInput): Promise<{ id: string } | nul
   return row;
 }
 
-const ALERT_SUBJECTS: Record<ReportSource, string> = {
+const ALERT_SUBJECTS = {
   form: "A preview was reported",
   flag: "A preview was flagged as possible phishing",
   reputation: "The preview domain is on a blocklist",
-  email: "A report received by email was recorded",
-  staff: "Staff recorded a report",
-};
-
-const ENDPOINT_ALERT_SUBJECTS: Record<ReportSource, string> = {
-  form: "An endpoint was reported",
-  flag: "An endpoint was flagged",
-  reputation: "An endpoint was flagged",
-  email: "A report about an endpoint was recorded",
-  staff: "Staff recorded a report about an endpoint",
 };
 
 /**
@@ -215,7 +205,7 @@ const ENDPOINT_ALERT_SUBJECTS: Record<ReportSource, string> = {
  */
 export async function tellStaffOfReport(
   id: string,
-  source: ReportSource,
+  source: keyof typeof ALERT_SUBJECTS,
   kind: ReportKind | null = null,
   target: ReportRow["target"] = "preview"
 ): Promise<void> {
@@ -231,7 +221,9 @@ export async function tellStaffOfReport(
       kind: "report_staff_alert",
       subject: urgent
         ? `URGENT: ${target === "endpoint" ? "an endpoint" : "a preview"} was reported`
-        : (target === "endpoint" ? ENDPOINT_ALERT_SUBJECTS : ALERT_SUBJECTS)[source],
+        : target === "endpoint"
+          ? "An endpoint was reported"
+          : ALERT_SUBJECTS[source],
       text:
         `Report ${id} is waiting in the operations center:\n` +
         `${webhooksOrigin()}/ops/${target === "endpoint" ? `reports?report=${id}` : "sharing"}\n` +

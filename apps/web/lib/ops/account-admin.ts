@@ -1,4 +1,4 @@
-import { revokeConnectedAgent } from "@/lib/agent/claims";
+import { lastUsedByRegistration, revokeConnectedAgent } from "@/lib/agent/claims";
 import { sendEmail } from "@/lib/email/mailer";
 import { isCaptureDomainAddress } from "@/lib/email-capture";
 import { serverEnv } from "@/lib/env";
@@ -119,23 +119,7 @@ export async function accountAdmin(userId: string): Promise<AccountAdmin | null>
   if (registrations.error) throw registrations.error;
 
   const registrationRows = registrations.data ?? [];
-  const lastUsed = new Map<string, string>();
-  if (registrationRows.length > 0) {
-    const { data: tokens, error: tokenError } = await admin
-      .from("api_keys")
-      .select("agent_registration_id, last_used_at")
-      .in(
-        "agent_registration_id",
-        registrationRows.map((row) => row.id)
-      )
-      .not("last_used_at", "is", null);
-    if (tokenError) throw tokenError;
-    for (const token of tokens ?? []) {
-      const id = token.agent_registration_id!;
-      const at = token.last_used_at!;
-      if (!lastUsed.has(id) || Date.parse(at) > Date.parse(lastUsed.get(id)!)) lastUsed.set(id, at);
-    }
-  }
+  const lastUsed = await lastUsedByRegistration(registrationRows.map((row) => row.id));
   const connections = registrationRows.map((row): AdminConnection => ({
     id: row.id,
     clientName: row.client_name,

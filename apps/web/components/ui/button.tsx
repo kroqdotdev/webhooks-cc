@@ -61,7 +61,7 @@ const RAISED = "[box-shadow:var(--elevation-sm)] cursor-pointer";
 const RAISED_FILL = `border border-transparent ${RAISED}`;
 type ControlVariant = NonNullable<VariantProps<typeof buttonVariants>["variant"]>;
 
-export interface ButtonProps
+interface ButtonProps
   extends
     Omit<useRender.ComponentProps<"button">, "ref">,
     Omit<VariantProps<typeof buttonVariants>, "variant"> {

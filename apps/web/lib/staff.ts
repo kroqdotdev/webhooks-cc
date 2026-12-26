@@ -1,5 +1,4 @@
 import { extractBearerToken } from "@/lib/api-auth";
-import { hasVerifiedFactor } from "@/lib/mfa";
 import { passedSecondFactor } from "@/lib/mfa-session";
 import { checkRateLimitByKey } from "@/lib/rate-limit";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -31,8 +30,6 @@ export interface StaffSession {
   userId: string;
   /** Whether the session passed the second factor. */
   aal2: boolean;
-  /** Whether the account has a verified second factor at all. */
-  hasFactor: boolean;
 }
 
 /** The signed-in staff member behind a session token, or null for anyone else. */
@@ -53,7 +50,6 @@ export async function staffSession(request: Request): Promise<StaffSession | nul
   return {
     userId: user.id,
     aal2: await passedSecondFactor(user, token),
-    hasFactor: hasVerifiedFactor(user),
   };
 }
 

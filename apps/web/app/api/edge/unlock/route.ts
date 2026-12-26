@@ -1,12 +1,10 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { fromEdge, notEdge } from "@/lib/tunnels/edge-auth";
-import { gateOf, passwordMatches } from "@/lib/tunnels/passwords";
-import { parseJsonBodyWith } from "@/lib/request-validation";
-import { z } from "zod";
+import { verifyPassword } from "@/lib/tunnels/password-hash";
+import { gateOf } from "@/lib/tunnels/passwords";
+import { readBodyFields } from "@/lib/request-validation";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-const unlockBody = z.object({ shareId: z.unknown().optional(), password: z.unknown().optional() });
 
 /**
  * A visitor typed a password on a preview's password page. The answer says
@@ -16,8 +14,7 @@ const unlockBody = z.object({ shareId: z.unknown().optional(), password: z.unkno
 export async function POST(request: Request) {
   if (!fromEdge(request)) return notEdge();
   // A body that cannot be read counts as an empty one.
-  const parsed = await parseJsonBodyWith(request, unlockBody);
-  const body: z.infer<typeof unlockBody> = "data" in parsed ? parsed.data : {};
+  const body = await readBodyFields(request);
   if (
     typeof body.password !== "string" ||
     typeof body.shareId !== "string" ||
@@ -33,6 +30,7 @@ export async function POST(request: Request) {
     .maybeSingle();
   if (error) throw error;
   const gate = share ? await gateOf(share) : null;
-  if (!gate || !(await passwordMatches(gate, body.password))) return Response.json({ ok: false });
+  if (!gate || !(await verifyPassword(gate.hash, body.password)))
+    return Response.json({ ok: false });
   return Response.json({ ok: true, version: gate.version });
 }

@@ -96,8 +96,6 @@ export type ReportTarget =
       endpointId: string;
       /** The owner, or null for a guest or agent sandbox endpoint. */
       userId: string | null;
-      /** How it was named: its URL, or an address it receives mail at. */
-      via: "url" | "email" | "domain";
     };
 
 export type TargetProblem = "not_ours" | "unknown_endpoint";
@@ -143,8 +141,6 @@ export async function resolveReportTarget(
     slug: endpoint.slug,
     endpointId: endpoint.id,
     userId: endpoint.user_id,
-    via:
-      parsed.kind === "capture_url" ? "url" : parsed.kind === "capture_email" ? "email" : "domain",
   };
 }
 

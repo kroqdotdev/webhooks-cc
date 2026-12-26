@@ -1,4 +1,4 @@
-import { ABUSE_INBOX, utcMoment } from "@/lib/abuse/notices";
+import { ABUSE_INBOX } from "@/lib/abuse/notices";
 import { sendEmail } from "@/lib/email/mailer";
 import { webhooksOrigin } from "@/lib/site";
 
@@ -69,5 +69,3 @@ export async function sendAccountDeleted(to: string): Promise<void> {
     headers: { "Auto-Submitted": "auto-generated", "Reply-To": ABUSE_INBOX },
   });
 }
-
-export { utcMoment };

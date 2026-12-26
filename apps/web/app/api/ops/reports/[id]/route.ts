@@ -232,7 +232,6 @@ export async function POST(request: Request, { params }: Params) {
           logId = await logReportAction({
             userId: report.user_id,
             slug: report.slug,
-            action: "delete_endpoint",
             category: report.kind,
             reason: facts,
             reportId: report.id,

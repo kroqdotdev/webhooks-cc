@@ -1,28 +1,13 @@
+import { crc32 } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { cleanImage, ImageError, sniffImage } from "./images";
-
-function crcTable(): number[] {
-  const table: number[] = [];
-  for (let n = 0; n < 256; n++) {
-    let c = n;
-    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-    table.push(c >>> 0);
-  }
-  return table;
-}
-const TABLE = crcTable();
-function crc(data: Buffer): number {
-  let c = 0xffffffff;
-  for (const byte of data) c = TABLE[(c ^ byte) & 0xff] ^ (c >>> 8);
-  return (c ^ 0xffffffff) >>> 0;
-}
 
 function pngChunk(type: string, data: Buffer): Buffer {
   const head = Buffer.alloc(8);
   head.writeUInt32BE(data.length, 0);
   head.write(type, 4, "latin1");
   const tail = Buffer.alloc(4);
-  tail.writeUInt32BE(crc(Buffer.concat([Buffer.from(type, "latin1"), data])), 0);
+  tail.writeUInt32BE(crc32(Buffer.concat([Buffer.from(type, "latin1"), data])), 0);
   return Buffer.concat([head, data, tail]);
 }
 

@@ -3,25 +3,12 @@ import { auditUserAction } from "@/lib/audit";
 import { reportError } from "@/lib/observability";
 import { OPS_SWITCHES, isOpsSwitchName, listSwitches, setSwitch } from "@/lib/ops/switches";
 import { authenticateStaffRequest, opsJson } from "@/lib/staff";
-import { createAdminClient } from "@/lib/supabase/admin";
+import { userEmails } from "@/lib/supabase/user-emails";
 import { opsBody, reasonOf } from "@/lib/tunnels/ops-request";
 
 /** Whether the feature behind a switch is set up on this server at all. */
 function configured(name: string): boolean {
   return name === "ai_assists" ? aiOffered() : true;
-}
-
-/** The email of each staff member who changed a switch; one gone reads as unknown. */
-async function staffEmails(ids: (string | null)[]): Promise<Map<string, string>> {
-  const admin = createAdminClient();
-  const unique = [...new Set(ids.filter((id): id is string => id !== null))];
-  const found = await Promise.all(
-    unique.map(async (id) => {
-      const { data } = await admin.auth.admin.getUserById(id);
-      return [id, data.user?.email ?? null] as const;
-    })
-  );
-  return new Map(found.filter((entry): entry is readonly [string, string] => entry[1] !== null));
 }
 
 /** Every switch: on or off, who changed it last (and their email), when and why. */
@@ -30,7 +17,9 @@ export async function GET(request: Request) {
   if (!auth.success) return auth.response;
   try {
     const switches = await listSwitches();
-    const emails = await staffEmails(switches.map((entry) => entry.changedBy));
+    const emails = await userEmails(switches.map((entry) => entry.changedBy)).catch(
+      () => new Map<string, string>()
+    );
     return opsJson({
       switches: switches.map((entry) => {
         const about = OPS_SWITCHES.find((item) => item.name === entry.name)!;

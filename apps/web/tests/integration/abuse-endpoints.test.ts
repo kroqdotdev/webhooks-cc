@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createClient } from "@supabase/supabase-js";
 import { randomBytes } from "node:crypto";
 import { hashApiKey, validateApiKeyWithMetadata } from "@/lib/supabase/api-keys";
-import { AbuseActionError, setAccountSuspended } from "@/lib/abuse/actions";
+import { setAccountSuspended } from "@/lib/abuse/actions";
 import {
   endpointReportForOps,
   evidenceDetail,
@@ -631,7 +631,7 @@ describe("a report's review", () => {
 
     expect(await keepEvidence(report, staffId, [captured.request_id!])).toBe(1);
     const detail = await endpointReportForOps(report.id);
-    expect(detail?.evidenceCount).toBe(1);
+    expect(detail?.evidence).toHaveLength(1);
     const evidenceId = detail!.evidence[0].id;
     const read = await evidenceDetail(report, staffId, evidenceId);
     expect(read).toMatchObject({
@@ -658,20 +658,25 @@ describe("a report's review", () => {
 describe("suspending from the operations center", () => {
   it("bans the account in GoTrue until the suspension is lifted", async () => {
     const userId = await createUser("banned");
-    const result = await setAccountSuspended(userId, true);
-    expect(result.endpoints).toBe(0);
+    const report = await endpointReport(await createEndpoint(userId, "banned"), userId);
+    const actor = { id: report.id, staffId };
+    const result = await setAccountSuspended(userId, true, actor);
+    expect(result.endpoints).toBe(1);
     const { data: banned } = await admin.auth.admin.getUserById(userId);
     expect(Date.parse(banned.user!.banned_until!)).toBeGreaterThan(Date.now() + 365 * 86_400_000);
-    await expect(setAccountSuspended(userId, true)).rejects.toMatchObject({ status: 409 });
+    await expect(setAccountSuspended(userId, true, actor)).rejects.toMatchObject({ status: 409 });
 
-    await setAccountSuspended(userId, false);
+    await setAccountSuspended(userId, false, actor);
     const { data: lifted } = await admin.auth.admin.getUserById(userId);
     const until = lifted.user!.banned_until;
     expect(!until || Date.parse(until) <= Date.now()).toBe(true);
   });
 
   it("refuses a staff account", async () => {
-    await expect(setAccountSuspended(staffId, true)).rejects.toBeInstanceOf(AbuseActionError);
+    const report = await endpointReport(await createEndpoint(staffId, "staff"), staffId);
+    await expect(
+      setAccountSuspended(staffId, true, { id: report.id, staffId })
+    ).rejects.toMatchObject({ status: 400 });
   });
 });
 

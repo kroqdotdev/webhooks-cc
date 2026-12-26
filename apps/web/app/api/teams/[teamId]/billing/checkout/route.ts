@@ -4,14 +4,7 @@ import { describePolarError, loggablePolarError, PolarConfigError } from "@/lib/
 import { createTeamCheckout, TeamBillingError } from "@/lib/supabase/team-billing";
 import { ERROR_STATUS, isInterval, isTeamPlan } from "../shared";
 import { reportError } from "@/lib/observability";
-import { parseJsonBodyWith } from "@/lib/request-validation";
-import { z } from "zod";
-
-const checkoutBody = z.object({
-  seats: z.unknown().optional(),
-  plan: z.unknown().optional(),
-  interval: z.unknown().optional(),
-});
+import { readBodyFields } from "@/lib/request-validation";
 
 export async function POST(request: Request, { params }: { params: Promise<{ teamId: string }> }) {
   const auth = await authenticateSessionRequest(request);
@@ -23,8 +16,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ tea
   // rejects as invalid_seats: one place owns the seat range. The plan
   // defaults to Teams, monthly, as before plans could be picked.
   // A body that cannot be read counts as an empty one.
-  const parsed = await parseJsonBodyWith(request, checkoutBody);
-  const body: z.infer<typeof checkoutBody> = "data" in parsed ? parsed.data : {};
+  const body = await readBodyFields(request);
   const seats = typeof body.seats === "number" ? body.seats : NaN;
   const plan = body.plan ?? "team";
   const interval = body.interval ?? "month";

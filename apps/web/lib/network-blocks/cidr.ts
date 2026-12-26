@@ -173,7 +173,7 @@ export function describeNetwork(network: Network): string {
     : formatNetwork(network);
 }
 
-/** How many addresses the range holds, in words ("1 address", "256 addresses", "a /48"). */
+/** How many addresses the range holds, in words ("1 address", "256 addresses", "65,536 /64 networks"). */
 export function networkSize(network: Network): string {
   const hostBits = bitsOf(network.family) - network.prefix;
   if (hostBits === 0) return "1 address";

@@ -31,8 +31,6 @@ export interface TunnelPlan {
   limits: Entitlements;
   /** Visitors see the notice before the preview. */
   notice: boolean;
-  /** The team whose plan this is, when it is one. */
-  teamId: string | null;
   /** Every team the account belongs to, live or not. */
   teamIds: string[];
   /**
@@ -53,8 +51,7 @@ export function chooseTunnelPlan(
   candidates: Candidate[],
   lifted: boolean,
   teamIds: string[],
-  now = Date.now(),
-  activeTeamIds: string[] = candidates.flatMap((c) => (c.teamId ? [c.teamId] : []))
+  now = Date.now()
 ): TunnelPlan {
   const rank = (c: Candidate) => {
     const e = ENTITLEMENTS[c.key];
@@ -73,9 +70,8 @@ export function chooseTunnelPlan(
     label: LABELS[best.key],
     limits: ENTITLEMENTS[best.key],
     notice: best.key === "free" ? true : !lifted && !settled,
-    teamId: best.teamId,
     teamIds,
-    activeTeamIds,
+    activeTeamIds: candidates.flatMap((c) => (c.teamId ? [c.teamId] : [])),
   };
 }
 
@@ -135,11 +131,7 @@ export async function tunnelPlansOf(
           paidSince: m.teams.paid_since,
         });
     }
-    const activeTeamIds = candidates.flatMap((c) => (c.teamId ? [c.teamId] : []));
-    plans.set(
-      user.id,
-      chooseTunnelPlan(candidates, user.tunnel_notice_lifted, teamIds, now, activeTeamIds)
-    );
+    plans.set(user.id, chooseTunnelPlan(candidates, user.tunnel_notice_lifted, teamIds, now));
   }
   return plans;
 }

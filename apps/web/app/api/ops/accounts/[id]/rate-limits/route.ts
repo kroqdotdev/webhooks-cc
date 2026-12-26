@@ -1,5 +1,6 @@
 import { auditUserAction } from "@/lib/audit";
 import { reportError } from "@/lib/observability";
+import { accountExists } from "@/lib/ops/accounts";
 import {
   clearRateLimitOverride,
   listRateLimitOverrides,
@@ -8,21 +9,10 @@ import {
 } from "@/lib/ops/rate-limits";
 import { isRateLimitFamily } from "@/lib/rate-limit-families";
 import { authenticateStaffRequest, opsJson } from "@/lib/staff";
-import { createAdminClient } from "@/lib/supabase/admin";
 import { opsBody, reasonOf } from "@/lib/tunnels/ops-request";
 import { isUuid } from "@/lib/uuid";
 
 type Params = { params: Promise<{ id: string }> };
-
-async function accountExists(id: string): Promise<boolean> {
-  const { data, error } = await createAdminClient()
-    .from("users")
-    .select("id")
-    .eq("id", id)
-    .maybeSingle();
-  if (error) throw error;
-  return data !== null;
-}
 
 /** The account's rate-limit overrides (migration 00119). */
 export async function GET(request: Request, { params }: Params) {

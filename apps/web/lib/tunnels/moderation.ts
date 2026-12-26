@@ -1,5 +1,6 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { inChunks } from "@/lib/supabase/in-chunks";
+import { userEmails } from "@/lib/supabase/user-emails";
 import { previewUrl } from "./config";
 import { BUILT_IN_BLOCKS } from "./name-rules";
 import type { ReportRow } from "./reports";
@@ -46,16 +47,6 @@ export interface OpsShare {
   requests: number;
 }
 
-async function emailsOf(ids: string[]): Promise<Map<string, string>> {
-  const unique = [...new Set(ids)];
-  if (unique.length === 0) return new Map();
-  const admin = createAdminClient();
-  const data = await inChunks(unique, (chunk) =>
-    admin.from("users").select("id, email").in("id", chunk)
-  );
-  return new Map(data.map((u) => [u.id, u.email]));
-}
-
 type ShareSelect = {
   id: string;
   kind: "share" | "live";
@@ -78,7 +69,7 @@ const SHARE_COLUMNS =
   "id, kind, name, endpoint_id, free, user_id, client, client_address, key_id, started_at, expires_at, ended_at, end_reason, bytes, requests";
 
 async function opsShares(rows: ShareSelect[]): Promise<OpsShare[]> {
-  const emails = await emailsOf(rows.flatMap((r) => (r.user_id ? [r.user_id] : [])));
+  const emails = await userEmails(rows.map((r) => r.user_id));
   return rows.map((r) => ({
     id: r.id,
     kind: r.kind,
@@ -319,17 +310,6 @@ export async function reportsForOps(view: "open" | "resolved"): Promise<OpsRepor
   const rows = data ?? [];
   if (view === "open") rows.sort((a, b) => Number(b.kind === "csam") - Number(a.kind === "csam"));
   return describeReports(rows);
-}
-
-export async function reportForOps(id: string): Promise<OpsReport | null> {
-  const { data, error } = await createAdminClient()
-    .from("abuse_reports")
-    .select("*")
-    .eq("id", id)
-    .eq("target", "preview")
-    .maybeSingle();
-  if (error) throw error;
-  return data ? (await describeReports([data]))[0] : null;
 }
 
 async function describeReports(rows: ReportRow[]): Promise<OpsReport[]> {

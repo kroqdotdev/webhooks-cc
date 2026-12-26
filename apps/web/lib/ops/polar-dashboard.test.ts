@@ -50,6 +50,19 @@ test("a failed read of the organization is tried again after a minute, a good on
     vi.advanceTimersByTime(30 * 60_000);
     expect(await polarOrganizationSlug()).toBe("acme-org");
     expect(list).toHaveBeenCalledTimes(2);
+
+    // A slow Polar holds a page for five seconds at most, and is asked once.
+    vi.advanceTimersByTime(60 * 60_000);
+    list.mockReturnValue(new Promise(() => {}));
+    const waiting = Promise.all([polarOrganizationSlug(), polarOrganizationSlug()]);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(await waiting).toEqual([null, null]);
+    expect(list).toHaveBeenCalledTimes(3);
+
+    vi.stubEnv("POLAR_ACCESS_TOKEN", "");
+    vi.advanceTimersByTime(61_000);
+    expect(await polarOrganizationSlug()).toBeNull();
+    expect(list).toHaveBeenCalledTimes(3);
   } finally {
     vi.useRealTimers();
     vi.unstubAllEnvs();

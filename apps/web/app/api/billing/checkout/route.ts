@@ -8,10 +8,7 @@ import {
 } from "@/lib/polar";
 import { BillingActionError, createCheckoutForUser } from "@/lib/supabase/billing";
 import { reportError } from "@/lib/observability";
-import { parseJsonBodyWith } from "@/lib/request-validation";
-import { z } from "zod";
-
-const checkoutBody = z.object({ plan: z.unknown().optional(), interval: z.unknown().optional() });
+import { readBodyFields } from "@/lib/request-validation";
 
 export async function POST(request: Request) {
   const auth = await authenticateSessionRequest(request);
@@ -19,8 +16,7 @@ export async function POST(request: Request) {
 
   // { plan?: "pro" | "business", interval?: "month" | "year" }; Pro monthly when left out.
   // An empty body, or one that cannot be read, is Pro, as before.
-  const parsed = await parseJsonBodyWith(request, checkoutBody);
-  const body: z.infer<typeof checkoutBody> = "data" in parsed ? parsed.data : {};
+  const body = await readBodyFields(request);
   const plan = body.plan === undefined ? "pro" : body.plan;
   const interval = body.interval === undefined ? "month" : body.interval;
   if ((plan !== "pro" && plan !== "business") || (interval !== "month" && interval !== "year")) {

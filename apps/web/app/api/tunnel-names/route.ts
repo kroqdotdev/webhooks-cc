@@ -6,7 +6,7 @@ import { checkAccountRateLimit } from "@/lib/rate-limit-overrides";
 import { SUSPENDED, sharingSuspended } from "@/lib/tunnels/accounts";
 import { sharingOff, tunnelConfig } from "@/lib/tunnels/config";
 import { apiNames } from "@/lib/tunnels/name-api";
-import { namesOf, namesView, reserveName } from "@/lib/tunnels/names";
+import { namesView, reserveName } from "@/lib/tunnels/names";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { tunnelPlanOf } from "@/lib/tunnels/plan";
 import { parseJsonBodyWith } from "@/lib/request-validation";
@@ -130,7 +130,7 @@ export async function POST(request: Request) {
         targetId: result.name,
       });
     const [shown] = await apiNames(
-      (await namesOf(auth.userId, plan)).filter((n) => n.name === result.name)
+      (await namesView(auth.userId, plan)).names.filter((n) => n.name === result.name)
     );
     return applyRateLimitHeaders(
       Response.json({ name: shown }, { status: result.reserved ? 201 : 200 }),

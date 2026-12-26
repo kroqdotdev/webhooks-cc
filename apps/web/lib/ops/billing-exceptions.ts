@@ -1,11 +1,13 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { BillingAttentionKind } from "@/lib/billing/attention";
 import { describeStoredCheckout } from "@/lib/billing/checkout-links";
+import { asNonEmptyString as text, asRecord } from "@/lib/supabase/billing-shared";
 import { inChunks } from "@/lib/supabase/in-chunks";
 import { LAPSE_AFTER_FAILED_CHECKS } from "@/lib/supabase/inbound-domains";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { Json } from "@/lib/supabase/database";
-import { polarDashboardUrls, polarOrganizationSlug } from "./polar-links";
+import { userEmails } from "@/lib/supabase/user-emails";
+import { polarLinks, polarOrganizationSlug } from "./polar-dashboard";
 
 /**
  * Billing exceptions: everything the billing code leaves for a person, in
@@ -187,11 +189,8 @@ const ATTENTION: Record<
   },
 };
 
-function checkoutMismatchWhat(mismatch: string | null): string {
-  return mismatch === "replaced"
-    ? "The checkout session behind a link was replaced by another before it was paid, so what was paid is not exactly what the link asked for."
-    : "A checkout link was paid, and what Polar sold differs from what the link asked for.";
-}
+const CHECKOUT_REPLACED_WHAT =
+  "The checkout session behind a link was replaced by another before it was paid, so what was paid is not exactly what the link asked for.";
 
 const CHANGE_UNRECORDED_WHAT =
   "An approved billing change started and recorded no result: the process ended while it ran, maybe after Polar made the change.";
@@ -201,16 +200,6 @@ const CHANGE_UNRECORDED_WHAT =
 // Tables and functions from migration 00118 are not in the generated types.
 function untyped(): SupabaseClient {
   return createAdminClient() as unknown as SupabaseClient;
-}
-
-function asRecord(value: unknown): Record<string, unknown> {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {};
-}
-
-function text(value: unknown): string | null {
-  return typeof value === "string" && value.length > 0 ? value : null;
 }
 
 const dollars = (cents: number) => `$${(cents / 100).toFixed(2)}`;
@@ -323,7 +312,7 @@ function markOf(row: Pick<CaseRow, "note" | "handled_by" | "handled_at">): Mark 
 
 /** One item for a case: its copy, facts and subscriptions. */
 export function draftFromCase(row: CaseRow): Draft {
-  const meta = asRecord(row.details);
+  const meta = asRecord(row.details) ?? {};
   const base = {
     key: row.item_key,
     at: row.last_at,
@@ -382,7 +371,9 @@ export function draftFromCase(row: CaseRow): Draft {
       kind: row.kind,
       title: copy.title,
       what:
-        row.kind === "checkout_mismatch" ? checkoutMismatchWhat(text(meta.mismatch)) : copy.what,
+        row.kind === "checkout_mismatch" && meta.mismatch === "replaced"
+          ? CHECKOUT_REPLACED_WHAT
+          : copy.what,
       todo: copy.todo,
       facts: [
         ...(described.summary ? [{ label: "Link asked for", value: described.summary }] : []),
@@ -599,15 +590,9 @@ export async function listBillingExceptions(
   const shown = rows.map(draftFromCase);
 
   const [found, slug] = await Promise.all([accounts(shown), polarOrganizationSlug()]);
-  const polar = slug ? polarDashboardUrls(slug) : null;
-  const staffIds = [...new Set(shown.map((d) => d.mark?.handled_by).filter(Boolean))];
-  const staff = staffIds.length
-    ? await createAdminClient()
-        .from("users")
-        .select("id, email")
-        .in("id", staffIds as string[])
-    : { data: [] as { id: string; email: string }[] };
-  const staffLabel = new Map((staff.data ?? []).map((s) => [s.id, s.email]));
+  const staffLabel = await userEmails(shown.map((d) => d.mark?.handled_by)).catch(
+    () => new Map<string, string>()
+  );
 
   const items = shown.map((draft): BillingException => {
     let account: ExceptionAccount | null = null;
@@ -635,19 +620,19 @@ export async function listBillingExceptions(
     const links = [...draft.links];
     const facts = [...draft.facts];
     for (const subscription of draft.subscriptions) {
-      if (polar) {
+      const { subscriptionUrl } = polarLinks(slug, { subscriptionId: subscription.id });
+      if (subscriptionUrl) {
         links.push({
           label: `${subscription.label} in Polar`,
-          href: polar.subscription(subscription.id),
+          href: subscriptionUrl,
           external: true,
         });
       } else {
         facts.push({ label: subscription.label, value: subscription.id });
       }
     }
-    if (polar && customer) {
-      links.push({ label: "Customer in Polar", href: polar.customer(customer), external: true });
-    }
+    const { customerUrl } = polarLinks(slug, { customerId: customer });
+    if (customerUrl) links.push({ label: "Customer in Polar", href: customerUrl, external: true });
     const note = draft.mark
       ? {
           note: draft.mark.note,
@@ -675,7 +660,7 @@ export async function listBillingExceptions(
     items,
     open,
     more: view === "open" ? open > rows.length : rows.length >= limit,
-    polarLinks: polar !== null,
+    polarLinks: slug !== null,
   };
 }
 

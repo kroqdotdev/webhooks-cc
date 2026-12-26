@@ -1,5 +1,6 @@
 import { reportError } from "@/lib/observability";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { userEmails } from "@/lib/supabase/user-emails";
 
 /*
  * Staff notes on an account (migration 00116): internal, staff only, never
@@ -27,24 +28,14 @@ export function noteBodyOf(value: unknown): string | null {
 }
 
 export async function listNotes(userId: string): Promise<AccountNote[]> {
-  const admin = createAdminClient();
-  const { data, error } = await admin
+  const { data, error } = await createAdminClient()
     .from("account_notes")
     .select("id, body, author_id, created_at, updated_at")
     .eq("user_id", userId)
     .order("created_at", { ascending: false })
     .limit(200);
   if (error) throw error;
-  const authorIds = [...new Set((data ?? []).map((row) => row.author_id).filter(Boolean))];
-  const authors = new Map<string, string>();
-  if (authorIds.length > 0) {
-    const { data: users, error: usersError } = await admin
-      .from("users")
-      .select("id, email")
-      .in("id", authorIds as string[]);
-    if (usersError) throw usersError;
-    for (const user of users ?? []) authors.set(user.id, user.email);
-  }
+  const authors = await userEmails((data ?? []).map((row) => row.author_id));
   return (data ?? []).map((row) => ({
     id: row.id,
     body: row.body,

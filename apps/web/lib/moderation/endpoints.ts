@@ -7,14 +7,14 @@ import {
   finishEndpointDelete,
 } from "@/lib/abuse/actions";
 import { heldForChildAbuse, heldForChildAbuseAfter, sendStatement } from "@/lib/abuse/notices";
-import { endpointReportRow, keepEndpointEvidence } from "@/lib/abuse/reports";
-import { publicEnv } from "@/lib/env";
+import { captureUrl, endpointReportRow, keepEndpointEvidence } from "@/lib/abuse/reports";
 import { reportError } from "@/lib/observability";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { userEmails } from "@/lib/supabase/user-emails";
 import { createReport } from "@/lib/tunnels/reports";
 import { isReportKind } from "@/lib/tunnels/report-kinds";
 import { statementAllowed, type ModerationCategory } from "./categories";
-import { LOG_COLUMNS, markEmailed, staffEmails, toEntry, type ModerationEntry } from "./accounts";
+import { LOG_COLUMNS, markEmailed, toEntry, type ModerationEntry } from "./accounts";
 
 /*
  * Staff act on one endpoint from the operations center, with or without an
@@ -66,10 +66,6 @@ export interface EndpointModeration {
   childAbuseHold: boolean | null;
   history: ModerationEntry[];
   reports: { id: string; kind: string; status: string; createdAt: string }[];
-}
-
-export function captureUrl(slug: string): string {
-  return `${publicEnv().NEXT_PUBLIC_WEBHOOK_URL}/w/${slug}`;
 }
 
 /** An endpoint for staff, by its slug. Never its captured contents. */
@@ -127,7 +123,7 @@ export async function endpointModeration(slug: string): Promise<EndpointModerati
   if (hold.error)
     reportError("[moderation] reading the child sexual abuse hold failed", hold.error);
   const rows = log.data ?? [];
-  const staff = await staffEmails(rows.map((row) => row.staff_id));
+  const staff = await userEmails(rows.map((row) => row.staff_id));
   const history = rows.map((row) => toEntry(row, staff));
   // The takedown in force, which the endpoint names (migration 00121): an
   // older one, undone since, is not this one, and none is named while a
@@ -420,7 +416,6 @@ export async function moderateEndpoint(input: EndpointActionInput): Promise<Endp
                 slug: endpoint.slug,
                 endpointId: endpoint.id,
                 userId: endpoint.user_id,
-                via: "url",
               },
               kind: isReportKind(input.category) ? input.category : "other",
               details: input.reason,

@@ -9,6 +9,7 @@ import { reportError } from "@/lib/observability";
 import { loggablePolarError } from "@/lib/polar";
 import { AccountDeletionBillingError } from "@/lib/supabase/account";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { userEmails } from "@/lib/supabase/user-emails";
 import { statementAllowed, type ModerationCategory } from "./categories";
 import { deleteAccountByStaff } from "./deletion";
 import { sendAccessRestored } from "./notices";
@@ -93,18 +94,6 @@ type LogRow = {
 
 export const LOG_COLUMNS =
   "id, action, category, reason, until, report_id, staff_id, slug, owner_emailed, created_at";
-
-/** Staff members' emails by id. */
-export async function staffEmails(ids: (string | null)[]): Promise<Map<string, string>> {
-  const unique = [...new Set(ids.filter((id): id is string => !!id))];
-  if (unique.length === 0) return new Map();
-  const { data, error } = await createAdminClient()
-    .from("users")
-    .select("id, email")
-    .in("id", unique);
-  if (error) throw error;
-  return new Map((data ?? []).map((row) => [row.id, row.email]));
-}
 
 export function toEntry(row: LogRow, staff: Map<string, string>): ModerationEntry {
   return {
@@ -197,7 +186,7 @@ export async function accountModeration(userId: string): Promise<AccountModerati
     if (error) throw error;
     currentRow = (row as LogRow | null) ?? null;
   }
-  const staff = await staffEmails(
+  const staff = await userEmails(
     [...rows, ...(currentRow ? [currentRow] : [])].map((row) => row.staff_id)
   );
   const history = rows.map((row) => toEntry(row, staff));
@@ -526,9 +515,7 @@ export async function repairMismatch(
  */
 export async function logReportAction(row: {
   userId: string | null;
-  endpointId?: string | null;
   slug?: string | null;
-  action: "delete_endpoint";
   category: string | null;
   reason: string | null;
   reportId: string;
@@ -538,9 +525,8 @@ export async function logReportAction(row: {
     .from("moderation_actions")
     .insert({
       user_id: row.userId,
-      endpoint_id: row.endpointId ?? null,
       slug: row.slug ?? null,
-      action: row.action,
+      action: "delete_endpoint",
       category: row.category,
       reason: row.reason,
       report_id: row.reportId,

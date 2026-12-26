@@ -75,7 +75,7 @@ export function RefundHoldLines({
 export function OpsRefunds() {
   const { token } = useOps();
   const [view, setView] = useState<"held" | "recent">("held");
-  const [data, setData] = useState<{ installed: boolean; refunds: HeldRefund[] } | null>(null);
+  const [data, setData] = useState<{ refunds: HeldRefund[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   // Drops an answer once a newer one was asked for, such as for the other view.
@@ -151,11 +151,6 @@ export function OpsRefunds() {
       {error && <p className="text-sm text-destructive-ink">{error}</p>}
       {!data ? (
         <Skeleton className="h-32 w-full rounded-md" />
-      ) : !data.installed ? (
-        <Card className="text-sm text-muted-foreground" render={<p />}>
-          The refund queue is not in this database yet. It arrives with the automatic refunds
-          migration.
-        </Card>
       ) : data.refunds.length === 0 ? (
         <p className="text-sm text-muted-foreground">
           {view === "held" ? "No refund is waiting for a decision." : "No decided refunds yet."}

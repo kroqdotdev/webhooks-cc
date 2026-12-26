@@ -9,8 +9,7 @@ import { gatesOnEdge } from "@/lib/tunnels/edge";
 import { passwordProblem } from "@/lib/tunnels/password-hash";
 import { setNamePassword } from "@/lib/tunnels/passwords";
 import { tunnelPlanOf } from "@/lib/tunnels/plan";
-import { parseJsonBodyWith } from "@/lib/request-validation";
-import { z } from "zod";
+import { readBodyFields } from "@/lib/request-validation";
 
 const LIMIT = 30;
 const WINDOW_MS = 10 * 60_000;
@@ -82,13 +81,10 @@ async function change(
   }
 }
 
-const passwordBody = z.object({ password: z.unknown().optional() });
-
 /** Puts a kept name behind a password: `{password}`. Every preview under it follows. */
 export async function PUT(request: Request, { params }: { params: Promise<{ name: string }> }) {
   // A body that cannot be read is a missing password, which `change` refuses.
-  const parsed = await parseJsonBodyWith(request, passwordBody);
-  const sent = "data" in parsed ? parsed.data.password : undefined;
+  const { password: sent } = await readBodyFields(request);
   return change(request, params, typeof sent === "string" && sent ? sent : undefined);
 }
 

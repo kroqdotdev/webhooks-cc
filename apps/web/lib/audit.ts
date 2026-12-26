@@ -2,7 +2,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import type { Json } from "@/lib/supabase/database";
 import { isAgentTokenRequest } from "@/lib/agent/token-requests";
 import { reportError } from "@/lib/observability";
-import { captureAuditEvent } from "@/lib/analytics-server";
+import { captureAuditEvent, type AuditRowForAnalytics } from "@/lib/analytics-server";
 
 /**
  * Audit trail for state-changing account, team, billing, and endpoint actions
@@ -228,17 +228,9 @@ const POLAR_FIELDS = [
   "currency",
 ] as const;
 
-type AuditRow = {
-  actor_type: "user" | "polar" | "system" | "agent";
-  actor_user_id: string | null;
-  via: "session" | "api_key" | "agent_token" | null;
-  user_agent: string | null;
-  action: string;
+type AuditRow = AuditRowForAnalytics & {
   outcome: AuditOutcome;
-  team_id: string | null;
   target_user_id: string | null;
-  target_id: string | null;
-  metadata: Record<string, unknown>;
 };
 
 export function outcomeForStatus(status: number): AuditOutcome {
