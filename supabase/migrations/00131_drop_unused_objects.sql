@@ -18,6 +18,11 @@ drop function if exists public.increment_user_requests_used(uuid, integer);
 drop function if exists public.increment_endpoint_request_count(uuid, integer);
 -- The app decides this itself (grantActive() in lib/support/shared.ts).
 drop function if exists public.support_grant_active(public.support_tickets);
+-- The free plan's daily cleanup, which 00067 replaced. 00125 removes any job
+-- that still calls it.
+drop function if exists public.cleanup_free_user_requests();
+-- Never called: the app and the triggers read the staff table themselves.
+drop function if exists public.is_staff(uuid);
 
 -- 2. Indexes no query uses ---------------------------------------------------
 

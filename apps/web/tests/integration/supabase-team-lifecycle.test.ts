@@ -1,5 +1,4 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createEndpointForUser } from "@/lib/supabase/endpoints";
 import { adminClient, anonClient } from "./helpers/clients";
 import { createTestAccount } from "./helpers/accounts";
 import { activateTeam as subscribeTeam, createTestTeam } from "./helpers/teams";
@@ -10,7 +9,6 @@ const anon = anonClient();
 const ts = Date.now();
 
 // Team billing is plan-independent: every user below stays on the free plan.
-// Case 5 depends on that — cleanup_free_user_requests only touches free users.
 const OWNER_EMAIL = `test-tl-owner-${ts}@webhooks-test.local`;
 const MEMBER_EMAIL = `test-tl-member-${ts}@webhooks-test.local`;
 const SECOND_MEMBER_EMAIL = `test-tl-member2-${ts}@webhooks-test.local`;
@@ -21,7 +19,6 @@ let secondMemberId: string;
 
 const createdUserIds: string[] = [];
 const createdTeamIds: string[] = [];
-const createdEndpointIds: string[] = [];
 
 async function createTestUser(email: string, name: string): Promise<string> {
   return createTestAccount(email, { name, track: createdUserIds });
@@ -116,39 +113,6 @@ async function runBillingResets() {
   return rows[0] ?? { processed: 0, downgraded: 0, renewed: 0 };
 }
 
-async function insertRequest(endpointId: string, userId: string, teamId: string | null, at: Date) {
-  const { data, error } = await admin
-    .from("requests")
-    .insert({
-      endpoint_id: endpointId,
-      user_id: userId,
-      team_id: teamId,
-      method: "POST",
-      path: teamId ? "/team" : "/personal",
-      headers: { "content-type": "application/json" },
-      body: '{"n":1}',
-      query_params: {},
-      content_type: "application/json",
-      ip: "127.0.0.1",
-      size: 7,
-      received_at: at.toISOString(),
-    })
-    .select("id")
-    .single();
-  if (error) throw error;
-  return (data as { id: string }).id;
-}
-
-async function requestExists(requestId: string): Promise<boolean> {
-  const { data, error } = await admin
-    .from("requests")
-    .select("id")
-    .eq("id", requestId)
-    .maybeSingle();
-  if (error) throw error;
-  return data !== null;
-}
-
 beforeAll(async () => {
   ownerId = await createTestUser(OWNER_EMAIL, "TL Owner");
   memberId = await createTestUser(MEMBER_EMAIL, "TL Member");
@@ -156,11 +120,6 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  if (createdEndpointIds.length > 0) {
-    await admin.from("requests").delete().in("endpoint_id", createdEndpointIds);
-    await admin.from("team_endpoints").delete().in("endpoint_id", createdEndpointIds);
-    await admin.from("endpoints").delete().in("id", createdEndpointIds);
-  }
   if (createdTeamIds.length > 0) {
     await admin.from("teams").delete().in("id", createdTeamIds);
   }
@@ -301,35 +260,10 @@ describe("process_billing_period_resets for teams", () => {
   });
 });
 
-describe("cleanup_free_user_requests team carve-out", () => {
-  it("deletes stale personal requests but spares team-billed ones", async () => {
-    const teamId = await createTestTeam(ownerId, { track: createdTeamIds });
-    const endpoint = await createEndpointForUser({ userId: ownerId, name: "TL retention" });
-    createdEndpointIds.push(endpoint.id);
-
-    const tenDaysAgo = new Date(Date.now() - 10 * 24 * 60 * 60 * 1000);
-    const personalRequestId = await insertRequest(endpoint.id, ownerId, null, tenDaysAgo);
-    const teamRequestId = await insertRequest(endpoint.id, ownerId, teamId, tenDaysAgo);
-
-    const { error } = await admin.rpc("cleanup_free_user_requests");
-    if (error) throw error;
-
-    expect(await requestExists(personalRequestId)).toBe(false);
-    expect(await requestExists(teamRequestId)).toBe(true);
-  });
-});
-
 // `create or replace` preserves a function's existing ACL, so every function
 // this migration re-creates needs its service-role-only grant asserted, not
 // assumed. Mirrors supabase-cleanup.test.ts's check on the ephemeral cleanup RPC.
 describe("service-role-only grants", () => {
-  it("does not allow anonymous clients to invoke the free-user retention rpc", async () => {
-    const { data, error } = await anon.rpc("cleanup_free_user_requests");
-
-    expect(data).toBeNull();
-    expect(error).not.toBeNull();
-  });
-
   it("does not allow anonymous clients to invoke the billing reset rpc", async () => {
     const { data, error } = await anon.rpc("process_billing_period_resets");
 
