@@ -1,3 +1,5 @@
+import { isValidSlug } from "@/lib/slug";
+
 /**
  * Webhook receiver base URL, inlined at build time. Checked here rather than
  * through publicEnv(): the landing page and the dashboard import this file, and
@@ -20,16 +22,13 @@ function requiredUrl(name: string, value: string | undefined): string {
   throw new Error(`${name} must be set to a URL`);
 }
 
-/** Valid slug format: alphanumeric with hyphens/underscores, 1-50 chars */
-const SLUG_REGEX = /^[a-zA-Z0-9_-]{1,50}$/;
-
 /**
  * Constructs the full webhook URL for a given endpoint slug.
  * Validates the slug to prevent URL injection attacks.
  * @throws Error if slug contains invalid characters
  */
 export function getWebhookUrl(slug: string): string {
-  if (!SLUG_REGEX.test(slug)) {
+  if (!isValidSlug(slug)) {
     throw new Error(
       "Invalid slug: must contain only alphanumeric characters, hyphens, and underscores (1-50 chars)"
     );

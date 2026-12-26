@@ -8,7 +8,7 @@ import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@/components/
 import { useAuth } from "@/components/providers/supabase-auth-provider";
 import { useSite } from "@/components/providers/site-provider";
 import { describeConditions } from "@/lib/condition-labels";
-import { trackEndpointSaved } from "@/lib/analytics";
+import { trackMockResponseSaved } from "@/lib/analytics";
 import {
   fetchDashboardRequests,
   previewResponses,
@@ -467,13 +467,9 @@ export function ResponsesSection({ endpoint }: { endpoint: DashboardEndpoint }) 
       if (!ok) return;
       setSubmitted(false);
       const before = JSON.parse(savedJson) as { mock: { status?: number; body?: string } | null };
-      trackEndpointSaved(
-        {
-          name: endpoint.name ?? "",
-          mockStatus: String(before.mock?.status ?? 200),
-          mockBody: before.mock?.body ?? "",
-        },
-        { name: endpoint.name ?? "", mockStatus: fallback.status, mockBody: fallback.body }
+      trackMockResponseSaved(
+        { status: String(before.mock?.status ?? 200), body: before.mock?.body ?? "" },
+        fallback
       );
     });
   };

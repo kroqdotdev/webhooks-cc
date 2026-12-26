@@ -63,8 +63,6 @@ export function ProviderIcon({
   className,
 }: {
   glyph: WebProviderIconGlyph;
-  /** Kept for callers; providers without a logo now show the generic mark. */
-  fallbackText?: string;
   className?: string;
 }) {
   const simpleIcon = SIMPLE_PROVIDER_ICONS[glyph];

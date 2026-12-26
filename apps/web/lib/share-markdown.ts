@@ -1,13 +1,8 @@
-import { shareCommand, type ShareFrameworkPage } from "@/lib/share-framework-pages";
+import { shareGlance, shareTerminals, type ShareFrameworkPage } from "@/lib/share-framework-pages";
 
 /** The canonical HTML URL of a framework's share guide. */
-export function sharePageUrl(appUrl: string, slug: string): string {
+function sharePageUrl(appUrl: string, slug: string): string {
   return `${appUrl}/share/${slug}`;
-}
-
-/** The markdown twin of a framework's share guide. */
-export function shareMarkdownUrl(appUrl: string, slug: string): string {
-  return `${appUrl}/share/${slug}.md`;
 }
 
 /** A fence long enough that the code inside cannot close it. */
@@ -23,16 +18,6 @@ function fence(code: string, language = ""): string {
  * plain markdown, with frontmatter naming the canonical HTML page.
  */
 export function buildShareMarkdown(page: ShareFrameworkPage, appUrl: string): string {
-  const command = shareCommand(page);
-  const glance: [string, string][] = [
-    ["Dev server", `\`${page.devCommand}\`, port ${page.port}`],
-    ["Share it", `\`${command}\``],
-    ["Setting to add", page.hostSetting],
-    ["Without it", page.withoutIt],
-    ["Hot reload", page.hotReload],
-    ["URLs and cookies", page.urlsAndCookies],
-  ];
-
   const lines: string[] = [
     "---",
     `title: ${JSON.stringify(page.title)}`,
@@ -45,18 +30,13 @@ export function buildShareMarkdown(page: ShareFrameworkPage, appUrl: string): st
     "",
     page.intro,
     "",
-    fence(
-      ["# terminal 1: the dev server", page.devCommand, "", "# terminal 2: the link", command].join(
-        "\n"
-      ),
-      "bash"
-    ),
+    fence(shareTerminals(page), "bash"),
     "",
     `The link is \`https://<name>.sharehooks.cc\` and works until you press Ctrl-C. No \`whk\` yet? [Install it and log in](${appUrl}/share#install), which takes a minute.`,
     "",
     `## ${page.label} at a glance`,
     "",
-    ...glance.map(([label, value]) => `- **${label}**: ${value}`),
+    ...shareGlance(page).map(([label, value]) => `- **${label}**: ${value}`),
     "",
     `Your dev server gets each request with \`Host: localhost:${page.port}\`; the public name travels in \`X-Forwarded-Host\`, with \`X-Forwarded-Proto: https\`. [What your server sees](${appUrl}/share#what-your-server-sees) has the rest.`,
   ];

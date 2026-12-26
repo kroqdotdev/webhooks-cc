@@ -36,7 +36,7 @@ export function ProviderBadge({
           color: icon.foreground,
         }}
       >
-        <ProviderIcon glyph={icon.glyph} fallbackText={icon.text} />
+        <ProviderIcon glyph={icon.glyph} />
       </span>
       {label}
     </span>

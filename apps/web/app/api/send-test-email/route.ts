@@ -9,8 +9,8 @@ import { buildTestEmail, DELIVER_PATH, signMailRequest, testDeliveryBody } from 
 import { reportError } from "@/lib/observability";
 import { TURNED_OFF_ERROR } from "@/lib/turned-off";
 import { SITES, siteForHost } from "@/lib/site";
+import { isValidSlug } from "@/lib/slug";
 
-const SLUG_REGEX = /^[a-zA-Z0-9_-]{1,50}$/;
 const DELIVER_TIMEOUT_MS = 10_000;
 
 /**
@@ -55,7 +55,7 @@ export async function POST(request: Request) {
   } catch {
     return Response.json({ error: "Invalid JSON" }, { status: 400 });
   }
-  if (typeof slug !== "string" || !SLUG_REGEX.test(slug)) {
+  if (typeof slug !== "string" || !isValidSlug(slug)) {
     return Response.json({ error: "Invalid slug" }, { status: 400 });
   }
   if (tag !== undefined && (typeof tag !== "string" || !isValidEmailTag(tag, slug))) {

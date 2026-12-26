@@ -29,7 +29,7 @@ describe("provider-catalog", () => {
   test("returns provider-specific UI metadata", () => {
     expect(getWebProviderInfo("discord")).toMatchObject({
       label: "Discord",
-      icon: { glyph: "discord", text: "DC" },
+      icon: { glyph: "discord" },
       algorithm: "Ed25519",
       header: "x-signature-ed25519",
       verificationMode: "publicKey",
@@ -41,7 +41,7 @@ describe("provider-catalog", () => {
     });
     expect(getWebProviderInfo("generic-hmac")).toMatchObject({
       label: "Generic HMAC",
-      icon: { glyph: "generic-hmac", text: "HM" },
+      icon: { glyph: "generic-hmac" },
       verificationMode: "secret",
     });
   });
@@ -56,8 +56,6 @@ describe("provider-catalog", () => {
       const providerInfo = getWebProviderInfo(provider);
 
       expect(providerInfo?.icon.glyph).toBe(provider);
-      // Glyph badges use 2-3 uppercase letters (e.g. "ST", "CAL", "MUX").
-      expect(providerInfo?.icon.text).toMatch(/^[A-Z]{2,3}$/);
     }
   });
 

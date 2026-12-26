@@ -38,12 +38,6 @@ require_cmd() {
   fi
 }
 
-download_optional() {
-  url="$1"
-  out="$2"
-  curl -fsSL "$url" -o "$out" >/dev/null 2>&1
-}
-
 sha256_file() {
   file="$1"
   if command -v sha256sum >/dev/null 2>&1; then
@@ -128,8 +122,7 @@ echo "Downloading checksums..."
 curl -fsSL "$CHECKSUMS_URL" -o "$WHK_TMPDIR/checksums.txt"
 
 # Verify checksums signature with cosign (keyless via sigstore bundle)
-signature_verified=0
-if download_optional "$SIGSTORE_BUNDLE_URL" "$WHK_TMPDIR/checksums.txt.sigstore.json"; then
+if curl -fsSL "$SIGSTORE_BUNDLE_URL" -o "$WHK_TMPDIR/checksums.txt.sigstore.json" >/dev/null 2>&1; then
   if command -v cosign >/dev/null 2>&1; then
     if cosign verify-blob \
       --bundle "$WHK_TMPDIR/checksums.txt.sigstore.json" \
@@ -137,7 +130,6 @@ if download_optional "$SIGSTORE_BUNDLE_URL" "$WHK_TMPDIR/checksums.txt.sigstore.
       --certificate-identity-regexp "$COSIGN_IDENTITY_REGEXP" \
       "$WHK_TMPDIR/checksums.txt" >/dev/null 2>&1; then
       echo "Signature verified (cosign keyless)."
-      signature_verified=1
     else
       echo "Error: cosign signature verification failed." >&2
       exit 1

@@ -12,9 +12,7 @@
  * credential in a path, and loses it the same way.
  */
 
-import { REDACTED_SHARE_PATH, redactSharePaths, redactWebhookUrls } from "./observability-redact";
-
-export { REDACTED_SHARE_PATH };
+import { redactSharePaths, redactWebhookUrls } from "./observability-redact";
 
 /** Query parameters analytics keeps: campaign attribution and a few of our own flags. */
 const KEPT_PARAMS = new Set([

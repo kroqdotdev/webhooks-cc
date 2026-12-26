@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createServer } from "../index";
 import { SKILL_FILES } from "../skill-files";
@@ -9,20 +9,12 @@ import { ask } from "./helpers";
 const SKILL_DIR = join(__dirname, "../../../../plugins/webhooks-cc/skills/webhooks-cc");
 const ctx = {} as never;
 
-function walk(dir: string): string[] {
-  return readdirSync(dir).flatMap((name) => {
-    const path = join(dir, name);
-    return statSync(path).isDirectory() ? walk(path) : [path];
-  });
-}
-
 describe("the agent skill the MCP servers serve", () => {
   it("is the plugin's skill, file for file (run scripts/bundle-skill.mjs after changing it)", () => {
     const onDisk = Object.fromEntries(
-      walk(SKILL_DIR).map((path) => [
-        relative(SKILL_DIR, path).split("\\").join("/"),
-        readFileSync(path, "utf8"),
-      ])
+      readdirSync(SKILL_DIR, { recursive: true, encoding: "utf8" })
+        .filter((file) => statSync(join(SKILL_DIR, file)).isFile())
+        .map((file) => [file.split("\\").join("/"), readFileSync(join(SKILL_DIR, file), "utf8")])
     );
     expect(SKILL_FILES).toEqual(onDisk);
   });

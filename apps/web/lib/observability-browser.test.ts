@@ -13,6 +13,7 @@ import {
   isNoise,
   type ReportedException,
 } from "./observability-browser-filter";
+import { memoryStorage } from "@/lib/test-storage";
 
 const ours = "https://webhooks.cc/_next/static/chunks/app-1a2b.js";
 
@@ -105,15 +106,9 @@ describe("isChunkLoadError", () => {
 describe("tryReloadOnChunkError", () => {
   it("reloads and sets the throttle timestamp on a chunk load error", () => {
     const reloadMock = vi.fn();
-    const storage: Record<string, string> = {};
     vi.stubGlobal("window", {
       location: { reload: reloadMock },
-      sessionStorage: {
-        getItem: (k: string) => storage[k] ?? null,
-        setItem: (k: string, v: string) => {
-          storage[k] = v;
-        },
-      },
+      sessionStorage: memoryStorage(),
     });
 
     const error = new Error("the module factory is not available");
@@ -127,15 +122,9 @@ describe("tryReloadOnChunkError", () => {
 
   it("reloads when sessionStorage holds a corrupted timestamp", () => {
     const reloadMock = vi.fn();
-    const storage: Record<string, string> = { webhooks_chunk_reload: "not-a-number" };
     vi.stubGlobal("window", {
       location: { reload: reloadMock },
-      sessionStorage: {
-        getItem: (k: string) => storage[k] ?? null,
-        setItem: (k: string, v: string) => {
-          storage[k] = v;
-        },
-      },
+      sessionStorage: memoryStorage(new Map([["webhooks_chunk_reload", "not-a-number"]])),
     });
 
     const error = new Error("Loading chunk 1 failed");

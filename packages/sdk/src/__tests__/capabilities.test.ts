@@ -1,5 +1,5 @@
-import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join, relative, sep } from "node:path";
+import { readdirSync, readFileSync } from "node:fs";
+import { basename, join, sep } from "node:path";
 import { describe, expect, it } from "vitest";
 import { WebhooksCC } from "../client";
 
@@ -60,14 +60,6 @@ function expectSameNames(surface: Surface, label: string, actual: Set<string>) {
 const apiDir = join(repo, "apps", "web", "app", "api");
 const METHODS = new Set(["GET", "POST", "PUT", "PATCH", "DELETE"]);
 
-function routeFiles(dir: string): string[] {
-  return readdirSync(dir).flatMap((entry) => {
-    const path = join(dir, entry);
-    if (statSync(path).isDirectory()) return routeFiles(path);
-    return entry === "route.ts" ? [path] : [];
-  });
-}
-
 /** The HTTP methods a route file exports, declared or re-exported. */
 function handlers(source: string): string[] {
   const declared = [
@@ -87,9 +79,10 @@ function handlers(source: string): string[] {
 
 /** "METHOD /api/path" for every handler, with the file that serves it. */
 const routes = new Map<string, string>();
-for (const file of routeFiles(apiDir)) {
-  const path = "/api/" + relative(apiDir, file).split(sep).slice(0, -1).join("/");
-  const source = read(file);
+for (const file of readdirSync(apiDir, { recursive: true, encoding: "utf8" })) {
+  if (basename(file) !== "route.ts") continue;
+  const path = "/api/" + file.split(sep).slice(0, -1).join("/");
+  const source = read(join(apiDir, file));
   for (const method of handlers(source)) {
     routes.set(`${method} ${path.replace(/\/$/, "")}`, source);
   }

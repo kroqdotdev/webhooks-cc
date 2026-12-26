@@ -32,59 +32,31 @@ export interface DocPage {
   content: string; // raw MDX content (without frontmatter)
 }
 
-export interface TocHeading {
-  id: string;
-  text: string;
-  level: 2 | 3;
-}
-
 // -------------------------------------------------------------------
 // Content directory resolution
 // -------------------------------------------------------------------
 
 const CONTENT_DIR = path.resolve(process.cwd(), "../../content/docs");
 
-function slugToFilePath(slug: string): string {
-  const file = slug === "" ? "index" : slug;
-  return path.join(CONTENT_DIR, `${file}.mdx`);
-}
-
 // -------------------------------------------------------------------
 // Read a single doc page
 // -------------------------------------------------------------------
 
 export async function getDocBySlug(slug: string): Promise<DocPage | null> {
-  const filePath = slugToFilePath(slug);
-
-  try {
-    const raw = await fs.readFile(filePath, "utf-8");
-    const { data, content } = parseFrontmatter<DocFrontmatter>(raw);
-    return {
-      slug,
-      frontmatter: data,
-      content,
-    };
-  } catch (err: unknown) {
-    if (!(err && typeof err === "object" && "code" in err && err.code === "ENOENT")) throw err;
-    // Also try index.mdx for directory paths
-    if (slug !== "") {
-      const indexPath = path.join(CONTENT_DIR, slug, "index.mdx");
-      try {
-        const raw = await fs.readFile(indexPath, "utf-8");
-        const { data, content } = parseFrontmatter<DocFrontmatter>(raw);
-        return {
-          slug,
-          frontmatter: data,
-          content,
-        };
-      } catch (err2: unknown) {
-        if (!(err2 && typeof err2 === "object" && "code" in err2 && err2.code === "ENOENT"))
-          throw err2;
-        return null;
-      }
+  // A page is <slug>.mdx, or index.mdx in a directory of that name.
+  const files = slug === "" ? ["index.mdx"] : [`${slug}.mdx`, path.join(slug, "index.mdx")];
+  for (const file of files) {
+    let raw: string;
+    try {
+      raw = await fs.readFile(path.join(CONTENT_DIR, file), "utf-8");
+    } catch (err: unknown) {
+      if (err && typeof err === "object" && "code" in err && err.code === "ENOENT") continue;
+      throw err;
     }
-    return null;
+    const { data, content } = parseFrontmatter<DocFrontmatter>(raw);
+    return { slug, frontmatter: data, content };
   }
+  return null;
 }
 
 // -------------------------------------------------------------------

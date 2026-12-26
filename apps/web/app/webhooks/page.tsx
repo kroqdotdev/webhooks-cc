@@ -80,11 +80,7 @@ export default function WebhooksHubPage() {
                               borderColor: icon.border,
                             }}
                           >
-                            <ProviderIcon
-                              glyph={icon.glyph}
-                              fallbackText={icon.text}
-                              className="h-4 w-4"
-                            />
+                            <ProviderIcon glyph={icon.glyph} className="h-4 w-4" />
                           </span>
                         )}
                         <h3 className="font-bold text-lg group-hover:text-primary transition-colors">

@@ -1764,6 +1764,29 @@ export function shareCommand(page: Pick<ShareFrameworkEntry, "port">): string {
   return `whk share ${page.port}`;
 }
 
+/** Both commands, as they are typed: the dev server, then the share. */
+export function shareTerminals(page: ShareFrameworkPage): string {
+  return [
+    "# terminal 1: the dev server",
+    page.devCommand,
+    "",
+    "# terminal 2: the link",
+    shareCommand(page),
+  ].join("\n");
+}
+
+/** The rows of a guide's "at a glance" table; `backticks` mark code. */
+export function shareGlance(page: ShareFrameworkPage): [string, string][] {
+  return [
+    ["Dev server", `\`${page.devCommand}\`, port ${page.port}`],
+    ["Share it", `\`${shareCommand(page)}\``],
+    ["Setting to add", page.hostSetting],
+    ["Without it", page.withoutIt],
+    ["Hot reload", page.hotReload],
+    ["URLs and cookies", page.urlsAndCookies],
+  ];
+}
+
 /**
  * The frameworks listed after this one in its group, wrapping around, so every
  * page is linked from the same number of siblings (as the provider pages do).

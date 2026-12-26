@@ -71,7 +71,7 @@ export interface SitemapPageDefinition {
 export const PUBLIC_SITEMAP_PAGES: readonly SitemapPageDefinition[] = [
   { path: "/", changeFrequency: "weekly", priority: 1, lastModified: HOME_UPDATED },
   // /go permanently redirects to / (the landing page is the guest dashboard now)
-  // Individual /webhooks/[provider] pages are appended in app/sitemap.xml/route.ts
+  // Individual /webhooks/[provider] pages are appended in lib/sitemap.ts
   { path: "/webhooks", changeFrequency: "monthly", priority: 0.8 },
   // Individual /share/[framework] pages are appended in lib/sitemap.ts, which
   // also dates this page by the newest of them.
@@ -100,110 +100,37 @@ export const PUBLIC_SITEMAP_PAGES: readonly SitemapPageDefinition[] = [
     priority: 0.9,
     lastModified: PRICING_PAGE_UPDATED,
   },
-  // Docs pages are auto-generated from content/docs/ in app/sitemap.xml/route.ts
+  // Docs pages are auto-generated from content/docs/ in lib/sitemap.ts
   {
     path: "/compare",
     changeFrequency: "monthly",
     priority: 0.7,
     lastModified: COMPARE_UPDATED,
   },
-  {
-    path: "/compare/webhook-site",
+  ...[
+    "webhook-site",
+    "ngrok",
+    "beeceptor",
+    "requestbin",
+    "hookdeck",
+    "svix",
+    "stripe-cli",
+    "smee",
+    "localtunnel",
+    "cloudflare-tunnel",
+    "pinggy",
+    "mailtrap",
+    "mailosaur",
+    "mailslurp",
+    // Category pages: the servers and inboxes an AI agent can use.
+    "webhook-mcp-servers",
+    "ai-agent-email-inboxes",
+  ].map((slug): SitemapPageDefinition => ({
+    path: `/compare/${slug}`,
     changeFrequency: "monthly",
     priority: 0.6,
     lastModified: COMPARE_UPDATED,
-  },
-  {
-    path: "/compare/ngrok",
-    changeFrequency: "monthly",
-    priority: 0.6,
-    lastModified: COMPARE_UPDATED,
-  },
-  {
-    path: "/compare/beeceptor",
-    changeFrequency: "monthly",
-    priority: 0.6,
-    lastModified: COMPARE_UPDATED,
-  },
-  {
-    path: "/compare/requestbin",
-    changeFrequency: "monthly",
-    priority: 0.6,
-    lastModified: COMPARE_UPDATED,
-  },
-  {
-    path: "/compare/hookdeck",
-    changeFrequency: "monthly",
-    priority: 0.6,
-    lastModified: COMPARE_UPDATED,
-  },
-  {
-    path: "/compare/svix",
-    changeFrequency: "monthly",
-    priority: 0.6,
-    lastModified: COMPARE_UPDATED,
-  },
-  {
-    path: "/compare/stripe-cli",
-    changeFrequency: "monthly",
-    priority: 0.6,
-    lastModified: COMPARE_UPDATED,
-  },
-  {
-    path: "/compare/smee",
-    changeFrequency: "monthly",
-    priority: 0.6,
-    lastModified: COMPARE_UPDATED,
-  },
-  {
-    path: "/compare/localtunnel",
-    changeFrequency: "monthly",
-    priority: 0.6,
-    lastModified: COMPARE_UPDATED,
-  },
-  {
-    path: "/compare/cloudflare-tunnel",
-    changeFrequency: "monthly",
-    priority: 0.6,
-    lastModified: COMPARE_UPDATED,
-  },
-  {
-    path: "/compare/pinggy",
-    changeFrequency: "monthly",
-    priority: 0.6,
-    lastModified: COMPARE_UPDATED,
-  },
-  {
-    path: "/compare/mailtrap",
-    changeFrequency: "monthly",
-    priority: 0.6,
-    lastModified: COMPARE_UPDATED,
-  },
-  {
-    path: "/compare/mailosaur",
-    changeFrequency: "monthly",
-    priority: 0.6,
-    lastModified: COMPARE_UPDATED,
-  },
-  {
-    path: "/compare/mailslurp",
-    changeFrequency: "monthly",
-    priority: 0.6,
-    lastModified: COMPARE_UPDATED,
-  },
-  // Category pages: the servers and inboxes an AI agent can use.
-  {
-    path: "/compare/webhook-mcp-servers",
-    changeFrequency: "monthly",
-    priority: 0.6,
-    lastModified: COMPARE_UPDATED,
-  },
-  {
-    path: "/compare/ai-agent-email-inboxes",
-    changeFrequency: "monthly",
-    priority: 0.6,
-    lastModified: COMPARE_UPDATED,
-  },
+  })),
   // /tools and each tool page are appended from lib/tools/catalog.ts in lib/sitemap.ts
   // The "X vs Y" pages: two other tools compared (lib/compare-pairs.ts).
   ...COMPARE_PAIRS.map((pair): SitemapPageDefinition => ({
@@ -212,7 +139,7 @@ export const PUBLIC_SITEMAP_PAGES: readonly SitemapPageDefinition[] = [
     priority: 0.6,
     lastModified: comparePairUpdated(pair),
   })),
-  // Blog pages are dynamically generated from Supabase in app/sitemap.xml/route.ts
+  // Blog pages are dynamically generated from Supabase in lib/sitemap.ts
   {
     path: "/installation",
     changeFrequency: "monthly",

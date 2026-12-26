@@ -250,7 +250,7 @@ const HTTP_CLIENTS: readonly (readonly [RegExp, string])[] = [
   [/^GuzzleHttp\//, "php"],
 ];
 
-/** The product token each of our own clients puts in its User-Agent, by client name. */
+/** Each of our own clients' User-Agent token; an agent token used through one counts as that client. */
 const OWN_CLIENT_TOKENS: Record<string, string> = {
   mcp_remote: "webhooks-cc-mcp-remote",
   mcp: "webhooks-cc-mcp",
@@ -278,9 +278,6 @@ export function clientVersionFromUserAgent(userAgent: string | null | undefined)
   return match ? match[1] : null;
 }
 
-/** Clients that name themselves; an agent token used through one is counted as that client. */
-const OWN_CLIENTS = new Set(["mcp_remote", "mcp", "cli", "python_sdk", "go_sdk", "typescript_sdk"]);
-
 /**
  * The client behind a request or audit row: the one its user agent names, else
  * `agent` for agent tokens. Audit events and the daily read counts
@@ -288,7 +285,7 @@ const OWN_CLIENTS = new Set(["mcp_remote", "mcp", "cli", "python_sdk", "go_sdk",
  */
 export function requestClient(via: AuditRowForAnalytics["via"], userAgent: string | null): string {
   const client = clientFromUserAgent(userAgent);
-  if (via === "agent_token" && !OWN_CLIENTS.has(client)) return "agent";
+  if (via === "agent_token" && !Object.hasOwn(OWN_CLIENT_TOKENS, client)) return "agent";
   return client;
 }
 
