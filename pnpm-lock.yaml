@@ -185,8 +185,8 @@ importers:
         specifier: ^0.5.21
         version: 0.5.21
       ssh2:
-        specifier: ^1.17.0
-        version: 1.17.0
+        specifier: ^2.0.0
+        version: 2.0.0
       tailwind-merge:
         specifier: ^3.7.3
         version: 3.7.3
@@ -3868,9 +3868,9 @@ packages:
   space-separated-tokens@2.0.2:
     resolution: {integrity: sha512-PEGlAwrG8yXGXRjW32fGbg66JAlOAwbObuqVoJpv/mRgoWDQfgH1wDPvtzWyUSNAXBGSk8h755YDbbcEy3SH2Q==}
 
-  ssh2@1.17.0:
-    resolution: {integrity: sha512-wPldCk3asibAjQ/kziWQQt1Wh3PgDFpC0XpwclzKcdT1vql6KeYxf5LIt4nlFkUeR8WuphYMKqUA56X4rjbfgQ==}
-    engines: {node: '>=10.16.0'}
+  ssh2@2.0.0:
+    resolution: {integrity: sha512-Ha+KaFFB3eUkue711s80yOd+7dBmnQQQnkXIpoStT/Fa74IfQlhUV4HLT8Xf8wXVhjYnzGDSLSzpjlIpLlVRiQ==}
+    engines: {node: '>=16.0.0'}
 
   standard-as-callback@2.1.0:
     resolution: {integrity: sha512-qoRRSyROncaz1z0mvYqIE4lCd9p2R90i6GxW3uZv5ucSu8tU7B5HXUP1gG8pVZsYNVaXjk8ClXHPttLyxAL48A==}
@@ -8298,7 +8298,7 @@ snapshots:
 
   space-separated-tokens@2.0.2: {}
 
-  ssh2@1.17.0:
+  ssh2@2.0.0:
     dependencies:
       asn1: 0.2.6
       bcrypt-pbkdf: 1.0.2
