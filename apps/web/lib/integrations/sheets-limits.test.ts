@@ -1,5 +1,5 @@
 import { jsonByteLength, renderTemplate } from "@webhooks-cc/sdk";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { RequestRecord } from "@/lib/supabase/requests";
 import { templateContextFor } from "@/lib/request-context";
 import { MAX_CELL_CHARS, RowsTooLargeError, rowsFor } from "./sheets";
@@ -157,7 +157,11 @@ describe("rowsFor", () => {
   });
 
   it("lets other work run in between", async () => {
-    const columns = Array.from({ length: 50 }, () => column("{{ item.sku }} ".repeat(60)));
+    // Every look at the clock is a millisecond later, so the test does not
+    // depend on how fast the machine is.
+    let now = performance.now();
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => ++now);
+    const columns = Array.from({ length: 50 }, () => column("{{ item.sku }}"));
     let turns = 0;
     let done = false;
     const count = () => {
@@ -167,6 +171,8 @@ describe("rowsFor", () => {
     setImmediate(count);
     await rowsFor(request("", 100), { rows: "line_items", columns }, endpoint, plain);
     done = true;
-    expect(turns).toBeGreaterThan(5);
+    clock.mockRestore();
+    // 5,000 cells, in turns of 10 ms.
+    expect(turns).toBeGreaterThan(400);
   });
 });
