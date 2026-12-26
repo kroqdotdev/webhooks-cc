@@ -704,6 +704,58 @@ export async function getRequestsByIds(ids: string[]): Promise<RequestRecord[]> 
   return (data ?? []).map(normalizeRequest);
 }
 
+/** Ids per query, which keeps them short enough for its URL. */
+const PIECE_IDS = 50;
+/** The rows of one query, about, at most: an answer is read in one piece. */
+const PIECE_BYTES = 4 * 1024 * 1024;
+
+/**
+ * Requests by id in pieces of a few megabytes, in the order of the ids: with
+ * its body, its text and what its attachments gave, one can take 4 MB. A
+ * request that is no longer stored is missing from its piece.
+ */
+export async function* getRequestsInPieces(
+  ids: string[]
+): AsyncGenerator<{ ids: string[]; requests: RequestRecord[] }, void, void> {
+  for (let start = 0; start < ids.length; start += PIECE_IDS) {
+    const some = ids.slice(start, start + PIECE_IDS);
+    const sizes = some.length > 1 ? await rowSizes(some) : new Map<string, number>();
+    let piece: string[] = [];
+    let bytes = 0;
+    for (const id of some) {
+      const size = sizes.get(id) ?? 0;
+      if (piece.length > 0 && bytes + size > PIECE_BYTES) {
+        yield { ids: piece, requests: await getRequestsByIds(piece) };
+        piece = [];
+        bytes = 0;
+      }
+      piece.push(id);
+      bytes += size;
+    }
+    yield { ids: piece, requests: await getRequestsByIds(piece) };
+  }
+}
+
+/** About how large each request's row is, at most, once it is read whole. */
+async function rowSizes(ids: string[]): Promise<Map<string, number>> {
+  const { data, error, status } = await createAdminClient()
+    .from("requests")
+    .select("id, size, request_parses(status)")
+    .in("id", ids)
+    .returns<{ id: string; size: number; request_parses: unknown }[]>();
+  if (error) throw withStatus(error, status);
+  const MiB = 1024 * 1024;
+  return new Map(
+    (data ?? []).map((row) => {
+      const parses = Array.isArray(row.request_parses)
+        ? row.request_parses.length > 0
+        : !!row.request_parses;
+      // The body, then an email's text, HTML and headers again.
+      return [row.id, 3 * Math.min(row.size, MiB) + (parses ? MiB : 0)];
+    })
+  );
+}
+
 export async function getRequestByIdForUser(
   userId: string,
   requestId: string

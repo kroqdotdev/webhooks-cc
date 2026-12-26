@@ -1,14 +1,18 @@
 import {
+  bindTemplateSteps,
+  compileTemplate,
   EMAIL_TEMPLATE_ROOTS,
   REQUEST_TEMPLATE_ROOTS,
   renderTemplate,
   templateWork,
   unknownPlaceholders,
+  type CompiledTemplate,
 } from "@webhooks-cc/sdk";
 import type { EmailField } from "@webhooks-cc/sdk/email";
 import type { Json } from "@/lib/supabase/database";
 import type { RequestRecord } from "@/lib/supabase/requests";
 import { templateContextFor } from "@/lib/request-context";
+import { inTurns, nextTurn, rest, turnIsOver } from "@/lib/turns";
 
 /**
  * The Google Sheets destination: each captured request (or, from phase 2,
@@ -151,16 +155,34 @@ export class RowsTooLargeError extends Error {
   }
 }
 
-/** How large rows are as written, by the size of a cell. */
-export function rowsBytes(rows: string[][], cellBytes: (value: string) => number): number {
-  return rows.reduce((sum, row) => row.reduce((n, value) => n + cellBytes(value), sum), 0);
+/** The rows of one request, with their size. */
+export interface BuiltRows {
+  rows: string[][];
+  chars: number;
+  /** Their size as `written` counts it; 0 without. */
+  bytes: number;
+}
+
+/** Each config's columns, read once however many requests they are filled in for. */
+const compiledColumns = new WeakMap<readonly SheetsColumn[], CompiledTemplate[]>();
+
+function compiled(columns: readonly SheetsColumn[]): CompiledTemplate[] {
+  let templates = compiledColumns.get(columns);
+  if (!templates) {
+    templates = columns.map((column) => compileTemplate(column.value));
+    compiledColumns.set(columns, templates);
+  }
+  return templates;
 }
 
 /**
  * The rows one captured request adds; RowsTooLargeError past `maxChars`
  * characters, or past `written.max` bytes in the form they are written in.
+ *
+ * Each column is filled in from the request once, and only what depends on
+ * the line item again for each row. Other work runs in between.
  */
-export function rowsFor(
+export async function rowsFor(
   request: RequestRecord,
   config: Pick<SheetsConfig, "rows" | "columns">,
   endpoint: { slug: string; name: string | null },
@@ -170,35 +192,52 @@ export function rowsFor(
     maxChars?: number;
     written?: { cellBytes: (value: string) => number; max: number };
   }
-): string[][] {
+): Promise<BuiltRows> {
   const context = templateContextFor(request, endpoint, options);
-  // Line items arrive with layouts (phase 2); until an email has any, it is one
-  // row, whose item columns are blank rather than their placeholders as typed.
-  const items = lineItemsOf(context);
-  const contexts =
-    config.rows !== "line_items"
-      ? [context]
-      : items.length > 0
-        ? items.map((item) => ({ ...context, item }))
-        : [{ ...context, item: {} }];
-  const maxChars = options.maxChars ?? MAX_ROWS_CHARS;
-  const work = templateWork(ROWS_WORK_CHARS);
   const { written } = options;
-  let total = 0;
-  let bytes = 0;
-  return contexts.map((ctx) =>
-    config.columns.map((column) => {
-      // Each cell is cut while it is filled in, so a long value is never built in full.
-      const value = cell(
-        renderTemplate(column.value, ctx, { mode: "text", maxBytes: MAX_CELL_CHARS * 4, work })
-      );
-      if (work.left < 0) throw new RowsTooLargeError(true);
-      total += value.length;
-      if (written) bytes += written.cellBytes(value);
-      if (total > maxChars || (written && bytes > written.max)) throw new RowsTooLargeError();
-      return value;
-    })
-  );
+  const work = templateWork(ROWS_WORK_CHARS);
+  // Each cell is cut while it is filled in, so a long value is never built in full.
+  const cellOptions = { mode: "text", maxBytes: MAX_CELL_CHARS * 4, work } as const;
+  const cellFor = (template: CompiledTemplate, values: Record<string, unknown>) => {
+    const value = cell(renderTemplate(template, values, cellOptions));
+    if (work.left < 0) throw new RowsTooLargeError(true);
+    return { value, bytes: written ? written.cellBytes(value) : 0 };
+  };
+
+  // An email without line items is one row, whose item columns are blank
+  // rather than their placeholders as typed.
+  const perItem = config.rows === "line_items";
+  const found = perItem ? lineItemsOf(context) : [];
+  const items = found.length > 0 ? found : [{}];
+  const columns: { template: CompiledTemplate; same: ReturnType<typeof cellFor> | null }[] = [];
+  for (const column of compiled(config.columns)) {
+    // A cell has a uuid of its own.
+    const template = await inTurns(
+      bindTemplateSteps(column, context, perItem ? ["item", "uuid"] : [], cellOptions)
+    );
+    if (work.left < 0) throw new RowsTooLargeError(true);
+    const isText = template.parts.every((part) => part.type === "text");
+    columns.push({ template, same: isText ? cellFor(template, {}) : null });
+    await rest();
+  }
+
+  const maxChars = options.maxChars ?? MAX_ROWS_CHARS;
+  const built: BuiltRows = { rows: [], chars: 0, bytes: 0 };
+  for (const item of items) {
+    const row: string[] = [];
+    for (const { template, same } of columns) {
+      const { value, bytes } = same ?? cellFor(template, { item });
+      built.chars += value.length;
+      built.bytes += bytes;
+      if (built.chars > maxChars || (written && built.bytes > written.max)) {
+        throw new RowsTooLargeError();
+      }
+      row.push(value);
+      if (turnIsOver()) await nextTurn();
+    }
+    built.rows.push(row);
+  }
+  return built;
 }
 
 function lineItemsOf(context: Record<string, unknown>): Record<string, unknown>[] {

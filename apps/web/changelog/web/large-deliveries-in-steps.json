@@ -1,0 +1,9 @@
+{
+  "title": "Large deliveries",
+  "items": [
+    "Google Sheets rows, file drop files (CSV, XML, JSON), JSON templates and spreadsheets attached to emails are now processed in short steps, so other deliveries and pages keep moving while a large one is worked on",
+    "Rows for emails with many line items and many columns are built faster",
+    "When one account has many large deliveries at once, they share the capacity for large deliveries with other accounts",
+    "When the data connection to an FTP server closes before a file drop has finished sending, the drop now fails and is retried, where before it could stay unfinished"
+  ]
+}

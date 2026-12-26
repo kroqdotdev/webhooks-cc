@@ -71,6 +71,15 @@ const queue = {
   batchesEnd: false,
   /** Rows appended to a sheet. */
   appended: [] as string[][],
+  /** How long Google takes to give an access token. */
+  tokenMs: 0,
+  /** Deliveries put back while their throttle's slot was still taken. */
+  releasedWithSlot: 0,
+  /** The server of the file drops; without one, reading where they go does not come to an end. */
+  drop: null as { open: () => Promise<void>; put: (nth: number) => Promise<void> } | null,
+  dropsOpened: 0,
+  filesTried: 0,
+  filesWritten: [] as string[],
 };
 
 /** A claimed row, as claim_email_deliveries() returns it. */
@@ -182,6 +191,7 @@ vi.mock("@/lib/supabase/admin", () => ({
       if (name === "release_email_delivery") {
         const row = queue.rows[own];
         queue.released++;
+        if (row && queue.slotsTaken.has(row.destination)) queue.releasedWithSlot++;
         if (row) {
           row.attempts--;
           row.lockedUntil = 0;
@@ -189,7 +199,13 @@ vi.mock("@/lib/supabase/admin", () => ({
         }
         return { data: null, error: null };
       }
-      // The rest of a Sheets batch, which may not come to an end.
+      if (name === "file_drops_allowed") return { data: true, error: null };
+      if (name === "record_drop_deliveries") {
+        const ids = args.p_delivery_ids as string[];
+        queue.rows = queue.rows.filter((row) => !ids.includes(row.id));
+        return { data: null, error: null };
+      }
+      // The rest of a batch, which may not come to an end.
       if (name === "claim_destination_deliveries") {
         queue.takenAlong.push(args.p_limit as number);
         if (!queue.batchesEnd) return new Promise(() => undefined);
@@ -227,9 +243,10 @@ vi.mock("@/lib/supabase/admin", () => ({
       while (claimed.length < (args.p_limit as number)) {
         let row: Row | undefined;
         for (const other of due) {
-          // Sheets appends keep the order: one at a time, the oldest first.
+          // Sheets appends and file drops: one at a time, the oldest first.
           const first = queue.rows.find((row) => row.destination === other.destination);
-          if (other.claim?.forward_format === "sheets" && other !== first) continue;
+          const format = other.claim?.forward_format;
+          if ((format === "sheets" || format === "file_drop") && other !== first) continue;
           if (leased(other) || busy(other) >= (args.p_per_endpoint as number)) continue;
           if (holds(other) + 1 > Math.max(32 - under.all - 1, 1)) continue;
           const less = row && (holds(other) - holds(row) || busy(other) - busy(row));
@@ -281,8 +298,15 @@ vi.mock("@/lib/supabase/admin", () => ({
           : {
               eq: (_column: string, value: string) => ({
                 maybeSingle: async () => {
-                  // A file drop reads where it goes: that does not come to an end.
-                  if (columns.includes("drop_secret")) return new Promise(() => undefined);
+                  if (columns.includes("drop_secret")) {
+                    if (!queue.drop) return new Promise(() => undefined);
+                    const data = {
+                      config: ftp,
+                      format: "file_drop",
+                      drop_secret_encrypted: "\\x00",
+                    };
+                    return { data, error: null };
+                  }
                   if (table === "endpoint_destinations") {
                     const changed = new Date(queue.changedAt.get(value) ?? 0);
                     return { data: { updated_at: changed.toISOString() }, error: null };
@@ -319,8 +343,8 @@ vi.mock("@/lib/supabase/admin", () => ({
   }),
 }));
 
-vi.mock("@/lib/supabase/requests", () => ({
-  getRequestsByIds: async (ids: string[]) => {
+vi.mock("@/lib/supabase/requests", () => {
+  const getRequestsByIds = async (ids: string[]) => {
     if (queue.failLoads > 0) {
       queue.failLoads--;
       throw new Error("connection reset");
@@ -331,8 +355,14 @@ vi.mock("@/lib/supabase/requests", () => ({
       const email = { subject: "", from: [], to: [], cc: [], text, html: null, attachments: [] };
       return { ...captured(id), kind: "email", email };
     });
-  },
-}));
+  };
+  return {
+    getRequestsByIds,
+    getRequestsInPieces: async function* (ids: string[]) {
+      if (ids.length > 0) yield { ids, requests: await getRequestsByIds(ids) };
+    },
+  };
+});
 
 const captured = (id: string) => ({
   id,
@@ -368,9 +398,39 @@ vi.mock("node:worker_threads", async () => {
 vi.mock("@/lib/integrations/google", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/integrations/google")>()),
   googleConfig: () => ({}),
-  accessToken: async () => "token",
+  accessToken: async () => (await wait(queue.tokenMs), "token"),
+  appendBody: async (rows: string[][]) => rows,
   appendRows: async (_token: string, _id: string, _sheet: string, rows: string[][]) =>
     void queue.appended.push(...rows),
+}));
+
+const ftp = {
+  protocol: "ftp",
+  host: "files.acme.example",
+  port: 21,
+  username: "acme",
+  folder: "",
+  file: "csv",
+  rows: "email",
+  columns: [{ header: "Id", value: "{{id}}" }],
+  prefix: "",
+  batch: false,
+};
+
+vi.mock("@/lib/drops/target", () => ({
+  decryptDropSecret: () => ({ password: "x" }),
+  openDropTarget: async () => {
+    queue.dropsOpened++;
+    await queue.drop!.open();
+    return {
+      hostKey: null,
+      close: async () => undefined,
+      put: async (name: string) => {
+        await queue.drop!.put(++queue.filesTried);
+        queue.filesWritten.push(name);
+      },
+    };
+  },
 }));
 
 vi.mock("@/lib/supabase/google-connections", () => ({
@@ -460,6 +520,12 @@ describe("the forwarding loop", () => {
       takenAlong: [],
       batchesEnd: false,
       appended: [],
+      tokenMs: 0,
+      releasedWithSlot: 0,
+      drop: null,
+      dropsOpened: 0,
+      filesTried: 0,
+      filesWritten: [],
     });
   });
 
@@ -619,6 +685,28 @@ describe("the forwarding loop", () => {
     expect(queue.mostSending).toBe(8);
     // None was claimed and put back.
     expect(rows.map((row) => row.attempts)).toEqual(rows.map(() => 1));
+  });
+
+  it("shares the places of large sends between accounts", async () => {
+    queue.answersIn.set("*", 14_000);
+    for (let i = 0; i < 10; i++) enqueue(`hang${i}`, 4, { ...large, account: "hang" });
+    await start();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(queue.sending).toBe(4);
+    for (let i = 0; i < 10; i++) {
+      const shop = `shop${i}`;
+      queue.answersIn.set(shop, 20);
+      const queued = Date.now();
+      enqueue(shop, 1, large);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(sentTo(shop)).toHaveLength(1);
+      expect(sentTo(shop)[0]!.at - queued).toBeLessThan(500);
+    }
+    // What waited for a place is sent in its turn, on its first try.
+    const rows = queue.rows.filter((row) => row.destination.startsWith("hang"));
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(queue.sent.filter((send) => send.id.startsWith("hang")).length).toBeGreaterThan(8);
+    expect(Math.max(...rows.map((row) => row.attempts))).toBe(1);
   });
 
   it("starts those only on the tick too, and what fails while its body is built", async () => {
@@ -908,10 +996,10 @@ describe("the forwarding loop", () => {
   });
 
   describe("a Sheets batch whose searches wait long for their turn", () => {
-    const begin = async () => {
+    const begin = async (throttle = 0) => {
       queue.searchMs = 25_000;
       queue.batchesEnd = true;
-      const waits = searched(5);
+      const waits = searched(5, throttle);
       enqueue("sheet", 2, { ...waits, claim: { ...waits.claim, ...sheets } });
       const rows = [...queue.rows];
       await start();
@@ -922,9 +1010,11 @@ describe("the forwarding loop", () => {
     };
 
     it("is appended with new leases, on its first try", async () => {
-      const [first] = await begin();
+      const [first] = await begin(600);
       await vi.advanceTimersByTimeAsync(10_000);
       expect(queue.appended).toEqual([[first!.id]]);
+      // The other one, put back, leaves it the throttle's slot.
+      expect(queue.slotsTaken).toEqual(new Set(["sheet"]));
       expect(queue.recorded).toEqual([
         expect.objectContaining({ p_delivery_id: first!.id, p_attempt: 1, p_error: null }),
       ]);
@@ -936,6 +1026,107 @@ describe("the forwarding loop", () => {
       await vi.advanceTimersByTimeAsync(10_000);
       expect(queue.appended).toEqual([]);
       expect(queue.recorded).toEqual([]);
+    });
+
+    it.each([
+      ["another claim has it", (row: Row) => Object.assign(row, { attempts: 2 })],
+      ["nobody can say who has it", () => (queue.failRenewals = Infinity)],
+    ])("gives the throttle's slot back when %s", async (_when, happens) => {
+      const [first] = await begin(600);
+      expect(queue.slotsTaken).toEqual(new Set(["sheet"]));
+      happens(first!);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(queue.appended).toEqual([]);
+      expect(queue.slotsTaken).toEqual(new Set());
+    });
+  });
+
+  it("puts a Sheets batch back when the process stops before its append", async () => {
+    const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
+    queue.batchesEnd = true;
+    queue.tokenMs = 1000;
+    enqueue("sheet", 3, { claim: sheets });
+    const rows = [...queue.rows];
+    await start();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(rows.map((row) => row.attempts)).toEqual([1, 1, 1]);
+    process.emit("SIGTERM");
+    process.exit(0);
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(exit).toHaveBeenCalled();
+    expect(queue.appended).toEqual([]);
+    expect(queue.recorded).toEqual([]);
+    expect(rows.map((row) => [row.attempts, row.lockedUntil])).toEqual(Array(3).fill([0, 0]));
+  });
+
+  describe("a delivery with its throttle's slot, when the process stops", () => {
+    const stopped = async (format: Record<string, unknown>) => {
+      vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
+      queue.batchesEnd = true;
+      const filtered = searched(1, 600, quick);
+      enqueue("shop", 1, { ...filtered, claim: { ...filtered.claim, ...format } });
+      const [row] = queue.rows;
+      await start();
+      await vi.advanceTimersByTimeAsync(500);
+      expect(queue.slotsTaken).toEqual(new Set(["shop"]));
+      process.emit("SIGTERM");
+      await vi.advanceTimersByTimeAsync(4000);
+      expect(queue.releasedWithSlot).toBe(0);
+      expect(queue.slotsTaken).toEqual(new Set());
+      expect([row!.attempts, row!.lockedUntil]).toEqual([0, 0]);
+    };
+
+    it("goes back without it before its append", async () => {
+      queue.tokenMs = 1000;
+      await stopped(sheets);
+      expect(queue.appended).toEqual([]);
+    });
+
+    it("goes back without it before its file is written", async () => {
+      queue.drop = { open: () => wait(1000).then(() => undefined), put: async () => undefined };
+      await stopped({ forward_format: "file_drop" });
+      expect(queue.filesWritten).toEqual([]);
+    });
+  });
+
+  describe("the files of a drop after one that failed", () => {
+    const works = async () => undefined;
+    const failsIn = (ms: number) => async () => {
+      await wait(ms);
+      throw new Error("The connection closed.");
+    };
+    const drop = async (server: NonNullable<typeof queue.drop>) => {
+      queue.batchesEnd = true;
+      queue.drop = server;
+      enqueue("drop", 6, { claim: { forward_format: "file_drop" } });
+      await start();
+      await vi.advanceTimersByTimeAsync(25_000);
+    };
+
+    it("go out over a new connection", async () => {
+      await drop({ open: works, put: (nth) => (nth === 1 ? failsIn(0) : works)() });
+      expect(queue.filesWritten).toHaveLength(5);
+      expect(queue.recorded).toHaveLength(1);
+      expect(queue.dropsOpened).toBe(2);
+    });
+
+    it("fail together when the server is gone", async () => {
+      const open = () => (queue.dropsOpened === 1 ? works : failsIn(10_000))();
+      await drop({ open, put: failsIn(0) });
+      expect(queue.recorded).toHaveLength(6);
+      expect(queue.dropsOpened).toBe(2);
+    });
+
+    it("go out when that one took long", async () => {
+      await drop({ open: works, put: (nth) => (nth === 1 ? failsIn(20_000) : works)() });
+      expect(queue.filesWritten).toHaveLength(5);
+      expect(queue.recorded).toHaveLength(1);
+    });
+
+    it("go back untried when the second takes long as well", async () => {
+      await drop({ open: works, put: failsIn(10_000) });
+      expect(queue.recorded).toHaveLength(2);
+      expect(queue.released).toBe(4);
     });
   });
 

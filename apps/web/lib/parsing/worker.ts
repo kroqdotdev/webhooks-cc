@@ -1,4 +1,4 @@
-import type { Layout, ParsedAttachment, ParsedEmail } from "@webhooks-cc/sdk/email";
+import type { Layout, LineItemsSpec, ParsedAttachment, ParsedEmail } from "@webhooks-cc/sdk/email";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getRequestsByIds, type RequestRecord } from "@/lib/supabase/requests";
 import type { Json } from "@/lib/supabase/database";
@@ -11,13 +11,14 @@ import { serverEnv } from "@/lib/env";
 import { startHeartbeat } from "@/lib/status/heartbeat";
 import { attachmentKey } from "@/lib/storage/attachments";
 import { getObjectBytes, isObjectStorageConfigured, putObject } from "@/lib/storage/object-store";
-import { forAccount, timeWaited } from "@/lib/thread";
-import { clipText, fitParsed } from "./fit";
+import { rest } from "@/lib/turns";
+import { forAccount, JobError, runOnThread, timeWaited } from "@/lib/thread";
+import type { FileRead } from "@/lib/thread-jobs";
+import { fitParsed } from "./fit";
 import {
   attachmentMatcher,
   chooseLayout,
   layoutFieldValues,
-  lineItemsFromSheets,
   lineItemsFromText,
   LINE_ITEMS_BUDGET_MS,
   storedLayouts,
@@ -28,8 +29,8 @@ import {
   MAX_PARSE_BYTES,
   parserFormatFor,
   runParser,
+  unreadable,
   type ParserFormat,
-  type ParserOutput,
 } from "./parser";
 
 /**
@@ -119,52 +120,15 @@ export async function accountOf(
   return { userId, teamId: null, layoutsCap: planEntitlements(user?.plan).layoutsPerEndpoint };
 }
 
-/** What a file's stored parse holds: the parser's output and the page cap it ran with. */
-type StoredParse = ParserOutput & { maxPages?: number };
-
-/** The summary of a parse that goes in the result (and the email JSON); fitParsed cuts it to size. */
-function summary(
-  index: number,
-  filename: string | null,
-  output: ParserOutput,
-  pages: number
-): ParsedAttachment {
-  return {
-    index,
-    filename,
-    format: output.format,
-    pages,
-    ...(output.sheets.length > 0
-      ? {
-          sheets: output.sheets.slice(0, 50).map((sheet) => ({
-            name: sheet.name,
-            rows: sheet.rows.slice(0, INLINE_ROWS),
-            rowCount: sheet.rowCount,
-            truncated: sheet.truncated || sheet.rows.length > INLINE_ROWS,
-          })),
-        }
-      : {}),
-    ...(output.text !== null ? { text: clipText(output.text, INLINE_TEXT) } : {}),
-    truncated: output.truncated,
-    error: output.error?.code ?? null,
-  };
-}
-
-interface FileResult {
-  parsed: ParsedAttachment;
-  /** Sheets, kept only for line items read from a spreadsheet. */
-  sheets: ParserOutput["sheets"];
-}
-
 interface ParseOptions {
   /** Charge and run the parser; a preview only reads stored parses. */
   mayCharge: boolean;
-  /** Which attachments to parse (the line items' spreadsheet), or every parseable one. */
-  only?: (filename: string | null, format: ParserFormat) => boolean;
-  /** Stop after the first file whose parse has rows (line items read one spreadsheet). */
-  firstWithRows?: boolean;
-  /** When the job's time runs out. */
-  deadline: number;
+  /** Read line items from the first spreadsheet that matches and has rows. */
+  lineItems: LineItemsSpec | null;
+  /** Parse only what the line items need: matching spreadsheets, until one has rows. */
+  onlyLineItems: boolean;
+  /** When the job's time runs out: later by every wait for the thread. */
+  deadlineNow: () => number;
 }
 
 /** The request was deleted while it was being parsed: nothing to store or complete. */
@@ -208,39 +172,67 @@ async function chargeFile(
   return result?.granted ? Number(result.charged ?? 0) : null;
 }
 
+/** What an email's attachments gave. */
+interface ParsedFiles {
+  attachments: ParsedAttachment[];
+  lineItems: FileRead["lineItems"];
+  pages: number;
+}
+
+/** How fast the thread reads a parse at least, one of many small cells. */
+const FILE_BYTES_PER_MS = 15_000;
+
 /** Parses (or reads the stored parse of) the email's attachments. */
 async function parseAttachments(
   request: RequestRecord,
   account: Account,
   options: ParseOptions
-): Promise<{ results: FileResult[]; pages: number }> {
+): Promise<ParsedFiles> {
   const email = request.email!;
-  const results: FileResult[] = [];
-  let pages = 0;
+  const files: ParsedFiles = { attachments: [], lineItems: null, pages: 0 };
+  const spec = options.lineItems;
+  const matches = attachmentMatcher(spec?.attachment);
+  let foundRows = false;
   for (const [index, attachment] of email.attachments.entries()) {
-    if (results.length >= MAX_FILES) break;
+    if (files.attachments.length >= MAX_FILES || (options.onlyLineItems && foundRows)) break;
+    await rest();
     const format = parserFormatFor(attachment.filename, attachment.contentType);
     if (!format) continue;
-    if (options.only && !options.only(attachment.filename, format)) continue;
+    const forLineItems =
+      spec !== null && !foundRows && SPREADSHEETS.has(format) && matches(attachment.filename ?? "");
+    if (options.onlyLineItems && !forLineItems) continue;
     const base = { index, filename: attachment.filename, format, pages: 0 };
-    // Records a file's outcome; true when the caller wants no more files.
-    const keep = (parsed: ParsedAttachment, output: ParserOutput | null): boolean => {
-      results.push({
-        parsed,
-        sheets: output && SPREADSHEETS.has(format) ? output.sheets : [],
-      });
-      return (
-        options.firstWithRows === true &&
-        output !== null &&
-        output.sheets.some((sheet) => sheet.rows.length > 1)
+    const keepError = (error: string) => files.attachments.push({ ...base, error });
+    // A parse as JSON, read on the thread: it can be 40 MB.
+    const read = (json: Uint8Array, storeWith: number | null) =>
+      runOnThread(
+        {
+          kind: "file",
+          json,
+          index,
+          filename: attachment.filename,
+          maxRows: INLINE_ROWS,
+          maxText: INLINE_TEXT,
+          lineItems: forLineItems ? spec : null,
+          storeWith,
+        },
+        json.byteLength / FILE_BYTES_PER_MS
       );
+    const keep = (file: FileRead, charged: number) => {
+      files.pages += charged;
+      files.attachments.push({ ...file.attachment, pages: charged });
+      if (!file.lineItems || file.output.error) return;
+      // The first with rows past its header, else the first of them all.
+      if (file.hasRows) files.lineItems = file.lineItems;
+      else files.lineItems ??= file.lineItems;
+      foundRows = file.hasRows;
     };
     if (!email.stored || !isObjectStorageConfigured()) {
-      keep({ ...base, error: "not_kept" }, null);
+      keepError("not_kept");
       continue;
     }
     if (attachment.size > MAX_PARSE_BYTES) {
-      keep({ ...base, error: "too_large" }, null);
+      keepError("too_large");
       continue;
     }
 
@@ -248,14 +240,15 @@ async function parseAttachments(
     // already paid for is cheap to deliver, but not without bound: a run of
     // slow reads must not keep a slot for good (the status heartbeat counts
     // on JOB_BUDGET_MS + STORED_READ_GRACE_MS and a few slow calls).
-    if (Date.now() > options.deadline + STORED_READ_GRACE_MS) {
-      keep({ ...base, error: "time" }, null);
+    if (Date.now() > options.deadlineNow() + STORED_READ_GRACE_MS) {
+      keepError("time");
       continue;
     }
     // Parsed before (a retry, a replay or the preview): read it again,
     // unless it was cut off at a balance that has room for more now.
     const storedBytes = await getObjectBytes(parsedKey(request.id, index));
-    const stored = storedBytes ? (JSON.parse(storedBytes.toString("utf8")) as StoredParse) : null;
+    const storedFile = storedBytes ? await read(storedBytes, null) : null;
+    const stored = storedFile?.output ?? null;
     let available: number | null = null;
     const cutAtBalance =
       stored !== null &&
@@ -264,69 +257,68 @@ async function parseAttachments(
       stored.maxPages !== undefined &&
       stored.maxPages < MAX_PAGES_PER_FILE;
     if (cutAtBalance && options.mayCharge) available = await pagesAvailable(account);
-    if (stored && !(cutAtBalance && available !== null && available > 0)) {
+    if (storedFile && stored && !(cutAtBalance && available !== null && available > 0)) {
       if (!options.mayCharge) {
-        if (keep(summary(index, attachment.filename, stored, 0), stored)) break;
+        keep(storedFile, 0);
         continue;
       }
       // Charges only what this file did not pay for yet (nothing on a retry).
       const charged = await chargeFile(request, index, account, stored.error ? 0 : stored.pages);
       if (charged === null) {
-        keep({ ...base, error: "limit" }, null);
+        keepError("limit");
         continue;
       }
-      pages += charged;
-      if (keep(summary(index, attachment.filename, stored, charged), stored)) break;
+      keep(storedFile, charged);
       continue;
     }
     if (!options.mayCharge) {
-      keep({ ...base, error: "not_parsed" }, null);
+      keepError("not_parsed");
       continue;
     }
-    if (Date.now() > options.deadline) {
-      keep({ ...base, error: "time" }, null);
+    if (Date.now() > options.deadlineNow()) {
+      keepError("time");
       continue;
     }
     // Pages this file already paid for count toward what it may use again.
     available ??= await pagesAvailable(account);
     const paid = stored?.pages ?? 0;
     if (available + paid <= 0) {
-      keep({ ...base, error: "limit" }, null);
+      keepError("limit");
       continue;
     }
     const bytes = await getObjectBytes(attachmentKey(request.id, index));
     if (!bytes) {
-      keep({ ...base, error: "not_kept" }, null);
+      keepError("not_kept");
       continue;
     }
     const maxPages = Math.min(MAX_PAGES_PER_FILE, available + paid);
-    const output = await runParser(bytes, format, maxPages, options.deadline - Date.now());
+    const parsed = await runParser(bytes, format, maxPages, options.deadlineNow() - Date.now());
+    const file = await read(parsed, maxPages).catch((error) => {
+      // Only what the output says about the file; without a thread the job is retried.
+      if (!(error instanceof JobError)) throw error;
+      return read(unreadable(format), maxPages);
+    });
+    const { output } = file;
     // Stored before charging, definite failures too: a retry or a replay
     // reads it instead of parsing again, and charge_parsed_file charges it
     // once. A transient failure is not kept, so a replay parses again.
     if (!(await requestStillExists(request.id))) throw new GoneError();
-    if (!output.transient) {
-      const storedParse: StoredParse = { ...output, maxPages };
-      await putObject(
-        parsedKey(request.id, index),
-        JSON.stringify(storedParse),
-        "application/json"
-      );
+    if (file.stored) {
+      await putObject(parsedKey(request.id, index), file.stored, "application/json");
     }
     if (output.error || output.pages === 0) {
-      if (keep(summary(index, attachment.filename, output, 0), null)) break;
+      keep({ ...file, lineItems: null }, 0);
       continue;
     }
     const charged = await chargeFile(request, index, account, output.pages);
     if (charged === null) {
       // Another email used the last pages meanwhile.
-      keep({ ...base, error: "limit" }, null);
+      keepError("limit");
       continue;
     }
-    pages += charged;
-    if (keep(summary(index, attachment.filename, output, charged), output)) break;
+    keep(file, charged);
   }
-  return { results, pages };
+  return files;
 }
 
 /**
@@ -367,48 +359,43 @@ export async function parseEmail(
     };
   }
   const spec = layout.lineItems ?? null;
-  const deadline = deadlineNow();
-  const files =
-    layout.parseAttachments === true
-      ? await parseAttachments(request, account, { mayCharge, deadline })
-      : spec?.from === "attachment"
-        ? // Only the spreadsheet the line items read, and only until one has rows.
-          await parseAttachments(request, account, {
-            mayCharge,
-            deadline,
-            only: (filename, format) =>
-              SPREADSHEETS.has(format) && attachmentMatcher(spec.attachment)(filename ?? ""),
-            firstWithRows: true,
-          })
-        : { results: [], pages: 0 };
+  const fromAttachment = spec?.from === "attachment";
+  const files: ParsedFiles =
+    layout.parseAttachments === true || fromAttachment
+      ? await parseAttachments(request, account, {
+          mayCharge,
+          deadlineNow,
+          lineItems: fromAttachment ? spec : null,
+          onlyLineItems: layout.parseAttachments !== true,
+        })
+      : { attachments: [], lineItems: null, pages: 0 };
   let lineItems: LineItems = { rows: [], columns: [] };
   if (spec && !outOfTime()) {
-    lineItems =
-      spec.from === "attachment"
-        ? lineItemsFromSheets(
-            spec,
-            files.results.map((item) => ({ parsed: item.parsed, sheets: item.sheets }))
-          )
-        : // A short budget of its own: nothing else runs on the thread meanwhile.
-          await lineItemsFromText(
-            request,
-            spec,
-            Math.min(deadline - Date.now(), LINE_ITEMS_BUDGET_MS)
-          );
+    if (fromAttachment) lineItems = files.lineItems ?? lineItems;
+    else {
+      lineItems = await lineItemsFromText(
+        request,
+        spec,
+        Math.min(LINE_ITEMS_BUDGET_MS, deadlineNow() - Date.now())
+      );
+    }
   }
   const fields = outOfTime() ? {} : await layoutFieldValues(request, layout);
   const late = outOfTime();
   return {
-    result: fitParsed({
-      status: "matched",
-      layout: { id: layout.id, name: layout.name },
-      fields,
-      lineItems: lineItems.rows,
-      lineItemColumns: lineItems.columns,
-      attachments: files.results.map((item) => item.parsed),
-      pages: files.pages,
-      ...(late || lineItems.truncated ? { truncated: true } : {}),
-    }),
+    result: fitParsed(
+      {
+        status: "matched",
+        layout: { id: layout.id, name: layout.name },
+        fields,
+        lineItems: lineItems.rows,
+        lineItemColumns: lineItems.columns,
+        attachments: files.attachments,
+        pages: files.pages,
+        ...(late || lineItems.truncated ? { truncated: true } : {}),
+      },
+      fromAttachment && files.lineItems?.cut === true
+    ),
     pages: files.pages,
     outOfTime: late,
   };

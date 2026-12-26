@@ -88,13 +88,23 @@ export function fitAttachment(
   };
 }
 
+/** Line items that alone could never fit the result, halved as fitParsed() halves them. */
+export function fitRows<T>(rows: T[]): { rows: T[]; cut: boolean } {
+  let kept = rows;
+  while (kept.length > 0 && size(kept) > MAX_PARSED_BYTES) {
+    kept = kept.slice(0, Math.floor(kept.length / 2));
+  }
+  return { rows: kept, cut: kept.length < rows.length };
+}
+
 /**
- * The whole result within MAX_PARSED_BYTES: each attachment within its own
- * budget first; then, while it is still too large, the attachments' rows
- * and text go (their counts stay), then line items from the end. `truncated`
- * says something was cut; the stored parse has all of it.
+ * The whole result, whose attachments are each within their own budget
+ * (fitAttachment), within MAX_PARSED_BYTES: while it is too large, the
+ * attachments' rows and text go (their counts stay), then line items from the
+ * end. `truncated` says something was cut; the stored parse has all of it.
+ * `cut` says that line items were cut before (fitRows).
  */
-export function fitParsed(parsed: ParsedEmail, max = MAX_PARSED_BYTES): ParsedEmail {
+export function fitParsed(parsed: ParsedEmail, cut = false): ParsedEmail {
   // Columns: at most 30, with short names; a column name can be the
   // sender's (a sheet's header), so it is cut like a value.
   const names = parsed.lineItemColumns.length
@@ -117,9 +127,8 @@ export function fitParsed(parsed: ParsedEmail, max = MAX_PARSED_BYTES): ParsedEm
     ...parsed,
     lineItems,
     lineItemColumns: parsed.lineItemColumns.length ? kept.map((name) => short.get(name)!) : [],
-    attachments: parsed.attachments.map((attachment) => fitAttachment(attachment)),
   };
-  if (size(result) <= max) return result;
+  if (!cut && size(result) <= MAX_PARSED_BYTES) return result;
   result = {
     ...result,
     truncated: true,
@@ -139,10 +148,13 @@ export function fitParsed(parsed: ParsedEmail, max = MAX_PARSED_BYTES): ParsedEm
       truncated: true,
     })),
   };
-  if (size(result) <= max) return result;
+  if (size(result) <= MAX_PARSED_BYTES) return result;
   // Line items last: halve until they fit.
   let keep = result.lineItems.length;
-  while (keep > 0 && size({ ...result, lineItems: result.lineItems.slice(0, keep) }) > max) {
+  while (
+    keep > 0 &&
+    size({ ...result, lineItems: result.lineItems.slice(0, keep) }) > MAX_PARSED_BYTES
+  ) {
     keep = Math.floor(keep / 2);
   }
   return { ...result, lineItems: result.lineItems.slice(0, keep) };

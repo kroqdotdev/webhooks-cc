@@ -1,4 +1,5 @@
 import net from "node:net";
+import { Readable } from "node:stream";
 import { allowPrivateTargets } from "@/lib/forwarding/config";
 import { BLOCKED_PORTS, isBlockedAddress, resolveForwardTarget } from "@/lib/forwarding/target";
 
@@ -389,4 +390,17 @@ export async function openDropSocket(
   } else opened = await direct(name, port);
   options.connections?.add(opened.socket);
   return opened;
+}
+
+/** Bytes written at once. */
+const WRITE_BYTES = 256 * 1024;
+
+/** A file as a stream, so that it is encrypted a piece at a time. */
+export function fileStream(data: Buffer): Readable {
+  function* pieces() {
+    for (let start = 0; start < data.byteLength; start += WRITE_BYTES) {
+      yield data.subarray(start, start + WRITE_BYTES);
+    }
+  }
+  return Readable.from(pieces());
 }

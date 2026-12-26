@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { compileRegex, findMs, regexFind, regexTest, testMs } from "./regex";
-import { JobError, runOnThread } from "./thread";
+import { runOnThread } from "./thread";
 import { runJob } from "./thread-jobs";
 
 const long = `${"Lorem ipsum. ".repeat(20_000)}Order: B-1001 for Acme`;
@@ -50,8 +50,31 @@ describe("runOnThread", () => {
   });
 
   it("passes on a job's own failure and goes on", async () => {
-    const bad = { kind: "find" as const, pattern: "(", text: "a" };
-    await expect(runOnThread(bad, 1)).rejects.toBeInstanceOf(JobError);
-    expect(await runOnThread({ ...bad, pattern: "a" }, 1)).toBe("a");
+    const file = {
+      kind: "file" as const,
+      index: 0,
+      filename: "a.csv",
+      maxRows: 1,
+      maxText: 10,
+      lineItems: { from: "attachment" as const },
+      storeWith: 5,
+    };
+    await expect(runOnThread({ ...file, json: Buffer.from("{") }, 1)).rejects.toThrow(/JSON/);
+    const parsed = {
+      format: "csv",
+      pages: 1,
+      truncated: false,
+      sheets: [{ name: null, rows: [["SKU"], ["A-1"]], rowCount: 2, truncated: false }],
+      text: null,
+      pageTexts: null,
+      error: null,
+    };
+    const read = await runOnThread({ ...file, json: Buffer.from(JSON.stringify(parsed)) }, 1);
+    expect(read.hasRows).toBe(true);
+    expect(read.lineItems).toEqual({ rows: [{ SKU: "A-1" }], columns: ["SKU"], cut: false });
+    expect(read.attachment.sheets).toEqual([
+      { name: null, rows: [["SKU"]], rowCount: 2, truncated: true },
+    ]);
+    expect(JSON.parse(Buffer.from(read.stored!).toString())).toEqual({ ...parsed, maxPages: 5 });
   });
 });

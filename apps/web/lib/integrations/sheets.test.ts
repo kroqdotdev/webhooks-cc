@@ -10,6 +10,8 @@ const config = (header: string) => ({
   columns: [{ header, value: "{{ subject }}" }],
 });
 
+const rowsOf = async (...args: Parameters<typeof rowsFor>) => (await rowsFor(...args)).rows;
+
 describe("parseSheetsConfig", () => {
   it("refuses a blank or whitespace header", () => {
     for (const header of ["", "   "]) {
@@ -78,8 +80,8 @@ describe("rowsFor", () => {
     { header: "Qty", value: "{{ item.qty }}" },
   ];
 
-  it("adds a row per line item, each with the email's own values too", () => {
-    const rows = rowsFor(
+  it("adds a row per line item, each with the email's own values too", async () => {
+    const rows = await rowsOf(
       order([
         { sku: "A-1", qty: "2" },
         { sku: "B-2", qty: "1" },
@@ -96,13 +98,13 @@ describe("rowsFor", () => {
     ]);
   });
 
-  it("adds one row for an email with no line items, and one per email when asked", () => {
-    expect(rowsFor(order([]), { rows: "line_items", columns }, endpoint, options)).toEqual([
+  it("adds one row for an email with no line items, and one per email when asked", async () => {
+    expect(await rowsOf(order([]), { rows: "line_items", columns }, endpoint, options)).toEqual([
       ["1001", "", ""],
     ]);
     // Two items, still one row: a row per email, not per item.
     expect(
-      rowsFor(
+      await rowsOf(
         order([
           { sku: "A-1", qty: "2" },
           { sku: "B-2", qty: "1" },
@@ -114,9 +116,9 @@ describe("rowsFor", () => {
     ).toEqual([["1001"]]);
   });
 
-  it("adds one row with blank item columns for an email without a parse", () => {
+  it("adds one row with blank item columns for an email without a parse", async () => {
     expect(
-      rowsFor(
+      await rowsOf(
         { ...order([]), parsed: undefined },
         { rows: "line_items", columns: [columns[1], columns[2]] },
         endpoint,

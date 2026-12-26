@@ -3,7 +3,7 @@ import https from "node:https";
 import type net from "node:net";
 import { AwsClient } from "aws4fetch";
 import { allowPrivateTargets } from "@/lib/forwarding/config";
-import { DropError, openDropSocket, type DropConnections } from "./connect";
+import { DropError, fileStream, openDropSocket, type DropConnections } from "./connect";
 import { secureSocket } from "./tls";
 
 /**
@@ -100,9 +100,10 @@ export async function s3Put(
     region: options.region,
     service: "s3",
   });
+  // Signed without its body, which would only be copied: over S3 it is not
+  // part of the signature.
   const signed = await client.sign(url.toString(), {
     method: "PUT",
-    body: new Uint8Array(data),
     headers: { "content-type": contentType, "content-length": String(data.byteLength) },
   });
   const headers: Record<string, string> = {};
@@ -167,6 +168,6 @@ export async function s3Put(
         error instanceof DropError ? error : new DropError("The storage could not be reached.")
       )
     );
-    request.end(data);
+    fileStream(data).pipe(request);
   }).finally(() => socket.destroy());
 }

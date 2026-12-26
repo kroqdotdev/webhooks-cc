@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ParsedEmail } from "@webhooks-cc/sdk/email";
-import { clipText, fitAttachment, fitParsed, MAX_PARSED_BYTES } from "./fit";
+import { clipText, fitAttachment, fitParsed, fitRows, MAX_PARSED_BYTES } from "./fit";
 
 const EMOJI = String.fromCodePoint(0x1f4e6);
 
@@ -73,13 +73,15 @@ describe("fitParsed", () => {
     };
     const big = parsed({
       lineItems: Array.from({ length: 1000 }, (_, i) => ({ sku: `S-${i}`, note: "n".repeat(900) })),
-      attachments: Array.from({ length: 20 }, (_, index) => ({
-        index,
-        filename: `f${index}.csv`,
-        format: "csv",
-        pages: 1,
-        sheets: [sheet],
-      })),
+      attachments: Array.from({ length: 20 }, (_, index) =>
+        fitAttachment({
+          index,
+          filename: `f${index}.csv`,
+          format: "csv",
+          pages: 1,
+          sheets: [sheet],
+        })
+      ),
     });
     const fitted = fitParsed(big);
     expect(Buffer.byteLength(JSON.stringify(fitted))).toBeLessThanOrEqual(MAX_PARSED_BYTES);
@@ -88,5 +90,20 @@ describe("fitParsed", () => {
     expect(fitted.attachments[0].sheets![0].rowCount).toBe(1000);
     expect(fitted.lineItems.length).toBeGreaterThan(0);
     expect(fitted.lineItems[0].sku).toBe("S-0");
+  });
+
+  it("cuts line items the same when they were halved beforehand", () => {
+    const lineItems = Array.from({ length: 900 }, (_, i) => ({
+      sku: `S-${i}`,
+      note: "é".repeat(999),
+    }));
+    const sheets = [{ name: "a", rows: [["1"]], rowCount: 1, truncated: false }];
+    const attachments = [{ index: 0, filename: "a.csv", format: "csv", pages: 1, sheets }];
+    const whole = parsed({ lineItems, lineItemColumns: ["sku", "note"], attachments });
+    const fitted = fitParsed(whole);
+    expect(fitted.lineItems).toHaveLength(450);
+    const before = fitRows(lineItems);
+    expect(before.cut).toBe(true);
+    expect(fitParsed({ ...whole, lineItems: before.rows }, true)).toEqual(fitted);
   });
 });

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { RequestRecord } from "@/lib/supabase/requests";
 import { LAYOUT_TEMPLATES, layoutTemplate, type LayoutTemplate } from "./layout-templates";
 import {
+  attachmentMatcher,
   chooseLayout,
   layoutFieldValues,
   layoutsProblems,
@@ -85,16 +86,9 @@ describe("layout templates", () => {
         ["LS-01", "Linen shirt", "4", "156.00"],
         ["CT-02", "Canvas tote", "2", "48.00"],
       ];
+      expect(attachmentMatcher(spec.attachment)(template.sample.attachment ?? "")).toBe(true);
       const parsed = lineItemsFromSheets(spec, [
-        {
-          parsed: {
-            index: 0,
-            filename: template.sample.attachment ?? "",
-            format: "csv",
-            pages: 1,
-          },
-          sheets: [{ name: null, rows, rowCount: rows.length, truncated: false }],
-        },
+        { name: null, rows, rowCount: rows.length, truncated: false },
       ]);
       expect(parsed.rows).toEqual(template.result.lineItems);
     } else {

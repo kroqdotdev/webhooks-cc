@@ -1,12 +1,17 @@
 import { parentPort, workerData } from "node:worker_threads";
 import { RE2JS } from "re2js";
+import type { LineItemsSpec, ParsedAttachment } from "@webhooks-cc/sdk/email";
+import { clipText, fitAttachment, fitRows } from "./parsing/fit.ts";
+import { lineItemsFromSheets, type LineItems } from "./parsing/sheet-items.ts";
+import type { ParserOutput } from "./parsing/parser.ts";
 
 /**
  * Work that takes long in one piece, and the thread it runs on (lib/thread.ts
- * starts it): a search with a large pattern through a large text, which cannot
- * be interrupted.
+ * starts it): a search with a large pattern through a large text, or reading
+ * the output of the attachment parser. Neither can be interrupted.
  *
- * In the tests Node runs this file as it is, so it imports packages only.
+ * In the tests Node runs this file as it is, so what it imports, and what
+ * that imports, is a package or a path with its extension.
  */
 
 /** Whether a pattern matches anywhere in a text. */
@@ -45,12 +50,43 @@ export interface FoundRows {
   truncated: boolean;
 }
 
-export type Job = TestJob | FindJob | RowsJob;
+/** The parser's output for one file, cut to what an email's result keeps of it. */
+export interface FileJob {
+  kind: "file";
+  /** The output as JSON: the parser's own, or as it was stored. */
+  json: Uint8Array;
+  index: number;
+  filename: string | null;
+  /** Rows of a sheet and characters of text kept. */
+  maxRows: number;
+  maxText: number;
+  /** Read line items from its sheets, too. */
+  lineItems: LineItemsSpec | null;
+  /** The page limit it was parsed with, when the output is to be stored. */
+  storeWith: number | null;
+}
+
+/** What a file's stored parse holds: the parser's output and the page cap it ran with. */
+export type StoredParse = ParserOutput & { maxPages?: number };
+
+export interface FileRead {
+  output: Pick<StoredParse, "pages" | "truncated" | "error" | "maxPages">;
+  attachment: ParsedAttachment;
+  /** Whether a sheet has rows past its header. */
+  hasRows: boolean;
+  /** The line items read from its sheets; null when none were asked for, or it has no sheet. */
+  lineItems: (LineItems & { cut: boolean }) | null;
+  /** The parse to store, as JSON; null for a failure that says nothing about the file. */
+  stored: Uint8Array | null;
+}
+
+export type Job = TestJob | FindJob | RowsJob | FileJob;
 
 export interface JobResults {
   test: boolean;
   find: string | null;
   rows: FoundRows;
+  file: FileRead;
 }
 
 /** The text between the markers, when there are any. */
@@ -97,10 +133,53 @@ export function firstMatch(regex: RE2JS, text: string): string | null {
   return (regex.groupCount() >= 1 ? matcher.group(1) : matcher.group(0)) ?? null;
 }
 
+function readFile(job: FileJob): FileRead {
+  const parsed = JSON.parse(new TextDecoder().decode(job.json)) as StoredParse;
+  const { sheets, text } = parsed;
+  const attachment = fitAttachment({
+    index: job.index,
+    filename: job.filename,
+    format: parsed.format,
+    pages: 0,
+    ...(sheets.length > 0
+      ? {
+          sheets: sheets.slice(0, 50).map((sheet) => ({
+            name: sheet.name,
+            rows: sheet.rows.slice(0, job.maxRows),
+            rowCount: sheet.rowCount,
+            truncated: sheet.truncated || sheet.rows.length > job.maxRows,
+          })),
+        }
+      : {}),
+    ...(text !== null ? { text: clipText(text, job.maxText) } : {}),
+    truncated: parsed.truncated,
+    error: parsed.error?.code ?? null,
+  });
+  const lineItems =
+    job.lineItems && sheets.length > 0 ? lineItemsFromSheets(job.lineItems, sheets) : null;
+  return {
+    output: {
+      pages: parsed.pages,
+      truncated: parsed.truncated,
+      error: parsed.error,
+      maxPages: parsed.maxPages,
+    },
+    attachment,
+    hasRows: sheets.some((sheet) => sheet.rows.length > 1),
+    lineItems: lineItems && { ...lineItems, ...fitRows(lineItems.rows) },
+    stored:
+      job.storeWith === null || parsed.transient
+        ? null
+        : new TextEncoder().encode(JSON.stringify({ ...parsed, maxPages: job.storeWith })),
+  };
+}
+
 /** Runs one job here and now. */
 export function runJob<J extends Job>(job: J): JobResults[J["kind"]] {
   const run = (): JobResults[Job["kind"]] => {
     switch (job.kind) {
+      case "file":
+        return readFile(job);
       case "rows":
         return findRows(job);
       // Not RE2JS's test(): for some patterns it takes longer than find(),

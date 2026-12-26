@@ -167,29 +167,23 @@ describe("lineItemsFromSheets", () => {
     rowCount: 2,
     truncated: false,
   };
-  const file = (filename: string) => ({
-    parsed: { index: 0, filename, format: "csv", pages: 1 },
-    sheets: [sheet],
-  });
-
   it("maps columns by header or letter, in the order given", () => {
     const items = lineItemsFromSheets(
       {
         from: "attachment",
-        attachment: "*.CSV",
         columns: [
           { name: "qty", column: "qty" },
           { name: "sku", column: "A" },
         ],
       },
-      [file("order.csv")]
+      [sheet]
     );
     expect(items.columns).toEqual(["qty", "sku"]);
     expect(items.rows).toEqual([{ qty: "2", sku: "A-1" }]);
   });
 
   it("keeps every column by its header, __proto__ included", () => {
-    const items = lineItemsFromSheets({ from: "attachment" }, [file("order.csv")]);
+    const items = lineItemsFromSheets({ from: "attachment" }, [sheet]);
     expect(items.columns).toEqual(["SKU", "Qty", "__proto__"]);
     expect(Object.keys(items.rows[0])).toEqual(["SKU", "Qty", "__proto__"]);
   });
@@ -197,20 +191,23 @@ describe("lineItemsFromSheets", () => {
   it("keeps at most 30 columns with short, distinct names", () => {
     const header = Array.from({ length: 40 }, (_, i) => (i < 2 ? "Same" : "n".repeat(500) + i));
     const items = lineItemsFromSheets({ from: "attachment" }, [
-      {
-        parsed: { index: 0, filename: "w.csv", format: "csv", pages: 1 },
-        sheets: [{ name: null, rows: [header, header], rowCount: 2, truncated: false }],
-      },
+      { name: null, rows: [header, header], rowCount: 2, truncated: false },
     ]);
     expect(items.columns).toHaveLength(30);
     expect(items.columns.slice(0, 2)).toEqual(["Same", "Same_2"]);
     expect(Math.max(...items.columns.map((name) => name.length))).toBeLessThanOrEqual(100);
   });
 
-  it("reads only files matching the wildcard", () => {
-    expect(
-      lineItemsFromSheets({ from: "attachment", attachment: "*.xlsx" }, [file("order.csv")])
-    ).toEqual({ rows: [], columns: [] });
+  it("reads the sheet asked for, or nothing without it", () => {
+    const other = { ...sheet, name: "Notes", rows: [["Note"], ["hi"]] };
+    const read = (name: string) =>
+      lineItemsFromSheets({ from: "attachment", sheet: name }, [sheet, other]);
+    expect(read("notes").rows).toEqual([{ Note: "hi" }]);
+    expect(read("missing")).toEqual({ rows: [], columns: [] });
+  });
+
+  it("matches files by the wildcard, in any case", () => {
+    expect(attachmentMatcher("*.CSV")("order.csv")).toBe(true);
     expect(attachmentMatcher("orders-*.csv")("Orders-2026.csv")).toBe(true);
     expect(attachmentMatcher("orders-*.csv")("terms.pdf")).toBe(false);
     expect(attachmentMatcher(undefined)("anything")).toBe(true);
