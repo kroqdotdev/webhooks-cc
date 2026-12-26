@@ -34,7 +34,7 @@ export const CLI_VERSION = "1.24.0";
 export const SDK_VERSION = "1.38.0";
 export const PYTHON_SDK_VERSION = "0.15.0";
 export const GO_SDK_VERSION = "0.15.0";
-export const MCP_VERSION = "2.9.0";
+export const MCP_VERSION = "2.9.1";
 
 export const CHANGELOG: ChangelogEntry[] = [
   ...RELEASE.entries,
@@ -3777,6 +3777,15 @@ export const CHANGELOG: ChangelogEntry[] = [
   },
 
   // ─── MCP ────────────────────────────────────────────────────────────
+  {
+    version: "2.9.1",
+    date: "2026-12-26",
+    title: "configure_forwarding says what clearing the URL deletes",
+    track: "mcp",
+    items: [
+      "The `url` parameter of `configure_forwarding` says that `null` deletes the destination with its settings and signing secret, so pause forwarding with `enabled: false` instead",
+    ],
+  },
   {
     version: "2.9.0",
     date: "2026-12-26",
