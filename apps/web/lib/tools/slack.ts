@@ -1,4 +1,4 @@
-import type { AnswerExplanation, ProviderAnswer } from "./answer";
+import { parsePastedObject, type AnswerExplanation, type ProviderAnswer } from "./answer";
 import { curlCommand, shellQuote } from "./curl";
 import { describeWait } from "./send-limit";
 
@@ -31,7 +31,6 @@ export const SLACK_URL_EXAMPLE = "https://hooks.slack.com/services/T000/B000/XXX
 
 /** Slack's advice for a message's text (chat.postMessage); longer text is cut off at 40,000. */
 export const SLACK_TEXT_ADVISED_MAX = 4000;
-export const SLACK_TEXT_MAX = 40000;
 
 export type ParsedSlackWebhook = { ok: true; url: string } | { ok: false; problem: string };
 
@@ -103,21 +102,9 @@ export function buildSlackTextPayload(text: string): BuiltSlackPayload {
 
 /** The message from JSON the person wrote themselves (blocks, attachments). */
 export function buildSlackJsonPayload(json: string): BuiltSlackPayload {
-  if (!json.trim()) return { ok: false, problem: "Paste the JSON to send." };
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(json);
-  } catch (error) {
-    const reason = error instanceof Error ? error.message : "it could not be read";
-    return { ok: false, problem: `This is not valid JSON: ${reason}` };
-  }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    return {
-      ok: false,
-      problem: 'The JSON should be an object, such as {"text": "Hello"}.',
-    };
-  }
-  const payload = parsed as SlackPayload;
+  const parsed = parsePastedObject(json, '{"text": "Hello"}');
+  if (!parsed.ok) return parsed;
+  const payload: SlackPayload = parsed.object;
   if (!("text" in payload) && !("blocks" in payload) && !("attachments" in payload)) {
     return {
       ok: false,

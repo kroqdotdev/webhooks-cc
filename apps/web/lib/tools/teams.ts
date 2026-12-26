@@ -1,4 +1,4 @@
-import type { AnswerExplanation, ProviderAnswer } from "./answer";
+import { parsePastedObject, type AnswerExplanation, type ProviderAnswer } from "./answer";
 import { curlCommand, shellQuote } from "./curl";
 
 /**
@@ -54,13 +54,10 @@ const CARD_SCHEMA = "http://adaptivecards.io/schemas/adaptive-card.json";
 /** How long to hold the send button after a 429 whose Retry-After the page cannot read. */
 export const TEAMS_DEFAULT_HOLD_MS = 30_000;
 
-export type TeamsHost = "powerplatform" | "logic";
-
 export type ParsedTeamsWebhook =
   | {
       ok: true;
       url: string;
-      host: TeamsHost;
       /** Things to know before sending; the URL is still sent. */
       warnings: string[];
     }
@@ -138,10 +135,8 @@ export function parseTeamsWebhookUrl(input: string): ParsedTeamsWebhook {
     );
   }
 
-  let kind: TeamsHost;
-  if (POWERPLATFORM_HOST.test(host)) kind = "powerplatform";
-  else if (LOGIC_HOST.test(host)) kind = "logic";
-  else {
+  const onLogic = LOGIC_HOST.test(host);
+  if (!onLogic && !POWERPLATFORM_HOST.test(host)) {
     return problem(
       `This URL is on ${host}. A Teams Workflows webhook URL is on a host ending in environment.api.powerplatform.com (older ones in logic.azure.com).`
     );
@@ -160,10 +155,10 @@ export function parseTeamsWebhookUrl(input: string): ParsedTeamsWebhook {
 
   const warnings: string[] = [];
   if (!url.searchParams.get("sig")) warnings.push(NO_SIG_WARNING);
-  if (kind === "logic") warnings.push(LOGIC_WARNING);
+  if (onLogic) warnings.push(LOGIC_WARNING);
 
   url.hash = "";
-  return { ok: true, url: url.href, host: kind, warnings };
+  return { ok: true, url: url.href, warnings };
 }
 
 /**
@@ -292,22 +287,10 @@ function cardWarnings(card: unknown, index: number, count: number): string[] {
 
 /** The message from JSON the person wrote: checked, warned about, and sent as written. */
 export function buildTeamsJsonPayload(json: string): BuiltTeamsPayload {
-  if (!json.trim()) return { ok: false, problem: "Paste the JSON to send." };
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(json);
-  } catch (error) {
-    const reason = error instanceof Error ? error.message : "it could not be read";
-    return { ok: false, problem: `This is not valid JSON: ${reason}` };
-  }
-  if (!isObject(parsed)) {
-    return {
-      ok: false,
-      problem: 'The JSON should be an object, such as {"type": "message", "attachments": [...]}.',
-    };
-  }
+  const parsed = parsePastedObject(json, '{"type": "message", "attachments": [...]}');
+  if (!parsed.ok) return parsed;
 
-  const payload = parsed;
+  const payload = parsed.object;
   const warnings: string[] = [];
 
   if (payload.type === "AdaptiveCard") {
@@ -490,3 +473,43 @@ export function explainTeamsFailure(): AnswerExplanation {
       "Either the request did not get through (you are offline, or an extension, firewall or network filter blocks the workflow's host), or the answer came in a way a web page is not allowed to read. The workflow may still have run, so check the channel and the workflow's run history. To see the answer, run the curl command below in a terminal.",
   };
 }
+
+/** A working card message: the JSON tab's starting point and the page's card example. */
+export const TEAMS_CARD_EXAMPLE = `{
+  "type": "message",
+  "attachments": [
+    {
+      "contentType": "application/vnd.microsoft.card.adaptive",
+      "contentUrl": null,
+      "content": {
+        "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+        "type": "AdaptiveCard",
+        "version": "1.4",
+        "body": [
+          {
+            "type": "TextBlock",
+            "text": "Deploy finished",
+            "weight": "Bolder",
+            "size": "Medium",
+            "wrap": true
+          },
+          { "type": "TextBlock", "text": "main is live.", "wrap": true },
+          {
+            "type": "FactSet",
+            "facts": [
+              { "title": "Tests", "value": "412 passed" },
+              { "title": "Build", "value": "2m 31s" }
+            ]
+          }
+        ],
+        "actions": [
+          {
+            "type": "Action.OpenUrl",
+            "title": "Open the release",
+            "url": "https://example.com/releases"
+          }
+        ]
+      }
+    }
+  ]
+}`;

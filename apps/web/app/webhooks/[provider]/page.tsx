@@ -1,7 +1,7 @@
 import { SignUpCard } from "@/components/content/sign-up-card";
 import { CheckList, StepList } from "@/components/content/lists";
 import Link from "next/link";
-import { TextLink } from "@/components/ui/text-link";
+import { ExternalLink, TextLink } from "@/components/ui/text-link";
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { ArrowRight, ShieldCheck } from "lucide-react";
@@ -298,13 +298,7 @@ export default async function ProviderWebhookPage({ params }: PageProps) {
               {[reference.source, ...(reference.alsoSources ?? [])].map((source, i) => (
                 <span key={source.href}>
                   {i > 0 && ", "}
-                  <a
-                    href={source.href}
-                    className="text-primary font-bold hover:underline"
-                    rel="noopener"
-                  >
-                    {source.label}
-                  </a>
+                  <ExternalLink href={source.href}>{source.label}</ExternalLink>
                 </span>
               ))}
               .
@@ -386,13 +380,9 @@ export default async function ProviderWebhookPage({ params }: PageProps) {
               <CodeSample code={page.seo.verifySnippet.code} language="typescript" />
               <p className="text-sm text-muted-foreground mt-3">
                 Source:{" "}
-                <a
-                  href={page.seo.verifySnippet.source.href}
-                  rel="noopener"
-                  className="text-primary font-bold hover:underline"
-                >
+                <ExternalLink href={page.seo.verifySnippet.source.href}>
                   {page.seo.verifySnippet.source.label}
-                </a>
+                </ExternalLink>
                 .
               </p>
             </div>

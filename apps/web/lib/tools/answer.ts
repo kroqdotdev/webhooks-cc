@@ -33,7 +33,44 @@ export function formatAnswerBody(body: string): string {
   }
 }
 
+/** The body as a JSON object, or null when it is anything else. */
+export function parseJsonObject(body: string): Record<string, unknown> | null {
+  try {
+    const parsed: unknown = JSON.parse(body);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Pasted JSON as an object, or what is wrong with it; `example` is one the tool would take. */
+export function parsePastedObject(
+  json: string,
+  example: string
+): { ok: true; object: Record<string, unknown> } | { ok: false; problem: string } {
+  if (!json.trim()) return { ok: false, problem: "Paste the JSON to send." };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(json);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : "it could not be read";
+    return { ok: false, problem: `This is not valid JSON: ${reason}` };
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return { ok: false, problem: `The JSON should be an object, such as ${example}.` };
+  }
+  return { ok: true, object: parsed as Record<string, unknown> };
+}
+
 /** The number of characters as code points, the way length limits are counted here. */
 export function characterCount(text: string): number {
   return Array.from(text).length;
+}
+
+/** "1 second", "12 seconds": rounded up, at least one. */
+export function seconds(value: number): string {
+  const rounded = Math.max(1, Math.ceil(value));
+  return rounded === 1 ? "1 second" : `${rounded} seconds`;
 }

@@ -369,8 +369,6 @@ export interface SenderRefusal {
   retryAfter?: number;
 }
 
-export type SenderResponse = SenderAnswer | SenderNoAnswer;
-
 /** A curl command for the same request, for the page to show. */
 export function senderCurl(request: {
   method: SenderMethod;

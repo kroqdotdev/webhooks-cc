@@ -1,6 +1,6 @@
 import { SignUpCard } from "@/components/content/sign-up-card";
 import Link from "next/link";
-import { TextLink } from "@/components/ui/text-link";
+import { ExternalLink, TextLink } from "@/components/ui/text-link";
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { ArrowRight } from "lucide-react";
@@ -156,13 +156,7 @@ export default async function ShareFrameworkPageRoute({ params }: PageProps) {
           <ul className="text-sm space-y-1">
             {page.sources.map((source) => (
               <li key={source.href}>
-                <a
-                  href={source.href}
-                  className="text-primary font-bold hover:underline"
-                  rel="noopener"
-                >
-                  {source.label}
-                </a>
+                <ExternalLink href={source.href}>{source.label}</ExternalLink>
               </li>
             ))}
           </ul>

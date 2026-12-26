@@ -1,4 +1,9 @@
-import { formatAnswerBody, type AnswerExplanation, type ProviderAnswer } from "./answer";
+import {
+  parseJsonObject,
+  parsePastedObject,
+  type AnswerExplanation,
+  type ProviderAnswer,
+} from "./answer";
 import { curlCommand, shellQuote } from "./curl";
 
 /**
@@ -43,11 +48,6 @@ export const GOOGLE_CHAT_DEFAULT_HOLD_MS = 5000;
 /** What the message does with a thread key when no thread has it yet. */
 export type GoogleChatReplyOption =
   "REPLY_MESSAGE_FALLBACK_TO_NEW_THREAD" | "REPLY_MESSAGE_OR_FAIL";
-
-const REPLY_OPTIONS: ReadonlySet<string> = new Set([
-  "REPLY_MESSAGE_FALLBACK_TO_NEW_THREAD",
-  "REPLY_MESSAGE_OR_FAIL",
-]);
 
 /** The thread choices as the page names them; "new" sends no key and no option. */
 export const GOOGLE_CHAT_THREAD_CHOICES = [
@@ -250,9 +250,6 @@ function threadProblems(thread: GoogleChatThread | null): string[] {
       `The thread key is longer than the ${THREAD_KEY_MAX.toLocaleString("en-US")} characters Google takes.`
     );
   }
-  if (!REPLY_OPTIONS.has(thread.replyOption)) {
-    problems.push("Pick what happens when no thread has this key yet.");
-  }
   return problems;
 }
 
@@ -333,18 +330,9 @@ export function buildGoogleChatJsonPayload(
   json: string,
   thread: GoogleChatThread | null
 ): BuiltGoogleChatPayload {
-  if (!json.trim()) return { ok: false, problems: ["Paste the JSON to send."] };
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(json);
-  } catch (error) {
-    const reason = error instanceof Error ? error.message : "it could not be read";
-    return { ok: false, problems: [`This is not valid JSON: ${reason}`] };
-  }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    return { ok: false, problems: ['The JSON should be an object, such as {"text": "Hello"}.'] };
-  }
-  const payload = { ...(parsed as GoogleChatPayload) };
+  const parsed = parsePastedObject(json, '{"text": "Hello"}');
+  if (!parsed.ok) return { ok: false, problems: [parsed.problem] };
+  const payload: GoogleChatPayload = { ...parsed.object };
   const problems: string[] = [];
 
   const present = (value: unknown) =>
@@ -400,30 +388,17 @@ interface GoogleErrorDetail {
 }
 
 interface GoogleError {
-  code: number | null;
   status: string;
   message: string;
   details: GoogleErrorDetail[];
 }
 
-function parseJson(body: string): Record<string, unknown> | null {
-  try {
-    const parsed: unknown = JSON.parse(body);
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : null;
-  } catch {
-    return null;
-  }
-}
-
 /** Google's `{"error": {...}}` body, or null when the answer is not one. */
 export function readGoogleError(body: string): GoogleError | null {
-  const error = parseJson(body)?.error;
+  const error = parseJsonObject(body)?.error;
   if (!error || typeof error !== "object" || Array.isArray(error)) return null;
   const record = error as Record<string, unknown>;
   return {
-    code: typeof record.code === "number" ? record.code : null,
     status: typeof record.status === "string" ? record.status : "",
     message: typeof record.message === "string" ? record.message : "",
     details: Array.isArray(record.details)
@@ -500,7 +475,7 @@ export function explainGoogleChatAnswer(
   const { status } = answer;
 
   if (status >= 200 && status < 300) {
-    const message = parseJson(answer.body) ?? {};
+    const message = parseJsonObject(answer.body) ?? {};
     const name = typeof message.name === "string" ? message.name : "";
     const threadName =
       message.thread && typeof message.thread === "object"
@@ -536,7 +511,7 @@ export function explainGoogleChatAnswer(
   }
 
   if (status === 400) {
-    const why = reasons(error ?? { code: null, status: "", message: "", details: [] });
+    const why = reasons(error ?? { status: "", message: "", details: [] });
     if (why.includes("API_KEY_INVALID") || /api key not valid/i.test(googleMessage)) {
       return {
         outcome: "failed",
@@ -551,9 +526,7 @@ export function explainGoogleChatAnswer(
         detail: "Google refuses a message with no text and no card. Write a message or add a card.",
       };
     }
-    const fields = googleFieldViolations(
-      error ?? { code: null, status: "", message: "", details: [] }
-    );
+    const fields = googleFieldViolations(error ?? { status: "", message: "", details: [] });
     if (
       /message_reply_option/i.test(googleMessage) ||
       fields.some((line) => /message_reply_option/.test(line))
@@ -640,11 +613,6 @@ export function explainGoogleChatFailure(): AnswerExplanation {
     detail:
       "The request did not get through, or its answer could not be read: you may be offline, or a browser extension, firewall or network filter is blocking chat.googleapis.com. Nothing here was sent to webhooks.cc. Check the space in case the message arrived, and run the curl command below to see Google's answer in a terminal.",
   };
-}
-
-/** Google's answer for display: JSON pretty-printed, anything else as it came. */
-export function displayGoogleChatBody(body: string): string {
-  return formatAnswerBody(body);
 }
 
 /**

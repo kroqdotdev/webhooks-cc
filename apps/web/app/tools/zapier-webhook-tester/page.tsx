@@ -1,4 +1,4 @@
-import { TextLink } from "@/components/ui/text-link";
+import { ExternalLink, TextLink } from "@/components/ui/text-link";
 import { ZapierWebhookTester } from "@/components/tools/zapier-webhook-tester";
 import {
   NextStep,
@@ -170,23 +170,8 @@ export default function ZapierWebhookTesterPage() {
           trigger the Zap, so treat it like a password.
         </p>
         <p className="text-sm">
-          Source:{" "}
-          <a
-            href={DOCS.trigger.href}
-            rel="noopener"
-            className="font-bold text-primary hover:underline"
-          >
-            {DOCS.trigger.label}
-          </a>
-          ,{" "}
-          <a
-            href={DOCS.start.href}
-            rel="noopener"
-            className="font-bold text-primary hover:underline"
-          >
-            {DOCS.start.label}
-          </a>
-          .
+          Source: <ExternalLink href={DOCS.trigger.href}>{DOCS.trigger.label}</ExternalLink>,{" "}
+          <ExternalLink href={DOCS.start.href}>{DOCS.start.label}</ExternalLink>.
         </p>
       </ToolSection>
 
@@ -252,22 +237,8 @@ export default function ZapierWebhookTesterPage() {
           test the trigger again. If the fields you expected are missing, check the payload&apos;s
           shape: nested keys arrive flattened, and a payload that is not JSON, XML or form data is
           answered with success and then ignored. Sources:{" "}
-          <a
-            href={DOCS.troubleshoot.href}
-            rel="noopener"
-            className="font-bold text-primary hover:underline"
-          >
-            {DOCS.troubleshoot.label}
-          </a>
-          ,{" "}
-          <a
-            href={DOCS.notReceiving.href}
-            rel="noopener"
-            className="font-bold text-primary hover:underline"
-          >
-            {DOCS.notReceiving.label}
-          </a>
-          .
+          <ExternalLink href={DOCS.troubleshoot.href}>{DOCS.troubleshoot.label}</ExternalLink>,{" "}
+          <ExternalLink href={DOCS.notReceiving.href}>{DOCS.notReceiving.label}</ExternalLink>.
         </p>
         <p>
           To see the requests your own app sends, before Zapier parses them, capture them on a

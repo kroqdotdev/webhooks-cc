@@ -4,6 +4,8 @@ import { CodeBox } from "@/components/ui/code";
 import type { FAQItem } from "@/lib/schemas";
 import { createPageMetadata } from "@/lib/seo";
 import { requireTool, toolPath } from "@/lib/tools/catalog";
+import { TEAMS_CARD_EXAMPLE } from "@/lib/tools/teams";
+import { ExternalLink } from "@/components/ui/text-link";
 
 const page = requireTool("microsoft-teams-webhook-tester");
 
@@ -60,45 +62,6 @@ const DOCS = {
     href: "https://learn.microsoft.com/en-us/microsoftteams/platform/task-modules-and-cards/cards/cards-reference",
   },
 } as const;
-
-const CARD_EXAMPLE = `{
-  "type": "message",
-  "attachments": [
-    {
-      "contentType": "application/vnd.microsoft.card.adaptive",
-      "contentUrl": null,
-      "content": {
-        "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
-        "type": "AdaptiveCard",
-        "version": "1.4",
-        "body": [
-          {
-            "type": "TextBlock",
-            "text": "Deploy finished",
-            "weight": "Bolder",
-            "size": "Medium",
-            "wrap": true
-          },
-          { "type": "TextBlock", "text": "main is live.", "wrap": true },
-          {
-            "type": "FactSet",
-            "facts": [
-              { "title": "Tests", "value": "412 passed" },
-              { "title": "Build", "value": "2m 31s" }
-            ]
-          }
-        ],
-        "actions": [
-          {
-            "type": "Action.OpenUrl",
-            "title": "Open the release",
-            "url": "https://example.com/releases"
-          }
-        ]
-      }
-    }
-  ]
-}`;
 
 const FAQ: FAQItem[] = [
   {
@@ -209,7 +172,7 @@ export default function MicrosoftTeamsWebhookTesterPage() {
           render={<pre />}
           className="overflow-x-auto whitespace-pre text-sm text-foreground"
         >
-          {CARD_EXAMPLE}
+          {TEAMS_CARD_EXAMPLE}
         </CodeBox>
         <p>
           Every Adaptive Card element works except <code>Action.Submit</code>; the buttons that work
@@ -318,39 +281,11 @@ export default function MicrosoftTeamsWebhookTesterPage() {
           it, edit the workflow and pick another option under Post as.
         </p>
         <p>
-          See{" "}
-          <a
-            href={DOCS.sender.href}
-            rel="noopener"
-            className="font-bold text-primary hover:underline"
-          >
-            {DOCS.sender.label}
-          </a>{" "}
-          and{" "}
-          <a
-            href={DOCS.workflows.href}
-            rel="noopener"
-            className="font-bold text-primary hover:underline"
-          >
-            {DOCS.workflows.label}
-          </a>
-          ; the move away from logic.azure.com is described in{" "}
-          <a
-            href={DOCS.triggers.href}
-            rel="noopener"
-            className="font-bold text-primary hover:underline"
-          >
-            {DOCS.triggers.label}
-          </a>
-          , and the envelope in{" "}
-          <a
-            href={DOCS.cards.href}
-            rel="noopener"
-            className="font-bold text-primary hover:underline"
-          >
-            {DOCS.cards.label}
-          </a>
-          .
+          See <ExternalLink href={DOCS.sender.href}>{DOCS.sender.label}</ExternalLink> and{" "}
+          <ExternalLink href={DOCS.workflows.href}>{DOCS.workflows.label}</ExternalLink>; the move
+          away from logic.azure.com is described in{" "}
+          <ExternalLink href={DOCS.triggers.href}>{DOCS.triggers.label}</ExternalLink>, and the
+          envelope in <ExternalLink href={DOCS.cards.href}>{DOCS.cards.label}</ExternalLink>.
         </p>
       </ToolSection>
     </ToolPageFrame>

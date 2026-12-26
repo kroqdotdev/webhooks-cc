@@ -12,6 +12,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { ChoiceSelect } from "@/components/ui/choice-select";
 import {
   Select,
   SelectContent,
@@ -261,21 +262,14 @@ export function SendWebhookDialog({ slug, open, onOpenChange }: SendWebhookDialo
                 <label htmlFor="send-template" className="block text-xs font-bold mb-2">
                   Template preset
                 </label>
-                <Select
+                <ChoiceSelect
+                  id="send-template"
                   value={selectedTemplateId}
-                  onValueChange={(value) => handleTemplateChange(mode, value)}
-                >
-                  <SelectTrigger id="send-template" field className="text-sm w-full h-auto">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {providerPresets.map((preset) => (
-                      <SelectItem key={preset.id} value={preset.id}>
-                        {preset.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                  choices={providerPresets.map(({ id, label }) => ({ value: id, label }))}
+                  onChange={(value) => handleTemplateChange(mode, value)}
+                  field
+                  className="text-sm w-full h-auto"
+                />
               </div>
             )}
           </div>
@@ -343,22 +337,15 @@ export function SendWebhookDialog({ slug, open, onOpenChange }: SendWebhookDialo
               <label htmlFor="send-method" className="block text-xs font-bold mb-2">
                 Method
               </label>
-              <Select
+              <ChoiceSelect
+                id="send-method"
                 value={method}
-                onValueChange={(value) => setMethod(value as HttpMethod)}
+                choices={["GET", "POST", "PUT", "PATCH", "DELETE"] as const}
+                onChange={setMethod}
                 disabled={isTemplateMode}
-              >
-                <SelectTrigger id="send-method" field className="text-sm w-full h-auto">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {(["GET", "POST", "PUT", "PATCH", "DELETE"] as const).map((m) => (
-                    <SelectItem key={m} value={m}>
-                      {m}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+                field
+                className="text-sm w-full h-auto"
+              />
             </div>
             <div className="md:col-span-2">
               <label htmlFor="send-path" className="block text-xs font-bold mb-2">

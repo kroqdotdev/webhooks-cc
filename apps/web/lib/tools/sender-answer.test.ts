@@ -72,12 +72,10 @@ describe("explainZapierAnswer", () => {
 });
 
 describe("zapierReceipt", () => {
-  it("reads the four fields, and nothing from other bodies", () => {
+  it("reads the status and request id, and nothing from other bodies", () => {
     expect(zapierReceipt('{"status":"success","id":"x"}')).toEqual({
       status: "success",
-      id: "x",
       requestId: null,
-      attempt: null,
     });
     expect(zapierReceipt("ok")).toBeNull();
     expect(zapierReceipt("[1]")).toBeNull();

@@ -345,3 +345,43 @@ export function ResultNextStep({
     </section>
   );
 }
+
+/** A checkbox with a note under its label. Nameless, like every control here. */
+export function Checkbox({
+  checked,
+  onChange,
+  label,
+  note,
+}: {
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  label: string;
+  note: string;
+}) {
+  return (
+    <label className="flex items-start gap-2.5 text-sm">
+      <input
+        type="checkbox"
+        checked={checked}
+        onChange={(event) => onChange(event.target.checked)}
+        className="mt-0.5 size-4 shrink-0 accent-primary"
+      />
+      <span>
+        {label}
+        <span className="block text-muted-foreground">{note}</span>
+      </span>
+    </label>
+  );
+}
+
+/** What keeps a form from being sent, announced as it appears. */
+export function Problems({ problems }: { problems: readonly string[] }) {
+  if (problems.length === 0) return null;
+  return (
+    <ul role="alert" className={`${PRIVATE_INPUT} space-y-1 text-sm text-destructive-ink`}>
+      {problems.map((problem) => (
+        <li key={problem}>{problem}</li>
+      ))}
+    </ul>
+  );
+}

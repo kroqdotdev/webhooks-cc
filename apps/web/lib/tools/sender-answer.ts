@@ -126,12 +126,10 @@ export function explainNoAnswer(result: SenderNoAnswer): AnswerExplanation {
   };
 }
 
-/** The ids Zapier's catch hooks answer with, when the body has them. */
+/** What Zapier's catch hooks answer with, when the body has it. */
 export interface ZapierReceipt {
   status: string;
-  id: string | null;
   requestId: string | null;
-  attempt: string | null;
 }
 
 export function zapierReceipt(body: string): ZapierReceipt | null {
@@ -140,13 +138,8 @@ export function zapierReceipt(body: string): ZapierReceipt | null {
     if (typeof data !== "object" || data === null || Array.isArray(data)) return null;
     const record = data as Record<string, unknown>;
     if (typeof record.status !== "string") return null;
-    const text = (value: unknown) => (typeof value === "string" ? value : null);
-    return {
-      status: record.status,
-      id: text(record.id),
-      requestId: text(record.request_id),
-      attempt: text(record.attempt),
-    };
+    const requestId = typeof record.request_id === "string" ? record.request_id : null;
+    return { status: record.status, requestId };
   } catch {
     return null;
   }

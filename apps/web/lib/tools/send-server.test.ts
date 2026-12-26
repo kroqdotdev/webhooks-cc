@@ -2,8 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import type { SendOptions, SendResult } from "@/lib/forwarding/send";
 import type { Outgoing } from "@/lib/forwarding/relay";
 import type { RateLimitInfo } from "@/lib/rate-limit";
-import { LIMITS, handleToolSend, isOwnAppUrl, targetKey, type ToolSendDeps } from "./send-server";
-import { SENDER_USER_AGENT } from "./sender";
+import { handleToolSend, isOwnAppUrl, targetKey, type ToolSendDeps } from "./send-server";
+import { SENDER_LIMITS as LIMITS, SENDER_USER_AGENT } from "./sender";
 
 const SITE = "https://webhooks.cc";
 const RECEIVER = "https://go.webhooks.cc";

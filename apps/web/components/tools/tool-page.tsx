@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
-import { TextLink } from "@/components/ui/text-link";
+import { ExternalLink, TextLink } from "@/components/ui/text-link";
 import { ArrowRight, Lock } from "lucide-react";
 import { FAQAccordion } from "@/components/landing/faq-accordion";
 import { UpdatedDate } from "@/components/content/updated-date";
@@ -184,9 +184,7 @@ export function ReferenceTable({ columns, rows, codeColumn, source }: ReferenceT
           {source.map((item, index) => (
             <span key={item.href}>
               {index > 0 && ", "}
-              <a href={item.href} rel="noopener" className="font-bold text-primary hover:underline">
-                {item.label}
-              </a>
+              <ExternalLink href={item.href}>{item.label}</ExternalLink>
             </span>
           ))}
           .
@@ -243,9 +241,10 @@ export function NextStep({ tool, title, children, links }: NextStepProps) {
 }
 
 /**
- * A link to a tool page. A plain anchor, not a client-side navigation: the two
- * sender tools need the Content-Security-Policy of their own address, which
- * only a full page load gives them (lib/tools/csp.ts).
+ * A link to a tool page. A plain anchor, not a client-side navigation: the
+ * tools that call a provider from the browser need the Content-Security-Policy
+ * of their own address, which only a full page load gives them
+ * (lib/tools/csp.ts).
  */
 export function ToolLink({
   slug,

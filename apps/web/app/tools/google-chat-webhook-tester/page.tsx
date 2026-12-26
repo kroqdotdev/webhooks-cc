@@ -1,4 +1,4 @@
-import { TextLink } from "@/components/ui/text-link";
+import { ExternalLink, TextLink } from "@/components/ui/text-link";
 import { GoogleChatWebhookTester } from "@/components/tools/google-chat-webhook-tester";
 import {
   NextStep,
@@ -74,14 +74,6 @@ const DOCS = {
     href: "https://github.com/GoogleCloudPlatform/cloud-build-notifiers/tree/master/googlechat",
   },
 } as const;
-
-function DocLink({ doc }: { doc: { label: string; href: string } }) {
-  return (
-    <a href={doc.href} rel="noopener" className="font-bold text-primary hover:underline">
-      {doc.label}
-    </a>
-  );
-}
 
 const FAQ: FAQItem[] = [
   {
@@ -169,7 +161,7 @@ export default function GoogleChatWebhookTesterPage() {
           An incoming webhook is a URL that posts messages into one Google Chat space. It is
           one-way: a webhook cannot read replies or receive button clicks, which is why Google
           recommends webhooks for alerts and status reports (
-          <DocLink doc={DOCS.structure} />
+          <ExternalLink href={DOCS.structure.href}>{DOCS.structure.label}</ExternalLink>
           ). Each webhook works only in the space where it was added, and in direct messages only
           when all users there have Chat apps enabled.
         </p>
@@ -198,7 +190,7 @@ export default function GoogleChatWebhookTesterPage() {
           that request and read the answer, so this tester sends exactly what Google documents. For
           a webhook, the answer is not the full message: Google fills in only the message&apos;s{" "}
           <code>name</code> and its <code>thread.name</code>, besides what the request sent (
-          <DocLink doc={DOCS.create} />
+          <ExternalLink href={DOCS.create.href}>{DOCS.create.label}</ExternalLink>
           ).
         </p>
       </ToolSection>
@@ -247,7 +239,8 @@ export default function GoogleChatWebhookTesterPage() {
           notifications.
         </p>
         <p>
-          Google&apos;s webhook guide shows only text, and <DocLink doc={DOCS.notifier} /> posts its
+          Google&apos;s webhook guide shows only text, and{" "}
+          <ExternalLink href={DOCS.notifier.href}>{DOCS.notifier.label}</ExternalLink> posts its
           build reports as cards through an incoming webhook. Buttons can only open links (
           <code>onClick.openLink</code>): a webhook receives no interaction events, so a button that
           calls back to an app has nowhere to go.
@@ -315,8 +308,9 @@ export default function GoogleChatWebhookTesterPage() {
           a few seconds, longer if Google names a delay.
         </p>
         <p>
-          Source: <DocLink doc={DOCS.quickstart} />, <DocLink doc={DOCS.limits} />,{" "}
-          <DocLink doc={DOCS.create} />.
+          Source: <ExternalLink href={DOCS.quickstart.href}>{DOCS.quickstart.label}</ExternalLink>,{" "}
+          <ExternalLink href={DOCS.limits.href}>{DOCS.limits.label}</ExternalLink>,{" "}
+          <ExternalLink href={DOCS.create.href}>{DOCS.create.label}</ExternalLink>.
         </p>
       </ToolSection>
 

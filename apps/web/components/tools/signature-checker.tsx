@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { ChoiceSelect } from "@/components/ui/choice-select";
 import {
   Select,
   SelectContent,
@@ -15,6 +16,7 @@ import {
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { trackToolUsed } from "@/lib/analytics";
+import type { AnswerExplanation } from "@/lib/tools/answer";
 import {
   HMAC_ALGORITHMS,
   SECRET_ENCODINGS,
@@ -31,7 +33,6 @@ import {
   type HmacAlgorithm,
   type SecretEncoding,
   type SignatureEncoding,
-  type SignatureVerdict,
 } from "@/lib/tools/signature";
 import { cn } from "@/lib/utils";
 import { CodeSample, Field, NO_MEMORY, PRIVATE_INPUT, Verdict, fieldNote } from "./tool-parts";
@@ -45,7 +46,7 @@ const CUSTOM = "custom";
 const PAYLOAD_SAMPLE = '{"id":"evt_123","type":"order.paid","amount":4200}';
 
 interface Result {
-  verdict: SignatureVerdict | null;
+  verdict: AnswerExplanation | null;
   /** A computed signature, or the headers a provider would send. */
   output: { label: string; code: string; note?: string } | null;
 }
@@ -294,64 +295,40 @@ export function SignatureChecker() {
         <>
           <div className="grid gap-4 sm:grid-cols-3">
             <Field id="signature-algorithm" label="Algorithm">
-              <Select
+              <ChoiceSelect
+                id="signature-algorithm"
                 value={algorithm}
-                onValueChange={(value: HmacAlgorithm) => {
+                choices={HMAC_ALGORITHMS.map((value) => ({
+                  value,
+                  label: `HMAC-${value.replace("-", "")}`,
+                }))}
+                onChange={(value) => {
                   setAlgorithm(value);
                   changed();
                 }}
-              >
-                <SelectTrigger id="signature-algorithm">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {HMAC_ALGORITHMS.map((item) => (
-                    <SelectItem key={item} value={item}>
-                      HMAC-{item.replace("-", "")}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              />
             </Field>
             <Field id="signature-encoding" label="Signature encoding">
-              <Select
+              <ChoiceSelect
+                id="signature-encoding"
                 value={encoding}
-                onValueChange={(value: SignatureEncoding) => {
+                choices={SIGNATURE_ENCODINGS}
+                onChange={(value) => {
                   setEncoding(value);
                   changed();
                 }}
-              >
-                <SelectTrigger id="signature-encoding">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {SIGNATURE_ENCODINGS.map((item) => (
-                    <SelectItem key={item.value} value={item.value}>
-                      {item.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              />
             </Field>
             <Field id="signature-secret-encoding" label="Secret is written as">
-              <Select
+              <ChoiceSelect
+                id="signature-secret-encoding"
                 value={secretEncoding}
-                onValueChange={(value: SecretEncoding) => {
+                choices={SECRET_ENCODINGS}
+                onChange={(value) => {
                   setSecretEncoding(value);
                   changed();
                 }}
-              >
-                <SelectTrigger id="signature-secret-encoding">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {SECRET_ENCODINGS.map((item) => (
-                    <SelectItem key={item.value} value={item.value}>
-                      {item.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              />
             </Field>
           </div>
           <Field

@@ -1,4 +1,4 @@
-import { formatAnswerBody, type AnswerExplanation, type ProviderAnswer } from "./answer";
+import { formatAnswerBody, seconds, type AnswerExplanation, type ProviderAnswer } from "./answer";
 import { shellQuote } from "./curl";
 
 /**
@@ -42,14 +42,7 @@ export const TELEGRAM_SECRET_ALPHABET =
 export const TELEGRAM_MAX_CONNECTIONS_DEFAULT = 40;
 export const TELEGRAM_MAX_CONNECTIONS_MAX = 100;
 
-export interface TelegramBotToken {
-  token: string;
-  /** The number before the colon: the bot's user id. */
-  botId: string;
-}
-
-export type ParsedTelegramToken =
-  ({ ok: true } & TelegramBotToken) | { ok: false; problem: string };
+export type ParsedTelegramToken = { ok: true; token: string } | { ok: false; problem: string };
 
 function refuse(problem: string): ParsedTelegramToken {
   return { ok: false, problem };
@@ -112,7 +105,7 @@ export function parseTelegramToken(input: string): ParsedTelegramToken {
       "The part after the colon has characters a token never has. Copy the token again from @BotFather."
     );
   }
-  return { ok: true, token: `${botId}:${secret}`, botId };
+  return { ok: true, token: `${botId}:${secret}` };
 }
 
 export type TelegramMethod = "getMe" | "getWebhookInfo" | "setWebhook" | "deleteWebhook";
@@ -562,11 +555,6 @@ export function explainLastError(message: string): LastErrorExplanation {
     meaning: "Telegram could not deliver the latest update to the webhook.",
     fix: `Check that the URL is https:// on port ${PORTS_TEXT}, reachable from the internet over IPv4, with a valid certificate, and that the handler answers POST requests with a 2XX status. ${RETRY_TEXT}`,
   };
-}
-
-function seconds(value: number): string {
-  const rounded = Math.max(1, Math.ceil(value));
-  return rounded === 1 ? "1 second" : `${rounded} seconds`;
 }
 
 const BOTFATHER =

@@ -10,13 +10,7 @@ import {
   WEB_PROVIDER_CATALOG,
 } from "@/lib/provider-catalog";
 import { WEBHOOK_BASE_URL } from "@/lib/constants";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { ChoiceSelect } from "@/components/ui/choice-select";
 import type { DisplayableRequest } from "./request-detail";
 import { CodeBox } from "@/components/ui/code";
 import { Button } from "@/components/ui/button";
@@ -357,24 +351,19 @@ function ClientSideVerification({
           <label htmlFor="sig-provider" className="font-bold text-xs">
             Provider
           </label>
-          <Select
+          <ChoiceSelect
+            id="sig-provider"
             value={provider}
-            onValueChange={(value) => {
-              setProvider(value);
-              setResult(null);
-            }}
-          >
-            <SelectTrigger id="sig-provider" field className="w-full text-sm h-auto">
-              <SelectValue placeholder="Select provider..." />
-            </SelectTrigger>
-            <SelectContent className="max-h-80">
-              {Object.entries(WEB_PROVIDER_CATALOG).map(([key, info]) => (
-                <SelectItem key={key} value={key}>
-                  {info.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+            choices={Object.entries(WEB_PROVIDER_CATALOG).map(([value, { label }]) => ({
+              value,
+              label,
+            }))}
+            onChange={setProvider}
+            placeholder="Select provider..."
+            field
+            className="w-full text-sm h-auto"
+            contentClassName="max-h-80"
+          />
         </div>
 
         {provider && getWebProviderInfo(provider)?.verificationMode !== "unsupported" && (

@@ -86,8 +86,3 @@ export function firstInPageView(key: string): boolean {
   reported.add(key);
   return true;
 }
-
-/** For tests: forget what was reported. */
-export function resetPageViews(): void {
-  reported.clear();
-}

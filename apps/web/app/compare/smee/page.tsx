@@ -1,4 +1,4 @@
-import { TextLink } from "@/components/ui/text-link";
+import { ExternalLink, TextLink } from "@/components/ui/text-link";
 import { createPageMetadata } from "@/lib/seo";
 import { ComparisonTable } from "@/components/compare/comparison-table";
 import { ComparisonCTA } from "@/components/compare/comparison-cta";
@@ -143,33 +143,13 @@ export default function CompareSmeePage() {
       <h2 className="text-2xl font-bold mb-4">What is smee.io?</h2>
       <div className="space-y-4 text-muted-foreground mb-10">
         <p>
-          <a
-            href="https://smee.io/"
-            className="text-primary font-bold hover:underline"
-            rel="noopener"
-          >
-            smee.io
-          </a>{" "}
-          calls itself a webhook payload delivery service: it &quot;receives payloads then sends
-          them to your locally running application&quot;. It is made by the Probot team (Probot is
-          the framework for building GitHub Apps), and GitHub&apos;s own webhook tutorials use it to
-          get deliveries to a development machine. Both halves are open source: the{" "}
-          <a
-            href="https://github.com/probot/smee.io"
-            className="text-primary font-bold hover:underline"
-            rel="noopener"
-          >
-            smee.io server
-          </a>{" "}
-          and{" "}
-          <a
-            href="https://github.com/probot/smee-client"
-            className="text-primary font-bold hover:underline"
-            rel="noopener"
-          >
-            smee-client
-          </a>
-          .
+          <ExternalLink href="https://smee.io/">smee.io</ExternalLink> calls itself a webhook
+          payload delivery service: it &quot;receives payloads then sends them to your locally
+          running application&quot;. It is made by the Probot team (Probot is the framework for
+          building GitHub Apps), and GitHub&apos;s own webhook tutorials use it to get deliveries to
+          a development machine. Both halves are open source: the{" "}
+          <ExternalLink href="https://github.com/probot/smee.io">smee.io server</ExternalLink> and{" "}
+          <ExternalLink href="https://github.com/probot/smee-client">smee-client</ExternalLink>.
         </p>
         <p>
           You start a channel on smee.io and get a unique URL. The webhook sender posts to that URL,
@@ -229,13 +209,9 @@ export default function CompareSmeePage() {
           </pre>
         </CodeBox>
         <p>
-          <a
-            href="https://docs.github.com/en/webhooks/testing-and-troubleshooting-webhooks/using-the-github-cli-to-forward-webhooks-for-testing"
-            className="text-primary font-bold hover:underline"
-            rel="noopener"
-          >
+          <ExternalLink href="https://docs.github.com/en/webhooks/testing-and-troubleshooting-webhooks/using-the-github-cli-to-forward-webhooks-for-testing">
             GitHub&apos;s docs
-          </a>{" "}
+          </ExternalLink>{" "}
           list its limits: it only works with repository and organization webhooks (use{" "}
           <InlineCode>--org</InlineCode>, with the <InlineCode>admin:org_hook</InlineCode> scope,
           for an organization), not with other kinds such as a GitHub App&apos;s; it is for testing

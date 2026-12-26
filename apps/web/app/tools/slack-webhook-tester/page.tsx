@@ -1,4 +1,4 @@
-import { TextLink } from "@/components/ui/text-link";
+import { ExternalLink, TextLink } from "@/components/ui/text-link";
 import { SlackWebhookTester } from "@/components/tools/slack-webhook-tester";
 import {
   NextStep,
@@ -35,8 +35,7 @@ export const metadata = createPageMetadata({
   ],
 });
 
-// Facts below are from Slack's documentation, read 2026-11-12; no new facts
-// were added with the 2026-12-08 copy changes.
+// Facts below are from Slack's documentation, read 2026-11-12.
 const DOCS = {
   sending: {
     label: "Slack: Sending messages using incoming webhooks",
@@ -175,14 +174,8 @@ export default function SlackWebhookTesterPage() {
           as <code>&lt;https://example.com|link text&gt;</code>. For layout beyond text, add a{" "}
           <code>blocks</code> array of Block Kit blocks, up to 50 in a message; the JSON tab above
           sends whatever you write. Keep <code>text</code> under 4,000 characters, as{" "}
-          <a
-            href={DOCS.postMessage.href}
-            rel="noopener"
-            className="font-bold text-primary hover:underline"
-          >
-            Slack advises
-          </a>
-          ; it cuts off messages longer than 40,000.
+          <ExternalLink href={DOCS.postMessage.href}>Slack advises</ExternalLink>; it cuts off
+          messages longer than 40,000.
         </p>
       </ToolSection>
 
