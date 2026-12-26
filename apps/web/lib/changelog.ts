@@ -2151,7 +2151,7 @@ export const CHANGELOG: ChangelogEntry[] = [
     track: "cli",
     items: [
       "`whk create` exits with 1 when the endpoint was created but its signature settings were not saved. It names the endpoint and says how to finish, and never says to run it again",
-      "`--signing-header` sets the header that `--signing-provider generic-hmac` needs. `WHK_SIGNING_SECRET` is read only with `--signing-provider`, so a plain `whk create` works while it is set",
+      "`--signing-header` sets the header that `--signing-provider generic-hmac` needs. `whk create` refuses `--signing-provider` without a secret, and `generic-hmac` without `--signing-header`, as a usage error before anything is created. `WHK_SIGNING_SECRET` is read only with `--signing-provider`, so a plain `whk create` works while it is set",
       "`whk replay` and `whk requests export` keep the query string. Exports leave captured emails out, because neither format can hold one",
       "A captured path with `#`, `?` or a space is replayed, tunneled and exported to the right address, and `..` parts are dropped, so a path cannot leave the address given with `--to`",
       "An exported curl command quotes the method and turns off curl's URL ranges, so pasting it runs only the request",
@@ -2666,7 +2666,7 @@ export const CHANGELOG: ChangelogEntry[] = [
     track: "sdk",
     items: [
       "Requests carry `queryRaw`, the query string as it was sent (up to 8,192 characters), also from a live stream. cURL and HAR exports use it, so `?id=1&id=2` keeps both values",
-      "A cURL command from `requests.export()` sends a body that starts with `@` as it is, instead of making curl read a file",
+      "A cURL command from `requests.export()` quotes the URL, turns off curl's URL ranges (`-g`) and sends a body that starts with `@` as it is, instead of making curl read a file",
       "`captureDuring` starts its timeout after your action, so a slow action no longer leaves it without time to look",
       "`WebhooksCC.sandbox()` returns the new sandbox, with its claim token, even when its first token could not be had. The first call asks for the token again and throws the server's error if it still fails",
       "A wait in a sandbox ends at once with an `AgentAuthError` (`invalid_grant`) when the sandbox was claimed or revoked, instead of waiting out its timeout",
@@ -3300,7 +3300,9 @@ export const CHANGELOG: ChangelogEntry[] = [
     track: "python",
     items: [
       "Can change your code: when the token endpoint limits a sandbox's requests, `RateLimitError` is raised instead of `AgentAuthError`, so code that catches only the second needs the first too",
+      "Can change your code: when the token endpoint is too busy or fails while a connected agent's saved token is renewed, the call raises `RateLimitError` (429) or `WebhooksCCError` (5xx) instead of `UnauthorizedError`. A refused token still raises `UnauthorizedError`. Code that catches only `UnauthorizedError` there needs the other two as well",
       "Can change your code: `webhooks_cc.pytest_plugin` no longer has the SDK names it happened to import (`WebhooksCC`, `RateLimitError`, `Endpoint`, `temporary_endpoint`). Import them from `webhooks_cc`",
+      "Can change your code: `webhooks_cc.share.ShareEventName` and `webhooks_cc.templates.DEFAULT_TEMPLATE_BY_PROVIDER` are gone. Neither was documented, and `default_template` in `TEMPLATE_METADATA` holds the second one's values",
       "With the package installed, a pytest run whose tests do not use the SDK starts 0.1 to 0.2 seconds sooner, because the fixtures load the SDK only when a test asks for them",
       "Requests carry `query_raw`, the query string as it was sent (up to 8,192 characters), with repeated parameters and their encoding, also from a stream",
       "`create_sandbox()` returns the new sandbox, with its claim token, even when its first token could not be had. The first call asks for the token again and raises the server's error if it still fails",
