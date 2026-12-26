@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -15,7 +16,6 @@ from webhooks_cc import (
     CheckoutLink,
     CheckoutSupersededError,
     NotFoundError,
-    RetryOptions,
     TimeoutError,
     WebhooksCCError,
 )
@@ -74,7 +74,7 @@ class Api:
         return httpx.Response(status, json=payload)
 
 
-def client_for(api: Api) -> WebhooksCC:
+def client_for(api: Callable[[httpx.Request], httpx.Response]) -> WebhooksCC:
     return WebhooksCC(
         "whcc_test",
         base_url="https://api.test",
@@ -144,16 +144,8 @@ def test_wait_for_checkout_raises_at_once_when_no_late_payment_can_land(
     assert len(api.calls) == 1
 
 
-def test_wait_for_checkout_says_expired_when_the_wait_ends_on_an_expired_link(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    clock = [0.0]
-    monkeypatch.setattr("webhooks_cc.client.time.monotonic", lambda: clock[0])
-
-    def sleep(ms: float) -> None:
-        clock[0] += ms / 1000
-
-    monkeypatch.setattr("webhooks_cc.client._sleep_ms", sleep)
+@pytest.mark.usefixtures("fake_clock")
+def test_wait_for_checkout_says_expired_when_the_wait_ends_on_an_expired_link() -> None:
     api = Api([(200, link("expired"))] * 5)
     with pytest.raises(CheckoutExpiredError):
         client_for(api).billing.wait_for_checkout(ID, timeout=2500, poll_interval=1000)
@@ -177,12 +169,7 @@ def test_wait_for_checkout_keeps_polling_through_failures_for_now(
     failed = {"error": "not now"}
     api = Api([(503, failed), (429, failed), (502, failed), (200, link("paid"))])
     # No retries of the client's own: the wait itself asks again.
-    client = WebhooksCC(
-        "whcc_test",
-        base_url="https://api.test",
-        http_client=httpx.Client(transport=httpx.MockTransport(api)),
-        retry=RetryOptions(max_attempts=1),
-    )
+    client = client_for(api)
     paid = client.billing.wait_for_checkout(ID, poll_interval=1000, timeout=60_000)
     assert paid.status == "paid"
     assert len(api.calls) == 4
@@ -200,12 +187,7 @@ def test_wait_for_checkout_keeps_polling_through_the_network(
             raise httpx.ConnectError("connection refused", request=request)
         return httpx.Response(200, json=link("paid"))
 
-    client = WebhooksCC(
-        "whcc_test",
-        base_url="https://api.test",
-        http_client=httpx.Client(transport=httpx.MockTransport(flaky)),
-        retry=RetryOptions(max_attempts=1),
-    )
+    client = client_for(flaky)
     assert client.billing.wait_for_checkout(ID, timeout=60_000).status == "paid"
     assert tries["n"] == 3
 
@@ -217,12 +199,7 @@ def test_wait_for_checkout_gives_up_after_ten_failures_in_a_row_without_a_deadli
     failed = {"error": "busy"}
     # A failure that keeps coming back ends the wait with that failure.
     api = Api([(503, failed)] * 12)
-    client = WebhooksCC(
-        "whcc_test",
-        base_url="https://api.test",
-        http_client=httpx.Client(transport=httpx.MockTransport(api)),
-        retry=RetryOptions(max_attempts=1),
-    )
+    client = client_for(api)
     with pytest.raises(WebhooksCCError) as error:
         client.billing.wait_for_checkout(ID)
     assert error.value.status_code == 503
@@ -232,12 +209,7 @@ def test_wait_for_checkout_gives_up_after_ten_failures_in_a_row_without_a_deadli
     api = Api(
         [(503, failed)] * 9 + [(200, link("open"))] + [(502, failed)] * 9 + [(200, link("paid"))]
     )
-    client = WebhooksCC(
-        "whcc_test",
-        base_url="https://api.test",
-        http_client=httpx.Client(transport=httpx.MockTransport(api)),
-        retry=RetryOptions(max_attempts=1),
-    )
+    client = client_for(api)
     assert client.billing.wait_for_checkout(ID).status == "paid"
     assert len(api.calls) == 20
 

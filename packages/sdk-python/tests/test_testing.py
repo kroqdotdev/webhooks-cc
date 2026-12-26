@@ -89,6 +89,7 @@ def test_the_endpoint_fixture_deletes_its_endpoint() -> None:
     assert deleted == ["/api/endpoints/tmp"]
 
 
+@pytest.mark.usefixtures("fake_clock")
 def test_a_wait_timeout_says_what_it_waited_for() -> None:
     arrived = [{"id": "r1", "method": "POST", "path": "/", "receivedAt": NOW_MS}]
     client = make_client(lambda request: httpx.Response(200, json=arrived))

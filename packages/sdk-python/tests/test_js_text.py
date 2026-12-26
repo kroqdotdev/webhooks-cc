@@ -20,6 +20,8 @@ from webhooks_cc.matchers import match_body_path, match_content_type
 from webhooks_cc.models import Request
 from webhooks_cc.verify import _canonical_paypal_certificate_url
 
+from .samples import captured
+
 
 def test_json_puts_array_index_keys_first() -> None:
     # JSON.stringify(JSON.parse(...)): keys that are array indexes (up to 2**32 - 2)
@@ -87,18 +89,7 @@ def test_timestamp_filters_read_numbers_like_javascript() -> None:
 
 def test_content_types_trim_like_javascript() -> None:
     request = Request.from_dict(
-        {
-            "id": "r1",
-            "endpointId": "e1",
-            "method": "POST",
-            "path": "/",
-            "headers": {"content-type": "\ufeffapplication/json; charset=utf-8"},
-            "body": "{}",
-            "queryParams": {},
-            "ip": "203.0.113.7",
-            "size": 2,
-            "receivedAt": 0,
-        }
+        captured("r1", headers={"content-type": "\ufeffapplication/json; charset=utf-8"})
     )
     assert match_content_type("application/json")(request)
     assert not match_content_type("\x1capplication/json")(request)
@@ -123,20 +114,7 @@ def test_paypal_urls_read_a_backslash_as_a_slash_only_before_the_query() -> None
     ],
 )
 def test_no_body_matcher_matches_or_raises(body: str, parses: bool) -> None:
-    request = Request.from_dict(
-        {
-            "id": "r1",
-            "endpointId": "e1",
-            "method": "POST",
-            "path": "/",
-            "headers": {"content-type": "application/json"},
-            "body": body,
-            "queryParams": {},
-            "ip": "203.0.113.7",
-            "size": len(body),
-            "receivedAt": 0,
-        }
-    )
+    request = Request.from_dict(captured("r1", body=body))
     assert not match_body_path("type", "order.paid")(request)
     assert not match_body_path("type", 1)(request)
     assert (request.json() is not None) is parses

@@ -7,11 +7,13 @@ version of the SDK does not know yet stay reachable.
 from __future__ import annotations
 
 import base64
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, fields
-from typing import Any, Literal, cast
+from typing import Any, Literal, TypeVar, cast
 
 from ._js import json_parse
+
+_T = TypeVar("_T")
 
 RequestKind = Literal["http", "email"]
 
@@ -58,8 +60,25 @@ LineItemSource = Literal["text", "html", "attachment"]
 """Where a layout's line items come from."""
 
 
+def _objects(value: Any, parse: Callable[[Mapping[str, Any]], _T]) -> list[_T]:
+    """Each object in a list, parsed; a missing or wrong value gives an empty list."""
+    if not isinstance(value, list):
+        return []
+    return [parse(item) for item in value if isinstance(item, Mapping)]
+
+
 def _str_or_none(value: Any) -> str | None:
     return value if isinstance(value, str) else None
+
+
+def _str_list(value: Any) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [item for item in value if isinstance(item, str)]
+
+
+def _bool_or_none(value: Any) -> bool | None:
+    return value if isinstance(value, bool) else None
 
 
 def _str_map(value: Any) -> dict[str, str]:
@@ -95,9 +114,7 @@ class EmailAddress:
 
 
 def _addresses(value: Any) -> list[EmailAddress]:
-    if not isinstance(value, list):
-        return []
-    return [EmailAddress.from_dict(item) for item in value if isinstance(item, Mapping)]
+    return _objects(value, EmailAddress.from_dict)
 
 
 @dataclass(frozen=True)
@@ -160,8 +177,6 @@ class EmailCapture:
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> EmailCapture:
-        in_reply_to = data.get("inReplyTo")
-        attachments = data.get("attachments")
         truncated = data.get("truncated")
         return cls(
             subject=_str_or_none(data.get("subject")),
@@ -172,18 +187,12 @@ class EmailCapture:
             sender=_addresses(data.get("sender")),
             date=_str_or_none(data.get("date")),
             message_id=_str_or_none(data.get("messageId")),
-            in_reply_to=[item for item in in_reply_to if isinstance(item, str)]
-            if isinstance(in_reply_to, list)
-            else [],
+            in_reply_to=_str_list(data.get("inReplyTo")),
             tag=_str_or_none(data.get("tag")),
             text=_str_or_none(data.get("text")),
             html=_str_or_none(data.get("html")),
             text_from_html=data.get("textFromHtml") is True,
-            attachments=[
-                EmailAttachment.from_dict(item) for item in attachments if isinstance(item, Mapping)
-            ]
-            if isinstance(attachments, list)
-            else [],
+            attachments=_objects(data.get("attachments"), EmailAttachment.from_dict),
             auth=dict(data["auth"]) if isinstance(data.get("auth"), Mapping) else None,
             spam=dict(data["spam"]) if isinstance(data.get("spam"), Mapping) else None,
             smtp=dict(data["smtp"]) if isinstance(data.get("smtp"), Mapping) else None,
@@ -295,8 +304,6 @@ class ParsedEmail:
         layout = data.get("layout")
         fields = data.get("fields")
         items = data.get("lineItems")
-        columns = data.get("lineItemColumns")
-        attachments = data.get("attachments")
         return cls(
             status="matched" if data.get("status") == "matched" else "no_layout",
             layout={str(key): str(value) for key, value in layout.items()}
@@ -312,16 +319,8 @@ class ParsedEmail:
             ]
             if isinstance(items, list)
             else [],
-            line_item_columns=[column for column in columns if isinstance(column, str)]
-            if isinstance(columns, list)
-            else [],
-            attachments=[
-                ParsedAttachment.from_dict(item)
-                for item in attachments
-                if isinstance(item, Mapping)
-            ]
-            if isinstance(attachments, list)
-            else [],
+            line_item_columns=_str_list(data.get("lineItemColumns")),
+            attachments=_objects(data.get("attachments"), ParsedAttachment.from_dict),
             pages=int(_number(data.get("pages"))),
             truncated=data.get("truncated") is True,
             partial=data.get("partial") is True,
@@ -346,15 +345,12 @@ class LayoutsPreview:
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> LayoutsPreview:
-        problems = data.get("problems")
         request = data.get("request")
         if not isinstance(request, Mapping):
             request = {}
         parsed = data.get("parsed")
         return cls(
-            problems=[item for item in problems if isinstance(item, str)]
-            if isinstance(problems, list)
-            else [],
+            problems=_str_list(data.get("problems")),
             layouts_cap=int(_number(data.get("layoutsCap"))),
             request_id=_str_or_none(request.get("id")),
             parsed=ParsedEmail.from_dict(parsed) if isinstance(parsed, Mapping) else None,
@@ -387,12 +383,9 @@ class EmailExtracts:
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> EmailExtracts:
-        codes = data.get("codes")
         links = data.get("links")
         return cls(
-            codes=[code for code in codes if isinstance(code, str)]
-            if isinstance(codes, list)
-            else [],
+            codes=_str_list(data.get("codes")),
             links=[
                 ExtractedLink(
                     url=link["url"],
@@ -539,14 +532,13 @@ class Layout:
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> Layout:
-        enabled = data.get("enabled")
         match = data.get("match")
         layout_fields = data.get("fields")
         line_items = data.get("lineItems")
         return cls(
             id=str(data.get("id") or ""),
             name=str(data.get("name") or ""),
-            enabled=enabled if isinstance(enabled, bool) else None,
+            enabled=_bool_or_none(data.get("enabled")),
             match=DestinationFilter.from_dict(match) if isinstance(match, Mapping) else None,
             fields=[
                 EmailField.from_dict(item) for item in layout_fields if isinstance(item, Mapping)
@@ -675,7 +667,6 @@ class Request:
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> Request:
         kind = data.get("kind")
-        verified = data.get("signatureVerified")
         email = data.get("email")
         extracts = data.get("extracts")
         fields = data.get("emailFields")
@@ -696,7 +687,7 @@ class Request:
             received_at=int(_number(data.get("receivedAt"))),
             content_type=_str_or_none(data.get("contentType")),
             body_raw=_str_or_none(data.get("bodyRaw")),
-            signature_verified=verified if isinstance(verified, bool) else None,
+            signature_verified=_bool_or_none(data.get("signatureVerified")),
             signature_error=_str_or_none(data.get("signatureError")),
             signing_provider=_str_or_none(data.get("signingProvider")),
             kind=kind if kind in ("http", "email") else None,
@@ -816,7 +807,6 @@ class Endpoint:
         mock = data.get("mockResponse")
         rules = data.get("responseRules")
         email_fields = data.get("emailFields")
-        shared = data.get("sharedWith")
         from_teams = data.get("fromTeams")
         if not isinstance(from_teams, list) and isinstance(data.get("fromTeam"), Mapping):
             from_teams = [data["fromTeam"]]
@@ -836,13 +826,11 @@ class Endpoint:
             else None,
             signing_provider=_str_or_none(data.get("signingProvider")),
             has_signing_secret=data.get("hasSigningSecret") is True,
-            show_email_extracts=data.get("showEmailExtracts")
-            if isinstance(data.get("showEmailExtracts"), bool)
-            else None,
+            show_email_extracts=_bool_or_none(data.get("showEmailExtracts")),
             site=cast(EndpointSite, data["site"])
             if data.get("site") in ("webhooks", "mailhooks", "both")
             else None,
-            favorite=data.get("favorite") if isinstance(data.get("favorite"), bool) else None,
+            favorite=_bool_or_none(data.get("favorite")),
             email_fields=[
                 EmailField.from_dict(item) for item in email_fields if isinstance(item, Mapping)
             ]
@@ -850,30 +838,20 @@ class Endpoint:
             else None,
             retention_days=_int_or_none(data.get("retentionDays")),
             retention_cap_days=_int_or_none(data.get("retentionCapDays")),
-            delete_after_delivery=data.get("deleteAfterDelivery")
-            if isinstance(data.get("deleteAfterDelivery"), bool)
-            else None,
-            agent_repo=data.get("agentRepo") if isinstance(data.get("agentRepo"), str) else None,
+            delete_after_delivery=_bool_or_none(data.get("deleteAfterDelivery")),
+            agent_repo=_str_or_none(data.get("agentRepo")),
             layouts=[
                 Layout.from_dict(item) for item in data["layouts"] if isinstance(item, Mapping)
             ]
             if isinstance(data.get("layouts"), list)
             else None,
             layouts_cap=_int_or_none(data.get("layoutsCap")),
-            forward_enabled=data.get("forwardEnabled")
-            if isinstance(data.get("forwardEnabled"), bool)
-            else None,
+            forward_enabled=_bool_or_none(data.get("forwardEnabled")),
             forward_url=_str_or_none(data.get("forwardUrl")),
             turned_off=data.get("turnedOff") is True,
             turned_off_at=_int_or_none(data.get("turnedOffAt")),
-            shared_with=[TeamShare.from_dict(item) for item in shared if isinstance(item, Mapping)]
-            if isinstance(shared, list)
-            else [],
-            from_teams=[
-                TeamShare.from_dict(item) for item in from_teams if isinstance(item, Mapping)
-            ]
-            if isinstance(from_teams, list)
-            else [],
+            shared_with=_objects(data.get("sharedWith"), TeamShare.from_dict),
+            from_teams=_objects(from_teams, TeamShare.from_dict),
             raw=dict(data),
         )
 
@@ -982,7 +960,6 @@ class ResponsePreview:
         request = data.get("request")
         if not isinstance(request, Mapping):
             request = {}
-        placeholders = data.get("unknownPlaceholders")
         return cls(
             rule=PreviewRule(
                 index=int(_number(rule.get("index"))), name=_str_or_none(rule.get("name"))
@@ -997,9 +974,7 @@ class ResponsePreview:
             )
             if isinstance(response, Mapping)
             else None,
-            unknown_placeholders=[item for item in placeholders if isinstance(item, str)]
-            if isinstance(placeholders, list)
-            else [],
+            unknown_placeholders=_str_list(data.get("unknownPlaceholders")),
             email=data.get("email") is True,
             request=PreviewRequest(
                 id=_str_or_none(request.get("id")),
@@ -1030,11 +1005,8 @@ class DestinationFilter:
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> DestinationFilter:
-        conditions = data.get("conditions")
         return cls(
-            conditions=[dict(item) for item in conditions if isinstance(item, Mapping)]
-            if isinstance(conditions, list)
-            else [],
+            conditions=_objects(data.get("conditions"), dict),
             logic="or" if data.get("logic") == "or" else "and",
         )
 
@@ -1576,12 +1548,6 @@ class BuiltRequest:
 # --- sharing: whk share previews and whk tunnel --live sessions -------------------------
 
 
-def _str_list(value: Any) -> list[str]:
-    if not isinstance(value, list):
-        return []
-    return [item for item in value if isinstance(item, str)]
-
-
 @dataclass(frozen=True)
 class TunnelPerson:
     """Who started a teammate's share, or reserved a name: ``id`` and ``email``."""
@@ -1593,8 +1559,6 @@ class TunnelPerson:
     def from_value(cls, value: Any) -> TunnelPerson | None:
         if isinstance(value, Mapping):
             return cls(id=str(value.get("id") or ""), email=str(value.get("email") or ""))
-        if isinstance(value, str) and value:
-            return cls(id="", email=value)
         return None
 
 
@@ -1756,14 +1720,11 @@ class TunnelShareList:
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> TunnelShareList:
-        shares = data.get("shares")
         usage = data.get("usage")
         limits = data.get("limits")
         names = data.get("names")
         return cls(
-            shares=[TunnelShare.from_dict(s) for s in shares if isinstance(s, Mapping)]
-            if isinstance(shares, list)
-            else [],
+            shares=_objects(data.get("shares"), TunnelShare.from_dict),
             usage=TunnelUsage.from_dict(usage if isinstance(usage, Mapping) else {}),
             limits=TunnelLimits.from_dict(limits if isinstance(limits, Mapping) else {}),
             names=TunnelNamesSummary.from_dict(names) if isinstance(names, Mapping) else None,
@@ -1835,12 +1796,9 @@ class TunnelVisits:
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> TunnelVisits:
-        requests = data.get("requests")
         return cls(
             available=data.get("available") is not False,
-            requests=[TunnelVisit.from_dict(r) for r in requests if isinstance(r, Mapping)]
-            if isinstance(requests, list)
-            else [],
+            requests=_objects(data.get("requests"), TunnelVisit.from_dict),
         )
 
 
@@ -1927,18 +1885,12 @@ class TunnelNameList:
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> TunnelNameList:
-        names = data.get("names")
-        teams = data.get("teams")
         return cls(
-            names=[TunnelName.from_dict(n) for n in names if isinstance(n, Mapping)]
-            if isinstance(names, list)
-            else [],
+            names=_objects(data.get("names"), TunnelName.from_dict),
             limit=int(_number(data.get("limit"))),
             used=int(_number(data.get("used"))),
             plan=_str_or_none(data.get("plan")),
-            teams=[TunnelTeamNameCount.from_dict(t) for t in teams if isinstance(t, Mapping)]
-            if isinstance(teams, list)
-            else [],
+            teams=_objects(data.get("teams"), TunnelTeamNameCount.from_dict),
             raw=dict(data),
         )
 
@@ -2026,8 +1978,6 @@ class CheckoutLink:
         status = data.get("status")
         item = data.get("item")
         bought = data.get("bought")
-        matches = data.get("matches")
-        opened = data.get("opened")
         return cls(
             id=str(data.get("id") or ""),
             status=cast(CheckoutStatus, status if status in _CHECKOUT_STATUSES else "open"),
@@ -2040,8 +1990,8 @@ class CheckoutLink:
             expires_at=str(data.get("expiresAt") or ""),
             paid_at=_str_or_none(data.get("paidAt")),
             bought=CheckoutBought.from_dict(bought) if isinstance(bought, Mapping) else None,
-            matches=matches if isinstance(matches, bool) else None,
-            opened=opened if isinstance(opened, bool) else None,
+            matches=_bool_or_none(data.get("matches")),
+            opened=_bool_or_none(data.get("opened")),
             expired_reason=_expired_reason(data.get("expiredReason")),
             raw=dict(data),
         )

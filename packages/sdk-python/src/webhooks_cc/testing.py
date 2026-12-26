@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import re
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -66,17 +67,7 @@ def create_test_endpoint(
             # on demo endpoints), whose own message says what happened.
             if error.retry_after is None:
                 if error.api_message:
-                    passed_on = RateLimitError(
-                        None,
-                        limit=error.limit,
-                        remaining=error.remaining,
-                        reset=error.reset,
-                        code=error.code,
-                        api_message=error.api_message,
-                    )
-                    passed_on.message = f"webhooks.cc: {error.api_message}"
-                    passed_on.args = (passed_on.message,)
-                    raise passed_on from None
+                    raise _reworded(error, f"webhooks.cc: {error.api_message}") from None
                 raise
             wait_ms = error.retry_after * 1000
             if (time.monotonic() - started) * 1000 + wait_ms > budget_ms:
@@ -84,26 +75,25 @@ def create_test_endpoint(
             time.sleep(wait_ms / 1000)
 
 
+def _reworded(error: RateLimitError, message: str) -> RateLimitError:
+    reworded = copy.copy(error)
+    reworded.message = message
+    reworded.args = (message,)
+    return reworded
+
+
 def _endpoint_rate_limit_error(error: RateLimitError) -> RateLimitError:
     """The 429 from creating an endpoint, saying what to do about it."""
-    limited = RateLimitError(
-        error.retry_after,
-        limit=error.limit,
-        remaining=error.remaining,
-        reset=error.reset,
-        code=error.code,
-    )
     message = "webhooks.cc: too many new endpoints"
     if error.limit is not None:
         message += f": the limit is {error.limit} in a rolling window"
-    if error.retry_after is not None:
-        message += f"; the next one is free in {error.retry_after}s"
     message += (
+        f"; the next one is free in {error.retry_after}s"
         ". Share one endpoint between tests (the webhooks_cc_session_endpoint fixture), "
         "or run fewer tests that create one."
     )
-    limited.message = message
-    limited.args = (message,)
+    limited = _reworded(error, message)
+    limited.api_message = None
     return limited
 
 

@@ -29,10 +29,11 @@ from webhooks_cc import (
 )
 from webhooks_cc.credentials import AgentSlot, format_timestamp
 
+from .samples import NOW_MS, captured
+from .samples import challenge_body as challenge
+
 BASE = "https://agent.test"
-NOW_MS = int(time.time() * 1000)
 JWT_BEARER = "urn:ietf:params:oauth:grant-type:jwt-bearer"
-CLAIM = "urn:workos:agent-auth:grant-type:claim"
 
 Reply = httpx.Response | Callable[[httpx.Request], httpx.Response]
 
@@ -96,15 +97,6 @@ def registration(registration_id: str = "reg-anon") -> dict[str, Any]:
     }
 
 
-def challenge(name: str) -> dict[str, Any]:
-    return {
-        "challenge": f"pow1.{name}.sig",
-        "algorithm": "sha256-zero-bits",
-        "difficulty": 4,
-        "count": 2,
-    }
-
-
 def endpoint(slug: str = "sbx1", **fields: Any) -> dict[str, Any]:
     return {
         "id": f"id-{slug}",
@@ -121,22 +113,6 @@ def endpoint(slug: str = "sbx1", **fields: Any) -> dict[str, Any]:
             "budget": {"used": 1, "limit": 100},
         },
         **fields,
-    }
-
-
-def captured(request_id: str) -> dict[str, Any]:
-    return {
-        "id": request_id,
-        "endpointId": "id-sbx1",
-        "method": "POST",
-        "path": "/",
-        "headers": {"content-type": "application/json"},
-        "body": '{"type": "ping"}',
-        "queryParams": {},
-        "ip": "203.0.113.7",
-        "size": 16,
-        "receivedAt": NOW_MS,
-        "kind": "http",
     }
 
 
@@ -263,14 +239,10 @@ def test_reuses_the_saved_sandbox_without_registering(agent_file: Path) -> None:
 
 
 def test_uses_the_cached_token_without_exchanging(agent_file: Path) -> None:
-    write_file(
-        agent_file,
-        sandbox=saved_sandbox(access_token="whcc_cached", access_token_expires=later(minutes=30)),
-    )
     server = Server(
         {"GET /api/agent/sandbox/endpoints/sbx1": [httpx.Response(200, json=endpoint())]}
     )
-    sandbox = WebhooksCC.sandbox(base_url=BASE, http_client=server.http())
+    sandbox = cached_sandbox(agent_file, server)
     assert server.calls == []
     assert sandbox.endpoints.get("sbx1").request_count == 0
     assert server.bearers("/api/agent/sandbox") == ["Bearer whcc_cached"]
@@ -382,7 +354,7 @@ def test_wait_for_polls_the_sandbox_list(agent_file: Path) -> None:
         {
             "GET /api/agent/sandbox/endpoints/sbx1/requests": [
                 httpx.Response(200, json=[]),
-                httpx.Response(200, json=[captured("r1")]),
+                httpx.Response(200, json=[captured("r1", body='{"type": "ping"}')]),
             ]
         }
     )
@@ -493,11 +465,7 @@ def test_sandbox_closed_removes_the_slot(agent_file: Path) -> None:
     assert set(read_file(agent_file)) == {"claimed"}
 
     # Another process put its own sandbox in the slot since: that one stays.
-    write_file(
-        agent_file,
-        sandbox=saved_sandbox(access_token="whcc_cached", access_token_expires=later(minutes=30)),
-    )
-    sandbox = WebhooksCC.sandbox(base_url=BASE, http_client=server.http())
+    sandbox = cached_sandbox(agent_file, server)
     write_file(agent_file, sandbox=saved_sandbox(registration_id="reg-other"))
     with pytest.raises(SandboxError, match="claimed"):
         sandbox.endpoints.list()
@@ -569,15 +537,7 @@ def test_claim_without_the_claim_token_registers_service_auth(agent_file: Path) 
             "login_hint": "dev@example.com",
             "client_name": "my-agent",
         }
-        return httpx.Response(
-            200,
-            json={
-                "registration_id": "reg-service",
-                "claim_token": "clm_service",
-                "claim_token_expires": later(hours=24),
-                "claim": attempt("777777"),
-            },
-        )
+        return service_auth("reg-service", "777777")
 
     server = Server(
         {
@@ -594,7 +554,7 @@ def test_claim_without_the_claim_token_registers_service_auth(agent_file: Path) 
     client = sandbox.wait_for_claim()
     assert isinstance(client, WebhooksCC)
     poll = next(r for r in server.requests if r.url.path == "/api/oauth2/token")
-    assert parse_qs(poll.content.decode())["claim_token"] == ["clm_service"]
+    assert parse_qs(poll.content.decode())["claim_token"] == ["clm_reg-service"]
 
     entry = read_file(agent_file)
     assert entry["claimed"]["registration_id"] == "reg-service"
@@ -655,10 +615,6 @@ def test_claim_normalises_the_email(agent_file: Path) -> None:
 
 
 def test_a_reused_sandbox_claims_one_address_however_it_was_typed(agent_file: Path) -> None:
-    write_file(
-        agent_file,
-        sandbox=saved_sandbox(access_token="whcc_cached", access_token_expires=later(minutes=30)),
-    )
     server = Server(
         {
             "POST /api/agent/identity": [service_auth("reg-service", "111111")],
@@ -670,7 +626,7 @@ def test_a_reused_sandbox_claims_one_address_however_it_was_typed(agent_file: Pa
             "POST /api/oauth2/token claim": [claimed()],
         }
     )
-    sandbox = WebhooksCC.sandbox(base_url=BASE, http_client=server.http())
+    sandbox = cached_sandbox(agent_file, server)
     assert sandbox.claim("Dev@Example.com").user_code == "111111"
     # The same address in other letters: a new code for the same registration.
     assert sandbox.claim(" dev@example.COM").user_code == "222222"
@@ -681,10 +637,6 @@ def test_a_reused_sandbox_claims_one_address_however_it_was_typed(agent_file: Pa
 
 
 def test_an_expired_service_auth_claim_registers_again(agent_file: Path) -> None:
-    write_file(
-        agent_file,
-        sandbox=saved_sandbox(access_token="whcc_cached", access_token_expires=later(minutes=30)),
-    )
     server = Server(
         {
             "POST /api/agent/identity": [
@@ -693,7 +645,7 @@ def test_an_expired_service_auth_claim_registers_again(agent_file: Path) -> None
             ],
         }
     )
-    sandbox = WebhooksCC.sandbox(base_url=BASE, http_client=server.http())
+    sandbox = cached_sandbox(agent_file, server)
     sandbox.claim("dev@example.com")
     started = sandbox.claim("dev@example.com")
     assert (started.user_code, started.registration_id) == ("222222", "reg-new")
@@ -707,10 +659,6 @@ def test_an_expired_service_auth_claim_registers_again(agent_file: Path) -> None
 def test_a_refused_service_auth_claim_registers_again(
     agent_file: Path, status: int, code: str
 ) -> None:
-    write_file(
-        agent_file,
-        sandbox=saved_sandbox(access_token="whcc_cached", access_token_expires=later(minutes=30)),
-    )
     server = Server(
         {
             "POST /api/agent/identity": [
@@ -721,7 +669,7 @@ def test_a_refused_service_auth_claim_registers_again(
             "POST /api/oauth2/token claim": [claimed()],
         }
     )
-    sandbox = WebhooksCC.sandbox(base_url=BASE, http_client=server.http())
+    sandbox = cached_sandbox(agent_file, server)
     sandbox.claim("dev@example.com")
     started = sandbox.claim("dev@example.com")
     assert (started.user_code, started.registration_id) == ("222222", "reg-new")
@@ -737,17 +685,13 @@ def test_a_refused_service_auth_claim_registers_again(
     [(429, "rate_limited"), (409, "claimed_or_in_flight"), (500, "server_error")],
 )
 def test_other_claim_refusals_are_raised(agent_file: Path, status: int, code: str) -> None:
-    write_file(
-        agent_file,
-        sandbox=saved_sandbox(access_token="whcc_cached", access_token_expires=later(minutes=30)),
-    )
     server = Server(
         {
             "POST /api/agent/identity": [service_auth("reg-old", "111111")],
             "POST /api/agent/identity/claim": [httpx.Response(status, json={"error": code})],
         }
     )
-    sandbox = WebhooksCC.sandbox(base_url=BASE, http_client=server.http())
+    sandbox = cached_sandbox(agent_file, server)
     sandbox.claim("dev@example.com")
     with pytest.raises(AgentAuthError) as caught:
         sandbox.claim("dev@example.com")
@@ -976,17 +920,7 @@ def test_missing_key_names_the_agent_ways_in(monkeypatch: pytest.MonkeyPatch) ->
 def test_connect_waits_and_saves_the_connection(agent_file: Path) -> None:
     server = Server(
         {
-            "POST /api/agent/identity": [
-                httpx.Response(
-                    200,
-                    json={
-                        "registration_id": "reg-connect",
-                        "claim_token": "clm_connect",
-                        "claim_token_expires": later(hours=24),
-                        "claim": attempt("111111"),
-                    },
-                )
-            ],
+            "POST /api/agent/identity": [service_auth("reg-connect", "111111")],
             "POST /api/agent/identity/claim": [
                 httpx.Response(
                     200, json={"registration_id": "reg-connect", "claim_attempt": attempt("222222")}
@@ -1011,7 +945,7 @@ def test_connect_waits_and_saves_the_connection(agent_file: Path) -> None:
     assert pending.restart().user_code == "222222"
     restarted = next(r for r in server.requests if r.url.path == "/api/agent/identity/claim")
     assert json.loads(restarted.content) == {
-        "claim_token": "clm_connect",
+        "claim_token": "clm_reg-connect",
         "email": "dev@example.com",
     }
 

@@ -40,7 +40,7 @@ class TimeoutError(WebhooksCCError, builtins.TimeoutError):
     """
 
     def __init__(self, timeout_ms: float, message: str | None = None) -> None:
-        super().__init__(0, message or f"Request timed out after {_format_ms(timeout_ms)}ms")
+        super().__init__(0, message or f"Request timed out after {_format_number(timeout_ms)}ms")
         self.timeout_ms = timeout_ms
         #: The time a call had to end by came before the client's own timeout did.
         self._at_deadline = False
@@ -197,7 +197,7 @@ def wait_timeout_message(
     if seen == 0:
         notes.append("none arrived")
     return (
-        f"Timed out after {_format_ms(timeout_ms)}ms waiting for {what} "
+        f"Timed out after {_format_number(timeout_ms)}ms waiting for {what} "
         f'on endpoint "{slug}" ({", ".join(notes)})'
     )
 
@@ -209,5 +209,5 @@ def _rebuild(cls: type[Exception], state: dict[str, Any]) -> Exception:
     return error
 
 
-def _format_ms(value: float) -> str:
+def _format_number(value: float) -> str:
     return str(int(value)) if float(value).is_integer() else str(value)

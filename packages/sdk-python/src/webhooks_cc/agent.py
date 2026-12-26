@@ -30,6 +30,7 @@ from . import __version__
 from .credentials import parse_timestamp
 from .durations import Duration, parse_duration
 from .errors import TimeoutError, WebhooksCCError
+from .models import _number, _str_list, _str_or_none
 
 DEFAULT_BASE_URL = "https://webhooks.cc"
 BASE_URL_ENV = "WHK_BASE_URL"
@@ -270,43 +271,32 @@ def _fail(status: int, body: Mapping[str, Any], headers: httpx.Headers) -> Agent
     return AgentAuthError(
         error if isinstance(error, str) else f"http_{status}",
         status,
-        description if isinstance(description, str) else None,
+        _str_or_none(description),
         details,
         retry_after=int(retry_after) if retry_after and retry_after.strip().isdigit() else None,
     )
 
 
-def _string(body: Mapping[str, Any], key: str, status: int = 200) -> str:
+def _string(body: Mapping[str, Any], key: str) -> str:
     value = body.get(key)
     if not isinstance(value, str):
-        raise AgentAuthError("invalid_response", status, f"Malformed response: missing {key}")
+        raise AgentAuthError("invalid_response", 200, f"Malformed response: missing {key}")
     return value
 
 
-def _time(body: Mapping[str, Any], key: str, status: int = 200) -> datetime:
-    millis = parse_timestamp(_string(body, key, status))
+def _time(body: Mapping[str, Any], key: str) -> datetime:
+    millis = parse_timestamp(_string(body, key))
     if millis is None:
-        raise AgentAuthError("invalid_response", status, f"Malformed response: {key}")
+        raise AgentAuthError("invalid_response", 200, f"Malformed response: {key}")
     return datetime.fromtimestamp(millis / 1000, tz=timezone.utc)
 
 
 def _seconds_from_now(value: Any, default: float) -> datetime:
-    seconds = value if isinstance(value, (int, float)) and not isinstance(value, bool) else default
-    return datetime.now(timezone.utc) + timedelta(seconds=seconds)
+    return datetime.now(timezone.utc) + timedelta(seconds=_number(value, default))
 
 
 def _object(value: Any) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
-
-
-def _strings(value: Any) -> list[str]:
-    return [item for item in value if isinstance(item, str)] if isinstance(value, list) else []
-
-
-def _number(value: Any, default: int) -> int:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return default
-    return int(value)
 
 
 # --- discovery ----------------------------------------------------------------------
@@ -335,10 +325,10 @@ def discover(
         revocation_endpoint=_string(body, "revocation_endpoint"),
         identity_endpoint=_string(agent, "identity_endpoint"),
         claim_endpoint=_string(agent, "claim_endpoint"),
-        identity_types=_strings(agent.get("identity_types_supported")),
-        grant_types=_strings(body.get("grant_types_supported")),
-        challenge_endpoint=challenge_endpoint if isinstance(challenge_endpoint, str) else None,
-        sandbox_endpoints_url=sandbox_url if isinstance(sandbox_url, str) else None,
+        identity_types=_str_list(agent.get("identity_types_supported")),
+        grant_types=_str_list(body.get("grant_types_supported")),
+        challenge_endpoint=_str_or_none(challenge_endpoint),
+        sandbox_endpoints_url=_str_or_none(sandbox_url),
     )
 
 
@@ -415,14 +405,14 @@ def _anonymous_registration(body: Mapping[str, Any]) -> AnonymousRegistration:
         assertion_expires=_time(body, "assertion_expires"),
         claim_token=_string(body, "claim_token"),
         claim_token_expires=_time(body, "claim_token_expires"),
-        pre_claim_scopes=_strings(body.get("pre_claim_scopes")),
-        post_claim_scopes=_strings(body.get("post_claim_scopes")),
+        pre_claim_scopes=_str_list(body.get("pre_claim_scopes")),
+        post_claim_scopes=_str_list(body.get("post_claim_scopes")),
         sandbox=SandboxInfo(
             status="full" if sandbox.get("status") == "full" else "available",
             endpoints_url=str(sandbox.get("endpoints_url") or ""),
-            max_endpoints=_number(sandbox.get("max_endpoints"), 3),
-            max_requests_per_endpoint=_number(sandbox.get("max_requests_per_endpoint"), 25),
-            max_requests=_number(sandbox.get("max_requests"), 100),
+            max_endpoints=int(_number(sandbox.get("max_endpoints"), 3)),
+            max_requests_per_endpoint=int(_number(sandbox.get("max_requests_per_endpoint"), 25)),
+            max_requests=int(_number(sandbox.get("max_requests"), 100)),
         ),
     )
 
@@ -433,7 +423,7 @@ def _claim_attempt(block: Any, registration_id: str | None = None) -> ClaimAttem
         user_code=_string(data, "user_code"),
         verification_uri=_string(data, "verification_uri"),
         expires_at=_seconds_from_now(data.get("expires_in"), 0),
-        interval=_number(data.get("interval"), 5),
+        interval=int(_number(data.get("interval"), 5)),
         registration_id=registration_id,
     )
 
@@ -500,7 +490,7 @@ def register_service_auth(
         registration_id=registration_id,
         claim_token=_string(body, "claim_token"),
         claim_token_expires=_time(body, "claim_token_expires"),
-        post_claim_scopes=_strings(body.get("post_claim_scopes")),
+        post_claim_scopes=_str_list(body.get("post_claim_scopes")),
         claim=_claim_attempt(body.get("claim"), registration_id),
     )
 

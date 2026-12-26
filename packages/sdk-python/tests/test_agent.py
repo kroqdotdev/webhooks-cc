@@ -27,6 +27,8 @@ from webhooks_cc.agent import (
 )
 from webhooks_cc.errors import WebhooksCCError
 
+from .samples import challenge_body
+
 BASE = "https://agent.test"
 # The server's fixture: the TypeScript solver and the server agree on these nonces,
 # which are the smallest that work, so this solver must find exactly them.
@@ -102,15 +104,6 @@ REGISTRATION = {
     "post_claim_scopes": ["webhooks:read", "webhooks:write"],
     "sandbox": {"status": "available", "endpoints_url": f"{BASE}/api/agent/sandbox/endpoints"},
 }
-
-
-def challenge_body(name: str) -> dict[str, Any]:
-    return {
-        "challenge": f"pow1.{name}.sig",
-        "algorithm": "sha256-zero-bits",
-        "difficulty": 4,
-        "count": 2,
-    }
 
 
 def mock(handler: Any) -> httpx.Client:
@@ -311,11 +304,9 @@ def test_wait_for_claim_stops_after_five_failed_polls_in_a_row(
     assert len(pauses) == 4
 
 
-@pytest.mark.parametrize(
-    ("error", "code"), [("expired_token", "expired_token"), ("access_denied", "access_denied")]
-)
+@pytest.mark.parametrize("error", ["expired_token", "access_denied"])
 def test_wait_for_claim_stops_when_the_code_ends(
-    monkeypatch: pytest.MonkeyPatch, error: str, code: str
+    monkeypatch: pytest.MonkeyPatch, error: str
 ) -> None:
     monkeypatch.setattr(agent, "_sleep", lambda _seconds: None)
 
@@ -324,7 +315,7 @@ def test_wait_for_claim_stops_when_the_code_ends(
 
     with pytest.raises(AgentAuthError) as caught:
         wait_for_claim("clm_token", base_url=BASE, http_client=mock(handler))
-    assert caught.value.code == code
+    assert caught.value.code == error
 
 
 def test_redirects_are_not_followed_even_with_a_client_that_would() -> None:

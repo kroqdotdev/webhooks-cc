@@ -49,18 +49,6 @@ def test_verify_signature_refuses_an_empty_key(provider: str, secret: str) -> No
         verify_signature(provider, body=BODY, headers=HEADERS, secret=secret)
 
 
-@pytest.mark.parametrize("secret", EMPTY_SECRETS)
-def test_forwarding_checks_refuse_an_empty_key(secret: str) -> None:
-    with pytest.raises(ValueError, match="empty key"):
-        verify_forwarded_email(BODY, HEADERS, secret, now=1767225600000)
-    with pytest.raises(ValueError, match="empty key"):
-        verify_forwarded_request(BODY, HEADERS, secret, now=1767225600000)
-    with pytest.raises(ValueError, match="empty key"):
-        verify_forwarded_json(BODY, HEADERS, secret, now=1767225600000)
-    with pytest.raises(ValueError, match="empty key"):
-        verify_relayed_request(BODY, HEADERS, secret)
-
-
 @pytest.mark.parametrize("provider", ["standard-webhooks", "clerk", "resend"])
 def test_signing_refuses_an_empty_key(provider: str) -> None:
     with pytest.raises(ValueError, match="empty key"):
@@ -70,18 +58,21 @@ def test_signing_refuses_an_empty_key(provider: str) -> None:
 STALE = {"webhook-id": "m", "webhook-timestamp": "1", "webhook-signature": "v1,x"}
 
 
-@pytest.mark.parametrize("headers", [{}, STALE], ids=["no headers", "stale timestamp"])
+@pytest.mark.parametrize("secret", EMPTY_SECRETS)
+@pytest.mark.parametrize(
+    "headers", [HEADERS, {}, STALE], ids=["forged", "no headers", "stale timestamp"]
+)
 def test_an_empty_key_is_reported_before_the_headers_are_checked(
-    headers: dict[str, str],
+    headers: dict[str, str], secret: str
 ) -> None:
     # Otherwise missing_headers or timestamp_out_of_range would hide the misconfiguration.
     with pytest.raises(ValueError, match="empty key"):
-        verify_forwarded_email(BODY, headers, "whsec_", now=1767225600000)
+        verify_forwarded_email(BODY, headers, secret, now=1767225600000)
     with pytest.raises(ValueError, match="empty key"):
-        verify_forwarded_request(BODY, headers, "whsec_", now=1767225600000)
+        verify_forwarded_request(BODY, headers, secret, now=1767225600000)
     with pytest.raises(ValueError, match="empty key"):
-        verify_forwarded_json(BODY, headers, "whsec_", now=1767225600000)
+        verify_forwarded_json(BODY, headers, secret, now=1767225600000)
     with pytest.raises(ValueError, match="empty key"):
-        verify_relayed_request(BODY, headers, "whsec_")
+        verify_relayed_request(BODY, headers, secret)
     with pytest.raises(ValueError, match="empty key"):
-        verify_signature("standard-webhooks", body=BODY, headers=headers, secret="whsec_")
+        verify_signature("standard-webhooks", body=BODY, headers=headers, secret=secret)

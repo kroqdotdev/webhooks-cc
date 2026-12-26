@@ -26,23 +26,14 @@ from webhooks_cc.credentials import (
     resolve_agent_credentials_path,
 )
 
-from .conformance import CONFORMANCE_DIR, load, vector_id
-
-VECTORS_FILE = CONFORMANCE_DIR / "agent-credentials.json"
-needs_vectors = pytest.mark.skipif(
-    not VECTORS_FILE.exists(),
-    reason="packages/sdk/conformance/agent-credentials.json has not been generated yet",
-)
+from .conformance import load, vector_id
 
 
 def _vectors(kind: str) -> list[dict[str, Any]]:
-    if not VECTORS_FILE.exists():
-        return []
     vectors: list[dict[str, Any]] = load("agent-credentials")[kind]
     return vectors
 
 
-@needs_vectors
 @pytest.mark.parametrize("vector", _vectors("paths"), ids=vector_id)
 def test_path_vectors(vector: dict[str, Any]) -> None:
     resolved = resolve_agent_credentials_path(vector["platform"], vector["home"], vector["env"])
@@ -53,13 +44,11 @@ def test_path_vectors(vector: dict[str, Any]) -> None:
         assert resolved.replace("\\", "/") == vector["expected"]
 
 
-@needs_vectors
 @pytest.mark.parametrize("vector", _vectors("issuers"), ids=vector_id)
 def test_issuer_vectors(vector: dict[str, Any]) -> None:
     assert normalize_issuer(vector["input"]) == vector["expected"]
 
 
-@needs_vectors
 @pytest.mark.parametrize("vector", _vectors("reads"), ids=vector_id)
 def test_read_vectors(vector: dict[str, Any]) -> None:
     # fileText is the raw file; file the parsed one; neither means there is no file.
@@ -75,7 +64,6 @@ def test_read_vectors(vector: dict[str, Any]) -> None:
     } == vector["expected"]
 
 
-@needs_vectors
 @pytest.mark.parametrize("vector", _vectors("writes"), ids=vector_id)
 def test_write_vectors(vector: dict[str, Any]) -> None:
     now = parse_timestamp(vector["now"])

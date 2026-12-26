@@ -16,17 +16,15 @@ import time
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from types import MappingProxyType
 from typing import Any
-from urllib.parse import parse_qsl, quote_plus
+from urllib.parse import quote_plus
 
 from ._crypto import (
     adyen_hmac,
     build_twilio_signature_payload,
     decode_hubspot_uri,
     decode_standard_webhook_secret,
-    hmac_digest,
     js_json,
     js_string,
     json_body,
@@ -35,6 +33,9 @@ from ._crypto import (
     to_hex,
     utf8,
 )
+from ._crypto import hmac_digest as _hmac
+from ._js import _reject_constant, url_search_params
+from .credentials import format_timestamp
 from .models import BuiltRequest
 
 __all__ = [
@@ -45,44 +46,7 @@ __all__ = [
     "build_template_request",
 ]
 
-DEFAULT_TEMPLATE_BY_PROVIDER: Mapping[str, str] = MappingProxyType(
-    {
-        "stripe": "payment_intent.succeeded",
-        "github": "push",
-        "shopify": "orders/create",
-        "twilio": "messaging.inbound",
-        "slack": "event_callback",
-        "paddle": "transaction.completed",
-        "linear": "issue.create",
-        "sendgrid": "delivered",
-        "clerk": "user.created",
-        "discord": "interaction_create",
-        "vercel": "deployment.created",
-        "gitlab": "push",
-        "typeform": "form_response",
-        "meta": "whatsapp.messages",
-        "lemonsqueezy": "order_created",
-        "coinbase-commerce": "charge:confirmed",
-        "razorpay": "payment.captured",
-        "cal": "BOOKING_CREATED",
-        "intercom": "conversation.user.created",
-        "telegram": "message",
-        "square": "payment.created",
-        "hubspot": "contact.creation",
-        "mailgun": "delivered",
-        "calendly": "invitee.created",
-        "mux": "video.asset.created",
-        "sentry": "issue.created",
-        "bitbucket": "repo:push",
-        "docusign": "envelope-completed",
-        "adyen": "AUTHORISATION",
-        "paypal": "PAYMENT.CAPTURE.COMPLETED",
-        "plaid": "TRANSACTIONS",
-        "resend": "email.sent",
-        "workos": "user.created",
-    }
-)
-
+# The first template of each provider is its default.
 PROVIDER_TEMPLATES: Mapping[str, tuple[str, ...]] = MappingProxyType(
     {
         "stripe": (
@@ -152,80 +116,6 @@ PROVIDER_TEMPLATES: Mapping[str, tuple[str, ...]] = MappingProxyType(
     }
 )
 
-TEMPLATE_PROVIDERS: tuple[str, ...] = (
-    "stripe",
-    "github",
-    "shopify",
-    "twilio",
-    "slack",
-    "paddle",
-    "linear",
-    "sendgrid",
-    "clerk",
-    "discord",
-    "vercel",
-    "gitlab",
-    "typeform",
-    "standard-webhooks",
-    "meta",
-    "lemonsqueezy",
-    "coinbase-commerce",
-    "razorpay",
-    "cal",
-    "intercom",
-    "telegram",
-    "square",
-    "hubspot",
-    "mailgun",
-    "calendly",
-    "mux",
-    "sentry",
-    "bitbucket",
-    "docusign",
-    "adyen",
-    "paypal",
-    "plaid",
-    "resend",
-    "workos",
-)
-"""Every provider ``build_template_request()`` and ``send_to()`` can imitate."""
-
-VERIFY_PROVIDERS: tuple[str, ...] = (
-    "stripe",
-    "github",
-    "shopify",
-    "twilio",
-    "slack",
-    "paddle",
-    "linear",
-    "clerk",
-    "discord",
-    "vercel",
-    "gitlab",
-    "typeform",
-    "standard-webhooks",
-    "meta",
-    "lemonsqueezy",
-    "coinbase-commerce",
-    "razorpay",
-    "cal",
-    "intercom",
-    "telegram",
-    "square",
-    "hubspot",
-    "mailgun",
-    "calendly",
-    "mux",
-    "sentry",
-    "bitbucket",
-    "docusign",
-    "adyen",
-    "paypal",
-    "resend",
-    "workos",
-)
-"""Every provider whose signatures ``verify_signature()`` checks (all but SendGrid and Plaid)."""
-
 
 @dataclass(frozen=True)
 class TemplateProviderInfo:
@@ -250,10 +140,11 @@ def _info(
     signature_header: str | None = None,
     signature_algorithm: str | None = None,
 ) -> TemplateProviderInfo:
+    templates = PROVIDER_TEMPLATES.get(provider, ())
     return TemplateProviderInfo(
         provider=provider,
-        templates=PROVIDER_TEMPLATES.get(provider, ()),
-        default_template=DEFAULT_TEMPLATE_BY_PROVIDER.get(provider),
+        templates=templates,
+        default_template=templates[0] if templates else None,
         secret_required=secret_required,
         signature_header=signature_header,
         signature_algorithm=signature_algorithm,
@@ -301,11 +192,8 @@ TEMPLATE_METADATA: Mapping[str, TemplateProviderInfo] = MappingProxyType(
         "typeform": _info(
             "typeform", signature_header="typeform-signature", signature_algorithm="hmac-sha256"
         ),
-        "standard-webhooks": TemplateProviderInfo(
-            provider="standard-webhooks",
-            templates=(),
-            default_template=None,
-            secret_required=True,
+        "standard-webhooks": _info(
+            "standard-webhooks",
             signature_header="webhook-signature",
             signature_algorithm="hmac-sha256",
         ),
@@ -386,6 +274,14 @@ TEMPLATE_METADATA: Mapping[str, TemplateProviderInfo] = MappingProxyType(
 )
 """Static metadata for every provider in ``TEMPLATE_PROVIDERS``."""
 
+TEMPLATE_PROVIDERS: tuple[str, ...] = tuple(TEMPLATE_METADATA)
+"""Every provider ``build_template_request()`` and ``send_to()`` can imitate."""
+
+VERIFY_PROVIDERS: tuple[str, ...] = tuple(
+    provider for provider in TEMPLATE_PROVIDERS if provider not in ("sendgrid", "plaid")
+)
+"""Every provider whose signatures ``verify_signature()`` checks (all but SendGrid and Plaid)."""
+
 _JSON = "application/json"
 _FORM = "application/x-www-form-urlencoded"
 _SAFE_INTEGER = 2**53 - 1
@@ -434,13 +330,6 @@ def _now_seconds() -> int:
     return _now_ms() // 1000
 
 
-def _iso(ms: int) -> str:
-    """``new Date(ms).toISOString()``: UTC with milliseconds and a ``Z``."""
-    seconds, millis = divmod(ms, 1000)
-    moment = datetime.fromtimestamp(seconds, tz=timezone.utc)
-    return f"{moment.strftime('%Y-%m-%dT%H:%M:%S')}.{millis:03d}Z"
-
-
 # --- JavaScript value conversions -------------------------------------------------------
 
 
@@ -470,13 +359,6 @@ def _form_encode(params: Mapping[str, str]) -> str:
     )
 
 
-def _form_decode(body: str) -> list[tuple[str, str]]:
-    """The entries of ``new URLSearchParams(body)``, repeats and order kept."""
-    if body.startswith("?"):
-        body = body[1:]
-    return parse_qsl(body, keep_blank_values=True)
-
-
 def _as_string_record(value: Any) -> dict[str, str] | None:
     if not isinstance(value, Mapping):
         return None
@@ -487,10 +369,6 @@ def _js_int(text: str) -> int | float:
     # JSON.parse reads every number as a double; large integers lose precision as they do there.
     number = int(text)
     return number if abs(number) <= _SAFE_INTEGER else float(text)
-
-
-def _reject_constant(name: str) -> Any:
-    raise ValueError(f"Unexpected token {name} in JSON")
 
 
 def _parse_json(text: str) -> Any:
@@ -540,17 +418,13 @@ _TEMPLATE_ALIASES: Mapping[str, Mapping[str, str]] = MappingProxyType(
 )
 
 
-def _resolve_template_alias(provider: str, template: str) -> str:
-    return _TEMPLATE_ALIASES.get(provider, {}).get(template, template)
-
-
 def _ensure_template(provider: str, template: str | None) -> str:
-    resolved = (
-        _resolve_template_alias(provider, template)
-        if template is not None
-        else DEFAULT_TEMPLATE_BY_PROVIDER[provider]
-    )
     supported = PROVIDER_TEMPLATES[provider]
+    resolved = (
+        _TEMPLATE_ALIASES.get(provider, {}).get(template, template)
+        if template is not None
+        else supported[0]
+    )
     if resolved not in supported:
         raise ValueError(
             f'Unsupported template "{resolved}" for provider "{provider}". '
@@ -2728,7 +2602,7 @@ def _twilio(template: str, override: Any) -> _Built:
                 body=override,
                 content_type=_FORM,
                 headers=headers,
-                twilio_params=_form_decode(override),
+                twilio_params=url_search_params(override),
             )
         params = _as_string_record(override)
         if params is None:
@@ -2800,7 +2674,7 @@ def _default_twilio_params(template: str) -> dict[str, str]:
 
 def _build_payload(provider: str, template: str, event: str, now_ms: int, override: Any) -> _Built:
     now_sec = now_ms // 1000
-    now_iso = _iso(now_ms)
+    now_iso = format_timestamp(now_ms)
     if provider == "stripe":
         return _stripe(template, event, now_sec, now_iso, override)
     if provider == "github":
@@ -2865,10 +2739,6 @@ def _build_payload(provider: str, template: str, event: str, now_ms: int, overri
 
 
 # --- Signing ----------------------------------------------------------------------------
-
-
-def _hmac(algorithm: str, secret: str, payload: str) -> bytes:
-    return hmac_digest("sha1" if algorithm == "sha1" else "sha256", secret, payload)
 
 
 def _template_headers(provider: str, template: str) -> dict[str, str]:
@@ -2948,7 +2818,7 @@ def _discord_payloads(timestamp_sec: float) -> dict[str, Any]:
     application_id = _snowflake()
     guild_id = _snowflake()
     channel_id = _snowflake()
-    iso = _iso(math.trunc(timestamp_sec * 1000))
+    iso = format_timestamp(math.trunc(timestamp_sec * 1000))
     user = {
         "id": _snowflake(),
         "username": "ada",
@@ -3107,7 +2977,7 @@ def build_template_request(
             msg_id = f"msg_{event}_{_random_hex(8)}" if event else f"msg_{_random_hex(16)}"
         ts = js_string(seconds())
         key = decode_standard_webhook_secret(require_secret())
-        signature = to_base64(hmac_digest("sha256", key, f"{msg_id}.{ts}.{payload}"))
+        signature = to_base64(_hmac("sha256", key, f"{msg_id}.{ts}.{payload}"))
         return BuiltRequest(
             method=resolved_method,
             url=url,
@@ -3323,15 +3193,16 @@ def build_template_request(
         # Linear sends bare hex, with no `sha256=` prefix.
         out["linear-signature"] = to_hex(_hmac("sha256", signing_secret, built.body))
 
-    if provider == "clerk":
-        msg_id = message_id if message_id is not None else f"msg_{_random_hex(16)}"
+    if provider in ("clerk", "resend"):
+        # Both deliver through Svix, which sends only the svix-* headers.
+        generated_id = f"msg_{_random_hex(16 if provider == 'clerk' else 24)}"
+        msg_id = message_id if message_id is not None else generated_id
         ts = js_string(seconds())
         key = decode_standard_webhook_secret(signing_secret)
-        signature = f"v1,{to_base64(hmac_digest('sha256', key, f'{msg_id}.{ts}.{built.body}'))}"
-        # Clerk delivers through Svix, which sends only the svix-* headers.
+        digest = to_base64(_hmac("sha256", key, f"{msg_id}.{ts}.{built.body}"))
         out["svix-id"] = msg_id
         out["svix-timestamp"] = ts
-        out["svix-signature"] = signature
+        out["svix-signature"] = f"v1,{digest}"
 
     if provider == "vercel":
         out["x-vercel-signature"] = to_hex(_hmac("sha1", signing_secret, built.body))
@@ -3348,7 +3219,7 @@ def build_template_request(
         out["webhook-timestamp"] = ts
         if signing_secret.startswith("whsec_"):
             key = decode_standard_webhook_secret(signing_secret)
-            digest = to_base64(hmac_digest("sha256", key, f"{msg_id}.{ts}.{built.body}"))
+            digest = to_base64(_hmac("sha256", key, f"{msg_id}.{ts}.{built.body}"))
             out["webhook-signature"] = f"v1,{digest}"
         else:
             out["x-gitlab-token"] = signing_secret
@@ -3411,16 +3282,6 @@ def build_template_request(
         digest = to_hex(_hmac("sha256", signing_secret, f"{ts}.{built.body}"))
         out["mux-signature"] = f"t={ts},v1={digest}"
 
-    if provider == "resend":
-        # Resend delivers through Svix and sends only the svix-* headers.
-        msg_id = message_id if message_id is not None else f"msg_{_random_hex(24)}"
-        ts = js_string(seconds())
-        key = decode_standard_webhook_secret(signing_secret)
-        digest = to_base64(hmac_digest("sha256", key, f"{msg_id}.{ts}.{built.body}"))
-        out["svix-id"] = msg_id
-        out["svix-timestamp"] = ts
-        out["svix-signature"] = f"v1,{digest}"
-
     if provider == "workos":
         # WorkOS signs `${t}.${body}` with t in milliseconds, and the header puts a space
         # after the comma.
@@ -3445,7 +3306,7 @@ def build_template_request(
 
     if provider == "paypal":
         out["paypal-transmission-id"] = _random_uuid()
-        out["paypal-transmission-time"] = _iso(now_ms)
+        out["paypal-transmission-time"] = format_timestamp(now_ms)
         out["paypal-cert-url"] = (
             f"https://api.sandbox.paypal.com/v1/notifications/certs/CERT-{_random_hex(16)}"
         )

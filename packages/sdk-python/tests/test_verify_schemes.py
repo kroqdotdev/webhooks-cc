@@ -1,9 +1,9 @@
 """Signature schemes providers added or documented after the first checks.
 
-Twilio's JSON bodies, SharedKey algorithm and port variants, GitLab signing
-tokens, asymmetric Standard Webhooks, every DocuSign signature header, Adyen's
-header HMAC, HubSpot v1 and v2, and Mailgun's parent signature and form posts.
-A port of ``packages/sdk/src/__tests__/verify-schemes.test.ts``.
+Twilio's JSON bodies, SharedKey algorithm and port variants, asymmetric
+Standard Webhooks, every DocuSign signature header, Adyen's header HMAC,
+HubSpot v1 and v2, and Mailgun's parent signature and form posts: the cases the
+shared vectors in ``packages/sdk/conformance/verify.json`` leave out.
 """
 
 from __future__ import annotations
@@ -22,7 +22,6 @@ from webhooks_cc.verify import (
     twilio_signature_algorithm,
     verify_adyen_signature,
     verify_docusign_signature,
-    verify_gitlab_signature,
     verify_hubspot_legacy_signature,
     verify_hubspot_signature,
     verify_mailgun_signature,
@@ -91,12 +90,6 @@ def test_twilio_verifies_hmac_sha256_shared_key_signatures() -> None:
     )
 
 
-def test_twilio_refuses_an_algorithm_it_does_not_know() -> None:
-    url = "https://example.com/twilio"
-    signature = _hmac("sha1", TWILIO_TOKEN, url, "base64")
-    assert not verify_twilio_signature(url, "", signature, TWILIO_TOKEN, algorithm="HMAC_SHA512")
-
-
 @pytest.mark.parametrize(
     ("header", "expected"),
     [
@@ -129,31 +122,6 @@ def test_twilio_tries_the_url_with_the_default_port_removed_or_added() -> None:
     assert verify_twilio_signature(ipv6, "", signed_ipv6, TWILIO_TOKEN)
 
 
-# --- GitLab signing tokens ------------------------------------------------------------
-
-GITLAB_SECRET = "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"
-GITLAB_BODY = '{"object_kind":"push"}'
-GITLAB_HEADERS = {
-    "x-gitlab-event": "Push Hook",
-    "webhook-id": "msg_gitlab_1",
-    "webhook-timestamp": "1767225600",
-    "webhook-signature": "v1,"
-    + _hmac(
-        "sha256",
-        base64.b64decode(GITLAB_SECRET[6:]),
-        f"msg_gitlab_1.1767225600.{GITLAB_BODY}",
-        "base64",
-    ),
-}
-
-
-def test_gitlab_keeps_comparing_the_token_for_any_other_secret() -> None:
-    assert verify_signature(
-        "gitlab", body=GITLAB_BODY, headers={"x-gitlab-token": "acme-token"}, secret="acme-token"
-    )
-    assert verify_gitlab_signature(GITLAB_BODY, "acme-token", "acme-token")
-
-
 # --- asymmetric Standard Webhooks -----------------------------------------------------
 
 # The Standard Webhooks specification's own example.
@@ -165,7 +133,6 @@ SPEC: dict[str, str] = {
     "timestamp": "1674087231",
     "body": '{"type":"contact.created","timestamp":"2022-11-03T20:26:10.344522Z",'
     '"data":{"id":"1f81eb52-5198-4599-803e-771906343485"}}',
-    "v1": "v1,K5oZfzN95Z9UVu1EsfQmfVNQhnkZ2pj9o9NDN/H/pI4=",
     "v2a": "v2a,kG9XaxZjAEpKB8KeQQb5G1Xp73YH5Rf5gxoWe7cg1kYMiyspdtZXe9w+dAwKeOurAwxfqmlOG/QR4m9s3"
     "7DzAg==",
 }
@@ -179,31 +146,6 @@ def _spec_headers(signature: str) -> dict[str, str]:
         "webhook-timestamp": SPEC["timestamp"],
         "webhook-signature": signature,
     }
-
-
-def test_verifies_the_specification_v2a_example() -> None:
-    headers = _spec_headers(SPEC["v2a"])
-    assert verify_standard_webhook_signature(
-        SPEC["body"], headers, SPEC["public_key"], endpoint_id=SPEC["endpoint_id"]
-    )
-    assert verify_standard_webhook_signature(SPEC["body"], headers, PUBLIC_WITH_ENDPOINT)
-    assert verify_signature(
-        "standard-webhooks",
-        body=SPEC["body"],
-        headers=_spec_headers(f"{SPEC['v1']} {SPEC['v2a']}"),
-        secret=PUBLIC_WITH_ENDPOINT,
-    )
-
-
-def test_v2a_needs_the_endpoint_id_and_the_keyword_wins_over_the_suffix() -> None:
-    headers = _spec_headers(SPEC["v2a"])
-    assert not verify_standard_webhook_signature(SPEC["body"], headers, SPEC["public_key"])
-    assert verify_standard_webhook_signature(
-        SPEC["body"], headers, f"{SPEC['public_key']}:ep_other", endpoint_id=SPEC["endpoint_id"]
-    )
-    assert not verify_standard_webhook_signature(
-        SPEC["body"], headers, PUBLIC_WITH_ENDPOINT, endpoint_id="ep_other"
-    )
 
 
 def test_verify_signature_takes_endpoint_id_and_empty_means_the_suffix() -> None:
@@ -226,12 +168,6 @@ def test_verify_signature_takes_endpoint_id_and_empty_means_the_suffix() -> None
     )
 
 
-def test_reads_entries_of_folded_headers_ending_in_a_comma() -> None:
-    assert verify_standard_webhook_signature(
-        SPEC["body"], _spec_headers(f"{SPEC['v2a']}, v1a,AAAA"), PUBLIC_WITH_ENDPOINT
-    )
-
-
 def test_asymmetric_refuses_a_changed_body() -> None:
     assert not verify_standard_webhook_signature(
         f"{SPEC['body']} ", _spec_headers(SPEC["v2a"]), PUBLIC_WITH_ENDPOINT
@@ -245,21 +181,6 @@ def test_verifies_deprecated_v1a_signatures_without_an_endpoint_id() -> None:
     assert verify_standard_webhook_signature(
         SPEC["body"].encode(), _spec_headers(v1a), SPEC["public_key"]
     )
-
-
-def test_ignores_the_other_scheme_signatures() -> None:
-    secret = "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"
-    v1 = "v1," + _hmac(
-        "sha256",
-        base64.b64decode(secret[6:]),
-        f"{SPEC['message_id']}.{SPEC['timestamp']}.{SPEC['body']}",
-        "base64",
-    )
-    assert verify_standard_webhook_signature(SPEC["body"], _spec_headers(v1), secret)
-    assert not verify_standard_webhook_signature(
-        SPEC["body"], _spec_headers(v1), PUBLIC_WITH_ENDPOINT
-    )
-    assert not verify_standard_webhook_signature(SPEC["body"], _spec_headers(SPEC["v2a"]), secret)
 
 
 @pytest.mark.parametrize("secret", ["whpk_", "whpk_dGVzdA==", "whpk_not base64!"])
@@ -386,6 +307,7 @@ def test_hubspot_verifies_v1_a_plain_sha256_of_secret_and_body() -> None:
     assert check("POST", HUBSPOT_URL, HUBSPOT_BODY, HUBSPOT_V1, "V1", HUBSPOT_SECRET)
     assert check("POST", HUBSPOT_URL, HUBSPOT_BODY, HUBSPOT_V1.upper(), "v1", HUBSPOT_SECRET)
     assert not check("POST", HUBSPOT_URL, f"{HUBSPOT_BODY} ", HUBSPOT_V1, "v1", HUBSPOT_SECRET)
+    assert not check("POST", HUBSPOT_URL, HUBSPOT_BODY, HUBSPOT_V1, "v3", HUBSPOT_SECRET)
 
 
 def test_hubspot_verifies_v2_over_method_the_url_as_given_and_body() -> None:

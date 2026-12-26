@@ -41,7 +41,9 @@ from ._crypto import json_body
 from ._js import JS_SPACE, js_to_number, js_trim
 from ._sentinel import UNSET
 from ._sse import parse_sse, sse_lines
-from .agent import AccessToken, AgentAuthError
+from .agent import BASE_URL_ENV as BASE_URL_ENV
+from .agent import DEFAULT_BASE_URL as DEFAULT_BASE_URL
+from .agent import AccessToken, AgentAuthError, resolve_base_url
 from .credentials import AgentCredentialStore, parse_timestamp
 from .durations import Duration, parse_duration
 from .email import (
@@ -60,7 +62,7 @@ from .errors import (
     TimeoutError,
     UnauthorizedError,
     WebhooksCCError,
-    _format_ms,
+    _format_number,
     wait_timeout_message,
 )
 from .matchers import Matcher, is_email_request, match_email
@@ -94,6 +96,9 @@ from .models import (
     TunnelStopResult,
     TunnelVisits,
     UsageInfo,
+    _int_or_none,
+    _number,
+    _str_or_none,
 )
 from .share import LiveShare, ShareEvent, ShareRequestEvent, share
 from .templates import TEMPLATE_METADATA, build_template_request
@@ -101,11 +106,9 @@ from .templates import TEMPLATE_METADATA, build_template_request
 if TYPE_CHECKING:
     from .sandbox import PendingConnection, SandboxClient
 
-DEFAULT_BASE_URL = "https://webhooks.cc"
 DEFAULT_WEBHOOK_URL = "https://go.webhooks.cc"
 API_KEY_ENV = "WHK_API_KEY"
 """The environment variable the client reads its API key from when none is passed."""
-BASE_URL_ENV = "WHK_BASE_URL"
 WEBHOOK_URL_ENV = "WHK_WEBHOOK_URL"
 
 _DEFAULT_TIMEOUT_MS = 30_000
@@ -409,8 +412,6 @@ class _RecentIds:
         return request_id in self._ids
 
     def add(self, request_id: str) -> None:
-        if request_id in self._ids:
-            return
         self._ids[request_id] = None
         if len(self._ids) > self._capacity:
             self._ids.popitem(last=False)
@@ -496,7 +497,7 @@ class WebhooksCC:
     ) -> None:
         # Stripped, because httpx quotes a header with a stray newline in its error.
         key = (api_key if api_key is not None else os.environ.get(API_KEY_ENV, "")).strip()
-        resolved_base = (base_url or os.environ.get(BASE_URL_ENV) or DEFAULT_BASE_URL).rstrip("/")
+        resolved_base = resolve_base_url(base_url)
         # Without a key, an agent a human connected to their account acts for it.
         store = AgentCredentialStore.resolve() if not key and api_key is None else None
         slot = store.load(resolved_base).claimed if store is not None else None
@@ -547,7 +548,7 @@ class WebhooksCC:
     ) -> None:
         self._api_key = None
         self._tokens = None
-        self._base_url = (base_url or os.environ.get(BASE_URL_ENV) or DEFAULT_BASE_URL).rstrip("/")
+        self._base_url = resolve_base_url(base_url)
         self._webhook_url = (
             webhook_url or os.environ.get(WEBHOOK_URL_ENV) or DEFAULT_WEBHOOK_URL
         ).rstrip("/")
@@ -678,7 +679,7 @@ class WebhooksCC:
         :meth:`usage` call finds out. Other errors from that call are raised.
         """
         store = AgentCredentialStore.resolve(credentials_file)
-        resolved_base = (base_url or os.environ.get(BASE_URL_ENV) or DEFAULT_BASE_URL).rstrip("/")
+        resolved_base = resolve_base_url(base_url)
         slot = store.load(resolved_base).claimed if store is not None else None
         if store is None or slot is None:
             return None
@@ -742,10 +743,6 @@ class WebhooksCC:
         )
 
     # --- plumbing ---------------------------------------------------------------------
-
-    @property
-    def _timeout_s(self) -> float:
-        return self._timeout_ms / 1000
 
     def _bearer(self, force_refresh: bool = False, timeout_ms: float | None = None) -> str:
         """The API key, or an agent's access token. A refused token is a 401, which
@@ -976,7 +973,7 @@ class WebhooksCC:
                 url,
                 headers=dict(headers),
                 content=body,
-                timeout=self._timeout_s,
+                timeout=self._timeout_ms / 1000,
                 follow_redirects=False,
             )
         except httpx.TimeoutException:
@@ -1374,19 +1371,8 @@ class Endpoints:
     ) -> httpx.Response:
         """Send a test request to an endpoint's capture URL."""
         _validate_segment(slug, "slug")
-        upper = method.upper()
-        if upper not in _ALLOWED_METHODS:
-            raise ValueError(
-                f'Invalid HTTP method: "{method}". Must be one of: {", ".join(_ALLOWED_METHODS)}'
-            )
-        out_headers = dict(headers or {})
-        if body is not None and not any(key.lower() == "content-type" for key in out_headers):
-            out_headers["Content-Type"] = "application/json"
-        return self._client._send(
-            upper,
-            f"{self._client._webhook_url}/w/{slug}",
-            out_headers,
-            _body_bytes_or_text(body) if body is not None else None,
+        return self._client.send_to(
+            f"{self._client._webhook_url}/w/{slug}", method=method, headers=headers, body=body
         )
 
     def send_template(
@@ -1798,20 +1784,14 @@ class Requests:
         )
         if not isinstance(data, Mapping):
             data = {}
-        until = data.get("searchedUntil")
-        count = data.get("count")
         next_cursor = data.get("cursor")
         next_cursor = next_cursor if isinstance(next_cursor, str) and next_cursor else None
         exact = data.get("exact")
         return CountPage(
-            count=int(count)
-            if isinstance(count, (int, float)) and not isinstance(count, bool)
-            else 0,
+            count=int(_number(data.get("count"))),
             # A server that does not say counted everything it will.
             exact=exact if isinstance(exact, bool) else next_cursor is None,
-            searched_until=int(until)
-            if isinstance(until, (int, float)) and not isinstance(until, bool)
-            else None,
+            searched_until=_int_or_none(data.get("searchedUntil")),
             cursor=next_cursor,
         )
 
@@ -2046,9 +2026,7 @@ class Emails:
         result = self._client._api("POST", "/send-test-email", body=body)
         return SendTestEmailResult(
             status=str(result.get("status") or ""),
-            request_id=result.get("requestId")
-            if isinstance(result.get("requestId"), str)
-            else None,
+            request_id=_str_or_none(result.get("requestId")),
             raw=dict(result),
         )
 
@@ -2391,10 +2369,7 @@ class Billing:
                 if isinstance(error, RateLimitError) and error.retry_after is not None:
                     wait = max(interval, error.retry_after * 1000.0)
                 if deadline is not None:
-                    left = deadline - time.monotonic() * 1000
-                    if left <= 0:
-                        raise timed_out() from None
-                    wait = min(wait, left)
+                    wait = min(wait, deadline - time.monotonic() * 1000)
                 _sleep_ms(wait)
                 continue
             failures = 0
@@ -2416,10 +2391,7 @@ class Billing:
                 expired_at = None
                 reason = None
             if deadline is not None:
-                left = deadline - time.monotonic() * 1000
-                if left <= 0:
-                    raise timed_out()
-                wait = min(interval, left)
+                wait = min(interval, deadline - time.monotonic() * 1000)
             _sleep_ms(wait)
 
     def cancel_checkout(self, checkout_id: str) -> CheckoutLink:
@@ -3357,7 +3329,7 @@ def _subscribe(
             if isinstance(caught, httpx.ReadTimeout):
                 error = TimeoutError(
                     idle_ms,
-                    f"Stream idle for {_format_ms(idle_ms)}ms: no data or keepalive received",
+                    f"Stream idle for {_format_number(idle_ms)}ms: no data or keepalive received",
                 )
             elif isinstance(caught, httpx.ConnectTimeout):
                 error = TimeoutError(
