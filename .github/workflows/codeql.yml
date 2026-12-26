@@ -124,11 +124,12 @@ jobs:
       - name: Check the crates
         env:
           CHANGES: ${{ needs.changes.result }}
-          CRATES: ${{ needs.analyze-rust-crate.result }}
+          CRATES: ${{ needs.changes.outputs.crates }}
+          ANALYSIS: ${{ needs.analyze-rust-crate.result }}
         run: |
-          echo "Changed crates: $CHANGES. Analysis: $CRATES."
-          case "$CHANGES/$CRATES" in
-            success/success | success/skipped) ;;
+          echo "Changed crates: $CHANGES, $CRATES. Analysis: $ANALYSIS."
+          case "$CHANGES/$ANALYSIS/$CRATES" in
+            success/success/* | "success/skipped/[]") ;;
             *) exit 1 ;;
           esac
 
