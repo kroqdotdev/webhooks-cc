@@ -23,6 +23,7 @@ HashName = Literal["sha256", "sha1"]
 _BASE64_ALPHABET = re.compile(r"^[A-Za-z0-9+/]*$")
 _ASCII_WHITESPACE = re.compile(r"[\t\n\f\r ]")
 _HEX = re.compile(r"^[a-fA-F0-9]+$")
+_SURROGATE = re.compile(r"[\ud800-\udfff]")
 _PUBLIC_KEY_MARK = re.compile(r"whpk_", re.IGNORECASE | re.ASCII)
 
 PUBLIC_KEY_SECRET_MESSAGE = (
@@ -252,7 +253,7 @@ def _write_json(value: Any, out: list[str]) -> None:
     if value is None or value is True or value is False:
         out.append(js_string(value))
     elif isinstance(value, str):
-        out.append(json.dumps(value, ensure_ascii=False))
+        out.append(_quote(value))
     elif isinstance(value, (int, float)):
         out.append(
             "null"
@@ -266,7 +267,7 @@ def _write_json(value: Any, out: list[str]) -> None:
             if not first:
                 out.append(",")
             first = False
-            out.append(json.dumps(key, ensure_ascii=False))
+            out.append(_quote(key))
             out.append(":")
             _write_json(item, out)
         out.append("}")
@@ -281,9 +282,16 @@ def _write_json(value: Any, out: list[str]) -> None:
         raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
 
 
+def _quote(text: str) -> str:
+    # JSON.stringify escapes half of a surrogate pair, which UTF-8 cannot encode.
+    quoted = json.dumps(text, ensure_ascii=False)
+    return _SURROGATE.sub(lambda match: f"\\u{ord(match.group()):04x}", quoted)
+
+
 def _is_array_index(key: str) -> bool:
     """Whether a JavaScript object treats ``key`` as an array index (0 to 2**32 - 2)."""
-    if not (key.isascii() and key.isdigit()) or (len(key) > 1 and key[0] == "0"):
+    # At most 10 digits: int() raises for a key of thousands.
+    if len(key) > 10 or not (key.isascii() and key.isdigit()) or (len(key) > 1 and key[0] == "0"):
         return False
     return int(key) < 2**32 - 1
 

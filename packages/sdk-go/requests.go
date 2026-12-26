@@ -22,7 +22,6 @@ const (
 	waitLookback       = 5 * time.Minute
 	minPollInterval    = 10 * time.Millisecond
 	maxPollInterval    = time.Minute
-	maxWaitIterations  = 10_000
 	defaultWaitTimeout = 30 * time.Second
 	defaultWaitPoll    = 500 * time.Millisecond
 	// pollOverlap is how far before the newest request a wait's next poll
@@ -35,6 +34,9 @@ const (
 	// relookFor is how long a wait looks again at requests that did not match.
 	relookFor = 30 * time.Second
 )
+
+// maxWaitIterations is how many times a wait checks at most.
+var maxWaitIterations = 10_000
 
 // Not replayed: hop-by-hop headers, credentials, and headers our proxies added.
 var replaySkippedHeaders = map[string]bool{
@@ -262,7 +264,9 @@ func dispositionFilename(disposition string) string {
 
 // WaitOptions control Requests.WaitFor and WaitForAll.
 type WaitOptions struct {
-	// Timeout defaults to 30 seconds.
+	// Timeout defaults to 30 seconds. When the server does not hold its calls,
+	// a wait also ends after 10,000 checks: about 83 minutes at the default
+	// PollInterval.
 	Timeout time.Duration
 	// PollInterval is the pace when the server cannot hold a call open until
 	// something arrives. It defaults to 500 milliseconds.
@@ -635,6 +639,9 @@ func collect(
 		if err := sleep(ctx, rest); err != nil {
 			return nil, err
 		}
+	}
+	if waited := time.Since(start); waited < timeout {
+		timeout = waited.Round(time.Millisecond) // it stopped at maxWaitIterations
 	}
 	message := what.timeoutMessage(timeout, wanted, len(collected), len(seen)) + failedCheckNote(lastErr)
 	return nil, &TimeoutError{After: timeout, message: message}

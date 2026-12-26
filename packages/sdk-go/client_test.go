@@ -15,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	webhookscc "webhooks.cc/go"
@@ -487,7 +488,6 @@ func TestRetriesRepeatOnlyWhatIsSafeToRepeat(t *testing.T) {
 				conn.Close()
 			}
 		},
-		"timeout": func(w http.ResponseWriter, r *http.Request) { <-r.Context().Done() },
 	}
 	for name, fail := range failures {
 		t.Run(name, func(t *testing.T) {
@@ -504,10 +504,7 @@ func TestRetriesRepeatOnlyWhatIsSafeToRepeat(t *testing.T) {
 				}
 				writeJSON(w, 200, map[string]any{"id": "e1", "slug": "acme"})
 			})
-			client := api.client(
-				webhookscc.WithRetry(webhookscc.RetryOptions{MaxAttempts: 3, Backoff: time.Millisecond}),
-				webhookscc.WithTimeout(200*time.Millisecond),
-			)
+			client := api.client(webhookscc.WithRetry(webhookscc.RetryOptions{MaxAttempts: 3, Backoff: time.Millisecond}))
 			if _, err := client.Endpoints.Create(context.Background(), webhookscc.CreateEndpointOptions{Name: "acme"}); err == nil {
 				t.Error("Create should fail")
 			}
@@ -522,7 +519,45 @@ func TestRetriesRepeatOnlyWhatIsSafeToRepeat(t *testing.T) {
 			}
 		})
 	}
+
+	// On a clock of its own, so a slow machine cannot time out the call that is answered.
+	t.Run("timeout", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			sent := map[string]int{}
+			client, err := webhookscc.New(
+				webhookscc.WithAPIKey("whcc_test"),
+				webhookscc.WithRetry(webhookscc.RetryOptions{MaxAttempts: 3}),
+				webhookscc.WithHTTPClient(&http.Client{Transport: roundTripper(func(r *http.Request) (*http.Response, error) {
+					sent[r.Method]++
+					if r.Method == "POST" || sent["GET"] == 1 {
+						<-r.Context().Done()
+						return nil, r.Context().Err()
+					}
+					answer := httptest.NewRecorder()
+					writeJSON(answer, 200, map[string]any{"id": "e1", "slug": "acme"})
+					return answer.Result(), nil
+				})}),
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var timedOut *webhookscc.TimeoutError
+			if _, err := client.Endpoints.Create(t.Context(), webhookscc.CreateEndpointOptions{Name: "acme"}); !errors.As(err, &timedOut) {
+				t.Errorf("Create: %v, want a timeout", err)
+			}
+			if _, err := client.Endpoints.Get(t.Context(), "acme"); err != nil {
+				t.Errorf("Get: %v", err)
+			}
+			if sent["POST"] != 1 || sent["GET"] != 2 {
+				t.Errorf("sent %v, want one POST and two GETs", sent)
+			}
+		})
+	})
 }
+
+type roundTripper func(*http.Request) (*http.Response, error)
+
+func (send roundTripper) RoundTrip(r *http.Request) (*http.Response, error) { return send(r) }
 
 func TestRetriesRepeatAPostAfterA429(t *testing.T) {
 	api := newFakeAPI(t)

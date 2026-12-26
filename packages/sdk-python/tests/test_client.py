@@ -826,6 +826,12 @@ def test_live_response_is_read_when_present() -> None:
     assert Request.from_dict(captured("r2")).live_response is None
 
 
+def test_a_request_keeps_its_query_as_sent_when_the_answer_has_it() -> None:
+    request = Request.from_dict(captured("r1", queryParams={"a": "2"}, queryRaw="a=1&a=%32"))
+    assert request.query_raw == "a=1&a=%32"
+    assert Request.from_dict(captured("r2")).query_raw is None
+
+
 @pytest.mark.parametrize(
     ("status", "error_type"),
     [
@@ -1046,6 +1052,16 @@ def test_timeouts_raise_the_sdk_timeout_error() -> None:
         client.usage()
     assert isinstance(caught.value, errors.TimeoutError)
     assert caught.value.timeout_ms == 2000
+
+
+def test_a_wait_stopped_by_its_number_of_checks_says_how_long_it_took(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("webhooks_cc.client._MAX_WAIT_ITERATIONS", 3)
+    client = make_client(lambda request: httpx.Response(200, json=[]), long_poll=False)
+    with pytest.raises(errors.TimeoutError) as caught:
+        client.requests.wait_for("acme", timeout="3h", poll_interval=10)
+    assert caught.value.timeout_ms < 10_000
 
 
 def test_a_wait_that_ends_while_its_checks_fail_says_so() -> None:
@@ -1457,7 +1473,8 @@ def test_subscribe_keeps_every_character_of_a_body(size: int) -> None:
     # JSON.stringify leaves U+2028, U+2029 and U+0085 as they are, and a
     # network read can end inside a character.
     body = "a\u00e9\u20ac\U0001f600\u2028b\u2029c\u0085d"
-    event = json.dumps(captured("r1", receivedAt=1000, body=body), ensure_ascii=False)
+    record = captured("r1", receivedAt=1000, body=body, queryRaw="a=1&a=%32")
+    event = json.dumps(record, ensure_ascii=False)
     stream = (
         f"event: request\r\ndata: {event}\r\n\r\nevent: endpoint_deleted\ndata: {{}}\n\n".encode()
     )
@@ -1467,7 +1484,7 @@ def test_subscribe_keeps_every_character_of_a_body(size: int) -> None:
         return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=chunks)
 
     received = list(make_client(handler).requests.subscribe("acme"))
-    assert [request.body for request in received] == [body]
+    assert [(request.body, request.query_raw) for request in received] == [(body, "a=1&a=%32")]
 
 
 def test_subscribe_without_reconnect_ends_at_a_rotation() -> None:
@@ -1981,9 +1998,15 @@ def test_a_redirect_is_an_error_for_api_calls_too() -> None:
         return httpx.Response(301, headers={"location": "https://webhooks.cc/api/endpoints/x"})
 
     following = httpx.Client(transport=httpx.MockTransport(handler), follow_redirects=True)
+    client = WebhooksCC("whcc_test", http_client=following)
     with pytest.raises(errors.WebhooksCCError) as raised:
-        WebhooksCC("whcc_test", http_client=following).endpoints.delete("acme-orders")
+        client.endpoints.delete("acme-orders")
     assert raised.value.status_code == 301
+    # Nor must a stream read as over, or follow it.
+    for streaming in (client, make_client(handler)):
+        with pytest.raises(errors.WebhooksCCError) as raised:
+            list(streaming.requests.subscribe("acme-orders", reconnect=True))
+        assert raised.value.status_code == 301
 
 
 def test_a_redirected_download_raises_instead_of_returning_the_page() -> None:

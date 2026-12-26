@@ -89,9 +89,6 @@ func FormParams(text string) [][2]string {
 // malformed escape as it is, then reads the bytes as UTF-8 with replacement.
 func FormDecode(s string) string {
 	s = strings.ReplaceAll(s, "+", " ")
-	if !strings.Contains(s, "%") {
-		return s
-	}
 	out := make([]byte, 0, len(s))
 	for i := 0; i < len(s); i++ {
 		if s[i] == '%' && i+2 < len(s) {

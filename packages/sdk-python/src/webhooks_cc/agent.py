@@ -243,6 +243,9 @@ def _call(
             data=dict(form) if form is not None else None,
             headers={"Accept": "application/json"},
             timeout=timeout_ms / 1000,
+            # Never followed, even with an http_client configured to: a 307 would send
+            # the assertion or claim token on to the host it names.
+            follow_redirects=False,
         )
     except httpx.TimeoutException:
         raise TimeoutError(timeout_ms) from None

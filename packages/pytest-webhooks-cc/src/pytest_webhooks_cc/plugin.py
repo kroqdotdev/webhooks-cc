@@ -65,15 +65,18 @@ def pytest_report_collectionfinish(
 ) -> str | None:
     """One line under "collected N items" when tests will be skipped without a key."""
     sdk_fixtures = _sdk_fixtures(config)
-    if os.environ.get(API_KEY_ENV) or sdk_fixtures is None:
+    if sdk_fixtures is None:
+        return None
+    # An SDK from before 0.14 takes a key of only whitespace, and always skips without one.
+    require_env = getattr(sdk_fixtures, "REQUIRE_API_KEY_ENV", None)
+    key = os.environ.get(API_KEY_ENV, "")
+    if key.strip() if require_env else key:
         return None
     waiting = sum(1 for item in items if CLIENT_FIXTURE in getattr(item, "fixturenames", ()))
     if waiting == 0:
         return None
     tests = "1 test that uses" if waiting == 1 else f"{waiting} tests that use"
-    # An SDK from before 0.14 always skips.
-    required = os.environ.get(getattr(sdk_fixtures, "REQUIRE_API_KEY_ENV", ""))
-    outcome = "fail" if required else "be skipped"
+    outcome = "fail" if require_env and os.environ.get(require_env) else "be skipped"
     return (
         f"webhooks.cc: {API_KEY_ENV} is not set, so {tests} the webhooks.cc fixtures will {outcome}"
     )

@@ -6,8 +6,8 @@ import (
 )
 
 func TestFormParamsMatchURLSearchParams(t *testing.T) {
-	got := FormParams("?a=1&&b&c=x+y%2Bz&a=%zz%4&d=%E2%82&e=%F0%9F%98%80=")
-	want := [][2]string{{"a", "1"}, {"b", ""}, {"c", "x y+z"}, {"a", "%zz%4"}, {"d", "�"}, {"e", "😀="}}
+	got := FormParams("?a=1&&b&c=x+y%2Bz&a=%zz%4&d=%E2%82&e=%F0%9F%98%80=&f=\xff")
+	want := [][2]string{{"a", "1"}, {"b", ""}, {"c", "x y+z"}, {"a", "%zz%4"}, {"d", "�"}, {"e", "😀="}, {"f", "�"}}
 	if !slices.Equal(got, want) {
 		t.Errorf("FormParams = %q\nwant %q", got, want)
 	}

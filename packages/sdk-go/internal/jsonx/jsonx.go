@@ -58,7 +58,7 @@ func (o *Object) Set(key string, value any) {
 func Parse(data []byte) (any, error) {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.UseNumber()
-	value, err := parseValue(decoder)
+	value, err := parseValue(decoder, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -68,7 +68,15 @@ func Parse(data []byte) (any, error) {
 	return value, nil
 }
 
-func parseValue(decoder *json.Decoder) (any, error) {
+// maxParseDepth is encoding/json's own limit, which Decoder.Token does not
+// apply before Go 1.27: without one, a few megabytes of brackets overflow the
+// stack, and that ends the process, since it cannot be recovered.
+const maxParseDepth = 10_000
+
+func parseValue(decoder *json.Decoder, depth int) (any, error) {
+	if depth > maxParseDepth {
+		return nil, errors.New("jsonx: value nested more than 10000 levels deep")
+	}
 	token, err := decoder.Token()
 	if err != nil {
 		return nil, err
@@ -87,7 +95,7 @@ func parseValue(decoder *json.Decoder) (any, error) {
 				if !ok {
 					return nil, errors.New("jsonx: object key is not a string")
 				}
-				value, err := parseValue(decoder)
+				value, err := parseValue(decoder, depth+1)
 				if err != nil {
 					return nil, err
 				}
@@ -100,7 +108,7 @@ func parseValue(decoder *json.Decoder) (any, error) {
 		case '[':
 			array := []any{}
 			for decoder.More() {
-				value, err := parseValue(decoder)
+				value, err := parseValue(decoder, depth+1)
 				if err != nil {
 					return nil, err
 				}

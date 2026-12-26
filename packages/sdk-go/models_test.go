@@ -140,11 +140,12 @@ func clearRaw(v reflect.Value) {
 	}
 }
 
-// A request captured while `whk tunnel --live` ran carries the app's answer.
+// A request captured while `whk tunnel --live` ran carries the app's answer,
+// and any request with a query the query as sent.
 func TestRequestReadsLiveResponse(t *testing.T) {
 	var request webhookscc.Request
 	data := `{"id":"r1","endpointId":"ep_1","method":"POST","path":"/hook","headers":{},"body":"{}",` +
-		`"queryParams":{},"ip":"203.0.113.7","size":2,"receivedAt":1767225600123,"kind":"http",` +
+		`"queryParams":{"a":"2"},"queryRaw":"a=1&a=%32","ip":"203.0.113.7","size":2,"receivedAt":1767225600123,"kind":"http",` +
 		`"liveResponse":{"status":201,"headers":{"content-type":"application/json"},` +
 		`"body":"{\"ok\":true}","bodyTruncated":false,"bodyEncoding":"utf8","ms":12}}`
 	if err := json.Unmarshal([]byte(data), &request); err != nil {
@@ -167,6 +168,9 @@ func TestRequestReadsLiveResponse(t *testing.T) {
 	}
 	if !reflect.DeepEqual(back.LiveResponse, want) {
 		t.Fatalf("round trip LiveResponse = %+v", back.LiveResponse)
+	}
+	if request.QueryRaw != "a=1&a=%32" || back.QueryRaw != request.QueryRaw {
+		t.Errorf("QueryRaw = %q, round trip %q", request.QueryRaw, back.QueryRaw)
 	}
 
 	var plain webhookscc.Request

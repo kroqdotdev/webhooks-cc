@@ -357,6 +357,14 @@ def test_adyen_header_signs_only_a_json_object(body: bytes) -> None:
     assert not verify_adyen_signature(body, ADYEN_KEY, signature)
 
 
+def test_adyen_refuses_a_field_nested_too_deeply_to_write_out() -> None:
+    # Python 3.14 parses this many levels, but cannot make text of them.
+    nested = "[" * 50_000 + "]" * 50_000
+    item = f'{{"pspReference":{nested},"additionalData":{{"hmacSignature":"x"}}}}'
+    body = f'{{"notificationItems":[{{"NotificationRequestItem":{item}}}]}}'
+    assert not verify_adyen_signature(body, ADYEN_KEY)
+
+
 def test_adyen_checks_a_standard_notification_by_its_items_not_the_header() -> None:
     standard = '{"live":"false","notificationItems":[]}'
     header_signature = _hmac("sha256", bytes.fromhex(ADYEN_KEY), standard, "base64")

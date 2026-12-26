@@ -182,6 +182,11 @@ def test_twilio_accepts_form_fields_as_a_mapping() -> None:
     assert verify_twilio_signature(url, "?" + form, signature, secret)
 
 
+def test_a_timestamp_that_is_no_text_is_refused() -> None:
+    # What a byte of 0xFF in the header becomes under a surrogateescape decoder.
+    assert not verify_stripe_signature(b"{}", "t=\udcff,v1=00", "secret")
+
+
 def test_required_options() -> None:
     with pytest.raises(ValueError, match="non-empty secret"):
         verify_stripe_signature("{}", "t=1,v1=00", "")

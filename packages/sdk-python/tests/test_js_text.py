@@ -27,6 +27,11 @@ def test_json_puts_array_index_keys_first() -> None:
     parsed = json.loads('{"b":1,"10":2,"2":3,"a":4,"01":5,"4294967295":6,"4294967294":7}')
     assert js_json(parsed) == '{"2":3,"10":2,"4294967294":7,"b":1,"a":4,"01":5,"4294967295":6}'
     assert js_json({"b": {"1": True, "0": None}}) == '{"b":{"0":null,"1":true}}'
+    assert js_json({"1" * 5000: 1}) == f'{{"{"1" * 5000}":1}}'
+
+
+def test_json_escapes_half_a_surrogate_pair() -> None:
+    assert js_json({"a\ud800": "\udbff😀"}) == r'{"a\ud800":"\udbff😀"}'
 
 
 @pytest.mark.parametrize(
@@ -109,8 +114,15 @@ def test_paypal_urls_read_a_backslash_as_a_slash_only_before_the_query() -> None
     )
 
 
-def test_bodies_with_nan_are_not_json() -> None:
-    # JSON.parse refuses NaN and Infinity, so no body matcher matches.
+@pytest.mark.parametrize(
+    ("body", "parses"),
+    [
+        ('{"type":"order.paid","amount":NaN}', False),  # JSON.parse refuses NaN and Infinity
+        ("[" * 1_000_000, False),  # RecursionError inside json.loads
+        (f'{{"type":{"9" * 400}}}', True),  # past the largest float
+    ],
+)
+def test_no_body_matcher_matches_or_raises(body: str, parses: bool) -> None:
     request = Request.from_dict(
         {
             "id": "r1",
@@ -118,14 +130,16 @@ def test_bodies_with_nan_are_not_json() -> None:
             "method": "POST",
             "path": "/",
             "headers": {"content-type": "application/json"},
-            "body": '{"type":"order.paid","amount":NaN}',
+            "body": body,
             "queryParams": {},
             "ip": "203.0.113.7",
-            "size": 34,
+            "size": len(body),
             "receivedAt": 0,
         }
     )
     assert not match_body_path("type", "order.paid")(request)
+    assert not match_body_path("type", 1)(request)
+    assert (request.json() is not None) is parses
 
 
 def test_the_largest_finite_durations_are_still_taken() -> None:

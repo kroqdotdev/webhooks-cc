@@ -7,10 +7,11 @@ version of the SDK does not know yet stay reachable.
 from __future__ import annotations
 
 import base64
-import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field, fields
 from typing import Any, Literal, cast
+
+from ._js import json_parse
 
 RequestKind = Literal["http", "email"]
 
@@ -421,7 +422,7 @@ class EmailField:
     """Letters, digits and ``_``, starting with a letter, at most 40 characters."""
     from_: EmailFieldSource
     pattern: str
-    """At most 1,000 characters."""
+    """At most 300 characters."""
     header: str | None = None
     """The header's name, for ``from_="header"``."""
 
@@ -665,6 +666,10 @@ class Request:
     body_omitted: bool = False
     """True when the list was read with ``bodies=False``: ``body`` (and that of
     ``live_response``) was left out, not empty."""
+    query_raw: str | None = None
+    """The query string as sent, without the ``?``, up to its first 8,192 characters. It
+    keeps the repeated parameters and the encoding that ``query_params`` loses. ``None``
+    when the request had no query, on search results, and from older servers."""
     raw: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
 
     @classmethod
@@ -709,6 +714,7 @@ class Request:
             else None,
             endpoint_slug=_str_or_none(data.get("endpointSlug")),
             body_omitted=data.get("bodyOmitted") is True,
+            query_raw=_str_or_none(data.get("queryRaw")),
             raw=dict(data),
         )
 
@@ -725,7 +731,7 @@ class Request:
         if not self.body:
             return None
         try:
-            return json.loads(self.body)
+            return json_parse(self.body)
         except ValueError:
             return None
 
@@ -1369,7 +1375,8 @@ class ParsedPagesUsage:
 
 @dataclass(frozen=True)
 class PreviewDataUsage:
-    """What visitors downloaded from ``whk share`` previews this UTC month."""
+    """The data that passed through ``whk share`` previews this UTC month, both ways
+    (downloads and uploads)."""
 
     bytes: int
     limit_bytes: int

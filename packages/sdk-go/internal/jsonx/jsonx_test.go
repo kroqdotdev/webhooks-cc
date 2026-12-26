@@ -3,6 +3,7 @@ package jsonx
 import (
 	"encoding/json"
 	"math"
+	"strings"
 	"testing"
 )
 
@@ -50,6 +51,18 @@ func TestRoundTripKeepsOrderAndText(t *testing.T) {
 	want := "{\"b\":1,\"a\":{\"z\":[1,2.5,\"x<y>&z\",null,true]},\"note\":\"café ✓  \",\"esc\":\"q\\\"\\\\\\n\\u0001\"}"
 	if got != want {
 		t.Errorf("Stringify(Parse(x)) =\n%s\nwant\n%s", got, want)
+	}
+}
+
+func TestParseRefusesDeepNesting(t *testing.T) {
+	// Without a limit these overflow the stack, which ends the process.
+	for _, body := range []string{strings.Repeat("[", 5_000_000), strings.Repeat(`{"a":`, 3_000_000)} {
+		if _, err := Parse([]byte(body)); err == nil {
+			t.Errorf("Parse took %.10s... nested millions of levels deep", body)
+		}
+	}
+	if _, err := Parse([]byte(strings.Repeat("[", 5000) + strings.Repeat("]", 5000))); err != nil {
+		t.Errorf("Parse refused 5000 levels: %v", err)
 	}
 }
 

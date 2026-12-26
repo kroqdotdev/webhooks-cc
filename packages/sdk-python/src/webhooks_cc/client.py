@@ -28,7 +28,6 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import suppress
 from contextvars import ContextVar
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from functools import partial
 from typing import TYPE_CHECKING, Any, Literal, NoReturn
@@ -43,7 +42,7 @@ from ._js import JS_SPACE, js_to_number, js_trim
 from ._sentinel import UNSET
 from ._sse import parse_sse, sse_lines
 from .agent import AccessToken, AgentAuthError
-from .credentials import AgentCredentialStore
+from .credentials import AgentCredentialStore, parse_timestamp
 from .durations import Duration, parse_duration
 from .email import (
     DEFAULT_EMAIL_DOMAIN,
@@ -61,6 +60,7 @@ from .errors import (
     TimeoutError,
     UnauthorizedError,
     WebhooksCCError,
+    _format_ms,
     wait_timeout_message,
 )
 from .matchers import Matcher, is_email_request, match_email
@@ -211,14 +211,8 @@ def _may_still_be_paid(checkout: CheckoutLink) -> bool:
     given the benefit of the doubt."""
     if checkout.opened is False:
         return False
-    try:
-        expired = datetime.fromisoformat(checkout.expires_at.replace("Z", "+00:00"))
-    except ValueError:
-        return True
-    if expired.tzinfo is None:
-        expired = expired.replace(tzinfo=timezone.utc)
-    age_ms = (datetime.now(timezone.utc) - expired).total_seconds() * 1000
-    return age_ms < _CHECKOUT_LATE_PAYMENT_MS
+    expired = parse_timestamp(checkout.expires_at)
+    return expired is None or _now_ms() - expired < _CHECKOUT_LATE_PAYMENT_MS
 
 
 def _validate_segment(value: str, name: str) -> None:
@@ -754,14 +748,18 @@ class WebhooksCC:
         return self._timeout_ms / 1000
 
     def _bearer(self, force_refresh: bool = False, timeout_ms: float | None = None) -> str:
-        """The API key, or an agent's access token. A token that cannot be had is a 401;
-        one that took longer than ``timeout_ms`` (when given) is a ``TimeoutError``."""
+        """The API key, or an agent's access token. A refused token is a 401, which
+        ends a wait; a 429 or 5xx stays what it is, which does not. One that took longer
+        than ``timeout_ms`` (when given) is a ``TimeoutError``."""
         if self._tokens is None:
             return self._api_key or ""
         try:
             return self._tokens.get(force_refresh, timeout_ms)
         except AgentAuthError as error:
-            raise UnauthorizedError(f"Could not get an access token: {error}") from error
+            message = f"Could not get an access token: {error}"
+            if error.status >= 500:
+                raise WebhooksCCError(error.status, message) from error
+            raise UnauthorizedError(message) from error
 
     def _auth(self, timeout_ms: float | None = None) -> dict[str, str]:
         return {"Authorization": f"Bearer {self._bearer(timeout_ms=timeout_ms)}"}
@@ -1561,7 +1559,9 @@ class Requests:
         given, so a request that arrived just before waiting began counts. The
         server answers as soon as something arrives; ``poll_interval`` is the pace
         when it cannot hold the call open.
-        Raises :class:`~webhooks_cc.errors.TimeoutError` when time runs out.
+        Raises :class:`~webhooks_cc.errors.TimeoutError` when time runs out. When the
+        server does not hold its calls, the wait also ends after 10,000 checks: about
+        83 minutes at the default pace.
         """
         return self.wait_for_all(
             slug, count=1, timeout=timeout, poll_interval=poll_interval, match=match, since=since
@@ -3121,6 +3121,10 @@ def _collect(
         if rest_ms > 0:
             _sleep_ms(rest_ms)
 
+    # Less than was asked for when it stopped at _MAX_WAIT_ITERATIONS.
+    waited_ms = _now_ms() - start
+    if waited_ms < timeout_ms:
+        timeout_ms = round(waited_ms)
     raise TimeoutError(
         timeout_ms,
         wait_timeout_message(
@@ -3233,6 +3237,7 @@ def _subscribe(
     resume_floor: float | None = None
     rapid_rotations = 0
     refreshed = False
+    renew = False
     seen = _RecentIds(_STREAM_DEDUP_WINDOW)
 
     def expired() -> bool:
@@ -3264,14 +3269,19 @@ def _subscribe(
         connect_started = _now_ms()
         error: BaseException
         try:
+            if renew:
+                client._bearer(force_refresh=True)
+                renew = False
             with client._http.stream(
                 "GET",
                 f"{client._base_url}/api/stream/{slug}",
                 params=params,
                 headers={**client._auth(), "Accept": "text/event-stream"},
                 timeout=httpx.Timeout(_STREAM_CONNECT_TIMEOUT_S, read=read_s),
+                follow_redirects=False,
             ) as response:
-                if response.status_code >= 400:
+                # A 3xx too: a redirect's page is no stream.
+                if response.status_code >= 300:
                     response.read()
                     raise _error_from_response(response)
                 connected_at = _now_ms()
@@ -3336,8 +3346,7 @@ def _subscribe(
             # An agent's token that expired or was revoked: exchange once more.
             if client._tokens is None or refreshed:
                 raise
-            refreshed = True
-            client._bearer(force_refresh=True)
+            refreshed = renew = True
             continue
         except NotFoundError:
             raise
@@ -3347,7 +3356,8 @@ def _subscribe(
                 return
             if isinstance(caught, httpx.ReadTimeout):
                 error = TimeoutError(
-                    idle_ms, f"Stream idle for {idle_ms:g}ms: no data or keepalive received"
+                    idle_ms,
+                    f"Stream idle for {_format_ms(idle_ms)}ms: no data or keepalive received",
                 )
             elif isinstance(caught, httpx.ConnectTimeout):
                 error = TimeoutError(
@@ -3356,6 +3366,7 @@ def _subscribe(
                 )
             elif (
                 isinstance(caught, WebhooksCCError)
+                and not isinstance(caught, TimeoutError)
                 and caught.status_code != 429
                 and caught.status_code < 500
             ):

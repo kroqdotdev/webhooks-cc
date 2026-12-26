@@ -329,7 +329,7 @@ def _verify_timestamped_hex(
         # Written so that a timestamp or tolerance that is not a number refuses.
         if not abs(clock - js_to_number(timestamp) * unit_ms) <= tolerance_seconds * 1000:
             return False
-    expected = _hmac_hex("sha256", secret, timestamp.encode() + b"." + _body_bytes(body))
+    expected = _hmac_hex("sha256", secret, _encode_text(timestamp) + b"." + _body_bytes(body))
     return any(_safe_equal(signature, expected) for signature in signatures)
 
 
@@ -892,7 +892,7 @@ def verify_adyen_signature(
             return False
         try:
             expected = adyen_hmac(item, hmac_key)
-        except ValueError:
+        except (ValueError, RecursionError):  # not a key, or a field nested too deeply
             return False
         if not _safe_equal(signature, expected):
             return False
