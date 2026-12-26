@@ -23,13 +23,13 @@ import {
   registerAnonymous,
   type AgentRoutes,
 } from "./agent-helpers";
-import { adminClient, anonClient } from "./helpers/clients";
+import { createTestAccount, signIn } from "./helpers/accounts";
+import { adminClient } from "./helpers/clients";
 
 configureAgentEnv();
 
 const admin = adminClient();
 const RUN = Date.now();
-const PASSWORD = "TestPassword123!";
 const CLAIM_GRANT = "urn:workos:agent-auth:grant-type:claim";
 const REDIRECT = "http://127.0.0.1:50123/callback";
 
@@ -52,16 +52,8 @@ const registrations = new Set<string>();
 
 async function account(label: string): Promise<Account> {
   const email = `suspended-credentials-${label}-${RUN}@webhooks-test.local`;
-  const { data, error } = await admin.auth.admin.createUser({
-    email,
-    password: PASSWORD,
-    email_confirm: true,
-  });
-  if (error) throw error;
-  accounts.push(data.user!.id);
-  const signedIn = await anonClient().auth.signInWithPassword({ email, password: PASSWORD });
-  if (signedIn.error) throw signedIn.error;
-  return { id: data.user!.id, email, session: signedIn.data.session!.access_token };
+  const id = await createTestAccount(email, { track: accounts });
+  return { id, email, session: await signIn(email) };
 }
 
 /** The staff action's own function, which also ends the account's sessions. */

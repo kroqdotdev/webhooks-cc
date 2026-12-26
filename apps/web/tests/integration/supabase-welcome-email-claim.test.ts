@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { adminClient, anonClient } from "./helpers/clients";
+import { createTestAccount } from "./helpers/accounts";
 
 const admin = adminClient();
 
@@ -28,21 +29,11 @@ async function createAccount(
   age: number,
   options: { confirmed?: boolean; state?: Record<string, unknown> } = {}
 ): Promise<string> {
-  const { data, error } = await admin.auth.admin.createUser({
-    email: emailOf(label),
-    password: "TestPassword123!",
-    email_confirm: options.confirmed ?? true,
+  return createTestAccount(emailOf(label), {
+    confirmed: options.confirmed,
+    track: createdUserIds,
+    fields: { created_at: ago(age), ...options.state },
   });
-  if (error) throw error;
-  const userId = data.user!.id;
-  createdUserIds.push(userId);
-
-  const { error: updateError } = await admin
-    .from("users")
-    .update({ created_at: ago(age), ...options.state })
-    .eq("id", userId);
-  if (updateError) throw updateError;
-  return userId;
 }
 
 async function stateOf(userId: string) {

@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createEndpointForUser } from "@/lib/supabase/endpoints";
 import { adminClient, anonClient } from "./helpers/clients";
+import { createTestAccount } from "./helpers/accounts";
 
 const admin = adminClient();
 
@@ -32,14 +33,9 @@ const PRO_PERIOD_START = ago(10 * DAY_MS);
 
 /** A user with one owned endpoint, then the given account state. */
 async function createAccount(label: string, state: Record<string, unknown>): Promise<string> {
-  const { data, error } = await admin.auth.admin.createUser({
-    email: `test-quota-claim-${label}-${ts}@webhooks-test.local`,
-    password: "TestPassword123!",
-    email_confirm: true,
+  const userId = await createTestAccount(`test-quota-claim-${label}-${ts}@webhooks-test.local`, {
+    track: createdUserIds,
   });
-  if (error) throw error;
-  const userId = data.user!.id;
-  createdUserIds.push(userId);
 
   const endpoint = await createEndpointForUser({ userId, name: "quota claim endpoint" });
   createdEndpointIds.push(endpoint.id);

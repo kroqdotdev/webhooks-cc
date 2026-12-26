@@ -8,7 +8,6 @@
  * everything after that is real. Nothing here may reach Polar.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { randomBytes } from "node:crypto";
 import type { Database } from "@/lib/supabase/database";
 
 vi.mock("@/lib/staff", async (importOriginal) => {
@@ -36,11 +35,11 @@ vi.mock("@/lib/polar", async (importOriginal) => {
   };
 });
 
-import { hashApiKey } from "@/lib/supabase/api-keys";
 import { createTeam, listTeamsForUser } from "@/lib/supabase/teams-crud";
 import { waitForMail } from "./helpers/mail";
 import { psqlSession } from "./helpers/psql";
-import { adminClient, anonClient } from "./helpers/clients";
+import { adminClient } from "./helpers/clients";
+import { createApiKey, createTestAccount, signedInClient } from "./helpers/accounts";
 
 const admin = adminClient<Database>();
 
@@ -57,19 +56,12 @@ let counter = 0;
 const userIds: string[] = [];
 const teamIds: string[] = [];
 let staffId: string;
-const PASSWORD = "TestPassword123!";
 
 async function createUser(confirmed = true) {
   counter += 1;
   const email = `test-ops-admin-${counter}-${ts}@webhooks-test.local`;
-  const { data, error } = await admin.auth.admin.createUser({
-    email,
-    password: PASSWORD,
-    email_confirm: confirmed,
-  });
-  if (error) throw error;
-  userIds.push(data.user!.id);
-  return { id: data.user!.id, email };
+  const userId = await createTestAccount(email, { confirmed, track: userIds });
+  return { id: userId, email };
 }
 
 async function call(
@@ -144,17 +136,6 @@ async function teamViews(teamId: string) {
   return data ?? [];
 }
 
-async function apiKey(userId: string, name: string) {
-  const key = `whcc_${randomBytes(24).toString("hex")}`;
-  const { data, error } = await admin
-    .from("api_keys")
-    .insert({ user_id: userId, name, key_hash: hashApiKey(key), key_prefix: key.slice(0, 12) })
-    .select("id")
-    .single();
-  if (error) throw error;
-  return data.id;
-}
-
 async function connection(userId: string, kind: "service_auth" | "oauth", name: string) {
   const { data, error } = await admin
     .from("agent_registrations")
@@ -225,7 +206,7 @@ describe("routes are for staff only", () => {
 describe("access", () => {
   it("lists keys, agents and OAuth apps without secrets", async () => {
     const owner = await createUser();
-    await apiKey(owner.id, "CI key");
+    await createApiKey(owner.id, "CI key");
     await connection(owner.id, "service_auth", "Build agent");
     await connection(owner.id, "oauth", "Assistant");
     const res = await call("admin", "GET", { params: { id: owner.id } });
@@ -245,9 +226,9 @@ describe("access", () => {
 
   it("revokes one key, then all, and emails the owner when asked", async () => {
     const owner = await createUser();
-    const first = await apiKey(owner.id, "one");
-    const two = await apiKey(owner.id, "two");
-    const three = await apiKey(owner.id, "three");
+    const first = (await createApiKey(owner.id, "one")).id;
+    const two = (await createApiKey(owner.id, "two")).id;
+    const three = (await createApiKey(owner.id, "three")).id;
 
     const one = await call("access", "POST", {
       params: { id: owner.id },
@@ -280,7 +261,7 @@ describe("access", () => {
   it("refuses a key of another account and a missing confirmation", async () => {
     const owner = await createUser();
     const other = await createUser();
-    const foreign = await apiKey(other.id, "theirs");
+    const foreign = (await createApiKey(other.id, "theirs")).id;
     const res = await call("access", "POST", {
       params: { id: owner.id },
       body: { action: "revoke_keys", ids: [foreign], confirm: true },
@@ -318,12 +299,8 @@ describe("access", () => {
 
   it("signs the account out everywhere, so an old token stops working", async () => {
     const owner = await createUser();
-    const client = anonClient();
-    const { data: signedIn, error } = await client.auth.signInWithPassword({
-      email: owner.email,
-      password: PASSWORD,
-    });
-    if (error) throw error;
+    const client = await signedInClient(owner.email);
+    const { session } = (await client.auth.getSession()).data;
     const before = await call("admin", "GET", { params: { id: owner.id } });
     expect(before.body.sessions.count).toBeGreaterThanOrEqual(1);
 
@@ -336,10 +313,10 @@ describe("access", () => {
     const after = await call("admin", "GET", { params: { id: owner.id } });
     expect(after.body.sessions.count).toBe(0);
 
-    const { error: userError } = await admin.auth.getUser(signedIn.session!.access_token);
+    const { error: userError } = await admin.auth.getUser(session!.access_token);
     expect(userError).not.toBeNull();
     const { error: refreshError } = await client.auth.refreshSession({
-      refresh_token: signedIn.session!.refresh_token,
+      refresh_token: session!.refresh_token,
     });
     expect(refreshError).not.toBeNull();
     expect((await lastAudit("ops.signed_out_everywhere", owner.id))?.outcome).toBe("ok");

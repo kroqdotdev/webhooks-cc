@@ -1,5 +1,4 @@
 import { afterAll, describe, expect, it } from "vitest";
-import { generateApiKey, hashApiKey } from "@/lib/supabase/api-keys";
 import { createEndpointForUser } from "@/lib/supabase/endpoints";
 import { GET as listRoute } from "@/app/api/endpoints/route";
 import { GET as getRoute } from "@/app/api/endpoints/[slug]/route";
@@ -8,6 +7,7 @@ import {
   PUT as favoriteRoute,
 } from "@/app/api/endpoints/[slug]/favorite/route";
 import { adminClient } from "./helpers/clients";
+import { createApiKey, createTestAccount } from "./helpers/accounts";
 
 /**
  * Favourite endpoints (migration 00079): each person's own, team members
@@ -26,23 +26,8 @@ afterAll(async () => {
 
 async function account(): Promise<{ userId: string; apiKey: string }> {
   const email = `test-endpoint-favorites-${Date.now()}-${userIds.length}@webhooks-test.local`;
-  const { data, error } = await admin.auth.admin.createUser({
-    email,
-    password: "TestPassword123!",
-    email_confirm: true,
-  });
-  if (error) throw error;
-  const userId = data.user!.id;
-  userIds.push(userId);
-  const apiKey = generateApiKey();
-  const { error: keyError } = await admin.from("api_keys").insert({
-    user_id: userId,
-    key_hash: hashApiKey(apiKey),
-    key_prefix: apiKey.slice(0, 12),
-    name: "Endpoint favourites test",
-  });
-  if (keyError) throw keyError;
-  return { userId, apiKey };
+  const userId = await createTestAccount(email, { track: userIds });
+  return { userId, apiKey: (await createApiKey(userId)).raw };
 }
 
 const params = (slug: string) => ({ params: Promise.resolve({ slug }) });

@@ -8,6 +8,7 @@ import {
   type SearchRequestRecord,
 } from "@/lib/supabase/search";
 import { adminClient } from "./helpers/clients";
+import { createTestAccount } from "./helpers/accounts";
 
 // search_requests_page() (migration 00100): a search reads within a time
 // budget and pages backwards through time with a cursor. These tests force
@@ -30,13 +31,7 @@ const NEEDLE = `needle-${RUN}`;
 const NEEDLE_AT = [5, 777, 1500, 2222, 2999];
 
 async function createUser(label: string): Promise<string> {
-  const { data, error } = await admin.auth.admin.createUser({
-    email: `test-search-bounded-${label}-${RUN}@webhooks-test.local`,
-    password: "TestPassword123!",
-    email_confirm: true,
-  });
-  if (error) throw error;
-  return data.user!.id;
+  return createTestAccount(`test-search-bounded-${label}-${RUN}@webhooks-test.local`);
 }
 
 function row(

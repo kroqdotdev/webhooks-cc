@@ -7,6 +7,7 @@ import { fileDropProblem, parseDestinationInput } from "@/lib/forwarding/destina
 import { dropFileName } from "@/lib/drops/files";
 import { DROP_PASSWORD, reachable, sftp } from "./helpers/drop-servers";
 import { adminClient } from "./helpers/clients";
+import { createTestAccount } from "./helpers/accounts";
 
 /**
  * File drop destinations (migration 00074) end to end: captures queue
@@ -38,16 +39,10 @@ afterAll(async () => {
 });
 
 async function createUser(plan: string): Promise<string> {
-  const { data, error } = await admin.auth.admin.createUser({
-    email: `test-drops-${userIds.length}-${ts}@webhooks-test.local`,
-    password: "TestPassword123!",
-    email_confirm: true,
+  return createTestAccount(`test-drops-${userIds.length}-${ts}@webhooks-test.local`, {
+    track: userIds,
+    fields: { plan, subscription_status: "active" },
   });
-  if (error) throw error;
-  const id = data.user!.id;
-  userIds.push(id);
-  await admin.from("users").update({ plan, subscription_status: "active" }).eq("id", id);
-  return id;
 }
 
 async function capture(slug: string, subject: string) {

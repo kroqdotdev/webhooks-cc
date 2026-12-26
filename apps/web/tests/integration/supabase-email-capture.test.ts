@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { createEndpointForUser, createGuestEndpoint } from "@/lib/supabase/endpoints";
 import { adminClient } from "./helpers/clients";
+import { createTestAccount } from "./helpers/accounts";
 
 /**
  * Email capture at the database level (migration 00048).
@@ -13,7 +14,6 @@ import { adminClient } from "./helpers/clients";
 
 const admin = adminClient();
 
-const TEST_PASSWORD = "TestPassword123!";
 const ts = Date.now();
 let userCounter = 0;
 
@@ -31,15 +31,9 @@ const EMAIL_DOC = {
 
 async function createTestUser(): Promise<string> {
   userCounter += 1;
-  const { data, error } = await admin.auth.admin.createUser({
-    email: `test-email-capture-${userCounter}-${ts}@webhooks-test.local`,
-    password: TEST_PASSWORD,
-    email_confirm: true,
+  return createTestAccount(`test-email-capture-${userCounter}-${ts}@webhooks-test.local`, {
+    track: createdUserIds,
   });
-  if (error) throw error;
-  const userId = data.user!.id;
-  createdUserIds.push(userId);
-  return userId;
 }
 
 async function createTestEndpoint(userId: string, name = "email capture") {

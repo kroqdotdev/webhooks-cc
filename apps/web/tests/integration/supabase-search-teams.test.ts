@@ -12,11 +12,11 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { createEndpointForUser } from "@/lib/supabase/endpoints";
 import { countSearchRequestsForUser, searchRequestsForUser } from "@/lib/supabase/search";
 import { adminClient } from "./helpers/clients";
+import { createTestAccount } from "./helpers/accounts";
 
 const admin = adminClient();
 
 const ts = Date.now();
-const PASSWORD = "TestPassword123!";
 const OWNER_EMAIL = `test-search-team-owner-${ts}@webhooks-test.local`;
 const MEMBER_EMAIL = `test-search-team-member-${ts}@webhooks-test.local`;
 const OUTSIDER_EMAIL = `test-search-team-outsider-${ts}@webhooks-test.local`;
@@ -31,14 +31,7 @@ let sharedEndpointId: string;
 let privateSlug: string;
 
 async function createTestUser(email: string): Promise<string> {
-  const { data, error } = await admin.auth.admin.createUser({
-    email,
-    password: PASSWORD,
-    email_confirm: true,
-    user_metadata: { full_name: email.split("@")[0] },
-  });
-  if (error) throw error;
-  return data.user!.id;
+  return createTestAccount(email, { name: email.split("@")[0] });
 }
 
 async function setTeamActive(active: boolean): Promise<void> {

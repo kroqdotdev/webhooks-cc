@@ -77,8 +77,8 @@ import {
   type ApprovalView,
 } from "@/lib/approvals/store";
 import type { BillingQuote } from "@/lib/billing/change";
-import { generateApiKey, hashApiKey } from "@/lib/supabase/api-keys";
 import { adminClient } from "./helpers/clients";
+import { createApiKey, createTestAccount } from "./helpers/accounts";
 
 const admin = adminClient();
 
@@ -92,29 +92,7 @@ let memberKey: string;
 let teamId: string;
 
 async function makeUser(label: string): Promise<string> {
-  const { data, error } = await admin.auth.admin.createUser({
-    email: `test-bca-${label}-${ts}@webhooks-test.local`,
-    password: "TestPassword123!",
-    email_confirm: true,
-  });
-  if (error) throw error;
-  return data.user!.id;
-}
-
-async function makeKey(userId: string): Promise<string> {
-  const raw = generateApiKey();
-  const { data, error } = await admin
-    .from("api_keys")
-    .insert({
-      user_id: userId,
-      name: "agent",
-      key_hash: hashApiKey(raw),
-      key_prefix: raw.slice(0, 12),
-    })
-    .select("id")
-    .single();
-  if (error) throw error;
-  return data.id as string;
+  return createTestAccount(`test-bca-${label}-${ts}@webhooks-test.local`);
 }
 
 function periodNow() {
@@ -163,8 +141,8 @@ describe("billing changes an agent asks for", () => {
   beforeAll(async () => {
     owner = await makeUser("owner");
     member = await makeUser("member");
-    ownerKey = await makeKey(owner);
-    memberKey = await makeKey(member);
+    ownerKey = (await createApiKey(owner)).id;
+    memberKey = (await createApiKey(member)).id;
     const { data, error } = await admin.rpc("create_team_with_owner", {
       p_user_id: owner,
       p_name: "Acme agents",

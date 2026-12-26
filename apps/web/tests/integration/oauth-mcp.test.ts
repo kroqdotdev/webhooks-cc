@@ -21,13 +21,13 @@ import {
   nextIp,
   sha256Hex,
 } from "./agent-helpers";
-import { adminClient, anonClient } from "./helpers/clients";
+import { adminClient } from "./helpers/clients";
+import { createTestAccount, signIn } from "./helpers/accounts";
 
 configureAgentEnv();
 
 const admin = adminClient();
 const RUN = Date.now();
-const PASSWORD = "TestPassword123!";
 const REDIRECT = "http://127.0.0.1/callback";
 
 type Handler = (request: Request) => Promise<Response>;
@@ -159,20 +159,8 @@ beforeAll(async () => {
   mcp = mcpRoute.POST;
 
   const email = `oauth-mcp-${RUN}@webhooks-test.local`;
-  const { data, error } = await admin.auth.admin.createUser({
-    email,
-    password: PASSWORD,
-    email_confirm: true,
-  });
-  if (error) throw error;
-  userId = data.user!.id;
-  const anon = anonClient();
-  const { data: signIn, error: signInError } = await anon.auth.signInWithPassword({
-    email,
-    password: PASSWORD,
-  });
-  if (signInError) throw signInError;
-  session = signIn.session!.access_token;
+  userId = await createTestAccount(email);
+  session = await signIn(email);
 });
 
 afterAll(async () => {

@@ -29,7 +29,6 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import * as jose from "jose";
 import { randomBytes, randomUUID } from "node:crypto";
 import { getLastMessageForEmail } from "@/lib/email/dev-transport";
-import { hashApiKey } from "@/lib/supabase/api-keys";
 import {
   APP,
   bearer,
@@ -42,7 +41,8 @@ import {
   type AgentRoutes,
 } from "./agent-helpers";
 import { psqlSession } from "./helpers/psql";
-import { adminClient, anonClient } from "./helpers/clients";
+import { adminClient } from "./helpers/clients";
+import { createApiKey, createTestAccount, signIn } from "./helpers/accounts";
 
 const PREFIX = "https://identity.idjag-test.local/issuers/";
 configureAgentEnv({ AGENT_IDJAG_ORG_ISSUER_PREFIXES: PREFIX });
@@ -67,7 +67,6 @@ const admin = adminClient();
 const RUN = Date.now();
 const ISS = `${PREFIX}org-${RUN}`;
 const CLIENT = "https://client.idjag-test.local/oauth/client.json";
-const PASSWORD = "TestPassword123!";
 const OWNER_EMAIL = `idjag-owner-${RUN}@webhooks-test.local`;
 const MEMBER_EMAIL = `idjag-member-${RUN}@webhooks-test.local`;
 const OUTSIDER_EMAIL = `idjag-outsider-${RUN}@webhooks-test.local`;
@@ -105,20 +104,8 @@ const registrations = new Set<string>();
 const jtis = new Set<string>();
 
 async function makeUser(email: string): Promise<{ id: string; session: string }> {
-  const { data, error } = await admin.auth.admin.createUser({
-    email,
-    password: PASSWORD,
-    email_confirm: true,
-  });
-  if (error) throw error;
-  userIds.push(data.user!.id);
-  const anon = anonClient();
-  const { data: signIn, error: signInError } = await anon.auth.signInWithPassword({
-    email,
-    password: PASSWORD,
-  });
-  if (signInError) throw signInError;
-  return { id: data.user!.id, session: signIn.session!.access_token };
+  const userId = await createTestAccount(email, { track: userIds });
+  return { id: userId, session: await signIn(email) };
 }
 
 async function mint(
@@ -784,14 +771,7 @@ describe("team ID-JAG issuers", () => {
     });
 
     it("lists the issuers for a member's API key, and never adds or connects with one", async () => {
-      const apiKey = `whcc_${randomBytes(24).toString("hex")}`;
-      const { error } = await admin.from("api_keys").insert({
-        user_id: memberId,
-        key_hash: hashApiKey(apiKey),
-        key_prefix: apiKey.slice(0, 12),
-        name: "ID-JAG list test",
-      });
-      if (error) throw error;
+      const { raw: apiKey } = await createApiKey(memberId, "ID-JAG list test");
       try {
         const listed = await listAs(apiKey);
         expect(listed.status).toBe(200);
@@ -809,13 +789,7 @@ describe("team ID-JAG issuers", () => {
           .select("id")
           .eq("email", OUTSIDER_EMAIL)
           .single();
-        const otherKey = `whcc_${randomBytes(24).toString("hex")}`;
-        await admin.from("api_keys").insert({
-          user_id: outsider!.id,
-          key_hash: hashApiKey(otherKey),
-          key_prefix: otherKey.slice(0, 12),
-          name: "ID-JAG list test",
-        });
+        const { raw: otherKey } = await createApiKey(outsider!.id, "ID-JAG list test");
         expect((await listAs(otherKey)).status).toBe(404);
       } finally {
         await admin.from("api_keys").delete().eq("name", "ID-JAG list test");

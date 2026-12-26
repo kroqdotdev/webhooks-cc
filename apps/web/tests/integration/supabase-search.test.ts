@@ -2,12 +2,12 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createEndpointForUser } from "@/lib/supabase/endpoints";
 import { countSearchRequestsForUser, searchRequestsForUser } from "@/lib/supabase/search";
 import { adminClient, anonClient } from "./helpers/clients";
+import { createTestAccount } from "./helpers/accounts";
 
 const admin = adminClient();
 const anon = anonClient();
 
 const TEST_EMAIL = `test-search-${Date.now()}@webhooks-test.local`;
-const TEST_PASSWORD = "TestPassword123!";
 
 let testUserId: string;
 let primaryEndpointId: string;
@@ -44,20 +44,7 @@ async function insertRequest(input: {
 
 describe("Supabase Search Integration", () => {
   beforeAll(async () => {
-    const { data, error } = await admin.auth.admin.createUser({
-      email: TEST_EMAIL,
-      password: TEST_PASSWORD,
-      email_confirm: true,
-      user_metadata: {
-        full_name: "Search Test User",
-      },
-    });
-
-    if (error) {
-      throw error;
-    }
-
-    testUserId = data.user!.id;
+    testUserId = await createTestAccount(TEST_EMAIL, { name: "Search Test User" });
 
     const primary = await createEndpointForUser({
       userId: testUserId,

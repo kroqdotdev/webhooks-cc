@@ -1,8 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Database } from "@/lib/supabase/database";
 import { adminClient } from "./helpers/clients";
-
-const TEST_PASSWORD = "TestPassword123!";
+import { createTestAccount } from "./helpers/accounts";
 
 const admin = adminClient<Database>();
 
@@ -14,20 +13,10 @@ let activeUserExpiredAt = "";
 let freeUserExpiredAt = "";
 
 async function createTestUser(emailPrefix: string): Promise<string> {
-  const { data, error } = await admin.auth.admin.createUser({
-    email: `${emailPrefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}@webhooks-test.local`,
-    password: TEST_PASSWORD,
-    email_confirm: true,
-    user_metadata: {
-      full_name: emailPrefix,
-    },
-  });
-
-  if (error) {
-    throw error;
-  }
-
-  return data.user!.id;
+  return createTestAccount(
+    `${emailPrefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}@webhooks-test.local`,
+    { name: emailPrefix }
+  );
 }
 
 describe("Supabase Billing Period Reset Integration", () => {

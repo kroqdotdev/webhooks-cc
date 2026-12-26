@@ -9,7 +9,8 @@ import { PATCH as patchEndpoint } from "@/app/api/endpoints/[slug]/route";
 import { POST as previewFields } from "@/app/api/endpoints/[slug]/email-fields/preview/route";
 import { GET as getRequest } from "@/app/api/requests/[id]/route";
 import { POST as renderEmail } from "@/app/api/requests/[id]/render/route";
-import { adminClient, anonClient } from "./helpers/clients";
+import { adminClient } from "./helpers/clients";
+import { createTestAccount, signIn } from "./helpers/accounts";
 
 /**
  * Named email fields and the inbound provider shapes (migration 00064),
@@ -28,16 +29,7 @@ interface TestUser {
 
 async function signedInUser(label: string): Promise<TestUser> {
   const email = `test-fields-${label}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}@webhooks-test.local`;
-  const { data, error } = await admin.auth.admin.createUser({
-    email,
-    password: "TestPassword123!",
-    email_confirm: true,
-  });
-  if (error) throw error;
-  const anon = anonClient<Database>();
-  const signIn = await anon.auth.signInWithPassword({ email, password: "TestPassword123!" });
-  if (signIn.error) throw signIn.error;
-  return { id: data.user!.id, accessToken: signIn.data.session!.access_token };
+  return { id: await createTestAccount(email), accessToken: await signIn(email) };
 }
 
 function routeRequest(path: string, bearer: string, init?: RequestInit): Request {

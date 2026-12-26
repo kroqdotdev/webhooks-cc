@@ -10,6 +10,7 @@ import type { Database, Json } from "@/lib/supabase/database";
 import { createEndpointForUser } from "@/lib/supabase/endpoints";
 import { listRequestsForEndpointByUser } from "@/lib/supabase/requests";
 import { adminClient } from "./helpers/clients";
+import { createTestAccount } from "./helpers/accounts";
 
 const RECEIVER_URL = process.env.NEXT_PUBLIC_WEBHOOK_URL ?? "http://localhost:3001";
 
@@ -64,22 +65,14 @@ describe("Recorded answers", () => {
   let endpoint: { id: string; slug: string };
 
   beforeAll(async () => {
-    const { data, error } = await admin.auth.admin.createUser({
-      email: `test-answers-${Date.now()}@webhooks-test.local`,
-      password: "TestPassword123!",
-      email_confirm: true,
-    });
-    expect(error).toBeNull();
-    userId = data.user!.id;
-    await admin
-      .from("users")
-      .update({
+    userId = await createTestAccount(`test-answers-${Date.now()}@webhooks-test.local`, {
+      fields: {
         plan: "pro",
         request_limit: 10000,
         requests_used: 0,
         period_end: new Date(Date.now() + 86_400_000).toISOString(),
-      })
-      .eq("id", userId);
+      },
+    });
 
     const created = await createEndpointForUser({ userId, name: "Answers" });
     endpoint = { id: created.id, slug: created.slug };

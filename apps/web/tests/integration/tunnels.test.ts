@@ -2,6 +2,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { adminClient } from "./helpers/clients";
+import { createApiKey, createTestAccount } from "./helpers/accounts";
 
 /*
  * The tunnels control plane (lib/tunnels, app/api/edge/*, /api/shares,
@@ -31,28 +32,12 @@ const createdTeamIds: string[] = [];
 
 async function createUser(fields: Record<string, unknown> = {}, confirmed = true) {
   counter += 1;
-  const { data, error } = await admin.auth.admin.createUser({
-    email: `test-tunnels-${counter}-${ts}@webhooks-test.local`,
-    password: "TestPassword123!",
-    email_confirm: confirmed,
+  const id = await createTestAccount(`test-tunnels-${counter}-${ts}@webhooks-test.local`, {
+    confirmed,
+    track: createdUserIds,
+    fields,
   });
-  if (error) throw error;
-  const id = data.user!.id;
-  createdUserIds.push(id);
-  if (Object.keys(fields).length > 0) {
-    const { error: updateError } = await admin.from("users").update(fields).eq("id", id);
-    if (updateError) throw updateError;
-  }
-  const key = `whcc_tunnel_${ts}_${counter}_${Math.random().toString(36).slice(2, 10)}`;
-  const { error: keyError } = await admin.from("api_keys").insert({
-    user_id: id,
-    key_hash: hashApiKey(key),
-    key_prefix: key.slice(0, 12),
-    name: "tunnel test key",
-    expires_at: new Date(Date.now() + 3_600_000).toISOString(),
-  });
-  if (keyError) throw keyError;
-  return { id, key };
+  return { id, key: (await createApiKey(id)).raw };
 }
 
 function edge(path: string, body: unknown, secret = EDGE_SECRET) {

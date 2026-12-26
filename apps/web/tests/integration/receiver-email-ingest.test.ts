@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createEndpointForUser, createGuestEndpoint } from "@/lib/supabase/endpoints";
 import { MAIL_URL, signedMailPost } from "./helpers/mail";
 import { adminClient } from "./helpers/clients";
+import { createTestAccount } from "./helpers/accounts";
 
 /**
  * The receiver's private mail API end to end: signed requests in, rows and
@@ -79,14 +80,9 @@ function message(label: string, body = "Your code is 424242.") {
 
 async function createUser(): Promise<string> {
   counter += 1;
-  const { data, error } = await admin.auth.admin.createUser({
-    email: `test-email-ingest-${counter}-${ts}@webhooks-test.local`,
-    password: "TestPassword123!",
-    email_confirm: true,
+  return createTestAccount(`test-email-ingest-${counter}-${ts}@webhooks-test.local`, {
+    track: createdUserIds,
   });
-  if (error) throw error;
-  createdUserIds.push(data.user!.id);
-  return data.user!.id;
 }
 
 async function createEndpoint(userId: string) {

@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { randomInt } from "node:crypto";
 import { configureAgentEnv } from "./agent-helpers";
 import { adminClient, anonClient } from "./helpers/clients";
+import { createApiKey, createTestAccount } from "./helpers/accounts";
 
 /*
  * Network blocks and per-account rate-limit overrides (migration 00119):
@@ -53,14 +54,9 @@ let counter = 0;
 
 async function createUser() {
   counter += 1;
-  const { data, error } = await admin.auth.admin.createUser({
-    email: `test-network-blocks-${counter}-${ts}@webhooks-test.local`,
-    password: "TestPassword123!",
-    email_confirm: true,
+  return createTestAccount(`test-network-blocks-${counter}-${ts}@webhooks-test.local`, {
+    track: userIds,
   });
-  if (error) throw error;
-  userIds.push(data.user!.id);
-  return data.user!.id;
 }
 
 async function call(
@@ -659,15 +655,8 @@ describe("the network block functions", () => {
 describe("rate-limit overrides", () => {
   it("are set, listed, applied to the account's own limits, and cleared, with audit events", async () => {
     const userId = await createUser();
-    const { generateApiKey, hashApiKey } = await import("@/lib/supabase/api-keys");
     const { createEndpointForUser } = await import("@/lib/supabase/endpoints");
-    const apiKey = generateApiKey();
-    await admin.from("api_keys").insert({
-      user_id: userId,
-      key_hash: hashApiKey(apiKey),
-      key_prefix: apiKey.slice(0, 12),
-      name: "Rate limit override test",
-    });
+    const { raw: apiKey } = await createApiKey(userId);
     const endpoint = await createEndpointForUser({ userId, name: "Limits" });
 
     expect((await call("limits", "GET", { params: { id: userId }, staff: null })).status).toBe(404);

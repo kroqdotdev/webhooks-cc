@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import type { EmailMessage } from "@/lib/email/mailer";
 import { enrollAuthenticator } from "../e2e/helpers/staff-session";
 import { adminClient } from "./helpers/clients";
+import { createTestAccount, TEST_PASSWORD } from "./helpers/accounts";
 
 /**
  * Migration 00116: what two staff actions (or a staff action and the
@@ -22,7 +23,6 @@ vi.mock("@/lib/email/mailer", () => ({
 const admin = adminClient();
 
 const ts = Date.now();
-const PASSWORD = "TestPassword123!";
 const REASON = "Collected sign-in details from a copied login page, seen in the report.";
 const userIds: string[] = [];
 const endpointIds: string[] = [];
@@ -38,21 +38,14 @@ function address(label: string): string {
 
 async function createUser(label: string): Promise<string> {
   made.set(label, (made.get(label) ?? 0) + 1);
-  const { data, error } = await admin.auth.admin.createUser({
-    email: address(label),
-    password: PASSWORD,
-    email_confirm: true,
-  });
-  if (error) throw error;
-  userIds.push(data.user!.id);
-  return data.user!.id;
+  return createTestAccount(address(label), { track: userIds });
 }
 
 async function staffToken(label: string): Promise<{ id: string; token: string }> {
   const id = await createUser(label);
   const { error } = await admin.from("staff").insert({ user_id: id });
   if (error) throw error;
-  const session = await enrollAuthenticator({ id, email: address(label), password: PASSWORD });
+  const session = await enrollAuthenticator({ id, email: address(label), password: TEST_PASSWORD });
   return { id, token: session.access_token };
 }
 

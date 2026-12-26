@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { applyTeamPolarWebhookEvent } from "@/lib/supabase/team-billing";
 import { adminClient } from "./helpers/clients";
+import { createTestAccount } from "./helpers/accounts";
 
 // Subscription webhooks re-read the subscription from Polar to mirror its
 // pending seat change; this stands in for Polar's current state.
@@ -34,14 +35,9 @@ let teamId: string;
 let ownerId: string;
 
 async function createTestUser(label: string): Promise<string> {
-  const { data, error } = await admin.auth.admin.createUser({
-    email: `test-seat-schedule-${label}-${ts}@webhooks-test.local`,
-    password: "TestPassword123!",
-    email_confirm: true,
+  return createTestAccount(`test-seat-schedule-${label}-${ts}@webhooks-test.local`, {
+    track: createdUserIds,
   });
-  if (error) throw error;
-  createdUserIds.push(data.user!.id);
-  return data.user!.id;
 }
 
 async function inviteAndAccept(label: string): Promise<string> {

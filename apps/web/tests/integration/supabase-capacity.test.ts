@@ -3,6 +3,7 @@ import { BLOCK_REQUESTS } from "@/lib/capacity";
 import { createEndpointForUser } from "@/lib/supabase/endpoints";
 import { getUsageForUser } from "@/lib/supabase/usage";
 import { adminClient } from "./helpers/clients";
+import { createTestAccount } from "./helpers/accounts";
 
 // Extra request capacity (migration 00065): the order captures spend it in,
 // the email check that mirrors it, and the RPCs the Polar webhook calls.
@@ -31,14 +32,9 @@ afterAll(async () => {
 });
 
 async function createTestUser(label: string): Promise<string> {
-  const { data, error } = await admin.auth.admin.createUser({
-    email: `test-capacity-${label}-${ts}-${++sequence}@webhooks-test.local`,
-    password: "TestPassword123!",
-    email_confirm: true,
+  return createTestAccount(`test-capacity-${label}-${ts}-${++sequence}@webhooks-test.local`, {
+    track: createdUserIds,
   });
-  if (error) throw error;
-  createdUserIds.push(data.user!.id);
-  return data.user!.id;
 }
 
 async function createTestEndpoint(userId: string) {

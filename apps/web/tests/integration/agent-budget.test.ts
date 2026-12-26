@@ -120,8 +120,8 @@ import {
 } from "@/lib/billing/agent-budget";
 import { getLastMessageForEmail, __resetEmailTestStore } from "@/lib/email/dev-transport";
 import { removeTwoFactor } from "@/lib/mfa-recovery";
-import { generateApiKey, hashApiKey } from "@/lib/supabase/api-keys";
 import { adminClient } from "./helpers/clients";
+import { createApiKey, createTestAccount } from "./helpers/accounts";
 
 const admin = adminClient();
 
@@ -138,24 +138,7 @@ function email(label: string) {
 }
 
 async function makeUser(label: string): Promise<string> {
-  const { data, error } = await admin.auth.admin.createUser({
-    email: email(label),
-    password: "TestPassword123!",
-    email_confirm: true,
-  });
-  if (error) throw error;
-  return data.user!.id;
-}
-
-async function makeKey(userId: string, name: string): Promise<string> {
-  const raw = generateApiKey();
-  const { data, error } = await admin
-    .from("api_keys")
-    .insert({ user_id: userId, name, key_hash: hashApiKey(raw), key_prefix: raw.slice(0, 12) })
-    .select("id")
-    .single();
-  if (error) throw error;
-  return data.id as string;
+  return createTestAccount(email(label));
 }
 
 function resetSubscription() {
@@ -234,8 +217,8 @@ describe("agent spend budget", () => {
   beforeAll(async () => {
     owner = await makeUser("owner");
     member = await makeUser("member");
-    ownerKey = await makeKey(owner, "deploy bot");
-    memberKey = await makeKey(member, "member bot");
+    ownerKey = (await createApiKey(owner, "deploy bot")).id;
+    memberKey = (await createApiKey(member, "member bot")).id;
     const { data, error } = await admin.rpc("create_team_with_owner", {
       p_user_id: owner,
       p_name: "Acme budget",

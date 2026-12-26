@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { adminClient } from "./helpers/clients";
+import { createTestAccount } from "./helpers/accounts";
 
 /**
  * API read counts (migration 00089): the web app's flush adds counts per
@@ -19,13 +20,7 @@ let userId: string;
 beforeAll(async () => {
   vi.stubEnv("NEXT_PUBLIC_POSTHOG_KEY", "phc_test");
   vi.stubEnv("ANALYTICS_SERVER", "true");
-  const { data, error } = await admin.auth.admin.createUser({
-    email: `test-api-reads-${Date.now()}@webhooks-test.local`,
-    password: "TestPassword123!",
-    email_confirm: true,
-  });
-  if (error) throw error;
-  userId = data.user!.id;
+  userId = await createTestAccount(`test-api-reads-${Date.now()}@webhooks-test.local`);
 });
 
 afterAll(async () => {
@@ -88,13 +83,9 @@ describe("Tunnel runs in the daily report (migration 00123)", () => {
   };
 
   it("counts a run once, on the day it started, with its later reconnects", async () => {
-    const { data: created, error: createError } = await admin.auth.admin.createUser({
-      email: `test-tunnel-report-${Date.now()}@webhooks-test.local`,
-      password: "TestPassword123!",
-      email_confirm: true,
-    });
-    if (createError) throw createError;
-    const tunnelUser = created.user!.id;
+    const tunnelUser = await createTestAccount(
+      `test-tunnel-report-${Date.now()}@webhooks-test.local`
+    );
     try {
       const run = (
         kind: "share" | "live",

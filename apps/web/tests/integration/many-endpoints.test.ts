@@ -8,6 +8,7 @@ import {
 import { replayRequests } from "@/lib/replay";
 import type { Database } from "@/lib/supabase/database";
 import { adminClient } from "./helpers/clients";
+import { createTestAccount } from "./helpers/accounts";
 
 /*
  * Accounts and teams with more endpoints than one `.in()` filter carries: the
@@ -32,13 +33,7 @@ let lapsedTeamId: string;
 let endpoints: { id: string; slug: string }[];
 
 async function createUser(name: string): Promise<string> {
-  const { data, error } = await admin.auth.admin.createUser({
-    email: `test-many-endpoints-${name}-${ts}@webhooks-test.local`,
-    password: "TestPassword123!",
-    email_confirm: true,
-  });
-  if (error) throw error;
-  return data.user!.id;
+  return createTestAccount(`test-many-endpoints-${name}-${ts}@webhooks-test.local`);
 }
 
 async function createTeam(name: string, status: "active" | null): Promise<string> {

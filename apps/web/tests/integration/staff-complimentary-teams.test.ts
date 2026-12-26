@@ -32,6 +32,7 @@ import {
 } from "@/lib/supabase/team-billing";
 import { createOneTimeBlocksCheckout, getCapacityState } from "@/lib/supabase/capacity-billing";
 import { adminClient } from "./helpers/clients";
+import { createTestAccount } from "./helpers/accounts";
 
 const admin = adminClient<Database>();
 
@@ -40,14 +41,9 @@ const userIds: string[] = [];
 const COMPLIMENTARY = "This team is complimentary and has no subscription to change";
 
 async function createUser(label: string): Promise<string> {
-  const { data, error } = await admin.auth.admin.createUser({
-    email: `test-staff-team-${label}-${ts}@webhooks-test.local`,
-    password: "TestPassword123!",
-    email_confirm: true,
+  return createTestAccount(`test-staff-team-${label}-${ts}@webhooks-test.local`, {
+    track: userIds,
   });
-  if (error) throw error;
-  userIds.push(data.user.id);
-  return data.user.id;
 }
 
 async function team(id: string) {

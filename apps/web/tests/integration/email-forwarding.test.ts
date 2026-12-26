@@ -6,6 +6,7 @@ import { createEndpointForUser, updateEndpointBySlugForUser } from "@/lib/supaba
 import { getForwardSecret, queueRedelivery } from "@/lib/supabase/forwarding";
 import { runForwardingBatch } from "@/lib/forwarding/worker";
 import { adminClient } from "./helpers/clients";
+import { createTestAccount } from "./helpers/accounts";
 
 /**
  * Email forwarding against the local database (migrations 00050 and 00063,
@@ -26,13 +27,7 @@ let base: string;
 const received: { path: string; headers: IncomingHttpHeaders; body: string }[] = [];
 
 beforeAll(async () => {
-  const { data, error } = await admin.auth.admin.createUser({
-    email: `test-forwarding-${Date.now()}@webhooks-test.local`,
-    password: "TestPassword123!",
-    email_confirm: true,
-  });
-  if (error) throw error;
-  userId = data.user!.id;
+  userId = await createTestAccount(`test-forwarding-${Date.now()}@webhooks-test.local`);
 
   server = createServer((req, res) => {
     let body = "";

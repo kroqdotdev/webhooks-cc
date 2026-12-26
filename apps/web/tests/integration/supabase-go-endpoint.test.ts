@@ -6,8 +6,7 @@ import { GET as getGuestEndpointRoute } from "@/app/api/go/endpoint/[slug]/route
 import { GET as getGuestRequestsRoute } from "@/app/api/go/endpoint/[slug]/requests/route";
 import { createEndpointForUser } from "@/lib/supabase/endpoints";
 import { adminClient, anonClient } from "./helpers/clients";
-
-const TEST_PASSWORD = "TestPassword123!";
+import { createTestAccount, signIn } from "./helpers/accounts";
 
 const admin = adminClient<Database>();
 
@@ -45,26 +44,11 @@ describe("Supabase Guest Endpoint Integration", () => {
   beforeAll(async () => {
     testEmail = `test-go-endpoint-${Date.now()}@webhooks-test.local`;
 
-    const { data, error } = await admin.auth.admin.createUser({
-      email: testEmail,
-      password: TEST_PASSWORD,
-      email_confirm: true,
-      user_metadata: {
-        full_name: "Guest Endpoint Test User",
-      },
+    testUserId = await createTestAccount(testEmail, {
+      name: "Guest Endpoint Test User",
     });
 
-    expect(error).toBeNull();
-    testUserId = data.user!.id;
-
-    const anon = anonClient<Database>();
-    const signIn = await anon.auth.signInWithPassword({
-      email: testEmail,
-      password: TEST_PASSWORD,
-    });
-
-    expect(signIn.error).toBeNull();
-    accessToken = signIn.data.session!.access_token;
+    accessToken = await signIn(testEmail);
   });
 
   afterAll(async () => {

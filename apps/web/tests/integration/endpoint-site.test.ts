@@ -1,10 +1,10 @@
-import { createHash, randomBytes } from "node:crypto";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { createEndpointForUser } from "@/lib/supabase/endpoints";
 import { GET as listRoute, POST as createRoute } from "@/app/api/endpoints/route";
 import { PATCH as updateRoute } from "@/app/api/endpoints/[slug]/route";
 import { POST as guestRoute } from "@/app/api/go/endpoint/route";
 import { adminClient, anonClient } from "./helpers/clients";
+import { createApiKey, createTestAccount } from "./helpers/accounts";
 
 /**
  * Where an endpoint is listed (migration 00078, lib/site.ts): the API keeps
@@ -28,23 +28,8 @@ afterAll(async () => {
 
 async function account(): Promise<{ userId: string; email: string; apiKey: string }> {
   const email = `test-endpoint-site-${Date.now()}-${userIds.length}@webhooks-test.local`;
-  const { data, error } = await admin.auth.admin.createUser({
-    email,
-    password: "TestPassword123!",
-    email_confirm: true,
-  });
-  if (error) throw error;
-  const userId = data.user!.id;
-  userIds.push(userId);
-  const apiKey = `whcc_${randomBytes(24).toString("hex")}`;
-  const { error: keyError } = await admin.from("api_keys").insert({
-    user_id: userId,
-    key_hash: createHash("sha256").update(apiKey).digest("hex"),
-    key_prefix: apiKey.slice(0, 12),
-    name: "Endpoint site test",
-  });
-  if (keyError) throw keyError;
-  return { userId, email, apiKey };
+  const userId = await createTestAccount(email, { track: userIds });
+  return { userId, email, apiKey: (await createApiKey(userId)).raw };
 }
 
 function create(apiKey: string, body: Record<string, unknown>) {

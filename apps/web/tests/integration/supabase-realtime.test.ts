@@ -5,27 +5,14 @@ import { createEndpointForUser } from "@/lib/supabase/endpoints";
 import { createTeam } from "@/lib/supabase/teams-crud";
 import { shareEndpointWithTeam } from "@/lib/supabase/teams-endpoints";
 import { adminClient, anonClient } from "./helpers/clients";
-
-const TEST_PASSWORD = "TestPassword123!";
+import { createTestAccount, signedInClient } from "./helpers/accounts";
 
 const admin = adminClient<Database>();
 
-async function signedInClient(email: string) {
-  const client = anonClient<Database>();
-  const { error } = await client.auth.signInWithPassword({ email, password: TEST_PASSWORD });
-  expect(error).toBeNull();
-  return client;
-}
-
 async function createUser(prefix: string) {
   const email = `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}@webhooks-test.local`;
-  const { data, error } = await admin.auth.admin.createUser({
-    email,
-    password: TEST_PASSWORD,
-    email_confirm: true,
-  });
-  expect(error).toBeNull();
-  return { id: data.user!.id, email };
+  const userId = await createTestAccount(email);
+  return { id: userId, email };
 }
 
 // A refused join surfaces as CHANNEL_ERROR, or as TIMED_OUT while the client
@@ -120,7 +107,7 @@ describe("Supabase Realtime broadcast topics", () => {
     // below each wait for one signal, so they start once signals arrive. On an
     // endpoint of its own, so a late signal reaches none of them.
     const warmUp = await createEndpointForUser({ userId: owner.id, name: "Realtime Warm-up" });
-    const client = await signedInClient(owner.email);
+    const client = await signedInClient<Database>(owner.email);
     const topic = await listen(client, `endpoint:${warmUp.id}`);
     for (let tries = 5; ; tries--) {
       const { error } = await insertRequest(warmUp.id, owner.id);
@@ -161,7 +148,7 @@ describe("Supabase Realtime broadcast topics", () => {
   });
 
   it("signals request inserts and signature results to the owner", async () => {
-    const client = await signedInClient(owner.email);
+    const client = await signedInClient<Database>(owner.email);
     const topic = await listen(client, `endpoint:${endpointId}`);
 
     const { data: inserted, error } = await insertRequest(endpointId, owner.id);
@@ -182,7 +169,7 @@ describe("Supabase Realtime broadcast topics", () => {
   }, 30_000);
 
   it("signals profile changes, but not a plain usage increment", async () => {
-    const client = await signedInClient(owner.email);
+    const client = await signedInClient<Database>(owner.email);
     const topic = await listen(client, `user:${owner.id}`);
 
     await admin.from("users").update({ requests_used: 1 }).eq("id", owner.id);
@@ -205,7 +192,7 @@ describe("Supabase Realtime broadcast topics", () => {
 
   it("signals endpoint deletion", async () => {
     const endpoint = await createEndpointForUser({ userId: owner.id, name: "Doomed Endpoint" });
-    const client = await signedInClient(owner.email);
+    const client = await signedInClient<Database>(owner.email);
     const topic = await listen(client, `endpoint:${endpoint.id}`);
 
     await admin.from("endpoints").delete().eq("id", endpoint.id);
@@ -217,7 +204,7 @@ describe("Supabase Realtime broadcast topics", () => {
   }, 30_000);
 
   it("refuses other users' topics and anonymous clients", async () => {
-    const outsiderClient = await signedInClient(outsider.email);
+    const outsiderClient = await signedInClient<Database>(outsider.email);
     const anon = anonClient<Database>();
     // At the same time: the client may retry a refused join until its timeout.
     await Promise.all([
@@ -289,7 +276,7 @@ describe("Supabase Realtime broadcast topics", () => {
       const share = await shareEndpointWithTeam(owner.id, teamId, endpointId);
       expect(share.success).toBe(true);
 
-      const memberClient = await signedInClient(member.email);
+      const memberClient = await signedInClient<Database>(member.email);
       const topic = await listen(memberClient, `endpoint:${endpointId}`);
 
       // Rows carry the owner's user_id, as capture_webhook() writes them.

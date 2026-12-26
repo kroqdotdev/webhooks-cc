@@ -1,11 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createEndpointForUser } from "@/lib/supabase/endpoints";
 import { adminClient, anonClient } from "./helpers/clients";
+import { createTestAccount } from "./helpers/accounts";
 
 const admin = adminClient();
 const anon = anonClient();
 
-const TEST_PASSWORD = "TestPassword123!";
 const ts = Date.now();
 
 // Team billing is plan-independent: every user below stays on the free plan.
@@ -23,16 +23,7 @@ const createdTeamIds: string[] = [];
 const createdEndpointIds: string[] = [];
 
 async function createTestUser(email: string, name: string): Promise<string> {
-  const { data, error } = await admin.auth.admin.createUser({
-    email,
-    password: TEST_PASSWORD,
-    email_confirm: true,
-    user_metadata: { full_name: name },
-  });
-  if (error) throw error;
-  const userId = data.user!.id;
-  createdUserIds.push(userId);
-  return userId;
+  return createTestAccount(email, { name, track: createdUserIds });
 }
 
 async function createTestTeam(userId: string, name: string): Promise<string> {

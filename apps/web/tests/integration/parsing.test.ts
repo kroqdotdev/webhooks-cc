@@ -14,6 +14,7 @@ import { replayRequests } from "@/lib/replay";
 import { isObjectStorageConfigured, putObject } from "@/lib/storage/object-store";
 import { getRequestByIdForUser, listRequestsForEndpointByUser } from "@/lib/supabase/requests";
 import { adminClient } from "./helpers/clients";
+import { createTestAccount } from "./helpers/accounts";
 
 /**
  * Layouts and the parse step (migration 00069) against the local database,
@@ -63,17 +64,10 @@ afterAll(async () => {
 
 async function createUser(fields: Record<string, unknown>): Promise<string> {
   counter += 1;
-  const { data, error } = await admin.auth.admin.createUser({
-    email: `test-parsing-${counter}-${ts}@webhooks-test.local`,
-    password: "TestPassword123!",
-    email_confirm: true,
+  return createTestAccount(`test-parsing-${counter}-${ts}@webhooks-test.local`, {
+    track: userIds,
+    fields,
   });
-  if (error) throw error;
-  const id = data.user!.id;
-  userIds.push(id);
-  const { error: updateError } = await admin.from("users").update(fields).eq("id", id);
-  if (updateError) throw updateError;
-  return id;
 }
 
 const proUser = () =>

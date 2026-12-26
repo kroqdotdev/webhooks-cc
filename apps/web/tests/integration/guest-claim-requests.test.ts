@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { claimGuestEndpoint, createGuestEndpoint } from "@/lib/supabase/endpoints";
 import { adminClient } from "./helpers/clients";
+import { createTestAccount } from "./helpers/accounts";
 
 /**
  * Claiming a guest endpoint hands its earlier requests to the new owner
@@ -14,13 +15,7 @@ let otherUserId: string;
 const endpointIds: string[] = [];
 
 async function createUser(label: string): Promise<string> {
-  const { data, error } = await admin.auth.admin.createUser({
-    email: `test-guest-claim-${label}-${Date.now()}@webhooks-test.local`,
-    password: "TestPassword123!",
-    email_confirm: true,
-  });
-  if (error) throw error;
-  return data.user!.id;
+  return createTestAccount(`test-guest-claim-${label}-${Date.now()}@webhooks-test.local`);
 }
 
 async function insertRequest(endpointId: string, owner: string | null, path: string) {

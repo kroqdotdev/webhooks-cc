@@ -10,8 +10,8 @@ import { GET as callbackRoute } from "@/app/api/integrations/google/callback/rou
 import { POST as spreadsheetsRoute } from "@/app/api/integrations/google/spreadsheets/route";
 import { createApproval, decideApproval, pollApproval } from "@/lib/approvals/store";
 import { actionSpec } from "@/lib/approvals/actions";
-import { generateApiKey, hashApiKey } from "@/lib/supabase/api-keys";
-import { adminClient, anonClient } from "./helpers/clients";
+import { adminClient } from "./helpers/clients";
+import { createApiKey, createTestAccount, signIn } from "./helpers/accounts";
 
 /**
  * The Google Sheets destination (migration 00068) against a local fake of
@@ -88,13 +88,7 @@ beforeAll(async () => {
   process.env.GOOGLE_OAUTH_TOKEN_URL = `${base}/token`;
   process.env.GOOGLE_SHEETS_API_URL = base;
 
-  const { data, error } = await admin.auth.admin.createUser({
-    email: `test-sheets-${Date.now()}@webhooks-test.local`,
-    password: "TestPassword123!",
-    email_confirm: true,
-  });
-  if (error) throw error;
-  userId = data.user!.id;
+  userId = await createTestAccount(`test-sheets-${Date.now()}@webhooks-test.local`);
 });
 
 afterAll(async () => {
@@ -289,14 +283,9 @@ describe("Google Sheets batches", () => {
   });
 
   it("never writes with a Google account that is not the endpoint owner's", async () => {
-    const { data: other, error } = await admin.auth.admin.createUser({
-      email: `test-sheets-other-${Date.now()}@webhooks-test.local`,
-      password: "TestPassword123!",
-      email_confirm: true,
-    });
-    if (error) throw error;
+    const otherId = await createTestAccount(`test-sheets-other-${Date.now()}@webhooks-test.local`);
     try {
-      const foreign = await saveGoogleConnection(other.user!.id, {
+      const foreign = await saveGoogleConnection(otherId, {
         sub: "sub-other",
         email: null,
         refreshToken: "rt-other",
@@ -315,7 +304,7 @@ describe("Google Sheets batches", () => {
       expect(data?.status).toBe("pending");
       expect(data?.last_error).toContain("disconnected");
     } finally {
-      await admin.auth.admin.deleteUser(other.user!.id);
+      await admin.auth.admin.deleteUser(otherId);
     }
   });
 });
@@ -376,25 +365,10 @@ describe("connecting a Google account", () => {
     expect(new URL(forged.headers.get("location")!).searchParams.get("google")).toBe("expired");
   });
 
-  async function askingKey(): Promise<string> {
-    const raw = generateApiKey();
-    const { data, error } = await admin
-      .from("api_keys")
-      .insert({
-        user_id: userId,
-        name: "agent",
-        key_hash: hashApiKey(raw),
-        key_prefix: raw.slice(0, 12),
-      })
-      .select("id")
-      .single();
-    if (error) throw error;
-    return data.id as string;
-  }
   const requester = { client: "whk test", country: null, network: null, remote: false };
 
   it("connects an account through an approval an API key asked for", async () => {
-    const keyId = await askingKey();
+    const { id: keyId } = await createApiKey(userId);
     const asked = await createApproval({
       asker: { userId, keyId },
       action: "google.connect",
@@ -463,7 +437,7 @@ describe("connecting a Google account", () => {
   });
 
   it("hands the asker the spreadsheet the owner picked on the approval page", async () => {
-    const keyId = await askingKey();
+    const { id: keyId } = await createApiKey(userId);
     const connection = (await listGoogleConnections(userId))[0];
     const parsed = await actionSpec("google.pick").parse({ connectionId: connection.id }, userId);
     if (!parsed.ok) throw new Error(parsed.error);
@@ -501,13 +475,7 @@ describe("connecting a Google account", () => {
       scopes: "drive.file",
     });
     const { data: user } = await admin.auth.admin.getUserById(userId);
-    const client = anonClient();
-    const { data: session, error } = await client.auth.signInWithPassword({
-      email: user.user!.email!,
-      password: "TestPassword123!",
-    });
-    if (error) throw error;
-    const token = session.session!.access_token;
+    const token = await signIn(user.user!.email!);
     const write = async (spreadsheetId: string, previousHeaders: string[]) => {
       const response = await spreadsheetsRoute(
         new Request("http://localhost/api/integrations/google/spreadsheets", {

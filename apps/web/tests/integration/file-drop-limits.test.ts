@@ -5,7 +5,8 @@ import { openDropTarget } from "@/lib/drops/target";
 import { createEndpointForUser } from "@/lib/supabase/endpoints";
 import { createDestination, pinDropHostKey, trustDropHostKey } from "@/lib/supabase/destinations";
 import { PATCH } from "@/app/api/endpoints/[slug]/destinations/[id]/route";
-import { adminClient, anonClient } from "./helpers/clients";
+import { adminClient } from "./helpers/clients";
+import { createTestAccount, signIn } from "./helpers/accounts";
 
 /**
  * File drops against servers that misbehave (local fake servers, so these
@@ -52,27 +53,15 @@ const ftp = (port: number): FileDropConfig => ({
 /** A new Business account's endpoint, and its owner's PATCH of a destination on it. */
 async function businessEndpoint(label: string) {
   const email = `test-drop-${label}-${Date.now()}@webhooks-test.local`;
-  const { data, error } = await admin.auth.admin.createUser({
-    email,
-    password: "TestPassword123!",
-    email_confirm: true,
-  });
-  if (error) throw error;
-  userIds.push(data.user!.id);
-  await admin.from("users").update({ plan: "business" }).eq("id", data.user!.id);
-  const anon = anonClient();
-  const { data: session, error: signInError } = await anon.auth.signInWithPassword({
-    email,
-    password: "TestPassword123!",
-  });
-  if (signInError) throw signInError;
-  const endpoint = await createEndpointForUser({ userId: data.user!.id, name: label });
+  const userId = await createTestAccount(email, { track: userIds, fields: { plan: "business" } });
+  const token = await signIn(email);
+  const endpoint = await createEndpointForUser({ userId, name: label });
   const patch = (id: string, body: unknown) =>
     PATCH(
       new Request(`http://localhost/api/endpoints/${endpoint.slug}/destinations/${id}`, {
         method: "PATCH",
         headers: {
-          authorization: `Bearer ${session.session!.access_token}`,
+          authorization: `Bearer ${token}`,
           "content-type": "application/json",
         },
         body: JSON.stringify(body),

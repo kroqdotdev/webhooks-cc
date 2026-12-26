@@ -2,6 +2,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { adminClient } from "./helpers/clients";
+import { createApiKey, createTestAccount } from "./helpers/accounts";
 
 /*
  * Reports of shared previews and what staff do about them: the public report
@@ -40,7 +41,6 @@ type Route = { POST?: Handler; GET?: Handler; DELETE?: Handler };
 let edgeCalls: { path: string; body: unknown }[] = [];
 let fakeEdge: Server;
 let routes: Record<string, Route>;
-let hashApiKey: (key: string) => string;
 let lastMessage: (email: string) => { subject: string; text: string } | null;
 
 const ts = Date.now();
@@ -51,28 +51,8 @@ let staffId: string;
 async function createUser(fields: Record<string, unknown> = {}) {
   counter += 1;
   const email = `test-tunnels-abuse-${counter}-${ts}@webhooks-test.local`;
-  const { data, error } = await admin.auth.admin.createUser({
-    email,
-    password: "TestPassword123!",
-    email_confirm: true,
-  });
-  if (error) throw error;
-  const id = data.user!.id;
-  createdUserIds.push(id);
-  if (Object.keys(fields).length > 0) {
-    const { error: updateError } = await admin.from("users").update(fields).eq("id", id);
-    if (updateError) throw updateError;
-  }
-  const key = `whcc_abuse_${ts}_${counter}_${Math.random().toString(36).slice(2, 10)}`;
-  const { error: keyError } = await admin.from("api_keys").insert({
-    user_id: id,
-    key_hash: hashApiKey(key),
-    key_prefix: key.slice(0, 12),
-    name: "abuse test key",
-    expires_at: new Date(Date.now() + 3_600_000).toISOString(),
-  });
-  if (keyError) throw keyError;
-  return { id, key, email };
+  const id = await createTestAccount(email, { track: createdUserIds, fields });
+  return { id, key: (await createApiKey(id)).raw, email };
 }
 
 async function open(key: string, extra: Record<string, unknown> = {}) {
@@ -181,7 +161,6 @@ beforeAll(async () => {
   await new Promise<void>((resolve) => fakeEdge.listen(0, "127.0.0.1", resolve));
   process.env.EDGE_URL = `http://127.0.0.1:${(fakeEdge.address() as AddressInfo).port}`;
 
-  ({ hashApiKey } = await import("@/lib/supabase/api-keys"));
   ({ getLastMessageForEmail: lastMessage } = await import("@/lib/email/dev-transport"));
   routes = {
     open: await import("@/app/api/edge/open/route"),
