@@ -1,5 +1,7 @@
 /**
- * JSON with object keys sorted, for comparing a draft with its saved copy.
+ * JSON with object keys sorted, for comparing a draft with its saved copy or
+ * two billing quotes, and for deriving the key an agent budget spend is sent
+ * under: a change to this output changes the keys of spends under way.
  * Postgres jsonb does not keep key order, so a saved layout or rule comes
  * back with the same values in a different order; plain JSON.stringify would
  * call that a change and leave the form "unsaved" after a successful save.

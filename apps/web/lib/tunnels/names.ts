@@ -41,7 +41,7 @@ interface NameRow {
  * (after a downgrade) are kept but not usable until others are released or
  * the plan grows. A team's names never count here (teamNameCap).
  */
-export async function coveredOwnNames(userId: string, limit: number): Promise<Set<string>> {
+async function coveredOwnNames(userId: string, limit: number): Promise<Set<string>> {
   if (limit <= 0) return new Set();
   const { data, error } = await createAdminClient()
     .from("tunnel_names")
@@ -59,7 +59,7 @@ export async function coveredOwnNames(userId: string, limit: number): Promise<Se
  * How many names a team may keep: its plan's names per seat, times its seats
  * (at least one), as tunnel_reserve_name() counts them.
  */
-export function teamNameCap(seats: number | null, business: boolean): number {
+function teamNameCap(seats: number | null, business: boolean): number {
   return ENTITLEMENTS[business ? "team_business" : "team"].reservedNames * Math.max(seats ?? 0, 1);
 }
 
@@ -103,23 +103,23 @@ async function coveredTeamNames(teamId: string): Promise<Set<string>> {
 }
 
 /** What an account is told about a name it keeps past its plan's count. */
-export function pastCountMessage(plan: TunnelPlan): string {
+function pastCountMessage(plan: TunnelPlan): string {
   return `${plan.label} covers ${plan.limits.reservedNames} reserved ${plan.limits.reservedNames === 1 ? "name" : "names"}, and this one is past that. Release another with whk names release <name>, or move to a bigger plan, to use it.`;
 }
 
 /** What a member is told about a team name past the team's count. */
-export const PAST_TEAM_COUNT =
+const PAST_TEAM_COUNT =
   "This team keeps more names than its seats cover, and this one is past that. Release another team name with whk names release <name>, or add seats, to use it.";
 
 /** What an account is told about a name of a team whose subscription ended. */
-export const LAPSED_TEAM_NAME =
+const LAPSED_TEAM_NAME =
   "That name belongs to a team whose subscription has ended. It can be used again once the team subscribes.";
 
 /** Why a name shaped like a random one cannot be kept. */
-export const DRAWN_NAME =
+const DRAWN_NAME =
   "Names like that are drawn at random for previews, so they can't be kept. Pick another.";
 
-export async function isBlocked(name: string): Promise<boolean> {
+async function isBlocked(name: string): Promise<boolean> {
   const { data, error } = await createAdminClient()
     .from("tunnel_blocked_names")
     .select("name")
@@ -139,7 +139,7 @@ async function hasBlockedWord(name: string): Promise<boolean> {
  * Why a name may not be newly kept or drawn: its shape, the built-in lists,
  * or staff's (a blocked name, a blocked word in it).
  */
-export async function nameRefusal(name: string): Promise<string | null> {
+async function nameRefusal(name: string): Promise<string | null> {
   return (
     nameProblem(name) ??
     ((await isBlocked(name)) || (await hasBlockedWord(name)) ? UNAVAILABLE : null)
@@ -209,14 +209,14 @@ export async function randomNameFree(
  */
 export type NameRefusal = { error: string; status: number; planLimit?: true };
 
-export type NameStanding = { name: string; yours: boolean } | NameRefusal;
+type NameStanding = { name: string; yours: boolean } | NameRefusal;
 
 /**
  * Whether the account may keep a name, without keeping it: `yours` when it
  * (or one of its teams) has it already. A name kept before a word was blocked
  * stays usable until staff block the name itself.
  */
-export async function nameStanding(
+async function nameStanding(
   userId: string,
   plan: TunnelPlan,
   requested: string
@@ -394,7 +394,7 @@ export interface UsableName {
 }
 
 /** A team's names against its cap, as the names API reports them. */
-export interface TeamNameCount {
+interface TeamNameCount {
   teamId: string;
   limit: number;
   used: number;

@@ -21,6 +21,7 @@ import {
   type SeatChangeQuote,
 } from "@/lib/team-pricing";
 import { createAdminClient } from "./admin";
+import { accountContact } from "./home-site";
 import {
   addMonthsUtc,
   annualQuotaWindow,
@@ -45,6 +46,7 @@ import {
 } from "./billing-shared";
 import type { Database } from "./database";
 import { removeMemberShares } from "./teams-endpoints";
+import { TeamBillingError } from "@/lib/billing/errors";
 import { recordRefund } from "@/lib/billing/refunds";
 import { detachCheckoutLinks, supersedeCheckoutLinks } from "@/lib/billing/checkout-link-rows";
 import { reportError } from "@/lib/observability";
@@ -98,16 +100,6 @@ type BillingTeam = Pick<
 
 const BILLING_TEAM_COLUMNS =
   "id, name, created_by, polar_customer_id, polar_subscription_id, subscription_status, seats, cancel_at_period_end, pending_checkout, pending_seats, business, billing_interval, pending_plan, pending_interval, comp_until";
-
-class TeamBillingError extends Error {
-  code: string;
-
-  constructor(code: string, message?: string) {
-    super(message ?? code);
-    this.name = "TeamBillingError";
-    this.code = code;
-  }
-}
 
 /**
  * Why a change that needs Polar is refused for a complimentary team: a team
@@ -1641,14 +1633,8 @@ export async function ensureOwnerSeat(teamId: string): Promise<void> {
     if (!team?.polar_subscription_id || team.subscription_status === null) return;
     const subscriptionId = team.polar_subscription_id;
 
-    const { data: user, error: userError } = await admin
-      .from("users")
-      .select("email")
-      .eq("id", owner.user_id)
-      .maybeSingle();
-    if (userError) throw userError;
-    if (!user?.email) return;
-    const email = user.email;
+    const email = (await accountContact(owner.user_id))?.email;
+    if (!email) return;
 
     const polar = createPolarClient();
     const wanted = email.toLowerCase();

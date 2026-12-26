@@ -224,107 +224,89 @@ export function TeamBillingPanel({
     }
   };
 
-  const handleUpdateSeats = async () => {
+  /** Runs an owner's change: one busy flag, what went wrong, and a fresh read of the team. */
+  const runChange = async (change: {
+    run: (accessToken: string) => Promise<void>;
+    setBusy: (busy: boolean) => void;
+    /** Closes the dialog that asked, once the change was made or refused. */
+    closeDialog?: () => void;
+    logged: string;
+    failed: string;
+  }) => {
     if (!accessToken) {
       setError(SESSION_EXPIRED);
       return;
     }
 
-    setSavingSeats(true);
+    change.setBusy(true);
     setError(null);
     setNotice(null);
     try {
-      await updateTeamSeats(accessToken, team.id, seatDraft);
-      setConfirmSeatsOpen(false);
-      if (seatDraft < team.seats) {
-        // The seat count itself only changes at renewal, so put the stepper
-        // back on the seats the team still has.
-        setNotice(
-          `Seats drop to ${seatDraft} on ${formatDate(team.billingPeriodEnd)}. You keep ${team.seats} seats until then.`
-        );
-        setSeatDraft(team.seats);
-      } else {
-        setNotice(`Seats updated to ${seatDraft}.`);
-      }
+      await change.run(accessToken);
+      change.closeDialog?.();
       await onChanged?.();
     } catch (err) {
-      console.error("Team seat update error:", err);
-      setConfirmSeatsOpen(false);
-      setError(err instanceof Error ? err.message : "Failed to update seats. Please try again.");
+      console.error(change.logged, err);
+      change.closeDialog?.();
+      setError(err instanceof Error ? err.message : change.failed);
     } finally {
-      setSavingSeats(false);
+      change.setBusy(false);
     }
   };
+
+  const handleUpdateSeats = () =>
+    runChange({
+      run: async (token) => {
+        await updateTeamSeats(token, team.id, seatDraft);
+        if (seatDraft < team.seats) {
+          // The seat count itself only changes at renewal, so put the stepper
+          // back on the seats the team still has.
+          setNotice(
+            `Seats drop to ${seatDraft} on ${formatDate(team.billingPeriodEnd)}. You keep ${team.seats} seats until then.`
+          );
+          setSeatDraft(team.seats);
+        } else {
+          setNotice(`Seats updated to ${seatDraft}.`);
+        }
+      },
+      setBusy: setSavingSeats,
+      closeDialog: () => setConfirmSeatsOpen(false),
+      logged: "Team seat update error:",
+      failed: "Failed to update seats. Please try again.",
+    });
 
   // Undoing a scheduled reduction costs nothing, so it needs no confirmation.
-  const handleKeepSeats = async () => {
-    if (!accessToken) {
-      setError(SESSION_EXPIRED);
-      return;
-    }
+  const handleKeepSeats = () =>
+    runChange({
+      run: async (token) => {
+        await updateTeamSeats(token, team.id, team.seats);
+        setSeatDraft(team.seats);
+        setNotice(`Scheduled reduction cancelled. You keep ${team.seats} seats.`);
+      },
+      setBusy: setSavingSeats,
+      logged: "Team seat reduction cancel error:",
+      failed: "Failed to keep your seats. Please try again.",
+    });
 
-    setSavingSeats(true);
-    setError(null);
-    setNotice(null);
-    try {
-      await updateTeamSeats(accessToken, team.id, team.seats);
-      setSeatDraft(team.seats);
-      setNotice(`Scheduled reduction cancelled. You keep ${team.seats} seats.`);
-      await onChanged?.();
-    } catch (err) {
-      console.error("Team seat reduction cancel error:", err);
-      setError(err instanceof Error ? err.message : "Failed to keep your seats. Please try again.");
-    } finally {
-      setSavingSeats(false);
-    }
-  };
+  const handleConfirmCancel = () =>
+    runChange({
+      run: (token) => cancelTeamSubscription(token, team.id),
+      setBusy: setCanceling,
+      closeDialog: () => setConfirmCancelOpen(false),
+      logged: "Team cancel error:",
+      failed: "Failed to cancel subscription. Please try again.",
+    });
 
-  const handleConfirmCancel = async () => {
-    if (!accessToken) {
-      setError(SESSION_EXPIRED);
-      return;
-    }
-
-    setCanceling(true);
-    setError(null);
-    setNotice(null);
-    try {
-      await cancelTeamSubscription(accessToken, team.id);
-      setConfirmCancelOpen(false);
-      await onChanged?.();
-    } catch (err) {
-      console.error("Team cancel error:", err);
-      setConfirmCancelOpen(false);
-      setError(
-        err instanceof Error ? err.message : "Failed to cancel subscription. Please try again."
-      );
-    } finally {
-      setCanceling(false);
-    }
-  };
-
-  const handleResubscribe = async () => {
-    if (!accessToken) {
-      setError(SESSION_EXPIRED);
-      return;
-    }
-
-    setResubscribing(true);
-    setError(null);
-    setNotice(null);
-    try {
-      await resubscribeTeamSubscription(accessToken, team.id);
-      setNotice("Subscription kept. It renews at the end of the period.");
-      await onChanged?.();
-    } catch (err) {
-      console.error("Team resubscribe error:", err);
-      setError(
-        err instanceof Error ? err.message : "Failed to reactivate subscription. Please try again."
-      );
-    } finally {
-      setResubscribing(false);
-    }
-  };
+  const handleResubscribe = () =>
+    runChange({
+      run: async (token) => {
+        await resubscribeTeamSubscription(token, team.id);
+        setNotice("Subscription kept. It renews at the end of the period.");
+      },
+      setBusy: setResubscribing,
+      logged: "Team resubscribe error:",
+      failed: "Failed to reactivate subscription. Please try again.",
+    });
 
   // ── Complimentary (a staff team, no subscription) ─────────────
   if (team.complimentary && team.complimentaryUntil === null) {

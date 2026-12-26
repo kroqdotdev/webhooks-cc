@@ -20,12 +20,12 @@ import {
   destinationLabel,
   formatCappedCount,
   formatClock,
-  formatCount,
   formatIn,
   formatSenderLag,
   formatTries,
   senderTimeFromRecord,
 } from "@/lib/forwarding/display";
+import { formatCount } from "@/lib/format";
 import { getMethodColor } from "@/types/request";
 import { DeliveryChip, chipStatus } from "./delivery-pane";
 import { Section, Segmented } from "./settings-primitives";

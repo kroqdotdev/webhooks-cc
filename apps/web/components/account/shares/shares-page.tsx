@@ -55,14 +55,6 @@ import { Meter } from "@/components/ui/meter";
 const REFRESH_MS = 10_000;
 const INSTALL = "curl -fsSL https://webhooks.cc/install.sh | sh";
 
-const PLAN_NAMES: Record<string, string> = {
-  free: "Free",
-  pro: "Pro",
-  business: "Business",
-  team: "Teams",
-  team_business: "Team Business",
-};
-
 type Loaded =
   | { state: "loading" }
   | { state: "off" }
@@ -265,11 +257,7 @@ export function SharesPage({ accessToken }: { accessToken: string | null }) {
         onChange={refresh}
       />
 
-      <Panel
-        id="share-usage"
-        title="This month"
-        description={`Plan: ${PLAN_NAMES[limits.plan] ?? limits.plan}`}
-      >
+      <Panel id="share-usage" title="This month" description={`Plan: ${limits.label}`}>
         <div className="space-y-5">
           <DataMeter
             bytes={usage.bytes}

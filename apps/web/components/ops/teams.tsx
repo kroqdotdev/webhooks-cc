@@ -6,10 +6,11 @@ import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { TeamDetail, TeamSummary } from "@/lib/ops/teams";
+import { shortDateUtc } from "@/lib/dates";
 import { apiFetch, shortDateTime, shortDay } from "@/lib/support/client";
 import { cn } from "@/lib/utils";
 import { CopyValue, count, Fact, planLabel, useOpsLoad } from "./admin-parts";
-import { CompGrantsPanel, longDay } from "./comp-grants";
+import { CompGrantsPanel } from "./comp-grants";
 import { useOps } from "./ops-shell";
 
 /*
@@ -127,7 +128,7 @@ function subscriptionText(team: TeamDetail): string {
   if (team.staffOwned && !team.billing.subscriptionId) {
     return "Complimentary while staff own it";
   }
-  if (team.comp) return `Complimentary until ${longDay(team.comp.until)}`;
+  if (team.comp) return `Complimentary until ${shortDateUtc(team.comp.until)}`;
   if (!team.billing.subscriptionStatus) return "None, so the team is inactive";
   const interval = team.billing.interval === "year" ? "annual" : "monthly";
   return `${team.billing.subscriptionStatus}, ${interval}${team.billing.cancelAtPeriodEnd ? ", ends at period end" : ""}`;

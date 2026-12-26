@@ -1,59 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-
-interface Query {
-  table: string;
-  op: string | null;
-  patch?: Record<string, unknown>;
-  filters: Array<[string, string, unknown]>;
-}
+import { recordQuery, type RecordedQuery } from "@/tests/fakes/recorded-queries";
 
 const mocks = vi.hoisted(() => ({
-  queries: [] as Query[],
+  queries: [] as RecordedQuery[],
   results: [] as Array<{ data: unknown; error: unknown }>,
   reportError: vi.fn(),
 }));
 
-function builder(table: string) {
-  const query: Query = { table, op: null, filters: [] };
-  mocks.queries.push(query);
-  const chain: Record<string, unknown> = {};
-  const filter = (kind: string) => (column: string, value: unknown) => {
-    query.filters.push([kind, column, value]);
-    return chain;
-  };
-  const settle = () => Promise.resolve(mocks.results.shift() ?? { data: null, error: null });
-  Object.assign(chain, {
-    select: () => {
-      query.op ??= "select";
-      return chain;
-    },
-    update: (patch: Record<string, unknown>) => {
-      query.op = "update";
-      query.patch = patch;
-      return chain;
-    },
-    eq: filter("eq"),
-    neq: filter("neq"),
-    in: filter("in"),
-    is: filter("is"),
-    contains: filter("contains"),
-    filter: (column: string, operator: string, value: unknown) => {
-      query.filters.push(["filter", column, `${operator}.${String(value)}`]);
-      return chain;
-    },
-    or: (expression: string) => {
-      query.filters.push(["or", expression, null]);
-      return chain;
-    },
-    maybeSingle: settle,
-    then: (resolve: (value: unknown) => unknown, reject: (error: unknown) => unknown) =>
-      settle().then(resolve, reject),
-  });
-  return chain;
-}
-
 vi.mock("@/lib/supabase/admin", () => ({
-  createAdminClient: () => ({ from: (table: string) => builder(table) }),
+  createAdminClient: () => ({ from: (table: string) => recordQuery(mocks, table) }),
 }));
 vi.mock("@/lib/observability", () => ({ reportError: mocks.reportError }));
 

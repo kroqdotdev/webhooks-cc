@@ -21,7 +21,7 @@ export interface OverageReport {
   from_total: number;
   to_total: number;
   /** The claim's lease, which names it (migration 00118). */
-  lease?: string | null;
+  lease: string;
 }
 
 /** Request overage, or parsed-page overage (migration 00070): the same loop, its own counters and meter. */
@@ -113,7 +113,7 @@ export async function reportOverage(
         // once the lease ran out another reporter may have claimed and sent
         // the same range. Not set aside (an error, or the range is another
         // claim's now): the next lease decides again.
-        if (isPermanentRefusal(ingestError) && report.lease) {
+        if (isPermanentRefusal(ingestError)) {
           const { data: setAside, error: setAsideError } = await admin.rpc(
             "set_aside_overage_report",
             {

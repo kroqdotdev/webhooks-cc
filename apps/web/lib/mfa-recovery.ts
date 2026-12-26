@@ -3,7 +3,7 @@ import { zeroAgentBudgetsForUser } from "@/lib/billing/agent-budget";
 import { sendEmail, type EmailMessage } from "@/lib/email/mailer";
 import { reportError } from "@/lib/observability";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { siteOrigin, type SiteKey } from "@/lib/site";
+import { accountContact, homeOrigin } from "@/lib/supabase/home-site";
 
 /**
  * Recovery codes for two-factor sign-in (migration 00087). GoTrue's TOTP has
@@ -145,18 +145,13 @@ export async function notifyTwoFactorOff(
   how: "recovery_code" | "support"
 ): Promise<void> {
   try {
-    const { data, error } = await createAdminClient()
-      .from("users")
-      .select("email, home_site")
-      .eq("id", userId)
-      .maybeSingle();
-    if (error) throw error;
-    if (!data?.email) return;
+    const owner = await accountContact(userId);
+    if (!owner) return;
     await sendEmail(
       buildTwoFactorOffEmail({
-        to: data.email,
+        to: owner.email,
         how,
-        appUrl: siteOrigin((data.home_site ?? "webhooks") as SiteKey),
+        appUrl: homeOrigin(owner.homeSite),
       })
     );
   } catch (error) {

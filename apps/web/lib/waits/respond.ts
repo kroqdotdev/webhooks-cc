@@ -191,7 +191,7 @@ async function respond(input: WaitRequest): Promise<Response> {
       }
     }
 
-    // Over a cap the call answers at once and its client polls, as before.
+    // Over a cap the call answers at once and its client polls.
     const slot = options.waitMs > 0 ? takeWaitSlot(userId) : null;
     const token = request.headers.get("authorization")?.slice("Bearer ".length) ?? "";
     const never = new AbortController().signal;

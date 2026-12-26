@@ -13,7 +13,7 @@ const MAX_BODY_LENGTH = 1_048_576; // 1MB, matches receiver limit
 const MAX_REQUEST_BYTES = 6 * MAX_BODY_LENGTH + 64 * 1024;
 
 // The method and path are read as strings, so anything else is refused here.
-// The rest is checked below or handed to fetch as it came, as before.
+// The rest is checked below or handed to fetch as it came.
 const sendTestBody = z.object({
   method: z.string().nullish(),
   slug: z.unknown().optional(),

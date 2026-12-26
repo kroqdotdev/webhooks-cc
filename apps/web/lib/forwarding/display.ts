@@ -1,4 +1,5 @@
 import { INBOUND_EMAIL_FORMAT_NAMES, isInboundEmailFormat } from "@webhooks-cc/sdk/email";
+import { formatCount } from "@/lib/format";
 import type { ForwardFormat } from "./format";
 import { isDiscordUrl, isSlackUrl } from "./chat";
 import { formatDuration, type SenderTime } from "./timing";
@@ -70,11 +71,6 @@ export function formatIn(ms: number, now: number): string {
   if (seconds < 3600) return `in ${Math.round(seconds / 60)} min`;
   if (seconds < 86_400) return `in ${Math.round(seconds / 3600)} h`;
   return `in ${Math.round(seconds / 86_400)} d`;
-}
-
-/** "1,284": a count with thousands separators. */
-export function formatCount(n: number): string {
-  return n.toLocaleString("en-US");
 }
 
 /** The summary's counts stop here; a count at the cap reads "100,000+". */

@@ -4,9 +4,9 @@ import { describe, expect, it } from "vitest";
 import { PLAN_PRICES } from "./plan-prices";
 
 // The prices a checkout link's review page shows (lib/billing/checkout-links.ts)
-// and the dashboard's plan chooser and comparison read PLAN_PRICES. These
-// pin it, and check the pages that state the prices inline say the same, so
-// a price change in Polar moves them together.
+// and the dashboard's plan pages read PLAN_PRICES. These pin it, and check
+// that the pricing page, which states the prices inline, says the same, so a
+// price change in Polar moves them together.
 const read = (path: string) => readFileSync(join(__dirname, "..", path), "utf8");
 const dollars = (price: string | undefined) => {
   const match = price?.match(/^\$(\d+) a (month|year)$/);
@@ -22,16 +22,10 @@ describe("PLAN_PRICES", () => {
     });
   });
 
-  it("matches the prices the dashboard and the pricing page state inline", () => {
+  it("matches the prices the pricing page states inline", () => {
     const pro = dollars(PLAN_PRICES.pro.month);
     const business = dollars(PLAN_PRICES.business.month);
     const businessYear = dollars(PLAN_PRICES.business.year);
-
-    // Manage subscription (Account, Plan).
-    const dialog = read("components/billing/manage-subscription-dialog.tsx");
-    expect(dialog).toContain(`"$${pro}.00/month"`);
-    expect(dialog).toContain(`"$${business}.00/month"`);
-    expect(dialog).toContain(`"$${businessYear}.00/year"`);
 
     // The pricing page's plans and its questions.
     const plans = read("components/landing/pricing-plans.tsx");

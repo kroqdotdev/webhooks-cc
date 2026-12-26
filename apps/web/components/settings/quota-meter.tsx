@@ -1,5 +1,6 @@
 "use client";
 
+import { formatCount } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { Avatar } from "./avatar";
 import { Meter } from "@/components/ui/meter";
@@ -90,10 +91,10 @@ export function QuotaMeter({
                 nearLimit && "text-destructive-ink"
               )}
             >
-              {used.toLocaleString("en-US")}
+              {formatCount(used)}
             </span>{" "}
             <span className="text-muted-foreground">
-              of {safeLimit.toLocaleString("en-US")} {what}
+              of {formatCount(safeLimit)} {what}
             </span>
           </p>
           {caption && <p className="text-xs text-muted-foreground">{caption}</p>}
@@ -102,7 +103,7 @@ export function QuotaMeter({
 
       <Meter
         value={Math.round(percent)}
-        aria-label={`${used.toLocaleString("en-US")} of ${safeLimit.toLocaleString("en-US")} ${what} used`}
+        aria-label={`${formatCount(used)} of ${formatCount(safeLimit)} ${what} used`}
         className={cn("flex", compact ? "gap-0.5" : "gap-1")}
       >
         {blocks.map((_, index) => {
@@ -194,15 +195,11 @@ export function QuotaMeter({
                 nearLimit ? "bg-destructive" : "bg-primary"
               )}
             />
-            HTTP{" "}
-            <span className="font-medium text-foreground">{httpEnd.toLocaleString("en-US")}</span>
+            HTTP <span className="font-medium text-foreground">{formatCount(httpEnd)}</span>
           </span>
           <span className="flex items-center gap-1.5">
             <span className="inline-block h-2 w-2 rounded-sm bg-kind-email" />
-            Email{" "}
-            <span className="font-medium text-foreground">
-              {shownEmails.toLocaleString("en-US")}
-            </span>
+            Email <span className="font-medium text-foreground">{formatCount(shownEmails)}</span>
           </span>
         </div>
       )}

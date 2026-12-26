@@ -84,11 +84,11 @@ import {
 } from "@/lib/supabase/team-billing";
 
 /** The public page Polar sends the person to after paying. */
-export const CHECKOUT_COMPLETE_PATH = "/checkout/complete";
+const CHECKOUT_COMPLETE_PATH = "/checkout/complete";
 /** At most this many links per billing account in an hour (the migration holds it). */
-export const CHECKOUT_LINKS_PER_HOUR = 5;
+const CHECKOUT_LINKS_PER_HOUR = 5;
 /** At most this many links open at once per billing account (the migration holds it). */
-export const CHECKOUT_LINKS_OPEN = 3;
+const CHECKOUT_LINKS_OPEN = 3;
 /**
  * At most this many attempts an hour per asking person, refused and failed
  * ones included (the route holds it): those make no link, so the hourly
@@ -96,19 +96,19 @@ export const CHECKOUT_LINKS_OPEN = 3;
  */
 export const CHECKOUT_ATTEMPTS_PER_HOUR = 30;
 /** A read past expiry asks Polar about the session at most this often. */
-export const POLAR_CHECK_INTERVAL_MS = 30_000;
+const POLAR_CHECK_INTERVAL_MS = 30_000;
 /**
  * How long past its expiry a link whose Polar session still reads open, or
  * cannot be read, is held as processing before it reads expired. A payment
  * that arrives later still marks it paid (markPaid() moves expired links).
  */
-export const EXPIRY_GRACE_MS = 15 * 60_000;
+const EXPIRY_GRACE_MS = 15 * 60_000;
 /**
  * How long past its expiry a link whose session Polar is still confirming
  * (a payment being processed) is held as processing; then it reads expired,
  * and the payment, should it land, still marks it paid.
  */
-export const CONFIRMING_GRACE_MS = 24 * 60 * 60_000;
+const CONFIRMING_GRACE_MS = 24 * 60 * 60_000;
 /** A read past expiry gives up on one Polar session after this many seconds... */
 const POLAR_READ_TIMEOUT_S = 5;
 /** ...reads this many at once... */
@@ -661,7 +661,7 @@ export function cleanAskerName(name: string | null | undefined, max = 60): strin
  * `session` is a browser session, or a key or agent removed since (its
  * reference is cleared).
  */
-export interface CheckoutRequester {
+interface CheckoutRequester {
   kind: "agent" | "key" | "session";
   name: string | null;
   /** The key's prefix, for a key. */
@@ -935,7 +935,7 @@ async function settleIfExpired(row: Row): Promise<Row> {
   // The link's own session first, then the ones it replaced, newest first.
   const sessions = [
     current,
-    ...[...(row.previous_checkout_ids ?? [])].reverse().filter((id) => id !== current),
+    ...[...row.previous_checkout_ids].reverse().filter((id) => id !== current),
   ];
   const stopAt = Date.now() + SETTLE_DEADLINE_MS;
   const answers = await readSessions(row.id, sessions, stopAt);
@@ -1129,7 +1129,7 @@ function boughtFrom(data: Record<string, unknown>): CheckoutBought {
  */
 async function markPaid(
   where: { id: string } | { polarCheckoutId: string },
-  bought: CheckoutBought | null,
+  bought: CheckoutBought,
   session?: string,
   undone = false
 ): Promise<Row | null> {
@@ -1140,7 +1140,7 @@ async function markPaid(
       status: "paid",
       paid_at: new Date().toISOString(),
       ...(paidBy ? { paid_checkout_id: paidBy } : {}),
-      ...(bought ? { bought: bought as unknown as Json } : {}),
+      bought: bought as unknown as Json,
     });
   if ("id" in where) {
     query = query.eq("id", where.id).in("status", ["open", "expired"]);
@@ -1161,7 +1161,7 @@ async function markPaid(
  * ("unsettled"), else "cancelled" when the asker cancelled it, else null
  * (it simply went unpaid).
  */
-export type CheckoutExpiredReason = BillingCheckoutExpiredReason | "cancelled";
+type CheckoutExpiredReason = BillingCheckoutExpiredReason | "cancelled";
 
 function expiredReasonOf(
   row: Pick<Row, "status" | "expired_reason" | "cancelled_at">
@@ -1214,7 +1214,7 @@ function settledResult(row: Row, summary: string, link: OpenedLink): OpenCheckou
 }
 
 /** What an opened link buys, for the page's wording. */
-export interface OpenedLink {
+interface OpenedLink {
   kind: BillingCheckoutKind;
   /** What blocks or overage are of; null for a plan. */
   resource: string | null;
@@ -1276,11 +1276,7 @@ async function openLink(id: string, userId: string, again: boolean): Promise<Ope
         return { kind: "processing", summary, link };
       }
       row =
-        (await markPaid(
-          { id: row.id },
-          storedSession ? boughtFrom(storedSession) : null,
-          row.polar_checkout_id
-        )) ??
+        (await markPaid({ id: row.id }, boughtFrom(storedSession), row.polar_checkout_id)) ??
         (await readRow(row.id)) ??
         row;
       return row.status === "open"
@@ -1343,10 +1339,7 @@ async function openLink(id: string, userId: string, again: boolean): Promise<Ope
     return settledSince(row.id, summary, link, now);
   }
   // The session this one replaces, as the row holds it under the lease.
-  const replaced = asNonEmptyString(claimed.polar_checkout_id);
-  const previous = Array.isArray(claimed.previous_checkout_ids)
-    ? claimed.previous_checkout_ids
-    : [];
+  const { polar_checkout_id: replaced, previous_checkout_ids: previous } = claimed;
 
   try {
     const successUrl = `${await accountHomeOrigin(userId)}${CHECKOUT_COMPLETE_PATH}`;
@@ -1546,12 +1539,11 @@ async function settlePaid(
       .is("cancelled_at", null);
     if (replacedError) throw replacedError;
     const replacedBy = (candidates ?? []).filter((link) =>
-      (link.previous_checkout_ids ?? []).includes(checkoutId)
+      link.previous_checkout_ids.includes(checkoutId)
     );
     const undone = (candidates ?? []).filter(
       (link) =>
-        link.polar_checkout_id === checkoutId &&
-        !(link.previous_checkout_ids ?? []).includes(checkoutId)
+        link.polar_checkout_id === checkoutId && !link.previous_checkout_ids.includes(checkoutId)
     );
     if ((candidates ?? []).length > 0 && (await stillLive())) {
       if (undone.length > 0)
@@ -1660,14 +1652,12 @@ async function orderRefundRecorded(orderId: string): Promise<boolean> {
  * event fails, so Polar delivers it again.
  */
 async function payThroughReplaced(
-  link: { id: string; polar_checkout_id: string | null; previous_checkout_ids: string[] | null },
+  link: { id: string; polar_checkout_id: string | null; previous_checkout_ids: string[] },
   checkoutId: string,
   bought: CheckoutBought
 ): Promise<void> {
   const current = link.polar_checkout_id;
-  const kept = (link.previous_checkout_ids ?? []).filter(
-    (id) => id !== checkoutId && id !== current
-  );
+  const kept = link.previous_checkout_ids.filter((id) => id !== checkoutId && id !== current);
   const previous = (current && current !== checkoutId ? [...kept, current] : kept).slice(
     -MAX_PREVIOUS_CHECKOUTS
   );

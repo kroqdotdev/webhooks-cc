@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { accountContact } from "@/lib/supabase/home-site";
 import { sendEmail } from "@/lib/email/mailer";
 import { serverEnv } from "@/lib/env";
 import { checkRateLimitByKey } from "@/lib/rate-limit";
@@ -346,13 +347,8 @@ export async function sendStatementOfReasons(
   // which the person is never told of (ops_child_abuse_hold()).
   if (await heldForChildAbuseAfter(null, report.user_id)) return false;
   const admin = createAdminClient();
-  const { data: owner, error } = await admin
-    .from("users")
-    .select("email")
-    .eq("id", report.user_id)
-    .maybeSingle();
-  if (error) throw error;
-  if (!owner?.email) return false;
+  const owner = await accountContact(report.user_id);
+  if (!owner) return false;
   const found =
     report.source === "form"
       ? "Someone reported it, and a person at webhooks.cc looked at it."

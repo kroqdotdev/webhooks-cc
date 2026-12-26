@@ -1,5 +1,6 @@
 import { alphanumericToken, userCodePart } from "@/lib/ids";
 import { createAdminClient } from "./admin";
+import { accountContact } from "./home-site";
 import { generateApiKey, hashApiKey, MAX_KEYS_PER_USER } from "./api-keys";
 import { compareNetworks, type DeviceRequester, type NetworkMatch } from "@/lib/device-requester";
 
@@ -161,15 +162,7 @@ export async function authorizeDeviceCodeForUser(
     throw new Error("Code already used");
   }
 
-  const { data: user, error: userError } = await admin
-    .from("users")
-    .select("email")
-    .eq("id", userId)
-    .maybeSingle();
-
-  if (userError) {
-    throw userError;
-  }
+  const user = await accountContact(userId);
 
   const { data: updatedCode, error: updateError } = await admin
     .from("device_codes")

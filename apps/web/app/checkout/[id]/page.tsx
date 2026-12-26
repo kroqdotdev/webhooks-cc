@@ -52,16 +52,6 @@ type Phase =
   | { kind: "refused"; message: string }
   | { kind: "failed"; message: string; retry: "review" | "open" };
 
-/** The phase for a refusal from either route (refusalPhase()). */
-function refusal(
-  response: Response,
-  result: ApiAnswer,
-  fallback: string,
-  retry: "review" | "open"
-): Phase {
-  return refusalPhase(response.status, result, fallback, retry);
-}
-
 function CheckoutLinkContent() {
   const { isAuthenticated, isLoading, session } = useAuth();
   const router = useRouter();
@@ -96,7 +86,7 @@ function CheckoutLinkContent() {
       });
       const result = (await response.json()) as ApiAnswer & { review?: CheckoutReviewData };
       if (!response.ok || !result.review) {
-        setPhase(refusal(response, result, failed, "review"));
+        setPhase(refusalPhase(response.status, result, failed, "review"));
         return;
       }
       const review = result.review;

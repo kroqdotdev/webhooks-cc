@@ -3,6 +3,7 @@ import { publicEnv } from "@/lib/env";
 import { webhooksOrigin } from "@/lib/site";
 import { reportError } from "@/lib/observability";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { accountContact } from "@/lib/supabase/home-site";
 import type { ReportRow } from "@/lib/tunnels/reports";
 import type { ModerationCategory } from "@/lib/moderation/categories";
 
@@ -178,13 +179,7 @@ export async function sendStatement(input: {
   try {
     let to = input.to ?? null;
     if (!to && input.userId) {
-      const { data: owner, error } = await createAdminClient()
-        .from("users")
-        .select("email")
-        .eq("id", input.userId)
-        .maybeSingle();
-      if (error) throw error;
-      to = owner?.email ?? null;
+      to = (await accountContact(input.userId))?.email ?? null;
     }
     if (!to) return false;
     const statement = statementText({

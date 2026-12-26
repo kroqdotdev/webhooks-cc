@@ -182,3 +182,8 @@ const FORMAT_LABELS: Record<BodyFormat, string> = {
 export function getFormatLabel(format: BodyFormat): string {
   return FORMAT_LABELS[format];
 }
+
+/** "1,284": a count with thousands separators, the same in every browser. */
+export function formatCount(n: number): string {
+  return n.toLocaleString("en-US");
+}

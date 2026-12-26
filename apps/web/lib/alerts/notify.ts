@@ -1,4 +1,4 @@
-import { homeOrigin } from "@/lib/supabase/home-site";
+import { accountContact, homeOrigin } from "@/lib/supabase/home-site";
 import { decryptSigningSecret } from "@/lib/crypto";
 import { sendEmail } from "@/lib/email/mailer";
 import { reportError } from "@/lib/observability";
@@ -139,17 +139,11 @@ async function contextFor(endpointId: string): Promise<AlertContext | null> {
   if (error) throw error;
   if (!endpoint) return null;
   const [
-    { data: owner, error: ownerError },
+    owner,
     { data: settings, error: settingsError },
     { data: destinations, error: destinationsError },
   ] = await Promise.all([
-    endpoint.user_id
-      ? admin
-          .from("users")
-          .select("email, home_site")
-          .eq("id", endpoint.user_id)
-          .maybeSingle<{ email: string; home_site: string }>()
-      : Promise.resolve({ data: null, error: null }),
+    endpoint.user_id ? accountContact(endpoint.user_id) : null,
     admin
       .from("endpoint_alerts")
       .select("notify_email, notify_destination_ids")
@@ -161,7 +155,6 @@ async function contextFor(endpointId: string): Promise<AlertContext | null> {
       .eq("endpoint_id", endpointId),
   ]);
   // A failed read must not look like "no owner" or "notify no one".
-  if (ownerError) throw ownerError;
   if (settingsError) throw settingsError;
   if (destinationsError) throw destinationsError;
   const names = new Map<string, string>();
@@ -188,7 +181,7 @@ async function contextFor(endpointId: string): Promise<AlertContext | null> {
     name: endpoint.name,
     ownerEmail: owner?.email ?? null,
     // Where the owner's session is (users.home_site).
-    origin: homeOrigin(owner?.home_site),
+    origin: homeOrigin(owner?.homeSite),
     notifyEmail: settings?.notify_email ?? true,
     destinationIds: settings?.notify_destination_ids ?? [],
     destinationNames: names,

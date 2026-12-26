@@ -2,8 +2,7 @@ import { checkRateLimit } from "@/lib/rate-limit";
 import { auditUserAction } from "@/lib/audit";
 import { authenticateRequestRequireUser } from "@/lib/api-auth";
 import { askForBillingChange } from "@/lib/billing/ask";
-import { loggablePolarError, PolarConfigError } from "@/lib/polar";
-import { reportError } from "@/lib/observability";
+import { polarFailure } from "@/lib/billing/polar-failure";
 import {
   changeTeamPlan,
   keepTeamPlan,
@@ -39,12 +38,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ team
     if (error instanceof TeamBillingError) {
       return Response.json({ error: error.message }, { status: ERROR_STATUS[error.code] ?? 400 });
     }
-    if (error instanceof PolarConfigError) {
-      reportError("Team plan quote misconfigured", error);
-      return Response.json({ error: "Billing is not configured" }, { status: 500 });
-    }
-    reportError("Team plan quote failed", loggablePolarError(error));
-    return Response.json({ error: "Could not price the plan change" }, { status: 500 });
+    return polarFailure("Team plan quote", error, "Could not price the plan change");
   }
 }
 
@@ -120,11 +114,6 @@ export async function POST(request: Request, { params }: { params: Promise<{ tea
     }
 
     await auditUserAction(request, auth.userId, { action, status: 500, teamId, metadata });
-    if (error instanceof PolarConfigError) {
-      reportError("Team plan change misconfigured", error);
-      return Response.json({ error: "Billing is not configured" }, { status: 500 });
-    }
-    reportError("Team plan change failed", loggablePolarError(error));
-    return Response.json({ error: "Failed to change the plan" }, { status: 500 });
+    return polarFailure("Team plan change", error, "Failed to change the plan");
   }
 }

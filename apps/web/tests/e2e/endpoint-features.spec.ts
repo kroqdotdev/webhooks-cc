@@ -13,7 +13,7 @@ import {
 } from "./helpers/auth";
 
 /**
- * The features every plan got in phase 1, in the dashboard: an endpoint's
+ * The features every plan has, in the dashboard: an endpoint's
  * retention, its alerts and replaying emails from an open alert, an email's
  * stored attachments and raw message, and the Google Sheets destination's
  * editor. Mail goes through the receiver's mail listener (MAIL_INGEST_URL),

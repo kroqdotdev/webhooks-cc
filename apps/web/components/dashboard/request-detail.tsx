@@ -554,7 +554,7 @@ function BodyCopyDropdown({
 
   return (
     <div className="absolute top-0 right-0">
-      {/* Not modal: a click elsewhere closes it and still lands, as before. */}
+      {/* Not modal: a click elsewhere closes it and still lands. */}
       <DropdownMenu modal={false}>
         <DropdownMenuTrigger
           render={
