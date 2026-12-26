@@ -189,9 +189,8 @@ export default function CompareMailSlurpPage() {
           className="mb-3"
         />
         <p className="text-sm text-muted-foreground mb-10">
-          MailSlurp as listed on mailslurp.com and in its docs in December 2026, monthly billing;
-          &quot;not documented&quot; means we did not find it there. Check its pricing before you
-          buy.
+          MailSlurp as listed on mailslurp.com and in its docs in December 2026, monthly billing.
+          Check its pricing before you buy.
         </p>
 
         <ComparisonCTA compact />

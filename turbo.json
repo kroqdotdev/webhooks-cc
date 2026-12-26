@@ -6,6 +6,15 @@
       "dependsOn": ["^build"],
       "outputs": [".next/**", "dist/**"]
     },
+    "web#build": {
+      "dependsOn": ["^build"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/content/docs/**",
+        "$TURBO_ROOT$/plugins/webhooks-cc/skills/**"
+      ],
+      "outputs": [".next/**"]
+    },
     "dev": {
       "cache": false,
       "persistent": true
@@ -14,7 +23,8 @@
       "dependsOn": ["^build"]
     },
     "test": {
-      "dependsOn": ["^build"]
+      "dependsOn": ["^build"],
+      "cache": false
     }
   }
 }

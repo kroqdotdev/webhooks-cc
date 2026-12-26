@@ -817,7 +817,8 @@ export default async function Home() {
           <div>
             <h2 className="text-3xl md:text-4xl font-bold mb-4">Free tools</h2>
             <p className="text-lg text-muted-foreground mb-8">
-              They run in your browser, and nothing you paste reaches our servers.
+              Most run in your browser. The webhook sender and the Zapier tester send your request
+              through our server, which does not store or log it.
             </p>
             <ul className="border-t">
               {TOOLS.map((tool) => (

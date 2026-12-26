@@ -23,6 +23,7 @@ import {
   Settings,
   Users,
 } from "lucide-react";
+import { initialsFor } from "@/lib/initials";
 import { useStaff } from "@/components/ops/use-staff";
 import { useEffect, useState } from "react";
 
@@ -32,20 +33,9 @@ interface UserProfile {
   email: string;
 }
 
-function getInitials(name: string | null, email: string): string {
-  if (name) {
-    const parts = name.trim().split(/\s+/);
-    if (parts.length >= 2) {
-      return (parts[0][0] + parts[1][0]).toUpperCase();
-    }
-    return parts[0][0].toUpperCase();
-  }
-  return (email[0] ?? "?").toUpperCase();
-}
-
 function UserAvatar({ profile }: { profile: UserProfile }) {
   const [imgFailed, setImgFailed] = useState(false);
-  const initials = getInitials(profile.name, profile.email);
+  const initials = initialsFor(profile.name, profile.email);
 
   if (profile.image && !imgFailed) {
     return (

@@ -27,6 +27,7 @@ import {
   getRelatedProviderPages,
   getWebhookProviderPage,
   indefiniteArticle,
+  webhooksOf,
   WEBHOOK_PROVIDER_SLUGS,
   type WebhookProviderPage,
 } from "@/lib/webhook-provider-pages";
@@ -54,14 +55,6 @@ const COMPARISON_BY_PROVIDER: Partial<Record<string, { href: string; label: stri
   stripe: { href: "/compare/stripe-cli", label: "webhooks.cc vs the Stripe CLI" },
   "standard-webhooks": { href: "/compare/svix", label: "webhooks.cc vs Svix" },
 };
-
-/**
- * "Stripe webhooks", but "Standard Webhooks" for a provider whose name
- * already ends in the word.
- */
-function webhooksOf(label: string, capital = false): string {
-  return /webhooks$/i.test(label) ? label : `${label} ${capital ? "Webhooks" : "webhooks"}`;
-}
 
 export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
   const { provider } = await params;
@@ -460,7 +453,7 @@ export default async function ProviderWebhookPage({ params }: PageProps) {
               <pre className="text-sm">
                 <code>
                   <span className="text-muted-foreground">
-                    # Send a signed {page.label} sample with the SDK
+                    {`// Send ${page.secretRequired ? "a signed" : indefiniteArticle(page.label)} ${page.label} sample with the SDK`}
                   </span>
                   {"\n"}
                   <span className="text-code-keyword">await</span> client.endpoints.sendTemplate(

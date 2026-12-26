@@ -90,6 +90,14 @@ def main():
     base_url = None
     if "--base-url" in sys.argv:
         base_url = sys.argv[sys.argv.index("--base-url") + 1]
+
+    def at_host(value):
+        # The connection check and "Make an API call" have full URLs, which do not
+        # use the base, so a dev deploy points them at the same host.
+        if not base_url:
+            return value
+        return json.loads(json.dumps(value).replace("https://webhooks.cc", base_url.rstrip("/")))
+
     state = json.load(open(STATE)) if os.path.exists(STATE) else {}
 
     if "app" in state:
@@ -120,10 +128,7 @@ def main():
     name, version = state["app"]["name"], state["app"]["version"]
     app_path = f"/sdk/apps/{name}/{version}"
 
-    base = load("base.imljson")
-    if base_url:
-        base["baseUrl"] = base_url.rstrip("/") + "/api"
-    section(f"{app_path}/base", base)
+    section(f"{app_path}/base", at_host(load("base.imljson")))
     print("base set", "(dev override)" if base_url else "(production)")
 
     # Connection (not versioned).
@@ -133,12 +138,7 @@ def main():
         state["connection"] = created["appConnection"]["name"]
         save_state(state)
     conn = state["connection"]
-    conn_api = conn_file["communication"]
-    if base_url:
-        # The connection check has a full URL (connections do not use the
-        # base), so a dev deploy points it at the same host.
-        conn_api = json.loads(json.dumps(conn_api).replace("https://webhooks.cc", base_url.rstrip("/")))
-    section(f"/sdk/apps/connections/{conn}/api", conn_api)
+    section(f"/sdk/apps/connections/{conn}/api", at_host(conn_file["communication"]))
     section(f"/sdk/apps/connections/{conn}/parameters", conn_file["parameters"])
     print("connection", conn)
 
@@ -201,7 +201,7 @@ def main():
             })
         mpath = f"{app_path}/modules/{mod['name']}"
         if "communication" in mod:
-            section(f"{mpath}/api", mod["communication"])
+            section(f"{mpath}/api", at_host(mod["communication"]))
         section(f"{mpath}/parameters", mod.get("parameters", []))
         # A section taken out of the file is emptied in Make too.
         section(f"{mpath}/expect", mod.get("expect", []))

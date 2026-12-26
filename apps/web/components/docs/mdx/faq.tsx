@@ -1,26 +1,19 @@
 "use client";
 
-import { useState } from "react";
 import { ChevronDown } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@/components/ui/collapsible";
 
 export function FAQItem({ question, children }: { question: string; children: React.ReactNode }) {
-  const [open, setOpen] = useState(false);
-
   return (
-    <div className="border-b border-border last:border-b-0">
-      <button
-        onClick={() => setOpen(!open)}
-        type="button"
-        className="flex w-full items-center justify-between py-4 px-4 text-left font-bold hover:bg-muted transition-colors cursor-pointer"
-      >
+    <Collapsible className="border-b border-border last:border-b-0">
+      <CollapsibleTrigger className="group flex w-full items-center justify-between py-4 px-4 text-left font-bold hover:bg-muted transition-colors cursor-pointer">
         {question}
-        <ChevronDown
-          className={cn("h-5 w-5 shrink-0 transition-transform", open && "rotate-180")}
-        />
-      </button>
-      {open && <div className="px-4 pb-4 text-sm text-muted-foreground [&>p]:mb-2">{children}</div>}
-    </div>
+        <ChevronDown className="h-5 w-5 shrink-0 transition-transform group-data-panel-open:rotate-180" />
+      </CollapsibleTrigger>
+      <CollapsiblePanel className="px-4 pb-4 text-sm text-muted-foreground [&>p]:mb-2">
+        {children}
+      </CollapsiblePanel>
+    </Collapsible>
   );
 }
 

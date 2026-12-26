@@ -3022,43 +3022,35 @@ paths:
                     type: string
                     enum: [free, pro, business]
                   subscription:
-                    type: object
-                    nullable: true
+                    type: ["object", "null"]
                     properties:
                       status:
-                        type: string
-                        nullable: true
-                        enum: [active, canceled, past_due]
+                        type: ["string", "null"]
+                        enum: [active, canceled, past_due, null]
                       interval:
-                        type: string
-                        nullable: true
-                        enum: [month, year]
+                        type: ["string", "null"]
+                        enum: [month, year, null]
                       renewsAt:
-                        type: string
+                        type: ["string", "null"]
                         format: date-time
-                        nullable: true
                       cancelAtPeriodEnd:
                         type: boolean
                       pendingChange:
-                        type: object
-                        nullable: true
+                        type: ["object", "null"]
                         properties:
                           plan:
                             type: string
                           interval:
-                            type: string
-                            nullable: true
+                            type: ["string", "null"]
                   quotaPeriod:
                     type: object
                     properties:
                       start:
-                        type: string
+                        type: ["string", "null"]
                         format: date-time
-                        nullable: true
                       end:
-                        type: string
+                        type: ["string", "null"]
                         format: date-time
-                        nullable: true
                   addons:
                     type: object
                     description: The add-on state for requests, pages and domains.
@@ -7876,7 +7868,8 @@ components:
       type: object
       description: |
         A captured email, parsed. Anything missing or malformed in the message is null or an empty
-        list. Text and HTML parts are kept up to 256 KB each; attachment contents are not kept.
+        list. Text and HTML parts are kept up to 256 KB each. When `stored` is true, each
+        attachment can be downloaded (`GET /api/requests/{id}/attachments/{index}`).
         See [Email capture](https://webhooks.cc/docs/email-capture).
       required:
         [
@@ -7953,6 +7946,11 @@ components:
             - $ref: "#/components/schemas/EmailAuth"
             - type: "null"
           description: Sender checks run when the message arrived, null when there are none
+        spam:
+          oneOf:
+            - $ref: "#/components/schemas/EmailSpam"
+            - type: "null"
+          description: The spam verdict, null when the message was not scored
         smtp:
           oneOf:
             - $ref: "#/components/schemas/EmailSmtp"
@@ -7961,6 +7959,11 @@ components:
         parseError:
           type: boolean
           description: The message could not be parsed; the original is still in the request's `body`
+        stored:
+          type: boolean
+          description: |
+            The exact message and its attachments were kept and can be downloaded whatever their
+            size, even when `truncated.raw` is true
         truncated:
           type: object
           required: [raw, text, html, headers, addresses, attachments]
@@ -8037,7 +8040,7 @@ components:
           type: string
         size:
           type: integer
-          description: Size in bytes. The contents are not kept.
+          description: Size in bytes
         contentId:
           type: ["string", "null"]
           description: Content-ID, for images the HTML references with `cid:`
@@ -8053,6 +8056,40 @@ components:
           description: Verdict such as `pass`, `fail`, `softfail`, `neutral`, `none`, `temperror`, `permerror`
         domain:
           type: ["string", "null"]
+
+    EmailSpam:
+      type: object
+      required: [score, required, action, symbols, error]
+      description: rspamd's verdict. Recorded only, never a reason to refuse an email.
+      properties:
+        score:
+          type: ["number", "null"]
+          description: Higher looks more like spam
+        required:
+          type: ["number", "null"]
+          description: The score at which rspamd would reject the message
+        action:
+          type: ["string", "null"]
+          description: |
+            What rspamd suggests, such as `no action`, `add header` or `reject`. Never applied.
+        symbols:
+          type: array
+          description: The rules that weigh most, heaviest first (at most 20)
+          items:
+            type: object
+            required: [name, score]
+            properties:
+              name:
+                type: string
+              score:
+                type: number
+              options:
+                type: array
+                items:
+                  type: string
+        error:
+          type: ["string", "null"]
+          description: Set when there is no score, such as `timeout`, `unavailable` or `skipped`
 
     EmailAuth:
       type: object
@@ -8723,8 +8760,10 @@ components:
     SheetsConfig:
       type: object
       description: |
-        A Google Sheets destination's settings. The spreadsheet is picked in the dashboard, with
-        Google's file picker; `connectionId` is one of `GET /api/integrations/google/connections`.
+        A Google Sheets destination's settings. `connectionId` is one of
+        `GET /api/integrations/google/connections`. The spreadsheet is one made with
+        `POST /api/integrations/google/spreadsheets`, or chosen from Drive by the account's owner:
+        in the dashboard, or through `POST /api/integrations/google/pick`.
       required: [connectionId, spreadsheetId, columns]
       properties:
         connectionId:

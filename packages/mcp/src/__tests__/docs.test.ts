@@ -63,6 +63,7 @@ describe("the tool counts the docs state", () => {
     ["apps/web/app/compare/svix/page.tsx", `the local package with ${counts.local} tools`],
     ["apps/web/app/compare/svix/page.tsx", `or local (${counts.local} tools)`],
     ["apps/web/app/compare/svix/page.tsx", `server exposes ${counts.local}\n`],
+    ["apps/web/app/compare/webhook-site/page.tsx", `package exposes ${counts.local} tools`],
     [
       "apps/web/app/compare/webhook-mcp-servers/page.tsx",
       `"${counts.local} local, ${counts.remote} remote"`,

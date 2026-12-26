@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { SupportAccess } from "@/components/account/support-access";
+import { SiteLink } from "@/components/nav/site-link";
 import { useAuth } from "@/components/providers/supabase-auth-provider";
 import { SettingsPageHeader, settingsLink } from "@/components/settings/panel";
 
@@ -15,9 +16,9 @@ export default function SupportAccessPage() {
           <>
             Support never sees what you capture unless you allow it on a ticket, and every look
             support takes is listed here. Reports of abuse are handled separately, as the{" "}
-            <Link href="/privacy#webhook-contents" className={settingsLink}>
+            <SiteLink href="/privacy#webhook-contents" className={settingsLink}>
               Privacy Policy
-            </Link>{" "}
+            </SiteLink>{" "}
             describes.{" "}
             <Link href="/support" className={settingsLink}>
               Your tickets

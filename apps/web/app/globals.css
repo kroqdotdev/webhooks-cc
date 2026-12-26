@@ -414,6 +414,10 @@ body {
 }
 
 /* Code syntax highlighting */
+@utility text-code-keyword {
+  color: hsl(var(--syntax-number));
+}
+
 @utility text-code-string {
   color: hsl(var(--syntax-string));
 }

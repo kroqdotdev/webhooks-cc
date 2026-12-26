@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { cn } from "@/lib/utils";
 import { ChevronDown, Star } from "lucide-react";
 import { GITHUB_REPO_URL } from "@/lib/github";
@@ -12,7 +13,14 @@ export interface TocItem {
   level: 2 | 3;
 }
 
-export function TableOfContents({ headings }: { headings: TocItem[] }) {
+/** Lays the table of contents out around the article (`children`): beside it on wide screens, above it on tablets. */
+export function TableOfContents({
+  headings,
+  children,
+}: {
+  headings: TocItem[];
+  children: React.ReactNode;
+}) {
   const [activeId, setActiveId] = useState<string>("");
   const observerRef = useRef<IntersectionObserver | null>(null);
 
@@ -38,13 +46,18 @@ export function TableOfContents({ headings }: { headings: TocItem[] }) {
     return () => observerRef.current?.disconnect();
   }, [headings]);
 
-  if (headings.length < 3) return null;
+  if (headings.length < 3) return children;
 
   // Sticks just below the header, which itself sits below the fixed banners.
   const top = `calc(${siteHeaderTop()} + ${SITE_HEADER_HEIGHT} + 1.5rem)`;
 
   return (
     <>
+      {/* Tablet: collapsible dropdown above the article */}
+      <MobileToc headings={headings} activeId={activeId} />
+
+      {children}
+
       {/* Desktop: sticky sidebar */}
       <aside
         className="hidden xl:block w-48 shrink-0 sticky self-start overflow-y-auto"
@@ -81,9 +94,6 @@ export function TableOfContents({ headings }: { headings: TocItem[] }) {
           Star on GitHub
         </a>
       </aside>
-
-      {/* Mobile: collapsible dropdown above content */}
-      <MobileToc headings={headings} activeId={activeId} />
     </>
   );
 }
@@ -94,16 +104,18 @@ function MobileToc({ headings, activeId }: { headings: TocItem[]; activeId: stri
   if (headings.length < 3) return null;
 
   return (
-    <div className="hidden md:block xl:hidden mb-6 rounded-lg border bg-card">
-      <button
-        onClick={() => setOpen(!open)}
-        type="button"
-        className="flex w-full items-center justify-between px-4 py-2.5 text-sm font-bold cursor-pointer"
-      >
+    <Collapsible
+      open={open}
+      onOpenChange={setOpen}
+      // It leads the article, and search results would start with its label.
+      data-pagefind-ignore
+      className="hidden md:block xl:hidden max-w-3xl mb-6 rounded-lg border bg-card"
+    >
+      <CollapsibleTrigger className="group flex w-full items-center justify-between px-4 py-2.5 text-sm font-bold cursor-pointer">
         On this page
-        <ChevronDown className={cn("h-4 w-4 transition-transform", open && "rotate-180")} />
-      </button>
-      {open && (
+        <ChevronDown className="h-4 w-4 transition-transform group-data-panel-open:rotate-180" />
+      </CollapsibleTrigger>
+      <CollapsiblePanel>
         <nav className="px-4 pb-3 border-t" aria-label="Table of contents">
           <ul className="space-y-1.5 text-sm pt-2">
             {headings.map((h) => (
@@ -125,7 +137,7 @@ function MobileToc({ headings, activeId }: { headings: TocItem[]; activeId: stri
             ))}
           </ul>
         </nav>
-      )}
-    </div>
+      </CollapsiblePanel>
+    </Collapsible>
   );
 }

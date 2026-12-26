@@ -5,8 +5,7 @@ const METHOD_COLORS: Record<string, string> = {
   POST: "bg-method-post/15 text-method-post",
   PUT: "bg-method-put/15 text-method-put",
   PATCH: "bg-method-put/15 text-method-put",
-  DELETE:
-    "bg-method-delete/15 text-method-delete",
+  DELETE: "bg-method-delete/15 text-method-delete",
 };
 
 export function ApiMethod({

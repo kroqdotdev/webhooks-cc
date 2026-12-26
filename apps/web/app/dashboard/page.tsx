@@ -1690,7 +1690,10 @@ export default function DashboardPage() {
     updateParams({ request: null });
   }, [router, updateParams]);
 
-  const handleToggleLiveMode = useCallback(() => setLiveMode((prev) => !prev), []);
+  const handleToggleLiveMode = useCallback(() => {
+    setLiveMode((prev) => !prev);
+    setNewCount(0);
+  }, []);
   const handleToggleSort = useCallback(() => setSortNewest((prev) => !prev), []);
 
   const handleJumpToNew = useCallback(() => {

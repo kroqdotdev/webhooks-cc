@@ -175,7 +175,7 @@ export default function CompareWebhookSitePage() {
             <h3 className="text-lg font-bold mb-2">MCP server for AI agents</h3>
             <p className="text-muted-foreground">
               The remote MCP server at webhooks.cc/mcp connects with one OAuth approval in the
-              browser, and the local <InlineCode>@webhooks-cc/mcp</InlineCode> package exposes 57
+              browser, and the local <InlineCode>@webhooks-cc/mcp</InlineCode> package exposes 104
               tools to create endpoints, send test payloads, inspect captured requests, replay,
               generate payload types and more, so Claude Code, Cursor, Codex, or any MCP-compatible
               agent can drive webhook workflows without leaving the editor. Webhook.site has no

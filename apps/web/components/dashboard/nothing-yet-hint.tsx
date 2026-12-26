@@ -1,7 +1,7 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useState } from "react";
+import { SiteLink } from "@/components/nav/site-link";
 import { Card } from "@/components/ui/card";
 
 /** How long the waiting screen waits before it lists why nothing has arrived. */
@@ -47,9 +47,9 @@ export function NothingYetList({ slug }: { slug: string }) {
       </ul>
       <p className="text-muted-foreground">
         Setting up a provider?{" "}
-        <Link href="/webhooks" className="underline font-medium text-foreground">
+        <SiteLink href="/webhooks" className="underline font-medium text-foreground">
           Find its steps
-        </Link>
+        </SiteLink>
         .
       </p>
     </Card>

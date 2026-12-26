@@ -119,7 +119,7 @@ export async function DocPage({ params }: DocPageProps) {
         // The page streams, so a long one paints before the table of contents
         // has arrived: with fixed columns the article does not narrow when it does.
         headings.length >= 3
-          ? "flex gap-10 xl:grid xl:grid-cols-[minmax(0,48rem)_12rem]"
+          ? "xl:grid xl:grid-cols-[minmax(0,48rem)_12rem] xl:gap-10"
           : "flex gap-10"
       }
     >
@@ -139,16 +139,17 @@ export async function DocPage({ params }: DocPageProps) {
         />
       )}
       {MOVED_ANCHORS[slugPath] && <MovedAnchors anchors={MOVED_ANCHORS[slugPath]} />}
-      <article className="max-w-3xl flex-1 min-w-0">
-        <h1 className="text-3xl md:text-4xl font-bold mb-4">{fm.title}</h1>
-        <p className="text-lg text-muted-foreground mb-2">{fm.description}</p>
-        {fm.lastUpdated && <UpdatedDate date={fm.lastUpdated} className="font-normal mb-10" />}
-        {!fm.lastUpdated && <div className="mb-6" />}
-        <div className="docs-content">{mdxContent}</div>
-        <PrevNextNav prev={prev} next={next} />
-        <DocsCTA />
-      </article>
-      <TableOfContents headings={headings} />
+      <TableOfContents headings={headings}>
+        <article className="max-w-3xl flex-1 min-w-0">
+          <h1 className="text-3xl md:text-4xl font-bold mb-4">{fm.title}</h1>
+          <p className="text-lg text-muted-foreground mb-2">{fm.description}</p>
+          {fm.lastUpdated && <UpdatedDate date={fm.lastUpdated} className="font-normal mb-10" />}
+          {!fm.lastUpdated && <div className="mb-6" />}
+          <div className="docs-content">{mdxContent}</div>
+          <PrevNextNav prev={prev} next={next} />
+          <DocsCTA />
+        </article>
+      </TableOfContents>
     </div>
   );
 }

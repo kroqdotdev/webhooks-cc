@@ -56,6 +56,11 @@ async function openTeam(page: Page, user: TestUser) {
   });
 }
 
+// The cookie banner, in a build with a PostHog key, lies over the settings' navigation.
+test.beforeEach(({ page }) =>
+  page.addInitScript(() => localStorage.setItem("whk_analytics_consent", "0"))
+);
+
 test.beforeAll(async () => {
   owner = await createTestUser();
   member = await createTestUser();

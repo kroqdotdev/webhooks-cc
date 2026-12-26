@@ -27,7 +27,7 @@
             <tr>
               <td style="font-size: 14px; line-height: 22px; color: #52525b; padding-bottom: 16px;">
                 Or paste this into your browser:<br />
-                <span style="word-break: break-all;">{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&amp;type=email&amp;next=/dashboard&amp;redirect_to={{ .RedirectTo }}</span>
+                <span style="word-break: break-all;">{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&amp;type=email&amp;next=/dashboard&amp;redirect_to={{ .RedirectTo | urlquery }}</span>
               </td>
             </tr>
             <tr>
