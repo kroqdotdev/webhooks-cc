@@ -27,7 +27,7 @@ describe("listTeamEndpoints", () => {
   test("returns every share in share order with owner details", async () => {
     mockFns.createAdminClient.mockReturnValue(
       createFakeAdmin({
-        "team_members:select": [{ data: { id: "member_1" } }],
+        "team_members:select": [{ data: { role: "member" } }],
         "team_endpoints:select": [
           {
             data: [
@@ -126,7 +126,7 @@ describe("listTeamEndpoints", () => {
   test("returns an empty list when nothing is shared", async () => {
     mockFns.createAdminClient.mockReturnValue(
       createFakeAdmin({
-        "team_members:select": [{ data: { id: "member_1" } }],
+        "team_members:select": [{ data: { role: "member" } }],
         "team_endpoints:select": [{ data: [] }],
       })
     );
@@ -138,7 +138,7 @@ describe("listTeamEndpoints", () => {
     const dbError = { code: "57014", message: "canceling statement" };
     mockFns.createAdminClient.mockReturnValue(
       createFakeAdmin({
-        "team_members:select": [{ data: { id: "member_1" } }],
+        "team_members:select": [{ data: { role: "member" } }],
         "team_endpoints:select": [{ error: dbError }],
       })
     );

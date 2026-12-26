@@ -20,16 +20,10 @@ import {
   type PlanChangeQuote,
   type SeatChangeQuote,
 } from "@/lib/team-pricing";
+import { teamRole } from "./team-role";
 import { createAdminClient } from "./admin";
 import { accountContact } from "./home-site";
-import {
-  addMonthsUtc,
-  annualQuotaWindow,
-  currencyOf,
-  customerCreditCents,
-  MIN_ANNUAL_WINDOW_MS,
-  remainingShare,
-} from "./billing";
+import { currencyOf, customerCreditCents, quotaPeriod, remainingShare } from "./billing";
 import {
   asNonEmptyString,
   asRecord,
@@ -139,19 +133,7 @@ async function updateTeamById(teamId: string, patch: TeamUpdate): Promise<void> 
 
 export async function getTeamForOwner(userId: string, teamId: string): Promise<BillingTeam> {
   const admin = createAdminClient();
-  const { data: membership, error: memberError } = await admin
-    .from("team_members")
-    .select("role")
-    .eq("team_id", teamId)
-    .eq("user_id", userId)
-    .eq("role", "owner")
-    .maybeSingle();
-
-  if (memberError) {
-    throw memberError;
-  }
-
-  if (!membership) {
+  if ((await teamRole(teamId, userId)) !== "owner") {
     throw new TeamBillingError("not_owner", "Only the team owner can manage billing");
   }
 
@@ -2110,79 +2092,15 @@ async function applyTeamSubscriptionState(
 
   const incomingPeriodStart = parseEventTimestamp(data.current_period_start);
   const incomingPeriodEnd = parseEventTimestamp(data.current_period_end);
-  const incomingPeriodStartMs = incomingPeriodStart ? Date.parse(incomingPeriodStart) : null;
-  const storedPeriodStartMs = team.period_start ? Date.parse(team.period_start) : null;
-
-  // An ordinary renewal keeps the subscription id and only advances the period
-  // bounds, so a forward-moving period start is the one signal that a fresh
-  // paid month began. It must clear usage here: this same write pushes
-  // period_end into the future, which blinds the cron fallback reset. Seat-only
-  // updates carry the unchanged period start and keep usage.
-  const isRenewal =
-    !isNewSubscription &&
-    incomingPeriodStartMs !== null &&
-    storedPeriodStartMs !== null &&
-    incomingPeriodStartMs > storedPeriodStartMs;
-
-  // A period start older than the stored one is a stale, out-of-order event
-  // (a retried `updated` landing after the renewal already applied). Writing
-  // its bounds would roll the period backwards, so keep the stored bounds.
-  const isStalePeriod =
-    !isNewSubscription &&
-    incomingPeriodStartMs !== null &&
-    storedPeriodStartMs !== null &&
-    incomingPeriodStartMs < storedPeriodStartMs;
-
-  // Annual Team Business: the quota renews monthly (process_billing_period_resets)
-  // while Polar's period runs for the year, as for annual personal plans, so
-  // the quota period moves only when Polar's year starts (a new
-  // subscription, a yearly renewal, or a switch to annual, which restarts
-  // the billing period).
-  const incomingBillingEndMs = incomingPeriodEnd ? Date.parse(incomingPeriodEnd) : null;
-  const storedBillingEndMs = team.billing_period_end ? Date.parse(team.billing_period_end) : null;
-  const newYear =
-    annual &&
-    (isNewSubscription ||
-      team.billing_interval !== "year" ||
-      (incomingBillingEndMs !== null &&
-        (storedBillingEndMs === null || incomingBillingEndMs > storedBillingEndMs)));
-  // A year that starts after the cron fallback already moved the quota
-  // period there keeps the usage counted since. So does a yearly renewal
-  // whose window the cron opened just before (a window that ended off the
-  // anchored boundaries, joined with the rest of the year); a move to
-  // annual always starts a fresh allowance.
-  const resetsUsage = annual
-    ? isNewSubscription ||
-      (newYear &&
-        (storedPeriodStartMs === null ||
-          incomingPeriodStartMs === null ||
-          storedPeriodStartMs <
-            incomingPeriodStartMs - (team.billing_interval === "year" ? MIN_ANNUAL_WINDOW_MS : 0)))
-    : isNewSubscription || isRenewal;
-  const period: TeamUpdate = annual
-    ? // A renewal applied after the monthly cron already moved the period on
-      // (more than a month late) keeps the newer period.
-      // A window the cron opened just before keeps its start, which the
-      // parsed pages count from too.
-      newYear && incomingPeriodStart && !isStalePeriod
-      ? {
-          period_start: resetsUsage ? incomingPeriodStart : undefined,
-          // The year's first window, on the boundaries the monthly reset counts.
-          period_end: annualQuotaWindow(
-            incomingPeriodEnd ?? addMonthsUtc(incomingPeriodStart, 12),
-            incomingPeriodStart
-          ).end,
-        }
-      : {}
-    : {
-        period_start: isStalePeriod ? undefined : incomingPeriodStart,
-        period_end: isStalePeriod ? undefined : incomingPeriodEnd,
-      };
+  const { resetsUsage, sameWindow, period } = quotaPeriod(
+    team,
+    { start: incomingPeriodStart, end: incomingPeriodEnd },
+    { isNew: isNewSubscription, annual }
+  );
 
   // Teams to Team Business inside the period: the extra allowance pro rata
   // (see upgradeProration). Later events in the same window keep it; a new
   // window drops it (the request-limit trigger).
-  const sameWindow = !resetsUsage && !isStalePeriod;
   let proration: TeamUpdate = {};
   if (
     sameWindow &&
@@ -2231,7 +2149,6 @@ async function applyTeamSubscriptionState(
     request_limit: teamRequestLimit(seats, business),
     ...proration,
     billing_interval: sold.interval,
-    billing_period_end: isStalePeriod && !annual ? undefined : incomingPeriodEnd,
     ...period,
     cancel_at_period_end:
       typeof data.cancel_at_period_end === "boolean" ? data.cancel_at_period_end : false,

@@ -5,6 +5,7 @@ import { isEndpointSite } from "@/lib/site";
 import { asStringRecord } from "@/lib/string-record";
 import type { Json } from "./database";
 import { emailAddress, webhookUrl } from "./endpoints";
+import { teamRole } from "./team-role";
 import { requireActiveTeam } from "./teams-gating";
 import type {
   TeamEndpointShare,
@@ -103,16 +104,8 @@ export async function shareEndpointWithTeam(
   if (endpointError) throw endpointError;
   if (!endpoint) return { success: false, error: "Endpoint not found or not owned by you" };
 
-  // Verify user is a team member
-  const { data: membership, error: memberError } = await admin
-    .from("team_members")
-    .select("id")
-    .eq("team_id", teamId)
-    .eq("user_id", userId)
-    .maybeSingle();
-
-  if (memberError) throw memberError;
-  if (!membership) return { success: false, error: "You are not a member of this team" };
+  if (!(await teamRole(teamId, userId)))
+    return { success: false, error: "You are not a member of this team" };
 
   // Sharing hands a whole team read access, so it needs the team's subscription.
   // Unsharing stays ungated: revoking access must keep working after a lapse.
@@ -313,15 +306,7 @@ export async function listTeamEndpoints(
   if (!isUuid(teamId)) return null;
   const admin = createAdminClient();
 
-  const { data: membership, error: memberError } = await admin
-    .from("team_members")
-    .select("id")
-    .eq("team_id", teamId)
-    .eq("user_id", userId)
-    .maybeSingle();
-
-  if (memberError) throw memberError;
-  if (!membership) return null;
+  if (!(await teamRole(teamId, userId))) return null;
 
   type ShareRow = Omit<TeamEndpointRow, "id"> & {
     endpoints: {

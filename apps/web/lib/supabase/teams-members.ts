@@ -1,6 +1,7 @@
 import { createAdminClient } from "./admin";
 import { parseMillisOrNow } from "./team-time";
 import { revokeTeamSeat } from "./team-billing";
+import { teamRole } from "./team-role";
 import { removeMemberShares } from "./teams-endpoints";
 import type { TeamMember, TeamMemberRow } from "./teams-types";
 import { reportError } from "@/lib/observability";
@@ -79,16 +80,7 @@ export async function listTeamMembers(
 ): Promise<TeamMember[] | null> {
   const admin = createAdminClient();
 
-  // Verify caller is a member
-  const { data: callerMembership, error: callerError } = await admin
-    .from("team_members")
-    .select("id")
-    .eq("team_id", teamId)
-    .eq("user_id", userId)
-    .maybeSingle();
-
-  if (callerError) throw callerError;
-  if (!callerMembership) return null;
+  if (!(await teamRole(teamId, userId))) return null;
 
   // Fetch all members
   const { data: membersData, error: membersError } = await admin
@@ -137,34 +129,14 @@ export async function removeTeamMember(
   teamId: string,
   targetUserId: string
 ): Promise<boolean> {
-  const admin = createAdminClient();
-
   // Cannot remove self
   if (userId === targetUserId) return false;
 
-  // Verify caller is owner
-  const { data: membership, error: memberError } = await admin
-    .from("team_members")
-    .select("role")
-    .eq("team_id", teamId)
-    .eq("user_id", userId)
-    .eq("role", "owner")
-    .maybeSingle();
-
-  if (memberError) throw memberError;
-  if (!membership) return false;
+  if ((await teamRole(teamId, userId)) !== "owner") return false;
 
   // Confirm the target is a member before touching anything: the share
   // cleanup below must only run for an actual removal.
-  const { data: target, error: targetError } = await admin
-    .from("team_members")
-    .select("id")
-    .eq("team_id", teamId)
-    .eq("user_id", targetUserId)
-    .maybeSingle();
-
-  if (targetError) throw targetError;
-  if (!target) return false;
+  if (!(await teamRole(teamId, targetUserId))) return false;
 
   return endMembership(teamId, targetUserId);
 }
@@ -174,19 +146,8 @@ export async function removeTeamMember(
 // ---------------------------------------------------------------------------
 
 export async function leaveTeam(userId: string, teamId: string): Promise<boolean> {
-  const admin = createAdminClient();
-
   // Verify user is a member but NOT an owner (owners must transfer or delete)
-  const { data: membership, error: memberError } = await admin
-    .from("team_members")
-    .select("role")
-    .eq("team_id", teamId)
-    .eq("user_id", userId)
-    .maybeSingle();
-
-  if (memberError) throw memberError;
-  if (!membership) return false;
-  if (membership.role === "owner") return false;
+  if ((await teamRole(teamId, userId)) !== "member") return false;
 
   return endMembership(teamId, userId);
 }

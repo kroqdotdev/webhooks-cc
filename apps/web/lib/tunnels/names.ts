@@ -2,6 +2,7 @@ import { ENTITLEMENTS } from "@/lib/entitlements";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { inChunks } from "@/lib/supabase/in-chunks";
 import { userEmails } from "@/lib/supabase/user-emails";
+import { teamRole } from "@/lib/supabase/team-role";
 import { reportError } from "@/lib/observability";
 import {
   drawName,
@@ -490,15 +491,9 @@ export async function nameManageRefusal(
         "That name belongs to a team whose subscription has ended, so it can't be changed until the team subscribes again. Releasing it still works: whk names release <name>.",
       status: 403,
     };
-  const { data: member, error } = await createAdminClient()
-    .from("team_members")
-    .select("role")
-    .eq("team_id", row.team_id)
-    .eq("user_id", userId)
-    .maybeSingle();
-  if (error) throw error;
-  if (!member) return { error: NAME_NOT_FOUND, status: 404 };
-  if (row.user_id === userId || member.role === "owner") return null;
+  const role = await teamRole(row.team_id, userId);
+  if (!role) return { error: NAME_NOT_FOUND, status: 404 };
+  if (row.user_id === userId || role === "owner") return null;
   return {
     error:
       "Only the person who reserved this team name or the team's owner can change or release it.",

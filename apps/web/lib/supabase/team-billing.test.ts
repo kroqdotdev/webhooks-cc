@@ -130,7 +130,7 @@ describe("createTeamCustomerPortal", () => {
 
   test("is for the team owner only", async () => {
     mockFns.createAdminClient.mockReturnValue(
-      createFakeAdmin({ "team_members:select": [{ data: null }] })
+      createFakeAdmin({ "team_members:select": [{ data: { role: "member" } }] })
     );
 
     await expect(createTeamCustomerPortal("user_2", "team_1")).rejects.toMatchObject({

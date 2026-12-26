@@ -761,7 +761,7 @@ export function addMonthsUtc(iso: string, months: number): string {
  * ended off it, as windows counted before migration 00084 could) joins the
  * next one instead of starting a fresh allowance for a few days.
  */
-export const MIN_ANNUAL_WINDOW_MS = 7 * 86_400_000;
+const MIN_ANNUAL_WINDOW_MS = 7 * 86_400_000;
 
 /**
  * An annual plan's monthly quota window, as annual_quota_window() in SQL
@@ -789,6 +789,107 @@ export function annualQuotaWindow(
   let end = addMonthsUtc(anchor, n + 1);
   if (Date.parse(end) - startMs < MIN_ANNUAL_WINDOW_MS) end = addMonthsUtc(anchor, n + 2);
   return { start: new Date(startMs).toISOString(), end };
+}
+
+/** What an account's or team's row holds of its quota and billing periods. */
+type StoredPeriod = Pick<
+  Database["public"]["Tables"]["users"]["Row"],
+  "period_start" | "billing_interval" | "billing_period_end"
+>;
+
+/**
+ * How a subscription event moves the quota period of the account or team that
+ * holds it. In `period`, undefined keeps what the row has and null clears it.
+ */
+export function quotaPeriod(
+  stored: StoredPeriod,
+  incoming: { start: string | null; end: string | null },
+  { isNew, annual }: { isNew: boolean; annual: boolean }
+): {
+  /** A fresh allowance starts: usage counts from zero. */
+  resetsUsage: boolean;
+  /** The event changes something within the window the row holds. */
+  sameWindow: boolean;
+  period: {
+    period_start?: string | null;
+    period_end?: string | null;
+    billing_period_end?: string | null;
+  };
+} {
+  const incomingStartMs = incoming.start ? Date.parse(incoming.start) : null;
+  const storedStartMs = stored.period_start ? Date.parse(stored.period_start) : null;
+  const comparable = !isNew && incomingStartMs !== null && storedStartMs !== null;
+
+  // An ordinary renewal keeps the subscription id and only advances the period
+  // bounds, so a forward-moving period start is the one signal that a fresh
+  // paid month began. It must clear usage here: this same write pushes
+  // period_end into the future, which blinds the cron fallback reset. Seat-only
+  // updates carry the unchanged period start and keep usage.
+  const isRenewal = comparable && incomingStartMs > storedStartMs;
+
+  // A period start older than the stored one is a stale, out-of-order event
+  // (a retried `updated` landing after the renewal already applied). Writing
+  // its bounds would roll the period backwards, so keep the stored bounds.
+  const isStale = comparable && incomingStartMs < storedStartMs;
+
+  if (!annual) {
+    const resetsUsage = isNew || isRenewal;
+    return {
+      resetsUsage,
+      sameWindow: !resetsUsage && !isStale,
+      period: isStale
+        ? {}
+        : {
+            period_start: incoming.start,
+            period_end: incoming.end,
+            billing_period_end: incoming.end,
+          },
+    };
+  }
+
+  // An annual plan's quota renews monthly (process_billing_period_resets)
+  // while Polar's period runs for the year: its period moves only when
+  // Polar's year starts (a new subscription, a yearly renewal, or a
+  // switch to annual that restarted the billing period).
+  const incomingEndMs = incoming.end ? Date.parse(incoming.end) : null;
+  const storedEndMs = stored.billing_period_end ? Date.parse(stored.billing_period_end) : null;
+  const wasAnnual = stored.billing_interval === "year";
+  const newYear =
+    isNew ||
+    !wasAnnual ||
+    (incomingEndMs !== null && (storedEndMs === null || incomingEndMs > storedEndMs));
+  // A year that starts after the cron fallback already moved the quota
+  // period there keeps the usage counted since. So does a yearly renewal
+  // whose window the cron opened just before (a window that ended off the
+  // anchored boundaries, joined with the rest of the year); a move to
+  // annual always starts a fresh allowance.
+  const resetsUsage =
+    isNew ||
+    (newYear &&
+      (storedStartMs === null ||
+        incomingStartMs === null ||
+        storedStartMs < incomingStartMs - (wasAnnual ? MIN_ANNUAL_WINDOW_MS : 0)));
+  return {
+    resetsUsage,
+    sameWindow: !resetsUsage && !isStale,
+    period: {
+      billing_period_end: incoming.end,
+      // A renewal applied after the monthly cron already moved the period on
+      // (more than a month late) keeps the newer period.
+      ...(newYear && incoming.start && !isStale
+        ? {
+            // A window the cron opened just before keeps its start, which the
+            // parsed pages count from too.
+            period_start: resetsUsage ? incoming.start : undefined,
+            // The year's first window, on the boundaries the monthly reset counts.
+            period_end: annualQuotaWindow(
+              incoming.end ?? addMonthsUtc(incoming.start, 12),
+              incoming.start
+            ).end,
+          }
+        : {}),
+    },
+  };
 }
 
 /** The share of the period [start, end) still to come at `now`, 0 to 1. */
@@ -972,77 +1073,17 @@ async function applyPlanSubscription(
     }
   }
 
-  const incomingPeriodStartMs = currentPeriodStart ? Date.parse(currentPeriodStart) : null;
-  const storedPeriodStartMs = stored.period_start ? Date.parse(stored.period_start) : null;
-
-  const isRenewal =
-    !isNewSubscription &&
-    incomingPeriodStartMs !== null &&
-    storedPeriodStartMs !== null &&
-    incomingPeriodStartMs > storedPeriodStartMs;
-
-  const isStalePeriod =
-    !isNewSubscription &&
-    incomingPeriodStartMs !== null &&
-    storedPeriodStartMs !== null &&
-    incomingPeriodStartMs < storedPeriodStartMs;
-
   // The plan and interval come from the product; a product that is none
   // of today's plans is the original Pro.
   const sold = planForProduct(polarProductId(data)) ?? {
     plan: "pro" as const,
     interval: "month" as const,
   };
-  const annual = sold.interval === "year";
-
-  // An annual plan's quota renews monthly (process_billing_period_resets)
-  // while Polar's period runs for the year: its period moves only when
-  // Polar's year starts (a new subscription, a yearly renewal, or a
-  // switch to annual that restarted the billing period).
-  const incomingBillingEndMs = currentPeriodEnd ? Date.parse(currentPeriodEnd) : null;
-  const storedBillingEndMs = stored.billing_period_end
-    ? Date.parse(stored.billing_period_end)
-    : null;
-  const newYear =
-    annual &&
-    (isNewSubscription ||
-      stored.billing_interval !== "year" ||
-      (incomingBillingEndMs !== null &&
-        (storedBillingEndMs === null || incomingBillingEndMs > storedBillingEndMs)));
-  // The year's first window, on the boundaries the monthly reset counts.
-  const firstMonthEnd =
-    currentPeriodStart !== null
-      ? annualQuotaWindow(
-          currentPeriodEnd ?? addMonthsUtc(currentPeriodStart, 12),
-          currentPeriodStart
-        ).end
-      : null;
-  // A year that starts after the cron fallback already moved the quota
-  // period there keeps the usage counted since. So does a yearly renewal
-  // whose window the cron opened just before (a window that ended off the
-  // anchored boundaries, joined with the rest of the year); a move to
-  // annual always starts a fresh allowance.
-  const resetsUsage = annual
-    ? isNewSubscription ||
-      (newYear &&
-        (storedPeriodStartMs === null ||
-          incomingPeriodStartMs === null ||
-          storedPeriodStartMs <
-            incomingPeriodStartMs -
-              (stored.billing_interval === "year" ? MIN_ANNUAL_WINDOW_MS : 0)))
-    : isNewSubscription || isRenewal;
-  const period = annual
-    ? // A renewal applied after the monthly cron already moved the period on
-      // (more than a month late) keeps the newer period.
-      // A window the cron opened just before keeps its start, which the
-      // parsed pages count from too.
-      newYear && currentPeriodStart && !isStalePeriod
-      ? { period_start: resetsUsage ? currentPeriodStart : undefined, period_end: firstMonthEnd }
-      : {}
-    : {
-        period_start: isStalePeriod ? undefined : currentPeriodStart,
-        period_end: isStalePeriod ? undefined : currentPeriodEnd,
-      };
+  const { resetsUsage, sameWindow, period } = quotaPeriod(
+    stored,
+    { start: currentPeriodStart, end: currentPeriodEnd },
+    { isNew: isNewSubscription, annual: sold.interval === "year" }
+  );
 
   // The allowance. A tier up within the period (changePlanForUser's
   // "invoice" change) adds the new plan's extra requests and pages in
@@ -1050,7 +1091,6 @@ async function applyPlanSubscription(
   // window's own requests come back when the period moves on (trigger
   // users_end_plan_proration). Later events in the same window keep it.
   const entitlement = planEntitlements(sold.plan);
-  const sameWindow = !resetsUsage && !isStalePeriod;
   let allowance: Database["public"]["Tables"]["users"]["Update"] = {
     request_limit: entitlement.requestLimit,
     prorated_pages: null,
@@ -1101,7 +1141,6 @@ async function applyPlanSubscription(
     pending_plan: pending?.plan ?? null,
     pending_interval: pending?.interval ?? null,
     billing_interval: sold.interval,
-    billing_period_end: isStalePeriod && !annual ? undefined : currentPeriodEnd,
     ...period,
     cancel_at_period_end:
       typeof data.cancel_at_period_end === "boolean" ? data.cancel_at_period_end : false,

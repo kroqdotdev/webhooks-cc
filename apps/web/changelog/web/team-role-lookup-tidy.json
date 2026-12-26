@@ -1,0 +1,4 @@
+{
+  "title": "Tidier team role checks",
+  "items": ["The code that checks a person's role in a team was tidied; it works as before"]
+}

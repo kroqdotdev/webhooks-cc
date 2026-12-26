@@ -12,11 +12,11 @@ import {
   type MemberConnectState,
   orgIssuerPrefixes,
   orgIssuersEnabled,
-  teamRole,
   trustRowConnectionCounts,
   type TeamIdJagIssuer,
 } from "@/lib/agent/org-issuers";
 import { reportError } from "@/lib/observability";
+import { teamRole } from "@/lib/supabase/team-role";
 import { parseJsonBodyWith } from "@/lib/request-validation";
 import { isUuid } from "@/lib/uuid";
 
