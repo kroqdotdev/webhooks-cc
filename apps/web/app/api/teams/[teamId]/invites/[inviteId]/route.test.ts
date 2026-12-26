@@ -28,7 +28,7 @@ vi.mock("@/lib/observability", () => ({
   reportError: mocks.reportError,
 }));
 
-vi.mock("@/lib/supabase/teams", () => ({
+vi.mock("@/lib/supabase/teams-invites", () => ({
   revokeInvite: mocks.revokeInvite,
 }));
 

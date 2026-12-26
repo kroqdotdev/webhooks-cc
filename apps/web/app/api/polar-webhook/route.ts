@@ -4,11 +4,11 @@ import { auditPolarEvent } from "@/lib/audit";
 import { settleCheckoutLinkFromWebhook } from "@/lib/billing/checkout-links";
 import { getPolarWebhookSecret, loggablePolarError, PolarConfigError } from "@/lib/polar";
 import { applyPolarWebhookEvent, resolveWebhookUserId } from "@/lib/supabase/billing";
+import { polarProductId } from "@/lib/supabase/billing-shared";
 import {
   applyCapacityWebhookEvent,
   capacityProductKind,
   reconcileAddonsWithPlan,
-  webhookProductId,
   type CapacityAccount,
 } from "@/lib/supabase/capacity-billing";
 import { applyTeamPolarWebhookEvent, extractTeamIdFromWebhook } from "@/lib/supabase/team-billing";
@@ -58,7 +58,7 @@ export async function POST(request: Request) {
       // The add-on products (extra requests) have their own subscriptions and
       // orders on the same customer; the plan handlers would read their events
       // as the plan's.
-      const capacityKind = capacityProductKind(webhookProductId(data));
+      const capacityKind = capacityProductKind(polarProductId(data));
       if (capacityKind) {
         const account = await webhookAccount(teamId, data);
         if (account) {

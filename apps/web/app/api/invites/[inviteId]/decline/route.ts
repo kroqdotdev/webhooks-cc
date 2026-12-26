@@ -1,6 +1,6 @@
 import { auditUserAction } from "@/lib/audit";
 import { authenticateRequestRequireUser } from "@/lib/api-auth";
-import { declineInvite } from "@/lib/supabase/teams";
+import { declineInvite } from "@/lib/supabase/teams-invites";
 import { reportError } from "@/lib/observability";
 
 export async function POST(

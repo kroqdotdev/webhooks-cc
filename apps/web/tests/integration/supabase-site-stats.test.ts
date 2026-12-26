@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import { afterAll, describe, expect, it } from "vitest";
 import { createClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/supabase/database";
-import { cleanupExpiredEphemeralEndpoints } from "@/lib/supabase/cleanup";
 
 if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
 const SUPABASE_URL = process.env.SUPABASE_URL;
@@ -131,7 +130,8 @@ describe("Supabase site_stats deleted-webhook accounting (migration 00038)", () 
       .update({ expires_at: new Date(Date.now() - 5 * 60_000).toISOString() })
       .eq("id", id);
     expect(expireError).toBeNull();
-    await cleanupExpiredEphemeralEndpoints();
+    const { error: cleanupError } = await admin.rpc("cleanup_expired_ephemeral_endpoints");
+    expect(cleanupError).toBeNull();
 
     const { data: remaining } = await admin.from("endpoints").select("id").eq("id", id);
     expect(remaining).toEqual([]);

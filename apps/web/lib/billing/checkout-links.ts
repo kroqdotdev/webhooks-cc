@@ -57,6 +57,7 @@ import {
   asNonEmptyString,
   asRecord,
   isLiveSubscription,
+  polarProductId,
   type CheckoutExpected,
   type LinkPurchase,
 } from "@/lib/supabase/billing-shared";
@@ -1107,7 +1108,7 @@ async function readSessions(
 function boughtFrom(data: Record<string, unknown>): CheckoutBought {
   const num = (v: unknown) => (typeof v === "number" ? v : null);
   return {
-    product: asNonEmptyString(data.product_id) ?? asNonEmptyString(asRecord(data.product)?.id),
+    product: polarProductId(data),
     seats: num(data.seats),
     units: num(data.units),
     amount: num(data.net_amount) ?? num(data.amount),
@@ -1225,8 +1226,7 @@ function stillSells(checkout: Record<string, unknown> | null, expected: Checkout
   if (!checkout || !expected || checkout.status !== "open") return false;
   const expiresAt = asNonEmptyString(checkout.expires_at);
   if (expiresAt && Date.parse(expiresAt) <= Date.now()) return false;
-  const product =
-    asNonEmptyString(checkout.product_id) ?? asNonEmptyString(asRecord(checkout.product)?.id);
+  const product = polarProductId(checkout);
   if (product !== expected.product) return false;
   if (expected.seats !== undefined && checkout.seats !== expected.seats) return false;
   if (expected.units !== undefined && checkout.units !== expected.units) return false;

@@ -133,22 +133,7 @@ export interface Database {
           is_device_auth?: boolean;
           agent_registration_id?: string | null;
         };
-        Update: {
-          id?: string;
-          user_id?: string | null;
-          key_hash?: string;
-          key_prefix?: string;
-          name?: string;
-          last_used_at?: string | null;
-          expires_at?: string | null;
-          created_at?: string;
-          scopes?: string[];
-          is_agent_issued?: boolean;
-          client_name?: string | null;
-          claimed_at?: string | null;
-          is_device_auth?: boolean;
-          agent_registration_id?: string | null;
-        };
+        Update: Partial<Database["public"]["Tables"]["api_keys"]["Insert"]>;
         Relationships: [];
       };
       // One row per agent registration (auth.md v0.6), migration 00055.
@@ -213,36 +198,7 @@ export interface Database {
           oauth_refreshed_at?: string | null;
           created_at?: string;
         };
-        Update: {
-          id?: string;
-          kind?: "anonymous" | "service_auth" | "identity_assertion" | "oauth";
-          user_id?: string | null;
-          client_name?: string | null;
-          claim_token_hash?: string | null;
-          expires_at?: string;
-          claimed_at?: string | null;
-          claim_consumed_at?: string | null;
-          revoked_at?: string | null;
-          pow_challenge_id?: string | null;
-          sandbox_requests_used?: number;
-          sandbox_request_limit?: number;
-          attempt_token_hash?: string | null;
-          attempt_user_code_hash?: string | null;
-          attempt_login_hint?: string | null;
-          attempt_expires_at?: string | null;
-          attempt_failures?: number;
-          attempts_issued?: number;
-          attempt_denied_at?: string | null;
-          idjag_iss?: string | null;
-          idjag_sub?: string | null;
-          idjag_team_issuer_id?: string | null;
-          oauth_client_id?: string | null;
-          oauth_refresh_hash?: string | null;
-          oauth_previous_refresh_hash?: string | null;
-          oauth_superseded_refresh_hash?: string | null;
-          oauth_refreshed_at?: string | null;
-          created_at?: string;
-        };
+        Update: Partial<Database["public"]["Tables"]["agent_registrations"]["Insert"]>;
         Relationships: [];
       };
       oauth_clients: {
@@ -262,14 +218,7 @@ export interface Database {
           created_at?: string;
           last_used_at?: string | null;
         };
-        Update: {
-          client_id?: string;
-          client_name?: string | null;
-          client_uri?: string | null;
-          redirect_uris?: string[];
-          created_at?: string;
-          last_used_at?: string | null;
-        };
+        Update: Partial<Database["public"]["Tables"]["oauth_clients"]["Insert"]>;
         Relationships: [];
       };
       oauth_authorization_codes: {
@@ -301,20 +250,7 @@ export interface Database {
           registration_id?: string | null;
           created_at?: string;
         };
-        Update: {
-          code_hash?: string;
-          client_id?: string;
-          client_name?: string | null;
-          user_id?: string;
-          redirect_uri?: string;
-          code_challenge?: string;
-          scope?: string;
-          resource?: string | null;
-          expires_at?: string;
-          used_at?: string | null;
-          registration_id?: string | null;
-          created_at?: string;
-        };
+        Update: Partial<Database["public"]["Tables"]["oauth_authorization_codes"]["Insert"]>;
         Relationships: [];
       };
       agent_idjag_jti: {
@@ -332,13 +268,7 @@ export interface Database {
           expires_at: string;
           seen_at?: string;
         };
-        Update: {
-          jti?: string;
-          issuer?: string;
-          purpose?: "id-jag" | "logout";
-          expires_at?: string;
-          seen_at?: string;
-        };
+        Update: Partial<Database["public"]["Tables"]["agent_idjag_jti"]["Insert"]>;
         Relationships: [];
       };
       blog_posts: {
@@ -386,28 +316,7 @@ export interface Database {
           change_frequency?: "weekly" | "monthly" | "yearly";
           priority?: number;
         };
-        Update: {
-          id?: string;
-          slug?: string;
-          title?: string;
-          description?: string;
-          content?: string;
-          category?: string;
-          read_minutes?: number;
-          tags?: string[];
-          status?: "draft" | "published";
-          published_at?: string | null;
-          updated_at?: string;
-          author_name?: string;
-          seo_title?: string;
-          seo_description?: string;
-          canonical_url?: string | null;
-          featured?: boolean;
-          keywords?: string[];
-          schema_type?: "howto" | "tech-article" | "faq" | "blog-posting";
-          change_frequency?: "weekly" | "monthly" | "yearly";
-          priority?: number;
-        };
+        Update: Partial<Database["public"]["Tables"]["blog_posts"]["Insert"]>;
         Relationships: [];
       };
       approvals: {
@@ -473,37 +382,7 @@ export interface Database {
           decided_at?: string | null;
           completed_at?: string | null;
         };
-        Update: {
-          id?: string;
-          user_id?: string;
-          action?:
-            | "api_keys.create"
-            | "request_shares.create"
-            | "domains.remove"
-            | "account.rename"
-            | "google.connect"
-            | "google.pick"
-            | "ai.assist"
-            | "teams.delete"
-            | "teams.invite"
-            | "billing.change"
-            | "billing.agent_budget";
-          params?: Json;
-          summary?: string;
-          user_code?: string;
-          status?: "pending" | "approved" | "denied" | "completed";
-          requested_by_key?: string | null;
-          requested_by_agent?: string | null;
-          requester?: string;
-          client?: string | null;
-          country?: string | null;
-          network?: string | null;
-          result?: Json | null;
-          created_at?: string;
-          expires_at?: string;
-          decided_at?: string | null;
-          completed_at?: string | null;
-        };
+        Update: Partial<Database["public"]["Tables"]["approvals"]["Insert"]>;
         Relationships: [];
       };
       device_codes: {
@@ -533,19 +412,7 @@ export interface Database {
           remote?: boolean;
           created_at?: string;
         };
-        Update: {
-          id?: string;
-          device_code?: string;
-          user_code?: string;
-          expires_at?: string;
-          status?: "pending" | "authorized" | "denied";
-          user_id?: string | null;
-          client?: string | null;
-          country?: string | null;
-          network?: string | null;
-          remote?: boolean;
-          created_at?: string;
-        };
+        Update: Partial<Database["public"]["Tables"]["device_codes"]["Insert"]>;
         Relationships: [];
       };
       endpoints: {
@@ -556,7 +423,6 @@ export interface Database {
           name: string | null;
           mock_response: Json | null;
           response_rules: Json | null;
-          notification_url: string | null;
           is_ephemeral: boolean;
           expires_at: string | null;
           request_count: number;
@@ -581,18 +447,6 @@ export interface Database {
           site: string;
           /** Named fields picked out of every email (migration 00064). */
           email_fields: Json;
-          forward_enabled: boolean;
-          forward_url: string | null;
-          forward_secret_encrypted: string | null;
-          // Forwarding beyond email (migration 00058).
-          forward_http: boolean;
-          forward_email: boolean;
-          forward_format: "as_received" | "json" | "chat" | null;
-          forward_headers_encrypted: string | null;
-          forward_append_path: boolean;
-          forward_retry_seconds: number;
-          forward_keep_order: boolean;
-          forward_sent_field: string | null;
           // Agent sandbox endpoints (migration 00055); never set with user_id.
           agent_registration_id: string | null;
           retention_days: number | null;
@@ -609,7 +463,6 @@ export interface Database {
           name?: string | null;
           mock_response?: Json | null;
           response_rules?: Json | null;
-          notification_url?: string | null;
           is_ephemeral?: boolean;
           expires_at?: string | null;
           request_count?: number;
@@ -620,17 +473,6 @@ export interface Database {
           show_email_extracts?: boolean;
           site?: string;
           email_fields?: Json;
-          forward_enabled?: boolean;
-          forward_url?: string | null;
-          forward_secret_encrypted?: string | null;
-          forward_http?: boolean;
-          forward_email?: boolean;
-          forward_format?: "as_received" | "json" | "chat" | null;
-          forward_headers_encrypted?: string | null;
-          forward_append_path?: boolean;
-          forward_retry_seconds?: number;
-          forward_keep_order?: boolean;
-          forward_sent_field?: string | null;
           agent_registration_id?: string | null;
           retention_days?: number | null;
           delete_after_delivery?: boolean;
@@ -645,7 +487,6 @@ export interface Database {
           name?: string | null;
           mock_response?: Json | null;
           response_rules?: Json | null;
-          notification_url?: string | null;
           is_ephemeral?: boolean;
           expires_at?: string | null;
           request_count?: number;
@@ -656,17 +497,6 @@ export interface Database {
           show_email_extracts?: boolean;
           site?: string;
           email_fields?: Json;
-          forward_enabled?: boolean;
-          forward_url?: string | null;
-          forward_secret_encrypted?: string | null;
-          forward_http?: boolean;
-          forward_email?: boolean;
-          forward_format?: "as_received" | "json" | "chat" | null;
-          forward_headers_encrypted?: string | null;
-          forward_append_path?: boolean;
-          forward_retry_seconds?: number;
-          forward_keep_order?: boolean;
-          forward_sent_field?: string | null;
           agent_registration_id?: string | null;
           retention_days?: number | null;
           delete_after_delivery?: boolean;
@@ -733,32 +563,7 @@ export interface Database {
           dedupe_key?: string | null;
           object_prefix?: string | null;
         };
-        Update: {
-          id?: string;
-          endpoint_id?: string;
-          user_id?: string | null;
-          team_id?: string | null;
-          method?: string;
-          path?: string;
-          headers?: Json;
-          body?: string | null;
-          body_raw?: string | null;
-          query_raw?: string | null;
-          query_params?: Json;
-          content_type?: string | null;
-          ip?: string;
-          size?: number;
-          received_at?: string;
-          signature_verified?: boolean | null;
-          signature_error?: string | null;
-          signing_provider?: string | null;
-          response_status?: number | null;
-          response_rule?: string | null;
-          kind?: "http" | "email";
-          email?: Json | null;
-          dedupe_key?: string | null;
-          object_prefix?: string | null;
-        };
+        Update: Partial<Database["public"]["Tables"]["requests"]["Insert"]>;
         Relationships: [];
       };
       users: {
@@ -830,11 +635,11 @@ export interface Database {
           paid_since: string | null;
           /** Staff lifted the new-account visitor notice on previews (00091). */
           tunnel_notice_lifted: boolean;
-          /** Staff took sharing away from the account (00091). */
           /** Suspended by staff (migration 00114): sign-in, keys and endpoints refused. */
           suspended_at: string | null;
           /** A timeout's end (migration 00116); null while suspended until lifted. */
           suspended_until: string | null;
+          /** Staff took sharing away from the account (00091). */
           tunnels_suspended: boolean;
         };
         Insert: {
@@ -978,13 +783,7 @@ export interface Database {
           shared_by: string;
           shared_at?: string;
         };
-        Update: {
-          id?: string;
-          team_id?: string;
-          endpoint_id?: string;
-          shared_by?: string;
-          shared_at?: string;
-        };
+        Update: Partial<Database["public"]["Tables"]["team_endpoints"]["Insert"]>;
         Relationships: [];
       };
       team_invites: {
@@ -1006,15 +805,7 @@ export interface Database {
           status?: "pending" | "accepted" | "declined";
           created_at?: string;
         };
-        Update: {
-          id?: string;
-          team_id?: string;
-          invited_by?: string;
-          invited_email?: string;
-          invited_user_id?: string | null;
-          status?: "pending" | "accepted" | "declined";
-          created_at?: string;
-        };
+        Update: Partial<Database["public"]["Tables"]["team_invites"]["Insert"]>;
         Relationships: [];
       };
       team_idjag_issuers: {
@@ -1034,14 +825,7 @@ export interface Database {
           added_by?: string | null;
           created_at?: string;
         };
-        Update: {
-          id?: string;
-          team_id?: string;
-          issuer?: string;
-          allowed_client_ids?: string[];
-          added_by?: string | null;
-          created_at?: string;
-        };
+        Update: Partial<Database["public"]["Tables"]["team_idjag_issuers"]["Insert"]>;
         Relationships: [];
       };
       team_idjag_connect_windows: {
@@ -1057,12 +841,7 @@ export interface Database {
           opened_at?: string;
           expires_at: string;
         };
-        Update: {
-          trust_id?: string;
-          user_id?: string;
-          opened_at?: string;
-          expires_at?: string;
-        };
+        Update: Partial<Database["public"]["Tables"]["team_idjag_connect_windows"]["Insert"]>;
         Relationships: [];
       };
       team_members: {
@@ -1082,14 +861,7 @@ export interface Database {
           joined_at?: string;
           polar_seat_id?: string | null;
         };
-        Update: {
-          id?: string;
-          team_id?: string;
-          user_id?: string;
-          role?: "owner" | "member";
-          joined_at?: string;
-          polar_seat_id?: string | null;
-        };
+        Update: Partial<Database["public"]["Tables"]["team_members"]["Insert"]>;
         Relationships: [];
       };
       teams: {
@@ -1208,60 +980,7 @@ export interface Database {
           page_overage_reporting_since?: string | null;
           extra_domains?: number;
         };
-        Update: {
-          agent_budget_cents?: number;
-          id?: string;
-          name?: string;
-          created_by?: string;
-          created_at?: string;
-          polar_customer_id?: string | null;
-          polar_subscription_id?: string | null;
-          subscription_status?: "active" | "canceled" | "past_due" | null;
-          seats?: number;
-          requests_used?: number;
-          request_limit?: number;
-          period_start?: string | null;
-          period_end?: string | null;
-          cancel_at_period_end?: boolean;
-          pending_checkout?: Json | null;
-          pending_seats?: number | null;
-          pending_seats_as_of?: string | null;
-          block_requests?: number;
-          credit_requests?: number;
-          overage_active?: boolean;
-          overage_max?: number;
-          overage_used?: number;
-          overage_period_start?: string | null;
-          overage_total?: number;
-          overage_reported?: number;
-          overage_reporting_to?: number | null;
-          overage_report_lease?: string | null;
-          overage_reporting_since?: string | null;
-          business?: boolean;
-          billing_interval?: "month" | "year" | null;
-          billing_period_end?: string | null;
-          pending_plan?: "team" | "team_business" | null;
-          pending_interval?: "month" | "year" | null;
-          prorated_window?: string | null;
-          prorated_seat_requests?: number | null;
-          prorated_seat_pages?: number | null;
-          retention_floor_days?: number | null;
-          retention_floor_until?: string | null;
-          pages_used?: number;
-          pages_period_start?: string | null;
-          credit_pages?: number;
-          page_block_pages?: number;
-          page_overage_active?: boolean;
-          page_overage_max?: number;
-          page_overage_used?: number;
-          page_overage_period_start?: string | null;
-          page_overage_total?: number;
-          page_overage_reported?: number;
-          page_overage_reporting_to?: number | null;
-          page_overage_report_lease?: string | null;
-          page_overage_reporting_since?: string | null;
-          extra_domains?: number;
-        };
+        Update: Partial<Database["public"]["Tables"]["teams"]["Insert"]>;
         Relationships: [];
       };
       billing_checkouts: {
@@ -1413,92 +1132,7 @@ export interface Database {
           created_at?: string;
           updated_at?: string;
         };
-        Update: {
-          id?: string;
-          user_id?: string | null;
-          team_id?: string | null;
-          idempotency_key?: string;
-          key_id?: string | null;
-          agent_registration_id?: string | null;
-          change?: Json;
-          description?: string;
-          quoted_cents?: number;
-          amount_cents?: number;
-          status?: "running" | "applied" | "unsettled" | "returned";
-          polar_subscription_id?: string | null;
-          target?: Json;
-          polar_order_id?: string | null;
-          outcome?: Json | null;
-          period_end?: string | null;
-          facts?: Json;
-          emailed_at?: string | null;
-          unknown_emailed_at?: string | null;
-          email_claimed_at?: string | null;
-          email_attempts?: number;
-          email_next_at?: string;
-          email_undeliverable?: boolean;
-          taken_at?: string;
-          counts_until?: string;
-          unsettled_at?: string | null;
-          status_changed_at?: string;
-          retry_claimed_at?: string | null;
-          target_seen_at?: string | null;
-          returned_at?: string | null;
-          created_at?: string;
-          updated_at?: string;
-        };
-        Relationships: [];
-      };
-      // Reductions a key made on the agent budget, for their notices (migration 00107).
-      agent_budget_reductions: {
-        Row: {
-          id: string;
-          user_id: string | null;
-          team_id: string | null;
-          key_id: string | null;
-          agent_registration_id: string | null;
-          description: string;
-          renewal_cents: number | null;
-          made_at: string;
-          emailed_at: string | null;
-          email_claim: string | null;
-          email_claimed_at: string | null;
-          email_attempts: number;
-          email_next_at: string;
-          email_undeliverable: boolean;
-        };
-        Insert: {
-          id?: string;
-          user_id?: string | null;
-          team_id?: string | null;
-          key_id?: string | null;
-          agent_registration_id?: string | null;
-          description?: string;
-          renewal_cents?: number | null;
-          made_at?: string;
-          emailed_at?: string | null;
-          email_claim?: string | null;
-          email_claimed_at?: string | null;
-          email_attempts?: number;
-          email_next_at?: string;
-          email_undeliverable?: boolean;
-        };
-        Update: {
-          id?: string;
-          user_id?: string | null;
-          team_id?: string | null;
-          key_id?: string | null;
-          agent_registration_id?: string | null;
-          description?: string;
-          renewal_cents?: number | null;
-          made_at?: string;
-          emailed_at?: string | null;
-          email_claim?: string | null;
-          email_claimed_at?: string | null;
-          email_attempts?: number;
-          email_next_at?: string;
-          email_undeliverable?: boolean;
-        };
+        Update: Partial<Database["public"]["Tables"]["agent_budget_spends"]["Insert"]>;
         Relationships: [];
       };
       capacity_subscriptions: {
@@ -1534,22 +1168,7 @@ export interface Database {
           created_at?: string;
           updated_at?: string;
         };
-        Update: {
-          id?: string;
-          user_id?: string | null;
-          team_id?: string | null;
-          kind?: "blocks" | "overage";
-          polar_subscription_id?: string;
-          status?: "active" | "canceled" | "past_due" | null;
-          units?: number;
-          pending_units?: number | null;
-          cancel_at_period_end?: boolean;
-          canceled_with_plan?: boolean;
-          period_start?: string | null;
-          period_end?: string | null;
-          created_at?: string;
-          updated_at?: string;
-        };
+        Update: Partial<Database["public"]["Tables"]["capacity_subscriptions"]["Insert"]>;
         Relationships: [];
       };
       polar_refunds: {
@@ -1595,27 +1214,7 @@ export interface Database {
           updated_at?: string;
           finished_at?: string | null;
         };
-        Update: {
-          id?: string;
-          target?: string;
-          reason?: PolarRefundReason;
-          user_id?: string | null;
-          team_id?: string | null;
-          status?: PolarRefundStatus;
-          hold_reason?: "manual" | "over_cap" | "old_orders" | null;
-          orders?: Json | null;
-          planned_cents?: number | null;
-          refunded_cents?: number;
-          refund_ids?: string[];
-          approved_at?: string | null;
-          attempts?: number;
-          next_attempt_at?: string;
-          lease_until?: string | null;
-          last_error?: string | null;
-          created_at?: string;
-          updated_at?: string;
-          finished_at?: string | null;
-        };
+        Update: Partial<Database["public"]["Tables"]["polar_refunds"]["Insert"]>;
         Relationships: [];
       };
       capacity_purchases: {
@@ -1662,21 +1261,7 @@ export interface Database {
           refunded_at?: string | null;
           created_at?: string;
         };
-        Update: {
-          id?: string;
-          polar_order_id?: string;
-          user_id?: string | null;
-          team_id?: string | null;
-          kind?: "credits" | "block_increase";
-          units?: number;
-          requests?: number;
-          amount?: number | null;
-          polar_subscription_id?: string | null;
-          target_units?: number | null;
-          synced_at?: string | null;
-          refunded_at?: string | null;
-          created_at?: string;
-        };
+        Update: Partial<Database["public"]["Tables"]["capacity_purchases"]["Insert"]>;
         Relationships: [];
       };
       audit_events: {
@@ -2064,15 +1649,6 @@ export interface Database {
         };
         Relationships: [];
       };
-      tunnel_usage_batches: {
-        Row: {
-          id: string;
-          applied_at: string;
-        };
-        Insert: Record<string, never>;
-        Update: Record<string, never>;
-        Relationships: [];
-      };
       tunnel_blocked_names: {
         Row: {
           name: string;
@@ -2230,32 +1806,6 @@ export interface Database {
         };
         Relationships: [];
       };
-      // API reads per account, UTC day and client (migration 00089).
-      analytics_api_reads: {
-        Row: {
-          user_id: string;
-          day: string;
-          client: string;
-          reads: number;
-          client_version: string | null;
-        };
-        Insert: Record<string, never>;
-        Update: Record<string, never>;
-        Relationships: [];
-      };
-      analytics_counts: {
-        Row: {
-          user_id: string;
-          day: string;
-          metric: string;
-          client: string;
-          key: string;
-          count: number;
-        };
-        Insert: Record<string, never>;
-        Update: Record<string, never>;
-        Relationships: [];
-      };
       package_download_snapshots: {
         Row: {
           source: string;
@@ -2272,20 +1822,6 @@ export interface Database {
         Update: {
           total?: number;
         };
-        Relationships: [];
-      };
-      storage_deletions: {
-        Row: {
-          id: number;
-          prefix: string;
-          created_at: string;
-          attempts: number;
-          locked_until: string | null;
-        };
-        Insert: {
-          prefix: string;
-        };
-        Update: Record<string, never>;
         Relationships: [];
       };
       endpoint_alerts: {
@@ -2469,22 +2005,7 @@ export interface Database {
           lookup_failures?: number;
           created_at?: string;
         };
-        Update: {
-          id?: string;
-          user_id?: string | null;
-          team_id?: string | null;
-          domain?: string;
-          token?: string;
-          status?: "pending" | "verified" | "lapsed";
-          verified_at?: string | null;
-          last_checked_at?: string | null;
-          failed_checks?: number;
-          failing_since?: string | null;
-          catch_all_endpoint_id?: string | null;
-          released_at?: string | null;
-          lookup_failures?: number;
-          created_at?: string;
-        };
+        Update: Partial<Database["public"]["Tables"]["inbound_domains"]["Insert"]>;
         Relationships: [];
       };
       inbound_domain_routes: {
@@ -2500,22 +2021,17 @@ export interface Database {
           endpoint_id: string;
           created_at?: string;
         };
-        Update: {
-          domain_id?: string;
-          local_part?: string;
-          endpoint_id?: string;
-          created_at?: string;
-        };
+        Update: Partial<Database["public"]["Tables"]["inbound_domain_routes"]["Insert"]>;
         Relationships: [];
       };
-      // Staff, support tickets and ops metrics (migration 00087).
-      /** Sessions a site switch carried the second factor to (migration 00088). */
       billing_change_locks: {
         Row: { account_key: string; holder: string; expires_at: string };
         Insert: { account_key: string; holder: string; expires_at: string };
         Update: { account_key?: string; holder?: string; expires_at?: string };
         Relationships: [];
       };
+      // Staff, support tickets and ops metrics (migration 00087).
+      /** Sessions a site switch carried the second factor to (migration 00088). */
       mfa_trusted_sessions: {
         Row: { session_id: string; user_id: string; created_at: string };
         Insert: { session_id: string; user_id: string; created_at?: string };
@@ -2537,13 +2053,7 @@ export interface Database {
           used_at?: string | null;
           created_at?: string;
         };
-        Update: {
-          id?: number;
-          user_id?: string;
-          code_hash?: string;
-          used_at?: string | null;
-          created_at?: string;
-        };
+        Update: Partial<Database["public"]["Tables"]["mfa_recovery_codes"]["Insert"]>;
         Relationships: [];
       };
       staff: {
@@ -2555,10 +2065,7 @@ export interface Database {
           user_id: string;
           created_at?: string;
         };
-        Update: {
-          user_id?: string;
-          created_at?: string;
-        };
+        Update: Partial<Database["public"]["Tables"]["staff"]["Insert"]>;
         Relationships: [];
       };
       support_tickets: {
@@ -2620,35 +2127,7 @@ export interface Database {
           last_message_at?: string;
           created_at?: string;
         };
-        Update: {
-          id?: string;
-          number?: number;
-          user_id?: string;
-          site?: "webhooks" | "mailhooks";
-          category?: SupportCategory;
-          subject?: string;
-          status?: "open" | "closed";
-          waiting_on?: "support" | "user";
-          waiting_since?: string;
-          blocking?: boolean;
-          endpoint_id?: string | null;
-          notify_email?: boolean;
-          access_granted?: boolean;
-          access_changed_at?: string | null;
-          snoozed_until?: string | null;
-          spam?: boolean;
-          context?: Json;
-          has_attachments?: boolean;
-          reminder_sent_at?: string | null;
-          user_notified_at?: string | null;
-          closed_at?: string | null;
-          closed_by?: "user" | "staff" | "auto" | null;
-          rating?: number | null;
-          rating_comment?: string | null;
-          rated_at?: string | null;
-          last_message_at?: string;
-          created_at?: string;
-        };
+        Update: Partial<Database["public"]["Tables"]["support_tickets"]["Insert"]>;
         Relationships: [];
       };
       support_messages: {
@@ -2672,16 +2151,7 @@ export interface Database {
           event?: SupportEvent | null;
           created_at?: string;
         };
-        Update: {
-          id?: string;
-          ticket_id?: string;
-          author?: "user" | "staff" | "system";
-          author_id?: string | null;
-          kind?: "message" | "note" | "event";
-          body?: string;
-          event?: SupportEvent | null;
-          created_at?: string;
-        };
+        Update: Partial<Database["public"]["Tables"]["support_messages"]["Insert"]>;
         Relationships: [];
       };
       support_attachments: {
@@ -2701,14 +2171,7 @@ export interface Database {
           bytes: number;
           created_at?: string;
         };
-        Update: {
-          id?: string;
-          ticket_id?: string;
-          message_id?: string;
-          content_type?: "image/png" | "image/jpeg" | "image/webp";
-          bytes?: number;
-          created_at?: string;
-        };
+        Update: Partial<Database["public"]["Tables"]["support_attachments"]["Insert"]>;
         Relationships: [];
       };
       support_notifications: {
@@ -2732,16 +2195,7 @@ export interface Database {
           sent_at?: string | null;
           created_at?: string;
         };
-        Update: {
-          id?: number;
-          ticket_id?: string;
-          kind?: "reply" | "closed" | "reminder" | "staff_new" | "staff_reply";
-          due_at?: string;
-          locked_until?: string | null;
-          attempts?: number;
-          sent_at?: string | null;
-          created_at?: string;
-        };
+        Update: Partial<Database["public"]["Tables"]["support_notifications"]["Insert"]>;
         Relationships: [];
       };
       support_saved_replies: {
@@ -2759,13 +2213,7 @@ export interface Database {
           created_at?: string;
           updated_at?: string;
         };
-        Update: {
-          id?: string;
-          title?: string;
-          body?: string;
-          created_at?: string;
-          updated_at?: string;
-        };
+        Update: Partial<Database["public"]["Tables"]["support_saved_replies"]["Insert"]>;
         Relationships: [];
       };
       support_access_log: {
@@ -2787,15 +2235,7 @@ export interface Database {
           target_id?: string | null;
           created_at?: string;
         };
-        Update: {
-          id?: number;
-          user_id?: string;
-          ticket_id?: string | null;
-          staff_id?: string | null;
-          action?: "view_started" | "view_endpoint" | "view_request" | "view_ended";
-          target_id?: string | null;
-          created_at?: string;
-        };
+        Update: Partial<Database["public"]["Tables"]["support_access_log"]["Insert"]>;
         Relationships: [];
       };
       support_view_sessions: {
@@ -2821,16 +2261,7 @@ export interface Database {
           expires_at: string;
           ended_at?: string | null;
         };
-        Update: {
-          id?: string;
-          staff_id?: string;
-          user_id?: string;
-          ticket_id?: string | null;
-          report_id?: string | null;
-          created_at?: string;
-          expires_at?: string;
-          ended_at?: string | null;
-        };
+        Update: Partial<Database["public"]["Tables"]["support_view_sessions"]["Insert"]>;
         Relationships: [];
       };
       ops_daily_metrics: {
@@ -2866,51 +2297,7 @@ export interface Database {
           canceled_subscriptions?: number | null;
           computed_at?: string;
         };
-        Update: {
-          day?: string;
-          signups?: number;
-          cohort_signups?: number | null;
-          cohort_activated?: number | null;
-          active_accounts?: number;
-          captured?: number;
-          quota_rejected?: number;
-          paid_accounts?: number | null;
-          new_paid?: number | null;
-          lost_paid?: number | null;
-          mrr_cents?: number | null;
-          new_subscriptions?: number | null;
-          canceled_subscriptions?: number | null;
-          computed_at?: string;
-        };
-        Relationships: [];
-      };
-      /** Hourly snapshots behind the ops overview's "Last 24h" (migration 00111). */
-      ops_snapshots: {
-        Row: { taken_at: string; day: string };
-        Insert: { taken_at: string; day: string };
-        Update: { taken_at?: string; day?: string };
-        Relationships: [];
-      };
-      ops_snapshot_counts: {
-        Row: { taken_at: string; user_id: string | null; captured: number; quota_rejected: number };
-        Insert: {
-          taken_at: string;
-          user_id?: string | null;
-          captured?: number;
-          quota_rejected?: number;
-        };
-        Update: {
-          taken_at?: string;
-          user_id?: string | null;
-          captured?: number;
-          quota_rejected?: number;
-        };
-        Relationships: [];
-      };
-      ops_snapshot_paid: {
-        Row: { taken_at: string; account: string };
-        Insert: { taken_at: string; account: string };
-        Update: { taken_at?: string; account?: string };
+        Update: Partial<Database["public"]["Tables"]["ops_daily_metrics"]["Insert"]>;
         Relationships: [];
       };
       /** Features staff turn off for everyone from /ops (migration 00113, lib/ops/switches.ts). */
@@ -2929,13 +2316,7 @@ export interface Database {
           changed_by?: string | null;
           changed_at?: string;
         };
-        Update: {
-          name?: OpsSwitchName;
-          off?: boolean;
-          reason?: string | null;
-          changed_by?: string | null;
-          changed_at?: string;
-        };
+        Update: Partial<Database["public"]["Tables"]["ops_switches"]["Insert"]>;
         Relationships: [];
       };
       /** Once-a-day jobs: one row per job and UTC day (migration 00115). */
@@ -3168,6 +2549,18 @@ export interface Database {
     };
     Views: Record<string, never>;
     Functions: {
+      process_billing_period_resets: {
+        Args: Record<string, never>;
+        Returns: { processed: number; downgraded: number; renewed: number }[];
+      };
+      cleanup_expired_ephemeral_endpoints: {
+        Args: Record<string, never>;
+        Returns: {
+          deleted_endpoints: number;
+          deleted_expired_requests: number;
+          deleted_orphaned_requests: number;
+        }[];
+      };
       // Account administration from /ops (migration 00117).
       ops_grant_comp_plan: {
         Args: {
@@ -3296,24 +2689,6 @@ export interface Database {
         Args: { p_user_id: string; p_team_id: string | null; p_name: string; p_limit: number };
         Returns: "ok" | "limit" | "team_limit" | "taken";
       };
-      /** Written by the receiver after a live relay (migration 00092). */
-      record_live_response: {
-        Args: {
-          p_request_id: string;
-          p_status: number;
-          p_headers: Json;
-          p_body: string;
-          p_body_truncated: boolean;
-          p_ms: number;
-          p_body_encoding?: "utf8" | "base64";
-          p_outcome?: "answered" | "offline" | "timeout" | "unreachable" | "busy" | "refused";
-        };
-        Returns: boolean;
-      };
-      is_staff: {
-        Args: { p_user_id: string };
-        Returns: boolean;
-      };
       support_create_ticket: {
         Args: {
           p_user_id: string;
@@ -3432,14 +2807,6 @@ export interface Database {
         Args: Record<string, never>;
         Returns: { signups: number; captured: number; active_accounts: number }[];
       };
-      ops_excluded_users: {
-        Args: Record<string, never>;
-        Returns: { user_id: string }[];
-      };
-      ops_paid_now: {
-        Args: Record<string, never>;
-        Returns: { account: string }[];
-      };
       ops_take_snapshot: {
         Args: Record<string, never>;
         Returns: string;
@@ -3513,10 +2880,6 @@ export interface Database {
           credits: number;
           overage_left: number;
         }[];
-      };
-      take_parsed_pages: {
-        Args: { p_user_id: string | null; p_team_id: string | null; p_pages: number };
-        Returns: Json;
       };
       claim_request_parses: {
         Args: { p_limit?: number; p_lease_seconds?: number };
@@ -3609,14 +2972,6 @@ export interface Database {
           p_approval?: string | null;
         };
         Returns: Json;
-      };
-      agent_budget_counted_cents: {
-        Args: { p_user_id: string | null; p_team_id: string | null; p_except: string | null };
-        Returns: number;
-      };
-      deny_agent_budget_raises: {
-        Args: { p_user_id: string | null; p_team_id: string | null };
-        Returns: number;
       };
       decide_approval: {
         Args: { p_id: string; p_from: string; p_status: string; p_ttl_seconds: number };
@@ -3741,18 +3096,6 @@ export interface Database {
         Args: { p_ids: number[] };
         Returns: number;
       };
-      cleanup_expired_requests: {
-        Args: { p_batch?: number; p_max_rows?: number };
-        Returns: number;
-      };
-      cleanup_delivered_requests: {
-        Args: { p_limit?: number };
-        Returns: number;
-      };
-      account_retention_days: {
-        Args: { p_user_id: string | null; p_team_id: string | null };
-        Returns: number;
-      };
       start_agent_claim_attempt: {
         Args: {
           p_claim_token_hash: string;
@@ -3810,10 +3153,6 @@ export interface Database {
         Args: { p_refresh_hash: string };
         Returns: string | null;
       };
-      cleanup_oauth: {
-        Args: Record<PropertyKey, never>;
-        Returns: undefined;
-      };
       link_agent_idjag_identity: {
         Args: {
           p_iss: string;
@@ -3856,10 +3195,6 @@ export interface Database {
         Args: { p_team_id: string; p_issuer_id: string; p_user_id: string };
         Returns: Json;
       };
-      expire_team_idjag_connect_windows: {
-        Args: Record<string, never>;
-        Returns: number;
-      };
       add_team_idjag_issuer: {
         Args: {
           p_team_id: string;
@@ -3873,16 +3208,6 @@ export interface Database {
       remove_team_idjag_issuer: {
         Args: { p_team_id: string; p_user_id: string; p_issuer_id: string };
         Returns: Json;
-      };
-      revoke_team_idjag_delegations: {
-        Args: {
-          p_trust_ids: string[];
-          p_user_id: string | null;
-          p_team_id: string | null;
-          p_source: string;
-          p_rehome: boolean;
-        };
-        Returns: string[];
       };
       insert_agent_access_token: {
         Args: {
@@ -3958,18 +3283,6 @@ export interface Database {
       };
       queue_email_redelivery: {
         Args: { p_request_id: string; p_endpoint_id: string };
-        Returns: string | null;
-      };
-      queue_destination_delivery: {
-        Args: {
-          p_request_id: string;
-          p_endpoint_id: string;
-          p_destination_id: string;
-          p_kind: "http" | "email";
-          p_max_pending?: number;
-          p_capture?: boolean;
-          p_bypass_filter?: boolean;
-        };
         Returns: string | null;
       };
       queue_destination_redelivery: {
@@ -4284,10 +3597,6 @@ export interface Database {
         Args: { p_email: string };
         Returns: "banned" | "blocked_domain" | null;
       };
-      moderation_normalize_email: {
-        Args: { p_email: string };
-        Returns: string;
-      };
       ops_moderate_account: {
         Args: {
           p_user_id: string;
@@ -4385,10 +3694,6 @@ export interface Database {
         /** The log row's id when it changed, else null. */
         Returns: number | null;
       };
-      ops_end_timeouts: {
-        Args: { p_limit?: number };
-        Returns: string[];
-      };
       ops_claim_timeout_notices: {
         /** p_user_ids only for tests: claims those accounts' notices only (00121). */
         Args: { p_limit?: number; p_claim_seconds?: number; p_user_ids?: string[] | null };
@@ -4425,10 +3730,6 @@ export interface Database {
       ops_auth_banned_until: {
         Args: { p_user_id: string };
         Returns: string | null;
-      };
-      moderation_log_cleanup: {
-        Args: { p_limit?: number };
-        Returns: number;
       };
     };
     Enums: Record<string, never>;

@@ -1,7 +1,7 @@
 import { auditUserAction } from "@/lib/audit";
 import { authenticateRequestRequireUser } from "@/lib/api-auth";
 import { checkRateLimitByKeyWithInfo, rateLimitedJson } from "@/lib/rate-limit";
-import { revokeInvite } from "@/lib/supabase/teams";
+import { revokeInvite } from "@/lib/supabase/teams-invites";
 import { reportError } from "@/lib/observability";
 import { isUuid } from "@/lib/uuid";
 

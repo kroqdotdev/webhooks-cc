@@ -15,9 +15,9 @@ import {
   getEndpointBySlugForUser,
   updateEndpointBySlugForUser,
   type ForwardFormatSetting,
-  type ForwardHeaderInput,
   endpointRetentionCap,
 } from "@/lib/supabase/endpoints";
+import type { DestinationHeaderInput } from "@/lib/supabase/destinations";
 import { checkHeadersInput } from "@/lib/forwarding/destination-input";
 import { checkSentField } from "@/lib/forwarding/timing";
 import {
@@ -25,7 +25,7 @@ import {
   isValidSigningProvider,
   signingCredentialProblem,
 } from "@/lib/signing-config";
-import { resolveEndpointAccess } from "@/lib/supabase/teams";
+import { resolveEndpointAccess } from "@/lib/supabase/teams-endpoints";
 import { isFavoriteEndpoint } from "@/lib/supabase/endpoint-favorites";
 import { allowPrivateTargets } from "@/lib/forwarding/config";
 import { checkForwardUrl } from "@/lib/forwarding/target";
@@ -194,7 +194,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ sl
       forwardSentField = field;
     }
   }
-  let forwardHeaders: ForwardHeaderInput[] | undefined;
+  let forwardHeaders: DestinationHeaderInput[] | undefined;
   if (body.forwardHeaders !== undefined) {
     const checked = checkHeadersInput(body.forwardHeaders, "forwardHeaders");
     if (typeof checked === "string") return Response.json({ error: checked }, { status: 400 });

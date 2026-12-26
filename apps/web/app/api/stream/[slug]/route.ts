@@ -2,7 +2,7 @@ import { accountActive } from "@/lib/account-status";
 import { authenticateRequestRequireUser } from "@/lib/api-auth";
 import { withinLookupTime } from "@/lib/auth-unavailable";
 import { serverEnv } from "@/lib/env";
-import { resolveEndpointAccess } from "@/lib/supabase/teams";
+import { resolveEndpointAccess } from "@/lib/supabase/teams-endpoints";
 import type { Database } from "@/lib/supabase/database";
 import {
   getStreamRequestsByIds,

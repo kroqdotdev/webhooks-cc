@@ -1,6 +1,7 @@
 import { createAdminClient } from "./admin";
+import { parseMillisOrNow } from "./team-time";
 import { revokeAllAddons } from "./capacity-billing";
-import { isComplimentaryTeam, revokeTeamSubscription } from "./team-billing";
+import { isComplimentaryTeam, revokePlanSubscription } from "./team-billing";
 import type { Team, TeamRow } from "./teams-types";
 import { closeRunsWithoutAccess } from "@/lib/tunnels/access";
 import { stopSharesUnderTeamNames } from "@/lib/tunnels/names";
@@ -8,12 +9,6 @@ import { stopSharesUnderTeamNames } from "@/lib/tunnels/names";
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-
-function parseMillis(timestamp: string | null): number {
-  if (!timestamp) return Date.now();
-  const value = Date.parse(timestamp);
-  return Number.isFinite(value) ? value : Date.now();
-}
 
 const TEAM_COLUMNS =
   "id, name, created_by, created_at, subscription_status, polar_subscription_id, seats, requests_used, request_limit, block_requests, period_end, cancel_at_period_end, pending_seats, business, billing_interval, billing_period_end, pending_plan, pending_interval, comp_until";
@@ -23,7 +18,7 @@ function toTeam(team: TeamRow, role: "owner" | "member", memberCount: number): T
     id: team.id,
     name: team.name,
     createdBy: team.created_by,
-    createdAt: parseMillis(team.created_at),
+    createdAt: parseMillisOrNow(team.created_at),
     memberCount,
     role,
     // A team is usable exactly while it has a subscription.
@@ -39,23 +34,19 @@ function toTeam(team: TeamRow, role: "owner" | "member", memberCount: number): T
     billingInterval: team.billing_interval,
     pendingPlan: team.pending_plan,
     pendingInterval: team.pending_interval,
-    periodEnd: team.period_end ? parseMillis(team.period_end) : null,
+    periodEnd: team.period_end ? parseMillisOrNow(team.period_end) : null,
     billingPeriodEnd: team.billing_period_end
-      ? parseMillis(team.billing_period_end)
+      ? parseMillisOrNow(team.billing_period_end)
       : team.period_end
-        ? parseMillis(team.period_end)
+        ? parseMillisOrNow(team.period_end)
         : null,
     cancelAtPeriodEnd: team.cancel_at_period_end,
     pendingSeats: team.pending_seats,
     complimentary: isComplimentaryTeam(team),
     complimentaryUntil:
-      isComplimentaryTeam(team) && team.comp_until ? parseMillis(team.comp_until) : null,
+      isComplimentaryTeam(team) && team.comp_until ? parseMillisOrNow(team.comp_until) : null,
   };
 }
-
-// ---------------------------------------------------------------------------
-// createTeam
-// ---------------------------------------------------------------------------
 
 /**
  * Anyone can create a team, regardless of personal plan. The team starts
@@ -103,10 +94,6 @@ export async function createTeam(userId: string, name: string): Promise<Team | {
   return toTeam(row as TeamRow, "owner", 1);
 }
 
-// ---------------------------------------------------------------------------
-// listTeamsForUser
-// ---------------------------------------------------------------------------
-
 export async function listTeamsForUser(userId: string): Promise<Team[]> {
   const admin = createAdminClient();
 
@@ -152,10 +139,6 @@ export async function listTeamsForUser(userId: string): Promise<Team[]> {
   );
 }
 
-// ---------------------------------------------------------------------------
-// updateTeam
-// ---------------------------------------------------------------------------
-
 export async function updateTeam(userId: string, teamId: string, name: string): Promise<boolean> {
   const admin = createAdminClient();
 
@@ -181,10 +164,6 @@ export async function updateTeam(userId: string, teamId: string, name: string): 
   if (error) throw error;
   return !!data;
 }
-
-// ---------------------------------------------------------------------------
-// deleteTeam
-// ---------------------------------------------------------------------------
 
 export async function deleteTeam(userId: string, teamId: string): Promise<boolean> {
   const admin = createAdminClient();
@@ -219,7 +198,7 @@ export async function deleteTeam(userId: string, teamId: string): Promise<boolea
   await revokeAllAddons({ kind: "team", teamId });
   const subscriptionId = teamRow?.polar_subscription_id ?? null;
   if (subscriptionId) {
-    await revokeTeamSubscription(subscriptionId);
+    await revokePlanSubscription(subscriptionId);
   }
 
   // The team's preview names go with it: previews under them stop first.

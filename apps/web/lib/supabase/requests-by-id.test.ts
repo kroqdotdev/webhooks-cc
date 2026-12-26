@@ -26,7 +26,7 @@ vi.mock("./admin", () => ({
 }));
 
 const resolveEndpointAccess = vi.fn();
-vi.mock("./teams", () => ({ resolveEndpointAccess }));
+vi.mock("./teams-endpoints", () => ({ resolveEndpointAccess }));
 
 const { getRequestByIdForUser, getSandboxRequest } = await import("./requests");
 

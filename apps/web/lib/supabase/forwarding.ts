@@ -1,12 +1,12 @@
 import { createAdminClient } from "./admin";
 import type { DestinationFormat } from "./database";
 import {
-  getDestinationHeaders,
   getDestinationSecret,
   listDestinations,
   primaryDestination,
   rotateDestinationSecret,
 } from "./destinations";
+import { ownedEndpointId } from "./endpoints";
 
 /**
  * Forwarding data for the routes: the endpoint's secret and headers, the
@@ -131,18 +131,6 @@ function millis(value: string | null): number | null {
   if (!value) return null;
   const parsed = Date.parse(value);
   return Number.isFinite(parsed) ? parsed : null;
-}
-
-/** The endpoint's id when the user owns it. */
-async function ownedEndpointId(userId: string, slug: string): Promise<string | null> {
-  const { data, error } = await createAdminClient()
-    .from("endpoints")
-    .select("id")
-    .eq("user_id", userId)
-    .eq("slug", slug.toLowerCase())
-    .maybeSingle();
-  if (error) throw error;
-  return data?.id ?? null;
 }
 
 /** The primary destination of an endpoint the user owns (what the old forward* fields mean). */
@@ -410,13 +398,4 @@ export async function queueFailedRedeliveries(
   });
   if (error) throw error;
   return data ?? 0;
-}
-
-/** The primary destination's headers in plain text, for a test delivery. */
-export async function getForwardOwnerHeaders(
-  userId: string,
-  slug: string
-): Promise<[string, string][]> {
-  const primary = await primaryOf(userId, slug);
-  return primary ? getDestinationHeaders(primary.endpointId, primary.destinationId) : [];
 }

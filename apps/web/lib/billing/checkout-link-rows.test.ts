@@ -8,7 +8,9 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/supabase/admin", () => ({
-  createAdminClient: () => ({ from: (table: string) => recordQuery(mocks, table) }),
+  createAdminClient: () => ({
+    from: (table: string) => recordQuery(mocks.queries, () => mocks.results.shift(), table),
+  }),
 }));
 vi.mock("@/lib/observability", () => ({ reportError: mocks.reportError }));
 
@@ -25,10 +27,10 @@ beforeEach(() => {
 describe("supersedeCheckoutLinks", () => {
   it("records the session that superseded each link", async () => {
     await supersedeCheckoutLinks("polar_checkout_1", null, null);
-    const updates = mocks.queries.filter((q) => q.patch?.status === "superseded");
+    const updates = mocks.queries.filter((q) => q.payload?.status === "superseded");
     expect(updates).toHaveLength(2);
     for (const update of updates) {
-      expect(update.patch).toMatchObject({ paid_checkout_id: "polar_checkout_1" });
+      expect(update.payload).toMatchObject({ paid_checkout_id: "polar_checkout_1" });
     }
   });
 
@@ -39,7 +41,7 @@ describe("supersedeCheckoutLinks", () => {
     expect(mocks.queries).toContainEqual(
       expect.objectContaining({
         op: "update",
-        patch: { paid_checkout_id: "polar_checkout_2" },
+        payload: { paid_checkout_id: "polar_checkout_2" },
         filters: [
           ["eq", "polar_checkout_id", "polar_checkout_2"],
           ["eq", "status", "superseded"],
@@ -107,7 +109,7 @@ describe("an undone session", () => {
     });
     expect(mocks.queries[5]).toMatchObject({
       op: "update",
-      patch: { previous_checkout_ids: ["polar_checkout_0"] },
+      payload: { previous_checkout_ids: ["polar_checkout_0"] },
       // Only while the row still holds the list it was read with.
       filters: [
         ["eq", "id", LINK],

@@ -1,6 +1,6 @@
 import { auditUserAction } from "@/lib/audit";
 import { authenticateRequestRequireUser } from "@/lib/api-auth";
-import { unshareEndpointFromTeam } from "@/lib/supabase/teams";
+import { unshareEndpointFromTeam } from "@/lib/supabase/teams-endpoints";
 import { reportError } from "@/lib/observability";
 
 export async function DELETE(

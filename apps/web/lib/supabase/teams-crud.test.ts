@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 const mockFns = vi.hoisted(() => ({
   createAdminClient: vi.fn(),
-  revokeTeamSubscription: vi.fn(),
+  revokePlanSubscription: vi.fn(),
   revokeAllAddons: vi.fn(),
 }));
 
@@ -11,7 +11,7 @@ vi.mock("./admin", () => ({
 }));
 
 vi.mock("./team-billing", () => ({
-  revokeTeamSubscription: mockFns.revokeTeamSubscription,
+  revokePlanSubscription: mockFns.revokePlanSubscription,
   isComplimentaryTeam: (team: {
     polar_subscription_id: string | null;
     subscription_status: string | null;
@@ -22,64 +22,15 @@ vi.mock("./capacity-billing", () => ({
   revokeAllAddons: mockFns.revokeAllAddons,
 }));
 
+import { createFakeAdmin, recorded, type QueryResult } from "@/tests/fakes/recorded-queries";
 import { createTeam, deleteTeam, listTeamsForUser } from "./teams-crud";
-
-// ---------------------------------------------------------------------------
-// Minimal supabase-js query-builder double (same shape as team-billing.test.ts).
-// Responses are queued per `${table}:${operation}` and consumed in call order.
-// ---------------------------------------------------------------------------
-
-interface QueryResult {
-  data?: unknown;
-  error?: unknown;
-}
-
-let recorded: string[] = [];
-
-function createFakeAdmin(responses: Record<string, QueryResult[]>, rpcResult?: unknown) {
-  return {
-    rpc: vi.fn().mockResolvedValue({ data: rpcResult, error: null }),
-    from(table: string) {
-      let op = "select";
-
-      const take = (): QueryResult => {
-        recorded.push(`${table}:${op}`);
-        const queue = responses[`${table}:${op}`];
-        return { data: null, error: null, ...queue?.shift() };
-      };
-
-      const builder: Record<string, unknown> = {};
-      const chain = () => builder;
-
-      for (const method of ["eq", "is", "not", "in", "order", "limit", "select"] as const) {
-        builder[method] = chain;
-      }
-
-      for (const method of ["insert", "update", "delete"] as const) {
-        builder[method] = () => {
-          op = method;
-          return builder;
-        };
-      }
-
-      const settle = () => Promise.resolve(take());
-
-      builder.maybeSingle = settle;
-      builder.single = settle;
-      builder.then = (
-        onFulfilled?: (value: QueryResult) => unknown,
-        onRejected?: (reason: unknown) => unknown
-      ) => settle().then(onFulfilled, onRejected);
-
-      return builder;
-    },
-  };
-}
 
 const OWNER_MEMBERSHIP: QueryResult = { data: { role: "owner" } };
 
+const deletedTeam = () => recorded.some((call) => call.table === "teams" && call.op === "delete");
+
 beforeEach(() => {
-  recorded = [];
+  recorded.length = 0;
   vi.clearAllMocks();
 });
 
@@ -277,17 +228,17 @@ describe("deleteTeam", () => {
         "teams:delete": [{ data: { id: "team_1" } }],
       })
     );
-    mockFns.revokeTeamSubscription.mockImplementation(() => {
+    mockFns.revokePlanSubscription.mockImplementation(() => {
       // The delete must not have run yet: once the row is gone, a failed
       // revoke would leave an orphaned subscription with no stored id.
-      expect(recorded).not.toContain("teams:delete");
+      expect(deletedTeam()).toBe(false);
       return Promise.resolve();
     });
 
     await expect(deleteTeam("user_1", "team_1")).resolves.toBe(true);
     expect(mockFns.revokeAllAddons).toHaveBeenCalledWith({ kind: "team", teamId: "team_1" });
-    expect(mockFns.revokeTeamSubscription).toHaveBeenCalledWith("sub_123");
-    expect(recorded).toContain("teams:delete");
+    expect(mockFns.revokePlanSubscription).toHaveBeenCalledWith("sub_123");
+    expect(deletedTeam()).toBe(true);
   });
 
   test("aborts the deletion when an add-on cannot be ended, so Polar never keeps charging", async () => {
@@ -301,8 +252,8 @@ describe("deleteTeam", () => {
     mockFns.revokeAllAddons.mockRejectedValueOnce(new Error("polar down"));
 
     await expect(deleteTeam("user_1", "team_1")).rejects.toThrow("polar down");
-    expect(mockFns.revokeTeamSubscription).not.toHaveBeenCalled();
-    expect(recorded).not.toContain("teams:delete");
+    expect(mockFns.revokePlanSubscription).not.toHaveBeenCalled();
+    expect(deletedTeam()).toBe(false);
   });
 
   test("skips the revoke when the team never subscribed", async () => {
@@ -315,7 +266,7 @@ describe("deleteTeam", () => {
     );
 
     await expect(deleteTeam("user_1", "team_1")).resolves.toBe(true);
-    expect(mockFns.revokeTeamSubscription).not.toHaveBeenCalled();
+    expect(mockFns.revokePlanSubscription).not.toHaveBeenCalled();
   });
 
   test("aborts the deletion when the revoke fails, so the owner can retry", async () => {
@@ -326,10 +277,10 @@ describe("deleteTeam", () => {
         "teams:delete": [{ data: { id: "team_1" } }],
       })
     );
-    mockFns.revokeTeamSubscription.mockRejectedValue(new Error("polar down"));
+    mockFns.revokePlanSubscription.mockRejectedValue(new Error("polar down"));
 
     await expect(deleteTeam("user_1", "team_1")).rejects.toThrow("polar down");
-    expect(recorded).not.toContain("teams:delete");
+    expect(deletedTeam()).toBe(false);
   });
 
   test("does not touch Polar when the caller is not the owner", async () => {
@@ -338,6 +289,6 @@ describe("deleteTeam", () => {
     );
 
     await expect(deleteTeam("user_2", "team_1")).resolves.toBe(false);
-    expect(mockFns.revokeTeamSubscription).not.toHaveBeenCalled();
+    expect(mockFns.revokePlanSubscription).not.toHaveBeenCalled();
   });
 });

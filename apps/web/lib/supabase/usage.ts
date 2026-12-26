@@ -1,7 +1,6 @@
 import { isCapacityExhausted, periodOverageUsed, remainingCapacity } from "@/lib/capacity";
 import { createAdminClient } from "./admin";
-import type { UserPlan } from "./api-keys";
-import { isUserPlan, planEntitlements } from "@/lib/entitlements";
+import { isUserPlan, planEntitlements, type UserPlan } from "@/lib/entitlements";
 import { reportError } from "@/lib/observability";
 import { getQuotaRejections, NO_QUOTA_REJECTIONS, type QuotaRejections } from "./quota-rejections";
 import { getAllowanceUsage, type AllowanceUsage } from "./allowance-usage";

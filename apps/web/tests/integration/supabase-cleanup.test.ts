@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/supabase/database";
-import { cleanupExpiredEphemeralEndpoints } from "@/lib/supabase/cleanup";
 
 if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
 const SUPABASE_URL = process.env.SUPABASE_URL;
@@ -124,7 +123,9 @@ describe("Supabase Cleanup Integration", () => {
   });
 
   it("deletes expired guest endpoints and their requests without touching live endpoints", async () => {
-    const result = await cleanupExpiredEphemeralEndpoints();
+    const { data, error } = await admin.rpc("cleanup_expired_ephemeral_endpoints");
+    expect(error).toBeNull();
+    const result = data![0];
 
     // The cleanup is global, and other suites running alongside call it too,
     // so this call may find the expired endpoint already gone: what counts is

@@ -70,27 +70,13 @@ describe("Raw Body Fidelity & Search", () => {
   }, 15000);
 
   // =========================================================================
-  // SECTION 0: byteaToBase64 handles both PostgREST and Realtime formats
+  // SECTION 0: byteaToBase64 reads PostgREST's hex
   // =========================================================================
 
   describe("byteaToBase64", () => {
-    it("converts Realtime double-encoded bytea text format", () => {
-      const original = Buffer.from([0x48, 0x65, 0x6c, 0x6c, 0x6f, 0x80, 0x81, 0x82, 0xff]);
-      const realtimeValue = "\\x" + Buffer.from(original.toString("hex"), "ascii").toString("hex");
-
-      expect(byteaToBase64(realtimeValue)).toBe(original.toString("base64"));
-    });
-
-    it("round-trips correctly", () => {
-      const original = Buffer.from([0x48, 0x65, 0x6c, 0x6c, 0x6f, 0x80, 0xff]);
-      const hexWithPrefix = "\\x" + original.toString("hex");
-      const hexWithout = original.toString("hex");
-
-      const b64FromPostgrest = byteaToBase64(hexWithPrefix);
-      const b64FromRealtime = byteaToBase64(hexWithout);
-
-      expect(b64FromPostgrest).toBe(b64FromRealtime);
-      expect(Buffer.from(b64FromPostgrest, "base64")).toEqual(original);
+    it("converts PostgREST hex format (with \\x prefix)", () => {
+      // Bytes 0x80, 0x81, 0x82 -> base64 "gIGC"
+      expect(byteaToBase64("\\x808182")).toBe("gIGC");
     });
   });
 

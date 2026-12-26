@@ -1,7 +1,9 @@
 "use client";
 
-import type { Database, Json } from "@/lib/supabase/database";
+import type { Database } from "@/lib/supabase/database";
+import { parseMillis } from "@/lib/dates";
 import type { Request } from "@/types/request";
+import { asStringRecord } from "@/lib/string-record";
 import { deriveWebhookDetection } from "@/lib/webhook-detection";
 
 type RequestRow = Pick<
@@ -28,22 +30,6 @@ export interface GuestEndpointRecord {
   requestCount: number;
   /** Turned off by webhooks.cc: it captures nothing. */
   turnedOff?: boolean;
-}
-
-function parseMillis(timestamp: string | null): number | undefined {
-  if (!timestamp) return undefined;
-  const value = Date.parse(timestamp);
-  return Number.isFinite(value) ? value : undefined;
-}
-
-function asStringRecord(value: Json): Record<string, string> {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    return {};
-  }
-
-  return Object.fromEntries(
-    Object.entries(value).filter(([, item]) => typeof item === "string")
-  ) as Record<string, string>;
 }
 
 function normalizeRequest(row: RequestRow): Request {

@@ -13,82 +13,13 @@ vi.mock("./teams-gating", () => ({
   requireActiveTeam: mockFns.requireActiveTeam,
 }));
 
+import { createFakeAdmin, recorded } from "@/tests/fakes/recorded-queries";
 import { getShareMetadataForOwnedEndpoints, listTeamEndpoints } from "./teams-endpoints";
-
-// ---------------------------------------------------------------------------
-// Minimal supabase-js query-builder double (same shape as
-// teams-invites.test.ts). Responses are queued per `${table}:${operation}`
-// and consumed in call order; filters are recorded for assertions.
-// ---------------------------------------------------------------------------
-
-interface QueryResult {
-  data?: unknown;
-  error?: unknown;
-}
-
-interface RecordedCall {
-  table: string;
-  op: string;
-  filters: [string, string, unknown][];
-}
-
-let recorded: RecordedCall[] = [];
-
-function createFakeAdmin(responses: Record<string, QueryResult[]>) {
-  return {
-    from(table: string) {
-      let op = "select";
-      const filters: [string, string, unknown][] = [];
-
-      const take = (): QueryResult => {
-        const queue = responses[`${table}:${op}`];
-        return { data: null, error: null, ...queue?.shift() };
-      };
-
-      const builder: Record<string, unknown> = {};
-      const chain = () => builder;
-
-      for (const method of ["not", "order", "limit", "returns", "select", "neq"] as const) {
-        builder[method] = chain;
-      }
-      builder.or = (filter: string) => {
-        filters.push(["or", "", filter]);
-        return builder;
-      };
-      for (const method of ["eq", "is", "in"] as const) {
-        builder[method] = (column: string, value: unknown) => {
-          filters.push([method, column, value]);
-          return builder;
-        };
-      }
-      for (const method of ["insert", "update", "delete"] as const) {
-        builder[method] = () => {
-          op = method;
-          return builder;
-        };
-      }
-
-      const settle = () => {
-        recorded.push({ table, op, filters });
-        return Promise.resolve(take());
-      };
-
-      builder.maybeSingle = settle;
-      builder.single = settle;
-      builder.then = (
-        onFulfilled?: (value: QueryResult) => unknown,
-        onRejected?: (reason: unknown) => unknown
-      ) => settle().then(onFulfilled, onRejected);
-
-      return builder;
-    },
-  };
-}
 
 const TEAM = "11111111-1111-4111-8111-111111111111";
 
 beforeEach(() => {
-  recorded = [];
+  recorded.length = 0;
   vi.clearAllMocks();
 });
 
@@ -168,7 +99,7 @@ describe("listTeamEndpoints", () => {
     const shares = recorded.find((c) => c.table === "team_endpoints");
     expect(shares?.filters).toEqual([
       ["eq", "team_id", TEAM],
-      ["or", "", "shared_at.gt.-infinity"],
+      ["or", "shared_at.gt.-infinity", null],
     ]);
     // Metadata only: a suspended team still lists its shares.
     expect(mockFns.requireActiveTeam).not.toHaveBeenCalled();
@@ -255,7 +186,7 @@ describe("getShareMetadataForOwnedEndpoints", () => {
         op: "select",
         filters: [
           ["eq", "user_id", "user_1"],
-          ["or", "", "created_at.gt.-infinity"],
+          ["or", "created_at.gt.-infinity", null],
         ],
       },
     ]);
@@ -268,7 +199,7 @@ describe("getShareMetadataForOwnedEndpoints", () => {
 
     const shares = await getShareMetadataForOwnedEndpoints("user_1");
     expect(shares.size).toBe(2005);
-    expect(recorded.map((call) => call.filters.at(-1)![2])).toEqual([
+    expect(recorded.map((call) => call.filters.at(-1)![1])).toEqual([
       "created_at.gt.-infinity",
       ...["ep_999", "ep_1999"].map(
         (id) => `and(created_at.gt."${CREATED}"),and(created_at.eq."${CREATED}",id.gt."${id}")`

@@ -1,11 +1,10 @@
 import { createAdminClient } from "./admin";
-import { createPolarClient, isEndedSubscriptionError } from "@/lib/polar";
 import { recordRefund } from "@/lib/billing/refunds";
 import { livePlanSubscriptions } from "./billing";
 import { revokeAllAddons } from "./capacity-billing";
 import { closeRunsWithoutAccess } from "@/lib/tunnels/access";
 import { stopSharesUnderTeamNames } from "@/lib/tunnels/names";
-import { revokeTeamSubscription } from "./team-billing";
+import { revokePlanSubscription } from "./team-billing";
 
 /**
  * Thrown when account deletion cannot proceed because a live Polar subscription
@@ -19,17 +18,6 @@ export class AccountDeletionBillingError extends Error {
   constructor(message: string, options?: ErrorOptions) {
     super(message, options);
     this.name = "AccountDeletionBillingError";
-  }
-}
-
-async function revokePersonalSubscription(polarSubscriptionId: string): Promise<void> {
-  const polar = createPolarClient();
-  try {
-    await polar.subscriptions.revoke(polarSubscriptionId);
-  } catch (error) {
-    // A subscription Polar already ended (webhook still in flight) is fine to skip.
-    if (isEndedSubscriptionError(error)) return;
-    throw error;
   }
 }
 
@@ -87,7 +75,7 @@ export async function deleteAccountForUser(userId: string): Promise<void> {
       }
       if (!team.polar_subscription_id) continue;
       try {
-        await revokeTeamSubscription(team.polar_subscription_id);
+        await revokePlanSubscription(team.polar_subscription_id);
       } catch (error) {
         throw new AccountDeletionBillingError(
           `Could not cancel the subscription for team ${team.id}`,
@@ -133,7 +121,7 @@ export async function deleteAccountForUser(userId: string): Promise<void> {
       for (const subscription of others) {
         const id = String(subscription.id);
         await recordRefund({ target: { subscription: id }, reason: "duplicate_plan", userId });
-        await revokePersonalSubscription(id);
+        await revokePlanSubscription(id);
       }
     } catch (error) {
       throw new AccountDeletionBillingError("Could not cancel another plan subscription", {
@@ -144,7 +132,7 @@ export async function deleteAccountForUser(userId: string): Promise<void> {
 
   if (user?.polar_subscription_id) {
     try {
-      await revokePersonalSubscription(user.polar_subscription_id);
+      await revokePlanSubscription(user.polar_subscription_id);
     } catch (error) {
       throw new AccountDeletionBillingError("Could not cancel the Pro subscription", {
         cause: error,
@@ -155,12 +143,7 @@ export async function deleteAccountForUser(userId: string): Promise<void> {
   // 3. Teams this account created go with it, and their preview names with
   // them: previews under those names stop first. (Names this account kept in
   // other teams pass to those teams' owners, by a trigger on users.)
-  const { data: ownTeams, error: ownTeamsError } = await admin
-    .from("teams")
-    .select("id")
-    .eq("created_by", userId);
-  if (ownTeamsError) throw ownTeamsError;
-  await stopSharesUnderTeamNames((ownTeams ?? []).map((t) => t.id));
+  await stopSharesUnderTeamNames((createdRows ?? []).map((t) => t.id));
 
   // Data, then the auth user (cascades to users, endpoints, api_keys, teams).
   const { error: requestsError } = await admin.from("requests").delete().eq("user_id", userId);

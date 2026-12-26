@@ -10,10 +10,10 @@ import {
   type TeamPlan,
 } from "@/lib/polar";
 import { returnOrigin } from "@/lib/site-server";
-import { errors } from "@polar-sh/sdk/2026-10";
 import { ENTITLEMENTS, teamRequestLimit } from "@/lib/entitlements";
 import {
-  creditBalanceFromOrders,
+  MAX_TEAM_SEATS,
+  MIN_TEAM_SEATS,
   pastApprovedPeriod,
   quotePlanChange,
   quoteSeatChange,
@@ -26,6 +26,7 @@ import {
   addMonthsUtc,
   annualQuotaWindow,
   currencyOf,
+  customerCreditCents,
   MIN_ANNUAL_WINDOW_MS,
   remainingShare,
 } from "./billing";
@@ -33,10 +34,12 @@ import {
   asNonEmptyString,
   asRecord,
   cancellationState,
+  declinedCharge,
   duplicateVerdict,
   isLiveSubscriptionState,
   normalizeStoredSubscriptionStatus,
   parseEventTimestamp,
+  polarProductId,
   revokeSubscriptionQuietly,
   CHECKOUT_LINK_METADATA_KEY,
   type CheckoutExpected,
@@ -57,14 +60,6 @@ import { handOverTeamNames } from "@/lib/tunnels/names";
 
 /** Pooled request allowance granted per Teams seat, per period. */
 export const TEAM_SEAT_REQUEST_LIMIT = ENTITLEMENTS.team.requestLimit;
-
-/**
- * Both team plans start at two seats: Polar's Team Business products refuse
- * fewer, and Teams follows so an upgrade is always one product switch.
- * Teams subscribed before the minimum may keep one seat until they change it.
- */
-export const MIN_TEAM_SEATS = 2;
-const MAX_TEAM_SEATS = 1000;
 
 /** How long a cached Polar checkout session is reused instead of minting a new one. */
 const PENDING_CHECKOUT_TTL_MS = 30 * 60_000;
@@ -966,7 +961,7 @@ export async function updateTeamSeats(
       increasedAt = new Date();
     } catch (error) {
       const declined = declinedCharge(error, "no seats were added");
-      if (declined) throw declined;
+      if (declined) throw new TeamBillingError(declined.code, declined.message);
       throw error;
     }
 
@@ -1131,19 +1126,8 @@ export async function loadTeamSeatQuote(
     throw new TeamBillingError("seat_update_failed", "Could not read the current seat count");
   }
 
-  const orders: Array<{ totalAmount: number; appliedBalanceAmount: number }> = [];
-  for await (const order of polar.orders.iterList({
-    customer_id: subscription.customer_id,
-    limit: 100,
-  })) {
-    orders.push({
-      totalAmount: order.total_amount,
-      appliedBalanceAmount: order.applied_balance_amount,
-    });
-  }
-
   const pendingSeats = subscription.pending_update?.seats ?? null;
-  const creditBalanceCents = creditBalanceFromOrders(orders);
+  const creditBalanceCents = await customerCreditCents(polar, subscription.customer_id);
 
   return {
     team,
@@ -1175,22 +1159,6 @@ export async function loadTeamSeatQuote(
 // ---------------------------------------------------------------------------
 // Plan changes (Teams and Team Business, monthly or annual)
 // ---------------------------------------------------------------------------
-
-/** The Polar error a declined charge maps to, or null for any other error. */
-function declinedCharge(error: unknown, what: string): TeamBillingError | null {
-  // 402 covers a declined card (PaymentFailed) and a charge that needs the
-  // cardholder to authenticate (PaymentActionRequired, its own code: Polar
-  // emails a link to confirm it, so the change may still go through once
-  // they do).
-  if (!(error instanceof errors.SubscriptionsUpdate402Error)) return null;
-  const action = error.error.error === "PaymentActionRequired";
-  return new TeamBillingError(
-    action ? "payment_action_required" : "payment_failed",
-    action
-      ? `Your bank needs you to approve this payment, so ${what} yet. Approve it from the link in your Polar receipt email, or update the payment method under Invoices and payment method, and try again.`
-      : `Your payment method was declined, so ${what}. Update the payment method under Invoices and payment method and try again.`
-  );
-}
 
 /** A team on a live subscription that the owner may change, with its current plan. */
 async function teamForPlanChange(
@@ -1285,7 +1253,7 @@ export async function changeTeamPlan(
     updatedAt = new Date();
   } catch (error) {
     const declined = declinedCharge(error, "the plan was not changed");
-    if (declined) throw declined;
+    if (declined) throw new TeamBillingError(declined.code, declined.message);
     if (polarErrorCode(error) === "BelowMinimumSeats") {
       throw new TeamBillingError(
         "seats_below_minimum",
@@ -1466,17 +1434,7 @@ export async function loadTeamPlanQuote(
 
   let creditBalanceCents = 0;
   if (applies === "now") {
-    const orders: Array<{ totalAmount: number; appliedBalanceAmount: number }> = [];
-    for await (const order of polar.orders.iterList({
-      customer_id: subscription.customer_id,
-      limit: 100,
-    })) {
-      orders.push({
-        totalAmount: order.total_amount,
-        appliedBalanceAmount: order.applied_balance_amount,
-      });
-    }
-    creditBalanceCents = creditBalanceFromOrders(orders);
+    creditBalanceCents = await customerCreditCents(polar, subscription.customer_id);
   }
 
   return {
@@ -1513,10 +1471,11 @@ export async function loadTeamPlanQuote(
 }
 
 /**
- * Cancels immediately. Used by team deletion, which revokes before deleting the
- * row. A subscription Polar already ended (webhook still in flight) is fine to skip.
+ * Cancels immediately, a team's or an account's. Used by the deletions, which
+ * revoke before deleting the row. A subscription Polar already ended (webhook
+ * still in flight) is fine to skip.
  */
-export async function revokeTeamSubscription(polarSubscriptionId: string): Promise<void> {
+export async function revokePlanSubscription(polarSubscriptionId: string): Promise<void> {
   try {
     await createPolarClient().subscriptions.revoke(polarSubscriptionId);
   } catch (error) {
@@ -1777,9 +1736,7 @@ function pendingPlanFromEvent(
 ): { plan: TeamPlan; interval: BillingInterval } | null {
   const pending = teamPlanForProduct(asNonEmptyString(asRecord(data.pending_update)?.product_id));
   if (!pending) return null;
-  const current = teamPlanForProduct(
-    asNonEmptyString(data.product_id) ?? asNonEmptyString(asRecord(data.product)?.id)
-  );
+  const current = teamPlanForProduct(polarProductId(data));
   if (current && current.plan === pending.plan && current.interval === pending.interval) {
     return null;
   }
@@ -1929,8 +1886,7 @@ async function settleForeignTeamSubscription(
   current: Record<string, unknown>
 ): Promise<void> {
   const subscriptionId = asNonEmptyString(current.id);
-  const productId =
-    asNonEmptyString(current.product_id) ?? asNonEmptyString(asRecord(current.product)?.id);
+  const productId = polarProductId(current);
   // Why a live subscription the team does not hold was left alone, for the
   // audit log beside the report.
   let reason = subscriptionId === null ? "no_id" : "not_a_plan";
@@ -2117,8 +2073,7 @@ async function applyTeamSubscriptionState(
   // configuration) keeps the plan the team has, so a misconfiguration never
   // takes Team Business away from a paying team; a team without one is on
   // Teams, the original product.
-  const productId =
-    asNonEmptyString(data.product_id) ?? asNonEmptyString(asRecord(data.product)?.id);
+  const productId = polarProductId(data);
   let sold = teamPlanForProduct(productId);
   // Whether the case for an unknown product was stored: checked once the
   // event is applied, so a failed write never holds the team's state back,
@@ -2142,10 +2097,7 @@ async function applyTeamSubscriptionState(
         details: { productId },
       });
     }
-    sold = {
-      plan: team.business ? "team_business" : "team",
-      interval: team.billing_interval === "year" ? "year" : "month",
-    };
+    sold = storedTeamPlan(team);
   }
   const business = sold.plan === "team_business";
   const annual = sold.interval === "year";

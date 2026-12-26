@@ -454,7 +454,7 @@ vi.mock("@/lib/drops/target", () => ({
 }));
 
 vi.mock("@/lib/supabase/google-connections", () => ({
-  googleRefreshTokenById: async () => "refresh",
+  googleRefreshToken: async () => "refresh",
 }));
 
 vi.mock("@/lib/env", () => ({

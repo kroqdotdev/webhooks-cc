@@ -17,7 +17,7 @@ vi.mock("@/lib/rate-limit", () => ({
 }));
 vi.mock("@/lib/audit", () => ({ auditUserAction: vi.fn() }));
 vi.mock("@/lib/observability", () => ({ reportError: vi.fn() }));
-vi.mock("@/lib/supabase/teams", () => ({
+vi.mock("@/lib/supabase/teams-crud", () => ({
   createTeam: mocks.createTeam,
   listTeamsForUser: vi.fn(),
 }));

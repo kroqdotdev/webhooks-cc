@@ -43,6 +43,7 @@ vi.mock("./capacity-billing", () => ({
 }));
 
 import { errors } from "@polar-sh/sdk/2026-10";
+import { createFakeAdmin, recorded, type QueryResult } from "@/tests/fakes/recorded-queries";
 import {
   applyTeamPolarWebhookEvent,
   assignTeamSeat,
@@ -58,104 +59,9 @@ import {
   quoteTeamSeatChange,
   resubscribeTeam,
   revokeTeamSeat,
-  revokeTeamSubscription,
+  revokePlanSubscription,
   updateTeamSeats,
 } from "./team-billing";
-
-// ---------------------------------------------------------------------------
-// Minimal supabase-js query-builder double.
-//
-// Responses are queued per `${table}:${operation}` and consumed in call order,
-// so a function that hits the same table twice (owner check, then member count)
-// gets each queued response in turn. Anything unscripted resolves empty.
-// ---------------------------------------------------------------------------
-
-interface QueryResult {
-  data?: unknown;
-  error?: unknown;
-  count?: number;
-}
-
-interface RecordedCall {
-  table: string;
-  op: string;
-  payload?: unknown;
-}
-
-interface RecordedFilterCall {
-  table: string;
-  op: string;
-  filters: Array<[string, string, unknown]>;
-}
-
-let recorded: RecordedCall[] = [];
-// eq/is filters per query, kept out of `recorded` so exact-equality assertions
-// on it keep working.
-let recordedFilters: RecordedFilterCall[] = [];
-
-function createFakeAdmin(responses: Record<string, QueryResult[]>) {
-  return {
-    rpc(name: string, params?: unknown) {
-      recorded.push({ table: `rpc:${name}`, op: "rpc", payload: params });
-      const queue = responses[`rpc:${name}`];
-      const next = queue?.shift();
-      return Promise.resolve({ data: null, error: null, ...next });
-    },
-    from(table: string) {
-      let op = "select";
-      let payload: unknown;
-      const filters: Array<[string, string, unknown]> = [];
-
-      const take = (): QueryResult => {
-        const queue = responses[`${table}:${op}`];
-        const next = queue?.shift();
-        return { data: null, error: null, count: 0, ...next };
-      };
-
-      const builder: Record<string, unknown> = {};
-      const chain = () => builder;
-
-      for (const method of ["in", "order", "limit", "select"] as const) {
-        builder[method] = chain;
-      }
-
-      for (const method of ["eq", "is"] as const) {
-        builder[method] = (field: string, value: unknown) => {
-          filters.push([method, field, value]);
-          return builder;
-        };
-      }
-
-      builder.or = (expression: string) => {
-        filters.push(["or", expression, null]);
-        return builder;
-      };
-
-      for (const method of ["insert", "update", "delete"] as const) {
-        builder[method] = (value?: unknown) => {
-          op = method;
-          payload = value;
-          return builder;
-        };
-      }
-
-      const settle = () => {
-        recorded.push({ table, op, payload });
-        recordedFilters.push({ table, op, filters: [...filters] });
-        return Promise.resolve(take());
-      };
-
-      builder.maybeSingle = settle;
-      builder.single = settle;
-      builder.then = (
-        onFulfilled?: (value: QueryResult) => unknown,
-        onRejected?: (reason: unknown) => unknown
-      ) => settle().then(onFulfilled, onRejected);
-
-      return builder;
-    },
-  };
-}
 
 const OWNER_MEMBERSHIP: QueryResult = { data: { role: "owner" } };
 
@@ -176,8 +82,7 @@ function teamRow(overrides: Record<string, unknown> = {}) {
 }
 
 beforeEach(() => {
-  recorded = [];
-  recordedFilters = [];
+  recorded.length = 0;
   vi.clearAllMocks();
   vi.stubEnv("POLAR_TEAMS_PRODUCT_ID", "prod_teams_123");
   vi.stubEnv("POLAR_TEAM_BUSINESS_MONTHLY_PRODUCT_ID", "prod_team_business_123");
@@ -378,11 +283,13 @@ describe("createTeamCheckout", () => {
       success_url: "https://webhooks.cc/teams/team_1?subscribed=true",
       customer_id: "cus_team_1",
     });
-    expect(recorded).toContainEqual({
-      table: "teams",
-      op: "update",
-      payload: { polar_customer_id: "cus_team_1" },
-    });
+    expect(recorded).toContainEqual(
+      expect.objectContaining({
+        table: "teams",
+        op: "update",
+        payload: { polar_customer_id: "cus_team_1" },
+      })
+    );
     // The fresh session is cached for the reuse path (the lease claim also
     // writes pending_checkout, so match on the session's url).
     const cacheWrite = recorded.find(
@@ -403,11 +310,8 @@ describe("createTeamCheckout", () => {
     });
     // The cache write is fenced on the lease token, so a stalled request that
     // lost its lease cannot overwrite a newer claimant's session.
-    const cacheWriteIndex = recorded.indexOf(cacheWrite!);
     expect(
-      recordedFilters[cacheWriteIndex].filters.some(
-        (f) => f[0] === "eq" && f[1] === "pending_checkout->>created_at"
-      )
+      cacheWrite!.filters.some((f) => f[0] === "eq" && f[1] === "pending_checkout->>created_at")
     ).toBe(true);
   });
 
@@ -475,21 +379,23 @@ describe("createTeamCheckout", () => {
     // Links that followed it no longer do.
     expect(mockFns.detachCheckoutLinks).toHaveBeenCalledWith("co_1", undefined);
     // The cache follows, fenced on the session it read.
-    expect(recorded).toContainEqual({
-      table: "teams",
-      op: "update",
-      payload: {
-        pending_checkout: {
-          id: "co_1",
-          url: "https://sandbox.polar.sh/checkout/cached",
-          seats: 5,
-          product: "prod_team_business_year_123",
-          created_at: createdAt,
-          expires_at: null,
+    expect(recorded).toContainEqual(
+      expect.objectContaining({
+        table: "teams",
+        op: "update",
+        payload: {
+          pending_checkout: {
+            id: "co_1",
+            url: "https://sandbox.polar.sh/checkout/cached",
+            seats: 5,
+            product: "prod_team_business_year_123",
+            created_at: createdAt,
+            expires_at: null,
+          },
         },
-      },
-    });
-    const cacheWrite = recordedFilters.find((c) => c.table === "teams" && c.op === "update");
+      })
+    );
+    const cacheWrite = recorded.find((c) => c.table === "teams" && c.op === "update");
     expect(cacheWrite?.filters).toContainEqual(["eq", "pending_checkout->>created_at", createdAt]);
   });
 
@@ -897,23 +803,23 @@ describe("createTeamCheckout", () => {
 
     // A retry must be able to mint immediately instead of waiting out the
     // lease TTL.
-    expect(recorded).toContainEqual({
-      table: "teams",
-      op: "update",
-      payload: { pending_checkout: null },
-    });
+    expect(recorded).toContainEqual(
+      expect.objectContaining({
+        table: "teams",
+        op: "update",
+        payload: { pending_checkout: null },
+      })
+    );
     // The release is fenced on the lease token: a stalled request that lost
     // its lease must not null a newer claimant's session.
-    const releaseIndex = recorded.findIndex(
+    const release = recorded.find(
       (call) =>
         call.table === "teams" &&
         call.op === "update" &&
         (call.payload as Record<string, unknown>)?.pending_checkout === null
     );
     expect(
-      recordedFilters[releaseIndex].filters.some(
-        (f) => f[0] === "eq" && f[1] === "pending_checkout->>created_at"
-      )
+      release!.filters.some((f) => f[0] === "eq" && f[1] === "pending_checkout->>created_at")
     ).toBe(true);
   });
 });
@@ -973,7 +879,7 @@ describe("updateTeamSeats", () => {
     const subscriptionUpdate = vi.fn().mockImplementation(() => {
       // The RPC's row lock is what serializes the reduction against concurrent
       // invite accepts, so it must land before Polar is told.
-      expect(recorded).toContainEqual(rpcWrite);
+      expect(recorded).toContainEqual(expect.objectContaining(rpcWrite));
       return Promise.resolve({ id: "sub_1" });
     });
     mockFns.createPolarClient.mockReturnValue({ subscriptions: { update: subscriptionUpdate } });
@@ -1001,11 +907,13 @@ describe("updateTeamSeats", () => {
 
     await updateTeamSeats("user_1", "team_1", 5);
 
-    expect(recorded).toContainEqual({
-      table: "rpc:schedule_team_seat_reduction",
-      op: "rpc",
-      payload: { p_team_id: "team_1", p_seats: 5 },
-    });
+    expect(recorded).toContainEqual(
+      expect.objectContaining({
+        table: "rpc:schedule_team_seat_reduction",
+        op: "rpc",
+        payload: { p_team_id: "team_1", p_seats: 5 },
+      })
+    );
     expect(subscriptionUpdate).toHaveBeenCalledWith("sub_1", {
       seats: 5,
       proration_behavior: "next_period",
@@ -1045,7 +953,7 @@ describe("updateTeamSeats", () => {
     const subscriptionUpdate = vi.fn().mockImplementation(() => {
       // For an increase the DB write must wait for Polar: a concurrent invite
       // accept must never fill capacity Polar has not confirmed.
-      expect(recorded).not.toContainEqual(rpcWrite);
+      expect(recorded).not.toContainEqual(expect.objectContaining(rpcWrite));
       return Promise.resolve({ id: "sub_1" });
     });
     mockFns.createPolarClient.mockReturnValue({ subscriptions: { update: subscriptionUpdate } });
@@ -1057,19 +965,21 @@ describe("updateTeamSeats", () => {
       seats: 6,
       proration_behavior: "invoice",
     });
-    expect(recorded).toContainEqual(rpcWrite);
+    expect(recorded).toContainEqual(expect.objectContaining(rpcWrite));
     // Polar dropped any pending reduction; recorded with the confirmation time
     // so an older read cannot bring it back.
-    expect(recorded).toContainEqual({
-      table: "teams",
-      op: "update",
-      payload: {
-        pending_seats: null,
-        pending_plan: null,
-        pending_interval: null,
-        pending_seats_as_of: NOW.toISOString(),
-      },
-    });
+    expect(recorded).toContainEqual(
+      expect.objectContaining({
+        table: "teams",
+        op: "update",
+        payload: {
+          pending_seats: null,
+          pending_plan: null,
+          pending_interval: null,
+          pending_seats_as_of: NOW.toISOString(),
+        },
+      })
+    );
   });
 
   test("increase: leaves the database untouched when Polar rejects the update", async () => {
@@ -1234,12 +1144,14 @@ describe("updateTeamSeats", () => {
 
     await expect(updateTeamSeats("user_1", "team_1", 3)).rejects.toThrow("polar down");
 
-    const restore = recordedFilters.find((c) => c.table === "teams" && c.op === "update");
-    expect(recorded).toContainEqual({
-      table: "teams",
-      op: "update",
-      payload: { pending_seats: 4 },
-    });
+    const restore = recorded.find((c) => c.table === "teams" && c.op === "update");
+    expect(recorded).toContainEqual(
+      expect.objectContaining({
+        table: "teams",
+        op: "update",
+        payload: { pending_seats: 4 },
+      })
+    );
     // An overlapping request that scheduled something else since must win.
     expect(restore!.filters).toContainEqual(["eq", "pending_seats", 3]);
   });
@@ -1270,17 +1182,19 @@ describe("updateTeamSeats", () => {
     await updateTeamSeats("user_1", "team_1", 3);
 
     // Stamped with the time Polar's confirmation arrived.
-    expect(recorded).toContainEqual({
-      table: "teams",
-      op: "update",
-      payload: {
-        pending_seats: 3,
-        pending_plan: null,
-        pending_interval: null,
-        pending_seats_as_of: NOW.toISOString(),
-      },
-    });
-    const sync = recordedFilters.find((c) => c.table === "teams" && c.op === "update");
+    expect(recorded).toContainEqual(
+      expect.objectContaining({
+        table: "teams",
+        op: "update",
+        payload: {
+          pending_seats: 3,
+          pending_plan: null,
+          pending_interval: null,
+          pending_seats_as_of: NOW.toISOString(),
+        },
+      })
+    );
+    const sync = recorded.find((c) => c.table === "teams" && c.op === "update");
     expect(sync!.filters).toContainEqual(["eq", "polar_subscription_id", "sub_1"]);
     expect(sync!.filters).toContainEqual([
       "or",
@@ -1408,9 +1322,7 @@ describe("ensureOwnerSeat", () => {
         metadata: { userId: "user_owner", teamId: "team_1" },
       })
     );
-    expect(memberUpdates()).toEqual([
-      { table: "team_members", op: "update", payload: { polar_seat_id: "seat_owner" } },
-    ]);
+    expect(memberUpdates().map((call) => call.payload)).toEqual([{ polar_seat_id: "seat_owner" }]);
   });
 
   test("records a seat Polar already gave the owner instead of assigning another", async () => {
@@ -1492,7 +1404,7 @@ describe("ensureOwnerSeat", () => {
       { polar_seat_id: null },
       { polar_seat_id: "seat_new" },
     ]);
-    const clear = recordedFilters.find((c) => c.table === "team_members" && c.op === "update");
+    const clear = recorded.find((c) => c.table === "team_members" && c.op === "update");
     expect(clear!.filters).toContainEqual(["eq", "polar_seat_id", "seat_old"]);
   });
 
@@ -1690,11 +1602,13 @@ describe("subscription management", () => {
     await cancelTeamSubscription("user_1", "team_1");
 
     expect(subscriptionUpdate).toHaveBeenCalledWith("sub_1", { cancel_at_period_end: true });
-    expect(recorded).toContainEqual({
-      table: "teams",
-      op: "update",
-      payload: { cancel_at_period_end: true },
-    });
+    expect(recorded).toContainEqual(
+      expect.objectContaining({
+        table: "teams",
+        op: "update",
+        payload: { cancel_at_period_end: true },
+      })
+    );
   });
 
   test("cancelTeamSubscription rejects a team without a subscription", async () => {
@@ -1752,26 +1666,28 @@ describe("subscription management", () => {
     await resubscribeTeam("user_1", "team_1");
 
     expect(subscriptionUpdate).toHaveBeenCalledWith("sub_1", { cancel_at_period_end: false });
-    expect(recorded).toContainEqual({
-      table: "teams",
-      op: "update",
-      payload: { cancel_at_period_end: false },
-    });
+    expect(recorded).toContainEqual(
+      expect.objectContaining({
+        table: "teams",
+        op: "update",
+        payload: { cancel_at_period_end: false },
+      })
+    );
   });
 
-  test("revokeTeamSubscription revokes the Polar subscription immediately", async () => {
+  test("revokePlanSubscription revokes the Polar subscription immediately", async () => {
     const revoke = vi.fn().mockResolvedValue({ id: "sub_1" });
     mockFns.createPolarClient.mockReturnValue({ subscriptions: { revoke } });
 
-    await revokeTeamSubscription("sub_1");
+    await revokePlanSubscription("sub_1");
 
     expect(revoke).toHaveBeenCalledWith("sub_1");
 
     // Ended already, its webhook still on the way: nothing is left to revoke.
     revoke.mockRejectedValueOnce(new Error("This subscription is already canceled"));
-    await expect(revokeTeamSubscription("sub_1")).resolves.toBeUndefined();
+    await expect(revokePlanSubscription("sub_1")).resolves.toBeUndefined();
     revoke.mockRejectedValueOnce(new Error("polar down"));
-    await expect(revokeTeamSubscription("sub_1")).rejects.toThrow("polar down");
+    await expect(revokePlanSubscription("sub_1")).rejects.toThrow("polar down");
   });
 });
 
@@ -2039,7 +1955,8 @@ describe("subscription event guards", () => {
         })
       );
       const revoke = polarState({
-        sub_live: { ...TEAM_SUB, id: "sub_live", started_at: "2026-08-09T23:00:00Z" },
+        // The loser started 25 minutes before the winner of the write.
+        sub_live: { ...TEAM_SUB, id: "sub_live", started_at: "2026-08-10T00:25:00Z" },
         sub_2: { ...TEAM_SUB, id: "sub_2", checkout_id: "co_2" },
       });
 
@@ -2049,7 +1966,7 @@ describe("subscription event guards", () => {
         subscriptionEvent("sub_2")
       );
 
-      const activation = recordedFilters.find((c) => c.table === "teams" && c.op === "update");
+      const activation = recorded.find((c) => c.table === "teams" && c.op === "update");
       expect(activation?.filters).toContainEqual(["is", "polar_subscription_id", null]);
       expect(teamsUpdates()).toHaveLength(1);
       expect(mockFns.recordRefund).toHaveBeenCalledWith({
@@ -2058,56 +1975,6 @@ describe("subscription event guards", () => {
         teamId: "team_1",
       });
       expect(revoke).toHaveBeenCalledWith("sub_2");
-    });
-
-    test("activating at the same moment: a loser that started first is still ended", async () => {
-      vi.spyOn(console, "warn").mockImplementation(() => {});
-      const unsubscribed = {
-        data: {
-          polar_subscription_id: null,
-          subscription_status: null,
-          seats: 0,
-          period_start: null,
-        },
-      };
-      mockFns.createAdminClient.mockReturnValue(
-        createFakeAdmin({
-          // Read before the other activation wrote, then after it.
-          "teams:select": [unsubscribed, liveTeam],
-          "teams:update": [{ data: [] }],
-        })
-      );
-      // Twin checkouts: this one started 25 minutes before the one that won
-      // the activation write, inside the two-hour window.
-      const revoke = polarState({
-        sub_live: { ...TEAM_SUB, id: "sub_live", started_at: "2026-08-10T10:30:00Z" },
-        sub_2: {
-          ...TEAM_SUB,
-          id: "sub_2",
-          started_at: "2026-08-10T10:05:00Z",
-          checkout_id: "co_2",
-        },
-      });
-
-      await applyTeamPolarWebhookEvent(
-        "subscription.created",
-        "team_1",
-        subscriptionEvent("sub_2")
-      );
-
-      expect(teamsUpdates()).toHaveLength(1);
-      expect(mockFns.recordRefund).toHaveBeenCalledWith({
-        target: { subscription: "sub_2" },
-        reason: "duplicate_plan",
-        teamId: "team_1",
-      });
-      expect(mockFns.supersedeCheckoutLinks).toHaveBeenCalledWith(
-        "co_2",
-        undefined,
-        CUSTOMER_OF_EVENT
-      );
-      expect(revoke).toHaveBeenCalledWith("sub_2");
-      expect(revoke).not.toHaveBeenCalledWith("sub_live");
     });
 
     test("a second lost write still fails, so Polar delivers the event again", async () => {
@@ -2211,12 +2078,19 @@ describe("subscription event guards", () => {
       mockFns.createAdminClient.mockReturnValue(createFakeAdmin({ "teams:select": [liveTeam] }));
       // Both sessions were paid within the hour; the earlier one's event was
       // retried after a 5xx, so the later one is the subscription stored.
+      // Polar left out started_at: created_at says when each began.
       const revoke = polarState({
-        sub_live: { ...TEAM_SUB, id: "sub_live", started_at: "2026-08-10T10:30:00Z" },
+        sub_live: {
+          ...TEAM_SUB,
+          id: "sub_live",
+          started_at: null,
+          created_at: "2026-08-10T10:30:00Z",
+        },
         sub_first: {
           ...TEAM_SUB,
           id: "sub_first",
-          started_at: "2026-08-10T10:05:00Z",
+          started_at: null,
+          created_at: "2026-08-10T10:05:00Z",
           checkout_id: "co_first",
         },
       });
@@ -2242,84 +2116,6 @@ describe("subscription event guards", () => {
       expect(teamsUpdates()).toEqual([]);
       // Ended, not reported.
       expect(mockFns.auditSystemEvent).not.toHaveBeenCalled();
-    });
-
-    test("one that started more than two hours before the stored one is reported", async () => {
-      const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
-      mockFns.createAdminClient.mockReturnValue(createFakeAdmin({ "teams:select": [liveTeam] }));
-      const revoke = polarState({
-        sub_live: { ...TEAM_SUB, id: "sub_live", started_at: "2026-08-10T10:00:00Z" },
-        sub_early: { ...TEAM_SUB, id: "sub_early", started_at: "2026-08-10T07:30:00Z" },
-      });
-
-      await applyTeamPolarWebhookEvent(
-        "subscription.updated",
-        "team_1",
-        subscriptionEvent("sub_early")
-      );
-
-      expect(mockFns.recordRefund).not.toHaveBeenCalled();
-      expect(mockFns.supersedeCheckoutLinks).not.toHaveBeenCalled();
-      expect(revoke).not.toHaveBeenCalled();
-      expect(consoleError).toHaveBeenCalledWith(
-        "[team-billing] a team has a second live team plan subscription that did not start within two hours of the one it holds",
-        expect.objectContaining({ eventSubscriptionId: "sub_early" })
-      );
-    });
-
-    test("a twin is ended by when each was created when Polar left out when it started", async () => {
-      vi.spyOn(console, "warn").mockImplementation(() => {});
-      mockFns.createAdminClient.mockReturnValue(createFakeAdmin({ "teams:select": [liveTeam] }));
-      // Polar left out started_at: created_at says when each began.
-      const revoke = polarState({
-        sub_live: {
-          ...TEAM_SUB,
-          id: "sub_live",
-          started_at: null,
-          created_at: "2026-08-02T00:00:00Z",
-        },
-        sub_2: { ...TEAM_SUB, id: "sub_2", started_at: null, created_at: "2026-08-02T01:00:00Z" },
-      });
-
-      await applyTeamPolarWebhookEvent(
-        "subscription.created",
-        "team_1",
-        subscriptionEvent("sub_2")
-      );
-
-      expect(revoke).toHaveBeenCalledWith("sub_2");
-      expect(mockFns.recordRefund).toHaveBeenCalledTimes(1);
-    });
-
-    test("one that started more than two hours after the stored one is reported, neither ended nor refunded", async () => {
-      // A checkout is refused once the team is subscribed, so a real twin
-      // starts within the window; one a week later is more likely a
-      // replacement staff made in Polar.
-      const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
-      mockFns.createAdminClient.mockReturnValue(createFakeAdmin({ "teams:select": [liveTeam] }));
-      const revoke = polarState({
-        sub_live: { ...TEAM_SUB, id: "sub_live", started_at: "2026-08-01T00:00:00Z" },
-        sub_late: {
-          ...TEAM_SUB,
-          id: "sub_late",
-          started_at: "2026-08-08T00:00:00Z",
-          checkout_id: "co_late",
-        },
-      });
-
-      await applyTeamPolarWebhookEvent(
-        "subscription.created",
-        "team_1",
-        subscriptionEvent("sub_late")
-      );
-
-      expect(revoke).not.toHaveBeenCalled();
-      expect(mockFns.recordRefund).not.toHaveBeenCalled();
-      expect(mockFns.supersedeCheckoutLinks).not.toHaveBeenCalled();
-      expect(consoleError).toHaveBeenCalledWith(
-        "[team-billing] a team has a second live team plan subscription that did not start within two hours of the one it holds",
-        expect.objectContaining({ eventSubscriptionId: "sub_late" })
-      );
     });
 
     test("is reported, not ended, when Polar left out when either started", async () => {
@@ -2465,7 +2261,7 @@ describe("subscription event guards", () => {
       pending_interval: null,
       pending_seats_as_of: NOW.toISOString(),
     });
-    const sync = recordedFilters.filter((c) => c.table === "teams" && c.op === "update")[1];
+    const sync = recorded.filter((c) => c.table === "teams" && c.op === "update")[1];
     expect(sync.filters).toContainEqual([
       "or",
       `pending_seats_as_of.is.null,pending_seats_as_of.lt."${NOW.toISOString()}"`,
@@ -2568,7 +2364,7 @@ describe("subscription event guards", () => {
     // Two overlapping deliveries of the same renewal must not both zero the
     // pool: the write carries optimistic filters on the state that was read,
     // so the loser matches no rows.
-    const update = recordedFilters.find((c) => c.table === "teams" && c.op === "update");
+    const update = recorded.find((c) => c.table === "teams" && c.op === "update");
     expect(update).toBeDefined();
     expect(update!.filters).toContainEqual(["eq", "polar_subscription_id", "sub_1"]);
     expect(update!.filters).toContainEqual(["eq", "period_start", "2026-07-01T00:00:00.000Z"]);
@@ -2596,7 +2392,7 @@ describe("subscription event guards", () => {
 
     // An updated/active event read before a concurrent revoke must not
     // resurrect the revoked subscription's state after it.
-    const update = recordedFilters.find((c) => c.table === "teams" && c.op === "update");
+    const update = recorded.find((c) => c.table === "teams" && c.op === "update");
     expect(update).toBeDefined();
     expect(update!.filters).toContainEqual(["eq", "polar_subscription_id", "sub_1"]);
     expect(update!.filters).toContainEqual(["eq", "period_start", "2026-08-01T00:00:00.000Z"]);
@@ -2863,7 +2659,7 @@ describe("subscription event guards", () => {
 
     // The plan read with the row is part of the guard: a product switch keeps
     // the subscription id and the period.
-    const update = recordedFilters.find((c) => c.table === "teams" && c.op === "update");
+    const update = recorded.find((c) => c.table === "teams" && c.op === "update");
     expect(update!.filters).toContainEqual(["eq", "business", false]);
     expect(update!.filters).toContainEqual(["eq", "billing_interval", "month"]);
     // Nothing else was written: the schedule waits for the redelivery.
@@ -2914,7 +2710,7 @@ describe("subscription event guards", () => {
     await applyTeamPolarWebhookEvent("subscription.canceled", "team_1", { id: "sub_1" });
     await applyTeamPolarWebhookEvent("subscription.revoked", "team_1", { id: "sub_1" });
 
-    const updates = recordedFilters.filter((c) => c.table === "teams" && c.op === "update");
+    const updates = recorded.filter((c) => c.table === "teams" && c.op === "update");
     expect(updates).toHaveLength(2);
     for (const update of updates) {
       // A replacement subscription committing between the liveness read and
@@ -3102,7 +2898,7 @@ describe("changeTeamPlan", () => {
       proration_behavior: "invoice",
     });
 
-    recorded = [];
+    recorded.length = 0;
     mockFns.createAdminClient.mockReturnValue(admin(subscribed({ business: true })));
     await expect(changeTeamPlan("user_1", "team_1", "team", "month")).resolves.toEqual({
       applied: "renewal",
@@ -3112,16 +2908,18 @@ describe("changeTeamPlan", () => {
       proration_behavior: "next_period",
     });
     // Polar's pending update is mirrored with the time it was confirmed.
-    expect(recorded).toContainEqual({
-      table: "teams",
-      op: "update",
-      payload: {
-        pending_seats: null,
-        pending_plan: "team",
-        pending_interval: "month",
-        pending_seats_as_of: NOW.toISOString(),
-      },
-    });
+    expect(recorded).toContainEqual(
+      expect.objectContaining({
+        table: "teams",
+        op: "update",
+        payload: {
+          pending_seats: null,
+          pending_plan: "team",
+          pending_interval: "month",
+          pending_seats_as_of: NOW.toISOString(),
+        },
+      })
+    );
   });
 
   test("refuses what Polar would refuse or what needs another step first", async () => {
@@ -3234,16 +3032,18 @@ describe("keepTeamPlan", () => {
       seats: 3,
       proration_behavior: "next_period",
     });
-    expect(recorded).toContainEqual({
-      table: "teams",
-      op: "update",
-      payload: {
-        pending_seats: 3,
-        pending_plan: null,
-        pending_interval: null,
-        pending_seats_as_of: NOW.toISOString(),
-      },
-    });
+    expect(recorded).toContainEqual(
+      expect.objectContaining({
+        table: "teams",
+        op: "update",
+        payload: {
+          pending_seats: 3,
+          pending_plan: null,
+          pending_interval: null,
+          pending_seats_as_of: NOW.toISOString(),
+        },
+      })
+    );
   });
 });
 
@@ -3276,15 +3076,17 @@ describe("keepTeamPlan when Polar drops the seat reduction", () => {
       code: "seat_reduction_lost",
     });
     // What Polar holds now is recorded all the same.
-    expect(recorded).toContainEqual({
-      table: "teams",
-      op: "update",
-      payload: {
-        pending_seats: null,
-        pending_plan: null,
-        pending_interval: null,
-        pending_seats_as_of: NOW.toISOString(),
-      },
-    });
+    expect(recorded).toContainEqual(
+      expect.objectContaining({
+        table: "teams",
+        op: "update",
+        payload: {
+          pending_seats: null,
+          pending_plan: null,
+          pending_interval: null,
+          pending_seats_as_of: NOW.toISOString(),
+        },
+      })
+    );
   });
 });

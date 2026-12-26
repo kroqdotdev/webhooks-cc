@@ -6,7 +6,6 @@ import { reportError } from "@/lib/observability";
 import { lookedUpRow, withinLookupTime } from "@/lib/auth-unavailable";
 
 import { isUserPlan, type UserPlan } from "@/lib/entitlements";
-export type { UserPlan };
 export const MAX_KEYS_PER_USER = 10;
 
 export interface ApiKeyValidationResult {
@@ -101,7 +100,7 @@ export async function createApiKeyForUser(
   return { key, name, keyPrefix, expiresAt };
 }
 
-function isExpired(timestamp: string | null): boolean {
+export function isExpired(timestamp: string | null): boolean {
   if (!timestamp) return false;
   return new Date(timestamp).getTime() < Date.now();
 }
@@ -155,15 +154,6 @@ export async function validateApiKeyWithMetadata(
 async function lookUpApiKey(
   apiKey: string
 ): Promise<(ApiKeyValidationResult & { keyId: string }) | null> {
-  // AUDIT — null-user (unowned agent) key consumers of `userId`:
-  //   - api-auth.ts: returns `userId` from validation; widening to `string | null`
-  //     is consumed there (owned by task F3, not edited here).
-  //   - API routes: key rate limits on `endpoint-create:${userId}` and write
-  //     request-ownership rows keyed on `userId`. A null userId here would weaken
-  //     per-user rate limiting and ownership — which is why anonymous agent keys
-  //     are short-lived and claimed quickly (rebound to a real user on claim).
-  //   - Receiver capture path: does NOT read `api_keys` (it authenticates by
-  //     endpoint slug, not bearer key), so it is unaffected by unowned keys.
   const admin = createAdminClient();
   const keyHash = hashApiKey(apiKey);
 

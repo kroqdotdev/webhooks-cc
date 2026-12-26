@@ -42,8 +42,12 @@ vi.mock("./admin", () => ({
 }));
 
 import {
+  createFakeAdmin as fakeAdmin,
+  recorded,
+  type QueryResult,
+} from "@/tests/fakes/recorded-queries";
+import {
   addMonthsUtc,
-  addMonthUtc,
   annualQuotaWindow,
   applyPolarWebhookEvent,
   changePlanForUser,
@@ -65,79 +69,9 @@ async function apply(type: string, payload: Record<string, unknown>) {
   return applyPolarWebhookEvent(type, payload);
 }
 
-// ---------------------------------------------------------------------------
-// Minimal supabase-js query-builder double (same shape as team-billing.test.ts).
-// Responses are queued per `${table}:${operation}`; writes are recorded so the
-// tests can assert the exact update payloads.
-// ---------------------------------------------------------------------------
-
-interface QueryResult {
-  data?: unknown;
-  error?: unknown;
-}
-
-interface RecordedCall {
-  table: string;
-  op: string;
-  payload?: unknown;
-  filters?: Array<[string, string, unknown]>;
-}
-
-let recorded: RecordedCall[] = [];
-
-function createFakeAdmin(responses: Record<string, QueryResult[]>) {
-  return {
-    from(table: string) {
-      let op = "select";
-      let payload: unknown;
-      const filters: Array<[string, string, unknown]> = [];
-
-      const take = (): QueryResult => {
-        const queue = responses[`${table}:${op}`];
-        const next = queue?.shift();
-        // An update reads back the row it wrote, unless a test says otherwise.
-        const written = op === "update" ? [{ id: "user_1" }] : null;
-        return { data: written, error: null, ...next };
-      };
-
-      const builder: Record<string, unknown> = {};
-      const chain = () => builder;
-
-      for (const method of ["in", "order", "limit", "select"] as const) {
-        builder[method] = chain;
-      }
-
-      for (const method of ["eq", "is", "neq"] as const) {
-        builder[method] = (field: string, value: unknown) => {
-          filters.push([method, field, value]);
-          return builder;
-        };
-      }
-
-      for (const method of ["insert", "update", "delete"] as const) {
-        builder[method] = (value?: unknown) => {
-          op = method;
-          payload = value;
-          return builder;
-        };
-      }
-
-      const settle = () => {
-        recorded.push({ table, op, payload, filters: [...filters] });
-        return Promise.resolve(take());
-      };
-
-      builder.maybeSingle = settle;
-      builder.single = settle;
-      builder.then = (
-        onFulfilled?: (value: QueryResult) => unknown,
-        onRejected?: (reason: unknown) => unknown
-      ) => settle().then(onFulfilled, onRejected);
-
-      return builder;
-    },
-  };
-}
+// An update reads back the row it wrote, unless a test says otherwise.
+const createFakeAdmin = (responses: Record<string, QueryResult[]>) =>
+  fakeAdmin(responses, null, [{ id: "user_1" }]);
 
 function userUpdatePayload(): Record<string, unknown> | undefined {
   return recorded.find((call) => call.table === "users" && call.op === "update")?.payload as
@@ -175,7 +109,7 @@ function storedUser(overrides: Record<string, unknown> = {}) {
 }
 
 beforeEach(() => {
-  recorded = [];
+  recorded.length = 0;
   vi.clearAllMocks();
   vi.unstubAllEnvs();
   vi.useRealTimers();
@@ -260,7 +194,7 @@ describe("applyPolarWebhookEvent subscription.created/updated", () => {
 
   test("a renewal or an update of the same subscription keeps the quota email window", async () => {
     for (const periodStart of ["2026-07-01T00:00:00.000Z", "2026-08-01T00:00:00.000Z"]) {
-      recorded = [];
+      recorded.length = 0;
       mockFns.createAdminClient.mockReturnValue(
         createFakeAdmin({
           "users:select": [storedUser({ period_start: periodStart })],
@@ -303,7 +237,7 @@ describe("applyPolarWebhookEvent subscription.created/updated", () => {
     expect(update!.filters).toContainEqual(["eq", "period_start", "2026-07-01T00:00:00.000Z"]);
   });
 
-  test("a non-renewal update is compare-and-swapped on the observed state too", async () => {
+  test("a repeat event keeps the usage and is compare-and-swapped on the observed state too", async () => {
     mockFns.createAdminClient.mockReturnValue(
       createFakeAdmin({
         "users:select": [storedUser({ period_start: "2026-08-01T00:00:00.000Z" })],
@@ -904,7 +838,7 @@ describe("plan events apply Polar's current state", () => {
       await second({}, { started_at: "2026-08-01T10:00:00Z", created_at: "2026-08-01T10:00:00Z" });
       expectReported("not_a_twin");
       vi.clearAllMocks();
-      recorded = [];
+      recorded.length = 0;
       await second({ started_at: "2026-08-01T10:00:00Z", created_at: "2026-08-01T10:00:00Z" }, {});
       expectReported("not_a_twin");
     });
@@ -1294,9 +1228,9 @@ describe("plan events apply Polar's current state", () => {
   });
 
   test("a month added to the 31st lands on the last day of a shorter month", () => {
-    expect(addMonthUtc("2027-01-31T10:00:00.000Z")).toBe("2027-02-28T10:00:00.000Z");
-    expect(addMonthUtc("2028-01-31T10:00:00.000Z")).toBe("2028-02-29T10:00:00.000Z");
-    expect(addMonthUtc("2026-12-15T00:00:00.000Z")).toBe("2027-01-15T00:00:00.000Z");
+    expect(addMonthsUtc("2027-01-31T10:00:00.000Z", 1)).toBe("2027-02-28T10:00:00.000Z");
+    expect(addMonthsUtc("2028-01-31T10:00:00.000Z", 1)).toBe("2028-02-29T10:00:00.000Z");
+    expect(addMonthsUtc("2026-12-15T00:00:00.000Z", 1)).toBe("2027-01-15T00:00:00.000Z");
   });
 });
 
@@ -1472,7 +1406,7 @@ describe("a revoked plan hands over to a plan the customer still has live", () =
     // skipped subscription's renewal, or the redelivery of the event whose
     // revoke failed, arrives with no stored id to guard on.
     for (const event of ["subscription.updated", "subscription.created"] as const) {
-      recorded = [];
+      recorded.length = 0;
       mockFns.reportError.mockClear();
       mockFns.auditSystemEvent.mockClear();
       mockFns.createAdminClient.mockReturnValue(

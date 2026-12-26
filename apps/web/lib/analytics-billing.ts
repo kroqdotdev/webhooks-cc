@@ -6,7 +6,8 @@ import {
 import { planForProduct, teamPlanForProduct } from "@/lib/polar";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { resolveWebhookUserId } from "@/lib/supabase/billing";
-import { capacityProductKind, webhookProductId } from "@/lib/supabase/capacity-billing";
+import { polarProductId } from "@/lib/supabase/billing-shared";
+import { capacityProductKind } from "@/lib/supabase/capacity-billing";
 
 /**
  * Billing events for product analytics, from applied Polar webhooks: what was
@@ -49,7 +50,7 @@ export function billingAnalyticsEvent(
   teamId: string | null,
   data: Record<string, unknown>
 ): { event: string; properties: Record<string, unknown> } | null {
-  const product = analyticsProduct(webhookProductId(data));
+  const product = analyticsProduct(polarProductId(data));
   const account_kind = teamId ? "team" : "user";
   if (eventType === "order.paid") {
     const revenue = amountOf(data);
