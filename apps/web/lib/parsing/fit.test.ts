@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ParsedEmail } from "@webhooks-cc/sdk/email";
-import { clipText, fitAttachment, fitParsed, MAX_PARSED_BYTES } from "./fit";
+import { clipText, fitAttachment, fitParsed, fitRows, MAX_PARSED_BYTES } from "./fit";
 
 const EMOJI = String.fromCodePoint(0x1f4e6);
 
@@ -50,21 +50,21 @@ describe("fitAttachment", () => {
 });
 
 describe("fitParsed", () => {
-  it("keeps 30 line item columns with short names", () => {
+  it("keeps 30 line item columns with short names", async () => {
     const columns = Array.from({ length: 40 }, (_, i) => `${"k".repeat(200)}${i}`);
     const row = Object.fromEntries(columns.map((name) => [name, "v"]));
-    const fitted = fitParsed(parsed({ lineItems: [row], lineItemColumns: columns }));
+    const fitted = await fitParsed(parsed({ lineItems: [row], lineItemColumns: columns }));
     expect(fitted.lineItemColumns).toHaveLength(30);
     expect(Object.keys(fitted.lineItems[0])).toEqual(fitted.lineItemColumns);
     expect(fitted.lineItemColumns.every((name) => name.length <= 100)).toBe(true);
   });
 
-  it("leaves a small result as it is", () => {
+  it("leaves a small result as it is", async () => {
     const small = parsed({ fields: { order: "1" }, lineItems: [{ sku: "A-1" }] });
-    expect(fitParsed(small)).toEqual(small);
+    expect(await fitParsed(small)).toEqual(small);
   });
 
-  it("keeps a result with many files and line items within the budget", () => {
+  it("keeps a result with many files and line items within the budget", async () => {
     const sheet = {
       name: null,
       rows: Array.from({ length: 1000 }, () => ["c".repeat(500)]),
@@ -81,12 +81,37 @@ describe("fitParsed", () => {
         sheets: [sheet],
       })),
     });
-    const fitted = fitParsed(big);
+    const fitted = await fitParsed(big);
     expect(Buffer.byteLength(JSON.stringify(fitted))).toBeLessThanOrEqual(MAX_PARSED_BYTES);
     expect(fitted.truncated).toBe(true);
     expect(fitted.attachments).toHaveLength(20);
     expect(fitted.attachments[0].sheets![0].rowCount).toBe(1000);
     expect(fitted.lineItems.length).toBeGreaterThan(0);
     expect(fitted.lineItems[0].sku).toBe("S-0");
+  });
+
+  it("halves line items until they fit, and cuts them the same beforehand", async () => {
+    const lineItems = Array.from({ length: 900 }, (_, i) => ({
+      sku: `S-${i}`,
+      note: "é".repeat(999),
+    }));
+    const sheets = [{ name: "a", rows: [["1"]], rowCount: 1, truncated: false }];
+    const attachments = [{ index: 0, filename: "a.csv", format: "csv", pages: 1, sheets }];
+    const whole = parsed({ lineItems, lineItemColumns: ["sku", "note"], attachments });
+    const fitted = await fitParsed(whole);
+    expect(fitted.lineItems).toHaveLength(450);
+    const before = fitRows(lineItems);
+    expect(before.cut).toBe(true);
+    expect(await fitParsed({ ...whole, lineItems: before.rows }, { cut: true })).toEqual(fitted);
+  });
+
+  it("cuts at exactly the size allowed", async () => {
+    const result = parsed({
+      lineItems: [{ a: "1" }, { a: "2" }],
+      attachments: [{ index: 0, filename: "a.txt", format: "text", pages: 1, text: "é" }],
+    });
+    const max = Buffer.byteLength(JSON.stringify(result));
+    expect(await fitParsed(result, { max })).toEqual(result);
+    expect((await fitParsed(result, { max: max - 1 })).truncated).toBe(true);
   });
 });

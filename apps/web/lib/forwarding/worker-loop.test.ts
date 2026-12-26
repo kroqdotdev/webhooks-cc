@@ -319,8 +319,8 @@ vi.mock("@/lib/supabase/admin", () => ({
   }),
 }));
 
-vi.mock("@/lib/supabase/requests", () => ({
-  getRequestsByIds: async (ids: string[]) => {
+vi.mock("@/lib/supabase/requests", () => {
+  const getRequestsByIds = async (ids: string[]) => {
     if (queue.failLoads > 0) {
       queue.failLoads--;
       throw new Error("connection reset");
@@ -331,8 +331,14 @@ vi.mock("@/lib/supabase/requests", () => ({
       const email = { subject: "", from: [], to: [], cc: [], text, html: null, attachments: [] };
       return { ...captured(id), kind: "email", email };
     });
-  },
-}));
+  };
+  return {
+    getRequestsByIds,
+    getRequestsInPieces: async function* (ids: string[]) {
+      if (ids.length > 0) yield { ids, requests: await getRequestsByIds(ids) };
+    },
+  };
+});
 
 const captured = (id: string) => ({
   id,
@@ -862,10 +868,13 @@ describe("the forwarding loop", () => {
 
   it("asks for the next claim when all of the last one is built", async () => {
     queue.answersIn.set("*", 20);
-    const condition = { field: "method", op: "eq", value: "POST" };
-    const claim = { destination_filter: { conditions: [condition, condition, condition] } };
+    const claim = {
+      forward_format: "template",
+      forward_secret_encrypted: "x",
+      body_template: { text: "{{ body }}" },
+    };
     for (let i = 0; i < 40; i++) enqueue(`shop${i}`, 20, { claim });
-    // The clock moves by itself while something is searched.
+    // The clock moves by itself while something is built.
     let at = 0;
     vi.spyOn(performance, "now").mockImplementation(() => (at += 4));
     await start();

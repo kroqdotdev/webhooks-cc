@@ -1,7 +1,6 @@
 import { decryptSigningSecret } from "@/lib/crypto";
 import { createHmac } from "node:crypto";
 import {
-  buildEmailJson,
   inboundEmailPayloadBytes,
   isInboundEmailFormat,
   type EmailField,
@@ -10,18 +9,19 @@ import { emailFieldValues, storedEmailFields } from "@/lib/email-fields";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { withDeadline, withSupabaseCallTimeout } from "@/lib/supabase/call-timeout";
 import type { Database } from "@/lib/supabase/database";
-import { getRequestsByIds, type RequestRecord } from "@/lib/supabase/requests";
+import { getRequestsByIds, getRequestsInPieces, type RequestRecord } from "@/lib/supabase/requests";
 import {
   jsonByteLength,
-  renderJsonTemplate,
-  renderTemplate,
+  renderJsonTemplateSteps,
+  renderTemplateSteps,
   TemplateTooLargeError,
   templateWork,
   type Condition,
 } from "@webhooks-cc/sdk";
-import { templateContextFor, ruleSubjectFor } from "@/lib/request-context";
+import { emailJsonFor, templateContextFor, ruleSubjectFor } from "@/lib/request-context";
 import { conditionsHold } from "@/lib/rules";
 import { forAccount, ThreadEndedError } from "@/lib/thread";
+import { inTurns, rest } from "@/lib/turns";
 import type { Json } from "@/lib/supabase/database";
 import {
   chatPayload,
@@ -52,9 +52,9 @@ import { startHeartbeat } from "@/lib/status/heartbeat";
 import { withAttachmentPayloads } from "./attachments";
 import {
   RowsTooLargeError,
-  rowsBytes,
   rowsFor,
   storedSheetsConfig,
+  type BuiltRows,
 } from "@/lib/integrations/sheets";
 import {
   accessToken as googleAccessToken,
@@ -65,7 +65,15 @@ import {
 import { googleRefreshTokenById } from "@/lib/supabase/google-connections";
 import { dropUrl, storedFileDropConfig, type FileDropConfig } from "@/lib/drops/config";
 import { DropError, dropsOffered } from "@/lib/drops/connect";
-import { dropCellBytes, dropFile, dropFileName, type DropFile } from "@/lib/drops/files";
+import {
+  dropCellBytes,
+  dropFile,
+  dropFileBytes,
+  dropFileName,
+  dropPart,
+  type DropFile,
+  type DropPart,
+} from "@/lib/drops/files";
 import { openDropTarget, type DropTarget } from "@/lib/drops/target";
 import { dropForDestination, trustDropHostKey } from "@/lib/supabase/destinations";
 
@@ -234,21 +242,18 @@ interface Found {
 }
 
 /** The forwarded body and its signed headers for one email (the signed JSON format). */
-export function forwardRequest(
+export async function forwardRequest(
   request: RequestRecord,
   endpoint: { slug: string; name: string | null },
   secret: string,
   includeExtracts: boolean,
   fields: Record<string, string | null> | null = null
-): { body: string; headers: Record<string, string> } | null {
+): Promise<{ body: string; headers: Record<string, string> } | null> {
   if (request.kind !== "email" || !request.email) return null;
   const body = JSON.stringify(
-    buildEmailJson({ ...request, email: request.email }, endpoint, {
-      includeExtracts,
-      fields,
-      parsed: request.parsed ?? null,
-    })
+    await emailJsonFor({ ...request, email: request.email }, endpoint, { includeExtracts, fields })
   );
+  await rest();
   return { body, headers: forwardHeaders(secret, request.id, body) };
 }
 
@@ -480,6 +485,7 @@ export async function outgoingFor(
     settings.fieldValues === undefined
       ? await emailFieldValues(request, settings.emailFields ?? [])
       : settings.fieldValues;
+  await rest();
   if (isInboundEmailFormat(format)) {
     if (request.kind !== "email" || !request.email) {
       return { reason: "The email could not be read.", facts };
@@ -512,14 +518,16 @@ export async function outgoingFor(
   }
   if (format === "chat") {
     if (settings.messageTemplate) {
-      const context = templateContextFor(request, endpoint, {
+      const context = await templateContextFor(request, endpoint, {
         includeExtracts: settings.showEmailExtracts,
         withSignature: true,
         fields,
       });
       const maxBytes = CHAT_MESSAGE_CHARS * 4;
       const work = templateWork(maxBytes);
-      const text = renderTemplate(settings.messageTemplate, context, { maxBytes, work });
+      const text = await inTurns(
+        renderTemplateSteps(settings.messageTemplate, context, { maxBytes, work })
+      );
       const stopped = work.left < 0;
       if (stopped) logTemplateStopped(format);
       if (!text.trim()) {
@@ -547,14 +555,19 @@ export async function outgoingFor(
     let body: string;
     const work = templateWork(MAX_TEMPLATE_BYTES);
     try {
-      const context = templateContextFor(request, endpoint, {
+      const context = await templateContextFor(request, endpoint, {
         includeExtracts: settings.showEmailExtracts,
         withSignature: true,
         fields,
       });
-      body = JSON.stringify(
-        renderJsonTemplate(settings.bodyTemplate, context, { maxBytes: MAX_TEMPLATE_BYTES, work })
+      const filled = await inTurns(
+        renderJsonTemplateSteps(settings.bodyTemplate, context, {
+          maxBytes: MAX_TEMPLATE_BYTES,
+          work,
+        })
       );
+      body = JSON.stringify(filled);
+      await rest();
     } catch (error) {
       if (work.left < 0) logTemplateStopped(format);
       if (error instanceof TemplateTooLargeError) {
@@ -579,7 +592,13 @@ export async function outgoingFor(
   if (format === "json") {
     const prepared =
       request.kind === "email"
-        ? forwardRequest(request, endpoint, settings.secret, settings.showEmailExtracts, fields)
+        ? await forwardRequest(
+            request,
+            endpoint,
+            settings.secret,
+            settings.showEmailExtracts,
+            fields
+          )
         : forwardRequestJson(request, endpoint, settings.secret);
     if (!prepared) return { reason: "The email could not be read.", facts };
     const headers = { ...prepared.headers };
@@ -939,14 +958,11 @@ type BatchItem = {
 /** The Sheets rows of one delivery. */
 type SheetsBatchItem = { claim: Claim; rows: string[][] };
 
-/** Requests of a batch are loaded this many at a time (and the id list stays short in the URL). */
-const BATCH_LOAD_CHUNK = 50;
-
 /**
  * The deliveries of a batch that go out: the claimed one and the rows
  * claimed with it, each through its own filter and throttle (skipped,
  * released or failed here as a single delivery would be). Each admitted
- * delivery is handed to `onItem` as its chunk loads, so a large batch never
+ * delivery is handed to `onItem` as its request loads, so a large batch never
  * holds every request at once. Once `isFull` says so (the batch is full, or
  * out of time) or the others' searches take long, the rest goes back to the
  * queue unread.
@@ -981,6 +997,7 @@ async function admitBatch(
       return;
     }
     if (isOver()) return release(itemClaim, 0);
+    await rest();
     const { fields, verdict } = itemClaim.found ?? (await find(itemClaim, itemRequest));
     if (!itemClaim.bypass_filter) {
       if (verdict === "skip") {
@@ -1024,13 +1041,15 @@ async function admitBatch(
     found: undefined,
     searchMs: undefined,
   });
-  let done = 0;
+  const waiting = Map.groupBy(extra, (row) => row.request_id);
   const admitOthers = async () => {
-    for (; done < extra.length && !isOver(); done += BATCH_LOAD_CHUNK) {
-      const chunk = extra.slice(done, done + BATCH_LOAD_CHUNK);
-      const requests = await getRequestsByIds([...new Set(chunk.map((row) => row.request_id))]);
-      const loaded = new Map(requests.map((r) => [r.id, r]));
-      for (const row of chunk) await admit(asClaim(row), loaded.get(row.request_id));
+    for await (const piece of getRequestsInPieces([...waiting.keys()])) {
+      const loaded = new Map(piece.requests.map((r) => [r.id, r]));
+      for (const id of piece.ids) {
+        for (const row of waiting.get(id) ?? []) await admit(asClaim(row), loaded.get(id));
+        waiting.delete(id);
+      }
+      if (isOver()) break;
     }
   };
   if (!isOver()) {
@@ -1042,8 +1061,8 @@ async function admitBatch(
       },
     });
   }
-  for (const row of extra.slice(done)) {
-    await settle(asClaim(row), (target) => release(target, 0));
+  for (const rows of waiting.values()) {
+    for (const row of rows) await settle(asClaim(row), (target) => release(target, 0));
   }
 }
 
@@ -1082,9 +1101,9 @@ async function deliverSheets(claim: Claim, request: RequestRecord): Promise<void
   // What does not fit in this append, or in its time, goes in the next one.
   const isOver = () => full || performance.now() - started > SHEETS_BUILD_MS;
   await admitBatch(claim, request, more ?? [], fail, isOver, async (item) => {
-    let rows: string[][];
+    let built: BuiltRows;
     try {
-      rows = rowsFor(item.request, config, endpoint, {
+      built = await rowsFor(item.request, config, endpoint, {
         includeExtracts: item.claim.show_email_extracts,
         fields: item.fields,
         maxChars: MAX_SHEETS_APPEND_CHARS,
@@ -1102,15 +1121,16 @@ async function deliverSheets(claim: Claim, request: RequestRecord): Promise<void
       }
       return fail(item.claim, "This request makes more rows than one append can hold.", false);
     }
-    const added = rows.reduce((sum, row) => sum + row.reduce((n, value) => n + value.length, 0), 0);
-    const addedBytes = rowsBytes(rows, jsonByteLength);
-    if (chars + added > MAX_SHEETS_APPEND_CHARS || bytes + addedBytes > MAX_SHEETS_APPEND_BYTES) {
+    if (
+      chars + built.chars > MAX_SHEETS_APPEND_CHARS ||
+      bytes + built.bytes > MAX_SHEETS_APPEND_BYTES
+    ) {
       full = true;
       return release(item.claim, 0);
     }
-    chars += added;
-    bytes += addedBytes;
-    batch.push({ claim: item.claim, rows });
+    chars += built.chars;
+    bytes += built.bytes;
+    batch.push({ claim: item.claim, rows: built.rows });
   });
   if (batch.length === 0) return;
   if (performance.now() - started > SHEETS_LEASE_SECONDS * 1000 - SHEETS_SEND_MS) {
@@ -1173,32 +1193,31 @@ async function deliverSheets(claim: Claim, request: RequestRecord): Promise<void
   }
 }
 
-/** What one delivery adds to a drop's file: rows (CSV, XML) or a document (JSON). */
+/** What one delivery adds to a drop's file: its rows (CSV, XML) or its document (JSON). */
 async function dropContent(
   item: BatchItem,
   config: FileDropConfig,
   endpoint: { slug: string; name: string | null },
-  maxBytes: number
-): Promise<{ rows: string[][]; document: unknown }> {
+  headers: string[]
+): Promise<DropPart> {
   const options = { includeExtracts: item.claim.show_email_extracts, fields: item.fields };
   if (config.file !== "json") {
     const { file } = config;
-    const written = { cellBytes: (value: string) => dropCellBytes(file, value), max: maxBytes };
-    return {
-      rows: rowsFor(item.request, config, endpoint, { ...options, maxChars: maxBytes, written }),
-      document: null,
-    };
+    const { rows } = await rowsFor(item.request, config, endpoint, {
+      ...options,
+      maxChars: MAX_DROP_FILE_BYTES,
+      written: { cellBytes: (value) => dropCellBytes(file, value), max: MAX_DROP_FILE_BYTES },
+    });
+    return dropPart(file, headers, { rows }, config.batch);
   }
   // The JSON forwarding sends, with attachments as the destination carries them.
   const request = await withAttachmentPayloads(item.request, item.claim.attachments);
   const document =
     request.kind === "email" && request.email
-      ? buildEmailJson({ ...request, email: request.email }, endpoint, {
-          ...options,
-          parsed: request.parsed ?? null,
-        })
+      ? await emailJsonFor({ ...request, email: request.email }, endpoint, options)
       : buildRequestJson(request, endpoint);
-  return { rows: [], document };
+  await rest();
+  return dropPart(config.file, headers, { document }, config.batch);
 }
 
 /** Every connection of one drop ends by then, well inside its lease. */
@@ -1340,49 +1359,36 @@ async function deliverFileDrop(claim: Claim, request: RequestRecord): Promise<vo
   try {
     if (config.batch) {
       const held: Claim[] = [];
-      const rows: string[][] = [];
-      const documents: unknown[] = [];
+      const parts: DropPart[] = [];
       let first: RequestRecord | null = null;
-      // The file's header row (or the empty document) is there whatever it holds.
-      const empty = dropFile(config.file, "", { headers, rows: [], documents: [], batch: true })
-        .data.byteLength;
-      let size = empty;
+      let bytes = 0;
       let full = false;
+      const sizeOf = (count: number, partBytes: number) =>
+        dropFileBytes(config.file, headers, { count, bytes: partBytes }, true);
       // The next batch takes what does not fit in this one, or in its time.
       const isOver = () => full || Date.now() >= deadlineAt - DROP_DEADLINE_MS + DROP_BUILD_MS;
       await admitBatch(claim, request, more ?? [], fail, isOver, async (item) => {
-        let content: { rows: string[][]; document: unknown };
+        let part: DropPart;
         try {
-          content = await dropContent(item, config, endpoint, MAX_DROP_FILE_BYTES);
+          part = await dropContent(item, config, endpoint, headers);
         } catch (rowsError) {
           if (!(rowsError instanceof RowsTooLargeError)) throw rowsError;
           return tooLarge([item.claim], rowsError.filters);
         }
-        // What the delivery adds to the file as written (escaping, quoting,
-        // element names and separators included): a file of it alone, less
-        // the empty file.
-        const added =
-          dropFile(config.file, "", {
-            headers,
-            rows: content.rows,
-            documents: content.document === null ? [] : [content.document],
-            batch: true,
-          }).data.byteLength - empty;
         // Too large even alone: released, it would be claimed again forever.
-        if (empty + added > MAX_DROP_FILE_BYTES) return tooLarge([item.claim]);
-        if (size + added > MAX_DROP_FILE_BYTES) {
+        if (sizeOf(1, part.bytes) > MAX_DROP_FILE_BYTES) return tooLarge([item.claim]);
+        if (sizeOf(parts.length + 1, bytes + part.bytes) > MAX_DROP_FILE_BYTES) {
           full = true;
           return release(item.claim, 0);
         }
-        size += added;
+        bytes += part.bytes;
+        parts.push(part);
         held.push(item.claim);
         first ??= item.request;
-        rows.push(...content.rows);
-        if (content.document !== null) documents.push(content.document);
       });
       if (held.length === 0 || !first) return;
       const firstRequest = first as RequestRecord;
-      const file = dropFile(
+      const file = await dropFile(
         config.file,
         dropFileName(
           config.prefix,
@@ -1390,7 +1396,9 @@ async function deliverFileDrop(claim: Claim, request: RequestRecord): Promise<vo
           config.file,
           true
         ),
-        { headers, rows, documents, batch: true }
+        headers,
+        parts,
+        true
       );
       if (pastDeadline()) {
         for (const heldClaim of held) await release(heldClaim, 0);
@@ -1402,14 +1410,14 @@ async function deliverFileDrop(claim: Claim, request: RequestRecord): Promise<vo
       // connect fails them all, as it should).
       const isOver = () => pastDeadline() && !openError;
       await admitBatch(claim, request, more ?? [], fail, isOver, async (item) => {
-        let content: { rows: string[][]; document: unknown };
+        let part: DropPart;
         try {
-          content = await dropContent(item, config, endpoint, MAX_DROP_FILE_BYTES);
+          part = await dropContent(item, config, endpoint, headers);
         } catch (rowsError) {
           if (!(rowsError instanceof RowsTooLargeError)) throw rowsError;
           return tooLarge([item.claim], rowsError.filters);
         }
-        const file = dropFile(
+        const file = await dropFile(
           config.file,
           dropFileName(
             config.prefix,
@@ -1417,12 +1425,9 @@ async function deliverFileDrop(claim: Claim, request: RequestRecord): Promise<vo
             config.file,
             false
           ),
-          {
-            headers,
-            rows: content.rows,
-            documents: content.document === null ? [] : [content.document],
-            batch: false,
-          }
+          headers,
+          [part],
+          false
         );
         if (file.data.byteLength > MAX_DROP_FILE_BYTES) return tooLarge([item.claim]);
         await write(file, [item.claim]);

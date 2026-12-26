@@ -1,4 +1,5 @@
 import type { ParsedAttachment, ParsedEmail } from "@webhooks-cc/sdk/email";
+import { rest } from "../turns.ts";
 
 /**
  * Keeps a parsed result small enough to travel with the email: it goes into
@@ -89,12 +90,47 @@ export function fitAttachment(
 }
 
 /**
+ * How many of `sizes` (each row's JSON) are kept so that they take at most
+ * `room` bytes as a list: all, or half of them, or half of that, and so on.
+ */
+function rowsKept(sizes: readonly number[], room: number): number {
+  let keep = sizes.length;
+  let bytes = sizes.reduce((sum, bytes) => sum + bytes, 0);
+  while (keep > 0 && bytes + 2 + (keep - 1) > room) {
+    const half = Math.floor(keep / 2);
+    for (let i = half; i < keep; i++) bytes -= sizes[i];
+    keep = half;
+  }
+  return keep;
+}
+
+/** Line items that alone could never fit the result cut as fitParsed() would cut them. */
+export function fitRows<T>(rows: T[]): { rows: T[]; cut: boolean } {
+  const keep = rowsKept(rows.map(size), MAX_PARSED_BYTES);
+  return { rows: rows.slice(0, keep), cut: keep < rows.length };
+}
+
+/** Each value's size as JSON. */
+async function sizesOf(values: readonly unknown[]): Promise<number[]> {
+  const sizes: number[] = [];
+  for (const value of values) {
+    sizes.push(size(value));
+    await rest();
+  }
+  return sizes;
+}
+
+/**
  * The whole result within MAX_PARSED_BYTES: each attachment within its own
  * budget first; then, while it is still too large, the attachments' rows
  * and text go (their counts stay), then line items from the end. `truncated`
- * says something was cut; the stored parse has all of it.
+ * says something was cut; the stored parse has all of it. `cut` says that
+ * line items were cut before (fitRows).
  */
-export function fitParsed(parsed: ParsedEmail, max = MAX_PARSED_BYTES): ParsedEmail {
+export async function fitParsed(
+  parsed: ParsedEmail,
+  { max = MAX_PARSED_BYTES, cut = false }: { max?: number; cut?: boolean } = {}
+): Promise<ParsedEmail> {
   // Columns: at most 30, with short names; a column name can be the
   // sender's (a sheet's header), so it is cut like a value.
   const names = parsed.lineItemColumns.length
@@ -103,28 +139,45 @@ export function fitParsed(parsed: ParsedEmail, max = MAX_PARSED_BYTES): ParsedEm
   const kept = names.slice(0, MAX_COLUMNS);
   const shortNames = uniqueNames(kept);
   const short = new Map(kept.map((name, i) => [name, shortNames[i]]));
-  const lineItems = parsed.lineItems.map((row) =>
-    Object.fromEntries(
-      kept
-        .filter((name) => Object.prototype.hasOwnProperty.call(row, name))
-        .map((name) => {
-          const value = row[name];
-          return [short.get(name)!, value === null ? null : clipText(value, MAX_CELL_CHARS)];
-        })
-    )
-  );
-  let result: ParsedEmail = {
+  const lineItems: ParsedEmail["lineItems"] = [];
+  for (const row of parsed.lineItems) {
+    lineItems.push(
+      Object.fromEntries(
+        kept
+          .filter((name) => Object.prototype.hasOwnProperty.call(row, name))
+          .map((name) => {
+            const value = row[name];
+            return [short.get(name)!, value === null ? null : clipText(value, MAX_CELL_CHARS)];
+          })
+      )
+    );
+    await rest();
+  }
+  const attachments: ParsedAttachment[] = [];
+  for (const attachment of parsed.attachments) {
+    attachments.push(fitAttachment(attachment));
+    await rest();
+  }
+  const result: ParsedEmail = {
     ...parsed,
     lineItems,
     lineItemColumns: parsed.lineItemColumns.length ? kept.map((name) => short.get(name)!) : [],
-    attachments: parsed.attachments.map((attachment) => fitAttachment(attachment)),
+    attachments,
   };
-  if (size(result) <= max) return result;
-  result = {
+  const rowSizes = await sizesOf(lineItems);
+  // The size of a result whose lists have these sizes: a comma between two
+  // items, and the lists' brackets counted with the rest.
+  const list = (sizes: readonly number[]) =>
+    sizes.reduce((sum, bytes) => sum + bytes, 0) + Math.max(sizes.length - 1, 0);
+  const without = size({ ...result, lineItems: [], attachments: [] });
+  if (!cut && without + list(rowSizes) + list(await sizesOf(attachments)) <= max) {
+    return result;
+  }
+  const bare: ParsedEmail = {
     ...result,
     truncated: true,
-    attachments: result.attachments.map(({ sheets, text, ...rest }) => ({
-      ...rest,
+    attachments: attachments.map(({ sheets, text, ...facts }) => ({
+      ...facts,
       ...(sheets
         ? {
             sheets: sheets.map((sheet) => ({
@@ -139,11 +192,7 @@ export function fitParsed(parsed: ParsedEmail, max = MAX_PARSED_BYTES): ParsedEm
       truncated: true,
     })),
   };
-  if (size(result) <= max) return result;
   // Line items last: halve until they fit.
-  let keep = result.lineItems.length;
-  while (keep > 0 && size({ ...result, lineItems: result.lineItems.slice(0, keep) }) > max) {
-    keep = Math.floor(keep / 2);
-  }
-  return { ...result, lineItems: result.lineItems.slice(0, keep) };
+  const room = max - size({ ...bare, lineItems: [] }) + 2;
+  return { ...bare, lineItems: lineItems.slice(0, rowsKept(rowSizes, room)) };
 }

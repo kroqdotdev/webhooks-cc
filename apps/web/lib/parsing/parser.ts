@@ -83,13 +83,14 @@ export function parserFormatFor(filename: string | null, contentType: string): P
   return null;
 }
 
-function failed(
+/** The output, as JSON, for a file that could not be parsed. */
+export function failedParse(
   format: ParserFormat,
   code: string,
   message: string,
   transient = false
-): ParserOutput {
-  return {
+): Buffer {
+  const output: ParserOutput = {
     ...(transient ? { transient: true } : {}),
     format,
     pages: 0,
@@ -99,20 +100,30 @@ function failed(
     pageTexts: null,
     error: { code, message },
   };
+  return Buffer.from(JSON.stringify(output));
 }
 
+/** For a file the parser made nothing of. */
+export function unreadable(format: ParserFormat, transient = false): Buffer {
+  return failedParse(format, "malformed", "The file could not be read.", transient);
+}
+
+/**
+ * Parses one file: the parser's output (ParserOutput) as the JSON it wrote,
+ * up to 40 MB of it, for the thread to read (lib/thread-jobs.ts).
+ */
 export async function runParser(
   bytes: Uint8Array,
   format: ParserFormat,
   maxPages: number,
   timeoutMs = TIMEOUT_MS
-): Promise<ParserOutput> {
+): Promise<Buffer> {
   const bin = parserPath();
   if (!bin) {
-    return failed(format, "unavailable", "The parser is not installed on this server.", true);
+    return failedParse(format, "unavailable", "The parser is not installed on this server.", true);
   }
   if (bytes.byteLength > MAX_PARSE_BYTES)
-    return failed(format, "too_large", "The file is too large to parse.");
+    return failedParse(format, "too_large", "The file is too large to parse.");
   const pages = Math.max(1, Math.min(Math.floor(maxPages), MAX_PAGES_PER_FILE));
   return new Promise((resolve) => {
     const child = spawn(bin, ["--format", format, "--max-pages", String(pages)], {
@@ -122,7 +133,7 @@ export async function runParser(
     const chunks: Buffer[] = [];
     let size = 0;
     let settled = false;
-    const finish = (output: ParserOutput) => {
+    const finish = (output: Buffer) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
@@ -132,31 +143,29 @@ export async function runParser(
     const timer = setTimeout(() => {
       child.kill("SIGKILL");
       // Cut short by the job's time, it says nothing about the file.
-      finish(failed(format, "malformed", "The file took too long to parse.", limit < TIMEOUT_MS));
+      finish(
+        failedParse(format, "malformed", "The file took too long to parse.", limit < TIMEOUT_MS)
+      );
     }, limit);
     child.stdout.on("data", (chunk: Buffer) => {
       size += chunk.length;
       if (size > MAX_OUTPUT_BYTES) {
         child.kill("SIGKILL");
-        finish(failed(format, "too_large", "The file has too much content to parse."));
+        finish(failedParse(format, "too_large", "The file has too much content to parse."));
         return;
       }
       chunks.push(chunk);
     });
     child.on("error", () =>
-      finish(failed(format, "unavailable", "The parser could not start.", true))
+      finish(failedParse(format, "unavailable", "The parser could not start.", true))
     );
     child.on("close", (code) => {
       if (code !== 0) {
         // Exit 3: the sandbox could not be set up, which is the server's doing.
-        finish(failed(format, "malformed", "The file could not be read.", code === 3));
+        finish(unreadable(format, code === 3));
         return;
       }
-      try {
-        finish(JSON.parse(Buffer.concat(chunks).toString("utf8")) as ParserOutput);
-      } catch {
-        finish(failed(format, "malformed", "The file could not be read."));
-      }
+      finish(Buffer.concat(chunks));
     });
     child.stdin.on("error", () => undefined);
     child.stdin.end(Buffer.from(bytes));

@@ -1,7 +1,13 @@
 import type net from "node:net";
 import { randomBytes } from "node:crypto";
 import tls from "node:tls";
-import { CONNECT_TIMEOUT_MS, DropError, openDropSocket, type DropConnections } from "./connect";
+import {
+  CONNECT_TIMEOUT_MS,
+  DropError,
+  fileStream,
+  openDropSocket,
+  type DropConnections,
+} from "./connect";
 import { secureSocket } from "./tls";
 
 /**
@@ -330,10 +336,11 @@ export class FtpSession {
     try {
       await new Promise<void>((resolve, reject) => {
         let sent = false;
-        socket.end(data, () => {
+        socket.once("finish", () => {
           sent = true;
           resolve();
         });
+        fileStream(data).pipe(socket);
         socket.once("error", () => reject(new DropError("The data connection broke.")));
         socket.once("close", () => {
           if (!sent) reject(new DropError("The data connection closed before the file was sent."));

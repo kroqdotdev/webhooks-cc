@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { nextTurn, rest } from "./turns";
+import { encodeInTurns, inTurns, joinInTurns, nextTurn, rest, writtenCells } from "./turns";
 
 describe("turns", () => {
   it("give one waiter its turn per round of the event loop", async () => {
@@ -17,11 +17,15 @@ describe("turns", () => {
   it("let other work run during steps that take long", async () => {
     let other = 0;
     const timer = setInterval(() => other++, 1);
-    for (let i = 0; i < 20; i++) {
-      const until = performance.now() + 5;
-      while (performance.now() < until);
-      await rest();
+    function* steps() {
+      for (let i = 0; i < 20; i++) {
+        const until = performance.now() + 5;
+        while (performance.now() < until);
+        yield;
+      }
+      return "done";
     }
+    expect(await inTurns(steps())).toBe("done");
     clearInterval(timer);
     expect(other).toBeGreaterThan(3);
   });
@@ -46,5 +50,42 @@ describe("turns", () => {
     await Promise.resolve();
     await rest();
     expect(elsewhere).toBe(true);
+  });
+});
+
+describe("encodeInTurns", () => {
+  it("joins pieces of any size", async () => {
+    const pieces = ["", "æ🙂", "x".repeat(200_000), ...Array<string>(500).fill("é,"), "end"];
+    const all = await joinInTurns(await encodeInTurns(pieces));
+    expect(all.toString("utf8")).toBe(pieces.join(""));
+    expect(await encodeInTurns([])).toEqual([]);
+  });
+
+  it("joins chunks of any size", async () => {
+    const chunks = [Buffer.alloc(0), Buffer.alloc(3_000_001, "ab"), Buffer.from("end")];
+    expect((await joinInTurns(chunks)).equals(Buffer.concat(chunks))).toBe(true);
+    expect((await joinInTurns([])).byteLength).toBe(0);
+  });
+});
+
+describe("writtenCells", () => {
+  it("writes a value again only when its column changes", () => {
+    const last: { value: string; written: string }[] = [];
+    const written: string[] = [];
+    const write = (value: string) => {
+      written.push(value);
+      return `<${value}>`;
+    };
+    const rows = [
+      ["a", "1"],
+      ["a", "2"],
+      ["b", "2"],
+    ];
+    expect(rows.map((row) => [...writtenCells(row, last, write)])).toEqual([
+      ["<a>", "<1>"],
+      ["<a>", "<2>"],
+      ["<b>", "<2>"],
+    ]);
+    expect(written).toEqual(["a", "1", "2", "b"]);
   });
 });

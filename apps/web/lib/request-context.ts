@@ -4,8 +4,14 @@ import {
   type RuleSubject,
   type SignatureState,
 } from "@webhooks-cc/sdk";
-import { buildEmailJson } from "@webhooks-cc/sdk/email";
+import {
+  buildEmailJson,
+  extractFromEmailSteps,
+  type EmailCapture,
+  type EmailReceivedEvent,
+} from "@webhooks-cc/sdk/email";
 import type { RequestRecord } from "@/lib/supabase/requests";
+import { inTurns, rest } from "@/lib/turns";
 
 /**
  * A stored request as conditions and placeholders read it: the rule subject
@@ -71,19 +77,37 @@ export interface ContextOptions {
   fields?: Record<string, string | null> | null;
 }
 
+/** buildEmailJson() for a captured email, with other work let in between its long parts. */
+export async function emailJsonFor(
+  request: RequestRecord & { email: EmailCapture },
+  endpoint: { slug: string; name: string | null },
+  options: Pick<ContextOptions, "includeExtracts" | "fields"> = {}
+): Promise<EmailReceivedEvent> {
+  const includeExtracts = options.includeExtracts !== false;
+  await rest();
+  const extracts = includeExtracts
+    ? await inTurns(extractFromEmailSteps(request.email))
+    : undefined;
+  await rest();
+  const event = buildEmailJson(request, endpoint, {
+    includeExtracts,
+    extracts,
+    fields: options.fields ?? null,
+    parsed: request.parsed ?? null,
+  });
+  await rest();
+  return event;
+}
+
 /** The template context for a stored request. */
-export function templateContextFor(
+export async function templateContextFor(
   request: RequestRecord,
   endpoint: { slug: string; name: string | null },
   options: ContextOptions = {}
-): Record<string, unknown> {
+): Promise<Record<string, unknown>> {
   const extra = options.withSignature ? { signature: signatureState(request) } : {};
   if (request.kind === "email" && request.email) {
-    const event = buildEmailJson({ ...request, email: request.email }, endpoint, {
-      includeExtracts: options.includeExtracts !== false,
-      fields: options.fields ?? null,
-      parsed: request.parsed ?? null,
-    });
+    const event = await emailJsonFor({ ...request, email: request.email }, endpoint, options);
     return emailTemplateContext(event.data as unknown as Record<string, unknown>, extra);
   }
   return requestTemplateContext(

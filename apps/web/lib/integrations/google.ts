@@ -4,6 +4,7 @@ import { decodeJwt } from "jose";
 import { cookieValue } from "@/lib/cookies";
 import { openJson, purposeKey, sealJson } from "@/lib/crypto";
 import { publicEnv } from "@/lib/env";
+import { encodeInTurns, rest, writtenCells } from "@/lib/turns";
 
 /**
  * Google, for the Sheets destination. The narrowest scope that works:
@@ -523,7 +524,8 @@ async function sheetsCall<T>(
       authorization: `Bearer ${token}`,
       ...(init.body !== undefined ? { "content-type": "application/json" } : {}),
     },
-    body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
+    body:
+      init.body === undefined || init.body instanceof Blob ? init.body : JSON.stringify(init.body),
     signal: AbortSignal.timeout(20_000),
   });
   const data = (await response.json().catch(() => ({}))) as T & {
@@ -620,6 +622,22 @@ export async function readFirstRow(
   return (result.values?.[0] ?? []).map((cell) => String(cell ?? ""));
 }
 
+/** `{"values": rows}` as JSON, a cell at a time: rows can be 32 MB together. */
+function* valuesJson(rows: string[][]): Generator<string, void, void> {
+  const last: { value: string; written: string }[] = [];
+  yield '{"values":[';
+  for (const [i, row] of rows.entries()) {
+    yield i > 0 ? ",[" : "[";
+    let separator = "";
+    for (const cell of writtenCells(row, last, JSON.stringify)) {
+      yield separator + cell;
+      separator = ",";
+    }
+    yield "]";
+  }
+  yield "]}";
+}
+
 /** Appends rows below the sheet's table, as text (never formulas). */
 export async function appendRows(
   token: string,
@@ -627,12 +645,18 @@ export async function appendRows(
   sheet: string,
   rows: string[][]
 ): Promise<number> {
+  // A Blob of Blobs is sent a piece at a time and never copied as a whole.
+  const body: Blob[] = [];
+  for (const chunk of await encodeInTurns(valuesJson(rows))) {
+    body.push(new Blob([chunk]));
+    await rest();
+  }
   const range = encodeURIComponent(`${quotedSheet(sheet)}!A1`);
   const result = await sheetsCall<{ updates?: { updatedRows?: number } }>(
     token,
     `/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values/${range}:append` +
       `?valueInputOption=RAW&insertDataOption=INSERT_ROWS`,
-    { method: "POST", body: { values: rows } }
+    { method: "POST", body: new Blob(body) }
   );
   return result.updates?.updatedRows ?? rows.length;
 }

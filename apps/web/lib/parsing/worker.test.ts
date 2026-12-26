@@ -61,7 +61,7 @@ vi.mock("node:worker_threads", async (importOriginal) => {
     unref() {}
     terminate() {}
     postMessage(job: Job) {
-      const ms = job.text === "other" ? thread.ms!.others : thread.ms!.own;
+      const ms = "text" in job && job.text === "other" ? thread.ms!.others : thread.ms!.own;
       setTimeout(() => this.emit("message", { result: runJob(job) }), ms);
     }
   }

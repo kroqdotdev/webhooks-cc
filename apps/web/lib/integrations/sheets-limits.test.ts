@@ -1,7 +1,8 @@
-import { jsonByteLength } from "@webhooks-cc/sdk";
+import { jsonByteLength, renderTemplate } from "@webhooks-cc/sdk";
 import { describe, expect, it } from "vitest";
 import type { RequestRecord } from "@/lib/supabase/requests";
-import { RowsTooLargeError, rowsBytes, rowsFor } from "./sheets";
+import { templateContextFor } from "@/lib/request-context";
+import { MAX_CELL_CHARS, RowsTooLargeError, rowsFor } from "./sheets";
 
 const request = (text: string, items: number): RequestRecord =>
   ({
@@ -56,85 +57,116 @@ const request = (text: string, items: number): RequestRecord =>
 
 const endpoint = { slug: "acme-orders", name: "Orders" };
 
-describe("rowsFor limits", () => {
-  it("cuts a long value to a cell's size while filling it in", () => {
-    const [[cell]] = rowsFor(
-      request("x".repeat(200_000), 0),
-      { rows: "email", columns: [{ header: "Text", value: "{{ text }}" }] },
+const plain = { includeExtracts: false, fields: null };
+const column = (value: string, header = "Column") => ({ header, value });
+
+describe("rowsFor", () => {
+  it("fills each cell in as its whole template would be", async () => {
+    const values = [
+      "",
+      "Order",
+      "{{ subject | upper }}: {{ item.sku | lower }}",
+      '{{ item.sku }}{{ item.missing | default: "-" }}{{ text | truncate: 5 }}',
+      "{{ text }}{{ item.sku }}",
+      "{{ item }}",
+      "{{ unknown.key }} {{ item.sku | json }} {{ now | truncate: 1 }}",
+      "{{ parsed.lineItems.1.sku }}",
+      "{{ headers | json }}",
+    ];
+    const email = request("æ🙂 text ".repeat(20), 4);
+    const context = await templateContextFor(email, endpoint, plain);
+    const items = email.parsed!.lineItems;
+    for (const rows of ["line_items", "email"] as const) {
+      const built = await rowsFor(
+        email,
+        { rows, columns: values.map((v) => column(v)) },
+        endpoint,
+        {
+          ...plain,
+          written: { cellBytes: jsonByteLength, max: 1_000_000 },
+        }
+      );
+      const expected = (
+        rows === "email" ? [context] : items.map((item) => ({ ...context, item }))
+      ).map((values_) => values.map((value) => renderTemplate(value, values_, { mode: "text" })));
+      expect(built.rows).toEqual(expected);
+      expect(built.chars).toBe(expected.flat().join("").length);
+      expect(built.bytes).toBe(expected.flat().reduce((n, v) => n + jsonByteLength(v), 0));
+    }
+  });
+
+  it("gives each cell a uuid of its own", async () => {
+    const columns = [column("{{ uuid }}"), column("{{ uuid }}")];
+    const { rows } = await rowsFor(
+      request("", 3),
+      { rows: "line_items", columns },
       endpoint,
-      { includeExtracts: false, fields: null }
+      plain
     );
-    expect(cell).toHaveLength(50_000);
+    expect(new Set(rows.flat()).size).toBe(6);
   });
 
-  it("refuses rows past the size they may take, before building them all", () => {
-    const columns = [
-      { header: "SKU", value: "{{ item.sku }}" },
-      { header: "Text", value: "{{ text }}" },
-    ];
-    // 1,000 line items, each repeating 10,000 characters of text.
-    expect(() =>
-      rowsFor(request("y".repeat(10_000), 1000), { rows: "line_items", columns }, endpoint, {
-        includeExtracts: false,
-        fields: null,
+  it("cuts a long value to a cell's size", async () => {
+    const columns = [column("{{ text }}")];
+    const text = request("x".repeat(200_000), 0);
+    const { rows } = await rowsFor(text, { rows: "email", columns }, endpoint, plain);
+    expect(rows[0][0]).toHaveLength(MAX_CELL_CHARS);
+  });
+
+  it("refuses rows past the size they may take", async () => {
+    const columns = [column("{{ item.sku }}"), column("{{ text }}")];
+    const build = (text: string) =>
+      rowsFor(request(text, 1000), { rows: "line_items", columns }, endpoint, {
+        ...plain,
         maxChars: 1_000_000,
-      })
-    ).toThrow(RowsTooLargeError);
-    expect(
-      rowsFor(request("y".repeat(10), 3), { rows: "line_items", columns }, endpoint, {
-        includeExtracts: false,
-        fields: null,
-        maxChars: 1_000_000,
-      })
-    ).toHaveLength(3);
+      });
+    await expect(build("y".repeat(10_000))).rejects.toThrow(RowsTooLargeError);
+    expect((await build("y".repeat(10))).rows).toHaveLength(1000);
   });
 
-  it("stops a large email's rows within seconds, not minutes", () => {
-    const columns = [
-      { header: "SKU", value: "{{ item.sku }}" },
-      { header: "Text", value: "{{ text }}" },
-    ];
-    const started = performance.now();
-    // 300 KB of text repeated on each of 1,000 line items: past the budget.
-    expect(() =>
-      rowsFor(request("z".repeat(300_000), 1000), { rows: "line_items", columns }, endpoint, {
-        includeExtracts: false,
-        fields: null,
-        maxChars: 10 * 1024 * 1024,
-      })
-    ).toThrow(RowsTooLargeError);
-    expect(performance.now() - started).toBeLessThan(5000);
-  });
-
-  it("stops when the filters of all cells together read too much", () => {
-    const filters = " | lower | upper".repeat(20);
-    const columns = Array.from({ length: 50 }, (_, i) => ({
-      header: `Column ${i}`,
-      value: `{{ text${filters} | truncate: 50 }}`,
-    }));
-    const started = performance.now();
-    expect(() =>
-      rowsFor(request("z".repeat(300_000), 1000), { rows: "line_items", columns }, endpoint, {
-        includeExtracts: false,
-        fields: null,
-      })
-    ).toThrow(expect.objectContaining({ name: "RowsTooLargeError", filters: true }));
-    expect(performance.now() - started).toBeLessThan(5000);
-  });
-
-  it("counts cells as they are written when asked to", () => {
-    const columns = [{ header: "Text", value: "{{ text }}" }];
+  it("counts cells as they are written when asked to", async () => {
+    const columns = [column("{{ text }}")];
     const text = 'say "hi"\u0001'.repeat(10);
-    const rows = (max: number) =>
+    const build = (max: number) =>
       rowsFor(request(text, 0), { rows: "email", columns }, endpoint, {
-        includeExtracts: false,
-        fields: null,
+        ...plain,
         written: { cellBytes: jsonByteLength, max },
       });
     const size = JSON.stringify(text).length;
-    expect(rowsBytes(rows(size), jsonByteLength)).toBe(size);
-    expect(() => rows(size - 1)).toThrow(
-      expect.objectContaining({ name: "RowsTooLargeError", filters: false })
+    expect((await build(size)).bytes).toBe(size);
+    await expect(build(size - 1)).rejects.toMatchObject({ filters: false });
+  });
+
+  it("filters the email's own values once, however many rows repeat them", async () => {
+    const columns = [column("{{ item.sku }}"), column("{{ text | lower }}")];
+    const email = request("Z".repeat(300_000), 700);
+    const built = await rowsFor(email, { rows: "line_items", columns }, endpoint, plain);
+    expect(built.rows).toHaveLength(700);
+    expect(built.rows[699]).toEqual(["A-699", "z".repeat(MAX_CELL_CHARS)]);
+  });
+
+  it("limits what the line items' filters read together", async () => {
+    const columns = Array.from({ length: 50 }, () =>
+      column(`{{ item | json${" | lower".repeat(5)} }}`)
     );
+    const email = request("", 1000);
+    for (const item of email.parsed!.lineItems) item.note = "n".repeat(1000);
+    await expect(
+      rowsFor(email, { rows: "line_items", columns }, endpoint, plain)
+    ).rejects.toMatchObject({ name: "RowsTooLargeError", filters: true });
+  });
+
+  it("lets other work run in between", async () => {
+    const columns = Array.from({ length: 50 }, () => column("{{ item.sku }} ".repeat(60)));
+    let turns = 0;
+    let done = false;
+    const count = () => {
+      turns++;
+      if (!done) setImmediate(count);
+    };
+    setImmediate(count);
+    await rowsFor(request("", 100), { rows: "line_items", columns }, endpoint, plain);
+    done = true;
+    expect(turns).toBeGreaterThan(5);
   });
 });

@@ -1,12 +1,10 @@
 import { RE2JS } from "re2js";
-import { globToRegexSource, layoutIssues } from "@webhooks-cc/sdk";
+import { layoutIssues } from "@webhooks-cc/sdk";
 import {
   htmlToText,
-  MAX_LINE_ITEM_COLUMNS,
   MAX_LINE_ITEMS,
   type Layout,
   type LineItemsSpec,
-  type ParsedAttachment,
 } from "@webhooks-cc/sdk/email";
 import { conditionsHold, globProblem, regexProblem } from "@/lib/rules";
 import { fieldPatternProblem, findEmailFields, MAX_FIELD_PROGRAM } from "@/lib/email-fields";
@@ -15,8 +13,8 @@ import { ruleSubjectFor } from "@/lib/request-context";
 import type { RequestRecord } from "@/lib/supabase/requests";
 import { runOnThread, SHORT_MS } from "@/lib/thread";
 import type { RowsJob } from "@/lib/thread-jobs";
-import type { ParserSheet } from "./parser";
-import { clipText, uniqueNames } from "./fit";
+import { clipText, MAX_CELL_CHARS } from "./fit";
+import type { LineItems } from "./sheet-items";
 
 /**
  * Layouts as the server runs them: which one an email matches (the rule
@@ -29,7 +27,6 @@ import { clipText, uniqueNames } from "./fit";
 
 /** Text a line-item pattern reads at most (RE2 in JavaScript runs about 1 ms per KB for a long pattern). */
 const MAX_LINE_ITEM_TEXT = 64 * 1024;
-const MAX_CELL = 1000;
 /** A layout list's patterns together (fields, line items, match regexes), in compiled steps. */
 const MAX_LAYOUTS_PROGRAM = 20_000;
 
@@ -73,6 +70,7 @@ export function layoutsProblems(layouts: unknown): string[] {
 }
 
 export { storedLayouts } from "./stored";
+export { attachmentMatcher, lineItemsFromSheets, type LineItems } from "./sheet-items";
 
 /**
  * The first enabled layout among the first `cap` (layouts past the plan's
@@ -120,20 +118,8 @@ function compile(pattern: string | undefined): RE2JS | null {
 }
 
 function clip(value: string | null): string | null {
-  return value === null ? null : clipText(value, MAX_CELL);
+  return value === null ? null : clipText(value, MAX_CELL_CHARS);
 }
-
-/** Line items and their columns in order (stored JSON objects do not keep key order). */
-export interface LineItems {
-  rows: Record<string, string | null>[];
-  columns: string[];
-  /** The scan stopped at its time or find limit. */
-  truncated?: boolean;
-}
-
-/** A sheet's columns kept without a mapping, and a column name's length. */
-const MAX_SHEET_COLUMNS = MAX_LINE_ITEM_COLUMNS;
-const MAX_COLUMN_NAME = 100;
 
 /** Line items read from text stop after this long. */
 export const LINE_ITEMS_BUDGET_MS = 2_000;
@@ -194,85 +180,4 @@ export async function lineItemsFromText(
     columns,
     ...(found.truncated ? { truncated: true } : {}),
   };
-}
-
-/** A file-name wildcard as RE2 (never RegExp: file names come from senders). */
-function globToRegex(glob: string): { test: (name: string) => boolean } {
-  try {
-    const regex = RE2JS.compile(`(?i)${globToRegexSource(glob.slice(0, 200))}`);
-    return { test: (name: string) => regex.matcher(name.slice(0, 1000)).find() };
-  } catch {
-    return { test: () => false };
-  }
-}
-
-/** Whether a file name matches a line-item spec's `attachment` wildcard (any file when it has none). */
-export function attachmentMatcher(glob: string | undefined): (name: string) => boolean {
-  if (!glob) return () => true;
-  const regex = globToRegex(glob);
-  return (name) => regex.test(name);
-}
-
-/** Column letters (A, B, ..., AA) as a zero-based index, or null. */
-function columnLetterIndex(column: string): number | null {
-  if (!/^[A-Za-z]{1,3}$/.test(column)) return null;
-  let index = 0;
-  for (const ch of column.toUpperCase()) index = index * 26 + (ch.charCodeAt(0) - 64);
-  return index - 1;
-}
-
-/**
- * Rows from a parsed spreadsheet or CSV: the first row is the header; each
- * further row becomes an item with the mapped columns (or every column by
- * its header).
- */
-export function lineItemsFromSheets(
-  spec: LineItemsSpec,
-  attachments: { parsed: ParsedAttachment; sheets: ParserSheet[] }[]
-): LineItems {
-  const pattern = spec.attachment ? globToRegex(spec.attachment) : null;
-  const usable = attachments.filter(
-    (item) =>
-      item.sheets.length > 0 &&
-      !item.parsed.error &&
-      (!pattern || pattern.test(item.parsed.filename ?? ""))
-  );
-  // The first with rows past its header, as the worker parses until it finds one.
-  const candidate =
-    usable.find((item) => item.sheets.some((sheet) => sheet.rows.length > 1)) ?? usable[0];
-  if (!candidate) return { rows: [], columns: [] };
-  const sheet = spec.sheet
-    ? candidate.sheets.find((s) => (s.name ?? "").toLowerCase() === spec.sheet!.toLowerCase())
-    : candidate.sheets[0];
-  if (!sheet || sheet.rows.length === 0) return { rows: [], columns: [] };
-  const header = sheet.rows[0].map((cell) => cell.trim());
-  const columns =
-    spec.columns && spec.columns.length > 0
-      ? spec.columns.map((column) => {
-          const byHeader = header.findIndex(
-            (cell) => cell.toLowerCase() === column.column.trim().toLowerCase()
-          );
-          return {
-            name: column.name,
-            index: byHeader >= 0 ? byHeader : columnLetterIndex(column.column),
-          };
-        })
-      : // Every column by its header, as many as a mapping may have, with
-        // short and distinct names: the header is the sender's.
-        uniqueNames(
-          header.slice(0, MAX_SHEET_COLUMNS).map((cell, index) => cell || `column${index + 1}`),
-          MAX_COLUMN_NAME
-        ).map((name, index) => ({ name, index }));
-  // Entries, not assignment: a header named __proto__ stays a column.
-  const rows = sheet.rows
-    .slice(1, MAX_LINE_ITEMS + 1)
-    .map((row) =>
-      Object.fromEntries(
-        columns.map((column) => [
-          column.name,
-          column.index === null ? null : clip(row[column.index] ?? null),
-        ])
-      )
-    );
-  return { rows, columns: [...new Set(columns.map((column) => column.name))] };
 }

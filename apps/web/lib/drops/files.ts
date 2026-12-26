@@ -1,3 +1,5 @@
+import { encodeInTurns, joinInTurns, writtenCells } from "@/lib/turns";
+
 /**
  * What a file drop writes: CSV or XML rows from the destination's columns
  * (the same column model as the Google Sheets destination: a header and a
@@ -71,9 +73,16 @@ function csvCell(value: string): string {
   return /[",;\t\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 }
 
-export function buildCsv(headers: string[], rows: string[][]): Buffer {
-  const lines = [headers, ...rows].map((row) => row.map(csvCell).join(","));
-  return Buffer.from(`${lines.join("\r\n")}\r\n`, "utf8");
+function* csvLines(rows: string[][]): Generator<string, void, void> {
+  const last: { value: string; written: string }[] = [];
+  for (const row of rows) {
+    let separator = "";
+    for (const cell of writtenCells(row, last, csvCell)) {
+      yield separator + cell;
+      separator = ",";
+    }
+    yield "\r\n";
+  }
 }
 
 /** Characters XML 1.0 cannot hold at all are dropped. */
@@ -99,18 +108,18 @@ export function xmlName(header: string): string {
   return name.slice(0, 64);
 }
 
-export function buildXml(headers: string[], rows: string[][]): Buffer {
+function* xmlRows(headers: string[], rows: string[][]): Generator<string, void, void> {
   const names = headers.map(xmlName);
-  const body = rows
-    .map(
-      (row) =>
-        `  <row>\n${row.map((value, i) => `    <${names[i]}>${xmlText(value)}</${names[i]}>`).join("\n")}\n  </row>`
-    )
-    .join("\n");
-  return Buffer.from(
-    `<?xml version="1.0" encoding="UTF-8"?>\n<rows>\n${body}${body ? "\n" : ""}</rows>\n`,
-    "utf8"
-  );
+  const last: { value: string; written: string }[] = [];
+  for (const row of rows) {
+    yield "  <row>\n";
+    let i = 0;
+    for (const cell of writtenCells(row, last, xmlText)) {
+      yield `    <${names[i]}>${cell}</${names[i]}>\n`;
+      i++;
+    }
+    yield "  </row>\n";
+  }
 }
 
 /**
@@ -136,20 +145,84 @@ export function dropCellBytes(format: "csv" | "xml", value: string): number {
   return bytes;
 }
 
-export function buildJson(documents: unknown[], batch: boolean): Buffer {
-  return Buffer.from(`${JSON.stringify(batch ? documents : documents[0], null, 2)}\n`, "utf8");
+/** What one delivery adds to a file, as written there: its rows, or its document (JSON). */
+export interface DropPart {
+  chunks: Buffer[];
+  bytes: number;
 }
 
-export function dropFile(
+export async function dropPart(
+  format: DropFileFormat,
+  headers: string[],
+  content: { rows: string[][] } | { document: unknown },
+  batch: boolean
+): Promise<DropPart> {
+  let chunks: Buffer[];
+  if ("rows" in content) {
+    const { rows } = content;
+    chunks = await encodeInTurns(format === "xml" ? xmlRows(headers, rows) : csvLines(rows));
+  } else if (batch) {
+    // As the one item of a list, without the lines of its brackets.
+    chunks = [Buffer.from(JSON.stringify([content.document], null, 2).slice(2, -2))];
+  } else {
+    chunks = [Buffer.from(JSON.stringify(content.document, null, 2))];
+  }
+  return { chunks, bytes: chunks.reduce((sum, chunk) => sum + chunk.byteLength, 0) };
+}
+
+/** What a file holds around and between its parts. */
+function frame(
+  format: DropFileFormat,
+  headers: string[],
+  batch: boolean,
+  parts: number
+): { start: string; between: string; end: string } {
+  switch (format) {
+    case "csv":
+      return { start: [...csvLines([headers])].join(""), between: "", end: "" };
+    case "xml":
+      return {
+        start: '<?xml version="1.0" encoding="UTF-8"?>\n<rows>\n',
+        between: "",
+        end: "</rows>\n",
+      };
+    case "json":
+      if (!batch) return { start: "", between: "", end: "\n" };
+      return parts === 0
+        ? { start: "[]\n", between: "", end: "" }
+        : { start: "[\n", between: ",\n", end: "\n]\n" };
+  }
+}
+
+/** The size of the file these parts make. */
+export function dropFileBytes(
+  format: DropFileFormat,
+  headers: string[],
+  parts: { count: number; bytes: number },
+  batch: boolean
+): number {
+  const { start, between, end } = frame(format, headers, batch, parts.count);
+  return (
+    Buffer.byteLength(start) +
+    parts.bytes +
+    Buffer.byteLength(between) * Math.max(parts.count - 1, 0) +
+    Buffer.byteLength(end)
+  );
+}
+
+export async function dropFile(
   format: DropFileFormat,
   name: string,
-  content: { headers: string[]; rows: string[][]; documents: unknown[]; batch: boolean }
-): DropFile {
-  const data =
-    format === "csv"
-      ? buildCsv(content.headers, content.rows)
-      : format === "xml"
-        ? buildXml(content.headers, content.rows)
-        : buildJson(content.documents, content.batch);
+  headers: string[],
+  parts: DropPart[],
+  batch: boolean
+): Promise<DropFile> {
+  const { start, between, end } = frame(format, headers, batch, parts.length);
+  const separator = Buffer.from(between);
+  const data = await joinInTurns([
+    Buffer.from(start),
+    ...parts.flatMap(({ chunks }, i) => (i > 0 ? [separator, ...chunks] : chunks)),
+    Buffer.from(end),
+  ]);
   return { name, data, contentType: CONTENT_TYPES[format] };
 }
