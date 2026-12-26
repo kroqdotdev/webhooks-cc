@@ -632,25 +632,24 @@ fn retry_later_response() -> Response {
     response
 }
 
-/// One such line per slug per window, like the quota log.
 fn busy_log_throttle() -> &'static LogThrottle {
     static THROTTLE: OnceLock<LogThrottle> = OnceLock::new();
     THROTTLE.get_or_init(|| LogThrottle::new(QUOTA_LOG_WINDOW, QUOTA_LOG_MAX_SLUGS))
+}
+
+/// Logs why a request, or the answer to it, was turned away: one line per slug
+/// per window, like the quota log.
+pub fn log_busy(slug: &str, key: &str, kind: &'static str) {
+    if let Some(suppressed) = busy_log_throttle().check(slug, Instant::now()) {
+        tracing::warn!(slug, key, kind, suppressed, "no room for a request");
+    }
 }
 
 /// The answer to a request there is no room or no turn for now, counted and
 /// logged as `kind`.
 fn busy_response(slug: &str, key: &str, kind: &'static str) -> Response {
     metrics::capture_failed(kind);
-    if let Some(suppressed) = busy_log_throttle().check(slug, Instant::now()) {
-        tracing::warn!(
-            slug,
-            key,
-            kind,
-            suppressed,
-            "no room for a request, asking sender to retry"
-        );
-    }
+    log_busy(slug, key, kind);
     retry_later_response()
 }
 
@@ -967,7 +966,7 @@ async fn capture(
     if may_parse {
         takes += parsed_takes(&body);
     }
-    let Some(share) = state.bodies.share(account, takes, left()).await else {
+    let Some(mut _share) = state.bodies.share(account, takes, left()).await else {
         return busy_response(&slug, &limit_key, "no_turn");
     };
     let Some(permit) = state.capture_limiter.acquire(&limit_key, left()).await else {
@@ -1299,7 +1298,7 @@ async fn capture(
                         drop(std::mem::take(&mut body_str));
                         drop(std::mem::take(&mut filtered_headers));
                         drop(std::mem::take(&mut query_params));
-                        drop((share, _turn.take()));
+                        drop((std::mem::take(&mut _share), _turn.take()));
                         drop((std::mem::take(&mut rules), mock_response.take()));
                         let relay = super::live::spawn_relay(
                             live.clone(),
@@ -1351,26 +1350,42 @@ async fn capture(
                         drop(std::mem::take(&mut body_str));
                         drop(std::mem::take(&mut filtered_headers));
                         drop(std::mem::take(&mut query_params));
-                        drop(_turn.take());
-                        let mut turn = state.bodies.try_turn(takes);
-                        if relayed {
-                            if turn.is_err() {
-                                turn = state.bodies.turn(takes, wait).await;
-                            }
-                            if turn.is_ok() {
-                                match stored_answers(&state, &slug).await {
-                                    Ok(stored) => (rules, mock_response) = stored,
-                                    Err(e) => {
-                                        tracing::warn!(slug, error = %e, "reading an endpoint's rules again failed");
-                                        turn = Err(());
-                                    }
+                        drop((std::mem::take(&mut _share), _turn.take()));
+                        let mut turn = state.bodies.try_turn(takes).ok();
+                        // Nothing that is not counted is held while it waits:
+                        // the rules are dropped, and read again.
+                        if relayed || turn.is_none() {
+                            drop((std::mem::take(&mut rules), mock_response.take()));
+                            // The time of a relay is the app's.
+                            let until = if relayed {
+                                Instant::now() + wait
+                            } else {
+                                until
+                            };
+                            let again = async {
+                                if turn.is_none() {
+                                    let share = state.bodies.share(account, takes, wait).await;
+                                    _share = share?;
+                                    turn = state.bodies.turn(takes, wait).await.ok();
                                 }
+                                turn.as_ref()?;
+                                stored_answers(&state, &slug)
+                                    .await
+                                    .inspect_err(|e| {
+                                        tracing::warn!(slug, error = %e, "reading an endpoint's rules again failed");
+                                    })
+                                    .ok()
+                            };
+                            match tokio::time::timeout_at(until.into(), again).await {
+                                Ok(Some(stored)) => (rules, mock_response) = stored,
+                                _ => turn = None,
                             }
                         }
-                        let Ok(turn) = turn else {
-                            // It is stored, and waiting would hold the rules:
-                            // the plain 200, as before they were saved.
+                        let Some(turn) = turn else {
+                            // It is stored: the plain 200, as before the rules
+                            // were saved.
                             metrics::answer("rules_missed");
+                            log_busy(&slug, &limit_key, "rules_missed");
                             if let Some(ref request_id) = capture.request_id
                                 && predicted != Answer::plain_ok()
                             {
@@ -2292,12 +2307,30 @@ mod tests {
             assert_eq!(answer_by_rules(&state).await, by_the_rule);
         }
         assert_eq!(metrics::counted_here(), "capture.ok=2");
-        // Without a turn it is stored and answered at once all the same, so
-        // that nothing waits with the rules.
+        // It waits for one, without the rules.
         state.capture_limiter.set_parses("known", false);
         let others = state.bodies.fill_turns();
-        let plain = (StatusCode::OK, "OK".to_string());
-        assert_eq!(answer_by_rules(&state).await, plain);
+        let pause = std::time::Duration::from_millis(500);
+        let (answered, ()) = tokio::join!(answer_by_rules(&state), async {
+            tokio::time::sleep(pause).await;
+            drop(others);
+        });
+        assert_eq!(answered, by_the_rule);
+        assert_eq!(metrics::counted_here(), "capture.ok=1");
+        // Not longer than a request may wait for all of this together, which
+        // is a second here.
+        state.capture_limiter.set_parses("known", false);
+        let others = state.bodies.fill_turns();
+        let slots = state.capture_limiter.acquire_many("user:1", 4, pause);
+        let slots = slots.await.unwrap();
+        let began = Instant::now();
+        let (answered, ()) = tokio::join!(answer_by_rules(&state), async {
+            tokio::time::sleep(pause).await;
+            drop(slots);
+        });
+        let waited = began.elapsed().as_millis();
+        assert!((900..1400).contains(&waited), "{waited}");
+        assert_eq!(answered, (StatusCode::OK, "OK".to_string()));
         let counted = metrics::counted_here();
         assert_eq!(counted, "answer.rules_missed=1 capture.ok=1");
         // The next one is counted before.
@@ -2326,8 +2359,7 @@ mod tests {
             let (status, body) = answer_by_rules(&state).await;
             assert_eq!((status.as_u16(), &*body), (418, "short"));
         }
-        // It holds nothing meanwhile that is not counted, so it waits for a
-        // turn.
+        // The time that the relay took does not count when it waits for a turn.
         state.capture_limiter.set_parses("known", false);
         let others = state.bodies.fill_turns();
         let (answered, ()) = tokio::join!(answer_by_rules(&state), async {

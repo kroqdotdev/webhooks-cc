@@ -496,8 +496,9 @@ impl LiveRelay {
         request: LiveRequest<'_>,
     ) -> (Response, Result<LiveRecord, Recorded>, Reach) {
         let started = Instant::now();
-        let busy = || {
-            metrics::live("receiver_busy");
+        let busy = |kind| {
+            metrics::live(kind);
+            super::webhook::log_busy(request.slug, request.limit_key, kind);
             let mut response = failed(BUSY);
             response.headers_mut().insert(
                 "retry-after",
@@ -514,12 +515,12 @@ impl LiveRelay {
             .acquire(request.limit_key, Duration::ZERO)
             .await
         else {
-            return busy();
+            return busy("receiver_busy");
         };
         let total_permit = match &self.total {
             Some(total) => match total.clone().try_acquire_owned() {
                 Ok(permit) => Some(permit),
-                Err(_) => return busy(),
+                Err(_) => return busy("receiver_busy"),
             },
             None => None,
         };
@@ -621,7 +622,7 @@ impl LiveRelay {
         let stated = stated.min(MAX_ANSWER_BYTES);
         let takes = HEAD_COPIES * head + stated;
         let Some(place) = self.answers.place(request.limit_key, takes) else {
-            return busy();
+            return busy("no_room");
         };
         // No session there for the endpoint: as good as gone for it.
         let reach = if outcome == "offline" {
@@ -1537,8 +1538,10 @@ mod tests {
         // Without room it is refused, or broken off when it came as a surprise.
         let _full = relay.answers.place("user:2", ANSWER_BYTES * 2 / 3);
         relay.answers.taken().total = ANSWER_BYTES - 100_000;
+        metrics::counted_here();
         let (response, recorded) = ask("stated").await;
         assert_eq!(response.status(), 503);
+        assert_eq!(metrics::counted_here(), "live.no_room=1");
         assert_eq!(recorded.await.unwrap().outcome, "busy");
         let (response, recorded) = ask("chunked").await;
         assert_eq!(response.status(), 200);

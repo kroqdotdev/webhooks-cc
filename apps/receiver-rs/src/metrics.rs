@@ -79,7 +79,7 @@ pub fn capture_failed(kind: &'static str) {
 /// or without all of its headers because they were too many
 /// (`answer.headers_cut`); or the plain 200 in place of what the endpoint's
 /// rules say, because they were new to the receiver, or a live relay came first,
-/// and there was no turn to read the body for them (`answer.rules_missed`).
+/// and no turn to read the body for them came in time (`answer.rules_missed`).
 pub fn answer(outcome: &'static str) {
     add("answer", outcome);
 }

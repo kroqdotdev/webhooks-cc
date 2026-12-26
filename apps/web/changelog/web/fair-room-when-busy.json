@@ -1,0 +1,10 @@
+{
+  "title": "Fair handling of webhooks when the service is busy",
+  "items": [
+    "When the service is very busy, a webhook it has no room for right now gets a 503 with a `Retry-After` header, so the sender sends it again. The same goes for a request whose body arrives very slowly while the service is busy.",
+    "Each account has its own share of the room, so a burst of webhooks to one account does not hold up the others.",
+    "Large requests to an account no longer hold up the same account's small ones.",
+    "With `whk tunnel --live`, an answer from your app with more than 64 KB of headers is now refused. The sender gets a 503 that says why, and the request is still captured.",
+    "Also with `--live`, when very many large answers are waiting to be read at the same time, more of them get a 503 with `Retry-After`. The request is still captured."
+  ]
+}

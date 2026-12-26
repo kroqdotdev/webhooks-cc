@@ -1193,6 +1193,19 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn a_recipient_check_is_as_large_as_an_address_can_be() {
+        // The MX host reads lines of 4 KB, and JSON may escape every character.
+        for (body, status) in [
+            ("\u{1}".repeat(4096), StatusCode::OK),
+            ("a".repeat(64 * 1024), StatusCode::PAYLOAD_TOO_LARGE),
+        ] {
+            let (headers, body) = signed(CHECK_PATH, &json!({ "address": body }));
+            let answered = through_router(test_state(true), CHECK_PATH, headers, body).await;
+            assert_eq!(answered, status);
+        }
+    }
+
+    #[tokio::test]
     async fn a_delivery_with_a_free_slot_reaches_the_handler() {
         let (headers, body) = signed(
             DELIVER_PATH,
