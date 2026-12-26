@@ -1,11 +1,12 @@
 import { test, expect } from "@playwright/test";
 import {
   createTestUser,
-  deleteTestUser,
+  deleteTestUsers,
   signInTestUser,
   admin,
   type TestUser,
 } from "./helpers/auth";
+import { daysFromNow, updateUser } from "./helpers/seed";
 
 /**
  * The plan page and a team's plan for each billing state, from the account
@@ -25,25 +26,19 @@ const PAGE_BLOCKS = [
   process.env.POLAR_PAGE_OVERAGE_PRODUCT_ID,
 ].every(Boolean);
 const users: TestUser[] = [];
-const teams: string[] = [];
 
 test.afterAll(async () => {
-  for (const id of teams) await admin.from("teams").delete().eq("id", id);
-  for (const user of users) await deleteTestUser(user.id);
+  await deleteTestUsers(...users);
 });
 
 async function userWith(fields: Record<string, unknown>): Promise<TestUser> {
   const user = await createTestUser();
   users.push(user);
-  const { error } = await admin
-    .from("users")
-    .update({
-      period_start: new Date(Date.now() - 10 * DAY).toISOString(),
-      period_end: new Date(Date.now() + 20 * DAY).toISOString(),
-      ...fields,
-    })
-    .eq("id", user.id);
-  if (error) throw error;
+  await updateUser(user.id, {
+    period_start: daysFromNow(-10),
+    period_end: daysFromNow(20),
+    ...fields,
+  });
   return user;
 }
 
@@ -135,7 +130,6 @@ async function ownedTeam(owner: TestUser, fields: Record<string, unknown>): Prom
     .select("id")
     .single();
   if (error) throw error;
-  teams.push(team.id);
   await admin.from("team_members").upsert({ team_id: team.id, user_id: owner.id, role: "owner" });
   return team.id;
 }

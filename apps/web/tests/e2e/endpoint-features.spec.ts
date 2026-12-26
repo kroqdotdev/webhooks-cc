@@ -1,16 +1,17 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { test, expect, type Locator, type Page } from "@playwright/test";
-import { createClient } from "@supabase/supabase-js";
+import { test, expect, type Page } from "@playwright/test";
 import { encryptSigningSecret } from "@/lib/crypto";
 import { DELIVER_PATH } from "@/lib/test-email";
 import {
   admin,
   createTestUser,
   deleteTestUser,
-  signInTestUser,
+  passwordSession,
   type TestUser,
 } from "./helpers/auth";
+import { createEndpoint, makePro } from "./helpers/seed";
+import { openEndpoint, openSettings, shown } from "./helpers/dashboard";
 import { signedMailPost } from "../integration/helpers/mail";
 
 /**
@@ -35,40 +36,11 @@ let server: Server;
 let hookUrl: string;
 const received: string[] = [];
 
-async function sessionToken(): Promise<string> {
-  const client = createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL ?? process.env.SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? process.env.SUPABASE_ANON_KEY!,
-    { auth: { autoRefreshToken: false, persistSession: false } }
-  );
-  const { data, error } = await client.auth.signInWithPassword({
-    email: user.email,
-    password: user.password,
-  });
-  if (error) throw error;
-  return data.session!.access_token;
-}
-
 test.beforeAll(async ({ baseURL }) => {
   user = await createTestUser();
-  await admin
-    .from("users")
-    .update({
-      plan: "pro",
-      request_limit: 100_000,
-      requests_used: 0,
-      period_end: new Date(Date.now() + 86_400_000).toISOString(),
-    })
-    .eq("id", user.id);
-  const { data, error } = await admin
-    .from("endpoints")
-    .insert({ slug: `e2e-p1-${ts}`, name: NAME, user_id: user.id })
-    .select("id, slug")
-    .single();
-  if (error) throw error;
-  endpointId = data.id;
-  slug = data.slug;
-  token = await sessionToken();
+  await makePro(user.id, { request_limit: 100_000 });
+  ({ id: endpointId, slug } = await createEndpoint(user.id, "e2e-p1", NAME));
+  token = (await passwordSession(user)).access_token;
 
   server = createServer((req, res) => {
     let body = "";
@@ -91,43 +63,10 @@ test.beforeAll(async ({ baseURL }) => {
 test.afterAll(async () => {
   server?.closeAllConnections();
   server?.close();
-  if (endpointId) {
-    await admin
-      .from("endpoint_destinations")
-      .update({ enabled: false })
-      .eq("endpoint_id", endpointId);
-    await admin.from("requests").delete().eq("endpoint_id", endpointId);
-    await admin.from("endpoints").delete().eq("id", endpointId);
-  }
   if (user) await deleteTestUser(user.id);
 });
 
-/** The dashboard renders the detail for desktop and mobile; only one is shown. */
-function shown(locator: Locator) {
-  return locator.filter({ visible: true });
-}
-
-async function openDashboard(page: Page) {
-  await signInTestUser(page, user, `/dashboard?endpoint=${slug}`);
-  await expect(page.getByRole("heading", { level: 1, name: NAME })).toBeVisible({
-    timeout: 15000,
-  });
-}
-
-async function showSettings(page: Page, section: string) {
-  await page
-    .getByRole("navigation", { name: "Endpoint" })
-    .getByRole("button", { name: "Settings" })
-    .click();
-  const region = page.getByRole("region", { name: section });
-  await expect(region).toBeVisible();
-  return region;
-}
-
-async function openSettings(page: Page, section: string) {
-  await openDashboard(page);
-  return showSettings(page, section);
-}
+const openDashboard = (page: Page) => openEndpoint(page, user, slug, NAME);
 
 /** Delivers an email through the mail listener; its request id and the message as sent. */
 async function deliverMail(
@@ -178,6 +117,7 @@ async function deliverMail(
 test("an endpoint keeps requests for fewer days, or until every destination has them", async ({
   page,
 }) => {
+  await openDashboard(page);
   const retention = await openSettings(page, "Retention");
   await retention.getByRole("radio", { name: "Fewer days" }).click();
   await retention.getByLabel("Days to keep").fill("3");
@@ -211,6 +151,7 @@ test("an endpoint keeps requests for fewer days, or until every destination has 
 });
 
 test("alerts are set up, and an open alert replays its emails", async ({ page }) => {
+  await openDashboard(page);
   const alerts = await openSettings(page, "Alerts");
   // The section loads its settings after it renders; switch on once that settled.
   const turnOn = async (name: string) => {
@@ -253,7 +194,7 @@ test("alerts are set up, and an open alert replays its emails", async ({ page })
   });
   if (error) throw error;
   await page.reload();
-  const reloaded = await showSettings(page, "Alerts");
+  const reloaded = await openSettings(page, "Alerts");
   await expect(reloaded.getByText("Open", { exact: true })).toBeVisible({ timeout: 15000 });
   const before = received.length;
   await reloaded.getByRole("button", { name: "Replay these emails" }).click();
@@ -338,6 +279,7 @@ test("a Google Sheets destination is set up with a new spreadsheet", async ({ pa
     await route.fulfill({ json: { id: spreadsheetId, headerWritten: true } });
   });
 
+  await openDashboard(page);
   const forwarding = await openSettings(page, "Forwarding");
   // The endpoint has a destination already: the kinds are one click away.
   await forwarding.getByRole("button", { name: "Add destination" }).click();

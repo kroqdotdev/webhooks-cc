@@ -1,10 +1,9 @@
-import { createHmac, randomBytes } from "node:crypto";
-import { createClient } from "@supabase/supabase-js";
-import { expect, test, type Page } from "@playwright/test";
-import { sessionCookieName } from "@/lib/supabase/session-cookie";
+import { randomBytes } from "node:crypto";
+import { expect, test } from "@playwright/test";
 import { hashApiKey } from "@/lib/supabase/api-keys";
 import { createTeam } from "@/lib/supabase/teams-crud";
-import { admin, createTestUser, deleteTestUser, type TestUser } from "./helpers/auth";
+import { admin, createTestUser, deleteTestUsers, type TestUser } from "./helpers/auth";
+import { createStaffUser, signInStaff, type StaffUser } from "./helpers/staff-session";
 
 /*
  * Account administration in the operations center: a staff member past
@@ -13,83 +12,13 @@ import { admin, createTestUser, deleteTestUser, type TestUser } from "./helpers/
  * that names what changes.
  */
 
-function totp(secret: string): string {
-  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
-  let bits = "";
-  for (const c of secret.replace(/=+$/, "").toUpperCase()) {
-    bits += alphabet.indexOf(c).toString(2).padStart(5, "0");
-  }
-  const key: number[] = [];
-  for (let i = 0; i + 8 <= bits.length; i += 8) key.push(parseInt(bits.slice(i, i + 8), 2));
-  const counter = Buffer.alloc(8);
-  counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000)));
-  const hmac = createHmac("sha1", Buffer.from(key)).update(counter).digest();
-  const offset = hmac[19] & 15;
-  return String((hmac.readUInt32BE(offset) & 0x7fffffff) % 1_000_000).padStart(6, "0");
-}
-
-/** Signs a staff member in past two-factor, as the ops pages need. */
-async function signInStaff(page: Page, user: TestUser, path: string) {
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL ?? process.env.SUPABASE_URL!;
-  const client = createClient(supabaseUrl, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  });
-  const { error } = await client.auth.signInWithPassword({
-    email: user.email,
-    password: user.password,
-  });
-  if (error) throw error;
-  // A fresh authenticator each time: an earlier test's is no use without its secret.
-  const { data: existing } = await admin.auth.admin.mfa.listFactors({ userId: user.id });
-  for (const old of existing?.factors ?? []) {
-    await admin.auth.admin.mfa.deleteFactor({ id: old.id, userId: user.id });
-  }
-  const { data: factor, error: enrollError } = await client.auth.mfa.enroll({
-    factorType: "totp",
-  });
-  if (enrollError) throw enrollError;
-  const { error: verifyError } = await client.auth.mfa.challengeAndVerify({
-    factorId: factor.id,
-    code: totp(factor.totp.secret),
-  });
-  if (verifyError) throw verifyError;
-  const { data } = await client.auth.getSession();
-  const session = data.session!;
-
-  await page.goto("/login");
-  await page.waitForLoadState("domcontentloaded");
-  await page.context().addCookies([
-    {
-      name: `${sessionCookieName(supabaseUrl)}.0`,
-      value: `base64-${Buffer.from(
-        JSON.stringify({
-          access_token: session.access_token,
-          refresh_token: session.refresh_token,
-          expires_in: session.expires_in,
-          expires_at: session.expires_at,
-          token_type: session.token_type,
-          user: session.user,
-        })
-      ).toString("base64")}`,
-      domain: new URL(page.url()).hostname,
-      path: "/",
-      httpOnly: false,
-      secure: false,
-      sameSite: "Lax",
-    },
-  ]);
-  await page.goto(path);
-}
-
-let staff: TestUser;
+let staff: StaffUser;
 let owner: TestUser;
 let teamId: string;
 
 test.beforeAll(async () => {
-  staff = await createTestUser();
+  staff = await createStaffUser();
   owner = await createTestUser();
-  const { error } = await admin.from("staff").insert({ user_id: staff.id });
-  if (error) throw error;
   for (const name of ["Deploy script", "Laptop CLI"]) {
     const key = `whcc_${randomBytes(24).toString("hex")}`;
     await admin
@@ -106,13 +35,7 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(async () => {
-  await admin.from("comp_grants").delete().eq("team_id", teamId);
-  await admin.from("teams").delete().eq("id", teamId);
-  await admin.from("comp_grants").delete().eq("user_id", owner.id);
-  await admin.from("endpoints").delete().eq("user_id", owner.id);
-  await admin.from("staff").delete().eq("user_id", staff.id);
-  await deleteTestUser(owner.id);
-  await deleteTestUser(staff.id);
+  await deleteTestUsers(owner, staff);
 });
 
 test.describe.configure({ mode: "serial" });

@@ -1,4 +1,4 @@
-import { test, expect, type Locator, type Page } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 import {
   admin,
   createTestUser,
@@ -6,6 +6,8 @@ import {
   signInTestUser,
   type TestUser,
 } from "./helpers/auth";
+import { captureRequest, createEndpoint, makePro } from "./helpers/seed";
+import { shown } from "./helpers/dashboard";
 
 /**
  * Search in the dashboard's request list. The server answers a search within
@@ -19,46 +21,11 @@ test.describe.configure({ mode: "serial" });
 let user: TestUser;
 let endpointSlug: string;
 
-async function captureRequest(path: string, receivedAt: Date): Promise<string> {
-  const { data, error } = await admin.rpc("capture_webhook", {
-    p_slug: endpointSlug,
-    p_method: "POST",
-    p_path: path,
-    p_headers: { "content-type": "application/json" },
-    p_body: JSON.stringify({ path }),
-    p_query_params: {},
-    p_content_type: "application/json",
-    p_ip: "192.0.2.10",
-    p_received_at: receivedAt.toISOString(),
-    p_body_raw: null,
-    p_kind: "http",
-    p_email: null,
-    p_dedupe_key: null,
-    p_retry: false,
-    p_size: null,
-  });
-  if (error) throw error;
-  return (data as { request_id: string }).request_id;
-}
-
 test.beforeAll(async () => {
   user = await createTestUser();
-  await admin
-    .from("users")
-    .update({
-      plan: "pro",
-      request_limit: 10000,
-      requests_used: 0,
-      period_end: new Date(Date.now() + 86_400_000).toISOString(),
-    })
-    .eq("id", user.id);
-  endpointSlug = `e2e-search-${Date.now()}`;
-  const { data: endpoint, error } = await admin
-    .from("endpoints")
-    .insert({ slug: endpointSlug, name: "Search E2E", user_id: user.id })
-    .select("id")
-    .single();
-  if (error) throw error;
+  await makePro(user.id);
+  const endpoint = await createEndpoint(user.id, "e2e-search", "Search E2E");
+  endpointSlug = endpoint.slug;
 
   // More than a page of older requests, so the list has a "Load More".
   const bulkStart = Date.now() - 60 * 60_000;
@@ -80,24 +47,17 @@ test.beforeAll(async () => {
   if (bulkError) throw bulkError;
 
   const start = Date.now() - 10 * 60_000;
-  await captureRequest("/plain/1", new Date(start));
-  await captureRequest("/needle/1", new Date(start + 1000));
-  await captureRequest("/plain/2", new Date(start + 2000));
-  await captureRequest("/needle/2", new Date(start + 3000));
-  await captureRequest("/plain/3", new Date(start + 4000));
+  await captureRequest(endpointSlug, "/plain/1", { receivedAt: new Date(start) });
+  await captureRequest(endpointSlug, "/needle/1", { receivedAt: new Date(start + 1000) });
+  await captureRequest(endpointSlug, "/plain/2", { receivedAt: new Date(start + 2000) });
+  await captureRequest(endpointSlug, "/needle/2", { receivedAt: new Date(start + 3000) });
+  await captureRequest(endpointSlug, "/plain/3", { receivedAt: new Date(start + 4000) });
 });
 
 test.afterAll(async () => {
-  if (user) {
-    await admin.from("endpoints").delete().eq("user_id", user.id);
-    await deleteTestUser(user.id);
-  }
+  if (user) await deleteTestUser(user.id);
 });
 
-/** The dashboard renders the list for desktop and phones; only one shows. */
-function shown(locator: Locator) {
-  return locator.filter({ visible: true });
-}
 const rows = (page: Page) => shown(page.locator('[role="option"][data-request-id]'));
 const searchBox = (page: Page) => shown(page.getByRole("textbox", { name: "Search requests" }));
 
@@ -133,8 +93,8 @@ test("a search lists its matches without counting, and adds a matching arrival",
   expect(searches).toHaveLength(1);
 
   // An arrival is searched for in the newer range only, and lands on top.
-  await captureRequest("/plain/4", new Date());
-  await captureRequest("/needle/3", new Date());
+  await captureRequest(endpointSlug, "/plain/4");
+  await captureRequest(endpointSlug, "/needle/3");
   await expect(rows(page)).toHaveCount(3, { timeout: 15000 });
   await expect(rows(page).first()).toContainText("/needle/3");
   const later = calls.lists
@@ -174,7 +134,7 @@ test("arrivals that could not all be read search the term again", async ({ page 
   await searchBox(page).fill("needle");
   await expect(rows(page)).toHaveCount(3);
 
-  await captureRequest("/needle/4", new Date());
+  await captureRequest(endpointSlug, "/needle/4");
   // The cut-short pass found nothing; the search run again from the top does.
   await expect(rows(page)).toHaveCount(4, { timeout: 15000 });
   await expect(rows(page).first()).toContainText("/needle/4");
@@ -322,7 +282,7 @@ test("arrivals that could not all be read keep the pages Search older loaded", a
   await older.click();
   await expect(rows(page)).toHaveCount(4);
 
-  await captureRequest("/plain/arrival", new Date());
+  await captureRequest(endpointSlug, "/plain/arrival");
   // The top is read once more, quietly: the matches stay, and so does the
   // place "Search older" goes on from.
   await expect.poll(() => firstPages.length, { timeout: 15000 }).toBe(2);

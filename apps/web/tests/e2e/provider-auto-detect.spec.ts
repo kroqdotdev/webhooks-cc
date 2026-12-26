@@ -1,12 +1,8 @@
 import { expect, test } from "@playwright/test";
 import { buildTemplateSendOptions } from "@webhooks-cc/sdk";
-import {
-  admin,
-  createTestUser,
-  deleteTestUser,
-  signInTestUser,
-  type TestUser,
-} from "./helpers/auth";
+import { admin, createTestUser, deleteTestUser, type TestUser } from "./helpers/auth";
+import { createEndpoint, makePro } from "./helpers/seed";
+import { openEndpoint } from "./helpers/dashboard";
 
 test.describe.configure({ mode: "serial" });
 
@@ -20,32 +16,12 @@ let endpointSlug = "";
 
 test.beforeAll(async () => {
   testUser = await createTestUser();
-
-  await admin
-    .from("users")
-    .update({
-      plan: "pro",
-      request_limit: 10000,
-      requests_used: 0,
-      period_end: new Date(Date.now() + 86400000).toISOString(),
-    })
-    .eq("id", testUser.id);
-
-  const { data: endpoint, error: endpointError } = await admin
-    .from("endpoints")
-    .insert({
-      slug: `e2e-detect-${Date.now()}`,
-      name: ENDPOINT_NAME,
-      user_id: testUser.id,
-      is_ephemeral: false,
-    })
-    .select("id, slug")
-    .single();
-
-  if (endpointError) throw endpointError;
-
-  endpointId = endpoint.id;
-  endpointSlug = endpoint.slug;
+  await makePro(testUser.id);
+  ({ id: endpointId, slug: endpointSlug } = await createEndpoint(
+    testUser.id,
+    "e2e-detect",
+    ENDPOINT_NAME
+  ));
 
   const template = await buildTemplateSendOptions(`https://go.webhooks.cc/w/${endpointSlug}`, {
     provider: "typeform",
@@ -73,24 +49,13 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(async () => {
-  if (endpointId) {
-    await admin.from("requests").delete().eq("endpoint_id", endpointId);
-    await admin.from("endpoints").delete().eq("id", endpointId);
-  }
-
-  if (testUser) {
-    await deleteTestUser(testUser.id);
-  }
+  if (testUser) await deleteTestUser(testUser.id);
 });
 
 test("dashboard shows detected provider, event, and preselects manual verification", async ({
   page,
 }) => {
-  await signInTestUser(page, testUser, `/dashboard?endpoint=${endpointSlug}`);
-
-  await expect(page.getByRole("heading", { level: 1, name: ENDPOINT_NAME })).toBeVisible({
-    timeout: 15_000,
-  });
+  await openEndpoint(page, testUser, endpointSlug, ENDPOINT_NAME);
 
   const requestRow = page.getByRole("option").filter({ hasText: REQUEST_PATH }).first();
   await expect(requestRow).toBeVisible({ timeout: 15_000 });

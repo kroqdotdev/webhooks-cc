@@ -57,12 +57,13 @@ test("shows before any script has loaded, and stays put when React takes over", 
   await page.goto("/docs", { waitUntil: "commit" });
   await expect(banner(page)).toBeVisible();
   const before = await banner(page).boundingBox();
-  await banner(page).evaluate((element) => element.setAttribute("data-same-node", ""));
+  // A property, not an attribute: a dev server warns of an attribute React did not write.
+  await banner(page).evaluate((element) => Object.assign(element, { sameNode: true }));
 
   release();
   // Filled by React: a screen reader hears of the banner once.
   await expect(page.locator('p[aria-live="polite"]')).toHaveText("Analytics, for us only");
-  await expect(banner(page)).toHaveAttribute("data-same-node", "");
+  expect(await banner(page).evaluate((element) => "sameNode" in element)).toBe(true);
   expect(await banner(page).boundingBox()).toEqual(before);
   expect(errors).toEqual([]);
 });

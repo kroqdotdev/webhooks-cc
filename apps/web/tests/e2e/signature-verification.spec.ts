@@ -1,14 +1,10 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Locator, type Page } from "@playwright/test";
 import { createHmac } from "crypto";
 import { buildTemplateSendOptions } from "@webhooks-cc/sdk";
 import { encryptSigningSecret } from "@/lib/crypto";
-import {
-  createTestUser,
-  deleteTestUser,
-  signInTestUser,
-  admin,
-  type TestUser,
-} from "./helpers/auth";
+import { createTestUser, deleteTestUser, admin, type TestUser } from "./helpers/auth";
+import { createEndpoint, makePro } from "./helpers/seed";
+import { openEndpoint, openSettings } from "./helpers/dashboard";
 
 // Tests must run serially: they share an endpoint
 test.describe.configure({ mode: "serial" });
@@ -28,70 +24,25 @@ const TEST_SECRET = "whsec_gK8z2xRvPqN7mT4jL9wYcE5bA1dF6hU3";
 
 test.beforeAll(async () => {
   testUser = await createTestUser();
-
-  await admin
-    .from("users")
-    .update({
-      plan: "pro",
-      request_limit: 10000,
-      requests_used: 0,
-      period_end: new Date(Date.now() + 86400000).toISOString(),
-    })
-    .eq("id", testUser.id);
-
-  const { data, error } = await admin
-    .from("endpoints")
-    .insert({
-      slug: `e2e-sig-${Date.now()}`,
-      name: "Sig Verify E2E",
-      user_id: testUser.id,
-    })
-    .select("id, slug")
-    .single();
-  if (error) throw error;
-  endpointSlug = data.slug;
-  endpointId = data.id;
+  await makePro(testUser.id);
+  ({ id: endpointId, slug: endpointSlug } = await createEndpoint(
+    testUser.id,
+    "e2e-sig",
+    "Sig Verify E2E"
+  ));
 });
 
 test.afterAll(async () => {
-  if (endpointId) {
-    await admin.from("requests").delete().eq("endpoint_id", endpointId);
-    await admin.from("endpoints").delete().eq("id", endpointId);
-  }
-  if (testUser) {
-    await deleteTestUser(testUser.id);
-  }
+  if (testUser) await deleteTestUser(testUser.id);
 });
 
 /** Picks an option from a dropdown (a base-ui Select): opens the trigger, then clicks the option. */
-async function pickOption(
-  page: import("@playwright/test").Page,
-  trigger: import("@playwright/test").Locator,
-  name: string
-) {
+async function pickOption(page: Page, trigger: Locator, name: string) {
   await trigger.click();
   await page.getByRole("listbox").getByRole("option", { name, exact: true }).click();
 }
 
-async function openDashboard(page: import("@playwright/test").Page) {
-  await signInTestUser(page, testUser, `/dashboard?endpoint=${endpointSlug}`);
-  await expect(page.getByRole("heading", { level: 1, name: "Sig Verify E2E" })).toBeVisible({
-    timeout: 10000,
-  });
-}
-
-/** The "Signature verification" card on the endpoint's Settings tab. */
-function verificationSection(page: import("@playwright/test").Page) {
-  return page.getByRole("region", { name: "Signature verification" });
-}
-
-async function openSettings(page: import("@playwright/test").Page) {
-  await page
-    .getByRole("navigation", { name: "Endpoint" })
-    .getByRole("button", { name: "Settings" })
-    .click();
-  await expect(verificationSection(page)).toBeVisible({ timeout: 5000 });
-}
+const openDashboard = (page: Page) => openEndpoint(page, testUser, endpointSlug, "Sig Verify E2E");
 
 async function insertServerVerifiedRequest({
   path,
@@ -135,7 +86,7 @@ async function insertServerVerifiedRequest({
   if (error) throw error;
 }
 
-function signatureTabButton(page: import("@playwright/test").Page) {
+function signatureTabButton(page: Page) {
   return page.getByRole("tab", { name: /^signature$/i }).first();
 }
 
@@ -158,52 +109,22 @@ async function configureServerSigning(provider: string, secret: string) {
 }
 
 /**
- * Build a fully-signed tier-2 webhook with the SDK and POST it to the receiver.
- * Signs against the exact capture URL so URL/method-bound providers (Square,
- * HubSpot) line up with what the receiver reconstructs.
+ * Builds a signed tier-2 webhook with the SDK, posts it to the receiver, under
+ * `marker` if one is given, and returns the URL it is signed for. That is the
+ * URL the receiver and the manual-verify UI reconstruct (the receiver's base +
+ * /w/{slug}/{marker}), which Square and HubSpot sign; the post goes to the port
+ * the receiver actually listens on.
  */
-async function sendTier2Webhook(provider: string, secret: string) {
-  // Sign against the URL the RECEIVER reconstructs (its base + /w/{slug}),
-  // but POST to the port the receiver actually listens on.
-  const signingUrl = `${RECEIVER_BASE_URL}/w/${endpointSlug}`;
-  const postUrl = `${WEBHOOK_URL}/w/${endpointSlug}`;
-  const signed = await buildTemplateSendOptions(signingUrl, {
-    provider: provider as Parameters<typeof buildTemplateSendOptions>[1]["provider"],
-    secret,
-    method: "POST",
-  });
-  const resp = await fetch(postUrl, {
-    method: signed.method ?? "POST",
-    headers: signed.headers as Record<string, string>,
-    body: signed.body as string,
-  });
-  if (resp.status !== 200) {
-    throw new Error(`receiver returned ${resp.status} for ${provider}`);
-  }
-}
-
-/**
- * Build a fully-signed tier-2 webhook with the SDK and POST it to a marker path.
- * Signs against the URL the manual-verify UI reconstructs from
- * NEXT_PUBLIC_WEBHOOK_URL (its base + /w/{slug}/{marker}), so URL/method-bound
- * providers (Square, HubSpot) line up with what the browser will prefill.
- * Returns the URL the UI is expected to prefill for verification.
- */
-async function sendTier2WebhookToPath(
-  provider: string,
-  secret: string,
-  marker: string
-): Promise<string> {
+async function sendTier2Webhook(provider: string, secret: string, marker?: string) {
   // A repeated parameter and a %20: the sender signs the query exactly as sent.
-  const target = `/w/${endpointSlug}/${marker}?n=1&n=2&name=a%20b`;
-  const signingUrl = `${RECEIVER_BASE_URL}${target}`;
-  const postUrl = `${WEBHOOK_URL}${target}`;
+  const path = `/w/${endpointSlug}${marker ? `/${marker}?n=1&n=2&name=a%20b` : ""}`;
+  const signingUrl = `${RECEIVER_BASE_URL}${path}`;
   const signed = await buildTemplateSendOptions(signingUrl, {
     provider: provider as Parameters<typeof buildTemplateSendOptions>[1]["provider"],
     secret,
     method: "POST",
   });
-  const resp = await fetch(postUrl, {
+  const resp = await fetch(`${WEBHOOK_URL}${path}`, {
     method: signed.method ?? "POST",
     headers: signed.headers as Record<string, string>,
     body: signed.body as string,
@@ -225,20 +146,20 @@ async function clearServerSigning() {
 
 test("selecting Discord changes label to Public Key", async ({ page }) => {
   await openDashboard(page);
-  await openSettings(page);
+  await openSettings(page, "Signature verification");
   await pickOption(page, page.locator("#settings-signing-provider"), "Discord");
   await expect(page.locator("text=Public Key")).toBeVisible();
 });
 
 test("configure signing secret and save", async ({ page }) => {
   await openDashboard(page);
-  await openSettings(page);
+  const section = await openSettings(page, "Signature verification");
 
   await pickOption(page, page.locator("#settings-signing-provider"), "Standard Webhooks");
   await page.fill("#settings-signing-secret", TEST_SECRET);
-  await verificationSection(page).getByRole("button", { name: "Save changes" }).click();
+  await section.getByRole("button", { name: "Save changes" }).click();
   // "Saved." shows once the endpoint list has been read again, which is slow under load.
-  await expect(verificationSection(page).getByText("Saved.", { exact: true })).toBeVisible({
+  await expect(section.getByText("Saved.", { exact: true })).toBeVisible({
     timeout: 15000,
   });
 
@@ -263,11 +184,11 @@ test("configure signing secret and save", async ({ page }) => {
   });
 
   // Reopen and verify status shows configured
-  await openSettings(page);
+  await openSettings(page, "Signature verification");
   await expect(page.locator("#settings-signing-provider")).toHaveText("Standard Webhooks");
-  await expect(
-    verificationSection(page).getByText("Verifying Standard Webhooks signatures")
-  ).toBeVisible({ timeout: 5000 });
+  await expect(section.getByText("Verifying Standard Webhooks signatures")).toBeVisible({
+    timeout: 5000,
+  });
 });
 
 // ── Signature Tab ──
@@ -280,10 +201,8 @@ test("Signature tab shows server-side valid result", async ({ page }) => {
 
   await page.getByRole("option").filter({ hasText: path }).first().click();
 
-  // Click Signature tab
   await signatureTabButton(page).click();
 
-  // Should show valid result
   await expect(page.locator("text=Signature Valid").first()).toBeVisible({ timeout: 5000 });
   await expect(page.locator("text=Standard Webhooks").first()).toBeVisible();
 });
@@ -322,29 +241,20 @@ test("verification badges appear in request list", async ({ page }) => {
 // ── Client-side Verification ──
 
 test("client-side verification form shown when no config", async ({ page }) => {
-  // Clear signing config
-  await admin
-    .from("endpoints")
-    .update({
-      signing_provider: null,
-      signing_secret_encrypted: null,
-      signing_header: null,
-    })
-    .eq("slug", endpointSlug);
+  await clearServerSigning();
 
   // Send a plain webhook (no signing)
-  await fetch(`${WEBHOOK_URL}/w/${endpointSlug}`, {
+  const response = await fetch(`${WEBHOOK_URL}/w/${endpointSlug}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: '{"type":"test.nosig"}',
   });
-  await new Promise((r) => setTimeout(r, 500));
+  expect(response.status).toBe(200);
 
   await openDashboard(page);
   await page.getByRole("option", { name: /^POST/ }).first().click();
   await signatureTabButton(page).click();
 
-  // Should show the client-side verification form
   // The detail renders for desktop and mobile; one panel is shown.
   await expect(page.getByText("Verify signature").filter({ visible: true })).toBeVisible({
     timeout: 5000,
@@ -356,10 +266,7 @@ test("client-side verification form shown when no config", async ({ page }) => {
 // ── Tier-1 providers: client-side detection + manual-verify preselect ──
 
 test("Meta webhook is detected and preselects manual verification to meta", async ({ page }) => {
-  await admin
-    .from("endpoints")
-    .update({ signing_provider: null, signing_secret_encrypted: null, signing_header: null })
-    .eq("slug", endpointSlug);
+  await clearServerSigning();
 
   const marker = `meta-${Date.now()}`;
   const body = JSON.stringify({
@@ -367,12 +274,12 @@ test("Meta webhook is detected and preselects manual verification to meta", asyn
     entry: [{ id: "1", changes: [{ field: "messages" }] }],
   });
   const sig = createHmac("sha256", "meta_app_secret").update(body).digest("hex");
-  await fetch(`${WEBHOOK_URL}/w/${endpointSlug}/${marker}`, {
+  const response = await fetch(`${WEBHOOK_URL}/w/${endpointSlug}/${marker}`, {
     method: "POST",
     headers: { "Content-Type": "application/json", "x-hub-signature-256": `sha256=${sig}` },
     body,
   });
-  await new Promise((r) => setTimeout(r, 1000));
+  expect(response.status).toBe(200);
 
   await openDashboard(page);
   await page.getByRole("option").filter({ hasText: marker }).first().click();
@@ -428,8 +335,7 @@ test("Square manual verification (client-side) verifies with the prefilled URL",
 }) => {
   await clearServerSigning();
   const marker = `sq-manual-${Date.now()}`;
-  const signingUrl = await sendTier2WebhookToPath("square", "sq_signature_key", marker);
-  await new Promise((r) => setTimeout(r, 1000));
+  const signingUrl = await sendTier2Webhook("square", "sq_signature_key", marker);
 
   await openDashboard(page);
   await page.getByRole("option").filter({ hasText: marker }).first().click();
@@ -457,8 +363,7 @@ test("HubSpot manual verification (client-side) verifies with the URL + method",
 }) => {
   await clearServerSigning();
   const marker = `hs-manual-${Date.now()}`;
-  const signingUrl = await sendTier2WebhookToPath("hubspot", "hs_client_secret", marker);
-  await new Promise((r) => setTimeout(r, 1000));
+  const signingUrl = await sendTier2Webhook("hubspot", "hs_client_secret", marker);
 
   await openDashboard(page);
   await page.getByRole("option").filter({ hasText: marker }).first().click();

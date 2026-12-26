@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Locator, type Page } from "@playwright/test";
 import {
   admin,
   createTestUser,
@@ -6,6 +6,7 @@ import {
   signInTestUser,
   type TestUser,
 } from "./helpers/auth";
+import { createEndpoint } from "./helpers/seed";
 
 const BODY_MARKER = "e2e-body-xss";
 const BODY_SCRIPT_MARKER = "e2e-body-script-xss";
@@ -34,29 +35,7 @@ const HEADER_PAYLOAD = `<svg onload="window.__xssHits.push('${HEADER_MARKER}')">
 const QUERY_PAYLOAD = `<img src=x onerror="window.__xssHits.push('${QUERY_MARKER}')">`;
 
 let testUser: TestUser;
-let endpointId: string;
 let endpointSlug: string;
-
-async function createOwnedEndpoint(userId: string) {
-  const slug = `xss-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`.toLowerCase();
-
-  const { data, error } = await admin
-    .from("endpoints")
-    .insert({
-      user_id: userId,
-      slug,
-      name: "Stored XSS E2E Endpoint",
-      is_ephemeral: false,
-    })
-    .select("id, slug")
-    .single();
-
-  if (error) {
-    throw error;
-  }
-
-  return data;
-}
 
 async function insertCapturedRequest(endpointIdValue: string, userId: string) {
   const { error } = await admin.from("requests").insert({
@@ -104,16 +83,35 @@ async function insertJsonRequest(endpointIdValue: string, userId: string) {
   }
 }
 
-async function expectInertCode(page: Page, dialogs: string[]) {
-  const code = page.locator("pre.syntax-highlight code").first();
-  await expect(code).toBeVisible();
-  await expect(code).toContainText("onerror");
-  expect(await code.locator("img, script, svg").count()).toBe(0);
-  const html = await code.innerHTML();
+/** Records any dialog and any hostile code that ran; call it before the first page loads. */
+async function watchForXss(page: Page): Promise<string[]> {
+  const dialogs: string[] = [];
+  page.on("dialog", async (dialog) => {
+    dialogs.push(dialog.message());
+    await dialog.dismiss();
+  });
+  await page.addInitScript(() => {
+    const win = window as Window & { __xssHits?: string[] };
+    win.__xssHits = [];
+  });
+  return dialogs;
+}
+
+/** The hostile text in `shown` made no element, and none of it ran. */
+async function expectInert(shown: Locator, page: Page, dialogs: string[]) {
+  expect(await shown.locator("img, script, svg").count()).toBe(0);
+  const html = await shown.innerHTML();
   expect(html).not.toContain("<img");
   expect(html).not.toContain("<script");
   expect(html).not.toContain("<svg");
   await expectNoXssExecution(page, dialogs);
+}
+
+async function expectInertCode(page: Page, dialogs: string[]) {
+  const code = page.locator("pre.syntax-highlight code").first();
+  await expect(code).toBeVisible();
+  await expect(code).toContainText("onerror");
+  await expectInert(code, page, dialogs);
 }
 
 async function expectNoXssExecution(page: Page, dialogs: string[]) {
@@ -129,8 +127,7 @@ async function expectNoXssExecution(page: Page, dialogs: string[]) {
 test.beforeAll(async () => {
   testUser = await createTestUser();
 
-  const endpoint = await createOwnedEndpoint(testUser.id);
-  endpointId = endpoint.id;
+  const endpoint = await createEndpoint(testUser.id, "xss", "Stored XSS E2E Endpoint");
   endpointSlug = endpoint.slug;
 
   await insertCapturedRequest(endpoint.id, testUser.id);
@@ -138,28 +135,11 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(async () => {
-  if (endpointId) {
-    await admin.from("requests").delete().eq("endpoint_id", endpointId);
-    await admin.from("endpoints").delete().eq("id", endpointId);
-  }
-
-  if (testUser) {
-    await deleteTestUser(testUser.id);
-  }
+  if (testUser) await deleteTestUser(testUser.id);
 });
 
 test("dashboard renders hostile request payloads inertly", async ({ page }) => {
-  const dialogs: string[] = [];
-
-  page.on("dialog", async (dialog) => {
-    dialogs.push(dialog.message());
-    await dialog.dismiss();
-  });
-
-  await page.addInitScript(() => {
-    const win = window as Window & { __xssHits?: string[] };
-    win.__xssHits = [];
-  });
+  const dialogs = await watchForXss(page);
 
   await signInTestUser(page, testUser, `/dashboard?endpoint=${endpointSlug}`);
   await expect(page.getByRole("tab", { name: /^body$/i })).toBeVisible({ timeout: 15_000 });
@@ -176,14 +156,7 @@ test("dashboard renders hostile request payloads inertly", async ({ page }) => {
     await expect(bodyCode).toContainText(BODY_SCRIPT_MARKER);
     await expect(bodyCode).toContainText("onerror");
 
-    expect(await bodyCode.locator("img, script, svg").count()).toBe(0);
-
-    const highlightedHtml = await bodyCode.innerHTML();
-    expect(highlightedHtml).not.toContain("<img");
-    expect(highlightedHtml).not.toContain("<script");
-    expect(highlightedHtml).not.toContain("<svg");
-
-    await expectNoXssExecution(page, dialogs);
+    await expectInert(bodyCode, page, dialogs);
   });
 
   await test.step("headers tab keeps the hostile header inert", async () => {
@@ -195,14 +168,7 @@ test("dashboard renders hostile request payloads inertly", async ({ page }) => {
     await expect(headersTable).toContainText(HEADER_MARKER);
     await expect(headersTable).toContainText("onload");
 
-    expect(await headersTable.locator("img, script, svg").count()).toBe(0);
-
-    const headersHtml = await headersTable.innerHTML();
-    expect(headersHtml).not.toContain("<img");
-    expect(headersHtml).not.toContain("<script");
-    expect(headersHtml).not.toContain("<svg");
-
-    await expectNoXssExecution(page, dialogs);
+    await expectInert(headersTable, page, dialogs);
   });
 
   await test.step("query tab keeps the hostile query param inert", async () => {
@@ -214,14 +180,7 @@ test("dashboard renders hostile request payloads inertly", async ({ page }) => {
     await expect(queryTable).toContainText(QUERY_MARKER);
     await expect(queryTable).toContainText("onerror");
 
-    expect(await queryTable.locator("img, script, svg").count()).toBe(0);
-
-    const queryHtml = await queryTable.innerHTML();
-    expect(queryHtml).not.toContain("<img");
-    expect(queryHtml).not.toContain("<script");
-    expect(queryHtml).not.toContain("<svg");
-
-    await expectNoXssExecution(page, dialogs);
+    await expectInert(queryTable, page, dialogs);
   });
 
   await test.step("raw tab keeps the hostile body inert", async () => {
@@ -233,29 +192,12 @@ test("dashboard renders hostile request payloads inertly", async ({ page }) => {
     await expect(rawBody).toContainText(BODY_SCRIPT_MARKER);
     await expect(rawBody).toContainText("onerror");
 
-    expect(await rawBody.locator("img, script, svg").count()).toBe(0);
-
-    const rawHtml = await rawBody.innerHTML();
-    expect(rawHtml).not.toContain("<img");
-    expect(rawHtml).not.toContain("<script");
-    expect(rawHtml).not.toContain("<svg");
-
-    await expectNoXssExecution(page, dialogs);
+    await expectInert(rawBody, page, dialogs);
   });
 });
 
 test("schema view and share page keep hostile JSON keys inert", async ({ page }) => {
-  const dialogs: string[] = [];
-
-  page.on("dialog", async (dialog) => {
-    dialogs.push(dialog.message());
-    await dialog.dismiss();
-  });
-
-  await page.addInitScript(() => {
-    const win = window as Window & { __xssHits?: string[] };
-    win.__xssHits = [];
-  });
+  const dialogs = await watchForXss(page);
 
   await signInTestUser(page, testUser, `/dashboard?endpoint=${endpointSlug}`);
   await page.getByText(JSON_PATH).first().click();

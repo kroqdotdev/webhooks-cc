@@ -1,11 +1,6 @@
 import { chromium, test, expect, type Page } from "@playwright/test";
-import {
-  createTestUser,
-  deleteTestUser,
-  signInTestUser,
-  admin,
-  type TestUser,
-} from "./helpers/auth";
+import { createTestUser, deleteTestUser, signInTestUser, type TestUser } from "./helpers/auth";
+import { captureRequest, createEndpoint } from "./helpers/seed";
 
 /**
  * A large body opens without freezing the page: only the pane on screen is
@@ -29,23 +24,8 @@ const xml = (items: number) =>
 
 /** An endpoint of the test user's with one capture; returns its slug. */
 async function capture(path: string, contentType: string, body: string) {
-  const slug = `e2e-body-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-  const { error } = await admin
-    .from("endpoints")
-    .insert({ slug, name: "Bodies E2E", user_id: testUser.id });
-  if (error) throw error;
-  const captured = await admin.rpc("capture_webhook", {
-    p_slug: slug,
-    p_method: "POST",
-    p_path: path,
-    p_headers: { "content-type": contentType },
-    p_body: body,
-    p_query_params: {},
-    p_content_type: contentType,
-    p_ip: "192.0.2.10",
-    p_received_at: new Date().toISOString(),
-  });
-  if (captured.error) throw captured.error;
+  const { slug } = await createEndpoint(testUser.id, "e2e-body", "Bodies E2E");
+  await captureRequest(slug, path, { body, contentType });
   return slug;
 }
 

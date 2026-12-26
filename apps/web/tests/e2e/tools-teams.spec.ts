@@ -1,4 +1,5 @@
-import { test, expect, type Page, type Request, type Route } from "@playwright/test";
+import { test, expect } from "@playwright/test";
+import { CORS, expectNothingLeaked, stub, watchRequests } from "./helpers/tools";
 
 /**
  * The Microsoft Teams webhook tester. The workflow hosts are always stubbed:
@@ -15,8 +16,6 @@ const LOGIC_URL = `https://prod-27.westeurope.logic.azure.com:443/workflows/0123
 const RETIRED_URL =
   "https://contoso.webhook.office.com/webhookb2/00000000-0000-0000-0000-000000000000@00000000-0000-0000-0000-000000000000/IncomingWebhook/0000/0000";
 
-const CORS = { "access-control-allow-origin": "*" };
-
 // The backstop: any request to a workflow host that no test stubbed is
 // aborted, so a test written later cannot run a workflow for real.
 const WORKFLOW_HOSTS =
@@ -24,47 +23,6 @@ const WORKFLOW_HOSTS =
 test.beforeEach(async ({ context }) => {
   await context.route(WORKFLOW_HOSTS, (route) => route.abort());
 });
-
-function watchRequests(page: Page): Request[] {
-  const requests: Request[] = [];
-  page.on("request", (request) => requests.push(request));
-  return requests;
-}
-
-/** Nothing typed reached anywhere but the workflow's host: no other request carries the signature. */
-function expectNothingLeaked(requests: Request[], workflowHost: string) {
-  for (const request of requests) {
-    const url = request.url();
-    if (new URL(url).hostname === workflowHost) continue;
-    expect(`${url}\n${request.postData() ?? ""}`, `${request.method()} ${url}`).not.toContain(SIG);
-  }
-}
-
-async function stub(
-  page: Page,
-  host: RegExp,
-  answer: (route: Route, request: Request) => Promise<void>
-): Promise<Request[]> {
-  const seen: Request[] = [];
-  await page.route(host, async (route) => {
-    const request = route.request();
-    if (request.method() === "OPTIONS") {
-      // What both hosts answer to the preflight (checked with curl).
-      await route.fulfill({
-        status: 200,
-        headers: {
-          ...CORS,
-          "access-control-allow-methods": "GET,POST,PUT,DELETE,PATCH,OPTIONS,HEAD",
-          "access-control-allow-headers": "content-type",
-        },
-      });
-      return;
-    }
-    seen.push(request);
-    await answer(route, request);
-  });
-  return seen;
-}
 
 const POWERPLATFORM = /^https:\/\/[a-z0-9.-]+\.environment\.api\.powerplatform\.com\//;
 const LOGIC = /^https:\/\/[a-z0-9.-]+\.logic\.azure\.com(:443)?\//;
@@ -139,7 +97,7 @@ test.describe("Microsoft Teams webhook tester", () => {
     });
 
     expect(new URL(page.url()).search).toBe("");
-    expectNothingLeaked(requests, new URL(TEAMS_URL).hostname);
+    expectNothingLeaked(requests, [SIG], new URL(TEAMS_URL).origin);
   });
 
   test("explains a refused request and gives no next step", async ({ page }) => {

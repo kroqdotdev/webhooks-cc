@@ -1,6 +1,6 @@
 import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { test, expect, type Locator, type Page } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 import { verifyStandardWebhookSignature } from "@webhooks-cc/sdk";
 import {
   createTestUser,
@@ -9,6 +9,8 @@ import {
   admin,
   type TestUser,
 } from "./helpers/auth";
+import { captureEmail, createEndpoint, makePro } from "./helpers/seed";
+import { openEndpoint, openSettings, shown } from "./helpers/dashboard";
 
 /**
  * Email forwarding end to end against a local server standing in for the
@@ -30,23 +32,12 @@ const received: { headers: IncomingHttpHeaders; body: string }[] = [];
 
 test.beforeAll(async () => {
   testUser = await createTestUser();
-  await admin
-    .from("users")
-    .update({
-      plan: "pro",
-      request_limit: 10000,
-      requests_used: 0,
-      period_end: new Date(Date.now() + 86400000).toISOString(),
-    })
-    .eq("id", testUser.id);
-  const { data, error } = await admin
-    .from("endpoints")
-    .insert({ slug: `e2e-fwd-${Date.now()}`, name: "Forwarding E2E", user_id: testUser.id })
-    .select("id, slug")
-    .single();
-  if (error) throw error;
-  endpointSlug = data.slug;
-  endpointId = data.id;
+  await makePro(testUser.id);
+  ({ id: endpointId, slug: endpointSlug } = await createEndpoint(
+    testUser.id,
+    "e2e-fwd",
+    "Forwarding E2E"
+  ));
 
   server = createServer((req, res) => {
     let body = "";
@@ -63,66 +54,22 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   server?.closeAllConnections();
   server?.close();
-  if (endpointId) {
-    await admin
-      .from("endpoint_destinations")
-      .update({ enabled: false })
-      .eq("endpoint_id", endpointId);
-    await admin.from("requests").delete().eq("endpoint_id", endpointId);
-    await admin.from("endpoints").delete().eq("id", endpointId);
-  }
   if (testUser) await deleteTestUser(testUser.id);
 });
 
-/** The dashboard renders the detail for desktop and mobile; only one is shown. */
-function shown(locator: Locator) {
-  return locator.filter({ visible: true });
+async function openForwarding(page: Page) {
+  await openEndpoint(page, testUser, endpointSlug, "Forwarding E2E");
+  return openSettings(page, "Forwarding");
 }
 
-async function openSettings(page: Page) {
-  await signInTestUser(page, testUser, `/dashboard?endpoint=${endpointSlug}`);
-  await expect(page.getByRole("heading", { level: 1, name: "Forwarding E2E" })).toBeVisible({
-    timeout: 15000,
+function captureCode(subject: string) {
+  return captureEmail(endpointSlug, subject, "Your code is 482913.", {
+    from: { name: "Tidewater", address: "no-reply@tidewater.app" },
   });
-  await page
-    .getByRole("navigation", { name: "Endpoint" })
-    .getByRole("button", { name: "Settings" })
-    .click();
-  const section = page.getByRole("region", { name: "Forwarding" });
-  await expect(section).toBeVisible();
-  return section;
-}
-
-async function captureEmail(subject: string) {
-  const to = `${endpointSlug}@mailhooks.cc`;
-  const { data, error } = await admin.rpc("capture_webhook", {
-    p_slug: endpointSlug,
-    p_method: "EMAIL",
-    p_path: to,
-    p_headers: { subject },
-    p_body: `Subject: ${subject}\r\n\r\nYour code is 482913.\r\n`,
-    p_query_params: {},
-    p_content_type: "message/rfc822",
-    p_ip: "192.0.2.10",
-    p_received_at: new Date().toISOString(),
-    p_body_raw: null,
-    p_kind: "email",
-    p_email: {
-      subject,
-      from: [{ name: "Tidewater", address: "no-reply@tidewater.app" }],
-      to: [{ name: null, address: to }],
-      text: "Your code is 482913.",
-    },
-    p_dedupe_key: null,
-    p_retry: false,
-    p_size: null,
-  });
-  if (error) throw error;
-  return (data as { request_id: string }).request_id;
 }
 
 test("add a destination for emails: URL, secret, a test delivery", async ({ page }) => {
-  const section = await openSettings(page);
+  const section = await openForwarding(page);
 
   await section.getByRole("button", { name: /^Your server/ }).click();
   await section.getByLabel("Send to").fill(hookUrl);
@@ -168,7 +115,7 @@ test("a captured email is forwarded, shown as delivered, and can be sent again",
   page,
 }) => {
   const before = received.length;
-  const requestId = await captureEmail("Forward me");
+  const requestId = await captureCode("Forward me");
 
   // The dev server's worker picks it up within a few seconds.
   await expect.poll(() => received.length, { timeout: 20000 }).toBeGreaterThan(before);
@@ -218,7 +165,7 @@ test("a captured email is forwarded, shown as delivered, and can be sent again",
 });
 
 test("switching the destination off stops it", async ({ page }) => {
-  const section = await openSettings(page);
+  const section = await openForwarding(page);
   const toggle = section.getByRole("switch", { name: /^127\.0\.0\.1:\d+ on$/ });
   await expect(toggle).toHaveAttribute("aria-checked", "true");
   await toggle.click();
@@ -239,7 +186,7 @@ test("switching the destination off stops it", async ({ page }) => {
     .toBe(false);
 
   const before = received.length;
-  await captureEmail("Not forwarded");
+  await captureCode("Not forwarded");
   const { count } = await admin
     .from("email_deliveries")
     .select("id", { count: "exact", head: true })

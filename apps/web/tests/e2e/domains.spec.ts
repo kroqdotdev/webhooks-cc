@@ -2,10 +2,11 @@ import { test, expect } from "@playwright/test";
 import {
   admin,
   createTestUser,
-  deleteTestUser,
+  deleteTestUsers,
   signInTestUser,
   type TestUser,
 } from "./helpers/auth";
+import { createEndpoint, daysFromNow, updateUser } from "./helpers/seed";
 
 /**
  * Custom inbound domains under Account > Domains (migration 00072) and the
@@ -18,25 +19,19 @@ import {
 
 const DAY = 86_400_000;
 const users: TestUser[] = [];
-const teams: string[] = [];
 
 test.afterAll(async () => {
-  for (const id of teams) await admin.from("teams").delete().eq("id", id);
-  for (const user of users) await deleteTestUser(user.id);
+  await deleteTestUsers(...users);
 });
 
 async function userWith(fields: Record<string, unknown>): Promise<TestUser> {
   const user = await createTestUser();
   users.push(user);
-  const { error } = await admin
-    .from("users")
-    .update({
-      period_start: new Date(Date.now() - 10 * DAY).toISOString(),
-      period_end: new Date(Date.now() + 20 * DAY).toISOString(),
-      ...fields,
-    })
-    .eq("id", user.id);
-  if (error) throw error;
+  await updateUser(user.id, {
+    period_start: daysFromNow(-10),
+    period_end: daysFromNow(20),
+    ...fields,
+  });
   return user;
 }
 
@@ -48,12 +43,7 @@ test("a Business account adds a domain, checks it, and routes an address once ve
   page,
 }) => {
   const user = await userWith({ plan: "business", subscription_status: "active" });
-  const { data: endpoint, error } = await admin
-    .from("endpoints")
-    .insert({ slug: `e2e-dom-${Date.now()}`, name: "Orders", user_id: user.id })
-    .select("id, slug")
-    .single();
-  if (error) throw error;
+  const endpoint = await createEndpoint(user.id, "e2e-dom", "Orders");
 
   await signInTestUser(page, user, "/account/domains");
   const panel = page.locator("#domains");
@@ -182,7 +172,6 @@ test("a Team Business owner manages the team's domains on the team page", async 
     .select("id")
     .single();
   if (error) throw error;
-  teams.push(team.id);
   const { error: memberError } = await admin
     .from("team_members")
     .upsert({ team_id: team.id, user_id: owner.id, role: "owner" });

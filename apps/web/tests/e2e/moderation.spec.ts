@@ -1,8 +1,12 @@
-import { test, expect, type Page } from "@playwright/test";
-import { createClient, type Session } from "@supabase/supabase-js";
-import { createHmac } from "node:crypto";
-import { sessionCookieName } from "@/lib/supabase/session-cookie";
-import { admin, createTestUser, deleteTestUser, type TestUser } from "./helpers/auth";
+import { test, expect } from "@playwright/test";
+import {
+  admin,
+  createTestUser,
+  deleteTestUser,
+  deleteTestUsers,
+  type TestUser,
+} from "./helpers/auth";
+import { createStaffUser, signInStaff, type StaffUser } from "./helpers/staff-session";
 
 /**
  * Moderation in the operations center (migration 00116): a staff member,
@@ -11,81 +15,19 @@ import { admin, createTestUser, deleteTestUser, type TestUser } from "./helpers/
  * the Moderation page.
  */
 
-function totp(secret: string): string {
-  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
-  let bits = "";
-  for (const c of secret.replace(/=+$/, "").toUpperCase()) {
-    bits += alphabet.indexOf(c).toString(2).padStart(5, "0");
-  }
-  const key: number[] = [];
-  for (let i = 0; i + 8 <= bits.length; i += 8) key.push(parseInt(bits.slice(i, i + 8), 2));
-  const counter = Buffer.alloc(8);
-  counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000)));
-  const hmac = createHmac("sha1", Buffer.from(key)).update(counter).digest();
-  const offset = hmac[19] & 15;
-  return String((hmac.readUInt32BE(offset) & 0x7fffffff) % 1_000_000).padStart(6, "0");
-}
-
-/** A staff member's session past two-factor sign-in; made once, since a factor is enrolled once. */
-async function staffSession(user: TestUser) {
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL ?? process.env.SUPABASE_URL!;
-  const client = createClient(supabaseUrl, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  });
-  await client.auth.signInWithPassword({ email: user.email, password: user.password });
-  const { data: factor, error } = await client.auth.mfa.enroll({ factorType: "totp" });
-  if (error) throw error;
-  const verified = await client.auth.mfa.challengeAndVerify({
-    factorId: factor!.id,
-    code: totp(factor!.totp.secret),
-  });
-  if (verified.error) throw verified.error;
-  const { data } = await client.auth.getSession();
-  return data.session!;
-}
-
-async function signInStaff(page: Page, session: Session, path: string) {
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL ?? process.env.SUPABASE_URL!;
-  await page.goto("/login");
-  await page.context().addCookies([
-    {
-      name: `${sessionCookieName(supabaseUrl)}.0`,
-      value: `base64-${Buffer.from(
-        JSON.stringify({
-          access_token: session.access_token,
-          refresh_token: session.refresh_token,
-          expires_in: session.expires_in,
-          expires_at: session.expires_at,
-          token_type: session.token_type,
-          user: session.user,
-        })
-      ).toString("base64")}`,
-      domain: new URL(page.url()).hostname,
-      path: "/",
-      httpOnly: false,
-      secure: false,
-      sameSite: "Lax",
-    },
-  ]);
-  await page.goto(path);
-}
-
 const REASON = "Its endpoints received logins copied from a bank's sign-in page.";
 
 test.describe("moderation", () => {
-  let staff: TestUser;
-  let session: Session;
+  let staff: StaffUser;
   let owner: TestUser;
   let guestSlug: string;
   let guestId: string;
 
   test.beforeAll(async () => {
-    staff = await createTestUser();
+    staff = await createStaffUser();
     owner = await createTestUser();
-    const { error } = await admin.from("staff").insert({ user_id: staff.id });
-    if (error) throw error;
-    session = await staffSession(staff);
-    guestSlug = `e2e-guest-${Date.now()}`;
+    // Runs once in every worker, which can start in the same millisecond.
+    guestSlug = `e2e-guest-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     const { data, error: endpointError } = await admin
       .from("endpoints")
       .insert({
@@ -100,28 +42,12 @@ test.describe("moderation", () => {
   });
 
   test.afterAll(async () => {
-    // Each fixture on its own, only when it was made, so a setup that failed
-    // half way still removes what it made and one failure does not stop the rest.
-    const staffId = staff?.id;
-    const ownerId = owner?.id;
-    const steps: (() => Promise<unknown>)[] = [];
-    if (staffId) steps.push(async () => admin.from("staff").delete().eq("user_id", staffId));
-    if (guestId) steps.push(async () => admin.from("endpoints").delete().eq("id", guestId));
-    if (ownerId) steps.push(() => deleteTestUser(ownerId));
-    if (staffId) steps.push(() => deleteTestUser(staffId));
-    let failure: unknown = null;
-    for (const step of steps) {
-      try {
-        await step();
-      } catch (error) {
-        failure ??= error;
-      }
-    }
-    if (failure) throw failure;
+    if (guestId) await admin.from("endpoints").delete().eq("id", guestId);
+    await deleteTestUsers(owner, staff);
   });
 
   test("suspend an account from its page, see it on Moderation, and lift it", async ({ page }) => {
-    await signInStaff(page, session, `/ops/accounts/${owner.id}`);
+    await signInStaff(page, staff, `/ops/accounts/${owner.id}`);
     const panel = page.getByTestId("account-moderation");
     await expect(panel.getByTestId("moderation-actions")).toBeVisible();
 
@@ -163,7 +89,7 @@ test.describe("moderation", () => {
   });
 
   test("turn a guest endpoint off from its page, and back on from Moderation", async ({ page }) => {
-    await signInStaff(page, session, `/ops/endpoints/${guestSlug}`);
+    await signInStaff(page, staff, `/ops/endpoints/${guestSlug}`);
     const inspector = page.getByTestId("endpoint-inspector");
     await expect(inspector).toContainText("A guest endpoint, no account");
     await inspector.getByRole("button", { name: "Turn off" }).click();
@@ -190,7 +116,7 @@ test.describe("moderation", () => {
   }) => {
     const banned = await createTestUser();
     try {
-      await signInStaff(page, session, `/ops/accounts/${banned.id}`);
+      await signInStaff(page, staff, `/ops/accounts/${banned.id}`);
       await page.getByTestId("account-moderation").getByRole("button", { name: "Ban" }).click();
       const dialog = page.getByRole("alertdialog");
       await dialog.getByRole("combobox").click();
@@ -216,16 +142,6 @@ test.describe("moderation", () => {
       await bans.getByRole("button", { name: "Find its ban" }).click();
       await expect(bans.getByRole("status")).toHaveText("This ban matches.");
       await expect(bans.getByRole("listitem")).toHaveCount(1);
-      for (const scheme of ["light", "dark"] as const) {
-        await page.emulateMedia({ colorScheme: scheme });
-        await page.evaluate((mode) => {
-          document.documentElement.classList.toggle("dark", mode === "dark");
-        }, scheme);
-        await bans.screenshot({
-          path: `screenshots/moderation-find-ban-${scheme}.png`,
-          animations: "disabled",
-        });
-      }
       await bans.getByRole("button", { name: "Lift ban" }).click();
       const lift = page.getByRole("alertdialog");
       await lift.getByLabel("Why").fill("The person wrote from the address and explained.");
@@ -234,7 +150,7 @@ test.describe("moderation", () => {
       await expect(page.getByTestId("moderation-notice")).toBeVisible();
     } finally {
       await admin.from("banned_emails").delete().eq("reason", REASON).is("user_id", null);
-      await deleteTestUser(banned.id).catch(() => undefined);
+      await deleteTestUser(banned.id);
     }
   });
 
@@ -270,7 +186,7 @@ test.describe("moderation", () => {
       if (reportError) throw reportError;
       reportId = report.id;
 
-      await signInStaff(page, session, `/ops/accounts/${held.id}`);
+      await signInStaff(page, staff, `/ops/accounts/${held.id}`);
       // The endpoint's menu on the account page.
       await page.getByRole("button", { name: `Moderate ${slug}` }).click();
       await page.getByRole("menuitem", { name: "Turn off" }).click();
@@ -298,7 +214,7 @@ test.describe("moderation", () => {
   });
 
   test("staff notes", async ({ page }) => {
-    await signInStaff(page, session, `/ops/accounts/${owner.id}`);
+    await signInStaff(page, staff, `/ops/accounts/${owner.id}`);
     const notes = page.getByTestId("account-notes");
     await notes.getByLabel("New note").fill("Asked by email for an invoice copy.");
     await notes.getByRole("button", { name: "Add note" }).click();

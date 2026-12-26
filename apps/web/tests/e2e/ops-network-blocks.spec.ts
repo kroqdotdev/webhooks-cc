@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
-import { admin, createTestUser, deleteTestUser, type TestUser } from "./helpers/auth";
-import { createStaffUser, removeStaffUser, signInStaff } from "./helpers/staff";
+import { admin, createTestUser, deleteTestUsers, type TestUser } from "./helpers/auth";
+import { createStaffUser, signInStaff, type StaffUser } from "./helpers/staff-session";
 
 /**
  * Network blocks and rate-limit overrides in the operations center
@@ -11,7 +11,7 @@ import { createStaffUser, removeStaffUser, signInStaff } from "./helpers/staff";
  */
 
 test.describe("operations center: network blocks and rate limits", () => {
-  let staff: TestUser;
+  let staff: StaffUser;
   let customer: TestUser;
   // A range of its own per run, inside the IPv6 documentation prefix.
   const range = `2001:db8:${Math.floor(0x1000 + Math.random() * 0xe000).toString(16)}::/48`;
@@ -23,8 +23,7 @@ test.describe("operations center: network blocks and rate limits", () => {
 
   test.afterAll(async () => {
     await admin.from("network_blocks").delete().eq("network", range);
-    await removeStaffUser(staff);
-    await deleteTestUser(customer.id);
+    await deleteTestUsers(staff, customer);
   });
 
   test("block a range, change its end and lift it", async ({ page }) => {
