@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync, mkdirSync, copyFileSync } from "fs";
+import { existsSync, readFileSync, writeFileSync, mkdirSync } from "fs";
 import { join, dirname, posix, win32 } from "path";
 import { execFileSync } from "child_process";
 import { homedir, platform } from "os";
@@ -44,25 +44,22 @@ function resolveApiKey(flags: Record<string, string>): string | null {
 
 /**
  * Adds the server to a JSON config file and reports whether it wrote. A file
- * that is not plain JSON is backed up and replaced, unless `onInvalid` is
- * "keep" (for formats that allow comments), which leaves it alone.
+ * that is not plain JSON (some clients allow comments) is left alone: writing
+ * it again would lose what it holds.
  */
 function mergeJsonConfig(
   filePath: string,
   serverName: string,
   serverConfig: object,
-  key: "mcpServers" | "servers" = "mcpServers",
-  onInvalid: "replace" | "keep" = "replace"
+  key: "mcpServers" | "servers" = "mcpServers"
 ): boolean {
   let existing: Record<string, unknown> = {};
   if (existsSync(filePath)) {
     try {
-      existing = JSON.parse(readFileSync(filePath, "utf-8"));
+      // A blank file holds no servers yet.
+      existing = JSON.parse(readFileSync(filePath, "utf-8").trim() || "{}");
     } catch {
-      if (onInvalid === "keep") return false;
-      console.warn(`Warning: ${filePath} contains invalid JSON and will be overwritten.`);
-      console.warn(`A backup has been saved to ${filePath}.bak`);
-      copyFileSync(filePath, `${filePath}.bak`);
+      return false;
     }
   }
 
@@ -74,6 +71,14 @@ function mergeJsonConfig(
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
   writeFileSync(filePath, JSON.stringify(existing, null, 2) + "\n");
   return true;
+}
+
+/** Prints the entry for a config file mergeJsonConfig left alone, and exits. */
+function leftAsItIs(configPath: string, key: string, entry: object): never {
+  console.error(`${configPath} is not plain JSON (it may hold comments), so it was left as it is.`);
+  console.error(`Add this under "${key}" yourself:\n`);
+  console.error(`"webhooks-cc": ${JSON.stringify(entry, null, 2)}`);
+  process.exit(1);
 }
 
 function getClaudeDesktopConfigPath(): string {
@@ -133,21 +138,27 @@ function setupClaudeCode(apiKey: string | null): void {
 
 function setupClaudeDesktop(apiKey: string | null): void {
   const configPath = getClaudeDesktopConfigPath();
-  mergeJsonConfig(configPath, "webhooks-cc", mcpServerConfig(apiKey));
+  if (!mergeJsonConfig(configPath, "webhooks-cc", mcpServerConfig(apiKey))) {
+    leftAsItIs(configPath, "mcpServers", mcpServerConfig(apiKey ? "<your-key>" : null));
+  }
   console.log(`Done! Config written to ${configPath}`);
   console.log("Restart Claude Desktop for changes to take effect.");
 }
 
 function setupCursor(apiKey: string | null): void {
   const configPath = join(process.cwd(), ".cursor", "mcp.json");
-  mergeJsonConfig(configPath, "webhooks-cc", mcpServerConfig(apiKey));
+  if (!mergeJsonConfig(configPath, "webhooks-cc", mcpServerConfig(apiKey))) {
+    leftAsItIs(configPath, "mcpServers", mcpServerConfig(apiKey ? "<your-key>" : null));
+  }
   console.log(`Done! Config written to ${configPath}`);
   console.log("Restart Cursor or reload the window for changes to take effect.");
 }
 
 function setupVSCode(apiKey: string | null): void {
   const configPath = join(process.cwd(), ".vscode", "mcp.json");
-  mergeJsonConfig(configPath, "webhooks-cc", vscodeServerConfig(apiKey), "servers");
+  if (!mergeJsonConfig(configPath, "webhooks-cc", vscodeServerConfig(apiKey), "servers")) {
+    leftAsItIs(configPath, "servers", vscodeServerConfig(apiKey ? "<your-key>" : null));
+  }
   console.log(`Done! Config written to ${configPath}`);
   console.log("Reload VS Code window for changes to take effect.");
 }
@@ -212,26 +223,18 @@ export function legacyWindsurfConfigPath(home: string = homedir()): string {
   return join(home, ".codeium", "windsurf", "mcp_config.json");
 }
 
-// Devin's config files may hold comments, which JSON.parse rejects, so a file
-// that does not parse is left as it is rather than replaced.
 function setupDevin(apiKey: string | null): void {
   const config = mcpServerConfig(apiKey);
   const configPath = devinMcpConfigPath();
-  if (!mergeJsonConfig(configPath, "webhooks-cc", config, "mcpServers", "keep")) {
-    console.error(
-      `${configPath} is not plain JSON (it may hold comments), so it was left as it is.`
-    );
-    console.error(`Add this under "mcpServers" yourself:\n`);
-    const entry = mcpServerConfig(apiKey ? "<your-key>" : null);
-    console.error(`"webhooks-cc": ${JSON.stringify(entry, null, 2)}`);
-    process.exit(1);
+  if (!mergeJsonConfig(configPath, "webhooks-cc", config)) {
+    leftAsItIs(configPath, "mcpServers", mcpServerConfig(apiKey ? "<your-key>" : null));
   }
   console.log(`Done! Config written to ${configPath}`);
 
   // Only update the old file where Windsurf is installed; never create it.
   const legacyPath = legacyWindsurfConfigPath();
   if (existsSync(dirname(legacyPath))) {
-    if (mergeJsonConfig(legacyPath, "webhooks-cc", config, "mcpServers", "keep")) {
+    if (mergeJsonConfig(legacyPath, "webhooks-cc", config)) {
       console.log(`Also written to ${legacyPath}, for Windsurf from before the rename.`);
     } else {
       console.warn(`Left ${legacyPath} as it is: it is not plain JSON.`);

@@ -32,9 +32,12 @@ describe("devinMcpConfigPath", () => {
   });
 });
 
+const CLAUDE_DESKTOP_DIR =
+  process.platform === "darwin" ? "Library/Application Support/Claude" : ".config/Claude";
+
 // os.homedir() reads HOME on Linux and macOS, so each test points it at a
 // fresh directory and setup writes there.
-describe.skipIf(process.platform === "win32")("setup devin and windsurf", () => {
+describe.skipIf(process.platform === "win32")("setup", () => {
   let home: string;
   const saved = {
     HOME: process.env.HOME,
@@ -78,6 +81,17 @@ describe.skipIf(process.platform === "win32")("setup devin and windsurf", () => 
     });
   });
 
+  it("fills in a blank config file", () => {
+    vi.spyOn(process, "cwd").mockReturnValue(home);
+    mkdirSync(join(home, ".vscode"));
+    const file = join(home, ".vscode", "mcp.json");
+    writeFileSync(file, "\n");
+
+    runSetup(["vscode"]);
+
+    expect(read(file).servers["webhooks-cc"]).toBeDefined();
+  });
+
   it("treats windsurf as devin and never creates the old Windsurf directory", () => {
     runSetup(["windsurf"]);
 
@@ -98,21 +112,29 @@ describe.skipIf(process.platform === "win32")("setup devin and windsurf", () => 
     expect(read(devinFile()).mcpServers["webhooks-cc"]).toBeDefined();
   });
 
-  it("leaves a Devin config with comments as it is and prints the entry instead", () => {
-    const commented = '// my servers\n{ "mcpServers": { "other": { "command": "other" }, } }\n';
-    mkdirSync(join(home, ".config", "devin"), { recursive: true });
-    writeFileSync(devinFile(), commented);
+  it.each([
+    ["claude-desktop", CLAUDE_DESKTOP_DIR, "claude_desktop_config.json", "mcpServers"],
+    ["cursor", ".cursor", "mcp.json", "mcpServers"],
+    ["devin", ".config/devin", "mcp_config.json", "mcpServers"],
+    ["vscode", ".vscode", "mcp.json", "servers"],
+  ])("leaves a %s config with comments as it is and prints the entry", (tool, dir, name, key) => {
+    const commented = `// my servers\n{ "${key}": { "other": { "command": "other" }, } }\n`;
+    const file = join(home, dir, name);
+    mkdirSync(join(home, dir), { recursive: true });
+    writeFileSync(file, commented);
+    vi.spyOn(process, "cwd").mockReturnValue(home);
     const errors: string[] = [];
     vi.spyOn(console, "error").mockImplementation((line: string) => errors.push(line));
     vi.spyOn(process, "exit").mockImplementation((code) => {
       throw new Error(`exit ${code}`);
     });
 
-    expect(() => runSetup(["devin", "--api-key", "whcc_test123"])).toThrow("exit 1");
+    expect(() => runSetup([tool, "--api-key", "whcc_test123"])).toThrow("exit 1");
 
-    expect(readFileSync(devinFile(), "utf-8")).toBe(commented);
-    expect(existsSync(`${devinFile()}.bak`)).toBe(false);
+    expect(readFileSync(file, "utf-8")).toBe(commented);
+    expect(existsSync(`${file}.bak`)).toBe(false);
     const printed = errors.join("\n");
+    expect(printed).toContain(`under "${key}"`);
     expect(printed).toContain('"webhooks-cc": {');
     expect(printed).toContain("<your-key>");
     expect(printed).not.toContain("whcc_test123");

@@ -317,6 +317,26 @@ describe("the inspector's model", () => {
     expect(slugFromAddress("nobody")).toBeNull();
   });
 
+  it("keeps the text of a body that is not clean UTF-8, and calls the rest binary", () => {
+    const view = (contentType: string | null, bodyRaw?: string) =>
+      viewOf({ id: "req_1", method: "POST", path: "/", body: "S\ufffdren", contentType, bodyRaw });
+    for (const type of [
+      "text/plain",
+      "text/xml; charset=ISO-8859-1",
+      "application/soap+xml",
+      "application/json",
+      "Application/X-WWW-Form-Urlencoded",
+    ]) {
+      const lossy = { body: "S\ufffdren", bodyBinary: false, bodyLossy: true };
+      expect(view(type, "U/hyZW4="), type).toMatchObject(lossy);
+    }
+    for (const type of ["image/png", "application/jsonish", 'multipart/x; a="text/plain"', null]) {
+      const binary = { bodyBinary: true, bodyLossy: false };
+      expect(view(type, "U/hyZW4="), String(type)).toMatchObject(binary);
+    }
+    expect(view("image/png")).toMatchObject({ bodyBinary: false, bodyLossy: false });
+  });
+
   it("leaves the slug of an email at a custom domain to its endpoint id", () => {
     const view = viewOf({
       id: "req_1",

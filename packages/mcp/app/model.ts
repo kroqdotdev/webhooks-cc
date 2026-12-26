@@ -23,7 +23,10 @@ export interface HttpView {
   headers: [string, string][];
   headersNote: string | null;
   body: string | null;
+  /** Not text: only its size is shown. */
   bodyBinary: boolean;
+  /** Text that is not clean UTF-8, so `body` is a lossy copy of it. */
+  bodyLossy: boolean;
   bodyTruncated: boolean;
   bodySize: number | null;
   answer: { status: number; rule: string | null } | null;
@@ -198,6 +201,9 @@ function queryString(data: Rec): string {
   return parts.length > 0 ? `?${parts.join("&")}` : "";
 }
 
+/** Content types whose body is text to read, whatever its encoding. */
+const TEXTUAL_TYPE = /^\s*(?:text\/|[^;]*[/+](?:xml|json|x-www-form-urlencoded)\s*(?:;|$))/i;
+
 function httpView(data: Rec): HttpView {
   const headers = isRec(data.headers)
     ? Object.entries(data.headers).map(([key, value]): [string, string] => [key, String(value)])
@@ -205,6 +211,9 @@ function httpView(data: Rec): HttpView {
   const status = num(data.responseStatus);
   const live = isRec(data.liveResponse) ? data.liveResponse : null;
   const verified = data.signatureVerified;
+  // The exact bytes come along only when the text is a lossy copy of them.
+  const lossy = typeof data.bodyRaw === "string" && data.bodyRaw.length > 0;
+  const textual = TEXTUAL_TYPE.test(str(data.contentType) ?? "");
   return {
     kind: "http",
     id: str(data.id),
@@ -220,7 +229,8 @@ function httpView(data: Rec): HttpView {
     headers,
     headersNote: str(data.headersOmitted),
     body: str(data.body),
-    bodyBinary: typeof data.bodyRaw === "string" && data.bodyRaw.length > 0,
+    bodyBinary: lossy && !textual,
+    bodyLossy: lossy && textual,
     bodyTruncated: data.bodyTruncated === true,
     bodySize: num(data.bodySize),
     answer: status === null ? null : { status, rule: str(data.responseRule) },

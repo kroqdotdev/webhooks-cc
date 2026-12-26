@@ -210,7 +210,7 @@ function headersTable(headers: [string, string][], abilities: Abilities): HTMLEl
 
 /** The body: pretty JSON with folding, or the text as received. */
 function bodySection(view: HttpView, abilities: Abilities): HTMLElement | null {
-  if (view.bodyBinary && !view.body) {
+  if (view.bodyBinary) {
     return section(
       "Body",
       [],
@@ -260,11 +260,13 @@ function bodySection(view: HttpView, abilities: Abilities): HTMLElement | null {
   }
   aside.push(copyButton(abilities, () => text));
   const notes: Child[] = [];
+  if (view.bodyLossy)
+    notes.push(note("The body is not valid UTF-8, so some characters were replaced."));
   if (cut) notes.push(note(`Showing the first ${bytes(MAX_BODY_CHARS)} of ${bytes(body.length)}.`));
   if (view.bodyTruncated) {
     notes.push(
       note(
-        `The tool output cut this body${view.bodySize !== null ? ` (${bytes(view.bodySize)} in all)` : ""}. The API, the SDKs and whk requests get return all of it.`
+        `The tool output cut this body${view.bodySize !== null ? ` (${bytes(view.bodySize)} in all)` : ""}. The API, the SDKs and the CLI return all of it.`
       )
     );
   }
@@ -344,7 +346,7 @@ export function httpPanel(view: HttpView, abilities: Abilities): HTMLElement {
   if (view.shortened) {
     notes.push(
       note(
-        "Only a summary of this request fit the tool output. The API, the SDKs and whk requests get return all of it."
+        "Only a summary of this request fit the tool output. The API, the SDKs and the CLI return all of it."
       )
     );
   }

@@ -1,0 +1,11 @@
+{
+  "title": "MCP server: readable long answers",
+  "items": [
+    "No tool of the MCP server at /mcp returns broken JSON when its answer is too long: the longest texts are cut first and marked as cut",
+    "`get_request` and `search_requests` show a large JSON body as far as there is room, and `wait_for_requests` keeps its first request when that one alone is too long",
+    "`test_forwarding` refuses a `requestId` without a `destinationId`, instead of sending another request",
+    "`verify_signature` asks for the provider when a secret comes without one",
+    "The request inspector says when a body is binary and how large it is",
+    "When shared data is used up, the hint offers a larger plan only where there is one"
+  ]
+}
