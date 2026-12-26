@@ -23,6 +23,11 @@ let freeMember: TestUser;
 /** The one team this suite creates. Set by the create test, used to open it directly. */
 let teamId: string;
 
+// The cookie banner, in a build with a PostHog key, has an Accept button of its own.
+test.beforeEach(({ page }) =>
+  page.addInitScript(() => localStorage.setItem("whk_analytics_consent", "0"))
+);
+
 test.beforeAll(async () => {
   owner = await createTestUser();
   proMember = await createTestUser();

@@ -1,5 +1,6 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { inChunks } from "@/lib/supabase/in-chunks";
+import { teamRole } from "@/lib/supabase/team-role";
 import { nameManageRefusal, NAME_NOT_FOUND, type NameRefusal } from "./names";
 import { hashPassword, newPasswordVersion } from "./password-hash";
 
@@ -35,14 +36,7 @@ async function nameServes(
 ): Promise<boolean> {
   if (row.user_id === userId) return true;
   if (!row.team_id) return false;
-  const { data, error } = await createAdminClient()
-    .from("team_members")
-    .select("id")
-    .eq("team_id", row.team_id)
-    .eq("user_id", userId)
-    .maybeSingle();
-  if (error) throw error;
-  return data !== null;
+  return (await teamRole(row.team_id, userId)) !== null;
 }
 
 /** What a preview is behind, if anything: its own password, else its name's. */

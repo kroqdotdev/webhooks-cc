@@ -23,7 +23,7 @@ vi.mock("./capacity-billing", () => ({
 }));
 
 import { createFakeAdmin, recorded, type QueryResult } from "@/tests/fakes/recorded-queries";
-import { createTeam, deleteTeam, listTeamsForUser } from "./teams-crud";
+import { createTeam, deleteTeam, listTeamsForUser, updateTeam } from "./teams-crud";
 
 const OWNER_MEMBERSHIP: QueryResult = { data: { role: "owner" } };
 
@@ -219,6 +219,15 @@ describe("listTeamsForUser", () => {
   });
 });
 
+test("updateTeam is for the owner: a member renames nothing", async () => {
+  mockFns.createAdminClient.mockReturnValue(
+    createFakeAdmin({ "team_members:select": [{ data: { role: "member" } }] })
+  );
+
+  await expect(updateTeam("user_2", "team_1", "Renamed")).resolves.toBe(false);
+  expect(recorded.map((call) => call.table)).toEqual(["team_members"]);
+});
+
 describe("deleteTeam", () => {
   test("revokes the Polar subscription before deleting the team", async () => {
     mockFns.createAdminClient.mockReturnValue(
@@ -285,10 +294,11 @@ describe("deleteTeam", () => {
 
   test("does not touch Polar when the caller is not the owner", async () => {
     mockFns.createAdminClient.mockReturnValue(
-      createFakeAdmin({ "team_members:select": [{ data: null }] })
+      createFakeAdmin({ "team_members:select": [{ data: { role: "member" } }] })
     );
 
     await expect(deleteTeam("user_2", "team_1")).resolves.toBe(false);
+    expect(deletedTeam()).toBe(false);
     expect(mockFns.revokePlanSubscription).not.toHaveBeenCalled();
   });
 });

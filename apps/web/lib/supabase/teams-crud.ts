@@ -2,6 +2,7 @@ import { createAdminClient } from "./admin";
 import { parseMillisOrNow } from "./team-time";
 import { revokeAllAddons } from "./capacity-billing";
 import { isComplimentaryTeam, revokePlanSubscription } from "./team-billing";
+import { teamRole } from "./team-role";
 import type { Team, TeamRow } from "./teams-types";
 import { closeRunsWithoutAccess } from "@/lib/tunnels/access";
 import { stopSharesUnderTeamNames } from "@/lib/tunnels/names";
@@ -142,17 +143,7 @@ export async function listTeamsForUser(userId: string): Promise<Team[]> {
 export async function updateTeam(userId: string, teamId: string, name: string): Promise<boolean> {
   const admin = createAdminClient();
 
-  // Verify caller is owner
-  const { data: membership, error: memberError } = await admin
-    .from("team_members")
-    .select("role")
-    .eq("team_id", teamId)
-    .eq("user_id", userId)
-    .eq("role", "owner")
-    .maybeSingle();
-
-  if (memberError) throw memberError;
-  if (!membership) return false;
+  if ((await teamRole(teamId, userId)) !== "owner") return false;
 
   const { data, error } = await admin
     .from("teams")
@@ -168,17 +159,7 @@ export async function updateTeam(userId: string, teamId: string, name: string): 
 export async function deleteTeam(userId: string, teamId: string): Promise<boolean> {
   const admin = createAdminClient();
 
-  // Verify caller is owner
-  const { data: membership, error: memberError } = await admin
-    .from("team_members")
-    .select("role")
-    .eq("team_id", teamId)
-    .eq("user_id", userId)
-    .eq("role", "owner")
-    .maybeSingle();
-
-  if (memberError) throw memberError;
-  if (!membership) return false;
+  if ((await teamRole(teamId, userId)) !== "owner") return false;
 
   // Read the subscription id before the row goes away.
   const { data: teamRow, error: teamError } = await admin

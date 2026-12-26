@@ -37,7 +37,7 @@ afterEach(() => {
 describe("removeTeamMember", () => {
   // Query order: owner check, target-membership check, share cleanup (mocked),
   // membership delete, member-email lookup for the seat release.
-  const TARGET_MEMBERSHIP: QueryResult = { data: { id: "member_1" } };
+  const TARGET_MEMBERSHIP: QueryResult = { data: { role: "member" } };
 
   test("releases the removed member's Polar seat", async () => {
     mockFns.createAdminClient.mockReturnValue(
@@ -83,6 +83,15 @@ describe("removeTeamMember", () => {
     await expect(removeTeamMember("user_1", "team_1", "user_2")).resolves.toBe(true);
     expect(mockFns.revokeTeamSeat).toHaveBeenCalledWith("team_1", "seat_1", "");
     expect(consoleError).toHaveBeenCalled();
+  });
+
+  test("a member cannot remove anyone", async () => {
+    mockFns.createAdminClient.mockReturnValue(
+      createFakeAdmin({ "team_members:select": [MEMBER_MEMBERSHIP, TARGET_MEMBERSHIP] })
+    );
+
+    await expect(removeTeamMember("user_1", "team_1", "user_2")).resolves.toBe(false);
+    expect(mockFns.removeMemberShares).not.toHaveBeenCalled();
   });
 
   test("touches no seat when the target was not a member", async () => {

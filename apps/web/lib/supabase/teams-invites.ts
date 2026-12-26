@@ -8,6 +8,7 @@ import { createAdminClient } from "./admin";
 import { parseMillisOrNow } from "./team-time";
 import { accountContact } from "./home-site";
 import { assignTeamSeat, revokeTeamSeat } from "./team-billing";
+import { teamRole } from "./team-role";
 import { requireActiveTeam, TEAM_INACTIVE_MESSAGE } from "./teams-gating";
 import type { TeamInvite, TeamInviteRow } from "./teams-types";
 import { reportError } from "@/lib/observability";
@@ -46,17 +47,7 @@ export async function createInvite(
   const admin = createAdminClient();
   const normalizedEmail = email.trim().toLowerCase();
 
-  // Verify caller is owner
-  const { data: callerMembership, error: callerError } = await admin
-    .from("team_members")
-    .select("role")
-    .eq("team_id", teamId)
-    .eq("user_id", userId)
-    .eq("role", "owner")
-    .maybeSingle();
-
-  if (callerError) throw callerError;
-  if (!callerMembership) return { error: "Not authorized" };
+  if ((await teamRole(teamId, userId)) !== "owner") return { error: "Not authorized" };
 
   // Only a subscribed team can seat anyone
   const activeError = await requireActiveTeam(teamId);
@@ -124,15 +115,8 @@ export async function createInvite(
     if (invitedUser.id === userId) return { error: "You cannot invite yourself" };
 
     // Check if already a member
-    const { data: existingMember, error: existingMemberError } = await admin
-      .from("team_members")
-      .select("id")
-      .eq("team_id", teamId)
-      .eq("user_id", invitedUser.id)
-      .maybeSingle();
-
-    if (existingMemberError) throw existingMemberError;
-    if (existingMember) return { error: "User is already a member of this team" };
+    if (await teamRole(teamId, invitedUser.id))
+      return { error: "User is already a member of this team" };
   }
 
   // Check for an existing pending invite. Keyed on the email, not the user id:
@@ -335,16 +319,7 @@ export async function listPendingInvitesForTeam(
 ): Promise<TeamInvite[] | null> {
   const admin = createAdminClient();
 
-  // Verify caller is a member
-  const { data: callerMembership, error: callerError } = await admin
-    .from("team_members")
-    .select("id")
-    .eq("team_id", teamId)
-    .eq("user_id", userId)
-    .maybeSingle();
-
-  if (callerError) throw callerError;
-  if (!callerMembership) return null;
+  if (!(await teamRole(teamId, userId))) return null;
 
   const { data: invitesData, error: invitesError } = await admin
     .from("team_invites")
@@ -435,14 +410,7 @@ export async function acceptInvite(
 
   // An existing member re-accepting must not consume a second seat: the RPC's
   // insert is on-conflict-do-nothing, so a fresh assignment would be stranded.
-  const { data: existingMember, error: memberError } = await admin
-    .from("team_members")
-    .select("id")
-    .eq("team_id", invite.team_id)
-    .eq("user_id", userId)
-    .maybeSingle();
-
-  if (memberError) throw memberError;
+  const existingMember = await teamRole(invite.team_id, userId);
 
   let seatId: string | null = null;
   if (!existingMember) {
@@ -547,16 +515,7 @@ export async function revokeInvite(
   if (!isUuid(teamId) || !isUuid(inviteId)) return false;
   const admin = createAdminClient();
 
-  const { data: callerMembership, error: callerError } = await admin
-    .from("team_members")
-    .select("id")
-    .eq("team_id", teamId)
-    .eq("user_id", userId)
-    .eq("role", "owner")
-    .maybeSingle();
-
-  if (callerError) throw callerError;
-  if (!callerMembership) return false;
+  if ((await teamRole(teamId, userId)) !== "owner") return false;
 
   const { data: deleted, error } = await admin
     .from("team_invites")
