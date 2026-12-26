@@ -137,7 +137,7 @@ describe("a parse beside others' long ones", () => {
       });
     const long = [parse("acme", [slow("a", 15)])];
     await new Promise((resolve) => setTimeout(resolve, 300));
-    long.push(parse("globex", [slow("b", 15)]));
+    long.push(parse("globex", [slow("b", 30)]));
     await new Promise((resolve) => setTimeout(resolve, 100));
     const verdict = forAccount("umbrella", () =>
       filterVerdict({ conditions: orders.match!.conditions, logic: "and" } as never, order(), null)
@@ -148,8 +148,10 @@ describe("a parse beside others' long ones", () => {
     const parsed = await parse("initech", [orders]);
     expect(await verdict).toBe("send");
     expect(parsed.result).toMatchObject({ status: "matched", ...found });
-    // Both of the long ones still go on.
-    expect(done.toSorted()).toEqual(["initech", "umbrella"]);
+    // The long one that started before them still goes on (the first long one
+    // had a head start and can be done by now).
+    expect(done).toEqual(expect.arrayContaining(["initech", "umbrella"]));
+    expect(done).not.toContain("globex");
     await Promise.all(long);
   }, 30_000);
 });

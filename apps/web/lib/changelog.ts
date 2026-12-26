@@ -31,10 +31,10 @@ const RELEASE = release as { version: string | null; entries: ChangelogEntry[] }
 
 export const APP_VERSION: string = RELEASE.version ?? "dev";
 export const CLI_VERSION = "1.23.0";
-export const SDK_VERSION = "1.36.0";
-export const PYTHON_SDK_VERSION = "0.14.0";
+export const SDK_VERSION = "1.37.0";
+export const PYTHON_SDK_VERSION = "0.14.1";
 export const GO_SDK_VERSION = "0.14.0";
-export const MCP_VERSION = "2.8.0";
+export const MCP_VERSION = "2.8.1";
 
 export const CHANGELOG: ChangelogEntry[] = [
   ...RELEASE.entries,
@@ -2635,6 +2635,17 @@ export const CHANGELOG: ChangelogEntry[] = [
 
   // ─── SDK ────────────────────────────────────────────────────────────
   {
+    version: "1.37.0",
+    date: "2026-12-26",
+    title: "Match Errors and Key Checks",
+    track: "sdk",
+    items: [
+      "Can behave differently: an error thrown by your own `match` function in `waitFor` or `waitForAll` now ends the wait at once and reaches the caller. Before, it counted as a failed check and polling went on until the timeout, so a typo in `match` looked like nothing had arrived. A `match` that throws for some requests and matches a later one used to work and now throws",
+      "An API key that cannot be sent in a header, for example one with a line break inside, is refused when the client is made, with an error that does not contain the key. Before, the HTTP client's error on the first call quoted the whole key. The same applies to a token from `getAccessToken` and to a saved agent connection or sandbox",
+      "Whitespace around an API key is left out, in front of it too",
+    ],
+  },
+  {
     version: "1.36.0",
     date: "2026-12-26",
     title: "Waits Without Polling and Signature Age Limits",
@@ -3235,6 +3246,16 @@ export const CHANGELOG: ChangelogEntry[] = [
 
   // ─── Python SDK ─────────────────────────────────────────────────────
   {
+    version: "0.14.1",
+    date: "2026-12-26",
+    title: "Earlier API Key Checks",
+    track: "python",
+    items: [
+      "An API key that cannot be sent in a header, for example one with a line break inside, is refused when the client is made, with an error that does not contain the key. The same applies to a saved agent connection or sandbox",
+      "Whitespace around an API key or a saved token is left out",
+    ],
+  },
+  {
     version: "0.14.0",
     date: "2026-12-26",
     title: "Waits Without Polling and Signature Age Limits",
@@ -3662,6 +3683,17 @@ export const CHANGELOG: ChangelogEntry[] = [
   },
 
   // ─── MCP ────────────────────────────────────────────────────────────
+  {
+    version: "2.8.1",
+    date: "2026-12-26",
+    title: "Clearer API Key Errors",
+    track: "mcp",
+    items: [
+      "With an API key that cannot be sent in a header, the server stops at start and says why, without quoting the key",
+      "A blank `WHK_API_KEY` counts as none, so the server starts without an account or with the saved connection",
+      "Uses SDK 1.37.0",
+    ],
+  },
   {
     version: "2.8.0",
     date: "2026-12-26",

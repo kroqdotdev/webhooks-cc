@@ -1,0 +1,6 @@
+{
+  "title": "TypeScript SDK 1.37.0, Python SDK 0.14.1 and MCP server 2.8.1",
+  "items": [
+    "The changelog lists TypeScript SDK 1.37.0, Python SDK 0.14.1 and MCP server 2.8.1 and what they bring: errors from `match` that end a wait at once, and API keys that are checked when the client is made and never quoted in an error"
+  ]
+}
