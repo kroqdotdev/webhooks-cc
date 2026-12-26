@@ -11,7 +11,7 @@ import {
 } from "@/lib/approvals/store";
 import { generateApiKey, hashApiKey } from "@/lib/supabase/api-keys";
 import { actionSpec, type ApprovalAction } from "@/lib/approvals/actions";
-import { createTeam } from "@/lib/supabase/teams";
+import { createTeam } from "@/lib/supabase/teams-crud";
 
 if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
 const admin = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY!, {

@@ -69,7 +69,7 @@ import {
   GoogleError,
   googleConfig,
 } from "@/lib/integrations/google";
-import { googleRefreshTokenById } from "@/lib/supabase/google-connections";
+import { googleRefreshToken } from "@/lib/supabase/google-connections";
 import { dropUrl, storedFileDropConfig, type FileDropConfig } from "@/lib/drops/config";
 import { DropError, dropsOffered } from "@/lib/drops/connect";
 import {
@@ -1171,7 +1171,7 @@ async function deliverSheets(claim: Claim, request: RequestRecord): Promise<void
     if (ownerError) throw ownerError;
     // Only the endpoint owner's own Google account writes its rows.
     const refreshToken = owner?.user_id
-      ? await googleRefreshTokenById(config.connectionId, owner.user_id)
+      ? await googleRefreshToken(owner.user_id, config.connectionId)
       : null;
     if (refreshToken) {
       const token = await googleAccessToken(google, refreshToken);

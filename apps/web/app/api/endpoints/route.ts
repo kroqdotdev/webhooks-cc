@@ -16,8 +16,8 @@ import { listFavoriteEndpointIds } from "@/lib/supabase/endpoint-favorites";
 import {
   getShareMetadataForOwnedEndpoints,
   getSharedEndpointsForUser,
-  hasActiveTeamMembership,
-} from "@/lib/supabase/teams";
+} from "@/lib/supabase/teams-endpoints";
+import { hasActiveTeamMembership } from "@/lib/supabase/teams-gating";
 import { serverEnv } from "@/lib/env";
 import { reportError } from "@/lib/observability";
 

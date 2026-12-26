@@ -1,10 +1,8 @@
 /**
  * Seat pricing copy for the team plans: Teams and Team Business.
  *
- * Pure display helpers only. The authoritative seat range and request pool
- * live server-side in `lib/supabase/team-billing.ts` and Polar's products.
- * `MIN_TEAM_SEATS` and `MAX_TEAM_SEATS` mirror that module so the stepper
- * cannot offer a value the API would reject.
+ * Pure helpers only. The request pool lives server-side in
+ * `lib/supabase/team-billing.ts` and Polar's products.
  */
 
 /** A team's plan. */
@@ -17,7 +15,11 @@ export const TEAM_SEAT_PRICE_USD = 12;
 export const TEAM_BUSINESS_SEAT_PRICE_USD = 35;
 export const TEAM_BUSINESS_SEAT_ANNUAL_PRICE_USD = 350;
 
-/** Both team plans start at two seats (the Polar products' first tier). */
+/**
+ * Both team plans start at two seats: Polar's Team Business products refuse
+ * fewer, and Teams follows so an upgrade is always one product switch.
+ * Teams subscribed before the minimum may keep one seat until they change it.
+ */
 export const MIN_TEAM_SEATS = 2;
 export const MAX_TEAM_SEATS = 1000;
 export const DEFAULT_TEAM_SEATS = 3;

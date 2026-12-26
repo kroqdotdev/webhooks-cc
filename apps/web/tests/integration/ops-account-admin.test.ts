@@ -39,8 +39,7 @@ vi.mock("@/lib/polar", async (importOriginal) => {
 });
 
 import { hashApiKey } from "@/lib/supabase/api-keys";
-import { createTeam } from "@/lib/supabase/teams-crud";
-import { listTeamsForUser } from "@/lib/supabase/teams-crud";
+import { createTeam, listTeamsForUser } from "@/lib/supabase/teams-crud";
 
 if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
 const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY!;

@@ -5,6 +5,7 @@ import { publicEnv } from "@/lib/env";
 import { returnOrigin } from "@/lib/site-server";
 import { polarErrorCode } from "@/lib/polar";
 import { createAdminClient } from "./admin";
+import { parseMillisOrNow } from "./team-time";
 import { accountContact } from "./home-site";
 import { assignTeamSeat, revokeTeamSeat } from "./team-billing";
 import { requireActiveTeam, TEAM_INACTIVE_MESSAGE } from "./teams-gating";
@@ -16,17 +17,21 @@ const NO_SEATS_MESSAGE = "Team has no available seats. Ask the owner to add seat
 const SCHEDULED_REDUCTION_MESSAGE =
   "A seat reduction is scheduled for the next renewal. Keep your current seats on the team page to invite more members.";
 
-// Ids from the URL go straight into uuid columns; a malformed one is a miss,
-// not a database error.
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-function parseMillis(timestamp: string | null): number {
-  if (!timestamp) return Date.now();
-  const value = Date.parse(timestamp);
-  return Number.isFinite(value) ? value : Date.now();
+function toTeamInvite(
+  row: TeamInviteRow,
+  teamName: string | undefined,
+  inviterEmail: string | undefined
+): TeamInvite {
+  return {
+    id: row.id,
+    teamId: row.team_id,
+    teamName: teamName ?? "",
+    invitedBy: row.invited_by,
+    inviterEmail: inviterEmail ?? "",
+    invitedEmail: row.invited_email,
+    status: row.status,
+    createdAt: parseMillisOrNow(row.created_at),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -225,16 +230,7 @@ export async function createInvite(
   }
 
   return {
-    invite: {
-      id: invite.id,
-      teamId: invite.team_id,
-      teamName: teamData.name,
-      invitedBy: invite.invited_by,
-      inviterEmail: inviterUser?.email ?? "",
-      invitedEmail: invite.invited_email,
-      status: invite.status,
-      createdAt: parseMillis(invite.created_at),
-    },
+    invite: toTeamInvite(invite, teamData.name, inviterUser?.email),
     warning,
   };
 }
@@ -292,7 +288,7 @@ export async function listPendingInvitesForUser(userId: string): Promise<TeamInv
   }
 
   const invites = [...((invitesData ?? []) as TeamInviteRow[]), ...unlinked].sort(
-    (a, b) => parseMillis(b.created_at) - parseMillis(a.created_at)
+    (a, b) => parseMillisOrNow(b.created_at) - parseMillisOrNow(a.created_at)
   );
   if (invites.length === 0) return [];
 
@@ -324,16 +320,9 @@ export async function listPendingInvitesForUser(userId: string): Promise<TeamInv
     ((invitersData ?? []) as { id: string; email: string }[]).map((u) => [u.id, u.email])
   );
 
-  return invites.map((invite) => ({
-    id: invite.id,
-    teamId: invite.team_id,
-    teamName: teamMap.get(invite.team_id) ?? "",
-    invitedBy: invite.invited_by,
-    inviterEmail: inviterMap.get(invite.invited_by) ?? "",
-    invitedEmail: invite.invited_email,
-    status: invite.status,
-    createdAt: parseMillis(invite.created_at),
-  }));
+  return invites.map((invite) =>
+    toTeamInvite(invite, teamMap.get(invite.team_id), inviterMap.get(invite.invited_by))
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -377,20 +366,14 @@ export async function listPendingInvitesForTeam(
     .maybeSingle();
 
   if (teamError) throw teamError;
-  const teamName = (teamData as { name: string } | null)?.name ?? "";
+  const teamName = (teamData as { name: string } | null)?.name;
 
-  // Collect invited user IDs and inviter IDs
-  const invitedUserIds = [...new Set(invites.map((i) => i.invited_user_id))];
+  // Fetch the inviters' emails
   const inviterIds = [...new Set(invites.map((i) => i.invited_by))];
-  const allUserIds = [
-    ...new Set([...invitedUserIds.filter((id): id is string => id !== null), ...inviterIds]),
-  ];
-
-  // Fetch user emails
   const { data: usersData, error: usersError } = await admin
     .from("users")
     .select("id, email")
-    .in("id", allUserIds);
+    .in("id", inviterIds);
 
   if (usersError) throw usersError;
 
@@ -398,16 +381,9 @@ export async function listPendingInvitesForTeam(
     ((usersData ?? []) as { id: string; email: string }[]).map((u) => [u.id, u.email])
   );
 
-  return invites.map((invite) => ({
-    id: invite.id,
-    teamId: invite.team_id,
-    teamName,
-    invitedBy: invite.invited_by,
-    inviterEmail: userEmailMap.get(invite.invited_by) ?? "",
-    invitedEmail: invite.invited_email,
-    status: invite.status,
-    createdAt: parseMillis(invite.created_at),
-  }));
+  return invites.map((invite) =>
+    toTeamInvite(invite, teamName, userEmailMap.get(invite.invited_by))
+  );
 }
 
 // ---------------------------------------------------------------------------

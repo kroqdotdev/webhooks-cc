@@ -1,5 +1,6 @@
 import { authenticateRequestRequireUser } from "@/lib/api-auth";
-import { listTeamMembers, listPendingInvitesForTeam } from "@/lib/supabase/teams";
+import { listTeamMembers } from "@/lib/supabase/teams-members";
+import { listPendingInvitesForTeam } from "@/lib/supabase/teams-invites";
 import { reportError } from "@/lib/observability";
 
 export async function GET(request: Request, { params }: { params: Promise<{ teamId: string }> }) {

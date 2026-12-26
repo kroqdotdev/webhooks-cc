@@ -10,7 +10,7 @@ vi.mock("@/lib/env", () => ({
   serverEnv: () => ({ SUPABASE_URL: "http://localhost", SUPABASE_SERVICE_ROLE_KEY: "key" }),
 }));
 vi.mock("@/lib/observability", () => ({ reportError: vi.fn() }));
-vi.mock("@/lib/supabase/teams", () => ({
+vi.mock("@/lib/supabase/teams-endpoints", () => ({
   resolveEndpointAccess: async () => ({ endpointId: "endpoint-1" }),
 }));
 vi.mock("@/lib/supabase/requests", () => ({

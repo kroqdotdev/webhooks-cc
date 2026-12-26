@@ -6,7 +6,7 @@ import {
   applyRateLimitHeaders,
   rateLimitedJson,
 } from "@/lib/rate-limit";
-import { createInvite } from "@/lib/supabase/teams";
+import { createInvite } from "@/lib/supabase/teams-invites";
 import { reportError } from "@/lib/observability";
 import { parseJsonBodyWith } from "@/lib/request-validation";
 import { z } from "zod";

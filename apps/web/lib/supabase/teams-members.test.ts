@@ -18,55 +18,8 @@ vi.mock("./teams-endpoints", () => ({
   removeMemberShares: mockFns.removeMemberShares,
 }));
 
+import { createFakeAdmin, type QueryResult } from "@/tests/fakes/recorded-queries";
 import { leaveTeam, removeTeamMember } from "./teams-members";
-
-// ---------------------------------------------------------------------------
-// Minimal supabase-js query-builder double (same shape as teams-crud.test.ts).
-// Responses are queued per `${table}:${operation}` and consumed in call order.
-// ---------------------------------------------------------------------------
-
-interface QueryResult {
-  data?: unknown;
-  error?: unknown;
-}
-
-function createFakeAdmin(responses: Record<string, QueryResult[]>) {
-  return {
-    from(table: string) {
-      let op = "select";
-
-      const take = (): QueryResult => {
-        const queue = responses[`${table}:${op}`];
-        return { data: null, error: null, ...queue?.shift() };
-      };
-
-      const builder: Record<string, unknown> = {};
-      const chain = () => builder;
-
-      for (const method of ["eq", "is", "not", "in", "order", "limit", "select"] as const) {
-        builder[method] = chain;
-      }
-
-      for (const method of ["insert", "update", "delete"] as const) {
-        builder[method] = () => {
-          op = method;
-          return builder;
-        };
-      }
-
-      const settle = () => Promise.resolve(take());
-
-      builder.maybeSingle = settle;
-      builder.single = settle;
-      builder.then = (
-        onFulfilled?: (value: QueryResult) => unknown,
-        onRejected?: (reason: unknown) => unknown
-      ) => settle().then(onFulfilled, onRejected);
-
-      return builder;
-    },
-  };
-}
 
 const OWNER_MEMBERSHIP: QueryResult = { data: { role: "owner" } };
 const MEMBER_MEMBERSHIP: QueryResult = { data: { role: "member" } };

@@ -31,7 +31,7 @@ const DAY = 86_400_000;
 const NOW = Date.UTC(2026, 11, 20);
 const scope = {
   endpoint: { id: "ep_1", ownerId: "u1", retentionDays: 1 },
-  retention: { cutoff: NOW - 31 * DAY, exemptTeamBilled: true },
+  retention: { cutoff: NOW - 31 * DAY },
 } as unknown as RequestScope;
 
 beforeEach(() => {

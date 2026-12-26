@@ -6,7 +6,7 @@ import {
   type BillingInterval,
   type PaidPlan,
 } from "@/lib/polar";
-import { errors, type Polar } from "@polar-sh/sdk/2026-10";
+import type { Polar } from "@polar-sh/sdk/2026-10";
 import { planEntitlements } from "@/lib/entitlements";
 import { BillingActionError } from "@/lib/billing/errors";
 import { recordRefund, refundTargetKey } from "@/lib/billing/refunds";
@@ -27,19 +27,19 @@ import {
   asRecord,
   cancellationState,
   checkoutSession,
+  declinedCharge,
   duplicateVerdict,
   isLiveSubscriptionState,
   LIVE_SUBSCRIPTION_STATUSES,
   normalizeStoredSubscriptionStatus,
   parseEventTimestamp,
+  polarProductId,
   revokeSubscriptionQuietly,
   subscriptionStartMs,
   CHECKOUT_LINK_METADATA_KEY,
   type LinkPurchase,
 } from "./billing-shared";
 import type { Database } from "./database";
-
-const FREE_REQUEST_LIMIT = 50;
 
 type UserRow = Database["public"]["Tables"]["users"]["Row"];
 /** One status Polar's subscription list filters on. */
@@ -60,12 +60,6 @@ export type BillingUser = Pick<
   | "billing_interval"
   | "pending_plan"
 >;
-
-interface BillingPeriodResetRow {
-  processed: number;
-  downgraded: number;
-  renewed: number;
-}
 
 export async function getBillingUser(userId: string): Promise<BillingUser> {
   const admin = createAdminClient();
@@ -184,19 +178,6 @@ export async function resolveWebhookUserId(data: Record<string, unknown>): Promi
   return findUserIdByPolarCustomerId(customerId);
 }
 
-async function callUntypedRpc<T>(
-  fn: string,
-  params?: Record<string, unknown>
-): Promise<{ data: T | null; error: { message: string } | null }> {
-  const admin = createAdminClient();
-  const rpc = admin.rpc.bind(admin) as unknown as (
-    functionName: string,
-    functionParams?: Record<string, unknown>
-  ) => Promise<{ data: T | null; error: { message: string } | null }>;
-
-  return rpc(fn, params);
-}
-
 /**
  * A checkout for a paid plan, for an account without one. An account that
  * already pays changes plan with changePlanForUser() instead, so it never
@@ -298,19 +279,8 @@ export async function changePlanForUser(
       proration_behavior: now ? "invoice" : "next_period",
     });
   } catch (error) {
-    // 402: a declined card (PaymentFailed) or a charge the cardholder must
-    // authenticate (PaymentActionRequired, its own code: Polar emails a link
-    // to confirm it, so the change may still go through once they do).
-    if (error instanceof errors.SubscriptionsUpdate402Error) {
-      const action = error.error.error === "PaymentActionRequired";
-      throw new BillingActionError(
-        action ? "payment_action_required" : "payment_failed",
-        action
-          ? "Your bank needs you to approve this payment, so the plan was not changed yet. Approve it from the link in your Polar receipt email, or update the payment method under Invoices and payment method, and try again."
-          : "Your payment method was declined, so the plan was not changed. Update the payment method under Invoices and payment method and try again."
-      );
-    }
-    throw error;
+    const declined = declinedCharge(error, "the plan was not changed");
+    throw declined ? new BillingActionError(declined.code, declined.message) : error;
   }
   if (!now) {
     // The webhook records it too; this shows it before that arrives.
@@ -320,6 +290,18 @@ export async function changePlanForUser(
     await reconcileAddonsWithPlan({ kind: "user", userId });
   }
   return { applied: applies };
+}
+
+/** The credit a Polar customer's orders leave on its account, in cents. */
+export async function customerCreditCents(polar: Polar, customerId: string): Promise<number> {
+  const orders: Array<{ totalAmount: number; appliedBalanceAmount: number }> = [];
+  for await (const order of polar.orders.iterList({ customer_id: customerId, limit: 100 })) {
+    orders.push({
+      totalAmount: order.total_amount,
+      appliedBalanceAmount: order.applied_balance_amount,
+    });
+  }
+  return creditBalanceFromOrders(orders);
 }
 
 /**
@@ -409,17 +391,7 @@ export async function loadPlanQuoteForUser(
   }
   let creditBalanceCents = 0;
   if (applies === "now") {
-    const orders: Array<{ totalAmount: number; appliedBalanceAmount: number }> = [];
-    for await (const order of polar.orders.iterList({
-      customer_id: subscription.customer_id,
-      limit: 100,
-    })) {
-      orders.push({
-        totalAmount: order.total_amount,
-        appliedBalanceAmount: order.applied_balance_amount,
-      });
-    }
-    creditBalanceCents = creditBalanceFromOrders(orders);
+    creditBalanceCents = await customerCreditCents(polar, subscription.customer_id);
   }
   const currentPlan = user.plan as PaidPlan;
   return {
@@ -517,14 +489,6 @@ async function currentSubscription(
   return (asRecord(current) ?? event) as Record<string, unknown>;
 }
 
-/** The product a Polar subscription record sells. */
-function subscriptionProductId(subscription: Record<string, unknown>): string | null {
-  return (
-    asNonEmptyString(subscription.product_id) ??
-    asNonEmptyString(asRecord(subscription.product)?.id)
-  );
-}
-
 /**
  * The personal plan subscriptions Polar has live on a customer (a plan
  * product, that customer's, not ended), newest start first, leaving out
@@ -557,7 +521,7 @@ export async function livePlanSubscriptions(
         asNonEmptyString(subscription.id) !== null &&
         subscription.id !== exceptId &&
         asNonEmptyString(subscription.customer_id) === customerId &&
-        planForProduct(subscriptionProductId(subscription)) !== null &&
+        planForProduct(polarProductId(subscription)) !== null &&
         isLiveSubscriptionState(subscription)
     )
     .sort((a, b) => (subscriptionStartMs(b) ?? 0) - (subscriptionStartMs(a) ?? 0));
@@ -721,25 +685,33 @@ async function adoptLivePlanSubscription(
   }
 }
 
-/** Whether the audit log already holds this report for the subscription. */
-async function duplicatePlanReported(
+/** Audits a second plan left for a person, once per subscription and reason. */
+async function auditSecondPlan(
   userId: string,
   subscriptionId: string | null,
+  storedSubscriptionId: string | null,
   reason: string
-): Promise<boolean> {
-  if (!subscriptionId) return false;
-  // By account first, which audit_events_target_user indexes.
-  const { data, error } = await createAdminClient()
-    .from("audit_events")
-    .select("id")
-    .eq("target_user_id", userId)
-    .eq("action", "billing.duplicate_plan_reported")
-    .eq("target_id", subscriptionId)
-    .eq("metadata->>reason", reason)
-    .limit(1);
-  // Unknown: a second row is better than none.
-  if (error) return false;
-  return (data ?? []).length > 0;
+): Promise<void> {
+  if (subscriptionId) {
+    // By account first, which audit_events_target_user indexes.
+    const { data, error } = await createAdminClient()
+      .from("audit_events")
+      .select("id")
+      .eq("target_user_id", userId)
+      .eq("action", "billing.duplicate_plan_reported")
+      .eq("target_id", subscriptionId)
+      .eq("metadata->>reason", reason)
+      .limit(1);
+    // A failed read writes it again: a second row is better than none.
+    if (!error && data?.length) return;
+  }
+  await auditSystemEvent({
+    action: "billing.duplicate_plan_reported",
+    outcome: "refused",
+    userId,
+    targetId: subscriptionId,
+    metadata: { stored_subscription_id: storedSubscriptionId, reason },
+  });
 }
 
 /**
@@ -766,14 +738,6 @@ export async function createCustomerPortalForUser(userId: string): Promise<strin
 export function currencyOf(subscription: unknown): string {
   const currency = (subscription as { currency?: unknown } | null)?.currency;
   return typeof currency === "string" ? currency.toLowerCase() : "";
-}
-
-/**
- * One month after an ISO time, in UTC, kept on the last day of a shorter
- * month as Postgres does (Jan 31 gives Feb 28, not Mar 3).
- */
-export function addMonthUtc(iso: string): string {
-  return addMonthsUtc(iso, 1);
 }
 
 /**
@@ -927,7 +891,7 @@ async function applyPlanSubscription(
       : null;
     if (stored.polar_subscription_id && held !== null && isLiveSubscriptionState(held)) {
       const reason =
-        planForProduct(subscriptionProductId(data)) === null
+        planForProduct(polarProductId(data)) === null
           ? "not_a_plan"
           : customerId === null || customerId !== asNonEmptyString(held.customer_id)
             ? "other_customer"
@@ -952,15 +916,7 @@ async function applyPlanSubscription(
         // error report, once per subscription and reason: every event for
         // it (each renewal, a redelivery) comes back here. Ids and our own
         // code only.
-        if (!(await duplicatePlanReported(userId, subscriptionId, reason))) {
-          await auditSystemEvent({
-            action: "billing.duplicate_plan_reported",
-            outcome: "refused",
-            userId,
-            targetId: subscriptionId,
-            metadata: { stored_subscription_id: stored.polar_subscription_id, reason },
-          });
-        }
+        await auditSecondPlan(userId, subscriptionId, stored.polar_subscription_id, reason);
         return true;
       }
       // Recorded first: once revoked, a redelivery reads it as ended and
@@ -1011,15 +967,7 @@ async function applyPlanSubscription(
       );
       // In the audit log too, once per subscription and reason, so the case
       // outlives a dropped error report. Ids and our own code only.
-      if (!(await duplicatePlanReported(userId, subscriptionId, reason))) {
-        await auditSystemEvent({
-          action: "billing.duplicate_plan_reported",
-          outcome: "refused",
-          userId,
-          targetId: subscriptionId,
-          metadata: { stored_subscription_id: stored.polar_subscription_id, reason },
-        });
-      }
+      await auditSecondPlan(userId, subscriptionId, stored.polar_subscription_id, reason);
       return true;
     }
   }
@@ -1041,7 +989,7 @@ async function applyPlanSubscription(
 
   // The plan and interval come from the product; a product that is none
   // of today's plans is the original Pro.
-  const sold = planForProduct(subscriptionProductId(data)) ?? {
+  const sold = planForProduct(polarProductId(data)) ?? {
     plan: "pro" as const,
     interval: "month" as const,
   };
@@ -1164,8 +1112,8 @@ async function applyPlanSubscription(
   // renewal both zeroing requests_used (erasing usage captured between the
   // writes), and an updated/active event read before a concurrent revoke
   // resurrecting the revoked subscription's state after it. The loser's
-  // write matches no rows and throws, so Polar delivers the event again
-  // and it is applied to the state that won.
+  // write matches no rows and answers false, so the caller reads the state
+  // that won and applies the event to it.
   // A new subscription also starts the quota email afresh: a paid account
   // gets it once per period, judged by period_start, and a free-period
   // email sent between the payment and this webhook would otherwise count
@@ -1201,18 +1149,8 @@ export async function applyPolarWebhookEvent(eventType: string, payload: unknown
   if (!event) {
     return;
   }
-  const data = event;
 
   switch (eventType) {
-    case "customer.created":
-    case "customer.updated":
-    case "customer.deleted":
-    case "customer.state_changed":
-    case "order.paid":
-    case "order.updated":
-    case "order.refunded":
-      return;
-
     case "subscription.created":
     case "subscription.updated": {
       // Polar's payloads cannot be ordered against each other (a late one
@@ -1253,16 +1191,16 @@ export async function applyPolarWebhookEvent(eventType: string, payload: unknown
     }
 
     case "subscription.revoked": {
-      const customerId = asNonEmptyString(data.customer_id);
+      const customerId = asNonEmptyString(event.customer_id);
       if (!customerId) return;
 
       const userId = await findUserIdByPolarCustomerId(customerId);
       if (!userId) return;
 
-      await updateUserForSubscription(userId, asNonEmptyString(data.id), {
+      await updateUserForSubscription(userId, asNonEmptyString(event.id), {
         plan: "free",
         subscription_status: null,
-        request_limit: FREE_REQUEST_LIMIT,
+        request_limit: planEntitlements("free").requestLimit,
         requests_used: 0,
         cancel_at_period_end: false,
         period_start: null,
@@ -1279,25 +1217,13 @@ export async function applyPolarWebhookEvent(eventType: string, payload: unknown
         overage_active: false,
       });
       // Before the route reconciles add-ons with the row.
-      await adoptLivePlanSubscription(userId, customerId, asNonEmptyString(data.id));
+      await adoptLivePlanSubscription(userId, customerId, asNonEmptyString(event.id));
       return;
     }
 
     default:
       return;
   }
-}
-
-export async function processBillingPeriodResets(): Promise<BillingPeriodResetRow> {
-  const { data, error } = await callUntypedRpc<BillingPeriodResetRow[]>(
-    "process_billing_period_resets"
-  );
-
-  if (error) {
-    throw new Error(error.message);
-  }
-
-  return data?.[0] ?? { processed: 0, downgraded: 0, renewed: 0 };
 }
 
 export { BillingActionError };

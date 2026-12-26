@@ -2,7 +2,7 @@ import { auditUserAction } from "@/lib/audit";
 import { authenticateRequestRequireUser } from "@/lib/api-auth";
 import { rateLimitedJson } from "@/lib/rate-limit";
 import { checkAccountRateLimit } from "@/lib/rate-limit-overrides";
-import { listTeamEndpoints, shareEndpointWithTeam } from "@/lib/supabase/teams";
+import { listTeamEndpoints, shareEndpointWithTeam } from "@/lib/supabase/teams-endpoints";
 import { reportError } from "@/lib/observability";
 import { parseJsonBodyWith } from "@/lib/request-validation";
 import { z } from "zod";

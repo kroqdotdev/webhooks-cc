@@ -165,7 +165,6 @@ describe("agent sandbox", () => {
       is_ephemeral: true,
       name: null,
       mock_response: null,
-      notification_url: null,
       signing_provider: null,
     });
     expect(Date.parse(row.expires_at)).toBe(Date.parse(reg.expires_at));
@@ -190,10 +189,15 @@ describe("agent sandbox", () => {
     const body = await res.json();
     const { data: row } = await admin
       .from("endpoints")
-      .select("name, mock_response, notification_url")
+      .select("name, mock_response")
       .eq("id", body.id)
       .single();
-    expect(row).toEqual({ name: null, mock_response: null, notification_url: null });
+    expect(row).toEqual({ name: null, mock_response: null });
+    const { data: destinations } = await admin
+      .from("endpoint_destinations")
+      .select("id")
+      .eq("endpoint_id", body.id);
+    expect(destinations).toEqual([]);
   });
 
   it("holds three endpoints, and a delete frees a slot", async () => {

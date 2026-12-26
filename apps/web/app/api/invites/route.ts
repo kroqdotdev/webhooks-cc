@@ -1,5 +1,5 @@
 import { authenticateRequestRequireUser } from "@/lib/api-auth";
-import { listPendingInvitesForUser } from "@/lib/supabase/teams";
+import { listPendingInvitesForUser } from "@/lib/supabase/teams-invites";
 import { reportError } from "@/lib/observability";
 
 export async function GET(request: Request) {

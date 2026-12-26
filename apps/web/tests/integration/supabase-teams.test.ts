@@ -1,30 +1,25 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createClient } from "@supabase/supabase-js";
 import { createEndpointForUser } from "@/lib/supabase/endpoints";
+import { createTeam, listTeamsForUser, updateTeam, deleteTeam } from "@/lib/supabase/teams-crud";
+import { listTeamMembers, removeTeamMember, leaveTeam } from "@/lib/supabase/teams-members";
 import {
-  createTeam,
-  listTeamsForUser,
-  updateTeam,
-  deleteTeam,
-  listTeamMembers,
-  removeTeamMember,
-  leaveTeam,
   createInvite,
   listPendingInvitesForUser,
   listPendingInvitesForTeam,
   acceptInvite,
   declineInvite,
   revokeInvite,
+} from "@/lib/supabase/teams-invites";
+import {
   listTeamEndpoints,
   shareEndpointWithTeam,
   unshareEndpointFromTeam,
-  getTeamSharesForEndpoint,
   getSharedEndpointsForUser,
   resolveEndpointAccess,
   getShareMetadataForOwnedEndpoints,
-  hasActiveTeamMembership,
-  hasAnyTeamMembership,
-} from "@/lib/supabase/teams";
+} from "@/lib/supabase/teams-endpoints";
+import { hasActiveTeamMembership } from "@/lib/supabase/teams-gating";
 import {
   listRequestsForEndpointByUser,
   listNewRequestsForEndpointByUser,
@@ -704,13 +699,6 @@ describe("Teams Integration", () => {
       await admin.from("teams").delete().eq("id", unsubscribedTeamId);
     });
 
-    it("getTeamSharesForEndpoint returns the sharing info", async () => {
-      const shares = await getTeamSharesForEndpoint(ownerId, endpointId);
-      expect(shares.length).toBe(1);
-      expect(shares[0].teamId).toBe(teamId);
-      expect(shares[0].teamName).toBe("Renamed Team");
-    });
-
     it("getShareMetadataForOwnedEndpoints returns share map", async () => {
       const shareMap = await getShareMetadataForOwnedEndpoints(ownerId);
       const shares = shareMap.get(endpointId);
@@ -1153,11 +1141,6 @@ describe("Teams Integration", () => {
       const result = await unshareEndpointFromTeam(ownerId, teamId, ep2.id);
       // Either true (delete ran) or false (no row found) — just check it doesn't throw
       expect(typeof result).toBe("boolean");
-    });
-
-    it("getTeamSharesForEndpoint returns empty for non-owner", async () => {
-      const shares = await getTeamSharesForEndpoint(memberId, endpointId);
-      expect(shares).toEqual([]);
     });
 
     it("getShareMetadataForOwnedEndpoints returns empty for user with no endpoints", async () => {
@@ -1711,15 +1694,14 @@ describe("Teams Integration", () => {
   });
 
   // ---------------------------------------------------------------------------
-  // The two gates on GET /api/endpoints: share metadata for the caller's OWN
-  // endpoints (any membership) vs shared-with-me endpoints (paid, active only)
+  // The gate on shared-with-me endpoints in GET /api/endpoints: a paid, active team
   // ---------------------------------------------------------------------------
 
-  describe("Share-metadata gate", () => {
+  describe("Shared-with-me gate", () => {
     let gateUserId: string;
     let gateTeamId: string;
 
-    it("both gates are false for a user with no teams", async () => {
+    it("is false for a user with no teams", async () => {
       const { data } = await admin.auth.admin.createUser({
         email: `test-teams-gate-${ts}@webhooks-test.local`,
         password: TEST_PASSWORD,
@@ -1728,28 +1710,22 @@ describe("Teams Integration", () => {
       });
       gateUserId = data!.user!.id;
 
-      expect(await hasAnyTeamMembership(gateUserId)).toBe(false);
       expect(await hasActiveTeamMembership(gateUserId)).toBe(false);
     });
 
-    it("membership alone is enough for the share-metadata gate", async () => {
+    it("membership alone is not enough", async () => {
       const created = await createTeam(gateUserId, "Gate Team");
       gateTeamId = (created as { id: string }).id;
 
-      // The team has no subscription: the owner still needs to see their own
-      // share rows to manage them, but buys no shared-with-me access.
-      expect(await hasAnyTeamMembership(gateUserId)).toBe(true);
       expect(await hasActiveTeamMembership(gateUserId)).toBe(false);
     });
 
-    it("the active gate flips true once the team subscribes and false when it lapses", async () => {
+    it("flips true once the team subscribes and false when it lapses", async () => {
       await activateTeam(gateTeamId, 2);
       expect(await hasActiveTeamMembership(gateUserId)).toBe(true);
-      expect(await hasAnyTeamMembership(gateUserId)).toBe(true);
 
       await admin.from("teams").update({ subscription_status: null }).eq("id", gateTeamId);
       expect(await hasActiveTeamMembership(gateUserId)).toBe(false);
-      expect(await hasAnyTeamMembership(gateUserId)).toBe(true);
     });
 
     it("cleanup gate test", async () => {

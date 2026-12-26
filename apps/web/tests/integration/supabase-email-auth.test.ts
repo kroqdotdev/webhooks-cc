@@ -10,7 +10,8 @@
  */
 import { afterAll, describe, expect, it } from "vitest";
 import { createClient, isAuthSessionMissingError } from "@supabase/supabase-js";
-import { createInvite, createTeam, deleteTeam } from "@/lib/supabase/teams";
+import { createInvite } from "@/lib/supabase/teams-invites";
+import { createTeam, deleteTeam } from "@/lib/supabase/teams-crud";
 import type { Database } from "@/lib/supabase/database";
 
 if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");

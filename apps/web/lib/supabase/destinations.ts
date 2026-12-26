@@ -154,7 +154,8 @@ function toBytea(bytes: Buffer): string {
   return `\\x${bytes.toString("hex")}`;
 }
 
-function maskedHeaders(encrypted: string | null): { name: string; value: string }[] {
+/** The owner's headers as the dashboard shows them; never the values. */
+export function maskedHeaders(encrypted: string | null): { name: string; value: string }[] {
   if (!encrypted) return [];
   try {
     return maskOwnerHeaders(decryptOwnerHeaders(byteaToBuffer(encrypted)));

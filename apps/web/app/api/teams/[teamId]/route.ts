@@ -1,7 +1,7 @@
 import { requestApproval } from "@/lib/approvals/request";
 import { auditUserAction } from "@/lib/audit";
 import { authenticateRequestRequireUser } from "@/lib/api-auth";
-import { updateTeam, deleteTeam } from "@/lib/supabase/teams";
+import { updateTeam, deleteTeam } from "@/lib/supabase/teams-crud";
 import { loggablePolarError } from "@/lib/polar";
 import { reportError } from "@/lib/observability";
 import { parseJsonBodyWith } from "@/lib/request-validation";

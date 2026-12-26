@@ -5,7 +5,7 @@ import {
   getSharedEndpointsForUser,
   getShareMetadataForOwnedEndpoints,
   listTeamEndpoints,
-} from "@/lib/supabase/teams";
+} from "@/lib/supabase/teams-endpoints";
 import { replayRequests } from "@/lib/replay";
 import type { Database } from "@/lib/supabase/database";
 

@@ -1,3 +1,4 @@
+import { errors } from "@polar-sh/sdk/2026-10";
 import { createPolarClient, isEndedSubscriptionError, loggablePolarError } from "@/lib/polar";
 import { reportError } from "@/lib/observability";
 import type { Database } from "./database";
@@ -23,6 +24,32 @@ export function asRecord(value: unknown): Record<string, unknown> | null {
 
 export function asNonEmptyString(value: unknown): string | null {
   return typeof value === "string" && value.length > 0 ? value : null;
+}
+
+/** What a declined charge answers (`what` was not done), or null for any other error. */
+export function declinedCharge(
+  error: unknown,
+  what: string
+): { code: string; message: string } | null {
+  // 402 covers a declined card (PaymentFailed) and a charge that needs the
+  // cardholder to authenticate (PaymentActionRequired, its own code: Polar
+  // emails a link to confirm it, so the change may still go through once
+  // they do).
+  if (!(error instanceof errors.SubscriptionsUpdate402Error)) return null;
+  return error.error.error === "PaymentActionRequired"
+    ? {
+        code: "payment_action_required",
+        message: `Your bank needs you to approve this payment, so ${what} yet. Approve it from the link in your Polar receipt email, or update the payment method under Invoices and payment method, and try again.`,
+      }
+    : {
+        code: "payment_failed",
+        message: `Your payment method was declined, so ${what}. Update the payment method under Invoices and payment method and try again.`,
+      };
+}
+
+/** The product a Polar subscription, order or checkout is for. */
+export function polarProductId(data: Record<string, unknown>): string | null {
+  return asNonEmptyString(data.product_id) ?? asNonEmptyString(asRecord(data.product)?.id);
 }
 
 /**

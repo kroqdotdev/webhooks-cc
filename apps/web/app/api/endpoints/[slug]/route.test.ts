@@ -32,7 +32,7 @@ vi.mock("@/lib/forwarding/config", () => ({
   allowPrivateTargets: () => false,
 }));
 
-vi.mock("@/lib/supabase/teams", () => ({
+vi.mock("@/lib/supabase/teams-endpoints", () => ({
   resolveEndpointAccess: mockFns.resolveEndpointAccess,
 }));
 

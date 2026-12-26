@@ -1,4 +1,5 @@
 import { createAdminClient } from "./admin";
+import { parseMillisOrNow } from "./team-time";
 import { revokeTeamSeat } from "./team-billing";
 import { removeMemberShares } from "./teams-endpoints";
 import type { TeamMember, TeamMemberRow } from "./teams-types";
@@ -9,12 +10,6 @@ import { handOverTeamNames } from "@/lib/tunnels/names";
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-
-function parseMillis(timestamp: string | null): number {
-  if (!timestamp) return Date.now();
-  const value = Date.parse(timestamp);
-  return Number.isFinite(value) ? value : Date.now();
-}
 
 /**
  * Releases the Polar seat a departed member held. Called after the membership
@@ -45,6 +40,33 @@ async function releaseMemberSeat(
   }
 
   await revokeTeamSeat(teamId, seatId, user?.email ?? "");
+}
+
+/** Ends a membership the caller was allowed to end; false when the row was already gone. */
+async function endMembership(teamId: string, userId: string): Promise<boolean> {
+  // Shares first: a failure here aborts the removal (retryable), whereas a
+  // failure after the membership delete would leave the departed member's
+  // endpoints draining the team pool with nothing left to retry it.
+  await removeMemberShares(teamId, userId);
+  // Preview names they kept in the team stay the team's, with its owner.
+  await handOverTeamNames(teamId, userId);
+
+  // The deleted row carries the seat assignment away with it, so read it back.
+  const { data, error } = await createAdminClient()
+    .from("team_members")
+    .delete()
+    .eq("team_id", teamId)
+    .eq("user_id", userId)
+    .select("id, polar_seat_id")
+    .maybeSingle();
+
+  if (error) throw error;
+  if (!data) return false;
+
+  await releaseMemberSeat(teamId, userId, data.polar_seat_id);
+  // Tunnels opened on this access end with it (lib/tunnels/access.ts).
+  await closeRunsWithoutAccess();
+  return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -101,7 +123,7 @@ export async function listTeamMembers(
       name: user?.name ?? null,
       image: user?.image ?? null,
       role: m.role,
-      joinedAt: parseMillis(m.joined_at),
+      joinedAt: parseMillisOrNow(m.joined_at),
     };
   });
 }
@@ -144,29 +166,7 @@ export async function removeTeamMember(
   if (targetError) throw targetError;
   if (!target) return false;
 
-  // Shares first: a failure here aborts the removal (retryable), whereas a
-  // failure after the membership delete would leave the departed member's
-  // endpoints draining the team pool with nothing left to retry it.
-  await removeMemberShares(teamId, targetUserId);
-  // Preview names they kept in the team stay the team's, with its owner.
-  await handOverTeamNames(teamId, targetUserId);
-
-  // The deleted row carries the seat assignment away with it, so read it back.
-  const { data, error } = await admin
-    .from("team_members")
-    .delete()
-    .eq("team_id", teamId)
-    .eq("user_id", targetUserId)
-    .select("id, polar_seat_id")
-    .maybeSingle();
-
-  if (error) throw error;
-  if (!data) return false;
-
-  await releaseMemberSeat(teamId, targetUserId, data.polar_seat_id);
-  // Tunnels opened on this access end with it (lib/tunnels/access.ts).
-  await closeRunsWithoutAccess();
-  return true;
+  return endMembership(teamId, targetUserId);
 }
 
 // ---------------------------------------------------------------------------
@@ -188,23 +188,5 @@ export async function leaveTeam(userId: string, teamId: string): Promise<boolean
   if (!membership) return false;
   if (membership.role === "owner") return false;
 
-  // Shares first, same rationale as removeTeamMember: abort while retryable.
-  await removeMemberShares(teamId, userId);
-  await handOverTeamNames(teamId, userId);
-
-  const { data, error } = await admin
-    .from("team_members")
-    .delete()
-    .eq("team_id", teamId)
-    .eq("user_id", userId)
-    .select("id, polar_seat_id")
-    .maybeSingle();
-
-  if (error) throw error;
-  if (!data) return false;
-
-  await releaseMemberSeat(teamId, userId, data.polar_seat_id);
-  // Tunnels opened on this access end with it (lib/tunnels/access.ts).
-  await closeRunsWithoutAccess();
-  return true;
+  return endMembership(teamId, userId);
 }
