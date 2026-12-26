@@ -7,7 +7,7 @@ use anyhow::{Context, Result};
 use serde_json::{Value, json};
 
 use crate::api::ApiClient;
-use crate::cli::output::{bold, dim, green, sanitize};
+use crate::cli::output::{bold, dim, green, sanitize, sanitize_line};
 use crate::error::CliError;
 
 pub async fn templates(client: &ApiClient, slug: &str, json: bool) -> Result<()> {
@@ -168,6 +168,7 @@ fn preview_lines(answer: &Value) -> Vec<String> {
     {
         out.push(format!("  ! {}", sanitize(problem)));
     }
+    let problems = !out.is_empty();
     let Some(request) = answer.get("request").filter(|r| !r.is_null()) else {
         out.push("  No captured email on this endpoint to try the fields on.".into());
         return out;
@@ -178,7 +179,7 @@ fn preview_lines(answer: &Value) -> Vec<String> {
         .unwrap_or("(no subject)");
     out.push(format!(
         "  {} {}",
-        bold(&sanitize(subject)),
+        bold(&sanitize_line(subject)),
         dim(request.get("id").and_then(Value::as_str).unwrap_or(""))
     ));
     match answer.get("values").and_then(Value::as_object) {
@@ -190,6 +191,9 @@ fn preview_lines(answer: &Value) -> Vec<String> {
                 };
                 out.push(format!("    {}: {shown}", sanitize(name)));
             }
+        }
+        _ if problems => {
+            out.push("    None of the given fields ran: fix the problems above.".into())
         }
         _ => out
             .push("    No fields to try: the endpoint has none saved, and none were given.".into()),

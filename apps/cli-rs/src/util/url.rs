@@ -11,6 +11,34 @@ const COMPONENT: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'_')
     .remove(b'~');
 
+/// What the segments of a URL's path hold as they are (RFC 3986's pchar),
+/// the set forwarding keeps too (`encodePath` in the web app's relay.ts).
+const PATH: &AsciiSet = &COMPONENT
+    .remove(b'!')
+    .remove(b'$')
+    .remove(b'&')
+    .remove(b'\'')
+    .remove(b'(')
+    .remove(b')')
+    .remove(b'*')
+    .remove(b'+')
+    .remove(b',')
+    .remove(b';')
+    .remove(b'=')
+    .remove(b':')
+    .remove(b'@');
+
+/// A captured path, which is stored decoded, encoded for a URL. "." and ".."
+/// segments are dropped: the sender chose the path, and they would lead out
+/// of the address it is added to.
+pub fn encode_path(path: &str) -> String {
+    path.split('/')
+        .filter(|segment| !matches!(*segment, "." | ".."))
+        .map(|segment| utf8_percent_encode(segment, PATH).to_string())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
 /// One path segment or query value, encoded for a URL.
 pub fn encode(input: &str) -> PercentEncode<'_> {
     utf8_percent_encode(input, COMPONENT)

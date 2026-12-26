@@ -154,7 +154,7 @@ async fn test_send_webhook_and_list_requests() {
 
     // Poll for the request to be captured
     let mut requests = client
-        .list_requests(&ep.slug, Some(10), None)
+        .list_requests(&ep.slug, Some(10), None, None)
         .await
         .expect("list requests failed");
     for _ in 0..10 {
@@ -163,7 +163,7 @@ async fn test_send_webhook_and_list_requests() {
         }
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
         requests = client
-            .list_requests(&ep.slug, Some(10), None)
+            .list_requests(&ep.slug, Some(10), None, None)
             .await
             .expect("list requests failed");
     }
@@ -237,7 +237,7 @@ async fn test_usage() {
 
     let usage = client.get_usage().await.expect("usage failed");
     assert!(usage.limit > 0);
-    assert!(usage.plan == "free" || usage.plan == "pro");
+    assert!(["free", "pro", "business"].contains(&usage.plan.as_str()));
 }
 
 // ─── Error handling ─────────────────────────────────────────────────────
@@ -340,7 +340,7 @@ async fn test_clear_requests() {
     // Poll until the request is captured before clearing
     for _ in 0..10 {
         let list = client
-            .list_requests(&ep.slug, Some(10), None)
+            .list_requests(&ep.slug, Some(10), None, None)
             .await
             .expect("list failed");
         if !list.requests.is_empty() {
@@ -357,7 +357,7 @@ async fn test_clear_requests() {
 
     // Verify empty
     let requests = client
-        .list_requests(&ep.slug, Some(10), None)
+        .list_requests(&ep.slug, Some(10), None, None)
         .await
         .expect("list failed");
     assert!(requests.requests.is_empty(), "requests should be cleared");
@@ -382,7 +382,8 @@ fn make_captured_request(
         headers: HashMap::new(),
         body,
         body_raw,
-        query_params: HashMap::new(),
+        query_params: Default::default(),
+        query_raw: None,
         content_type: Some("application/octet-stream".into()),
         ip: "127.0.0.1".into(),
         size: 0,

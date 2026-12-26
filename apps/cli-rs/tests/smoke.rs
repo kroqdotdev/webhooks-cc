@@ -20,6 +20,9 @@ fn whk() -> Command {
     cmd
 }
 
+/// The exit status of a command that needs a login and has none.
+const NOT_LOGGED_IN: i32 = 3;
+
 /// Whether a server to test against is named (see the module comment).
 fn server_named() -> bool {
     std::env::var("WHK_API_URL").is_ok_and(|url| !url.is_empty())
@@ -91,10 +94,12 @@ fn test_usage_json() {
     }
     let output = whk().args(["usage", "--json"]).output().unwrap();
     let stdout = String::from_utf8_lossy(&output.stdout);
-    if output.status.success() {
-        let parsed: serde_json::Value = serde_json::from_str(&stdout).unwrap();
-        assert!(parsed.get("plan").is_some());
+    if output.status.code() == Some(NOT_LOGGED_IN) {
+        return;
     }
+    assert!(output.status.success(), "usage failed");
+    let parsed: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert!(parsed.get("plan").is_some());
 }
 
 // ─── Full Lifecycle (create → send → list → delete) ────────────────────
@@ -119,10 +124,11 @@ fn test_full_lifecycle() {
         .output()
         .unwrap();
     let stdout = String::from_utf8_lossy(&output.stdout);
-    if !output.status.success() {
-        eprintln!("SKIP: create failed (probably no auth): {stdout}");
+    if output.status.code() == Some(NOT_LOGGED_IN) {
+        eprintln!("SKIP: not logged in");
         return;
     }
+    assert!(output.status.success(), "create failed");
     let ep: serde_json::Value = serde_json::from_str(&stdout).unwrap();
     let slug = ep["slug"].as_str().unwrap();
 
@@ -208,5 +214,3 @@ fn test_update_dev_build() {
     let parsed: serde_json::Value = serde_json::from_str(&stdout).unwrap();
     assert_eq!(parsed["error"], "dev_build");
 }
-
-// ─── Error cases ────────────────────────────────────────────────────────

@@ -14,7 +14,7 @@ use anyhow::Result;
 use http_body_util::Full;
 use hyper::body::{Bytes, Incoming};
 use hyper::header::{CACHE_CONTROL, CONTENT_TYPE, LOCATION};
-use hyper::{Request, Response, StatusCode};
+use hyper::{Request, Response, StatusCode, Uri};
 use hyper_util::rt::TokioIo;
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -78,7 +78,8 @@ impl Files {
         (!hidden).then_some(real)
     }
 
-    fn answer(&self, path: &str) -> Response<Full<Bytes>> {
+    fn answer(&self, uri: &Uri) -> Response<Full<Bytes>> {
+        let path = uri.path();
         let Some(found) = self.find(path) else {
             return nothing();
         };
@@ -88,9 +89,10 @@ impl Files {
         // A page's relative links need the slash.
         if !path.ends_with('/') {
             let last = path.rsplit('/').next().unwrap_or_default();
+            let query = uri.query().map(|q| format!("?{q}")).unwrap_or_default();
             return Response::builder()
                 .status(StatusCode::FOUND)
-                .header(LOCATION, format!("./{last}/"))
+                .header(LOCATION, format!("./{last}/{query}"))
                 .body(Full::default())
                 .expect("a request path is a header value");
         }
@@ -115,9 +117,14 @@ impl Files {
                     (content_type(&real) == Some(HTML)).then_some(name)
                 }
             })
-            .take(MAX_LISTED)
             .collect();
         names.sort();
+        let more = if names.len() > MAX_LISTED {
+            names.truncate(MAX_LISTED);
+            format!("<p>Only the first {MAX_LISTED} are listed.</p>")
+        } else {
+            String::new()
+        };
         let items: String = names
             .iter()
             .map(|name| {
@@ -133,7 +140,7 @@ impl Files {
             "Pages"
         };
         format!(
-            "<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content=\"width=device-width\"><title>{title}</title><style>:root{{color-scheme:light dark;font:17px/2 system-ui}}body{{max-width:40rem;margin:3rem auto;padding:0 1rem}}</style><h1>{title}</h1><ul>{items}</ul>"
+            "<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content=\"width=device-width\"><title>{title}</title><style>:root{{color-scheme:light dark;font:17px/2 system-ui}}body{{max-width:40rem;margin:3rem auto;padding:0 1rem}}</style><h1>{title}</h1><ul>{items}</ul>{more}"
         )
     }
 }
@@ -146,8 +153,7 @@ where
     let service = hyper::service::service_fn(move |request: Request<Incoming>| {
         let files = files.clone();
         async move {
-            let answer =
-                tokio::task::spawn_blocking(move || files.answer(request.uri().path())).await;
+            let answer = tokio::task::spawn_blocking(move || files.answer(request.uri())).await;
             Ok::<_, Infallible>(answer.unwrap_or_else(|_| nothing()))
         }
     });
@@ -220,7 +226,7 @@ mod tests {
     use super::*;
 
     fn status(files: &Files, path: &str) -> u16 {
-        files.answer(path).status().as_u16()
+        files.answer(&path.parse().unwrap()).status().as_u16()
     }
 
     /// A folder to share, beside a file that is not in it.
@@ -269,8 +275,8 @@ mod tests {
         let absolute = format!("/%2f{}", dir.join("outside.html").display());
         assert_eq!(status(&files, &absolute), 404);
 
-        let slash = files.answer("/a%20b");
-        assert_eq!(slash.headers()[LOCATION], "./a%20b/");
+        let slash = files.answer(&"/a%20b?tab=2".parse().unwrap());
+        assert_eq!(slash.headers()[LOCATION], "./a%20b/?tab=2");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

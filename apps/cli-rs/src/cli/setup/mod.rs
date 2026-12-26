@@ -153,7 +153,10 @@ impl Env {
         Ok(Env {
             os,
             home,
-            vars: std::env::vars().collect(),
+            // `vars()` panics on a variable that is not Unicode.
+            vars: std::env::vars_os()
+                .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
+                .collect(),
         })
     }
 

@@ -141,9 +141,13 @@ pub enum Command {
         #[arg(long)]
         signing_provider: Option<String>,
 
-        /// Signing secret (encrypted server-side). Use env var WHK_SIGNING_SECRET or pass via stdin.
-        #[arg(long, env = "WHK_SIGNING_SECRET", hide_env_values = true)]
+        /// Signing secret, stored encrypted; or set WHK_SIGNING_SECRET to keep it out of the shell history
+        #[arg(long, requires = "signing_provider")]
         signing_secret: Option<String>,
+
+        /// Header that carries the signature, for --signing-provider generic-hmac
+        #[arg(long, requires = "signing_provider")]
+        signing_header: Option<String>,
     },
 
     /// List all endpoints, yours and those shared with you through teams
@@ -893,6 +897,11 @@ fn parse_share_days(value: &str) -> Result<u32, String> {
     }
 }
 
+fn parse_approval_timeout(value: &str) -> Result<String, String> {
+    wait::parse_timeout(value).map_err(|e| e.to_string())?;
+    Ok(value.into())
+}
+
 /// How whk shows and follows an approval the account's owner answers.
 #[derive(clap::Args, Debug)]
 pub struct ApprovalArgs {
@@ -909,7 +918,8 @@ pub struct ApprovalArgs {
     pub no_wait: bool,
 
     /// How long to wait for the answer, such as 10m
-    #[arg(long, default_value = "16m")]
+    // Checked here, before a command asks for an approval nobody would follow.
+    #[arg(long, default_value = "16m", value_parser = parse_approval_timeout)]
     pub timeout: String,
 }
 
@@ -1275,7 +1285,7 @@ pub enum TeamsAction {
         yes: bool,
     },
 
-    /// What changing a team's seats or plan would cost (owner only; read only, changes are made in the browser)
+    /// What changing a team's seats or plan would cost (owner only; read only: `whk billing seats` and `whk billing plan` make the change)
     #[command(group(clap::ArgGroup::new("change").required(true).args(["seats", "plan"])))]
     Quote {
         /// Team id or name
@@ -1902,7 +1912,7 @@ pub enum RequestsAction {
         /// Endpoint slug
         slug: String,
 
-        /// Export format
+        /// Export format: har, or curl commands for a POSIX shell (bash, zsh; not PowerShell or cmd.exe)
         #[arg(long)]
         format: ExportFormat,
 

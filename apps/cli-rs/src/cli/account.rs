@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use crate::api::ApiClient;
 use crate::cli::keys::{collect, deadline, show_approval};
-use crate::cli::output::{bold, dim, green, red, sanitize};
+use crate::cli::output::{bold, dim, green, red, sanitize, sanitize_line};
 use crate::error::CliError;
 use crate::types::Approval;
 use crate::util::format::format_timestamp;
@@ -179,7 +179,7 @@ pub async fn share_links_list(
             crate::outln!(
                 "  {} {}  {}",
                 bold(text(link, "method")),
-                sanitize(text(link, "path")),
+                sanitize_line(text(link, "path")),
                 dim(if slug.is_empty() {
                     "(request deleted)"
                 } else {

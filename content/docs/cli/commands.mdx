@@ -81,10 +81,13 @@ whk create [name]
 | `--mock-header`      | Mock response header (repeatable, format: `Key:Value`)                                                |
 | `--signing-provider` | Provider for automatic signature verification (e.g., `stripe`, `github`)                              |
 | `--signing-secret`   | Signing secret (encrypted server-side, never stored locally; also: `WHK_SIGNING_SECRET`)              |
+| `--signing-header`   | Header that carries the signature, for `--signing-provider generic-hmac`                              |
 
 ```bash
 whk create my-stripe --signing-provider stripe --signing-secret whsec_...
 ```
+
+If the endpoint is created but its signing settings are not saved, `whk create` exits with 1 and names the new endpoint. Set them on it with `whk api -X PATCH`, or delete it; running `whk create` again makes another endpoint.
 
 ## list
 
@@ -276,6 +279,8 @@ whk requests replay <request-id> --yes                    # through the endpoint
 whk requests replay-range <slug> --since 2h --kind email --yes
 ```
 
+`whk requests export` leaves captured emails out: neither format can hold one. `--format curl` writes commands for a POSIX shell such as bash or zsh, so do not paste them into PowerShell or cmd.exe.
+
 Captured [emails](/docs/email-capture) are listed with an `EMAIL` method, the address they arrived at, and their subject:
 
 ```
@@ -314,7 +319,7 @@ whk replay <request-id>
 
 | Flag   | Description                                                                                                                       |
 | ------ | --------------------------------------------------------------------------------------------------------------------------------- |
-| `--to` | Base URL to send it to (default: `http://localhost:8080`); the captured path is added to it, as `whk tunnel` does: with `--to http://localhost:3000/api`, a request captured at `/stripe` goes to `/api/stripe` |
+| `--to` | Base URL to send it to (default: `http://localhost:8080`); the captured path and query string are added to it, as `whk tunnel` does: with `--to http://localhost:3000/api`, a request captured at `/stripe` goes to `/api/stripe` |
 
 `--json` prints the URL it was sent to and your server's answer: `{ "url", "status", "statusText", "duration_ms", "headers", "body", "bodySize" }`.
 

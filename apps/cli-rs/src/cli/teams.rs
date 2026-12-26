@@ -544,7 +544,9 @@ pub async fn quote(client: &ApiClient, team: &str, ask: QuoteAsk, json: bool) ->
     }
     crate::outln!(
         "\n  {}",
-        dim("A quote only: seat and plan changes are made in the browser, under the team's Plan.")
+        dim(
+            "A quote only: `whk billing seats` and `whk billing plan` with --team make the change."
+        )
     );
     Ok(())
 }

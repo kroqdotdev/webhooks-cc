@@ -51,6 +51,10 @@ pub enum CliError {
     Cancelled,
     /// A wait ran out of time.
     Timeout(String),
+    /// A wait ran out of time after the command asked for something (an
+    /// approval, a checkout link): running it again would ask twice, so the
+    /// message names the command that keeps waiting.
+    Unanswered(String),
     /// The device login's code expired before anyone approved it.
     LoginExpired,
     /// The person refused the device login on its approval page.
@@ -96,6 +100,7 @@ impl std::fmt::Display for CliError {
             CliError::NotLoggedIn(m)
             | CliError::ConfirmationRequired(m)
             | CliError::Timeout(m)
+            | CliError::Unanswered(m)
             | CliError::Usage(m)
             | CliError::NotFound(m)
             | CliError::DeliveryFailed(m)
@@ -249,6 +254,7 @@ pub fn classify(error: &anyhow::Error) -> Classified {
                 CliError::Timeout(_) => {
                     Classified::new("timeout", 8).hint("Run it again with a longer --timeout.")
                 }
+                CliError::Unanswered(_) => Classified::new("timeout", 8),
                 CliError::LoginExpired => {
                     Classified::new("login_expired", 3).hint("Run `whk auth login` again.")
                 }
@@ -341,9 +347,17 @@ pub fn classify(error: &anyhow::Error) -> Classified {
                 return from_status(status.as_u16(), None);
             }
             c = c.hint(if e.is_timeout() {
-                "The request timed out. Retry in a little while."
+                "The request timed out. Retry in a little while.".to_string()
+            } else if e.is_builder() {
+                "Check the URL: it needs a scheme and a host, such as http://localhost:3000."
+                    .to_string()
             } else {
-                "Could not reach webhooks.cc. Check the network (and WHK_API_URL), then retry."
+                // The server asked may be the person's own (`whk replay`). Only
+                // its origin: a path can hold a secret.
+                let server = e.url().map_or("webhooks.cc".to_string(), |url| {
+                    url.origin().ascii_serialization()
+                });
+                format!("Could not reach {server}. Check the address and your network, then retry.")
             });
             return c;
         }
@@ -508,6 +522,8 @@ mod tests {
     fn cli_failures_have_their_own_codes() {
         let c = classify(&anyhow::Error::new(CliError::Timeout("x".into())));
         assert_eq!((c.code, c.exit), ("timeout", 8));
+        let c = classify(&anyhow::Error::new(CliError::Unanswered("x".into())));
+        assert_eq!((c.code, c.exit, c.hint), ("timeout", 8, None));
         assert_eq!(classify(&anyhow::anyhow!("plain")).code, "error");
         let c = classify(&anyhow::Error::new(CliError::ApprovalDenied));
         assert_eq!((c.code, c.exit), ("approval_denied", 9));

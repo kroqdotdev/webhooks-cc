@@ -132,7 +132,7 @@ whk listen <slug>                     # Stream incoming requests, one line each
 whk wait <slug> --json                # Block until the next request arrives, print it, exit
 whk create my-endpoint                # Create a new endpoint
 whk list                              # List your endpoints
-whk replay <request-id> --to :3000    # Replay a captured request
+whk replay <request-id> --to http://localhost:3000  # Replay a captured request
 whk api endpoints/<slug>/destinations # Call any API route with your credentials
 ```
 

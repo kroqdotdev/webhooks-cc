@@ -84,6 +84,10 @@ pub async fn send_to_url(
     data: Option<&str>,
     json_output: bool,
 ) -> Result<()> {
+    let verb = method
+        .to_uppercase()
+        .parse()
+        .map_err(|_| CliError::Usage(format!("--method {method:?} is not an HTTP method")))?;
     let header_map = parse_headers(&headers)?;
 
     let body = match data {
@@ -106,16 +110,17 @@ pub async fn send_to_url(
     };
 
     let resp = client
-        .send_to(url, method, &header_map, body.as_deref())
+        .send_to(url, verb, &header_map, body.as_deref())
         .await?;
 
     if json_output {
         crate::outln!("{}", serde_json::to_string_pretty(&resp)?);
     } else {
+        // "200 OK" already: `ApiClient::send_to` keeps the number in `statusText`.
         let status_str = if resp.status < 400 {
-            green(&format!("{} {}", resp.status, resp.status_text))
+            green(&resp.status_text)
         } else {
-            red(&format!("{} {}", resp.status, resp.status_text))
+            red(&resp.status_text)
         };
         crate::outln!(
             "  {} Sent {} to {} -> {}",

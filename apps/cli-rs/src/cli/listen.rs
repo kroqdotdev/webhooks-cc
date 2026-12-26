@@ -42,6 +42,11 @@ pub async fn run(client: &ApiClient, slug: &str, json: bool) -> Result<()> {
     // main reads the error (a closed stdout is a quiet exit 0).
     let mut write_error: Option<std::io::Error> = None;
 
+    // One for the whole run, so a signal that arrives while a request is
+    // printed is still seen.
+    let shutdown = crate::cli::share::shutdown_signal();
+    tokio::pin!(shutdown);
+
     // Process events until Ctrl+C, endpoint deletion, or a terminal stream error
     loop {
         tokio::select! {
@@ -89,7 +94,7 @@ pub async fn run(client: &ApiClient, slug: &str, json: bool) -> Result<()> {
                     break;
                 }
             }
-            _ = tokio::signal::ctrl_c() => {
+            _ = &mut shutdown => {
                 interrupted = true;
                 break;
             }
@@ -122,7 +127,7 @@ fn listen_line(req: &CapturedRequest) -> String {
             bold(&sanitize_line(&subject))
         )
     } else {
-        sanitize(&req.path)
+        sanitize_line(&req.path)
     };
     let signature = match req.signature_verified {
         Some(ok) => {

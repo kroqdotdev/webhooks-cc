@@ -153,7 +153,11 @@ pub struct CapturedRequest {
     #[serde(rename = "bodyRaw", default)]
     pub body_raw: Option<String>,
     #[serde(rename = "queryParams", default)]
-    pub query_params: HashMap<String, String>,
+    pub query_params: BTreeMap<String, String>,
+    /// The query string as sent. Servers before December 2026, the stream and
+    /// search results leave it out.
+    #[serde(rename = "queryRaw", default, skip_serializing_if = "Option::is_none")]
+    pub query_raw: Option<String>,
     #[serde(rename = "contentType", default)]
     pub content_type: Option<String>,
     #[serde(default)]
@@ -424,7 +428,7 @@ pub struct SearchHit {
     #[serde(default)]
     pub body: Option<String>,
     #[serde(rename = "queryParams", default)]
-    pub query_params: HashMap<String, String>,
+    pub query_params: BTreeMap<String, String>,
     #[serde(rename = "contentType", default)]
     pub content_type: Option<String>,
     #[serde(default)]
@@ -453,6 +457,7 @@ impl From<SearchHit> for CapturedRequest {
             body: hit.body,
             body_raw: None,
             query_params: hit.query_params,
+            query_raw: None,
             content_type: hit.content_type,
             ip: hit.ip,
             size: hit.size,

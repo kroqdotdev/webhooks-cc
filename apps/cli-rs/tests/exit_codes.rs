@@ -38,6 +38,22 @@ async fn server() -> String {
             get(|| async {
                 let owned: Vec<Value> = (0..3000).map(endpoint).collect();
                 Json(json!({ "owned": owned, "shared": [] }))
+            })
+            .post(|| async { Json(endpoint(0)) }),
+        )
+        .route(
+            "/api/endpoints/{slug}",
+            axum::routing::patch(|Json(body): Json<Value>| async move {
+                if body["signingSecret"] == "down" {
+                    return (
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        Json(json!({ "error": "Try again" })),
+                    );
+                }
+                let mut updated = endpoint(0);
+                updated["signingProvider"] = body["signingProvider"].clone();
+                updated["signingHeader"] = body["signingHeader"].clone();
+                (StatusCode::OK, Json(updated))
             }),
         )
         .route(
@@ -209,6 +225,16 @@ async fn every_failure_exits_with_its_documented_status() {
             2,
         ),
         (&["create", "--signing-secret", "s"], "usage", 2),
+        (&["create", "--signing-provider", "stripe"], "usage", 2),
+        (
+            &[
+                "create",
+                "--signing-provider=generic-hmac",
+                "--signing-secret=s",
+            ],
+            "usage",
+            2,
+        ),
         (&["create", "--expires-in", "soon"], "usage", 2),
         (
             &["create", "--mock-status", "200", "--mock-header", "nocolon"],
@@ -216,6 +242,19 @@ async fn every_failure_exits_with_its_documented_status() {
             2,
         ),
         (&["wait", "acme", "--timeout", "5x"], "usage", 2),
+        // A bare number would be milliseconds.
+        (&["sandbox", "wait", "acme", "--timeout", "30"], "usage", 2),
+        (
+            &["sandbox", "connect", "--email", "a@b.test", "--timeout=60"],
+            "usage",
+            2,
+        ),
+        // Refused before the approval is asked for (the route answers 404).
+        (
+            &["account", "rename", "Acme", "--timeout", "10"],
+            "usage",
+            2,
+        ),
         (&["names", "reserve", "Qa1116_Bad"], "usage", 2),
         (&["names", "reserve", "acme-free"], "usage", 2),
         (&["share", "99999"], "usage", 2),
@@ -226,6 +265,7 @@ async fn every_failure_exits_with_its_documented_status() {
         (&["requests", "download", "nope", "-o", "x.eml"], "usage", 2),
         (&["replay", "nope"], "usage", 2),
         (&["send", "acme", "-d", "@/no/such/file"], "usage", 2),
+        (&["send-to", &base, "--method", "PU T"], "usage", 2),
         // Nothing by that name or id.
         (&["shares", "stop", "nope-nope"], "not_found", 4),
         (&["shares", "log", "nope-nope"], "not_found", 4),
@@ -249,6 +289,17 @@ async fn every_failure_exits_with_its_documented_status() {
             4,
         ),
         (&["api", "endpointz"], "not_found", 4),
+        // The endpoint was created, its signature check was not: no retry,
+        // which would create another.
+        (
+            &[
+                "create",
+                "--signing-provider=stripe",
+                "--signing-secret=down",
+            ],
+            "error",
+            1,
+        ),
         // Our side failed: retry.
         (&["requests", "get", BROKEN], "server_error", 7),
         // Not confirmed, and no terminal to ask on.
@@ -271,6 +322,95 @@ async fn every_failure_exits_with_its_documented_status() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A server with one captured HTTP request, and an email for whoever does not
+/// ask for HTTP requests only. Any other path answers with what was asked for.
+async fn capture_server() -> String {
+    let captured = || {
+        json!({
+            "id": MISSING, "endpointId": "ep", "method": "POST", "path": "/../a b#c",
+            "headers": {}, "queryParams": { "q": "2" }, "queryRaw": "q=1&q=2",
+            "ip": "203.0.113.1", "size": 0, "receivedAt": 1
+        })
+    };
+    let app = Router::new()
+        .route(
+            "/api/requests/{id}",
+            get(move || async move { Json(captured()) }),
+        )
+        .route(
+            "/api/endpoints/{slug}/requests",
+            get(move |uri: axum::http::Uri| async move {
+                let mut list = vec![captured()];
+                if !uri.query().unwrap_or("").contains("kind=http") {
+                    let mut email = captured();
+                    email["kind"] = json!("email");
+                    email["path"] = json!("acme@mail.test");
+                    list.push(email);
+                }
+                Json(list)
+            }),
+        )
+        .fallback(|uri: axum::http::Uri| async move { uri.to_string() });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    base
+}
+
+#[tokio::test]
+async fn replay_and_exports_ask_for_the_captured_path_and_query() {
+    let base = capture_server().await;
+    let home = Home::new();
+    let asked = "/a%20b%23c?q=1&q=2";
+
+    let target = format!("{base}/base");
+    let ran = run(
+        &home,
+        &base,
+        &["replay", MISSING, "--to", &target, "--json"],
+    )
+    .await;
+    let answer: Value = serde_json::from_str(&ran.stdout).unwrap();
+    assert_eq!(answer["body"], format!("/base{asked}"));
+
+    // A server that is not there is named, not webhooks.cc.
+    let nowhere = "http://127.0.0.1:1";
+    let ran = run(
+        &home,
+        &base,
+        &["replay", MISSING, "--to", nowhere, "--json"],
+    )
+    .await;
+    let error = error_of(&ran);
+    assert_eq!(error["code"], "network_error");
+    let hint = error["hint"].as_str().unwrap();
+    assert!(hint.contains(&format!("reach {nowhere}.")), "{hint}");
+
+    // Emails are left out: neither format can hold one.
+    let url = format!("http://receiver.test/w/acme{asked}");
+    let ran = run(
+        &home,
+        &base,
+        &["requests", "export", "acme", "--format=curl"],
+    )
+    .await;
+    assert_eq!(ran.stdout, format!("curl --globoff -X POST \\\n  '{url}'"));
+    let ran = run(
+        &home,
+        &base,
+        &["requests", "export", "acme", "--format=har"],
+    )
+    .await;
+    let har: Value = serde_json::from_str(&ran.stdout).unwrap();
+    let entries = har["log"]["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    assert_eq!(entries[0]["request"]["url"], url);
+    assert_eq!(
+        entries[0]["request"]["queryString"],
+        json!([{ "name": "q", "value": "1" }, { "name": "q", "value": "2" }])
+    );
 }
 
 #[tokio::test]
@@ -319,6 +459,29 @@ async fn failures_read_as_sentences() {
     let ran = run(&home, &base, &["listen", "acme-gone"]).await;
     assert_eq!(ran.exit, 4, "{}", ran.stderr);
     assert!(!ran.stdout.contains("Listening"), "{}", ran.stdout);
+}
+
+#[tokio::test]
+async fn create_prints_the_endpoint_with_its_signature_check() {
+    let base = server().await;
+    let home = Home::new();
+    // An exported secret is no --signing-secret until a provider is named.
+    let create = async |args: &[&str]| {
+        let mut cmd = home.command(&base, args);
+        let output = cmd.env("WHK_SIGNING_SECRET", "s").output().await.unwrap();
+        assert!(output.status.success(), "{output:?}");
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+    assert_eq!(create(&["create", "--json"]).await["slug"], "acme-0");
+    let signed = create(&[
+        "create",
+        "--signing-provider=generic-hmac",
+        "--signing-header=x-signature",
+        "--json",
+    ])
+    .await;
+    assert_eq!(signed["signingProvider"], "generic-hmac");
+    assert_eq!(signed["signingHeader"], "x-signature");
 }
 
 #[tokio::test]

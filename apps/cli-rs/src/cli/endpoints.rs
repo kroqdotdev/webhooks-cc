@@ -18,10 +18,27 @@ pub async fn create(
     mock_headers: Vec<String>,
     signing_provider: Option<String>,
     signing_secret: Option<String>,
+    signing_header: Option<String>,
     json: bool,
 ) -> Result<()> {
-    if signing_secret.is_some() && signing_provider.is_none() {
-        return Err(CliError::Usage("--signing-secret requires --signing-provider".into()).into());
+    // Read here, not by clap, so an exported secret does not count as
+    // --signing-secret on a plain `whk create`.
+    let signing_secret = signing_secret
+        .or_else(|| std::env::var("WHK_SIGNING_SECRET").ok())
+        .filter(|s| !s.is_empty());
+    if signing_provider.is_some() && signing_secret.is_none() {
+        return Err(CliError::Usage(
+            "--signing-provider needs --signing-secret or WHK_SIGNING_SECRET".into(),
+        )
+        .into());
+    }
+    // An unknown provider is the server's to refuse: it learns new ones, and
+    // an older whk must not stand in the way.
+    if signing_provider.as_deref() == Some("generic-hmac") && signing_header.is_none() {
+        return Err(CliError::Usage(
+            "--signing-provider generic-hmac needs --signing-header".into(),
+        )
+        .into());
     }
 
     let mock_response = build_mock_response(mock_status, mock_body, mock_headers)?;
@@ -41,32 +58,29 @@ pub async fn create(
         mock_response,
     };
 
-    let endpoint = client.create_endpoint(&req).await?;
+    let mut endpoint = client.create_endpoint(&req).await?;
 
     // Configure signing if provided (update after create)
-    let mut signing_configured = false;
-    if let Some(ref provider) = signing_provider {
+    let signing_configured = signing_provider.is_some();
+    if let Some(provider) = signing_provider {
         use crate::types::UpdateEndpointRequest;
         let update = UpdateEndpointRequest {
             name: None,
             mock_response: None,
-            signing_provider: Some(provider.clone()),
-            signing_secret: signing_secret.clone(),
-            signing_header: None,
+            signing_provider: Some(provider),
+            signing_secret,
+            signing_header,
             agent_repo: None,
         };
-        match client.update_endpoint(&endpoint.slug, &update).await {
-            Ok(_) => signing_configured = true,
-            Err(e) => {
-                crate::errln!(
-                    "  {} Endpoint {} was created but signing setup failed: {}",
-                    red("⚠"),
-                    bold(&endpoint.slug),
-                    e
-                );
-                crate::errln!("  Update the endpoint manually to configure signing.");
-            }
-        }
+        let slug = &endpoint.slug;
+        // The cause goes in as text: its own exit status can mean "retry",
+        // and a second `whk create` would make a second endpoint.
+        endpoint = client.update_endpoint(slug, &update).await.map_err(|e| {
+            anyhow::anyhow!(
+                "endpoint {slug} was created, but its signature verification could not be set up: {e:#}\n\
+                 Do not run `whk create` again: it would make another endpoint. To finish, put signingProvider, signingSecret and, for generic-hmac, signingHeader in signing.json and run `whk api -X PATCH endpoints/{slug} -d @signing.json`. Or delete the endpoint with `whk delete {slug}`."
+            )
+        })?;
     }
 
     if json {

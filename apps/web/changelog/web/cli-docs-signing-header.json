@@ -1,0 +1,8 @@
+{
+  "title": "CLI docs: signing header, replay and exports",
+  "items": [
+    "The CLI commands page lists `--signing-header` for `whk create`, and says what to do when an endpoint is created but its signing settings are not saved",
+    "The CLI commands page says that `whk replay` adds the captured query string, and that `whk requests export` leaves emails out and writes curl commands for a POSIX shell",
+    "The API docs say that `previewData` counts the data that passes through your `whk share` previews both ways, what visitors download and what they upload"
+  ]
+}
