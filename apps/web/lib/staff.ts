@@ -1,3 +1,4 @@
+import { accountActive } from "@/lib/account-status";
 import { extractBearerToken } from "@/lib/api-auth";
 import { passedSecondFactor } from "@/lib/mfa-session";
 import { checkRateLimitByKey } from "@/lib/rate-limit";
@@ -42,7 +43,9 @@ export async function staffSession(request: Request): Promise<StaffSession | nul
   } = await createAdminClient().auth.getUser(token);
   if (error || !user) return null;
   try {
-    if (!(await isStaff(user.id))) return null;
+    // Staff are never suspended by the app, but a suspension set by hand counts.
+    const [staff, active] = await Promise.all([isStaff(user.id), accountActive(user.id)]);
+    if (!staff || !active) return null;
   } catch (staffError) {
     reportError("[ops] staff lookup failed", staffError);
     return null;

@@ -5,8 +5,10 @@ const mocks = vi.hoisted(() => ({
   owesSecondFactor: vi.fn(),
   redeemRecoveryCode: vi.fn(),
   replaceRecoveryCodes: vi.fn(),
+  accountActive: vi.fn(),
 }));
 
+vi.mock("@/lib/account-status", () => ({ accountActive: mocks.accountActive }));
 vi.mock("@/lib/supabase/admin", () => ({
   createAdminClient: () => ({ auth: { getUser: mocks.getUser } }),
 }));
@@ -64,6 +66,7 @@ beforeEach(() => {
   });
   mocks.owesSecondFactor.mockResolvedValue(true);
   mocks.redeemRecoveryCode.mockResolvedValue(true);
+  mocks.accountActive.mockResolvedValue(true);
 });
 
 describe("the two-factor routes that check the session themselves", () => {
@@ -89,6 +92,14 @@ describe("the two-factor routes that check the session themselves", () => {
     await expectUnavailable(await useCode());
     await expectUnavailable(await newCodes());
     expect(mocks.replaceRecoveryCodes).not.toHaveBeenCalled();
+    expect(mocks.redeemRecoveryCode).not.toHaveBeenCalled();
+  });
+
+  test("use up no recovery code of a suspended account, or one that could not be looked up", async () => {
+    mocks.accountActive.mockResolvedValueOnce(false);
+    expect((await useCode()).status).toBe(401);
+    mocks.accountActive.mockRejectedValueOnce({ code: "PGRST003", message: "Timed out" });
+    await expectUnavailable(await useCode());
     expect(mocks.redeemRecoveryCode).not.toHaveBeenCalled();
   });
 

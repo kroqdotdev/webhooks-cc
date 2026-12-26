@@ -1,4 +1,6 @@
+import { accountActive } from "@/lib/account-status";
 import { authenticateRequestRequireUser } from "@/lib/api-auth";
+import { withinLookupTime } from "@/lib/auth-unavailable";
 import { serverEnv } from "@/lib/env";
 import { resolveEndpointAccess } from "@/lib/supabase/teams";
 import type { Database } from "@/lib/supabase/database";
@@ -192,6 +194,19 @@ export async function GET(request: Request, { params }: { params: Promise<{ slug
         recheckIntervalMs: LOOKBACK_INTERVAL_MS,
       });
 
+      // The stream outlives the check it was opened with, so the account is
+      // asked again with every keepalive. A suspended one is cut off, and
+      // reconnecting gets it a 401. A lookup that fails says nothing about
+      // the account: the next one asks again.
+      const checkAccount = () => {
+        withinLookupTime(() => accountActive(auth.userId)).then(
+          (active) => {
+            if (!active) closeStream();
+          },
+          () => {}
+        );
+      };
+
       abortSignal.addEventListener("abort", closeStream);
 
       // The keepalive keeps proxies from closing an idle stream; the
@@ -204,6 +219,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ slug
           closeStream();
           return;
         }
+        checkAccount();
       }, KEEPALIVE_INTERVAL_MS);
       lookbackTimer = setInterval(() => {
         if (closed || abortSignal.aborted) return;
