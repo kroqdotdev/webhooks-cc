@@ -2,6 +2,7 @@ import { append, button, bytes, el, type Child } from "./dom";
 import { jsonTree } from "./json-tree";
 import {
   isSecretHeader,
+  webUrl,
   type Address,
   type EmailView,
   type HttpView,
@@ -18,9 +19,6 @@ export interface Abilities {
   locale: string | undefined;
   timeZone: string | undefined;
 }
-
-/** The longest body the page draws; the rest is left out with a note. */
-const MAX_BODY_CHARS = 200_000;
 
 /** Loading the whole email (get_email) for a compact one, which has no codes or links. */
 export interface FullEmail {
@@ -76,15 +74,6 @@ function copyButton(
   return control;
 }
 
-function isWebUrl(url: string): boolean {
-  try {
-    const parsed = new URL(url);
-    return parsed.protocol === "https:" || parsed.protocol === "http:";
-  } catch {
-    return false;
-  }
-}
-
 /** An Open button for an http(s) link, when the host opens links; never opened on its own. */
 function openButton(
   abilities: Abilities,
@@ -93,7 +82,7 @@ function openButton(
   title?: string
 ): HTMLButtonElement | null {
   const open = abilities.openLink;
-  if (!open || !isWebUrl(url)) return null;
+  if (!open || !webUrl(url)) return null;
   const control = button(label, async () => {
     try {
       await open(url);
@@ -163,6 +152,15 @@ function note(text: Child): HTMLElement {
   return el("p", { class: "note" }, text);
 }
 
+function who(label: string, value: string): HTMLElement {
+  return el(
+    "div",
+    { class: "who" },
+    el("span", { class: "who-k" }, label),
+    el("span", { class: "who-v" }, value)
+  );
+}
+
 function headersTable(headers: [string, string][], abilities: Abilities): HTMLElement {
   const rows = headers.map(([name, value]) => {
     const secret = isSecretHeader(name);
@@ -221,28 +219,22 @@ function bodySection(view: HttpView, abilities: Abilities): HTMLElement | null {
   if (body === null || body === "") {
     return section("Body", [], note("No body."));
   }
-  const cut = body.length > MAX_BODY_CHARS;
-  const text = cut ? body.slice(0, MAX_BODY_CHARS) : body;
   let parsed: unknown;
-  let json = false;
-  if (!cut) {
-    try {
-      parsed = JSON.parse(text);
-      json = typeof parsed === "object" && parsed !== null;
-    } catch {
-      json = false;
-    }
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    // Not JSON: shown as received.
   }
   // A body too large or deep for the tree is shown as received: indenting
   // thousands of nested levels would make it many times longer.
-  const tree = json ? jsonTree(parsed) : null;
+  const tree = typeof parsed === "object" && parsed !== null ? jsonTree(parsed) : null;
   const frame = el("div", { class: "code-frame" });
   const aside: Child[] = [];
   if (tree) {
     const pretty = button("Pretty", () => show("pretty"), "seg");
     const plain = button("Raw", () => show("raw"), "seg");
     const show = (mode: "pretty" | "raw") => {
-      frame.replaceChildren(mode === "pretty" ? tree : el("pre", { class: "code raw" }, text));
+      frame.replaceChildren(mode === "pretty" ? tree : el("pre", { class: "code raw" }, body));
       pretty.setAttribute("aria-pressed", String(mode === "pretty"));
       plain.setAttribute("aria-pressed", String(mode === "raw"));
     };
@@ -256,13 +248,12 @@ function bodySection(view: HttpView, abilities: Abilities): HTMLElement | null {
     );
     show("pretty");
   } else {
-    frame.appendChild(el("pre", { class: "code raw" }, text));
+    frame.appendChild(el("pre", { class: "code raw" }, body));
   }
-  aside.push(copyButton(abilities, () => text));
+  aside.push(copyButton(abilities, () => body));
   const notes: Child[] = [];
   if (view.bodyLossy)
     notes.push(note("The body is not valid UTF-8, so some characters were replaced."));
-  if (cut) notes.push(note(`Showing the first ${bytes(MAX_BODY_CHARS)} of ${bytes(body.length)}.`));
   if (view.bodyTruncated) {
     notes.push(
       note(
@@ -278,44 +269,31 @@ function methodClass(method: string): string {
   return known.includes(method) ? `m-${method.toLowerCase()}` : "m-other";
 }
 
+/** The line of what the sender got back. */
+function outgoing(status: string, ...why: Child[]): HTMLElement {
+  return el(
+    "div",
+    { class: "wire wire-out" },
+    el("span", { class: "wire-dir", attrs: { "aria-hidden": "true" } }, "←"),
+    el("span", { class: "status" }, status),
+    el("span", { class: "wire-why" }, ...why)
+  );
+}
+
 export function httpPanel(view: HttpView, abilities: Abilities): HTMLElement {
-  const answer: Child[] = [];
+  let answer: Child = null;
   if (view.live) {
     const outcome =
       view.live.outcome && view.live.outcome !== "answered" ? view.live.outcome : null;
-    answer.push(
-      el(
-        "div",
-        { class: "wire wire-out" },
-        el("span", { class: "wire-dir", attrs: { "aria-hidden": "true" } }, "←"),
-        el(
-          "span",
-          { class: "status" },
-          view.live.status === null ? "no answer" : String(view.live.status)
-        ),
-        el(
-          "span",
-          { class: "wire-why" },
-          outcome ? `from your local app (${outcome})` : "from your local app",
-          view.live.ms !== null ? ` in ${view.live.ms} ms` : null
-        )
-      )
+    answer = outgoing(
+      view.live.status === null ? "no answer" : String(view.live.status),
+      outcome ? `from your local app (${outcome})` : "from your local app",
+      view.live.ms !== null ? ` in ${view.live.ms} ms` : null
     );
   } else if (view.answer) {
-    answer.push(
-      el(
-        "div",
-        { class: "wire wire-out" },
-        el("span", { class: "wire-dir", attrs: { "aria-hidden": "true" } }, "←"),
-        el("span", { class: "status" }, String(view.answer.status)),
-        el(
-          "span",
-          { class: "wire-why" },
-          view.answer.rule
-            ? `answered by the rule “${view.answer.rule}”`
-            : "sent back to the sender"
-        )
-      )
+    answer = outgoing(
+      String(view.answer.status),
+      view.answer.rule ? `answered by the rule “${view.answer.rule}”` : "sent back to the sender"
     );
   }
 
@@ -369,7 +347,7 @@ export function httpPanel(view: HttpView, abilities: Abilities): HTMLElement {
           view.query ? el("span", { class: "query" }, view.query) : null
         )
       ),
-      ...answer,
+      answer,
       el("div", { class: "facts" }, ...facts),
       verdicts.length > 0 ? el("div", { class: "chips" }, ...verdicts) : null
     ),
@@ -379,9 +357,7 @@ export function httpPanel(view: HttpView, abilities: Abilities): HTMLElement {
       : section(
           "Headers",
           [el("span", { class: "count" }, String(view.headers.length))],
-          view.headers.length > 0
-            ? headersTable(view.headers, abilities)
-            : note(view.headersNote ?? "No headers.")
+          view.headers.length > 0 ? headersTable(view.headers, abilities) : note("No headers.")
         ),
     view.shortened ? null : bodySection(view, abilities)
   );
@@ -496,28 +472,9 @@ export function emailPanel(view: EmailView, abilities: Abilities, full: FullEmai
   if (view.test) checks.push(chip("Test email"));
 
   const people: Child[] = [
-    el(
-      "div",
-      { class: "who" },
-      el("span", { class: "who-k" }, "From"),
-      el("span", { class: "who-v" }, addressText(view.from) || "unknown")
-    ),
-    view.to.length > 0
-      ? el(
-          "div",
-          { class: "who" },
-          el("span", { class: "who-k" }, "To"),
-          el("span", { class: "who-v" }, view.to.map(addressText).join(", "))
-        )
-      : null,
-    view.cc.length > 0
-      ? el(
-          "div",
-          { class: "who" },
-          el("span", { class: "who-k" }, "Cc"),
-          el("span", { class: "who-v" }, view.cc.map(addressText).join(", "))
-        )
-      : null,
+    who("From", addressText(view.from) || "unknown"),
+    view.to.length > 0 ? who("To", view.to.map(addressText).join(", ")) : null,
+    view.cc.length > 0 ? who("Cc", view.cc.map(addressText).join(", ")) : null,
   ];
 
   const facts: Child[] = [
@@ -545,10 +502,8 @@ export function emailPanel(view: EmailView, abilities: Abilities, full: FullEmai
   );
 
   const text = view.text ?? "";
-  const textCut = text.length > MAX_BODY_CHARS;
   const textNotes: Child[] = [];
-  if (view.textTruncated || textCut)
-    textNotes.push(note("The text part was cut to fit the tool output."));
+  if (view.textTruncated) textNotes.push(note("The text part was cut to fit the tool output."));
   textNotes.push(htmlPartLine(view, abilities));
 
   const total = view.attachmentsTotal ?? view.attachments.length;
@@ -588,11 +543,7 @@ export function emailPanel(view: EmailView, abilities: Abilities, full: FullEmai
       view.textFromHtml && text ? "Text from the HTML part" : "Text",
       [text ? copyButton(abilities, () => text) : null],
       text
-        ? el(
-            "div",
-            { class: "code-frame" },
-            el("pre", { class: "code prose" }, textCut ? text.slice(0, MAX_BODY_CHARS) : text)
-          )
+        ? el("div", { class: "code-frame" }, el("pre", { class: "code prose" }, text))
         : note("No text part."),
       ...textNotes
     ),
@@ -693,7 +644,7 @@ export function strip(
     el("h2", null, "Recent at ", el("span", { class: "mono" }, state.slug)),
     el("div", { class: "sec-aside" }, refresh)
   );
-  const root = el("nav", { class: "recent", attrs: { "aria-label": "Recent requests" } }, head);
+  const root = el("nav", { class: "sec", attrs: { "aria-label": "Recent requests" } }, head);
   append(root, body);
   return root;
 }

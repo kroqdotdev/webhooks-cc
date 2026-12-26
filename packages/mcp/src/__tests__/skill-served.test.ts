@@ -1,17 +1,10 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  CLIENT_CAPABILITIES_META_KEY,
-  CLIENT_INFO_META_KEY,
-  InMemoryTransport,
-  PROTOCOL_VERSION_META_KEY,
-  type JSONRPCMessage,
-} from "@modelcontextprotocol/server";
-import { serveStdio } from "@modelcontextprotocol/server/stdio";
+import { describe, expect, it } from "vitest";
 import { createServer } from "../index";
 import { SKILL_FILES } from "../skill-files";
 import { skillSource } from "../skills";
+import { ask } from "./helpers";
 
 const SKILL_DIR = join(__dirname, "../../../../plugins/webhooks-cc/skills/webhooks-cc");
 const ctx = {} as never;
@@ -22,11 +15,6 @@ function walk(dir: string): string[] {
     return statSync(path).isDirectory() ? walk(path) : [path];
   });
 }
-
-const open: Array<{ close(): Promise<void> }> = [];
-afterEach(async () => {
-  await Promise.all(open.splice(0).map((handle) => handle.close()));
-});
 
 describe("the agent skill the MCP servers serve", () => {
   it("is the plugin's skill, file for file (run scripts/bundle-skill.mjs after changing it)", () => {
@@ -58,38 +46,11 @@ describe("the agent skill the MCP servers serve", () => {
   });
 
   it("answers skills/list on the local server", async () => {
-    const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
-    open.push(
-      serveStdio(() => createServer({ apiKey: "whcc_test", baseUrl: "http://127.0.0.1:9" }), {
-        transport: serverSide,
-      })
+    const { skills } = await ask<{ skills: Array<{ frontmatter: { name: string } }> }>(
+      () => createServer({ apiKey: "whcc_test", baseUrl: "http://127.0.0.1:9" }),
+      "skills/list",
+      "test"
     );
-    const answers: JSONRPCMessage[] = [];
-    clientSide.onmessage = (message) => {
-      answers.push(message);
-    };
-    await clientSide.start();
-    open.push(clientSide);
-    await clientSide.send({
-      jsonrpc: "2.0",
-      id: 1,
-      method: "skills/list",
-      params: {
-        _meta: {
-          [PROTOCOL_VERSION_META_KEY]: "2026-07-28",
-          [CLIENT_INFO_META_KEY]: { name: "test", version: "1.0.0" },
-          [CLIENT_CAPABILITIES_META_KEY]: {},
-        },
-      },
-    });
-    await vi.waitFor(() =>
-      expect(answers.some((message) => "id" in message && message.id === 1)).toBe(true)
-    );
-    const answer = answers.find((message) => "id" in message && message.id === 1) as {
-      result?: { skills: Array<{ frontmatter: { name: string } }> };
-      error?: unknown;
-    };
-    expect(answer.error).toBeUndefined();
-    expect(answer.result!.skills.map((skill) => skill.frontmatter.name)).toEqual(["webhooks-cc"]);
+    expect(skills.map((skill) => skill.frontmatter.name)).toEqual(["webhooks-cc"]);
   });
 });

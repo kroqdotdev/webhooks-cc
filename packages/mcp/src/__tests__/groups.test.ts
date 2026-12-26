@@ -1,16 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  CLIENT_CAPABILITIES_META_KEY,
-  CLIENT_INFO_META_KEY,
-  InMemoryTransport,
-  PROTOCOL_VERSION_META_KEY,
-  type JSONRPCMessage,
-} from "@modelcontextprotocol/server";
+import { InMemoryTransport } from "@modelcontextprotocol/server";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { ToolListChangedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
 import { ENABLE_TOOLS, TOOL_CATALOG, TOOL_GROUP_NAMES, type ToolGroup } from "../catalog";
 import { createServer, type CreateServerOptions } from "../index";
+import { ask } from "./helpers";
 
 // The local server's tool groups, served the way the bin serves them
 // (serveStdio), to a 2025-era client that opens with initialize (the v1
@@ -205,38 +200,16 @@ describe("tool groups on the local server", () => {
   });
 
   it("reads a 2026-07-28 client's name from _meta before answering its first request", async () => {
-    const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
-    open.push(serveStdio(() => createServer(SERVER), { transport: serverSide }));
-    const answers: JSONRPCMessage[] = [];
-    clientSide.onmessage = (message) => {
-      answers.push(message);
-    };
-    await clientSide.start();
-    open.push(clientSide);
-    const meta = (name: string) => ({
-      [PROTOCOL_VERSION_META_KEY]: "2026-07-28",
-      [CLIENT_INFO_META_KEY]: { name, version: "1.0.0" },
-      [CLIENT_CAPABILITIES_META_KEY]: {},
-    });
-    await clientSide.send({
-      jsonrpc: "2.0",
-      id: 1,
-      method: "tools/list",
-      params: { _meta: meta("claude-code") },
-    });
-    await vi.waitFor(() =>
-      expect(answers.some((message) => "id" in message && message.id === 1)).toBe(true)
+    const { tools } = await ask<{ tools: Array<{ name: string }> }>(
+      () => createServer(SERVER),
+      "tools/list",
+      "claude-code"
     );
-    const answer = answers.find((message) => "id" in message && message.id === 1) as {
-      result?: { tools: Array<{ name: string }> };
-      error?: unknown;
-    };
-    expect(answer.error).toBeUndefined();
-    expect(answer.result!.tools.map((tool) => tool.name).sort()).toEqual(sorted(ALL));
+    expect(tools.map((tool) => tool.name).sort()).toEqual(sorted(ALL));
   });
 });
 
-describe("the size of the hosted tool lists", () => {
+describe("describe", () => {
   it("answers describe with the section names, and a section on request", async () => {
     const { WebhooksCC } = await import("@webhooks-cc/sdk");
     const { describeSection } = await import("../tools");

@@ -21,7 +21,6 @@ export interface HttpView {
   contentType: string | null;
   ip: string | null;
   headers: [string, string][];
-  headersNote: string | null;
   body: string | null;
   /** Not text: only its size is shown. */
   bodyBinary: boolean;
@@ -34,7 +33,6 @@ export interface HttpView {
   signature: { verified: boolean; provider: string | null; error: string | null } | null;
   provider: string | null;
   event: string | null;
-  note: string | null;
   shortened: boolean;
 }
 
@@ -62,7 +60,6 @@ export interface EmailView {
   from: Address | null;
   to: Address[];
   cc: Address[];
-  date: string | null;
   receivedAt: number | null;
   address: string | null;
   tag: string | null;
@@ -227,7 +224,6 @@ function httpView(data: Rec): HttpView {
     contentType: str(data.contentType),
     ip: str(data.ip),
     headers,
-    headersNote: str(data.headersOmitted),
     body: str(data.body),
     bodyBinary: lossy && !textual,
     bodyLossy: lossy && textual,
@@ -245,7 +241,6 @@ function httpView(data: Rec): HttpView {
         : null,
     provider: str(data.detectedProvider),
     event: str(data.detectedEvent),
-    note: str(data.note),
     shortened: data.shortened === true,
   };
 }
@@ -302,7 +297,6 @@ function emailDetailView(data: Rec, dashboardUrl: string | null): EmailView {
     from: address(data.from),
     to: addresses(data.to),
     cc: addresses(data.cc),
-    date: str(data.date),
     receivedAt: timeOf(data.receivedAt),
     address: str(data.address),
     tag: str(data.tag),
@@ -349,7 +343,6 @@ function emailRequestView(data: Rec, dashboardUrl: string | null): EmailView {
     from: from[0] ?? null,
     to: addresses(email.to),
     cc: addresses(email.cc),
-    date: str(email.date),
     receivedAt: timeOf(data.receivedAt),
     address: str(data.path),
     tag: str(email.tag),
@@ -376,16 +369,20 @@ function emailRequestView(data: Rec, dashboardUrl: string | null): EmailView {
 /** Where a tool result's _meta carries an email's dashboard link (DASHBOARD_URL_META in src/app.ts). */
 export const DASHBOARD_URL_META = "cc.webhooks/dashboardUrl";
 
-/** The dashboard link in a tool result's _meta: an http(s) URL, or null. */
-export function dashboardUrlOf(meta: unknown): string | null {
-  const value = isRec(meta) ? str(meta[DASHBOARD_URL_META]) : null;
-  if (!value) return null;
+/** A URL when it is an http(s) one, else null. */
+export function webUrl(value: string): URL | null {
   try {
     const url = new URL(value);
-    return url.protocol === "https:" || url.protocol === "http:" ? url.toString() : null;
+    return url.protocol === "https:" || url.protocol === "http:" ? url : null;
   } catch {
     return null;
   }
+}
+
+/** The dashboard link in a tool result's _meta: an http(s) URL, or null. */
+export function dashboardUrlOf(meta: unknown): string | null {
+  const value = isRec(meta) ? str(meta[DASHBOARD_URL_META]) : null;
+  return value ? (webUrl(value)?.toString() ?? null) : null;
 }
 
 /**

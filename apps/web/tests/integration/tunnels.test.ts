@@ -519,14 +519,18 @@ describe("edge routes", () => {
     expect(busy.status).toBe(409);
     expect(busy.body.error).toMatch(/is sharing under/);
 
+    // Two of the owner's own three slots: the member's preview takes none.
+    for (let i = 0; i < 2; i++) expect((await open(owner.key)).status).toBe(200);
     const ownerView = (await (
       await api("/api/shares", "GET", owner.key, {
         url: "http://localhost/api/shares?state=live",
       })
-    ).json()) as { shares: { id: string; mine: boolean }[] };
+    ).json()) as { shares: { id: string; mine: boolean }[]; hints: string[] };
+    expect(ownerView.shares).toHaveLength(3);
     expect(ownerView.shares).toContainEqual(
       expect.objectContaining({ id: shared.body.shareId, mine: false })
     );
+    expect(ownerView.hints.join(" ")).not.toContain("that many are running");
     const stop = await api("/api/shares/stop", "POST", owner.key, {
       params: { id: shared.body.shareId as string },
     });

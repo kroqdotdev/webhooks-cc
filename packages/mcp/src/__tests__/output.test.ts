@@ -147,7 +147,6 @@ const ARGS: Record<string, object> = {
 const NOT_REACHED = [
   "generate_payload_schema",
   "list_provider_templates",
-  "list_shares",
   "share_port",
   "test_webhook_flow",
 ];

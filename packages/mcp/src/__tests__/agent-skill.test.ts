@@ -1,12 +1,12 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { McpServer } from "@modelcontextprotocol/server";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { CONDITION_FIELDS, CONDITION_OPS, type WebhooksCC } from "@webhooks-cc/sdk";
 import { ENABLE_TOOLS } from "../catalog";
 import { asToolServer } from "../local-tools";
 import { registerSandboxTools } from "../sandbox-tools";
 import { registerTools } from "../tools";
+import { toolNames } from "./helpers";
 
 // The agent skill and the Claude Code plugin (plugins/webhooks-cc) tell agents
 // which of this server's tools to call, so a renamed tool must fail here.
@@ -17,15 +17,8 @@ const referencesDir = join(skillDir, "references");
 const read = (path: string) => readFileSync(path, "utf-8");
 const words = (text: string) => text.split(/\s+/).filter(Boolean).length;
 
-function toolNames(register: (server: McpServer) => void): Set<string> {
-  const server = new McpServer({ name: "test", version: "0.0.0" });
-  const spy = vi.spyOn(server, "registerTool");
-  register(server);
-  return new Set(spy.mock.calls.map((call) => call[0] as string));
-}
-
 const fullTools = toolNames((server) => registerTools(asToolServer(server), {} as WebhooksCC));
-const sandboxTools = toolNames((server) => registerSandboxTools(server, {}));
+const sandboxTools = new Set(toolNames((server) => registerSandboxTools(server, {})));
 // enable_tools is registered by the local server's group loader, not registerTools.
 const knownTools = new Set([...fullTools, ...sandboxTools, ENABLE_TOOLS]);
 

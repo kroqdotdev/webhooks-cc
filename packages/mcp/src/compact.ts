@@ -4,13 +4,13 @@ import type { Request } from "@webhooks-cc/sdk";
 export const MAX_OUTPUT = 32_768;
 
 /** An email's text part is cut to this many characters in tool and resource output. */
-export const MAX_EMAIL_TEXT = 8_000;
+const MAX_EMAIL_TEXT = 8_000;
 
 /** At most this many codes and links are listed for one email once it has to shrink. */
 const MAX_EXTRACTS = 10;
 /** Longest link text and URL kept in a list of links once an email has to shrink. */
 const MAX_LINK_TEXT = 200;
-export const MAX_LINK_URL = 2_000;
+const MAX_LINK_URL = 2_000;
 /** Addresses and attachments kept per list once an email has to shrink. */
 const MAX_LIST_ITEMS = 5;
 
@@ -84,7 +84,7 @@ export function omitHeaders(holder: JsonObject): void {
  * Keeps the verdicts of an email's sender checks, without what the sender's
  * DNS said about its setup and the Authentication-Results header.
  */
-export function trimAuth(holder: JsonObject): void {
+function trimAuth(holder: JsonObject): void {
   const auth = holder.auth;
   if (auth && typeof auth === "object" && !Array.isArray(auth)) {
     const verdicts: JsonObject = { ...(auth as JsonObject) };
@@ -140,6 +140,16 @@ const MAX_PARSED_VALUE = 200;
 /** Sheets listed per attachment once it has to shrink. */
 const MAX_PARSED_SHEETS = 10;
 
+/** `row` with every string value cut to MAX_PARSED_VALUE. */
+function cutValues(row: JsonObject): JsonObject {
+  return Object.fromEntries(
+    Object.entries(row).map(([key, value]) => [
+      key,
+      typeof value === "string" ? sliceText(value, MAX_PARSED_VALUE) : value,
+    ])
+  );
+}
+
 /**
  * Shrinks `holder.parsed` (what the endpoint's layouts found): the first line
  * items with the full count beside them, and each parsed attachment without
@@ -155,22 +165,10 @@ export function trimParsed(holder: JsonObject): void {
       next.lineItemsTotal = next.lineItems.length;
     }
     // Values cut too: 20 rows of 30 long columns would still be too big.
-    next.lineItems = (next.lineItems.slice(0, MAX_PARSED_ITEMS) as JsonObject[]).map((row) =>
-      Object.fromEntries(
-        Object.entries(row).map(([key, value]) => [
-          key,
-          typeof value === "string" ? sliceText(value, MAX_PARSED_VALUE) : value,
-        ])
-      )
-    );
+    next.lineItems = (next.lineItems.slice(0, MAX_PARSED_ITEMS) as JsonObject[]).map(cutValues);
   }
   if (next.fields && typeof next.fields === "object") {
-    next.fields = Object.fromEntries(
-      Object.entries(next.fields as JsonObject).map(([key, value]) => [
-        key,
-        typeof value === "string" ? sliceText(value, MAX_PARSED_VALUE) : value,
-      ])
-    );
+    next.fields = cutValues(next.fields as JsonObject);
   }
   if (Array.isArray(next.attachments)) {
     next.attachments = (next.attachments as JsonObject[]).map((attachment) => {
@@ -354,7 +352,7 @@ export function fitJson(value: unknown, budget: number): string {
 }
 
 /** Keeps only the first entry of the list `holder[key]`, with the full count in `${key}Total`. */
-export function keepFirst(holder: JsonObject, key: string): void {
+function keepFirst(holder: JsonObject, key: string): void {
   const list = holder[key];
   if (!Array.isArray(list) || list.length <= 1) return;
   holder[`${key}Total`] = holder[`${key}Total`] ?? list.length;

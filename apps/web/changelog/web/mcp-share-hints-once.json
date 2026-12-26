@@ -1,0 +1,6 @@
+{
+  "title": "MCP sharing hints said once",
+  "items": [
+    "`list_shares` on the MCP server at /mcp gives each hint once, in tool names, instead of repeating the API's advice"
+  ]
+}

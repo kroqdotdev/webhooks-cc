@@ -266,7 +266,7 @@ function modernClientName(message: unknown): string | undefined | null {
  * _meta names the client and which is seen before the server handles it,
  * so the tools are in place for that request.
  */
-export function watchClient(server: McpServer, groups: LocalToolGroups): void {
+function watchClient(server: McpServer, groups: LocalToolGroups): void {
   const low = server.server;
   const initialized = low.oninitialized;
   low.oninitialized = () => {
