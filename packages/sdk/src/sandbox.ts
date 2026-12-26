@@ -700,8 +700,9 @@ export async function createSandbox(options: SandboxOptions = {}): Promise<Sandb
   };
   store?.save(normalizeIssuer(baseUrl), "sandbox", slot);
   const client = new SandboxClient(registration, options, store, slot);
-  // Fail early, with the server's reason, if the token cannot be had.
-  await client.ready();
+  // The first token. When it cannot be had, the first call asks again: only
+  // this client has the claim token, so a passing failure must not lose it.
+  await client.ready().catch(() => {});
   return client;
 }
 

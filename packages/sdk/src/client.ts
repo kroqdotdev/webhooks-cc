@@ -1317,6 +1317,8 @@ export async function collectMatchingRequests(
         cursor = undefined;
         if (next === "now") continue;
       }
+      // A sandbox that was claimed or revoked: no later check can succeed.
+      if (error instanceof agentSteps.AgentAuthError && error.code === "invalid_grant") throw error;
       if (error instanceof WebhooksCCError) {
         if (error instanceof UnauthorizedError || error instanceof NotFoundError) {
           throw error;

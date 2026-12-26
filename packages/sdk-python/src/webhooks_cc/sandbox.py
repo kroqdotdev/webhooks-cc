@@ -13,6 +13,7 @@ without a sandbox.
 from __future__ import annotations
 
 import builtins
+import contextlib
 import json
 import os
 from dataclasses import dataclass, field, replace
@@ -573,7 +574,10 @@ def create_sandbox(
         if store is not None:
             store.save(base, "sandbox", slot)
         fresh = client(slot, registration.claim_token, registration.claim_token_expires)
-        fresh._tokens.get()
+        # The first token. When it cannot be had, the first call asks again: only
+        # this client has the claim token, so a passing failure must not lose it.
+        with contextlib.suppress(WebhooksCCError, httpx.TransportError):
+            fresh._tokens.get()
         return fresh
     except BaseException:
         if owns_http:

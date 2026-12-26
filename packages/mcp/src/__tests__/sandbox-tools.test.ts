@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -6,6 +9,7 @@ import {
   AgentAuthError,
   AgentCredentialStore,
   SandboxClient,
+  SandboxError,
   WebhooksCC,
   type PendingConnection,
 } from "@webhooks-cc/sdk";
@@ -89,8 +93,8 @@ function accountClient(token = "whcc_claimed"): WebhooksCC {
   return new WebhooksCC({ baseUrl: BASE_URL, getAccessToken: async () => token });
 }
 
-async function connect(clientName = "test") {
-  const server = createServer({ baseUrl: BASE_URL });
+async function connect(clientName = "test", credentialsFile?: string) {
+  const server = createServer({ baseUrl: BASE_URL, credentialsFile });
   const client = new Client({ name: clientName, version: "1.0.0" }, { capabilities: {} });
   const changes: number[] = [];
   client.setNotificationHandler(ToolListChangedNotificationSchema, () => {
@@ -107,6 +111,89 @@ async function connect(clientName = "test") {
   };
   const names = async () => (await client.listTools()).tools.map((tool) => tool.name).sort();
   return { server, client, call, names, changes };
+}
+
+/**
+ * webhooks.cc's side of registering and claiming, for the real SDK: the rules
+ * of start_agent_claim_attempt() and the claim grant. `log` names each
+ * registration in order (sandbox 1, account 2) and what was collected.
+ */
+function fakeAgentApi() {
+  const day = 86_400_000;
+  const registrations: { state: "open" | "approved" | "collected" | "revoked"; slugs: string[] }[] =
+    [];
+  const log: string[] = [];
+  /** What the next call to a path gets instead: an error code, or "lost" after it was handled. */
+  const faults = new Map<string, string>();
+  const refuse = (status: number, error: string) => Response.json({ error }, { status });
+  const token = (id: number) => ({ access_token: `whcc_${id}`, expires_in: 3600, scope: "" });
+  const until = () => new Date(Date.now() + day).toISOString();
+  const code = (id: number) => ({
+    user_code: "123456",
+    verification_uri: `${BASE_URL}/agent/claim?attempt=${id}`,
+    expires_in: 900,
+    interval: 0,
+  });
+
+  function answer(path: string, method: string, body: Record<string, string>, bearer: string) {
+    if (path === "/api/agent/identity/challenge") {
+      const algorithm = "sha256-zero-bits";
+      return Response.json({ challenge: "c", algorithm, difficulty: 0, count: 1, expires_in: 300 });
+    }
+    if (path === "/api/agent/identity") {
+      const id = registrations.push({ state: "open", slugs: [] });
+      const sandbox = body.type === "anonymous";
+      log.push(`${sandbox ? "sandbox" : "account"} ${id}`);
+      return Response.json({
+        registration_id: `reg_${id}`,
+        claim_token: `clm_${id}`,
+        claim_token_expires: until(),
+        ...(sandbox
+          ? { identity_assertion: `ey.${id}`, assertion_expires: until() }
+          : { claim: code(id) }),
+      });
+    }
+    const id = Number(/\d+$/.exec(body.claim_token ?? body.assertion ?? bearer)?.[0]);
+    const registration = registrations[id - 1];
+    const { state } = registration;
+    if (path === "/api/agent/identity/claim") {
+      if (state === "revoked") return refuse(401, "invalid_claim_token");
+      if (state !== "open") return refuse(409, "claimed_or_in_flight");
+      return Response.json({ registration_id: `reg_${id}`, claim_attempt: code(id) });
+    }
+    if (path === "/api/oauth2/token" && body.claim_token) {
+      if (state === "open") return refuse(400, "authorization_pending");
+      if (state !== "approved") return refuse(400, "invalid_grant");
+      registration.state = "collected";
+      log.push(`collected ${id}`);
+      const assertion = { identity_assertion: `ey.claimed.${id}`, assertion_expires: until() };
+      return Response.json({ ...token(id), ...assertion });
+    }
+    if (path === "/api/oauth2/token") {
+      return state === "open" ? Response.json(token(id)) : refuse(400, "invalid_grant");
+    }
+    if (state === "revoked") return refuse(401, "unauthorized");
+    if (state !== "open") return refuse(403, "sandbox_closed");
+    if (method === "POST") registration.slugs.push(`sbx${id}`);
+    const endpoints = registration.slugs.map((slug) => ({ slug }));
+    return Response.json(method === "POST" ? endpoints[0] : { endpoints });
+  }
+
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const path = new URL(String(input)).pathname;
+    const fault = faults.get(path);
+    faults.delete(path);
+    if (fault && fault !== "lost") return refuse(500, fault);
+    const raw = String(init?.body ?? "");
+    const body = raw.startsWith("{")
+      ? JSON.parse(raw)
+      : Object.fromEntries(new URLSearchParams(raw));
+    const bearer = new Headers(init?.headers).get("authorization") ?? "";
+    const response = answer(path, init?.method ?? "GET", body, bearer);
+    if (fault) throw new TypeError("fetch failed");
+    return response;
+  });
+  return { registrations, log, faults };
 }
 
 describe("sandbox tools (no API key)", () => {
@@ -274,6 +361,216 @@ describe("sandbox tools (no API key)", () => {
     expect(size).toBeGreaterThan(32_760);
   });
 
+  // Steps are tools ("!": answers an error) and what happens meanwhile. A
+  // sandbox and the connection asked for end apart, each by the server's word.
+  const CLAIM = "/api/agent/identity/claim";
+  const TOKEN = "/api/oauth2/token";
+  const SANDBOX = "/api/agent/sandbox/endpoints";
+  it.each<[string, (string | [string, string])[], string, string]>([
+    [
+      "a revoked sandbox is replaced",
+      ["create", "revoke 1", "create!", "create", "create"],
+      "sandbox 1, sandbox 2",
+      "sbx2",
+    ],
+    [
+      "a passing failure keeps the sandbox and its claim",
+      ["create", [SANDBOX, "server_error"], "list!", "connect"],
+      "sandbox 1",
+      "endpoints move into",
+    ],
+    [
+      "an approval is collected after a new sandbox was made",
+      ["create", "connect", "approve 1", "create!", "create", "connect!", "wait"],
+      "sandbox 1, sandbox 2, collected 1",
+      "did not move",
+    ],
+    [
+      "an approval asked for without a sandbox is collected after one was made",
+      ["connect", "approve 1", "create", "connect!", "wait"],
+      "account 1, sandbox 2, collected 1",
+      "did not move",
+    ],
+    [
+      "a sandbox made after an unapproved connection moves",
+      ["connect", "create", "connect", "approve 2", "wait"],
+      "account 1, sandbox 2, collected 2",
+      "now belong to that account",
+    ],
+    [
+      "a sandbox found revoked by connecting is passed over",
+      ["create", "revoke 1", "connect"],
+      "sandbox 1, account 2",
+      "as jo@example.com",
+    ],
+    [
+      "an approval survives being asked for another email",
+      ["connect", "approve 1", "connect! other@example.com", "wait"],
+      "account 1, collected 1",
+      "account of jo@example.com",
+    ],
+    [
+      "an approval survives failures to ask for a new code",
+      [
+        "connect",
+        "approve 1",
+        [CLAIM, "rate_limited"],
+        "connect!",
+        [CLAIM, "x"],
+        "connect!",
+        "wait",
+      ],
+      "account 1, collected 1",
+      "Connected",
+    ],
+    [
+      "an approval survives the end of a sandbox from an earlier session",
+      ["create", "restart", "+1430", "connect", "+11", "approve 2", "list", "connect!", "wait"],
+      "sandbox 1, account 2, collected 2",
+      "Connected",
+    ],
+    [
+      "a revoked claim leads to a registration of its own, which is then kept",
+      ["create", "connect", "revoke 1", "connect", "list!", "approve 2", "connect!", "wait"],
+      "sandbox 1, account 2, collected 2",
+      "Connected",
+    ],
+    [
+      "a claim found revoked by waiting starts over",
+      ["create", "connect", "revoke 1", "wait!", "connect", "approve 2", "wait"],
+      "sandbox 1, account 2, collected 2",
+      "Connected",
+    ],
+    [
+      "a new sandbox is connected once the old one's claim is over",
+      ["create", "connect", "revoke 1", "create!", "create", "connect", "approve 2", "wait"],
+      "sandbox 1, sandbox 2, collected 2",
+      "now belong to that account",
+    ],
+    [
+      "a lost answer to an approval starts over",
+      [
+        "create",
+        "connect",
+        "approve 1",
+        [TOKEN, "lost"],
+        "wait",
+        "wait!",
+        "connect",
+        "approve 2",
+        "wait",
+      ],
+      "sandbox 1, collected 1, account 2, collected 2",
+      "Connected",
+    ],
+    [
+      "so it does for a sandbox from an earlier session, which goes on",
+      ["create", "restart", "connect", "approve 2", [TOKEN, "lost"], "wait!", "connect", "list"],
+      "sandbox 1, account 2, collected 2, account 3",
+      "sbx1",
+    ],
+    [
+      "a revoked claim leaves a sandbox from an earlier session alone",
+      ["create", "restart", "connect", "revoke 2", "connect", "list"],
+      "sandbox 1, account 2, account 3",
+      "sbx1",
+    ],
+    ...["claim_expired", "too_many_attempts"].map(
+      (over): [string, (string | [string, string])[], string, string] => [
+        `${over} leads to a registration of its own, and the sandbox goes on`,
+        ["create", "connect", [CLAIM, over], "connect", "connect", "list"],
+        "sandbox 1, account 2",
+        "sbx1",
+      ]
+    ),
+    [
+      "another email takes over a sandbox's claim",
+      ["create", "connect", "connect other@example.com", "approve 1", "wait"],
+      "sandbox 1, collected 1",
+      "account of other@example.com",
+    ],
+    [
+      "another email needs a registration of its own without a sandbox",
+      ["connect", "connect other@example.com", "connect other@example.com"],
+      "account 1, account 2",
+      "as other@example.com",
+    ],
+  ])("%s", async (_, steps, log, last) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const file = join(mkdtempSync(join(tmpdir(), "mcp-sandbox-")), "agent.json");
+    const tools: Record<string, string> = {
+      create: "create_endpoint",
+      list: "list_endpoints",
+      connect: "connect_account",
+      wait: "wait_for_connection",
+    };
+    try {
+      const api = fakeAgentApi();
+      let { call } = await connect("test", file);
+      let answer = "";
+      for (const step of steps) {
+        if (typeof step !== "string") {
+          api.faults.set(...step);
+          continue;
+        }
+        const [word, argument] = step.split(" ");
+        const tool = tools[word.replace("!", "")];
+        if (tool) {
+          const args = {
+            ...(tool === "connect_account" && { email: argument ?? "jo@example.com" }),
+            ...(tool === "wait_for_connection" && { timeoutSeconds: 1 }),
+          };
+          const result = await call(tool, args);
+          answer = JSON.stringify(result.body);
+          expect(result.isError, `${step}: ${answer}`).toBe(word.endsWith("!"));
+        } else if (word === "restart") ({ call } = await connect("test", file));
+        else if (word === "approve") api.registrations[Number(argument) - 1].state = "approved";
+        else if (word === "revoke") api.registrations[Number(argument) - 1].state = "revoked";
+        else vi.setSystemTime(Date.now() + Number(word) * 60_000);
+      }
+      expect(api.log.join(", ")).toBe(log);
+      expect(answer).toContain(last);
+    } finally {
+      vi.useRealTimers();
+      rmSync(dirname(file), { recursive: true });
+    }
+  });
+
+  it("connect_account called twice at once registers once", async () => {
+    const api = fakeAgentApi();
+    const { call } = await connect();
+    const ask = () => call("connect_account", { email: "jo@example.com" });
+    const answers = await Promise.all([ask(), ask()]);
+    expect(answers.map((answer) => answer.isError)).toEqual([false, false]);
+    expect(api.log).toEqual(["account 1"]);
+    api.registrations[0].state = "approved";
+    expect((await ask()).body.message).toContain("call wait_for_connection");
+    // One that failed does not hold up the next.
+    api.registrations[0].state = "revoked";
+    expect((await ask()).isError).toBe(false);
+  });
+
+  it("a call that fails late does not take the next sandbox with it", async () => {
+    const old = fakeSandbox();
+    const register = vi
+      .spyOn(WebhooksCC, "sandbox")
+      .mockResolvedValueOnce(old as unknown as SandboxClient)
+      .mockResolvedValueOnce(fakeSandbox() as unknown as SandboxClient);
+    const closed = new SandboxError("sandbox_closed", 403, "Claimed.");
+    let fail: (error: Error) => void = () => {};
+    old.requests.waitFor.mockReturnValue(new Promise((_, reject) => (fail = reject)));
+    const { call } = await connect();
+    await call("create_endpoint");
+    const late = call("wait_for_request", { endpointSlug: "sbx1" });
+    old.endpoints.create.mockRejectedValue(closed);
+    await call("create_endpoint");
+    await call("create_endpoint");
+    fail(closed);
+    await late;
+    await call("create_endpoint");
+    expect(register).toHaveBeenCalledTimes(2);
+  });
+
   it("refuses what needs an account", async () => {
     vi.spyOn(WebhooksCC, "sandbox").mockResolvedValue(fakeSandbox() as unknown as SandboxClient);
     const { call } = await connect();
@@ -320,8 +617,10 @@ describe("sandbox tools (no API key)", () => {
   });
 
   it("a sandbox from an earlier session is reused, and connecting leaves it in place", async () => {
-    const sandbox = fakeSandbox();
-    sandbox.claim.mockResolvedValue({ ...attempt, movesEndpoints: false });
+    const sandbox = { ...fakeSandbox(), registration: { claimToken: null } };
+    vi.spyOn(WebhooksCC, "connect").mockResolvedValue(
+      fakePending() as unknown as PendingConnection
+    );
     const resume = vi
       .spyOn(SandboxClient, "resume")
       .mockResolvedValue(sandbox as unknown as SandboxClient);
@@ -368,7 +667,8 @@ describe("sandbox tools (no API key)", () => {
 
     const connected = await call("wait_for_connection");
     expect(connected.body).toMatchObject({ connected: true, email: "dev@example.com" });
-    expect(connected.body.message).toContain("now that account's endpoints");
+    expect(connected.body.message).toContain("now belong to that account");
+    expect(connected.body.message).not.toContain("did not move");
 
     const after = await names();
     // The core tools and enable_tools, for a client that is not known to take long lists.

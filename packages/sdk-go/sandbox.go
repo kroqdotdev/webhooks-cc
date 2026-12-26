@@ -150,10 +150,9 @@ func NewSandbox(ctx context.Context, opts ...Option) (*Sandbox, error) {
 	_ = store.Save(c.issuer(), agentfile.Sandbox, slot)
 	s.use(slot)
 	s.claimToken = registration.ClaimToken
-	// Fail early, with the server's reason, if no token can be had.
-	if _, err := c.tokens.token(ctx); err != nil {
-		return nil, err
-	}
+	// The first token. When it cannot be had, the first call asks again: only
+	// s has the claim token, so a passing failure must not lose it.
+	_, _ = c.tokens.token(ctx)
 	return s, nil
 }
 

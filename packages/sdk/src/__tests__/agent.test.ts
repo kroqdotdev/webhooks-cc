@@ -306,6 +306,35 @@ describe("sandbox client", () => {
     expect(Date.now() - started).toBeLessThan(5_000);
   });
 
+  it("waitFor stops at once when the sandbox was claimed or revoked", async () => {
+    const state = { exchanges: 0, rejectFirstToken: false };
+    mockFetch(
+      (url) => {
+        if (url.pathname.endsWith("/requests")) return { status: 401 };
+        if (url.pathname !== "/api/oauth2/token" || state.exchanges === 0) return undefined;
+        return { status: 400, body: { error: "invalid_grant" } };
+      },
+      ...sandboxRoutes(state)
+    );
+    const sandbox = await WebhooksCC.sandbox({ baseUrl: BASE });
+    await expect(sandbox.requests.waitFor("abc123", { timeout: 1_000 })).rejects.toMatchObject({
+      code: "invalid_grant",
+    });
+  });
+
+  it("keeps a new sandbox, with its claim token, when its first token cannot be had", async () => {
+    const state = { exchanges: 0, rejectFirstToken: false };
+    let failures = 1;
+    mockFetch(
+      (url) =>
+        url.pathname === "/api/oauth2/token" && failures-- > 0 ? { status: 500 } : undefined,
+      ...sandboxRoutes(state)
+    );
+    const sandbox = await WebhooksCC.sandbox({ baseUrl: BASE });
+    expect(sandbox.registration.claimToken).toBe(registration.claim_token);
+    expect(await sandbox.endpoints.list()).toEqual([]);
+  });
+
   it.each<[string, (client: WebhooksCC) => Promise<unknown>]>([
     ["a call", (client) => client.endpoints.list()],
     ["a download", (client) => client.requests.raw("req-1")],
