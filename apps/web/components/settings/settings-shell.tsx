@@ -14,6 +14,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { SiteLink } from "@/components/nav/site-link";
 import { useSite } from "@/components/providers/site-provider";
 import { useSettingsData } from "./settings-data";
 
@@ -232,9 +233,13 @@ export function SettingsShell({
                 Get support
               </Link>
               {/* That page carries the whole changelog, so it is fetched only when opened. */}
-              <Link href="/changelog" prefetch={false} className="block py-1 hover:text-foreground">
+              <SiteLink
+                href="/changelog"
+                prefetch={false}
+                className="block py-1 hover:text-foreground"
+              >
                 Version {version}
-              </Link>
+              </SiteLink>
             </div>
           </nav>
         </aside>

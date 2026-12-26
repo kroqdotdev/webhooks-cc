@@ -414,6 +414,7 @@ const CAPTURE_ONLY_PROVIDERS: Record<string, CaptureOnlyProvider> = {
     updated: "2026-09-29",
     signatureHeader: "x-contentful-signature",
     signatureAlgorithm: "HMAC-SHA256",
+    signatureOptional: true,
     signatureNote:
       "Opt in with a webhook signing secret on the space. The signature covers a canonical request built from the headers listed in x-contentful-signed-headers, including x-contentful-timestamp.",
   },
@@ -653,6 +654,7 @@ const CAPTURE_ONLY_PROVIDERS: Record<string, CaptureOnlyProvider> = {
     updated: "2026-09-29",
     signatureHeader: "x-webflow-signature",
     signatureAlgorithm: "HMAC-SHA256",
+    signatureOptional: true,
     signatureNote:
       "Only webhooks created through the API with an OAuth app or a site token are signed, together with an x-webflow-timestamp header. Webhooks created in the dashboard are not signed.",
   },
@@ -3482,6 +3484,14 @@ function buildCaptureOnlyPage(slug: string, provider: CaptureOnlyProvider): Webh
     lastModified: new Date(`${latestDay(provider.updated, SHARED_COPY_CHANGED)}T00:00:00.000Z`),
     seo: PROVIDER_SEO[slug] ?? null,
   };
+}
+
+/**
+ * "Stripe webhooks", but "Standard Webhooks" for a provider whose name
+ * already ends in the word.
+ */
+export function webhooksOf(label: string, capital = false): string {
+  return /webhooks$/i.test(label) ? label : `${label} ${capital ? "Webhooks" : "webhooks"}`;
 }
 
 /**

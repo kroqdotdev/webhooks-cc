@@ -160,9 +160,15 @@ updates:
         update-types: ["version-update:semver-major"]
 
   - package-ecosystem: "docker"
-    directory: "/apps/receiver-rs"
+    directories:
+      - "/apps/receiver-rs"
+      - "/apps/mx-rs"
+      - "/apps/edge-rs"
     schedule:
       interval: "weekly"
+    groups:
+      rust-images:
+        patterns: ["*"]
     labels:
       - "dependencies"
       - "release: none"

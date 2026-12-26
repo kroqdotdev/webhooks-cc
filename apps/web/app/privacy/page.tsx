@@ -28,7 +28,7 @@ export default function PrivacyPage() {
 
       <main className="max-w-3xl mx-auto px-6 py-10 md:px-10">
         <h1 className="text-3xl md:text-4xl font-bold mb-4">Privacy Policy</h1>
-        <p className="text-sm text-muted-foreground mb-8">Last updated: December 25, 2026</p>
+        <p className="text-sm text-muted-foreground mb-8">Last updated: December 26, 2026</p>
 
         <div className="space-y-3 text-sm text-muted-foreground">
           <p>
@@ -612,14 +612,13 @@ export default function PrivacyPage() {
               preview it is for and when it was set, signed so it cannot be forged.
             </p>
             <p>
-              <span className="font-bold text-foreground">localStorage.</span> Your theme and visual
-              style, which style you were assigned to if you are part of our design experiment,
-              dashboard layout preferences, the name of the endpoint your dashboard opens by
-              default, so its requests load sooner next time (removed when you sign out), your
-              analytics choice, and, only if you accept analytics, PostHog&apos;s anonymous
-              identifier. It also keeps which requests you pinned on each endpoint and the notes you
-              write on requests. Pins and notes stay only in this browser and are not sent to us,
-              and they remain after you sign out until they are removed.
+              <span className="font-bold text-foreground">localStorage.</span> Your theme, dashboard
+              layout preferences, the name of the endpoint your dashboard opens by default, so its
+              requests load sooner next time (removed when you sign out), your analytics choice,
+              and, only if you accept analytics, PostHog&apos;s anonymous identifier. It also keeps
+              which requests you pinned on each endpoint and the notes you write on requests. Pins
+              and notes stay only in this browser and are not sent to us, and they remain after you
+              sign out until they are removed.
             </p>
           </div>
         </section>

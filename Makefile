@@ -35,6 +35,7 @@ test:
 	pnpm test
 	cd apps/receiver-rs && $$HOME/.cargo/bin/cargo test
 	cd apps/mx-rs && $$HOME/.cargo/bin/cargo test
+	cd apps/parser-rs && $$HOME/.cargo/bin/cargo test
 	cd crates/tunnel && $$HOME/.cargo/bin/cargo test
 	cd apps/edge-rs && $$HOME/.cargo/bin/cargo test
 	cd apps/cli-rs && cargo test
@@ -50,6 +51,7 @@ test-full:
 lint:
 	cd apps/receiver-rs && $$HOME/.cargo/bin/cargo clippy -- -D warnings
 	cd apps/mx-rs && $$HOME/.cargo/bin/cargo clippy --all-targets -- -D warnings
+	cd apps/parser-rs && $$HOME/.cargo/bin/cargo clippy --all-targets -- -D warnings
 	cd crates/tunnel && $$HOME/.cargo/bin/cargo clippy --all-targets -- -D warnings
 	cd apps/edge-rs && $$HOME/.cargo/bin/cargo clippy --all-targets -- -D warnings
 	cd apps/cli-rs && cargo clippy -- -D warnings

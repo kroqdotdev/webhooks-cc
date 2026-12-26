@@ -12,11 +12,15 @@ import { servedOnMailhooks, webhooksOrigin } from "@/lib/site";
  * fetch it from mailhooks.cc, get the proxy's redirect to the other origin,
  * fail that fetch and only then load the page.
  */
-export function SiteLink({ href, ...props }: Omit<ComponentProps<"a">, "href"> & { href: string }) {
+export function SiteLink({
+  href,
+  prefetch,
+  ...props
+}: Omit<ComponentProps<"a">, "href"> & { href: string; prefetch?: false }) {
   const site = useSite();
   if (site.key === "mailhooks" && href.startsWith("/") && !href.startsWith("//")) {
     const path = href.split(/[?#]/, 1)[0] || "/";
     if (!servedOnMailhooks(path)) return <a href={`${webhooksOrigin()}${href}`} {...props} />;
   }
-  return <Link href={href} {...props} />;
+  return <Link href={href} prefetch={prefetch} {...props} />;
 }

@@ -7,12 +7,9 @@ export function GET() {
   const body = [
     "User-agent: *",
     "Allow: /",
-    "Disallow: /dashboard",
-    "Disallow: /account",
-    "Disallow: /teams",
+    // The private pages stay crawlable, as on webhooks.cc (public/robots.txt),
+    // so crawlers read their noindex instead of listing the bare URL.
     "Disallow: /api/",
-    "Disallow: /auth/",
-    "Disallow: /login",
     "",
     `Sitemap: ${mailhooksUrl("/sitemap.xml")}`,
     `Sitemap: ${mailhooksUrl("/sitemap.txt")}`,

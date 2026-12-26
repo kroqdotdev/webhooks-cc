@@ -26,8 +26,9 @@ coverage/
 # GoTrue Go templates (not plain HTML): prettier splits {{ }} actions across lines
 apps/web/public/email-templates/
 
-# Internal planning docs (hand-written markdown, not part of the build)
-docs/
+# Docs pages: prettier formats the text inside MDX components as JSX, and breaks
+# inline code such as `{slug}+{tag}` over two lines, which then shows a space
+/content/docs/
 
 # SDK conformance vectors: written by a test that compares them byte for byte
 packages/sdk/conformance/*.json

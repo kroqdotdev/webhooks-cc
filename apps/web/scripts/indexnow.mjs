@@ -43,8 +43,8 @@ async function getAllUrls() {
 
 async function submitToIndexNow(urls) {
   if (urls.length === 0) {
-    console.log("No URLs to submit.");
-    return;
+    console.error("No URLs to submit.");
+    process.exit(1);
   }
 
   console.log(`Submitting ${urls.length} URLs to IndexNow...`);

@@ -48,7 +48,7 @@ const assists = `${count(free.aiAssists)} AI assists every 30 days on Free, ${co
 
 const UPDATED = "2026-10-31";
 /** The AI setup page: Business went from 500 assists to 250. */
-const AI_SETUP_UPDATED = "2026-11-03";
+const AI_SETUP_UPDATED = "2026-12-26";
 
 export const MAILHOOKS_FEATURES: readonly MailhooksFeature[] = [
   {
@@ -344,7 +344,7 @@ export const MAILHOOKS_FEATURES: readonly MailhooksFeature[] = [
     limits: [
       "1 to 5 of the endpoint's own emails per ask",
       "Subject, sender, recipients, text and headers sent; never attachments",
-      "Sent only once you tick the box, from a signed-in session, never an API key",
+      "Sent only when you agree, each time: a box you tick in the dashboard, or an approval when an API key or agent asks",
       "Every pattern compiled with RE2 and tried on each email",
       "Nothing saved until you save the layouts",
       "Never run over mail as it arrives",
@@ -379,7 +379,7 @@ export const MAILHOOKS_FEATURES: readonly MailhooksFeature[] = [
       {
         question: "Can I use it from the API?",
         answer:
-          "No. AI setup works from a signed-in session in the dashboard, never with an API key, and sends nothing until you tick the box that agrees to it.",
+          "Yes, and from the TypeScript SDK, whk and the MCP server. When an API key or an agent asks, nothing is sent until you, the account's owner, open the approval link, see which emails it would send, and approve.",
       },
     ],
     docs: { path: "/docs/layouts#set-it-up-with-ai", label: "AI setup in the layouts docs" },

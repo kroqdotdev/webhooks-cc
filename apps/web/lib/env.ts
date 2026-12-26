@@ -102,7 +102,7 @@ function statusSetting<T extends z.ZodTypeAny>(schema: T, name: string) {
 const serverEnvSchema = z
   .object({
     CAPTURE_SHARED_SECRET: z.string().min(1),
-    BLOG_API_SECRET: z.string().min(1).optional(),
+    BLOG_API_SECRET: blankToUndefined(z.string().min(1).optional()),
     // Errors and log lines to PostHog (lib/observability-posthog.ts): the
     // project token, which is public by design; unset, nothing is sent.
     // POSTHOG_HOST defaults to PostHog's EU ingest.

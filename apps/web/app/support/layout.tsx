@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { SiteProvider } from "@/components/providers/site-provider";
 import { SITES } from "@/lib/site";
 import { currentSite } from "@/lib/site-server";
 
@@ -12,6 +13,6 @@ export async function generateMetadata(): Promise<Metadata> {
   return { title: { template: `%s | ${site.name}`, default: site.name } };
 }
 
-export default function SupportLayout({ children }: { children: React.ReactNode }) {
-  return children;
+export default async function SupportLayout({ children }: { children: React.ReactNode }) {
+  return <SiteProvider site={await currentSite()}>{children}</SiteProvider>;
 }

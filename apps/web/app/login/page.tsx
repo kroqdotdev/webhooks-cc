@@ -4,10 +4,10 @@ import { FormAlert } from "@/components/form-alert";
 import { PageLoading } from "@/components/page-loading";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
-import Link from "next/link";
 import { AuthPageShell } from "@/components/auth/auth-page-shell";
 import { OAuthSignInButtons } from "@/components/auth/oauth-signin-buttons";
 import { EmailPasswordForm, type EmailPasswordMode } from "@/components/auth/email-password-form";
+import { SiteLink } from "@/components/nav/site-link";
 import { SupabaseAuthProvider, useAuth } from "@/components/providers/supabase-auth-provider";
 import { useSite } from "@/components/providers/site-provider";
 import { sanitizeNextPath } from "@/lib/auth-redirect";
@@ -89,21 +89,21 @@ function LoginContent() {
 
       <p className="text-center text-sm text-muted-foreground mt-8">
         By signing in or creating an account, you agree to our{" "}
-        <Link href="/terms" className="underline hover:text-foreground">
+        <SiteLink href="/terms" className="underline hover:text-foreground">
           Terms of Service
-        </Link>{" "}
+        </SiteLink>{" "}
         and{" "}
-        <Link href="/privacy" className="underline hover:text-foreground">
+        <SiteLink href="/privacy" className="underline hover:text-foreground">
           Privacy Policy
-        </Link>
+        </SiteLink>
         .
       </p>
       <p className="text-center text-xs text-muted-foreground mt-3">
         We record how your account is used to improve the service. That stays with us: we never sell
         or share it.{" "}
-        <Link href="/privacy#analytics" className="underline hover:text-foreground">
+        <SiteLink href="/privacy#analytics" className="underline hover:text-foreground">
           How analytics work
-        </Link>
+        </SiteLink>
       </p>
     </AuthPageShell>
   );

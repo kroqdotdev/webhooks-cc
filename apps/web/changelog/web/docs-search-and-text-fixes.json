@@ -1,0 +1,15 @@
+{
+  "title": "Docs search, tablets and corrected texts",
+  "items": [
+    "Docs search no longer misses what you type while its index loads, and says that it is loading",
+    "On tablets, the docs' On this page list sits above the article instead of squeezing it, and screen readers hear whether it and the docs' questions are open",
+    "Switching live mode in the dashboard clears the count of new requests",
+    "The address printed in confirmation and password emails works when you copy it",
+    "On mailhooks.cc, the support and checkout pages show mailhooks.cc's own header, and the sign-in page, the dashboard and Support access no longer fetch webhooks.cc pages ahead of time",
+    "The AI setup page says it works from the API, the SDK, whk and the MCP server, with your approval each time",
+    "The landing page says which free tools send through our server, and the privacy page no longer names browser storage we stopped using",
+    "Provider pages say \"a sample\" instead of \"a signed sample\" where the provider does not sign, and the Contentful and Webflow pages say signing is optional",
+    "The API reference marks nullable fields the way OpenAPI 3.1 reads them, and says that email attachments are kept and can be downloaded",
+    "The docs sidebar no longer shows old New badges"
+  ]
+}

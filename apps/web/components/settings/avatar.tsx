@@ -1,17 +1,8 @@
 "use client";
 
 import { useState } from "react";
+import { initialsFor } from "@/lib/initials";
 import { cn } from "@/lib/utils";
-
-export function initialsFor(name: string | null | undefined, email: string): string {
-  const trimmed = name?.trim();
-  if (trimmed) {
-    const parts = trimmed.split(/\s+/);
-    const letters = parts.length >= 2 ? parts[0][0] + parts[parts.length - 1][0] : parts[0][0];
-    return letters.toUpperCase();
-  }
-  return (email[0] ?? "?").toUpperCase();
-}
 
 const SIZES = {
   sm: "h-6 w-6 text-[9px]",

@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Link from "next/link";
 import { FileText, X } from "lucide-react";
+import { SiteLink } from "@/components/nav/site-link";
 import { POLICY_NOTICE, policyNoticeActive } from "@/lib/policy-notice";
 
 /**
@@ -43,12 +43,12 @@ export function PolicyUpdateNotice() {
           handle reports of abuse. If an endpoint is reported, or our checks flag it, the person
           handling it may read what your endpoints captured without asking you first. For support,
           we still read what you captured only when you allow it on a ticket.{" "}
-          <Link
+          <SiteLink
             href={POLICY_NOTICE.href}
             className="underline font-medium text-foreground hover:opacity-80 whitespace-nowrap"
           >
             What changed &rarr;
-          </Link>
+          </SiteLink>
         </p>
         <button
           type="button"

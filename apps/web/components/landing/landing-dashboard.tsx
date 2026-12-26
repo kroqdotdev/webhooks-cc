@@ -436,7 +436,10 @@ function LandingDashboardInner() {
     setSelectedId(id);
     setMobileDetail(true);
   }, []);
-  const handleToggleLiveMode = useCallback(() => setLiveMode((prev) => !prev), []);
+  const handleToggleLiveMode = useCallback(() => {
+    setLiveMode((prev) => !prev);
+    setNewCount(0);
+  }, []);
   const handleToggleSort = useCallback(() => setSortNewest((prev) => !prev), []);
   const handleJumpToNew = useCallback(() => {
     if (requests.length === 0) return;

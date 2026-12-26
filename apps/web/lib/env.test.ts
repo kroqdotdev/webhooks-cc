@@ -36,6 +36,11 @@ describe("serverEnv", () => {
     expect((await loadServerEnv()).WELCOME_EMAILS_ENABLED).toBe(true);
   });
 
+  it("takes a blank BLOG_API_SECRET, as in .env.example, for unset", async () => {
+    vi.stubEnv("BLOG_API_SECRET", "");
+    expect((await loadServerEnv()).BLOG_API_SECRET).toBeUndefined();
+  });
+
   it("takes the resolver forms Resolver.setServers() accepts", async () => {
     const list = "1.1.1.1, 9.9.9.9:53,[8.8.8.8]:53,2606:4700:4700::1111,[2001:4860:4860::8888]:53";
     vi.stubEnv("DOMAIN_DNS_SERVERS", list);

@@ -121,8 +121,7 @@ export default function CompareSvixPage() {
           your customers, paired with Svix Ingest for receiving production webhooks and Svix Play as
           a free browser request bin. webhooks.cc is a developer testing platform built for
           capturing, verifying, replaying, and asserting on webhooks and inbound email across{" "}
-          {TEMPLATE_PROVIDER_COUNT}
-          providers in local development and CI/CD.
+          {TEMPLATE_PROVIDER_COUNT} providers in local development and CI/CD.
         </p>
 
         {/* Feature table */}

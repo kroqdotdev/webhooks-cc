@@ -23,12 +23,14 @@ interface SearchResult {
 export function SearchModal() {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const [results, setResults] = useState<SearchResult[]>([]);
+  /** Null until a search has answered. */
+  const [results, setResults] = useState<SearchResult[] | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const [pagefind, setPagefind] = useState<any>(null);
+  /** The index or a result could not be fetched. Opening the box tries again. */
+  const [unavailable, setUnavailable] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
-  const debounceRef = useRef<ReturnType<typeof setTimeout>>(undefined);
   const router = useRouter();
 
   // Load Pagefind on first open
@@ -43,6 +45,7 @@ export function SearchModal() {
         setPagefind(pf);
       } catch {
         console.debug("Pagefind not available — search disabled");
+        setUnavailable(true);
       }
     }
 
@@ -78,16 +81,16 @@ export function SearchModal() {
     if (open) {
       inputRef.current?.focus();
       setQuery("");
-      setResults([]);
+      setResults(null);
+      setUnavailable(false);
       setActiveIndex(0);
     }
   }, [open]);
 
-  // Debounced search
   const search = useCallback(
     async (q: string) => {
       if (!pagefind || q.length < 2) {
-        setResults([]);
+        setResults(null);
         return;
       }
 
@@ -113,16 +116,25 @@ export function SearchModal() {
       }
 
       setResults(items);
+      setUnavailable(false);
       setActiveIndex(0);
     },
     [pagefind]
   );
 
-  function handleInput(value: string) {
-    setQuery(value);
-    clearTimeout(debounceRef.current);
-    debounceRef.current = setTimeout(() => search(value), 150);
-  }
+  // Debounced, and run again once Pagefind has loaded: a query typed before that found nothing.
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      // A result's file can be gone (a deploy since this page loaded), or the network.
+      search(query).catch(() => {
+        setResults(null);
+        setUnavailable(true);
+      });
+    }, 150);
+    return () => clearTimeout(timer);
+  }, [query, search]);
+
+  const found = results ?? [];
 
   function navigate(url: string) {
     setOpen(false);
@@ -132,13 +144,13 @@ export function SearchModal() {
   function handleKeyDown(e: React.KeyboardEvent) {
     if (e.key === "ArrowDown") {
       e.preventDefault();
-      setActiveIndex((i) => Math.min(i + 1, results.length - 1));
+      setActiveIndex((i) => Math.min(i + 1, found.length - 1));
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
       setActiveIndex((i) => Math.max(i - 1, 0));
-    } else if (e.key === "Enter" && results[activeIndex]) {
+    } else if (e.key === "Enter" && found[activeIndex]) {
       e.preventDefault();
-      navigate(results[activeIndex].url);
+      navigate(found[activeIndex].url);
     }
   }
 
@@ -158,7 +170,7 @@ export function SearchModal() {
               ref={inputRef}
               type="text"
               value={query}
-              onChange={(e) => handleInput(e.target.value)}
+              onChange={(e) => setQuery(e.target.value)}
               onKeyDown={handleKeyDown}
               placeholder="Search docs..."
               aria-label="Search docs"
@@ -175,9 +187,9 @@ export function SearchModal() {
           </div>
 
           {/* Results */}
-          {results.length > 0 && (
+          {found.length > 0 && (
             <ul className="max-h-80 overflow-y-auto py-2">
-              {results.map((result, i) => (
+              {found.map((result, i) => (
                 <li key={result.url}>
                   <button
                     onClick={() => navigate(result.url)}
@@ -204,16 +216,20 @@ export function SearchModal() {
           )}
 
           {/* Empty state */}
-          {query.length >= 2 && results.length === 0 && pagefind && (
+          {query.length >= 2 && results?.length === 0 && (
             <div className="px-4 py-8 text-center text-sm text-muted-foreground">
               No results for &ldquo;{query}&rdquo;
             </div>
           )}
 
-          {/* Pagefind not loaded */}
-          {query.length >= 2 && !pagefind && (
+          {/* Nothing answered yet, or it failed */}
+          {query.length >= 2 && !results && (
             <div className="px-4 py-8 text-center text-sm text-muted-foreground">
-              Search is available in production builds.
+              {!unavailable
+                ? "Loading search..."
+                : process.env.NODE_ENV === "production"
+                  ? "Search did not load. Reload the page to try again."
+                  : "Search is available in production builds."}
             </div>
           )}
 
