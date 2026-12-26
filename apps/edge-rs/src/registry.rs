@@ -14,9 +14,11 @@ use whk_tunnel::ws::TextSender;
 
 use crate::door::Door;
 use crate::held::Held;
-use crate::limits::Streams;
+use crate::limits::{ACCOUNT_STREAMS, Streams};
 use crate::line::Line;
 use crate::pace::{Pace, Paces, Rates};
+use crate::relay::LIVE_STREAMS;
+use crate::turns::WAITING;
 
 pub struct Session {
     /// Its limits, notice, password and flags (door.rs).
@@ -164,6 +166,7 @@ const ACCOUNT_KEPT_FOR: Duration = Duration::from_secs(60);
 struct Shared {
     streams: Arc<Streams>,
     live_streams: Arc<Streams>,
+    waiting: Arc<Streams>,
     pace: Option<Arc<Pace>>,
     /// When a door last took it, or its last session here closed.
     touched: Instant,
@@ -175,6 +178,8 @@ struct Shared {
 pub struct Account {
     pub streams: Arc<Streams>,
     pub live_streams: Arc<Streams>,
+    /// Its visitors' requests waiting for their turn (turns.rs).
+    pub waiting: Arc<Streams>,
     pub paces: Paces,
 }
 
@@ -301,8 +306,9 @@ impl Registry {
             let shared = accounts
                 .entry(user_id.to_string())
                 .or_insert_with(|| Shared {
-                    streams: Arc::default(),
-                    live_streams: Arc::default(),
+                    streams: Arc::new(Streams::new(ACCOUNT_STREAMS)),
+                    live_streams: Arc::new(Streams::new(LIVE_STREAMS)),
+                    waiting: Arc::new(Streams::new(WAITING)),
                     pace: Pace::new(self.rates.account),
                     touched: now,
                 });
@@ -312,6 +318,7 @@ impl Registry {
         Account {
             streams: shared.streams,
             live_streams: shared.live_streams,
+            waiting: shared.waiting,
             paces: Paces::new(Pace::new(self.rates.door), shared.pace)
                 .line(self.line.clone())
                 .held(self.held.clone())
@@ -435,7 +442,7 @@ mod tests {
         let before = session(&registry, "share-1", "acme").await;
         registry.insert(before.clone());
         // A visitor's request is in flight when the tunnel drops.
-        let in_flight = before.door.streams.enter(10).unwrap();
+        let in_flight = before.door.streams.enter().unwrap();
         let now = Instant::now();
         registry.remove_at(&before, now);
         // The same account comes back: the request still counts.

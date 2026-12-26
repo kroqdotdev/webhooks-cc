@@ -285,7 +285,7 @@ async fn handle(state: State, req: Request<Incoming>) -> Response<Body> {
             outcome: Some(outcome.into()),
         });
     };
-    let Some(_hold) = session.door.live_streams.enter(LIVE_STREAMS) else {
+    let Some(_hold) = session.door.live_streams.enter() else {
         // The sender is told to retry; the CLI hears the capture was this
         // relay's, so it does not forward it as well.
         stood_in(&session, "busy");
@@ -539,6 +539,7 @@ mod tests {
             connects: Arc::default(),
             meter: Arc::default(),
             decodes: Arc::default(),
+            waiting: Arc::new(crate::limits::Streams::new(crate::turns::WAITING)),
         }
     }
 
@@ -934,19 +935,13 @@ mod tests {
         };
         // The account's previews hold every stream they may.
         let previews: Vec<_> = (0..crate::limits::ACCOUNT_STREAMS)
-            .map(|_| {
-                session
-                    .door
-                    .streams
-                    .enter(crate::limits::ACCOUNT_STREAMS)
-                    .unwrap()
-            })
+            .map(|_| session.door.streams.enter().unwrap())
             .collect();
         assert_eq!(send().await.unwrap().status(), 200);
         drop(previews);
         // Its live requests in flight fill their own pool.
         let live: Vec<_> = (0..LIVE_STREAMS)
-            .map(|_| session.door.live_streams.enter(LIVE_STREAMS).unwrap())
+            .map(|_| session.door.live_streams.enter().unwrap())
             .collect();
         let busy = send().await.unwrap();
         assert_eq!(busy.status(), 503);

@@ -1,31 +1,42 @@
 //! Limits that keep one share from swamping the laptop it runs on, or the
 //! home line the edge sits on: requests a second per share and per visitor,
-//! and streams in flight per visitor and per account. A dev server's page
-//! load is a burst of a few hundred requests, so the buckets are deep and
-//! refill quickly. A visitor is an IPv4 address or an IPv6 /56 (main.rs).
+//! and streams in flight per visitor, share and account. A dev server such
+//! as Vite sends every source file as a request of its own, so a page load
+//! can be a thousand requests at once: the buckets are deep, and requests
+//! past the streams wait their turn (turns.rs). A visitor is an IPv4 address
+//! or an IPv6 /56 (main.rs).
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+
 /// Requests a second a share sustains, and the burst it may spend at once.
+/// How hard the laptop works at any moment is up to the streams below, and
+/// what visitors download to the pace (pace.rs). The rate is there so that
+/// nobody keeps a laptop busy, or fills the day's access log, for hours. So
+/// it stays low, and the burst takes the page loads: two visitors' at their
+/// most.
 const SHARE_RATE: f64 = 50.0;
-const SHARE_BURST: f64 = 500.0;
+const SHARE_BURST: f64 = 8000.0;
 /// The same for one visitor (one address) on one share, so a single
-/// visitor cannot spend the whole share's allowance.
+/// visitor cannot spend the whole share's allowance: a page of a thousand
+/// modules and three quick reloads, then one every 40 seconds.
 const VISITOR_RATE: f64 = 25.0;
-const VISITOR_BURST: f64 = 300.0;
+const VISITOR_BURST: f64 = 4000.0;
 /// Requests in flight and open WebSockets, across an account's shares.
 pub const ACCOUNT_STREAMS: usize = 256;
 /// The same for one share, below the account's, so the visitors of one
 /// share (or someone holding its sockets open) leave room for the rest.
 pub const SHARE_STREAMS: usize = 192;
-/// The same for one visitor on one share, so a single visitor holding
-/// idle connections cannot use up the account's.
+/// The requests in flight of one visitor on one share, so a single visitor
+/// holding idle connections cannot use up the account's.
 const VISITOR_STREAMS: usize = 64;
-/// Of those, the WebSockets one visitor may hold open: a page needs one or
-/// two (live reload), and a socket stays open, unlike a request.
+/// The WebSockets one visitor may hold open: a page needs one or two (live
+/// reload), and a socket stays open, unlike a request. Beside their
+/// requests, so live reload connects while a page's requests wait.
 const VISITOR_SOCKETS: usize = 16;
 /// Phishing reports from badge.js (inject.rs) one visitor may send a share:
 /// a few, then one a minute. Each makes the edge read a title.
@@ -123,8 +134,7 @@ pub struct ShareLimits {
     visitors: Mutex<HashMap<String, Bucket>>,
     tries: Mutex<Bucket>,
     visitor_tries: Mutex<HashMap<String, Bucket>>,
-    visitor_streams: Mutex<HashMap<String, Arc<Streams>>>,
-    visitor_sockets: Mutex<HashMap<String, Arc<Streams>>>,
+    visitor_streams: Mutex<HashMap<String, Arc<VisitorStreams>>>,
     flags: Mutex<HashMap<String, Bucket>>,
     warned: Mutex<Option<Instant>>,
     blocked_warned: Mutex<Option<Instant>>,
@@ -150,7 +160,6 @@ impl ShareLimits {
             tries: Mutex::new(Bucket::full(TRY_SHARE_BURST, now)),
             visitor_tries: Mutex::new(HashMap::new()),
             visitor_streams: Mutex::new(HashMap::new()),
-            visitor_sockets: Mutex::new(HashMap::new()),
             flags: Mutex::new(HashMap::new()),
             warned: Mutex::new(None),
             blocked_warned: Mutex::new(None),
@@ -159,30 +168,14 @@ impl ShareLimits {
         }
     }
 
-    /// Counts one more stream for this visitor, unless they hold the most.
-    pub fn enter_visitor(&self, visitor: &str) -> Option<StreamGuard> {
-        let streams = {
-            let mut all = self.visitor_streams.lock().unwrap();
-            if all.len() >= VISITORS_KEPT {
-                all.retain(|_, s| s.count() > 0);
-            }
-            all.entry(visitor.to_string()).or_default().clone()
-        };
-        streams.enter(VISITOR_STREAMS)
-    }
-
-    /// Counts one more WebSocket for this visitor, unless they hold
-    /// [`VISITOR_SOCKETS`]. Held as well as the stream, for as long as the
-    /// socket is open.
-    pub fn enter_socket(&self, visitor: &str) -> Option<StreamGuard> {
-        let sockets = {
-            let mut all = self.visitor_sockets.lock().unwrap();
-            if all.len() >= VISITORS_KEPT {
-                all.retain(|_, s| s.count() > 0);
-            }
-            all.entry(visitor.to_string()).or_default().clone()
-        };
-        sockets.enter(VISITOR_SOCKETS)
+    /// What this visitor has in flight and waiting.
+    pub fn visitor(&self, visitor: &str) -> Arc<VisitorStreams> {
+        let mut all = self.visitor_streams.lock().unwrap();
+        if all.len() >= VISITORS_KEPT {
+            // Kept while a request holds it, in flight or on its way there.
+            all.retain(|_, v| Arc::strong_count(v) > 1 || !v.idle());
+        }
+        all.entry(visitor.to_string()).or_default().clone()
     }
 
     /// Whether this visitor may send a phishing report now, counting it.
@@ -241,33 +234,75 @@ impl ShareLimits {
     }
 }
 
-/// An account's streams in flight, across its shares.
-#[derive(Debug, Default)]
-pub struct Streams(AtomicUsize);
-
-/// One stream counted against its account until dropped.
+/// Streams in flight, up to a most. Past it, whoever asks for a [`turn`]
+/// waits for one, first come first served.
+///
+/// [`turn`]: Streams::turn
 #[derive(Debug)]
-pub struct StreamGuard(Arc<Streams>);
+pub struct Streams {
+    places: Arc<Semaphore>,
+    max: usize,
+}
+
+/// A stream, or several, counted until dropped.
+pub type StreamGuard = OwnedSemaphorePermit;
 
 impl Streams {
-    /// Counts one more stream, unless the account is at `max`.
-    pub fn enter(self: &Arc<Self>, max: usize) -> Option<StreamGuard> {
-        let before = self.0.fetch_add(1, Ordering::SeqCst);
-        if before >= max {
-            self.0.fetch_sub(1, Ordering::SeqCst);
-            return None;
+    pub fn new(max: usize) -> Self {
+        Self {
+            places: Arc::new(Semaphore::new(max)),
+            max,
         }
-        Some(StreamGuard(self.clone()))
+    }
+
+    /// Counts one more stream, unless there are the most, or others wait.
+    pub fn enter(&self) -> Option<StreamGuard> {
+        self.enter_many(1)
+    }
+
+    /// Counts `many` more at once, or none.
+    pub fn enter_many(&self, many: u32) -> Option<StreamGuard> {
+        self.places.clone().try_acquire_many_owned(many).ok()
+    }
+
+    /// Counts one more stream once it is its turn. Whoever stops waiting
+    /// (the future dropped) leaves the queue at once.
+    pub async fn turn(&self) -> StreamGuard {
+        let turn = self.places.clone().acquire_owned().await;
+        turn.expect("the semaphore is never closed")
     }
 
     pub fn count(&self) -> usize {
-        self.0.load(Ordering::SeqCst)
+        self.max - self.places.available_permits()
+    }
+
+    pub fn left(&self) -> usize {
+        self.places.available_permits()
     }
 }
 
-impl Drop for StreamGuard {
-    fn drop(&mut self) {
-        self.0.0.fetch_sub(1, Ordering::SeqCst);
+/// One visitor's requests and WebSockets in flight on a share, and their
+/// requests waiting (turns.rs).
+#[derive(Debug)]
+pub struct VisitorStreams {
+    pub requests: Streams,
+    pub sockets: Streams,
+    pub waiting: Streams,
+}
+
+impl Default for VisitorStreams {
+    fn default() -> Self {
+        Self {
+            requests: Streams::new(VISITOR_STREAMS),
+            sockets: Streams::new(VISITOR_SOCKETS),
+            waiting: Streams::new(crate::turns::VISITOR_WAITING),
+        }
+    }
+}
+
+impl VisitorStreams {
+    fn idle(&self) -> bool {
+        self.requests.count() + self.sockets.count() + self.waiting.count() == 0
     }
 }
 
@@ -285,14 +320,15 @@ mod tests {
     fn a_page_load_burst_fits() {
         let now = Instant::now();
         let limits = ShareLimits::new(now);
-        assert!((0..300).all(|_| limits.allow("203.0.113.7", now)));
+        // A thousand modules, reloaded three times.
+        assert!((0..4000).all(|_| limits.allow("203.0.113.7", now)));
     }
 
     #[test]
     fn one_visitor_cannot_spend_the_share() {
         let now = Instant::now();
         let limits = ShareLimits::new(now);
-        let let_in = (0..1000)
+        let let_in = (0..10_000)
             .filter(|_| limits.allow("203.0.113.7", now))
             .count();
         assert_eq!(let_in, VISITOR_BURST as usize);
@@ -303,7 +339,7 @@ mod tests {
     fn the_share_has_a_ceiling() {
         let now = Instant::now();
         let limits = ShareLimits::new(now);
-        let let_in = (0..1000)
+        let let_in = (0..20_000)
             .filter(|i| limits.allow(&format!("visitor-{}", i % 10), now))
             .count();
         assert_eq!(let_in, SHARE_BURST as usize);
@@ -350,38 +386,47 @@ mod tests {
     #[test]
     fn one_visitor_cannot_hold_every_stream() {
         let limits = ShareLimits::new(Instant::now());
-        let held: Vec<_> = (0..VISITOR_STREAMS)
-            .map(|_| limits.enter_visitor("203.0.113.7").unwrap())
-            .collect();
-        assert!(limits.enter_visitor("203.0.113.7").is_none());
+        let visitor = limits.visitor("203.0.113.7");
+        let held: Vec<_> = std::iter::from_fn(|| visitor.requests.enter()).collect();
+        assert_eq!(held.len(), VISITOR_STREAMS);
+        assert!(limits.visitor("203.0.113.7").requests.enter().is_none());
         assert!(
-            limits.enter_visitor("198.51.100.2").is_some(),
+            limits.visitor("198.51.100.2").requests.enter().is_some(),
             "others still get in"
         );
+        let sockets: Vec<_> = std::iter::from_fn(|| visitor.sockets.enter()).collect();
+        assert_eq!(sockets.len(), VISITOR_SOCKETS, "live reload still gets in");
         drop(held);
-        assert!(limits.enter_visitor("203.0.113.7").is_some());
+        assert!(limits.visitor("203.0.113.7").requests.enter().is_some());
     }
 
     #[test]
-    fn streams_stop_at_the_ceiling_and_free_up() {
-        let streams = Arc::new(Streams::default());
-        let held: Vec<_> = (0..3).map(|_| streams.enter(3).unwrap()).collect();
-        assert!(streams.enter(3).is_none());
-        drop(held);
-        assert_eq!(streams.count(), 0);
-        assert!(streams.enter(3).is_some());
-    }
-
-    #[test]
-    fn one_visitor_holds_a_few_sockets_at_most() {
+    fn a_visitor_with_streams_is_not_forgotten() {
         let limits = ShareLimits::new(Instant::now());
-        let held: Vec<_> = (0..VISITOR_SOCKETS)
-            .map(|_| limits.enter_socket("203.0.113.7").unwrap())
-            .collect();
-        assert!(limits.enter_socket("203.0.113.7").is_none());
-        assert!(limits.enter_socket("198.51.100.2").is_some());
+        let held = limits.visitor("203.0.113.7").requests.enter();
+        for i in 0..VISITORS_KEPT + 10 {
+            limits.visitor(&format!("visitor-{i}"));
+        }
+        assert!(limits.visitor_streams.lock().unwrap().len() < VISITORS_KEPT);
+        assert_eq!(limits.visitor("203.0.113.7").requests.count(), 1);
         drop(held);
-        assert!(limits.enter_socket("203.0.113.7").is_some());
+    }
+
+    #[tokio::test]
+    async fn streams_stop_at_the_ceiling_and_are_handed_on_in_order() {
+        let streams = Streams::new(1);
+        let held = streams.enter().unwrap();
+        assert!(streams.enter().is_none());
+        let mut first = Box::pin(streams.turn());
+        let mut second = Box::pin(streams.turn());
+        assert!(futures::poll!(first.as_mut()).is_pending());
+        assert!(futures::poll!(second.as_mut()).is_pending());
+        drop(held);
+        assert!(streams.enter().is_none(), "nobody passes those waiting");
+        assert!(futures::poll!(second.as_mut()).is_pending());
+        drop(first);
+        drop(second.await);
+        assert_eq!(streams.count(), 0);
     }
 
     #[test]
