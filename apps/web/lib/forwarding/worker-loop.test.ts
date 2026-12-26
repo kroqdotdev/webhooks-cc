@@ -1117,10 +1117,16 @@ describe("the forwarding loop", () => {
       expect(queue.dropsOpened).toBe(2);
     });
 
-    it("fail together when that one took long", async () => {
-      await drop({ open: works, put: failsIn(20_000) });
-      expect(queue.recorded).toHaveLength(6);
-      expect(queue.filesTried).toBe(1);
+    it("go out when that one took long", async () => {
+      await drop({ open: works, put: (nth) => (nth === 1 ? failsIn(20_000) : works)() });
+      expect(queue.filesWritten).toHaveLength(5);
+      expect(queue.recorded).toHaveLength(1);
+    });
+
+    it("go back untried when the second takes long as well", async () => {
+      await drop({ open: works, put: failsIn(10_000) });
+      expect(queue.recorded).toHaveLength(2);
+      expect(queue.released).toBe(4);
     });
   });
 

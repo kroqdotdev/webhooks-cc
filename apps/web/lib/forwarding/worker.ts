@@ -1246,7 +1246,7 @@ async function dropContent(
 
 /** Every connection of one drop ends by then, well inside its lease. */
 const DROP_DEADLINE_MS = 240_000;
-/** Files that failed may take a drop this long together before the rest is not tried. */
+/** When files in a row fail and that takes this long together, the rest waits for the next claim. */
 const DROP_LOST_MS = 15_000;
 /** A batch's file is made for this long at most, which leaves time to write it. */
 const DROP_BUILD_MS = 120_000;
@@ -1364,6 +1364,7 @@ async function deliverFileDrop(claim: Claim, request: RequestRecord): Promise<vo
     }
     return target;
   };
+  let lostInRow = 0;
   let lostMs = 0;
   const write = async (file: DropFile, claims: Claim[]) => {
     const open = stop.signal.aborted ? null : await connect();
@@ -1376,14 +1377,14 @@ async function deliverFileDrop(claim: Claim, request: RequestRecord): Promise<vo
     try {
       await open.put(file.name, file.data, file.contentType);
     } catch (putError) {
-      // The server may have ended this connection. One that does not answer
-      // would take as long again for each file.
+      // The server may have ended this connection.
       target = null;
       await open.close().catch(() => undefined);
+      lostInRow++;
       lostMs += performance.now() - from;
-      if (lostMs > DROP_LOST_MS && !pastDeadline()) openError = putError;
       return failed(claims, putError);
     }
+    lostInRow = lostMs = 0;
     await succeeded(claims, file.name);
   };
   const tooLarge = (claims: Claim[], filters = false) => {
@@ -1445,8 +1446,10 @@ async function deliverFileDrop(claim: Claim, request: RequestRecord): Promise<vo
       await write(file, held);
     } else {
       // Past the deadline the rest waits for the next try (a failure to
-      // connect fails them all, as it should).
-      const isOver = () => pastDeadline() && !openError;
+      // connect fails them all, as it should), and so it does when the server
+      // seems to be gone. One file that fails slowly does not say that.
+      const serverGone = () => lostInRow > 1 && lostMs > DROP_LOST_MS;
+      const isOver = () => (pastDeadline() || serverGone()) && !openError;
       await admitBatch(claim, request, more ?? [], fail, isOver, async (item) => {
         let part: DropPart;
         try {
