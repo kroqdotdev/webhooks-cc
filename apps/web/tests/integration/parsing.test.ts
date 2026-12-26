@@ -7,7 +7,6 @@ import { createDestination } from "@/lib/supabase/destinations";
 import { saveAlertSettings, DEFAULT_ALERT_SETTINGS } from "@/lib/supabase/alerts";
 import { runAlertChecks } from "@/lib/alerts/checker";
 import { NO_LAYOUT } from "@/lib/alerts/state";
-import { runForwardingBatch } from "@/lib/forwarding/worker";
 import { runParseBatch } from "@/lib/parsing/worker";
 import { parserPath } from "@/lib/parsing/parser";
 import { replayRequests } from "@/lib/replay";
@@ -15,6 +14,8 @@ import { isObjectStorageConfigured, putObject } from "@/lib/storage/object-store
 import { getRequestByIdForUser, listRequestsForEndpointByUser } from "@/lib/supabase/requests";
 import { adminClient } from "./helpers/clients";
 import { createTestAccount } from "./helpers/accounts";
+import { captureMail, captureWebhook } from "./helpers/capture";
+import { drainForwarding as drain } from "./helpers/forwarding";
 
 /**
  * Layouts and the parse step (migration 00069) against the local database,
@@ -131,18 +132,9 @@ async function captureEmail(
   for (const [index, attachment] of attachments.entries()) {
     await putObject(`m/${requestId}/a/${index}`, attachment.bytes, attachment.contentType);
   }
-  const { data, error } = await admin.rpc("capture_webhook", {
-    p_slug: slug,
-    p_method: "EMAIL",
-    p_path: `${slug}@mailhooks.cc`,
-    p_headers: { subject },
-    p_body: `Subject: ${subject}\r\n\r\n${text}\r\n`,
-    p_query_params: {},
-    p_content_type: "message/rfc822",
-    p_ip: "192.0.2.10",
-    p_received_at: new Date().toISOString(),
-    p_kind: "email",
-    p_email: {
+  const { request_id } = await captureMail(
+    slug,
+    {
       subject,
       text,
       from: [{ name: null, address: "orders@acme.example" }],
@@ -153,11 +145,9 @@ async function captureEmail(
         size: attachment.bytes.length,
       })),
     },
-    p_request_id: requestId,
-    p_object_prefix: `m/${requestId}/`,
-  });
-  if (error) throw error;
-  return (data as { request_id: string }).request_id;
+    { p_request_id: requestId, p_object_prefix: `m/${requestId}/` }
+  );
+  return request_id;
 }
 
 /** Parses until the email's job is done (the dev server's worker may take it first). */
@@ -184,18 +174,6 @@ async function deliveries(requestId: string) {
     .eq("request_id", requestId);
   if (error) throw error;
   return data ?? [];
-}
-
-async function drain(endpointId: string) {
-  for (let i = 0; i < 20; i++) {
-    await runForwardingBatch(16);
-    const { data } = await admin
-      .from("email_deliveries")
-      .select("id")
-      .eq("endpoint_id", endpointId)
-      .eq("status", "pending");
-    if (!data || data.length === 0) return;
-  }
 }
 
 async function pagesUsed(userId: string): Promise<number> {
@@ -555,19 +533,7 @@ describe.skipIf(!ready)("parse jobs", () => {
       email: false,
       http: true,
     });
-    const { data, error } = await admin.rpc("capture_webhook", {
-      p_slug: endpoint.slug,
-      p_method: "POST",
-      p_path: "/hook",
-      p_headers: {},
-      p_body: "{}",
-      p_query_params: {},
-      p_content_type: "application/json",
-      p_ip: "192.0.2.10",
-      p_received_at: new Date().toISOString(),
-    });
-    if (error) throw error;
-    const id = (data as { request_id: string }).request_id;
+    const { request_id: id } = await captureWebhook(endpoint.slug, { p_path: "/hook" });
     expect(await deliveries(id)).toHaveLength(1);
     const { data: parse } = await admin
       .from("request_parses")

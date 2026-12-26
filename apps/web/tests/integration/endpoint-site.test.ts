@@ -5,6 +5,7 @@ import { PATCH as updateRoute } from "@/app/api/endpoints/[slug]/route";
 import { POST as guestRoute } from "@/app/api/go/endpoint/route";
 import { adminClient, anonClient } from "./helpers/clients";
 import { createApiKey, createTestAccount } from "./helpers/accounts";
+import { activateTeam, createTestTeam, shareEndpoint } from "./helpers/teams";
 
 /**
  * Where an endpoint is listed (migration 00078, lib/site.ts): the API keeps
@@ -89,31 +90,12 @@ describe("endpoint site", () => {
     expect(((await moved.json()) as { site: string }).site).toBe("webhooks");
     expect((await update(owner.apiKey, endpoint.slug, { site: "all" })).status).toBe(400);
 
-    const { data: team, error: teamError } = await admin
-      .from("teams")
-      .insert({
-        name: `Site team ${Date.now()}`,
-        created_by: owner.userId,
-        subscription_status: "active",
-        seats: 2,
-        request_limit: 200_000,
-        requests_used: 0,
-        period_start: new Date().toISOString(),
-        period_end: new Date(Date.now() + 30 * 86_400_000).toISOString(),
-      })
-      .select("id")
-      .single();
-    if (teamError) throw teamError;
-    teamIds.push(team.id);
-    const { error: membersError } = await admin.from("team_members").insert([
-      { team_id: team.id, user_id: owner.userId, role: "owner" },
-      { team_id: team.id, user_id: member.userId, role: "member" },
-    ]);
-    if (membersError) throw membersError;
-    const { error: shareError } = await admin
-      .from("team_endpoints")
-      .insert({ team_id: team.id, endpoint_id: endpoint.id, shared_by: owner.userId });
-    if (shareError) throw shareError;
+    const teamId = await createTestTeam(owner.userId, {
+      members: [member.userId],
+      track: teamIds,
+    });
+    await activateTeam(teamId, 2);
+    await shareEndpoint(teamId, endpoint.id, owner.userId);
 
     // The member may rename it, not move it.
     expect((await update(member.apiKey, endpoint.slug, { name: "Renamed" })).status).toBe(200);

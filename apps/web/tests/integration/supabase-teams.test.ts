@@ -30,6 +30,7 @@ import { __resetEmailTestStore, getLastMessageForEmail } from "@/lib/email/dev-t
 import type { Database } from "@/lib/supabase/database";
 import { adminClient, anonClient } from "./helpers/clients";
 import { createTestAccount } from "./helpers/accounts";
+import { activateTeam as subscribeTeam } from "./helpers/teams";
 
 const admin = adminClient<Database>();
 
@@ -64,30 +65,9 @@ async function createTestUser(email: string, name: string): Promise<string> {
   return createTestAccount(email, { name });
 }
 
-/**
- * Puts a team on an active Teams subscription. `polar_subscription_id` stays
- * null unless a caller asks for one, so seat assignment short-circuits before
- * any Polar HTTP call.
- */
-async function activateTeam(
-  teamId: string,
-  seats: number,
-  opts: { subscriptionId?: string } = {}
-): Promise<void> {
-  const { error } = await admin
-    .from("teams")
-    .update({
-      subscription_status: "active",
-      seats,
-      request_limit: seats * SEAT_REQUEST_LIMIT,
-      requests_used: 0,
-      period_start: new Date().toISOString(),
-      period_end: new Date(Date.now() + 30 * 86_400_000).toISOString(),
-      polar_subscription_id: opts.subscriptionId ?? null,
-    })
-    .eq("id", teamId);
-  if (error) throw error;
-}
+/** On a subscription Polar does not know, so seat assignment stops before any Polar call. */
+const activateTeam = (teamId: string, seats: number) =>
+  subscribeTeam(teamId, seats, { polar_subscription_id: null });
 
 /**
  * `teamId` stamps the row as billed to that team's pooled quota — the same

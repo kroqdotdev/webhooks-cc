@@ -3,6 +3,7 @@ import { randomInt } from "node:crypto";
 import { configureAgentEnv } from "./agent-helpers";
 import { adminClient, anonClient } from "./helpers/clients";
 import { createApiKey, createTestAccount } from "./helpers/accounts";
+import { callOps, type OpsCall, type OpsHandler } from "./helpers/staff";
 
 /*
  * Network blocks and per-account rate-limit overrides (migration 00119):
@@ -18,23 +19,13 @@ configureAgentEnv();
 delete process.env.TURNSTILE_SITE_KEY;
 delete process.env.TURNSTILE_SECRET_KEY;
 
-vi.mock("@/lib/staff", async (importOriginal) => {
-  const real = await importOriginal<typeof import("@/lib/staff")>();
-  return {
-    ...real,
-    authenticateStaffRequest: async (request: Request) => {
-      const id = request.headers.get("x-test-staff");
-      return id
-        ? { success: true, userId: id }
-        : { success: false, response: Response.json({ error: "Not found" }, { status: 404 }) };
-    },
-  };
-});
+vi.mock("@/lib/staff", async (importOriginal) =>
+  (await import("./helpers/staff")).admitTestStaff(importOriginal)
+);
 
 const admin = adminClient();
 
-type Handler = (r: Request, c: { params: Promise<Record<string, string>> }) => Promise<Response>;
-type Route = Partial<Record<"GET" | "POST" | "PUT" | "PATCH" | "DELETE", Handler>>;
+type Route = Partial<Record<"GET" | "POST" | "PUT" | "PATCH" | "DELETE", OpsHandler>>;
 
 let routes: Record<string, Route>;
 let flushHits: () => Promise<void>;
@@ -59,26 +50,8 @@ async function createUser() {
   });
 }
 
-async function call(
-  route: string,
-  method: keyof Route,
-  opts: { body?: unknown; params?: Record<string, string>; staff?: string | null; ip?: string } = {}
-) {
-  const staff = opts.staff === undefined ? staffId : opts.staff;
-  const res = await routes[route][method]!(
-    new Request("http://localhost/api/ops/blocks", {
-      method,
-      headers: {
-        "content-type": "application/json",
-        "cf-connecting-ip": opts.ip ?? "198.51.100.41",
-        ...(staff ? { "x-test-staff": staff } : {}),
-      },
-      body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
-    }),
-    { params: Promise.resolve(opts.params ?? {}) }
-  );
-  return { status: res.status, body: (await res.json()) as Record<string, unknown> };
-}
+const call = (route: string, method: keyof Route, opts: OpsCall = {}) =>
+  callOps(routes[route][method]!, method, { staff: staffId, ip: "198.51.100.41", ...opts });
 
 async function block(network: string, extra: Record<string, unknown> = {}) {
   const res = await call("blocks", "POST", {

@@ -25,6 +25,7 @@ import {
 } from "./agent-helpers";
 import { createTestAccount, signIn } from "./helpers/accounts";
 import { adminClient } from "./helpers/clients";
+import { createTestTeam } from "./helpers/teams";
 
 configureAgentEnv();
 
@@ -296,12 +297,7 @@ describe("credentials approved before a suspension", () => {
 
   it("a team issuer's connect window binds nothing", async () => {
     const who = await account("window");
-    const { data: team, error } = await admin.rpc("create_team_with_owner", {
-      p_user_id: who.id,
-      p_name: `Suspension ${RUN}`,
-    });
-    if (error) throw error;
-    const teamId = (team as { id: string }).id;
+    const teamId = await createTestTeam(who.id);
     const issuer = `https://identity.idjag-test.local/issuers/suspended-${RUN}`;
     const { data: trust, error: trustError } = await admin
       .from("team_idjag_issuers")

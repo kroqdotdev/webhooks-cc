@@ -36,6 +36,7 @@ import { POST as polarWebhookRoute } from "@/app/api/polar-webhook/route";
 import { polarWebhookRequest } from "./helpers/polar";
 import { adminClient } from "./helpers/clients";
 import { createTestAccount, signIn } from "./helpers/accounts";
+import { bearerRequest } from "./helpers/request";
 
 // An account holds its Polar customer alone, so a fixed id would fail every
 // later run once one account is left behind.
@@ -44,16 +45,6 @@ const CUSTOMER_ID = `polar_cust_${RUN}`;
 const SUBSCRIPTION_ID = `polar_sub_${RUN}`;
 
 const admin = adminClient<Database>();
-
-function authRequest(path: string, accessToken: string, init?: RequestInit): Request {
-  const headers = new Headers(init?.headers);
-  headers.set("Authorization", `Bearer ${accessToken}`);
-
-  return new Request(`https://webhooks.cc${path}`, {
-    ...init,
-    headers,
-  });
-}
 
 async function updateUser(
   userId: string,
@@ -117,7 +108,7 @@ describe("Supabase Billing Integration", () => {
     });
 
     const response = await checkoutBillingRoute(
-      authRequest("/api/billing/checkout", accessToken, { method: "POST" })
+      bearerRequest("/api/billing/checkout", accessToken, { method: "POST" })
     );
 
     expect(response.status).toBe(200);
@@ -168,7 +159,7 @@ describe("Supabase Billing Integration", () => {
     });
 
     const cancelResponse = await cancelBillingRoute(
-      authRequest("/api/billing/cancel", accessToken, { method: "POST" })
+      bearerRequest("/api/billing/cancel", accessToken, { method: "POST" })
     );
     expect(cancelResponse.status).toBe(200);
 
@@ -182,7 +173,7 @@ describe("Supabase Billing Integration", () => {
     expect(canceledUser?.cancel_at_period_end).toBe(true);
 
     const resubscribeResponse = await resubscribeBillingRoute(
-      authRequest("/api/billing/resubscribe", accessToken, { method: "POST" })
+      bearerRequest("/api/billing/resubscribe", accessToken, { method: "POST" })
     );
     expect(resubscribeResponse.status).toBe(200);
 
@@ -344,7 +335,7 @@ describe("Supabase Billing Integration", () => {
     expect(deviceCodeError).toBeNull();
 
     const response = await deleteAccountRoute(
-      authRequest("/api/account", accessToken, { method: "DELETE" })
+      bearerRequest("/api/account", accessToken, { method: "DELETE" })
     );
 
     expect(response.status).toBe(200);

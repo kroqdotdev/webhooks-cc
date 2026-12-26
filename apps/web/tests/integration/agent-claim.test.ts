@@ -27,6 +27,7 @@ import {
 } from "./agent-helpers";
 import { adminClient } from "./helpers/clients";
 import { createTestAccount, signIn } from "./helpers/accounts";
+import { captureWebhook } from "./helpers/capture";
 
 configureAgentEnv();
 
@@ -142,19 +143,7 @@ describe("agent claim ceremony", () => {
     const endpoint = await (
       await routes.sandboxCreate(bearer("POST", "/api/agent/sandbox/endpoints", agent.token, {}))
     ).json();
-    for (const path of ["/one", "/two"]) {
-      await admin.rpc("capture_webhook", {
-        p_slug: endpoint.slug,
-        p_method: "POST",
-        p_path: path,
-        p_headers: {},
-        p_body: "{}",
-        p_query_params: {},
-        p_content_type: "application/json",
-        p_ip: "203.0.113.4",
-        p_received_at: new Date().toISOString(),
-      });
-    }
+    for (const path of ["/one", "/two"]) await captureWebhook(endpoint.slug, { p_path: path });
     const claimToken = agent.claimToken;
 
     // 4a. The agent starts an attempt naming Alice.

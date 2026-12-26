@@ -2,6 +2,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createEndpointForUser } from "@/lib/supabase/endpoints";
 import { adminClient } from "./helpers/clients";
 import { createTestAccount } from "./helpers/accounts";
+import { captureWebhook as capture } from "./helpers/capture";
+import { activateTeam, createTestTeam, shareEndpoint } from "./helpers/teams";
 
 const admin = adminClient();
 
@@ -23,77 +25,10 @@ async function createTestUser(email: string, name: string): Promise<string> {
   return createTestAccount(email, { name, track: createdUserIds });
 }
 
-async function createTestTeam(userId: string, name: string): Promise<string> {
-  const { data, error } = await admin.rpc("create_team_with_owner", {
-    p_user_id: userId,
-    p_name: name,
-  });
-  if (error) throw error;
-  const team = data as { id?: string; error?: string };
-  if (!team.id) throw new Error(`create_team_with_owner failed: ${team.error}`);
-  createdTeamIds.push(team.id);
-  return team.id;
-}
-
 async function createTestEndpoint(userId: string, name: string) {
   const endpoint = await createEndpointForUser({ userId, name });
   createdEndpointIds.push(endpoint.id);
   return endpoint;
-}
-
-/**
- * Share an endpoint into a team by direct insert (team_endpoints is deny-all
- * under RLS; the service-role client bypasses it).
- */
-async function shareEndpoint(
-  teamId: string,
-  endpointId: string,
-  sharedBy: string,
-  sharedAt?: Date
-) {
-  const row: Record<string, unknown> = {
-    team_id: teamId,
-    endpoint_id: endpointId,
-    shared_by: sharedBy,
-  };
-  if (sharedAt) row.shared_at = sharedAt.toISOString();
-
-  const { error } = await admin.from("team_endpoints").insert(row);
-  if (error) throw error;
-}
-
-/** Calls the receiver's hot-path stored procedure. */
-async function capture(slug: string) {
-  const { data, error } = await admin.rpc("capture_webhook", {
-    p_slug: slug,
-    p_method: "POST",
-    p_path: "/",
-    p_headers: { "content-type": "application/json" },
-    p_body: '{"n":1}',
-    p_query_params: {},
-    p_content_type: "application/json",
-    p_ip: "127.0.0.1",
-    p_received_at: new Date().toISOString(),
-    p_body_raw: null,
-  });
-  if (error) throw error;
-  return data as { status: string; retry_after?: number | null; billing_key?: string };
-}
-
-async function activateTeam(teamId: string, seats: number) {
-  const { error } = await admin
-    .from("teams")
-    .update({
-      subscription_status: "active",
-      seats,
-      request_limit: seats * 100_000,
-      requests_used: 0,
-      period_start: new Date().toISOString(),
-      period_end: new Date(Date.now() + 30 * 86_400_000).toISOString(),
-      polar_subscription_id: `sub_test_${teamId.slice(0, 8)}`,
-    })
-    .eq("id", teamId);
-  if (error) throw error;
 }
 
 async function deactivateTeam(teamId: string) {
@@ -160,7 +95,7 @@ afterAll(async () => {
 
 describe("capture_webhook team-pooled quota", () => {
   it("bills an actively-subscribed team and stamps requests.team_id", async () => {
-    const teamId = await createTestTeam(ownerTeamId, `TQ Billed ${ts}`);
+    const teamId = await createTestTeam(ownerTeamId, { track: createdTeamIds });
     const endpoint = await createTestEndpoint(ownerTeamId, "TQ billed endpoint");
     await shareEndpoint(teamId, endpoint.id, ownerTeamId);
     await activateTeam(teamId, 2);
@@ -186,7 +121,7 @@ describe("capture_webhook team-pooled quota", () => {
   });
 
   it("returns quota_exceeded with retry_after when the team pool is exhausted", async () => {
-    const teamId = await createTestTeam(ownerTeamId, `TQ Exhausted ${ts}`);
+    const teamId = await createTestTeam(ownerTeamId, { track: createdTeamIds });
     const endpoint = await createTestEndpoint(ownerTeamId, "TQ exhausted endpoint");
     await shareEndpoint(teamId, endpoint.id, ownerTeamId);
     await activateTeam(teamId, 1);
@@ -210,7 +145,7 @@ describe("capture_webhook team-pooled quota", () => {
   });
 
   it("returns quota_exceeded with a null retry_after when the exhausted team has no period end", async () => {
-    const teamId = await createTestTeam(ownerTeamId, `TQ NoPeriod ${ts}`);
+    const teamId = await createTestTeam(ownerTeamId, { track: createdTeamIds });
     const endpoint = await createTestEndpoint(ownerTeamId, "TQ no-period endpoint");
     await shareEndpoint(teamId, endpoint.id, ownerTeamId);
     await activateTeam(teamId, 1);
@@ -233,7 +168,7 @@ describe("capture_webhook team-pooled quota", () => {
   });
 
   it("falls back to the owner's personal quota when the team has no subscription", async () => {
-    const teamId = await createTestTeam(ownerFallbackId, `TQ Inactive ${ts}`);
+    const teamId = await createTestTeam(ownerFallbackId, { track: createdTeamIds });
     const endpoint = await createTestEndpoint(ownerFallbackId, "TQ inactive endpoint");
     await shareEndpoint(teamId, endpoint.id, ownerFallbackId);
     // subscription_status stays null — team is not billable.
@@ -254,8 +189,8 @@ describe("capture_webhook team-pooled quota", () => {
   });
 
   it("bills the oldest active share, and the next one after it is deactivated", async () => {
-    const firstTeamId = await createTestTeam(ownerTeamId, `TQ Oldest ${ts}`);
-    const secondTeamId = await createTestTeam(ownerTeamId, `TQ Newest ${ts}`);
+    const firstTeamId = await createTestTeam(ownerTeamId, { track: createdTeamIds });
+    const secondTeamId = await createTestTeam(ownerTeamId, { track: createdTeamIds });
     const endpoint = await createTestEndpoint(ownerTeamId, "TQ multi-share endpoint");
 
     const earlier = new Date(Date.now() - 60_000);
@@ -296,8 +231,8 @@ describe("capture_webhook team-pooled quota", () => {
   it("bills by shared_at even when the newest share was inserted first", async () => {
     // Same scenario as above with the INSERT order reversed: this pins the
     // ordering to shared_at rather than insertion (id) order.
-    const oldestTeamId = await createTestTeam(ownerTeamId, `TQ OrderOld ${ts}`);
-    const newestTeamId = await createTestTeam(ownerTeamId, `TQ OrderNew ${ts}`);
+    const oldestTeamId = await createTestTeam(ownerTeamId, { track: createdTeamIds });
+    const newestTeamId = await createTestTeam(ownerTeamId, { track: createdTeamIds });
     const endpoint = await createTestEndpoint(ownerTeamId, "TQ reversed-order endpoint");
 
     const earlier = new Date(Date.now() - 120_000);

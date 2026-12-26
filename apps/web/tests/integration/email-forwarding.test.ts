@@ -7,6 +7,8 @@ import { getForwardSecret, queueRedelivery } from "@/lib/supabase/forwarding";
 import { runForwardingBatch } from "@/lib/forwarding/worker";
 import { adminClient } from "./helpers/clients";
 import { createTestAccount } from "./helpers/accounts";
+import { captureMail } from "./helpers/capture";
+import { deleteForwardingEndpoints, deliveries } from "./helpers/forwarding";
 
 /**
  * Email forwarding against the local database (migrations 00050 and 00063,
@@ -21,7 +23,7 @@ import { createTestAccount } from "./helpers/accounts";
 const admin = adminClient();
 
 let userId: string;
-const endpoints: { id: string; slug: string }[] = [];
+const endpointIds: string[] = [];
 let server: Server;
 let base: string;
 const received: { path: string; headers: IncomingHttpHeaders; body: string }[] = [];
@@ -46,21 +48,13 @@ beforeAll(async () => {
 afterAll(async () => {
   server?.closeAllConnections();
   server?.close();
-  for (const endpoint of endpoints) {
-    await admin
-      .from("endpoint_destinations")
-      .update({ enabled: false })
-      .eq("endpoint_id", endpoint.id);
-    await admin.from("requests").delete().eq("endpoint_id", endpoint.id);
-    await admin.from("endpoints").update({ request_count: 0 }).eq("id", endpoint.id);
-    await admin.from("endpoints").delete().eq("id", endpoint.id);
-  }
+  await deleteForwardingEndpoints(endpointIds);
   if (userId) await admin.auth.admin.deleteUser(userId);
 });
 
 async function forwardingEndpoint(path: string, enabled = true) {
   const endpoint = await createEndpointForUser({ userId, name: "Forwarding" });
-  endpoints.push({ id: endpoint.id, slug: endpoint.slug });
+  endpointIds.push(endpoint.id);
   await updateEndpointBySlugForUser({
     userId,
     slug: endpoint.slug,
@@ -70,41 +64,8 @@ async function forwardingEndpoint(path: string, enabled = true) {
   return endpoint;
 }
 
-async function capture(slug: string, kind: "email" | "http" = "email") {
-  const email = kind === "email";
-  const { data, error } = await admin.rpc("capture_webhook", {
-    p_slug: slug,
-    p_method: email ? "EMAIL" : "POST",
-    p_path: email ? `${slug}@mailhooks.cc` : "/",
-    p_headers: { subject: "Hello" },
-    p_body: email ? "Subject: Hello\r\n\r\nYour code is 482913.\r\n" : "{}",
-    p_query_params: {},
-    p_content_type: email ? "message/rfc822" : "application/json",
-    p_ip: "192.0.2.10",
-    p_received_at: new Date().toISOString(),
-    p_body_raw: null,
-    ...(email
-      ? {
-          p_kind: "email",
-          p_email: { subject: "Hello", text: "Your code is 482913." },
-          p_dedupe_key: null,
-          p_retry: false,
-          p_size: null,
-        }
-      : {}),
-  });
-  if (error) throw error;
-  return (data as { request_id: string }).request_id;
-}
-
-async function deliveries(endpointId: string) {
-  const { data, error } = await admin
-    .from("email_deliveries")
-    .select("id, request_id, status, attempts, next_attempt_at, last_status, last_error")
-    .eq("endpoint_id", endpointId)
-    .order("created_at");
-  if (error) throw error;
-  return data;
+async function capture(slug: string) {
+  return (await captureMail(slug, { subject: "Hello", text: "Your code is 482913." })).request_id;
 }
 
 /** Runs the worker until the endpoint's deliveries have each been tried once. */
@@ -126,7 +87,7 @@ async function drain(endpointId: string) {
 describe("email forwarding", () => {
   it("makes a secret with the first URL and needs a URL to turn on", async () => {
     const endpoint = await createEndpointForUser({ userId, name: "Setup" });
-    endpoints.push({ id: endpoint.id, slug: endpoint.slug });
+    endpointIds.push(endpoint.id);
     await expect(
       updateEndpointBySlugForUser({ userId, slug: endpoint.slug, forwardEnabled: true })
     ).rejects.toThrow("Add a URL before turning forwarding on.");

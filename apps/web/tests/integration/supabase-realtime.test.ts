@@ -2,10 +2,10 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/supabase/database";
 import { createEndpointForUser } from "@/lib/supabase/endpoints";
-import { createTeam } from "@/lib/supabase/teams-crud";
 import { shareEndpointWithTeam } from "@/lib/supabase/teams-endpoints";
 import { adminClient, anonClient } from "./helpers/clients";
 import { createTestAccount, signedInClient } from "./helpers/accounts";
+import { activateTeam, createTestTeam } from "./helpers/teams";
 
 const admin = adminClient<Database>();
 
@@ -250,28 +250,8 @@ describe("Supabase Realtime broadcast topics", () => {
     const member = await createUser("test-realtime-member");
     let teamId = "";
     try {
-      const created = await createTeam(owner.id, "Realtime Team");
-      if ("error" in created) throw new Error(created.error);
-      teamId = created.id;
-
-      // Active Teams subscription with a free seat (mirrors supabase-teams.test.ts).
-      const { error: activateError } = await admin
-        .from("teams")
-        .update({
-          subscription_status: "active",
-          seats: 2,
-          request_limit: 200_000,
-          requests_used: 0,
-          period_start: new Date().toISOString(),
-          period_end: new Date(Date.now() + 30 * 86_400_000).toISOString(),
-        })
-        .eq("id", teamId);
-      expect(activateError).toBeNull();
-
-      const { error: memberInsertError } = await admin
-        .from("team_members")
-        .insert({ team_id: teamId, user_id: member.id, role: "member" });
-      expect(memberInsertError).toBeNull();
+      teamId = await createTestTeam(owner.id, { members: [member.id] });
+      await activateTeam(teamId, 2, { polar_subscription_id: null });
 
       const share = await shareEndpointWithTeam(owner.id, teamId, endpointId);
       expect(share.success).toBe(true);

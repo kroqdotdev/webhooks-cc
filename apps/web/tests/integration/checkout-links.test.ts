@@ -81,6 +81,7 @@ configureAgentEnv();
 import { polarWebhookRequest } from "./helpers/polar";
 import { adminClient } from "./helpers/clients";
 import { createApiKey, createTestAccount, signIn } from "./helpers/accounts";
+import { createTestTeam } from "./helpers/teams";
 
 const admin = adminClient();
 
@@ -122,23 +123,8 @@ async function makeUser(label: string, fields: Record<string, unknown> = {}): Pr
 /** A browser session's access token for the user. */
 const sessionToken = (userId: string) => signIn(emails.get(userId)!);
 
-async function makeTeam(owner: string, member?: string): Promise<string> {
-  const { data, error } = await admin.rpc("create_team_with_owner", {
-    p_user_id: owner,
-    p_name: `Checkout links ${ts}`,
-  });
-  if (error) throw error;
-  const team = data as { id?: string; error?: string };
-  if (!team.id) throw new Error(`create_team_with_owner failed: ${team.error}`);
-  teams.push(team.id);
-  if (member) {
-    const { error: memberError } = await admin
-      .from("team_members")
-      .insert({ team_id: team.id, user_id: member, role: "member" });
-    if (memberError) throw memberError;
-  }
-  return team.id;
-}
+const makeTeam = (owner: string, member?: string) =>
+  createTestTeam(owner, { members: member ? [member] : [], track: teams });
 
 async function create(token: string, body: unknown) {
   const response = await createRoute(bearer("POST", "/api/billing/checkouts", token, body));

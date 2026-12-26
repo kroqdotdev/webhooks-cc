@@ -122,6 +122,7 @@ import { getLastMessageForEmail, __resetEmailTestStore } from "@/lib/email/dev-t
 import { removeTwoFactor } from "@/lib/mfa-recovery";
 import { adminClient } from "./helpers/clients";
 import { createApiKey, createTestAccount } from "./helpers/accounts";
+import { activateTeam, createTestTeam } from "./helpers/teams";
 
 const admin = adminClient();
 
@@ -219,25 +220,13 @@ describe("agent spend budget", () => {
     member = await makeUser("member");
     ownerKey = (await createApiKey(owner, "deploy bot")).id;
     memberKey = (await createApiKey(member, "member bot")).id;
-    const { data, error } = await admin.rpc("create_team_with_owner", {
-      p_user_id: owner,
-      p_name: "Acme budget",
+    teamId = await createTestTeam(owner, { members: [member] });
+    await activateTeam(teamId, 3, {
+      polar_customer_id: `cus_ab_${ts}`,
+      polar_subscription_id: SUB,
+      period_start: new Date(Date.now() - 10 * 86_400_000).toISOString(),
+      period_end: new Date(Date.now() + 20 * 86_400_000).toISOString(),
     });
-    if (error) throw error;
-    teamId = (data as { id: string }).id;
-    const { error: teamError } = await admin
-      .from("teams")
-      .update({
-        polar_customer_id: `cus_ab_${ts}`,
-        polar_subscription_id: SUB,
-        subscription_status: "active",
-        seats: 3,
-        period_start: new Date(Date.now() - 10 * 86_400_000).toISOString(),
-        period_end: new Date(Date.now() + 20 * 86_400_000).toISOString(),
-      })
-      .eq("id", teamId);
-    if (teamError) throw teamError;
-    await admin.from("team_members").insert({ team_id: teamId, user_id: member, role: "member" });
   });
 
   beforeEach(async () => {

@@ -2,12 +2,13 @@ import { AwsClient } from "aws4fetch";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createEndpointForUser } from "@/lib/supabase/endpoints";
 import { createDestination } from "@/lib/supabase/destinations";
-import { runForwardingBatch } from "@/lib/forwarding/worker";
 import { fileDropProblem, parseDestinationInput } from "@/lib/forwarding/destination-input";
 import { dropFileName } from "@/lib/drops/files";
 import { DROP_PASSWORD, reachable, sftp } from "./helpers/drop-servers";
 import { adminClient } from "./helpers/clients";
 import { createTestAccount } from "./helpers/accounts";
+import { captureMail } from "./helpers/capture";
+import { deliveries, drainForwarding } from "./helpers/forwarding";
 
 /**
  * File drop destinations (migration 00074) end to end: captures queue
@@ -45,43 +46,14 @@ async function createUser(plan: string): Promise<string> {
   });
 }
 
-async function capture(slug: string, subject: string) {
-  const { error } = await admin.rpc("capture_webhook", {
-    p_slug: slug,
-    p_method: "EMAIL",
-    p_path: `${slug}@mailhooks.cc`,
-    p_headers: { subject },
-    p_body: "raw",
-    p_query_params: {},
-    p_content_type: "message/rfc822",
-    p_ip: "192.0.2.10",
-    p_received_at: new Date().toISOString(),
-    p_kind: "email",
-    p_email: { subject, text: "body", from: [{ name: null, address: "orders@acme.example" }] },
+const capture = (slug: string, subject: string) =>
+  captureMail(slug, {
+    subject,
+    text: "body",
+    from: [{ name: null, address: "orders@acme.example" }],
   });
-  if (error) throw error;
-}
 
-async function drain(endpointId: string) {
-  for (let i = 0; i < 10; i++) {
-    await runForwardingBatch(16);
-    const { data } = await admin
-      .from("email_deliveries")
-      .select("id")
-      .eq("endpoint_id", endpointId)
-      .eq("status", "pending")
-      .lte("next_attempt_at", new Date().toISOString());
-    if (!data || data.length === 0) return;
-  }
-}
-
-async function deliveries(endpointId: string) {
-  const { data } = await admin
-    .from("email_deliveries")
-    .select("status, format, last_error")
-    .eq("endpoint_id", endpointId);
-  return data ?? [];
-}
+const drain = (endpointId: string) => drainForwarding(endpointId, { dueOnly: true });
 
 const sftpConfig = (folder: string) => ({
   protocol: "sftp",

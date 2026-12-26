@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createEndpointForUser } from "@/lib/supabase/endpoints";
 import { adminClient, anonClient } from "./helpers/clients";
 import { createTestAccount } from "./helpers/accounts";
+import { activateTeam as subscribeTeam, createTestTeam } from "./helpers/teams";
 
 const admin = adminClient();
 const anon = anonClient();
@@ -24,18 +25,6 @@ const createdEndpointIds: string[] = [];
 
 async function createTestUser(email: string, name: string): Promise<string> {
   return createTestAccount(email, { name, track: createdUserIds });
-}
-
-async function createTestTeam(userId: string, name: string): Promise<string> {
-  const { data, error } = await admin.rpc("create_team_with_owner", {
-    p_user_id: userId,
-    p_name: name,
-  });
-  if (error) throw error;
-  const team = data as { id?: string; error?: string };
-  if (!team.id) throw new Error(`create_team_with_owner failed: ${team.error}`);
-  createdTeamIds.push(team.id);
-  return team.id;
 }
 
 /** team_invites is deny-all under RLS; the service-role client bypasses it. */
@@ -113,27 +102,12 @@ async function getTeam(teamId: string) {
   };
 }
 
-async function activateTeam(
-  teamId: string,
-  seats: number,
-  overrides: Record<string, unknown> = {}
-) {
-  const { error } = await admin
-    .from("teams")
-    .update({
-      subscription_status: "active",
-      seats,
-      request_limit: seats * 100_000,
-      requests_used: 0,
-      period_start: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString(),
-      period_end: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
-      cancel_at_period_end: false,
-      polar_subscription_id: `sub_test_${teamId.slice(0, 8)}`,
-      ...overrides,
-    })
-    .eq("id", teamId);
-  if (error) throw error;
-}
+/** On a subscription whose period began 30 days ago. */
+const activateTeam = (teamId: string, seats: number, fields: Record<string, unknown> = {}) =>
+  subscribeTeam(teamId, seats, {
+    period_start: new Date(Date.now() - 30 * 86_400_000).toISOString(),
+    ...fields,
+  });
 
 async function runBillingResets() {
   const { data, error } = await admin.rpc("process_billing_period_resets");
@@ -197,7 +171,7 @@ afterAll(async () => {
 
 describe("accept_team_invite seat cap", () => {
   it("refuses to seat a member on a team without an active subscription", async () => {
-    const teamId = await createTestTeam(ownerId, `TL Inactive ${ts}`);
+    const teamId = await createTestTeam(ownerId, { track: createdTeamIds });
     const inviteId = await createPendingInvite(teamId, ownerId, memberId, MEMBER_EMAIL);
 
     const result = await acceptInviteRpc(memberId, inviteId, "seat_inactive");
@@ -208,7 +182,7 @@ describe("accept_team_invite seat cap", () => {
   });
 
   it("seats members up to the seat count and rolls the overflow invite back", async () => {
-    const teamId = await createTestTeam(ownerId, `TL Seats ${ts}`);
+    const teamId = await createTestTeam(ownerId, { track: createdTeamIds });
     // 2 seats, and the owner's membership already occupies one of them.
     await activateTeam(teamId, 2);
 
@@ -240,7 +214,7 @@ describe("accept_team_invite seat cap", () => {
 
 describe("process_billing_period_resets for teams", () => {
   it("renews an active team at period end", async () => {
-    const teamId = await createTestTeam(ownerId, `TL Renew ${ts}`);
+    const teamId = await createTestTeam(ownerId, { track: createdTeamIds });
     const expiredAt = new Date(Date.now() - 60_000).toISOString();
     await activateTeam(teamId, 3, {
       requests_used: 123,
@@ -266,7 +240,7 @@ describe("process_billing_period_resets for teams", () => {
   });
 
   it("catches up a renewal more than one interval late in a single run", async () => {
-    const teamId = await createTestTeam(ownerId, `TL Late Renew ${ts}`);
+    const teamId = await createTestTeam(ownerId, { track: createdTeamIds });
     const day = 24 * 60 * 60 * 1000;
     // 75 days late = two whole 30-day intervals missed. One run must land the
     // period in the future (start 15 days ago, end 15 days ahead) with a single
@@ -295,7 +269,7 @@ describe("process_billing_period_resets for teams", () => {
   });
 
   it("deactivates a team that canceled at period end", async () => {
-    const teamId = await createTestTeam(ownerId, `TL Cancel ${ts}`);
+    const teamId = await createTestTeam(ownerId, { track: createdTeamIds });
     await activateTeam(teamId, 2, {
       requests_used: 50,
       cancel_at_period_end: true,
@@ -314,7 +288,7 @@ describe("process_billing_period_resets for teams", () => {
   });
 
   it("leaves an active team with a future period alone", async () => {
-    const teamId = await createTestTeam(ownerId, `TL Future ${ts}`);
+    const teamId = await createTestTeam(ownerId, { track: createdTeamIds });
     await activateTeam(teamId, 1, { requests_used: 7 });
     const before = await getTeam(teamId);
 
@@ -329,7 +303,7 @@ describe("process_billing_period_resets for teams", () => {
 
 describe("cleanup_free_user_requests team carve-out", () => {
   it("deletes stale personal requests but spares team-billed ones", async () => {
-    const teamId = await createTestTeam(ownerId, `TL Retention ${ts}`);
+    const teamId = await createTestTeam(ownerId, { track: createdTeamIds });
     const endpoint = await createEndpointForUser({ userId: ownerId, name: "TL retention" });
     createdEndpointIds.push(endpoint.id);
 

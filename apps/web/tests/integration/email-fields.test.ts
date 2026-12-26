@@ -11,6 +11,9 @@ import { GET as getRequest } from "@/app/api/requests/[id]/route";
 import { POST as renderEmail } from "@/app/api/requests/[id]/render/route";
 import { adminClient } from "./helpers/clients";
 import { createTestAccount, signIn } from "./helpers/accounts";
+import { captureMail } from "./helpers/capture";
+import { deleteForwardingEndpoints } from "./helpers/forwarding";
+import { bearerRequest } from "./helpers/request";
 
 /**
  * Named email fields and the inbound provider shapes (migration 00064),
@@ -19,8 +22,6 @@ import { createTestAccount, signIn } from "./helpers/accounts";
  */
 
 const admin = adminClient<Database>();
-// capture_webhook() is the receiver's, not in the web app's types.
-const receiver = adminClient();
 
 interface TestUser {
   id: string;
@@ -30,13 +31,6 @@ interface TestUser {
 async function signedInUser(label: string): Promise<TestUser> {
   const email = `test-fields-${label}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}@webhooks-test.local`;
   return { id: await createTestAccount(email), accessToken: await signIn(email) };
-}
-
-function routeRequest(path: string, bearer: string, init?: RequestInit): Request {
-  const headers = new Headers(init?.headers);
-  headers.set("Authorization", `Bearer ${bearer}`);
-  if (init?.body) headers.set("Content-Type", "application/json");
-  return new Request(`https://webhooks.cc${path}`, { ...init, headers });
 }
 
 const RAW =
@@ -52,31 +46,22 @@ const received: { headers: IncomingHttpHeaders; body: string }[] = [];
 
 async function captureEmail(): Promise<string> {
   const address = `${slug}+inv@mailhooks.cc`;
-  const { data, error } = await receiver.rpc("capture_webhook", {
-    p_slug: slug,
-    p_method: "EMAIL",
-    p_path: address,
-    p_headers: { from: "Acme Billing <billing@acme.example>", subject: "Invoice INV-2041" },
-    p_body: RAW.replace("ACME", address),
-    p_query_params: {},
-    p_content_type: "message/rfc822",
-    p_ip: "192.0.2.10",
-    p_received_at: new Date().toISOString(),
-    p_body_raw: null,
-    p_kind: "email",
-    p_email: {
+  const { request_id } = await captureMail(
+    slug,
+    {
       subject: "Invoice INV-2041",
       from: [{ name: "Acme Billing", address: "billing@acme.example" }],
       to: [{ name: null, address }],
       tag: "inv",
       text: "Paid, thanks.\n\nOn Sat, Acme Billing wrote:\n> Total: 42.00 EUR\n",
     },
-    p_dedupe_key: null,
-    p_retry: false,
-    p_size: null,
-  });
-  if (error) throw error;
-  return (data as { request_id: string }).request_id;
+    {
+      p_path: address,
+      p_headers: { from: "Acme Billing <billing@acme.example>", subject: "Invoice INV-2041" },
+      p_body: RAW.replace("ACME", address),
+    }
+  );
+  return request_id;
 }
 
 beforeAll(async () => {
@@ -100,15 +85,7 @@ beforeAll(async () => {
 afterAll(async () => {
   server?.closeAllConnections();
   server?.close();
-  if (endpointId) {
-    await admin
-      .from("endpoint_destinations")
-      .update({ enabled: false })
-      .eq("endpoint_id", endpointId);
-    await admin.from("requests").delete().eq("endpoint_id", endpointId);
-    await admin.from("endpoints").update({ request_count: 0 }).eq("id", endpointId);
-    await admin.from("endpoints").delete().eq("id", endpointId);
-  }
+  if (endpointId) await deleteForwardingEndpoints([endpointId]);
   for (const user of [owner, stranger]) if (user?.id) await admin.auth.admin.deleteUser(user.id);
 });
 
@@ -122,7 +99,7 @@ describe("email fields", () => {
 
   it("refuses a pattern RE2 cannot run, and saves a good list for the owner only", async () => {
     const bad = await patchEndpoint(
-      routeRequest(`/api/endpoints/${slug}`, owner.accessToken, {
+      bearerRequest(`/api/endpoints/${slug}`, owner.accessToken, {
         method: "PATCH",
         body: JSON.stringify({ emailFields: [{ name: "a", from: "text", pattern: "(?<=x)y" }] }),
       }),
@@ -132,7 +109,7 @@ describe("email fields", () => {
     expect((await bad.json()).error).toMatch(/^emailFields: field 1: pattern: /);
 
     const ok = await patchEndpoint(
-      routeRequest(`/api/endpoints/${slug}`, owner.accessToken, {
+      bearerRequest(`/api/endpoints/${slug}`, owner.accessToken, {
         method: "PATCH",
         body: JSON.stringify({ emailFields: FIELDS }),
       }),
@@ -142,7 +119,7 @@ describe("email fields", () => {
     expect((await ok.json()).emailFields).toEqual(FIELDS);
 
     const stranger403 = await patchEndpoint(
-      routeRequest(`/api/endpoints/${slug}`, stranger.accessToken, {
+      bearerRequest(`/api/endpoints/${slug}`, stranger.accessToken, {
         method: "PATCH",
         body: JSON.stringify({ emailFields: [] }),
       }),
@@ -154,7 +131,7 @@ describe("email fields", () => {
   it("previews unsaved fields on the newest email", async () => {
     requestId = await captureEmail();
     const response = await previewFields(
-      routeRequest(`/api/endpoints/${slug}/email-fields/preview`, owner.accessToken, {
+      bearerRequest(`/api/endpoints/${slug}/email-fields/preview`, owner.accessToken, {
         method: "POST",
         body: JSON.stringify({
           emailFields: [...FIELDS, { name: "nope", from: "subject", pattern: "PO-\\d+" }],
@@ -172,7 +149,7 @@ describe("email fields", () => {
 
   it("serves the values and the reply text with the email", async () => {
     const response = await getRequest(
-      routeRequest(`/api/requests/${requestId}?extracts=true`, owner.accessToken),
+      bearerRequest(`/api/requests/${requestId}?extracts=true`, owner.accessToken),
       { params: Promise.resolve({ id: requestId }) }
     );
     const body = await response.json();
@@ -182,7 +159,7 @@ describe("email fields", () => {
 
   it("renders the email as Postmark posts it, for the owner and not for others", async () => {
     const response = await renderEmail(
-      routeRequest(`/api/requests/${requestId}/render`, owner.accessToken, {
+      bearerRequest(`/api/requests/${requestId}/render`, owner.accessToken, {
         method: "POST",
         body: JSON.stringify({ format: "postmark" }),
       }),
@@ -198,7 +175,7 @@ describe("email fields", () => {
     });
 
     const denied = await renderEmail(
-      routeRequest(`/api/requests/${requestId}/render`, stranger.accessToken, {
+      bearerRequest(`/api/requests/${requestId}/render`, stranger.accessToken, {
         method: "POST",
         body: JSON.stringify({ format: "postmark" }),
       }),
@@ -210,7 +187,7 @@ describe("email fields", () => {
   it("renders the exact bytes in base64 when asked, and refuses another encoding", async () => {
     const render = (body: Record<string, unknown>) =>
       renderEmail(
-        routeRequest(`/api/requests/${requestId}/render`, owner.accessToken, {
+        bearerRequest(`/api/requests/${requestId}/render`, owner.accessToken, {
           method: "POST",
           body: JSON.stringify(body),
         }),

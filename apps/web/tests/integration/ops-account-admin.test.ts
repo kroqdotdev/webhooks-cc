@@ -10,18 +10,9 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Database } from "@/lib/supabase/database";
 
-vi.mock("@/lib/staff", async (importOriginal) => {
-  const real = await importOriginal<typeof import("@/lib/staff")>();
-  return {
-    ...real,
-    authenticateStaffRequest: async (request: Request) => {
-      const id = request.headers.get("x-test-staff");
-      return id
-        ? { success: true, userId: id }
-        : { success: false, response: Response.json({ error: "Not found" }, { status: 404 }) };
-    },
-  };
-});
+vi.mock("@/lib/staff", async (importOriginal) =>
+  (await import("./helpers/staff")).admitTestStaff(importOriginal)
+);
 
 const polarCalled = vi.hoisted(() => ({ count: 0 }));
 vi.mock("@/lib/polar", async (importOriginal) => {
@@ -40,11 +31,11 @@ import { waitForMail } from "./helpers/mail";
 import { psqlSession } from "./helpers/psql";
 import { adminClient } from "./helpers/clients";
 import { createApiKey, createTestAccount, signedInClient } from "./helpers/accounts";
+import { callOps, type OpsCall, type OpsHandler } from "./helpers/staff";
 
 const admin = adminClient<Database>();
 
-type Handler = (r: Request, c: { params: Promise<Record<string, string>> }) => Promise<Response>;
-type Route = { POST?: Handler; GET?: Handler; DELETE?: Handler };
+type Route = { POST?: OpsHandler; GET?: OpsHandler; DELETE?: OpsHandler };
 
 let routes: Record<string, Route>;
 let lastMessage: (
@@ -64,33 +55,8 @@ async function createUser(confirmed = true) {
   return { id: userId, email };
 }
 
-async function call(
-  route: string,
-  method: "GET" | "POST" | "DELETE",
-  opts: {
-    body?: unknown;
-    params?: Record<string, string>;
-    query?: string;
-    staff?: string | null;
-  } = {}
-) {
-  const staff = opts.staff === undefined ? staffId : opts.staff;
-  const res = await routes[route][method]!(
-    new Request(`http://localhost/api/ops/x${opts.query ?? ""}`, {
-      method,
-      headers: {
-        "content-type": "application/json",
-        "cf-connecting-ip": "198.51.100.41",
-        ...(staff ? { "x-test-staff": staff } : {}),
-      },
-      body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
-    }),
-    { params: Promise.resolve(opts.params ?? {}) }
-  );
-  // The routes' answers are read field by field below.
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  return { status: res.status, body: (await res.json()) as Record<string, any> };
-}
+const call = (route: string, method: "GET" | "POST" | "DELETE", opts: OpsCall = {}) =>
+  callOps(routes[route][method]!, method, { staff: staffId, ip: "198.51.100.41", ...opts });
 
 async function userRow(id: string) {
   const { data, error } = await admin.from("users").select("*").eq("id", id).single();
@@ -846,9 +812,9 @@ describe("teams", () => {
     );
     const byId = await call("teams", "GET", { query: `?q=${teamId}` });
     expect((byId.body as unknown as { id: string }[])[0].id).toBe(teamId);
-    const wild = await call("teams", "GET", { query: `?q=${encodeURIComponent("%")}` });
+    const wild = await call("teams", "GET", { query: `?q=${encodeURIComponent(`ops%${ts}`)}` });
     expect(wild.status).toBe(200);
-    // Unescaped, "%" would match every team and answer the newest, this one among them.
+    // Unescaped, "%" would stand for the space in this team's name.
     expect((wild.body as unknown as { id: string }[]).map((team) => team.id)).not.toContain(teamId);
 
     const viewedBefore = await teamViews(teamId);

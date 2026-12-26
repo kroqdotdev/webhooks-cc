@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { createEndpointForUser } from "@/lib/supabase/endpoints";
 import { adminClient } from "./helpers/clients";
 import { createTestAccount } from "./helpers/accounts";
+import { captureWebhook } from "./helpers/capture";
 
 /**
  * Migration 00111: the hourly snapshots behind the ops overview's "Last 24h"
@@ -30,20 +31,8 @@ async function endpointFor(userId: string) {
 }
 
 async function capture(slug: string, receivedAt = new Date()) {
-  const { data, error } = await admin.rpc("capture_webhook", {
-    p_slug: slug,
-    p_method: "POST",
-    p_path: "/",
-    p_headers: { "content-type": "application/json" },
-    p_body: "{}",
-    p_query_params: {},
-    p_content_type: "application/json",
-    p_ip: "127.0.0.1",
-    p_received_at: receivedAt.toISOString(),
-    p_body_raw: null,
-  });
-  if (error) throw error;
-  expect((data as { status: string }).status).toBe("ok");
+  const { status } = await captureWebhook(slug, { p_received_at: receivedAt.toISOString() });
+  expect(status).toBe("ok");
 }
 
 const utcDay = (date: Date) => date.toISOString().slice(0, 10);

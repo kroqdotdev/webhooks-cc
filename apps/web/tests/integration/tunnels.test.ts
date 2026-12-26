@@ -3,6 +3,7 @@ import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { adminClient } from "./helpers/clients";
 import { createApiKey, createTestAccount } from "./helpers/accounts";
+import { captureWebhook } from "./helpers/capture";
 
 /*
  * The tunnels control plane (lib/tunnels, app/api/edge/*, /api/shares,
@@ -1188,21 +1189,7 @@ describe("limits, names and access while runs are open", () => {
       .select("id")
       .single();
     if (error) throw error;
-    const capture = async () => {
-      const { data, error: captureError } = await admin.rpc("capture_webhook", {
-        p_slug: slug,
-        p_method: "POST",
-        p_path: `/w/${slug}`,
-        p_headers: {},
-        p_body: "{}",
-        p_query_params: {},
-        p_content_type: "application/json",
-        p_ip: "192.0.2.10",
-        p_received_at: new Date().toISOString(),
-      });
-      if (captureError) throw captureError;
-      return (data as { live?: boolean }).live;
-    };
+    const capture = async () => (await captureWebhook(slug, { p_path: `/w/${slug}` })).live;
     const graceOf = async () =>
       (await admin.from("endpoints").select("live_grace_until").eq("id", endpoint.id).single()).data
         ?.live_grace_until ?? null;

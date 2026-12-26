@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createTestAccount, signedInClient } from "./helpers/accounts";
 import { adminClient, anonClient } from "./helpers/clients";
+import { activateTeam, createTestTeam, shareEndpoint } from "./helpers/teams";
 
 /**
  * Migration 00133: what a client role reads through PostgREST follows the
@@ -91,30 +92,9 @@ describe("a session of a suspended account", () => {
         .insert({ user_id: owner.id, key_hash: `test-${run}`, key_prefix: "whcc_test", name: "t" })
         .select("id")
     );
-    const [team] = (await rows(
-      admin
-        .from("teams")
-        .insert({
-          name: "Suspended sessions",
-          created_by: owner.id,
-          subscription_status: "active",
-          seats: 2,
-        })
-        .select("id")
-    )) as { id: string }[];
-    teamId = team!.id;
-    await rows(
-      admin
-        .from("team_members")
-        .insert({ team_id: teamId, user_id: member.id, role: "member" })
-        .select("user_id")
-    );
-    await rows(
-      admin
-        .from("team_endpoints")
-        .insert({ team_id: teamId, endpoint_id: endpointId, shared_by: owner.id })
-        .select("endpoint_id")
-    );
+    teamId = await createTestTeam(owner.id, { members: [member.id] });
+    await activateTeam(teamId, 2);
+    await shareEndpoint(teamId, endpointId, owner.id);
   });
 
   afterAll(async () => {

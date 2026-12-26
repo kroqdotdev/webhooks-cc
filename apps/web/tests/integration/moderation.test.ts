@@ -4,6 +4,7 @@ import { psqlSession } from "./helpers/psql";
 import { enrollAuthenticator } from "../e2e/helpers/staff-session";
 import { adminClient, anonClient } from "./helpers/clients";
 import { createTestAccount, signedInClient, signIn, TEST_PASSWORD } from "./helpers/accounts";
+import { captureWebhook as capture } from "./helpers/capture";
 
 /**
  * Migration 00116: account moderation from the operations center (suspend,
@@ -68,23 +69,6 @@ async function createEndpoint(userId: string | null, label: string) {
   if (error) throw error;
   endpointIds.push(data.id);
   return data as { id: string; slug: string };
-}
-
-async function capture(slug: string) {
-  const { data, error } = await admin.rpc("capture_webhook", {
-    p_slug: slug,
-    p_method: "POST",
-    p_path: "/collect",
-    p_headers: { "content-type": "application/json" },
-    p_body: '{"hello":"world"}',
-    p_query_params: {},
-    p_content_type: "application/json",
-    p_ip: "192.0.2.7",
-    p_received_at: new Date().toISOString(),
-    p_body_raw: null,
-  });
-  if (error) throw error;
-  return data as { status: string; request_id?: string };
 }
 
 async function userRow(id: string) {

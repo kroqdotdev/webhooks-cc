@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { boughtMatches } from "@/lib/billing/checkout-links";
 import { adminClient, anonClient } from "./helpers/clients";
 import { createTestAccount, signedInClient } from "./helpers/accounts";
+import { callOps, type OpsCall, type OpsHandler } from "./helpers/staff";
 
 /*
  * Migration 00118: billing exceptions (/api/ops/billing, marking handled and
@@ -12,24 +13,14 @@ import { createTestAccount, signedInClient } from "./helpers/accounts";
  * x-test-staff, and everything after that is real.
  */
 
-vi.mock("@/lib/staff", async (importOriginal) => {
-  const real = await importOriginal<typeof import("@/lib/staff")>();
-  return {
-    ...real,
-    authenticateStaffRequest: async (request: Request) => {
-      const id = request.headers.get("x-test-staff");
-      return id
-        ? { success: true, userId: id }
-        : { success: false, response: Response.json({ error: "Not found" }, { status: 404 }) };
-    },
-  };
-});
+vi.mock("@/lib/staff", async (importOriginal) =>
+  (await import("./helpers/staff")).admitTestStaff(importOriginal)
+);
 
 const admin = adminClient();
 const anon = anonClient();
 
-type Handler = (r: Request) => Promise<Response>;
-type Route = { GET?: Handler; POST?: Handler; DELETE?: Handler };
+type Route = { GET?: OpsHandler; POST?: OpsHandler; DELETE?: OpsHandler };
 let routes: Record<"billing" | "handled" | "health" | "audit" | "attention", Route>;
 
 const ts = Date.now();
@@ -72,9 +63,8 @@ async function seenOf(key: string): Promise<string | null> {
 async function call(
   route: keyof typeof routes,
   method: keyof Route,
-  opts: { query?: string; body?: unknown; staff?: string | null; autoSeen?: boolean } = {}
+  opts: OpsCall & { autoSeen?: boolean } = {}
 ) {
-  const staff = opts.staff === undefined ? staffId : opts.staff;
   // A note is sent with the time the page showed, as the page sends it.
   if (
     route === "handled" &&
@@ -88,18 +78,11 @@ async function call(
     const seen = await seenOf((opts.body as { key: string }).key);
     opts = { ...opts, body: { ...opts.body, seen: seen ?? new Date().toISOString() } };
   }
-  const res = await routes[route][method]!(
-    new Request(`http://localhost/api/ops/x${opts.query ?? ""}`, {
-      method,
-      headers: {
-        "content-type": "application/json",
-        "cf-connecting-ip": "198.51.100.41",
-        ...(staff ? { "x-test-staff": staff } : {}),
-      },
-      body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
-    })
-  );
-  return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+  return callOps(routes[route][method]!, method, {
+    staff: staffId,
+    ip: "198.51.100.41",
+    ...opts,
+  });
 }
 
 async function seedDuplicate(at: string) {

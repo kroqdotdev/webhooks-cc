@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createEndpointForUser } from "@/lib/supabase/endpoints";
 import { adminClient, anonClient } from "./helpers/clients";
 import { createTestAccount } from "./helpers/accounts";
+import { activateTeam, createTestTeam, shareEndpoint } from "./helpers/teams";
 
 const admin = adminClient();
 
@@ -69,36 +70,6 @@ function proCapped(extra: Record<string, unknown> = {}) {
     period_end: new Date(Date.now() + 20 * DAY_MS).toISOString(),
     ...extra,
   };
-}
-
-/** Shares the user's endpoint into a new subscribed team owned by them. */
-async function billToTeam(userId: string, label: string) {
-  const { data, error } = await admin.rpc("create_team_with_owner", {
-    p_user_id: userId,
-    p_name: `QuotaClaim ${label} ${ts}`,
-  });
-  if (error) throw error;
-  const teamId = (data as { id: string }).id;
-  createdTeamIds.push(teamId);
-
-  const { error: activateError } = await admin
-    .from("teams")
-    .update({
-      subscription_status: "active",
-      seats: 1,
-      request_limit: 100_000,
-      requests_used: 0,
-      period_start: new Date().toISOString(),
-      period_end: new Date(Date.now() + 30 * DAY_MS).toISOString(),
-      polar_subscription_id: `sub_quota_claim_${label}_${ts}`,
-    })
-    .eq("id", teamId);
-  if (activateError) throw activateError;
-
-  const { error: shareError } = await admin
-    .from("team_endpoints")
-    .insert({ team_id: teamId, endpoint_id: endpointOf.get(userId), shared_by: userId });
-  if (shareError) throw shareError;
 }
 
 async function claimAll(): Promise<Map<string, ClaimedUser>> {
@@ -205,7 +176,9 @@ describe("claim_quota_exhausted_users", () => {
       proCapped({ period_start: null, quota_email_sent_at: ago(3 * DAY_MS) })
     );
     ids.proTeamBilledOnly = await createAccount("pro-team-billed", proCapped());
-    await billToTeam(ids.proTeamBilledOnly, "team-billed");
+    const teamId = await createTestTeam(ids.proTeamBilledOnly, { track: createdTeamIds });
+    await activateTeam(teamId, 1);
+    await shareEndpoint(teamId, endpointOf.get(ids.proTeamBilledOnly)!, ids.proTeamBilledOnly);
     // Free, so the per-minute reset job (which renews Pro periods that have
     // ended) cannot reset it before the claim and make the check vacuous.
     ids.periodOver = await createAccount(

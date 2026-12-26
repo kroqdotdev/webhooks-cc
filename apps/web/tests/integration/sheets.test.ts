@@ -12,6 +12,8 @@ import { createApproval, decideApproval, pollApproval } from "@/lib/approvals/st
 import { actionSpec } from "@/lib/approvals/actions";
 import { adminClient } from "./helpers/clients";
 import { createApiKey, createTestAccount, signIn } from "./helpers/accounts";
+import { captureMail } from "./helpers/capture";
+import { drainForwarding } from "./helpers/forwarding";
 
 /**
  * The Google Sheets destination (migration 00068) against a local fake of
@@ -101,35 +103,14 @@ afterAll(async () => {
   if (userId) await admin.auth.admin.deleteUser(userId);
 });
 
-async function capture(slug: string, subject: string) {
-  const { error } = await admin.rpc("capture_webhook", {
-    p_slug: slug,
-    p_method: "EMAIL",
-    p_path: `${slug}@mailhooks.cc`,
-    p_headers: { subject },
-    p_body: "raw",
-    p_query_params: {},
-    p_content_type: "message/rfc822",
-    p_ip: "192.0.2.10",
-    p_received_at: new Date().toISOString(),
-    p_kind: "email",
-    p_email: { subject, text: "body", from: [{ name: null, address: "orders@acme.example" }] },
+const capture = (slug: string, subject: string) =>
+  captureMail(slug, {
+    subject,
+    text: "body",
+    from: [{ name: null, address: "orders@acme.example" }],
   });
-  if (error) throw error;
-}
 
-async function drain(endpointId: string) {
-  for (let i = 0; i < 10; i++) {
-    await runForwardingBatch(16);
-    const { data } = await admin
-      .from("email_deliveries")
-      .select("id")
-      .eq("endpoint_id", endpointId)
-      .eq("status", "pending")
-      .lte("next_attempt_at", new Date().toISOString());
-    if (!data || data.length === 0) return;
-  }
-}
+const drain = (endpointId: string) => drainForwarding(endpointId, { dueOnly: true });
 
 describe("Google Sheets destination", () => {
   it("appends a batch of rows in one call, as text", async () => {

@@ -2,6 +2,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createEndpointForUser } from "@/lib/supabase/endpoints";
 import { adminClient, anonClient } from "./helpers/clients";
 import { createTestAccount } from "./helpers/accounts";
+import { captureWebhook } from "./helpers/capture";
+import { activateTeam, createTestTeam, shareEndpoint } from "./helpers/teams";
 
 const admin = adminClient();
 
@@ -22,22 +24,7 @@ async function createTestEndpoint(userId: string) {
   return endpoint;
 }
 
-async function capture(slug: string, body = '{"n":1}') {
-  const { data, error } = await admin.rpc("capture_webhook", {
-    p_slug: slug,
-    p_method: "POST",
-    p_path: "/",
-    p_headers: { "content-type": "application/json" },
-    p_body: body,
-    p_query_params: {},
-    p_content_type: "application/json",
-    p_ip: "127.0.0.1",
-    p_received_at: new Date().toISOString(),
-    p_body_raw: null,
-  });
-  if (error) throw error;
-  return data as { status: string };
-}
+const capture = (slug: string, body = "{}") => captureWebhook(slug, { p_body: body });
 
 async function statsFor(endpointId: string) {
   const { data, error } = await admin
@@ -109,35 +96,13 @@ describe("endpoint_daily_stats", () => {
   });
 
   it("records team-billed captures with the billing team", async () => {
-    const { data, error } = await admin.rpc("create_team_with_owner", {
-      p_user_id: ownerId,
-      p_name: `Rollup ${ts}`,
-    });
-    if (error) throw error;
-    const teamId = (data as { id: string }).id;
-    createdTeamIds.push(teamId);
-
-    const { error: activateError } = await admin
-      .from("teams")
-      .update({
-        subscription_status: "active",
-        seats: 1,
-        request_limit: 100_000,
-        requests_used: 0,
-        period_start: new Date().toISOString(),
-        period_end: new Date(Date.now() + 30 * 86_400_000).toISOString(),
-        polar_subscription_id: `sub_rollup_${ts}`,
-      })
-      .eq("id", teamId);
-    if (activateError) throw activateError;
+    const teamId = await createTestTeam(ownerId, { track: createdTeamIds });
+    await activateTeam(teamId, 1);
 
     const endpoint = await createTestEndpoint(ownerId);
     expect((await capture(endpoint.slug)).status).toBe("ok");
 
-    const { error: shareError } = await admin
-      .from("team_endpoints")
-      .insert({ team_id: teamId, endpoint_id: endpoint.id, shared_by: ownerId });
-    if (shareError) throw shareError;
+    await shareEndpoint(teamId, endpoint.id, ownerId);
 
     expect((await capture(endpoint.slug)).status).toBe("ok");
 
