@@ -1,7 +1,13 @@
 import { authenticateSessionRequest, extractBearerToken } from "@/lib/api-auth";
+import {
+  authLookupFailed,
+  authUnavailableResponse,
+  sessionLookupFailed,
+  withinLookupTime,
+} from "@/lib/auth-unavailable";
 import { auditUserAction } from "@/lib/audit";
 import { hasVerifiedFactor } from "@/lib/mfa";
-import { passedSecondFactor } from "@/lib/mfa-session";
+import { owesSecondFactor } from "@/lib/mfa-session";
 import { remainingRecoveryCodes, replaceRecoveryCodes } from "@/lib/mfa-recovery";
 import { reportError } from "@/lib/observability";
 import { checkRateLimitByKey } from "@/lib/rate-limit";
@@ -34,17 +40,28 @@ export async function POST(request: Request) {
   if (!auth.success) return auth.response;
   const limited = await checkRateLimitByKey(`mfa:codes:${auth.userId}`, 10, 60 * 60_000);
   if (limited) return limited;
+  const token = extractBearerToken(request)!;
+  let passed: boolean;
   try {
-    const token = extractBearerToken(request)!;
-    const {
-      data: { user },
-    } = await createAdminClient().auth.getUser(token);
-    if (!user || !hasVerifiedFactor(user) || !(await passedSecondFactor(user, token))) {
-      return Response.json(
-        { error: "Turn on two-factor sign-in first, then make recovery codes." },
-        { status: 409 }
-      );
-    }
+    passed = await withinLookupTime(async () => {
+      const {
+        data: { user },
+        error,
+      } = await createAdminClient().auth.getUser(token);
+      if (sessionLookupFailed(error)) throw error;
+      return !!user && hasVerifiedFactor(user) && !(await owesSecondFactor(user, token));
+    });
+  } catch (lookupError) {
+    authLookupFailed("[mfa] checking the session for new recovery codes failed", lookupError);
+    return authUnavailableResponse();
+  }
+  if (!passed) {
+    return Response.json(
+      { error: "Turn on two-factor sign-in first, then make recovery codes." },
+      { status: 409 }
+    );
+  }
+  try {
     const codes = await replaceRecoveryCodes(auth.userId);
     await auditUserAction(request, auth.userId, {
       action: "account.recovery_codes_created",

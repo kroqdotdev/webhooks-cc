@@ -100,7 +100,9 @@ export function describeLoginError(param: string | null): string | null {
   if (!param) return null;
   const value = param.trim();
   if (!value) return null;
-  return LOGIN_ERROR_CODES[value as LoginErrorCode] ?? LOGIN_ERROR_CODES.auth_callback_error;
+  return LOGIN_ERROR_CODES[
+    Object.hasOwn(LOGIN_ERROR_CODES, value) ? (value as LoginErrorCode) : "auth_callback_error"
+  ];
 }
 
 /**

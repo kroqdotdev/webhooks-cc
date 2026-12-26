@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { SiteHeader } from "@/components/nav/site-header";
+import { InlineLoading, PageLoading } from "@/components/page-loading";
 import { SupabaseAuthProvider, useAuth } from "@/components/providers/supabase-auth-provider";
 import { MfaGate } from "@/components/auth/mfa-challenge";
 import { askedAgo, countryName } from "@/lib/asked-from";
@@ -25,7 +26,7 @@ export default function ApprovePage() {
   return (
     <SupabaseAuthProvider>
       <MfaGate>
-        <Suspense fallback={<Loading />}>
+        <Suspense fallback={<PageLoading />}>
           <ApproveContent />
         </Suspense>
       </MfaGate>
@@ -100,13 +101,13 @@ function ApproveContent() {
   const googleBack = searchParams.get("google");
 
   const [phase, setPhase] = useState<Phase>(code ? { kind: "loading" } : { kind: "enter" });
-  const [submitting, setSubmitting] = useState(false);
+  const [submitting, setSubmitting] = useState<"approve" | "refuse" | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isLoading && !isAuthenticated) {
       const here = code ? `/approve?code=${encodeURIComponent(code)}` : "/approve";
-      router.push(`/login?redirect=${encodeURIComponent(here)}`);
+      router.replace(`/login?redirect=${encodeURIComponent(here)}`);
     }
   }, [isAuthenticated, isLoading, router, code]);
 
@@ -141,7 +142,8 @@ function ApproveContent() {
       } else if (googleBack === "late") {
         setPhase({ kind: "gone", message: GOOGLE_LATE });
       } else {
-        void load(code, GOOGLE_PROBLEMS[googleBack] ?? GOOGLE_PROBLEMS.failed);
+        const known = Object.hasOwn(GOOGLE_PROBLEMS, googleBack) ? googleBack : "failed";
+        void load(code, GOOGLE_PROBLEMS[known]);
       }
       return;
     }
@@ -157,7 +159,7 @@ function ApproveContent() {
     summary: string,
     input?: Record<string, unknown>
   ) => {
-    setSubmitting(true);
+    setSubmitting(approve ? "approve" : "refuse");
     setProblem(null);
     try {
       const response = await fetch("/api/approvals/decide", {
@@ -200,7 +202,7 @@ function ApproveContent() {
     } catch (err) {
       setProblem(err instanceof Error ? err.message : "That did not work. Try again.");
     } finally {
-      setSubmitting(false);
+      setSubmitting(null);
     }
   };
 
@@ -211,14 +213,14 @@ function ApproveContent() {
     const accessToken = session?.access_token;
     if (typeof connectionId !== "string" || !accessToken) return;
     setProblem(null);
-    setSubmitting(true);
+    setSubmitting("approve");
     pickFromDrive((nonce) => startDrivePick(accessToken, connectionId, nonce))
       .then((file) => {
         if (file) return decide(review.code, true, review.summary, { file });
-        setSubmitting(false);
+        setSubmitting(null);
       })
       .catch((err: unknown) => {
-        setSubmitting(false);
+        setSubmitting(null);
         setProblem(
           err instanceof DrivePickError || err instanceof Error
             ? err.message
@@ -228,7 +230,7 @@ function ApproveContent() {
   };
 
   const withdraw = async (userCode: string) => {
-    setSubmitting(true);
+    setSubmitting("refuse");
     setProblem(null);
     try {
       const response = await fetch("/api/approvals/decide", {
@@ -242,11 +244,11 @@ function ApproveContent() {
     } catch (err) {
       setProblem(err instanceof Error ? err.message : "That did not work. Try again.");
     } finally {
-      setSubmitting(false);
+      setSubmitting(null);
     }
   };
 
-  if (isLoading || !isAuthenticated) return <Loading />;
+  if (isLoading || !isAuthenticated) return <PageLoading />;
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -254,7 +256,7 @@ function ApproveContent() {
 
       <main className="flex-1 flex items-center justify-center px-4 pt-10 pb-12">
         <div className="w-full max-w-md" data-testid="approve">
-          {phase.kind === "loading" && <Loading inline />}
+          {phase.kind === "loading" && <InlineLoading />}
 
           {phase.kind === "enter" && (
             <EnterCode
@@ -291,7 +293,7 @@ function ApproveContent() {
               )}
               <Button
                 variant="surface"
-                disabled={submitting}
+                disabled={submitting !== null}
                 onClick={() => void withdraw(phase.code)}
               >
                 Withdraw
@@ -369,16 +371,6 @@ function ApproveContent() {
   );
 }
 
-function Loading({ inline = false }: { inline?: boolean }) {
-  return (
-    <div
-      className={`${inline ? "py-16" : "min-h-screen"} flex items-center justify-center text-muted-foreground`}
-    >
-      <span className="animate-pulse">Loading...</span>
-    </div>
-  );
-}
-
 function Notice({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div className="text-center">
@@ -437,7 +429,7 @@ function ReviewPanel(props: {
   review: Review;
   email: string | null;
   problem: string | null;
-  submitting: boolean;
+  submitting: "approve" | "refuse" | null;
   onApprove: () => void;
   onDeny: () => void;
 }) {
@@ -526,10 +518,10 @@ function ReviewPanel(props: {
       <div className="grid gap-3">
         <Button
           className="w-full h-12 text-base"
-          disabled={props.submitting}
+          disabled={props.submitting !== null}
           onClick={props.onApprove}
         >
-          {props.submitting && WORKING[review.action]
+          {props.submitting === "approve" && WORKING[review.action]
             ? WORKING[review.action]
             : review.action === "google.connect"
               ? "Approve and continue to Google"
@@ -542,7 +534,7 @@ function ReviewPanel(props: {
         <Button
           variant="surface"
           className="w-full h-11 text-sm"
-          disabled={props.submitting}
+          disabled={props.submitting !== null}
           onClick={props.onDeny}
         >
           This wasn&apos;t me

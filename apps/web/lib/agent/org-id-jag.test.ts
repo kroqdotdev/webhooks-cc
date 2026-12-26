@@ -729,7 +729,7 @@ describe("orgIdJagGrant", () => {
     }
   });
 
-  test("audits every refusal once the signature holds", async () => {
+  test("audits a refusal once a minute after the signature holds too", async () => {
     for (let i = 0; i < 3; i++) {
       await orgIdJagGrant(
         tokenRequest(),
@@ -737,7 +737,7 @@ describe("orgIdJagGrant", () => {
         await mint({ aud: "https://elsewhere.example" })
       );
     }
-    expect(audited.filter((row) => row.action === "agent.registration.refused")).toHaveLength(3);
+    expect(audited.filter((row) => row.action === "agent.registration.refused")).toHaveLength(1);
   });
 
   test("emails the member when their window binds, and not on a later link", async () => {

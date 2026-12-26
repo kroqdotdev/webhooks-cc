@@ -1,0 +1,9 @@
+{
+  "title": "Approval pages keep your answer",
+  "items": [
+    "The pages where you answer an agent, a CLI login, an app or a checkout link keep your answer, and show which button you pressed",
+    "Back works again after one of these pages sends you to sign in",
+    "An approval for an agent budget shows the team's name on a row of its own, apart from the sentence, so a name cannot change what the sentence says",
+    "Making new recovery codes says when sign-in could not be checked, instead of saying that two-factor sign-in is off"
+  ]
+}
