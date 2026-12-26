@@ -12,9 +12,9 @@ vi.mock("@/lib/polar", async (importOriginal) => {
     }),
   };
 });
+import { teamRequestLimit } from "@/lib/entitlements";
 import { createEndpointForUser } from "@/lib/supabase/endpoints";
 import {
-  TEAM_SEAT_REQUEST_LIMIT,
   applyTeamPolarWebhookEvent,
   claimPendingCheckoutSlot,
   releasePendingCheckoutLease,
@@ -139,7 +139,7 @@ describe("applyTeamPolarWebhookEvent — subscription lifecycle", () => {
     expect(team.polar_customer_id).toBe(LIFECYCLE_CUSTOMER_ID);
     expect(team.subscription_status).toBe("active");
     expect(team.seats).toBe(5);
-    expect(team.request_limit).toBe(5 * TEAM_SEAT_REQUEST_LIMIT);
+    expect(team.request_limit).toBe(teamRequestLimit(5, false));
     expect(team.cancel_at_period_end).toBe(false);
     expect(new Date(team.period_start!).toISOString()).toBe(periodStart.toISOString());
     expect(new Date(team.period_end!).toISOString()).toBe(periodEnd.toISOString());
@@ -223,7 +223,7 @@ describe("applyTeamPolarWebhookEvent — subscription lifecycle", () => {
     expect(team.polar_subscription_id).toBe("sub_2");
     expect(team.subscription_status).toBe("active");
     expect(team.seats).toBe(3);
-    expect(team.request_limit).toBe(3 * TEAM_SEAT_REQUEST_LIMIT);
+    expect(team.request_limit).toBe(teamRequestLimit(3, false));
     expect(team.requests_used).toBe(0);
     expect(new Date(team.period_end!).toISOString()).toBe(newEnd.toISOString());
   });
@@ -462,7 +462,7 @@ describe("applyTeamPolarWebhookEvent — stale subscription events", () => {
     const team = await getTeam(teamId);
     expect(team.subscription_status).toBe("active");
     expect(team.seats).toBeGreaterThanOrEqual(1);
-    expect(team.request_limit).toBeGreaterThanOrEqual(TEAM_SEAT_REQUEST_LIMIT);
+    expect(team.request_limit).toBeGreaterThanOrEqual(teamRequestLimit(1, false));
   });
 });
 
@@ -587,7 +587,7 @@ describe("update_team_seats RPC", () => {
 
     let team = await getTeam(teamId);
     expect(team.seats).toBe(4);
-    expect(team.request_limit).toBe(4 * TEAM_SEAT_REQUEST_LIMIT);
+    expect(team.request_limit).toBe(teamRequestLimit(4, false));
 
     const { data: refused } = await admin.rpc("update_team_seats", {
       p_team_id: teamId,
@@ -597,7 +597,7 @@ describe("update_team_seats RPC", () => {
 
     team = await getTeam(teamId);
     expect(team.seats).toBe(4);
-    expect(team.request_limit).toBe(4 * TEAM_SEAT_REQUEST_LIMIT);
+    expect(team.request_limit).toBe(teamRequestLimit(4, false));
   });
 
   it("reports a missing team and an out-of-range seat count without writing", async () => {

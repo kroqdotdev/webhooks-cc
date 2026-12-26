@@ -39,7 +39,7 @@ export interface ViewSession {
 }
 
 /** How long after its decision a report still opens its account for review. */
-export const REVIEW_AFTER_DECISION_DAYS = 30;
+const REVIEW_AFTER_DECISION_DAYS = 30;
 
 type ViewAction = "view_started" | "view_endpoint" | "view_request" | "view_ended";
 

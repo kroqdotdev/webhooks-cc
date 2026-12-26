@@ -21,7 +21,6 @@ import {
 } from "@/components/ui/select";
 import {
   createDestination,
-  deleteDestination,
   fetchDashboardRequests,
   fetchDestinationSecret,
   previewDestination,
@@ -715,16 +714,6 @@ function GenericDestinationEditor({
   // An edited destination counts as unsaved settings, like a section's own form.
   useReportDirty(dirty, save);
 
-  const remove = async () => {
-    if (!accessToken || !destination) return;
-    try {
-      await deleteDestination(accessToken, slug, destination.id);
-      onDeleted?.();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "The destination could not be removed.");
-    }
-  };
-
   const sendTest = async () => {
     if (!accessToken || !destination || testing) return;
     setTesting(true);
@@ -1253,7 +1242,10 @@ function GenericDestinationEditor({
         </p>
         {destination && (
           <RemoveDestination
-            onRemove={() => void remove()}
+            slug={slug}
+            id={destination.id}
+            onDeleted={onDeleted}
+            onError={setError}
             note="Deliveries still waiting for it are marked failed; its log stays."
           />
         )}

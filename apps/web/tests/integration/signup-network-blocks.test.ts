@@ -12,6 +12,7 @@ import {
   type AgentRoutes,
 } from "./agent-helpers";
 import { adminClient } from "./helpers/clients";
+import { blockHits } from "./helpers/network-blocks";
 
 /*
  * Network blocks on sign-ups (migration 00120). GoTrue's before-user-created
@@ -50,7 +51,6 @@ const createdJtis = new Set<string>();
 
 let routes: AgentRoutes;
 let resetNetworkBlocks: () => void;
-let flushHits: () => Promise<void>;
 let idJagKey: CryptoKey;
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL!;
@@ -87,16 +87,6 @@ async function endBlock(id: string): Promise<void> {
     .eq("id", id);
   if (error) throw error;
   resetNetworkBlocks();
-}
-
-async function hits(id: string): Promise<Record<string, number>> {
-  await flushHits();
-  const { data, error } = await admin
-    .from("network_block_hits")
-    .select("surface, hits")
-    .eq("block_id", id);
-  if (error) throw error;
-  return Object.fromEntries((data ?? []).map((row) => [row.surface, Number(row.hits)]));
 }
 
 /** The hook as GoTrue calls it, run as the database owner. */
@@ -169,7 +159,6 @@ describe("network blocks on sign-ups", () => {
     routes = await loadAgentRoutes();
     const blocks = await import("@/lib/network-blocks");
     resetNetworkBlocks = blocks.resetNetworkBlocks;
-    flushHits = blocks.flushHits;
 
     // A block on either fixed range left live by an earlier, interrupted run
     // of this suite would refuse adding it again.
@@ -207,8 +196,8 @@ describe("network blocks on sign-ups", () => {
       expect(refused(hook(`${v6(0).toUpperCase()}:0001:0:0:0:9`))).toBe(true);
       expect(refused(hook(` ${v6(0)}:1::9/64 `))).toBe(true);
 
-      expect(await hits(narrow)).toEqual({ signups: 3 });
-      expect(await hits(wide)).toEqual({ signups: 1 });
+      expect(await blockHits(narrow)).toEqual({ signups: 3 });
+      expect(await blockHits(wide)).toEqual({ signups: 1 });
     });
 
     it("lets through what it cannot use: no block, another surface, nothing readable", async () => {
@@ -274,7 +263,7 @@ describe("network blocks on sign-ups", () => {
       expect(refused(hook("::ffff:198.51.100.70"))).toBe(true);
       expect(refused(hook("198.51.100.71"))).toBe(true);
       expect(hook("198.51.100.200")).toEqual({});
-      expect(await hits(id)).toEqual({ signups: 2 });
+      expect(await blockHits(id)).toEqual({ signups: 2 });
     });
 
     it("stops refusing once the block expires or ends", async () => {
@@ -316,7 +305,7 @@ describe("network blocks on sign-ups", () => {
           const message = (answer.error as { message?: string } | undefined)?.message;
           expect(signupHookMessage(message), message).toBe(message);
         }
-        expect(await hits(id)).toEqual({ signups: 1 });
+        expect(await blockHits(id)).toEqual({ signups: 1 });
       } finally {
         psql(`delete from public.signup_blocked_domains where domain = '${domain}'`);
         psql(
@@ -354,7 +343,7 @@ describe("network blocks on sign-ups", () => {
         await exited;
       }
       expect(refused(hook(`${v6(5)}::1`))).toBe(true);
-      expect(await hits(id)).toEqual({ signups: 2 });
+      expect(await blockHits(id)).toEqual({ signups: 2 });
     });
 
     it("keeps the earlier checks first", () => {
@@ -390,7 +379,7 @@ describe("network blocks on sign-ups", () => {
         code: "network_blocked",
       });
       expect(await userExists(address)).toBe(false);
-      expect(await hits(id)).toEqual({ signups: 1 });
+      expect(await blockHits(id)).toEqual({ signups: 1 });
 
       const allowed = await present("198.18.200.3");
       expect(allowed.status).toBe(200);
@@ -399,7 +388,7 @@ describe("network blocks on sign-ups", () => {
       // An existing account is never refused: the identity links again.
       const again = await present(`${v6(4)}:6::7`);
       expect(again.status).toBe(200);
-      expect(await hits(id)).toEqual({ signups: 1 });
+      expect(await blockHits(id)).toEqual({ signups: 1 });
     });
   });
 
@@ -418,7 +407,7 @@ describe("network blocks on sign-ups", () => {
       // The sign-up form shows it as it is.
       expect(mapAuthError(refusedSignup.error)).toBe(MESSAGE);
       expect(await userExists(first)).toBe(false);
-      expect(await hits(id)).toEqual({ signups: 1 });
+      expect(await blockHits(id)).toEqual({ signups: 1 });
 
       for (const [label, header] of [
         ["none", undefined],
@@ -433,7 +422,7 @@ describe("network blocks on sign-ups", () => {
         expect(error, label).toBeNull();
         expect(data.user?.email, label).toBe(address);
       }
-      expect(await hits(id)).toEqual({ signups: 1 });
+      expect(await blockHits(id)).toEqual({ signups: 1 });
 
       // Once the block ends, the same address signs up.
       await endBlock(id);

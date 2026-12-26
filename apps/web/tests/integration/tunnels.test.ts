@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { adminClient } from "./helpers/clients";
 import { createApiKey, createTestAccount } from "./helpers/accounts";
 import { captureWebhook } from "./helpers/capture";
+import { activateTeam, createTestTeam, shareEndpoint } from "./helpers/teams";
 
 /*
  * The tunnels control plane (lib/tunnels, app/api/edge/*, /api/shares,
@@ -145,25 +146,9 @@ afterAll(async () => {
 });
 
 async function createTeam(owner: string, members: string[], active = true) {
-  const { data, error } = await admin
-    .from("teams")
-    .insert({
-      name: "Acme team",
-      created_by: owner,
-      subscription_status: active ? "active" : null,
-      seats: 2,
-    })
-    .select("id")
-    .single();
-  if (error) throw error;
-  createdTeamIds.push(data.id);
-  await admin
-    .from("team_members")
-    .insert([
-      { team_id: data.id, user_id: owner, role: "owner" },
-      ...members.map((m) => ({ team_id: data.id, user_id: m, role: "member" })),
-    ]);
-  return data.id as string;
+  const id = await createTestTeam(owner, { members, track: createdTeamIds });
+  if (active) await activateTeam(id, 2, { polar_subscription_id: null });
+  return id;
 }
 
 /** An agent its human connected, with an access token of its own. */
@@ -591,15 +576,13 @@ describe("edge routes", () => {
       .select("id")
       .single();
     if (epError) throw epError;
-    await admin
-      .from("team_endpoints")
-      .insert({ team_id: teamId, endpoint_id: endpoint.id, shared_by: owner.id });
+    await shareEndpoint(teamId, endpoint.id, owner.id);
 
     // A lapsed team gives its members none of its shared endpoints.
     expect((await open(member.key, { kind: "live", endpoint: slug })).status).toBe(404);
 
     // Subscribed again: the member may relay it, until the owner unshares it.
-    await admin.from("teams").update({ subscription_status: "active" }).eq("id", teamId);
+    await activateTeam(teamId, 2, { polar_subscription_id: null });
     const live = await open(member.key, { kind: "live", endpoint: slug });
     expect(live.status).toBe(200);
     edgeCalls = [];
@@ -1121,9 +1104,7 @@ describe("limits, names and access while runs are open", () => {
       .select("id")
       .single();
     if (error) throw error;
-    await admin
-      .from("team_endpoints")
-      .insert({ team_id: teamId, endpoint_id: endpoint.id, shared_by: owner.id });
+    await shareEndpoint(teamId, endpoint.id, owner.id);
     const live = await open(member.key, { kind: "live", endpoint: slug });
     expect(live.status).toBe(200);
 

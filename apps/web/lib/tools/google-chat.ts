@@ -415,7 +415,7 @@ function reasons(error: GoogleError): string[] {
     .filter((reason): reason is string => typeof reason === "string");
 }
 
-/** "message.text: Invalid value ..." lines from a BadRequest's field violations. */
+/** What Google says is wrong with each field, from a BadRequest's field violations. */
 export function googleFieldViolations(error: GoogleError): string[] {
   const lines: string[] = [];
   for (const detail of error.details) {

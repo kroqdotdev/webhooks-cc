@@ -9,7 +9,7 @@ import {
   listRequestsForEndpointByUser,
 } from "@/lib/supabase/requests";
 import { requestsInRange } from "@/lib/replay";
-import { countSearchRequestsForUser, searchRequestsForUser } from "@/lib/supabase/search";
+import { countRequests, searchRequests } from "./helpers/search";
 import { ENTITLEMENTS, type Entitlements } from "@/lib/entitlements";
 import type { PlanKey } from "@/lib/supabase/database";
 import { getObjectBytes, isObjectStorageConfigured, listKeys } from "@/lib/storage/object-store";
@@ -187,10 +187,10 @@ describe("retention", () => {
     expect(listed!.map((r) => r.id)).toEqual([kept]);
     const page = await listPaginatedRequestsForEndpointByUser({ userId, slug: short.slug });
     expect(page!.items.map((r) => r.id)).toEqual([kept]);
-    const found = await searchRequestsForUser({ userId, plan: "pro", slug: short.slug });
+    const found = await searchRequests({ userId, plan: "pro", slug: short.slug });
     expect(found.map((r) => r.id)).toEqual([kept]);
-    expect(await countSearchRequestsForUser({ userId, plan: "pro", slug: short.slug })).toBe(1);
-    expect(await countSearchRequestsForUser({ userId, plan: "pro" })).toBe(1);
+    expect(await countRequests({ userId, plan: "pro", slug: short.slug })).toBe(1);
+    expect(await countRequests({ userId, plan: "pro" })).toBe(1);
     // Replay and the previews read the same way: nothing past retention is resent or shown.
     expect((await requestsInRange(short.id, {})).ids).toEqual([kept]);
     const retained = await getRetainedRequestsByIds(short.id, [kept, old, teamOld]);

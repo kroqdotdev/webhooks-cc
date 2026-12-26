@@ -319,15 +319,3 @@ export async function cancelRequestSearch(token: string): Promise<void> {
   const { error } = await admin.rpc("cancel_request_search", { p_token: token });
   if (error) throw error;
 }
-
-/** The first page's requests (kept for callers that only want rows). */
-export async function searchRequestsForUser(
-  input: SearchRequestsInput
-): Promise<SearchRequestRecord[]> {
-  return (await searchRequestPage(input)).requests;
-}
-
-/** The count alone (kept for callers that only want the number). */
-export async function countSearchRequestsForUser(input: CountSearchRequestsInput): Promise<number> {
-  return (await countSearchRequests(input)).count;
-}

@@ -582,7 +582,7 @@ interface BudgetFallback {
   neededCents?: number;
 }
 
-export type BudgetAttempt =
+type BudgetAttempt =
   /** Not for the budget: the usual approval. */
   | { kind: "none" }
   /** For the budget, but the budget cannot pay it: the approval, with why. */

@@ -1,12 +1,6 @@
 import { test, expect } from "@playwright/test";
-import {
-  createTestUser,
-  deleteTestUsers,
-  signInTestUser,
-  admin,
-  type TestUser,
-} from "./helpers/auth";
-import { daysFromNow, updateUser } from "./helpers/seed";
+import { deleteTestUsers, signInTestUser, admin, type TestUser } from "./helpers/auth";
+import { userWith } from "./helpers/seed";
 
 /**
  * The plan page and a team's plan for each billing state, from the account
@@ -31,19 +25,8 @@ test.afterAll(async () => {
   await deleteTestUsers(...users);
 });
 
-async function userWith(fields: Record<string, unknown>): Promise<TestUser> {
-  const user = await createTestUser();
-  users.push(user);
-  await updateUser(user.id, {
-    period_start: daysFromNow(-10),
-    period_end: daysFromNow(20),
-    ...fields,
-  });
-  return user;
-}
-
 test("a free account can start Pro, Business monthly or Business yearly", async ({ page }) => {
-  const user = await userWith({ plan: "free" });
+  const user = await userWith(users, { plan: "free" });
   await signInTestUser(page, user, "/account/plan");
 
   const plan = page.locator("#plan");
@@ -58,7 +41,7 @@ test("a free account can start Pro, Business monthly or Business yearly", async 
 });
 
 test("Pro moves to Business now, pro rata, after saying so", async ({ page }) => {
-  const user = await userWith({
+  const user = await userWith(users, {
     plan: "pro",
     request_limit: 100_000,
     subscription_status: "active",
@@ -89,7 +72,7 @@ test("Pro moves to Business now, pro rata, after saying so", async ({ page }) =>
 
 test("a change waiting for the renewal shows, and keeping the plan drops it", async ({ page }) => {
   test.skip(!PAGE_BLOCKS, "needs the four POLAR_*PAGE* product ids");
-  const user = await userWith({
+  const user = await userWith(users, {
     plan: "business",
     request_limit: 250_000,
     subscription_status: "active",
@@ -143,7 +126,7 @@ const SUBSCRIBED = () => ({
 });
 
 test("an unsubscribed team picks its plan and seats at checkout", async ({ page }) => {
-  const owner = await userWith({ plan: "free" });
+  const owner = await userWith(users, { plan: "free" });
   const teamId = await ownedTeam(owner, {});
   let body: unknown = null;
   await page.route("**/api/teams/*/billing/checkout", async (route) => {
@@ -163,7 +146,7 @@ test("an unsubscribed team picks its plan and seats at checkout", async ({ page 
 });
 
 test("a Teams team moves up to Team Business now, after a quote", async ({ page }) => {
-  const owner = await userWith({ plan: "free" });
+  const owner = await userWith(users, { plan: "free" });
   const teamId = await ownedTeam(owner, SUBSCRIBED());
   let body: unknown = null;
   await page.route("**/api/teams/*/billing/plan**", async (route) => {
@@ -211,7 +194,7 @@ test("a move to Teams waiting for the renewal shows, and keeping Team Business d
   page,
 }) => {
   test.skip(!PAGE_BLOCKS, "needs the four POLAR_*PAGE* product ids");
-  const owner = await userWith({ plan: "free" });
+  const owner = await userWith(users, { plan: "free" });
   const teamId = await ownedTeam(owner, {
     ...SUBSCRIBED(),
     business: true,
@@ -238,7 +221,7 @@ test("a move to Teams waiting for the renewal shows, and keeping Team Business d
 });
 
 test("after a move down, the plan page says when older requests go", async ({ page }) => {
-  const user = await userWith({
+  const user = await userWith(users, {
     plan: "pro",
     request_limit: 100_000,
     subscription_status: "active",

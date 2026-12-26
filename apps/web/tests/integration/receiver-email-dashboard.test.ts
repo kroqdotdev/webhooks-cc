@@ -10,7 +10,7 @@ import {
   listRequestsForEndpointByUser,
   withEmailExtracts,
 } from "@/lib/supabase/requests";
-import { searchRequestsForUser } from "@/lib/supabase/search";
+import { searchRequests } from "./helpers/search";
 import { getUsageForUser } from "@/lib/supabase/usage";
 import { buildTestEmail, DELIVER_PATH, testDeliveryBody } from "@/lib/test-email";
 import { signedMailPost } from "./helpers/mail";
@@ -91,7 +91,7 @@ describe("captured emails in the dashboard's data", () => {
   });
 
   it("returns kind and email from search too", async () => {
-    const results = await searchRequestsForUser({ userId, slug, q: "Test email" });
+    const results = await searchRequests({ userId, slug, q: "Test email" });
     expect(results).toHaveLength(1);
     expect(results[0]).toMatchObject({
       kind: "email",
@@ -163,7 +163,7 @@ describe("captured emails in the dashboard's data", () => {
     );
     expect(status).toBe("ok");
 
-    const results = await searchRequestsForUser({ userId, slug, q: "latin1" });
+    const results = await searchRequests({ userId, slug, q: "latin1" });
     expect(results).toHaveLength(1);
     expect(results[0].bodyRaw).toBe(raw.toString("base64"));
   });

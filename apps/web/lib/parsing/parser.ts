@@ -40,7 +40,7 @@ export interface ParserOutput {
 export const MAX_PAGES_PER_FILE = 100;
 /** The most bytes one file may have to be parsed. */
 export const MAX_PARSE_BYTES = 32 * 1024 * 1024;
-export const TIMEOUT_MS = 20_000;
+const TIMEOUT_MS = 20_000;
 /** The parser caps its own output at 32 MB; a little room for the JSON around it. */
 const MAX_OUTPUT_BYTES = 40 * 1024 * 1024;
 

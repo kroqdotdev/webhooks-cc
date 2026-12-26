@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 
-export interface StaffStatus {
+interface StaffStatus {
   staff: boolean;
   /** The session passed two-factor sign-in. */
   aal2: boolean;
