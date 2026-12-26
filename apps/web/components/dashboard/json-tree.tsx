@@ -1,16 +1,11 @@
 "use client";
 
-import { useState, useCallback, useMemo, useEffect, useRef } from "react";
+import { useState, useMemo, useEffect, useRef } from "react";
 import { ChevronRight, ChevronDown, Check, ChevronsUpDown } from "lucide-react";
 import { useCopyWithFeedback } from "@/hooks/use-copy-with-feedback";
 
 /** Valid JS identifier, hoisted to avoid recreation in render loops (js-hoist-regexp) */
 const JS_IDENT = /^[a-zA-Z_$][a-zA-Z0-9_$]*$/;
-
-interface JsonTreeProps {
-  data: unknown;
-  defaultExpandDepth?: number;
-}
 
 /** Nodes in a JSON value, counted up to a limit (enough to decide whether to open it all). */
 function countNodes(value: unknown, limit: number): number {
@@ -33,12 +28,10 @@ function countNodes(value: unknown, limit: number): number {
 /** A payload this small opens fully; a bigger one opens three levels deep. */
 const OPEN_ALL_BELOW_NODES = 150;
 
-export function JsonTree({ data, defaultExpandDepth }: JsonTreeProps) {
+export function JsonTree({ data }: { data: unknown }) {
   const depth = useMemo(
-    () =>
-      defaultExpandDepth ??
-      (countNodes(data, OPEN_ALL_BELOW_NODES) < OPEN_ALL_BELOW_NODES ? Infinity : 3),
-    [data, defaultExpandDepth]
+    () => (countNodes(data, OPEN_ALL_BELOW_NODES) < OPEN_ALL_BELOW_NODES ? Infinity : 3),
+    [data]
   );
   // toggleAll uses a version counter: when bumped, every node syncs its
   // isOpen to expandTarget, then resumes independent control. It starts
@@ -48,17 +41,10 @@ export function JsonTree({ data, defaultExpandDepth }: JsonTreeProps) {
   // The key is the path itself, so the node that was copied shows the check.
   const { copy, copiedKey: copiedPath } = useCopyWithFeedback(1500);
 
-  const handleCopyPath = useCallback(
-    async (path: string) => {
-      await copy(path, path);
-    },
-    [copy]
-  );
-
-  const toggleAll = useCallback(() => {
+  const toggleAll = () => {
     setExpandTarget((prev) => !prev);
     setExpandVersion((v) => v + 1);
-  }, []);
+  };
 
   return (
     <div className="font-mono text-sm">
@@ -79,7 +65,7 @@ export function JsonTree({ data, defaultExpandDepth }: JsonTreeProps) {
         defaultExpandDepth={depth}
         expandTarget={expandTarget}
         expandVersion={expandVersion}
-        onCopyPath={handleCopyPath}
+        onCopyPath={(path) => void copy(path, path)}
         copiedPath={copiedPath}
       />
     </div>
@@ -124,7 +110,7 @@ function JsonNode({
     }
   }, [expandVersion, expandTarget]);
 
-  const toggle = useCallback(() => setIsOpen((prev) => !prev), []);
+  const toggle = () => setIsOpen((prev) => !prev);
 
   const currentPath = useMemo(() => {
     if (!keyName) return path;

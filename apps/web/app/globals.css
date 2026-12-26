@@ -1,15 +1,15 @@
 @import "tailwindcss";
-@plugin "@tailwindcss/typography";
 
 /*
  * The look: paper and ink. A cool paper canvas with white surfaces on it,
  * edged by hairlines rather than drop shadows, and one pine green (the brand
  * mint pulled down to ink) for buttons, links and selection alike. Light and
- * dark mode are the .dark class on <html> (ThemeProvider and the inline script
- * from lib/theme.ts); the token values for both are in the base layer below.
+ * dark mode are the .dark class on <html> (set by next-themes through
+ * components/providers/theme-provider.tsx); the token values for both are in
+ * the base layer below.
  *
  * A resting surface carries at most shadow-surface, a barely visible 1px
- * shadow; only floating layers (menus, dialogs, the docs navbar) lift with
+ * shadow; only floating layers (menus, dialogs, drawers) lift with
  * shadow-float or shadow-float-lg. All three are tinted to the ink.
  */
 /* dark: follows the theme toggle (the .dark class ThemeProvider sets on <html>), not the OS */
@@ -47,7 +47,6 @@ body {
   --color-foreground: hsl(var(--foreground));
 
   --color-card: hsl(var(--card));
-  --color-card-foreground: hsl(var(--card-foreground));
 
   --color-popover: hsl(var(--popover));
   --color-popover-foreground: hsl(var(--popover-foreground));
@@ -109,7 +108,6 @@ body {
     --background: 216 24% 97.5%;
     --foreground: 218 18% 11%;
     --card: 0 0% 100%;
-    --card-foreground: 218 18% 11%;
     --popover: 0 0% 100%;
     --popover-foreground: 218 18% 11%;
     --primary: 164 76% 24%;
@@ -166,7 +164,6 @@ body {
     --background: 222 18% 7%;
     --foreground: 216 16% 92%;
     --card: 222 16% 10%;
-    --card-foreground: 216 16% 92%;
     --popover: 222 16% 11%;
     --popover-foreground: 216 16% 92%;
     --primary: 160 60% 52%;
@@ -464,7 +461,6 @@ body {
  */
 :root {
   --code-foreground: hsl(var(--foreground));
-  --code-background: transparent;
   --code-token-keyword: hsl(var(--syntax-number));
   --code-token-constant: hsl(var(--syntax-number));
   --code-token-string: hsl(var(--syntax-string));
@@ -494,36 +490,6 @@ body {
 }
 .syntax-punctuation {
   color: hsl(var(--syntax-punctuation));
-}
-
-/* Fade-in animation for new requests and page content */
-@keyframes fade-in {
-  from {
-    opacity: 0;
-    transform: translateY(4px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-@utility animate-fade-in {
-  animation: fade-in 200ms ease-out;
-}
-
-/* Slide-in animation for sidebar */
-@keyframes slide-in-left {
-  from {
-    transform: translateX(-100%);
-  }
-  to {
-    transform: translateX(0);
-  }
-}
-
-@utility animate-slide-in-left {
-  animation: slide-in-left 200ms ease-out;
 }
 
 /* Sonner's toaster (components/ui/toaster.tsx) below the md width: a bar

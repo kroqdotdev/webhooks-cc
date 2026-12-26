@@ -112,7 +112,6 @@ export function RequestDiff({ left, right, onExit }: RequestDiffProps) {
           </DiffSection>
         )}
 
-        {/* Headers */}
         <DiffSection title="Headers">
           {headerDiff.length === 0 ? (
             <span className="text-xs text-muted-foreground">(identical)</span>
@@ -129,7 +128,6 @@ export function RequestDiff({ left, right, onExit }: RequestDiffProps) {
           )}
         </DiffSection>
 
-        {/* Body */}
         <DiffSection title="Body">
           {bodyDiff ? (
             changedBodyDiff.length === 0 ? (
@@ -159,7 +157,6 @@ export function RequestDiff({ left, right, onExit }: RequestDiffProps) {
           )}
         </DiffSection>
 
-        {/* Query Params */}
         <DiffSection title="Query Params">
           {queryDiff.length === 0 ? (
             <span className="text-xs text-muted-foreground">(identical)</span>
@@ -176,7 +173,6 @@ export function RequestDiff({ left, right, onExit }: RequestDiffProps) {
           )}
         </DiffSection>
 
-        {/* Metadata */}
         <DiffSection title="Metadata">
           <div className="grid grid-cols-2 gap-4 text-xs font-mono">
             <div>

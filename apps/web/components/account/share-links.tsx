@@ -2,10 +2,11 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { Check, Copy, Trash2 } from "lucide-react";
+import { Trash2 } from "lucide-react";
 import { InlineMessage, Panel } from "@/components/settings/panel";
 import { shortDate } from "@/lib/dates";
 import { Skeleton } from "@/components/ui/skeleton";
+import { CopyIcon } from "@/components/ui/copy-button";
 import { Button } from "@/components/ui/button";
 import { useCopyWithFeedback } from "@/hooks/use-copy-with-feedback";
 import { getWebProviderInfo } from "@/lib/provider-catalog";
@@ -137,11 +138,7 @@ export function ShareLinks({ accessToken }: { accessToken: string | null }) {
                     title="Copy link"
                     aria-label={`Copy link to ${title}`}
                   >
-                    {copied === link.id ? (
-                      <Check className="h-4 w-4" />
-                    ) : (
-                      <Copy className="h-4 w-4" />
-                    )}
+                    <CopyIcon copied={copied === link.id} className="h-4 w-4" />
                   </Button>
                   <Button
                     variant="ghost"

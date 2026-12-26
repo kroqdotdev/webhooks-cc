@@ -1,0 +1,7 @@
+{
+  "title": "cURL commands in single quotes",
+  "items": [
+    "The cURL command copied from a request puts its headers and address in single quotes, so a `!` no longer trips an interactive bash shell, and a space or line break in the address is percent-encoded",
+    "The code behind the dashboard was tidied; the rest works as before"
+  ]
+}

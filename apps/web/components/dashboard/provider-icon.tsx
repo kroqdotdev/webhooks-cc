@@ -96,10 +96,6 @@ export function ProviderIcon({
     return <StandardWebhooksGlyph className={className} />;
   }
 
-  if (glyph === "generic-hmac") {
-    return <GenericHmacGlyph className={className} />;
-  }
-
   return (
     // No logo for this provider: the generic signature mark instead of tiny
     // letters, which read as rendering dirt beside the provider's name.

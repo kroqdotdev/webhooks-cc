@@ -53,7 +53,7 @@ import {
 } from "./forwarding-parts";
 import { PlaceholderMenu, forwardingPlaceholders, insertAtCursor } from "./placeholder-menu";
 import { Field, Segmented, Switch, SwitchRow } from "./settings-primitives";
-import { useReportDirty } from "./dirty-sections";
+import { useReportDirty, useSingleSave } from "./dirty-sections";
 import { SheetsDestinationEditor } from "./sheets-destination-editor";
 import type { GoogleOutcome } from "@/lib/integrations/google-return";
 import { FileDropDestinationEditor } from "./file-drop-destination-editor";
@@ -199,14 +199,17 @@ function draftFrom(destination: DashboardDestination | null, preset: Destination
   };
 }
 
-/** What the draft would send to the API (header rows only when they changed). */
-function inputOf(draft: Draft, headersChanged: boolean): DestinationInput | { error: string } {
+/**
+ * What the draft would send to the API (header rows only when they changed),
+ * or null while its template is not JSON.
+ */
+function inputOf(draft: Draft, headersChanged: boolean): DestinationInput | null {
   let bodyTemplate: unknown = null;
   if (draft.format === "template") {
     try {
       bodyTemplate = JSON.parse(draft.bodyTemplate);
     } catch {
-      return { error: "The template is not valid JSON yet." };
+      return null;
     }
   }
   const seconds = (text: string) => (text.trim() === "" ? 0 : Number(text));
@@ -450,13 +453,12 @@ function typedHost(url: string): string | null {
 }
 
 /**
- * Whether a host is localhost or an IP address, which production refuses
+ * Whether a host is an IP address, which production refuses like localhost
  * (lib/forwarding/target.ts). Development can allow them, so this only blocks
  * in a production build and the server has the last word everywhere else.
  */
-function isLocalOrIpHost(hostname: string): boolean {
+function isIpHost(hostname: string): boolean {
   const host = hostname.toLowerCase().replace(/\.$/, "");
-  if (host === "localhost" || host.endsWith(".localhost")) return true;
   if (host.startsWith("[")) return true;
   return /^\d{1,3}(\.\d{1,3}){3}$/.test(host);
 }
@@ -612,7 +614,7 @@ function GenericDestinationEditor({
   const production = process.env.NODE_ENV === "production";
   const urlError = (() => {
     if (!url) return "Enter the URL to send to.";
-    if (production && host !== null && (localTarget || isLocalOrIpHost(host))) {
+    if (production && host !== null && (localTarget || isIpHost(host))) {
       return publicHostMessage(slug);
     }
     let parsed: URL;
@@ -658,10 +660,7 @@ function GenericDestinationEditor({
   ].filter(Boolean) as string[];
   const problemCount = problems.length + headerIssueCount(draft.rows);
 
-  const input = useMemo(() => {
-    const value = inputOf(draft, headersChanged);
-    return "error" in value ? null : value;
-  }, [draft, headersChanged]);
+  const input = useMemo(() => inputOf(draft, headersChanged), [draft, headersChanged]);
   const previewBlocked =
     urlError || kindsError || templateError
       ? "The preview runs once the URL, what it gets and the template are filled in."
@@ -671,7 +670,7 @@ function GenericDestinationEditor({
   const runSave = async (): Promise<boolean> => {
     setSubmitted(true);
     if (!accessToken) return false;
-    if (problemCount > 0) {
+    if (problemCount > 0 || !input) {
       setError(
         problemCount === 1
           ? "Fix the field marked above."
@@ -680,17 +679,12 @@ function GenericDestinationEditor({
       if (urlError) focusUrl();
       return false;
     }
-    const value = inputOf(draft, headersChanged);
-    if ("error" in value) {
-      setError(value.error);
-      return false;
-    }
     setSaving(true);
     setError(null);
     try {
       const result = destination
-        ? await updateDestination(accessToken, slug, destination.id, value)
-        : await createDestination(accessToken, slug, { ...value, url: value.url! });
+        ? await updateDestination(accessToken, slug, destination.id, input)
+        : await createDestination(accessToken, slug, { ...input, url: input.url! });
       setSaved(true);
       setSubmitted(false);
       // The draft starts over from what was saved, even when nothing the
@@ -716,20 +710,7 @@ function GenericDestinationEditor({
     }
   };
 
-  // A save asked for while one runs (Save and leave right after Save) is the
-  // same save, not a second request that would add the destination twice.
-  const savingRef = useRef<Promise<boolean> | null>(null);
-  const save = (): Promise<boolean> => {
-    savingRef.current ??= runSave()
-      .then((ok) => {
-        if (!ok) onSaveFailed?.();
-        return ok;
-      })
-      .finally(() => {
-        savingRef.current = null;
-      });
-    return savingRef.current;
-  };
+  const save = useSingleSave(runSave, onSaveFailed);
 
   // An edited destination counts as unsaved settings, like a section's own form.
   useReportDirty(dirty, save);
@@ -880,7 +861,6 @@ function GenericDestinationEditor({
           conditions={draft.conditions}
           logic={draft.logic}
           use="filter"
-          idPrefix={idPrefix}
           showRequired={submitted}
           emptyLabel="Everything it takes is sent. Add a condition to send only some of it."
           emailFieldNames={emailFieldNames}

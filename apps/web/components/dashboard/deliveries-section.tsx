@@ -17,6 +17,7 @@ import {
 import { formatDuration } from "@/lib/forwarding/timing";
 import {
   describeAnswer,
+  destinationLabel,
   formatCappedCount,
   formatClock,
   formatCount,
@@ -58,17 +59,6 @@ function DeliveredAfter({ row, now }: { row: LogDelivery; now: number }) {
       {row.nextAttemptAt !== null ? `next ${formatIn(row.nextAttemptAt, now)}` : "retrying"}
     </span>
   );
-}
-
-/** A delivery's destination as the log names it: its name, or its host. */
-function destinationLabel(destination: LogDelivery["destination"]): string {
-  if (!destination) return "";
-  if (destination.name) return destination.name;
-  try {
-    return new URL(destination.url).host;
-  } catch {
-    return destination.url;
-  }
 }
 
 /**
@@ -303,7 +293,7 @@ export function DeliveriesSection({
               <option value="">Every destination</option>
               {destinations.map((destination) => (
                 <option key={destination.id} value={destination.id}>
-                  {destinationLabel({ ...destination, name: destination.name })}
+                  {destinationLabel(destination)}
                 </option>
               ))}
             </FieldControl>
@@ -473,7 +463,7 @@ export function DeliveriesSection({
                             row.destination?.url ? destinationLabel(row.destination) : undefined
                           }
                         >
-                          {destinationLabel(row.destination)}
+                          {row.destination && destinationLabel(row.destination)}
                         </td>
                       )}
                       {showSentColumn && (

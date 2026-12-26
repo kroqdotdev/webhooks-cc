@@ -718,10 +718,7 @@ export function TeamBillingPanel({
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Keep subscription</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => void handleConfirmCancel()}
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-            >
+            <AlertDialogAction onClick={() => void handleConfirmCancel()} variant="destructive">
               Cancel subscription
             </AlertDialogAction>
           </AlertDialogFooter>

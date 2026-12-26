@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useMediaQuery } from "@/hooks/use-media-query";
 import { useSite } from "@/components/providers/site-provider";
 import Link from "next/link";
 import {
@@ -60,10 +61,7 @@ interface EndpointBarProps {
   hasRequests: boolean;
   /** The Export menu, when there is something to export. */
   exportMenu?: React.ReactNode;
-  /**
-   * The exports themselves, so a phone's Actions menu can list them; without
-   * it the Export menu sits beside Actions there.
-   */
+  /** The exports themselves, which a phone's Actions menu lists. */
   onExport?: (format: "json" | "csv") => void;
   /** Staff turned the endpoint off: nothing would arrive, so there is nothing to send. */
   turnedOff?: boolean;
@@ -288,7 +286,15 @@ function useSendActions(slug: string) {
     }
   };
 
-  return { requestOpen, setRequestOpen, status, sending, sendEmail, show };
+  const copyAddress = async (text: string, what: string) => {
+    show(
+      (await copyToClipboard(text))
+        ? { kind: "ok", text: `${what} copied` }
+        : { kind: "error", text: `The ${what.toLowerCase()} could not be copied` }
+    );
+  };
+
+  return { requestOpen, setRequestOpen, status, sending, sendEmail, copyAddress };
 }
 
 type SendActions = ReturnType<typeof useSendActions>;
@@ -383,22 +389,13 @@ function SendMenu({
 }
 
 const WIDE = "(min-width: 1024px)";
-const subscribeWide = (onChange: () => void) => {
-  const query = window.matchMedia(WIDE);
-  query.addEventListener("change", onChange);
-  return () => query.removeEventListener("change", onChange);
-};
 
 /** The result of a send or copy in the bar. Always in the accessibility tree so it is announced. */
 function SendStatus({ status }: { status: SendActions["status"] }) {
   // Below the wide layout, Send sits in the Actions menu, so the result is a
   // toast at the foot of the screen, announced by Sonner's own live region; on
   // wide screens it is this text next to Send, announced by its status role.
-  const wide = useSyncExternalStore(
-    subscribeWide,
-    () => window.matchMedia(WIDE).matches,
-    () => true
-  );
+  const wide = useMediaQuery(WIDE) ?? true;
   // The result last toasted: a resize never toasts the same one again.
   const toasted = useRef<SendActions["status"]>(null);
   useEffect(() => {
@@ -472,20 +469,13 @@ function ActionsMenu({
   /** False on a turned-off endpoint: no Send items. */
   canSend?: boolean;
 }) {
-  const copyAddress = async (text: string, what: string) => {
-    send.show(
-      (await copyToClipboard(text))
-        ? { kind: "ok", text: `${what} copied` }
-        : { kind: "error", text: `The ${what.toLowerCase()} could not be copied` }
-    );
-  };
   const email = copyAddresses?.email ?? null;
   const copyItems = copyAddresses
     ? [
         <DropdownMenuItem
           key="url"
           className="md:hidden"
-          onClick={() => void copyAddress(copyAddresses.url, "Webhook URL")}
+          onClick={() => void send.copyAddress(copyAddresses.url, "Webhook URL")}
         >
           <Globe className="h-3.5 w-3.5" />
           Copy webhook URL
@@ -495,7 +485,7 @@ function ActionsMenu({
               <DropdownMenuItem
                 key="email"
                 className="md:hidden"
-                onClick={() => void copyAddress(email, "Email address")}
+                onClick={() => void send.copyAddress(email, "Email address")}
               >
                 <Mail className="h-3.5 w-3.5" />
                 Copy email address
@@ -692,22 +682,12 @@ export function EndpointBar({
   // mailhooks.cc names its request list for what it mostly holds.
   const inboxLabel = mailFirst && canEmail ? "Inbox" : "Requests";
   const url = `${WEBHOOK_BASE_URL}/w/${slug}`;
-  // Export folds into Actions on a phone when the page hands over the exports
-  // themselves; otherwise its own menu sits beside Actions.
-  const phoneExport = hasRequests ? onExport : undefined;
   // A phone's address row goes once requests arrive; one line under the tabs
   // keeps the site's own address in sight and copies it on a tap.
   const phoneAddress =
     mailFirst && emailAddress
       ? { shown: emailAddress, copy: emailAddress, what: "Email address" }
       : { shown: url.replace(/^https?:\/\//, ""), copy: url, what: "Webhook URL" };
-  const copyPhoneAddress = async () => {
-    send.show(
-      (await copyToClipboard(phoneAddress.copy))
-        ? { kind: "ok", text: `${phoneAddress.what} copied` }
-        : { kind: "error", text: `The ${phoneAddress.what.toLowerCase()} could not be copied` }
-    );
-  };
 
   return (
     <div className="border-b bg-card px-4 pt-3 max-md:pt-2 shrink-0">
@@ -777,7 +757,6 @@ export function EndpointBar({
         <div
           className={cn("lg:hidden ml-auto flex items-center gap-2", detailOpen && "max-md:hidden")}
         >
-          {exportMenu && !phoneExport && exportMenu}
           <ActionsMenu
             setup={setup}
             send={send}
@@ -786,7 +765,7 @@ export function EndpointBar({
             mailFirst={mailFirst}
             onOpenGuide={openGuide}
             onOpenSettings={onOpenSettings}
-            onExport={phoneExport}
+            onExport={onExport}
             copyAddresses={hasRequests ? { url, email: emailAddress ?? null } : undefined}
             canSend={!turnedOff}
           />
@@ -795,7 +774,7 @@ export function EndpointBar({
       {hasRequests && !detailOpen && (
         <button
           type="button"
-          onClick={() => void copyPhoneAddress()}
+          onClick={() => void send.copyAddress(phoneAddress.copy, phoneAddress.what)}
           aria-label={`Copy ${phoneAddress.shown}`}
           title="Copy"
           className="ph-no-capture md:hidden flex w-full min-w-0 items-center gap-1.5 -mt-1 py-1.5 text-left text-xs font-mono text-muted-foreground hover:text-foreground cursor-pointer [font-variant-ligatures:none]"

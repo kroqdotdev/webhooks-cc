@@ -30,7 +30,7 @@ import {
 } from "@/lib/drops/config";
 import { dropsOffered } from "@/lib/drops/connect";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { spreadsheetUrl } from "@/lib/integrations/google";
+import { spreadsheetUrl } from "@/lib/integrations/google-return";
 import { googleRefreshToken } from "@/lib/supabase/google-connections";
 
 /**

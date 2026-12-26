@@ -509,10 +509,7 @@ export function OpsNetworkBlocks() {
             <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
             <AlertDialogAction
               disabled={busy || !dialogReady}
-              className={cn(
-                pending?.kind === "add" &&
-                  "bg-destructive text-destructive-foreground hover:bg-destructive/90"
-              )}
+              variant={pending?.kind === "add" ? "destructive" : "default"}
               onClick={(event) => {
                 event.preventDefault();
                 void run();

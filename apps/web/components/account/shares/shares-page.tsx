@@ -349,7 +349,7 @@ export function SharesPage({ accessToken }: { accessToken: string | null }) {
           <AlertDialogFooter>
             <AlertDialogCancel>Keep it running</AlertDialogCancel>
             <AlertDialogAction
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              variant="destructive"
               onClick={() => {
                 const target = stopping;
                 setStopping(null);

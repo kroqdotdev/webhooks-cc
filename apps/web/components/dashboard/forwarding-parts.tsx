@@ -250,8 +250,7 @@ export function HeaderRowsEditor({
             const valueShown = shows(`h${row.id}v`) && !!issue?.value;
             const nameErrorId = `${idPrefix}-header-${row.id}-name-error`;
             const valueErrorId = `${idPrefix}-header-${row.id}-value-error`;
-            const complete =
-              !!row.name.trim() && !issue && (row.value === null || row.value !== "");
+            const complete = !!row.name.trim() && !issue;
             return (
               <div
                 key={row.id}
@@ -356,7 +355,7 @@ export function HeaderRowsEditor({
           <Plus className="h-3 w-3" />
           Add header
         </Button>
-        {(liveRows.length >= MAX_OWNER_HEADERS || tooMany) && (
+        {liveRows.length >= MAX_OWNER_HEADERS && (
           <span
             className={cn("text-xs", tooMany ? "text-destructive-ink" : "text-muted-foreground")}
           >
@@ -671,5 +670,86 @@ export function TestResult({ test }: { test: ForwardTestResult }) {
         </CodeBox>
       )}
     </>
+  );
+}
+
+export type Column = { header: string; value: string };
+
+/** The columns a new sheet or file starts with. */
+export function defaultColumns(emailFieldNames: string[]): Column[] {
+  return [
+    { header: "Received", value: "{{ receivedAt }}" },
+    { header: "From", value: "{{ from.address }}" },
+    { header: "Subject", value: "{{ subject }}" },
+    ...emailFieldNames.map((name) => ({ header: name, value: `{{ fields.${name} }}` })),
+  ];
+}
+
+/**
+ * The columns of a sheet or file, each a header and a value in placeholders;
+ * `children` follow the buttons below them.
+ */
+export function ColumnRows({
+  columns,
+  onChange,
+  emailFieldNames,
+  children,
+}: {
+  columns: Column[];
+  onChange: (next: Column[]) => void;
+  emailFieldNames: string[];
+  children?: React.ReactNode;
+}) {
+  return (
+    <div className="space-y-2">
+      {columns.map((column, index) => (
+        <div key={index} className="flex items-center gap-2">
+          <FieldControl
+            className="w-40 text-sm py-1.5!"
+            aria-label={`Column ${index + 1} header`}
+            value={column.header}
+            onChange={(e) =>
+              onChange(columns.map((c, i) => (i === index ? { ...c, header: e.target.value } : c)))
+            }
+            placeholder="Header"
+          />
+          <FieldControl
+            className="flex-1 text-sm font-mono py-1.5!"
+            aria-label={`Column ${index + 1} value`}
+            value={column.value}
+            onChange={(e) =>
+              onChange(columns.map((c, i) => (i === index ? { ...c, value: e.target.value } : c)))
+            }
+            placeholder="{{ subject }}"
+          />
+          <button
+            type="button"
+            aria-label={`Remove column ${index + 1}`}
+            onClick={() => onChange(columns.filter((_, i) => i !== index))}
+            className="text-muted-foreground hover:text-destructive-ink"
+          >
+            <Trash2 className="h-4 w-4" />
+          </button>
+        </div>
+      ))}
+      <div className="flex flex-wrap gap-2">
+        <Button
+          variant="surface"
+          className="py-1! px-2! text-xs inline-flex items-center gap-1"
+          type="button"
+          onClick={() => onChange([...columns, { header: "", value: "" }])}
+        >
+          <Plus className="h-3 w-3" /> Column
+        </Button>
+        <button
+          type="button"
+          onClick={() => onChange(defaultColumns(emailFieldNames))}
+          className="text-xs text-muted-foreground underline"
+        >
+          Reset to the standard columns
+        </button>
+        {children}
+      </div>
+    </div>
   );
 }

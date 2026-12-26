@@ -365,10 +365,7 @@ export function TeamIdJagIssuersPanel({
                     </AlertDialogHeader>
                     <AlertDialogFooter>
                       <AlertDialogCancel>Keep issuer</AlertDialogCancel>
-                      <AlertDialogAction
-                        onClick={() => void remove(row)}
-                        className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-                      >
+                      <AlertDialogAction onClick={() => void remove(row)} variant="destructive">
                         Remove issuer
                       </AlertDialogAction>
                     </AlertDialogFooter>
@@ -546,10 +543,7 @@ function MemberConnect({
               </AlertDialogHeader>
               <AlertDialogFooter>
                 <AlertDialogCancel>Keep</AlertDialogCancel>
-                <AlertDialogAction
-                  onClick={onDisconnect}
-                  className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-                >
+                <AlertDialogAction onClick={onDisconnect} variant="destructive">
                   {connect.connections.length > 0 ? "Disconnect" : "Close window"}
                 </AlertDialogAction>
               </AlertDialogFooter>

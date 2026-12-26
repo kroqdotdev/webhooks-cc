@@ -90,7 +90,6 @@ function ConditionRow({
   condition,
   use,
   index,
-  idPrefix,
   showRequired,
   onChange,
   onRemove,
@@ -100,7 +99,6 @@ function ConditionRow({
   condition: Condition;
   use: ConditionUse;
   index: number;
-  idPrefix: string;
   showRequired: boolean;
   emailFieldNames: string[];
   onChange: (next: Condition) => void;
@@ -112,12 +110,7 @@ function ConditionRow({
   // "Email field" picks one of the endpoint's own fields when it has any.
   const keyChoices =
     condition.field === "email_field" && emailFieldNames.length > 0
-      ? [
-          ...emailFieldNames.map((name) => ({ value: name, label: name })),
-          ...(condition.name && !emailFieldNames.includes(condition.name)
-            ? [{ value: condition.name, label: condition.name }]
-            : []),
-        ]
+      ? emailFieldNames.map((name) => ({ value: name, label: name }))
       : labels.keyChoices;
   const n = index + 1;
   // "Required" waits for a save attempt; other problems show as soon as they exist.
@@ -223,7 +216,7 @@ function ConditionRow({
         )}
       </div>
       {issue ? (
-        <p id={`${idPrefix}-condition-${index}-issue`} className="text-xs text-destructive-ink">
+        <p className="text-xs text-destructive-ink">
           {issue.charAt(0).toUpperCase() + issue.slice(1)}.
         </p>
       ) : hint ? (
@@ -237,7 +230,6 @@ export function ConditionList({
   conditions,
   logic,
   use,
-  idPrefix,
   showRequired = false,
   onChange,
   emptyLabel,
@@ -247,7 +239,6 @@ export function ConditionList({
   conditions: Condition[];
   logic: "and" | "or";
   use: ConditionUse;
-  idPrefix: string;
   /** Point out empty required inputs (after a save attempt). */
   showRequired?: boolean;
   onChange: (next: { conditions: Condition[]; logic: "and" | "or" }) => void;
@@ -290,7 +281,6 @@ export function ConditionList({
           condition={condition}
           use={use}
           index={index}
-          idPrefix={idPrefix}
           showRequired={showRequired}
           onChange={(next) => set(conditions.map((c, i) => (i === index ? next : c)))}
           onRemove={() => set(conditions.filter((_, i) => i !== index))}

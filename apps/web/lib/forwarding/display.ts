@@ -194,6 +194,20 @@ export function retryWindowName(seconds: number): string {
   return seconds <= 3600 ? "1 hour" : "1 day";
 }
 
+/** A URL's host, or the text itself when it is not a URL. */
+export function hostOf(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
+}
+
+/** A destination as the delivery views name it: its name, or its host. */
+export function destinationLabel(destination: { name: string | null; url: string }): string {
+  return destination.name || hostOf(destination.url);
+}
+
 /** The host and path of a URL as the lead line names it; host only for chat webhooks. */
 export function targetOfUrl(url: string, format: ForwardFormat): string | null {
   try {

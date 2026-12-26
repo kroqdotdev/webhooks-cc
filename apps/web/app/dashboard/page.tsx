@@ -12,11 +12,11 @@ import { useAuth } from "@/components/providers/supabase-auth-provider";
 import { cn } from "@/lib/utils";
 import { EndpointBar, type EndpointTab } from "@/components/dashboard/endpoint-bar";
 import { TurnedOffNotice } from "@/components/dashboard/turned-off-notice";
+import { EndpointSettingsPanel } from "@/components/dashboard/endpoint-settings-panel";
 import {
-  EndpointSettingsPanel,
+  isSettingsSection,
   type SettingsSection,
-} from "@/components/dashboard/endpoint-settings-panel";
-import { isSettingsSection } from "@/components/dashboard/settings-primitives";
+} from "@/components/dashboard/settings-primitives";
 import {
   DirtySectionsProvider,
   DiscardChangesDialog,
@@ -35,6 +35,7 @@ import {
   RequestDetailEmpty,
   ALL_TABS,
   TABS,
+  type DisplayableRequest,
   type Tab,
 } from "@/components/dashboard/request-detail";
 import { EmailDetail } from "@/components/dashboard/email-detail";
@@ -388,8 +389,8 @@ export default function DashboardPage() {
 
   // Compare mode: freeze both sides so live changes don't mutate the diff
   const [compareId, setCompareId] = useState<string | null>(null);
-  const [compareRequest, setCompareRequest] = useState<ClickHouseRequest | null>(null);
-  const [compareBase, setCompareBase] = useState<ClickHouseRequest | null>(null);
+  const [compareRequest, setCompareRequest] = useState<DisplayableRequest | null>(null);
+  const [compareBase, setCompareBase] = useState<DisplayableRequest | null>(null);
   const compareIdRef = useRef(compareId);
   // eslint-disable-next-line react-hooks/refs
   compareIdRef.current = compareId;
@@ -397,54 +398,22 @@ export default function DashboardPage() {
   // eslint-disable-next-line react-hooks/refs
   recentRequestsRef.current = recentRequests;
 
-  const handleCompareSelect = useCallback(
-    (id: string) => {
-      if (compareIdRef.current === id) {
-        setCompareId(null);
-        setCompareRequest(null);
-        setCompareBase(null);
-      } else {
-        setCompareId(id);
-        // Snapshot the currently selected request as the frozen left side
-        const base = displayRequestRef.current;
-        if (base) {
-          const baseId = "_id" in base ? base._id : base.id;
-          setCompareBase({
-            id: baseId,
-            slug: currentSlug ?? "",
-            method: base.method,
-            path: base.path,
-            headers: base.headers,
-            body: base.body,
-            queryParams: base.queryParams,
-            contentType: base.contentType,
-            ip: base.ip,
-            size: base.size,
-            receivedAt: base.receivedAt,
-          });
-        }
-        const fromRecent = recentRequestsRef.current.find((r) => r._id === id);
-        if (fromRecent) {
-          setCompareRequest({
-            id: fromRecent._id,
-            slug: currentSlug ?? "",
-            method: fromRecent.method,
-            path: fromRecent.path,
-            headers: fromRecent.headers,
-            body: fromRecent.body,
-            queryParams: fromRecent.queryParams,
-            contentType: fromRecent.contentType,
-            ip: fromRecent.ip,
-            size: fromRecent.size,
-            receivedAt: fromRecent.receivedAt,
-          });
-        } else {
-          setCompareRequest(clickHouseDetailMap.current.get(id) ?? null);
-        }
-      }
-    },
-    [currentSlug]
-  );
+  const handleCompareSelect = useCallback((id: string) => {
+    if (compareIdRef.current === id) {
+      setCompareId(null);
+      setCompareRequest(null);
+      setCompareBase(null);
+    } else {
+      setCompareId(id);
+      // Snapshot the currently selected request as the frozen left side
+      if (displayRequestRef.current) setCompareBase(displayRequestRef.current);
+      setCompareRequest(
+        recentRequestsRef.current.find((r) => r._id === id) ??
+          clickHouseDetailMap.current.get(id) ??
+          null
+      );
+    }
+  }, []);
 
   const exitCompare = useCallback(() => {
     setCompareId(null);
@@ -1380,23 +1349,7 @@ export default function DashboardPage() {
 
   const allItems = useMemo((): AnyRequestSummary[] => {
     if (debouncedSearch) {
-      return searchResults.map((r): ClickHouseSummary => ({
-        id: r.id,
-        method: r.method,
-        path: r.path,
-        contentType: r.contentType,
-        size: r.size,
-        receivedAt: r.receivedAt,
-        signatureVerified: r.signatureVerified,
-        signatureError: r.signatureError,
-        signingProvider: r.signingProvider,
-        responseStatus: r.responseStatus,
-        responseRule: r.responseRule,
-        detectedProvider: r.detectedProvider,
-        detectedEvent: r.detectedEvent,
-        kind: r.kind,
-        email: toEmailSummary(r.email ?? null),
-      }));
+      return searchResults.map(toSummary);
     }
 
     const recentSummaries: AnyRequestSummary[] = recentRequests
@@ -1430,23 +1383,7 @@ export default function DashboardPage() {
           !recentIds.has(r.id) &&
           (methodFilter === "ALL" || r.method === methodFilter)
       )
-      .map((r) => ({
-        id: r.id,
-        method: r.method,
-        path: r.path,
-        contentType: r.contentType,
-        size: r.size,
-        receivedAt: r.receivedAt,
-        signatureVerified: r.signatureVerified,
-        signatureError: r.signatureError,
-        signingProvider: r.signingProvider,
-        responseStatus: r.responseStatus,
-        responseRule: r.responseRule,
-        detectedProvider: r.detectedProvider,
-        detectedEvent: r.detectedEvent,
-        kind: r.kind,
-        email: toEmailSummary(r.email ?? null),
-      }));
+      .map(toSummary);
 
     return [...recentSummaries, ...olderSummaries];
   }, [recentRequests, olderRequests, searchResults, debouncedSearch, methodFilter]);
@@ -2209,6 +2146,75 @@ export default function DashboardPage() {
 
   const pageTitle = `${currentEndpoint.name || currentEndpoint.slug}${endpointTab === "settings" ? " settings" : ""} | ${site.name}`;
 
+  // The list and the open request, which the two-pane and the one-pane layout both show.
+  const listProps = {
+    requests: displayedItems,
+    selectedId,
+    onSelect: handleSelect,
+    liveMode,
+    onToggleLiveMode: handleToggleLiveMode,
+    sortNewest,
+    onToggleSort: handleToggleSort,
+    newCount,
+    onJumpToNew: handleJumpToNew,
+    totalCount: listCount,
+    totalCountLowerBound: listCountLowerBound,
+    searchOlder,
+    onRetrySearch: retrySearch,
+    loadMoreSearchedUntil: olderSearchedUntil,
+    methodFilter,
+    onMethodFilterChange: setMethodFilter,
+    searchQuery: searchInput,
+    onSearchQueryChange: setSearchInput,
+    onLoadMore: handleLoadMore,
+    hasMore: showHasMore,
+    loadingMore,
+    searchLoading,
+    searchError,
+    pinnedIds,
+    onTogglePin: handleTogglePin,
+    noteIds,
+    kindFilter,
+    onKindFilterChange: currentEndpoint.emailAddress ? handleKindFilterChange : undefined,
+    emailAddress: currentEndpoint.emailAddress,
+    parsedById,
+    queryById,
+    layoutsActive,
+    parseNow: parseClock,
+    parseSince,
+  } satisfies React.ComponentProps<typeof RequestList>;
+  const detail =
+    displayRequest?.kind === "email" ? (
+      <EmailDetail
+        key={"id" in displayRequest ? displayRequest.id : displayRequest._id}
+        request={displayRequest}
+        showExtracts={currentEndpoint.showEmailExtracts !== false}
+        endpoint={currentEndpoint}
+        canManageForwarding={currentEndpoint.forwardUrl !== undefined}
+        onOpenForwarding={handleOpenForwarding}
+        onOpenLayouts={currentEndpoint.forwardUrl !== undefined ? handleOpenLayouts : undefined}
+        note={currentNote}
+        onNoteChange={handleNoteChange}
+        initialTab={activeTab === "deliveries" ? "deliveries" : undefined}
+        onParsed={handleParsed}
+        parseSince={parseSince}
+      />
+    ) : displayRequest ? (
+      <RequestDetail
+        request={displayRequest}
+        activeTab={activeTab}
+        tabWrites={tabWrites}
+        onTabChange={setActiveTab}
+        note={currentNote}
+        onNoteChange={handleNoteChange}
+        onOpenSettings={handleOpenSettings}
+        endpointSlug={currentEndpoint.slug}
+        deliveries={deliveriesProps}
+        schemaCandidates={recentRequests}
+        share={shareProps}
+      />
+    ) : null;
+
   return (
     <ErrorBoundary resetKey={currentEndpoint.id}>
       {/* Each endpoint and view gets its own document title (React hoists it into the head). */}
@@ -2344,47 +2350,12 @@ export default function DashboardPage() {
                   style={{ width: paneWidth, maxWidth: `${PANE_MAX_SHARE * 100}%` }}
                 >
                   <RequestList
-                    requests={displayedItems}
-                    selectedId={selectedId}
-                    onSelect={handleSelect}
-                    liveMode={liveMode}
-                    onToggleLiveMode={handleToggleLiveMode}
-                    sortNewest={sortNewest}
-                    onToggleSort={handleToggleSort}
-                    newCount={newCount}
-                    onJumpToNew={handleJumpToNew}
-                    totalCount={listCount}
-                    totalCountLowerBound={listCountLowerBound}
-                    searchOlder={searchOlder}
-                    onRetrySearch={retrySearch}
-                    loadMoreSearchedUntil={olderSearchedUntil}
-                    methodFilter={methodFilter}
-                    onMethodFilterChange={setMethodFilter}
-                    searchQuery={searchInput}
-                    onSearchQueryChange={setSearchInput}
-                    onLoadMore={handleLoadMore}
-                    hasMore={showHasMore}
-                    loadingMore={loadingMore}
-                    searchLoading={searchLoading}
-                    searchError={searchError}
+                    {...listProps}
                     searchInputRef={desktopSearchInputRef}
-                    pinnedIds={pinnedIds}
-                    onTogglePin={handleTogglePin}
-                    noteIds={noteIds}
                     compareId={compareId}
                     onCompareSelect={handleCompareSelect}
                     viewMode={viewMode}
                     onViewModeChange={setViewMode}
-                    kindFilter={kindFilter}
-                    onKindFilterChange={
-                      currentEndpoint.emailAddress ? handleKindFilterChange : undefined
-                    }
-                    emailAddress={currentEndpoint.emailAddress}
-                    parsedById={parsedById}
-                    queryById={queryById}
-                    layoutsActive={layoutsActive}
-                    parseNow={parseClock}
-                    parseSince={parseSince}
                     timelineSlot={
                       <RequestTimeline
                         requests={displayedItems}
@@ -2429,39 +2400,8 @@ export default function DashboardPage() {
                       searchOrder={searchOrder}
                       onClear={() => setSearchInput("")}
                     />
-                  ) : displayRequest?.kind === "email" ? (
-                    <EmailDetail
-                      key={"id" in displayRequest ? displayRequest.id : displayRequest._id}
-                      request={displayRequest}
-                      showExtracts={currentEndpoint.showEmailExtracts !== false}
-                      endpoint={currentEndpoint}
-                      canManageForwarding={currentEndpoint.forwardUrl !== undefined}
-                      onOpenForwarding={handleOpenForwarding}
-                      onOpenLayouts={
-                        currentEndpoint.forwardUrl !== undefined ? handleOpenLayouts : undefined
-                      }
-                      note={currentNote}
-                      onNoteChange={handleNoteChange}
-                      initialTab={activeTab === "deliveries" ? "deliveries" : undefined}
-                      onParsed={handleParsed}
-                      parseSince={parseSince}
-                    />
-                  ) : displayRequest ? (
-                    <RequestDetail
-                      request={displayRequest}
-                      activeTab={activeTab}
-                      tabWrites={tabWrites}
-                      onTabChange={setActiveTab}
-                      note={currentNote}
-                      onNoteChange={handleNoteChange}
-                      onOpenSettings={handleOpenSettings}
-                      endpointSlug={currentEndpoint.slug}
-                      deliveries={deliveriesProps}
-                      schemaCandidates={recentRequests}
-                      share={shareProps}
-                    />
                   ) : (
-                    <RequestDetailEmpty slug={currentEndpoint.slug} />
+                    (detail ?? <RequestDetailEmpty slug={currentEndpoint.slug} />)
                   )}
                 </ErrorBoundary>
               </div>
@@ -2480,82 +2420,11 @@ export default function DashboardPage() {
                     &larr; Back to list
                   </button>
                   <div className="flex-1 overflow-hidden">
-                    <ErrorBoundary resetKey={selectedId ?? undefined}>
-                      {displayRequest.kind === "email" ? (
-                        <EmailDetail
-                          key={"id" in displayRequest ? displayRequest.id : displayRequest._id}
-                          request={displayRequest}
-                          showExtracts={currentEndpoint.showEmailExtracts !== false}
-                          endpoint={currentEndpoint}
-                          canManageForwarding={currentEndpoint.forwardUrl !== undefined}
-                          onOpenForwarding={handleOpenForwarding}
-                          onOpenLayouts={
-                            currentEndpoint.forwardUrl !== undefined ? handleOpenLayouts : undefined
-                          }
-                          note={currentNote}
-                          onNoteChange={handleNoteChange}
-                          initialTab={activeTab === "deliveries" ? "deliveries" : undefined}
-                          onParsed={handleParsed}
-                          parseSince={parseSince}
-                        />
-                      ) : (
-                        <RequestDetail
-                          request={displayRequest}
-                          activeTab={activeTab}
-                          tabWrites={tabWrites}
-                          onTabChange={setActiveTab}
-                          note={currentNote}
-                          onNoteChange={handleNoteChange}
-                          onOpenSettings={handleOpenSettings}
-                          endpointSlug={currentEndpoint.slug}
-                          deliveries={deliveriesProps}
-                          schemaCandidates={recentRequests}
-                          share={shareProps}
-                        />
-                      )}
-                    </ErrorBoundary>
+                    <ErrorBoundary resetKey={selectedId ?? undefined}>{detail}</ErrorBoundary>
                   </div>
                 </div>
               ) : (
-                <RequestList
-                  requests={displayedItems}
-                  selectedId={selectedId}
-                  onSelect={handleSelect}
-                  liveMode={liveMode}
-                  onToggleLiveMode={handleToggleLiveMode}
-                  sortNewest={sortNewest}
-                  onToggleSort={handleToggleSort}
-                  newCount={newCount}
-                  onJumpToNew={handleJumpToNew}
-                  totalCount={listCount}
-                  totalCountLowerBound={listCountLowerBound}
-                  searchOlder={searchOlder}
-                  onRetrySearch={retrySearch}
-                  loadMoreSearchedUntil={olderSearchedUntil}
-                  methodFilter={methodFilter}
-                  onMethodFilterChange={setMethodFilter}
-                  searchQuery={searchInput}
-                  onSearchQueryChange={setSearchInput}
-                  onLoadMore={handleLoadMore}
-                  hasMore={showHasMore}
-                  loadingMore={loadingMore}
-                  searchLoading={searchLoading}
-                  searchError={searchError}
-                  searchInputRef={mobileSearchInputRef}
-                  pinnedIds={pinnedIds}
-                  onTogglePin={handleTogglePin}
-                  noteIds={noteIds}
-                  kindFilter={kindFilter}
-                  onKindFilterChange={
-                    currentEndpoint.emailAddress ? handleKindFilterChange : undefined
-                  }
-                  emailAddress={currentEndpoint.emailAddress}
-                  parsedById={parsedById}
-                  queryById={queryById}
-                  layoutsActive={layoutsActive}
-                  parseNow={parseClock}
-                  parseSince={parseSince}
-                />
+                <RequestList {...listProps} searchInputRef={mobileSearchInputRef} />
               )}
             </div>
           )}
@@ -2576,6 +2445,27 @@ export default function DashboardPage() {
       )}
     </ErrorBoundary>
   );
+}
+
+/** What the list shows of an older or searched request. */
+function toSummary(r: ClickHouseRequest): ClickHouseSummary {
+  return {
+    id: r.id,
+    method: r.method,
+    path: r.path,
+    contentType: r.contentType,
+    size: r.size,
+    receivedAt: r.receivedAt,
+    signatureVerified: r.signatureVerified,
+    signatureError: r.signatureError,
+    signingProvider: r.signingProvider,
+    responseStatus: r.responseStatus,
+    responseRule: r.responseRule,
+    detectedProvider: r.detectedProvider,
+    detectedEvent: r.detectedEvent,
+    kind: r.kind,
+    email: toEmailSummary(r.email ?? null),
+  };
 }
 
 function ExportDropdown({

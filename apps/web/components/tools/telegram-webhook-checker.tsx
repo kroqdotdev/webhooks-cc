@@ -614,10 +614,7 @@ export function TelegramWebhookChecker() {
               </AlertDialogHeader>
               <AlertDialogFooter>
                 <AlertDialogCancel>Keep the webhook</AlertDialogCancel>
-                <AlertDialogAction
-                  onClick={() => void change(pending)}
-                  className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-                >
+                <AlertDialogAction onClick={() => void change(pending)} variant="destructive">
                   Delete webhook
                 </AlertDialogAction>
               </AlertDialogFooter>

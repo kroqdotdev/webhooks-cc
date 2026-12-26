@@ -57,15 +57,11 @@ import { stableStringify } from "@/lib/stable-json";
 import { FieldControl } from "@/components/ui/field";
 import { Button } from "@/components/ui/button";
 
-export type { SettingsSection } from "./settings-primitives";
-
 /** The verification provider choice that means none (every Select item needs a value). */
 const NO_PROVIDER = "__none__";
 
 interface EndpointSettingsPanelProps {
-  endpoint: DashboardEndpoint & {
-    mockResponse?: { delay?: number } & DashboardEndpoint["mockResponse"];
-  };
+  endpoint: DashboardEndpoint;
   /** How many requests the endpoint holds, for the delete confirmation. */
   requestCount?: number;
   /** Scroll to this section when the panel opens. */
@@ -380,24 +376,6 @@ function SharingSection({ endpointId }: { endpointId: string }) {
   };
 
   if (loading) return null;
-  // The nav always lists this section, so it is never left empty.
-  if (teams.length === 0 && !error) {
-    return (
-      <Section
-        id="sharing"
-        title="Team sharing"
-        description="Share this endpoint with your teams. Changes apply at once."
-      >
-        <p className="text-sm text-muted-foreground">
-          You are not in a team yet.{" "}
-          <Link href="/teams" className="underline font-medium text-foreground">
-            Create a team
-          </Link>{" "}
-          to share this endpoint with its members.
-        </p>
-      </Section>
-    );
-  }
 
   return (
     <Section
@@ -406,27 +384,38 @@ function SharingSection({ endpointId }: { endpointId: string }) {
       description="Share this endpoint with your teams. Changes apply at once."
     >
       {error && <p className="text-sm text-destructive-ink">{error}</p>}
-      <ul className="divide-y divide-border/20">
-        {teams.map((team) => {
-          const isShared = shared.has(team.id);
-          return (
-            <li key={team.id} className="flex items-center justify-between py-2">
-              <span className="text-sm">{team.name}</span>
-              <button
-                type="button"
-                onClick={() => void toggle(team.id, isShared)}
-                disabled={toggling === team.id}
-                className={cn(
-                  "text-xs px-2.5 py-1 border rounded-md transition-colors cursor-pointer",
-                  isShared ? "bg-selected text-selected-foreground" : "hover:bg-muted"
-                )}
-              >
-                {toggling === team.id ? "..." : isShared ? "Shared" : "Share"}
-              </button>
-            </li>
-          );
-        })}
-      </ul>
+      {/* The nav always lists this section, so it is never left empty. */}
+      {teams.length === 0 && !error ? (
+        <p className="text-sm text-muted-foreground">
+          You are not in a team yet.{" "}
+          <Link href="/teams" className="underline font-medium text-foreground">
+            Create a team
+          </Link>{" "}
+          to share this endpoint with its members.
+        </p>
+      ) : (
+        <ul className="divide-y divide-border/20">
+          {teams.map((team) => {
+            const isShared = shared.has(team.id);
+            return (
+              <li key={team.id} className="flex items-center justify-between py-2">
+                <span className="text-sm">{team.name}</span>
+                <button
+                  type="button"
+                  onClick={() => void toggle(team.id, isShared)}
+                  disabled={toggling === team.id}
+                  className={cn(
+                    "text-xs px-2.5 py-1 border rounded-md transition-colors cursor-pointer",
+                    isShared ? "bg-selected text-selected-foreground" : "hover:bg-muted"
+                  )}
+                >
+                  {toggling === team.id ? "..." : isShared ? "Shared" : "Share"}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </Section>
   );
 }

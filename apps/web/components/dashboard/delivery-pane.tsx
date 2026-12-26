@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useStoredFlag } from "@/hooks/use-stored-flag";
 import { useAuth } from "@/components/providers/supabase-auth-provider";
 import {
   ForwardingOffError,
@@ -12,7 +13,6 @@ import {
   type DashboardDestination,
   type DeliveryAttempt,
   type DeliveryFormat,
-  type ForwardFormatSetting,
   type RequestDelivery,
 } from "@/lib/dashboard-api";
 import { resolveFormat } from "@/lib/forwarding/format";
@@ -23,6 +23,7 @@ import {
   FORWARD_TIMEOUT_SECONDS,
   describeAnswer,
   describeSenderSource,
+  destinationLabel,
   formatAbout,
   formatClock,
   formatIn,
@@ -48,9 +49,6 @@ export interface DeliveryEndpoint {
   /** Only the owner has it. */
   forwardUrl?: string | null;
   hasForwardSecret?: boolean;
-  forwardHttp?: boolean;
-  forwardEmail?: boolean;
-  forwardFormat?: ForwardFormatSetting;
   forwardAppendPath?: boolean;
   forwardRetrySeconds?: number;
   forwardSentField?: string | null;
@@ -71,7 +69,6 @@ interface FixPromptContext {
 
 const MAX_FORWARD_BYTES = 10 * 1024 * 1024;
 const TRIES_SHOWN = 3;
-const TIMEOUT_SECONDS = FORWARD_TIMEOUT_SECONDS;
 
 export type ChipStatus = "succeeded" | "pending" | "failed" | "queued" | "skipped";
 
@@ -115,27 +112,6 @@ export function DeliveryChip({ status }: { status: ChipStatus }) {
       {chip.label}
     </span>
   );
-}
-
-/** Local or UTC for every time in the delivery views, remembered per browser. */
-export function useUtcPreference(): [boolean, (next: boolean) => void] {
-  const [utc, setUtcState] = useState(false);
-  useEffect(() => {
-    try {
-      setUtcState(localStorage.getItem(DELIVERY_TIME_UTC_KEY) === "true");
-    } catch {
-      // localStorage unavailable
-    }
-  }, []);
-  const setUtc = useCallback((next: boolean) => {
-    setUtcState(next);
-    try {
-      localStorage.setItem(DELIVERY_TIME_UTC_KEY, String(next));
-    } catch {
-      // localStorage unavailable
-    }
-  }, []);
-  return [utc, setUtc];
 }
 
 function Code({ bad, children }: { bad?: boolean; children: React.ReactNode }) {
@@ -303,7 +279,7 @@ function journeyFor(
       answer.kind === "status"
         ? `your server answered ${answer.label}`
         : answer.kind === "timeout"
-          ? `your server gave no answer within ${TIMEOUT_SECONDS} seconds`
+          ? `your server gave no answer within ${FORWARD_TIMEOUT_SECONDS} seconds`
           : answer.kind === "unreachable"
             ? "your server could not be reached"
             : (delivery.lastError ?? "it was not sent");
@@ -398,7 +374,7 @@ function journeyFor(
       answer.kind === "status"
         ? `got ${answer.label}`
         : answer.kind === "timeout"
-          ? `got no answer within ${TIMEOUT_SECONDS} seconds`
+          ? `got no answer within ${FORWARD_TIMEOUT_SECONDS} seconds`
           : "could not reach the server";
     label += `Received at ${clock(receivedAt)}. Try ${attempts} at ${clock(tryEnd)} ${got}.${next ? ` The next try is ${formatIn(next, now)}.` : ""}`;
     meta = `${formatTries(attempts)}${next ? `, next ${formatIn(next, now)}` : ""}`;
@@ -406,7 +382,7 @@ function journeyFor(
       answer.kind === "status"
         ? `Your server answered ${answer.label}.`
         : answer.kind === "timeout"
-          ? `Your server did not answer within ${TIMEOUT_SECONDS} s.`
+          ? `Your server did not answer within ${FORWARD_TIMEOUT_SECONDS} s.`
           : "Your server could not be reached.";
     note = (
       <>
@@ -501,10 +477,7 @@ function DeliveryCard({
   settingsLink: React.ReactNode;
   fixPrompt: FixPromptContext | null;
 }) {
-  const journey = useMemo(
-    () => journeyFor(delivery, request, endpoint, utc, now, isRedelivery, settingsLink),
-    [delivery, request, endpoint, utc, now, isRedelivery, settingsLink]
-  );
+  const journey = journeyFor(delivery, request, endpoint, utc, now, isRedelivery, settingsLink);
   const kind = isRedelivery ? "Redelivery" : "Delivery";
   return (
     <Card className="p-0! overflow-hidden" render={<section aria-label={kind} />}>
@@ -543,31 +516,11 @@ function DeliveryCard({
 function asDeliveryEndpoint(slug: string, destination: DashboardDestination): DeliveryEndpoint {
   return {
     slug,
-    forwardEnabled: destination.enabled,
     forwardUrl: destination.url,
-    hasForwardSecret: destination.hasSecret,
-    forwardHttp: destination.http,
-    forwardEmail: destination.email,
-    forwardFormat:
-      destination.format === "as_received" ||
-      destination.format === "json" ||
-      destination.format === "chat"
-        ? destination.format
-        : "auto",
     forwardAppendPath: destination.appendPath,
     forwardRetrySeconds: destination.retrySeconds,
     forwardSentField: destination.sentField,
   };
-}
-
-function labelOf(destination: { name: string | null; url: string } | null): string {
-  if (!destination) return "Forwarding";
-  if (destination.name) return destination.name;
-  try {
-    return new URL(destination.url).host;
-  } catch {
-    return destination.url;
-  }
 }
 
 interface DeliveryGroup {
@@ -606,7 +559,8 @@ export function DeliveriesPane({
   const [status, setStatus] = useState<{ text: string; error: boolean } | null>(null);
   const [queuing, setQueuing] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
-  const [utc, setUtc] = useUtcPreference();
+  // Local or UTC for every time in the delivery views.
+  const [utc, setUtc] = useStoredFlag(DELIVERY_TIME_UTC_KEY);
 
   const load = useCallback(async () => {
     if (!accessToken) return;
@@ -651,7 +605,12 @@ export function DeliveriesPane({
       const own = (deliveries ?? []).filter((d) => d.destination?.id === destination.id);
       if (own.length === 0 && !takesKind(destination)) continue;
       seen.add(destination.id);
-      list.push({ key: destination.id, label: labelOf(destination), destination, deliveries: own });
+      list.push({
+        key: destination.id,
+        label: destinationLabel(destination),
+        destination,
+        deliveries: own,
+      });
     }
     // Deliveries to destinations that are gone (or, for team members, all of them).
     const rest = new Map<string, DeliveryGroup>();
@@ -660,7 +619,7 @@ export function DeliveriesPane({
       if (seen.has(id)) continue;
       const group = rest.get(id) ?? {
         key: id,
-        label: delivery.destination ? labelOf(delivery.destination) : "Forwarding",
+        label: delivery.destination ? destinationLabel(delivery.destination) : "Forwarding",
         destination: null,
         deliveries: [],
       };

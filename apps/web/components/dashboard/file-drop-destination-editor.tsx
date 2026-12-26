@@ -1,7 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
-import { Plus, Trash2 } from "lucide-react";
+import { useState } from "react";
 import type { Condition } from "@webhooks-cc/sdk";
 import { useAuth } from "@/components/providers/supabase-auth-provider";
 import { cn } from "@/lib/utils";
@@ -15,25 +14,21 @@ import {
   type FileDropDestinationConfig,
 } from "@/lib/dashboard-api";
 import { ConditionList } from "./condition-list";
-import { RemoveDestination, useEnabled } from "./forwarding-parts";
+import {
+  ColumnRows,
+  RemoveDestination,
+  defaultColumns,
+  useEnabled,
+  type Column,
+} from "./forwarding-parts";
 import { Field, Segmented, SwitchRow } from "./settings-primitives";
-import { useReportDirty } from "./dirty-sections";
+import { useReportDirty, useSingleSave } from "./dirty-sections";
 import { FieldControl } from "@/components/ui/field";
 import { Button } from "@/components/ui/button";
 
 type Protocol = FileDropDestinationConfig["protocol"];
-type Column = { header: string; value: string };
 
 const DEFAULT_PORTS: Record<Exclude<Protocol, "s3">, number> = { sftp: 22, ftps: 21, ftp: 21 };
-
-function defaultColumns(emailFieldNames: string[]): Column[] {
-  return [
-    { header: "Received", value: "{{ receivedAt }}" },
-    { header: "From", value: "{{ from.address }}" },
-    { header: "Subject", value: "{{ subject }}" },
-    ...emailFieldNames.map((name) => ({ header: name, value: `{{ fields.${name} }}` })),
-  ];
-}
 
 /**
  * A file drop destination (Business): where the files go (SFTP, FTPS, FTP
@@ -214,20 +209,7 @@ export function FileDropDestinationEditor({
     }
   };
 
-  // A save asked for while one runs (Save and leave right after Save) is the
-  // same save, not a second request that would add the destination twice.
-  const savingRef = useRef<Promise<boolean> | null>(null);
-  const save = (): Promise<boolean> => {
-    savingRef.current ??= runSave()
-      .then((ok) => {
-        if (!ok) onSaveFailed?.();
-        return ok;
-      })
-      .finally(() => {
-        savingRef.current = null;
-      });
-    return savingRef.current;
-  };
+  const save = useSingleSave(runSave, onSaveFailed);
 
   // An edited destination counts as unsaved settings, like a section's own
   // form; a new one only once something was typed into it.
@@ -498,59 +480,7 @@ export function FileDropDestinationEditor({
                 ]}
               />
             </Field>
-            <div className="space-y-2">
-              {columns.map((column, index) => (
-                <div key={index} className="flex items-center gap-2">
-                  <FieldControl
-                    className="w-40 text-sm py-1.5!"
-                    aria-label={`Column ${index + 1} header`}
-                    value={column.header}
-                    onChange={(e) =>
-                      setColumns(
-                        columns.map((c, i) => (i === index ? { ...c, header: e.target.value } : c))
-                      )
-                    }
-                    placeholder="Header"
-                  />
-                  <FieldControl
-                    className="flex-1 text-sm font-mono py-1.5!"
-                    aria-label={`Column ${index + 1} value`}
-                    value={column.value}
-                    onChange={(e) =>
-                      setColumns(
-                        columns.map((c, i) => (i === index ? { ...c, value: e.target.value } : c))
-                      )
-                    }
-                    placeholder="{{ subject }}"
-                  />
-                  <button
-                    type="button"
-                    aria-label={`Remove column ${index + 1}`}
-                    onClick={() => setColumns(columns.filter((_, i) => i !== index))}
-                    className="text-muted-foreground hover:text-destructive-ink"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
-                </div>
-              ))}
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  variant="surface"
-                  className="py-1! px-2! text-xs inline-flex items-center gap-1"
-                  type="button"
-                  onClick={() => setColumns([...columns, { header: "", value: "" }])}
-                >
-                  <Plus className="h-3 w-3" /> Column
-                </Button>
-                <button
-                  type="button"
-                  onClick={() => setColumns(defaultColumns(emailFieldNames))}
-                  className="text-xs text-muted-foreground underline"
-                >
-                  Reset to the standard columns
-                </button>
-              </div>
-            </div>
+            <ColumnRows columns={columns} onChange={setColumns} emailFieldNames={emailFieldNames} />
           </>
         )}
         <Field label="Files">
@@ -614,7 +544,6 @@ export function FileDropDestinationEditor({
           conditions={conditions}
           logic={logic}
           use="filter"
-          idPrefix={idPrefix}
           showRequired={false}
           emptyLabel="Everything it takes is written. Add a condition to write only some."
           emailFieldNames={emailFieldNames}
