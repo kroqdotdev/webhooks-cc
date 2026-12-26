@@ -25,7 +25,8 @@ type Row = {
   email?: string;
 };
 
-const queue = {
+/** The queue as each test finds it. */
+const emptyQueue = () => ({
   rows: [] as Row[],
   answersIn: new Map<string, number>(),
   sent: [] as { id: string; at: number }[],
@@ -82,7 +83,8 @@ const queue = {
   dropsOpened: 0,
   filesTried: 0,
   filesWritten: [] as string[],
-};
+});
+const queue = emptyQueue();
 
 /** A claimed row, as claim_email_deliveries() returns it. */
 const answered = (row: Row) => ({
@@ -493,46 +495,7 @@ describe("the forwarding loop", () => {
     vi.spyOn(console, "info").mockImplementation(() => undefined);
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    Object.assign(queue, {
-      rows: [],
-      answersIn: new Map(),
-      sent: [],
-      mostPerDestination: 0,
-      claims: 0,
-      looks: 0,
-      claimsRunning: 0,
-      mostClaimsRunning: 0,
-      claimMs: 5,
-      failClaims: 0,
-      largestClaim: 0,
-      lateClaims: 0,
-      lateMs: 0,
-      failLoads: 0,
-      sending: 0,
-      mostSending: 0,
-      failRecords: 0,
-      refuseRecordOf: "",
-      loseRecordAnswers: 0,
-      records: 0,
-      slotsTaken: new Set(),
-      skipped: 0,
-      slotMs: 0,
-      recorded: [],
-      searchMs: 0,
-      failSearches: false,
-      failRenewals: 0,
-      released: 0,
-      changedAt: new Map(),
-      takenAlong: [],
-      batchesEnd: false,
-      appended: [],
-      tokenMs: 0,
-      releasedWithSlot: 0,
-      drop: null,
-      dropsOpened: 0,
-      filesTried: 0,
-      filesWritten: [],
-    });
+    Object.assign(queue, emptyQueue());
   });
 
   afterEach(() => {

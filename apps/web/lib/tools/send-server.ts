@@ -2,7 +2,7 @@ import { createHmac } from "node:crypto";
 import { isbot } from "isbot";
 import type { SendOptions, SendResult } from "@/lib/forwarding/send";
 import type { Outgoing } from "@/lib/forwarding/relay";
-import { checkForwardUrl } from "@/lib/forwarding/target";
+import { checkForwardUrl, isOwnReceiver, origin } from "@/lib/forwarding/target";
 import { isValidSlug } from "@/lib/slug";
 import type { NetworkBlockSurface } from "@/lib/supabase/database";
 import { rateLimitIpBucket, rateLimitWideIpBucket, type RateLimitInfo } from "@/lib/rate-limit";
@@ -124,11 +124,6 @@ function hostKey(url: URL): string {
   return url.hostname.toLowerCase().replace(/\.$/, "");
 }
 
-function sameOrigin(a: URL, b: URL): boolean {
-  const port = (url: URL) => url.port || (url.protocol === "https:" ? "443" : "80");
-  return hostKey(a) === hostKey(b) && port(a) === port(b);
-}
-
 function parseUrl(value: string | undefined): URL | null {
   if (!value) return null;
   try {
@@ -243,8 +238,7 @@ export function targetKey(url: URL, receiverUrl: string | undefined, secret: str
   });
   const host = hostKey(url);
   const path = decodedPath(url);
-  const receiver = parseUrl(receiverUrl);
-  if (receiver && sameOrigin(url, receiver)) {
+  if (isOwnReceiver(url, receiverUrl)) {
     // The receiver matches slugs in any case.
     const slug = /^\/w\/([^/]+)/.exec(path)?.[1].toLowerCase();
     return slug ? target("url", `receiver:${slug}`) : target("host", `host:${host}`);
@@ -276,21 +270,15 @@ export function isOwnAppUrl(
   siteOrigins: readonly string[],
   receiverUrl: string | undefined
 ): boolean {
-  const receiver = parseUrl(receiverUrl);
-  if (receiver && sameOrigin(url, receiver)) return false;
+  if (isOwnReceiver(url, receiverUrl)) return false;
   const host = hostKey(url);
-  return siteOrigins.some((origin) => {
-    const site = parseUrl(origin);
+  return siteOrigins.some((siteOrigin) => {
+    const site = parseUrl(siteOrigin);
     if (!site) return false;
     const siteHost = hostKey(site);
-    if (siteHost === "localhost" || /^[\d.]+$/.test(siteHost)) return sameOrigin(url, site);
+    if (siteHost === "localhost" || /^[\d.]+$/.test(siteHost)) return origin(url) === origin(site);
     return host === siteHost || host.endsWith(`.${siteHost}`);
   });
-}
-
-function isReceiverUrl(url: URL, receiverUrl: string | undefined): boolean {
-  const receiver = parseUrl(receiverUrl);
-  return receiver !== null && sameOrigin(url, receiver);
 }
 
 function retryAfterSeconds(info: RateLimitInfo, now: number): number {
@@ -457,7 +445,7 @@ export async function handleToolSend(request: Request, deps: ToolSendDeps): Prom
   // looked up, the refusal stands, and so it does for any capture URL that
   // does not name an endpoint we can find as written (an encoded or odd
   // slug the receiver might still read as a guest's).
-  const slug = isReceiverUrl(check.url, receiverUrl)
+  const slug = isOwnReceiver(check.url, receiverUrl)
     ? (/^\/w\/([^/]*)/.exec(check.url.pathname)?.[1] ?? "")
     : null;
   if (slug !== null && (await guestEndpointOrUnknown(deps, slug))) {

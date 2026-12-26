@@ -1,15 +1,8 @@
 import { authenticateRequestRequireUser } from "@/lib/api-auth";
-import { pickRequest, prepareDelivery, sendPrepared } from "@/lib/forwarding/destination-delivery";
+import { sendTestDelivery } from "@/lib/forwarding/destination-delivery";
 import { jsonObject, ownedEndpoint } from "@/lib/forwarding/destination-routes";
 import { applyRateLimitHeaders, checkRateLimitWithInfo, rateLimitedJson } from "@/lib/rate-limit";
-import {
-  getDestination,
-  getDestinationHeaders,
-  dropForDestination,
-  trustDropHostKey,
-  getDestinationMailgunKey,
-  getDestinationSecret,
-} from "@/lib/supabase/destinations";
+import { getDestination, dropForDestination, trustDropHostKey } from "@/lib/supabase/destinations";
 import { reportError } from "@/lib/observability";
 import { isOptionalUuid, isUuid } from "@/lib/uuid";
 import { isTurnedOff, TURNED_OFF_ERROR } from "@/lib/supabase/teams-endpoints";
@@ -18,7 +11,6 @@ import { DropError, dropsOffered } from "@/lib/drops/connect";
 import { testDropTarget } from "@/lib/drops/target";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { Destination } from "@/lib/supabase/destinations";
-import { forAccount } from "@/lib/thread";
 
 type Params = { params: Promise<{ slug: string; id: string }> };
 
@@ -78,40 +70,15 @@ export async function POST(request: Request, { params }: Params) {
         filterPasses: true,
       });
     }
-    const picked = await pickRequest(endpoint, {
-      requestId: (body.requestId as string | undefined) ?? null,
-      kind: (body.kind as "http" | "email" | undefined) ?? null,
-      destination,
+    const test = await sendTestDelivery(auth.userId, endpoint, destination, {
+      requestId: body.requestId as string | undefined,
+      kind: body.kind as "http" | "email" | undefined,
     });
-    if ("error" in picked) return reply({ error: picked.error }, picked.status);
-    const secret = (await getDestinationSecret(endpoint.id, id)) ?? "";
-    const prepared = await forAccount(auth.userId, async () =>
-      prepareDelivery(
-        endpoint,
-        destination,
-        picked.request,
-        secret,
-        await getDestinationHeaders(endpoint.id, id),
-        await getDestinationMailgunKey(endpoint.id, id)
-      )
-    );
-    const sent = await sendPrepared(prepared);
-    if (!sent.sent) return reply({ error: sent.reason }, 400);
+    if ("error" in test) return reply({ error: test.error }, test.status);
     return reply({
-      ...sent.result,
-      sample: picked.sample,
-      kind: picked.request.kind,
-      format: prepared.format,
-      target: prepared.facts.target,
-      filterPasses: prepared.passes,
-      request: {
-        id: picked.sample ? null : picked.request.id,
-        method: picked.request.method,
-        path: picked.request.path,
-        subject: picked.request.email?.subject ?? null,
-        receivedAt: picked.request.receivedAt,
-      },
-      sender: prepared.facts.sent,
+      ...test.answer,
+      filterPasses: test.passes,
+      request: { id: test.requestId, ...test.answer.request },
     });
   } catch (error) {
     reportError("Test delivery failed", error);

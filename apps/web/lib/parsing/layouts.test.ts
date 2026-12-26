@@ -1,14 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { Layout } from "@webhooks-cc/sdk/email";
+import { toEmailCapture } from "@/lib/email-capture";
 import type { RequestRecord } from "@/lib/supabase/requests";
 import { forAccount, SHORT_MS } from "@/lib/thread";
-import {
-  attachmentMatcher,
-  chooseLayout,
-  layoutsProblems,
-  lineItemsFromSheets,
-  lineItemsFromText,
-} from "./layouts";
+import { chooseLayout, layoutsProblems, lineItemsFromText } from "./layouts";
+import { attachmentMatcher, lineItemsFromSheets } from "./sheet-items";
 
 function email(subject: string, text: string): RequestRecord {
   return {
@@ -23,24 +19,10 @@ function email(subject: string, text: string): RequestRecord {
     receivedAt: 0,
     kind: "email",
     email: {
+      ...toEmailCapture({})!,
       subject,
       text,
-      html: null,
       from: [{ name: null, address: "orders@acme.example" }],
-      to: [],
-      cc: [],
-      replyTo: [],
-      sender: [],
-      date: null,
-      messageId: null,
-      inReplyTo: [],
-      tag: null,
-      textFromHtml: false,
-      attachments: [],
-      auth: null,
-      smtp: null,
-      parseError: false,
-      truncated: {},
     },
   } as unknown as RequestRecord;
 }

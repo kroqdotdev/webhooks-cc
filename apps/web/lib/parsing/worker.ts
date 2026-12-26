@@ -16,13 +16,10 @@ import { forAccount, JobError, runOnThread, timeWaited } from "@/lib/thread";
 import type { FileRead } from "@/lib/thread-jobs";
 import { fitParsed } from "./fit";
 import {
-  attachmentMatcher,
   chooseLayout,
   layoutFieldValues,
   lineItemsFromText,
   LINE_ITEMS_BUDGET_MS,
-  storedLayouts,
-  type LineItems,
 } from "./layouts";
 import {
   MAX_PAGES_PER_FILE,
@@ -32,6 +29,8 @@ import {
   unreadable,
   type ParserFormat,
 } from "./parser";
+import { attachmentMatcher, type LineItems } from "./sheet-items";
+import { storedLayouts } from "./stored";
 
 /**
  * Parses emails for endpoints with layouts (migration 00069). capture_webhook()
@@ -334,7 +333,7 @@ export async function parseEmail(
   account: Account,
   mayCharge = true,
   budgetMs = JOB_BUDGET_MS
-): Promise<{ result: ParsedEmail; pages: number; outOfTime: boolean }> {
+): Promise<{ result: ParsedEmail; outOfTime: boolean }> {
   const started = Date.now() - timeWaited();
   // Later by every wait for the thread: that is others' time, not this email's.
   const deadlineNow = () => started + timeWaited() + budgetMs;
@@ -354,7 +353,6 @@ export async function parseEmail(
         attachments: [],
         pages: 0,
       },
-      pages: 0,
       outOfTime: outOfTime(),
     };
   }
@@ -396,7 +394,6 @@ export async function parseEmail(
       },
       fromAttachment && files.lineItems?.cut === true
     ),
-    pages: files.pages,
     outOfTime: late,
   };
 }
@@ -437,12 +434,12 @@ export async function parseJob(job: Job): Promise<void> {
       return;
     }
     const account = await accountOf(request.id, endpoint.user_id);
-    const { result, pages } = await forAccount(
+    const { result } = await forAccount(
       endpoint.user_id,
       () => parseEmail(request, storedLayouts(endpoint.layouts), endpoint.email_fields, account),
       { mayWaitMs: JOB_WAIT_MS }
     );
-    await complete(job, "done", result, pages);
+    await complete(job, "done", result, result.pages);
   } catch (error) {
     if (error instanceof GoneError) return;
     reportError("[parsing] parse failed", error, { attempts: job.attempts });

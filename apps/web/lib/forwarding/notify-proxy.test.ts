@@ -2,6 +2,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import notifyProxy from "../../../../infra/notify-proxy/src/worker";
+import { toEmailCapture } from "@/lib/email-capture";
 import type { RequestRecord } from "@/lib/supabase/requests";
 import { sendForward } from "./send";
 import { outgoingFor, type OutgoingSettings } from "./worker";
@@ -117,19 +118,11 @@ function emailWithFiles(): RequestRecord {
     receivedAt: Date.parse("2026-11-16T10:00:00.000Z"),
     kind: "email",
     email: {
+      ...toEmailCapture({})!,
       subject: "Invoice",
       from: [{ name: "Acme", address: "billing@acme.example" }],
       to: [{ name: null, address: "acme-orders@mailhooks.cc" }],
-      cc: [],
-      replyTo: [],
-      sender: [],
-      date: null,
-      messageId: null,
-      inReplyTo: [],
-      tag: null,
       text: "Attached.",
-      html: null,
-      textFromHtml: false,
       attachments: [
         {
           filename: "invoice.pdf",
@@ -140,17 +133,6 @@ function emailWithFiles(): RequestRecord {
           content: PDF.toString("base64"),
         },
       ],
-      auth: null,
-      smtp: null,
-      parseError: false,
-      truncated: {
-        raw: false,
-        text: false,
-        html: false,
-        headers: false,
-        addresses: false,
-        attachments: false,
-      },
     },
   };
 }

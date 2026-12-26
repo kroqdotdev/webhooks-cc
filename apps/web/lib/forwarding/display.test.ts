@@ -134,4 +134,13 @@ describe("words", () => {
     expect(targetOfUrl("https://hooks.slack.com/services/T0/B0/x", "chat")).toBe("hooks.slack.com");
     expect(targetOfUrl("not a url", "json")).toBeNull();
   });
+
+  it("never keeps a target's credentials, query or chat webhook path", () => {
+    expect(targetOfUrl("https://u:p@dest.example:8443/x?y=1", "as_received")).toBe(
+      "dest.example:8443/x"
+    );
+    expect(targetOfUrl("https://discord.com/api/webhooks/1/token", "as_received")).toBe(
+      "discord.com"
+    );
+  });
 });

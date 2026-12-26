@@ -1,6 +1,7 @@
 import type { Condition } from "@webhooks-cc/sdk";
 import { htmlToText, type EmailField } from "@webhooks-cc/sdk/email";
 import { FIELD_NAME } from "@/lib/ai-assists-left";
+import { clipText } from "@/lib/clip-text";
 import { emailFieldsProblems, emailFieldValues } from "@/lib/email-fields";
 import { reportError } from "@/lib/observability";
 import { ruleSubjectFor } from "@/lib/request-context";
@@ -64,12 +65,7 @@ const MIN_MATCH_CHARS = 3;
 
 function cut(text: string | null | undefined, max: number): string {
   if (!text) return "";
-  if (text.length <= max) return text;
-  // Never between the two halves of a surrogate pair (an emoji, say): a
-  // lone half is not valid text, and the API refuses it.
-  const code = text.charCodeAt(max - 1);
-  const end = code >= 0xd800 && code <= 0xdbff ? max - 1 : max;
-  return `${text.slice(0, end)} [cut]`;
+  return text.length <= max ? text : `${clipText(text, max)} [cut]`;
 }
 
 function addressText(

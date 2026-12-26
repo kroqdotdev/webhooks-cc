@@ -14,14 +14,6 @@ import {
  * the dashboard imports too.
  */
 
-export {
-  MAX_OWNER_HEADERS,
-  MAX_HEADER_NAME_CHARS,
-  MAX_HEADER_VALUE_CHARS,
-  headerNameIssue,
-  refusedHeaderName,
-} from "./header-rules";
-
 export type OwnerHeader = [string, string];
 
 export type OwnerHeadersCheck = { ok: true; headers: OwnerHeader[] } | { ok: false; error: string };

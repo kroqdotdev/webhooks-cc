@@ -18,7 +18,7 @@ import {
   type ForwardHeaderInput,
   endpointRetentionCap,
 } from "@/lib/supabase/endpoints";
-import { checkOwnerHeaders } from "@/lib/forwarding/owner-headers";
+import { checkHeadersInput } from "@/lib/forwarding/destination-input";
 import { checkSentField } from "@/lib/forwarding/timing";
 import {
   isValidSigningHeaderName,
@@ -106,22 +106,6 @@ const FORWARD_BOOLEANS = [
   "forwardAppendPath",
   "forwardKeepOrder",
 ] as const;
-
-/** The owner's headers as submitted: names checked, null values kept from what is stored. */
-function checkForwardHeadersInput(input: unknown): ForwardHeaderInput[] | string {
-  if (!Array.isArray(input)) return "forwardHeaders must be a list.";
-  const named = input.map((item) => ({
-    name: typeof item?.name === "string" ? item.name.trim() : "",
-    // A placeholder stands in for values that stay as they are.
-    value: item?.value === null || item?.value === undefined ? "kept" : item.value,
-  }));
-  const check = checkOwnerHeaders(named);
-  if (!check.ok) return check.error;
-  return input.map((item, index) => ({
-    name: named[index].name,
-    value: item?.value === null || item?.value === undefined ? null : String(item.value),
-  }));
-}
 
 export async function PATCH(request: Request, { params }: { params: Promise<{ slug: string }> }) {
   const auth = await authenticateRequestRequireUser(request);
@@ -212,7 +196,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ sl
   }
   let forwardHeaders: ForwardHeaderInput[] | undefined;
   if (body.forwardHeaders !== undefined) {
-    const checked = checkForwardHeadersInput(body.forwardHeaders);
+    const checked = checkHeadersInput(body.forwardHeaders, "forwardHeaders");
     if (typeof checked === "string") return Response.json({ error: checked }, { status: 400 });
     forwardHeaders = checked;
   }

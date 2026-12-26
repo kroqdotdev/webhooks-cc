@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { EmailCapture } from "@webhooks-cc/sdk/email";
+import { toEmailCapture } from "@/lib/email-capture";
 
 const inFilter = vi.fn();
 const select = vi.fn(() => ({ in: inFilter }));
@@ -14,31 +15,12 @@ type RequestRecord = import("./requests").RequestRecord;
 
 function email(overrides: Partial<EmailCapture> = {}): EmailCapture {
   return {
+    ...toEmailCapture({})!,
     subject: "Confirm your email for Acme",
     from: [{ name: "Acme", address: "no-reply@acme.test" }],
     to: [{ name: null, address: "signup@mailhooks.cc" }],
-    cc: [],
-    replyTo: [],
-    sender: [],
-    date: null,
-    messageId: null,
-    inReplyTo: [],
-    tag: null,
     text: "Your verification code is 482913",
     html: '<p><a href="https://app.acme.test/confirm?token=abc">Confirm email</a></p>',
-    textFromHtml: false,
-    attachments: [],
-    auth: null,
-    smtp: null,
-    parseError: false,
-    truncated: {
-      raw: false,
-      text: false,
-      html: false,
-      headers: false,
-      addresses: false,
-      attachments: false,
-    },
     ...overrides,
   };
 }

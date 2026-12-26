@@ -2,7 +2,7 @@ import { isInboundEmailFormat, type InboundEmailFormat } from "@webhooks-cc/sdk/
 import { isDiscordUrl, isSlackUrl } from "./chat";
 
 /**
- * How one delivery goes out. The owner's setting (`endpoints.forward_format`)
+ * How one delivery goes out. The owner's setting (a destination's `format`)
  * overrides; null picks from the URL: Slack and Discord incoming webhooks get
  * the chat message (they need `text` or `content` in a JSON body), anything
  * else gets HTTP requests as received and emails as signed JSON. Emails have
