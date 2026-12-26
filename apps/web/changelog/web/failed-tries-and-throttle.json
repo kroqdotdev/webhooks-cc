@@ -1,6 +1,6 @@
 {
   "title": "Failed deliveries no longer use up the throttle",
   "items": [
-    "On a destination with conditions and \"At most one every\", a delivery that failed counted towards the limit, so its retry could be skipped and the request was never delivered. Now only a delivery that succeeds counts, so the retry goes out unless another delivery succeeded in the meantime"
+    "On a destination with conditions and \"At most one every\", a delivery that failed counted towards the limit, so its retry could be skipped and the request was never delivered. Now only a delivery that succeeds or is under way counts, so the retry goes out unless another delivery succeeded within the limit's time or is under way right now"
   ]
 }

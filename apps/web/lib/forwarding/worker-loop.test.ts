@@ -31,6 +31,11 @@ const emptyQueue = () => ({
   answersIn: new Map<string, number>(),
   /** Destinations that answer 500. */
   failing: new Set<string>(),
+  /** How many calls that free a throttle's slot fail, and whether they hang. */
+  failSlotReturns: 0,
+  hangSlotReturns: false,
+  /** Whether settling the files of a drop fails. */
+  failDropRecords: false,
   sent: [] as { id: string; at: number }[],
   mostPerDestination: 0,
   claims: 0,
@@ -210,6 +215,7 @@ vi.mock("@/lib/supabase/admin", () => ({
       }
       if (name === "file_drops_allowed") return { data: true, error: null };
       if (name === "record_drop_deliveries") {
+        if (queue.failDropRecords) return { data: null, error: { message: "refused" } };
         const ids = args.p_delivery_ids as string[];
         queue.rows = queue.rows.filter((row) => !ids.includes(row.id));
         return { data: null, error: null };
@@ -283,6 +289,11 @@ vi.mock("@/lib/supabase/admin", () => ({
           table === "email_deliveries"
             ? renewed(id, Date.parse(values.locked_until as string))
             : (async () => {
+                if (queue.hangSlotReturns) await new Promise(() => undefined);
+                if (queue.failSlotReturns > 0) {
+                  queue.failSlotReturns--;
+                  return { error: { message: "upstream connect error" }, status: 503 };
+                }
                 if (values.last_queued_at === null) queue.slotsTaken.delete(id);
                 return { error: null };
               })(),
@@ -1109,6 +1120,15 @@ describe("the forwarding loop", () => {
       expect(queue.recorded).toHaveLength(1);
     });
 
+    it("keep the throttle's slot once written, recorded or not", async () => {
+      queue.failDropRecords = true;
+      const { claim } = searched(1, 60, quick);
+      enqueue("throttled", 1, { body: "paid", claim: { ...claim, forward_format: "file_drop" } });
+      await drop({ open: works, put: works });
+      expect(queue.filesWritten).toHaveLength(7);
+      expect(queue.slotsTaken).toEqual(new Set(["throttled"]));
+    });
+
     it("go back untried when the second takes long as well", async () => {
       await drop({ open: works, put: failsIn(10_000) });
       expect(queue.recorded).toHaveLength(2);
@@ -1238,6 +1258,25 @@ describe("the forwarding loop", () => {
       "works",
     ]);
     expect(queue.slotsTaken).toEqual(new Set(["works"]));
+  });
+
+  it("frees that slot when the database was briefly away", async () => {
+    queue.failSlotReturns = 2;
+    queue.failing.add("fails");
+    enqueue("fails", 1, searched(1, 60, quick));
+    await start();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(queue.recorded).toHaveLength(1);
+    expect(queue.slotsTaken).toEqual(new Set());
+  });
+
+  it("records the outcome when freeing that slot does not come to an end", async () => {
+    queue.hangSlotReturns = true;
+    queue.failing.add("fails");
+    enqueue("fails", 1, searched(1, 60, quick));
+    await start();
+    await vi.advanceTimersByTimeAsync(13_000);
+    expect(queue.recorded).toHaveLength(1);
   });
 
   it("returns the throttle's slot of a chat message that waits when the process stops", async () => {
