@@ -1,6 +1,3 @@
-const BASE_IMG_SRC =
-  "img-src 'self' data: blob: https://avatars.githubusercontent.com https://lh3.googleusercontent.com";
-
 /**
  * The pages' img-src directive, which also allows any https image: the email
  * preview (components/dashboard/email-detail.tsx) renders in a srcdoc
@@ -11,6 +8,5 @@ const BASE_IMG_SRC =
  * preview's own policy keeps images blocked until the viewer asks, and
  * scripts stay restricted everywhere.
  */
-export function imgSrcDirective(): string {
-  return `${BASE_IMG_SRC} https:`;
-}
+export const IMG_SRC_DIRECTIVE =
+  "img-src 'self' data: blob: https://avatars.githubusercontent.com https://lh3.googleusercontent.com https:";

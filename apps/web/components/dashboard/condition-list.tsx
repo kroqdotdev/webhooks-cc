@@ -10,13 +10,7 @@ import {
 } from "@webhooks-cc/sdk";
 import { cn } from "@/lib/utils";
 import { FieldControl } from "@/components/ui/field";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { ChoiceSelect } from "@/components/ui/choice-select";
 import {
   FIELD_LABELS,
   OP_LABELS,
@@ -40,12 +34,11 @@ const triggerClass =
 const inputClass = "h-8 text-[13px] font-mono py-0! px-2! min-w-0";
 
 /**
- * The rows' picker: the shared select at the rows' size. An unset value shows
- * the placeholder (every Select item needs a value), and a value the
- * choices do not hold, such as an older condition's, is still listed so the
+ * The rows' picker: the shared select at the rows' size. A value the choices
+ * do not hold, such as an older condition's, is still listed so the
  * row shows what is saved.
  */
-function ChoiceSelect({
+function RowSelect({
   label,
   value,
   choices,
@@ -63,18 +56,16 @@ function ChoiceSelect({
       ? [...choices, { value, label: value }]
       : choices;
   return (
-    <Select value={value} onValueChange={onChange}>
-      <SelectTrigger aria-label={label} className={cn(triggerClass, className)}>
-        <SelectValue placeholder="Choose" />
-      </SelectTrigger>
-      <SelectContent className="border shadow-float max-h-80">
-        {listed.map((choice) => (
-          <SelectItem key={choice.value} value={choice.value} className="text-[13px]">
-            {choice.label}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
+    <ChoiceSelect
+      aria-label={label}
+      value={value}
+      choices={listed}
+      onChange={onChange}
+      placeholder="Choose"
+      className={cn(triggerClass, className)}
+      contentClassName="border shadow-float max-h-80"
+      itemClassName="text-[13px]"
+    />
   );
 }
 
@@ -123,7 +114,7 @@ function ConditionRow({
   return (
     <div role="group" aria-label={`Condition ${n}`} className="space-y-1">
       <div className="flex flex-wrap items-center gap-1.5">
-        <ChoiceSelect
+        <RowSelect
           label={`Condition ${n}: what to check`}
           value={shownField}
           choices={fieldsFor(use).map((field) => ({
@@ -142,7 +133,7 @@ function ConditionRow({
         />
         {key &&
           (keyChoices ? (
-            <ChoiceSelect
+            <RowSelect
               label={`Condition ${n}: ${labels.keyLabel ?? "which"}`}
               value={condition.name ?? ""}
               choices={keyChoices}
@@ -165,7 +156,7 @@ function ConditionRow({
               className={cn(inputClass, "w-36")}
             />
           ))}
-        <ChoiceSelect
+        <RowSelect
           label={`Condition ${n}: how to compare`}
           value={condition.op}
           choices={labels.ops.map((op) => ({ value: op, label: OP_LABELS[op] }))}
@@ -180,7 +171,7 @@ function ConditionRow({
         />
         {takesValue(condition.op) &&
           (labels.valueChoices && (condition.op === "eq" || condition.op === "neq") ? (
-            <ChoiceSelect
+            <RowSelect
               label={`Condition ${n}: value`}
               value={condition.value ?? ""}
               choices={labels.valueChoices.map((choice) => ({ value: choice, label: choice }))}
@@ -257,7 +248,7 @@ export function ConditionList({
       {conditions.length > 1 ? (
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <span>When</span>
-          <ChoiceSelect
+          <RowSelect
             label="How the conditions combine"
             value={logic}
             choices={[

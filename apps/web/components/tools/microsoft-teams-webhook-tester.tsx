@@ -12,6 +12,7 @@ import { formatAnswerBody, type AnswerExplanation } from "@/lib/tools/answer";
 import { toolPath } from "@/lib/tools/catalog";
 import { useOwnDocument } from "@/lib/tools/own-document";
 import {
+  TEAMS_CARD_EXAMPLE,
   TEAMS_DEFAULT_HOLD_MS,
   TEAMS_URL_EXAMPLE,
   buildTeamsCardPayload,
@@ -48,45 +49,6 @@ const MODES = [
   { value: "card", label: "Card" },
   { value: "json", label: "JSON" },
 ] as const;
-
-const JSON_SAMPLE = `{
-  "type": "message",
-  "attachments": [
-    {
-      "contentType": "application/vnd.microsoft.card.adaptive",
-      "contentUrl": null,
-      "content": {
-        "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
-        "type": "AdaptiveCard",
-        "version": "1.4",
-        "body": [
-          {
-            "type": "TextBlock",
-            "text": "Deploy finished",
-            "weight": "Bolder",
-            "size": "Medium",
-            "wrap": true
-          },
-          { "type": "TextBlock", "text": "main is live.", "wrap": true },
-          {
-            "type": "FactSet",
-            "facts": [
-              { "title": "Tests", "value": "412 passed" },
-              { "title": "Build", "value": "2m 31s" }
-            ]
-          }
-        ],
-        "actions": [
-          {
-            "type": "Action.OpenUrl",
-            "title": "Open the release",
-            "url": "https://example.com/releases"
-          }
-        ]
-      }
-    }
-  ]
-}`;
 
 interface Result {
   explanation: AnswerExplanation;
@@ -126,7 +88,7 @@ export function MicrosoftTeamsWebhookTester() {
   const [mode, setMode] = useState<Mode>("card");
   const [title, setTitle] = useState("Test from webhooks.cc");
   const [text, setText] = useState("This is a test message.");
-  const [json, setJson] = useState(JSON_SAMPLE);
+  const [json, setJson] = useState(TEAMS_CARD_EXAMPLE);
 
   const [urlProblem, setUrlProblem] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -150,10 +112,8 @@ export function MicrosoftTeamsWebhookTester() {
     [mode, title, text]
   );
   const cardNotes = cardBuilt?.ok ? cardBuilt.warnings : [];
-  const bareCard = useMemo(() => {
-    if (!jsonBuilt?.ok || jsonBuilt.payload.type !== "AdaptiveCard") return null;
-    return jsonBuilt.payload;
-  }, [jsonBuilt]);
+  const bareCard =
+    jsonBuilt?.ok && jsonBuilt.payload.type === "AdaptiveCard" ? jsonBuilt.payload : null;
 
   async function send() {
     const webhook = parseTeamsWebhookUrl(url);

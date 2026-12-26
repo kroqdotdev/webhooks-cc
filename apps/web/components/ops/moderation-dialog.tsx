@@ -14,13 +14,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Radio, RadioGroup } from "@/components/ui/radio-group";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { ChoiceSelect } from "@/components/ui/choice-select";
 import { Textarea } from "@/components/ui/textarea";
 import {
   MODERATION_CATEGORIES,
@@ -37,6 +31,11 @@ import { cn } from "@/lib/utils";
  * words, a timeout's end, whether the owner is emailed, a typed email for a
  * deletion). Nothing happens until its button is pressed.
  */
+
+const CATEGORY_CHOICES = Object.entries(MODERATION_CATEGORIES).map(([value, label]) => ({
+  value: value as ModerationCategory,
+  label,
+}));
 
 export type UntilChoice = "24h" | "7d" | "30d" | "custom" | "none";
 
@@ -187,27 +186,20 @@ export function ModerationDialog({
           {spec.category && (
             <div className="space-y-1.5">
               <Label htmlFor={`${id}-category`}>What it broke</Label>
-              <Select
+              <ChoiceSelect
+                id={`${id}-category`}
                 value={values.category ?? ""}
-                onValueChange={(value) =>
+                choices={CATEGORY_CHOICES}
+                onChange={(category) =>
                   set({
-                    category: value as ModerationCategory,
+                    category,
                     // Child sexual abuse gets no statement: the police decide.
-                    ...(value === "csam" ? { email: false } : {}),
+                    ...(category === "csam" ? { email: false } : {}),
                   })
                 }
-              >
-                <SelectTrigger id={`${id}-category`} field>
-                  <SelectValue placeholder="Pick one" />
-                </SelectTrigger>
-                <SelectContent>
-                  {Object.entries(MODERATION_CATEGORIES).map(([key, label]) => (
-                    <SelectItem key={key} value={key}>
-                      {label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+                placeholder="Pick one"
+                field
+              />
             </div>
           )}
 

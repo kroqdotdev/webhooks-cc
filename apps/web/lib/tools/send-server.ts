@@ -119,7 +119,7 @@ function refuse(
   });
 }
 
-/** Host and port in the form two URLs compare by. */
+/** A URL's host, without its port, in the form two URLs compare by. */
 function hostKey(url: URL): string {
   return url.hostname.toLowerCase().replace(/\.$/, "");
 }
@@ -524,5 +524,3 @@ export async function handleToolSend(request: Request, deps: ToolSendDeps): Prom
   };
   return Response.json(body, { headers: { "cache-control": "no-store" } });
 }
-
-export { LIMITS };

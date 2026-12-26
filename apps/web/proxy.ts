@@ -4,7 +4,7 @@ import { serverSupabaseUrl, sessionCookieName } from "@/lib/supabase/session-coo
 import { NAV_SECTIONS } from "@/lib/docs-nav";
 import { layoutTemplate } from "@/lib/layout-templates";
 import { malformedApiId, malformedApiIdResponse } from "@/lib/api-path-ids";
-import { imgSrcDirective } from "@/lib/csp-img-src";
+import { IMG_SRC_DIRECTIVE } from "@/lib/csp-img-src";
 import { toolConnectSources } from "@/lib/tools/csp";
 import {
   MARKDOWN_TWIN_HEADER,
@@ -357,7 +357,7 @@ export async function proxy(request: NextRequest) {
     // challenges.cloudflare.com: Cloudflare Turnstile on the report form (/report).
     `script-src 'self' 'unsafe-inline' 'unsafe-eval' https://eu-assets.i.posthog.com https://f.webhooks.cc https://challenges.cloudflare.com`,
     "style-src 'self' 'unsafe-inline'",
-    imgSrcDirective(),
+    IMG_SRC_DIRECTIVE,
     "font-src 'self'",
     // The last part is empty except on the free tools that call a provider from
     // the browser, each allowed its provider's origins (lib/tools/csp.ts).

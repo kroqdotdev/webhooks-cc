@@ -36,7 +36,7 @@ describe("parseTelegramToken", () => {
       `bot${TOKEN}`,
       `https://api.telegram.org/bot${TOKEN}/getMe`,
     ]) {
-      expect(parseTelegramToken(input)).toEqual({ ok: true, token: TOKEN, botId: "110201543" });
+      expect(parseTelegramToken(input)).toEqual({ ok: true, token: TOKEN });
     }
     expect(parseTelegramToken(TELEGRAM_TOKEN_EXAMPLE).ok).toBe(true);
   });

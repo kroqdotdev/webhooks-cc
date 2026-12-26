@@ -1,6 +1,6 @@
 import { SignUpCard } from "@/components/content/sign-up-card";
 import { CheckList, StepList } from "@/components/content/lists";
-import { TextLink } from "@/components/ui/text-link";
+import { ExternalLink, TextLink } from "@/components/ui/text-link";
 import { ArrowRight } from "lucide-react";
 import { createPageMetadata } from "@/lib/seo";
 import { mailhooksUrl } from "@/lib/mailhooks-seo";
@@ -247,13 +247,9 @@ export default function EmailToWebhookPage() {
           </CodeBox>
           <p className="text-sm text-muted-foreground mt-3">
             The official{" "}
-            <a
-              href="https://github.com/standard-webhooks/standard-webhooks"
-              className="text-primary font-bold hover:underline"
-              rel="noopener"
-            >
+            <ExternalLink href="https://github.com/standard-webhooks/standard-webhooks">
               Standard Webhooks libraries
-            </a>{" "}
+            </ExternalLink>{" "}
             verify the same headers in Ruby, Java, PHP, Rust, C# and more, and the webhooks.cc{" "}
             <TextLink href="/docs/sdk/python">Python</TextLink> and{" "}
             <TextLink href="/docs/sdk/go">Go</TextLink> SDKs have the same check.

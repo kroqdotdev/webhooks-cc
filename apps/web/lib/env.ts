@@ -126,9 +126,10 @@ const serverEnvSchema = z
     MAIL_INGEST_URL: blankToUndefined(z.string().url().optional()),
     // The domain endpoints receive email on (the MX host's MAIL_DOMAINS).
     EMAIL_CAPTURE_DOMAIN: blankToUndefined(z.string().min(1).default("mailhooks.cc")),
-    // The notify proxy (infra/notify-proxy), shared with the receiver: email
-    // forwarding goes through it so the box's IP stays hidden. Without it,
-    // forwarding connects directly, with the SSRF checks in lib/forwarding.
+    // The notify proxy (infra/notify-proxy): forwarding and the free sender's
+    // sends go through it so the box's IP stays hidden. Without it, forwarding
+    // connects directly, with the SSRF checks in lib/forwarding, and the free
+    // sender refuses to send in production.
     NOTIFY_PROXY_URL: blankToUndefined(z.string().url().optional()),
     NOTIFY_SECRET: blankToUndefined(z.string().optional()),
     // Where the remote MCP server (/mcp) reaches the API from inside this

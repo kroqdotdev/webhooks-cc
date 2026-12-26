@@ -1,13 +1,11 @@
 /**
- * Cloudflare Worker: outbound notification proxy.
+ * Cloudflare Worker: outbound delivery proxy.
  *
- * The receiver POSTs here instead of directly to Slack/Discord/etc.
- * This worker relays the request so the destination sees a Cloudflare
- * edge IP instead of the origin server's real IP.
+ * The web app POSTs here instead of directly to a destination, so the
+ * destination sees a Cloudflare edge IP instead of the origin server's real
+ * IP.
  *
- * Two modes:
- * - Notifications (the receiver): the body is relayed with fixed headers and
- *   the answer is 200 when the destination accepted it, 502 otherwise.
+ * Two modes; a request without one of them is refused (400):
  * - Forwarding (`X-Proxy-Mode: forward`, the web app's email forwarding,
  *   apps/web/lib/forwarding): the content type and the Standard Webhooks
  *   headers pass through, the body goes on as the exact bytes it came as
@@ -113,16 +111,6 @@ function json(value: unknown): Response {
   });
 }
 
-/** A throttled destination's Retry-After, passed on so the web app waits that long. */
-function retryAfter(response: Response): string | null {
-  return response.headers.get("retry-after")?.slice(0, 64) ?? null;
-}
-
-/** The first EXCERPT_BYTES of a response body, as text. */
-async function excerpt(response: Response): Promise<string | null> {
-  return (await readText(response, EXCERPT_BYTES)).text;
-}
-
 /**
  * Up to `limit` bytes of a response body as text, and whether it went on.
  * One byte past the limit is read to tell the two apart.
@@ -169,6 +157,41 @@ function answerHeaders(response: Response): [string, string][] {
   return pairs;
 }
 
+/** Makes one delivery and describes how it went, in the JSON every mode answers with. */
+async function deliver(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number,
+  /** Bytes of the response body to hand back, with its headers; null for the excerpt only. */
+  answerBytes: number | null
+): Promise<Response> {
+  const started = Date.now();
+  try {
+    const response = await fetch(url, {
+      ...init,
+      redirect: "manual",
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    const durationMs = Date.now() - started;
+    const { text, truncated } = await readText(response, answerBytes ?? EXCERPT_BYTES);
+    return json({
+      status: response.status,
+      body: text,
+      ...(answerBytes !== null && { truncated, headers: answerHeaders(response) }),
+      durationMs,
+      // A throttled destination's wait, passed on so the web app waits that long.
+      retryAfter: response.headers.get("retry-after")?.slice(0, 64) ?? null,
+    });
+  } catch (error) {
+    const timedOut = error instanceof Error && error.name === "TimeoutError";
+    return json({
+      error: timedOut
+        ? `No answer within ${Math.round(timeoutMs / 1000)} s.`
+        : "The connection failed.",
+    });
+  }
+}
+
 async function forward(request: Request, targetUrl: string): Promise<Response> {
   if (isBlockedUrl(targetUrl)) return json({ error: "The URL is not allowed." });
   const declared = Number(request.headers.get("content-length") ?? "0");
@@ -182,30 +205,7 @@ async function forward(request: Request, targetUrl: string): Promise<Response> {
     if (value) headers.set(name, value);
   }
 
-  const started = Date.now();
-  try {
-    const response = await fetch(targetUrl, {
-      method: "POST",
-      headers,
-      body,
-      redirect: "manual",
-      signal: AbortSignal.timeout(FORWARD_TIMEOUT_MS),
-    });
-    const durationMs = Date.now() - started;
-    return json({
-      status: response.status,
-      body: await excerpt(response),
-      durationMs,
-      retryAfter: retryAfter(response),
-    });
-  } catch (error) {
-    const timedOut = error instanceof Error && error.name === "TimeoutError";
-    return json({
-      error: timedOut
-        ? `No answer within ${FORWARD_TIMEOUT_MS / 1000} s.`
-        : "The connection failed.",
-    });
-  }
+  return deliver(targetUrl, { method: "POST", headers, body }, FORWARD_TIMEOUT_MS, null);
 }
 
 interface RelayEnvelope {
@@ -268,12 +268,7 @@ function fromBase64(value: string): Uint8Array<ArrayBuffer> | null {
   }
 }
 
-/**
- * The target travels inside the envelope, not in X-Target-URL: a Worker
- * from before relay mode reads a request without X-Target-URL as malformed
- * (400) and sends nothing, instead of posting the envelope to the target as
- * a notification.
- */
+/** The target travels inside the envelope, not in X-Target-URL. */
 async function relay(request: Request): Promise<Response> {
   const declared = Number(request.headers.get("content-length") ?? "0");
   if (declared > MAX_RELAY_ENVELOPE) return json({ error: "The body is larger than 10 MB." });
@@ -303,72 +298,13 @@ async function relay(request: Request): Promise<Response> {
     }
   }
 
-  const started = Date.now();
-  try {
-    const response = await fetch(targetUrl, {
-      method: envelope.method,
-      headers,
-      body: envelope.method === "GET" || envelope.method === "HEAD" ? null : body,
-      redirect: "manual",
-      signal: AbortSignal.timeout(envelope.timeoutMs),
-    });
-    const durationMs = Date.now() - started;
-    if (envelope.answerBytes !== null) {
-      const read = await readText(response, envelope.answerBytes);
-      return json({
-        status: response.status,
-        body: read.text,
-        truncated: read.truncated,
-        headers: answerHeaders(response),
-        durationMs,
-        retryAfter: retryAfter(response),
-      });
-    }
-    return json({
-      status: response.status,
-      body: await excerpt(response),
-      durationMs,
-      retryAfter: retryAfter(response),
-    });
-  } catch (error) {
-    const timedOut = error instanceof Error && error.name === "TimeoutError";
-    return json({
-      error: timedOut
-        ? `No answer within ${Math.round(envelope.timeoutMs / 1000)} s.`
-        : "The connection failed.",
-    });
-  }
-}
-
-/**
- * Ensures the notification JSON body contains a top-level `text` field (required
- * by Slack incoming webhooks and Discord `/slack` endpoints) and `content` field
- * (for standard Discord webhooks) without disturbing any other properties.
- */
-function formatNotificationPayload(raw: string): string {
-  try {
-    const data = JSON.parse(raw);
-    if (typeof data === "object" && data !== null && !Array.isArray(data)) {
-      if (!("text" in data) && ("slug" in data || "preview" in data)) {
-        const slug = typeof data.slug === "string" && data.slug ? `*${data.slug}*` : "endpoint";
-        const method = typeof data.method === "string" && data.method ? data.method : "POST";
-        const path = typeof data.path === "string" ? data.path : "/";
-        const safePreview =
-          typeof data.preview === "string" && data.preview.length > 0
-            ? `\n\`\`\`\n${data.preview.replaceAll("```", "'''")}\n\`\`\``
-            : "";
-        const formatted = `New webhook on ${slug} (\`${method} ${path}\`)${safePreview}`;
-        data.text = formatted;
-        if (!("content" in data)) {
-          data.content = formatted;
-        }
-        return JSON.stringify(data);
-      }
-    }
-  } catch {
-    // Non-JSON, relay original
-  }
-  return raw;
+  const { method, timeoutMs, answerBytes } = envelope;
+  return deliver(
+    targetUrl,
+    { method, headers, body: method === "GET" || method === "HEAD" ? null : body },
+    timeoutMs,
+    answerBytes
+  );
 }
 
 export default {
@@ -382,48 +318,14 @@ export default {
       return new Response("Unauthorized", { status: 401 });
     }
 
-    if (request.headers.get("X-Proxy-Mode") === "relay") {
-      return relay(request);
-    }
+    const mode = request.headers.get("X-Proxy-Mode");
+    if (mode === "relay") return relay(request);
+    if (mode !== "forward") return new Response("Unknown X-Proxy-Mode", { status: 400 });
 
-    // Read target URL from header
     const targetUrl = request.headers.get("X-Target-URL");
     if (!targetUrl) {
       return new Response("Missing X-Target-URL", { status: 400 });
     }
-
-    if (request.headers.get("X-Proxy-Mode") === "forward") {
-      return forward(request, targetUrl);
-    }
-
-    if (isBlockedUrl(targetUrl)) {
-      return new Response("Blocked target", { status: 403 });
-    }
-
-    // Read original body, ensure Slack/Discord compatibility, and read sender IP header
-    const rawBody = await request.text();
-    const body = formatNotificationPayload(rawBody);
-    const senderIp = request.headers.get("X-Sender-IP");
-
-    // Build forwarded headers
-    const headers: Record<string, string> = {
-      "Content-Type": "application/json",
-      "User-Agent": "webhooks.cc-notify/1.0",
-    };
-    if (senderIp) {
-      headers["X-Sender-IP"] = senderIp;
-    }
-
-    // Relay the POST
-    try {
-      const resp = await fetch(targetUrl, {
-        method: "POST",
-        headers,
-        body,
-      });
-      return new Response("OK", { status: resp.ok ? 200 : 502 });
-    } catch {
-      return new Response("Relay failed", { status: 502 });
-    }
+    return forward(request, targetUrl);
   },
 };

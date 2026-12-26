@@ -51,11 +51,13 @@ import {
 } from "@/lib/tools/telegram";
 import { useSendLimit } from "@/lib/tools/use-send-limit";
 import {
+  Checkbox,
   CodeSample,
   Field,
   ModeTabs,
   NO_MEMORY,
   PRIVATE_INPUT,
+  Problems,
   ResultArea,
   ResultNextStep,
   Verdict,
@@ -550,13 +552,7 @@ export function TelegramWebhookChecker() {
       </Tabs>
       <SendWaitStatus waiting={limit.wait > 0} />
 
-      {problems.length > 0 && (
-        <ul role="alert" className={`${PRIVATE_INPUT} space-y-1 text-sm text-destructive-ink`}>
-          {problems.map((problem) => (
-            <li key={problem}>{problem}</li>
-          ))}
-        </ul>
-      )}
+      <Problems problems={problems} />
 
       <AlertDialog
         open={confirming}
@@ -681,33 +677,6 @@ function curlText(result: Result, reveal: boolean): string {
   if (reveal) return command;
   const names = telegramCurlVariables(result.curl.params);
   return `# Set ${names.join(" and ")} first.\n${command}`;
-}
-
-function Checkbox({
-  checked,
-  onChange,
-  label,
-  note,
-}: {
-  checked: boolean;
-  onChange: (checked: boolean) => void;
-  label: string;
-  note: string;
-}) {
-  return (
-    <label className="flex items-start gap-2.5 text-sm">
-      <input
-        type="checkbox"
-        checked={checked}
-        onChange={(event) => onChange(event.target.checked)}
-        className="mt-0.5 size-4 shrink-0 accent-primary"
-      />
-      <span>
-        {label}
-        <span className="block text-muted-foreground">{note}</span>
-      </span>
-    </label>
-  );
 }
 
 const DEFAULT_ALLOWED =
