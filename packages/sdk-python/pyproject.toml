@@ -29,7 +29,7 @@ Documentation = "https://webhooks.cc/docs/sdk/python"
 Repository = "https://github.com/kroqdotdev/webhooks-cc"
 
 [project.entry-points.pytest11]
-webhooks_cc = "webhooks_cc.pytest_plugin"
+webhooks_cc = "_webhooks_cc_pytest"
 
 [dependency-groups]
 dev = [
@@ -44,7 +44,8 @@ requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/webhooks_cc"]
+only-include = ["src/webhooks_cc", "src/_webhooks_cc_pytest.py"]
+sources = ["src"]
 
 [tool.hatch.build.targets.sdist]
 # The tests read packages/sdk/conformance, which only the repository has.

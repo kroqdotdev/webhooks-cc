@@ -17,7 +17,6 @@ import importlib
 import os
 import sys
 from collections.abc import Sequence
-from types import ModuleType
 
 import pytest
 
@@ -41,12 +40,14 @@ SDK_PLUGIN_NAME = "webhooks_cc"
 CLIENT_FIXTURE = "webhooks_cc"
 
 
-def _sdk_fixtures(config: pytest.Config) -> ModuleType | None:
+def _sdk_fixtures(config: pytest.Config) -> object | None:
     """The SDK's fixture module when pytest has it registered, under any name."""
+    manager = config.pluginmanager
+    by_name: object | None = manager.get_plugin(SDK_PLUGIN_NAME)
+    if by_name is not None:
+        return by_name
     module = sys.modules.get(SDK_FIXTURES_MODULE)
-    if module is None or not config.pluginmanager.is_registered(module):
-        return None
-    return module
+    return module if module is not None and manager.is_registered(module) else None
 
 
 def pytest_configure(config: pytest.Config) -> None:
