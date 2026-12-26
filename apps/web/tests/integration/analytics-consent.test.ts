@@ -4,6 +4,7 @@ import {
   setAccountAnalyticsConsent,
 } from "@/lib/supabase/analytics-consent";
 import { adminClient } from "./helpers/clients";
+import { createTestAccount } from "./helpers/accounts";
 
 /**
  * The analytics choice on the account (migration 00082): every save moves
@@ -20,14 +21,9 @@ afterAll(async () => {
 });
 
 async function account(): Promise<string> {
-  const { data, error } = await admin.auth.admin.createUser({
-    email: `test-analytics-consent-${Date.now()}@webhooks-test.local`,
-    password: "TestPassword123!",
-    email_confirm: true,
+  return createTestAccount(`test-analytics-consent-${Date.now()}@webhooks-test.local`, {
+    track: userIds,
   });
-  if (error) throw error;
-  userIds.push(data.user!.id);
-  return data.user!.id;
 }
 
 describe("account analytics consent", () => {

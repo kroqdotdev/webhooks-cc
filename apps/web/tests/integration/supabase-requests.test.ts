@@ -9,11 +9,11 @@ import {
   listRequestsForEndpointByUser,
 } from "@/lib/supabase/requests";
 import { adminClient } from "./helpers/clients";
+import { createTestAccount } from "./helpers/accounts";
 
 const admin = adminClient();
 
 const TEST_EMAIL = `test-requests-${Date.now()}@webhooks-test.local`;
-const TEST_PASSWORD = "TestPassword123!";
 
 let testUserId: string;
 let testEndpointId: string;
@@ -47,20 +47,7 @@ async function insertRequest(path: string, receivedAt: number) {
 
 describe("Supabase Requests Integration", () => {
   beforeAll(async () => {
-    const { data, error } = await admin.auth.admin.createUser({
-      email: TEST_EMAIL,
-      password: TEST_PASSWORD,
-      email_confirm: true,
-      user_metadata: {
-        full_name: "Requests Test User",
-      },
-    });
-
-    if (error) {
-      throw error;
-    }
-
-    testUserId = data.user!.id;
+    testUserId = await createTestAccount(TEST_EMAIL, { name: "Requests Test User" });
 
     const endpoint = await createEndpointForUser({
       userId: testUserId,

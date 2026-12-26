@@ -12,6 +12,7 @@ import {
 import { checkLoginHint } from "@/lib/agent/claims";
 import { signedMailPost } from "./helpers/mail";
 import { adminClient } from "./helpers/clients";
+import { createTestAccount } from "./helpers/accounts";
 
 /**
  * Custom inbound domains (migration 00072) against the local database: who
@@ -32,19 +33,10 @@ afterAll(async () => {
 
 async function createUser(fields: Record<string, unknown> = {}): Promise<string> {
   counter += 1;
-  const { data, error } = await admin.auth.admin.createUser({
-    email: `test-domains-${counter}-${ts}@webhooks-test.local`,
-    password: "TestPassword123!",
-    email_confirm: true,
+  return createTestAccount(`test-domains-${counter}-${ts}@webhooks-test.local`, {
+    track: userIds,
+    fields,
   });
-  if (error) throw error;
-  const id = data.user!.id;
-  userIds.push(id);
-  if (Object.keys(fields).length > 0) {
-    const { error: updateError } = await admin.from("users").update(fields).eq("id", id);
-    if (updateError) throw updateError;
-  }
-  return id;
 }
 
 async function createEndpoint(userId: string, name: string) {
@@ -251,13 +243,7 @@ describe("custom inbound domains", () => {
       .eq("id", domain.id);
 
     // Lapsed, it blocks no signups.
-    const { data, error } = await admin.auth.admin.createUser({
-      email: `someone@${domain.domain}`,
-      password: "TestPassword123!",
-      email_confirm: true,
-    });
-    if (error) throw error;
-    userIds.push(data.user!.id);
+    await createTestAccount(`someone@${domain.domain}`, { track: userIds });
 
     await recheckDomains(dns(inPlace(domain)), 1000);
     expect((await listDomains(account)).find((row) => row.id === domain.id)?.status).toBe("lapsed");
@@ -367,13 +353,7 @@ describe("custom inbound domains", () => {
     const domain = await addDomain(account, `raced-${ts}.acme.example`);
     await verifyDomain(account, domain.id, dns(inPlace(domain)));
     // A signup that raced the verification (admin createUser skips the hook).
-    const { data, error } = await admin.auth.admin.createUser({
-      email: `raced@${domain.domain}`,
-      password: "TestPassword123!",
-      email_confirm: true,
-    });
-    if (error) throw error;
-    userIds.push(data.user!.id);
+    await createTestAccount(`raced@${domain.domain}`, { track: userIds });
     await due(domain.id);
 
     await recheckDomains(dns(inPlace(domain)), 1000);

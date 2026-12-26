@@ -42,6 +42,7 @@ import { applyCapacityWebhookEvent } from "@/lib/supabase/capacity-billing";
 import { claimLiveRechecks } from "@/lib/billing/refunds";
 import { polarWebhookRequest } from "./helpers/polar";
 import { adminClient } from "./helpers/clients";
+import { createTestAccount } from "./helpers/accounts";
 
 if (!process.env.SUPABASE_DB_URL) throw new Error("SUPABASE_DB_URL env var required");
 const DB_URL = process.env.SUPABASE_DB_URL;
@@ -76,19 +77,10 @@ afterAll(async () => {
 
 async function createUser(fields: Record<string, unknown> = {}): Promise<string> {
   counter += 1;
-  const { data, error } = await admin.auth.admin.createUser({
-    email: `test-refunds-${counter}-${ts}@webhooks-test.local`,
-    password: "TestPassword123!",
-    email_confirm: true,
+  return createTestAccount(`test-refunds-${counter}-${ts}@webhooks-test.local`, {
+    track: userIds,
+    fields,
   });
-  if (error) throw error;
-  const id = data.user!.id;
-  userIds.push(id);
-  if (Object.keys(fields).length > 0) {
-    const { error: updateError } = await admin.from("users").update(fields).eq("id", id);
-    if (updateError) throw updateError;
-  }
-  return id;
 }
 
 async function deliver(type: string, data: Record<string, unknown>) {

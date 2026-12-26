@@ -1,7 +1,6 @@
-import { randomBytes } from "node:crypto";
-import { hashApiKey } from "@/lib/supabase/api-keys";
 import { afterAll, describe, expect, it } from "vitest";
 import { adminClient } from "./helpers/clients";
+import { createApiKey, createTestAccount } from "./helpers/accounts";
 
 /**
  * An endpoint's agent repository (migration 00103, lib/fix-prompt.ts): set,
@@ -23,23 +22,8 @@ afterAll(async () => {
 
 async function account(): Promise<{ userId: string; apiKey: string }> {
   const email = `test-agent-repo-${Date.now()}-${userIds.length}@webhooks-test.local`;
-  const { data, error } = await admin.auth.admin.createUser({
-    email,
-    password: "TestPassword123!",
-    email_confirm: true,
-  });
-  if (error) throw error;
-  const userId = data.user!.id;
-  userIds.push(userId);
-  const apiKey = `whcc_${randomBytes(24).toString("hex")}`;
-  const { error: keyError } = await admin.from("api_keys").insert({
-    user_id: userId,
-    key_hash: hashApiKey(apiKey),
-    key_prefix: apiKey.slice(0, 12),
-    name: "Agent repo test",
-  });
-  if (keyError) throw keyError;
-  return { userId, apiKey };
+  const userId = await createTestAccount(email, { track: userIds });
+  return { userId, apiKey: (await createApiKey(userId)).raw };
 }
 
 function api(apiKey: string, method: string, path: string, body?: unknown) {

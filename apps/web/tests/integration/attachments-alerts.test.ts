@@ -12,6 +12,7 @@ import { notifyAlerts } from "@/lib/alerts/notify";
 import { getLastMessageForEmail } from "@/lib/email/dev-transport";
 import { GET as attachmentLinkRoute } from "@/app/api/attachments/[id]/[index]/route";
 import { adminClient } from "./helpers/clients";
+import { createTestAccount } from "./helpers/accounts";
 
 /**
  * Attachment contents in deliveries, replay and alerts (migration 00068),
@@ -31,14 +32,7 @@ const received: { path: string; headers: IncomingHttpHeaders; body: string; byte
 
 beforeAll(async () => {
   ownerEmail = `test-attachments-alerts-${Date.now()}@webhooks-test.local`;
-  const { data, error } = await admin.auth.admin.createUser({
-    email: ownerEmail,
-    password: "TestPassword123!",
-    email_confirm: true,
-  });
-  if (error) throw error;
-  userId = data.user!.id;
-  await admin.from("users").update({ plan: "pro", request_limit: 100_000 }).eq("id", userId);
+  userId = await createTestAccount(ownerEmail, { fields: { plan: "pro", request_limit: 100_000 } });
 
   server = createServer((req, res) => {
     const chunks: Buffer[] = [];

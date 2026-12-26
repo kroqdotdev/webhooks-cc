@@ -27,10 +27,10 @@ vi.mock("@/lib/polar", async (importOriginal) => {
 });
 
 import { POST as checkoutRoute } from "@/app/api/billing/checkout/route";
-import { adminClient, anonClient } from "./helpers/clients";
+import { adminClient } from "./helpers/clients";
+import { createTestAccount, signIn } from "./helpers/accounts";
 
 const admin = adminClient();
-const PASSWORD = "TestPassword123!";
 const userIds: string[] = [];
 const checkoutCreate = vi.fn();
 
@@ -64,23 +64,8 @@ beforeEach(() => {
 
 async function signedIn(fields: Record<string, unknown>): Promise<string> {
   const email = `test-mail-checkout-${userIds.length}-${Date.now()}@webhooks-test.local`;
-  const { data, error } = await admin.auth.admin.createUser({
-    email,
-    password: PASSWORD,
-    email_confirm: true,
-  });
-  if (error) throw error;
-  userIds.push(data.user!.id);
-  // Unchecked, a failed update would run the Pro case as Free and still pass.
-  const { error: updateError } = await admin.from("users").update(fields).eq("id", data.user!.id);
-  if (updateError) throw updateError;
-  const client = anonClient();
-  const { data: session, error: signInError } = await client.auth.signInWithPassword({
-    email,
-    password: PASSWORD,
-  });
-  if (signInError) throw signInError;
-  return session.session!.access_token;
+  await createTestAccount(email, { track: userIds, fields });
+  return signIn(email);
 }
 
 function checkout(token: string, body: Record<string, unknown>) {

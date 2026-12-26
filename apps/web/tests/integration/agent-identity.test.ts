@@ -31,7 +31,8 @@ import {
   sha256Hex,
   type AgentRoutes,
 } from "./agent-helpers";
-import { adminClient, anonClient } from "./helpers/clients";
+import { adminClient } from "./helpers/clients";
+import { createApiKey, createTestAccount, signIn } from "./helpers/accounts";
 
 configureAgentEnv();
 
@@ -40,7 +41,6 @@ const RUN = Date.now();
 const TEST_ISS = "https://test-idp.local";
 const IDJAG_EMAIL = `agent-idjag-${RUN}@webhooks-test.local`;
 const USER_EMAIL = `agent-identity-user-${RUN}@webhooks-test.local`;
-const PASSWORD = "TestPassword123!";
 const JWT_BEARER = "urn:ietf:params:oauth:grant-type:jwt-bearer";
 const CLAIM_GRANT = "urn:workos:agent-auth:grant-type:claim";
 const ID_JAG_TYPE = "urn:ietf:params:oauth:token-type:id-jag";
@@ -185,29 +185,10 @@ describe("agent identity (auth.md v0.6)", () => {
     eventPost = event.POST;
 
     // A signed-in user with a dashboard API key.
-    const { data: user, error } = await admin.auth.admin.createUser({
-      email: USER_EMAIL,
-      password: PASSWORD,
-      email_confirm: true,
-    });
-    if (error) throw error;
-    createdUserIds.add(user.user!.id);
-    const anon = anonClient();
-    const { data: signIn, error: signInError } = await anon.auth.signInWithPassword({
-      email: USER_EMAIL,
-      password: PASSWORD,
-    });
-    if (signInError) throw signInError;
-    userSession = signIn.session!.access_token;
-    const { generateApiKey, hashApiKey } = await import("@/lib/supabase/api-keys");
-    userApiKey = generateApiKey();
-    const { error: keyError } = await admin.from("api_keys").insert({
-      user_id: user.user!.id,
-      key_hash: hashApiKey(userApiKey),
-      key_prefix: userApiKey.slice(0, 12),
-      name: "agent-identity test key",
-    });
-    if (keyError) throw keyError;
+    const userId = await createTestAccount(USER_EMAIL);
+    createdUserIds.add(userId);
+    userSession = await signIn(USER_EMAIL);
+    userApiKey = (await createApiKey(userId, "agent-identity test key")).raw;
   });
 
   afterAll(async () => {

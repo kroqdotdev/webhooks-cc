@@ -3,6 +3,7 @@ import { redeemRecoveryCode, replaceRecoveryCodes } from "@/lib/mfa-recovery";
 import { owesSecondFactor, trustSession } from "@/lib/mfa-session";
 import { enrollAuthenticator } from "../e2e/helpers/staff-session";
 import { adminClient, anonClient } from "./helpers/clients";
+import { createTestAccount, TEST_PASSWORD } from "./helpers/accounts";
 
 /**
  * Migration 00087: staff on Business without a subscription, the ticket
@@ -16,14 +17,7 @@ const ts = Date.now();
 const userIds: string[] = [];
 
 async function createUser(label: string): Promise<string> {
-  const { data, error } = await admin.auth.admin.createUser({
-    email: `test-support-${label}-${ts}@webhooks-test.local`,
-    password: "TestPassword123!",
-    email_confirm: true,
-  });
-  if (error) throw error;
-  userIds.push(data.user!.id);
-  return data.user!.id;
+  return createTestAccount(`test-support-${label}-${ts}@webhooks-test.local`, { track: userIds });
 }
 
 async function user(id: string) {
@@ -369,7 +363,7 @@ describe("recovery codes", () => {
     await enrollAuthenticator({
       id: userId,
       email: `test-support-recovery-${ts}@webhooks-test.local`,
-      password: "TestPassword123!",
+      password: TEST_PASSWORD,
     });
 
     const codes = await replaceRecoveryCodes(userId);
@@ -391,7 +385,7 @@ describe("recovery codes", () => {
 describe("second factor carried by a site switch", () => {
   it("counts a trusted aal1 session as having passed it, until it signs out", async () => {
     const email = `test-support-switch-${ts}@webhooks-test.local`;
-    const password = "TestPassword123!";
+    const password = TEST_PASSWORD;
     const userId = await createUser("switch");
     await enrollAuthenticator({ id: userId, email, password });
 

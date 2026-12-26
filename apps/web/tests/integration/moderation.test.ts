@@ -3,6 +3,7 @@ import type { EmailMessage } from "@/lib/email/mailer";
 import { psqlSession } from "./helpers/psql";
 import { enrollAuthenticator } from "../e2e/helpers/staff-session";
 import { adminClient, anonClient } from "./helpers/clients";
+import { createTestAccount, signedInClient, signIn, TEST_PASSWORD } from "./helpers/accounts";
 
 /**
  * Migration 00116: account moderation from the operations center (suspend,
@@ -23,7 +24,6 @@ vi.mock("@/lib/email/mailer", () => ({
 const admin = adminClient();
 
 const ts = Date.now();
-const PASSWORD = "TestPassword123!";
 const userIds: string[] = [];
 const endpointIds: string[] = [];
 const reportIds: string[] = [];
@@ -40,14 +40,7 @@ function address(label: string): string {
 }
 
 async function createUser(label: string, email = address(label)): Promise<string> {
-  const { data, error } = await admin.auth.admin.createUser({
-    email,
-    password: PASSWORD,
-    email_confirm: true,
-  });
-  if (error) throw error;
-  userIds.push(data.user!.id);
-  return data.user!.id;
+  return createTestAccount(email, { track: userIds });
 }
 
 /** A staff member's access token, past two-factor sign-in (aal2). */
@@ -56,7 +49,7 @@ async function staffToken(label: string): Promise<{ id: string; token: string }>
   const id = await createUser(label, email);
   const { error } = await admin.from("staff").insert({ user_id: id });
   if (error) throw error;
-  const session = await enrollAuthenticator({ id, email, password: PASSWORD });
+  const session = await enrollAuthenticator({ id, email, password: TEST_PASSWORD });
   return { id, token: session.access_token };
 }
 
@@ -401,7 +394,7 @@ describe("ops_moderate_account()", () => {
     expect(refusal.data).toBe("banned");
 
     // GoTrue's hook refuses the address for a new account.
-    const signup = await anonClient().auth.signUp({ email: variant, password: PASSWORD });
+    const signup = await anonClient().auth.signUp({ email: variant, password: TEST_PASSWORD });
     expect(signup.data.user).toBeNull();
     expect(signup.error?.message).toContain("cannot be used for a new account");
 
@@ -886,10 +879,8 @@ describe("the account moderation route", () => {
   it("is not there for anyone but staff, and wants a confirmation, a reason and a category", async () => {
     const owner = await createUser("route-guard");
     expect((await call(routes.account.GET, null, { id: owner })).status).toBe(404);
-    const client = anonClient();
-    await client.auth.signInWithPassword({ email: address("route-guard"), password: PASSWORD });
-    const { data } = await client.auth.getSession();
-    const asOwner = await call(routes.account.GET, data.session!.access_token, { id: owner });
+    const token = await signIn(address("route-guard"));
+    const asOwner = await call(routes.account.GET, token, { id: owner });
     expect(asOwner.status).toBe(404);
 
     const post = (json: unknown) => call(routes.account.POST, staff.token, { id: owner }, { json });
@@ -1165,7 +1156,7 @@ describe("the sign-up block list", () => {
     ).toBeNull();
     const signup = await anonClient().auth.signUp({
       email: `new-${ts}@${domain}`,
-      password: PASSWORD,
+      password: TEST_PASSWORD,
     });
     expect(signup.data.user).toBeNull();
     expect(signup.error?.message).toContain(`Addresses at ${domain} cannot be used for an account`);
@@ -1230,12 +1221,7 @@ describe("staff notes", () => {
     // While the note exists: staff read it, the account's owner cannot.
     const asStaff = await (await call(routes.notes.GET, staff.token, { id: owner })).json();
     expect(asStaff.notes.map((note: { id: string }) => note.id)).toEqual([noteId]);
-    const client = anonClient();
-    const signedIn = await client.auth.signInWithPassword({
-      email: address("notes"),
-      password: PASSWORD,
-    });
-    expect(signedIn.error).toBeNull();
+    const client = await signedInClient(address("notes"));
     const read = await client.from("account_notes").select("*").eq("id", noteId);
     expect(read.data ?? []).toEqual([]);
 

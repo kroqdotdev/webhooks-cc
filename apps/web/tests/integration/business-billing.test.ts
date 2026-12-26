@@ -49,7 +49,8 @@ import {
   setOverage,
 } from "@/lib/supabase/capacity-billing";
 import { polarWebhookRequest } from "./helpers/polar";
-import { adminClient, anonClient } from "./helpers/clients";
+import { adminClient } from "./helpers/clients";
+import { createTestAccount, signIn } from "./helpers/accounts";
 
 const admin = adminClient();
 
@@ -86,19 +87,10 @@ afterAll(async () => {
 
 async function createUser(fields: Record<string, unknown> = {}): Promise<string> {
   counter += 1;
-  const { data, error } = await admin.auth.admin.createUser({
-    email: `test-business-${counter}-${ts}@webhooks-test.local`,
-    password: "TestPassword123!",
-    email_confirm: true,
+  return createTestAccount(`test-business-${counter}-${ts}@webhooks-test.local`, {
+    track: userIds,
+    fields,
   });
-  if (error) throw error;
-  const id = data.user!.id;
-  userIds.push(id);
-  if (Object.keys(fields).length > 0) {
-    const { error: updateError } = await admin.from("users").update(fields).eq("id", id);
-    if (updateError) throw updateError;
-  }
-  return id;
 }
 
 async function user(id: string) {
@@ -381,16 +373,11 @@ describe("the Business plan webhook", () => {
       subscriptions: { update, get: vi.fn(), revoke: vi.fn() },
     });
     const { data: created } = await admin.auth.admin.getUserById(userId);
-    const client = anonClient();
-    const { data: session, error } = await client.auth.signInWithPassword({
-      email: created.user!.email!,
-      password: "TestPassword123!",
-    });
-    if (error) throw error;
+    const token = await signIn(created.user!.email!);
     const response = await keepPlanRoute(
       new Request("https://webhooks.cc/api/billing/change-plan", {
         method: "DELETE",
-        headers: { authorization: `Bearer ${session.session!.access_token}` },
+        headers: { authorization: `Bearer ${token}` },
       })
     );
     expect(response.status).toBe(200);

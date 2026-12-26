@@ -4,10 +4,10 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { GET, POST } from "@/app/api/endpoints/[slug]/layouts/assist/route";
 import { getUsageForUser } from "@/lib/supabase/usage";
 import { decideApproval, pollApproval, reviewApproval } from "@/lib/approvals/store";
-import { generateApiKey, hashApiKey } from "@/lib/supabase/api-keys";
 import { resetSwitchCache, setSwitch } from "@/lib/ops/switches";
 import { GET as opsSwitchesGet, POST as opsSwitchesPost } from "@/app/api/ops/switches/route";
-import { adminClient, anonClient } from "./helpers/clients";
+import { adminClient } from "./helpers/clients";
+import { createApiKey, createTestAccount, signIn } from "./helpers/accounts";
 
 // Staff sign-in (a session past two-factor) is stood in for: the ops routes
 // admit the user id in x-test-staff. The switch is one row for everyone, so
@@ -106,30 +106,17 @@ beforeEach(() => {
 
 async function signedIn(plan = "business") {
   const email = `test-ai-${userIds.length}-${ts}@webhooks-test.local`;
-  const { data, error } = await admin.auth.admin.createUser({
-    email,
-    password: "TestPassword123!",
-    email_confirm: true,
-  });
-  if (error) throw error;
-  userIds.push(data.user!.id);
-  await admin.from("users").update({ plan }).eq("id", data.user!.id);
-  const client = anonClient();
-  const { data: session, error: signInError } = await client.auth.signInWithPassword({
-    email,
-    password: "TestPassword123!",
-  });
-  if (signInError) throw signInError;
+  const userId = await createTestAccount(email, { track: userIds, fields: { plan } });
   const slug = `ai-${userIds.length}-${ts}`;
   const { data: endpoint, error: endpointError } = await admin
     .from("endpoints")
-    .insert({ slug, name: "AI", user_id: data.user!.id })
+    .insert({ slug, name: "AI", user_id: userId })
     .select("id")
     .single();
   if (endpointError) throw endpointError;
   return {
-    userId: data.user!.id,
-    token: session.session!.access_token,
+    userId,
+    token: await signIn(email),
     slug,
     endpointId: endpoint.id,
   };
@@ -256,18 +243,7 @@ describe("AI setup and repair", () => {
 
   it("asks the owner when an API key wants it, lists the emails, and runs on approval", async () => {
     const owner = await signedIn();
-    const raw = generateApiKey();
-    const { data: key, error } = await admin
-      .from("api_keys")
-      .insert({
-        user_id: owner.userId,
-        name: "agent",
-        key_hash: hashApiKey(raw),
-        key_prefix: raw.slice(0, 12),
-      })
-      .select("id")
-      .single();
-    if (error) throw error;
+    const { raw, id: keyId } = await createApiKey(owner.userId);
     const ids = [
       await capture(owner.slug, "Order #4001 confirmed", "x"),
       await capture(owner.slug, "Order #4002 confirmed", "y"),
@@ -295,7 +271,7 @@ describe("AI setup and repair", () => {
     answers = [{ proposal: field("Order #(\\d+)") }];
     expect(await decideApproval(approval.code, owner.userId, true)).toMatchObject({ done: true });
     expect(asked).toHaveLength(1);
-    const polled = await pollApproval(approval.id, { userId: owner.userId, keyId: key.id });
+    const polled = await pollApproval(approval.id, { userId: owner.userId, keyId });
     expect(polled?.approval.status).toBe("completed");
     expect((polled?.result as { fields: { values: string[] }[] }).fields[0].values).toEqual([
       "4001",
@@ -306,18 +282,7 @@ describe("AI setup and repair", () => {
 
   it("stops offering and refuses every ask while staff have AI assists off", async () => {
     const owner = await signedIn();
-    const raw = generateApiKey();
-    const { data: key, error } = await admin
-      .from("api_keys")
-      .insert({
-        user_id: owner.userId,
-        name: "agent",
-        key_hash: hashApiKey(raw),
-        key_prefix: raw.slice(0, 12),
-      })
-      .select("id")
-      .single();
-    if (error) throw error;
+    const { raw, id: keyId } = await createApiKey(owner.userId);
     const ids = [await capture(owner.slug, "Order #5001 confirmed", "x")];
     const ask = { kind: "field", name: "order", description: "the order number" };
     // Asked while on; the owner approves after the switch went off.
@@ -356,7 +321,7 @@ describe("AI setup and repair", () => {
     expect((await (await call("GET", owner.slug, owner.token)).json()).offered).toBe(true);
     answers = [{ proposal: field("Order #(\\d+)") }];
     expect(await decideApproval(approval.code, owner.userId, true)).toMatchObject({ done: true });
-    const polled = await pollApproval(approval.id, { userId: owner.userId, keyId: key.id });
+    const polled = await pollApproval(approval.id, { userId: owner.userId, keyId });
     expect(polled?.approval.status).toBe("completed");
   });
 

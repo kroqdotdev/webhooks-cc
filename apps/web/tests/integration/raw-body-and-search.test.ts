@@ -14,13 +14,13 @@ import {
 } from "@/lib/supabase/requests";
 import { searchRequestsForUser, countSearchRequests } from "@/lib/supabase/search";
 import { adminClient } from "./helpers/clients";
+import { createTestAccount } from "./helpers/accounts";
 
 const RECEIVER_URL = process.env.NEXT_PUBLIC_WEBHOOK_URL ?? "http://localhost:3001";
 
 const admin = adminClient();
 
 const TEST_EMAIL = `test-rawbody-${Date.now()}@webhooks-test.local`;
-const TEST_PASSWORD = "TestPassword123!";
 
 let testUserId: string;
 let endpointId: string;
@@ -29,25 +29,15 @@ let endpointSlug: string;
 describe("Raw Body Fidelity & Search", () => {
   beforeAll(async () => {
     // Create test user
-    const { data, error } = await admin.auth.admin.createUser({
-      email: TEST_EMAIL,
-      password: TEST_PASSWORD,
-      email_confirm: true,
-      user_metadata: { full_name: "Raw Body Test User" },
-    });
-    if (error) throw error;
-    testUserId = data.user!.id;
-
-    // Set as pro with generous quota
-    await admin
-      .from("users")
-      .update({
+    testUserId = await createTestAccount(TEST_EMAIL, {
+      name: "Raw Body Test User",
+      fields: {
         plan: "pro",
         request_limit: 10000,
         requests_used: 0,
         period_end: new Date(Date.now() + 86400000).toISOString(),
-      })
-      .eq("id", testUserId);
+      },
+    });
 
     // Create test endpoint
     const ep = await createEndpointForUser({ userId: testUserId, name: "Raw Body Test" });

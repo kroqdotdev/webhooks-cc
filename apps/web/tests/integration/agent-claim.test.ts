@@ -25,13 +25,13 @@ import {
   sandboxAgent,
   type AgentRoutes,
 } from "./agent-helpers";
-import { adminClient, anonClient } from "./helpers/clients";
+import { adminClient } from "./helpers/clients";
+import { createTestAccount, signIn } from "./helpers/accounts";
 
 configureAgentEnv();
 
 const admin = adminClient();
 const RUN = Date.now();
-const PASSWORD = "TestPassword123!";
 const CLAIM_GRANT = "urn:workos:agent-auth:grant-type:claim";
 
 type Handler = (request: Request) => Promise<Response>;
@@ -52,19 +52,8 @@ let bob: Human;
 
 async function human(label: string): Promise<Human> {
   const email = `agent-claim-${label}-${RUN}@webhooks-test.local`;
-  const { data, error } = await admin.auth.admin.createUser({
-    email,
-    password: PASSWORD,
-    email_confirm: true,
-  });
-  if (error) throw error;
-  const anon = anonClient();
-  const { data: signIn, error: signInError } = await anon.auth.signInWithPassword({
-    email,
-    password: PASSWORD,
-  });
-  if (signInError) throw signInError;
-  const result = { id: data.user!.id, email, session: signIn.session!.access_token };
+  const userId = await createTestAccount(email);
+  const result = { id: userId, email, session: await signIn(email) };
   humans.push(result);
   return result;
 }

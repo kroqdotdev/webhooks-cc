@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { adminClient } from "./helpers/clients";
+import { createTestAccount } from "./helpers/accounts";
 
 /*
  * Reports about capture endpoints in the operations center (/api/ops/reports,
@@ -49,14 +50,8 @@ let staffId: string;
 async function createUser() {
   counter += 1;
   const email = `test-abuse-reports-${counter}-${ts}@webhooks-test.local`;
-  const { data, error } = await admin.auth.admin.createUser({
-    email,
-    password: "TestPassword123!",
-    email_confirm: true,
-  });
-  if (error) throw error;
-  userIds.push(data.user!.id);
-  return { id: data.user!.id, email };
+  const userId = await createTestAccount(email, { track: userIds });
+  return { id: userId, email };
 }
 
 async function createEndpoint(userId: string) {

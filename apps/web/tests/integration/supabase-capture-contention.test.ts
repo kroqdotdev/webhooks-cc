@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { createEndpointForUser } from "@/lib/supabase/endpoints";
 import { adminClient } from "./helpers/clients";
+import { createTestAccount } from "./helpers/accounts";
 
 const admin = adminClient();
 
@@ -11,14 +12,10 @@ const createdUserIds: string[] = [];
 const createdEndpointIds: string[] = [];
 
 async function createFreeUser(): Promise<string> {
-  const { data, error } = await admin.auth.admin.createUser({
-    email: `test-capture-${Date.now()}-${Math.random().toString(36).slice(2, 8)}@webhooks-test.local`,
-    password: "TestPassword123!",
-    email_confirm: true,
-  });
-  if (error) throw error;
-  createdUserIds.push(data.user!.id);
-  return data.user!.id;
+  return createTestAccount(
+    `test-capture-${Date.now()}-${Math.random().toString(36).slice(2, 8)}@webhooks-test.local`,
+    { track: createdUserIds }
+  );
 }
 
 async function capture(slug: string) {

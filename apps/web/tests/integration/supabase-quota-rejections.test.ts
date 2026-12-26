@@ -3,6 +3,7 @@ import { createEndpointForUser } from "@/lib/supabase/endpoints";
 import { getQuotaRejections } from "@/lib/supabase/quota-rejections";
 import { getUsageForUser } from "@/lib/supabase/usage";
 import { adminClient, anonClient } from "./helpers/clients";
+import { createTestAccount } from "./helpers/accounts";
 
 const admin = adminClient();
 
@@ -12,14 +13,9 @@ const createdTeamIds: string[] = [];
 const createdEndpointIds: string[] = [];
 
 async function createTestUser(label: string): Promise<string> {
-  const { data, error } = await admin.auth.admin.createUser({
-    email: `test-quota-rej-${label}-${ts}@webhooks-test.local`,
-    password: "TestPassword123!",
-    email_confirm: true,
+  return createTestAccount(`test-quota-rej-${label}-${ts}@webhooks-test.local`, {
+    track: createdUserIds,
   });
-  if (error) throw error;
-  createdUserIds.push(data.user!.id);
-  return data.user!.id;
 }
 
 async function createTestEndpoint(userId: string) {

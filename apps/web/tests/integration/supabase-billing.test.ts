@@ -34,9 +34,9 @@ import { POST as checkoutBillingRoute } from "@/app/api/billing/checkout/route";
 import { POST as resubscribeBillingRoute } from "@/app/api/billing/resubscribe/route";
 import { POST as polarWebhookRoute } from "@/app/api/polar-webhook/route";
 import { polarWebhookRequest } from "./helpers/polar";
-import { adminClient, anonClient } from "./helpers/clients";
+import { adminClient } from "./helpers/clients";
+import { createTestAccount, signIn } from "./helpers/accounts";
 
-const TEST_PASSWORD = "TestPassword123!";
 // An account holds its Polar customer alone, so a fixed id would fail every
 // later run once one account is left behind.
 const RUN = Math.random().toString(36).slice(2, 10);
@@ -85,26 +85,11 @@ describe("Supabase Billing Integration", () => {
     polarMocks.getPolarWebhookSecret.mockReturnValue("whsec_test_123");
 
     const email = `test-billing-${Date.now()}-${Math.random().toString(36).slice(2, 8)}@webhooks-test.local`;
-    const { data, error } = await admin.auth.admin.createUser({
-      email,
-      password: TEST_PASSWORD,
-      email_confirm: true,
-      user_metadata: {
-        full_name: "Billing Test User",
-      },
+    testUserId = await createTestAccount(email, {
+      name: "Billing Test User",
     });
 
-    expect(error).toBeNull();
-    testUserId = data.user!.id;
-
-    const anon = anonClient<Database>();
-    const signIn = await anon.auth.signInWithPassword({
-      email,
-      password: TEST_PASSWORD,
-    });
-
-    expect(signIn.error).toBeNull();
-    accessToken = signIn.data.session!.access_token;
+    accessToken = await signIn(email);
   });
 
   afterEach(async () => {

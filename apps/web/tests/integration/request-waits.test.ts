@@ -3,11 +3,11 @@
  * real database and Realtime: a held call answers with each capture once, in
  * order, and ends when its caller may no longer read the endpoint.
  */
-import { createHash, randomBytes } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { GET as listRoute } from "@/app/api/endpoints/[slug]/requests/route";
 import { createEndpointForUser } from "@/lib/supabase/endpoints";
 import { adminClient } from "./helpers/clients";
+import { createApiKey, createTestAccount } from "./helpers/accounts";
 
 const admin = adminClient();
 
@@ -25,29 +25,12 @@ function must<T>(result: { data: T; error: { message: string } | null }): T {
 }
 
 async function account(name: string): Promise<string> {
-  const { data, error } = await admin.auth.admin.createUser({
-    email: `test-waits-${name}-${run}@webhooks-test.local`,
-    password: randomBytes(12).toString("hex"),
-    email_confirm: true,
+  return createTestAccount(`test-waits-${name}-${run}@webhooks-test.local`, {
+    track: users,
   });
-  if (error) throw error;
-  users.push(data.user!.id);
-  return data.user!.id;
 }
 
-async function apiKey(userId: string): Promise<string> {
-  const key = `whcc_${randomBytes(18).toString("hex")}`;
-  must(
-    await admin.from("api_keys").insert({
-      user_id: userId,
-      key_hash: createHash("sha256").update(key).digest("hex"),
-      key_prefix: key.slice(0, 12),
-      name: "waits test",
-      expires_at: new Date(Date.now() + 3_600_000).toISOString(),
-    })
-  );
-  return key;
-}
+const apiKey = async (userId: string) => (await createApiKey(userId)).raw;
 
 interface TestEndpoint {
   id: string;

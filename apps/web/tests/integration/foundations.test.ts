@@ -17,6 +17,7 @@ import { deleteQueuedObjects } from "@/lib/storage/deleter";
 import { DELIVER_PATH } from "@/lib/test-email";
 import { signedMailPost } from "./helpers/mail";
 import { adminClient, anonClient } from "./helpers/clients";
+import { createTestAccount } from "./helpers/accounts";
 
 /**
  * Migration 00067: the entitlement map, retention per account and endpoint,
@@ -40,19 +41,10 @@ const inDays = (days: number) => new Date(Date.now() + days * DAY).toISOString()
 
 async function createUser(fields: Record<string, unknown> = {}): Promise<string> {
   counter += 1;
-  const { data, error } = await admin.auth.admin.createUser({
-    email: `test-foundations-${counter}-${ts}@webhooks-test.local`,
-    password: "TestPassword123!",
-    email_confirm: true,
+  return createTestAccount(`test-foundations-${counter}-${ts}@webhooks-test.local`, {
+    track: createdUserIds,
+    fields,
   });
-  if (error) throw error;
-  const id = data.user!.id;
-  createdUserIds.push(id);
-  if (Object.keys(fields).length > 0) {
-    const { error: updateError } = await admin.from("users").update(fields).eq("id", id);
-    if (updateError) throw updateError;
-  }
-  return id;
 }
 
 async function insertRequests(

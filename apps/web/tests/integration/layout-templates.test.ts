@@ -1,8 +1,8 @@
-import { createHash, randomBytes } from "node:crypto";
 import { afterAll, describe, expect, it } from "vitest";
 import { createEndpointForUser } from "@/lib/supabase/endpoints";
 import { POST as templateRoute } from "@/app/api/endpoints/[slug]/layouts/template/route";
 import { adminClient } from "./helpers/clients";
+import { createApiKey, createTestAccount } from "./helpers/accounts";
 
 /**
  * Ready-made layouts added through POST /api/endpoints/{slug}/layouts/template
@@ -18,23 +18,11 @@ afterAll(async () => {
 });
 
 async function owner(): Promise<{ userId: string; apiKey: string }> {
-  const { data, error } = await admin.auth.admin.createUser({
-    email: `test-layout-templates-${Date.now()}-${userIds.length}@webhooks-test.local`,
-    password: "TestPassword123!",
-    email_confirm: true,
-  });
-  if (error) throw error;
-  const userId = data.user!.id;
-  userIds.push(userId);
-  const apiKey = `whcc_${randomBytes(24).toString("hex")}`;
-  const { error: keyError } = await admin.from("api_keys").insert({
-    user_id: userId,
-    key_hash: createHash("sha256").update(apiKey).digest("hex"),
-    key_prefix: apiKey.slice(0, 12),
-    name: "Layout templates test",
-  });
-  if (keyError) throw keyError;
-  return { userId, apiKey };
+  const userId = await createTestAccount(
+    `test-layout-templates-${Date.now()}-${userIds.length}@webhooks-test.local`,
+    { track: userIds }
+  );
+  return { userId, apiKey: (await createApiKey(userId)).raw };
 }
 
 function importTemplate(slug: string, apiKey: string, template: string) {

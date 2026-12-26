@@ -11,31 +11,18 @@ import {
 } from "@/lib/supabase/endpoints";
 import { getUsageForUser } from "@/lib/supabase/usage";
 import { adminClient } from "./helpers/clients";
+import { createTestAccount } from "./helpers/accounts";
 
 const admin = adminClient();
 
 const TEST_EMAIL = `test-control-plane-${Date.now()}@webhooks-test.local`;
-const TEST_PASSWORD = "TestPassword123!";
 const TEST_API_KEY = `whcc_test_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
 let testUserId: string;
 
 describe("Supabase Control Plane Integration", () => {
   beforeAll(async () => {
-    const { data, error } = await admin.auth.admin.createUser({
-      email: TEST_EMAIL,
-      password: TEST_PASSWORD,
-      email_confirm: true,
-      user_metadata: {
-        full_name: "Control Plane Test User",
-      },
-    });
-
-    if (error) {
-      throw error;
-    }
-
-    testUserId = data.user!.id;
+    testUserId = await createTestAccount(TEST_EMAIL, { name: "Control Plane Test User" });
   });
 
   afterAll(async () => {

@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { adminClient } from "./helpers/clients";
+import { createTestAccount } from "./helpers/accounts";
 
 // take_agent_budget() and the functions around it (migration 00107),
 // straight against the database: the take is one conditional statement
@@ -165,13 +166,7 @@ async function state() {
 
 describe("take_agent_budget", () => {
   beforeAll(async () => {
-    const { data, error } = await admin.auth.admin.createUser({
-      email: `test-abt-${ts}@webhooks-test.local`,
-      password: "TestPassword123!",
-      email_confirm: true,
-    });
-    if (error) throw error;
-    userId = data.user!.id;
+    userId = await createTestAccount(`test-abt-${ts}@webhooks-test.local`);
   });
 
   beforeEach(async () => {

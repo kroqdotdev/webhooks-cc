@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import { createEndpointForUser } from "@/lib/supabase/endpoints";
 import { adminClient } from "./helpers/clients";
+import { createTestAccount } from "./helpers/accounts";
 
 /**
  * Migration 00111: the hourly snapshots behind the ops overview's "Last 24h"
@@ -19,14 +20,7 @@ const endpointIds: string[] = [];
 const snapshots: string[] = [];
 
 async function createUser(label: string): Promise<string> {
-  const { data, error } = await admin.auth.admin.createUser({
-    email: `test-ops24-${label}-${ts}@webhooks-test.local`,
-    password: "TestPassword123!",
-    email_confirm: true,
-  });
-  if (error) throw error;
-  userIds.push(data.user!.id);
-  return data.user!.id;
+  return createTestAccount(`test-ops24-${label}-${ts}@webhooks-test.local`, { track: userIds });
 }
 
 async function endpointFor(userId: string) {

@@ -2,10 +2,10 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Database } from "@/lib/supabase/database";
 import { createEndpointForUser } from "@/lib/supabase/endpoints";
 import { GET as streamRoute } from "@/app/api/stream/[slug]/route";
-import { adminClient, anonClient } from "./helpers/clients";
+import { adminClient } from "./helpers/clients";
+import { createTestAccount, signedInClient } from "./helpers/accounts";
 
 const RECEIVER_URL = process.env.NEXT_PUBLIC_WEBHOOK_URL ?? "http://localhost:3001";
-const TEST_PASSWORD = "TestPassword123!";
 
 const admin = adminClient<Database>();
 
@@ -70,17 +70,9 @@ describe("Supabase Stream Route Integration", () => {
   beforeAll(async () => {
     testUserEmail = `test-stream-${Date.now()}@webhooks-test.local`;
 
-    const { data, error } = await admin.auth.admin.createUser({
-      email: testUserEmail,
-      password: TEST_PASSWORD,
-      email_confirm: true,
-      user_metadata: {
-        full_name: "Stream Test User",
-      },
+    testUserId = await createTestAccount(testUserEmail, {
+      name: "Stream Test User",
     });
-
-    expect(error).toBeNull();
-    testUserId = data.user!.id;
 
     const endpoint = await createEndpointForUser({
       userId: testUserId,
@@ -99,20 +91,12 @@ describe("Supabase Stream Route Integration", () => {
 
   /** Opens the stream with a session of its own; close() ends both. */
   async function openStream(slug: string, query = "") {
-    const anon = anonClient<Database>();
-    const signIn = await anon.auth.signInWithPassword({
-      email: testUserEmail,
-      password: TEST_PASSWORD,
-    });
-    expect(signIn.error).toBeNull();
+    const anon = await signedInClient(testUserEmail);
+    const { session } = (await anon.auth.getSession()).data;
 
     const controller = new AbortController();
     const response = await streamRoute(
-      authRequest(
-        `/api/stream/${slug}${query}`,
-        signIn.data.session!.access_token,
-        controller.signal
-      ),
+      authRequest(`/api/stream/${slug}${query}`, session!.access_token, controller.signal),
       { params: Promise.resolve({ slug }) }
     );
     expect(response.status).toBe(200);

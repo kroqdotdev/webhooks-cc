@@ -29,6 +29,7 @@ import {
 import { __resetEmailTestStore, getLastMessageForEmail } from "@/lib/email/dev-transport";
 import type { Database } from "@/lib/supabase/database";
 import { adminClient, anonClient } from "./helpers/clients";
+import { createTestAccount } from "./helpers/accounts";
 
 const admin = adminClient<Database>();
 
@@ -38,7 +39,6 @@ const SEAT_REQUEST_LIMIT = 100_000;
 const INACTIVE_TEAM_ERROR = "This team needs an active Teams subscription";
 const NO_SEATS_ERROR = "Team has no available seats. Ask the owner to add seats";
 
-const TEST_PASSWORD = "TestPassword123!";
 const ts = Date.now();
 
 // Owner user
@@ -61,14 +61,7 @@ let endpointSlug: string;
 // Teams are plan-independent: membership and access hang off the team's own
 // subscription, so test users stay on the free plan.
 async function createTestUser(email: string, name: string): Promise<string> {
-  const { data, error } = await admin.auth.admin.createUser({
-    email,
-    password: TEST_PASSWORD,
-    email_confirm: true,
-    user_metadata: { full_name: name },
-  });
-  if (error) throw error;
-  return data.user!.id;
+  return createTestAccount(email, { name });
 }
 
 /**

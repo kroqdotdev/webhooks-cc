@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { createTestAccount, signedInClient } from "./helpers/accounts";
 import { adminClient, anonClient } from "./helpers/clients";
 
 /**
@@ -16,7 +17,6 @@ import { adminClient, anonClient } from "./helpers/clients";
 const DB_URL = process.env.SUPABASE_DB_URL;
 if (!DB_URL) throw new Error("SUPABASE_DB_URL env var required");
 
-const PASSWORD = "TestPassword123!";
 const admin = adminClient();
 const anon = anonClient();
 const run = `${Date.now()}${Math.random().toString(36).slice(2, 6)}`;
@@ -35,16 +35,7 @@ interface Account {
 
 async function account(label: string): Promise<Account> {
   const email = `suspended-sessions-${label}-${run}@webhooks-test.local`;
-  const { data, error } = await admin.auth.admin.createUser({
-    email,
-    password: PASSWORD,
-    email_confirm: true,
-  });
-  if (error) throw error;
-  const client = anonClient();
-  const signedIn = await client.auth.signInWithPassword({ email, password: PASSWORD });
-  if (signedIn.error) throw signedIn.error;
-  return { id: data.user!.id, client };
+  return { id: await createTestAccount(email), client: await signedInClient(email) };
 }
 
 async function suspend(id: string, suspended = true): Promise<void> {

@@ -8,13 +8,13 @@ import {
 } from "@/lib/supabase/endpoints";
 import { getRequestByIdForUser, listRequestsForEndpointByUser } from "@/lib/supabase/requests";
 import { adminClient } from "./helpers/clients";
+import { createTestAccount } from "./helpers/accounts";
 
 const RECEIVER_URL = process.env.WHK_RECEIVER_URL ?? "http://localhost:3001";
 
 const admin = adminClient<Database>();
 
 const TEST_EMAIL = `test-sigverify-${Date.now()}@webhooks-test.local`;
-const TEST_PASSWORD = "TestPassword123!";
 
 let testUserId: string;
 let testEndpointId: string;
@@ -23,24 +23,14 @@ let testEndpointSlug: string;
 describe("Signature Verification Integration", () => {
   beforeAll(async () => {
     // Create test user
-    const { data: authData, error: authError } = await admin.auth.admin.createUser({
-      email: TEST_EMAIL,
-      password: TEST_PASSWORD,
-      email_confirm: true,
-    });
-    if (authError) throw authError;
-    testUserId = authData.user.id;
-
-    // Give them pro plan
-    await admin
-      .from("users")
-      .update({
+    testUserId = await createTestAccount(TEST_EMAIL, {
+      fields: {
         plan: "pro",
         request_limit: 10000,
         requests_used: 0,
         period_end: new Date(Date.now() + 86400000).toISOString(),
-      })
-      .eq("id", testUserId);
+      },
+    });
 
     // Create test endpoint
     const endpoint = await createEndpointForUser({
@@ -424,23 +414,14 @@ describe("Tier-2 automatic verification through the receiver", () => {
   let slug: string;
 
   beforeAll(async () => {
-    const { data: authData, error: authError } = await admin.auth.admin.createUser({
-      email: SUITE_EMAIL,
-      password: TEST_PASSWORD,
-      email_confirm: true,
-    });
-    if (authError) throw authError;
-    userId = authData.user.id;
-
-    await admin
-      .from("users")
-      .update({
+    userId = await createTestAccount(SUITE_EMAIL, {
+      fields: {
         plan: "pro",
         request_limit: 10000,
         requests_used: 0,
         period_end: new Date(Date.now() + 86400000).toISOString(),
-      })
-      .eq("id", userId);
+      },
+    });
 
     const endpoint = await createEndpointForUser({ userId, name: "Tier-2 Receiver Verify" });
     endpointId = endpoint.id;

@@ -1,6 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Database } from "@/lib/supabase/database";
-import { hashApiKey } from "@/lib/supabase/api-keys";
 import { createEndpointForUser } from "@/lib/supabase/endpoints";
 import { getSharedRequest, listUserShares } from "@/lib/supabase/request-shares";
 import { REDACTED } from "@/lib/request-share";
@@ -12,9 +11,8 @@ import { DELETE as revokeShareRoute } from "@/app/api/request-shares/[id]/route"
 import { GET as listAllSharesRoute } from "@/app/api/request-shares/route";
 import { getRequestByIdForUser } from "@/lib/supabase/requests";
 import { actionSpec } from "@/lib/approvals/actions";
-import { adminClient, anonClient } from "./helpers/clients";
-
-const TEST_PASSWORD = "TestPassword123!";
+import { adminClient } from "./helpers/clients";
+import { createApiKey, createTestAccount, signIn } from "./helpers/accounts";
 
 const admin = adminClient<Database>();
 
@@ -25,16 +23,7 @@ interface TestUser {
 
 async function createSignedInUser(label: string): Promise<TestUser> {
   const email = `test-shares-${label}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}@webhooks-test.local`;
-  const { data, error } = await admin.auth.admin.createUser({
-    email,
-    password: TEST_PASSWORD,
-    email_confirm: true,
-  });
-  if (error) throw error;
-  const anon = anonClient<Database>();
-  const signIn = await anon.auth.signInWithPassword({ email, password: TEST_PASSWORD });
-  if (signIn.error) throw signIn.error;
-  return { id: data.user!.id, accessToken: signIn.data.session!.access_token };
+  return { id: await createTestAccount(email), accessToken: await signIn(email) };
 }
 
 function routeRequest(path: string, bearer: string, init?: RequestInit): Request {
@@ -147,15 +136,7 @@ describe("request share links", () => {
     expect((await share(stranger.accessToken, { expiresInDays: 7 })).status).toBe(404);
     expect((await share(owner.accessToken, { expiresInDays: 365 })).status).toBe(400);
 
-    const apiKey = `whcc_test_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-    const { error } = await admin.from("api_keys").insert({
-      user_id: owner.id,
-      key_hash: hashApiKey(apiKey),
-      key_prefix: apiKey.slice(0, 12),
-      name: "share test key",
-      expires_at: new Date(Date.now() + 60_000).toISOString(),
-    });
-    expect(error).toBeNull();
+    const { raw: apiKey } = await createApiKey(owner.id);
     const sharesOf = async () =>
       (
         await admin

@@ -8,10 +8,10 @@ import {
   reviewApproval,
   withdrawApproval,
 } from "@/lib/approvals/store";
-import { generateApiKey, hashApiKey } from "@/lib/supabase/api-keys";
 import { actionSpec, type ApprovalAction } from "@/lib/approvals/actions";
 import { createTeam } from "@/lib/supabase/teams-crud";
 import { adminClient } from "./helpers/clients";
+import { createApiKey, createTestAccount } from "./helpers/accounts";
 
 const admin = adminClient();
 
@@ -28,24 +28,7 @@ let keyId: string;
 let otherKeyId: string;
 
 async function makeUser(label: string): Promise<string> {
-  const { data, error } = await admin.auth.admin.createUser({
-    email: `test-approvals-${label}-${Date.now()}@webhooks-test.local`,
-    password: "TestPassword123!",
-    email_confirm: true,
-  });
-  if (error) throw error;
-  return data.user!.id;
-}
-
-async function makeKey(userId: string, name: string): Promise<string> {
-  const raw = generateApiKey();
-  const { data, error } = await admin
-    .from("api_keys")
-    .insert({ user_id: userId, name, key_hash: hashApiKey(raw), key_prefix: raw.slice(0, 12) })
-    .select("id")
-    .single();
-  if (error) throw error;
-  return data.id as string;
+  return createTestAccount(`test-approvals-${label}-${Date.now()}@webhooks-test.local`);
 }
 
 function ask(userId = owner, key = keyId) {
@@ -61,8 +44,8 @@ describe("approvals", () => {
   beforeAll(async () => {
     owner = await makeUser("owner");
     other = await makeUser("other");
-    keyId = await makeKey(owner, "Laptop");
-    otherKeyId = await makeKey(owner, "Second");
+    keyId = (await createApiKey(owner, "Laptop")).id;
+    otherKeyId = (await createApiKey(owner, "Second")).id;
   });
 
   afterAll(async () => {

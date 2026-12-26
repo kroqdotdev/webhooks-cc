@@ -13,7 +13,8 @@ import {
 import { queueDestinationRedelivery } from "@/lib/supabase/forwarding";
 import { saveGoogleConnection } from "@/lib/supabase/google-connections";
 import { runForwardingBatch } from "@/lib/forwarding/worker";
-import { adminClient, anonClient } from "./helpers/clients";
+import { adminClient } from "./helpers/clients";
+import { createTestAccount, signIn } from "./helpers/accounts";
 
 /**
  * Destinations (migration 00063) against the local database and a local
@@ -33,13 +34,7 @@ const failing = new Set<string>();
 const received: { url: string; headers: IncomingHttpHeaders; body: string }[] = [];
 
 beforeAll(async () => {
-  const { data, error } = await admin.auth.admin.createUser({
-    email: `test-destinations-${Date.now()}@webhooks-test.local`,
-    password: "TestPassword123!",
-    email_confirm: true,
-  });
-  if (error) throw error;
-  userId = data.user!.id;
+  userId = await createTestAccount(`test-destinations-${Date.now()}@webhooks-test.local`);
   server = createServer((req, res) => {
     let body = "";
     req.on("data", (chunk) => (body += chunk));
@@ -419,13 +414,7 @@ describe("destinations through the API: formats and their configs", () => {
       );
     }
     const { data } = await admin.auth.admin.getUserById(userId);
-    const anon = anonClient();
-    const { data: session, error } = await anon.auth.signInWithPassword({
-      email: data.user!.email!,
-      password: "TestPassword123!",
-    });
-    if (error) throw error;
-    token = session.session!.access_token;
+    token = await signIn(data.user!.email!);
   });
 
   function call(method: "POST" | "PATCH", path: string, body: unknown) {

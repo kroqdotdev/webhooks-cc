@@ -15,6 +15,7 @@ import { getUsageForUser } from "@/lib/supabase/usage";
 import { buildTestEmail, DELIVER_PATH, testDeliveryBody } from "@/lib/test-email";
 import { signedMailPost } from "./helpers/mail";
 import { adminClient } from "./helpers/clients";
+import { createTestAccount } from "./helpers/accounts";
 
 /**
  * What the dashboard reads about captured emails, end to end: a test email
@@ -44,13 +45,7 @@ async function deliverTestEmail(to: string) {
 }
 
 beforeAll(async () => {
-  const { data, error } = await admin.auth.admin.createUser({
-    email: `test-email-dashboard-${Date.now()}@webhooks-test.local`,
-    password: "TestPassword123!",
-    email_confirm: true,
-  });
-  if (error) throw error;
-  userId = data.user!.id;
+  userId = await createTestAccount(`test-email-dashboard-${Date.now()}@webhooks-test.local`);
   const endpoint = await createEndpointForUser({ userId, name: "Email dashboard" });
   endpointId = endpoint.id;
   slug = endpoint.slug;

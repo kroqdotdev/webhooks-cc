@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { hashApiKey } from "@/lib/supabase/api-keys";
 import { adminClient } from "./helpers/clients";
+import { createApiKey, createTestAccount } from "./helpers/accounts";
 
 /**
  * Migration 00124's daily counts against the dev stack: an MCP tool call
@@ -22,23 +23,8 @@ const endpointId = randomUUID();
 beforeAll(async () => {
   vi.stubEnv("NEXT_PUBLIC_POSTHOG_KEY", "phc_test");
   vi.stubEnv("ANALYTICS_SERVER", "true");
-  const { data, error } = await admin.auth.admin.createUser({
-    email: `test-usage-depth-${Date.now()}@webhooks-test.local`,
-    password: "TestPassword123!",
-    email_confirm: true,
-  });
-  if (error) throw error;
-  userId = data.user!.id;
-  const { hashApiKey } = await import("@/lib/supabase/api-keys");
-  apiKey = `whcc_usagedepth_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
-  const { error: keyError } = await admin.from("api_keys").insert({
-    user_id: userId,
-    key_hash: hashApiKey(apiKey),
-    key_prefix: apiKey.slice(0, 12),
-    name: "usage depth test key",
-    expires_at: new Date(Date.now() + 3_600_000).toISOString(),
-  });
-  if (keyError) throw keyError;
+  userId = await createTestAccount(`test-usage-depth-${Date.now()}@webhooks-test.local`);
+  apiKey = (await createApiKey(userId)).raw;
   const { error: endpointError } = await admin.from("endpoints").insert({
     id: endpointId,
     slug: `usage-depth-${Date.now()}`,

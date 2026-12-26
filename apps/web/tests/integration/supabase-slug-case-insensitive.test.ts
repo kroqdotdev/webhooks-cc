@@ -7,6 +7,7 @@ import {
   updateEndpointBySlugForUser,
 } from "@/lib/supabase/endpoints";
 import { adminClient } from "./helpers/clients";
+import { createTestAccount } from "./helpers/accounts";
 
 const RECEIVER_URL = process.env.NEXT_PUBLIC_WEBHOOK_URL ?? "http://localhost:3001";
 
@@ -17,15 +18,9 @@ describe("Case-Insensitive Slug Handling", () => {
   const endpointIds: string[] = [];
 
   beforeAll(async () => {
-    const { data, error } = await admin.auth.admin.createUser({
-      email: `test-slug-case-${Date.now()}@webhooks-test.local`,
-      password: "TestPassword123!",
-      email_confirm: true,
-      user_metadata: { full_name: "Slug Case Test User" },
+    testUserId = await createTestAccount(`test-slug-case-${Date.now()}@webhooks-test.local`, {
+      name: "Slug Case Test User",
     });
-
-    expect(error).toBeNull();
-    testUserId = data.user!.id;
   });
 
   afterAll(async () => {

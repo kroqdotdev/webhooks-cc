@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Database } from "@/lib/supabase/database";
 import { createEndpointForUser } from "@/lib/supabase/endpoints";
 import { adminClient } from "./helpers/clients";
+import { createTestAccount } from "./helpers/accounts";
 
 const RECEIVER = new URL(process.env.NEXT_PUBLIC_WEBHOOK_URL ?? "http://localhost:3001");
 
@@ -35,13 +36,7 @@ describe("Senders that hang up", () => {
   let endpoint: { id: string; slug: string };
 
   beforeAll(async () => {
-    const { data, error } = await admin.auth.admin.createUser({
-      email: `test-hangup-${Date.now()}@webhooks-test.local`,
-      password: "TestPassword123!",
-      email_confirm: true,
-    });
-    expect(error).toBeNull();
-    userId = data.user!.id;
+    userId = await createTestAccount(`test-hangup-${Date.now()}@webhooks-test.local`);
     const created = await createEndpointForUser({ userId, name: "Hang up" });
     endpoint = { id: created.id, slug: created.slug };
   });

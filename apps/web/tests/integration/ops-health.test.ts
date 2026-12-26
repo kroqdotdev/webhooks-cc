@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { boughtMatches } from "@/lib/billing/checkout-links";
 import { adminClient, anonClient } from "./helpers/clients";
+import { createTestAccount, signedInClient } from "./helpers/accounts";
 
 /*
  * Migration 00118: billing exceptions (/api/ops/billing, marking handled and
@@ -53,14 +54,8 @@ const mismatchKey = (link: string | null, paidBy = "unknown") =>
 
 async function createUser(label: string) {
   const email = `test-ops-health-${label}-${ts}@webhooks-test.local`;
-  const { data, error } = await admin.auth.admin.createUser({
-    email,
-    password: "TestPassword123!",
-    email_confirm: true,
-  });
-  if (error) throw error;
-  userIds.push(data.user!.id);
-  return { id: data.user!.id, email };
+  const userId = await createTestAccount(email, { track: userIds });
+  return { id: userId, email };
 }
 
 /** When an item last happened as the list answers it (its `at`), or null when it is not listed. */
@@ -188,12 +183,7 @@ afterAll(async () => {
 
 describe("the health functions", () => {
   it("are for the service role only, refused to a signed-in account too", async () => {
-    const signedIn = anonClient();
-    const { error: signInError } = await signedIn.auth.signInWithPassword({
-      email: customerEmail,
-      password: "TestPassword123!",
-    });
-    if (signInError) throw signInError;
+    const signedIn = await signedInClient(customerEmail);
     const calls: [string, Record<string, unknown>][] = [
       ["ops_health_queues", {}],
       ["ops_failed_deliveries_by_hour", {}],

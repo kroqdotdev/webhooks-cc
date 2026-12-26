@@ -11,6 +11,7 @@ import {
 } from "@/lib/supabase/forwarding";
 import { runForwardingBatch } from "@/lib/forwarding/worker";
 import { adminClient } from "./helpers/clients";
+import { createTestAccount } from "./helpers/accounts";
 
 /**
  * Forwarding of HTTP requests (migration 00058) against the local database
@@ -28,13 +29,7 @@ let base: string;
 const received: { method: string; url: string; headers: IncomingHttpHeaders; body: Buffer }[] = [];
 
 beforeAll(async () => {
-  const { data, error } = await admin.auth.admin.createUser({
-    email: `test-http-forwarding-${Date.now()}@webhooks-test.local`,
-    password: "TestPassword123!",
-    email_confirm: true,
-  });
-  if (error) throw error;
-  userId = data.user!.id;
+  userId = await createTestAccount(`test-http-forwarding-${Date.now()}@webhooks-test.local`);
 
   server = createServer((req, res) => {
     const chunks: Buffer[] = [];

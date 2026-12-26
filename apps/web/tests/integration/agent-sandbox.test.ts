@@ -21,14 +21,14 @@ import {
   type AgentRoutes,
   loadAgentRoutes,
 } from "./agent-helpers";
-import { adminClient, anonClient } from "./helpers/clients";
+import { adminClient } from "./helpers/clients";
+import { createApiKey, createTestAccount, signIn } from "./helpers/accounts";
 
 configureAgentEnv();
 
 const admin = adminClient();
 const RUN = Date.now();
 const USER_EMAIL = `agent-sandbox-user-${RUN}@webhooks-test.local`;
-const PASSWORD = "TestPassword123!";
 const RECEIVER = process.env.NEXT_PUBLIC_WEBHOOK_URL ?? "http://localhost:3001";
 const SANDBOX = "/api/agent/sandbox/endpoints";
 
@@ -84,28 +84,9 @@ describe("agent sandbox", () => {
     guestRequests = guestReq.GET;
     claimPost = claim.POST;
 
-    const { data: user, error } = await admin.auth.admin.createUser({
-      email: USER_EMAIL,
-      password: PASSWORD,
-      email_confirm: true,
-    });
-    if (error) throw error;
-    userId = user.user!.id;
-    const anon = anonClient();
-    const { data: signIn, error: signInError } = await anon.auth.signInWithPassword({
-      email: USER_EMAIL,
-      password: PASSWORD,
-    });
-    if (signInError) throw signInError;
-    userSession = signIn.session!.access_token;
-    const { generateApiKey, hashApiKey } = await import("@/lib/supabase/api-keys");
-    userApiKey = generateApiKey();
-    await admin.from("api_keys").insert({
-      user_id: userId,
-      key_hash: hashApiKey(userApiKey),
-      key_prefix: userApiKey.slice(0, 12),
-      name: "agent-sandbox test key",
-    });
+    userId = await createTestAccount(USER_EMAIL);
+    userSession = await signIn(USER_EMAIL);
+    userApiKey = (await createApiKey(userId)).raw;
 
     alice = await sandboxAgent(routes, created, "alice");
     bob = await sandboxAgent(routes, created, "bob");
