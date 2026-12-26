@@ -87,10 +87,11 @@ import { dropForDestination, trustDropHostKey } from "@/lib/supabase/destination
 const POLL_MS = 200;
 /**
  * Deliveries in flight at once, per process. A destination that never answers
- * holds PER_ENDPOINT of them for up to FORWARD_TIMEOUT_MS, so this is also how
- * many hanging destinations it takes (half of it) before the others wait.
+ * holds PER_ENDPOINT of them for up to FORWARD_TIMEOUT_MS, so the claim gives
+ * one account no more of them than it leaves free (migration 00129, which
+ * holds this number too: change them together).
  */
-const CONCURRENCY = 32;
+export const CONCURRENCY = 32;
 /**
  * How many of those may be other than small (small-send.ts), and how many of
  * them one tick may start: each can take tens of megabytes and block the
@@ -99,6 +100,15 @@ const CONCURRENCY = 32;
  * counts as large until its body is built and turned out small.
  */
 const LARGE_CONCURRENCY = 8;
+/**
+ * After a claim that found nothing while sends are under way, how long the
+ * tick only looks for what came due since. An account at its share of the
+ * slots, or a destination with two sends under way, can have thousands
+ * waiting, and a claim reads through all of them.
+ */
+const FULL_LOOK_MS = 1000;
+/** How far before that claim it looks, for a capture that was still being saved then. */
+const LOOK_BACK_MS = 1000;
 /**
  * How long a claim may take, its requests included, before the loop claims
  * again without it. Longer than PostgREST's statement timeout (8 s), so a
@@ -1411,6 +1421,8 @@ async function turnOffGoneDestination(destinationId: string, goneUrl: string): P
 }
 
 interface Claimed {
+  /** Deliveries the claim took, those put down since included. */
+  taken: number;
   claims: Claim[];
   requests: Map<string, RequestRecord>;
 }
@@ -1425,7 +1437,7 @@ async function claimDeliveries(limit: number): Promise<Claimed> {
     p_all: true,
   });
   if (error) throw withStatus(error, status);
-  if (!data || data.length === 0) return { claims: [], requests: new Map() };
+  if (!data || data.length === 0) return { taken: 0, claims: [], requests: new Map() };
   const claims: Claim[] = data.map((row) => ({ ...row, claimedAt }));
   try {
     const [off, requests] = await Promise.all([
@@ -1437,7 +1449,11 @@ async function claimDeliveries(limit: number): Promise<Claimed> {
       if (off.has(claim.endpoint_id)) await skip(claim, TURNED_OFF_REASON);
       else live.push(claim);
     }
-    return { claims: live, requests: new Map(requests.map((request) => [request.id, request])) };
+    return {
+      taken: claims.length,
+      claims: live,
+      requests: new Map(requests.map((request) => [request.id, request])),
+    };
   } catch (loadError) {
     // Known but not loaded: none was sent, so none has used a try.
     await Promise.allSettled(claims.map((claim) => handBack(claim, LOAD_RETRY_MS)));
@@ -1522,6 +1538,24 @@ async function turnedOffEndpoints(endpointIds: string[]): Promise<Set<string>> {
   return new Set((data ?? []).map((row) => row.id));
 }
 
+/**
+ * Destinations, other than `known`, with a delivery that came due after
+ * `since`. Reads only those off the index, however many wait from before.
+ */
+async function newlyDue(since: number, known: Set<string>): Promise<string[]> {
+  let query = createAdminClient()
+    .from("email_deliveries")
+    .select("destination_id")
+    .eq("status", "pending")
+    .is("locked_until", null)
+    .gt("next_attempt_at", new Date(since).toISOString())
+    .lte("next_attempt_at", new Date().toISOString());
+  if (known.size > 0) query = query.not("destination_id", "in", `(${[...known].join(",")})`);
+  const { data, error, status } = await query.limit(50);
+  if (error) throw withStatus(error, status);
+  return [...new Set((data ?? []).flatMap((row) => row.destination_id ?? []))];
+}
+
 function deliverLogged(
   claim: Claim,
   request: RequestRecord | undefined,
@@ -1565,6 +1599,13 @@ export function startForwardingWorker(): void {
   let claimedSinceHeartbeat = 0;
   let lastClaimDoneAt = Date.now();
   let lastDeliveryDoneAt = Date.now();
+  /**
+   * Set by a claim that found nothing while sends are under way: until when
+   * the tick only looks for what came due `since`, and the destinations that
+   * had something new and yet no room. Room comes from a send that ends,
+   * which claims at once, or from a lease that ran out, which can wait.
+   */
+  let full: { since: number; until: number; known: Set<string> } | null = null;
   /** Until when leases that run out may be those of a claim whose answer was lost. */
   let lostClaimUntil = 0;
   const claimFailures = createFailureStreak();
@@ -1609,8 +1650,8 @@ export function startForwardingWorker(): void {
     }
   };
 
-  /** Claims for the free slots; one claim runs at a time. */
-  const claimDue = async (): Promise<void> => {
+  /** Claims for the free slots; one claim runs at a time. A tick may only look first (`full`). */
+  const claimDue = async (tick = false): Promise<void> => {
     if (stop.signal.aborted) return;
     const limit = Math.min(CONCURRENCY - sending.size, largeRoom);
     if (claiming || limit <= 0) {
@@ -1619,25 +1660,46 @@ export function startForwardingWorker(): void {
     }
     claimAgain = false;
     claiming = true;
+    let askedAt = 0;
     try {
+      let fresh: string[] = [];
+      if (tick && full && Date.now() < full.until) {
+        const { since, known } = full;
+        fresh = await withSupabaseCallTimeout(CLAIM_TIMEOUT_MS, () => newlyDue(since, known));
+        if (fresh.length === 0 || stop.signal.aborted) return;
+      }
       if (Date.now() < lostClaimUntil) {
         const known = () => new Set([...sending].map((claim) => claim.delivery_id));
         await withSupabaseCallTimeout(CLAIM_TIMEOUT_MS, () => returnLostTries(known));
         if (stop.signal.aborted) return;
       }
+      askedAt = Date.now();
       const claimed = await claimInTime(limit, send);
       claimFailures.succeeded();
       lastClaimDoneAt = Date.now();
-      if (claimed.claims.length === limit) claimAgain = true;
+      if (claimed.taken === limit) claimAgain = true;
+      if (claimed.taken > 0 || sending.size === 0) {
+        full = null;
+      } else {
+        const known = new Set([...(full?.known ?? []), ...fresh]);
+        full = {
+          since: askedAt - LOOK_BACK_MS,
+          until: Date.now() + FULL_LOOK_MS,
+          // As many as fit in a query's address.
+          known: known.size > 100 ? new Set(fresh) : known,
+        };
+      }
       send(claimed);
     } catch (error) {
       // The claim may have been made all the same: its leases end within this time.
-      lostClaimUntil = Date.now() + 2 * LEASE_SECONDS * 1000;
+      if (askedAt > 0 || Date.now() < lostClaimUntil) {
+        lostClaimUntil = Date.now() + 2 * LEASE_SECONDS * 1000;
+      }
       reportLoopFailure("[forwarding] claim failed", error, claimFailures);
     } finally {
       claiming = false;
+      if (claimAgain) void claimDue();
     }
-    if (claimAgain) void claimDue();
   };
 
   /**
@@ -1680,7 +1742,7 @@ export function startForwardingWorker(): void {
   globalForWorker.__emailForwardingWorker = setInterval(() => {
     if (claiming) return;
     largeRoom = LARGE_CONCURRENCY - large.size;
-    void claimDue();
+    void claimDue(true);
   }, POLL_MS);
   globalForWorker.__emailForwardingWorker.unref();
   setInterval(() => {
