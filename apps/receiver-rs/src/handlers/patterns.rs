@@ -635,14 +635,23 @@ mod tests {
         }
     }
 
+    /// One that is not found in these letters, and counts for more than reading.
+    fn other(i: usize) -> String {
+        format!("a[ab]{{40}}x[ab]{{{}}}b", 40 + i)
+    }
+
+    fn letters(n: usize) -> String {
+        let letters = numbers(2).map(|i| ["a", "b"][i]);
+        format!("x{}", letters.take(n).collect::<String>())
+    }
+
     #[test]
     fn the_same_request_takes_the_same_whatever_came_before() {
-        let [text, _] = long_texts(2_000);
+        let text = letters(2_000);
         let request = |from: usize| {
             let searches = all();
-            let mut patterns = (from..from + 8).map(|i| format!(r"\b(paid|open) {i}\b"));
-            assert!(!patterns.any(|pattern| searches.search(&pattern, &text)));
-            assert!(!searches.is_cut());
+            let found = (from..from + 8).any(|i| searches.search(&other(i), &text));
+            assert!(!found && !searches.is_cut());
             searches.work.get()
         };
         let took = request(0);
@@ -654,19 +663,18 @@ mod tests {
 
     #[test]
     fn a_search_ends_at_the_limit_of_its_request() {
-        let [text, _] = long_texts(100_000);
+        let text = letters(100_000);
         let mut searches = all();
         assert_eq!(searches.limit, WORK);
-        searches.limit = 150_000;
-        assert!(!searches.search("[0-9]x", &text));
+        searches.limit = 10_000_000;
+        assert!(!searches.search("[^a]b{30}", &text));
         assert!(!searches.is_cut());
-        assert!(!searches.search("[0-9]y", &text));
+        assert!(!searches.search(&other(0), &text));
         assert!(searches.is_cut());
         let took = searches.work.get();
-        // The last search may read to the end of the text.
-        assert!((150_000..500_000).contains(&took), "{took}");
+        assert!((10_000_000..10_100_000).contains(&took), "{took}");
         // Nothing is searched after that.
-        assert!(!searches.search("order", &text));
+        assert!(!searches.search("x", &text));
         assert_eq!(searches.work.get(), took);
     }
 
@@ -679,22 +687,44 @@ mod tests {
     }
 
     #[test]
-    fn a_brief_search_ends_when_its_time_is_over() {
-        let [text, _] = long_texts(100_000);
-        let searches = Searches::brief(Found::new());
-        assert!(searches.search("order", &text) && !searches.is_cut());
-        let began = Instant::now();
-        // The time is that of all its searches, compiling included.
-        let found = (0..5_000).any(|i| searches.search(&format!("[0-9]x{i}"), &text));
-        assert!(!found && searches.is_cut());
-        assert!(searches.work.get() < WORK / 4);
-        assert!(began.elapsed() < Duration::from_secs(1));
+    fn a_pattern_of_many_texts_is_read_and_counted() {
+        let texts = "akk|akf|akg|akh|aki|akj|akl|akm|akn|ako|akb|ake|akc|akd|afk|aff\
+            |kak|kaf|kag|kah|kai|kaj|kal|kam|kan|kao|kab|kae|kac|kad|fak|faf\
+            |kka|kfa|kga|kha|kia|kja|kla|kma|kna|koa|kba|kea|kca|kda|fka|ffa";
+        let text = "a".repeat(100_000);
+        let (found, took) = search(texts, &text);
+        assert!(!found && took >= 100_000, "{took}");
+        assert!(search(texts, &format!("{text}kk")).0);
     }
 
     #[test]
-    fn what_is_too_large_never_matches() {
-        assert!(Pattern::new(r"^\p{L}+$").is_some());
-        assert!(Pattern::new(r"^\p{L}{2,20}$").is_none());
+    fn a_brief_search_ends_when_its_time_is_over() {
+        let text = letters(100_000);
+        let searches = Searches::brief(Found::new());
+        assert!(searches.search("x", &text) && !searches.is_cut());
+        let began = Instant::now();
+        assert!(!searches.search(&other(0), &text));
+        assert!(searches.is_cut());
+        assert!(searches.work.get() < WORK / 4);
+        assert!(began.elapsed() < Duration::from_secs(1));
+        // The time is that of all its searches, compiling included.
+        let searches = Searches::brief(Found::new());
+        let found = (0..5_000).any(|i| searches.search(&format!("^[\\pL\\pN]{{3}}y{i}$"), "-"));
+        assert!(!found && searches.is_cut());
+    }
+
+    #[test]
+    fn what_is_too_large_to_compile_never_matches() {
+        let began = Instant::now();
+        for i in 0..200 {
+            let wide = "[ -\u{10ffff}]".repeat(70);
+            assert!(Pattern::new(&format!("(?i){wide}{i}")).is_none());
+            assert!(Pattern::new(&format!("(?s-i:a)(?i:{wide}){i}")).is_none());
+        }
+        assert!(began.elapsed() < Duration::from_secs(5));
+        // Without (?i) it is not.
+        assert!(Pattern::new(&"[ -\u{10ffff}]".repeat(70)).is_some());
+        assert!(Pattern::new(r"\pL{60}").is_none());
     }
 
     fn condition(field: &str, path: &str, pattern: &str) -> RuleCondition {
@@ -753,12 +783,20 @@ mod tests {
 
     #[test]
     fn what_is_kept_has_a_limit() {
+        // The largest there are.
+        let large = |i| format!(r"\pL\p{{Lu}}\pL\pL\pL\pL\p{{Lu}}{i}");
+        let one = Pattern::new(&large(0)).unwrap().bytes;
+        assert!(one > PATTERN_BYTES / 2, "{one}");
         // An endpoint's all fit, and those of many do not.
-        const { assert!(MAX_PATTERNS * (2 * PATTERN_BYTES + OVERHEAD) < KEPT_BYTES) };
-        for i in 0..KEPT_BYTES / OVERHEAD {
-            keep(&format!("(kept{i}"), None);
-            assert!(KEPT.lock().unwrap().as_ref().unwrap().bytes <= KEPT_BYTES);
+        let mut most = 0;
+        for i in 0..300 {
+            compiled_and_kept(&large(i));
+            let kept = KEPT.lock().unwrap();
+            let kept = kept.as_ref().unwrap();
+            assert!(kept.bytes <= KEPT_BYTES);
+            let these = kept.patterns.keys().filter(|p| p.starts_with(r"\pL\p{Lu}"));
+            most = most.max(these.count());
         }
-        assert!(kept("(kept0").is_none());
+        assert!((MAX_PATTERNS..300).contains(&most), "{most}");
     }
 }

@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { RE2JS } from "re2js";
 import { describe, expect, it, vi } from "vitest";
 import type { ConditionGroup, RuleSubject } from "@webhooks-cc/sdk";
 import * as sdk from "@webhooks-cc/sdk";
@@ -136,7 +137,7 @@ describe("conditions with RE2", () => {
       "- after \\w in brackets does not work"
     );
     expect(problems("regex", "[a&&b]", "response")).toContain("write \\&\\&");
-    const many = "^\\p{L}{2,20}$";
+    const many = "\\pL{20}";
     expect(problems("regex", many, "response")).toContain(
       "can appear only a few times in one pattern"
     );
@@ -144,7 +145,7 @@ describe("conditions with RE2", () => {
       expect(problems("regex", pattern, "filter")).toBe("");
   });
 
-  it("limits what all patterns of an endpoint take", () => {
+  it("limits what all patterns of an endpoint take, before it compiles them", () => {
     const accepted = (pattern: string, op = "regex") => {
       const patterns = responsePatternChecks();
       for (let i = 0; i < 100; i++) {
@@ -156,15 +157,22 @@ describe("conditions with RE2", () => {
       return 100;
     };
     for (const pattern of [
-      "(?i)invoice.{0,80}(overdue|unpaid)",
+      "(?i)\\b(invoice|order).{0,40}(paid|overdue)\\b",
       "^[\\w.-]{1,64}$",
       "^\\p{Lu}\\p{L}+ \\p{Lu}\\p{L}+$",
       "(?i)[一-龥]{3}",
     ])
       expect(accepted(pattern), pattern).toBe(50);
     expect(accepted("/hooks/*/", "matches")).toBe(50);
-    // Wide ranges with (?i) count for more.
-    expect(accepted("(?i)^[一-龥]+ [一-龥]+$")).toBeLessThan(45);
+    // These count for more.
+    expect(accepted("(?i)[!-\uffff]")).toBeLessThan(40);
+    expect(accepted("(?i)[!-\uffff\\-\\x{21}-\\x{ffff}]")).toBeLessThan(40);
+    // Before anything is compiled.
+    const compile = vi.spyOn(RE2JS, "compile");
+    expect(accepted("(?i)" + "[!-\uffff]".repeat(95))).toBe(0);
+    expect(accepted("(?i)" + "[ -\u{10ffff}]".repeat(80))).toBe(0);
+    expect(compile).not.toHaveBeenCalled();
+    compile.mockRestore();
   });
 
   it("counts the patterns of all rules together when they are saved", async () => {
