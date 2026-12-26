@@ -1,0 +1,6 @@
+{
+  "title": "Oversized webhooks get a 413",
+  "items": [
+    "Webhooks over the 1 MB size limit now get a 413 response. Before, some got a 502 or a closed connection because we replied before reading the whole request. Webhooks within the limit work as before"
+  ]
+}

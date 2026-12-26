@@ -17,7 +17,6 @@ use sqlx::postgres::PgPoolOptions;
 use tokio::net::TcpListener;
 use tokio::signal;
 use tower_http::cors::{Any, CorsLayer};
-use tower_http::limit::RequestBodyLimitLayer;
 use tower_http::trace::TraceLayer;
 
 use config::Config;
@@ -181,14 +180,14 @@ async fn run() {
         .allow_headers(Any);
 
     // Public routes: webhook capture + health
-    let app = Router::new()
+    let routes = Router::new()
         .route("/health", get(handlers::health::health))
         .merge(handlers::webhook::capture_routes(
             any(handlers::webhook::handle_webhook),
             any(handlers::webhook::handle_webhook_no_path),
         ))
-        .layer(public_cors)
-        .layer(RequestBodyLimitLayer::new(config.max_body_size))
+        .layer(public_cors);
+    let app = handlers::bodies::limited(routes, state.bodies.clone(), config.max_body_size)
         // A 5xx is a warning here: the handler logs its cause as the
         // error, so one failure is one issue, not two.
         .layer(
