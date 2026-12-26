@@ -1,0 +1,6 @@
+{
+  "title": "TypeScript SDK 1.36.0, Python SDK 0.14.0, Go SDK 0.14.0 and MCP server 2.8.0",
+  "items": [
+    "The changelog lists TypeScript SDK 1.36.0, Python SDK 0.14.0, Go SDK 0.14.0 and MCP server 2.8.0: waits that let the server hold the call instead of polling, an optional age limit for Stripe, Calendly, Mux and WorkOS signatures in the three SDKs, and wait_for_requests in the MCP server reporting why its last check failed"
+  ]
+}
