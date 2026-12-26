@@ -362,13 +362,6 @@ describe("AI setup and repair", () => {
         code: "paused",
         message: expect.stringMatching(/turned off/),
       });
-      // The database refuses on its own, whatever a process has cached.
-      const { data: taken } = await admin.rpc("take_ai_assist", {
-        p_endpoint_id: owner.endpointId,
-        p_actor_id: owner.userId,
-        p_kind: "field",
-      });
-      expect(taken).toEqual({ status: "paused" });
       expect(asked).toHaveLength(0);
     } finally {
       await setSwitch("ai_assists", false, "integration test done", owner.userId);

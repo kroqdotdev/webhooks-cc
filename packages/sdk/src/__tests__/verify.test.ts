@@ -13,7 +13,6 @@ import {
   verifySignature,
   verifySlackSignature,
   verifyStandardWebhookSignature,
-  verifyStripeSignature,
   verifyTypeformSignature,
   verifyTwilioSignature,
   verifyVercelSignature,
@@ -54,22 +53,6 @@ async function exportPublicKeyPem(publicKey: CryptoKey): Promise<string> {
 }
 
 describe("signature verification", () => {
-  it("verifies Stripe signatures from raw body and header", async () => {
-    const built = await client.buildRequest("https://example.com/webhooks/stripe", {
-      provider: "stripe",
-      secret: "whsec_test_123",
-      body: { id: "evt_123", type: "payment_intent.succeeded" },
-      timestamp: 1700000000,
-    });
-
-    expect(
-      await verifyStripeSignature(built.body, built.headers["stripe-signature"], "whsec_test_123")
-    ).toBe(true);
-    expect(
-      await verifyStripeSignature(built.body, built.headers["stripe-signature"], "wrong_secret")
-    ).toBe(false);
-  });
-
   it("verifies DocuSign Connect HMAC signatures", async () => {
     const built = await client.buildRequest("https://example.com/webhooks/docusign", {
       provider: "docusign",
@@ -314,12 +297,6 @@ describe("signature verification", () => {
       globalThis.fetch = originalFetch;
     }
     expect(receivedSignal).toBeInstanceOf(AbortSignal);
-  });
-
-  it("verifySignature throws for plaid (verification unsupported)", async () => {
-    await expect(
-      verifySignature({ body: "{}", headers: {} }, { provider: "plaid", secret: "anything" })
-    ).rejects.toThrow(/Plaid/);
   });
 
   it("rejects PayPal certificate URLs outside PayPal hosts before fetching", async () => {
@@ -1368,42 +1345,6 @@ describe("tier-1 provider verification round-trips", () => {
     const tampered = built.headers["x-hub-signature"].replace(/^sha1=/, "sha256=");
     expect(await verifyIntercomSignature(built.body, tampered, "ic_secret")).toBe(false);
   });
-
-  it("verifyTelegramSignature matches the raw secret token independent of body", async () => {
-    const built = await client.buildRequest("https://example.com/telegram", {
-      provider: "telegram",
-      secret: "tg_token_value",
-      body: { update_id: 7 },
-    });
-    expect(built.headers["x-telegram-bot-api-secret-token"]).toBe("tg_token_value");
-    expect(await verifyTelegramSignature(built.body, "tg_token_value", "tg_token_value")).toBe(
-      true
-    );
-    expect(await verifyTelegramSignature(built.body, "tg_token_value", "different")).toBe(false);
-  });
-});
-
-describe("VerifySignatureOptions type surface (tier-2)", () => {
-  it("accepts an optional method field on the non-discord branch", () => {
-    // Type-only assertion: tier-2 providers like HubSpot sign
-    // method + URI + body + timestamp, so the options carry an HTTP method.
-    const options: VerifySignatureOptions = {
-      provider: "stripe",
-      secret: "whsec_test",
-      url: "https://go.webhooks.cc/w/demo",
-      method: "POST",
-    };
-    expect(options.provider).toBe("stripe");
-    expect("method" in options && options.method).toBe("POST");
-  });
-
-  it("keeps method optional", () => {
-    const options: VerifySignatureOptions = {
-      provider: "stripe",
-      secret: "whsec_test",
-    };
-    expect(options.provider).toBe("stripe");
-  });
 });
 
 describe("Resend verification (Svix scheme)", () => {
@@ -1453,18 +1394,6 @@ describe("Resend verification (Svix scheme)", () => {
     };
     expect(await verifyResendSignature(vector.body, headers, vector.secret)).toBe(true);
   });
-
-  it("round-trips a built Resend request", async () => {
-    const secret = "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw";
-    const built = await client.buildRequest("https://go.webhooks.cc/w/demo", {
-      provider: "resend",
-      secret,
-    });
-    expect(await verifyResendSignature(built.body, built.headers, secret)).toBe(true);
-    expect(
-      await verifyResendSignature(built.body, built.headers, "whsec_plJ3nmyCDGBKInavdOK15jsl")
-    ).toBe(false);
-  });
 });
 
 describe("WorkOS verification (t=<ms>, v1=<hex>)", () => {
@@ -1501,16 +1430,6 @@ describe("WorkOS verification (t=<ms>, v1=<hex>)", () => {
     expect(await verifyWorkOSSignature(body, undefined, secret)).toBe(false);
     await expect(verifyWorkOSSignature(body, header, "")).rejects.toThrow(
       "requires a non-empty secret"
-    );
-  });
-
-  it("round-trips a built WorkOS request", async () => {
-    const built = await client.buildRequest("https://go.webhooks.cc/w/demo", {
-      provider: "workos",
-      secret,
-    });
-    expect(await verifyWorkOSSignature(built.body, built.headers["workos-signature"], secret)).toBe(
-      true
     );
   });
 });

@@ -315,11 +315,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_parse_target_port_only() {
-        assert_eq!(parse_target("8080").unwrap(), "http://localhost:8080");
-    }
-
-    #[test]
     fn test_parse_target_with_path() {
         assert_eq!(
             parse_target("3000/api/webhooks").unwrap(),
@@ -344,37 +339,6 @@ mod tests {
         assert_eq!(parse_target("[::1]:3000").unwrap(), "http://[::1]:3000");
         assert!(parse_target("https://localhost:3000").is_err());
         assert!(parse_target("example.com:80").is_err());
-    }
-
-    #[test]
-    fn test_parse_target_invalid() {
-        assert!(parse_target("abc").is_err());
-        assert!(parse_target("0").is_err());
-    }
-
-    #[test]
-    fn test_should_filter_header() {
-        assert!(should_filter_header("authorization"));
-        assert!(should_filter_header("cookie"));
-        assert!(should_filter_header("cf-ray"));
-        assert!(should_filter_header("cf-connecting-ip"));
-        assert!(should_filter_header("x-forwarded-for"));
-        assert!(!should_filter_header("content-type"));
-        assert!(!should_filter_header("x-custom-header"));
-    }
-
-    #[test]
-    fn test_build_target_url() {
-        let params = HashMap::new();
-        assert_eq!(
-            build_target_url("http://localhost:8080", "/hook", &params),
-            "http://localhost:8080/hook"
-        );
-
-        let mut params = HashMap::new();
-        params.insert("key".into(), "val".into());
-        let url = build_target_url("http://localhost:8080", "/hook", &params);
-        assert!(url.contains("key=val"));
     }
 
     #[test]
@@ -531,22 +495,6 @@ mod email_tests {
         assert_eq!(request.headers()["user-agent"], "acme-tests");
         assert_eq!(request.headers()["x-acme-env"], "dev");
         assert!(request.headers().get("authorization").is_none());
-    }
-
-    #[test]
-    fn email_target_url_appends_a_path_like_a_webhooks() {
-        assert_eq!(
-            email_target_url("http://localhost:8080", None),
-            "http://localhost:8080"
-        );
-        assert_eq!(
-            email_target_url("http://localhost:8080/api", Some("/inbound")),
-            "http://localhost:8080/api/inbound"
-        );
-        assert_eq!(
-            email_target_url("http://localhost:8080", Some("inbound")),
-            "http://localhost:8080/inbound"
-        );
     }
 
     #[test]

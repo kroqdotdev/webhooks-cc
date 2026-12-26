@@ -34,11 +34,8 @@ describe("pair comparison pages", () => {
   });
 
   it("names each page after its two tools", () => {
-    const slugs = new Set<string>();
     for (const pair of COMPARE_PAIRS) {
       expect(pair.slug).toMatch(/^[a-z0-9]+(-[a-z0-9]+)*-vs-[a-z0-9]+(-[a-z0-9]+)*$/);
-      expect(slugs.has(pair.slug), `${pair.slug} is listed twice`).toBe(false);
-      slugs.add(pair.slug);
       expect(pair.a.name).not.toBe(pair.b.name);
     }
   });

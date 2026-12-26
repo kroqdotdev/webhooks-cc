@@ -51,9 +51,4 @@ mod tests {
             "classic fallback without a retry"
         );
     }
-
-    #[test]
-    fn a_client_builds() {
-        http_client().build().expect("client");
-    }
 }

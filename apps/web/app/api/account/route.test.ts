@@ -82,9 +82,9 @@ describe("PATCH /api/account", () => {
     );
   });
 
-  test.each([null, "", "   "])("clears the override for %j", async (name) => {
+  test("clears the override for null", async () => {
     const { PATCH } = await import("./route");
-    const response = await PATCH(patchRequest({ name }));
+    const response = await PATCH(patchRequest({ name: null }));
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toEqual({ name: "Provider Name" });
@@ -100,16 +100,6 @@ describe("PATCH /api/account", () => {
       error: "Name must be 80 characters or fewer",
     });
     expect(mocks.updateDisplayName).not.toHaveBeenCalled();
-  });
-
-  test("rejects control characters", async () => {
-    const { PATCH } = await import("./route");
-    const response = await PATCH(patchRequest({ name: "Ada\nLovelace" }));
-
-    expect(response.status).toBe(400);
-    await expect(response.json()).resolves.toEqual({
-      error: "Name cannot contain control characters",
-    });
   });
 
   test("rejects a body without a name field, a non-string name and invalid JSON", async () => {

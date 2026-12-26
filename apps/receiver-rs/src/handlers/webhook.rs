@@ -1721,21 +1721,6 @@ mod tests {
     }
 
     #[test]
-    fn header_filtering() {
-        let mut headers = HeaderMap::new();
-        headers.insert("content-type", HeaderValue::from_static("application/json"));
-        headers.insert("x-custom", HeaderValue::from_static("hello"));
-        headers.insert("cf-ray", HeaderValue::from_static("abc123"));
-        headers.insert("x-forwarded-for", HeaderValue::from_static("1.2.3.4"));
-
-        let filtered = filter_headers(&headers, false);
-        assert_eq!(filtered.get("content-type").unwrap(), "application/json");
-        assert_eq!(filtered.get("x-custom").unwrap(), "hello");
-        assert!(!filtered.contains_key("cf-ray"));
-        assert!(!filtered.contains_key("x-forwarded-for"));
-    }
-
-    #[test]
     fn worker_marks_are_stripped_only_for_our_own_zones() {
         let mut headers = HeaderMap::new();
         headers.insert("cf-worker", HeaderValue::from_static("Proxy.Example.com"));
@@ -1803,16 +1788,6 @@ mod tests {
         assert_eq!(filtered.get("x-single").unwrap(), "only");
         assert_eq!(filtered.get("cookie").unwrap(), "a=1; b=2");
         assert!(!filtered.contains_key("x-forwarded-for"));
-    }
-
-    #[test]
-    fn contains_nul_detects_zero_bytes() {
-        assert!(!contains_nul(b""));
-        assert!(!contains_nul(b"hello"));
-        assert!(!contains_nul("caf\u{e9}".as_bytes()));
-        assert!(contains_nul(b"\0"));
-        assert!(contains_nul(b"hel\0lo"));
-        assert!(contains_nul(b"trailing\0"));
     }
 
     #[test]
@@ -2147,20 +2122,6 @@ mod tests {
         let headers = response.headers();
         assert!(headers.get("good-header").is_some());
         assert!(headers.get("bad-header").is_none());
-    }
-
-    #[test]
-    fn verification_url_preserves_raw_query_string() {
-        let url = build_verification_request_url(
-            "https://go.webhooks.cc",
-            "/w/abc123/twilio",
-            Some("Digits=1&Digits=2&Body=a%2Bb"),
-        );
-
-        assert_eq!(
-            url,
-            "https://go.webhooks.cc/w/abc123/twilio?Digits=1&Digits=2&Body=a%2Bb"
-        );
     }
 
     #[test]

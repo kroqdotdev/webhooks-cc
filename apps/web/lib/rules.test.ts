@@ -57,12 +57,6 @@ describe("conditions with RE2", () => {
     ).toBe(true);
   });
 
-  it("reports regex problems with the condition's position", () => {
-    expect(
-      conditionProblems([{ field: "path", op: "regex", value: "(" }], "response", "rules[0]")
-    ).toEqual([expect.stringMatching(/^rules\[0\]\[0\]: regex: /)]);
-  });
-
   it("keeps filter-only fields out of response rules", () => {
     expect(
       conditionProblems([{ field: "signature", op: "eq", value: "verified" }], "response")

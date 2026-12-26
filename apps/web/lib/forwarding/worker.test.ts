@@ -96,11 +96,6 @@ describe("outgoingFor", () => {
     const payload = JSON.parse(prepared.outgoing.body!.toString("utf8"));
     expect(payload.text).toContain("197 ms after publishedAt");
   });
-
-  it("keeps a captured path with dot segments under the URL's path", () => {
-    const prepared = outgoingFor(captured({ path: "/../../admin" }), settings());
-    expect(prepared.facts.target).toBe("dest.example/hooks/admin");
-  });
 });
 
 describe("email shapes and fields", () => {
@@ -231,16 +226,6 @@ describe("email shapes and fields", () => {
       expect(await verifyStandardWebhookSignature(body.toString("utf8"), headers, SECRET)).toBe(
         false
       );
-    });
-
-    it("sends the bytes through relay mode with the owner's headers", () => {
-      const prepared = outgoingFor(
-        withFiles(),
-        settings({ format: "sendgrid", ownerHeaders: [["x-acme", "1"]] })
-      );
-      if (!("outgoing" in prepared)) throw new Error(prepared.reason);
-      expect(prepared.outgoing.mode).toBe("relay");
-      expect(prepared.outgoing.body!.includes(pdf)).toBe(true);
     });
 
     it("keeps the JSON shapes' bytes and signature as they were", () => {

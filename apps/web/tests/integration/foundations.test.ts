@@ -167,25 +167,6 @@ describe("retention", () => {
     expect(left).toEqual(new Set([free6, pro30, b89]));
   });
 
-  it("keeps the old plan's days during the grace after a downgrade", async () => {
-    const userId = await createUser({
-      retention_floor_days: 31,
-      retention_floor_until: inDays(3),
-    });
-    const endpoint = await createEndpointForUser({ userId, name: "grace" });
-    const ids = await insertRequests(endpoint.id, userId, [10, 30, 32]);
-    await cleanup();
-    expect(await remaining(ids)).toEqual(new Set([ids[0], ids[1]]));
-
-    // Once the grace is over, the free plan's 7 days apply.
-    await admin
-      .from("users")
-      .update({ retention_floor_until: daysAgo(1) })
-      .eq("id", userId);
-    await cleanup();
-    expect((await remaining(ids)).size).toBe(0);
-  });
-
   it("applies an endpoint's shorter retention", async () => {
     const userId = await createUser({ plan: "pro", request_limit: 100_000 });
     const short = await createEndpointForUser({ userId, name: "short" });

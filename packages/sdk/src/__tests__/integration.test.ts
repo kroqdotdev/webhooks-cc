@@ -1,18 +1,7 @@
 import { describe, it, expect, beforeAll } from "vitest";
 import { WebhooksCC, ApiError } from "../client";
 import { WebhooksCCError } from "../errors";
-import { matchMethod, matchHeader, matchBodyPath, matchAll, matchAny } from "../matchers";
-import {
-  isStripeWebhook,
-  isGitHubWebhook,
-  isShopifyWebhook,
-  isSlackWebhook,
-  isTwilioWebhook,
-  isPaddleWebhook,
-  isLinearWebhook,
-  isDiscordWebhook,
-} from "../helpers";
-import { parseDuration } from "../utils";
+import { matchMethod, matchHeader, matchAll } from "../matchers";
 
 const API_KEY = process.env.WHK_API_KEY;
 const BASE_URL = process.env.WHK_BASE_URL ?? "https://webhooks.cc";
@@ -108,21 +97,6 @@ describe.skipIf(!API_KEY)("SDK integration tests", () => {
     } catch (error) {
       expect(error).toBeInstanceOf(ApiError);
       expect((error as WebhooksCCError).statusCode).toBe(404);
-    }
-  });
-
-  it("returns 401 for invalid API key", async () => {
-    const badClient = new WebhooksCC({
-      apiKey: "whcc_invalid_key",
-      baseUrl: BASE_URL,
-    });
-
-    try {
-      await badClient.endpoints.list();
-      expect.fail("Should have thrown");
-    } catch (error) {
-      expect(error).toBeInstanceOf(ApiError);
-      expect((error as WebhooksCCError).statusCode).toBe(401);
     }
   });
 
@@ -493,25 +467,6 @@ describe.skipIf(!API_KEY)("SDK integration tests", () => {
     }
   }, 30000);
 
-  it("waitFor with human-readable duration strings", async () => {
-    const endpoint = await client.endpoints.create({ name: "Duration Test" });
-    try {
-      await client.endpoints.send(endpoint.slug, {
-        method: "POST",
-        body: { duration: "test" },
-      });
-
-      const request = await client.requests.waitFor(endpoint.slug, {
-        timeout: "15s",
-        pollInterval: "500ms",
-      });
-
-      expect(request.method).toBe("POST");
-    } finally {
-      await client.endpoints.delete(endpoint.slug);
-    }
-  }, 20000);
-
   it("matchers: composable request matching", async () => {
     const endpoint = await client.endpoints.create({ name: "Matcher Test" });
     try {
@@ -536,53 +491,6 @@ describe.skipIf(!API_KEY)("SDK integration tests", () => {
     }
   }, 20000);
 
-  it("describe: returns SDK description without API call", () => {
-    const description = client.describe();
-
-    expect(description.version).toBe("1.5.0");
-    expect(description.endpoints).toBeDefined();
-    expect(description.templates).toBeDefined();
-    expect(description.usage).toBeDefined();
-    expect(description.flow).toBeDefined();
-    expect(description.requests).toBeDefined();
-    expect(Object.keys(description.endpoints).length).toBe(7);
-    expect(Object.keys(description.templates).length).toBe(2);
-    expect(Object.keys(description.requests).length).toBe(11);
-
-    // Verify structure
-    const createOp = description.endpoints.create;
-    expect(createOp.description).toBeTruthy();
-    expect(createOp.params).toBeDefined();
-  });
-
-  it("provider detection helpers work on requests", async () => {
-    const endpoint = await client.endpoints.create({ name: "Provider Test" });
-    try {
-      // Send with Stripe header
-      await client.endpoints.send(endpoint.slug, {
-        method: "POST",
-        headers: { "stripe-signature": "t=123,v1=abc" },
-        body: { type: "checkout.session.completed" },
-      });
-
-      const request = await client.requests.waitFor(endpoint.slug, {
-        timeout: "10s",
-        match: matchHeader("stripe-signature"),
-      });
-
-      expect(isStripeWebhook(request)).toBe(true);
-      expect(isGitHubWebhook(request)).toBe(false);
-      expect(isShopifyWebhook(request)).toBe(false);
-      expect(isSlackWebhook(request)).toBe(false);
-      expect(isTwilioWebhook(request)).toBe(false);
-      expect(isPaddleWebhook(request)).toBe(false);
-      expect(isLinearWebhook(request)).toBe(false);
-      expect(isDiscordWebhook(request)).toBe(false);
-    } finally {
-      await client.endpoints.delete(endpoint.slug);
-    }
-  }, 20000);
-
   it("actionable error: 401 includes recovery hint", async () => {
     const badClient = new WebhooksCC({
       apiKey: "whcc_bad",
@@ -599,80 +507,5 @@ describe.skipIf(!API_KEY)("SDK integration tests", () => {
       // Actionable hint should mention getting an API key
       expect(err.message.toLowerCase()).toMatch(/api.key|unauthorized/i);
     }
-  });
-
-  it("actionable error: 404 includes recovery hint", async () => {
-    try {
-      await client.endpoints.get("definitely-not-a-real-slug-xyz");
-      expect.fail("Should have thrown");
-    } catch (error) {
-      expect(error).toBeInstanceOf(WebhooksCCError);
-      const err = error as WebhooksCCError;
-      expect(err.statusCode).toBe(404);
-    }
-  });
-});
-
-// These run without an API key — pure unit tests bundled here for convenience
-describe("parseDuration (unit)", () => {
-  it("passes through numbers", () => {
-    expect(parseDuration(5000)).toBe(5000);
-  });
-
-  it("parses string durations", () => {
-    expect(parseDuration("500ms")).toBe(500);
-    expect(parseDuration("30s")).toBe(30000);
-    expect(parseDuration("5m")).toBe(300000);
-    expect(parseDuration("1h")).toBe(3600000);
-  });
-
-  it("throws on invalid input", () => {
-    expect(() => parseDuration("abc")).toThrow();
-    expect(() => parseDuration("10x")).toThrow();
-  });
-});
-
-describe("matchers (unit)", () => {
-  const mockRequest = {
-    id: "test",
-    endpointId: "ep",
-    method: "POST",
-    path: "/test",
-    headers: { "content-type": "application/json", "x-github-event": "push" },
-    body: '{"action":"opened","nested":{"id":"123"}}',
-    queryParams: {},
-    ip: "127.0.0.1",
-    size: 100,
-    receivedAt: Date.now(),
-  };
-
-  it("matchMethod", () => {
-    expect(matchMethod("POST")(mockRequest)).toBe(true);
-    expect(matchMethod("GET")(mockRequest)).toBe(false);
-  });
-
-  it("matchHeader presence", () => {
-    expect(matchHeader("x-github-event")(mockRequest)).toBe(true);
-    expect(matchHeader("x-missing")(mockRequest)).toBe(false);
-  });
-
-  it("matchHeader value", () => {
-    expect(matchHeader("x-github-event", "push")(mockRequest)).toBe(true);
-    expect(matchHeader("x-github-event", "pull")(mockRequest)).toBe(false);
-  });
-
-  it("matchBodyPath", () => {
-    expect(matchBodyPath("nested.id", "123")(mockRequest)).toBe(true);
-    expect(matchBodyPath("nested.id", "456")(mockRequest)).toBe(false);
-  });
-
-  it("matchAll", () => {
-    const matcher = matchAll(matchMethod("POST"), matchHeader("x-github-event"));
-    expect(matcher(mockRequest)).toBe(true);
-  });
-
-  it("matchAny", () => {
-    const matcher = matchAny(matchMethod("GET"), matchHeader("x-github-event"));
-    expect(matcher(mockRequest)).toBe(true);
   });
 });

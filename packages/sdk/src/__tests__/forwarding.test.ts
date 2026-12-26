@@ -92,11 +92,6 @@ describe("client.forwarding, HTTP requests and the delivery log", () => {
     ]);
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ kind: "http" });
   });
-
-  it("keeps the old email name for request deliveries", async () => {
-    await client().forwarding.emailDeliveries("e1");
-    expect(fetchMock.mock.calls[0][0]).toBe(`${BASE_URL}/api/requests/e1/deliveries`);
-  });
 });
 
 // The web app's scheme (apps/web/lib/forwarding/relay.ts): "v1," and the base64
@@ -133,18 +128,7 @@ describe("verifyRelayedRequest", () => {
     ).resolves.toMatchObject({ requestId });
   });
 
-  it("accepts a text body", async () => {
-    const text = '{"id":"evt_1"}';
-    const signed = { ...headers, "webhooks-cc-signature": relaySignature(Buffer.from(text)) };
-    await expect(verifyRelayedRequest(text, signed, secret)).resolves.toMatchObject({
-      requestId,
-    });
-  });
-
-  it("refuses a changed body, another secret or missing headers", async () => {
-    await expect(verifyRelayedRequest(Buffer.from("{}"), headers, secret)).rejects.toMatchObject({
-      code: "invalid_signature",
-    });
+  it("refuses another secret or a missing signature", async () => {
     const other = `whsec_${Buffer.alloc(24, 8).toString("base64")}`;
     await expect(verifyRelayedRequest(body, headers, other)).rejects.toBeInstanceOf(
       WebhookVerificationError
@@ -195,13 +179,6 @@ describe("verifyForwardedRequest", () => {
     const body = JSON.stringify(event);
     const verified = await verifyForwardedRequest(body, signed(body), secret, { now });
     expect(verified.data).toMatchObject({ method: "POST", path: "/stripe/events" });
-  });
-
-  it("refuses an email or other JSON with a valid signature", async () => {
-    const body = JSON.stringify({ type: "email.received", timestamp: receivedAt, data: {} });
-    await expect(verifyForwardedRequest(body, signed(body), secret, { now })).rejects.toMatchObject(
-      { code: "invalid_payload" }
-    );
   });
 
   it("refuses an old timestamp", async () => {

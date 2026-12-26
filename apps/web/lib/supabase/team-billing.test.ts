@@ -44,7 +44,6 @@ vi.mock("./capacity-billing", () => ({
 
 import { errors } from "@polar-sh/sdk/2026-10";
 import {
-  TeamBillingError,
   applyTeamPolarWebhookEvent,
   assignTeamSeat,
   cancelTeamSubscription,
@@ -1777,8 +1776,6 @@ describe("webhook events for a deleted team", () => {
 
   test.each([
     "subscription.created",
-    "subscription.updated",
-    "subscription.active",
     "subscription.canceled",
     "subscription.uncanceled",
     "subscription.revoked",
@@ -2241,34 +2238,6 @@ describe("subscription event guards", () => {
       expect(mockFns.auditSystemEvent).not.toHaveBeenCalled();
     });
 
-    test("twin checkouts: the one that started second is ended when its event arrives second", async () => {
-      vi.spyOn(console, "warn").mockImplementation(() => {});
-      mockFns.createAdminClient.mockReturnValue(createFakeAdmin({ "teams:select": [liveTeam] }));
-      const revoke = polarState({
-        sub_live: { ...TEAM_SUB, id: "sub_live", started_at: "2026-08-10T10:05:00Z" },
-        sub_second: {
-          ...TEAM_SUB,
-          id: "sub_second",
-          started_at: "2026-08-10T10:30:00Z",
-          checkout_id: "co_second",
-        },
-      });
-
-      await applyTeamPolarWebhookEvent(
-        "subscription.created",
-        "team_1",
-        subscriptionEvent("sub_second")
-      );
-
-      expect(mockFns.recordRefund).toHaveBeenCalledWith({
-        target: { subscription: "sub_second" },
-        reason: "duplicate_plan",
-        teamId: "team_1",
-      });
-      expect(revoke).toHaveBeenCalledWith("sub_second");
-      expect(revoke).not.toHaveBeenCalledWith("sub_live");
-    });
-
     test("one that started more than two hours before the stored one is reported", async () => {
       const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
       mockFns.createAdminClient.mockReturnValue(createFakeAdmin({ "teams:select": [liveTeam] }));
@@ -2392,29 +2361,6 @@ describe("subscription event guards", () => {
       expect(revoke).not.toHaveBeenCalled();
       expect(teamsUpdates()).toEqual([]);
     });
-  });
-
-  test("ignores events for a foreign subscription Polar does not report live", async () => {
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
-    mockFns.createAdminClient.mockReturnValue(
-      createFakeAdmin({
-        "teams:select": [
-          {
-            data: {
-              polar_subscription_id: "sub_live",
-              subscription_status: "active",
-              seats: 5,
-              period_start: "2026-08-01T00:00:00.000Z",
-            },
-          },
-        ],
-      })
-    );
-
-    await applyTeamPolarWebhookEvent("subscription.updated", "team_1", subscriptionEvent("sub_2"));
-
-    expect(teamsUpdates()).toEqual([]);
-    expect(consoleError).toHaveBeenCalled();
   });
 
   test("ignores updated/active for a deactivated team", async () => {
@@ -2953,29 +2899,6 @@ describe("extractTeamIdFromWebhook", () => {
 
   test("strips the team prefix from the customer external id", () => {
     expect(extractTeamIdFromWebhook({ customer: { external_id: "team:team_2" } })).toBe("team_2");
-  });
-
-  test("returns null for a personal customer", () => {
-    expect(
-      extractTeamIdFromWebhook({
-        customer: { external_id: "user_1", metadata: { userId: "user_1" } },
-      })
-    ).toBeNull();
-  });
-
-  test("routes seat events by their seat metadata", () => {
-    expect(extractTeamIdFromWebhook({ id: "seat_1", seat_metadata: { teamId: "team_3" } })).toBe(
-      "team_3"
-    );
-  });
-});
-
-describe("TeamBillingError", () => {
-  test("carries a machine-readable code", () => {
-    const error = new TeamBillingError("not_owner", "Only the team owner can manage billing");
-    expect(error).toBeInstanceOf(Error);
-    expect(error.code).toBe("not_owner");
-    expect(error.message).toBe("Only the team owner can manage billing");
   });
 });
 

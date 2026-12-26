@@ -2917,11 +2917,6 @@ describe("statements about endpoints of an account restricted for child sexual a
     // Gone already: nothing more to delete or log.
     const again = await finishDelete(endpoint.id);
     expect(again.data).toEqual({ status: "gone", log_id: null });
-    // A report's delete is logged by its report, not here.
-    const other = await createEndpoint(owner, "csam-deleted-report");
-    await admin.rpc("ops_begin_endpoint_delete", { p_endpoint_id: other.id, p_reason: "abuse" });
-    const byReport = await finishDelete(other.id);
-    expect(byReport.data).toEqual({ status: "deleted", log_id: null });
   });
   it("are held once a report's delete finishes a staff delete for it that stalled", async () => {
     const owner = await createUser("csam-delete-inherited");

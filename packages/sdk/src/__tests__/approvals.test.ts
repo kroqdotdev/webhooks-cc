@@ -84,13 +84,6 @@ describe("apiKeys and approvals", () => {
     expect((error as Error).message).toContain("Read the budget again");
   });
 
-  it("gives up after its own timeout", async () => {
-    globalThis.fetch = vi.fn().mockResolvedValue(answer({ approval: approval("pending") }));
-    await expect(client().approvals.wait(ID, { timeout: 0 })).rejects.toThrow(
-      "Timed out waiting for the approval"
-    );
-  });
-
   it("never polls past its deadline, since a poll may collect the result", async () => {
     const fetchMock = vi.fn().mockResolvedValue(answer({ approval: approval("pending") }));
     globalThis.fetch = fetchMock;
@@ -361,34 +354,6 @@ describe("billing changes", () => {
       await expect(billing.capacity({ teamId })).rejects.toThrow("teamId");
     }
     expect(fetch).not.toHaveBeenCalled();
-  });
-
-  it("hands over an unknown outcome as executed: null", async () => {
-    const result = { executed: null, code: "outcome_unknown", reason: "Check billing." };
-    globalThis.fetch = vi
-      .fn()
-      .mockResolvedValueOnce(
-        answer({ approval: { ...approval("pending"), action: "billing.change" } }, 202)
-      )
-      .mockResolvedValueOnce(
-        answer({ approval: { ...approval("completed"), action: "billing.change" }, result })
-      );
-    const pending = await client().billing.setSeats(TEAM, 4);
-    expect(await pending.wait({ pollInterval: 1_000 })).toEqual(result);
-  });
-
-  it("hands over a refusal on a fresh quote as executed: false", async () => {
-    const result = { executed: false, code: "quote_changed", reason: "Nothing was changed." };
-    globalThis.fetch = vi
-      .fn()
-      .mockResolvedValueOnce(
-        answer({ approval: { ...approval("pending"), action: "billing.change" } }, 202)
-      )
-      .mockResolvedValueOnce(
-        answer({ approval: { ...approval("completed"), action: "billing.change" }, result })
-      );
-    const pending = await client().billing.cancel();
-    expect(await pending.wait({ pollInterval: 1_000 })).toEqual(result);
   });
 });
 

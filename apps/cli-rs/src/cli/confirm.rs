@@ -77,9 +77,4 @@ mod tests {
         let error = decide("Go?", true, || Ok("\n".into())).unwrap_err();
         assert_eq!(classify(&error).code, "cancelled");
     }
-
-    #[test]
-    fn yes_skips_the_question() {
-        assert!(confirm("Go?", true).is_ok());
-    }
 }

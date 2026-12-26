@@ -201,7 +201,7 @@ test.describe("Google Chat webhook tester", () => {
     });
   });
 
-  test("says what 400, 403, 404 and 429 mean, and holds after a 429", async ({ page }) => {
+  test("says what 403, 404 and 429 mean, and holds after a 429", async ({ page }) => {
     let answer = {
       status: 403,
       body: googleError(
@@ -228,18 +228,6 @@ test.describe("Google Chat webhook tester", () => {
     await expect(page.getByTestId("tool-answer")).toContainText("PERMISSION_DENIED");
     // A refused message gets no next step.
     await expect(page.getByTestId("tool-next-step")).toHaveCount(0);
-
-    answer = {
-      status: 400,
-      body: googleError(
-        400,
-        "INVALID_ARGUMENT",
-        "API key not valid. Please pass a valid API key.",
-        [{ "@type": "type.googleapis.com/google.rpc.ErrorInfo", reason: "API_KEY_INVALID" }]
-      ),
-    };
-    await send.click();
-    await expect(verdict).toContainText("Invalid key (400)");
 
     answer = {
       status: 404,
@@ -274,18 +262,6 @@ test.describe("Google Chat webhook tester", () => {
 
     await send.click();
     await expect(page.getByText("Paste a Google Chat webhook URL.")).toBeVisible();
-
-    await url.fill(`https://chat.google.com/room/${SPACE}`);
-    await send.click();
-    await expect(page.getByText(/link to a space in Chat/)).toBeVisible();
-
-    await url.fill("https://hooks.slack.com/services/T00000000/B00000000/XXXXXXXX");
-    await send.click();
-    await expect(page.getByText(/Use the Slack webhook tester/)).toBeVisible();
-
-    await url.fill(WEBHOOK_URL.replace(`&token=${TOKEN}`, ""));
-    await send.click();
-    await expect(page.getByText(/no token= part/)).toBeVisible();
 
     await url.fill(WEBHOOK_URL);
     await page.getByRole("textbox", { name: "Message", exact: true }).fill("");

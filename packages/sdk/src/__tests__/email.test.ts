@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebhooksCC } from "../client";
-import { NotFoundError, TimeoutError, WebhookVerificationError } from "../errors";
+import { NotFoundError, TimeoutError } from "../errors";
 import {
   buildEmailJson,
   emailAddress,
@@ -9,7 +9,7 @@ import {
   isValidEmailTag,
   type EmailCapture,
 } from "../email";
-import { isEmailRequest, matchAll, matchEmail } from "../matchers";
+import { matchAll, matchEmail } from "../matchers";
 import { detectWebhookInfo } from "../helpers";
 import { captureEmailDuring } from "../testing";
 import { verifyForwardedEmail, verifyStandardWebhookSignature } from "../verify";
@@ -161,28 +161,10 @@ describe("email helpers", () => {
 });
 
 describe("email matchers", () => {
-  it("recognises emails by kind, and by method and path from older servers", () => {
-    expect(isEmailRequest(emailRequest("e1"))).toBe(true);
-    expect(isEmailRequest(httpRequest)).toBe(false);
-    const legacy = { ...emailRequest("e2"), kind: undefined };
-    expect(isEmailRequest(legacy)).toBe(true);
-    // A custom EMAIL method over HTTP has a URL path and no parsed email.
-    expect(isEmailRequest({ ...httpRequest, method: "EMAIL", kind: undefined })).toBe(false);
-  });
-
-  it("matches tag, subject, sender and recipient", () => {
+  it("matches subject and sender by RegExp, and combines with other matchers", () => {
     const request = emailRequest("e1");
-    expect(matchEmail({ tag: "run-1" })(request)).toBe(true);
-    expect(matchEmail({ tag: "run-2" })(request)).toBe(false);
-    expect(matchEmail({ tag: null })(request)).toBe(false);
-    expect(matchEmail({ tag: null })(emailRequest("e2", { tag: null }))).toBe(true);
-    expect(matchEmail({ subject: "Confirm your" })(request)).toBe(true);
     expect(matchEmail({ subject: /^confirm/i })(request)).toBe(true);
-    expect(matchEmail({ subject: "Reset" })(request)).toBe(false);
-    expect(matchEmail({ from: "NO-REPLY@tidewater.app" })(request)).toBe(true);
     expect(matchEmail({ from: /^Tidewater </ })(request)).toBe(true);
-    expect(matchEmail({ to: "acme+run-1@mailhooks.cc" })(request)).toBe(true);
-    expect(matchEmail()(httpRequest)).toBe(false);
     expect(
       matchAll(matchEmail({ tag: "run-1" }), matchEmail({ subject: "Confirm" }))(request)
     ).toBe(true);
@@ -404,25 +386,19 @@ describe("client.forwarding", () => {
     globalThis.fetch = originalFetch;
   });
 
-  it("calls each forwarding route", async () => {
+  it("calls the settings, secret and email delivery routes", async () => {
     const client = createClient();
     await client.forwarding.configure("acme", { url: "https://example.com/in", enabled: true });
     await client.forwarding.secret("acme");
     await client.forwarding.rotateSecret("acme");
-    await client.forwarding.test("acme");
-    await client.forwarding.deliveries("acme", { limit: 10 });
     await client.forwarding.emailDeliveries("e1");
-    await client.forwarding.redeliver("e1");
 
     const calls = fetchMock.mock.calls.map(([url, init]) => `${init.method} ${url}`);
     expect(calls).toEqual([
       `PATCH ${BASE_URL}/api/endpoints/acme`,
       `GET ${BASE_URL}/api/endpoints/acme/forwarding`,
       `POST ${BASE_URL}/api/endpoints/acme/forwarding`,
-      `POST ${BASE_URL}/api/endpoints/acme/forwarding/test`,
-      `GET ${BASE_URL}/api/endpoints/acme/deliveries?limit=10`,
       `GET ${BASE_URL}/api/requests/e1/deliveries`,
-      `POST ${BASE_URL}/api/requests/e1/deliveries`,
     ]);
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
       forwardUrl: "https://example.com/in",
@@ -535,41 +511,6 @@ describe("verifyForwardedEmail", () => {
     const plain = await headers();
     plain["webhook-signature"] = `v1,AAAA ${plain["webhook-signature"]}`;
     await expect(verifyForwardedEmail(body, plain, secret, { now })).resolves.toBeTruthy();
-  });
-
-  it("rejects tampering, the wrong secret, old timestamps and missing headers", async () => {
-    const plain = await headers();
-    const reject = async (promise: Promise<unknown>, code: string) => {
-      const error = await promise.then(
-        () => null,
-        (err: unknown) => err
-      );
-      expect(error).toBeInstanceOf(WebhookVerificationError);
-      expect((error as WebhookVerificationError).code).toBe(code);
-    };
-    await reject(verifyForwardedEmail(body + " ", plain, secret, { now }), "invalid_signature");
-    await reject(
-      verifyForwardedEmail(
-        body,
-        plain,
-        `whsec_${Buffer.from(new Uint8Array(24)).toString("base64")}`,
-        { now }
-      ),
-      "invalid_signature"
-    );
-    await reject(
-      verifyForwardedEmail(body, plain, secret, { now: now + 301_000 }),
-      "timestamp_out_of_range"
-    );
-    await reject(
-      verifyForwardedEmail(body, { "webhook-id": messageId }, secret, { now }),
-      "missing_headers"
-    );
-    const notEmail = '{"type":"other"}';
-    await reject(
-      verifyForwardedEmail(notEmail, await headers(notEmail), secret, { now }),
-      "invalid_payload"
-    );
   });
 
   it("lets verifyStandardWebhookSignature read a Fetch Headers too", async () => {

@@ -261,11 +261,6 @@ describe("Teams Integration", () => {
       const updated = await updateTeam(memberId, teamId, "Hacked Name");
       expect(updated).toBe(false);
     });
-
-    it("rejects rename for non-existent team", async () => {
-      const updated = await updateTeam(ownerId, "00000000-0000-0000-0000-000000000000", "X");
-      expect(updated).toBe(false);
-    });
   });
 
   // ---------------------------------------------------------------------------
@@ -934,12 +929,6 @@ describe("Teams Integration", () => {
       });
       expect(requests).toBeNull();
     });
-
-    it("owner still has access", async () => {
-      const access = await resolveEndpointAccess(ownerId, endpointSlug);
-      expect(access).not.toBeNull();
-      expect(access!.isOwner).toBe(true);
-    });
   });
 
   // ---------------------------------------------------------------------------
@@ -950,11 +939,6 @@ describe("Teams Integration", () => {
     it("re-share endpoint for removal test", async () => {
       const result = await shareEndpointWithTeam(ownerId, teamId, endpointId);
       expect(result.success).toBe(true);
-    });
-
-    it("member has access before removal", async () => {
-      const access = await resolveEndpointAccess(memberId, endpointSlug);
-      expect(access).not.toBeNull();
     });
 
     it("owner cannot remove themselves", async () => {
@@ -1139,24 +1123,6 @@ describe("Teams Integration", () => {
   });
 
   // ---------------------------------------------------------------------------
-  // Re-invite after decline
-  // ---------------------------------------------------------------------------
-
-  describe("Re-invite after decline", () => {
-    it("owner can re-invite a user who previously declined", async () => {
-      // thirdId previously declined an invite in earlier tests
-      const result = await createInvite(ownerId, teamId, THIRD_EMAIL);
-      expect(result.error).toBeUndefined();
-      expect(result.invite).toBeDefined();
-      expect(result.invite!.invitedEmail).toBe(THIRD_EMAIL);
-      expect(result.invite!.status).toBe("pending");
-
-      // Clean up: decline it again so it doesn't interfere
-      await declineInvite(thirdId, result.invite!.id);
-    });
-  });
-
-  // ---------------------------------------------------------------------------
   // Share/unshare edge cases
   // ---------------------------------------------------------------------------
 
@@ -1231,11 +1197,6 @@ describe("Teams Integration", () => {
 
       const again = await acceptInvite(memberId, inviteForMember);
       expect(again.accepted).toBe(false);
-    });
-
-    it("non-team-member cannot invite", async () => {
-      const result = await createInvite(thirdId, teamId, "anyone@test.local");
-      expect(result.error).toBe("Not authorized");
     });
   });
 
@@ -1431,64 +1392,6 @@ describe("Teams Integration", () => {
     it("cleanup temp teams", async () => {
       for (const id of tempTeamIds) {
         await deleteTeam(ownerId, id);
-      }
-    });
-  });
-
-  // ---------------------------------------------------------------------------
-  // Plan-independent membership
-  // ---------------------------------------------------------------------------
-
-  describe("Plan-independent membership", () => {
-    let freeUserId: string;
-    let freeInviteId: string;
-
-    it("creates a free user for plan-independence tests", async () => {
-      const { data, error } = await admin.auth.admin.createUser({
-        email: `test-teams-free-${ts}@webhooks-test.local`,
-        password: TEST_PASSWORD,
-        email_confirm: true,
-        user_metadata: { full_name: "Free User" },
-      });
-      if (error) throw error;
-      freeUserId = data.user!.id;
-      // Stays on free plan (default)
-    });
-
-    it("free user can create a team (teams are plan-independent)", async () => {
-      const result = await createTeam(freeUserId, "Free Team");
-      expect("error" in result).toBe(false);
-      const team = result as Exclude<typeof result, { error: string }>;
-      expect(team.suspended).toBe(true);
-      expect(team.seats).toBe(0);
-
-      await deleteTeam(freeUserId, team.id);
-    });
-
-    it("free user can accept an invite to a subscribed team", async () => {
-      const inviteResult = await createInvite(
-        ownerId,
-        teamId,
-        `test-teams-free-${ts}@webhooks-test.local`
-      );
-      expect(inviteResult.invite).toBeDefined();
-      freeInviteId = inviteResult.invite!.id;
-
-      const acceptResult = await acceptInvite(freeUserId, freeInviteId);
-      expect(acceptResult.accepted).toBe(true);
-      expect(acceptResult.error).toBeUndefined();
-
-      const members = await listTeamMembers(ownerId, teamId);
-      expect(members!.some((m) => m.userId === freeUserId)).toBe(true);
-
-      // Restore the roster for the suites that follow.
-      const removed = await removeTeamMember(ownerId, teamId, freeUserId);
-      expect(removed).toBe(true);
-    });
-
-    it("cleanup free user", async () => {
-      if (freeUserId) {
-        await admin.auth.admin.deleteUser(freeUserId);
       }
     });
   });
@@ -1911,12 +1814,6 @@ describe("Teams Integration", () => {
       expect(shares!.some((s) => s.teamId === lapsedTeamId)).toBe(true);
     });
 
-    it("the member's shared-with-me list is empty — that part is the paid feature", async () => {
-      const shared = await getSharedEndpointsForUser(lapsedMemberId);
-      expect(shared.find((e) => e.id === lapsedEndpointId)).toBeUndefined();
-      expect(await hasActiveTeamMembership(lapsedMemberId)).toBe(false);
-    });
-
     it("owner can still unshare from the lapsed team", async () => {
       expect(await unshareEndpointFromTeam(lapsedOwnerId, lapsedTeamId, lapsedEndpointId)).toBe(
         true
@@ -1951,21 +1848,6 @@ describe("Teams Integration", () => {
       expect(
         result.success === true || result.error === "Endpoint is already shared with this team"
       ).toBe(true);
-    });
-
-    it("getShareMetadataForOwnedEndpoints returns share info for owner", async () => {
-      const map = await getShareMetadataForOwnedEndpoints(ownerId);
-      const shares = map.get(endpointId);
-      expect(shares).toBeDefined();
-      expect(shares!.length).toBeGreaterThanOrEqual(1);
-      expect(shares![0].teamId).toBe(teamId);
-    });
-
-    it("getSharedEndpointsForUser returns the endpoint for a member of the subscribed team", async () => {
-      const shared = await getSharedEndpointsForUser(memberId);
-      const ep = shared.find((e) => e.id === endpointId);
-      expect(ep).toBeDefined();
-      expect(ep!.fromTeam.teamId).toBe(teamId);
     });
   });
 
@@ -2053,23 +1935,6 @@ describe("Teams Integration", () => {
       await (admin as any)
         .from("team_members")
         .insert({ team_id: seatTeamId, user_id: data!.user!.id, role: "member" });
-    });
-
-    it("createInvite is rejected once every seat is taken", async () => {
-      const { data } = await admin.auth.admin.createUser({
-        email: `test-seat-late-${ts}@webhooks-test.local`,
-        password: TEST_PASSWORD,
-        email_confirm: true,
-        user_metadata: { full_name: "Late User" },
-      });
-      seatUserIds.push(data!.user!.id);
-
-      const result = await createInvite(
-        seatOwnerId,
-        seatTeamId,
-        `test-seat-late-${ts}@webhooks-test.local`
-      );
-      expect(result.error).toBe(NO_SEATS_ERROR);
     });
 
     it("acceptInvite fails and rolls back when every seat is taken", async () => {

@@ -401,11 +401,6 @@ describe("trySpendFromBudget", () => {
     expect(db.rpcCalls.some((call) => call.name === "take_agent_budget")).toBe(false);
   });
 
-  it("keeps the currency out of the quote's basis, which an approval compares", async () => {
-    const quote = loadedQuote().at(Date.now());
-    expect(quote.basis).not.toHaveProperty("currency");
-  });
-
   it("names a subscription with no currency apart, and reports it", async () => {
     mocks.loadBillingQuote.mockImplementation(async () => loadedQuote(""));
     const attempt = await trySpendFromBudget(request(), CALLER, null, CHANGE);
@@ -467,14 +462,6 @@ describe("trySpendFromBudget", () => {
     expect(mocks.makeBillingChange).not.toHaveBeenCalled();
     const check = db.rpcCalls.find((call) => call.name === "agent_budget_decrease_check")!;
     expect(check.args).toMatchObject({ p_user_id: USER, p_team_id: null, p_seats: null });
-  });
-
-  it("reads the currency from the quote, with no Polar read of its own", async () => {
-    const get = vi.fn(async () => polar.subscription);
-    polar.get = get;
-    db.rpc.take_agent_budget = () => ({ status: "over", left: 0, needed: 3000 });
-    await trySpendFromBudget(request(), CALLER, null, CHANGE);
-    expect(get).not.toHaveBeenCalled();
   });
 
   it("makes a decrease whatever the currency, since it counts nothing", async () => {

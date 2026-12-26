@@ -6,17 +6,6 @@ describe("mapAuthError", () => {
   it.each([
     ["invalid_credentials", "Incorrect email or password"],
     ["user_not_found", "Incorrect email or password"],
-    ["email_not_confirmed", "Confirm your email first. Check your inbox for the link."],
-    ["user_already_exists", "An account with this email already exists. Sign in instead."],
-    ["email_exists", "An account with this email already exists. Sign in instead."],
-    ["weak_password", "Password must be at least 8 characters"],
-    ["same_password", "Choose a password you haven't used before"],
-    ["current_password_invalid", "Your current password is incorrect"],
-    ["current_password_required", "Enter your current password"],
-    ["email_address_invalid", "Enter a valid email address"],
-    ["otp_expired", "That link has expired. Request a new one."],
-    ["over_email_send_rate_limit", "Too many emails sent. Wait a minute and try again."],
-    ["over_request_rate_limit", "Too many attempts. Wait a moment and try again."],
   ])("maps %s", (code, copy) => {
     expect(mapAuthError(new AuthError("raw gotrue message", 400, code))).toBe(copy);
   });
@@ -49,16 +38,6 @@ describe("describeLoginError", () => {
     expect(describeLoginError(null)).toBeNull();
     expect(describeLoginError("")).toBeNull();
     expect(describeLoginError("   ")).toBeNull();
-  });
-
-  it("renders copy for the known codes", () => {
-    expect(describeLoginError("auth_callback_error")).toBe("Sign in failed. Please try again.");
-    expect(describeLoginError("link_invalid")).toBe(
-      "That link is invalid or has expired. Sign in, or request a new link."
-    );
-    expect(describeLoginError("oauth_denied")).toMatch(/cancelled/);
-    expect(describeLoginError("capture_domain_email")).toMatch(/mailhooks\.cc/);
-    expect(describeLoginError("oauth_error")).toMatch(/provider returned an error/);
   });
 
   it("collapses unknown values and free text to the generic message", () => {

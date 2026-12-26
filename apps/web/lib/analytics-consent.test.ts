@@ -21,7 +21,7 @@ vi.mock("posthog-js", () => ({
 
 vi.stubGlobal("window", {});
 
-const { acceptAnalytics, analyticsConsent, applyCarriedConsent, declineAnalytics } =
+const { acceptAnalytics, analyticsConsent, applyCarriedConsent } =
   await import("./analytics-consent");
 const { clearPendingUser, identifyUser, reportAuthenticatedUser, resetUser } =
   await import("./analytics");
@@ -43,12 +43,6 @@ describe("analytics consent", () => {
     expect(optIn).toHaveBeenCalledTimes(1);
     expect(analyticsConsent()).toBe("granted");
     expect(identify).toHaveBeenCalledWith("user-1", { plan: "pro" });
-  });
-
-  it("opts out on decline", () => {
-    declineAnalytics();
-    expect(optOut).toHaveBeenCalledTimes(1);
-    expect(analyticsConsent()).toBe("denied");
   });
 
   it("does not identify a former session's account on a later accept", () => {

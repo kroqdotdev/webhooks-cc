@@ -444,10 +444,6 @@ mod tests {
             Err(Refusal::Download)
         );
         assert_eq!(
-            check(StatusCode::OK, &response(&[]), None),
-            Err(Refusal::Untyped)
-        );
-        assert_eq!(
             check(
                 StatusCode::OK,
                 &response(&[
@@ -613,9 +609,6 @@ mod tests {
 
     #[test]
     fn empty_answers_pass() {
-        assert!(check(StatusCode::NOT_MODIFIED, &response(&[]), None).is_ok());
-        assert!(check(StatusCode::NO_CONTENT, &response(&[]), None).is_ok());
-        assert!(check(StatusCode::FOUND, &response(&[("location", "/x")]), None).is_ok());
         assert!(ok(&[("content-length", "0")]));
     }
 

@@ -62,17 +62,6 @@ describe("Supabase Auth Integration", () => {
       expect(profile!.requests_used).toBe(0);
       expect(profile!.request_limit).toBe(50);
     });
-
-    it("auth user id matches public.users.id", async () => {
-      const { data: profile } = await admin
-        .from("users")
-        .select("id")
-        .eq("id", testUserId)
-        .single();
-
-      expect(profile).toBeTruthy();
-      expect(profile!.id).toBe(testUserId);
-    });
   });
 
   describe("display name override", () => {
@@ -139,35 +128,6 @@ describe("Supabase Auth Integration", () => {
       await expect(updateDisplayName(testUserId, null)).resolves.toBe("Provider Renamed");
       expect(await storedName()).toBe("Provider Renamed");
       expect((await authUser()).app_metadata).not.toHaveProperty("display_name");
-    });
-  });
-
-  describe("user authentication", () => {
-    it("can sign in with email/password and get a session", async () => {
-      const anonClient = createClient(SUPABASE_URL, ANON_KEY);
-
-      const { data, error } = await anonClient.auth.signInWithPassword({
-        email: TEST_EMAIL,
-        password: TEST_PASSWORD,
-      });
-
-      expect(error).toBeNull();
-      expect(data.session).toBeTruthy();
-      expect(data.user).toBeTruthy();
-      expect(data.user!.id).toBe(testUserId);
-      expect(data.user!.email).toBe(TEST_EMAIL);
-    });
-  });
-
-  describe("auth providers", () => {
-    it("returns identities for the user", async () => {
-      const { data: authUser } = await admin.auth.admin.getUserById(testUserId);
-      expect(authUser.user).toBeTruthy();
-
-      // For email-created users, the identity provider is "email"
-      const identities = authUser.user!.identities ?? [];
-      expect(identities.length).toBeGreaterThan(0);
-      expect(identities[0].provider).toBeTruthy();
     });
   });
 

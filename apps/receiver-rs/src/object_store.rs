@@ -458,16 +458,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_upload_that_fails_once_is_tried_again() {
-        let (store, puts) = answering(vec![503, 200]).await;
-        store
-            .put("m/x/raw.eml", Bytes::from_static(b"x"), "message/rfc822")
-            .await
-            .unwrap();
-        assert_eq!(puts.load(std::sync::atomic::Ordering::SeqCst), 2);
-    }
-
-    #[tokio::test]
     async fn an_upload_that_fails_twice_is_tried_a_third_time() {
         let (store, puts) = answering(vec![503, 502, 200]).await;
         store

@@ -82,6 +82,7 @@ type waitOutcome struct {
 // whole waits against a small server. The file's description says how that
 // server behaves.
 func TestWaitVectors(t *testing.T) {
+	t.Parallel()
 	var file struct {
 		Version int          `json:"version"`
 		Vectors []waitVector `json:"vectors"`

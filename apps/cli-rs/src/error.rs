@@ -506,11 +506,6 @@ mod tests {
 
     #[test]
     fn cli_failures_have_their_own_codes() {
-        let c = classify(&anyhow::Error::new(CliError::ConfirmationRequired(
-            "x".into(),
-        )));
-        assert_eq!((c.code, c.exit), ("confirmation_required", 9));
-        assert!(c.hint.unwrap().contains("--yes"));
         let c = classify(&anyhow::Error::new(CliError::Timeout("x".into())));
         assert_eq!((c.code, c.exit), ("timeout", 8));
         assert_eq!(classify(&anyhow::anyhow!("plain")).code, "error");

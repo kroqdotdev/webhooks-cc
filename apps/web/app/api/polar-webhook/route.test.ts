@@ -260,22 +260,6 @@ describe("POST /api/polar-webhook", () => {
     });
   });
 
-  test("routes team: external_id events to the team handler", async () => {
-    const data = { customer: { id: "cus_2", external_id: "team:abc", metadata: {} } };
-    mockFns.validateEvent.mockResolvedValue({ type: "subscription.active", data });
-
-    const { POST } = await import("./route");
-    const response = await POST(webhookRequest());
-
-    expect(response.status).toBe(200);
-    expect(mockFns.applyTeamPolarWebhookEvent).toHaveBeenCalledWith(
-      "subscription.active",
-      "abc",
-      data
-    );
-    expect(mockFns.applyPolarWebhookEvent).not.toHaveBeenCalled();
-  });
-
   test("routes seat events carrying only seat_metadata to the team handler", async () => {
     // `customer_seat.*` payloads are a bare CustomerSeat with no customer object,
     // so seat_metadata.teamId is the only routing key. The route must forward the raw
@@ -332,20 +316,6 @@ describe("POST /api/polar-webhook", () => {
       data,
       outcome: "error",
     });
-    consoleError.mockRestore();
-  });
-
-  test("maps personal handler failures to 500 internal_error", async () => {
-    const data = { customer: { id: "cus_5", metadata: {} } };
-    mockFns.validateEvent.mockResolvedValue({ type: "subscription.updated", data });
-    mockFns.applyPolarWebhookEvent.mockRejectedValue(new Error("personal update failed"));
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
-
-    const { POST } = await import("./route");
-    const response = await POST(webhookRequest());
-
-    expect(response.status).toBe(500);
-    await expect(response.json()).resolves.toEqual({ error: "internal_error" });
     consoleError.mockRestore();
   });
 

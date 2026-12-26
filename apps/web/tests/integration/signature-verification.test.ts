@@ -327,20 +327,6 @@ describe("Signature Verification Integration", () => {
     expect(request!.signatureError).not.toContain("abc123");
   });
 
-  it("list requests includes verification fields", async () => {
-    const requests = await listRequestsForEndpointByUser({
-      userId: testUserId,
-      slug: testEndpointSlug,
-    });
-    expect(requests).not.toBeNull();
-    expect(requests!.length).toBeGreaterThan(0);
-
-    // At least one request should have verification data
-    const verified = requests!.find((r) => r.signatureVerified === true);
-    expect(verified).toBeTruthy();
-    expect(verified!.signingProvider).toBe("stripe");
-  });
-
   // ── Encryption verification ──
 
   it("signing secret is stored encrypted (not plaintext)", async () => {

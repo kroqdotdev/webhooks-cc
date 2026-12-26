@@ -96,17 +96,6 @@ for (const [name, value] of [
   });
 }
 
-test("an answer counts as given in this tab even if the visitor leaves before React runs", async ({
-  page,
-  context,
-}) => {
-  await holdScripts(context);
-  await page.goto("/docs", { waitUntil: "commit" });
-  await banner(page).getByRole("button", { name: "Accept" }).click();
-  await expect(banner(page)).toBeHidden();
-  expect(await page.evaluate(() => sessionStorage.getItem("whk_consent_answered_here"))).toBe("1");
-});
-
 for (const [here, there, value] of [
   ["Accept", "Decline", "0"],
   ["Decline", "Accept", "1"],

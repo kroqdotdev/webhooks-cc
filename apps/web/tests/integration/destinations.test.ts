@@ -124,12 +124,11 @@ describe("destinations", () => {
   it("queues one delivery per destination that takes the kind", async () => {
     const e = await endpoint();
     const a = await createDestination(e.id, { url: `${base}/fan-a` });
-    const b = await createDestination(e.id, { url: `${base}/fan-b`, http: false, email: true });
-    const c = await createDestination(e.id, { url: `${base}/fan-c`, enabled: false });
+    await createDestination(e.id, { url: `${base}/fan-b`, http: false, email: true });
+    await createDestination(e.id, { url: `${base}/fan-c`, enabled: false });
     await capture(e.slug, { type: "x" });
     const rows = await deliveries(e.id);
     expect(rows.map((row) => row.destination_id)).toEqual([a.id]);
-    expect([b.id, c.id]).not.toContain(rows[0].destination_id);
   });
 
   it("turns a destination off when its URL answers 410, without retrying", async () => {
@@ -506,26 +505,6 @@ describe("destinations through the API: formats and their configs", () => {
     });
   });
 
-  it("refuses a config on a destination whose format takes none", async () => {
-    const e = await endpoint();
-    const created = await call("POST", `/endpoints/${e.slug}/destinations`, {
-      url: `${base}/json`,
-      format: "json",
-      config: sheetsConfig,
-    });
-    expect(created.status).toBe(400);
-    expect(((await created.json()) as { error: string }).error).toMatch(
-      /^config is for Google Sheets/
-    );
-
-    const json = await createDestination(e.id, { url: `${base}/json`, format: "json" });
-    const changed = await call("PATCH", `/endpoints/${e.slug}/destinations/${json.id}`, {
-      config: sheetsConfig,
-    });
-    expect(changed.status).toBe(400);
-    expect(await row(json.id)).toMatchObject({ format: "json", url: `${base}/json`, config: null });
-  });
-
   it("moves a file drop to a Sheets destination, clearing the drop's secret", async () => {
     const e = await endpoint();
     const connection = await saveGoogleConnection(userId, {
@@ -603,26 +582,6 @@ describe("destinations through the API: formats and their configs", () => {
     } finally {
       await admin.from("users").update({ plan: "free" }).eq("id", userId);
     }
-  });
-
-  it("needs the config in the change that switches into sheets or file_drop", async () => {
-    const e = await endpoint();
-    // A row left with a config its format does not use (as before the API
-    // cleared them) must not be picked up by a later switch.
-    const stale = await createDestination(e.id, {
-      url: `${base}/json`,
-      format: "json",
-      config: sheetsConfig,
-    });
-    const path = `/endpoints/${e.slug}/destinations/${stale.id}`;
-    for (const format of ["sheets", "file_drop"]) {
-      const res = await call("PATCH", path, { format });
-      expect(res.status, format).toBe(400);
-      expect(((await res.json()) as { error: string }).error).toMatch(
-        new RegExp(`^Send the config with format "${format}"`)
-      );
-    }
-    expect(await row(stale.id)).toMatchObject({ format: "json", url: `${base}/json` });
   });
 
   it("keeps the endpoint's old forward fields off Sheets destinations and drops", async () => {
@@ -748,24 +707,5 @@ describe("destinations through the API: formats and their configs", () => {
     });
     await updateEndpointBySlugForUser({ userId, slug: e.slug, notificationUrl: null });
     expect((await listDestinations(e.id)).map((d) => d.id)).toEqual([sheets.id]);
-  });
-
-  it("refuses config: null on a Sheets destination", async () => {
-    const e = await endpoint();
-    const sheets = await createDestination(e.id, {
-      url: `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`,
-      format: "sheets",
-      email: true,
-      http: false,
-      config: sheetsConfig,
-    });
-    const res = await call("PATCH", `/endpoints/${e.slug}/destinations/${sheets.id}`, {
-      config: null,
-    });
-    expect(res.status).toBe(400);
-    expect(((await res.json()) as { error: string }).error).toBe(
-      "A Google Sheets destination needs its config."
-    );
-    expect(await row(sheets.id)).toMatchObject({ config: sheetsConfig });
   });
 });

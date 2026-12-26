@@ -332,6 +332,8 @@ test("a failed delivery is sent again with Redeliver all failed", async ({ page 
   await expect(filters.getByRole("radio", { name: /^Failed 1$/ })).toBeVisible({ timeout: 15000 });
   await filters.getByRole("radio", { name: /^Failed 1$/ }).click();
   const failedRow = log.getByRole("row", { name: "Open the deliveries of POST /orders/events" });
+  // An unfiltered read that was on its way can still show for a moment.
+  await expect(failedRow).toHaveCount(1);
   await expect(failedRow).toContainText("Failed");
   await expect(failedRow).toContainText("503");
   await expect(failedRow).toContainText("after 1 try");

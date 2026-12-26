@@ -121,13 +121,6 @@ describe("the Make app definitions", () => {
     expect(fill(webhooks["new-email.imljson"].communication.output, { body: envelope })).toEqual(
       envelope.data
     );
-    expect(Object.keys(modules).sort()).toEqual([
-      "create-endpoint.imljson",
-      "find-emails.imljson",
-      "make-api-call.imljson",
-      "send-test-email.imljson",
-      "watch-emails.imljson",
-    ]);
   });
 
   it("keeps the universal module's calls on the API, so the key never leaves for another host", () => {

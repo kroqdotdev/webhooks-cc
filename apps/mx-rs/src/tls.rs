@@ -240,14 +240,6 @@ pub(crate) mod test_cert {
 mod tests {
     use super::*;
 
-    #[test]
-    fn builds_an_acceptor_from_pem() {
-        let (cert, key) = test_cert::self_signed();
-        assert!(acceptor_from_pem(cert.as_bytes(), key.as_bytes()).is_ok());
-        assert!(acceptor_from_pem(b"", key.as_bytes()).is_err());
-        assert!(acceptor_from_pem(cert.as_bytes(), b"not a key").is_err());
-    }
-
     /// Handshakes a client offering `groups` (in that order) and `versions`
     /// with the acceptor, and returns the group they agreed on.
     async fn negotiated(

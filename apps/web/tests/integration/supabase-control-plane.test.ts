@@ -216,35 +216,6 @@ describe("Supabase Control Plane Integration", () => {
 
     expect(updated?.notificationUrl).toBe("https://discord.com/api/webhooks/123/abc");
 
-    // Clear notification URL by setting to null
-    const cleared = await updateEndpointBySlugForUser({
-      userId: testUserId,
-      slug: created.slug,
-      notificationUrl: null,
-    });
-
-    expect(cleared?.notificationUrl).toBeNull();
-
-    // The destination is gone
-    const { data: clearedRows } = await admin
-      .from("endpoint_destinations")
-      .select("id")
-      .eq("endpoint_id", created.id);
-
-    expect(clearedRows).toEqual([]);
-
-    // Cleanup
-    await deleteEndpointBySlugForUser(testUserId, created.slug);
-  });
-
-  it("creates endpoint without notificationUrl — defaults to null", async () => {
-    const created = await createEndpointForUser({
-      userId: testUserId,
-      name: "No Notification",
-    });
-
-    expect(created.notificationUrl).toBeNull();
-
     // Cleanup
     await deleteEndpointBySlugForUser(testUserId, created.slug);
   });

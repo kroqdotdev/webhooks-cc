@@ -12,7 +12,7 @@ const fake = vi.hoisted(() => ({
   /** Runs once, on the next subscription read. */
   onGet: null as null | (() => Promise<void>),
   auth: null as null | { userId: string; keyId?: string; agentRegistrationId?: string | null },
-  /** How many of the next emails fail to send. */
+  /** How many of the next emails to this suite's people fail to send. */
   failMail: 0,
 }));
 
@@ -21,7 +21,8 @@ vi.mock("@/lib/email/mailer", async (importOriginal) => {
   return {
     ...actual,
     sendEmail: async (message: Parameters<typeof actual.sendEmail>[0]) => {
-      if (fake.failMail > 0) {
+      // The poller sends every suite's waiting emails, not only this one's.
+      if (fake.failMail > 0 && message.to.startsWith("test-ab-")) {
         fake.failMail--;
         throw new Error("SMTP is down");
       }

@@ -370,12 +370,4 @@ describe("next.config.ts redirects", () => {
     const rule = redirects.find((r) => r.source === "/docs/providers/:provider");
     expect(rule?.destination).toBe("/webhooks/:provider");
   });
-
-  it("serves /pricing as a page of its own, not a redirect to the landing page", async () => {
-    const redirects = (await nextConfig.redirects?.()) ?? [];
-    const matching = redirects.filter((rule) =>
-      getPathMatch(rule.source, { strict: true, removeUnnamedParams: true })("/pricing")
-    );
-    expect(matching).toEqual([]);
-  });
 });

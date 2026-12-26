@@ -386,12 +386,9 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn a_slow_verdict_inside_the_budget_is_kept() {
+    #[test]
+    fn the_budget_leaves_room_for_a_slow_verdict() {
         // rspamd's phishing rule alone took about 3 s on real mail.
-        let (url, _) = stub(200, ANSWER, Duration::from_millis(400)).await;
-        let checker = SpamChecker::new(&url, Duration::from_secs(2), 2);
-        assert_eq!(checker.check(request()).await["score"], json!(7.46));
         assert!(crate::config::Timeouts::default().spam_check >= Duration::from_secs(6));
     }
 

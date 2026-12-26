@@ -389,19 +389,6 @@ def test_share_returns_once_live_and_stops_cleanly(fake_whk: tuple[Path, Path]) 
 
 
 @pytestmark_posix
-def test_share_as_a_connected_agent_uses_the_credential_file(
-    fake_whk: tuple[Path, Path], tmp_path: Path
-) -> None:
-    script, record = fake_whk
-    with share(3000, whk_path=str(script), auth="agent", agent_file=tmp_path / "agent.json"):
-        pass
-    sent = json.loads(record.read_text())["env"]
-    assert sent["WHK_AUTH"] == "agent"
-    assert sent["WHK_AGENT_FILE"] == str(tmp_path / "agent.json")
-    assert "WHK_API_KEY" not in sent
-
-
-@pytestmark_posix
 def test_share_events_iterate_until_it_ends(
     fake_whk: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:

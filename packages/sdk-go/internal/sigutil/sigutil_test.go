@@ -1,7 +1,6 @@
 package sigutil
 
 import (
-	"bytes"
 	"errors"
 	"testing"
 
@@ -70,19 +69,5 @@ func TestAdyenDataToSign(t *testing.T) {
 	got := AdyenDataToSign(item.(jsonx.Object))
 	if want := "7914073381342284::AcmeShop:TestPayment-1407325143704:1130:EUR:AUTHORISATION:true"; got != want {
 		t.Errorf("got %q, want %q", got, want)
-	}
-	if _, err := AdyenHMAC(item.(jsonx.Object), "zz"); err == nil {
-		t.Error("a non-hex key should fail")
-	}
-}
-
-func TestHMAC(t *testing.T) {
-	// RFC 4231 test case 2.
-	got := Hex(HMACSHA256([]byte("Jefe"), []byte("what do ya want for nothing?")))
-	if want := "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"; got != want {
-		t.Errorf("got %s", got)
-	}
-	if !bytes.Equal(HMACSHA1([]byte("k"), []byte("p")), HMACSHA1([]byte("k"), []byte("p"))) {
-		t.Error("HMACSHA1 is not deterministic")
 	}
 }

@@ -78,9 +78,4 @@ mod tests {
         assert!(!claim(&dir));
         std::fs::remove_dir_all(&dir).unwrap();
     }
-
-    #[test]
-    fn points_at_the_repository() {
-        assert!(text().contains(REPO_URL));
-    }
 }

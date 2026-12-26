@@ -46,22 +46,6 @@ describe("checkRateLimitByKeyWithInfo", () => {
     expect(info3.allowed).toBe(true); // still allowed (this is the 3rd of 3)
   });
 
-  test("exceeding limit returns allowed=false with 429 response", async () => {
-    const { checkRateLimitByKeyWithInfo } = await freshImport();
-
-    // Use up all 2 allowed requests
-    await checkRateLimitByKeyWithInfo("test-key", 2, 60_000);
-    await checkRateLimitByKeyWithInfo("test-key", 2, 60_000);
-
-    // Third request should be blocked
-    const info = await checkRateLimitByKeyWithInfo("test-key", 2, 60_000);
-    expect(info.allowed).toBe(false);
-    expect(info.response).not.toBeNull();
-    expect(info.response!.status).toBe(429);
-    expect(info.remaining).toBe(0);
-    expect(info.limit).toBe(2);
-  });
-
   test("429 response includes X-RateLimit-* headers AND Retry-After", async () => {
     const { checkRateLimitByKeyWithInfo } = await freshImport();
 

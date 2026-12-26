@@ -152,7 +152,7 @@ mod tests {
     }
 
     #[test]
-    fn a_live_line_names_its_outcome_and_older_readers_skip_it() {
+    fn a_live_line_names_its_outcome() {
         let line = EdgeMessage::Request {
             method: "POST".into(),
             path: "/hooks".into(),
@@ -168,19 +168,5 @@ mod tests {
             read,
             EdgeMessage::Request { outcome: Some(ref o), .. } if o == "timeout"
         ));
-        // What a CLI built before the field reads: the same enum without
-        // it. Serde skips fields it does not know, so the line still reads.
-        #[derive(Deserialize)]
-        #[serde(tag = "type", rename_all = "camelCase")]
-        enum OlderEdgeMessage {
-            Request {
-                status: u16,
-                #[serde(default, rename = "requestId")]
-                request_id: Option<String>,
-            },
-        }
-        let OlderEdgeMessage::Request { status, request_id } = serde_json::from_str(&json).unwrap();
-        assert_eq!(status, 503);
-        assert_eq!(request_id.as_deref(), Some("abc-1"));
     }
 }

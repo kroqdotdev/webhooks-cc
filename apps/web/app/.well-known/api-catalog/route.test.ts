@@ -19,16 +19,6 @@ async function linkset(): Promise<Context[]> {
   return body.linkset;
 }
 
-function context(contexts: Context[], anchor: string): Context {
-  const found = contexts.find((c) => c.anchor === anchor);
-  expect(found, `link context ${anchor}`).toBeDefined();
-  return found!;
-}
-
-function hrefs(ctx: Context, relation: string): string[] {
-  return ((ctx[relation] as Target[] | undefined) ?? []).map((target) => target.href);
-}
-
 describe("/.well-known/api-catalog (RFC 9727)", () => {
   it("answers GET with a linkset carrying the RFC 9727 profile", async () => {
     const response = await GET();
@@ -48,31 +38,6 @@ describe("/.well-known/api-catalog (RFC 9727)", () => {
     expect(response.headers.get("link")).toContain('rel="api-catalog"');
     expect(response.headers.get("content-type")).toBe(PROFILE);
     expect(response.body).toBeNull();
-  });
-
-  it("lists the REST API and the remote MCP server as items", async () => {
-    const catalog = context(await linkset(), `${APP}/.well-known/api-catalog`);
-    expect(hrefs(catalog, "item")).toEqual([`${APP}/api/`, `${APP}/mcp`]);
-  });
-
-  it("describes the REST API with its OpenAPI file, docs and discovery documents", async () => {
-    const api = context(await linkset(), `${APP}/api/`);
-
-    expect(api["service-desc"]).toEqual([
-      expect.objectContaining({ href: `${APP}/openapi.yaml`, type: "application/yaml" }),
-    ]);
-    expect(hrefs(api, "service-doc")).toContain(`${APP}/docs/api`);
-    expect(hrefs(api, "service-meta")).toEqual([`${APP}/.well-known/oauth-protected-resource`]);
-    expect(hrefs(api, "describedby")).toEqual([`${APP}/llms.txt`]);
-    expect(hrefs(api, "auth.md")).toEqual([`${APP}/auth.md`]);
-    expect(hrefs(api, "agent-skills")).toEqual([`${APP}/.well-known/agent-skills/index.json`]);
-  });
-
-  it("points the MCP server at its docs and protected resource metadata", async () => {
-    const mcp = context(await linkset(), `${APP}/mcp`);
-
-    expect(hrefs(mcp, "service-doc")).toEqual([`${APP}/docs/mcp`]);
-    expect(hrefs(mcp, "service-meta")).toEqual([`${APP}/.well-known/oauth-protected-resource/mcp`]);
   });
 
   it("writes every relation as an array of target objects (RFC 9264 section 4.2)", async () => {

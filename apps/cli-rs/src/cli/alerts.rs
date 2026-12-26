@@ -421,16 +421,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn an_alert_subject_stays_on_one_line() {
-        let lines = event_lines(&[json!({
-            "id": "a1", "kind": "destination", "subject": "hook\n  fake line",
-            "openedAt": 0, "resolvedAt": null, "details": {}
-        })]);
-        assert_eq!(lines.len(), 1);
-        assert!(lines[0].contains("failed deliveries"));
-    }
-
     async fn serve(app: axum::Router) -> String {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());

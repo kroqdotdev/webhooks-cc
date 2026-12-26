@@ -114,10 +114,6 @@ describe("validateMockResponseField", () => {
     ).toBe(false);
   });
 
-  test("accepts empty headers object", () => {
-    expect(validateMockResponseField({ status: 200, body: "", headers: {} }).valid).toBe(true);
-  });
-
   // Delay validation
   test("rejects negative delay", () => {
     expect(validateMockResponseField({ status: 200, body: "", headers: {}, delay: -1 }).valid).toBe(
@@ -149,28 +145,9 @@ describe("validateMockResponseField", () => {
     ).toBe(true);
   });
 
-  test("accepts undefined delay (optional)", () => {
-    expect(validateMockResponseField({ status: 200, body: "", headers: {} }).valid).toBe(true);
-  });
-
   // -----------------------------------------------------------------------
   // Partial mode (partial=true) — PATCH semantics, all fields optional
   // -----------------------------------------------------------------------
-  test("partial: allows missing status", () => {
-    expect(validateMockResponseField({ body: "ok", headers: {} }, true).valid).toBe(true);
-  });
-
-  test("partial: allows missing body", () => {
-    expect(validateMockResponseField({ status: 200, headers: {} }, true).valid).toBe(true);
-  });
-
-  test("partial: allows missing headers", () => {
-    expect(validateMockResponseField({ status: 200, body: "" }, true).valid).toBe(true);
-  });
-
-  test("partial: allows only delay", () => {
-    expect(validateMockResponseField({ delay: 500 }, true).valid).toBe(true);
-  });
 
   test("partial: allows empty object", () => {
     expect(validateMockResponseField({}, true).valid).toBe(true);

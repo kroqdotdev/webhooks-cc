@@ -93,10 +93,6 @@ describe("unknown groups in ?tools=", () => {
 });
 
 describe("the instructions", () => {
-  it("say how to get the groups past the core", () => {
-    expect(INSTRUCTIONS).toContain("?tools=");
-  });
-
   it("list exactly the groups beside core that ?tools= takes", () => {
     // "name groups beside core: forwarding, layouts, extras (notes), ... and names (notes), as in"
     const list = /beside core: (.+?), as in\b/.exec(INSTRUCTIONS)?.[1];

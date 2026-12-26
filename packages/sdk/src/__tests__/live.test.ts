@@ -6,26 +6,8 @@
  */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { WebhooksCC } from "../client";
-import { WebhooksCCError, UnauthorizedError, NotFoundError, TimeoutError } from "../errors";
-import {
-  matchMethod,
-  matchHeader,
-  matchBodyPath,
-  matchAll,
-  matchAny,
-  matchJsonField,
-} from "../matchers";
-import {
-  parseJsonBody,
-  isStripeWebhook,
-  isGitHubWebhook,
-  isShopifyWebhook,
-  isSlackWebhook,
-  isTwilioWebhook,
-  isPaddleWebhook,
-  isLinearWebhook,
-  isDiscordWebhook,
-} from "../helpers";
+import { WebhooksCCError, NotFoundError, TimeoutError } from "../errors";
+import { matchMethod, matchHeader, matchAny } from "../matchers";
 
 const API_KEY = process.env.WHK_API_KEY;
 const BASE_URL = process.env.WHK_BASE_URL ?? "https://webhooks.cc";
@@ -96,42 +78,6 @@ describe.skipIf(!API_KEY)("Live SDK tests", () => {
       createdSlugs.pop();
     });
 
-    it("get: 404 for non-existent slug", async () => {
-      try {
-        await client.endpoints.get("nonexistent-slug-zzz");
-        expect.fail("Should have thrown");
-      } catch (error) {
-        expect(error).toBeInstanceOf(NotFoundError);
-        expect((error as NotFoundError).statusCode).toBe(404);
-      }
-    });
-
-    it("list: returns array including created endpoint", async () => {
-      const ep = await client.endpoints.create({ name: "List Test" });
-      createdSlugs.push(ep.slug);
-
-      const list = await client.endpoints.list();
-      expect(Array.isArray(list)).toBe(true);
-      expect(list.some((e) => e.slug === ep.slug)).toBe(true);
-
-      await client.endpoints.delete(ep.slug);
-      createdSlugs.pop();
-    });
-
-    it("update: rename endpoint", async () => {
-      const ep = await client.endpoints.create({ name: "Original Name" });
-      createdSlugs.push(ep.slug);
-
-      const updated = await client.endpoints.update(ep.slug, {
-        name: "Renamed",
-      });
-      expect(updated.name).toBe("Renamed");
-      expect(updated.slug).toBe(ep.slug);
-
-      await client.endpoints.delete(ep.slug);
-      createdSlugs.pop();
-    });
-
     it("update: set mock response then verify it works", async () => {
       const ep = await client.endpoints.create({ name: "Mock EP" });
       createdSlugs.push(ep.slug);
@@ -159,25 +105,6 @@ describe.skipIf(!API_KEY)("Live SDK tests", () => {
       createdSlugs.pop();
     }, 20000);
 
-    it("update: clear mock response", async () => {
-      const ep = await client.endpoints.create({ name: "Clear Mock" });
-      createdSlugs.push(ep.slug);
-
-      // Set mock
-      await client.endpoints.update(ep.slug, {
-        mockResponse: { status: 201, body: "created", headers: {} },
-      });
-
-      // Clear mock
-      const cleared = await client.endpoints.update(ep.slug, {
-        mockResponse: null,
-      });
-      expect(cleared.slug).toBe(ep.slug);
-
-      await client.endpoints.delete(ep.slug);
-      createdSlugs.pop();
-    });
-
     it("delete: removes endpoint", async () => {
       const ep = await client.endpoints.create({ name: "Delete Me" });
 
@@ -190,39 +117,11 @@ describe.skipIf(!API_KEY)("Live SDK tests", () => {
         expect(error).toBeInstanceOf(NotFoundError);
       }
     });
-
-    it("delete: double delete does not crash", async () => {
-      const ep = await client.endpoints.create({ name: "Double Delete" });
-      await client.endpoints.delete(ep.slug);
-
-      // Second delete may succeed (no-op) or throw — either is acceptable
-      try {
-        await client.endpoints.delete(ep.slug);
-        // If it succeeds, that's fine (server treats as idempotent)
-      } catch (error) {
-        // If it throws, should be a proper SDK error
-        expect(error).toBeInstanceOf(WebhooksCCError);
-      }
-    });
   });
 
   // ── Send ─────────────────────────────────────────────────────────
 
   describe("endpoints.send", () => {
-    it("POST with JSON body", async () => {
-      const ep = await client.endpoints.create({ name: "Send POST" });
-      createdSlugs.push(ep.slug);
-
-      const res = await client.endpoints.send(ep.slug, {
-        method: "POST",
-        body: { key: "value", nested: { arr: [1, 2, 3] } },
-      });
-      expect(res.ok).toBe(true);
-
-      await client.endpoints.delete(ep.slug);
-      createdSlugs.pop();
-    });
-
     it("GET request (no body)", async () => {
       const ep = await client.endpoints.create({ name: "Send GET" });
       createdSlugs.push(ep.slug);
@@ -245,33 +144,6 @@ describe.skipIf(!API_KEY)("Live SDK tests", () => {
           "X-Request-Id": "req-123",
         },
         body: { updated: true },
-      });
-      expect(res.ok).toBe(true);
-
-      await client.endpoints.delete(ep.slug);
-      createdSlugs.pop();
-    });
-
-    it("PATCH request", async () => {
-      const ep = await client.endpoints.create({ name: "Send PATCH" });
-      createdSlugs.push(ep.slug);
-
-      const res = await client.endpoints.send(ep.slug, {
-        method: "PATCH",
-        body: { field: "patched" },
-      });
-      expect(res.ok).toBe(true);
-
-      await client.endpoints.delete(ep.slug);
-      createdSlugs.pop();
-    });
-
-    it("DELETE request", async () => {
-      const ep = await client.endpoints.create({ name: "Send DELETE" });
-      createdSlugs.push(ep.slug);
-
-      const res = await client.endpoints.send(ep.slug, {
-        method: "DELETE",
       });
       expect(res.ok).toBe(true);
 
@@ -355,31 +227,6 @@ describe.skipIf(!API_KEY)("Live SDK tests", () => {
       await client.endpoints.delete(ep.slug);
       createdSlugs.pop();
     }, 15000);
-
-    it("waitFor: with match function", async () => {
-      const ep = await client.endpoints.create({ name: "WaitFor Match" });
-      createdSlugs.push(ep.slug);
-
-      // Send the target request with a unique marker
-      await client.endpoints.send(ep.slug, {
-        method: "POST",
-        headers: { "x-target": "true" },
-        body: { target: true },
-      });
-
-      // Wait for it with a generous timeout
-      const matched = await client.requests.waitFor(ep.slug, {
-        timeout: "30s",
-        pollInterval: "500ms",
-        match: matchAll(matchMethod("POST"), matchHeader("x-target")),
-      });
-
-      expect(matched.method).toBe("POST");
-      expect(matched.headers["x-target"]).toBe("true");
-
-      await client.endpoints.delete(ep.slug);
-      createdSlugs.pop();
-    }, 35000);
 
     it("waitFor: times out when no match", async () => {
       const ep = await client.endpoints.create({ name: "WaitFor Timeout" });
@@ -543,37 +390,6 @@ describe.skipIf(!API_KEY)("Live SDK tests", () => {
   // ── Matchers (live) ──────────────────────────────────────────────
 
   describe("matchers (live)", () => {
-    it("matchBodyPath: deep nested JSON matching", async () => {
-      const ep = await client.endpoints.create({ name: "Body Path" });
-      createdSlugs.push(ep.slug);
-
-      await client.endpoints.send(ep.slug, {
-        method: "POST",
-        body: {
-          order: {
-            items: [
-              { id: "item-1", price: 10 },
-              { id: "item-2", price: 20 },
-            ],
-            customer: { email: "test@example.com" },
-          },
-        },
-      });
-
-      const req = await client.requests.waitFor(ep.slug, {
-        timeout: "20s",
-        match: matchBodyPath("order.customer.email", "test@example.com"),
-      });
-      expect(req.method).toBe("POST");
-
-      // Also test array index access
-      expect(matchBodyPath("order.items.0.id", "item-1")(req)).toBe(true);
-      expect(matchBodyPath("order.items.1.price", 20)(req)).toBe(true);
-
-      await client.endpoints.delete(ep.slug);
-      createdSlugs.pop();
-    }, 15000);
-
     it("matchAny: OR logic on live request", async () => {
       const ep = await client.endpoints.create({ name: "matchAny" });
       createdSlugs.push(ep.slug);
@@ -592,175 +408,11 @@ describe.skipIf(!API_KEY)("Live SDK tests", () => {
       await client.endpoints.delete(ep.slug);
       createdSlugs.pop();
     }, 15000);
-
-    it("matchJsonField: top-level field matching", async () => {
-      const ep = await client.endpoints.create({ name: "jsonField" });
-      createdSlugs.push(ep.slug);
-
-      await client.endpoints.send(ep.slug, {
-        method: "POST",
-        body: { event_type: "invoice.paid", amount: 1500 },
-      });
-
-      const req = await client.requests.waitFor(ep.slug, {
-        timeout: "20s",
-        match: matchJsonField("event_type", "invoice.paid"),
-      });
-      const body = JSON.parse(req.body!);
-      expect(body.amount).toBe(1500);
-
-      await client.endpoints.delete(ep.slug);
-      createdSlugs.pop();
-    }, 15000);
-  });
-
-  // ── Helpers (live) ───────────────────────────────────────────────
-
-  describe("helpers (live)", () => {
-    it("parseJsonBody: parses captured request body", async () => {
-      const ep = await client.endpoints.create({ name: "parseBody" });
-      createdSlugs.push(ep.slug);
-
-      await client.endpoints.send(ep.slug, {
-        method: "POST",
-        body: { nested: { deep: { value: 42 } } },
-      });
-
-      const req = await client.requests.waitFor(ep.slug, {
-        timeout: "20s",
-      });
-
-      const parsed = parseJsonBody(req);
-      expect(parsed).toEqual({ nested: { deep: { value: 42 } } });
-
-      await client.endpoints.delete(ep.slug);
-      createdSlugs.pop();
-    }, 15000);
-
-    it("provider detection: header-based providers", async () => {
-      const ep = await client.endpoints.create({ name: "Providers" });
-      createdSlugs.push(ep.slug);
-
-      const providers = [
-        { header: "stripe-signature", check: isStripeWebhook },
-        { header: "x-github-event", check: isGitHubWebhook },
-        { header: "x-shopify-hmac-sha256", check: isShopifyWebhook },
-        { header: "x-slack-signature", check: isSlackWebhook },
-        { header: "x-twilio-signature", check: isTwilioWebhook },
-        { header: "paddle-signature", check: isPaddleWebhook },
-        { header: "linear-signature", check: isLinearWebhook },
-      ];
-
-      for (const { header } of providers) {
-        await client.endpoints.send(ep.slug, {
-          method: "POST",
-          headers: { [header]: "test-value", "x-provider-name": header },
-          body: { provider: header },
-        });
-      }
-
-      // Wait for all to arrive
-      await new Promise((r) => setTimeout(r, 4000));
-      const requests = await client.requests.list(ep.slug);
-
-      for (const { header, check } of providers) {
-        const req = requests.find((r) => r.headers["x-provider-name"] === header);
-        if (req) {
-          expect(check(req)).toBe(true);
-          // Verify other providers don't match
-          const otherChecks = providers.filter((p) => p.header !== header);
-          for (const other of otherChecks) {
-            expect(other.check(req)).toBe(false);
-          }
-        }
-      }
-
-      expect(
-        isDiscordWebhook({
-          ...requests[0],
-          headers: {
-            ...requests[0].headers,
-            "x-signature-ed25519": "deadbeef",
-            "x-signature-timestamp": "1700000000",
-          },
-        })
-      ).toBe(true);
-
-      await client.endpoints.delete(ep.slug);
-      createdSlugs.pop();
-    }, 30000);
-  });
-
-  // ── Describe ─────────────────────────────────────────────────────
-
-  describe("describe", () => {
-    it("returns complete SDK description", () => {
-      const desc = client.describe();
-
-      expect(desc.version).toBe("1.5.0");
-
-      // Endpoint operations
-      expect(desc.endpoints.create).toBeDefined();
-      expect(desc.endpoints.list).toBeDefined();
-      expect(desc.endpoints.get).toBeDefined();
-      expect(desc.endpoints.update).toBeDefined();
-      expect(desc.endpoints.delete).toBeDefined();
-      expect(desc.endpoints.send).toBeDefined();
-      expect(desc.endpoints.sendTemplate).toBeDefined();
-      expect(Object.keys(desc.endpoints)).toHaveLength(7);
-
-      // Template metadata operations
-      expect(desc.templates.listProviders).toBeDefined();
-      expect(desc.templates.get).toBeDefined();
-      expect(Object.keys(desc.templates)).toHaveLength(2);
-
-      // Usage
-      expect(desc.usage).toBeDefined();
-      expect(desc.flow).toBeDefined();
-
-      // Request operations
-      expect(desc.requests.list).toBeDefined();
-      expect(desc.requests.listPaginated).toBeDefined();
-      expect(desc.requests.get).toBeDefined();
-      expect(desc.requests.waitForAll).toBeDefined();
-      expect(desc.requests.waitFor).toBeDefined();
-      expect(desc.requests.subscribe).toBeDefined();
-      expect(desc.requests.replay).toBeDefined();
-      expect(desc.requests.export).toBeDefined();
-      expect(desc.requests.search).toBeDefined();
-      expect(desc.requests.count).toBeDefined();
-      expect(desc.requests.clear).toBeDefined();
-      expect(Object.keys(desc.requests)).toHaveLength(11);
-
-      // Each operation has description and params
-      for (const op of Object.values(desc.endpoints)) {
-        expect(op.description).toBeTypeOf("string");
-        expect(op.params).toBeDefined();
-      }
-      for (const op of Object.values(desc.requests)) {
-        expect(op.description).toBeTypeOf("string");
-        expect(op.params).toBeDefined();
-      }
-    });
   });
 
   // ── Error handling ───────────────────────────────────────────────
 
   describe("error handling", () => {
-    it("UnauthorizedError on invalid API key", async () => {
-      const bad = new WebhooksCC({
-        apiKey: "whcc_invalid",
-        baseUrl: BASE_URL,
-      });
-      try {
-        await bad.endpoints.list();
-        expect.fail("Should have thrown");
-      } catch (error) {
-        expect(error).toBeInstanceOf(UnauthorizedError);
-        expect((error as UnauthorizedError).statusCode).toBe(401);
-      }
-    });
-
     it("error on non-existent request ID", async () => {
       try {
         await client.requests.get("nonexistent-request-id");

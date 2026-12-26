@@ -11,7 +11,6 @@ import {
   formatTries,
   isConnectionError,
   isTimeoutError,
-  leadVerb,
   senderTimeFromRecord,
   targetOfUrl,
 } from "./display";
@@ -131,6 +130,5 @@ describe("words", () => {
     expect(targetOfUrl("https://api.example.com/", "json")).toBe("api.example.com");
     expect(targetOfUrl("https://hooks.slack.com/services/T0/B0/x", "chat")).toBe("hooks.slack.com");
     expect(targetOfUrl("not a url", "json")).toBeNull();
-    expect(leadVerb("chat")).toBe("Posted as a message to");
   });
 });

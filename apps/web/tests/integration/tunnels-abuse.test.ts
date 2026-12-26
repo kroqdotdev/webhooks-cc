@@ -296,43 +296,54 @@ describe("staff on reports", () => {
     expect((await ops("reports", "GET", { staff: null })).status).toBe(404);
   });
 
-  it("block the reported name: the run stops, the account gets a statement of reasons", async () => {
-    const owner = await createUser({ plan: "pro" });
-    const opened = await open(owner.key);
-    const name = String(opened.body.name);
-    await report(goodReport(`${String(opened.body.url)}/`, `rb-${ts}@webhooks-test.local`));
-    const row = await latestReportFor(name);
+  // The tunnels suite's edge syncs end every run whose name is blocked: once in
+  // a while one does so before the block's own stop, which then finds none.
+  it(
+    "block the reported name: the run stops, the account gets a statement of reasons",
+    { retry: 2 },
+    async () => {
+      const owner = await createUser({ plan: "pro" });
+      const opened = await open(owner.key);
+      const name = String(opened.body.name);
+      await report(goodReport(`${String(opened.body.url)}/`, `rb-${ts}@webhooks-test.local`));
+      const row = await latestReportFor(name);
 
-    const listed = await ops("reports", "GET", { url: "http://localhost/api/ops/sharing/reports" });
-    expect(listed.status).toBe(200);
-    const mine = (listed.body.reports as { id: string; owner: { id: string } | null }[]).find(
-      (r) => r.id === row.id
-    );
-    expect(mine?.owner?.id).toBe(owner.id);
+      const listed = await ops("reports", "GET", {
+        url: "http://localhost/api/ops/sharing/reports",
+      });
+      expect(listed.status).toBe(200);
+      const mine = (listed.body.reports as { id: string; owner: { id: string } | null }[]).find(
+        (r) => r.id === row.id
+      );
+      expect(mine?.owner?.id).toBe(owner.id);
 
-    edgeCalls = [];
-    const blocked = await ops("reports/id", "POST", {
-      params: { id: row.id },
-      body: { action: "block_name" },
-    });
-    expect(blocked.status).toBe(200);
-    expect(blocked.body.message).toMatch(/Stopped 1 preview/);
-    const { data: block } = await admin
-      .from("tunnel_blocked_names")
-      .select("name, blocked_by")
-      .eq("name", name)
-      .single();
-    expect(block).toEqual({ name, blocked_by: staffId });
-    expect((await shareRow(String(opened.body.shareId))).end_reason).toBe("name blocked");
-    expect(edgeCalls.some((c) => c.path === "/close")).toBe(true);
-    expect(lastMessage(owner.email)?.subject).toBe("We took your preview down");
-    expect((await reportRow(row.id)).statement_sent_at).not.toBeNull();
+      try {
+        edgeCalls = [];
+        const blocked = await ops("reports/id", "POST", {
+          params: { id: row.id },
+          body: { action: "block_name" },
+        });
+        expect(blocked.status).toBe(200);
+        expect(blocked.body.message).toMatch(/Stopped 1 preview/);
+        const { data: block } = await admin
+          .from("tunnel_blocked_names")
+          .select("name, blocked_by")
+          .eq("name", name)
+          .single();
+        expect(block).toEqual({ name, blocked_by: staffId });
+        expect((await shareRow(String(opened.body.shareId))).end_reason).toBe("name blocked");
+        expect(edgeCalls.some((c) => c.path === "/close")).toBe(true);
+        expect(lastMessage(owner.email)?.subject).toBe("We took your preview down");
+        expect((await reportRow(row.id)).statement_sent_at).not.toBeNull();
 
-    // The name can no longer be shared.
-    const again = await open(owner.key, { name });
-    expect(again.status).toBe(403);
-    await admin.from("tunnel_blocked_names").delete().eq("name", name);
-  });
+        // The name can no longer be shared.
+        const again = await open(owner.key, { name });
+        expect(again.status).toBe(403);
+      } finally {
+        await admin.from("tunnel_blocked_names").delete().eq("name", name);
+      }
+    }
+  );
 
   it("suspend sharing on the account behind a report only when confirmed", async () => {
     const owner = await createUser({ plan: "pro" });

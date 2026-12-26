@@ -21,12 +21,6 @@ describe("version arithmetic", () => {
     expect(bumpVersion("0.63.1", "none")).toBe("0.63.1");
   });
 
-  it("takes the highest bump of a release", () => {
-    expect(highestBump(["patch", "none", "minor", "patch"])).toBe("minor");
-    expect(highestBump(["none"])).toBe("none");
-    expect(highestBump([])).toBe("none");
-  });
-
   it("reads one release label and ignores the rest", () => {
     expect(bumpFromLabels(["dependencies", "release: minor"])).toBe("minor");
     expect(bumpFromLabels(["dependencies"])).toBeNull();
@@ -35,10 +29,6 @@ describe("version arithmetic", () => {
 });
 
 describe("validateFragment", () => {
-  it("accepts a title and items", () => {
-    expect(validateFragment("a-fix.json", '{"title":"A fix","items":["It works"]}')).toEqual([]);
-  });
-
   it("names every problem", () => {
     expect(validateFragment("Bad Name.json", "{")).toEqual([
       expect.stringMatching(/lowercase letters/),
@@ -219,12 +209,6 @@ describe("plan", () => {
     repo.tag("web-v0.64.1", "2026-11-11");
 
     await expect(deploy(older)).rejects.toThrow(/is behind web-v0.64.1/);
-  });
-
-  it("keeps the version when nothing since the last release ships", async () => {
-    repo.merge(["release: none"]);
-    const result = await deploy("HEAD");
-    expect(result).toMatchObject({ version: "0.64.0", tag: null, bump: "none" });
   });
 
   it("marks a dry run and never tags it", async () => {

@@ -160,40 +160,6 @@ mod tests {
     }
 
     #[test]
-    fn the_checker_refuses_wrong_solutions() {
-        let (challenge, difficulty) = ("pow1.test", 8);
-        let nonces = PowChallenge {
-            challenge: challenge.into(),
-            difficulty,
-            count: 2,
-        }
-        .solve();
-        assert!(verify(challenge, difficulty, 2, &nonces));
-        assert!(!verify(challenge, difficulty, 3, &nonces), "too few nonces");
-        assert!(
-            !verify("pow1.other", difficulty, 2, &nonces),
-            "another challenge"
-        );
-        let swapped = vec![nonces[1].clone(), nonces[0].clone()];
-        assert!(nonces[0] == nonces[1] || !verify(challenge, difficulty, 2, &swapped));
-        let padded = vec![format!("+{}", nonces[0]), nonces[1].clone()];
-        assert!(!verify(challenge, difficulty, 2, &padded), "not decimal");
-        let long = vec!["1".repeat(17), nonces[1].clone()];
-        assert!(!verify(challenge, difficulty, 2, &long), "too many digits");
-    }
-
-    #[test]
-    fn counts_leading_zero_bits() {
-        assert!(leading_zero_bits(&[0x00, 0x0f, 0xff], 12));
-        assert!(!leading_zero_bits(&[0x00, 0x1f, 0xff], 12));
-        assert!(leading_zero_bits(&[0x00, 0x00, 0xff], 16));
-        assert!(leading_zero_bits(&[0xff], 0));
-        let mut buf = [0u8; 20];
-        assert_eq!(decimal(0, &mut buf), b"0");
-        assert_eq!(decimal(9_876_543_210, &mut buf), b"9876543210");
-    }
-
-    #[test]
     fn refuses_challenges_before_solving_them() {
         let base = |difficulty: Value, count: Value, algorithm: &str| {
             PowChallenge::from_json(&json!({

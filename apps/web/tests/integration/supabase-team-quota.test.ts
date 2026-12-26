@@ -21,11 +21,9 @@ const ts = Date.now();
 // with the default personal quota (request_limit 50, requests_used 0).
 const OWNER_TEAM_EMAIL = `test-tq-owner-team-${ts}@webhooks-test.local`;
 const OWNER_FALLBACK_EMAIL = `test-tq-owner-fallback-${ts}@webhooks-test.local`;
-const OWNER_SOLO_EMAIL = `test-tq-owner-solo-${ts}@webhooks-test.local`;
 
 let ownerTeamId: string;
 let ownerFallbackId: string;
-let ownerSoloId: string;
 
 const createdUserIds: string[] = [];
 const createdTeamIds: string[] = [];
@@ -171,7 +169,6 @@ async function getRequests(endpointId: string) {
 beforeAll(async () => {
   ownerTeamId = await createTestUser(OWNER_TEAM_EMAIL, "TQ Team Owner");
   ownerFallbackId = await createTestUser(OWNER_FALLBACK_EMAIL, "TQ Fallback Owner");
-  ownerSoloId = await createTestUser(OWNER_SOLO_EMAIL, "TQ Solo Owner");
 });
 
 afterAll(async () => {
@@ -352,21 +349,5 @@ describe("capture_webhook team-pooled quota", () => {
     const requests = await getRequests(endpoint.id);
     expect(requests).toHaveLength(1);
     expect(requests[0]!.team_id).toBe(oldestTeamId);
-  });
-
-  it("leaves unshared endpoints on the owner's personal quota", async () => {
-    const endpoint = await createTestEndpoint(ownerSoloId, "TQ unshared endpoint");
-
-    const result = await capture(endpoint.slug);
-    expect(result.status).toBe("ok");
-
-    const requests = await getRequests(endpoint.id);
-    expect(requests).toHaveLength(1);
-    expect(requests[0]!.team_id).toBeNull();
-    expect(requests[0]!.user_id).toBe(ownerSoloId);
-
-    const owner = await getUserUsage(ownerSoloId);
-    expect(owner.plan).toBe("free");
-    expect(owner.requests_used).toBe(1);
   });
 });

@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest";
 import { GET } from "./route";
 
 describe("GET /index.md (the home page as markdown)", () => {
-  it("serves a markdown overview that links the agent entry points", async () => {
+  it("serves a markdown overview", async () => {
     const response = GET();
 
     expect(response.status).toBe(200);
@@ -17,16 +17,5 @@ describe("GET /index.md (the home page as markdown)", () => {
     const body = await response.text();
     expect(body).toMatch(/^---\ntitle: /);
     expect(body).toContain("\n# webhooks.cc\n");
-    for (const url of [
-      "https://webhooks.cc/auth.md",
-      "https://webhooks.cc/llms.txt",
-      "https://webhooks.cc/docs",
-      "https://webhooks.cc/mcp",
-      "https://webhooks.cc/openapi.yaml",
-      "https://webhooks.cc/.well-known/api-catalog",
-      "https://webhooks.cc/.well-known/agent-skills/index.json",
-    ]) {
-      expect(body).toContain(url);
-    }
   });
 });

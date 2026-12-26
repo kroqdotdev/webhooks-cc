@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebhooksCC } from "../client";
 import { CheckoutExpiredError, CheckoutSupersededError } from "../errors";
 
@@ -49,7 +49,12 @@ function link(
 
 describe("billing checkout links", () => {
   const originalFetch = globalThis.fetch;
+  // Waits poll once a second at most, so the clock jumps from timer to timer.
+  beforeEach(() => {
+    vi.useFakeTimers().setTimerTickMode("nextTimerAsync");
+  });
   afterEach(() => {
+    vi.useRealTimers();
     globalThis.fetch = originalFetch;
   });
 

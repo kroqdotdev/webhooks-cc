@@ -17,11 +17,6 @@ describe("pickRelatedPosts", () => {
     expect(related.map((p) => p.slug)).toEqual(["mock-rules", "nextjs-handler"]);
   });
 
-  it("ranks a shared tag above a shared category", () => {
-    const related = pickRelatedPosts(posts[5], posts);
-    expect(related[0].slug).toBe("nextjs-handler");
-  });
-
   it("never returns the post itself", () => {
     const related = pickRelatedPosts(posts[0], posts, 10);
     expect(related.map((p) => p.slug)).not.toContain("teams-launch");

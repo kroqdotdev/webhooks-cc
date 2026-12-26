@@ -118,15 +118,20 @@ describe("Supabase site_stats deleted-webhook accounting (migration 00038)", () 
       id,
       slug: `site-stats-ephemeral-${Date.now()}`,
       is_ephemeral: true,
-      expires_at: new Date(Date.now() - 5 * 60_000).toISOString(),
+      expires_at: new Date(Date.now() + 5 * 60_000).toISOString(),
       request_count: COUNT,
     });
     expect(insertError).toBeNull();
 
+    // It expires only once the total is read: the database's own job, or a
+    // sibling suite, may delete it before the call here, and is counted too.
     const before = await readDeletedWebhooks();
-
-    const result = await cleanupExpiredEphemeralEndpoints();
-    expect(result.deleted_endpoints).toBeGreaterThanOrEqual(1);
+    const { error: expireError } = await admin
+      .from("endpoints")
+      .update({ expires_at: new Date(Date.now() - 5 * 60_000).toISOString() })
+      .eq("id", id);
+    expect(expireError).toBeNull();
+    await cleanupExpiredEphemeralEndpoints();
 
     const { data: remaining } = await admin.from("endpoints").select("id").eq("id", id);
     expect(remaining).toEqual([]);

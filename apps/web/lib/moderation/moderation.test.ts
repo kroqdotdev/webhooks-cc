@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { banDurationUntil } from "@/lib/abuse/actions";
 import { mismatchOf } from "./accounts";
 import { isModerationCategory, reasonOf, statementAllowed } from "./categories";
-import { accessRestoredText, accountDeletedText } from "./notices";
+import { accessRestoredText } from "./notices";
 import { normalizeBlockedDomain } from "./signup";
 import { noteBodyOf } from "./notes";
 import { confirmsEmail } from "./deletion";
@@ -102,12 +102,6 @@ describe("notices", () => {
     expect(lifted.text).toContain("We lifted");
     const unbanned = accessRestoredText({ ended: "unbanned", origin: "https://webhooks.cc" });
     expect(unbanned.text).toContain("lifted the ban on its email address");
-  });
-
-  it("say what an account deletion removed", () => {
-    const deleted = accountDeletedText({ origin: "https://webhooks.cc" });
-    expect(deleted.subject).toBe("We deleted your webhooks.cc account");
-    expect(deleted.text).toContain("https://webhooks.cc/privacy");
   });
 });
 

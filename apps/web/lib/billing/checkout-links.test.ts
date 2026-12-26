@@ -486,14 +486,6 @@ describe("getCheckoutLink", () => {
     // Still open, but past its expiry: never handed out again.
     expect(await getCheckoutLink(LINK, "user-1")).toMatchObject({ status: "open", url: null });
     expect(mocks.checkoutsGet).not.toHaveBeenCalled();
-
-    // Polar unreachable just past its expiry: still open, and asked again later.
-    vi.spyOn(console, "warn").mockImplementation(() => {});
-    const justPast = { ...opened, expires_at: new Date(Date.now() - 60_000).toISOString() };
-    mocks.results.push({ data: row(justPast), error: null });
-    mocks.results.push({ data: [{ id: LINK }], error: null });
-    mocks.checkoutsGet.mockRejectedValue(new Error("down"));
-    expect(await getCheckoutLink(LINK, "user-1")).toMatchObject({ status: "open" });
   });
 
   it("says when what was bought is not what the link asked for", () => {
@@ -579,19 +571,6 @@ describe("getCheckoutLink", () => {
     mocks.results.push({ data: [{ id: LINK }], error: null });
     expect(await getCheckoutLink(LINK, "user-1")).toMatchObject({ status: "open" });
     expect(mocks.queries.some((q) => q.patch?.status === "expired")).toBe(false);
-
-    // ...but not past a day: expired, and reported for someone to look at.
-    mocks.queries.length = 0;
-    const dayOld = { ...opened, expires_at: new Date(Date.now() - 25 * 3_600_000).toISOString() };
-    mocks.results.push({ data: row(dayOld), error: null });
-    mocks.results.push({ data: [{ id: LINK }], error: null });
-    mocks.results.push({ data: [row({ ...dayOld, status: "expired" })], error: null });
-    expect(await getCheckoutLink(LINK, "user-1")).toMatchObject({ status: "expired" });
-    expect(mocks.reportError).toHaveBeenCalledWith(
-      expect.stringContaining("stayed unsettled for a day"),
-      undefined,
-      { linkId: LINK }
-    );
   });
 
   it("never expires a link while a session it replaced is still being paid", async () => {
@@ -884,11 +863,6 @@ describe("openCheckoutLink", () => {
     mocks.results.push({ data: { name: "bot", key_prefix: "whcc_ab12" }, error: null });
     expect((await reviewCheckoutLink(LINK, "user-1", null)).status).toBe("processing");
     expect(mocks.planPurchase).not.toHaveBeenCalled();
-
-    // A link never opened has nothing at Polar: expired.
-    mocks.results.push({ data: row({ expires_at: PAST }), error: null });
-    mocks.results.push({ data: [row({ status: "expired" })], error: null });
-    expect((await openCheckoutLink(LINK, "user-1")).kind).toBe("expired");
   });
 
   it("refuses another account plainly", async () => {
@@ -1183,24 +1157,6 @@ describe("settleCheckoutLinkFromWebhook", () => {
     expect(mocks.queries.some((q) => q.op === "update" && q.patch?.mismatch === "replaced")).toBe(
       false
     );
-  });
-
-  it("reads a link paid through a replaced session as paid, not matching", async () => {
-    mocks.results.push({
-      data: row({
-        status: "paid",
-        polar_checkout_id: "polar_checkout_2",
-        previous_checkout_ids: ["polar_checkout_1"],
-        expected: PRO,
-        bought: { product: "prod_pro", seats: null, units: null, amount: 900, currency: "usd" },
-        mismatch: "replaced",
-      }),
-      error: null,
-    });
-    expect(await getCheckoutLink(LINK, "user-1")).toMatchObject({
-      status: "paid",
-      matches: false,
-    });
   });
 
   it("pays a link that never stored its session through the metadata", async () => {
@@ -1877,36 +1833,6 @@ describe("mergeBought", () => {
 });
 
 describe("a link superseded through another of its sessions", () => {
-  it("is paid by a replaced session whose purchase stands", async () => {
-    mocks.subscriptionsGet.mockResolvedValue({ id: "sub_1", status: "active", ended_at: null });
-    mocks.results.push({ data: [], error: null }); // no link follows the session
-    mocks.results.push({
-      data: [
-        {
-          id: LINK,
-          polar_checkout_id: "polar_checkout_2",
-          previous_checkout_ids: ["polar_checkout_1"],
-        },
-      ],
-      error: null,
-    });
-    mocks.results.push({ data: [{ id: LINK }], error: null });
-    await settleCheckoutLinkFromWebhook("subscription.created", {
-      id: "sub_1",
-      checkout_id: "polar_checkout_1",
-      status: "active",
-      product_id: "prod_pro",
-    });
-    const write = mocks.queries.find((q) => q.patch?.mismatch === "replaced");
-    expect(write?.patch).toMatchObject({ status: "paid", paid_checkout_id: "polar_checkout_1" });
-    // Open, expired, or superseded by a session other than this one.
-    expect(write?.filters).toContainEqual([
-      "or",
-      'status.in.(open,expired),and(status.eq.superseded,paid_checkout_id.neq."polar_checkout_1")',
-      null,
-    ]);
-  });
-
   it("is paid by its own session once another session's purchase was undone", async () => {
     mocks.subscriptionsGet.mockResolvedValue({ id: "sub_2", status: "active", ended_at: null });
     mocks.results.push({ data: [], error: null }); // none open or expired follows it

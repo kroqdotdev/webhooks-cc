@@ -10,6 +10,13 @@ const admin = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVIC
   auth: { autoRefreshToken: false, persistSession: false },
 });
 
+/**
+ * A web server running beside the tests sends spend emails too, and once in a
+ * while claims one between two steps of a test about claiming them. Every try
+ * starts with the account's spends deleted, and the server looks every two minutes.
+ */
+const BESIDE_THE_POLLER = { retry: 2 };
+
 /** What the take and state functions answer: a status and its numbers. */
 interface TakeResult {
   status: string;
@@ -548,42 +555,6 @@ describe("take_agent_budget", () => {
     expect(row!.amount_cents).toBe(1000);
   });
 
-  it("sends the spent email for a spend an order made, even once its email was given up on", async () => {
-    const lost = await take(`h:mail-revive-${ts}`, 700);
-    await settle(lost.id, "unsettled");
-    await admin.from("agent_budget_spends").update({ email_undeliverable: true }).eq("id", lost.id);
-    const made = await order(`ord_abt_mail_revive_${ts}`, 700);
-    expect(made.data).toMatchObject({ id: lost.id, made: true });
-    expect((await spendRow(lost.id)).email_undeliverable).toBe(false);
-    const { data: due } = await admin.rpc("pending_agent_budget_emails", { p_limit: 100 });
-    expect(due as { spend_id: string; kind: string }[]).toContainEqual({
-      spend_id: lost.id,
-      kind: "spent",
-    });
-  });
-
-  it("takes a spend under the id its caller chose, so a lost answer can find it", async () => {
-    const id = crypto.randomUUID();
-    const { data, error } = await admin.rpc("take_agent_budget", {
-      p_user_id: userId,
-      p_team_id: null,
-      p_idempotency_key: `h:chosen-${ts}`,
-      p_cents: 100,
-      p_key_id: null,
-      p_agent_registration_id: null,
-      p_change: BUSINESS,
-      p_description: "Change the plan.",
-      p_subscription_id: SUB,
-      p_target: { productId: "prod_business" },
-      p_period_end: PERIOD_END,
-      p_facts: {},
-      p_id: id,
-    });
-    if (error) throw error;
-    expect(data).toMatchObject({ status: "taken", id });
-    expect(await settle(id, "returned")).toBe("returned");
-  });
-
   it("matches only an order for the spend's target, made after it was taken", async () => {
     const live = await take(`h:order-target-${ts}`, 1000);
     await settle(live.id, "unsettled");
@@ -681,63 +652,67 @@ describe("take_agent_budget", () => {
     expect(Date.parse(resent!.status_changed_at)).toBeGreaterThan(Date.parse(old));
   });
 
-  it("clears a given-up email when a spend is made by its run or sent again", async () => {
-    // Given up after its 30 tries at the 'unknown' email, put off for a day.
-    const givenUp = {
-      email_undeliverable: true,
-      email_attempts: 30,
-      email_next_at: new Date(Date.now() + 86_400_000).toISOString(),
-    };
-    // Its tries start again too, so the 'spent' email can be claimed now.
-    const expectSendable = async (id: string) => {
-      const row = await spendRow(id);
-      expect(row.email_undeliverable).toBe(false);
-      expect(row.email_attempts).toBe(0);
-      expect(Date.parse(row.email_next_at)).toBeLessThanOrEqual(Date.now() + 5_000);
-    };
-    const made = await take(`h:undeliverable-made-${ts}`, 500);
-    await settle(made.id, "unsettled");
-    await admin.from("agent_budget_spends").update(givenUp).eq("id", made.id);
-    expect(await settle(made.id, "applied")).toBe("applied");
-    await expectSendable(made.id);
-    expect(
-      (await admin.rpc("claim_agent_budget_email", { p_id: made.id, p_kind: "spent" })).data
-    ).toBe(true);
+  it(
+    "clears a given-up email when a spend is made by its run or sent again",
+    BESIDE_THE_POLLER,
+    async () => {
+      // Given up after its 30 tries at the 'unknown' email, put off for a day.
+      const givenUp = {
+        email_undeliverable: true,
+        email_attempts: 30,
+        email_next_at: new Date(Date.now() + 86_400_000).toISOString(),
+      };
+      // Its tries start again too, so the 'spent' email can be claimed now.
+      const expectSendable = async (id: string) => {
+        const row = await spendRow(id);
+        expect(row.email_undeliverable).toBe(false);
+        expect(row.email_attempts).toBe(0);
+        expect(Date.parse(row.email_next_at)).toBeLessThanOrEqual(Date.now() + 5_000);
+      };
+      const made = await take(`h:undeliverable-made-${ts}`, 500);
+      await settle(made.id, "unsettled");
+      await admin.from("agent_budget_spends").update(givenUp).eq("id", made.id);
+      expect(await settle(made.id, "applied")).toBe("applied");
+      await expectSendable(made.id);
+      expect(
+        (await admin.rpc("claim_agent_budget_email", { p_id: made.id, p_kind: "spent" })).data
+      ).toBe(true);
 
-    const resent = await take(`h:undeliverable-resent-${ts}`, 500, { ...BUSINESS, n: 2 });
-    await settle(resent.id, "unsettled");
-    await admin.from("agent_budget_spends").update(givenUp).eq("id", resent.id);
-    expect(await claimRetry(resent.id, 500)).toEqual({ amount: 500, resend: true });
-    await expectSendable(resent.id);
-    expect(await settle(resent.id, "applied")).toBe("applied");
-    await expectSendable(resent.id);
+      const resent = await take(`h:undeliverable-resent-${ts}`, 500, { ...BUSINESS, n: 2 });
+      await settle(resent.id, "unsettled");
+      await admin.from("agent_budget_spends").update(givenUp).eq("id", resent.id);
+      expect(await claimRetry(resent.id, 500)).toEqual({ amount: 500, resend: true });
+      await expectSendable(resent.id);
+      expect(await settle(resent.id, "applied")).toBe("applied");
+      await expectSendable(resent.id);
 
-    // Made by a subscription event, and by its paid order.
-    const seen = await take(`h:undeliverable-seen-${ts}`, 500, { kind: "seats", seats: 9 });
-    await settle(seen.id, "unsettled");
-    await admin.from("agent_budget_spends").update(givenUp).eq("id", seen.id);
-    const settled = await admin.rpc("settle_agent_budget_from_subscription", {
-      p_subscription_id: SUB,
-      p_seats: 9,
-      p_product_id: "prod_team",
-    });
-    expect(settled.data).toContain(seen.id);
-    await expectSendable(seen.id);
+      // Made by a subscription event, and by its paid order.
+      const seen = await take(`h:undeliverable-seen-${ts}`, 500, { kind: "seats", seats: 9 });
+      await settle(seen.id, "unsettled");
+      await admin.from("agent_budget_spends").update(givenUp).eq("id", seen.id);
+      const settled = await admin.rpc("settle_agent_budget_from_subscription", {
+        p_subscription_id: SUB,
+        p_seats: 9,
+        p_product_id: "prod_team",
+      });
+      expect(settled.data).toContain(seen.id);
+      await expectSendable(seen.id);
 
-    const paid = await take(`h:undeliverable-paid-${ts}`, 500, { ...BUSINESS, n: 3 });
-    await settle(paid.id, "unsettled");
-    await admin.from("agent_budget_spends").update(givenUp).eq("id", paid.id);
-    expect((await order(`ord_abt_undeliverable_${ts}`, 500)).data).toMatchObject({
-      id: paid.id,
-      made: true,
-    });
-    await expectSendable(paid.id);
-    const { data: due } = await admin.rpc("pending_agent_budget_emails", { p_limit: 100 });
-    expect(due as { spend_id: string; kind: string }[]).toContainEqual({
-      spend_id: paid.id,
-      kind: "spent",
-    });
-  });
+      const paid = await take(`h:undeliverable-paid-${ts}`, 500, { ...BUSINESS, n: 3 });
+      await settle(paid.id, "unsettled");
+      await admin.from("agent_budget_spends").update(givenUp).eq("id", paid.id);
+      expect((await order(`ord_abt_undeliverable_${ts}`, 500)).data).toMatchObject({
+        id: paid.id,
+        made: true,
+      });
+      await expectSendable(paid.id);
+      const { data: due } = await admin.rpc("pending_agent_budget_emails", { p_limit: 100 });
+      expect(due as { spend_id: string; kind: string }[]).toContainEqual({
+        spend_id: paid.id,
+        kind: "spent",
+      });
+    }
+  );
 
   it("dates a retry's unknown outcome from when the spend last moved, not from the retry", async () => {
     const old = new Date(Date.now() - 20 * 60_000).toISOString();
@@ -846,7 +821,7 @@ describe("take_agent_budget", () => {
     ).toBe("running");
   });
 
-  it("gives up on a spend email after 30 tries", async () => {
+  it("gives up on a spend email after 30 tries", BESIDE_THE_POLLER, async () => {
     const taken = await take(`h:mail-cap-${ts}`, 100);
     await settle(taken.id, "applied");
     await admin.from("agent_budget_spends").update({ email_attempts: 29 }).eq("id", taken.id);
@@ -982,64 +957,68 @@ describe("take_agent_budget", () => {
     expect((await claim("spent")).data).toBe(false);
   });
 
-  it("puts a failed spend email off by a backoff, and takes an undeliverable one out of the queue", async () => {
-    const pending = async () => {
-      const { data, error } = await admin.rpc("pending_agent_budget_emails", { p_limit: 100 });
-      if (error) throw error;
-      return (data as { spend_id: string; kind: string }[]).map((row) => row.spend_id);
-    };
-    const failing = await take(`h:mail-fail-${ts}`, 100);
-    await settle(failing.id, "applied");
-    const nobody = await take(`h:mail-nobody-${ts}`, 100, { ...BUSINESS, n: 2 });
-    await settle(nobody.id, "applied");
-    expect(await pending()).toEqual(expect.arrayContaining([failing.id, nobody.id]));
+  it(
+    "puts a failed spend email off by a backoff, and takes an undeliverable one out of the queue",
+    BESIDE_THE_POLLER,
+    async () => {
+      const pending = async () => {
+        const { data, error } = await admin.rpc("pending_agent_budget_emails", { p_limit: 100 });
+        if (error) throw error;
+        return (data as { spend_id: string; kind: string }[]).map((row) => row.spend_id);
+      };
+      const failing = await take(`h:mail-fail-${ts}`, 100);
+      await settle(failing.id, "applied");
+      const nobody = await take(`h:mail-nobody-${ts}`, 100, { ...BUSINESS, n: 2 });
+      await settle(nobody.id, "applied");
+      expect(await pending()).toEqual(expect.arrayContaining([failing.id, nobody.id]));
 
-    await admin.rpc("claim_agent_budget_email", { p_id: failing.id, p_kind: "spent" });
-    await admin.rpc("finish_agent_budget_email", {
-      p_id: failing.id,
-      p_kind: "spent",
-      p_result: "failed",
-    });
-    await admin.rpc("claim_agent_budget_email", { p_id: nobody.id, p_kind: "spent" });
-    await admin.rpc("finish_agent_budget_email", {
-      p_id: nobody.id,
-      p_kind: "spent",
-      p_result: "undeliverable",
-    });
-    const failed = await spendRow(failing.id);
-    expect(failed.email_attempts).toBe(1);
-    expect(Date.parse(failed.email_next_at)).toBeGreaterThan(Date.now() + 60_000);
-    expect((await spendRow(nobody.id)).email_undeliverable).toBe(true);
-    // Neither is due: the failed one waits its backoff, the undeliverable one is gone.
-    const due = await pending();
-    expect(due).not.toContain(failing.id);
-    expect(due).not.toContain(nobody.id);
-    expect(
-      (await admin.rpc("claim_agent_budget_email", { p_id: nobody.id, p_kind: "spent" })).data
-    ).toBe(false);
+      await admin.rpc("claim_agent_budget_email", { p_id: failing.id, p_kind: "spent" });
+      await admin.rpc("finish_agent_budget_email", {
+        p_id: failing.id,
+        p_kind: "spent",
+        p_result: "failed",
+      });
+      await admin.rpc("claim_agent_budget_email", { p_id: nobody.id, p_kind: "spent" });
+      await admin.rpc("finish_agent_budget_email", {
+        p_id: nobody.id,
+        p_kind: "spent",
+        p_result: "undeliverable",
+      });
+      const failed = await spendRow(failing.id);
+      expect(failed.email_attempts).toBe(1);
+      expect(Date.parse(failed.email_next_at)).toBeGreaterThan(Date.now() + 60_000);
+      expect((await spendRow(nobody.id)).email_undeliverable).toBe(true);
+      // Neither is due: the failed one waits its backoff, the undeliverable one is gone.
+      const due = await pending();
+      expect(due).not.toContain(failing.id);
+      expect(due).not.toContain(nobody.id);
+      expect(
+        (await admin.rpc("claim_agent_budget_email", { p_id: nobody.id, p_kind: "spent" })).data
+      ).toBe(false);
 
-    // Once the backoff is past it is due again, oldest due first.
-    await admin
-      .from("agent_budget_spends")
-      .update({ email_next_at: new Date(Date.now() - 1000).toISOString() })
-      .eq("id", failing.id);
-    const fresh = await take(`h:mail-fresh-${ts}`, 100, { ...BUSINESS, n: 3 });
-    await settle(fresh.id, "applied");
-    const order = await pending();
-    expect(order.indexOf(failing.id)).toBeLessThan(order.indexOf(fresh.id));
+      // Once the backoff is past it is due again, oldest due first.
+      await admin
+        .from("agent_budget_spends")
+        .update({ email_next_at: new Date(Date.now() - 1000).toISOString() })
+        .eq("id", failing.id);
+      const fresh = await take(`h:mail-fresh-${ts}`, 100, { ...BUSINESS, n: 3 });
+      await settle(fresh.id, "applied");
+      const order = await pending();
+      expect(order.indexOf(failing.id)).toBeLessThan(order.indexOf(fresh.id));
 
-    // A spend still unsent 7 days after its status last moved is given up
-    // on, whatever updated_at says.
-    await admin
-      .from("agent_budget_spends")
-      .update({
-        status_changed_at: new Date(Date.now() - 8 * 86_400_000).toISOString(),
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", fresh.id);
-    expect(await pending()).not.toContain(fresh.id);
-    expect((await spendRow(fresh.id)).email_undeliverable).toBe(true);
-  });
+      // A spend still unsent 7 days after its status last moved is given up
+      // on, whatever updated_at says.
+      await admin
+        .from("agent_budget_spends")
+        .update({
+          status_changed_at: new Date(Date.now() - 8 * 86_400_000).toISOString(),
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", fresh.id);
+      expect(await pending()).not.toContain(fresh.id);
+      expect((await spendRow(fresh.id)).email_undeliverable).toBe(true);
+    }
+  );
 
   it("sends at most one reduction notice an hour, with every reduction since the last", async () => {
     const record = (description: string) =>

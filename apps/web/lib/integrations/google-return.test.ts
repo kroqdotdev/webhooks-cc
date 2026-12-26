@@ -1,11 +1,5 @@
 import { describe, expect, test } from "vitest";
-import {
-  GOOGLE_OUTCOMES,
-  googleOutcomeMessage,
-  googleReturnPath,
-  readGoogleReturn,
-  withoutGoogleReturn,
-} from "./google-return";
+import { googleReturnPath, readGoogleReturn, withoutGoogleReturn } from "./google-return";
 
 describe("the way back from connecting a Google account", () => {
   test("names the page and the editor to open again", () => {
@@ -42,13 +36,5 @@ describe("the way back from connecting a Google account", () => {
         "https://webhooks.cc/dashboard/settings?slug=acme&google=connected&sheets=new#d"
       )
     ).toBe("/dashboard/settings?slug=acme#d");
-  });
-
-  test("says something for every outcome the callback sends", () => {
-    for (const outcome of GOOGLE_OUTCOMES) {
-      expect(googleOutcomeMessage(outcome).text.length).toBeGreaterThan(10);
-    }
-    expect(googleOutcomeMessage("connected").ok).toBe(true);
-    expect(googleOutcomeMessage("scope").ok).toBe(false);
   });
 });

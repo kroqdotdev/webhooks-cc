@@ -41,6 +41,11 @@ const SUPABASE_URL = process.env.SUPABASE_URL;
 const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY!;
 const ANON_KEY = process.env.SUPABASE_ANON_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "";
 const TEST_PASSWORD = "TestPassword123!";
+// An account holds its Polar customer alone, so a fixed id would fail every
+// later run once one account is left behind.
+const RUN = Math.random().toString(36).slice(2, 10);
+const CUSTOMER_ID = `polar_cust_${RUN}`;
+const SUBSCRIPTION_ID = `polar_sub_${RUN}`;
 
 if (!SERVICE_ROLE_KEY) {
   throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required for integration tests");
@@ -140,7 +145,7 @@ describe("Supabase Billing Integration", () => {
   });
 
   it("creates a Polar checkout session through the new billing route and stores the customer id", async () => {
-    const customerCreate = vi.fn().mockResolvedValue({ id: "polar_cust_123" });
+    const customerCreate = vi.fn().mockResolvedValue({ id: CUSTOMER_ID });
     const checkoutCreate = vi.fn().mockResolvedValue({
       url: "https://sandbox.polar.sh/checkout/test-session",
     });
@@ -173,7 +178,7 @@ describe("Supabase Billing Integration", () => {
     expect(checkoutCreate).toHaveBeenCalledWith({
       products: ["prod_test_123"],
       success_url: "https://webhooks.cc/account/plan?upgraded=pro",
-      customer_id: "polar_cust_123",
+      customer_id: CUSTOMER_ID,
     });
 
     const { data: userRow, error: userError } = await admin
@@ -183,21 +188,21 @@ describe("Supabase Billing Integration", () => {
       .single();
 
     expect(userError).toBeNull();
-    expect(userRow?.polar_customer_id).toBe("polar_cust_123");
+    expect(userRow?.polar_customer_id).toBe(CUSTOMER_ID);
   });
 
   it("cancels and reactivates a subscription through the new billing routes", async () => {
     await updateUser(testUserId, {
       plan: "pro",
-      polar_customer_id: "polar_cust_123",
-      polar_subscription_id: "polar_sub_123",
+      polar_customer_id: CUSTOMER_ID,
+      polar_subscription_id: SUBSCRIPTION_ID,
       subscription_status: "active",
       request_limit: 100_000,
       period_end: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
       cancel_at_period_end: false,
     });
 
-    const subscriptionUpdate = vi.fn().mockResolvedValue({ id: "polar_sub_123" });
+    const subscriptionUpdate = vi.fn().mockResolvedValue({ id: SUBSCRIPTION_ID });
     polarMocks.createPolarClient.mockReturnValue({
       customers: { create: vi.fn() },
       checkouts: { create: vi.fn() },
@@ -231,10 +236,10 @@ describe("Supabase Billing Integration", () => {
 
     expect(reactivateError).toBeNull();
     expect(reactivatedUser?.cancel_at_period_end).toBe(false);
-    expect(subscriptionUpdate).toHaveBeenNthCalledWith(1, "polar_sub_123", {
+    expect(subscriptionUpdate).toHaveBeenNthCalledWith(1, SUBSCRIPTION_ID, {
       cancel_at_period_end: true,
     });
-    expect(subscriptionUpdate).toHaveBeenNthCalledWith(2, "polar_sub_123", {
+    expect(subscriptionUpdate).toHaveBeenNthCalledWith(2, SUBSCRIPTION_ID, {
       cancel_at_period_end: false,
     });
   });
@@ -246,8 +251,8 @@ describe("Supabase Billing Integration", () => {
     polarMocks.validateEvent.mockResolvedValueOnce({
       type: "subscription.created",
       data: {
-        id: "polar_sub_webhook",
-        customer_id: "polar_cust_webhook",
+        id: SUBSCRIPTION_ID,
+        customer_id: CUSTOMER_ID,
         customer: {
           metadata: {
             userId: testUserId,
@@ -287,8 +292,8 @@ describe("Supabase Billing Integration", () => {
     expect(upgradedUser).toMatchObject({
       plan: "pro",
       request_limit: 100_000,
-      polar_customer_id: "polar_cust_webhook",
-      polar_subscription_id: "polar_sub_webhook",
+      polar_customer_id: CUSTOMER_ID,
+      polar_subscription_id: SUBSCRIPTION_ID,
       subscription_status: "active",
     });
     // Polar sends ISO strings; the period bounds must be stored, not dropped.
@@ -298,7 +303,7 @@ describe("Supabase Billing Integration", () => {
     polarMocks.validateEvent.mockResolvedValueOnce({
       type: "subscription.canceled",
       data: {
-        customer_id: "polar_cust_webhook",
+        customer_id: CUSTOMER_ID,
       },
     });
 
@@ -333,7 +338,7 @@ describe("Supabase Billing Integration", () => {
     polarMocks.validateEvent.mockResolvedValueOnce({
       type: "subscription.revoked",
       data: {
-        customer_id: "polar_cust_webhook",
+        customer_id: CUSTOMER_ID,
       },
     });
 

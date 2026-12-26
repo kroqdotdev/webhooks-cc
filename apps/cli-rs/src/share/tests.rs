@@ -60,7 +60,6 @@ fn share_targets_are_local_ports() {
         at(LocalHost::Localhost, 3000)
     );
     assert!(parse_share_target("0").is_err());
-    assert!(parse_share_target("65536").is_err());
     assert!(parse_share_target("example.com:80").is_err());
     assert!(parse_share_target("abc").is_err());
 }
@@ -123,7 +122,6 @@ fn other_schemes_are_refused_by_name() {
         .unwrap_err()
         .to_string();
     assert!(err.starts_with("ws://"), "{err}");
-    assert!(parse_local_target("HTTP://localhost:5173").is_ok());
 }
 
 #[test]

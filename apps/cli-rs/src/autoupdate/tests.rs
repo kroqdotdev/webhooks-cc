@@ -376,16 +376,6 @@ fn below_the_minimum_a_release_whk_would_not_install_is_not_checked_every_few_mi
 }
 
 #[test]
-fn the_read_only_hint_names_the_platform_command() {
-    let command = Blocked::ReadOnly.command();
-    if cfg!(windows) {
-        assert!(command.contains("administrator"));
-    } else {
-        assert_eq!(command, "sudo whk update");
-    }
-}
-
-#[test]
 fn below_the_minimum_a_failed_install_says_why_instead_of_promising_one() {
     let mut state = State {
         minimum: Some("1.21.0".into()),

@@ -133,6 +133,27 @@ describe("Supabase Realtime broadcast topics", () => {
     outsider = await createUser("test-realtime-outsider");
     const endpoint = await createEndpointForUser({ userId: owner.id, name: "Realtime Endpoint" });
     endpointId = endpoint.id;
+
+    // The first subscriber makes the server connect to the database's
+    // broadcasts, and a signal sent before that is done is lost. The tests
+    // below each wait for one signal, so they start once signals arrive. On an
+    // endpoint of its own, so a late signal reaches none of them.
+    const warmUp = await createEndpointForUser({ userId: owner.id, name: "Realtime Warm-up" });
+    const client = await signedInClient(owner.email);
+    const topic = await listen(client, `endpoint:${warmUp.id}`);
+    for (let tries = 5; ; tries--) {
+      const { error } = await insertRequest(warmUp.id, owner.id);
+      if (error) throw error;
+      const arrived = await topic.next("request_created", 3_000).then(
+        () => true,
+        () => false
+      );
+      if (arrived) break;
+      if (tries === 1) throw new Error("No signal arrives from Realtime");
+    }
+    await topic.close();
+    await client.auth.signOut();
+    await admin.from("endpoints").delete().eq("id", warmUp.id);
   });
 
   afterAll(async () => {
@@ -216,14 +237,16 @@ describe("Supabase Realtime broadcast topics", () => {
 
   it("refuses other users' topics and anonymous clients", async () => {
     const outsiderClient = await signedInClient(outsider.email);
-    await expect(listen(outsiderClient, `endpoint:${endpointId}`)).rejects.toThrow(REFUSED);
-    await expect(listen(outsiderClient, `user:${owner.id}`)).rejects.toThrow(REFUSED);
-    await expect(listen(outsiderClient, "endpoint:not-a-uuid")).rejects.toThrow(REFUSED);
+    const anonClient = createAnonClient();
+    // At the same time: the client may retry a refused join until its timeout.
+    await Promise.all([
+      expect(listen(outsiderClient, `endpoint:${endpointId}`)).rejects.toThrow(REFUSED),
+      expect(listen(outsiderClient, `user:${owner.id}`)).rejects.toThrow(REFUSED),
+      expect(listen(outsiderClient, "endpoint:not-a-uuid")).rejects.toThrow(REFUSED),
+      expect(listen(anonClient, `endpoint:${endpointId}`)).rejects.toThrow(REFUSED),
+    ]);
     await outsiderClient.removeAllChannels();
     await outsiderClient.auth.signOut();
-
-    const anonClient = createAnonClient();
-    await expect(listen(anonClient, `endpoint:${endpointId}`)).rejects.toThrow(REFUSED);
     await anonClient.removeAllChannels();
   }, 40_000);
 

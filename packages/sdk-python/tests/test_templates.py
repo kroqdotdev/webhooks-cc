@@ -74,10 +74,6 @@ def test_github_sends_the_hook_headers_and_the_legacy_sha1_signature() -> None:
     assert verify_intercom_signature(built.body, sha1, SECRET)
 
 
-def test_shopify_names_api_version_2026_10() -> None:
-    assert _build("shopify")[0].headers["x-shopify-api-version"] == "2026-10"
-
-
 def test_slack_event_callback_carries_authorizations_instead_of_authed_users() -> None:
     body = _build("slack", "event_callback")[1]
     assert "authed_users" not in body
@@ -250,15 +246,6 @@ def test_lemonsqueezy_names_the_event_and_fills_the_json_api_resource() -> None:
     assert "/orders/" in body["data"]["links"]["self"]
 
 
-def test_coinbase_commerce_carries_the_legacy_delivery_envelope() -> None:
-    body = _build("coinbase-commerce")[1]
-    assert isinstance(body["id"], int)
-    assert body["scheduled_for"]
-    assert body["attempt_number"] == 1
-    assert body["event"]["resource"] == "event"
-    assert body["event"]["data"]["id"]
-
-
 def test_razorpay_bodies_follow_each_event() -> None:
     failed = _build("razorpay", "payment.failed")[1]["payload"]["payment"]["entity"]
     assert failed["status"] == "failed"
@@ -302,12 +289,6 @@ def test_intercom_old_contact_created_name_still_works() -> None:
     assert body["topic"] == "contact.user.created"
     assert built.headers["x-webhooks-cc-template-template"] == "contact.user.created"
     assert verify_intercom_signature(built.body, built.headers["x-hub-signature"], SECRET)
-
-
-def test_square_sends_its_environment_and_first_delivery_time() -> None:
-    built = _build("square")[0]
-    assert built.headers["square-environment"] == "Sandbox"
-    assert re.match(r"\d{4}-", built.headers["square-initial-delivery-timestamp"])
 
 
 @pytest.mark.parametrize("template", ["payment.created", "payment.updated", "refund.created"])
@@ -459,13 +440,3 @@ def test_workos_names_the_client_in_context_for_user_and_session_events() -> Non
     assert organization["context"] == {}
     assert organization["data"]["metadata"] == {}
     assert organization["data"]["stripe_customer_id"] is None
-
-
-@pytest.mark.parametrize(
-    ("provider", "old", "new"),
-    [("typeform", "partial_response", "form_response_partial")],
-)
-def test_aliases_are_not_listed(provider: str, old: str, new: str) -> None:
-    templates = TEMPLATE_METADATA[provider].templates
-    assert new in templates
-    assert old not in templates

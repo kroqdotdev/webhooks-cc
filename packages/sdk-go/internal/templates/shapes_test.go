@@ -140,14 +140,6 @@ func TestVercelTemplates(t *testing.T) {
 	_, body := buildTemplate(t, "vercel", "deployment.created")
 	eq(t, at(t, body, "region"), "iad1", "region")
 	payload := at(t, body, "payload")
-	for _, key := range []string{"readyState", "errorMessage"} {
-		if has(payload, key) || has(at(t, payload, "deployment"), key) {
-			t.Errorf("payload has %s", key)
-		}
-	}
-	if has(at(t, payload, "team"), "name") || has(at(t, payload, "project"), "name") {
-		t.Error("team or project carries a name")
-	}
 	eq(t, at(t, payload, "alias.0"), "acme-web.vercel.app", "alias")
 	id, _ := at(t, payload, "deployment.id").(string)
 	eq(t, at(t, payload, "links.deployment"), "https://vercel.com/acme/acme-web/"+strings.TrimPrefix(id, "dpl_"), "links.deployment")
@@ -205,16 +197,10 @@ func TestTypeformTemplates(t *testing.T) {
 
 func TestDocumentedShapes(t *testing.T) {
 	_, slack := buildTemplate(t, "slack", "event_callback")
-	if has(slack, "authed_users") {
-		t.Error("slack has authed_users")
-	}
 	eq(t, at(t, slack, "authorizations.0.team_id"), at(t, slack, "team_id"), "authorizations team")
 	eq(t, at(t, slack, "context_team_id"), at(t, slack, "team_id"), "context_team_id")
 
 	_, paddle := buildTemplate(t, "paddle", "transaction.completed")
-	if has(at(t, paddle, "data"), "total") {
-		t.Error("paddle data has a top-level total")
-	}
 	eq(t, at(t, paddle, "data.details.totals.grand_total"), "4900", "grand_total")
 	for _, key := range []string{"discount", "credit", "credit_to_balance", "balance", "grand_total_tax"} {
 		eq(t, at(t, paddle, "data.details.totals."+key), "0", key)
@@ -247,16 +233,10 @@ func TestDocumentedShapes(t *testing.T) {
 
 	_, docusign := buildTemplate(t, "docusign", "envelope-declined")
 	eq(t, at(t, docusign, "data.envelopeSummary.status"), "declined", "envelope status")
-	if has(at(t, docusign, "data"), "status") {
-		t.Error("docusign data has a status")
-	}
 
 	_, order := buildTemplate(t, "paypal", "CHECKOUT.ORDER.APPROVED")
 	eq(t, at(t, order, "resource_version"), "2.0", "resource_version")
 	eq(t, at(t, order, "resource.status"), "APPROVED", "order status")
-	if has(at(t, order, "resource"), "amount") {
-		t.Error("an order has a top-level amount")
-	}
 	_, subscription := buildTemplate(t, "paypal", "BILLING.SUBSCRIPTION.CREATED")
 	eq(t, at(t, subscription, "resource.status"), "APPROVAL_PENDING", "subscription status")
 

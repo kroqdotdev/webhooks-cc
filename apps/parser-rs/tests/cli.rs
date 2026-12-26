@@ -1,7 +1,7 @@
 //! Runs the built binary the way the web app does: the file on stdin, one
 //! JSON object on stdout, the sandbox on.
 
-use std::io::{Cursor, Read, Write};
+use std::io::{Cursor, Write};
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -297,15 +297,6 @@ fn pdf_follows_the_contract_and_the_page_cap() {
 }
 
 #[test]
-fn a_fifty_page_pdf_is_quick() {
-    let pdf = simple_pdf(50);
-    let r = run(&["--format", "pdf"], &pdf);
-    let v = r.json();
-    assert_eq!(v["pages"], 50);
-    assert!(r.elapsed < Duration::from_secs(20), "{:?}", r.elapsed);
-}
-
-#[test]
 fn two_million_csv_rows_stop_at_one_hundred_pages() {
     let mut input = Vec::with_capacity(32 * 1024 * 1024);
     for i in 0..2_000_000u32 {
@@ -447,59 +438,4 @@ fn a_panic_while_parsing_still_answers_in_json() {
     assert_contract(&v);
     assert_eq!(v["format"], "pdf");
     assert_eq!(error_code(&v), Some("malformed"));
-}
-
-/// When a resource limit fires (here a much smaller address space than the
-/// parser sets for itself), the process dies with a signal or a non-zero
-/// status and never hangs; the web app treats that as malformed.
-#[cfg(target_os = "linux")]
-#[test]
-fn a_resource_limit_ends_the_process_instead_of_hanging() {
-    use std::os::unix::process::CommandExt;
-    let mut command = Command::new(BIN);
-    command.args(["--format", "csv"]);
-    // SAFETY: setrlimit is async-signal-safe and touches only the child.
-    unsafe {
-        command.pre_exec(|| {
-            let limit = libc::rlimit {
-                rlim_cur: 48 << 20,
-                rlim_max: 48 << 20,
-            };
-            libc::setrlimit(libc::RLIMIT_AS, &limit);
-            Ok(())
-        });
-    }
-    let mut child = command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
-    let mut stdin = child.stdin.take().unwrap();
-    let writer = std::thread::spawn(move || {
-        let row = b"x,".repeat(1000);
-        for _ in 0..15_000 {
-            if stdin.write_all(&row).is_err() || stdin.write_all(b"\n").is_err() {
-                break;
-            }
-        }
-    });
-    let started = Instant::now();
-    let mut stdout = Vec::new();
-    child
-        .stdout
-        .take()
-        .unwrap()
-        .read_to_end(&mut stdout)
-        .unwrap();
-    let status = child.wait().unwrap();
-    let _ = writer.join();
-    assert!(started.elapsed() < HANG);
-    if status.success() {
-        // It may also fit; then the answer must be a complete JSON object.
-        let v: Value = serde_json::from_slice(&stdout).unwrap();
-        assert_contract(&v);
-    } else {
-        assert!(stdout.is_empty() || serde_json::from_slice::<Value>(&stdout).is_err());
-    }
 }

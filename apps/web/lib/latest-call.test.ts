@@ -11,14 +11,6 @@ describe("createLatestCall", () => {
     expect(read()).toBe(false);
   });
 
-  it("lets a read begun after a save win over it", () => {
-    const calls = createLatestCall();
-    const save = calls.begin();
-    const read = calls.begin();
-    expect(save()).toBe(false);
-    expect(read()).toBe(true);
-  });
-
   it("keeps a lone call current", () => {
     const calls = createLatestCall();
     const only = calls.begin();

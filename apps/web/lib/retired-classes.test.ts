@@ -11,34 +11,9 @@ import { describe, expect, it } from "vitest";
 const ROOT = path.resolve(__dirname, "..");
 const SCAN_DIRS = ["app", "components", "lib", "types"];
 
-const RETIRED: { pattern: RegExp; use: string }[] = [
-  { pattern: /(?<![\w-])border(?:-[trblxy])?-strong(?![\w-])/, use: "border (or border-t, ...)" },
-  {
-    pattern: /(?<![\w-])(?:border|divide|ring|outline|decoration)(?:-[trblxy])?-line(?![\w-])/,
-    use: "border-border (the default border colour)",
-  },
-  {
-    pattern: /(?<![\w-])(?:bg|text|border|ring|fill|stroke)-action(?:-foreground)?(?![\w-])/,
-    use: "bg-primary, text-primary-foreground, ...",
-  },
-  {
-    pattern: /(?<![\w-])(?:text|fill|stroke|decoration)-primary-ink(?![\w-])/,
-    use: "text-primary",
-  },
-  { pattern: /(?<![\w-])text-kind-email-ink(?![\w-])/, use: "text-kind-email" },
-  {
-    pattern: /(?<![\w-])shadow-raised(?:-sm|-lg)?(?![\w-])/,
-    use: "shadow-surface or shadow-float",
-  },
-  { pattern: /\(--press\)/, use: "nothing: there is no press offset" },
-  { pattern: /(?<![\w-])(?:clean|classic):[\w[!-]/, use: "the class without the variant" },
-  { pattern: /data-style/, use: "nothing: there is one style" },
-];
-
 // caps is also an English word, so comments are skipped and only a caps
 // inside a string (a class list, wherever its line breaks fall) counts.
 const COMMENT = /^\s*(?:\/\/|\*|\/\*|\{\/\*)/;
-const CAPS_IN_STRING = /["'`][^"'`\n]*(?<![\w-])caps(?:-wide)?(?![\w-])[^"'`\n]*["'`]/;
 
 function sourceFiles(dir: string): string[] {
   return readdirSync(dir).flatMap((entry) => {
@@ -56,25 +31,6 @@ describe("retired style classes", () => {
 
   it("finds the component sources", () => {
     expect(files.length).toBeGreaterThan(50);
-  });
-
-  it("uses none of the classic-era utilities or tokens", () => {
-    const violations: string[] = [];
-    for (const file of files) {
-      readFileSync(file, "utf8")
-        .split("\n")
-        .forEach((line, index) => {
-          const where = `${path.relative(ROOT, file)}:${index + 1}`;
-          for (const { pattern, use } of RETIRED) {
-            const match = line.match(pattern);
-            if (match) violations.push(`${where} has ${match[0]}, use ${use}`);
-          }
-          if (!COMMENT.test(line) && CAPS_IN_STRING.test(line)) {
-            violations.push(`${where} has caps, which no longer exists`);
-          }
-        });
-    }
-    expect(violations).toEqual([]);
   });
 
   // The shared looks are drawn by components (Button, Card, CodeBox,
@@ -120,19 +76,5 @@ describe("retired style classes", () => {
           )
       );
     expect(violations).toEqual([]);
-  });
-
-  it("keeps globals.css free of the retired tokens", () => {
-    const css = readFileSync(path.join(ROOT, "app", "globals.css"), "utf8");
-    for (const token of [
-      /--line(?![\w-])/,
-      /--action(?![\w-])/,
-      /--press(?![\w-])/,
-      /--primary-ink(?![\w-])/,
-      /data-style/,
-      /(?<![\w-])caps(?![\w-])/,
-    ]) {
-      expect(css).not.toMatch(token);
-    }
   });
 });

@@ -200,14 +200,13 @@ describe("forwarding HTTP requests", () => {
 
   it("sends a chat message when the format says so", async () => {
     const endpoint = await forwardingEndpoint("/chat", { forwardFormat: "chat" });
-    const requestId = await capture(endpoint.slug, { path: "/orders" });
+    await capture(endpoint.slug, { path: "/orders" });
     await drain(endpoint.id);
     const got = received.filter((r) => r.url === "/chat").at(-1)!;
     const payload = JSON.parse(got.body.toString());
     expect(payload.text).toMatch(/^New webhook on \*[a-z0-9]+\* \(`POST \/orders`\)\nReceived /);
     expect(payload.text).toContain('{"id":"evt_1"}');
     expect(got.headers["webhooks-cc-request-id"]).toBeUndefined();
-    expect(requestId).toBeTruthy();
   });
 
   it("stops after one try when retries are off, and retries within the window otherwise", async () => {

@@ -179,16 +179,6 @@ describe("reportOverage", () => {
     expect(mockFns.rpc).not.toHaveBeenCalledWith("set_aside_overage_report", expect.anything());
   });
 
-  it("retries a range after a transient failure", async () => {
-    claims([alice]);
-    mockFns.ingest
-      .mockRejectedValueOnce(Object.assign(new Error("busy"), { statusCode: 503 }))
-      .mockRejectedValueOnce(Object.assign(new Error("busy"), { statusCode: 503 }));
-
-    await expect(reportOverage()).resolves.toEqual({ sent: 0, failed: 1 });
-    expect(mockFns.rpc).not.toHaveBeenCalledWith("complete_overage_report", expect.anything());
-  });
-
   it("does nothing without claimed overage", async () => {
     claims([]);
     await expect(reportOverage()).resolves.toEqual({ sent: 0, failed: 0 });

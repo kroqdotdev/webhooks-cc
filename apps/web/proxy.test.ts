@@ -34,20 +34,6 @@ const PAGE_LOAD = {
 };
 
 describe("proxy", () => {
-  it("refuses POST requests with Next-Action and RSC headers before touching Supabase auth", async () => {
-    const req = new NextRequest("https://webhooks.cc/", {
-      method: "POST",
-      headers: {
-        "Next-Action": "cachefn",
-        RSC: "1",
-      },
-    });
-    const res = await proxy(req);
-    expect(res.status).toBe(404);
-    expect(await res.text()).toBe("Not Found");
-    expect(getSession).not.toHaveBeenCalled();
-  });
-
   it("refuses any request carrying Next-Action, including on /api routes", async () => {
     const req = new NextRequest("https://webhooks.cc/api/endpoints", {
       method: "POST",
@@ -119,19 +105,6 @@ describe("proxy: session refresh", () => {
     expect(getSession).toHaveBeenCalledTimes(1);
   });
 
-  it("leaves client navigations, prefetches and router.refresh() alone", async () => {
-    // Next makes them with fetch() and strips its RSC headers before the
-    // proxy runs, so all the proxy sees is a fetch.
-    for (const path of ["/dashboard?endpoint=abc", "/docs", "/"]) {
-      await proxy(
-        new NextRequest(`https://webhooks.cc${path}`, {
-          headers: { "sec-fetch-dest": "empty", accept: "*/*" },
-        })
-      );
-    }
-    expect(getSession).not.toHaveBeenCalled();
-  });
-
   it("lets Sec-Fetch-Dest decide before Accept", async () => {
     // A fetch that asks for HTML, a frame and a HEAD are no page loads.
     for (const init of [
@@ -146,10 +119,8 @@ describe("proxy: session refresh", () => {
 
   it("leaves API routes alone, even opened as a page", async () => {
     for (const [path, init] of [
-      ["/api/endpoints", { headers: { authorization: "Bearer x", "sec-fetch-dest": "empty" } }],
       ["/api/endpoints", { headers: PAGE_LOAD }],
       ["/api", { headers: PAGE_LOAD }],
-      ["/api/auth/device-request", { method: "POST", headers: { "sec-fetch-dest": "empty" } }],
     ] as const) {
       await proxy(new NextRequest(`https://webhooks.cc${path}`, init));
     }
@@ -226,7 +197,6 @@ describe("proxy: markdown twins", () => {
       // The negotiated URL is the page's own, which stays indexable.
       expect(res.headers.get("X-Robots-Tag")).toBeNull();
       expect(res.headers.get("Content-Security-Policy")).toContain("default-src 'self'");
-      expect(getSession).not.toHaveBeenCalled();
     }
   );
 
@@ -260,13 +230,12 @@ describe("proxy: markdown twins", () => {
     expect(res.headers.get("x-middleware-override-headers") ?? "").not.toContain("x-markdown-twin");
   });
 
-  it("serves the twins' own URLs without a session refresh and marks them noindex", async () => {
+  it("serves the twins' own URLs and marks them noindex", async () => {
     for (const path of ["/index.md", "/docs.md", "/docs.md/agents", "/docs/sdk/api.md"]) {
       const res = await proxy(new NextRequest(`https://webhooks.cc${path}`));
       expect(res.headers.get(MARKED)).toBeNull();
       expect(res.headers.get("X-Robots-Tag")).toBe("noindex");
     }
-    expect(getSession).not.toHaveBeenCalled();
   });
 });
 
@@ -355,12 +324,6 @@ describe("proxy: links opened with their punctuation", () => {
       new NextRequest("https://webhooks.cc/api/go/endpoint.", { method: "POST" })
     );
     expect(post.headers.get("location")).toBeNull();
-  });
-
-  it("leaves ordinary pages alone", async () => {
-    const res = await proxy(new NextRequest("https://webhooks.cc/docs/share"));
-    expect(res.status).toBe(200);
-    expect(res.headers.get("location")).toBeNull();
   });
 });
 

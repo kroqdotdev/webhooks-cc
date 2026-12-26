@@ -507,10 +507,17 @@ mod tests {
         let server = Server::taking(Duration::from_millis(100), Duration::from_secs(60)).await;
         let request = request_of(MIB);
         // The room is only for as long as it takes to handle them.
-        for _ in 0..3 {
+        for round in 1..=3 {
             let senders: Vec<_> = (0..FIT).map(|_| server.send(&request)).collect();
             drop(futures_util::future::join_all(senders).await);
-            tokio::time::sleep(Duration::from_millis(600)).await;
+            // A busy machine takes a while to read them all.
+            let handled = async {
+                while server.handled.load(Ordering::SeqCst) < round * FIT * MIB {
+                    tokio::time::sleep(ARRIVES).await;
+                }
+            };
+            let _ = tokio::time::timeout(Duration::from_secs(20), handled).await;
+            tokio::time::sleep(ARRIVES).await;
         }
         // One leaves during its delay, and one while the server stops.
         let during = server.send(WHOLE).await;

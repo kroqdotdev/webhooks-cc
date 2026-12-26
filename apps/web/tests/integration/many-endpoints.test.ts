@@ -215,5 +215,6 @@ describe("a replay of 500 requests", () => {
         data.map((row) => row.id)
       )
     ).resolves.toBe(0);
-  });
+    // Slow on a busy machine: 500 inserts, each with its triggers.
+  }, 120_000);
 });

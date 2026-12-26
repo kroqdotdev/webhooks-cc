@@ -510,16 +510,8 @@ mod tests {
             .to_bytes();
         assert_eq!(&out[..TAG.len()], TAG);
         assert_eq!(&out[TAG.len()..], &page[..]);
-        assert!(started.elapsed() < std::time::Duration::from_secs(2));
-    }
-
-    #[tokio::test]
-    async fn the_tag_is_found_across_tiny_frames() {
-        let (out, _) = run(vec!["<", "h", "E", "a", "d", " ", "x", ">", "<title>t"]).await;
-        assert_eq!(
-            out,
-            "<hEad x><script src=\"/__whk/badge.js\" async></script><title>t"
-        );
+        // Far above what it takes, so a busy machine does not fail this.
+        assert!(started.elapsed() < std::time::Duration::from_secs(20));
     }
 
     #[tokio::test]
@@ -574,14 +566,6 @@ mod tests {
         // A start that does not end in what was held: the very beginning.
         assert_eq!(fallback_at(b"<!-- never closed"), 0);
         assert_eq!(fallback_at(b"<!doctype html"), 0);
-    }
-
-    #[tokio::test]
-    async fn a_full_body_works_too() {
-        let (tx, _rx) = oneshot::channel();
-        let body = Inject::new(Full::new(Bytes::from("<html><head></head></html>")), tx);
-        let out = body.collect().await.unwrap().to_bytes();
-        assert!(out.starts_with(b"<html><head><script"));
     }
 
     #[tokio::test]

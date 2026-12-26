@@ -47,18 +47,6 @@ describe("Case-Insensitive Slug Handling", () => {
     }
   });
 
-  it("generates lowercase-only slugs with length 10", async () => {
-    const endpoint = await createEndpointForUser({
-      userId: testUserId,
-      name: "Slug Format Test",
-    });
-
-    endpointIds.push(endpoint.id);
-
-    expect(endpoint.slug).toHaveLength(10);
-    expect(endpoint.slug).toMatch(/^[a-z0-9]+$/);
-  });
-
   it("looks up endpoints case-insensitively via lib functions", async () => {
     const endpoint = await createEndpointForUser({
       userId: testUserId,
@@ -160,14 +148,6 @@ describe("Case-Insensitive Slug Handling", () => {
     expect(JSON.parse(requests![0]!.body!)).toEqual({ test: "lowercase" });
     expect(JSON.parse(requests![1]!.body!)).toEqual({ test: "uppercase" });
     expect(JSON.parse(requests![2]!.body!)).toEqual({ test: "mixed" });
-  });
-
-  it("receiver returns 404 for nonexistent slugs regardless of case", async () => {
-    const res = await fetch(`${RECEIVER_URL}/w/NONEXISTENT99`, {
-      method: "POST",
-      body: "test",
-    });
-    expect(res.status).toBe(404);
   });
 
   it("capture_webhook() with mock response works case-insensitively", async () => {

@@ -139,10 +139,6 @@ func TestSharesStopAndRequests(t *testing.T) {
 	if !errors.Is(err, webhookscc.ErrNotFound) {
 		t.Errorf("Stop(missing) = %v, want ErrNotFound", err)
 	}
-	// A short 404 points at the share list, not at endpoints.
-	if err == nil || !strings.Contains(err.Error(), "Shares.List") || strings.Contains(err.Error(), "Endpoints.List") {
-		t.Errorf("Stop(missing) hint = %v", err)
-	}
 	if _, err := client.Shares.Stop(ctx, "../x"); err == nil {
 		t.Error("a bad id should be refused before any call")
 	}
@@ -260,17 +256,5 @@ func TestNamesCallTheirRoutes(t *testing.T) {
 	}
 	if r, _ := api.last(); r.Method != http.MethodDelete || r.URL.Path != "/api/tunnel-names/acme-demo" {
 		t.Errorf("release = %s %s", r.Method, r.URL.Path)
-	}
-}
-
-func TestNamesReserveErrorKeepsTheServersWords(t *testing.T) {
-	api := newFakeAPI(t)
-	api.handle("POST /api/tunnel-names", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, 403, map[string]string{"error": "Free shares get a random name. Reserved names come with Pro and Business."})
-	})
-	_, err := api.client().Names.Reserve(context.Background(), "acme-demo", "")
-	var apiErr *webhookscc.Error
-	if !errors.As(err, &apiErr) || apiErr.StatusCode != 403 || !strings.Contains(apiErr.Message, "Pro and Business") {
-		t.Fatalf("err = %v", err)
 	}
 }

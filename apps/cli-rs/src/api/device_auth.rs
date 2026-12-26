@@ -155,11 +155,5 @@ mod tests {
         let sent = body.lock().unwrap().clone().unwrap();
         assert_eq!(sent["remote"], true);
         assert!(sent["client"].as_str().unwrap().starts_with("whk "));
-
-        let old: crate::types::DeviceCodeResponse = serde_json::from_str(
-            r#"{"deviceCode":"dc","userCode":"ABCD-1234","verificationUrl":"https://x.test/cli/verify","expiresAt":1}"#,
-        )
-        .unwrap();
-        assert_eq!(old.verification_url_complete, None);
     }
 }

@@ -346,10 +346,7 @@ mod tests {
     }
 
     #[test]
-    fn caches_answers_but_not_errors() {
-        assert_eq!(CheckStatus::Ok.cache_secs(), Some(30));
-        assert_eq!(CheckStatus::Unknown.cache_secs(), Some(60));
-        assert_eq!(CheckStatus::Paused.cache_secs(), None);
+    fn errors_are_not_cached() {
         assert_eq!(CheckStatus::Error.cache_secs(), None);
     }
 

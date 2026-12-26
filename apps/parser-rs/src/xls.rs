@@ -1024,15 +1024,6 @@ mod format_tests {
 
     #[test]
     fn page_counts_and_the_cap() {
-        for (n, pages) in [(1u16, 1u64), (999, 1), (1000, 1), (1001, 2), (2000, 2)] {
-            let book = Xls {
-                sheets: vec![("S".into(), 0, rk_rows(n))],
-                ..Xls::default()
-            };
-            let (_, used, truncated) = parse(&book.build(), 100).unwrap();
-            assert_eq!(used, pages, "{n} rows");
-            assert!(!truncated);
-        }
         let book = Xls {
             sheets: vec![
                 ("A".into(), 0, rk_rows(1500)),

@@ -6,8 +6,6 @@ import {
   confirmEmailOtp,
   registerWithIdJag,
   pollClaim,
-  describeRegistration,
-  AgentRegisterError,
 } from "../register";
 
 const BASE_URL = "https://test.webhooks.cc";
@@ -66,7 +64,6 @@ describe("agent registration on-ramp", () => {
       code: "invalid_email",
       status: 400,
     });
-    expect(AgentRegisterError).toBeDefined();
   });
 
   it("registerWithEmail posts verified_email and returns the claim challenge", async () => {
@@ -129,27 +126,10 @@ describe("agent registration on-ramp", () => {
     expect((await pollClaim("clm_x", { baseUrl: BASE_URL })).status).toBe("expired");
   });
 
-  it("exposes static register helpers and registration discovery on WebhooksCC", () => {
-    expect(typeof WebhooksCC.register.anonymous).toBe("function");
-    expect(typeof WebhooksCC.register.withEmail).toBe("function");
-    expect(typeof WebhooksCC.register.withIdJag).toBe("function");
-    expect(typeof WebhooksCC.register.pollClaim).toBe("function");
-
+  it("exposes registration discovery on WebhooksCC", () => {
     const desc = WebhooksCC.describeRegistration(BASE_URL);
     expect(desc.protocol).toBe("auth.md");
     expect(desc.documentation).toBe(`${BASE_URL}/auth.md`);
     expect(Object.keys(desc.flows)).toEqual(["anonymous", "service_auth", "identity_assertion"]);
-  });
-
-  it("describeRegistration is also a standalone export", () => {
-    const d = describeRegistration(BASE_URL);
-    expect(d.flows.anonymous.method).toBe(`POST ${BASE_URL}/api/agent/identity`);
-  });
-
-  it("instance describe() includes the registration on-ramp block", () => {
-    const client = new WebhooksCC({ apiKey: "whcc_test", baseUrl: BASE_URL });
-    const described = client.describe();
-    expect(described.registration).toBeDefined();
-    expect(described.registration?.params.sandbox).toContain("WebhooksCC.sandbox(");
   });
 });

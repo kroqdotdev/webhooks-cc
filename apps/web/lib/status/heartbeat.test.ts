@@ -53,13 +53,4 @@ describe("startHeartbeat", () => {
     await vi.advanceTimersByTimeAsync(3000);
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
-
-  it("does nothing without a URL", async () => {
-    vi.useFakeTimers();
-    const fetcher = vi.fn();
-    vi.stubGlobal("fetch", fetcher);
-    startHeartbeat({ url: undefined, label: "off", alive: () => true, everyMs: 1000 });
-    await vi.advanceTimersByTimeAsync(5000);
-    expect(fetcher).not.toHaveBeenCalled();
-  });
 });

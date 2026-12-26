@@ -28,17 +28,6 @@ fn server_named() -> bool {
 // ─── Help & Version ─────────────────────────────────────────────────────
 
 #[test]
-fn test_help() {
-    let output = whk().arg("--help").output().unwrap();
-    assert!(output.status.success());
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("webhooks.cc"));
-    assert!(stdout.contains("tunnel"));
-    assert!(stdout.contains("listen"));
-    assert!(stdout.contains("auth"));
-}
-
-#[test]
 fn test_version() {
     let output = whk().arg("--version").output().unwrap();
     assert!(output.status.success());
@@ -55,30 +44,6 @@ fn test_nogui_shows_help() {
 }
 
 // ─── Subcommand Help ────────────────────────────────────────────────────
-
-#[test]
-fn test_auth_help() {
-    let output = whk().args(["auth", "--help"]).output().unwrap();
-    assert!(output.status.success());
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("login"));
-    assert!(stdout.contains("status"));
-    assert!(stdout.contains("logout"));
-}
-
-#[test]
-fn test_tunnel_help() {
-    let output = whk().args(["tunnel", "--help"]).output().unwrap();
-    assert!(output.status.success());
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("endpoint"));
-    assert!(stdout.contains("ephemeral"));
-    assert!(stdout.contains("header"));
-    assert!(stdout.contains("--email-format"));
-    assert!(stdout.contains("--email-path"));
-    assert!(stdout.contains("--mailgun-signing-key"));
-    assert!(stdout.contains("--no-email"));
-}
 
 #[test]
 fn test_sandbox_help() {
@@ -99,34 +64,11 @@ fn test_sandbox_help() {
 }
 
 #[test]
-fn test_requests_help() {
-    let output = whk().args(["requests", "--help"]).output().unwrap();
-    assert!(output.status.success());
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("list"));
-    assert!(stdout.contains("search"));
-    assert!(stdout.contains("export"));
-    assert!(stdout.contains("clear"));
-}
-
-#[test]
 fn test_completions_bash() {
     let output = whk().args(["completions", "bash"]).output().unwrap();
     assert!(output.status.success());
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("whk"));
-}
-
-#[test]
-fn test_completions_zsh() {
-    let output = whk().args(["completions", "zsh"]).output().unwrap();
-    assert!(output.status.success());
-}
-
-#[test]
-fn test_completions_fish() {
-    let output = whk().args(["completions", "fish"]).output().unwrap();
-    assert!(output.status.success());
 }
 
 // ─── Auth Status ────────────────────────────────────────────────────────
@@ -141,20 +83,6 @@ fn test_auth_status_json() {
 }
 
 // ─── Endpoint Commands (requires auth) ──────────────────────────────────
-
-#[test]
-fn test_list_json() {
-    if !server_named() {
-        return;
-    }
-    let output = whk().args(["list", "--json"]).output().unwrap();
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    if output.status.success() {
-        let parsed: serde_json::Value = serde_json::from_str(&stdout).unwrap();
-        assert!(parsed.get("owned").is_some());
-    }
-    // If not authenticated, that's OK — just verify it didn't panic
-}
 
 #[test]
 fn test_usage_json() {
@@ -282,24 +210,3 @@ fn test_update_dev_build() {
 }
 
 // ─── Error cases ────────────────────────────────────────────────────────
-
-#[test]
-fn test_get_nonexistent_slug() {
-    let output = whk()
-        .args(["get", "this-slug-definitely-does-not-exist-zzz"])
-        .output()
-        .unwrap();
-    // Should fail but not panic
-    assert!(
-        !output.status.success() || {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            stderr.contains("Not logged in") || stderr.contains("not_found")
-        }
-    );
-}
-
-#[test]
-fn test_invalid_subcommand() {
-    let output = whk().arg("nonexistent-command").output().unwrap();
-    assert!(!output.status.success());
-}

@@ -13,6 +13,7 @@ import (
 )
 
 func TestCreateWaitingWaitsOutTheLimit(t *testing.T) {
+	t.Parallel()
 	api := newFakeAPI(t)
 	var calls atomic.Int32
 	api.handle("POST /api/endpoints", func(w http.ResponseWriter, r *http.Request) {

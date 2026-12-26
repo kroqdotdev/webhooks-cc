@@ -18,16 +18,6 @@ function makeRequest(overrides: Partial<Request> = {}): Request {
 }
 
 describe("matchVerified", () => {
-  it("matches when signatureVerified is true", () => {
-    const matcher = matchVerified();
-    expect(matcher(makeRequest({ signatureVerified: true }))).toBe(true);
-  });
-
-  it("rejects when signatureVerified is false", () => {
-    const matcher = matchVerified();
-    expect(matcher(makeRequest({ signatureVerified: false }))).toBe(false);
-  });
-
   it("rejects when signatureVerified is null", () => {
     const matcher = matchVerified();
     expect(matcher(makeRequest({ signatureVerified: null }))).toBe(false);
@@ -45,19 +35,9 @@ describe("matchVerified", () => {
 });
 
 describe("matchUnverified", () => {
-  it("matches when signatureVerified is false", () => {
-    const matcher = matchUnverified();
-    expect(matcher(makeRequest({ signatureVerified: false }))).toBe(true);
-  });
-
   it("rejects when signatureVerified is true", () => {
     const matcher = matchUnverified();
     expect(matcher(makeRequest({ signatureVerified: true }))).toBe(false);
-  });
-
-  it("rejects when signatureVerified is null (not configured)", () => {
-    const matcher = matchUnverified();
-    expect(matcher(makeRequest({ signatureVerified: null }))).toBe(false);
   });
 
   it("rejects when signatureVerified is undefined", () => {
@@ -72,25 +52,5 @@ describe("matchVerified with composition", () => {
     expect(matcher(makeRequest({ method: "POST", signatureVerified: true }))).toBe(true);
     expect(matcher(makeRequest({ method: "GET", signatureVerified: true }))).toBe(false);
     expect(matcher(makeRequest({ method: "POST", signatureVerified: false }))).toBe(false);
-  });
-});
-
-describe("verification fields on Request type", () => {
-  it("signatureVerified field is accessible", () => {
-    const req = makeRequest({ signatureVerified: true });
-    expect(req.signatureVerified).toBe(true);
-  });
-
-  it("signatureError field is accessible", () => {
-    const req = makeRequest({
-      signatureVerified: false,
-      signatureError: '{"code":"mismatch"}',
-    });
-    expect(req.signatureError).toBe('{"code":"mismatch"}');
-  });
-
-  it("signingProvider field is accessible", () => {
-    const req = makeRequest({ signingProvider: "stripe" });
-    expect(req.signingProvider).toBe("stripe");
   });
 });

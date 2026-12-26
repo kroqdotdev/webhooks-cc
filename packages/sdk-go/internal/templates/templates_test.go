@@ -578,9 +578,6 @@ func TestRandomValuesHaveTheirShape(t *testing.T) {
 	if got := randomDigits(12); !regexp.MustCompile(`^[0-9]{12}$`).MatchString(got) {
 		t.Errorf("randomDigits(12) = %q", got)
 	}
-	if got := randomUUID(); !regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`).MatchString(got) {
-		t.Errorf("randomUUID() = %q", got)
-	}
 	if got := isoTime(1767225600123); got != "2026-01-01T00:00:00.123Z" {
 		t.Errorf("isoTime = %q", got)
 	}

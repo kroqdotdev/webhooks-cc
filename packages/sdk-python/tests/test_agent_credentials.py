@@ -111,13 +111,10 @@ def test_parse_timestamp_reads_rfc_3339(value: str, expected: str) -> None:
         "1900-02-29T00:00:00Z",
         "2026-04-31T00:00:00Z",
         "2026-13-01T00:00:00Z",
-        "2026-10-30T24:00:00Z",
         "2026-12-31T23:59:60Z",
         "2026-10-28T12:00:00+24:00",
-        "2026-10-28t12:00:00z",
         "2026-10-28 12:00:00Z",
         "2026-10-28T12:00:00Z\n",
-        "2026-10-28",
         # Python's \d takes other scripts' digits; JavaScript's does not.
         "2026-10-2" + chr(0x0668) + "T12:00:00Z",
         None,

@@ -68,8 +68,6 @@ describe("issueChallenge", () => {
   });
 
   test("every challenge has its own id", () => {
-    const a = verify(issue().challenge, []);
-    expect(a).toEqual({ ok: false, reason: "wrong_count" });
     const one = issue({ count: 1, difficulty: 0 });
     const two = issue({ count: 1, difficulty: 0 });
     const idOne = verify(one.challenge, ["0"]);

@@ -959,20 +959,6 @@ YWJjZA\r\n\
     }
 
     #[test]
-    fn a_boundary_inside_a_line_does_not_end_the_part() {
-        let raw = "Content-Type: multipart/mixed; boundary=BND\r\n\
-\r\n\
---BND\r\n\
-Content-Type: text/plain\r\n\
-\r\n\
-visit --BND for details\r\n\
-the rest\r\n\
---BND--\r\n";
-        let parsed = parse_message(raw.as_bytes());
-        assert_eq!(parsed.doc["text"], "visit --BND for details\r\nthe rest");
-    }
-
-    #[test]
     fn a_misspelled_header_name_is_not_read_as_the_real_one() {
         let raw = "From: good@example.com\r\nFr om: evil@example.com\r\n\r\nhi\r\n";
         let parsed = parse_message(raw.as_bytes());

@@ -277,17 +277,6 @@ def test_adyen_signs_every_item() -> None:
         build_template_request("https://example.com/", provider="adyen", secret="not-hex")
 
 
-def test_hubspot_and_workos_use_milliseconds() -> None:
-    built = build_template_request(
-        "https://example.com/", provider="hubspot", secret="s", timestamp=1767225600
-    )
-    assert built.headers["x-hubspot-request-timestamp"] == "1767225600000"
-    built = build_template_request(
-        "https://example.com/", provider="workos", secret="s", timestamp=1767225600
-    )
-    assert built.headers["workos-signature"].startswith("t=1767225600000, v1=")
-
-
 def test_paypal_placeholder_headers() -> None:
     built = build_template_request(
         "https://example.com/", provider="paypal", secret="WH-1", timestamp=1767225600

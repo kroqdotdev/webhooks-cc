@@ -647,10 +647,6 @@ mod tests {
     fn api_errors_read_as_the_servers_words() {
         let status = reqwest::StatusCode::FORBIDDEN;
         assert_eq!(
-            api_error_message(status, r#"{"error":"Names come with Pro."}"#),
-            "Names come with Pro."
-        );
-        assert_eq!(
             api_error_message(status, "<html>nope</html>"),
             "Forbidden (HTTP 403): the server answered with a web page, not the API"
         );

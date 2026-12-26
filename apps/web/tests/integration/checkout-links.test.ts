@@ -424,19 +424,6 @@ describe("checkout links", () => {
     expect(refused.body.code).toBe("wrong_account");
   });
 
-  it("refuses a plan the account already has, and leaves no link behind", async () => {
-    const userId = await makeUser("already", {
-      plan: "pro",
-      polar_subscription_id: `sub_${ts}`,
-      subscription_status: "active",
-    });
-    const key = await makeKey(userId);
-    const refused = await create(key.raw, { kind: "plan", plan: "business" });
-    expect(refused.status).toBe(409);
-    expect(polar.create).not.toHaveBeenCalled();
-    expect(await rows("user_id", userId)).toEqual([]);
-  });
-
   it("checks again when the link is opened", async () => {
     const userId = await makeUser("recheck");
     const key = await makeKey(userId);

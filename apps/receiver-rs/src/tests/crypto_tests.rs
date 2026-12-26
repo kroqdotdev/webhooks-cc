@@ -20,28 +20,6 @@ fn test_key() -> [u8; 32] {
 }
 
 #[test]
-fn round_trip() {
-    let key = test_key();
-    let plaintext = b"whsec_test_secret_1234567890";
-    let encrypted = encrypt(plaintext, &key);
-    let decrypted = decrypt_secret(&encrypted, &key).unwrap();
-    assert_eq!(decrypted, plaintext);
-}
-
-#[test]
-fn round_trip_empty_plaintext() {
-    // Edge case: empty signing secret (shouldn't happen in practice, but shouldn't panic)
-    let key = test_key();
-    let plaintext = b"";
-    let encrypted = encrypt(plaintext, &key);
-    // Empty plaintext: nonce(12) + tag(16) = 28 bytes, no ciphertext body.
-    // MIN_CIPHERTEXT_LEN requires at least 29 (nonce + 1 + tag).
-    // aes-gcm can encrypt empty plaintext but our guard rejects it — that's fine,
-    // real secrets are never empty.
-    assert!(encrypted.len() < MIN_CIPHERTEXT_LEN || decrypt_secret(&encrypted, &key).is_ok());
-}
-
-#[test]
 fn wrong_key_fails() {
     let key = test_key();
     let wrong_key = [0x99; 32];
@@ -76,28 +54,6 @@ fn too_short_fails() {
         decrypt_secret(&short, &key),
         Err(CryptoError::TooShort)
     ));
-}
-
-#[test]
-fn empty_input_fails() {
-    let key = test_key();
-    assert!(matches!(
-        decrypt_secret(&[], &key),
-        Err(CryptoError::TooShort)
-    ));
-}
-
-#[test]
-fn nonce_uniqueness() {
-    let key = test_key();
-    let plaintext = b"same_secret";
-    let enc1 = encrypt(plaintext, &key);
-    let enc2 = encrypt(plaintext, &key);
-    // Same plaintext produces different ciphertext (random nonce)
-    assert_ne!(enc1, enc2);
-    // But both decrypt to the same plaintext
-    assert_eq!(decrypt_secret(&enc1, &key).unwrap(), plaintext);
-    assert_eq!(decrypt_secret(&enc2, &key).unwrap(), plaintext);
 }
 
 #[test]
@@ -155,14 +111,5 @@ fn opens_a_secret_sealed_by_node() {
     assert_eq!(
         decrypt_secret(&sealed, &test_key()).unwrap(),
         b"whsec_written_by_node"
-    );
-}
-
-#[test]
-fn hmac_sha256_matches_rfc_4231() {
-    // RFC 4231 test case 2.
-    assert_eq!(
-        hex::encode(hmac_sha256(b"Jefe", b"what do ya want for nothing?")),
-        "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
     );
 }

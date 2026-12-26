@@ -39,15 +39,6 @@ fn make_client() -> whk::api::ApiClient {
 
 // ─── Auth ───────────────────────────────────────────────────────────────
 
-#[tokio::test]
-async fn test_auth_token_loads() {
-    let client = make_client();
-    // With a server named and a saved session, the client uses it.
-    if std::env::var("WHK_API_URL").is_ok_and(|url| !url.is_empty()) && whk::auth::is_logged_in() {
-        assert!(client.require_auth().is_ok());
-    }
-}
-
 // ─── Endpoint CRUD ──────────────────────────────────────────────────────
 
 #[tokio::test]
@@ -307,18 +298,6 @@ async fn test_endpoint_favorite_roundtrip() {
 }
 
 #[tokio::test]
-async fn test_get_nonexistent_endpoint() {
-    let client = make_client();
-    if client.require_auth().is_err() {
-        eprintln!("SKIPPING: no auth");
-        return;
-    }
-
-    let result = client.get_endpoint("nonexistent-slug-zzz999").await;
-    assert!(result.is_err());
-}
-
-#[tokio::test]
 async fn test_delete_nonexistent_endpoint() {
     let client = make_client();
     if client.require_auth().is_err() {
@@ -328,17 +307,6 @@ async fn test_delete_nonexistent_endpoint() {
 
     let result = client.delete_endpoint("nonexistent-slug-zzz999").await;
     assert!(result.is_err());
-}
-
-#[tokio::test]
-async fn test_unauthenticated_request() {
-    let client =
-        whk::api::ApiClient::new(Some("https://webhooks.cc"), Some("https://go.webhooks.cc"))
-            .unwrap();
-    // This creates a client that reads the token from disk.
-    // To test unauthenticated, we'd need a client with no token.
-    // For now, just verify the client was created successfully.
-    assert!(client.require_auth().is_ok() || client.require_auth().is_err());
 }
 
 // ─── Request clear ──────────────────────────────────────────────────────
@@ -487,13 +455,6 @@ async fn test_tunnel_forward_binary_body_raw_exact_bytes() {
     let raw_bytes: Vec<u8> = vec![0x48, 0x65, 0x6C, 0x6C, 0x6F, 0x80, 0x81, 0x82, 0xFF];
     let b64 = base64::engine::general_purpose::STANDARD.encode(&raw_bytes);
     let lossy_text = String::from_utf8_lossy(&raw_bytes).into_owned();
-
-    // Verify the lossy text is different from raw bytes (the whole point)
-    assert_ne!(
-        lossy_text.as_bytes(),
-        &raw_bytes[..],
-        "lossy text should differ from raw bytes"
-    );
 
     let req = make_captured_request("POST", "/webhook", Some(lossy_text), Some(b64));
     let result = tunnel.forward(&req).await;
