@@ -195,8 +195,8 @@ pub fn stored_body(raw: &[u8]) -> StoredBody {
     if raw.len() <= MAX_STORED_RAW {
         let (text, raw_copy) = classify_body(raw);
         return StoredBody {
-            text,
-            raw: raw_copy,
+            text: text.into_owned(),
+            raw: raw_copy.map(<[u8]>::to_vec),
             truncated: false,
         };
     }
@@ -204,8 +204,8 @@ pub fn stored_body(raw: &[u8]) -> StoredBody {
     let end = header_block_end(window).unwrap_or(window.len());
     let (text, raw_copy) = classify_body(&raw[..end]);
     StoredBody {
-        text,
-        raw: raw_copy,
+        text: text.into_owned(),
+        raw: raw_copy.map(<[u8]>::to_vec),
         truncated: true,
     }
 }

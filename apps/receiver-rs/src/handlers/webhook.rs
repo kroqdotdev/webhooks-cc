@@ -205,33 +205,34 @@ fn filter_headers(headers: &HeaderMap, own_worker: bool) -> HashMap<String, Stri
     map
 }
 
-/// Split the request body into the text copy bound to `requests.body` and the
-/// optional raw copy bound to `p_body_raw`.
+/// Split the request body into the text bound to `requests.body` and the
+/// optional raw bytes bound to `p_body_raw`. Text is borrowed: a copy of
+/// a 1 MB body costs about 250 page faults.
 ///
-/// - Valid UTF-8 without NUL: text only, no raw copy (the common case).
+/// - Valid UTF-8 without NUL: text only, no raw bytes (the common case).
 /// - Valid UTF-8 with NUL: raw bytes preserved, NUL replaced by U+FFFD in the
 ///   text copy so Postgres accepts it.
 /// - Invalid UTF-8: raw bytes preserved, lossy text (with NUL also replaced).
-pub(crate) fn classify_body(body: &[u8]) -> (String, Option<Vec<u8>>) {
+pub(crate) fn classify_body(body: &[u8]) -> (Cow<'_, str>, Option<&[u8]>) {
     match std::str::from_utf8(body) {
-        Ok(s) if !contains_nul(body) => (s.to_owned(), None),
-        Ok(s) => (strip_nul(s).into_owned(), Some(body.to_vec())),
+        Ok(s) if !contains_nul(body) => (s.into(), None),
+        Ok(s) => (strip_nul(s), Some(body)),
         Err(_) => {
             let lossy = String::from_utf8_lossy(body);
-            (strip_nul(&lossy).into_owned(), Some(body.to_vec()))
+            (strip_nul(&lossy).into_owned().into(), Some(body))
         }
     }
 }
 
 /// The memory a body takes until it is stored, beyond the bytes that arrived:
-/// the copies [`classify_body`] makes of it, and what sqlx copies those into
-/// for the insert.
+/// the text [`classify_body`] makes of one that is not text, and what sqlx
+/// copies text and bytes into for the insert.
 ///
 /// The factors here and in [`head_takes`] are rounded up from measurements,
 /// which the tests hold.
 fn insert_takes(body: &[u8]) -> usize {
     let text_only = std::str::from_utf8(body).is_ok() && !contains_nul(body);
-    body.len() * if text_only { 4 } else { 16 } + parsed_takes(body)
+    body.len() * if text_only { 3 } else { 15 } + parsed_takes(body)
 }
 
 /// What the body takes read as JSON or as a form, which a rule or a mock
@@ -897,7 +898,7 @@ async fn capture(
 
     let own_worker = from_own_worker(&headers, &state.config.own_worker_zones);
     let filtered_headers = filter_headers(&headers, own_worker);
-    // Text copy for `requests.body`; raw bytes only when the text copy is lossy
+    // Text for `requests.body`; raw bytes only when the text is lossy
     // (invalid UTF-8 or NUL bytes, which Postgres text columns reject).
     let (mut body_str, body_raw) = classify_body(&body);
     let content_type = headers
@@ -945,12 +946,12 @@ async fn capture(
     .bind(method.as_str())
     .bind(&req_path)
     .bind(&headers_json)
-    .bind(&body_str)
+    .bind(&*body_str)
     .bind(&query_json)
     .bind(&content_type)
     .bind(&ip)
     .bind(received_at)
-    .bind(&body_raw)
+    .bind(body_raw)
     .bind(raw_query.as_deref())
     .bind(i32::from(predicted.status))
     .bind(predicted.rule.as_deref())
@@ -960,7 +961,7 @@ async fn capture(
         // It keeps a buffer as large as its largest query otherwise.
         sqlx::Connection::shrink_buffers(&mut *connection);
     }
-    drop((connection, permit, body_raw));
+    drop((connection, permit));
 
     // 5. Map result to HTTP response
     match result {
@@ -1948,19 +1949,19 @@ mod tests {
     fn insert_takes_covers_what_was_measured() {
         // Measured with bodies of 1 MB, in KB.
         const MB: usize = 1024 * 1024;
-        covers(insert_takes(&[b'q'; MB]), 3_480);
-        covers(insert_takes("\"\\\n\u{1}".repeat(MB / 4).as_bytes()), 3_480);
-        covers(insert_takes(&[0; MB]), 12_280);
-        covers(insert_takes(&[0xFF; MB]), 16_380);
+        covers(insert_takes(&[b'q'; MB]), 2_456);
+        covers(insert_takes("\"\\\n\u{1}".repeat(MB / 4).as_bytes()), 2_456);
+        covers(insert_takes(&[0; MB]), 11_256);
+        covers(insert_takes(&[0xFF; MB]), 15_356);
         let every_byte: Vec<u8> = (0..MB).map(|i| i as u8).collect();
-        assert!(insert_takes(&every_byte) >= 11_260 * 1024);
+        assert!(insert_takes(&every_byte) >= 10_236 * 1024);
         // The same with what serde_json takes for it, in a rule.
         let list = |item: &str| format!("[{}0]", item.repeat(MB / item.len()));
-        covers(insert_takes(list("0,").as_bytes()), 114_100);
-        covers(insert_takes(list("[0],").as_bytes()), 136_600);
-        covers(insert_takes(list("[[[0]]],").as_bytes()), 147_900);
-        covers(insert_takes(list("{\"a\":0},").as_bytes()), 84_400);
-        covers(insert_takes(list("\"a\",").as_bytes()), 67_000);
+        covers(insert_takes(list("0,").as_bytes()), 113_076);
+        covers(insert_takes(list("[0],").as_bytes()), 135_576);
+        covers(insert_takes(list("[[[0]]],").as_bytes()), 146_876);
+        covers(insert_takes(list("{\"a\":0},").as_bytes()), 83_376);
+        covers(insert_takes(list("\"a\",").as_bytes()), 65_976);
     }
 
     /// The capture routes on a server of their own, and a database that never
@@ -2161,14 +2162,14 @@ mod tests {
         let (text, raw) = classify_body(input);
         assert_eq!(text, "abc\u{FFFD}def\u{FFFD}");
         assert!(!text.contains('\0'));
-        assert_eq!(raw.as_deref(), Some(&input[..]));
+        assert_eq!(raw, Some(&input[..]));
     }
 
     #[test]
     fn classify_body_invalid_utf8_keeps_raw_and_lossy_text() {
         let input = b"\xff\xfe binary \0 payload";
         let (text, raw) = classify_body(input);
-        assert_eq!(raw.as_deref(), Some(&input[..]));
+        assert_eq!(raw, Some(&input[..]));
         assert!(text.contains('\u{FFFD}'));
         assert!(text.contains("binary"));
         assert!(text.contains("payload"));
