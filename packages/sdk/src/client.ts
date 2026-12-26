@@ -236,6 +236,8 @@ const PROVIDER_PARAM_DESCRIPTION = TEMPLATE_PROVIDERS.map((provider) => `"${prov
 // Poll interval bounds: 10ms minimum prevents busy loops, 60s maximum prevents stale connections
 const MIN_POLL_INTERVAL = 10;
 const MAX_POLL_INTERVAL = 60000;
+/** A wait ends after this many checks, whatever is left of its time. */
+const MAX_WAIT_CHECKS = 10_000;
 
 const ALLOWED_METHODS = new Set(["GET", "HEAD", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"]);
 
@@ -909,6 +911,7 @@ function parseStreamRequest(data: string): Request | null {
         typeof parsed.queryParams === "object" && parsed.queryParams !== null
           ? (parsed.queryParams as Record<string, string>)
           : {},
+      ...(typeof parsed.queryRaw === "string" ? { queryRaw: parsed.queryRaw } : {}),
       contentType: typeof parsed.contentType === "string" ? parsed.contentType : undefined,
       ip: typeof parsed.ip === "string" ? parsed.ip : "unknown",
       size: typeof parsed.size === "number" ? parsed.size : 0,
@@ -1178,7 +1181,6 @@ export async function collectMatchingRequests(
   const start = Date.now();
   let lastChecked = options.since ?? start - WAIT_FOR_LOOKBACK_MS;
   let iterations = 0;
-  const MAX_ITERATIONS = 10000;
   const collected: Request[] = [];
   // Each request by id, with its late fields as match last saw them, or
   // MATCHED once it was collected.
@@ -1192,7 +1194,7 @@ export async function collectMatchingRequests(
   let relookAt: number | undefined;
   let lastError: unknown;
 
-  while (Date.now() - start < timeout && iterations < MAX_ITERATIONS) {
+  while (Date.now() - start < timeout && iterations < MAX_WAIT_CHECKS) {
     iterations++;
     const askedAt = Date.now();
     let restMs = safePollInterval;
@@ -1316,10 +1318,12 @@ export async function collectMatchingRequests(
     if (restMs > 0) await sleep(restMs);
   }
 
+  // Less than was asked for when the checks ran out first.
+  const waited = Math.min(timeout, Date.now() - start);
   throw waiting
     ? new TimeoutError(
-        timeout,
-        waitTimeoutMessage(timeout, waiting, {
+        waited,
+        waitTimeoutMessage(waited, waiting, {
           wanted: desiredCount,
           matched: collected.length,
           seen: seen.size,
@@ -1327,7 +1331,7 @@ export async function collectMatchingRequests(
         }) + failedCheckNote(lastError),
         { cause: lastError }
       )
-    : new TimeoutError(timeout, undefined, { cause: lastError });
+    : new TimeoutError(waited, undefined, { cause: lastError });
 }
 
 /**
@@ -1507,7 +1511,8 @@ export class WebhooksCC {
   /**
    * The bearer for the next request: the API key, or a token from
    * getAccessToken. A token that cannot be had is a 401, never retried as a
-   * network error.
+   * network error, unless the token endpoint is failing or limits the caller:
+   * then a wait or a stream has to go on.
    */
   private async bearer(forceRefresh = false): Promise<string> {
     if (!this.getAccessToken) return this.apiKey as string;
@@ -1518,9 +1523,16 @@ export class WebhooksCC {
       );
     } catch (error) {
       if (error instanceof WebhooksCCError) throw error;
-      throw new UnauthorizedError(
-        `Could not get an access token: ${error instanceof Error ? error.message : String(error)}`
-      );
+      const message = `Could not get an access token: ${error instanceof Error ? error.message : String(error)}`;
+      if (error instanceof agentSteps.AgentAuthError) {
+        if (error.status === 429) {
+          const limited = new RateLimitError(error.details.retry_after as number | undefined);
+          limited.apiMessage = message;
+          throw limited;
+        }
+        if (error.status >= 500) throw new WebhooksCCError(error.status, message);
+      }
+      throw new UnauthorizedError(message);
     }
   }
 
@@ -1528,16 +1540,20 @@ export class WebhooksCC {
    * `repeatable` overrides whether a network error, a timeout or a 5xx is
    * retried, for a call whose method says otherwise.
    */
+  /** A GET with the client's auth, sent once more with a renewed token after a 401. */
+  private async fetchWithAuth(url: string, signal: AbortSignal): Promise<Response> {
+    const send = async (forceRefresh: boolean) =>
+      this.fetchImpl(url, { headers: this.apiHeaders(await this.bearer(forceRefresh)), signal });
+    const response = await send(false);
+    return response.status === 401 && this.getAccessToken ? send(true) : response;
+  }
+
   /** A binary download with the client's auth, for raw messages and attachments. */
   private async download(path: string): Promise<AttachmentDownload> {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), this.timeout);
     try {
-      const response = await this.fetchImpl(`${this.baseUrl}/api${path}`, {
-        method: "GET",
-        headers: this.apiHeaders(await this.bearer()),
-        signal: controller.signal,
-      });
+      const response = await this.fetchWithAuth(`${this.baseUrl}/api${path}`, controller.signal);
       if (!response.ok) {
         const text = await response.text();
         throw mapStatusToError(
@@ -1741,7 +1757,7 @@ export class WebhooksCC {
             if (!fits(retryDelayMs)) throw error;
             stopsAt = repeatsStopAt;
             failure = error;
-            await sleep(retryDelayMs);
+            await sleepUnlessAborted(retryDelayMs, signal);
             continue;
           }
 
@@ -1814,7 +1830,7 @@ export class WebhooksCC {
           ) {
             stopsAt = repeatsStopAt;
             failure = timeoutError;
-            await sleep(this.retry.backoffMs * 2 ** (attempt - 1));
+            await sleepUnlessAborted(this.retry.backoffMs * 2 ** (attempt - 1), signal);
             continue;
           }
 
@@ -1839,11 +1855,12 @@ export class WebhooksCC {
           attempt < maxAttempts &&
           isNetworkError &&
           repeatable &&
+          timeoutMs === undefined &&
           fits(this.retry.backoffMs * 2 ** (attempt - 1))
         ) {
           stopsAt = repeatsStopAt;
           failure = error;
-          await sleep(this.retry.backoffMs * 2 ** (attempt - 1));
+          await sleepUnlessAborted(this.retry.backoffMs * 2 ** (attempt - 1), signal);
           continue;
         }
 
@@ -5161,9 +5178,7 @@ export class WebhooksCC {
       validatePathSegment(slug, "slug");
       const { signal, timeout, reconnect = false, onReconnect } = options;
       const baseUrl = this.baseUrl;
-      const bearer = (forceRefresh?: boolean) => this.bearer(forceRefresh);
-      const fetchImpl = this.fetchImpl;
-      const userAgent = this.userAgent;
+      const fetchWithAuth = this.fetchWithAuth.bind(this);
       const timeoutMs = timeout !== undefined ? parseDuration(timeout) : undefined;
       const idleTimeoutMs = normalizeStreamIdleTimeout(options.idleTimeout);
       const maxReconnectAttempts = Math.max(0, Math.floor(options.maxReconnectAttempts ?? 5));
@@ -5286,13 +5301,7 @@ export class WebhooksCC {
             );
             let response: globalThis.Response;
             try {
-              response = await fetchImpl(url, {
-                headers: {
-                  Authorization: `Bearer ${await bearer()}`,
-                  ...(userAgent ? { "User-Agent": userAgent } : {}),
-                },
-                signal: connectionController.signal,
-              });
+              response = await fetchWithAuth(url, connectionController.signal);
             } finally {
               clearTimeout(connectTimeout);
             }

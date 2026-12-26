@@ -278,6 +278,8 @@ def test_wait_for_claim_polls_until_claimed(monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setattr(agent, "_sleep", pauses.append)
     answers = [
         httpx.Response(400, json={"error": "authorization_pending"}),
+        httpx.Response(503),
+        httpx.Response(429, headers={"retry-after": "30"}),
         httpx.Response(400, json={"error": "slow_down"}),
         httpx.Response(200, json=claimed_body()),
     ]
@@ -292,7 +294,21 @@ def test_wait_for_claim_polls_until_claimed(monkeypatch: pytest.MonkeyPatch) -> 
     claimed = wait_for_claim("clm_token", interval=5, base_url=BASE, http_client=mock(handler))
     assert claimed.token.access_token == "whcc_account"
     assert claimed.identity_assertion == "claimed-assertion"
-    assert pauses == [5, 10]
+    assert pauses == [5, 5, 30, 10]
+
+
+def test_wait_for_claim_stops_after_five_failed_polls_in_a_row(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pauses: list[float] = []
+    monkeypatch.setattr(agent, "_sleep", pauses.append)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("refused")
+
+    with pytest.raises(httpx.ConnectError):
+        wait_for_claim("clm_token", base_url=BASE, http_client=mock(handler))
+    assert len(pauses) == 4
 
 
 @pytest.mark.parametrize(

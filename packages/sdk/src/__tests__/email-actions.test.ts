@@ -495,9 +495,13 @@ describe("inbound shapes", () => {
 
     it("gives the bytes form the text form's bytes when nothing is binary", () => {
       const options = { raw: RAW, token: "t".repeat(50), boundary: "same", now: 1_793_000_000_000 };
+      const email = withFiles();
+      // With a byte order mark, as Excel's CSV UTF-8 has.
+      const text = Buffer.from(`\ufeff${csv}`).toString("base64");
+      email.email.attachments = [{ ...email.email.attachments[0], content: text }];
       for (const format of ["postmark", "cloudmailin", "sendgrid", "mailgun"] as const) {
-        const text = inboundEmailPayload(format, source(), options);
-        const bytes = inboundEmailPayloadBytes(format, source(), options);
+        const text = inboundEmailPayload(format, email, options);
+        const bytes = inboundEmailPayloadBytes(format, email, options);
         expect(bytes.contentType).toBe(text.contentType);
         expect(new TextDecoder().decode(bytes.body), format).toBe(text.body);
       }

@@ -751,28 +751,35 @@ func TestAHeldCallNeverOutlastsTheClientsOwnTimeout(t *testing.T) {
 	}
 }
 
-func TestCaptureDuringCountsTheActionsTimeAndNamesTheTimeoutItWasGiven(t *testing.T) {
+func TestCaptureDuringStartsItsTimeoutAfterTheAction(t *testing.T) {
 	t.Parallel()
 	api := newFakeAPI(t)
 	api.handle("POST /api/endpoints", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"id": "ep_1", "slug": "tmp-1", "url": api.server.URL + "/w/tmp-1"})
 	})
 	api.handle("DELETE /api/endpoints/{slug}", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) })
+	captured := []any{requestJSON("r1", time.Now().UnixMilli(), nil)}
 	api.handle("GET /api/endpoints/{slug}/requests", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, 200, []any{})
+		writeJSON(w, 200, captured)
 	})
-	for _, action := range []time.Duration{50 * time.Millisecond, 200 * time.Millisecond} {
-		_, err := api.client().CaptureDuring(context.Background(), func(*webhookscc.Endpoint) error {
-			time.Sleep(action)
+	during := func() ([]webhookscc.Request, error) {
+		return api.client().CaptureDuring(context.Background(), func(*webhookscc.Endpoint) error {
+			time.Sleep(200 * time.Millisecond)
 			return nil
 		}, webhookscc.CaptureOptions{PollInterval: 10 * time.Millisecond, Timeout: 150 * time.Millisecond})
-		var ranOut *webhookscc.TimeoutError
-		if !errors.As(err, &ranOut) || ranOut.After != 150*time.Millisecond {
-			t.Fatalf("after an action of %s: %v", action, err)
-		}
-		if want := `webhooks.cc: timed out after 150ms waiting for a request on endpoint "tmp-1" (none arrived)`; err.Error() != want {
-			t.Errorf("error = %q, want %q", err, want)
-		}
+	}
+	if requests, err := during(); err != nil || len(requests) != 1 {
+		t.Fatalf("requests = %v, err = %v", requests, err)
+	}
+
+	captured = []any{}
+	_, err := during()
+	var ranOut *webhookscc.TimeoutError
+	if !errors.As(err, &ranOut) || ranOut.After != 150*time.Millisecond {
+		t.Fatalf("err = %v", err)
+	}
+	if want := `webhooks.cc: timed out after 150ms waiting for a request on endpoint "tmp-1" (none arrived)`; err.Error() != want {
+		t.Errorf("error = %q, want %q", err, want)
 	}
 }
 

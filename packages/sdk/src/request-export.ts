@@ -33,11 +33,21 @@ function normalizePath(path: string): string {
   return path.startsWith("/") ? path : `/${path}`;
 }
 
+/** `queryRaw` holds at most this many characters; one this long may be cut short. */
+const MAX_QUERY_RAW = 8192;
+
+/** The query as sent, with repeated names, unless only the parsed one is known to be whole. */
+function queryOf(request: Request): string {
+  const raw = request.queryRaw;
+  return raw && raw.length < MAX_QUERY_RAW
+    ? raw
+    : new URLSearchParams(request.queryParams).toString();
+}
+
 function buildRequestUrl(endpointUrl: string, request: Request): string {
   const url = new URL(`${endpointUrl}${normalizePath(request.path)}`);
-  for (const [key, value] of Object.entries(request.queryParams)) {
-    url.searchParams.set(key, value);
-  }
+  const query = queryOf(request);
+  if (query) url.search = query;
   return url.toString();
 }
 
@@ -62,7 +72,8 @@ function escapeForShellSingleQuotes(value: string): string {
 export function buildCurlExport(endpointUrl: string, requests: Request[]): CurlExport {
   return requests.map((request) => {
     const method = VALID_HTTP_METHOD.test(request.method) ? request.method : "GET";
-    const parts = [`curl -X ${method}`];
+    // -g, or curl reads [ ] and { } in the URL as patterns.
+    const parts = [`curl -X ${method} -g`];
 
     for (const [key, value] of Object.entries(request.headers)) {
       if (!shouldIncludeHeader(key)) {
@@ -72,10 +83,11 @@ export function buildCurlExport(endpointUrl: string, requests: Request[]): CurlE
     }
 
     if (request.body) {
-      parts.push(`-d '${escapeForShellSingleQuotes(request.body)}'`);
+      // Not -d, which sends a local file for a body that starts with @.
+      parts.push(`--data-raw '${escapeForShellSingleQuotes(request.body)}'`);
     }
 
-    parts.push(`"${escapeForShellDoubleQuotes(buildRequestUrl(endpointUrl, request))}"`);
+    parts.push(`'${escapeForShellSingleQuotes(buildRequestUrl(endpointUrl, request))}'`);
     return parts.join(" \\\n  ");
   });
 }
@@ -104,7 +116,7 @@ export function buildHarExport(
             headers: Object.entries(request.headers)
               .filter(([key]) => shouldIncludeHeader(key))
               .map(([name, value]) => ({ name, value })),
-            queryString: Object.entries(request.queryParams).map(([name, value]) => ({
+            queryString: Array.from(new URLSearchParams(queryOf(request)), ([name, value]) => ({
               name,
               value,
             })),

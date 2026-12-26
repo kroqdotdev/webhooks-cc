@@ -15,6 +15,8 @@ const DEFAULT_BASE_URL = "https://webhooks.cc";
 const DEFAULT_TIMEOUT = 30_000;
 const JWT_BEARER_GRANT = "urn:ietf:params:oauth:grant-type:jwt-bearer";
 const CLAIM_GRANT = "urn:workos:agent-auth:grant-type:claim";
+/** Polls in a row that may fail on the network or with a 5xx before waitForClaim gives up. */
+const MAX_POLL_FAILURES = 5;
 
 /** Options every step accepts. */
 export interface AgentRequestOptions {
@@ -82,6 +84,8 @@ async function call(
       // Non-JSON bodies only come with errors; the status says enough.
     }
   }
+  const retryAfter = Number(response.headers.get("retry-after"));
+  if (!response.ok && retryAfter > 0) parsed.retry_after = retryAfter;
   return { status: response.status, body: parsed };
 }
 
@@ -390,27 +394,44 @@ export interface WaitForClaimOptions extends AgentRequestOptions {
 /**
  * Polls until the human connects the agent. Resolves with the claimed
  * credentials, or rejects with an AgentAuthError: `expired_token` (start a
- * new attempt), `access_denied`, or `timeout`.
+ * new attempt), `access_denied`, or `timeout`. A poll that fails on the
+ * network or with a 5xx is tried again, up to five times in a row. After a
+ * 429 (the token endpoint limits each address), it waits as long as
+ * Retry-After asks.
  */
 export async function waitForClaim(
   options: WaitForClaimOptions
 ): Promise<Extract<ClaimPoll, { status: "claimed" }>> {
   let interval = (options.interval ?? 5) * 1000;
   const deadline = Date.now() + (options.timeout ?? 15 * 60_000);
+  let failures = 0;
   for (;;) {
     options.signal?.throwIfAborted();
-    const result = await pollClaim({ ...options, timeout: undefined });
-    if (result.status === "claimed") return result;
-    if (result.status === "expired") {
+    let retryAfterMs = 0;
+    let result: ClaimPoll | undefined;
+    try {
+      result = await pollClaim({ ...options, timeout: undefined });
+      failures = 0;
+    } catch (error) {
+      const refusal = error instanceof AgentAuthError ? error : undefined;
+      if (refusal?.status === 429) {
+        retryAfterMs = Number(refusal.details.retry_after ?? 0) * 1000;
+      } else if ((refusal && refusal.status < 500) || ++failures === MAX_POLL_FAILURES) {
+        throw error;
+      }
+    }
+    if (result?.status === "claimed") return result;
+    if (result?.status === "expired") {
       throw new AgentAuthError("expired_token", 400, "The code expired. Start a new claim.");
     }
-    if (result.status === "denied") {
+    if (result?.status === "denied") {
       throw new AgentAuthError("access_denied", 400, "The human declined.");
     }
-    if (result.status === "slow_down") interval += 5000;
-    if (Date.now() + interval > deadline) {
+    if (result?.status === "slow_down") interval += 5000;
+    const pause = Math.max(interval, retryAfterMs);
+    if (Date.now() + pause > deadline) {
       throw new AgentAuthError("timeout", 0, "The human did not connect the agent in time.");
     }
-    await new Promise((resolve) => setTimeout(resolve, interval));
+    await new Promise((resolve) => setTimeout(resolve, pause));
   }
 }

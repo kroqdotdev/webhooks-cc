@@ -45,10 +45,9 @@ afterEach(() => {
 describe("creating test endpoints under the rate limit", () => {
   it("waits as Retry-After asks, then creates the endpoint", async () => {
     vi.useFakeTimers();
-    const create = vi
-      .fn()
-      .mockRejectedValueOnce(new RateLimitError(2, { limit: 30, remaining: 0, reset: 0 }))
-      .mockResolvedValueOnce(endpoint);
+    // The client of the CommonJS build throws a copy of the class.
+    const limited = Object.assign(new Error(), { name: "RateLimitError", retryAfter: 2 });
+    const create = vi.fn().mockRejectedValueOnce(limited).mockResolvedValueOnce(endpoint);
     const created = createTestEndpoint({ endpoints: { create } } as never, { name: "t" });
     await vi.advanceTimersByTimeAsync(2000);
     await expect(created).resolves.toEqual(endpoint);
@@ -191,6 +190,18 @@ describe("testing helpers", () => {
     await expect(promise).resolves.toEqual([request, { ...request, id: "req2", receivedAt: 1002 }]);
     expect(client.requests.list).toHaveBeenCalledTimes(2);
     expect(client.endpoints.delete).toHaveBeenCalledWith("endpoint-1");
+  });
+
+  it("captureDuring starts its timeout after the action", async () => {
+    const client = {
+      endpoints: {
+        create: vi.fn().mockResolvedValue(endpoint),
+        delete: vi.fn().mockResolvedValue(undefined),
+      },
+      requests: { list: vi.fn().mockResolvedValue([request]) },
+    };
+    const slow = () => new Promise((resolve) => setTimeout(resolve, 60));
+    await expect(captureDuring(client as never, slow, { timeout: 50 })).resolves.toEqual([request]);
   });
 
   it("swallows missing endpoint errors during cleanup", async () => {

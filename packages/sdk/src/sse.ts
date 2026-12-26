@@ -75,8 +75,8 @@ export async function* parseSSE(
           if (dataLines.length > 0) {
             yield { event: currentEvent, data: dataLines.join("\n") };
             dataLines = [];
-            currentEvent = "message";
           }
+          currentEvent = "message";
           continue;
         }
 

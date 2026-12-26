@@ -447,7 +447,7 @@ func TestTwilioSignsObjectOverridesBySortedParameters(t *testing.T) {
 }
 
 func TestMailgunTemplateSignsItsOwnTimestampAndToken(t *testing.T) {
-	built, err := Build("https://example.com/", Params{Provider: "mailgun", Secret: "key"})
+	built, err := Build("https://example.com/", Params{Provider: "mailgun", Secret: "key", Timestamp: time.Unix(1767225600, 0)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -462,6 +462,9 @@ func TestMailgunTemplateSignsItsOwnTimestampAndToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	signature := body.Signature
+	if signature.Timestamp != "1767225600" {
+		t.Errorf("timestamp = %q", signature.Timestamp)
+	}
 	if want := sigutil.Hex(sigutil.HMACSHA256([]byte("key"), []byte(signature.Timestamp+signature.Token))); signature.Signature != want {
 		t.Errorf("signature = %q, want %q", signature.Signature, want)
 	}
@@ -640,6 +643,14 @@ func TestSigningHeadersFollowTheProviders(t *testing.T) {
 	built, _ = Build("https://example.com/", Params{Provider: "linear", Secret: "s", Timestamp: at})
 	if want := sigutil.Hex(sigutil.HMACSHA256([]byte("s"), built.Body)); built.Headers["linear-signature"] != want {
 		t.Errorf("linear-signature = %q, want bare hex %q", built.Headers["linear-signature"], want)
+	}
+	if got := built.Headers["linear-timestamp"]; got != "1767225600000" {
+		t.Errorf("linear-timestamp = %q", got)
+	}
+
+	built, _ = Build("https://example.com/", Params{Provider: "sendgrid", Timestamp: at})
+	if !strings.Contains(string(built.Body), `"timestamp":1767225600`) {
+		t.Errorf("sendgrid body = %s", built.Body)
 	}
 
 	built, _ = Build("https://example.com/", Params{Provider: "clerk", Secret: "whsec_dGVzdA==", Timestamp: at, MessageID: "msg_1"})
