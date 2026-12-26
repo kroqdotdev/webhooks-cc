@@ -8,7 +8,7 @@ use crate::cli::output::{
 };
 use crate::tunnel::build_target_url;
 use crate::types::CountResult;
-use crate::util::format::format_timestamp;
+use crate::util::format::{format_timestamp, now_ms};
 
 pub async fn list(
     client: &ApiClient,
@@ -51,12 +51,6 @@ pub async fn list(
         for req in &result.requests {
             print_request_line(req);
         }
-        if let Some(count) = result.count {
-            crate::outln!(
-                "\n  {} {count} total",
-                dim(&format!("Showing up to {limit} of"))
-            );
-        }
     }
     Ok(())
 }
@@ -75,7 +69,6 @@ pub async fn get(client: &ApiClient, id: &str, json: bool) -> Result<()> {
 /// `whk requests search`: follows the cursor until it has `limit` matches,
 /// the whole range was read, or the deadline passed. `--json` prints the
 /// matches as one array; how far the search read goes to stderr.
-#[allow(clippy::too_many_arguments)]
 pub async fn search(
     client: &ApiClient,
     filters: &SearchFilters<'_>,
@@ -83,7 +76,6 @@ pub async fn search(
     offset: u32,
     order: &str,
     cursor: Option<&str>,
-    api_url: Option<&str>,
     json: bool,
 ) -> Result<()> {
     let limit = limit.max(1);
@@ -93,6 +85,7 @@ pub async fn search(
         to: to.as_deref(),
         ..*filters
     };
+    let api_url = Some(client.base_url.as_str());
     let result = client
         .search_requests(filters, limit, offset, order, cursor, SEARCH_DEADLINE)
         .await?;
@@ -129,10 +122,6 @@ pub async fn search(
     }
 
     Ok(())
-}
-
-fn now_ms() -> i64 {
-    chrono::Utc::now().timestamp_millis()
 }
 
 /// `--from` and `--to` with durations ("1h": an hour ago) turned into epoch
@@ -264,7 +253,6 @@ pub async fn count(
     client: &ApiClient,
     filters: &SearchFilters<'_>,
     cursor: Option<&str>,
-    api_url: Option<&str>,
     json: bool,
 ) -> Result<()> {
     let (from, to) = resolve_times(filters, now_ms());
@@ -273,6 +261,7 @@ pub async fn count(
         to: to.as_deref(),
         ..*filters
     };
+    let api_url = Some(client.base_url.as_str());
     let result = client
         .count_requests(filters, cursor, SEARCH_DEADLINE)
         .await?;
@@ -375,7 +364,6 @@ pub async fn export(
     limit: u32,
     since: Option<i64>,
     output: Option<&str>,
-    _json: bool,
 ) -> Result<()> {
     // Emails are no HTTP requests: neither format can hold one.
     let result = client

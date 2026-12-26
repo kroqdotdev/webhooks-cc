@@ -5,11 +5,12 @@
 //! the user sees, and never see an assertion or token in an error.
 
 use anyhow::{Context, Result};
-use reqwest::header::{ACCEPT, HeaderMap, RETRY_AFTER, USER_AGENT};
+use reqwest::header::{ACCEPT, HeaderMap, USER_AGENT};
 use reqwest::{RequestBuilder, StatusCode};
 use serde_json::{Value, json};
 
 use super::pow::PowChallenge;
+use crate::util::format::now_ms;
 
 /// The `client_name` the CLI registers with, shown to humans as self-reported.
 pub const CLIENT_NAME: &str = "whk-cli";
@@ -67,10 +68,7 @@ impl AgentError {
             code: text("error").unwrap_or_else(|| format!("http_{}", status.as_u16())),
             status: status.as_u16(),
             description: text("error_description"),
-            retry_after: headers
-                .get(RETRY_AFTER)
-                .and_then(|v| v.to_str().ok())
-                .and_then(|v| v.trim().parse().ok()),
+            retry_after: crate::api::client::retry_after(headers),
             body,
         }
     }
@@ -108,10 +106,6 @@ fn string(body: &Value, key: &str) -> Result<String> {
         .and_then(Value::as_str)
         .map(String::from)
         .with_context(|| format!("malformed response: missing {key}"))
-}
-
-fn now_ms() -> i64 {
-    chrono::Utc::now().timestamp_millis()
 }
 
 /// A fresh proof-of-work challenge (auth.md Step 3).
@@ -316,6 +310,7 @@ pub async fn poll_claim(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use reqwest::header::RETRY_AFTER;
 
     #[test]
     fn errors_keep_the_server_code_and_retry_after() {

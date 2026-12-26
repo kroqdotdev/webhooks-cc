@@ -1,5 +1,10 @@
 use chrono::{DateTime, Local, TimeZone, Utc};
 
+/// The clock now, as a unix timestamp in ms.
+pub fn now_ms() -> i64 {
+    Utc::now().timestamp_millis()
+}
+
 /// Format a unix timestamp (ms) as a local time string.
 pub fn format_timestamp(ts_ms: i64) -> String {
     let dt = Utc
@@ -18,8 +23,10 @@ pub fn format_bytes(bytes: usize) -> String {
         format!("{bytes} B")
     } else if bytes < 1024 * 1024 {
         format!("{:.1} KB", bytes as f64 / 1024.0)
-    } else {
+    } else if bytes < 1024 * 1024 * 1024 {
         format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+    } else {
+        format!("{:.2} GB", bytes as f64 / (1024.0 * 1024.0 * 1024.0))
     }
 }
 
@@ -127,7 +134,7 @@ fn decode_word(s: &str) -> Option<(Word, usize)> {
     Some((word, len))
 }
 
-/// Format a DateTime as ISO 8601 string, or parse one.
+/// Format a unix timestamp (ms) as an ISO 8601 string.
 pub fn format_iso(ts_ms: i64) -> String {
     Utc.timestamp_millis_opt(ts_ms)
         .single()
@@ -190,9 +197,6 @@ pub fn parse_duration(input: &str) -> anyhow::Result<i64> {
         }
     };
 
-    if ms < 0.0 {
-        return Err(usage("duration must be positive".to_string()));
-    }
     Ok(ms as i64)
 }
 
@@ -226,6 +230,7 @@ mod tests {
         assert_eq!(format_bytes(500), "500 B");
         assert_eq!(format_bytes(1536), "1.5 KB");
         assert_eq!(format_bytes(1_572_864), "1.5 MB");
+        assert_eq!(format_bytes(1_610_612_736), "1.50 GB");
     }
 
     #[test]

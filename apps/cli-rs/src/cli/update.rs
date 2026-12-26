@@ -48,10 +48,7 @@ pub async fn run(json: bool) -> Result<()> {
     }
 
     let found = update::check(version).await?;
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
+    let now = autoupdate::now();
     let Some(release) = found else {
         autoupdate::update_state(|state| {
             state.checked_at = Some(now);
@@ -74,6 +71,14 @@ pub async fn run(json: bool) -> Result<()> {
         state.latest_published_at = release.published_at;
     });
 
+    if !json {
+        crate::outln!(
+            "  Update available: {} → {}",
+            dim(&format!("v{version}")),
+            bold(&release.version)
+        );
+    }
+
     // A Homebrew install is Homebrew's to update.
     let manager = std::env::current_exe()
         .ok()
@@ -93,11 +98,6 @@ pub async fn run(json: bool) -> Result<()> {
             );
         } else {
             crate::outln!(
-                "  Update available: {} → {}",
-                dim(&format!("v{version}")),
-                bold(&release.version)
-            );
-            crate::outln!(
                 "  whk was installed with Homebrew, so update it with: {}",
                 bold(manager.command)
             );
@@ -106,11 +106,6 @@ pub async fn run(json: bool) -> Result<()> {
     }
 
     if !json {
-        crate::outln!(
-            "  Update available: {} → {}",
-            dim(&format!("v{version}")),
-            bold(&release.version)
-        );
         crate::outln!("  Downloading, checking the signature and installing...");
     }
 

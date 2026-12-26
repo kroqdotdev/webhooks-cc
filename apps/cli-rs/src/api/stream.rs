@@ -12,6 +12,7 @@ use super::{ApiClient, extract_error};
 use crate::agent::AgentError;
 use crate::error::ApiError;
 use crate::types::{SseEvent, Streamed};
+use crate::util::format::now_ms;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 /// The server emits a `: keepalive` comment every 30 s. Three missed keepalives
@@ -40,14 +41,11 @@ enum StreamEnd {
 /// Why a connection attempt was rejected.
 #[derive(Debug)]
 enum ConnectError {
-    /// Retrying will not help (bad token, no access, endpoint gone).
-    Terminal(String),
     /// Worth retrying (network error, 5xx, rate limit).
     Transient(String),
-    /// A 401: terminal, unless a new token can be exchanged.
-    Unauthorized(String),
-    /// A refusal with its HTTP status (403, 404, ...), so the command exits
-    /// with the matching status.
+    /// Retrying will not help (bad token, no access, endpoint gone): a refusal
+    /// with its HTTP status, so the command exits with the matching status. A
+    /// 401 is tried once more when a new token can be exchanged.
     Rejected(u16, String),
 }
 
@@ -125,19 +123,9 @@ impl ApiClient {
                         );
                         read_stream(resp, &tx, &mut cursor, &mut attempt).await
                     }
-                    Err(ConnectError::Unauthorized(_)) if self.can_refresh() && !refresh => {
+                    Err(ConnectError::Rejected(401, _)) if self.can_refresh() && !refresh => {
                         refresh = true;
                         continue;
-                    }
-                    Err(ConnectError::Terminal(msg)) => anyhow::bail!(msg),
-                    Err(ConnectError::Unauthorized(message)) => {
-                        return Err(ApiError {
-                            status: 401,
-                            message,
-                            retry_after: None,
-                            code: None,
-                        }
-                        .into());
                     }
                     Err(ConnectError::Rejected(status, message)) => {
                         return Err(ApiError {
@@ -250,30 +238,25 @@ async fn connect(
 
     let body = resp.text().await.unwrap_or_default();
     let detail = extract_error(status, &body);
-    match classify_http_rejection(status, slug, &detail) {
-        ConnectError::Terminal(msg) if status == StatusCode::UNAUTHORIZED => {
-            Err(ConnectError::Unauthorized(msg))
-        }
-        ConnectError::Terminal(msg) => Err(ConnectError::Rejected(status.as_u16(), msg)),
-        other => Err(other),
-    }
+    Err(classify_http_rejection(status, slug, &detail))
 }
 
 fn classify_http_rejection(status: StatusCode, slug: &str, detail: &str) -> ConnectError {
-    match status {
-        StatusCode::UNAUTHORIZED => ConnectError::Terminal(format!(
+    let message = match status {
+        StatusCode::UNAUTHORIZED => format!(
             "Stream rejected: not authenticated ({detail}). Run `whk auth login` to log in again."
-        )),
-        StatusCode::FORBIDDEN => ConnectError::Terminal(format!(
-            "Stream rejected: you do not have access to endpoint `{slug}` ({detail})."
-        )),
-        StatusCode::NOT_FOUND => ConnectError::Terminal(format!("Endpoint not found: `{slug}`.")),
-        StatusCode::REQUEST_TIMEOUT | StatusCode::TOO_MANY_REQUESTS => {
-            ConnectError::Transient(format!("server returned {status}"))
+        ),
+        StatusCode::FORBIDDEN => {
+            format!("Stream rejected: you do not have access to endpoint `{slug}` ({detail}).")
         }
-        s if s.is_client_error() => ConnectError::Terminal(format!("Stream rejected: {detail}")),
-        s => ConnectError::Transient(format!("server returned {s}")),
-    }
+        StatusCode::NOT_FOUND => format!("Endpoint not found: `{slug}`."),
+        StatusCode::REQUEST_TIMEOUT | StatusCode::TOO_MANY_REQUESTS => {
+            return ConnectError::Transient(format!("server returned {status}"));
+        }
+        s if s.is_client_error() => format!("Stream rejected: {detail}"),
+        s => return ConnectError::Transient(format!("server returned {s}")),
+    };
+    ConnectError::Rejected(status.as_u16(), message)
 }
 
 /// True when getting an agent connection's access token failed for a reason
@@ -472,10 +455,6 @@ pub(crate) fn server_time_ms(headers: &HeaderMap) -> Option<i64> {
     Some(parsed.timestamp() * 1000)
 }
 
-fn now_ms() -> i64 {
-    chrono::Utc::now().timestamp_millis()
-}
-
 fn parse_sse_event(event_type: &str, data: &str) -> Option<SseEvent> {
     match event_type {
         "connected" => {
@@ -614,7 +593,7 @@ mod tests {
             assert!(
                 matches!(
                     classify_http_rejection(status, "s", "d"),
-                    ConnectError::Terminal(_)
+                    ConnectError::Rejected(..)
                 ),
                 "{status} should be terminal"
             );
@@ -642,14 +621,14 @@ mod tests {
 
     #[test]
     fn test_classify_messages_mention_slug_and_login() {
-        let ConnectError::Terminal(msg) =
+        let ConnectError::Rejected(_, msg) =
             classify_http_rejection(StatusCode::UNAUTHORIZED, "my-slug", "Invalid token (401)")
         else {
             panic!("expected terminal");
         };
         assert!(msg.contains("whk auth login"), "{msg}");
 
-        let ConnectError::Terminal(msg) =
+        let ConnectError::Rejected(_, msg) =
             classify_http_rejection(StatusCode::NOT_FOUND, "my-slug", "Endpoint not found (404)")
         else {
             panic!("expected terminal");
@@ -675,6 +654,7 @@ mod tests {
 #[cfg(test)]
 mod live_tests {
     use super::*;
+    use crate::test_support::serve;
     use axum::Router;
     use axum::body::{Body, Bytes};
     use axum::extract::{Query, State};
@@ -747,12 +727,7 @@ mod live_tests {
         let app = Router::new()
             .route("/api/stream/{slug}", get(handler))
             .with_state(shared.clone());
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        tokio::spawn(async move {
-            axum::serve(listener, app).await.unwrap();
-        });
-        (format!("http://127.0.0.1:{}", addr.port()), shared)
+        (serve(app).await, shared)
     }
 
     /// Run `stream_requests` to completion, collecting every event it emits.
@@ -865,9 +840,7 @@ mod live_tests {
                     (AxStatus::from_u16(status).unwrap(), axum::Json(body)).into_response()
                 }),
             );
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
-        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let base = serve(app).await;
 
         let dir =
             std::env::temp_dir().join(format!("whk-stream-agent-{:x}", rand::random::<u64>()));

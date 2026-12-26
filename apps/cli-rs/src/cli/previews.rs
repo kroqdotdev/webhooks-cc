@@ -7,19 +7,11 @@ use anyhow::Result;
 use serde_json::{Map, Value, json};
 
 use crate::api::ApiClient;
+use crate::cli::account::{print_json, text};
 use crate::cli::destinations::json_arg;
 use crate::cli::output::{bold, dim, parsed_section, red, sanitize_line};
 use crate::error::CliError;
 use crate::types::ParsedEmail;
-
-fn print_json(answer: &crate::api::client::Fetched<Value>) -> Result<()> {
-    crate::outln!("{}", serde_json::to_string_pretty(&answer.json())?);
-    Ok(())
-}
-
-fn text<'a>(value: &'a Value, field: &str) -> &'a str {
-    value.get(field).and_then(Value::as_str).unwrap_or("")
-}
 
 /// The body for `whk mock preview`: a request, and unsaved settings to try.
 pub fn response_body(
@@ -154,7 +146,7 @@ pub async fn response(
     let body = response_body(request, mock_response, response_rules)?;
     let answer = client.preview_response(slug, &body).await?;
     if json {
-        return print_json(&answer);
+        return print_json(&answer.json());
     }
     for line in response_lines(&answer.value) {
         crate::outln!("{line}");
@@ -249,7 +241,7 @@ pub async fn layouts(
     let body = layouts_body(request, layouts)?;
     let answer = client.preview_layouts(slug, &body).await?;
     if json {
-        return print_json(&answer);
+        return print_json(&answer.json());
     }
     for line in layouts_lines(&answer.value) {
         crate::outln!("{line}");

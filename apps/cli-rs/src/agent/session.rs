@@ -50,10 +50,6 @@ impl AgentSession {
         }
     }
 
-    pub fn kind(&self) -> SlotKind {
-        self.kind
-    }
-
     pub fn registration_id(&self) -> &str {
         &self.registration_id
     }

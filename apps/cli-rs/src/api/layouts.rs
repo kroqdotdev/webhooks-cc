@@ -5,12 +5,8 @@
 use anyhow::Result;
 use serde_json::{Value, json};
 
-use super::ApiClient;
 use super::client::Fetched;
-
-fn endpoint_path(slug: &str) -> String {
-    format!("/api/endpoints/{}", crate::util::url::encode(slug))
-}
+use super::{ApiClient, endpoint_path};
 
 impl ApiClient {
     /// `GET /api/endpoints/{slug}/layouts/template`: `{ templates: [...] }`.

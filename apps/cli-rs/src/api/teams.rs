@@ -9,14 +9,6 @@ fn team_path(team_id: &str) -> String {
     format!("/api/teams/{}", crate::util::url::encode(team_id))
 }
 
-/// The answer's JSON as the server sent it, `null` for an empty body (204).
-fn raw(resp: super::client::ApiResponse) -> Result<Value> {
-    if resp.body.trim().is_empty() {
-        return Ok(Value::Null);
-    }
-    Ok(serde_json::from_str(&resp.body)?)
-}
-
 impl ApiClient {
     pub async fn list_teams(&self) -> Result<Fetched<Vec<Team>>> {
         self.require_auth()?;
@@ -71,7 +63,7 @@ impl ApiClient {
                 &json!({ "email": email }),
             )
             .await?;
-        raw(resp)
+        resp.json()
     }
 
     pub async fn list_invites(&self) -> Result<Fetched<Vec<TeamInvite>>> {
@@ -118,9 +110,9 @@ impl ApiClient {
     /// The route's own answer (`{ success: true }`), for `--json`.
     pub async fn rename_team(&self, team_id: &str, name: &str) -> Result<Value> {
         self.require_auth()?;
-        raw(self
-            .patch(&team_path(team_id), &json!({ "name": name }))
-            .await?)
+        self.patch(&team_path(team_id), &json!({ "name": name }))
+            .await?
+            .json()
     }
 
     /// Delete a team the caller owns. An API key gets 202 `{ approval }` (the
@@ -128,7 +120,7 @@ impl ApiClient {
     /// answer is returned so the caller can tell the two apart.
     pub async fn delete_team(&self, team_id: &str) -> Result<Value> {
         self.require_auth()?;
-        raw(self.delete(&team_path(team_id)).await?)
+        self.delete(&team_path(team_id)).await?.json()
     }
 
     pub async fn remove_team_member(&self, team_id: &str, user_id: &str) -> Result<()> {
@@ -145,21 +137,21 @@ impl ApiClient {
     /// The route's own answer (`{ success: true }`), for `--json`.
     pub async fn leave_team(&self, team_id: &str) -> Result<Value> {
         self.require_auth()?;
-        raw(self
-            .post(&format!("{}/leave", team_path(team_id)), &json!({}))
-            .await?)
+        self.post(&format!("{}/leave", team_path(team_id)), &json!({}))
+            .await?
+            .json()
     }
 
     /// The route's own answer (`{ revoked: true }`), for `--json`.
     pub async fn withdraw_invite(&self, team_id: &str, invite_id: &str) -> Result<Value> {
         self.require_auth()?;
-        raw(self
-            .delete(&format!(
-                "{}/invites/{}",
-                team_path(team_id),
-                crate::util::url::encode(invite_id)
-            ))
-            .await?)
+        self.delete(&format!(
+            "{}/invites/{}",
+            team_path(team_id),
+            crate::util::url::encode(invite_id)
+        ))
+        .await?
+        .json()
     }
 
     /// What changing a team's seat count would cost (owner only). Read

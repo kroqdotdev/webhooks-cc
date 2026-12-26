@@ -3,7 +3,7 @@ use futures::FutureExt;
 use futures::StreamExt;
 use futures::future::BoxFuture;
 use futures::stream::FuturesUnordered;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, watch};
@@ -11,9 +11,10 @@ use tokio::sync::{mpsc, watch};
 use crate::api::ApiClient;
 use crate::api::stream::join_stream;
 use crate::cli::output::{
-    bold, dim, green, method_color, print_reconnected, print_reconnecting, print_too_large, red,
-    sanitize, sanitize_line,
+    bold, capture_target, dim, green, method_color, print_reconnected, print_reconnecting,
+    print_too_large, red, sanitize, sanitize_line,
 };
+use crate::cli::send::parse_headers;
 use crate::share::{self, Kind, Rewrite, Session, Update};
 use crate::tunnel::{EMAIL_SKIPPED, EmailOptions, Tunnel, email_target_url, parse_target};
 use crate::types::{
@@ -54,13 +55,7 @@ pub async fn run(
         None
     };
 
-    let mut extra_headers = HashMap::new();
-    for h in &headers {
-        let (k, v) = h.split_once(':').ok_or_else(|| {
-            crate::error::CliError::Usage(format!("invalid header: {h} (expected Key:Value)"))
-        })?;
-        extra_headers.insert(k.trim().to_string(), v.trim().to_string());
-    }
+    let extra_headers = parse_headers(&headers)?;
 
     // Create or reuse endpoint
     let (slug, email_address, created) = match endpoint_slug {
@@ -418,7 +413,7 @@ pub async fn run(
         );
     }
     if let Some(reason) = live_ended {
-        live_stopped(json, &reason);
+        crate::outln!("{}", live_stopped_line(json, &reason));
     }
     if let Some(task) = live_task {
         task.abort();
@@ -1010,10 +1005,6 @@ fn outcome_note(outcome: &str) -> Option<String> {
 /// Why a live relay ended when its user stopped `whk`.
 const STOPPED_HERE: &str = "you stopped it on this computer";
 
-fn live_stopped(json: bool, reason: &str) {
-    crate::outln!("{}", live_stopped_line(json, reason));
-}
-
 fn live_stopped_line(json: bool, reason: &str) -> String {
     if json {
         serde_json::json!({ "event": "live_stopped", "reason": reason }).to_string()
@@ -1042,23 +1033,11 @@ fn email_shape(options: &EmailOptions) -> String {
 /// an email the recipient and subject, then the outcome.
 fn request_line(req: &CapturedRequest, outcome: &str) -> String {
     let time = chrono::Local::now().format("%H:%M:%S").to_string();
-    let what = if req.is_email() {
-        let subject = req
-            .email_subject()
-            .unwrap_or_else(|| "(no subject)".to_string());
-        format!(
-            "{} {}",
-            sanitize_line(&req.path),
-            bold(&sanitize_line(&subject))
-        )
-    } else {
-        sanitize_line(&req.path)
-    };
     format!(
         "  {} {} {} -> {}",
         dim(&time),
         method_color(&req.method),
-        what,
+        capture_target(req),
         outcome
     )
 }
@@ -1091,6 +1070,7 @@ fn forwarded_event(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{client, serve};
     use std::time::Duration;
 
     fn email() -> CapturedRequest {
@@ -1293,8 +1273,8 @@ mod tests {
 
     #[test]
     fn captures_after_a_drop_are_forwarded_however_many_were_relayed_before() {
-        // The reviewer's case: ten relayed POST /hooks, their stream copies
-        // seen while connected, then a drop: the next POSTs must reach the app.
+        // Ten relayed POST /hooks, their stream copies seen while connected,
+        // then a drop: the next POSTs must reach the app.
         for edge_names_ids in [true, false] {
             let mut relay = LiveRelay::default();
             relay.on_update(&Update::Reconnected);
@@ -1333,8 +1313,8 @@ mod tests {
 
     #[test]
     fn captures_made_offline_are_forwarded_once_when_the_relay_reconnects_first() {
-        // The reviewer's case: both connections were down, the relay came
-        // back first, then the stream replayed what was captured meanwhile.
+        // Both connections were down, the relay came back first, then the
+        // stream replayed what was captured meanwhile.
         let mut relay = LiveRelay::default();
         relay.on_update(&Update::Reconnected);
         relay.on_update(&dropped());
@@ -1481,12 +1461,8 @@ mod tests {
                 Ok(Json(record))
             }),
         );
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let base = format!("http://{}", listener.local_addr().unwrap());
-        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let client =
-            ApiClient::with_credentials(Some(&base), Some(&base), Some("whcc_test".into()), None)
-                .unwrap();
+        let base = serve(app).await;
+        let client = client(&base);
         let due = [
             "answered1",
             "offline1",
@@ -1510,9 +1486,7 @@ mod tests {
         // Accepts the connection and never answers.
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
-        let client =
-            ApiClient::with_credentials(Some(&base), Some(&base), Some("whcc_test".into()), None)
-                .unwrap();
+        let client = client(&base);
         // More than are checked at once.
         let due: Vec<_> = (0..CHECKS_AT_ONCE * 2)
             .map(|i| capture(&format!("c{i}"), "POST", "/hooks"))

@@ -185,7 +185,7 @@ pub struct CapturedRequest {
     /// an endpoint with layouts have it, once their parse is done: in full
     /// from `GET /api/requests/{id}`, as a summary in lists (`partial`), and
     /// never in the stream. Boxed: most requests have none, and every
-    /// request is moved around the TUI's messages.
+    /// request is moved around by value.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parsed: Option<Box<ParsedEmail>>,
     /// What the sender got while `whk tunnel --live` relayed the capture:
@@ -399,8 +399,6 @@ impl CapturedRequest {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RequestList {
     pub requests: Vec<CapturedRequest>,
-    #[serde(default)]
-    pub count: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -441,36 +439,6 @@ pub struct SearchHit {
     pub detected_provider: Option<String>,
     #[serde(rename = "detectedEvent", default)]
     pub detected_event: Option<String>,
-}
-
-impl From<SearchHit> for CapturedRequest {
-    /// Search rows have no endpoint id (only a slug), so `endpoint_id` is left
-    /// empty; the TUI shows search hits through the request views, which never
-    /// read it.
-    fn from(hit: SearchHit) -> Self {
-        CapturedRequest {
-            id: hit.id,
-            endpoint_id: String::new(),
-            method: hit.method,
-            path: hit.path,
-            headers: hit.headers,
-            body: hit.body,
-            body_raw: None,
-            query_params: hit.query_params,
-            query_raw: None,
-            content_type: hit.content_type,
-            ip: hit.ip,
-            size: hit.size,
-            received_at: hit.received_at,
-            signature_verified: None,
-            signature_error: None,
-            signing_provider: None,
-            kind: None,
-            email: None,
-            parsed: None,
-            live_response: None,
-        }
-    }
 }
 
 /// The search route returns a bare JSON array (one page), so this wraps it
@@ -556,7 +524,7 @@ pub struct PageOverage {
     pub max: u64,
 }
 
-/// What visitors downloaded from `whk share` previews this UTC month.
+/// What `whk share` previews moved, both ways, this UTC month.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PreviewDataUsage {
@@ -930,16 +898,6 @@ pub enum SseEvent {
     },
 }
 
-// ---------------------------------------------------------------------------
-// API error response
-// ---------------------------------------------------------------------------
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ApiErrorBody {
-    #[serde(default)]
-    pub error: String,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1292,11 +1250,7 @@ mod parsed_tests {
         assert!(requests[0].parsed.as_ref().unwrap().partial);
         assert!(requests[1].parsed.is_none());
 
-        let printed = serde_json::to_value(RequestList {
-            requests,
-            count: None,
-        })
-        .unwrap();
+        let printed = serde_json::to_value(RequestList { requests }).unwrap();
         assert_eq!(printed["requests"][0]["parsed"]["partial"], true);
         assert_eq!(printed["requests"][0]["parsed"]["fields"]["order"], "1001");
         // HTTP requests never had `parsed`, and --json does not add it.

@@ -301,6 +301,21 @@ pub fn print_search_hit(hit: &SearchHit) {
     );
 }
 
+/// What a capture was sent to, for a line of output: the path, or an email's
+/// recipient and subject.
+pub(crate) fn capture_target(req: &CapturedRequest) -> String {
+    let path = sanitize_line(&req.path);
+    if !req.is_email() {
+        return path;
+    }
+    // The stream sends an email's headers, not its parsed summary, so the
+    // subject comes from either (`email_subject`).
+    let subject = req
+        .email_subject()
+        .unwrap_or_else(|| "(no subject)".to_string());
+    format!("{path} {}", bold(&sanitize_line(&subject)))
+}
+
 pub fn print_request_line(req: &CapturedRequest) {
     let time = format_timestamp(req.received_at);
     let method = method_color(&req.method);
@@ -553,8 +568,8 @@ pub fn allowance_lines(usage: &UsageInfo) -> Vec<(&'static str, String)> {
     if let Some(preview) = &usage.preview_data {
         let mut text = format!(
             "{} of {}",
-            crate::cli::share::data(preview.bytes),
-            crate::cli::share::data(preview.limit_bytes)
+            format_bytes(preview.bytes as usize),
+            format_bytes(preview.limit_bytes as usize)
         );
         let resets = preview.resets_at.as_ref().map(|t| t.display());
         match (preview.over, resets) {

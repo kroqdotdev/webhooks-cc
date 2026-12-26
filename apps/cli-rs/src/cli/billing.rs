@@ -13,7 +13,9 @@ use anyhow::Result;
 use serde_json::{Value, json};
 
 use crate::api::ApiClient;
-use crate::cli::account::{ApprovalOptions, ask};
+use crate::cli::ApprovalArgs;
+use crate::cli::account::ask;
+use crate::cli::keys::deadline;
 use crate::cli::output::{bold, dim, green, sanitize};
 use crate::error::CliError;
 use crate::util::format::format_timestamp;
@@ -102,7 +104,7 @@ pub async fn change(
     client: &ApiClient,
     team: Option<&str>,
     change: Change,
-    opts: ApprovalOptions,
+    opts: ApprovalArgs,
     json: bool,
 ) -> Result<()> {
     let team = match team {
@@ -334,7 +336,7 @@ pub async fn budget(
     client: &ApiClient,
     team: Option<&str>,
     amount: Option<&str>,
-    opts: ApprovalOptions,
+    opts: ApprovalArgs,
     json: bool,
 ) -> Result<()> {
     let cents = amount.map(parse_budget).transpose()?;
@@ -425,14 +427,6 @@ pub struct CheckoutArgs {
     pub team: Option<String>,
 }
 
-fn is_uuid(value: &str) -> bool {
-    value.len() == 36
-        && value.char_indices().all(|(i, c)| match i {
-            8 | 13 | 18 | 23 => c == '-',
-            _ => c.is_ascii_hexdigit(),
-        })
-}
-
 /// The request body: the kind as the API names it, and only what was given.
 async fn checkout_body(client: &ApiClient, args: CheckoutArgs) -> Result<Value> {
     let mut body = json!({ "kind": args.kind.replace('-', "_") });
@@ -452,13 +446,10 @@ async fn checkout_body(client: &ApiClient, args: CheckoutArgs) -> Result<Value> 
         body["resource"] = json!(resource);
     }
     if let Some(team) = args.team {
-        let id = if is_uuid(&team) {
+        let id = if crate::util::is_uuid(&team) {
             team
         } else {
-            let teams = client.list_teams().await?;
-            crate::cli::teams::resolve_team(&teams.value, &team)?
-                .id
-                .clone()
+            crate::cli::teams::find_team(client, &team).await?.id
         };
         body["teamId"] = json!(id);
     }
@@ -551,11 +542,6 @@ fn cancelled_line(link: &Value) -> String {
     )
 }
 
-fn deadline(timeout: &str) -> Result<Instant> {
-    let ms = crate::cli::wait::parse_timeout(timeout)?;
-    Ok(Instant::now() + Duration::from_millis(ms.max(0) as u64))
-}
-
 /// How the paid link is printed with --json: pretty on its own, a compact
 /// line when it follows the open link's line (NDJSON).
 #[derive(Clone, Copy)]
@@ -601,9 +587,6 @@ async fn wait_until_paid(
                     .map(Duration::from_secs)
                     .unwrap_or(POLL_EVERY);
                 let left = deadline.saturating_duration_since(Instant::now());
-                if left.is_zero() {
-                    return Err(out_of_time(expired_at.is_some(), unsettled));
-                }
                 tokio::time::sleep(asked.max(POLL_EVERY).min(left)).await;
                 continue;
             }
@@ -643,9 +626,6 @@ async fn wait_until_paid(
             }
         }
         let left = deadline.saturating_duration_since(Instant::now());
-        if left.is_zero() {
-            return Err(out_of_time(expired_at.is_some(), unsettled));
-        }
         tokio::time::sleep(POLL_EVERY.min(left)).await;
     }
 }
@@ -767,7 +747,7 @@ pub async fn show(client: &ApiClient, json: bool) -> Result<()> {
     Ok(())
 }
 
-fn date(v: &Value) -> Option<String> {
+pub(crate) fn date(v: &Value) -> Option<String> {
     let s = v.as_str()?;
     chrono::DateTime::parse_from_rfc3339(s)
         .ok()
@@ -903,9 +883,7 @@ fn summary_lines(b: &Value) -> Vec<String> {
                 line.push_str(&format!(", {}", status.replace('_', " ")));
             }
             out.push(line);
-            if let Some(when) = date(&team["billingPeriodEnd"])
-                .or_else(|| team["billingPeriodEnd"].as_i64().map(format_timestamp))
-            {
+            if let Some(when) = team["billingPeriodEnd"].as_i64().map(format_timestamp) {
                 let verb = if team["cancelAtPeriodEnd"].as_bool() == Some(true) {
                     "ends"
                 } else {
@@ -929,6 +907,7 @@ fn summary_lines(b: &Value) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{approval_args, client, serve};
     use serde_json::json;
 
     #[test]
@@ -1035,14 +1014,7 @@ mod tests {
                     }
                 }),
             );
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
-        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        (base, asked)
-    }
-
-    fn client(base: &str) -> ApiClient {
-        ApiClient::with_credentials(Some(base), Some(base), Some("whcc_test".into()), None).unwrap()
+        (serve(app).await, asked)
     }
 
     fn args(kind: &str) -> CheckoutArgs {
@@ -1313,23 +1285,7 @@ mod tests {
         assert!(!lines.contains("Teams:"));
     }
 
-    async fn serve(app: axum::Router) -> String {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
-        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        base
-    }
-
     const TEAM: &str = "4f8d6a5e-1c2f-4f3a-9d7e-2a1b3c4d5e6f";
-
-    fn opts() -> ApprovalOptions {
-        ApprovalOptions {
-            remote: true,
-            no_browser: true,
-            no_wait: false,
-            timeout: "1m".into(),
-        }
-    }
 
     /// A team route, its seats asking for approval, and an approval whose
     /// result is `result`.
@@ -1389,7 +1345,7 @@ mod tests {
             &client(&base),
             Some("payments"),
             Change::Seats(5),
-            opts(),
+            approval_args(),
             true,
         )
         .await
@@ -1397,38 +1353,38 @@ mod tests {
         assert_eq!(seen.lock().unwrap().clone(), Some(json!({ "seats": 5 })));
     }
 
+    /// The error of a seat change whose approval ended in `result`.
+    async fn refused_change(result: Value) -> anyhow::Error {
+        let base = serve(app(result, Default::default())).await;
+        change(
+            &client(&base),
+            Some(TEAM),
+            Change::Seats(5),
+            approval_args(),
+            true,
+        )
+        .await
+        .unwrap_err()
+    }
+
     #[tokio::test]
     async fn a_change_refused_on_a_fresh_quote_is_quote_changed() {
-        let seen = std::sync::Arc::new(std::sync::Mutex::new(None));
-        let base = serve(app(
-            json!({
-                "executed": false, "code": "quote_changed",
-                "reason": "Nothing was changed: the price changed."
-            }),
-            seen,
-        ))
+        let error = refused_change(json!({
+            "executed": false, "code": "quote_changed",
+            "reason": "Nothing was changed: the price changed."
+        }))
         .await;
-        let error = change(&client(&base), Some(TEAM), Change::Seats(5), opts(), true)
-            .await
-            .unwrap_err();
         let c = crate::error::classify(&error);
         assert_eq!((c.code, c.exit), ("quote_changed", 8));
     }
 
     #[tokio::test]
     async fn another_refusal_keeps_the_servers_code() {
-        let seen = std::sync::Arc::new(std::sync::Mutex::new(None));
-        let base = serve(app(
-            json!({
-                "executed": false, "code": "payment_failed",
-                "reason": "Nothing was changed: your payment method was declined."
-            }),
-            seen,
-        ))
+        let error = refused_change(json!({
+            "executed": false, "code": "payment_failed",
+            "reason": "Nothing was changed: your payment method was declined."
+        }))
         .await;
-        let error = change(&client(&base), Some(TEAM), Change::Seats(5), opts(), true)
-            .await
-            .unwrap_err();
         let c = crate::error::classify(&error);
         assert_eq!((c.code, c.exit), ("billing_refused", 1));
         assert_eq!(c.reason.as_deref(), Some("payment_failed"));
@@ -1437,18 +1393,11 @@ mod tests {
 
     #[tokio::test]
     async fn an_unknown_outcome_says_to_check_billing() {
-        let seen = std::sync::Arc::new(std::sync::Mutex::new(None));
-        let base = serve(app(
-            json!({
-                "executed": null, "code": "outcome_unknown",
-                "reason": "The change may or may not have been made. Check billing before asking again."
-            }),
-            seen,
-        ))
+        let error = refused_change(json!({
+            "executed": null, "code": "outcome_unknown",
+            "reason": "The change may or may not have been made. Check billing before asking again."
+        }))
         .await;
-        let error = change(&client(&base), Some(TEAM), Change::Seats(5), opts(), true)
-            .await
-            .unwrap_err();
         let c = crate::error::classify(&error);
         assert_eq!((c.code, c.exit), ("outcome_unknown", 1));
     }

@@ -9,30 +9,12 @@ use anyhow::Result;
 use serde_json::{Value, json};
 
 use crate::api::ApiClient;
+use crate::cli::ApprovalArgs;
 use crate::cli::keys::{collect, deadline, show_approval};
 use crate::cli::output::{bold, dim, green, red, sanitize, sanitize_line};
 use crate::error::CliError;
 use crate::types::Approval;
 use crate::util::format::format_timestamp;
-
-/// How whk shows and follows an approval.
-pub struct ApprovalOptions {
-    pub remote: bool,
-    pub no_browser: bool,
-    pub no_wait: bool,
-    pub timeout: String,
-}
-
-impl From<crate::cli::ApprovalArgs> for ApprovalOptions {
-    fn from(args: crate::cli::ApprovalArgs) -> Self {
-        Self {
-            remote: args.remote,
-            no_browser: args.no_browser,
-            no_wait: args.no_wait,
-            timeout: args.timeout,
-        }
-    }
-}
 
 /// Follows the answer of a route that asks for approval with an API key:
 /// shows the link and waits for the result, or prints what a browser
@@ -40,7 +22,7 @@ impl From<crate::cli::ApprovalArgs> for ApprovalOptions {
 pub(crate) async fn ask(
     client: &ApiClient,
     answer: Value,
-    opts: ApprovalOptions,
+    opts: ApprovalArgs,
     json: bool,
     done: impl FnOnce(&Value),
 ) -> Result<()> {
@@ -94,7 +76,7 @@ pub(crate) fn print_json(value: &Value) -> Result<()> {
 pub async fn rename(
     client: &ApiClient,
     name: Option<&str>,
-    opts: ApprovalOptions,
+    opts: ApprovalArgs,
     json: bool,
 ) -> Result<()> {
     let answer = client.rename_account(name).await?;
@@ -205,7 +187,7 @@ pub async fn share_links_create(
     request_id: &str,
     expires_in_days: u32,
     show_signatures: bool,
-    opts: ApprovalOptions,
+    opts: ApprovalArgs,
     json: bool,
 ) -> Result<()> {
     let request_id = crate::util::request_id(request_id)?;
@@ -429,7 +411,7 @@ pub async fn domains_remove(
     client: &ApiClient,
     id: &str,
     team: Option<&str>,
-    opts: ApprovalOptions,
+    opts: ApprovalArgs,
     json: bool,
 ) -> Result<()> {
     let answer = client.remove_domain(id, team).await?;
@@ -443,6 +425,7 @@ pub async fn domains_remove(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{approval_args, client, serve};
     use axum::Router;
     use axum::routing::{get, post};
     use std::sync::{Arc, Mutex};
@@ -462,26 +445,6 @@ mod tests {
             "url": "https://webhooks.cc/approve?code=ABCD-EFGH",
             "expiresAt": "2026-11-13T12:15:00.000Z",
         })
-    }
-
-    async fn serve(app: Router) -> String {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
-        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        base
-    }
-
-    fn client(base: &str) -> ApiClient {
-        ApiClient::with_credentials(Some(base), Some(base), Some("whcc_test".into()), None).unwrap()
-    }
-
-    fn options() -> ApprovalOptions {
-        ApprovalOptions {
-            remote: true,
-            no_browser: true,
-            no_wait: false,
-            timeout: "1m".into(),
-        }
     }
 
     #[tokio::test]
@@ -528,7 +491,7 @@ mod tests {
             "0b0e1c2d-3f40-4a5b-8c6d-7e8f90a1b2c3",
             30,
             false,
-            options(),
+            approval_args(),
             true,
         )
         .await

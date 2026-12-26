@@ -251,10 +251,6 @@ impl Slot {
         self.text("assertion_expires").unwrap_or_default()
     }
 
-    pub fn assertion_expires_ms(&self) -> i64 {
-        self.assertion_expires_ms
-    }
-
     /// `scope`, `email`, `client_name` or `saved_at`, when stored as a string.
     pub fn info(&self, key: &str) -> Option<&str> {
         self.text(key)
@@ -283,12 +279,6 @@ impl Slot {
             "access_token_expires".into(),
             format_timestamp(expires_ms).into(),
         );
-    }
-
-    /// Forgets the cached token, so the next use exchanges a new one.
-    pub fn clear_token(&mut self) {
-        self.fields.remove("access_token");
-        self.fields.remove("access_token_expires");
     }
 
     pub fn to_value(&self) -> Value {
@@ -629,7 +619,7 @@ impl CredentialStore {
         text.push('\n');
 
         let result = (|| {
-            let mut file = create_private_file(&temp)?;
+            let mut file = crate::util::create_new(&temp, None)?;
             file.write_all(text.as_bytes())?;
             file.sync_all()?;
             drop(file);
@@ -659,24 +649,6 @@ fn create_private_dir(dir: &Path) -> io::Result<()> {
     fs::create_dir_all(dir)
 }
 
-#[cfg(unix)]
-fn create_private_file(path: &Path) -> io::Result<fs::File> {
-    use std::os::unix::fs::OpenOptionsExt;
-    fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)
-}
-
-#[cfg(not(unix))]
-fn create_private_file(path: &Path) -> io::Result<fs::File> {
-    fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -688,14 +660,9 @@ mod tests {
         "/../../packages/sdk/conformance/agent-credentials.json"
     );
 
-    fn vectors() -> Option<Value> {
-        match fs::read_to_string(VECTORS) {
-            Ok(text) => Some(serde_json::from_str(&text).expect("vectors are JSON")),
-            Err(_) => {
-                eprintln!("SKIPPING: {VECTORS} does not exist yet");
-                None
-            }
-        }
+    fn vectors() -> Value {
+        let text = fs::read_to_string(VECTORS).expect("the shared vectors");
+        serde_json::from_str(&text).expect("vectors are JSON")
     }
 
     fn ms(iso: &str) -> i64 {
@@ -710,7 +677,7 @@ mod tests {
 
     #[test]
     fn path_vectors() {
-        let Some(v) = vectors() else { return };
+        let v = vectors();
         for case in list(&v, "paths") {
             let env: HashMap<String, String> =
                 serde_json::from_value(case["env"].clone()).unwrap_or_default();
@@ -732,7 +699,7 @@ mod tests {
 
     #[test]
     fn issuer_vectors() {
-        let Some(v) = vectors() else { return };
+        let v = vectors();
         for case in list(&v, "issuers") {
             let input = case["input"].as_str().unwrap();
             assert_eq!(
@@ -745,7 +712,7 @@ mod tests {
 
     #[test]
     fn read_vectors() {
-        let Some(v) = vectors() else { return };
+        let v = vectors();
         for case in list(&v, "reads") {
             let file = match (case.get("file"), case.get("fileText")) {
                 (Some(file), _) => Some(file.clone()),
@@ -790,7 +757,7 @@ mod tests {
 
     #[test]
     fn write_vectors() {
-        let Some(v) = vectors() else { return };
+        let v = vectors();
         for case in list(&v, "writes") {
             let before = Some(&case["before"]).filter(|b| !b.is_null());
             let got = apply_write(

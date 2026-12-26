@@ -7,18 +7,10 @@ use serde_json::Value;
 
 use crate::api::ApiClient;
 use crate::api::destinations::DeliveryQuery;
+use crate::cli::account::{print_json, text};
 use crate::cli::confirm::confirm;
 use crate::cli::destinations::when;
 use crate::cli::output::{bold, dim, green, red, sanitize_line};
-
-fn text<'a>(value: &'a Value, field: &str) -> &'a str {
-    value.get(field).and_then(Value::as_str).unwrap_or("")
-}
-
-fn print_json(answer: &crate::api::client::Fetched<Value>) -> Result<()> {
-    crate::outln!("{}", serde_json::to_string_pretty(&answer.json())?);
-    Ok(())
-}
 
 fn status_label(status: &str) -> String {
     let padded = format!("{status:<9}");
@@ -201,7 +193,7 @@ pub async fn list(
     if let Some(request) = request {
         let answer = client.request_deliveries(request.trim()).await?;
         if json {
-            return print_json(&answer);
+            return print_json(&answer.json());
         }
         let list = answer.value.as_array().cloned().unwrap_or_default();
         if list.is_empty() {
@@ -216,7 +208,7 @@ pub async fn list(
     let slug = slug.unwrap_or_default();
     let answer = client.list_deliveries(slug, query).await?;
     if json {
-        return print_json(&answer);
+        return print_json(&answer.json());
     }
     let list = answer.value.as_array().cloned().unwrap_or_default();
     if list.is_empty() {
@@ -264,7 +256,7 @@ pub async fn summary(
         .delivery_summary(slug, destination.map(str::trim))
         .await?;
     if json {
-        return print_json(&answer);
+        return print_json(&answer.json());
     }
     if let Some(id) = destination {
         crate::outln!(
@@ -326,7 +318,7 @@ pub async fn redeliver(
         .await
         .map_err(|error| maybe_queued(error, request_id))?;
     if json {
-        return print_json(&answer);
+        return print_json(&answer.json());
     }
     crate::outln!(
         "{} Queued {} {}",
@@ -375,7 +367,7 @@ pub async fn redeliver_failed(
         .redeliver_failed(slug, destination.map(str::trim))
         .await?;
     if json {
-        return print_json(&answer);
+        return print_json(&answer.json());
     }
     let queued = answer
         .value
@@ -393,6 +385,7 @@ pub async fn redeliver_failed(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{client, serve};
     use serde_json::json;
 
     #[test]
@@ -502,17 +495,6 @@ mod tests {
         .join("\n");
         assert!(lines.contains("10 delivered, 2 failed"), "{lines}");
         assert!(lines.contains("4 of 40 kept"), "{lines}");
-    }
-
-    async fn serve(app: axum::Router) -> String {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
-        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        base
-    }
-
-    fn client(base: &str) -> ApiClient {
-        ApiClient::with_credentials(Some(base), Some(base), Some("whcc_test".into()), None).unwrap()
     }
 
     #[tokio::test]

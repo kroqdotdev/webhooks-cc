@@ -19,7 +19,7 @@ export interface ParsedPagesUsage {
   resetsAt: string | null;
 }
 
-/** What visitors downloaded from `whk share` previews this UTC month. */
+/** What `whk share` previews moved, both ways, this UTC month. */
 export interface PreviewDataUsage {
   bytes: number;
   limitBytes: number;

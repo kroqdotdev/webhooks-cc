@@ -12,15 +12,11 @@ use anyhow::Result;
 use serde_json::{Map, Value, json};
 
 use crate::api::ApiClient;
+use crate::cli::account::print_json;
 use crate::cli::confirm::confirm;
 use crate::cli::output::{bold, dim, green, sanitize_line};
 use crate::error::CliError;
 use crate::util::format::{format_timestamp, parse_duration};
-
-fn print_json(answer: &crate::api::client::Fetched<Value>) -> Result<()> {
-    crate::outln!("{}", serde_json::to_string_pretty(&answer.json())?);
-    Ok(())
-}
 
 pub async fn one(client: &ApiClient, request_id: &str, yes: bool, json: bool) -> Result<()> {
     let request_id = crate::util::request_id(request_id)?;
@@ -46,7 +42,7 @@ pub async fn one(client: &ApiClient, request_id: &str, yes: bool, json: bool) ->
         }
     })?;
     if json {
-        return print_json(&answer);
+        return print_json(&answer.json());
     }
     if answer.value.get("queued").and_then(Value::as_bool) == Some(true) {
         crate::outln!(
@@ -198,7 +194,7 @@ pub async fn range(
     )?;
     let answer = client.replay_range(slug, &body).await?;
     if json {
-        return print_json(&answer);
+        return print_json(&answer.json());
     }
     let count = |field: &str| answer.value.get(field).and_then(Value::as_u64).unwrap_or(0);
     let found = count("requests");
@@ -217,7 +213,7 @@ pub async fn range(
                 "That is the most one call takes ({limit}). For the rest:"
             )),
             continue_command(
-                client.base_url(),
+                &client.base_url,
                 slug,
                 &body,
                 continuation_until(&body, &answer.value, now),
@@ -239,6 +235,7 @@ pub async fn range(
 mod tests {
     use super::*;
     use crate::error::classify;
+    use crate::test_support::{client, serve};
 
     const NOW: i64 = 1_800_000_000_000;
 
@@ -294,17 +291,6 @@ mod tests {
             continue_command("https://webhooks.cc", "acme", &body, until, 42, false),
             "whk requests replay-range --api-url=https://webhooks.cc acme --since=42 --until=1799999999000"
         );
-    }
-
-    async fn serve(app: axum::Router) -> String {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
-        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        base
-    }
-
-    fn client(base: &str) -> ApiClient {
-        ApiClient::with_credentials(Some(base), Some(base), Some("whcc_test".into()), None).unwrap()
     }
 
     #[tokio::test]

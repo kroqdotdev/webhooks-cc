@@ -38,44 +38,26 @@ mod tests {
 
     use super::*;
 
-    fn read_tree(dir: &Path, prefix: &str, out: &mut BTreeMap<String, String>) {
-        for entry in std::fs::read_dir(dir).unwrap() {
-            let entry = entry.unwrap();
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let rel = if prefix.is_empty() {
-                name
-            } else {
-                format!("{prefix}/{name}")
-            };
-            if entry.file_type().unwrap().is_dir() {
-                read_tree(&entry.path(), &rel, out);
-            } else {
-                out.insert(rel, std::fs::read_to_string(entry.path()).unwrap());
-            }
-        }
-    }
-
     #[test]
     fn embeds_exactly_the_plugins_skill() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../plugins/webhooks-cc/skills/webhooks-cc");
-        let mut on_disk = BTreeMap::new();
-        read_tree(&dir, "", &mut on_disk);
-        let embedded: BTreeMap<String, String> = FILES
+        let on_disk = super::super::read_tree(&dir).unwrap().files;
+        let embedded: BTreeMap<String, Vec<u8>> = FILES
             .iter()
-            .map(|(path, text)| (path.to_string(), text.to_string()))
+            .map(|(path, text)| (path.to_string(), text.as_bytes().to_vec()))
             .collect();
         assert_eq!(
             on_disk.keys().collect::<Vec<_>>(),
             embedded.keys().collect::<Vec<_>>(),
             "list every file of plugins/webhooks-cc/skills/webhooks-cc in FILES"
         );
-        assert_eq!(
-            on_disk, embedded,
+        assert!(
+            on_disk == embedded,
             "the embedded skill differs from the plugin's"
         );
         assert!(
-            embedded["SKILL.md"].contains(&format!("name: {NAME}\n")),
+            String::from_utf8_lossy(&embedded["SKILL.md"]).contains(&format!("name: {NAME}\n")),
             "the skill's name is its directory name"
         );
     }

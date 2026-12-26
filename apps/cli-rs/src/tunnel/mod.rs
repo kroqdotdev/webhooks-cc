@@ -22,11 +22,6 @@ const SENSITIVE_HEADERS: &[&str] = &[
 /// Proxy/infrastructure headers stripped to avoid duplication.
 const PROXY_HEADERS: &[&str] = &[
     "cdn-loop",
-    "cf-connecting-ip",
-    "cf-ipcountry",
-    "cf-ray",
-    "cf-visitor",
-    "cf-warp-tag-id",
     "true-client-ip",
     "via",
     "x-forwarded-for",
@@ -266,7 +261,7 @@ fn should_filter_header(lower: &str) -> bool {
             return true;
         }
     }
-    // Also filter cf-* headers
+    // Filter cf-* headers
     lower.starts_with("cf-")
 }
 
@@ -569,6 +564,7 @@ mod email_tests {
 #[cfg(test)]
 mod email_live_tests {
     use super::*;
+    use crate::test_support::serve;
     use axum::Json;
     use axum::Router;
     use axum::extract::{Path, Request, State};
@@ -667,12 +663,7 @@ mod email_live_tests {
             .route("/api/requests/{id}/render", post(render))
             .fallback(local_target)
             .with_state(seen.clone());
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        tokio::spawn(async move {
-            axum::serve(listener, app).await.unwrap();
-        });
-        (format!("http://127.0.0.1:{}", addr.port()), seen)
+        (serve(app).await, seen)
     }
 
     fn client(base: &str) -> ApiClient {

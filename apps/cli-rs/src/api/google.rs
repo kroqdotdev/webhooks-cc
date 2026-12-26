@@ -6,58 +6,49 @@
 use anyhow::Result;
 use serde_json::{Value, json};
 
-use super::ApiClient;
-
-fn body(resp: super::client::ApiResponse) -> Result<Value> {
-    if resp.body.trim().is_empty() {
-        return Ok(Value::Null);
-    }
-    Ok(serde_json::from_str(&resp.body)?)
-}
+use super::{ApiClient, endpoint_path};
 
 impl ApiClient {
     pub async fn google_connections(&self) -> Result<Value> {
         self.require_auth()?;
-        body(self.get("/api/integrations/google/connections").await?)
+        self.get("/api/integrations/google/connections")
+            .await?
+            .json()
     }
 
     pub async fn google_connect(&self) -> Result<Value> {
         self.require_auth()?;
-        body(
-            self.post("/api/integrations/google/start", &json!({}))
-                .await?,
-        )
+        self.post("/api/integrations/google/start", &json!({}))
+            .await?
+            .json()
     }
 
     pub async fn google_pick(&self, connection_id: &str) -> Result<Value> {
         self.require_auth()?;
-        body(
-            self.post(
-                "/api/integrations/google/pick",
-                &json!({ "connectionId": connection_id }),
-            )
-            .await?,
+        self.post(
+            "/api/integrations/google/pick",
+            &json!({ "connectionId": connection_id }),
         )
+        .await?
+        .json()
     }
 
     pub async fn google_tabs(&self, connection_id: &str, spreadsheet_id: &str) -> Result<Value> {
         self.require_auth()?;
-        body(
-            self.get(&format!(
-                "/api/integrations/google/spreadsheets?connectionId={}&spreadsheetId={}",
-                crate::util::url::encode(connection_id),
-                crate::util::url::encode(spreadsheet_id)
-            ))
-            .await?,
-        )
+        self.get(&format!(
+            "/api/integrations/google/spreadsheets?connectionId={}&spreadsheetId={}",
+            crate::util::url::encode(connection_id),
+            crate::util::url::encode(spreadsheet_id)
+        ))
+        .await?
+        .json()
     }
 
     pub async fn google_create_spreadsheet(&self, input: &Value) -> Result<Value> {
         self.require_auth()?;
-        body(
-            self.post("/api/integrations/google/spreadsheets", input)
-                .await?,
-        )
+        self.post("/api/integrations/google/spreadsheets", input)
+            .await?
+            .json()
     }
 
     pub async fn google_disconnect(&self, connection_id: &str) -> Result<()> {
@@ -72,26 +63,15 @@ impl ApiClient {
 
     pub async fn ai_status(&self, slug: &str) -> Result<Value> {
         self.require_auth()?;
-        body(
-            self.get(&format!(
-                "/api/endpoints/{}/layouts/assist",
-                crate::util::url::encode(slug)
-            ))
-            .await?,
-        )
+        self.get(&format!("{}/layouts/assist", endpoint_path(slug)))
+            .await?
+            .json()
     }
 
     pub async fn ai_setup(&self, slug: &str, input: &Value) -> Result<Value> {
         self.require_auth()?;
-        body(
-            self.post(
-                &format!(
-                    "/api/endpoints/{}/layouts/assist",
-                    crate::util::url::encode(slug)
-                ),
-                input,
-            )
-            .await?,
-        )
+        self.post(&format!("{}/layouts/assist", endpoint_path(slug)), input)
+            .await?
+            .json()
     }
 }

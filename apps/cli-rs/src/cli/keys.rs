@@ -10,7 +10,9 @@ use anyhow::Result;
 use serde_json::{Value, json};
 
 use crate::api::ApiClient;
-use crate::cli::auth::remote_session;
+use crate::cli::ApprovalArgs;
+use crate::cli::account::ask;
+use crate::cli::auth::{remote_session, show_link};
 use crate::cli::output::{bold, dim, green, red, sanitize};
 use crate::error::CliError;
 use crate::types::{Approval, ApprovalAnswer};
@@ -65,40 +67,20 @@ fn format_timestamp_str(iso: &str) -> String {
         .unwrap_or_else(|_| iso.to_string())
 }
 
-pub struct CreateOptions {
-    pub expires_in_days: Option<u32>,
-    pub remote: bool,
-    pub no_browser: bool,
-    pub no_wait: bool,
-    pub timeout: String,
-}
-
-pub async fn create(client: &ApiClient, name: &str, opts: CreateOptions, json: bool) -> Result<()> {
-    let deadline = deadline(&opts.timeout)?;
-    let answer = client.create_api_key(name, opts.expires_in_days).await?;
-
+pub async fn create(
+    client: &ApiClient,
+    name: &str,
+    expires_in_days: Option<u32>,
+    opts: ApprovalArgs,
+    json: bool,
+) -> Result<()> {
+    let answer = client.create_api_key(name, expires_in_days).await?;
     // A browser session gets the key at once; whk never holds one, but the
     // answer is printed the same way if it ever does.
-    let Some(raw_approval) = answer.get("approval") else {
-        print_key(&answer, None, json);
-        return Ok(());
-    };
-    let approval: Approval = serde_json::from_value(raw_approval.clone())?;
-
-    show_approval(&approval, raw_approval, opts.remote, opts.no_browser, json);
-    if opts.no_wait {
-        if !json {
-            crate::outln!(
-                "\n  When it is approved, run {} to collect the key.",
-                bold(&format!("whk approvals wait {}", approval.id))
-            );
-        }
-        return Ok(());
-    }
-    if !json {
-        crate::outln!("\n  Waiting for approval...");
-    }
-    collect(client, &approval.id, deadline, json).await
+    ask(client, answer, opts, json, |key| {
+        print_key(key, None, false)
+    })
+    .await
 }
 
 pub async fn wait(client: &ApiClient, id: &str, timeout: &str, json: bool) -> Result<()> {
@@ -126,8 +108,7 @@ pub(crate) fn deadline(timeout: &str) -> Result<Instant> {
 }
 
 /// Shows the person what to approve, as `whk auth login` does: the link,
-/// and the code the page shows. The browser opens on this machine's own
-/// desktop only.
+/// and the code the page shows.
 pub(crate) fn show_approval(
     approval: &Approval,
     raw: &Value,
@@ -142,19 +123,7 @@ pub(crate) fn show_approval(
     }
     crate::outln!("\n  {}", sanitize(&approval.summary));
     crate::outln!("\n  Open this link to approve it:\n");
-    crate::outln!("    {}\n", bold(&approval.url));
-    crate::outln!(
-        "  The page shows the code {}: approve only if it matches.",
-        green(&approval.code)
-    );
-    if remote {
-        crate::outln!(
-            "  {}",
-            dim("This looks like another machine: open the link in your own browser.")
-        );
-    } else if !no_browser && approval.url.starts_with("https://") {
-        let _ = open::that(&approval.url);
-    }
+    show_link(&approval.url, &approval.code, remote, no_browser);
 }
 
 /// Polls the approval until the person answers, then prints what it granted.
@@ -352,6 +321,7 @@ fn print_key(result: &Value, approval: Option<&Value>, json: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{approval_args, client, serve};
     use axum::Router;
     use axum::routing::{get, post};
     use std::sync::{Arc, Mutex};
@@ -406,30 +376,16 @@ mod tests {
                     }
                 }),
             );
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
-        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let base = serve(app).await;
         (base, asked)
-    }
-
-    fn client(base: &str) -> ApiClient {
-        ApiClient::with_credentials(Some(base), Some(base), Some("whcc_test".into()), None).unwrap()
-    }
-
-    fn options() -> CreateOptions {
-        CreateOptions {
-            expires_in_days: Some(30),
-            remote: true,
-            no_browser: true,
-            no_wait: false,
-            timeout: "1m".into(),
-        }
     }
 
     #[tokio::test]
     async fn asks_then_collects_the_key_once_approved() {
         let (base, asked) = server(vec!["pending", "completed"]).await;
-        create(&client(&base), "CI", options(), true).await.unwrap();
+        create(&client(&base), "CI", Some(30), approval_args(), true)
+            .await
+            .unwrap();
         let body = asked.lock().unwrap().clone().unwrap();
         assert_eq!(body, json!({ "name": "CI", "expiresInDays": 30 }));
     }
@@ -437,7 +393,7 @@ mod tests {
     #[tokio::test]
     async fn a_refused_approval_is_approval_denied() {
         let (base, _) = server(vec!["pending", "denied"]).await;
-        let error = create(&client(&base), "CI", options(), true)
+        let error = create(&client(&base), "CI", Some(30), approval_args(), true)
             .await
             .unwrap_err();
         let c = crate::error::classify(&error);
@@ -463,8 +419,10 @@ mod tests {
     #[tokio::test]
     async fn no_wait_stops_after_asking() {
         let (base, _) = server(vec!["pending"]).await;
-        let mut opts = options();
+        let mut opts = approval_args();
         opts.no_wait = true;
-        create(&client(&base), "CI", opts, true).await.unwrap();
+        create(&client(&base), "CI", Some(30), opts, true)
+            .await
+            .unwrap();
     }
 }

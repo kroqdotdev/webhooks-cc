@@ -241,6 +241,16 @@ fn yes(mut o: Options) -> Options {
     o
 }
 
+fn dry(mut o: Options) -> Options {
+    o.dry_run = true;
+    o
+}
+
+fn local(mut o: Options) -> Options {
+    o.local = true;
+    o
+}
+
 /// As run by a person at a terminal, who can sign in to Codex. The gate in
 /// [`run`] still answers as without one, so these pass `--yes` too.
 fn tty(mut o: Options) -> Options {
@@ -406,14 +416,7 @@ fn installs_every_agent_then_changes_nothing_then_removes_it_all() {
         );
 
         // --remove takes out exactly that.
-        let report = run(
-            &mut h,
-            &yes(Options {
-                remove: true,
-                ..opts(agent)
-            }),
-        )
-        .unwrap();
+        let report = run(&mut h, &yes(opts(agent)).clone_with_remove()).unwrap();
         assert!(
             steps(&report).iter().all(|s| *s == Step::Remove),
             "{agent:?}: {:?}",
@@ -461,13 +464,9 @@ fn the_agents_own_commands_are_run_with_their_flags() {
 
     // Switching to the local server replaces whk's own entry.
     h.fake.calls.clear();
-    let local = |agent| Options {
-        local: true,
-        ..yes(opts(agent))
-    };
-    let report = run(&mut h, &local(Agent::ClaudeCode)).unwrap();
+    let report = run(&mut h, &local(yes(opts(Agent::ClaudeCode)))).unwrap();
     assert_eq!(steps(&report)[0], Step::Update);
-    run(&mut h, &local(Agent::Codex)).unwrap();
+    run(&mut h, &local(yes(opts(Agent::Codex)))).unwrap();
     assert_eq!(
         h.fake.calls,
         [
@@ -486,14 +485,7 @@ fn a_dry_run_writes_nothing_and_says_what_it_would_do() {
     for agent in Agent::ALL {
         let mut h = home(&format!("dry-{}", agent.id()));
         let before = snapshot(&h);
-        let report = run(
-            &mut h,
-            &Options {
-                dry_run: true,
-                ..tty(opts(agent))
-            },
-        )
-        .unwrap();
+        let report = run(&mut h, &dry(tty(opts(agent)))).unwrap();
         assert!(steps(&report).iter().all(|s| *s == Step::Install));
         let json = report.to_json();
         assert_eq!(json["dryRun"], true);
@@ -568,14 +560,7 @@ fn without_a_terminal_codex_is_left_to_sign_in_and_still_gets_the_skill() {
     assert!(text.contains(&format!("Next: {CODEX_SIGN_IN}")), "{text}");
 
     // A dry run says the same, and asks for nothing.
-    let dry = run(
-        &mut h,
-        &Options {
-            dry_run: true,
-            ..opts(Agent::Codex)
-        },
-    )
-    .unwrap();
+    let dry = run(&mut h, &dry(opts(Agent::Codex))).unwrap();
     assert!(matches!(steps(&dry)[0], Step::NeedsSignIn(_)));
     assert_eq!(dry.to_json()["agents"][0]["status"], "needs_sign_in");
     assert_eq!(dry.to_json()["agents"][0]["next"], CODEX_SIGN_IN);
@@ -608,10 +593,7 @@ fn without_a_terminal_codex_keeps_its_local_server_until_the_person_signs_in() {
     // Moving from --local to the remote server would sign in too, so the
     // local entry stays as it is and the person is told what to run.
     let mut h = home("codex-local-to-remote");
-    let local = Options {
-        local: true,
-        ..yes(opts(Agent::Codex))
-    };
+    let local = local(yes(opts(Agent::Codex)));
     run(&mut h, &local).unwrap();
     assert_eq!(prune(&mcp_entry(&h, Agent::Codex).unwrap()), local_entry());
     // The local server needs no sign-in, so it is added without a terminal.
@@ -701,10 +683,9 @@ fn a_config_file_that_is_not_json_is_left_alone_and_stops_its_agent() {
 fn other_servers_and_key_order_stay_and_one_backup_is_kept() {
     let mut h = home("merge");
     let path = h.env.cursor_config();
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
     let original =
         "{\"zeta\": 1, \"mcpServers\": {\"other\": {\"command\": \"x\"}}, \"alpha\": true}";
-    fs::write(&path, original).unwrap();
+    write_file(&path, original);
 
     run(&mut h, &yes(opts(Agent::Cursor))).unwrap();
     let text = fs::read_to_string(&path).unwrap();
@@ -720,14 +701,7 @@ fn other_servers_and_key_order_stay_and_one_backup_is_kept() {
     assert_eq!(fs::read_to_string(&backup).unwrap(), original);
 
     // A second change keeps the first backup.
-    let report = run(
-        &mut h,
-        &Options {
-            local: true,
-            ..yes(opts(Agent::Cursor))
-        },
-    )
-    .unwrap();
+    let report = run(&mut h, &local(yes(opts(Agent::Cursor)))).unwrap();
     assert_eq!(steps(&report)[0], Step::Update);
     assert_eq!(fs::read_to_string(&backup).unwrap(), original);
 
@@ -743,11 +717,10 @@ fn other_servers_and_key_order_stay_and_one_backup_is_kept() {
 fn an_entry_whk_did_not_write_is_never_replaced_or_removed() {
     let mut h = home("foreign");
     let path = h.env.cursor_config();
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
     let theirs = json!({ "mcpServers": { "webhooks-cc": {
         "command": "npx", "args": ["-y", "@webhooks-cc/mcp"], "env": { "WHK_API_KEY": "whcc_test" }
     } } });
-    fs::write(&path, theirs.to_string()).unwrap();
+    write_file(&path, &theirs.to_string());
     let before = fs::read_to_string(&path).unwrap();
 
     let report = run(&mut h, &yes(opts(Agent::Cursor))).unwrap();
@@ -777,8 +750,7 @@ fn what_is_already_in_place_is_left_and_never_removed() {
     );
     let dir = skill_path(&h, Agent::ClaudeCode).unwrap();
     for (rel, text) in skill::FILES {
-        fs::create_dir_all(dir.join(rel).parent().unwrap()).unwrap();
-        fs::write(dir.join(rel), text).unwrap();
+        write_file(&dir.join(rel), text);
     }
     let report = run(&mut h, &opts(Agent::ClaudeCode)).unwrap();
     assert_eq!(steps(&report), [Step::Unchanged, Step::Unchanged]);
@@ -800,8 +772,7 @@ fn what_is_already_in_place_is_left_and_never_removed() {
 fn someone_elses_skill_is_left_alone() {
     let mut h = home("their-skill");
     let dir = skill_path(&h, Agent::Cursor).unwrap();
-    fs::create_dir_all(&dir).unwrap();
-    fs::write(dir.join("SKILL.md"), "---\nname: webhooks-cc\n---\nmine\n").unwrap();
+    write_file(&dir.join("SKILL.md"), "---\nname: webhooks-cc\n---\nmine\n");
     let report = run(&mut h, &yes(opts(Agent::Cursor))).unwrap();
     assert_eq!(steps(&report)[0], Step::Install);
     assert!(matches!(steps(&report)[1], Step::Skip(_)));
@@ -817,8 +788,7 @@ fn a_linked_skill_from_npx_skills_add_counts_as_in_place() {
     let mut h = home("linked");
     let canonical = h.dir.join(".agents/skills/webhooks-cc");
     for (rel, text) in skill::FILES {
-        fs::create_dir_all(canonical.join(rel).parent().unwrap()).unwrap();
-        fs::write(canonical.join(rel), text).unwrap();
+        write_file(&canonical.join(rel), text);
     }
     let dir = skill_path(&h, Agent::Cursor).unwrap();
     fs::create_dir_all(dir.parent().unwrap()).unwrap();
@@ -907,14 +877,7 @@ fn the_claude_code_plugin_brings_the_server_and_the_skill_itself() {
     // What whk added before the plugin: its server entry would list every
     // tool twice beside the plugin's, and its skill would load twice, so a
     // plain run takes both out and says so.
-    let dry = run(
-        &mut h,
-        &Options {
-            dry_run: true,
-            ..opts(Agent::ClaudeCode)
-        },
-    )
-    .unwrap();
+    let dry = run(&mut h, &dry(opts(Agent::ClaudeCode))).unwrap();
     assert!(
         matches!(steps(&dry)[0], Step::Retire(_)),
         "{:?}",
@@ -1007,27 +970,13 @@ fn the_claude_code_plugin_brings_the_server_and_the_skill_itself() {
 fn without_agent_only_the_agents_found_are_set_up() {
     let mut h = home("detect");
     h.env.vars.insert("PATH".into(), String::new());
-    let report = run(
-        &mut h,
-        &Options {
-            dry_run: true,
-            ..Options::default()
-        },
-    )
-    .unwrap();
+    let report = run(&mut h, &dry(Options::default())).unwrap();
     assert!(report.agents.is_empty());
 
     fs::create_dir_all(h.dir.join(".cursor")).unwrap();
     fs::create_dir_all(h.dir.join(".codex")).unwrap();
     fs::create_dir_all(h.dir.join("xdg/devin")).unwrap();
-    let report = run(
-        &mut h,
-        &Options {
-            dry_run: true,
-            ..Options::default()
-        },
-    )
-    .unwrap();
+    let report = run(&mut h, &dry(Options::default())).unwrap();
     let found: Vec<Agent> = report.agents.iter().map(|a| a.agent).collect();
     assert_eq!(found, [Agent::Cursor, Agent::Codex, Agent::Devin]);
 
@@ -1061,16 +1010,10 @@ fn a_named_agent_without_its_program_fails_with_the_command_to_run() {
 }
 
 #[test]
-fn windsurf_from_before_the_rename_is_updated_only_where_it_is_installed() {
+fn devin_writes_nothing_for_a_windsurf_that_is_not_installed() {
     let mut h = home("windsurf");
     run(&mut h, &yes(opts(Agent::Devin))).unwrap();
     assert!(!h.dir.join(".codeium").exists());
-
-    let mut h = home("windsurf-old");
-    fs::create_dir_all(h.dir.join(".codeium/windsurf")).unwrap();
-    let report = run(&mut h, &yes(opts(Agent::Devin))).unwrap();
-    assert_eq!(steps(&report).len(), 4);
-    skill_is_embedded(&h.dir.join(".codeium/windsurf/skills/webhooks-cc"));
 }
 
 #[test]
@@ -1223,8 +1166,7 @@ fn a_skill_the_skills_cli_lists_in_its_lock_is_never_updated_or_removed() {
 
         // An update (an older whk's copy) is left to the skills CLI.
         let path = h.env.manifest_path();
-        let mut manifest: Value =
-            serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        let mut manifest = manifest_json(&h);
         fs::write(dir.join("SKILL.md"), "old\n").unwrap();
         manifest["skills"][dir.display().to_string()]["SKILL.md"] = json!(sha256(b"old\n"));
         fs::write(&path, manifest.to_string()).unwrap();
@@ -1255,14 +1197,7 @@ fn a_skill_the_skills_cli_lists_in_its_lock_is_never_updated_or_removed() {
 #[test]
 fn a_copy_another_agents_skills_directory_links_to_is_left_alone() {
     let mut h = home("skills-linked-to");
-    run(
-        &mut h,
-        &yes(Options {
-            local: true,
-            ..opts(Agent::Codex)
-        }),
-    )
-    .unwrap();
+    run(&mut h, &yes(local(opts(Agent::Codex)))).unwrap();
     let canonical = skill_path(&h, Agent::Codex).unwrap();
     // `npx skills add` links Claude Code's directory to the copy it found.
     let link = h.dir.join(".claude/skills/webhooks-cc");
@@ -1285,7 +1220,8 @@ fn devin_gets_the_remote_server_and_windsurf_keeps_the_local_one() {
     let mut h = home("devin-remote");
     fs::create_dir_all(h.dir.join(".codeium/windsurf")).unwrap();
     let report = run(&mut h, &yes(opts(Agent::Devin))).unwrap();
-    assert!(steps(&report).iter().all(|s| *s == Step::Install));
+    assert_eq!(steps(&report), vec![Step::Install; 4]);
+    skill_is_embedded(&h.dir.join(".codeium/windsurf/skills/webhooks-cc"));
     let devin: Value =
         serde_json::from_str(&fs::read_to_string(h.env.devin_config()).unwrap()).unwrap();
     assert_eq!(
@@ -1308,14 +1244,7 @@ fn devin_gets_the_remote_server_and_windsurf_keeps_the_local_one() {
     assert!(next.contains("`npx` is not on PATH"), "{next}");
 
     // --local keeps npx for Devin's own file too, and replaces whk's entry.
-    let report = run(
-        &mut h,
-        &yes(Options {
-            local: true,
-            ..opts(Agent::Devin)
-        }),
-    )
-    .unwrap();
+    let report = run(&mut h, &yes(local(opts(Agent::Devin)))).unwrap();
     assert_eq!(steps(&report)[0], Step::Update);
     assert_eq!(
         mcp_entry(&h, Agent::Devin).unwrap(),
@@ -1326,10 +1255,7 @@ fn devin_gets_the_remote_server_and_windsurf_keeps_the_local_one() {
 #[test]
 fn the_next_step_says_when_npx_is_missing_for_the_local_server() {
     let mut h = home("npx");
-    let local = Options {
-        local: true,
-        ..yes(opts(Agent::Cursor))
-    };
+    let local = local(yes(opts(Agent::Cursor)));
     let report = run(&mut h, &local).unwrap();
     let next = report.to_json()["agents"][0]["next"]
         .as_str()
@@ -1482,16 +1408,7 @@ fn cursor_and_vs_code_get_no_second_copy_of_a_skill_they_read_elsewhere() {
     // Codex's copy in ~/.agents/skills, made in the same run, serves Cursor
     // and VS Code too.
     let mut h = home("shared-skill");
-    let report = run(
-        &mut h,
-        &Options {
-            agents: vec![Agent::Cursor, Agent::Vscode, Agent::Codex],
-            local: true,
-            yes: true,
-            ..Options::default()
-        },
-    )
-    .unwrap();
+    let report = run(&mut h, &cursor_vscode_codex()).unwrap();
     assert!(!report.failed());
     for a in &report.agents[..2] {
         let Step::Skip(message) = &a.items[1].step else {
@@ -2043,14 +1960,7 @@ fn nothing_changes_when_the_record_cannot_be_written() {
     assert_eq!(snapshot(&h), before);
     assert!(!h.env.cursor_config().exists());
     // A dry run still says what it would do.
-    let dry = run(
-        &mut h,
-        &Options {
-            dry_run: true,
-            ..opts(Agent::Cursor)
-        },
-    )
-    .unwrap();
+    let dry = run(&mut h, &dry(opts(Agent::Cursor))).unwrap();
     assert_eq!(steps(&dry)[0], Step::Install);
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
 }
@@ -2111,7 +2021,6 @@ fn a_command_record_holds_for_its_own_configuration_only() {
         let mut h = home(&format!("config-dir-{}", agent.id()));
         let a = h.dir.join("config-a").display().to_string();
         let b = h.dir.join("config-b").display().to_string();
-        let local = |o: Options| Options { local: true, ..o };
         h.env.vars.insert(var.into(), a.clone());
         h.fake.claude_json = h.env.claude_json();
         run(&mut h, &local(yes(opts(agent)))).unwrap();
@@ -2163,10 +2072,7 @@ fn a_codex_entry_with_its_tools_or_timeouts_set_is_the_persons() {
         ("tool_timeout_sec", json!(120)),
     ] {
         let mut h = home(&format!("codex-{field}-{}", value.to_string().len()));
-        let local = Options {
-            local: true,
-            ..yes(opts(Agent::Codex))
-        };
+        let local = local(yes(opts(Agent::Codex)));
         run(&mut h, &local).unwrap();
         h.fake.codex.as_mut().unwrap()[field] = value.clone();
         let customised = h.fake.codex.clone();
@@ -2398,14 +2304,7 @@ fn a_shared_skill_that_could_not_be_written_spares_no_one_their_copy() {
 
     // The plan says the shared copy is yet to be written.
     let mut h = home("shared-plan");
-    let dry = run(
-        &mut h,
-        &Options {
-            dry_run: true,
-            ..cursor_vscode_codex()
-        },
-    )
-    .unwrap();
+    let dry = run(&mut h, &dry(cursor_vscode_codex())).unwrap();
     let message = message_of(&dry.agents[0].items[1].step);
     assert!(message.contains("which whk copies there"), "{message}");
 }
@@ -2436,14 +2335,7 @@ fn cursor_and_vs_code_lose_whks_own_copy_once_a_shared_one_is_there() {
     skill_is_embedded(&cursor);
     skill_is_embedded(&vscode);
 
-    let dry = run(
-        &mut h,
-        &Options {
-            dry_run: true,
-            ..cursor_vscode_codex()
-        },
-    )
-    .unwrap();
+    let dry = run(&mut h, &dry(cursor_vscode_codex())).unwrap();
     let message = message_of(&dry.agents[0].items[1].step);
     assert!(
         matches!(dry.agents[0].items[1].step, Step::Retire(_))
@@ -2508,14 +2400,7 @@ fn a_skill_copy_left_by_a_crash_is_cleared_and_nothing_else() {
     write_file(&short.join("SKILL.md"), "mine\n");
 
     // A dry run leaves them.
-    run(
-        &mut h,
-        &Options {
-            dry_run: true,
-            ..opts(Agent::Cursor)
-        },
-    )
-    .unwrap();
+    run(&mut h, &dry(opts(Agent::Cursor))).unwrap();
     assert!(stage.exists() && old.exists());
 
     let report = run(&mut h, &yes(opts(Agent::Cursor))).unwrap();
@@ -2587,14 +2472,7 @@ fn a_shared_copy_written_without_cursor_or_vs_code_says_a_full_run_tidies_theirs
     let cursor_copy = skill_path(&h, Agent::Cursor).unwrap();
 
     // Codex alone writes ~/.agents/skills, which Cursor reads too.
-    let dry = run(
-        &mut h,
-        &Options {
-            dry_run: true,
-            ..opts(Agent::Codex)
-        },
-    )
-    .unwrap();
+    let dry = run(&mut h, &dry(opts(Agent::Codex))).unwrap();
     assert_eq!(dry.notes.len(), 1, "{:?}", dry.notes);
     assert!(dry.notes[0].contains("would then read"), "{}", dry.notes[0]);
     let report = run(&mut h, &yes(opts(Agent::Codex))).unwrap();

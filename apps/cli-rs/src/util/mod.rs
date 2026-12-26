@@ -5,6 +5,30 @@ pub mod parsed;
 pub mod star;
 pub mod url;
 
+use std::path::Path;
+use std::{fs, io};
+
+/// Creates `path`, which must not exist yet (so a file or link planted
+/// there is never written through), with `permissions` or `0600`.
+pub(crate) fn create_new(
+    path: &Path,
+    permissions: Option<&fs::Permissions>,
+) -> io::Result<fs::File> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        options.mode(permissions.map_or(0o600, |p| p.mode() & 0o7777));
+    }
+    let file = options.open(path)?;
+    // The umask may have taken bits away; the copy gets the file's own.
+    if let Some(permissions) = permissions {
+        file.set_permissions(permissions.clone())?;
+    }
+    Ok(file)
+}
+
 /// A request id as given on the command line, trimmed, or a usage error
 /// (exit 2) when it cannot be one: the API's request ids are UUIDs, so
 /// nothing is asked for an id that cannot exist.

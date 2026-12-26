@@ -63,7 +63,6 @@ pub async fn create(
     // Configure signing if provided (update after create)
     let signing_configured = signing_provider.is_some();
     if let Some(provider) = signing_provider {
-        use crate::types::UpdateEndpointRequest;
         let update = UpdateEndpointRequest {
             name: None,
             mock_response: None,

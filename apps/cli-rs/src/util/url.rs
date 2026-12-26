@@ -44,6 +44,15 @@ pub fn encode(input: &str) -> PercentEncode<'_> {
     utf8_percent_encode(input, COMPONENT)
 }
 
+/// `?a=b&c=d`, or nothing without parameters. The values are encoded already.
+pub fn query_suffix(params: &[String]) -> String {
+    if params.is_empty() {
+        String::new()
+    } else {
+        format!("?{}", params.join("&"))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::encode;

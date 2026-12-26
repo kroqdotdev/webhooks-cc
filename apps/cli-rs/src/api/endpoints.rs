@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
 
-use super::ApiClient;
 use super::client::Fetched;
+use super::{ApiClient, endpoint_path};
 use crate::types::{
     CreateEndpointRequest, Endpoint, EndpointList, FavoriteState, UpdateEndpointRequest,
 };
@@ -21,12 +21,7 @@ impl ApiClient {
 
     pub async fn get_endpoint(&self, slug: &str) -> Result<Fetched<Endpoint>> {
         self.require_auth()?;
-        let resp = self
-            .get(&format!(
-                "/api/endpoints/{}",
-                crate::util::url::encode(slug)
-            ))
-            .await?;
+        let resp = self.get(&endpoint_path(slug)).await?;
         resp.parse("endpoint")
     }
 
@@ -36,22 +31,13 @@ impl ApiClient {
         req: &UpdateEndpointRequest,
     ) -> Result<Fetched<Endpoint>> {
         self.require_auth()?;
-        let resp = self
-            .patch(
-                &format!("/api/endpoints/{}", crate::util::url::encode(slug)),
-                req,
-            )
-            .await?;
+        let resp = self.patch(&endpoint_path(slug), req).await?;
         resp.parse("endpoint")
     }
 
     pub async fn delete_endpoint(&self, slug: &str) -> Result<()> {
         self.require_auth()?;
-        self.delete(&format!(
-            "/api/endpoints/{}",
-            crate::util::url::encode(slug)
-        ))
-        .await?;
+        self.delete(&endpoint_path(slug)).await?;
         Ok(())
     }
 

@@ -13,6 +13,7 @@ use anyhow::{Context, Result};
 use serde_json::{Map, Value, json};
 
 use crate::api::ApiClient;
+use crate::cli::account::{print_json, text};
 use crate::cli::confirm::confirm;
 use crate::cli::output::{bold, dim, green, red, sanitize_line};
 use crate::error::CliError;
@@ -653,15 +654,6 @@ fn add_mailgun_key(body: &mut Map<String, Value>, secrets: &DestinationSecrets) 
     Ok(())
 }
 
-fn print_json(answer: &crate::api::client::Fetched<Value>) -> Result<()> {
-    crate::outln!("{}", serde_json::to_string_pretty(&answer.json())?);
-    Ok(())
-}
-
-fn text<'a>(value: &'a Value, field: &str) -> &'a str {
-    value.get(field).and_then(Value::as_str).unwrap_or("")
-}
-
 fn kinds(d: &Value) -> String {
     let mut out = Vec::new();
     if d.get("http").and_then(Value::as_bool) == Some(true) {
@@ -848,7 +840,7 @@ pub async fn list(client: &ApiClient, slug: &str, summary: bool, json: bool) -> 
     // so it prints exactly what was asked for.
     let answer = client.list_destinations(slug, summary || !json).await?;
     if json {
-        return print_json(&answer);
+        return print_json(&answer.json());
     }
     let list = answer.value.as_array().cloned().unwrap_or_default();
     if list.is_empty() {
@@ -864,7 +856,7 @@ pub async fn list(client: &ApiClient, slug: &str, summary: bool, json: bool) -> 
 pub async fn get(client: &ApiClient, slug: &str, id: &str, json: bool) -> Result<()> {
     let answer = client.get_destination(slug, id.trim()).await?;
     if json {
-        return print_json(&answer);
+        return print_json(&answer.json());
     }
     for line in detail_lines(&answer.value) {
         crate::outln!("{line}");
@@ -898,7 +890,7 @@ pub async fn add(
         .create_destination(slug, &Value::Object(body))
         .await?;
     if json {
-        return print_json(&answer);
+        return print_json(&answer.json());
     }
     crate::outln!(
         "{} Added destination {} to {}",
@@ -965,7 +957,7 @@ pub async fn update(
             }
         })?;
     if json {
-        return print_json(&answer);
+        return print_json(&answer.json());
     }
     crate::outln!(
         "{} Updated destination {}",
@@ -988,7 +980,7 @@ pub async fn remove(client: &ApiClient, slug: &str, id: &str, yes: bool, json: b
     )?;
     let answer = client.delete_destination(slug, id).await?;
     if json {
-        return print_json(&answer);
+        return print_json(&answer.json());
     }
     crate::outln!("{} Removed destination {}", red("✓"), bold(id));
     Ok(())
@@ -998,7 +990,7 @@ pub async fn reorder(client: &ApiClient, slug: &str, ids: &[String], json: bool)
     let ids: Vec<String> = ids.iter().map(|id| id.trim().to_string()).collect();
     let answer = client.reorder_destinations(slug, &ids).await?;
     if json {
-        return print_json(&answer);
+        return print_json(&answer.json());
     }
     crate::outln!(
         "{} New order for {}",
@@ -1049,7 +1041,7 @@ pub async fn preview(
     let body = preview_body(destination, fields, request)?;
     let answer = client.preview_destination(slug, &body).await?;
     if json {
-        return print_json(&answer);
+        return print_json(&answer.json());
     }
     for line in preview_lines(&answer.value) {
         crate::outln!("{line}");
@@ -1258,11 +1250,8 @@ fn test_lines(answer: &Value) -> Vec<String> {
             sanitize_line(file)
         ));
     }
-    if let Some(request) = answer.get("request").filter(|r| !r.is_null()) {
+    if let Some(request) = answer.get("request").filter(|r| r.is_object()) {
         let mut request = request.clone();
-        if !request.is_object() {
-            request = json!({ "value": request });
-        }
         if answer.get("sample").and_then(Value::as_bool) == Some(true) {
             request["sample"] = json!(true);
         }
@@ -1312,7 +1301,7 @@ pub async fn secret(
     }
     let answer = client.destination_secret(slug, id, rotate).await?;
     if json {
-        return print_json(&answer);
+        return print_json(&answer.json());
     }
     // Only the secret on stdout, so `$(whk destinations secret ...)` works.
     crate::outln!("{}", text(&answer.value, "secret"));
@@ -1337,6 +1326,7 @@ pub(crate) fn when(value: &Value, field: &str) -> String {
 mod tests {
     use super::*;
     use crate::error::classify;
+    use crate::test_support::{client, serve};
 
     fn fields() -> DestinationFields {
         DestinationFields::default()
@@ -1858,17 +1848,6 @@ mod tests {
         });
         let error = test_failure("d1", &unreachable).unwrap().to_string();
         assert!(error.contains("ENOTFOUND"), "{error}");
-    }
-
-    async fn serve(app: axum::Router) -> String {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
-        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        base
-    }
-
-    fn client(base: &str) -> ApiClient {
-        ApiClient::with_credentials(Some(base), Some(base), Some("whcc_test".into()), None).unwrap()
     }
 
     #[tokio::test]

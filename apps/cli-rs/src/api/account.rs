@@ -9,13 +9,6 @@ use serde_json::{Value, json};
 
 use super::ApiClient;
 
-fn body(resp: super::client::ApiResponse) -> Result<Value> {
-    if resp.body.trim().is_empty() {
-        return Ok(Value::Null);
-    }
-    Ok(serde_json::from_str(&resp.body)?)
-}
-
 fn team_query(team: Option<&str>) -> String {
     team.map(|t| format!("?team={}", crate::util::url::encode(t)))
         .unwrap_or_default()
@@ -24,12 +17,14 @@ fn team_query(team: Option<&str>) -> String {
 impl ApiClient {
     pub async fn rename_account(&self, name: Option<&str>) -> Result<Value> {
         self.require_auth()?;
-        body(self.patch("/api/account", &json!({ "name": name })).await?)
+        self.patch("/api/account", &json!({ "name": name }))
+            .await?
+            .json()
     }
 
     pub async fn list_agents(&self) -> Result<Value> {
         self.require_auth()?;
-        body(self.get("/api/agent/registrations").await?)
+        self.get("/api/agent/registrations").await?.json()
     }
 
     pub async fn disconnect_agent(&self, id: &str) -> Result<()> {
@@ -49,7 +44,7 @@ impl ApiClient {
             Some(id) => format!("/api/requests/{}/shares", crate::util::url::encode(id)),
             None => "/api/request-shares".to_string(),
         };
-        body(self.get(&path).await?)
+        self.get(&path).await?.json()
     }
 
     pub async fn create_share_link(
@@ -59,16 +54,15 @@ impl ApiClient {
         hide_sensitive: bool,
     ) -> Result<Value> {
         self.require_auth()?;
-        body(
-            self.post(
-                &format!(
-                    "/api/requests/{}/shares",
-                    crate::util::url::encode(request_id)
-                ),
-                &json!({ "expiresInDays": expires_in_days, "hideSensitive": hide_sensitive }),
-            )
-            .await?,
+        self.post(
+            &format!(
+                "/api/requests/{}/shares",
+                crate::util::url::encode(request_id)
+            ),
+            &json!({ "expiresInDays": expires_in_days, "hideSensitive": hide_sensitive }),
         )
+        .await?
+        .json()
     }
 
     pub async fn revoke_share_link(&self, id: &str) -> Result<()> {
@@ -83,36 +77,33 @@ impl ApiClient {
 
     pub async fn list_domains(&self, team: Option<&str>) -> Result<Value> {
         self.require_auth()?;
-        body(
-            self.get(&format!("/api/domains{}", team_query(team)))
-                .await?,
-        )
+        self.get(&format!("/api/domains{}", team_query(team)))
+            .await?
+            .json()
     }
 
     pub async fn add_domain(&self, domain: &str, team: Option<&str>) -> Result<Value> {
         self.require_auth()?;
-        body(
-            self.post(
-                &format!("/api/domains{}", team_query(team)),
-                &json!({ "domain": domain }),
-            )
-            .await?,
+        self.post(
+            &format!("/api/domains{}", team_query(team)),
+            &json!({ "domain": domain }),
         )
+        .await?
+        .json()
     }
 
     pub async fn verify_domain(&self, id: &str, team: Option<&str>) -> Result<Value> {
         self.require_auth()?;
-        body(
-            self.post(
-                &format!(
-                    "/api/domains/{}/verify{}",
-                    crate::util::url::encode(id),
-                    team_query(team)
-                ),
-                &json!({}),
-            )
-            .await?,
+        self.post(
+            &format!(
+                "/api/domains/{}/verify{}",
+                crate::util::url::encode(id),
+                team_query(team)
+            ),
+            &json!({}),
         )
+        .await?
+        .json()
     }
 
     pub async fn route_domain(
@@ -122,28 +113,26 @@ impl ApiClient {
         routing: &Value,
     ) -> Result<Value> {
         self.require_auth()?;
-        body(
-            self.patch(
-                &format!(
-                    "/api/domains/{}{}",
-                    crate::util::url::encode(id),
-                    team_query(team)
-                ),
-                routing,
-            )
-            .await?,
+        self.patch(
+            &format!(
+                "/api/domains/{}{}",
+                crate::util::url::encode(id),
+                team_query(team)
+            ),
+            routing,
         )
+        .await?
+        .json()
     }
 
     pub async fn remove_domain(&self, id: &str, team: Option<&str>) -> Result<Value> {
         self.require_auth()?;
-        body(
-            self.delete(&format!(
-                "/api/domains/{}{}",
-                crate::util::url::encode(id),
-                team_query(team)
-            ))
-            .await?,
-        )
+        self.delete(&format!(
+            "/api/domains/{}{}",
+            crate::util::url::encode(id),
+            team_query(team)
+        ))
+        .await?
+        .json()
     }
 }

@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use crate::types::Token;
 
-/// Returns `~/.config/whk`
+/// `whk` in the user's config directory (`~/.config` on Linux).
 pub fn config_dir() -> Result<PathBuf> {
     let base = dirs::config_dir().context("could not determine config directory")?;
     Ok(base.join("whk"))

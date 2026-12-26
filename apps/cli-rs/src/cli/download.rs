@@ -224,7 +224,6 @@ fn write_whole(path: &str, bytes: &[u8]) -> Result<Wrote> {
         && !meta.is_file()
         && !meta.is_dir()
     {
-        use std::io::Write as _;
         let mut file = std::fs::OpenOptions::new()
             .write(true)
             .open(target)
@@ -257,14 +256,7 @@ fn write_whole(path: &str, bytes: &[u8]) -> Result<Wrote> {
     let (temp, mut file) = loop {
         let suffix: u64 = rand::random();
         let temp = dir.join(format!(".{stem}.whk-{suffix:016x}.part"));
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        match options.open(&temp) {
+        match crate::util::create_new(&temp, None) {
             Ok(file) => break (temp, file),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && attempt < 8 => {
                 attempt += 1;
@@ -283,7 +275,6 @@ fn write_whole(path: &str, bytes: &[u8]) -> Result<Wrote> {
         }
     };
     let written = (|| {
-        use std::io::Write as _;
         file.write_all(bytes)?;
         #[cfg(unix)]
         {
@@ -324,7 +315,6 @@ fn write_in_place(
     seen: &std::fs::Metadata,
     bytes: &[u8],
 ) -> std::io::Result<()> {
-    use std::io::Write as _;
     let mut options = std::fs::OpenOptions::new();
     options.write(true);
     #[cfg(unix)]
@@ -442,6 +432,7 @@ pub async fn run(
 mod tests {
     use super::*;
     use crate::error::classify;
+    use crate::test_support::{client, serve};
     use reqwest::header::HeaderValue;
 
     #[test]
@@ -496,17 +487,6 @@ mod tests {
         ));
         std::fs::create_dir_all(&dir).unwrap();
         dir
-    }
-
-    async fn serve(app: axum::Router) -> String {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
-        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        base
-    }
-
-    fn client(base: &str) -> ApiClient {
-        ApiClient::with_credentials(Some(base), Some(base), Some("whcc_test".into()), None).unwrap()
     }
 
     #[cfg(unix)]

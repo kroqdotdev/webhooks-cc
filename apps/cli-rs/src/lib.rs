@@ -1,3 +1,6 @@
+// A closed stdout must not panic: print with `outln!` and its kin.
+#![warn(clippy::print_stdout)]
+
 /// `println!` that ignores a reader that went away (`| head -1`), so the
 /// command's own result still decides its exit status. Any other failed
 /// write (a full disk, an I/O error) still fails as `println!` does: a
@@ -22,8 +25,7 @@ macro_rules! out {
 }
 
 /// The result of a write to stdout from `outln!` or `out!`: a closed pipe
-/// is ignored, anything else panics with `println!`'s own message, which
-/// the panic handler reports as a failure (only a broken pipe reads as 0).
+/// is ignored, anything else panics with `println!`'s own message.
 #[doc(hidden)]
 #[track_caller]
 pub fn stdout_written(result: std::io::Result<()>) {
@@ -66,8 +68,7 @@ pub mod tunnel;
 pub mod types;
 pub mod util;
 
-// Only Unix tests send or handle SIGINT today.
-#[cfg(all(test, unix))]
+#[cfg(test)]
 pub(crate) mod test_support;
 
 #[cfg(test)]
