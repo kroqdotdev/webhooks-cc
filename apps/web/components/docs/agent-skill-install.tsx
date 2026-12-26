@@ -1,25 +1,10 @@
 import Link from "next/link";
-import { CopyButton } from "@/components/ui/copy-button";
+import { CopyableCode } from "@/components/docs/copyable-code";
 import { cn } from "@/lib/utils";
-import { CodeBox } from "@/components/ui/code";
 
 export const CLAUDE_PLUGIN_INSTALL =
   "/plugin install webhooks-cc --marketplace kroqdotdev/webhooks-cc";
 export const SKILLS_CLI_INSTALL = "npx skills add kroqdotdev/webhooks-cc";
-
-function Command({ children }: { children: string }) {
-  return (
-    <div className="relative">
-      <CopyButton text={children} />
-      <CodeBox
-        className="text-sm overflow-x-auto whitespace-pre-wrap break-words pr-10"
-        render={<pre />}
-      >
-        {children}
-      </CodeBox>
-    </div>
-  );
-}
 
 /** The Claude Code plugin and the agent skill, shown above the local server's setups. */
 export function AgentSkillInstall({ headingClassName }: { headingClassName?: string }) {
@@ -35,7 +20,7 @@ export function AgentSkillInstall({ headingClassName }: { headingClassName?: str
           Claude Code asks for your API key when you enable it; leave it empty to start in the
           keyless sandbox.
         </p>
-        <Command>{CLAUDE_PLUGIN_INSTALL}</Command>
+        <CopyableCode>{CLAUDE_PLUGIN_INSTALL}</CopyableCode>
       </section>
 
       <section>
@@ -44,7 +29,7 @@ export function AgentSkillInstall({ headingClassName }: { headingClassName?: str
           The same skill for every agent that reads <code>SKILL.md</code>. Add the MCP server as
           well: the remote server above, or a local one below.
         </p>
-        <Command>{SKILLS_CLI_INSTALL}</Command>
+        <CopyableCode>{SKILLS_CLI_INSTALL}</CopyableCode>
         <p className="text-sm text-muted-foreground mt-2">
           More on what the skill does:{" "}
           <Link href="/docs/mcp/skills" className="text-primary hover:underline font-bold">

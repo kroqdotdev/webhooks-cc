@@ -17,7 +17,7 @@ export const metadata: Metadata = {
     "Give each sender an address, describe its emails once, and get orders, bookings, receipts and reports as JSON, Google Sheets rows or chat messages.",
   metadataBase: new URL(mailhooksUrl("/")),
   applicationName: SITES.mailhooks.name,
-  alternates: { canonical: mailhooksUrl("/"), types: {} },
+  alternates: { canonical: mailhooksUrl("/") },
 };
 
 export default function MailhooksLayout({ children }: { children: React.ReactNode }) {

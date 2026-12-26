@@ -1,9 +1,11 @@
 import Link from "next/link";
 import { createPageMetadata } from "@/lib/seo";
-import { JsonLd, breadcrumbSchema, faqSchema } from "@/lib/schemas";
 import { ComparisonTable } from "@/components/compare/comparison-table";
 import { ComparisonCTA } from "@/components/compare/comparison-cta";
-import { CompareUpdated } from "@/components/compare/compare-updated";
+import { CompareFaq } from "@/components/compare/compare-faq";
+import { CompareFrame } from "@/components/compare/compare-frame";
+import { SeeAlso } from "@/components/compare/see-also";
+import { WhenToChoose } from "@/components/compare/when-to-choose";
 import { InlineCode } from "@/components/ui/code";
 import { Card } from "@/components/ui/card";
 import { PairLinks } from "@/components/compare/pair-links";
@@ -121,186 +123,131 @@ export const metadata = createPageMetadata({
 
 export default function CompareCloudflareTunnelPage() {
   return (
-    <main className="min-h-screen pt-12 pb-20 px-4">
-      <JsonLd
-        data={breadcrumbSchema([
-          { name: "Home", path: "/" },
-          { name: "Compare", path: "/compare" },
-          { name: "webhooks.cc vs Cloudflare Tunnel", path: "/compare/cloudflare-tunnel" },
-        ])}
+    <CompareFrame
+      path="/compare/cloudflare-tunnel"
+      breadcrumb="webhooks.cc vs Cloudflare Tunnel"
+      heading="Cloudflare Tunnel alternative: webhooks.cc vs Cloudflare Tunnel"
+      faq={FAQ_ITEMS}
+    >
+      <p className="text-lg text-muted-foreground mb-10">
+        Cloudflare Tunnel connects a service to Cloudflare&apos;s network and publishes it on your
+        own domain; its Quick Tunnels give a throwaway trycloudflare.com address for testing. If
+        what you want is to test webhooks on localhost or to{" "}
+        <Link href="/share" className="text-primary font-bold hover:underline">
+          share localhost
+        </Link>{" "}
+        with a client, webhooks.cc is a Cloudflare Tunnel alternative that needs no domain: it keeps
+        every webhook, forwards it to your machine, and shares a local site with one command.
+      </p>
+
+      {/* Feature table */}
+      <h2 className="text-2xl font-bold mb-4">Feature comparison</h2>
+      <ComparisonTable
+        tools={[{ name: "webhooks.cc", ours: true }, { name: "Cloudflare Tunnel" }]}
+        rows={ROWS}
+        className="mb-3"
       />
-      <JsonLd data={faqSchema(FAQ_ITEMS)} />
+      <p className="text-sm text-muted-foreground mb-10">
+        Cloudflare Tunnel as described on developers.cloudflare.com/tunnel in December 2026;
+        &quot;not documented&quot; means we did not find it there.
+      </p>
 
-      <article className="max-w-4xl mx-auto">
-        <CompareUpdated
-          path="/compare/cloudflare-tunnel"
-          name="Cloudflare Tunnel alternative: webhooks.cc vs Cloudflare Tunnel"
-        />
-        <h1 className="text-4xl md:text-5xl font-bold mb-4">
-          Cloudflare Tunnel alternative: webhooks.cc vs Cloudflare Tunnel
-        </h1>
-        <p className="text-lg text-muted-foreground mb-10">
-          Cloudflare Tunnel connects a service to Cloudflare&apos;s network and publishes it on your
-          own domain; its Quick Tunnels give a throwaway trycloudflare.com address for testing. If
-          what you want is to test webhooks on localhost or to{" "}
-          <Link href="/share" className="text-primary font-bold hover:underline">
-            share localhost
-          </Link>{" "}
-          with a client, webhooks.cc is a Cloudflare Tunnel alternative that needs no domain: it
-          keeps every webhook, forwards it to your machine, and shares a local site with one
-          command.
-        </p>
+      <ComparisonCTA compact />
 
-        {/* Feature table */}
-        <h2 className="text-2xl font-bold mb-4">Feature comparison</h2>
-        <ComparisonTable
-          tools={[{ name: "webhooks.cc", ours: true }, { name: "Cloudflare Tunnel" }]}
-          rows={ROWS}
-          className="mb-3"
-        />
-        <p className="text-sm text-muted-foreground mb-10">
-          Cloudflare Tunnel as described on developers.cloudflare.com/tunnel in December 2026;
-          &quot;not documented&quot; means we did not find it there.
-        </p>
+      {/* Key differences */}
+      <h2 className="text-2xl font-bold mb-4">Key differences</h2>
+      <div className="space-y-6 mb-10">
+        <Card>
+          <h3 className="text-lg font-bold mb-2">Webhooks: stored first, or passed through</h3>
+          <p className="text-muted-foreground">
+            A tunnel hands each request to your local app and keeps nothing: Cloudflare&apos;s
+            Tunnel docs describe no request inspector or replay, and a request sent while
+            cloudflared is stopped has nowhere to go. webhooks.cc captures every webhook at a fixed
+            URL first (headers, body, query, timing) and keeps it for 7 days on Free and 31 on Pro.{" "}
+            <InlineCode>{"whk tunnel 3000 --endpoint <slug>"}</InlineCode> then forwards each one to
+            localhost (without <InlineCode>--endpoint</InlineCode>, each run makes a new endpoint),
+            and{" "}
+            <Link href="/docs/live-tunnel" className="font-semibold hover:text-primary">
+              whk tunnel --live
+            </Link>{" "}
+            makes the sender wait for your app&apos;s own answer, the way a tunnel does.
+          </p>
+        </Card>
 
-        <ComparisonCTA compact />
+        <Card>
+          <h3 className="text-lg font-bold mb-2">A quick link to a local site</h3>
+          <p className="text-muted-foreground">
+            Both do it with one command. A Quick Tunnel needs no account and gives a random
+            trycloudflare.com name that changes every time, with no uptime guarantee, at most 200
+            requests in flight and no Server-Sent Events; an email one-time PIN can restrict who
+            opens it.{" "}
+            <Link href="/docs/share" className="font-semibold hover:text-primary">
+              whk share
+            </Link>{" "}
+            needs a free account: Free shares get a random name ending in -free and a short notice
+            page, for 2 hours at a time with 1 GB a month, and Pro ($8 a month) keeps 3 reserved
+            names, adds passwords and 25 GB a month. Shares serve web pages only: no downloads,
+            video or TCP.
+          </p>
+        </Card>
 
-        {/* Key differences */}
-        <h2 className="text-2xl font-bold mb-4">Key differences</h2>
-        <div className="space-y-6 mb-10">
-          <Card>
-            <h3 className="text-lg font-bold mb-2">Webhooks: stored first, or passed through</h3>
-            <p className="text-muted-foreground">
-              A tunnel hands each request to your local app and keeps nothing: Cloudflare&apos;s
-              Tunnel docs describe no request inspector or replay, and a request sent while
-              cloudflared is stopped has nowhere to go. webhooks.cc captures every webhook at a
-              fixed URL first (headers, body, query, timing) and keeps it for 7 days on Free and 31
-              on Pro. <InlineCode>{"whk tunnel 3000 --endpoint <slug>"}</InlineCode> then forwards
-              each one to localhost (without <InlineCode>--endpoint</InlineCode>, each run makes a
-              new endpoint), and{" "}
-              <Link href="/docs/live-tunnel" className="font-semibold hover:text-primary">
-                whk tunnel --live
-              </Link>{" "}
-              makes the sender wait for your app&apos;s own answer, the way a tunnel does.
-            </p>
-          </Card>
+        <Card>
+          <h3 className="text-lg font-bold mb-2">Your own domain, or none to set up</h3>
+          <p className="text-muted-foreground">
+            A lasting address on Cloudflare Tunnel is a hostname on a domain you keep on Cloudflare,
+            which suits a service you run for good and is more than a demo needs. webhooks.cc has no
+            DNS step: webhook URLs live on go.webhooks.cc and shares on sharehooks.cc, and a
+            reserved name such as acme.sharehooks.cc stays yours between sessions. It cannot put a
+            share on your own domain.
+          </p>
+        </Card>
 
-          <Card>
-            <h3 className="text-lg font-bold mb-2">A quick link to a local site</h3>
-            <p className="text-muted-foreground">
-              Both do it with one command. A Quick Tunnel needs no account and gives a random
-              trycloudflare.com name that changes every time, with no uptime guarantee, at most 200
-              requests in flight and no Server-Sent Events; an email one-time PIN can restrict who
-              opens it.{" "}
-              <Link href="/docs/share" className="font-semibold hover:text-primary">
-                whk share
-              </Link>{" "}
-              needs a free account: Free shares get a random name ending in -free and a short notice
-              page, for 2 hours at a time with 1 GB a month, and Pro ($8 a month) keeps 3 reserved
-              names, adds passwords and 25 GB a month. Shares serve web pages only: no downloads,
-              video or TCP.
-            </p>
-          </Card>
+        <Card>
+          <h3 className="text-lg font-bold mb-2">Testing, or running a service</h3>
+          <p className="text-muted-foreground">
+            webhooks.cc adds what a test needs: SDKs for TypeScript, Python and Go with{" "}
+            <InlineCode>waitFor()</InlineCode> for assertions in CI, mock responses, signature
+            checks, email capture and an MCP server. Cloudflare Tunnel is infrastructure: HTTP, TCP,
+            SSH and RDP, replicas for availability, and Cloudflare&apos;s CDN, WAF and DDoS
+            protection in front. If you are putting a server online, use Cloudflare Tunnel.
+          </p>
+        </Card>
+      </div>
 
-          <Card>
-            <h3 className="text-lg font-bold mb-2">Your own domain, or none to set up</h3>
-            <p className="text-muted-foreground">
-              A lasting address on Cloudflare Tunnel is a hostname on a domain you keep on
-              Cloudflare, which suits a service you run for good and is more than a demo needs.
-              webhooks.cc has no DNS step: webhook URLs live on go.webhooks.cc and shares on
-              sharehooks.cc, and a reserved name such as acme.sharehooks.cc stays yours between
-              sessions. It cannot put a share on your own domain.
-            </p>
-          </Card>
+      <WhenToChoose
+        webhooksCc={[
+          "A webhook URL that stays the same and keeps what arrives",
+          "Search, replay and mock responses for webhooks",
+          "SDK assertions on webhooks in CI",
+          "A link to a local site with no domain or DNS to set up",
+          "The same share name next week, without owning a domain",
+          "Email captured at its own address next to your webhooks",
+        ]}
+        other="Cloudflare Tunnel"
+        otherNeeds={[
+          "A service published on your own domain",
+          "Production traffic behind a CDN, WAF and DDoS protection",
+          "TCP, SSH or RDP, not only HTTP",
+          "A service that stays up, with replicas for availability",
+          "A one-off link with no account at all",
+        ]}
+      />
 
-          <Card>
-            <h3 className="text-lg font-bold mb-2">Testing, or running a service</h3>
-            <p className="text-muted-foreground">
-              webhooks.cc adds what a test needs: SDKs for TypeScript, Python and Go with{" "}
-              <InlineCode>waitFor()</InlineCode> for assertions in CI, mock responses, signature
-              checks, email capture and an MCP server. Cloudflare Tunnel is infrastructure: HTTP,
-              TCP, SSH and RDP, replicas for availability, and Cloudflare&apos;s CDN, WAF and DDoS
-              protection in front. If you are putting a server online, use Cloudflare Tunnel.
-            </p>
-          </Card>
-        </div>
+      <CompareFaq items={FAQ_ITEMS} />
 
-        {/* When to choose */}
-        <div className="grid md:grid-cols-2 gap-4 mb-10">
-          <Card>
-            <h2 className="text-xl font-bold mb-3">Choose webhooks.cc when you need</h2>
-            <ul className="list-disc list-inside text-muted-foreground space-y-1.5">
-              <li>A webhook URL that stays the same and keeps what arrives</li>
-              <li>Search, replay and mock responses for webhooks</li>
-              <li>SDK assertions on webhooks in CI</li>
-              <li>A link to a local site with no domain or DNS to set up</li>
-              <li>The same share name next week, without owning a domain</li>
-              <li>Email captured at its own address next to your webhooks</li>
-            </ul>
-          </Card>
-          <Card>
-            <h2 className="text-xl font-bold mb-3">Choose Cloudflare Tunnel when you need</h2>
-            <ul className="list-disc list-inside text-muted-foreground space-y-1.5">
-              <li>A service published on your own domain</li>
-              <li>Production traffic behind a CDN, WAF and DDoS protection</li>
-              <li>TCP, SSH or RDP, not only HTTP</li>
-              <li>A service that stays up, with replicas for availability</li>
-              <li>A one-off link with no account at all</li>
-            </ul>
-          </Card>
-        </div>
+      {/* More comparisons */}
+      <PairLinks tool="/compare/cloudflare-tunnel" />
+      <SeeAlso
+        links={[
+          ["/compare/ngrok-vs-cloudflare-tunnel", "ngrok vs Cloudflare Tunnel"],
+          ["/compare/ngrok", "ngrok alternative"],
+          ["/compare/pinggy", "Pinggy alternative"],
+          ["/compare/localtunnel", "LocalTunnel alternative"],
+        ]}
+      />
 
-        {/* FAQ */}
-        <h2 className="text-2xl font-bold mb-4">Frequently asked questions</h2>
-        <div className="space-y-4 mb-4">
-          {FAQ_ITEMS.map((item) => (
-            <Card key={item.question}>
-              <h3 className="font-bold mb-2">{item.question}</h3>
-              <p className="text-muted-foreground text-sm">{item.answer}</p>
-            </Card>
-          ))}
-        </div>
-
-        {/* More comparisons */}
-        <PairLinks tool="/compare/cloudflare-tunnel" />
-        <p className="text-sm text-muted-foreground mb-0">
-          See also:{" "}
-          <Link
-            href="/compare/ngrok-vs-cloudflare-tunnel"
-            className="font-semibold hover:text-primary transition-colors"
-          >
-            ngrok vs Cloudflare Tunnel
-          </Link>
-          {" · "}
-          <Link
-            href="/compare/ngrok"
-            className="font-semibold hover:text-primary transition-colors"
-          >
-            ngrok alternative
-          </Link>
-          {" · "}
-          <Link
-            href="/compare/pinggy"
-            className="font-semibold hover:text-primary transition-colors"
-          >
-            Pinggy alternative
-          </Link>
-          {" · "}
-          <Link
-            href="/compare/localtunnel"
-            className="font-semibold hover:text-primary transition-colors"
-          >
-            LocalTunnel alternative
-          </Link>
-          {" · "}
-          <Link href="/compare" className="font-semibold hover:text-primary transition-colors">
-            All comparisons
-          </Link>
-        </p>
-
-        {/* CTA */}
-        <ComparisonCTA />
-      </article>
-    </main>
+      {/* CTA */}
+      <ComparisonCTA />
+    </CompareFrame>
   );
 }

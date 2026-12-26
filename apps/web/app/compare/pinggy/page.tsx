@@ -1,9 +1,11 @@
 import Link from "next/link";
 import { createPageMetadata } from "@/lib/seo";
-import { JsonLd, breadcrumbSchema, faqSchema } from "@/lib/schemas";
 import { ComparisonTable } from "@/components/compare/comparison-table";
 import { ComparisonCTA } from "@/components/compare/comparison-cta";
-import { CompareUpdated } from "@/components/compare/compare-updated";
+import { CompareFaq } from "@/components/compare/compare-faq";
+import { CompareFrame } from "@/components/compare/compare-frame";
+import { SeeAlso } from "@/components/compare/see-also";
+import { WhenToChoose } from "@/components/compare/when-to-choose";
 import { InlineCode } from "@/components/ui/code";
 import { Card } from "@/components/ui/card";
 
@@ -121,183 +123,131 @@ export const metadata = createPageMetadata({
 
 export default function ComparePinggyPage() {
   return (
-    <main className="min-h-screen pt-12 pb-20 px-4">
-      <JsonLd
-        data={breadcrumbSchema([
-          { name: "Home", path: "/" },
-          { name: "Compare", path: "/compare" },
-          { name: "webhooks.cc vs Pinggy", path: "/compare/pinggy" },
-        ])}
+    <CompareFrame
+      path="/compare/pinggy"
+      breadcrumb="webhooks.cc vs Pinggy"
+      heading="Pinggy alternative: webhooks.cc vs Pinggy"
+      faq={FAQ_ITEMS}
+    >
+      <p className="text-lg text-muted-foreground mb-10">
+        Pinggy opens HTTP, TCP and TLS tunnels to localhost with one ssh command and nothing to
+        install, and UDP tunnels with its CLI. webhooks.cc starts from the webhook instead: it
+        captures every request at a fixed URL, keeps it, forwards it to your machine and lets a test
+        assert on it, and its CLI can also{" "}
+        <Link href="/share" className="text-primary font-bold hover:underline">
+          share localhost
+        </Link>{" "}
+        at a public link. If you are looking for a Pinggy alternative for webhook work, this is how
+        the two compare.
+      </p>
+
+      {/* Feature table */}
+      <h2 className="text-2xl font-bold mb-4">Feature comparison</h2>
+      <ComparisonTable
+        tools={[{ name: "webhooks.cc", ours: true }, { name: "Pinggy" }]}
+        rows={ROWS}
+        className="mb-3"
       />
-      <JsonLd data={faqSchema(FAQ_ITEMS)} />
+      <p className="text-sm text-muted-foreground mb-10">
+        Pinggy as listed on pinggy.io and in its docs in December 2026. Pinggy Pro is $3 a seat a
+        month billed monthly, or $2.50 a seat a month billed yearly; &quot;not documented&quot;
+        means we did not find it there. Check its pricing before you buy.
+      </p>
 
-      <article className="max-w-4xl mx-auto">
-        <CompareUpdated path="/compare/pinggy" name="Pinggy alternative: webhooks.cc vs Pinggy" />
-        <h1 className="text-4xl md:text-5xl font-bold mb-4">
-          Pinggy alternative: webhooks.cc vs Pinggy
-        </h1>
-        <p className="text-lg text-muted-foreground mb-10">
-          Pinggy opens HTTP, TCP and TLS tunnels to localhost with one ssh command and nothing to
-          install, and UDP tunnels with its CLI. webhooks.cc starts from the webhook instead: it
-          captures every request at a fixed URL, keeps it, forwards it to your machine and lets a
-          test assert on it, and its CLI can also{" "}
-          <Link href="/share" className="text-primary font-bold hover:underline">
-            share localhost
-          </Link>{" "}
-          at a public link. If you are looking for a Pinggy alternative for webhook work, this is
-          how the two compare.
-        </p>
+      <ComparisonCTA compact />
 
-        {/* Feature table */}
-        <h2 className="text-2xl font-bold mb-4">Feature comparison</h2>
-        <ComparisonTable
-          tools={[{ name: "webhooks.cc", ours: true }, { name: "Pinggy" }]}
-          rows={ROWS}
-          className="mb-3"
-        />
-        <p className="text-sm text-muted-foreground mb-10">
-          Pinggy as listed on pinggy.io and in its docs in December 2026. Pinggy Pro is $3 a seat a
-          month billed monthly, or $2.50 a seat a month billed yearly; &quot;not documented&quot;
-          means we did not find it there. Check its pricing before you buy.
-        </p>
+      {/* Key differences */}
+      <h2 className="text-2xl font-bold mb-4">Key differences</h2>
+      <div className="space-y-6 mb-10">
+        <Card>
+          <h3 className="text-lg font-bold mb-2">A tunnel, or a place webhooks are kept</h3>
+          <p className="text-muted-foreground">
+            Pinggy passes each request to your local port and shows it in its Web Debugger while the
+            tunnel runs, where you can replay it or change it and replay. On the free plan the
+            address changes whenever the tunnel reconnects, so a provider&apos;s webhook settings
+            have to follow. A webhooks.cc endpoint keeps one URL and captures every request whether
+            or not anything is running, for 7 days on Free and 31 on Pro;{" "}
+            <InlineCode>{"whk tunnel 3000 --endpoint <slug>"}</InlineCode> forwards each one to
+            localhost (without <InlineCode>--endpoint</InlineCode>, each run makes a new endpoint),
+            and{" "}
+            <Link href="/docs/live-tunnel" className="font-semibold hover:text-primary">
+              whk tunnel --live
+            </Link>{" "}
+            gives the sender your app&apos;s own answer.
+          </p>
+        </Card>
 
-        <ComparisonCTA compact />
+        <Card>
+          <h3 className="text-lg font-bold mb-2">Sharing a local site</h3>
+          <p className="text-muted-foreground">
+            Pinggy needs no download: an ssh command prints a public URL, with basic auth, a bearer
+            key or an IP whitelist to restrict it. Its free tunnels end after 60 minutes, carry
+            unlimited data and show browsers a screening page once; Pro, at $3 a month per seat,
+            keeps a persistent subdomain and takes your own domain.{" "}
+            <Link href="/docs/share" className="font-semibold hover:text-primary">
+              whk share
+            </Link>{" "}
+            uses the whk CLI: Free shares run 2 hours at a time on a random name ending in -free,
+            with 1 GB a month and a notice page once a week per browser; Pro ($8 a month) keeps 3
+            reserved names, adds passwords and 25 GB a month. Shares serve web pages only.
+          </p>
+        </Card>
 
-        {/* Key differences */}
-        <h2 className="text-2xl font-bold mb-4">Key differences</h2>
-        <div className="space-y-6 mb-10">
-          <Card>
-            <h3 className="text-lg font-bold mb-2">A tunnel, or a place webhooks are kept</h3>
-            <p className="text-muted-foreground">
-              Pinggy passes each request to your local port and shows it in its Web Debugger while
-              the tunnel runs, where you can replay it or change it and replay. On the free plan the
-              address changes whenever the tunnel reconnects, so a provider&apos;s webhook settings
-              have to follow. A webhooks.cc endpoint keeps one URL and captures every request
-              whether or not anything is running, for 7 days on Free and 31 on Pro;{" "}
-              <InlineCode>{"whk tunnel 3000 --endpoint <slug>"}</InlineCode> forwards each one to
-              localhost (without <InlineCode>--endpoint</InlineCode>, each run makes a new
-              endpoint), and{" "}
-              <Link href="/docs/live-tunnel" className="font-semibold hover:text-primary">
-                whk tunnel --live
-              </Link>{" "}
-              gives the sender your app&apos;s own answer.
-            </p>
-          </Card>
+        <Card>
+          <h3 className="text-lg font-bold mb-2">Testing and CI</h3>
+          <p className="text-muted-foreground">
+            webhooks.cc provides SDKs for TypeScript, Python and Go with{" "}
+            <InlineCode>waitFor()</InlineCode>: create an endpoint, trigger your integration, and
+            assert on the captured webhook in your test suite, with no tunnel open in CI. It also
+            sends signed test webhooks, checks provider signatures and returns mock responses.
+            Pinggy&apos;s Node.js and Python SDKs open tunnels from code, and its MCP server lets an
+            agent start and manage them.
+          </p>
+        </Card>
 
-          <Card>
-            <h3 className="text-lg font-bold mb-2">Sharing a local site</h3>
-            <p className="text-muted-foreground">
-              Pinggy needs no download: an ssh command prints a public URL, with basic auth, a
-              bearer key or an IP whitelist to restrict it. Its free tunnels end after 60 minutes,
-              carry unlimited data and show browsers a screening page once; Pro, at $3 a month per
-              seat, keeps a persistent subdomain and takes your own domain.{" "}
-              <Link href="/docs/share" className="font-semibold hover:text-primary">
-                whk share
-              </Link>{" "}
-              uses the whk CLI: Free shares run 2 hours at a time on a random name ending in -free,
-              with 1 GB a month and a notice page once a week per browser; Pro ($8 a month) keeps 3
-              reserved names, adds passwords and 25 GB a month. Shares serve web pages only.
-            </p>
-          </Card>
+        <Card>
+          <h3 className="text-lg font-bold mb-2">Scope</h3>
+          <p className="text-muted-foreground">
+            Pinggy tunnels more than the web: TCP for SSH and databases, UDP for games and VoIP, and
+            TLS passed through untouched, with persistent ports on Pro. webhooks.cc carries HTTP
+            only, and adds email capture on the same endpoint. If you need a port rather than a
+            webhook URL or a page, Pinggy is the right tool.
+          </p>
+        </Card>
+      </div>
 
-          <Card>
-            <h3 className="text-lg font-bold mb-2">Testing and CI</h3>
-            <p className="text-muted-foreground">
-              webhooks.cc provides SDKs for TypeScript, Python and Go with{" "}
-              <InlineCode>waitFor()</InlineCode>: create an endpoint, trigger your integration, and
-              assert on the captured webhook in your test suite, with no tunnel open in CI. It also
-              sends signed test webhooks, checks provider signatures and returns mock responses.
-              Pinggy&apos;s Node.js and Python SDKs open tunnels from code, and its MCP server lets
-              an agent start and manage them.
-            </p>
-          </Card>
+      <WhenToChoose
+        webhooksCc={[
+          "A webhook URL that stays the same and keeps what arrives",
+          "History you can search and replay days later",
+          "SDK assertions on webhooks in CI",
+          "Mock responses returned to the webhook sender",
+          "Several reserved share names in one plan",
+          "Email captured at its own address next to your webhooks",
+        ]}
+        other="Pinggy"
+        otherNeeds={[
+          "A tunnel from one ssh command, with nothing to install",
+          "TCP, UDP or TLS tunnels",
+          "Your own domain on the tunnel",
+          "The lowest price for one persistent address",
+          "Unlimited data transfer on a free tunnel",
+        ]}
+      />
 
-          <Card>
-            <h3 className="text-lg font-bold mb-2">Scope</h3>
-            <p className="text-muted-foreground">
-              Pinggy tunnels more than the web: TCP for SSH and databases, UDP for games and VoIP,
-              and TLS passed through untouched, with persistent ports on Pro. webhooks.cc carries
-              HTTP only, and adds email capture on the same endpoint. If you need a port rather than
-              a webhook URL or a page, Pinggy is the right tool.
-            </p>
-          </Card>
-        </div>
+      <CompareFaq items={FAQ_ITEMS} />
 
-        {/* When to choose */}
-        <div className="grid md:grid-cols-2 gap-4 mb-10">
-          <Card>
-            <h2 className="text-xl font-bold mb-3">Choose webhooks.cc when you need</h2>
-            <ul className="list-disc list-inside text-muted-foreground space-y-1.5">
-              <li>A webhook URL that stays the same and keeps what arrives</li>
-              <li>History you can search and replay days later</li>
-              <li>SDK assertions on webhooks in CI</li>
-              <li>Mock responses returned to the webhook sender</li>
-              <li>Several reserved share names in one plan</li>
-              <li>Email captured at its own address next to your webhooks</li>
-            </ul>
-          </Card>
-          <Card>
-            <h2 className="text-xl font-bold mb-3">Choose Pinggy when you need</h2>
-            <ul className="list-disc list-inside text-muted-foreground space-y-1.5">
-              <li>A tunnel from one ssh command, with nothing to install</li>
-              <li>TCP, UDP or TLS tunnels</li>
-              <li>Your own domain on the tunnel</li>
-              <li>The lowest price for one persistent address</li>
-              <li>Unlimited data transfer on a free tunnel</li>
-            </ul>
-          </Card>
-        </div>
+      <SeeAlso
+        links={[
+          ["/compare/ngrok", "ngrok alternative"],
+          ["/compare/cloudflare-tunnel", "Cloudflare Tunnel alternative"],
+          ["/compare/localtunnel", "LocalTunnel alternative"],
+          ["/compare/ngrok-vs-localtunnel", "ngrok vs LocalTunnel"],
+        ]}
+      />
 
-        {/* FAQ */}
-        <h2 className="text-2xl font-bold mb-4">Frequently asked questions</h2>
-        <div className="space-y-4 mb-4">
-          {FAQ_ITEMS.map((item) => (
-            <Card key={item.question}>
-              <h3 className="font-bold mb-2">{item.question}</h3>
-              <p className="text-muted-foreground text-sm">{item.answer}</p>
-            </Card>
-          ))}
-        </div>
-
-        {/* More comparisons */}
-        <p className="text-sm text-muted-foreground mb-0">
-          See also:{" "}
-          <Link
-            href="/compare/ngrok"
-            className="font-semibold hover:text-primary transition-colors"
-          >
-            ngrok alternative
-          </Link>
-          {" · "}
-          <Link
-            href="/compare/cloudflare-tunnel"
-            className="font-semibold hover:text-primary transition-colors"
-          >
-            Cloudflare Tunnel alternative
-          </Link>
-          {" · "}
-          <Link
-            href="/compare/localtunnel"
-            className="font-semibold hover:text-primary transition-colors"
-          >
-            LocalTunnel alternative
-          </Link>
-          {" · "}
-          <Link
-            href="/compare/ngrok-vs-localtunnel"
-            className="font-semibold hover:text-primary transition-colors"
-          >
-            ngrok vs LocalTunnel
-          </Link>
-          {" · "}
-          <Link href="/compare" className="font-semibold hover:text-primary transition-colors">
-            All comparisons
-          </Link>
-        </p>
-
-        {/* CTA */}
-        <ComparisonCTA />
-      </article>
-    </main>
+      {/* CTA */}
+      <ComparisonCTA />
+    </CompareFrame>
   );
 }

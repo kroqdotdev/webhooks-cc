@@ -8,7 +8,7 @@ import { AuthPageShell } from "@/components/auth/auth-page-shell";
 import { OAuthSignInButtons } from "@/components/auth/oauth-signin-buttons";
 import { EmailPasswordForm, type EmailPasswordMode } from "@/components/auth/email-password-form";
 import { SiteLink } from "@/components/nav/site-link";
-import { SupabaseAuthProvider, useAuth } from "@/components/providers/supabase-auth-provider";
+import { useAuth } from "@/components/providers/supabase-auth-provider";
 import { useSite } from "@/components/providers/site-provider";
 import { sanitizeNextPath } from "@/lib/auth-redirect";
 import { describeLoginError } from "@/lib/auth-errors";
@@ -16,11 +16,9 @@ import { loginPageSource } from "@/lib/signup-source";
 
 export default function LoginPage() {
   return (
-    <SupabaseAuthProvider>
-      <Suspense fallback={<PageLoading />}>
-        <LoginContent />
-      </Suspense>
-    </SupabaseAuthProvider>
+    <Suspense fallback={<PageLoading />}>
+      <LoginContent />
+    </Suspense>
   );
 }
 

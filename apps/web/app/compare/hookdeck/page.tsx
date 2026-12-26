@@ -1,9 +1,11 @@
 import Link from "next/link";
 import { createPageMetadata } from "@/lib/seo";
-import { JsonLd, breadcrumbSchema, faqSchema } from "@/lib/schemas";
 import { ComparisonTable } from "@/components/compare/comparison-table";
 import { ComparisonCTA } from "@/components/compare/comparison-cta";
-import { CompareUpdated } from "@/components/compare/compare-updated";
+import { CompareFaq } from "@/components/compare/compare-faq";
+import { CompareFrame } from "@/components/compare/compare-frame";
+import { SeeAlso } from "@/components/compare/see-also";
+import { WhenToChoose } from "@/components/compare/when-to-choose";
 import { Card } from "@/components/ui/card";
 import { InlineCode } from "@/components/ui/code";
 import { PairLinks } from "@/components/compare/pair-links";
@@ -100,187 +102,136 @@ export const metadata = createPageMetadata({
 
 export default function CompareHookdeckPage() {
   return (
-    <main className="min-h-screen pt-12 pb-20 px-4">
-      <JsonLd
-        data={breadcrumbSchema([
-          { name: "Home", path: "/" },
-          { name: "Compare", path: "/compare" },
-          { name: "webhooks.cc vs Hookdeck", path: "/compare/hookdeck" },
-        ])}
+    <CompareFrame
+      path="/compare/hookdeck"
+      breadcrumb="webhooks.cc vs Hookdeck"
+      heading="Hookdeck alternative: webhooks.cc vs Hookdeck"
+      faq={FAQ_ITEMS}
+    >
+      <p className="text-lg text-muted-foreground mb-10">
+        Looking for a Hookdeck alternative for webhook development and testing? webhooks.cc captures
+        webhooks and email, inspects payloads, replays requests, forwards them to the destinations
+        you choose, and lets you write automated test assertions. Hookdeck handles production
+        infrastructure: queuing, retries, rate limiting, routing, and delivery guarantees. They
+        solve different problems and work well together.
+      </p>
+
+      {/* Feature table */}
+      <h2 className="text-2xl font-bold mb-4">Feature comparison</h2>
+      <ComparisonTable
+        tools={[{ name: "webhooks.cc", ours: true }, { name: "Hookdeck" }]}
+        rows={ROWS}
+        className="mb-10"
       />
-      <JsonLd data={faqSchema(FAQ_ITEMS)} />
 
-      <article className="max-w-4xl mx-auto">
-        <CompareUpdated
-          path="/compare/hookdeck"
-          name="Hookdeck alternative: webhooks.cc vs Hookdeck"
-        />
-        <h1 className="text-4xl md:text-5xl font-bold mb-4">
-          Hookdeck alternative: webhooks.cc vs Hookdeck
-        </h1>
-        <p className="text-lg text-muted-foreground mb-10">
-          Looking for a Hookdeck alternative for webhook development and testing? webhooks.cc
-          captures webhooks and email, inspects payloads, replays requests, forwards them to the
-          destinations you choose, and lets you write automated test assertions. Hookdeck handles
-          production infrastructure: queuing, retries, rate limiting, routing, and delivery
-          guarantees. They solve different problems and work well together.
-        </p>
+      <ComparisonCTA compact />
 
-        {/* Feature table */}
-        <h2 className="text-2xl font-bold mb-4">Feature comparison</h2>
-        <ComparisonTable
-          tools={[{ name: "webhooks.cc", ours: true }, { name: "Hookdeck" }]}
-          rows={ROWS}
-          className="mb-10"
-        />
+      {/* Key differences */}
+      <h2 className="text-2xl font-bold mb-4">Key differences</h2>
+      <div className="space-y-6 mb-10">
+        <Card>
+          <h3 className="text-lg font-bold mb-2">Development testing vs production reliability</h3>
+          <p className="text-muted-foreground">
+            webhooks.cc captures every incoming webhook and makes it available for inspection,
+            search, export, and replay. Its SDKs let you assert on payloads in CI test suites, and
+            its forwarding sends what arrives to up to 10 destinations with filters, a throttle and
+            retries, which suits staging, email to webhook and team alerts. Hookdeck sits in your
+            production webhook delivery path: it receives webhooks, queues them, applies retries,
+            rate limiting, and routing rules, then delivers them to your server. One is for
+            building; the other is for running.
+          </p>
+        </Card>
 
-        <ComparisonCTA compact />
+        <Card>
+          <h3 className="text-lg font-bold mb-2">Hookdeck Inspect, a free test URL</h3>
+          <p className="text-muted-foreground">
+            Hookdeck now has a free webhook test URL of its own: Hookdeck Inspect needs no account,
+            one POST to inspect.hookdeck.com creates a URL, and its API waits for the next request,
+            so a test or an agent can use it. Without an account it keeps requests for 3 days, and
+            the Hookdeck CLI forwards them to localhost. webhooks.cc adds what a test suite needs on
+            top: SDK <InlineCode>waitFor</InlineCode> with matchers in TypeScript, Python and Go,
+            email capture on the same endpoint, mock responses with rules, signed test webhooks, and
+            an MCP server, with 7 days of history on the free plan and up to 90 on Business.
+          </p>
+        </Card>
 
-        {/* Key differences */}
-        <h2 className="text-2xl font-bold mb-4">Key differences</h2>
-        <div className="space-y-6 mb-10">
-          <Card>
-            <h3 className="text-lg font-bold mb-2">
-              Development testing vs production reliability
-            </h3>
-            <p className="text-muted-foreground">
-              webhooks.cc captures every incoming webhook and makes it available for inspection,
-              search, export, and replay. Its SDKs let you assert on payloads in CI test suites, and
-              its forwarding sends what arrives to up to 10 destinations with filters, a throttle
-              and retries, which suits staging, email to webhook and team alerts. Hookdeck sits in
-              your production webhook delivery path: it receives webhooks, queues them, applies
-              retries, rate limiting, and routing rules, then delivers them to your server. One is
-              for building; the other is for running.
-            </p>
-          </Card>
+        <Card>
+          <h3 className="text-lg font-bold mb-2">AI agent integration</h3>
+          <p className="text-muted-foreground">
+            Both ship an MCP server, for different jobs. The webhooks.cc MCP server is for testing:
+            AI coding agents like Claude Code, Cursor, and Codex create endpoints, send signed test
+            payloads, inspect what arrived, and replay requests without opening the dashboard,
+            through the remote server at webhooks.cc/mcp (one OAuth approval) or the local package.
+            Hookdeck&apos;s MCP server (hosted at mcp.hookdeck.com, read only by default, writes
+            when you allow them) is for operating its Event Gateway and Outpost: agents read
+            connections, events, delivery attempts, issues, and metrics to diagnose production
+            traffic.
+          </p>
+        </Card>
 
-          <Card>
-            <h3 className="text-lg font-bold mb-2">Hookdeck Inspect, a free test URL</h3>
-            <p className="text-muted-foreground">
-              Hookdeck now has a free webhook test URL of its own: Hookdeck Inspect needs no
-              account, one POST to inspect.hookdeck.com creates a URL, and its API waits for the
-              next request, so a test or an agent can use it. Without an account it keeps requests
-              for 3 days, and the Hookdeck CLI forwards them to localhost. webhooks.cc adds what a
-              test suite needs on top: SDK <InlineCode>waitFor</InlineCode> with matchers in
-              TypeScript, Python and Go, email capture on the same endpoint, mock responses with
-              rules, signed test webhooks, and an MCP server, with 7 days of history on the free
-              plan and up to 90 on Business.
-            </p>
-          </Card>
+        <Card>
+          <h3 className="text-lg font-bold mb-2">Complementary tools</h3>
+          <p className="text-muted-foreground">
+            These tools are not mutually exclusive. A common pattern: use webhooks.cc during
+            development to capture and debug webhook payloads, write SDK assertions in your test
+            suite, then use Hookdeck in production for reliable delivery with retries and rate
+            limiting. For teams, webhooks.cc costs $12/seat/month ($35 for Team Business), while
+            Hookdeck&apos;s Team plan starts at $39/month with unlimited seats.
+          </p>
+        </Card>
+      </div>
 
-          <Card>
-            <h3 className="text-lg font-bold mb-2">AI agent integration</h3>
-            <p className="text-muted-foreground">
-              Both ship an MCP server, for different jobs. The webhooks.cc MCP server is for
-              testing: AI coding agents like Claude Code, Cursor, and Codex create endpoints, send
-              signed test payloads, inspect what arrived, and replay requests without opening the
-              dashboard, through the remote server at webhooks.cc/mcp (one OAuth approval) or the
-              local package. Hookdeck&apos;s MCP server (hosted at mcp.hookdeck.com, read only by
-              default, writes when you allow them) is for operating its Event Gateway and Outpost:
-              agents read connections, events, delivery attempts, issues, and metrics to diagnose
-              production traffic.
-            </p>
-          </Card>
+      <p className="text-muted-foreground mb-10">
+        Weighing Hookdeck against another tool rather than against webhooks.cc? See{" "}
+        <Link
+          href="/compare/ngrok-vs-hookdeck"
+          className="font-semibold text-primary hover:underline"
+        >
+          ngrok vs Hookdeck
+        </Link>{" "}
+        and{" "}
+        <Link
+          href="/compare/hookdeck-vs-webhook-site"
+          className="font-semibold text-primary hover:underline"
+        >
+          Hookdeck vs Webhook.site
+        </Link>
+        .
+      </p>
 
-          <Card>
-            <h3 className="text-lg font-bold mb-2">Complementary tools</h3>
-            <p className="text-muted-foreground">
-              These tools are not mutually exclusive. A common pattern: use webhooks.cc during
-              development to capture and debug webhook payloads, write SDK assertions in your test
-              suite, then use Hookdeck in production for reliable delivery with retries and rate
-              limiting. For teams, webhooks.cc costs $12/seat/month ($35 for Team Business), while
-              Hookdeck&apos;s Team plan starts at $39/month with unlimited seats.
-            </p>
-          </Card>
-        </div>
+      <WhenToChoose
+        webhooksCc={[
+          "Inspect and debug webhook payloads during development",
+          "Write automated test assertions on webhook content",
+          "Replay captured requests against your handler",
+          "AI agent tooling for webhook workflows (MCP)",
+          "Mock responses returned to webhook senders",
+          "Inbound email captured, parsed and forwarded as JSON",
+        ]}
+        other="Hookdeck"
+        otherNeeds={[
+          "Production webhook reliability with retries",
+          "Rate limiting and throttling for high-volume webhooks",
+          "Webhook routing and fan-out to multiple destinations",
+          "Dead-letter queues for failed deliveries",
+          "Infrastructure-grade webhook management",
+        ]}
+      />
 
-        <p className="text-muted-foreground mb-10">
-          Weighing Hookdeck against another tool rather than against webhooks.cc? See{" "}
-          <Link
-            href="/compare/ngrok-vs-hookdeck"
-            className="font-semibold text-primary hover:underline"
-          >
-            ngrok vs Hookdeck
-          </Link>{" "}
-          and{" "}
-          <Link
-            href="/compare/hookdeck-vs-webhook-site"
-            className="font-semibold text-primary hover:underline"
-          >
-            Hookdeck vs Webhook.site
-          </Link>
-          .
-        </p>
+      <CompareFaq items={FAQ_ITEMS} />
 
-        {/* When to choose */}
-        <div className="grid md:grid-cols-2 gap-4 mb-10">
-          <Card>
-            <h2 className="text-xl font-bold mb-3">Choose webhooks.cc when you need</h2>
-            <ul className="list-disc list-inside text-muted-foreground space-y-1.5">
-              <li>Inspect and debug webhook payloads during development</li>
-              <li>Write automated test assertions on webhook content</li>
-              <li>Replay captured requests against your handler</li>
-              <li>AI agent tooling for webhook workflows (MCP)</li>
-              <li>Mock responses returned to webhook senders</li>
-              <li>Inbound email captured, parsed and forwarded as JSON</li>
-            </ul>
-          </Card>
-          <Card>
-            <h2 className="text-xl font-bold mb-3">Choose Hookdeck when you need</h2>
-            <ul className="list-disc list-inside text-muted-foreground space-y-1.5">
-              <li>Production webhook reliability with retries</li>
-              <li>Rate limiting and throttling for high-volume webhooks</li>
-              <li>Webhook routing and fan-out to multiple destinations</li>
-              <li>Dead-letter queues for failed deliveries</li>
-              <li>Infrastructure-grade webhook management</li>
-            </ul>
-          </Card>
-        </div>
+      {/* More comparisons */}
+      <PairLinks tool="/compare/hookdeck" />
+      <SeeAlso
+        links={[
+          ["/compare/requestbin", "RequestBin alternative"],
+          ["/compare/webhook-site", "Webhook.site alternative"],
+          ["/compare/ngrok", "ngrok alternative"],
+        ]}
+      />
 
-        {/* FAQ */}
-        <h2 className="text-2xl font-bold mb-4">Frequently asked questions</h2>
-        <div className="space-y-4 mb-4">
-          {FAQ_ITEMS.map((item) => (
-            <Card key={item.question}>
-              <h3 className="font-bold mb-2">{item.question}</h3>
-              <p className="text-muted-foreground text-sm">{item.answer}</p>
-            </Card>
-          ))}
-        </div>
-
-        {/* More comparisons */}
-        <PairLinks tool="/compare/hookdeck" />
-        <p className="text-sm text-muted-foreground mb-0">
-          See also:{" "}
-          <Link
-            href="/compare/requestbin"
-            className="font-semibold hover:text-primary transition-colors"
-          >
-            RequestBin alternative
-          </Link>
-          {" · "}
-          <Link
-            href="/compare/webhook-site"
-            className="font-semibold hover:text-primary transition-colors"
-          >
-            Webhook.site alternative
-          </Link>
-          {" · "}
-          <Link
-            href="/compare/ngrok"
-            className="font-semibold hover:text-primary transition-colors"
-          >
-            ngrok alternative
-          </Link>
-          {" · "}
-          <Link href="/compare" className="font-semibold hover:text-primary transition-colors">
-            All comparisons
-          </Link>
-        </p>
-
-        {/* CTA */}
-        <ComparisonCTA />
-      </article>
-    </main>
+      {/* CTA */}
+      <ComparisonCTA />
+    </CompareFrame>
   );
 }

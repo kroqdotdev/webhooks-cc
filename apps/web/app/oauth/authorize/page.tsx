@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { SiteHeader } from "@/components/nav/site-header";
-import { SupabaseAuthProvider, useAuth } from "@/components/providers/supabase-auth-provider";
+import { useAuth } from "@/components/providers/supabase-auth-provider";
 import { MfaGate } from "@/components/auth/mfa-challenge";
 import { createClient } from "@/lib/supabase/client";
 import { Card } from "@/components/ui/card";
@@ -40,11 +40,9 @@ type Phase =
 
 export default function OAuthAuthorizePage() {
   return (
-    <SupabaseAuthProvider>
-      <MfaGate>
-        <AuthorizeContent />
-      </MfaGate>
-    </SupabaseAuthProvider>
+    <MfaGate>
+      <AuthorizeContent />
+    </MfaGate>
   );
 }
 

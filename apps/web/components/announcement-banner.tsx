@@ -21,9 +21,6 @@ function wasDismissed(id: string): boolean {
   }
 }
 
-/** The signed-in app's pages, where the announcement never shows. */
-export const IN_APP_PATH = /^\/(dashboard|account|teams|support)(\/|$)/;
-
 /** Pages without the banner (NO_BANNER_SECTIONS in lib/announcements.ts). */
 const NO_BANNER_PATH = new RegExp(NO_BANNER_PATH_SOURCE);
 

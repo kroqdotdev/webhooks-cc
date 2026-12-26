@@ -8,7 +8,7 @@ import "prismjs/components/prism-typescript";
 import "prismjs/components/prism-python";
 import type { BodyFormat } from "./format";
 
-function escapeHtml(value: string): string {
+export function escapeHtml(value: string): string {
   return value
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")

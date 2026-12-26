@@ -1,17 +1,8 @@
 import { SITE_NAME, SITE_URL } from "@/lib/seo";
+import { escapeXml } from "@/lib/sitemap";
 import { listPublishedBlogPosts } from "@/lib/supabase/blog-posts";
 
 export const dynamic = "force-dynamic";
-export const revalidate = 3600;
-
-function xmlEscape(value: string): string {
-  return value
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&apos;");
-}
 
 export async function GET() {
   const posts = await listPublishedBlogPosts();
@@ -27,12 +18,12 @@ export async function GET() {
         ? new Date(post.publishedAt).toUTCString()
         : new Date(post.updatedAt).toUTCString();
       return `<item>
-  <title>${xmlEscape(post.title)}</title>
+  <title>${escapeXml(post.title)}</title>
   <link>${url}</link>
   <guid>${url}</guid>
   <pubDate>${pubDate}</pubDate>
-  <description>${xmlEscape(post.seoDescription || post.description)}</description>
-  <category>${xmlEscape(post.category)}</category>
+  <description>${escapeXml(post.seoDescription || post.description)}</description>
+  <category>${escapeXml(post.category)}</category>
 </item>`;
     })
     .join("\n");
@@ -40,9 +31,9 @@ export async function GET() {
   const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0">
 <channel>
-  <title>${xmlEscape(`${SITE_NAME} Blog`)}</title>
+  <title>${escapeXml(`${SITE_NAME} Blog`)}</title>
   <link>${SITE_URL}/blog</link>
-  <description>${xmlEscape(
+  <description>${escapeXml(
     "Practical webhook guides for local development, CI assertions, and AI-assisted debugging workflows."
   )}</description>
   <language>en-us</language>

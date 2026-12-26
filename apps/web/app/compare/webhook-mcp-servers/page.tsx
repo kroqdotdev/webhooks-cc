@@ -1,9 +1,10 @@
 import Link from "next/link";
 import { createPageMetadata } from "@/lib/seo";
-import { JsonLd, breadcrumbSchema, faqSchema } from "@/lib/schemas";
 import { ComparisonTable } from "@/components/compare/comparison-table";
 import { ComparisonCTA } from "@/components/compare/comparison-cta";
-import { CompareUpdated } from "@/components/compare/compare-updated";
+import { CompareFaq } from "@/components/compare/compare-faq";
+import { CompareFrame } from "@/components/compare/compare-frame";
+import { SeeAlso } from "@/components/compare/see-also";
 import { AlternativesTable, SourceLinks } from "@/components/compare/alternatives-table";
 import { Card } from "@/components/ui/card";
 import { InlineCode } from "@/components/ui/code";
@@ -121,151 +122,122 @@ export const metadata = createPageMetadata({
 
 export default function CompareWebhookMcpServersPage() {
   return (
-    <main className="min-h-screen pt-12 pb-20 px-4">
-      <JsonLd
-        data={breadcrumbSchema([
-          { name: "Home", path: "/" },
-          { name: "Compare", path: "/compare" },
-          { name: NAME, path: PATH },
-        ])}
+    <CompareFrame
+      path={PATH}
+      breadcrumb={NAME}
+      heading="MCP servers for testing webhooks, compared"
+      faq={FAQ_ITEMS}
+    >
+      <p className="text-lg text-muted-foreground mb-4">
+        An AI agent cannot receive a webhook by itself: MCP is request-driven, and the agent&apos;s
+        machine has no public address. A webhook MCP server gives it one, backed by a capture
+        service: the agent makes an endpoint, points the provider at it, and waits for what arrives.
+        They differ in where they run, whether you need an account, and whether they handle email,
+        signed test webhooks and signature checks.
+      </p>
+      <p className="text-muted-foreground mb-10">
+        webhooks.cc makes one of them, so read this with that in mind. Everything about the other
+        servers comes from their own docs and repositories, linked under each table.
+      </p>
+
+      <h2 className="text-2xl font-bold mb-4">Webhook MCP servers at a glance</h2>
+      <AlternativesTable
+        alternatives={[
+          MCP.webhooksCc,
+          MCP.hooklistener,
+          MCP.zebbernWebhookSite,
+          MCP.requestbinNet,
+          MCP.webhookRelay,
+          MCP.beeceptor,
+          MCP.hookdeck,
+        ]}
+        className="mb-10"
       />
-      <JsonLd data={faqSchema(FAQ_ITEMS)} />
 
-      <article className="max-w-4xl mx-auto">
-        <CompareUpdated path={PATH} name="MCP servers for testing webhooks, compared" />
-        <h1 className="text-4xl md:text-5xl font-bold mb-4">
-          MCP servers for testing webhooks, compared
-        </h1>
-        <p className="text-lg text-muted-foreground mb-4">
-          An AI agent cannot receive a webhook by itself: MCP is request-driven, and the
-          agent&apos;s machine has no public address. A webhook MCP server gives it one, backed by a
-          capture service: the agent makes an endpoint, points the provider at it, and waits for
-          what arrives. They differ in where they run, whether you need an account, and whether they
-          handle email, signed test webhooks and signature checks.
-        </p>
-        <p className="text-muted-foreground mb-10">
-          webhooks.cc makes one of them, so read this with that in mind. Everything about the other
-          servers comes from their own docs and repositories, linked under each table.
-        </p>
-
-        <h2 className="text-2xl font-bold mb-4">Webhook MCP servers at a glance</h2>
-        <AlternativesTable
-          alternatives={[
-            MCP.webhooksCc,
-            MCP.hooklistener,
-            MCP.zebbernWebhookSite,
-            MCP.requestbinNet,
-            MCP.webhookRelay,
-            MCP.beeceptor,
-            MCP.hookdeck,
+      <h2 className="text-2xl font-bold mb-4">What each server can do</h2>
+      <ComparisonTable tools={TOOLS} rows={ROWS} dense className="mb-3" />
+      <p className="text-sm text-muted-foreground mb-10">
+        &quot;Not documented&quot; means we did not find it in the server&apos;s own docs or
+        repository. Beeceptor (API mocking) and Hookdeck (production event traffic) are left out of
+        this table because their servers do a different job. Sources, read on 4 December 2026:{" "}
+        <SourceLinks
+          links={[
+            ["Hooklistener pricing", "https://www.hooklistener.com/pricing"],
+            ["Hooklistener's MCP tools", "https://docs.hooklistener.com/mcp/available-tools"],
+            ["Webhook.site Custom Actions", "https://docs.webhook.site/custom-actions.html"],
+            ["requestbin.net pricing", "https://requestbin.net/pricing"],
+            ["requestbin.net replay", "https://requestbin.net/docs/features/replay"],
+            [
+              "requestbin.net's MCP server package",
+              "https://www.npmjs.com/package/@requestbin/mcp-server",
+            ],
+            ["Webhook Relay pricing", "https://webhookrelay.com/pricing/"],
+            ["Beeceptor pricing", "https://beeceptor.com/pricing/"],
+            ["Hookdeck pricing", "https://hookdeck.com/pricing"],
           ]}
-          className="mb-10"
         />
+        .
+      </p>
 
-        <h2 className="text-2xl font-bold mb-4">What each server can do</h2>
-        <ComparisonTable tools={TOOLS} rows={ROWS} dense className="mb-3" />
-        <p className="text-sm text-muted-foreground mb-10">
-          &quot;Not documented&quot; means we did not find it in the server&apos;s own docs or
-          repository. Beeceptor (API mocking) and Hookdeck (production event traffic) are left out
-          of this table because their servers do a different job. Sources, read on 4 December 2026:{" "}
-          <SourceLinks
-            links={[
-              ["Hooklistener pricing", "https://www.hooklistener.com/pricing"],
-              ["Hooklistener's MCP tools", "https://docs.hooklistener.com/mcp/available-tools"],
-              ["Webhook.site Custom Actions", "https://docs.webhook.site/custom-actions.html"],
-              ["requestbin.net pricing", "https://requestbin.net/pricing"],
-              ["requestbin.net replay", "https://requestbin.net/docs/features/replay"],
-              [
-                "requestbin.net's MCP server package",
-                "https://www.npmjs.com/package/@requestbin/mcp-server",
-              ],
-              ["Webhook Relay pricing", "https://webhookrelay.com/pricing/"],
-              ["Beeceptor pricing", "https://beeceptor.com/pricing/"],
-              ["Hookdeck pricing", "https://hookdeck.com/pricing"],
-            ]}
-          />
-          .
-        </p>
+      <ComparisonCTA compact />
 
-        <ComparisonCTA compact />
+      <h2 className="text-2xl font-bold mb-4">How to choose</h2>
+      <div className="space-y-4 mb-10">
+        <Card>
+          <h3 className="text-lg font-bold mb-2">The agent should test a webhook handler</h3>
+          <p className="text-muted-foreground">
+            It needs to send a realistic, correctly signed webhook and see what your handler does
+            with it. webhooks.cc&apos;s <InlineCode>send_webhook</InlineCode> sends{" "}
+            {TEMPLATE_PROVIDER_COUNT} providers&apos; events signed with your secret, and{" "}
+            <InlineCode>verify_signature</InlineCode> checks a captured request for{" "}
+            {VERIFY_PROVIDER_COUNT} of them. Hooklistener re-signs replays for Stripe, GitHub and
+            Slack.
+          </p>
+        </Card>
+        <Card>
+          <h3 className="text-lg font-bold mb-2">The agent should read signup or login email</h3>
+          <p className="text-muted-foreground">
+            webhooks.cc, Hooklistener and zebbern&apos;s Webhook.site server catch email.
+            webhooks.cc&apos;s <InlineCode>wait_for_email</InlineCode> returns the email with its
+            one-time codes and links already picked out, so the agent can finish a signup flow in
+            one step. For a whole comparison of inboxes, see{" "}
+            <Link
+              href="/compare/ai-agent-email-inboxes"
+              className="text-primary font-bold hover:underline"
+            >
+              email inboxes for AI agents
+            </Link>
+            .
+          </p>
+        </Card>
+        <Card>
+          <h3 className="text-lg font-bold mb-2">You do not want to sign up anywhere yet</h3>
+          <p className="text-muted-foreground">
+            webhooks.cc&apos;s local server (<InlineCode>npx -y @webhooks-cc/mcp</InlineCode>)
+            starts in a sandbox with 3 endpoints for 24 hours, and zebbern&apos;s server uses
+            anonymous Webhook.site URLs that last 7 days. Both run on your machine.
+          </p>
+        </Card>
+        <Card>
+          <h3 className="text-lg font-bold mb-2">Your team already uses a webhook service</h3>
+          <p className="text-muted-foreground">
+            Use its server: Hooklistener, Webhook Relay, requestbin.net, Beeceptor and Hookdeck each
+            have one for their own service, so the agent sees the same endpoints and history your
+            team does.
+          </p>
+        </Card>
+      </div>
 
-        <h2 className="text-2xl font-bold mb-4">How to choose</h2>
-        <div className="space-y-4 mb-10">
-          <Card>
-            <h3 className="text-lg font-bold mb-2">The agent should test a webhook handler</h3>
-            <p className="text-muted-foreground">
-              It needs to send a realistic, correctly signed webhook and see what your handler does
-              with it. webhooks.cc&apos;s <InlineCode>send_webhook</InlineCode> sends{" "}
-              {TEMPLATE_PROVIDER_COUNT} providers&apos; events signed with your secret, and{" "}
-              <InlineCode>verify_signature</InlineCode> checks a captured request for{" "}
-              {VERIFY_PROVIDER_COUNT} of them. Hooklistener re-signs replays for Stripe, GitHub and
-              Slack.
-            </p>
-          </Card>
-          <Card>
-            <h3 className="text-lg font-bold mb-2">The agent should read signup or login email</h3>
-            <p className="text-muted-foreground">
-              webhooks.cc, Hooklistener and zebbern&apos;s Webhook.site server catch email.
-              webhooks.cc&apos;s <InlineCode>wait_for_email</InlineCode> returns the email with its
-              one-time codes and links already picked out, so the agent can finish a signup flow in
-              one step. For a whole comparison of inboxes, see{" "}
-              <Link
-                href="/compare/ai-agent-email-inboxes"
-                className="text-primary font-bold hover:underline"
-              >
-                email inboxes for AI agents
-              </Link>
-              .
-            </p>
-          </Card>
-          <Card>
-            <h3 className="text-lg font-bold mb-2">You do not want to sign up anywhere yet</h3>
-            <p className="text-muted-foreground">
-              webhooks.cc&apos;s local server (<InlineCode>npx -y @webhooks-cc/mcp</InlineCode>)
-              starts in a sandbox with 3 endpoints for 24 hours, and zebbern&apos;s server uses
-              anonymous Webhook.site URLs that last 7 days. Both run on your machine.
-            </p>
-          </Card>
-          <Card>
-            <h3 className="text-lg font-bold mb-2">Your team already uses a webhook service</h3>
-            <p className="text-muted-foreground">
-              Use its server: Hooklistener, Webhook Relay, requestbin.net, Beeceptor and Hookdeck
-              each have one for their own service, so the agent sees the same endpoints and history
-              your team does.
-            </p>
-          </Card>
-        </div>
+      <CompareFaq items={FAQ_ITEMS} />
 
-        <h2 className="text-2xl font-bold mb-4">Frequently asked questions</h2>
-        <div className="space-y-4 mb-6">
-          {FAQ_ITEMS.map((item) => (
-            <Card key={item.question}>
-              <h3 className="font-bold mb-2">{item.question}</h3>
-              <p className="text-muted-foreground text-sm">{item.answer}</p>
-            </Card>
-          ))}
-        </div>
+      <SeeAlso
+        links={[
+          ["/docs/mcp", "webhooks.cc MCP server docs"],
+          ["/compare/webhook-site", "Webhook.site alternative"],
+        ]}
+      />
 
-        <p className="text-sm text-muted-foreground mb-0">
-          See also:{" "}
-          <Link href="/docs/mcp" className="font-semibold hover:text-primary transition-colors">
-            webhooks.cc MCP server docs
-          </Link>
-          {" · "}
-          <Link
-            href="/compare/webhook-site"
-            className="font-semibold hover:text-primary transition-colors"
-          >
-            Webhook.site alternative
-          </Link>
-          {" · "}
-          <Link href="/compare" className="font-semibold hover:text-primary transition-colors">
-            All comparisons
-          </Link>
-        </p>
-
-        <ComparisonCTA />
-      </article>
-    </main>
+      <ComparisonCTA />
+    </CompareFrame>
   );
 }

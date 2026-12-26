@@ -9,7 +9,7 @@ import { getWebhookUrl } from "@/lib/constants";
 import { TurnedOffNotice } from "@/components/dashboard/turned-off-notice";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { OAuthSignInButtons } from "@/components/auth/oauth-signin-buttons";
-import { SupabaseAuthProvider, useAuth } from "@/components/providers/supabase-auth-provider";
+import { useAuth } from "@/components/providers/supabase-auth-provider";
 import {
   createGuestDashboardEndpoint,
   fetchGuestDashboardEndpoint,
@@ -74,14 +74,6 @@ function formatRemainingTime(ms: number): string {
 }
 
 export function LandingDashboard() {
-  return (
-    <SupabaseAuthProvider>
-      <LandingDashboardInner />
-    </SupabaseAuthProvider>
-  );
-}
-
-function LandingDashboardInner() {
   const { isAuthenticated, isLoading } = useAuth();
   const humanSignal = useHumanSignal();
 
@@ -152,9 +144,7 @@ function LandingDashboardInner() {
     if (nextError === null) {
       autoCreateAttempted.current = false;
     }
-    if (typeof window !== "undefined") {
-      localStorage.removeItem(DEMO_ENDPOINT_STORAGE_KEY);
-    }
+    localStorage.removeItem(DEMO_ENDPOINT_STORAGE_KEY);
   }, []);
 
   const refreshEndpoint = useCallback(

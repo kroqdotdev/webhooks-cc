@@ -7,7 +7,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { AuthPageShell } from "@/components/auth/auth-page-shell";
 import { PASSWORD_MIN_LENGTH } from "@/components/auth/email-password-form";
-import { SupabaseAuthProvider, useAuth } from "@/components/providers/supabase-auth-provider";
+import { useAuth } from "@/components/providers/supabase-auth-provider";
 import { MfaGate } from "@/components/auth/mfa-challenge";
 import { FormAlert } from "@/components/form-alert";
 import { Button } from "@/components/ui/button";
@@ -24,11 +24,9 @@ import { mapAuthError } from "@/lib/auth-errors";
  */
 export default function ResetPasswordPage() {
   return (
-    <SupabaseAuthProvider>
-      <MfaGate>
-        <ResetPasswordContent />
-      </MfaGate>
-    </SupabaseAuthProvider>
+    <MfaGate>
+      <ResetPasswordContent />
+    </MfaGate>
   );
 }
 

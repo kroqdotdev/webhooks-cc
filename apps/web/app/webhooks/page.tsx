@@ -62,7 +62,6 @@ export default function WebhooksHubPage() {
 
         {WEBHOOK_PROVIDER_CATEGORIES.map((category) => {
           const group = providers.filter((p) => p.category === category);
-          if (group.length === 0) return null;
           return (
             <section key={category} className="mb-12">
               <h2 className="text-2xl font-bold mb-6">{category}</h2>

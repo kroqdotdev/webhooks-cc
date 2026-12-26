@@ -2,9 +2,9 @@
 
 import { useState, useMemo } from "react";
 import Link from "next/link";
-import { CopyButton } from "@/components/ui/copy-button";
+import { CopyableCode } from "@/components/docs/copyable-code";
 import { AgentSkillInstall } from "@/components/docs/agent-skill-install";
-import { CodeBox } from "@/components/ui/code";
+import { cn } from "@/lib/utils";
 
 const KEY_PLACEHOLDER = "whcc_...";
 const KEY_REGEX = /^whcc_[A-Za-z0-9_-]+$/;
@@ -26,32 +26,19 @@ function buildCursorUrl(apiKey: string) {
 const BTN =
   "inline-flex items-center gap-2 px-4 py-2 rounded-md border border-border bg-background font-bold text-sm shadow-surface hover:shadow-none transition-all hover:bg-muted";
 
-function CodeBlock({ children, copyText }: { children: string; copyText?: string }) {
-  return (
-    <div className="relative">
-      <CopyButton text={copyText ?? children} />
-      <CodeBox
-        className="text-sm overflow-x-auto whitespace-pre-wrap break-words pr-10"
-        render={<pre />}
-      >
-        {children}
-      </CodeBox>
-    </div>
-  );
-}
-
-/** The local server's setup; the remote server's comes first in the MDX around it. */
-export function McpInstallGuide() {
+/** The local server's setup; the remote server's comes first in the page around it. `compact` is the installation page's size. */
+export function McpInstallGuide({ compact = false }: { compact?: boolean }) {
+  const heading = cn("font-bold mb-3", compact ? "text-lg" : "text-xl");
   const [apiKey, setApiKey] = useState("");
   const trimmed = apiKey.trim();
   const key = trimmed && KEY_REGEX.test(trimmed) ? trimmed : KEY_PLACEHOLDER;
   const cursorUrl = useMemo(() => buildCursorUrl(key), [key]);
 
   return (
-    <div className="space-y-8">
+    <div className={compact ? "space-y-6" : "space-y-8"}>
       <section>
-        <h3 className="text-xl font-bold mb-3">Your API key</h3>
-        <p className="text-muted-foreground mb-3">
+        <h3 className={heading}>Your API key</h3>
+        <p className={cn("text-muted-foreground mb-3", compact && "text-sm")}>
           Paste your API key to fill it into every command below. It stays in your browser only.
           Nothing is sent or stored.
         </p>
@@ -74,10 +61,10 @@ export function McpInstallGuide() {
         </p>
       </section>
 
-      <AgentSkillInstall headingClassName="text-xl" />
+      <AgentSkillInstall headingClassName={compact ? "text-lg" : "text-xl"} />
 
       <section>
-        <h3 className="text-xl font-bold mb-3">One-click install</h3>
+        <h3 className={heading}>One-click install</h3>
         <div className="space-y-3">
           <div>
             <a href={cursorUrl} target="_blank" rel="noopener noreferrer" className={BTN}>
@@ -101,41 +88,41 @@ export function McpInstallGuide() {
       </section>
 
       <section>
-        <h3 className="text-xl font-bold mb-3">Claude Code</h3>
-        <CodeBlock>{`claude mcp add -s user webhooks-cc -e WHK_API_KEY=${key} -- npx -y @webhooks-cc/mcp`}</CodeBlock>
+        <h3 className={heading}>Claude Code</h3>
+        <CopyableCode>{`claude mcp add -s user webhooks-cc -e WHK_API_KEY=${key} -- npx -y @webhooks-cc/mcp`}</CopyableCode>
       </section>
 
       <section>
-        <h3 className="text-xl font-bold mb-3">Cursor (CLI)</h3>
-        <CodeBlock>{`npx @webhooks-cc/mcp setup cursor --api-key ${key}`}</CodeBlock>
+        <h3 className={heading}>Cursor (CLI)</h3>
+        <CopyableCode>{`npx @webhooks-cc/mcp setup cursor --api-key ${key}`}</CopyableCode>
       </section>
 
       <section>
-        <h3 className="text-xl font-bold mb-3">VS Code (CLI)</h3>
-        <CodeBlock>{`npx @webhooks-cc/mcp setup vscode --api-key ${key}`}</CodeBlock>
+        <h3 className={heading}>VS Code (CLI)</h3>
+        <CopyableCode>{`npx @webhooks-cc/mcp setup vscode --api-key ${key}`}</CopyableCode>
       </section>
 
       <section>
-        <h3 className="text-xl font-bold mb-3">OpenAI Codex</h3>
-        <CodeBlock>{`codex mcp add webhooks-cc -e WHK_API_KEY=${key} -- npx -y @webhooks-cc/mcp`}</CodeBlock>
+        <h3 className={heading}>OpenAI Codex</h3>
+        <CopyableCode>{`codex mcp add webhooks-cc -e WHK_API_KEY=${key} -- npx -y @webhooks-cc/mcp`}</CopyableCode>
       </section>
 
       <section>
-        <h3 className="text-xl font-bold mb-3">Devin Desktop (formerly Windsurf)</h3>
-        <CodeBlock>{`npx @webhooks-cc/mcp setup devin --api-key ${key}`}</CodeBlock>
+        <h3 className={heading}>Devin Desktop (formerly Windsurf)</h3>
+        <CopyableCode>{`npx @webhooks-cc/mcp setup devin --api-key ${key}`}</CopyableCode>
       </section>
 
       <section>
-        <h3 className="text-xl font-bold mb-3">Claude Desktop</h3>
-        <CodeBlock>{`npx @webhooks-cc/mcp setup claude-desktop --api-key ${key}`}</CodeBlock>
+        <h3 className={heading}>Claude Desktop</h3>
+        <CopyableCode>{`npx @webhooks-cc/mcp setup claude-desktop --api-key ${key}`}</CopyableCode>
       </section>
 
       <section>
-        <h3 className="text-xl font-bold mb-3">Manual config</h3>
-        <p className="text-muted-foreground mb-3">
+        <h3 className={heading}>Manual config</h3>
+        <p className={cn("text-muted-foreground mb-3", compact && "text-sm")}>
           For any tool that reads an MCP config JSON file:
         </p>
-        <CodeBlock>
+        <CopyableCode>
           {`{
   "mcpServers": {
     "webhooks-cc": {
@@ -147,7 +134,7 @@ export function McpInstallGuide() {
     }
   }
 }`}
-        </CodeBlock>
+        </CopyableCode>
       </section>
     </div>
   );

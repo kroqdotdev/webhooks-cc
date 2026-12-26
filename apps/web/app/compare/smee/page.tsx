@@ -1,9 +1,11 @@
 import Link from "next/link";
 import { createPageMetadata } from "@/lib/seo";
-import { JsonLd, breadcrumbSchema, faqSchema } from "@/lib/schemas";
 import { ComparisonTable } from "@/components/compare/comparison-table";
 import { ComparisonCTA } from "@/components/compare/comparison-cta";
-import { CompareUpdated } from "@/components/compare/compare-updated";
+import { CompareFaq } from "@/components/compare/compare-faq";
+import { CompareFrame } from "@/components/compare/compare-frame";
+import { SeeAlso } from "@/components/compare/see-also";
+import { WhenToChoose } from "@/components/compare/when-to-choose";
 import { InlineCode, CodeBox } from "@/components/ui/code";
 import { Card } from "@/components/ui/card";
 
@@ -123,273 +125,222 @@ export const metadata = createPageMetadata({
 
 export default function CompareSmeePage() {
   return (
-    <main className="min-h-screen pt-12 pb-20 px-4">
-      <JsonLd
-        data={breadcrumbSchema([
-          { name: "Home", path: "/" },
-          { name: "Compare", path: "/compare" },
-          { name: "webhooks.cc vs Smee.io", path: "/compare/smee" },
-        ])}
+    <CompareFrame
+      path="/compare/smee"
+      breadcrumb="webhooks.cc vs Smee.io"
+      heading="Smee.io: what it is, how to use it, and how webhooks.cc compares"
+      faq={FAQ_ITEMS}
+    >
+      <p className="text-lg text-muted-foreground mb-10">
+        Smee.io is a small, free service from the Probot team that passes webhook payloads on to
+        your local machine. This page explains how it works and how to use it, then compares it with
+        GitHub CLI&apos;s webhook forwarding and with webhooks.cc, which forwards to localhost too
+        and also stores, searches, replays, and tests what arrived. Smee is simpler; webhooks.cc
+        does more.
+      </p>
+
+      {/* What smee.io is */}
+      <h2 className="text-2xl font-bold mb-4">What is smee.io?</h2>
+      <div className="space-y-4 text-muted-foreground mb-10">
+        <p>
+          <a
+            href="https://smee.io/"
+            className="text-primary font-bold hover:underline"
+            rel="noopener"
+          >
+            smee.io
+          </a>{" "}
+          calls itself a webhook payload delivery service: it &quot;receives payloads then sends
+          them to your locally running application&quot;. It is made by the Probot team (Probot is
+          the framework for building GitHub Apps), and GitHub&apos;s own webhook tutorials use it to
+          get deliveries to a development machine. Both halves are open source: the{" "}
+          <a
+            href="https://github.com/probot/smee.io"
+            className="text-primary font-bold hover:underline"
+            rel="noopener"
+          >
+            smee.io server
+          </a>{" "}
+          and{" "}
+          <a
+            href="https://github.com/probot/smee-client"
+            className="text-primary font-bold hover:underline"
+            rel="noopener"
+          >
+            smee-client
+          </a>
+          .
+        </p>
+        <p>
+          You start a channel on smee.io and get a unique URL. The webhook sender posts to that URL,
+          and smee.io passes each payload over Server-Sent Events to every client connected to the
+          channel at that moment: the channel page in your browser, and{" "}
+          <InlineCode>smee-client</InlineCode>, which posts it on to your local server.
+        </p>
+        <p>Its limits, as its README states them:</p>
+        <ul className="list-disc list-inside space-y-1.5">
+          <li>
+            It is for development and testing, not production, and not a proxy for production
+            applications.
+          </li>
+          <li>
+            Channels are not authenticated: anyone who has the channel URL can see the payloads sent
+            to it.
+          </li>
+          <li>
+            Payloads are never stored on the server. They go only to clients that are connected when
+            they arrive, and the channel page keeps the ones you saw in your browser&apos;s
+            localStorage.
+          </li>
+        </ul>
+      </div>
+
+      {/* How to use it */}
+      <h2 className="text-2xl font-bold mb-4">How to use smee.io with smee-client</h2>
+      <div className="space-y-4 text-muted-foreground mb-10">
+        <p>
+          Open smee.io, choose <strong>Start a new channel</strong>, and set the channel URL as the
+          webhook URL at the sender. Then install the client and point it at your local server:
+        </p>
+        <CodeBox className="overflow-x-auto">
+          <pre className="text-sm">
+            <code>{SMEE_USAGE}</code>
+          </pre>
+        </CodeBox>
+        <p>
+          <InlineCode>--target</InlineCode> takes a full local URL instead of a port and path;
+          without options the client forwards to <InlineCode>http://127.0.0.1:3000/</InlineCode>.
+          The client posts each payload to your server as JSON with the sender&apos;s headers.
+          Probot apps need no client: set <InlineCode>WEBHOOK_PROXY_URL</InlineCode> to the channel
+          URL.
+        </p>
+      </div>
+
+      {/* gh webhook forward */}
+      <h2 className="text-2xl font-bold mb-4">GitHub only? gh webhook forward</h2>
+      <div className="space-y-4 text-muted-foreground mb-10">
+        <p>
+          For GitHub webhooks, the GitHub CLI has an extension that forwards deliveries to a local
+          URL without a channel or a webhook URL to configure:
+        </p>
+        <CodeBox className="overflow-x-auto">
+          <pre className="text-sm">
+            <code>{GH_USAGE}</code>
+          </pre>
+        </CodeBox>
+        <p>
+          <a
+            href="https://docs.github.com/en/webhooks/testing-and-troubleshooting-webhooks/using-the-github-cli-to-forward-webhooks-for-testing"
+            className="text-primary font-bold hover:underline"
+            rel="noopener"
+          >
+            GitHub&apos;s docs
+          </a>{" "}
+          list its limits: it only works with repository and organization webhooks (use{" "}
+          <InlineCode>--org</InlineCode>, with the <InlineCode>admin:org_hook</InlineCode> scope,
+          for an organization), not with other kinds such as a GitHub App&apos;s; it is for testing
+          and development only; and only one person can forward for a repository or organization at
+          a time (a second gets <InlineCode>Hook already exists</InlineCode>).
+        </p>
+      </div>
+
+      {/* webhooks.cc */}
+      <h2 className="text-2xl font-bold mb-4">The same job with webhooks.cc</h2>
+      <div className="space-y-4 text-muted-foreground mb-10">
+        <p>
+          <Link href="/docs/cli/tunnel" className="text-primary font-bold hover:underline">
+            whk tunnel
+          </Link>{" "}
+          creates an endpoint, prints its URL, and forwards every request to your local port, from
+          any sender. Each run without <InlineCode>--endpoint</InlineCode> makes a new endpoint, so
+          pass the first one&apos;s slug with <InlineCode>--endpoint</InlineCode> to keep the URL
+          you gave the sender. The difference from Smee is that the endpoint stores what it
+          receives: a webhook that arrives while your laptop is closed is in the dashboard when you
+          come back, and you can search it, replay it to any URL, or assert on it in a test.
+        </p>
+        <CodeBox className="overflow-x-auto">
+          <pre className="text-sm">
+            <code>{WHK_USAGE}</code>
+          </pre>
+        </CodeBox>
+      </div>
+
+      {/* Feature table */}
+      <h2 className="text-2xl font-bold mb-4">Feature comparison</h2>
+      <ComparisonTable
+        tools={[{ name: "webhooks.cc", ours: true }, { name: "Smee.io" }]}
+        rows={ROWS}
+        className="mb-10"
       />
-      <JsonLd data={faqSchema(FAQ_ITEMS)} />
 
-      <article className="max-w-4xl mx-auto">
-        <CompareUpdated
-          path="/compare/smee"
-          name="Smee.io: what it is, how to use it, and how webhooks.cc compares"
-        />
-        <h1 className="text-4xl md:text-5xl font-bold mb-4">
-          Smee.io: what it is, how to use it, and how webhooks.cc compares
-        </h1>
-        <p className="text-lg text-muted-foreground mb-10">
-          Smee.io is a small, free service from the Probot team that passes webhook payloads on to
-          your local machine. This page explains how it works and how to use it, then compares it
-          with GitHub CLI&apos;s webhook forwarding and with webhooks.cc, which forwards to
-          localhost too and also stores, searches, replays, and tests what arrived. Smee is simpler;
-          webhooks.cc does more.
-        </p>
+      <ComparisonCTA compact />
 
-        {/* What smee.io is */}
-        <h2 className="text-2xl font-bold mb-4">What is smee.io?</h2>
-        <div className="space-y-4 text-muted-foreground mb-10">
-          <p>
-            <a
-              href="https://smee.io/"
-              className="text-primary font-bold hover:underline"
-              rel="noopener"
-            >
-              smee.io
-            </a>{" "}
-            calls itself a webhook payload delivery service: it &quot;receives payloads then sends
-            them to your locally running application&quot;. It is made by the Probot team (Probot is
-            the framework for building GitHub Apps), and GitHub&apos;s own webhook tutorials use it
-            to get deliveries to a development machine. Both halves are open source: the{" "}
-            <a
-              href="https://github.com/probot/smee.io"
-              className="text-primary font-bold hover:underline"
-              rel="noopener"
-            >
-              smee.io server
-            </a>{" "}
-            and{" "}
-            <a
-              href="https://github.com/probot/smee-client"
-              className="text-primary font-bold hover:underline"
-              rel="noopener"
-            >
-              smee-client
-            </a>
-            .
+      {/* Key differences */}
+      <h2 className="text-2xl font-bold mb-4">Key differences</h2>
+      <div className="space-y-6 mb-10">
+        <Card>
+          <h3 className="text-lg font-bold mb-2">Proxy vs platform</h3>
+          <p className="text-muted-foreground">
+            Smee.io does one thing: pass incoming webhooks to connected clients via SSE. Its server
+            stores nothing; the channel page keeps recent payloads only in your own browser, where
+            you can filter them and redeliver one to the channel. webhooks.cc stores every request
+            with full headers, body, and metadata: searchable, exportable, and replayable to any URL
+            from the dashboard, CLI, or SDK.
           </p>
-          <p>
-            You start a channel on smee.io and get a unique URL. The webhook sender posts to that
-            URL, and smee.io passes each payload over Server-Sent Events to every client connected
-            to the channel at that moment: the channel page in your browser, and{" "}
-            <InlineCode>smee-client</InlineCode>, which posts it on to your local server.
+        </Card>
+
+        <Card>
+          <h3 className="text-lg font-bold mb-2">Developer tooling</h3>
+          <p className="text-muted-foreground">
+            webhooks.cc provides SDKs for TypeScript, Python and Go for programmatic access and CI
+            test assertions, a native CLI with built-in tunneling, and an MCP server for AI coding
+            agents. For teams, webhooks.cc shares endpoints across a team at $12/seat/month; Smee.io
+            has no team or collaboration features. Smee.io provides a small npm client (
+            <InlineCode>smee-client</InlineCode>) for forwarding: no SDK, no test helpers, no MCP.
           </p>
-          <p>Its limits, as its README states them:</p>
-          <ul className="list-disc list-inside space-y-1.5">
-            <li>
-              It is for development and testing, not production, and not a proxy for production
-              applications.
-            </li>
-            <li>
-              Channels are not authenticated: anyone who has the channel URL can see the payloads
-              sent to it.
-            </li>
-            <li>
-              Payloads are never stored on the server. They go only to clients that are connected
-              when they arrive, and the channel page keeps the ones you saw in your browser&apos;s
-              localStorage.
-            </li>
-          </ul>
-        </div>
+        </Card>
 
-        {/* How to use it */}
-        <h2 className="text-2xl font-bold mb-4">How to use smee.io with smee-client</h2>
-        <div className="space-y-4 text-muted-foreground mb-10">
-          <p>
-            Open smee.io, choose <strong>Start a new channel</strong>, and set the channel URL as
-            the webhook URL at the sender. Then install the client and point it at your local
-            server:
+        <Card>
+          <h3 className="text-lg font-bold mb-2">GitHub App development</h3>
+          <p className="text-muted-foreground">
+            Smee.io comes from the Probot team and is the proxy GitHub&apos;s own webhook and GitHub
+            App tutorials use. It works well for that narrow use case. If you need to go beyond
+            forwarding (inspect payloads across multiple webhook sources, replay failed deliveries,
+            or assert on GitHub event payloads in tests), webhooks.cc covers the broader workflow.
           </p>
-          <CodeBox className="overflow-x-auto">
-            <pre className="text-sm">
-              <code>{SMEE_USAGE}</code>
-            </pre>
-          </CodeBox>
-          <p>
-            <InlineCode>--target</InlineCode> takes a full local URL instead of a port and path;
-            without options the client forwards to <InlineCode>http://127.0.0.1:3000/</InlineCode>.
-            The client posts each payload to your server as JSON with the sender&apos;s headers.
-            Probot apps need no client: set <InlineCode>WEBHOOK_PROXY_URL</InlineCode> to the
-            channel URL.
-          </p>
-        </div>
+        </Card>
+      </div>
 
-        {/* gh webhook forward */}
-        <h2 className="text-2xl font-bold mb-4">GitHub only? gh webhook forward</h2>
-        <div className="space-y-4 text-muted-foreground mb-10">
-          <p>
-            For GitHub webhooks, the GitHub CLI has an extension that forwards deliveries to a local
-            URL without a channel or a webhook URL to configure:
-          </p>
-          <CodeBox className="overflow-x-auto">
-            <pre className="text-sm">
-              <code>{GH_USAGE}</code>
-            </pre>
-          </CodeBox>
-          <p>
-            <a
-              href="https://docs.github.com/en/webhooks/testing-and-troubleshooting-webhooks/using-the-github-cli-to-forward-webhooks-for-testing"
-              className="text-primary font-bold hover:underline"
-              rel="noopener"
-            >
-              GitHub&apos;s docs
-            </a>{" "}
-            list its limits: it only works with repository and organization webhooks (use{" "}
-            <InlineCode>--org</InlineCode>, with the <InlineCode>admin:org_hook</InlineCode> scope,
-            for an organization), not with other kinds such as a GitHub App&apos;s; it is for
-            testing and development only; and only one person can forward for a repository or
-            organization at a time (a second gets <InlineCode>Hook already exists</InlineCode>).
-          </p>
-        </div>
+      <WhenToChoose
+        webhooksCc={[
+          "Persistent request history with search and export",
+          "Replay captured webhooks against your handler",
+          "SDK assertions in automated test suites",
+          "Mock responses returned to webhook senders",
+          "MCP integration for AI-assisted development",
+          "Multiple webhook sources beyond GitHub",
+        ]}
+        other="Smee.io"
+        otherNeeds={[
+          "The simplest possible localhost forwarding",
+          "Quick GitHub App development with zero setup",
+          "No account, no auth: just a URL and a client",
+          "Open-source proxy you can self-host",
+        ]}
+      />
 
-        {/* webhooks.cc */}
-        <h2 className="text-2xl font-bold mb-4">The same job with webhooks.cc</h2>
-        <div className="space-y-4 text-muted-foreground mb-10">
-          <p>
-            <Link href="/docs/cli/tunnel" className="text-primary font-bold hover:underline">
-              whk tunnel
-            </Link>{" "}
-            creates an endpoint, prints its URL, and forwards every request to your local port, from
-            any sender. Each run without <InlineCode>--endpoint</InlineCode> makes a new endpoint,
-            so pass the first one&apos;s slug with <InlineCode>--endpoint</InlineCode> to keep the
-            URL you gave the sender. The difference from Smee is that the endpoint stores what it
-            receives: a webhook that arrives while your laptop is closed is in the dashboard when
-            you come back, and you can search it, replay it to any URL, or assert on it in a test.
-          </p>
-          <CodeBox className="overflow-x-auto">
-            <pre className="text-sm">
-              <code>{WHK_USAGE}</code>
-            </pre>
-          </CodeBox>
-        </div>
+      <CompareFaq items={FAQ_ITEMS} />
 
-        {/* Feature table */}
-        <h2 className="text-2xl font-bold mb-4">Feature comparison</h2>
-        <ComparisonTable
-          tools={[{ name: "webhooks.cc", ours: true }, { name: "Smee.io" }]}
-          rows={ROWS}
-          className="mb-10"
-        />
+      <SeeAlso
+        links={[
+          ["/compare/localtunnel", "LocalTunnel alternative"],
+          ["/compare/ngrok", "ngrok alternative"],
+          ["/compare/webhook-site", "Webhook.site alternative"],
+        ]}
+      />
 
-        <ComparisonCTA compact />
-
-        {/* Key differences */}
-        <h2 className="text-2xl font-bold mb-4">Key differences</h2>
-        <div className="space-y-6 mb-10">
-          <Card>
-            <h3 className="text-lg font-bold mb-2">Proxy vs platform</h3>
-            <p className="text-muted-foreground">
-              Smee.io does one thing: pass incoming webhooks to connected clients via SSE. Its
-              server stores nothing; the channel page keeps recent payloads only in your own
-              browser, where you can filter them and redeliver one to the channel. webhooks.cc
-              stores every request with full headers, body, and metadata: searchable, exportable,
-              and replayable to any URL from the dashboard, CLI, or SDK.
-            </p>
-          </Card>
-
-          <Card>
-            <h3 className="text-lg font-bold mb-2">Developer tooling</h3>
-            <p className="text-muted-foreground">
-              webhooks.cc provides SDKs for TypeScript, Python and Go for programmatic access and CI
-              test assertions, a native CLI with built-in tunneling, and an MCP server for AI coding
-              agents. For teams, webhooks.cc shares endpoints across a team at $12/seat/month;
-              Smee.io has no team or collaboration features. Smee.io provides a small npm client (
-              <InlineCode>smee-client</InlineCode>) for forwarding: no SDK, no test helpers, no MCP.
-            </p>
-          </Card>
-
-          <Card>
-            <h3 className="text-lg font-bold mb-2">GitHub App development</h3>
-            <p className="text-muted-foreground">
-              Smee.io comes from the Probot team and is the proxy GitHub&apos;s own webhook and
-              GitHub App tutorials use. It works well for that narrow use case. If you need to go
-              beyond forwarding (inspect payloads across multiple webhook sources, replay failed
-              deliveries, or assert on GitHub event payloads in tests), webhooks.cc covers the
-              broader workflow.
-            </p>
-          </Card>
-        </div>
-
-        {/* When to choose */}
-        <div className="grid md:grid-cols-2 gap-4 mb-10">
-          <Card>
-            <h2 className="text-xl font-bold mb-3">Choose webhooks.cc when you need</h2>
-            <ul className="list-disc list-inside text-muted-foreground space-y-1.5">
-              <li>Persistent request history with search and export</li>
-              <li>Replay captured webhooks against your handler</li>
-              <li>SDK assertions in automated test suites</li>
-              <li>Mock responses returned to webhook senders</li>
-              <li>MCP integration for AI-assisted development</li>
-              <li>Multiple webhook sources beyond GitHub</li>
-            </ul>
-          </Card>
-          <Card>
-            <h2 className="text-xl font-bold mb-3">Choose Smee.io when you need</h2>
-            <ul className="list-disc list-inside text-muted-foreground space-y-1.5">
-              <li>The simplest possible localhost forwarding</li>
-              <li>Quick GitHub App development with zero setup</li>
-              <li>No account, no auth: just a URL and a client</li>
-              <li>Open-source proxy you can self-host</li>
-            </ul>
-          </Card>
-        </div>
-
-        {/* FAQ */}
-        <h2 className="text-2xl font-bold mb-4">Frequently asked questions</h2>
-        <div className="space-y-4 mb-4">
-          {FAQ_ITEMS.map((item) => (
-            <Card key={item.question}>
-              <h3 className="font-bold mb-2">{item.question}</h3>
-              <p className="text-muted-foreground text-sm">{item.answer}</p>
-            </Card>
-          ))}
-        </div>
-
-        {/* More comparisons */}
-        <p className="text-sm text-muted-foreground mb-0">
-          See also:{" "}
-          <Link
-            href="/compare/localtunnel"
-            className="font-semibold hover:text-primary transition-colors"
-          >
-            LocalTunnel alternative
-          </Link>
-          {" · "}
-          <Link
-            href="/compare/ngrok"
-            className="font-semibold hover:text-primary transition-colors"
-          >
-            ngrok alternative
-          </Link>
-          {" · "}
-          <Link
-            href="/compare/webhook-site"
-            className="font-semibold hover:text-primary transition-colors"
-          >
-            Webhook.site alternative
-          </Link>
-          {" · "}
-          <Link href="/compare" className="font-semibold hover:text-primary transition-colors">
-            All comparisons
-          </Link>
-        </p>
-
-        {/* CTA */}
-        <ComparisonCTA />
-      </article>
-    </main>
+      {/* CTA */}
+      <ComparisonCTA />
+    </CompareFrame>
   );
 }

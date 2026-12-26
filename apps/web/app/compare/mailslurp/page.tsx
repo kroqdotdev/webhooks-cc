@@ -1,9 +1,11 @@
 import Link from "next/link";
 import { createPageMetadata } from "@/lib/seo";
-import { JsonLd, breadcrumbSchema, faqSchema } from "@/lib/schemas";
 import { ComparisonTable } from "@/components/compare/comparison-table";
 import { ComparisonCTA } from "@/components/compare/comparison-cta";
-import { CompareUpdated } from "@/components/compare/compare-updated";
+import { CompareFaq } from "@/components/compare/compare-faq";
+import { CompareFrame } from "@/components/compare/compare-frame";
+import { SeeAlso } from "@/components/compare/see-also";
+import { WhenToChoose } from "@/components/compare/when-to-choose";
 import { InlineCode } from "@/components/ui/code";
 import { Card } from "@/components/ui/card";
 import { AlternativesTable } from "@/components/compare/alternatives-table";
@@ -151,208 +153,160 @@ export const metadata = createPageMetadata({
 
 export default function CompareMailSlurpPage() {
   return (
-    <main className="min-h-screen pt-12 pb-20 px-4">
-      <JsonLd
-        data={breadcrumbSchema([
-          { name: "Home", path: "/" },
-          { name: "Compare", path: "/compare" },
-          { name: "webhooks.cc vs MailSlurp", path: "/compare/mailslurp" },
-        ])}
+    <CompareFrame
+      path="/compare/mailslurp"
+      breadcrumb="webhooks.cc vs MailSlurp"
+      heading="MailSlurp alternative for email testing: webhooks.cc vs MailSlurp"
+      faq={FAQ_ITEMS}
+    >
+      <p className="text-lg text-muted-foreground mb-10">
+        MailSlurp is an email and SMS API: tests create inboxes, send and receive from them, and
+        wait for messages, with SDKs in a long list of languages. webhooks.cc does the receiving
+        half of{" "}
+        <Link href="/email-testing" className="text-primary font-bold hover:underline">
+          email testing
+        </Link>
+        : one endpoint with a real address and a tag per test run, a wait in the SDK, and the code
+        or the link picked out, next to the webhooks the same endpoint captures. If you are looking
+        for a MailSlurp alternative for signup and login tests, this is how they compare.
+      </p>
+
+      {/* Feature table */}
+      <h2 className="text-2xl font-bold mb-4">Feature comparison</h2>
+      <ComparisonTable
+        tools={[{ name: "webhooks.cc", ours: true }, { name: "MailSlurp" }]}
+        rows={ROWS}
+        className="mb-3"
       />
-      <JsonLd data={faqSchema(FAQ_ITEMS)} />
+      <p className="text-sm text-muted-foreground mb-10">
+        MailSlurp as listed on mailslurp.com and in its docs in December 2026, monthly billing.
+        Check its pricing before you buy.
+      </p>
 
-      <article className="max-w-4xl mx-auto">
-        <CompareUpdated
-          path="/compare/mailslurp"
-          name="MailSlurp alternative for email testing: webhooks.cc vs MailSlurp"
-        />
-        <h1 className="text-4xl md:text-5xl font-bold mb-4">
-          MailSlurp alternative for email testing: webhooks.cc vs MailSlurp
-        </h1>
-        <p className="text-lg text-muted-foreground mb-10">
-          MailSlurp is an email and SMS API: tests create inboxes, send and receive from them, and
-          wait for messages, with SDKs in a long list of languages. webhooks.cc does the receiving
-          half of{" "}
-          <Link href="/email-testing" className="text-primary font-bold hover:underline">
-            email testing
-          </Link>
-          : one endpoint with a real address and a tag per test run, a wait in the SDK, and the code
-          or the link picked out, next to the webhooks the same endpoint captures. If you are
-          looking for a MailSlurp alternative for signup and login tests, this is how they compare.
-        </p>
+      <ComparisonCTA compact />
 
-        {/* Feature table */}
-        <h2 className="text-2xl font-bold mb-4">Feature comparison</h2>
-        <ComparisonTable
-          tools={[{ name: "webhooks.cc", ours: true }, { name: "MailSlurp" }]}
-          rows={ROWS}
-          className="mb-3"
-        />
-        <p className="text-sm text-muted-foreground mb-10">
-          MailSlurp as listed on mailslurp.com and in its docs in December 2026, monthly billing.
-          Check its pricing before you buy.
-        </p>
+      {/* Key differences */}
+      <h2 className="text-2xl font-bold mb-4">Key differences</h2>
+      <div className="space-y-6 mb-10">
+        <Card>
+          <h3 className="text-lg font-bold mb-2">What each plan counts</h3>
+          <p className="text-muted-foreground">
+            Both tools give each test run its own address without new setup: MailSlurp inboxes
+            accept plus addresses and its waits can match on them, and a webhooks.cc endpoint&apos;s
+            address takes any tag after a plus sign, so{" "}
+            <InlineCode>my-app+run-42@mailhooks.cc</InlineCode> is ready the moment the test writes
+            it, and <InlineCode>emails.waitFor(slug, {"{ tag }"})</InlineCode> only matches mail
+            sent to that tag. They differ in what is counted: MailSlurp&apos;s plans count inboxes
+            created and emails received each month (100 inboxes and 250 emails on Free), while
+            webhooks.cc counts requests (50 a day on Free, 100,000 a month on Pro), email and
+            webhooks alike.
+          </p>
+        </Card>
 
-        <ComparisonCTA compact />
+        <Card>
+          <h3 className="text-lg font-bold mb-2">Receive only, or a full mailbox</h3>
+          <p className="text-muted-foreground">
+            MailSlurp inboxes are mailboxes: they send (to outside addresses on Pro and up), forward
+            and auto-reply, and can be reached over SMTP and IMAP. It also rents phone numbers for
+            SMS tests, renders device previews and runs inbox placement tests and warmup.
+            webhooks.cc only receives, which is all a signup, magic link or password reset test
+            needs, and it shows SPF, DKIM, DMARC, a spam score and a deliverability report for every
+            email at no extra charge.
+          </p>
+        </Card>
 
-        {/* Key differences */}
-        <h2 className="text-2xl font-bold mb-4">Key differences</h2>
-        <div className="space-y-6 mb-10">
-          <Card>
-            <h3 className="text-lg font-bold mb-2">What each plan counts</h3>
-            <p className="text-muted-foreground">
-              Both tools give each test run its own address without new setup: MailSlurp inboxes
-              accept plus addresses and its waits can match on them, and a webhooks.cc
-              endpoint&apos;s address takes any tag after a plus sign, so{" "}
-              <InlineCode>my-app+run-42@mailhooks.cc</InlineCode> is ready the moment the test
-              writes it, and <InlineCode>emails.waitFor(slug, {"{ tag }"})</InlineCode> only matches
-              mail sent to that tag. They differ in what is counted: MailSlurp&apos;s plans count
-              inboxes created and emails received each month (100 inboxes and 250 emails on Free),
-              while webhooks.cc counts requests (50 a day on Free, 100,000 a month on Pro), email
-              and webhooks alike.
-            </p>
-          </Card>
+        <Card>
+          <h3 className="text-lg font-bold mb-2">Volume and price</h3>
+          <p className="text-muted-foreground">
+            MailSlurp&apos;s free plan receives 250 emails a month; Starter is $19.99 for 2,500 and
+            marked for personal use, Pro is $69 for 5,000, and Growth is $199 for 5,000 with two
+            users. webhooks.cc counts an email as one request: 50 a day on Free, 100,000 a month on
+            Pro at $8, 250,000 on Business at $29, and team seats at $12 each. A test suite that
+            sends a few hundred emails a day fits in Pro.
+          </p>
+        </Card>
 
-          <Card>
-            <h3 className="text-lg font-bold mb-2">Receive only, or a full mailbox</h3>
-            <p className="text-muted-foreground">
-              MailSlurp inboxes are mailboxes: they send (to outside addresses on Pro and up),
-              forward and auto-reply, and can be reached over SMTP and IMAP. It also rents phone
-              numbers for SMS tests, renders device previews and runs inbox placement tests and
-              warmup. webhooks.cc only receives, which is all a signup, magic link or password reset
-              test needs, and it shows SPF, DKIM, DMARC, a spam score and a deliverability report
-              for every email at no extra charge.
-            </p>
-          </Card>
+        <Card>
+          <h3 className="text-lg font-bold mb-2">Email and webhooks in one place</h3>
+          <p className="text-muted-foreground">
+            Both tools post a webhook when an email arrives. webhooks.cc also captures webhooks: the
+            endpoint that receives your app&apos;s confirmation email receives the events your app
+            or its providers send, with signature checks, replay and a CLI tunnel to localhost. The
+            code is open source, and the MCP server gives a coding agent the same waits and
+            extraction as the SDK.
+          </p>
+        </Card>
+      </div>
 
-          <Card>
-            <h3 className="text-lg font-bold mb-2">Volume and price</h3>
-            <p className="text-muted-foreground">
-              MailSlurp&apos;s free plan receives 250 emails a month; Starter is $19.99 for 2,500
-              and marked for personal use, Pro is $69 for 5,000, and Growth is $199 for 5,000 with
-              two users. webhooks.cc counts an email as one request: 50 a day on Free, 100,000 a
-              month on Pro at $8, 250,000 on Business at $29, and team seats at $12 each. A test
-              suite that sends a few hundred emails a day fits in Pro.
-            </p>
-          </Card>
+      <h2 className="text-2xl font-bold mb-4">The same test in each SDK</h2>
+      <p className="text-muted-foreground mb-4">
+        Waiting for an email and reading a code from it, as MailSlurp&apos;s docs show it and as it
+        reads with the webhooks.cc SDK. Both find the code for you: MailSlurp with{" "}
+        <InlineCode>getEmailCodes</InlineCode>, webhooks.cc with{" "}
+        <InlineCode>extractCode</InlineCode>. The difference is the inbox: MailSlurp creates one per
+        test, while a webhooks.cc address is any tag on an endpoint you already have.
+      </p>
+      <div className="grid gap-4 lg:grid-cols-2 mb-3">
+        <CodeSample code={MAILSLURP_SAMPLE} language="typescript" label="MailSlurp" />
+        <CodeSample code={WEBHOOKS_CC_SAMPLE} language="typescript" label="webhooks.cc" />
+      </div>
+      <p className="text-sm text-muted-foreground mb-10">
+        Source:{" "}
+        <a
+          href="https://www.mailslurp.com/docs/otp-mfa-testing/"
+          className="font-semibold hover:text-primary transition-colors"
+          rel="noopener"
+        >
+          MailSlurp&apos;s OTP and MFA testing docs
+        </a>
+        , read in December 2026.
+      </p>
 
-          <Card>
-            <h3 className="text-lg font-bold mb-2">Email and webhooks in one place</h3>
-            <p className="text-muted-foreground">
-              Both tools post a webhook when an email arrives. webhooks.cc also captures webhooks:
-              the endpoint that receives your app&apos;s confirmation email receives the events your
-              app or its providers send, with signature checks, replay and a CLI tunnel to
-              localhost. The code is open source, and the MCP server gives a coding agent the same
-              waits and extraction as the SDK.
-            </p>
-          </Card>
-        </div>
+      <h2 className="text-2xl font-bold mb-4">Other MailSlurp alternatives</h2>
+      <AlternativesTable
+        alternatives={[
+          EMAIL_TESTING_ALTERNATIVES.mailtrapSandbox,
+          EMAIL_TESTING_ALTERNATIVES.mailosaur,
+          EMAIL_TESTING_ALTERNATIVES.mailpit,
+          EMAIL_TESTING_ALTERNATIVES.mailhog,
+        ]}
+        className="mb-10"
+      />
 
-        <h2 className="text-2xl font-bold mb-4">The same test in each SDK</h2>
-        <p className="text-muted-foreground mb-4">
-          Waiting for an email and reading a code from it, as MailSlurp&apos;s docs show it and as
-          it reads with the webhooks.cc SDK. Both find the code for you: MailSlurp with{" "}
-          <InlineCode>getEmailCodes</InlineCode>, webhooks.cc with{" "}
-          <InlineCode>extractCode</InlineCode>. The difference is the inbox: MailSlurp creates one
-          per test, while a webhooks.cc address is any tag on an endpoint you already have.
-        </p>
-        <div className="grid gap-4 lg:grid-cols-2 mb-3">
-          <CodeSample code={MAILSLURP_SAMPLE} language="typescript" label="MailSlurp" />
-          <CodeSample code={WEBHOOKS_CC_SAMPLE} language="typescript" label="webhooks.cc" />
-        </div>
-        <p className="text-sm text-muted-foreground mb-10">
-          Source:{" "}
-          <a
-            href="https://www.mailslurp.com/docs/otp-mfa-testing/"
-            className="font-semibold hover:text-primary transition-colors"
-            rel="noopener"
-          >
-            MailSlurp&apos;s OTP and MFA testing docs
-          </a>
-          , read in December 2026.
-        </p>
+      <WhenToChoose
+        webhooksCc={[
+          "Signup, magic link and password reset tests in Playwright, Cypress or CI",
+          "No inboxes to create or clean up",
+          "Thousands of test emails a month for $8",
+          "Email and webhooks captured on the same endpoint",
+          "Sender checks and a spam score on every email",
+          "A CLI, and open-source code you can inspect",
+        ]}
+        other="MailSlurp"
+        otherNeeds={[
+          "To send email from test inboxes, or auto-reply and forward",
+          "SMS tests on rented phone numbers",
+          "Device previews and inbox placement tests",
+          "SMTP and IMAP access to the inboxes",
+          "An SDK for Java, C#, PHP, Ruby or another language",
+          "SSO, SCIM and audit logs on Enterprise",
+        ]}
+      />
 
-        <h2 className="text-2xl font-bold mb-4">Other MailSlurp alternatives</h2>
-        <AlternativesTable
-          alternatives={[
-            EMAIL_TESTING_ALTERNATIVES.mailtrapSandbox,
-            EMAIL_TESTING_ALTERNATIVES.mailosaur,
-            EMAIL_TESTING_ALTERNATIVES.mailpit,
-            EMAIL_TESTING_ALTERNATIVES.mailhog,
-          ]}
-          className="mb-10"
-        />
+      <CompareFaq items={FAQ_ITEMS} />
 
-        {/* When to choose */}
-        <div className="grid md:grid-cols-2 gap-4 mb-10">
-          <Card>
-            <h2 className="text-xl font-bold mb-3">Choose webhooks.cc when you need</h2>
-            <ul className="list-disc list-inside text-muted-foreground space-y-1.5">
-              <li>Signup, magic link and password reset tests in Playwright, Cypress or CI</li>
-              <li>No inboxes to create or clean up</li>
-              <li>Thousands of test emails a month for $8</li>
-              <li>Email and webhooks captured on the same endpoint</li>
-              <li>Sender checks and a spam score on every email</li>
-              <li>A CLI, and open-source code you can inspect</li>
-            </ul>
-          </Card>
-          <Card>
-            <h2 className="text-xl font-bold mb-3">Choose MailSlurp when you need</h2>
-            <ul className="list-disc list-inside text-muted-foreground space-y-1.5">
-              <li>To send email from test inboxes, or auto-reply and forward</li>
-              <li>SMS tests on rented phone numbers</li>
-              <li>Device previews and inbox placement tests</li>
-              <li>SMTP and IMAP access to the inboxes</li>
-              <li>An SDK for Java, C#, PHP, Ruby or another language</li>
-              <li>SSO, SCIM and audit logs on Enterprise</li>
-            </ul>
-          </Card>
-        </div>
+      {/* More comparisons */}
+      <PairLinks tool="/compare/mailslurp" />
+      <SeeAlso
+        links={[
+          ["/compare/mailtrap", "Mailtrap alternative"],
+          ["/compare/mailosaur", "Mailosaur alternative"],
+          ["/docs/guides/test-signup-emails-playwright", "Email testing in Playwright"],
+        ]}
+      />
 
-        {/* FAQ */}
-        <h2 className="text-2xl font-bold mb-4">Frequently asked questions</h2>
-        <div className="space-y-4 mb-4">
-          {FAQ_ITEMS.map((item) => (
-            <Card key={item.question}>
-              <h3 className="font-bold mb-2">{item.question}</h3>
-              <p className="text-muted-foreground text-sm">{item.answer}</p>
-            </Card>
-          ))}
-        </div>
-
-        {/* More comparisons */}
-        <PairLinks tool="/compare/mailslurp" />
-        <p className="text-sm text-muted-foreground mb-0">
-          See also:{" "}
-          <Link
-            href="/compare/mailtrap"
-            className="font-semibold hover:text-primary transition-colors"
-          >
-            Mailtrap alternative
-          </Link>
-          {" · "}
-          <Link
-            href="/compare/mailosaur"
-            className="font-semibold hover:text-primary transition-colors"
-          >
-            Mailosaur alternative
-          </Link>
-          {" · "}
-          <Link
-            href="/docs/guides/test-signup-emails-playwright"
-            className="font-semibold hover:text-primary transition-colors"
-          >
-            Email testing in Playwright
-          </Link>
-          {" · "}
-          <Link href="/compare" className="font-semibold hover:text-primary transition-colors">
-            All comparisons
-          </Link>
-        </p>
-
-        {/* CTA */}
-        <ComparisonCTA heading="Start testing email in under a minute" />
-      </article>
-    </main>
+      {/* CTA */}
+      <ComparisonCTA heading="Start testing email in under a minute" />
+    </CompareFrame>
   );
 }

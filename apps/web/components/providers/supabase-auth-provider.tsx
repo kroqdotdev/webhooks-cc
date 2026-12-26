@@ -1,6 +1,6 @@
 "use client";
 
-import { useSyncExternalStore, type ReactNode } from "react";
+import { useSyncExternalStore } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { clearPendingUser, reportAuthenticatedUser } from "@/lib/analytics";
 import { endAccountConsentSession } from "@/lib/analytics-account-consent";
@@ -95,14 +95,6 @@ function getSnapshot(): AuthContextValue {
 
 function getServerSnapshot(): AuthContextValue {
   return INITIAL_STATE;
-}
-
-/**
- * Kept for API compatibility — auth state now lives in a module-level store,
- * so this wrapper no longer provides anything. useAuth() works anywhere.
- */
-export function SupabaseAuthProvider({ children }: { children: ReactNode }) {
-  return <>{children}</>;
 }
 
 export function useAuth(): AuthContextValue {

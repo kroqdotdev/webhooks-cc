@@ -1,9 +1,11 @@
 import Link from "next/link";
 import { createPageMetadata } from "@/lib/seo";
-import { JsonLd, breadcrumbSchema, faqSchema } from "@/lib/schemas";
 import { ComparisonTable } from "@/components/compare/comparison-table";
 import { ComparisonCTA } from "@/components/compare/comparison-cta";
-import { CompareUpdated } from "@/components/compare/compare-updated";
+import { CompareFaq } from "@/components/compare/compare-faq";
+import { CompareFrame } from "@/components/compare/compare-frame";
+import { SeeAlso } from "@/components/compare/see-also";
+import { WhenToChoose } from "@/components/compare/when-to-choose";
 import { InlineCode } from "@/components/ui/code";
 import { Card } from "@/components/ui/card";
 import { CodeSample } from "@/components/content/code-sample";
@@ -107,214 +109,160 @@ export const metadata = createPageMetadata({
 
 export default function CompareStripeCliPage() {
   return (
-    <main className="min-h-screen pt-12 pb-20 px-4">
-      <JsonLd
-        data={breadcrumbSchema([
-          { name: "Home", path: "/" },
-          { name: "Compare", path: "/compare" },
-          { name: "webhooks.cc vs Stripe CLI", path: "/compare/stripe-cli" },
-        ])}
+    <CompareFrame
+      path="/compare/stripe-cli"
+      breadcrumb="webhooks.cc vs Stripe CLI"
+      heading="Stripe CLI alternative: webhooks.cc vs Stripe CLI"
+      faq={FAQ_ITEMS}
+    >
+      <p className="text-lg text-muted-foreground mb-10">
+        The Stripe CLI (<InlineCode>stripe listen</InlineCode> and{" "}
+        <InlineCode>stripe trigger</InlineCode>) set the standard for local Stripe webhook testing.
+        webhooks.cc brings that same workflow to every webhook and email provider in your stack: a
+        fast Rust CLI tunnel (<InlineCode>whk tunnel</InlineCode>), a hosted request and email inbox
+        that captures deliveries even when your terminal is closed, and a TypeScript SDK that sends
+        genuine <InlineCode>stripe-signature</InlineCode> payloads in CI without a background
+        daemon.
+      </p>
+
+      {/* Feature table */}
+      <h2 className="text-2xl font-bold mb-4">Feature comparison</h2>
+      <ComparisonTable
+        tools={[
+          { name: "webhooks.cc (whk CLI + SDK)", ours: true },
+          { name: "Stripe CLI (stripe listen)" },
+        ]}
+        rows={ROWS}
+        className="mb-10"
       />
-      <JsonLd data={faqSchema(FAQ_ITEMS)} />
 
-      <article className="max-w-4xl mx-auto">
-        <CompareUpdated
-          path="/compare/stripe-cli"
-          name="Stripe CLI alternative: webhooks.cc vs Stripe CLI"
+      {/* The two commands side by side */}
+      <h2 className="text-2xl font-bold mb-4">The same job in each CLI</h2>
+      <p className="text-muted-foreground mb-4">
+        Stripe&apos;s docs say <InlineCode>stripe listen --forward-to</InlineCode> needs the events
+        to forward, named with <InlineCode>--events</InlineCode> or taken whole with{" "}
+        <InlineCode>--all-snapshot</InlineCode> (snapshot events) or{" "}
+        <InlineCode>--all-thin</InlineCode> (thin events), and the CLI prints a webhook signing
+        secret for your handler. <InlineCode>whk tunnel --endpoint</InlineCode> forwards whatever
+        reaches the endpoint whose URL the provider has, from any provider, and the endpoint keeps
+        it while the tunnel is closed. Without <InlineCode>--endpoint</InlineCode>, the command
+        makes a new endpoint each time.
+      </p>
+      <div className="grid md:grid-cols-2 gap-4 mb-4">
+        <CodeSample
+          label="Stripe CLI: Stripe events, while the command runs"
+          language="shell"
+          code={
+            "stripe listen \\\n  --events checkout.session.completed,invoice.paid \\\n  --forward-to http://localhost:3000/api/webhooks/stripe"
+          }
         />
-        <h1 className="text-4xl md:text-5xl font-bold mb-4">
-          Stripe CLI alternative: webhooks.cc vs Stripe CLI
-        </h1>
-        <p className="text-lg text-muted-foreground mb-10">
-          The Stripe CLI (<InlineCode>stripe listen</InlineCode> and{" "}
-          <InlineCode>stripe trigger</InlineCode>) set the standard for local Stripe webhook
-          testing. webhooks.cc brings that same workflow to every webhook and email provider in your
-          stack: a fast Rust CLI tunnel (<InlineCode>whk tunnel</InlineCode>), a hosted request and
-          email inbox that captures deliveries even when your terminal is closed, and a TypeScript
-          SDK that sends genuine <InlineCode>stripe-signature</InlineCode> payloads in CI without a
-          background daemon.
-        </p>
-
-        {/* Feature table */}
-        <h2 className="text-2xl font-bold mb-4">Feature comparison</h2>
-        <ComparisonTable
-          tools={[
-            { name: "webhooks.cc (whk CLI + SDK)", ours: true },
-            { name: "Stripe CLI (stripe listen)" },
-          ]}
-          rows={ROWS}
-          className="mb-10"
+        <CodeSample
+          label="webhooks.cc: any provider, kept while it is not running"
+          language="shell"
+          code={"whk tunnel 3000 --endpoint <slug>"}
         />
+      </div>
+      <p className="text-sm text-muted-foreground mb-10">
+        Flags from Stripe&apos;s{" "}
+        <a
+          href="https://docs.stripe.com/cli/listen"
+          className="font-semibold hover:text-primary transition-colors"
+          rel="noopener"
+        >
+          stripe listen reference
+        </a>
+        . For the whole Stripe workflow, from a test-mode endpoint to signed events in CI, see{" "}
+        <Link
+          href="/docs/guides/test-stripe-webhooks"
+          className="font-semibold text-primary hover:underline"
+        >
+          how to test Stripe webhooks locally
+        </Link>
+        .
+      </p>
 
-        {/* The two commands side by side */}
-        <h2 className="text-2xl font-bold mb-4">The same job in each CLI</h2>
-        <p className="text-muted-foreground mb-4">
-          Stripe&apos;s docs say <InlineCode>stripe listen --forward-to</InlineCode> needs the
-          events to forward, named with <InlineCode>--events</InlineCode> or taken whole with{" "}
-          <InlineCode>--all-snapshot</InlineCode> (snapshot events) or{" "}
-          <InlineCode>--all-thin</InlineCode> (thin events), and the CLI prints a webhook signing
-          secret for your handler. <InlineCode>whk tunnel --endpoint</InlineCode> forwards whatever
-          reaches the endpoint whose URL the provider has, from any provider, and the endpoint keeps
-          it while the tunnel is closed. Without <InlineCode>--endpoint</InlineCode>, the command
-          makes a new endpoint each time.
-        </p>
-        <div className="grid md:grid-cols-2 gap-4 mb-4">
-          <CodeSample
-            label="Stripe CLI: Stripe events, while the command runs"
-            language="shell"
-            code={
-              "stripe listen \\\n  --events checkout.session.completed,invoice.paid \\\n  --forward-to http://localhost:3000/api/webhooks/stripe"
-            }
-          />
-          <CodeSample
-            label="webhooks.cc: any provider, kept while it is not running"
-            language="shell"
-            code={"whk tunnel 3000 --endpoint <slug>"}
-          />
-        </div>
-        <p className="text-sm text-muted-foreground mb-10">
-          Flags from Stripe&apos;s{" "}
-          <a
-            href="https://docs.stripe.com/cli/listen"
-            className="font-semibold hover:text-primary transition-colors"
-            rel="noopener"
-          >
-            stripe listen reference
-          </a>
-          . For the whole Stripe workflow, from a test-mode endpoint to signed events in CI, see{" "}
-          <Link
-            href="/docs/guides/test-stripe-webhooks"
-            className="font-semibold text-primary hover:underline"
-          >
-            how to test Stripe webhooks locally
-          </Link>
-          .
-        </p>
+      <ComparisonCTA compact />
 
-        <ComparisonCTA compact />
+      {/* Key differences */}
+      <h2 className="text-2xl font-bold mb-4">Key differences</h2>
+      <div className="space-y-6 mb-10">
+        <Card>
+          <h3 className="text-lg font-bold mb-2">
+            One platform for Stripe, GitHub, Clerk, Shopify, and inbound email
+          </h3>
+          <p className="text-muted-foreground">
+            Modern apps rarely receive webhooks from Stripe alone; they also handle Clerk or WorkOS
+            auth hooks, GitHub or Vercel deploy hooks, and Resend or Postmark email events. Instead
+            of juggling separate tunnels and provider CLIs,{" "}
+            <InlineCode>{"whk tunnel 3000 --endpoint <slug>"}</InlineCode> forwards any
+            provider&apos;s HTTP webhooks to your local server, and the endpoint checks their
+            signatures once you give it the provider&apos;s signing secret, while inbound emails
+            sent to <InlineCode>{"{slug}"}@mailhooks.cc</InlineCode> are captured with OTP
+            extraction and can be forwarded to your server as signed JSON or asserted in tests via
+            the SDK.
+          </p>
+        </Card>
 
-        {/* Key differences */}
-        <h2 className="text-2xl font-bold mb-4">Key differences</h2>
-        <div className="space-y-6 mb-10">
-          <Card>
-            <h3 className="text-lg font-bold mb-2">
-              One platform for Stripe, GitHub, Clerk, Shopify, and inbound email
-            </h3>
-            <p className="text-muted-foreground">
-              Modern apps rarely receive webhooks from Stripe alone; they also handle Clerk or
-              WorkOS auth hooks, GitHub or Vercel deploy hooks, and Resend or Postmark email events.
-              Instead of juggling separate tunnels and provider CLIs,{" "}
-              <InlineCode>{"whk tunnel 3000 --endpoint <slug>"}</InlineCode> forwards any
-              provider&apos;s HTTP webhooks to your local server, and the endpoint checks their
-              signatures once you give it the provider&apos;s signing secret, while inbound emails
-              sent to <InlineCode>{"{slug}"}@mailhooks.cc</InlineCode> are captured with OTP
-              extraction and can be forwarded to your server as signed JSON or asserted in tests via
-              the SDK.
-            </p>
-          </Card>
+        <Card>
+          <h3 className="text-lg font-bold mb-2">
+            Deterministic CI tests without a background CLI daemon
+          </h3>
+          <p className="text-muted-foreground">
+            Running <InlineCode>stripe listen</InlineCode> inside GitHub Actions requires Stripe API
+            keys, a background WebSocket process, and network round-trips. With{" "}
+            <InlineCode>@webhooks-cc/sdk</InlineCode>, your Vitest or Playwright test calls{" "}
+            <InlineCode>
+              {
+                "client.sendTo(url, { provider: 'stripe', template: 'checkout.session.completed', secret })"
+              }
+            </InlineCode>{" "}
+            to post a payload signed with the exact <InlineCode>t=...,v1=...</InlineCode>{" "}
+            HMAC-SHA256 format that <InlineCode>stripe.webhooks.constructEvent()</InlineCode>{" "}
+            expects.
+          </p>
+        </Card>
 
-          <Card>
-            <h3 className="text-lg font-bold mb-2">
-              Deterministic CI tests without a background CLI daemon
-            </h3>
-            <p className="text-muted-foreground">
-              Running <InlineCode>stripe listen</InlineCode> inside GitHub Actions requires Stripe
-              API keys, a background WebSocket process, and network round-trips. With{" "}
-              <InlineCode>@webhooks-cc/sdk</InlineCode>, your Vitest or Playwright test calls{" "}
-              <InlineCode>
-                {
-                  "client.sendTo(url, { provider: 'stripe', template: 'checkout.session.completed', secret })"
-                }
-              </InlineCode>{" "}
-              to post a payload signed with the exact <InlineCode>t=...,v1=...</InlineCode>{" "}
-              HMAC-SHA256 format that <InlineCode>stripe.webhooks.constructEvent()</InlineCode>{" "}
-              expects.
-            </p>
-          </Card>
+        <Card>
+          <h3 className="text-lg font-bold mb-2">Persistent capture when your laptop is closed</h3>
+          <p className="text-muted-foreground">
+            When you stop <InlineCode>stripe listen</InlineCode>, local forwarding stops. A
+            webhooks.cc endpoint URL stays live 24/7 for your staging or sandbox environment,
+            captures every delivery with headers and timing, and lets any teammate inspect or replay
+            a payload to their own <InlineCode>localhost</InlineCode> with one click.
+          </p>
+        </Card>
+      </div>
 
-          <Card>
-            <h3 className="text-lg font-bold mb-2">
-              Persistent capture when your laptop is closed
-            </h3>
-            <p className="text-muted-foreground">
-              When you stop <InlineCode>stripe listen</InlineCode>, local forwarding stops. A
-              webhooks.cc endpoint URL stays live 24/7 for your staging or sandbox environment,
-              captures every delivery with headers and timing, and lets any teammate inspect or
-              replay a payload to their own <InlineCode>localhost</InlineCode> with one click.
-            </p>
-          </Card>
-        </div>
+      <WhenToChoose
+        webhooksCc={[
+          "A Stripe-CLI-style workflow across every webhook provider and email",
+          "Signed Stripe, GitHub, Shopify, and Clerk payloads in CI without a tunnel",
+          "A permanent URL that captures webhooks while your terminal is closed",
+          "Shared staging endpoints for your team (from $12/seat/mo)",
+          "MCP tools so Claude Code or Cursor can trigger and inspect webhooks",
+        ]}
+        other="Stripe CLI"
+        otherNeeds={[
+          "Direct WebSocket streaming from your Stripe account with zero URL setup",
+          "Triggering real test-mode objects inside Stripe's API via stripe trigger",
+          "Stripe-only local development where no other webhook providers are used",
+          "Managing Stripe resources and logs from the terminal",
+        ]}
+      />
 
-        {/* When to choose */}
-        <div className="grid md:grid-cols-2 gap-4 mb-10">
-          <Card>
-            <h2 className="text-xl font-bold mb-3">Choose webhooks.cc when you need</h2>
-            <ul className="list-disc list-inside text-muted-foreground space-y-1.5">
-              <li>A Stripe-CLI-style workflow across every webhook provider and email</li>
-              <li>Signed Stripe, GitHub, Shopify, and Clerk payloads in CI without a tunnel</li>
-              <li>A permanent URL that captures webhooks while your terminal is closed</li>
-              <li>Shared staging endpoints for your team (from $12/seat/mo)</li>
-              <li>MCP tools so Claude Code or Cursor can trigger and inspect webhooks</li>
-            </ul>
-          </Card>
-          <Card>
-            <h2 className="text-xl font-bold mb-3">Choose Stripe CLI when you need</h2>
-            <ul className="list-disc list-inside text-muted-foreground space-y-1.5">
-              <li>Direct WebSocket streaming from your Stripe account with zero URL setup</li>
-              <li>Triggering real test-mode objects inside Stripe&apos;s API via stripe trigger</li>
-              <li>Stripe-only local development where no other webhook providers are used</li>
-              <li>Managing Stripe resources and logs from the terminal</li>
-            </ul>
-          </Card>
-        </div>
+      <CompareFaq items={FAQ_ITEMS} />
 
-        {/* FAQ */}
-        <h2 className="text-2xl font-bold mb-4">Frequently asked questions</h2>
-        <div className="space-y-4 mb-4">
-          {FAQ_ITEMS.map((item) => (
-            <Card key={item.question}>
-              <h3 className="font-bold mb-2">{item.question}</h3>
-              <p className="text-muted-foreground text-sm">{item.answer}</p>
-            </Card>
-          ))}
-        </div>
+      <SeeAlso
+        links={[
+          ["/webhooks/stripe", "Stripe Webhook Tester"],
+          ["/compare/ngrok", "ngrok alternative"],
+          ["/compare/hookdeck", "Hookdeck alternative"],
+          ["/compare/svix", "Svix alternative"],
+        ]}
+      />
 
-        {/* More comparisons */}
-        <p className="text-sm text-muted-foreground mb-0">
-          See also:{" "}
-          <Link
-            href="/webhooks/stripe"
-            className="font-semibold hover:text-primary transition-colors"
-          >
-            Stripe Webhook Tester
-          </Link>
-          {" · "}
-          <Link
-            href="/compare/ngrok"
-            className="font-semibold hover:text-primary transition-colors"
-          >
-            ngrok alternative
-          </Link>
-          {" · "}
-          <Link
-            href="/compare/hookdeck"
-            className="font-semibold hover:text-primary transition-colors"
-          >
-            Hookdeck alternative
-          </Link>
-          {" · "}
-          <Link href="/compare/svix" className="font-semibold hover:text-primary transition-colors">
-            Svix alternative
-          </Link>
-          {" · "}
-          <Link href="/compare" className="font-semibold hover:text-primary transition-colors">
-            All comparisons
-          </Link>
-        </p>
-
-        {/* CTA */}
-        <ComparisonCTA />
-      </article>
-    </main>
+      {/* CTA */}
+      <ComparisonCTA />
+    </CompareFrame>
   );
 }

@@ -60,9 +60,6 @@ export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
   alternates: {
     canonical: "/",
-    types: {
-      "application/rss+xml": `${SITE_URL}/feed.xml`,
-    },
   },
   applicationName: SITE_NAME,
   openGraph: {
