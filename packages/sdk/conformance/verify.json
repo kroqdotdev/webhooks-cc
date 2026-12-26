@@ -1770,6 +1770,21 @@
       "expected": true
     },
     {
+      "name": "clerk, Svix's documented example with its svix-* headers",
+      "provider": "clerk",
+      "secret": "whsec_plJ3nmyCDGBKInavdOK15jsl",
+      "url": "https://example.com/webhooks/acme?source=conformance",
+      "method": "POST",
+      "now": 1731705181000,
+      "body": "{\"event_type\":\"ping\",\"data\":{\"success\":true}}",
+      "headers": {
+        "svix-id": "msg_loFOjxBNrRLzqYUf",
+        "svix-timestamp": "1731705121",
+        "svix-signature": "v1,rAvfW3dJ/X/qxhsaXPOyyCGmRKsaKWcsNccKXlIktD0="
+      },
+      "expected": true
+    },
+    {
       "name": "stripe, any v1 signature in the header may match",
       "provider": "stripe",
       "secret": "conformance_stripe_secret",
@@ -2002,6 +2017,21 @@
         "webhook-id": "msg_2LJJbVBoPJyDAfGDSaxj6XQkPNy",
         "webhook-timestamp": "1767225600",
         "webhook-signature": "v1,ISBRI1DZZ5VQxXYxx//62vRaExRE90cH6HSCH2fY2Z4="
+      },
+      "expected": true
+    },
+    {
+      "name": "clerk, any signature in a space-separated list may match",
+      "provider": "clerk",
+      "secret": "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw",
+      "url": "https://example.com/webhooks/acme?source=conformance",
+      "method": "POST",
+      "now": 1767225660000,
+      "body": "{\"id\":\"evt_conformance_1\",\"type\":\"order.paid\",\"data\":{\"amount\":2000,\"currency\":\"eur\",\"note\":\"café ✓\"}}",
+      "headers": {
+        "svix-id": "msg_2LJJbVBoPJyDAfGDSaxj6XQkPNy",
+        "svix-timestamp": "1767225600",
+        "svix-signature": "v1,b2xkLXNlY3JldC1zaWduYXR1cmU= v1,ISBRI1DZZ5VQxXYxx//62vRaExRE90cH6HSCH2fY2Z4="
       },
       "expected": true
     },

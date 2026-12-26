@@ -84,23 +84,29 @@ describe.skipIf(shouldSkip)("Live Signature Verification", () => {
     const payload = `${msgId}.${timestamp}.${body}`;
     const sig = createHmac("sha256", rawSecret).update(payload).digest("base64");
 
-    await fetch(`${WEBHOOK_URL}/w/${ep.slug}`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "webhook-id": msgId,
-        "webhook-timestamp": timestamp,
-        "webhook-signature": `v1,${sig}`,
-      },
-      body,
-    });
+    // Sent while the wait below is running, so it meets a late verdict.
+    const sent = new Promise((resolve) => setTimeout(resolve, 200)).then(() =>
+      fetch(`${WEBHOOK_URL}/w/${ep.slug}`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "webhook-id": msgId,
+          "webhook-timestamp": timestamp,
+          "webhook-signature": `v1,${sig}`,
+        },
+        body,
+      })
+    );
 
     // Poll until verification completes instead of fixed sleep
-    const req = await client.requests.waitFor(ep.slug, {
-      match: matchVerified(),
-      timeout: "10s",
-      pollInterval: "500ms",
-    });
+    const [req] = await Promise.all([
+      client.requests.waitFor(ep.slug, {
+        match: matchVerified(),
+        timeout: "10s",
+        pollInterval: "500ms",
+      }),
+      sent,
+    ]);
 
     expect(req.signatureVerified).toBe(true);
     expect(req.signingProvider).toBe("standard-webhooks");

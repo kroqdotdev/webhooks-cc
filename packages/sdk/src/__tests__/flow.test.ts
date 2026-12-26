@@ -38,6 +38,23 @@ function makeRequestFromBuilt(
   };
 }
 
+function makeClient(captured?: Request, replayStatus = 200) {
+  const response = (status: number) => vi.fn().mockResolvedValue(new Response(null, { status }));
+  return {
+    endpoints: {
+      create: vi.fn().mockResolvedValue(makeEndpoint()),
+      update: vi.fn().mockResolvedValue(makeEndpoint()),
+      delete: vi.fn().mockResolvedValue(undefined),
+      send: response(200),
+      sendTemplate: response(200),
+    },
+    requests: {
+      waitFor: vi.fn().mockResolvedValue(captured),
+      replay: response(replayStatus),
+    },
+  };
+}
+
 describe("WebhookFlowBuilder", () => {
   it("runs create -> mock -> sendTemplate -> wait -> verify -> replay -> cleanup", async () => {
     const endpoint = makeEndpoint();
@@ -49,19 +66,7 @@ describe("WebhookFlowBuilder", () => {
     });
     const captured = makeRequestFromBuilt(built);
 
-    const client = {
-      endpoints: {
-        create: vi.fn().mockResolvedValue(endpoint),
-        update: vi.fn().mockResolvedValue(endpoint),
-        delete: vi.fn().mockResolvedValue(undefined),
-        send: vi.fn().mockResolvedValue(new Response(null, { status: 200 })),
-        sendTemplate: vi.fn().mockResolvedValue(new Response(null, { status: 200 })),
-      },
-      requests: {
-        waitFor: vi.fn().mockResolvedValue(captured),
-        replay: vi.fn().mockResolvedValue(new Response(null, { status: 202 })),
-      },
-    };
+    const client = makeClient(captured, 202);
 
     const result = await new WebhookFlowBuilder(client)
       .createEndpoint({ name: "Flow Test", ephemeral: true })
@@ -101,19 +106,7 @@ describe("WebhookFlowBuilder", () => {
       contentType: "application/x-www-form-urlencoded",
     });
 
-    const client = {
-      endpoints: {
-        create: vi.fn().mockResolvedValue(endpoint),
-        update: vi.fn().mockResolvedValue(endpoint),
-        delete: vi.fn().mockResolvedValue(undefined),
-        send: vi.fn().mockResolvedValue(new Response(null, { status: 200 })),
-        sendTemplate: vi.fn().mockResolvedValue(new Response(null, { status: 200 })),
-      },
-      requests: {
-        waitFor: vi.fn().mockResolvedValue(captured),
-        replay: vi.fn().mockResolvedValue(new Response(null, { status: 200 })),
-      },
-    };
+    const client = makeClient(captured);
 
     const result = await new WebhookFlowBuilder(client)
       .createEndpoint()
@@ -125,19 +118,7 @@ describe("WebhookFlowBuilder", () => {
   });
 
   it("fails verification steps when no capture step is configured", async () => {
-    const client = {
-      endpoints: {
-        create: vi.fn().mockResolvedValue(makeEndpoint()),
-        update: vi.fn().mockResolvedValue(makeEndpoint()),
-        delete: vi.fn().mockResolvedValue(undefined),
-        send: vi.fn().mockResolvedValue(new Response(null, { status: 200 })),
-        sendTemplate: vi.fn().mockResolvedValue(new Response(null, { status: 200 })),
-      },
-      requests: {
-        waitFor: vi.fn(),
-        replay: vi.fn().mockResolvedValue(new Response(null, { status: 200 })),
-      },
-    };
+    const client = makeClient();
 
     await expect(
       new WebhookFlowBuilder(client)

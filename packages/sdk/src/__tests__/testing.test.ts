@@ -124,9 +124,6 @@ describe("testing helpers", () => {
         create: vi.fn().mockResolvedValue(endpoint),
         delete: vi.fn().mockResolvedValue(undefined),
       },
-      requests: {
-        list: vi.fn(),
-      },
     };
 
     const result = await withEndpoint(
@@ -148,9 +145,6 @@ describe("testing helpers", () => {
       endpoints: {
         create: vi.fn().mockResolvedValue(endpoint),
         delete: vi.fn().mockResolvedValue(undefined),
-      },
-      requests: {
-        list: vi.fn(),
       },
     };
 
@@ -209,9 +203,6 @@ describe("testing helpers", () => {
       endpoints: {
         create: vi.fn().mockResolvedValue(endpoint),
         delete: vi.fn().mockRejectedValue(new NotFoundError("missing")),
-      },
-      requests: {
-        list: vi.fn(),
       },
     };
 

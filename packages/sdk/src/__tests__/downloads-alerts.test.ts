@@ -22,10 +22,7 @@ describe("downloads", () => {
         },
       });
     });
-    const download = await client(fetchImpl as unknown as typeof fetch).requests.attachment(
-      "req-1",
-      2
-    );
+    const download = await client(fetchImpl).requests.attachment("req-1", 2);
     expect(Array.from(download.bytes)).toEqual([1, 2, 3]);
     expect(download.filename).toBe("résumé.csv");
     expect(download.contentType).toBe("text/csv");
@@ -33,12 +30,10 @@ describe("downloads", () => {
 
   it("returns a raw message and refuses a bad attachment index", async () => {
     const ok = vi.fn(async () => new Response("Subject: x\r\n\r\nbody"));
-    const raw = await client(ok as unknown as typeof fetch).requests.raw("req-1");
+    const raw = await client(ok).requests.raw("req-1");
     expect(new TextDecoder().decode(raw)).toContain("Subject: x");
 
-    await expect(
-      client(ok as unknown as typeof fetch).requests.attachment("req-1", 100)
-    ).rejects.toThrow(/index/);
+    await expect(client(ok).requests.attachment("req-1", 100)).rejects.toThrow(/index/);
   });
 });
 
@@ -48,7 +43,7 @@ describe("download errors", () => {
     const gone = vi.fn(async () =>
       Response.json({ error: "not_kept", message: long }, { status: 404 })
     );
-    const error = (await client(gone as unknown as typeof fetch)
+    const error = (await client(gone)
       .requests.attachment("req-1", 0)
       .catch((caught: unknown) => caught)) as WebhooksCCError;
     expect(error).toBeInstanceOf(WebhooksCCError);
@@ -62,7 +57,7 @@ describe("download errors by code point", () => {
   it("never splits an emoji when it cuts a body that is not JSON", async () => {
     const body = "c".repeat(199) + "\u{1F600}".repeat(50);
     const gone = vi.fn(async () => new Response(body, { status: 410 }));
-    const error = (await client(gone as unknown as typeof fetch)
+    const error = (await client(gone)
       .requests.raw("req-1")
       .catch((caught: unknown) => caught)) as WebhooksCCError;
     expect(error.message).toBe("c".repeat(199) + "\u{1F600}...");
@@ -86,7 +81,7 @@ describe("redelivery and alerts", () => {
       }
       return json({ settings: { enabled: false }, events: [] });
     });
-    const c = client(fetchImpl as unknown as typeof fetch);
+    const c = client(fetchImpl);
     expect(await c.requests.redeliver("req-1")).toBe(true);
     expect(await c.endpoints.redeliver("orders", { since: 1, kind: "email" })).toEqual({
       requests: 500,

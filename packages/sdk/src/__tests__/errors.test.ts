@@ -1,6 +1,11 @@
 import { describe, it, expect } from "vitest";
 import { WebhooksCCError, UnauthorizedError, TimeoutError, RateLimitError } from "../errors";
 import { notFoundHint } from "../client";
+import { ApiError } from "../index";
+
+it("ApiError is the old name of WebhooksCCError", () => {
+  expect(ApiError).toBe(WebhooksCCError);
+});
 
 describe("UnauthorizedError", () => {
   it("has statusCode 401 and default message", () => {

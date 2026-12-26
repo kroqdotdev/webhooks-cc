@@ -1,11 +1,12 @@
+import { createHmac } from "node:crypto";
 import { describe, it, expect, expectTypeOf, vi, beforeEach, afterEach } from "vitest";
 import { collectMatchingRequests, RecentIdSet, WebhooksCC } from "../client";
 import { WebhooksCCError, NotFoundError, TimeoutError } from "../errors";
 import { captureDuring } from "../testing";
 import type { ListRequestsOptions, PaginatedResult, Request, RequestWithoutBody } from "../types";
+import { answer, BASE_URL, hang } from "./fixtures";
 
 const API_KEY = "whcc_testkey123";
-const BASE_URL = "https://test.webhooks.cc";
 const WEBHOOK_URL = "https://go.test.webhooks.cc";
 
 function createClient(opts?: {
@@ -28,40 +29,12 @@ function createClient(opts?: {
   });
 }
 
-async function hmacSha1Base64(secret: string, payload: string): Promise<string> {
-  const subtle = globalThis.crypto?.subtle;
-  if (!subtle) {
-    throw new Error("crypto.subtle is required for this test");
-  }
-  const key = await subtle.importKey(
-    "raw",
-    new TextEncoder().encode(secret),
-    { name: "HMAC", hash: "SHA-1" },
-    false,
-    ["sign"]
-  );
-  const signature = await subtle.sign("HMAC", key, new TextEncoder().encode(payload));
-  return Buffer.from(new Uint8Array(signature)).toString("base64");
-}
-
 function mockFetch(response: {
   status?: number;
   body?: unknown;
   headers?: Record<string, string>;
 }) {
-  const status = response.status ?? 200;
-  const headers = new Headers({
-    "content-type": "application/json",
-    ...response.headers,
-  });
-
-  return vi.fn().mockResolvedValue({
-    ok: status >= 200 && status < 300,
-    status,
-    headers,
-    json: () => Promise.resolve(response.body),
-    text: () => Promise.resolve(JSON.stringify(response.body)),
-  });
+  return vi.fn().mockResolvedValue(answer(response.body, response.status, response.headers));
 }
 
 function mockSSEStream(...frames: string[]) {
@@ -85,14 +58,7 @@ function mockSSEStream(...frames: string[]) {
 }
 
 describe("WebhooksCC", () => {
-  let originalFetch: typeof globalThis.fetch;
-
-  beforeEach(() => {
-    originalFetch = globalThis.fetch;
-  });
-
   afterEach(() => {
-    globalThis.fetch = originalFetch;
     vi.useRealTimers();
     vi.restoreAllMocks();
   });
@@ -325,16 +291,7 @@ describe("WebhooksCC", () => {
       await rejected;
 
       // A test gives up after 90 seconds.
-      const stuck = vi.fn(
-        (_url: string, opts: RequestInit) =>
-          new Promise<Response>((_resolve, reject) => {
-            opts.signal?.addEventListener("abort", () => {
-              const error = new Error("aborted");
-              error.name = "AbortError";
-              reject(error);
-            });
-          })
-      );
+      const stuck = vi.fn((_url: string, init: { signal: AbortSignal }) => hang(init));
       globalThis.fetch = stuck as unknown as typeof fetch;
       const late = client.destinations.test("abc123", "d1");
       let settled = false;
@@ -590,13 +547,7 @@ describe("WebhooksCC", () => {
       function mockRoutes() {
         return vi.fn(async (url: string) => {
           const body = url.endsWith("/api/teams") ? teams : { owned, shared };
-          return {
-            ok: true,
-            status: 200,
-            headers: new Headers({ "content-type": "application/json" }),
-            json: () => Promise.resolve(body),
-            text: () => Promise.resolve(JSON.stringify(body)),
-          };
+          return answer(body);
         });
       }
 
@@ -684,20 +635,8 @@ describe("WebhooksCC", () => {
     it("share resolves the slug to an endpoint id, then POSTs it", async () => {
       const fetchMock = vi
         .fn()
-        .mockResolvedValueOnce({
-          ok: true,
-          status: 200,
-          headers: new Headers({ "content-type": "application/json" }),
-          json: () => Promise.resolve({ id: "ep9", slug: "abc", createdAt: 1 }),
-          text: () => Promise.resolve(""),
-        })
-        .mockResolvedValueOnce({
-          ok: true,
-          status: 200,
-          headers: new Headers({ "content-type": "application/json" }),
-          json: () => Promise.resolve({ success: true }),
-          text: () => Promise.resolve(""),
-        });
+        .mockResolvedValueOnce(answer({ id: "ep9", slug: "abc", createdAt: 1 }))
+        .mockResolvedValueOnce(answer({ success: true }));
       globalThis.fetch = fetchMock;
 
       await createClient().teams.share("t1", "abc");
@@ -712,13 +651,7 @@ describe("WebhooksCC", () => {
     it("unshare resolves the slug, then DELETEs the share", async () => {
       const fetchMock = vi
         .fn()
-        .mockResolvedValueOnce({
-          ok: true,
-          status: 200,
-          headers: new Headers({ "content-type": "application/json" }),
-          json: () => Promise.resolve({ id: "ep9", slug: "abc", createdAt: 1 }),
-          text: () => Promise.resolve(""),
-        })
+        .mockResolvedValueOnce(answer({ id: "ep9", slug: "abc", createdAt: 1 }))
         .mockResolvedValueOnce({
           ok: true,
           status: 204,
@@ -782,13 +715,7 @@ describe("WebhooksCC", () => {
 
   describe("endpoints.sendTemplate", () => {
     it("sends a Stripe template webhook with signed stripe-signature header", async () => {
-      const fetchMock = vi.fn().mockResolvedValue({
-        ok: true,
-        status: 200,
-        statusText: "OK",
-        headers: new Headers(),
-        text: () => Promise.resolve("ok"),
-      });
+      const fetchMock = mockFetch({ body: "ok" });
       globalThis.fetch = fetchMock;
 
       const client = createClient();
@@ -810,38 +737,8 @@ describe("WebhooksCC", () => {
       expect(opts.body).toContain('"type":"payment_intent.succeeded"');
     });
 
-    it("sends a Shopify template with topic and HMAC headers", async () => {
-      const fetchMock = vi.fn().mockResolvedValue({
-        ok: true,
-        status: 200,
-        statusText: "OK",
-        headers: new Headers(),
-        text: () => Promise.resolve("ok"),
-      });
-      globalThis.fetch = fetchMock;
-
-      const client = createClient();
-      await client.endpoints.sendTemplate("abc123", {
-        provider: "shopify",
-        template: "products/update",
-        secret: "shopify_secret",
-      });
-
-      const [, opts] = fetchMock.mock.calls[0];
-      expect(opts.headers["x-shopify-topic"]).toBe("products/update");
-      expect(opts.headers["x-shopify-hmac-sha256"]).toMatch(/^[A-Za-z0-9+/=]+$/);
-      expect(opts.headers["x-shopify-shop-domain"]).toBeTruthy();
-      expect(opts.body).toContain('"title":"Webhook Tester Hoodie"');
-    });
-
     it("sends a Twilio template webhook as form-encoded body", async () => {
-      const fetchMock = vi.fn().mockResolvedValue({
-        ok: true,
-        status: 200,
-        statusText: "OK",
-        headers: new Headers(),
-        text: () => Promise.resolve("ok"),
-      });
+      const fetchMock = mockFetch({ body: "ok" });
       globalThis.fetch = fetchMock;
 
       const client = createClient();
@@ -860,36 +757,8 @@ describe("WebhooksCC", () => {
       expect(opts.body).toContain("MessageStatus=delivered");
     });
 
-    it("sends a Linear template webhook with linear-signature", async () => {
-      const fetchMock = vi.fn().mockResolvedValue({
-        ok: true,
-        status: 200,
-        statusText: "OK",
-        headers: new Headers(),
-        text: () => Promise.resolve("ok"),
-      });
-      globalThis.fetch = fetchMock;
-
-      await createClient().endpoints.sendTemplate("abc123", {
-        provider: "linear",
-        secret: "linear_secret",
-        template: "issue.update",
-      });
-
-      const [, opts] = fetchMock.mock.calls[0];
-      expect(opts.headers["linear-signature"]).toMatch(/^[a-f0-9]{64}$/);
-      expect(opts.body).toContain('"type":"Issue"');
-      expect(opts.body).toContain('"action":"update"');
-    });
-
     it("signs Twilio string body override using URL + sorted params", async () => {
-      const fetchMock = vi.fn().mockResolvedValue({
-        ok: true,
-        status: 200,
-        statusText: "OK",
-        headers: new Headers(),
-        text: () => Promise.resolve("ok"),
-      });
+      const fetchMock = mockFetch({ body: "ok" });
       globalThis.fetch = fetchMock;
 
       const bodyOverride =
@@ -907,20 +776,16 @@ describe("WebhooksCC", () => {
         a.localeCompare(b)
       );
       const signaturePayload = `${endpointUrl}${sorted.map(([k, v]) => `${k}${v}`).join("")}`;
-      const expectedSignature = await hmacSha1Base64("twilio_auth_token", signaturePayload);
+      const expectedSignature = createHmac("sha1", "twilio_auth_token")
+        .update(signaturePayload)
+        .digest("base64");
 
       expect(opts.body).toBe(bodyOverride);
       expect(opts.headers["x-twilio-signature"]).toBe(expectedSignature);
     });
 
     it("sends secretless provider templates (plaid) without a secret", async () => {
-      const fetchMock = vi.fn().mockResolvedValue({
-        ok: true,
-        status: 200,
-        statusText: "OK",
-        headers: new Headers(),
-        text: () => Promise.resolve("ok"),
-      });
+      const fetchMock = mockFetch({ body: "ok" });
       globalThis.fetch = fetchMock;
 
       const client = createClient();
@@ -942,13 +807,7 @@ describe("WebhooksCC", () => {
     });
 
     it("sends a Standard Webhooks template with webhook-id, webhook-timestamp, webhook-signature headers", async () => {
-      const fetchMock = vi.fn().mockResolvedValue({
-        ok: true,
-        status: 200,
-        statusText: "OK",
-        headers: new Headers(),
-        text: () => Promise.resolve("ok"),
-      });
+      const fetchMock = mockFetch({ body: "ok" });
       globalThis.fetch = fetchMock;
 
       // base64-encode a test secret
@@ -975,13 +834,7 @@ describe("WebhooksCC", () => {
     });
 
     it("includes event prefix in Standard Webhooks message ID when event provided", async () => {
-      const fetchMock = vi.fn().mockResolvedValue({
-        ok: true,
-        status: 200,
-        statusText: "OK",
-        headers: new Headers(),
-        text: () => Promise.resolve("ok"),
-      });
+      const fetchMock = mockFetch({ body: "ok" });
       globalThis.fetch = fetchMock;
 
       const b64Secret = Buffer.from("secret").toString("base64");
@@ -998,13 +851,7 @@ describe("WebhooksCC", () => {
     });
 
     it("Standard Webhooks works without body override (defaults to empty object)", async () => {
-      const fetchMock = vi.fn().mockResolvedValue({
-        ok: true,
-        status: 200,
-        statusText: "OK",
-        headers: new Headers(),
-        text: () => Promise.resolve("ok"),
-      });
+      const fetchMock = mockFetch({ body: "ok" });
       globalThis.fetch = fetchMock;
 
       const b64Secret = Buffer.from("secret").toString("base64");
@@ -1039,11 +886,6 @@ describe("WebhooksCC", () => {
       expect(result).toEqual(endpoint);
       const [url] = fetchMock.mock.calls[0];
       expect(url).toBe(`${BASE_URL}/api/endpoints/abc123`);
-    });
-
-    it("rejects slugs with slashes", async () => {
-      const client = createClient();
-      await expect(client.endpoints.get("foo/bar")).rejects.toThrow("Invalid slug");
     });
   });
 
@@ -1103,13 +945,7 @@ describe("WebhooksCC", () => {
 
   describe("sendTo", () => {
     it("sends a plain POST to an arbitrary URL", async () => {
-      const fetchMock = vi.fn().mockResolvedValue({
-        ok: true,
-        status: 200,
-        statusText: "OK",
-        headers: new Headers(),
-        text: () => Promise.resolve("ok"),
-      });
+      const fetchMock = mockFetch({ body: "ok" });
       globalThis.fetch = fetchMock;
 
       const client = createClient();
@@ -1126,13 +962,7 @@ describe("WebhooksCC", () => {
     });
 
     it("sends with Standard Webhooks signing to an arbitrary URL", async () => {
-      const fetchMock = vi.fn().mockResolvedValue({
-        ok: true,
-        status: 200,
-        statusText: "OK",
-        headers: new Headers(),
-        text: () => Promise.resolve("ok"),
-      });
+      const fetchMock = mockFetch({ body: "ok" });
       globalThis.fetch = fetchMock;
 
       const b64Secret = Buffer.from("test-secret").toString("base64");
@@ -1153,13 +983,7 @@ describe("WebhooksCC", () => {
     });
 
     it("sends with Stripe signing to an arbitrary URL", async () => {
-      const fetchMock = vi.fn().mockResolvedValue({
-        ok: true,
-        status: 200,
-        statusText: "OK",
-        headers: new Headers(),
-        text: () => Promise.resolve("ok"),
-      });
+      const fetchMock = mockFetch({ body: "ok" });
       globalThis.fetch = fetchMock;
 
       const client = createClient();
@@ -1175,13 +999,7 @@ describe("WebhooksCC", () => {
     });
 
     it("sends without body or signing", async () => {
-      const fetchMock = vi.fn().mockResolvedValue({
-        ok: true,
-        status: 200,
-        statusText: "OK",
-        headers: new Headers(),
-        text: () => Promise.resolve("ok"),
-      });
+      const fetchMock = mockFetch({ body: "ok" });
       globalThis.fetch = fetchMock;
 
       const client = createClient();
@@ -1194,13 +1012,7 @@ describe("WebhooksCC", () => {
     });
 
     it("merges custom headers", async () => {
-      const fetchMock = vi.fn().mockResolvedValue({
-        ok: true,
-        status: 200,
-        statusText: "OK",
-        headers: new Headers(),
-        text: () => Promise.resolve("ok"),
-      });
+      const fetchMock = mockFetch({ body: "ok" });
       globalThis.fetch = fetchMock;
 
       const client = createClient();
@@ -1437,52 +1249,39 @@ describe("WebhooksCC", () => {
     it("exports captured requests as cURL commands", async () => {
       globalThis.fetch = vi
         .fn()
-        .mockResolvedValueOnce({
-          ok: true,
-          status: 200,
-          headers: new Headers({ "content-type": "application/json" }),
-          json: () =>
-            Promise.resolve({
-              id: "ep1",
-              slug: "abc123",
-              url: "https://go.test.webhooks.cc/w/abc123",
-              createdAt: Date.now(),
-            }),
-          text: () =>
-            Promise.resolve(
-              '{"id":"ep1","slug":"abc123","url":"https://go.test.webhooks.cc/w/abc123","createdAt":0}'
-            ),
-        })
-        .mockResolvedValueOnce({
-          ok: true,
-          status: 200,
-          headers: new Headers({ "content-type": "application/json" }),
-          json: () =>
-            Promise.resolve({
-              items: [
-                {
-                  id: "r1",
-                  endpointId: "ep1",
-                  method: "POST",
-                  path: "/webhook",
-                  headers: {
-                    host: "localhost",
-                    "content-type": "application/json",
-                    authorization: "Bearer secret",
-                    "x-test": "yes",
-                  },
-                  body: "@.env",
-                  queryParams: { foo: "bar" },
-                  contentType: "application/json",
-                  ip: "127.0.0.1",
-                  size: 5,
-                  receivedAt: 1000,
+        .mockResolvedValueOnce(
+          answer({
+            id: "ep1",
+            slug: "abc123",
+            url: "https://go.test.webhooks.cc/w/abc123",
+            createdAt: Date.now(),
+          })
+        )
+        .mockResolvedValueOnce(
+          answer({
+            items: [
+              {
+                id: "r1",
+                endpointId: "ep1",
+                method: "POST",
+                path: "/webhook",
+                headers: {
+                  host: "localhost",
+                  "content-type": "application/json",
+                  authorization: "Bearer secret",
+                  "x-test": "yes",
                 },
-              ],
-              hasMore: false,
-            }),
-          text: () => Promise.resolve("[]"),
-        });
+                body: "@.env",
+                queryParams: { foo: "bar" },
+                contentType: "application/json",
+                ip: "127.0.0.1",
+                size: 5,
+                receivedAt: 1000,
+              },
+            ],
+            hasMore: false,
+          })
+        );
 
       const result = await createClient().requests.export("abc123", { format: "curl" });
 
@@ -1503,47 +1302,34 @@ describe("WebhooksCC", () => {
     it("exports captured requests as HAR", async () => {
       globalThis.fetch = vi
         .fn()
-        .mockResolvedValueOnce({
-          ok: true,
-          status: 200,
-          headers: new Headers({ "content-type": "application/json" }),
-          json: () =>
-            Promise.resolve({
-              id: "ep1",
-              slug: "abc123",
-              url: "https://go.test.webhooks.cc/w/abc123",
-              createdAt: Date.now(),
-            }),
-          text: () =>
-            Promise.resolve(
-              '{"id":"ep1","slug":"abc123","url":"https://go.test.webhooks.cc/w/abc123","createdAt":0}'
-            ),
-        })
-        .mockResolvedValueOnce({
-          ok: true,
-          status: 200,
-          headers: new Headers({ "content-type": "application/json" }),
-          json: () =>
-            Promise.resolve({
-              items: [
-                {
-                  id: "r1",
-                  endpointId: "ep1",
-                  method: "POST",
-                  path: "/hooks",
-                  headers: { "content-type": "application/json" },
-                  body: '{"ok":true}',
-                  queryParams: {},
-                  contentType: "application/json",
-                  ip: "127.0.0.1",
-                  size: 11,
-                  receivedAt: 1000,
-                },
-              ],
-              hasMore: false,
-            }),
-          text: () => Promise.resolve("[]"),
-        });
+        .mockResolvedValueOnce(
+          answer({
+            id: "ep1",
+            slug: "abc123",
+            url: "https://go.test.webhooks.cc/w/abc123",
+            createdAt: Date.now(),
+          })
+        )
+        .mockResolvedValueOnce(
+          answer({
+            items: [
+              {
+                id: "r1",
+                endpointId: "ep1",
+                method: "POST",
+                path: "/hooks",
+                headers: { "content-type": "application/json" },
+                body: '{"ok":true}',
+                queryParams: {},
+                contentType: "application/json",
+                ip: "127.0.0.1",
+                size: 11,
+                receivedAt: 1000,
+              },
+            ],
+            hasMore: false,
+          })
+        );
 
       const result = await createClient().requests.export("abc123", { format: "har" });
 
@@ -1571,38 +1357,12 @@ describe("WebhooksCC", () => {
 
   describe("requests.subscribe", () => {
     it("reconnects from the last received timestamp and deduplicates replayed events", async () => {
-      const request1 = {
-        _id: "r1",
-        endpointId: "ep1",
-        method: "POST",
-        path: "/hook",
-        headers: { "content-type": "application/json" },
-        body: '{"step":1}',
-        queryParams: {},
-        contentType: "application/json",
-        ip: "127.0.0.1",
-        size: 10,
-        receivedAt: 1000,
-      };
-      const request2 = {
-        ...request1,
-        _id: "r2",
-        body: '{"step":2}',
-        queryRaw: "id=1&id=2",
-        receivedAt: 1001,
-      };
       const onReconnect = vi.fn();
       globalThis.fetch = vi
         .fn()
+        .mockResolvedValueOnce(mockSSEStream(requestFrame("r1", 1000)))
         .mockResolvedValueOnce(
-          mockSSEStream(`event: request\ndata: ${JSON.stringify(request1)}\n\n`)
-        )
-        .mockResolvedValueOnce(
-          mockSSEStream(
-            `event: request\ndata: ${JSON.stringify(request1)}\n\n`,
-            `event: request\ndata: ${JSON.stringify(request2)}\n\n`,
-            "event: endpoint_deleted\ndata: {}\n\n"
-          )
+          mockSSEStream(requestFrame("r1", 1000), requestFrame("r2", 1001), DELETED_FRAME)
         );
 
       const iterator = createClient()
@@ -1645,6 +1405,7 @@ describe("WebhooksCC", () => {
         headers: { "content-type": "application/json" },
         body: `{"id":"${id}"}`,
         queryParams: {},
+        queryRaw: "id=1&id=2",
         contentType: "application/json",
         ip: "127.0.0.1",
         size: 10,
@@ -2049,13 +1810,7 @@ describe("WebhooksCC", () => {
     });
 
     it("throws on 404 instead of retrying", async () => {
-      globalThis.fetch = vi.fn().mockResolvedValue({
-        ok: false,
-        status: 404,
-        headers: new Headers({ "content-type": "application/json" }),
-        json: () => Promise.resolve({ error: "not_found" }),
-        text: () => Promise.resolve('{"error":"not_found"}'),
-      });
+      globalThis.fetch = vi.fn().mockResolvedValue(answer({ error: "not_found" }, 404));
 
       const client = createClient();
       await expect(
@@ -2070,21 +1825,9 @@ describe("WebhooksCC", () => {
       globalThis.fetch = vi.fn().mockImplementation(() => {
         callCount++;
         if (callCount === 1) {
-          return Promise.resolve({
-            ok: false,
-            status: 500,
-            headers: new Headers({ "content-type": "application/json" }),
-            json: () => Promise.resolve({ error: "internal" }),
-            text: () => Promise.resolve('{"error":"internal"}'),
-          });
+          return Promise.resolve(answer({ error: "internal" }, 500));
         }
-        return Promise.resolve({
-          ok: true,
-          status: 200,
-          headers: new Headers({ "content-type": "application/json" }),
-          json: () => Promise.resolve([req]),
-          text: () => Promise.resolve(JSON.stringify([req])),
-        });
+        return Promise.resolve(answer([req]));
       });
 
       const client = createClient();
@@ -2106,13 +1849,7 @@ describe("WebhooksCC", () => {
         const body = requests()
           .filter((request) => request.receivedAt > since)
           .sort((a, b) => b.receivedAt - a.receivedAt);
-        return Promise.resolve({
-          ok: true,
-          status: 200,
-          headers: new Headers({ "content-type": "application/json" }),
-          json: () => Promise.resolve(body),
-          text: () => Promise.resolve(JSON.stringify(body)),
-        });
+        return Promise.resolve(answer(body));
       });
       return sinces;
     }
@@ -2145,19 +1882,9 @@ describe("WebhooksCC", () => {
         .mockImplementation((_url: string, init: { signal: AbortSignal }) => {
           calls++;
           if (calls === 1) {
-            return new Promise((_resolve, reject) => {
-              init.signal.addEventListener("abort", () =>
-                reject(Object.assign(new Error("aborted"), { name: "AbortError" }))
-              );
-            });
+            return hang(init);
           }
-          return Promise.resolve({
-            ok: true,
-            status: 200,
-            headers: new Headers({ "content-type": "application/json" }),
-            json: () => Promise.resolve([req]),
-            text: () => Promise.resolve(JSON.stringify([req])),
-          });
+          return Promise.resolve(answer([req]));
         });
 
       const result = await createClient({ timeout: 20 }).requests.waitFor("abc123", {
@@ -2289,11 +2016,7 @@ describe("WebhooksCC", () => {
             if (++calls === 1 && renews) {
               return Promise.resolve(new Response('{"error":"Invalid token"}', { status: 401 }));
             }
-            return new Promise((_resolve, reject) => {
-              init.signal.addEventListener("abort", () =>
-                reject(Object.assign(new Error("aborted"), { name: "AbortError" }))
-              );
-            });
+            return hang(init);
           }) as never;
           const client = createClient({
             timeout,
@@ -2358,12 +2081,6 @@ describe("WebhooksCC", () => {
       });
 
       it("names the failure before a call that only the end of the wait cut short", async () => {
-        const aborted = (signal: AbortSignal) =>
-          new Promise<never>((_resolve, reject) => {
-            const abort = () => reject(Object.assign(new Error("aborted"), { name: "AbortError" }));
-            if (signal.aborted) abort();
-            signal.addEventListener("abort", abort);
-          });
         const retry = { maxAttempts: 2, backoffMs: 5 };
         // What the calls answer in turn, the last one again and again. A token
         // that is renewed after a 401 comes at once, or never.
@@ -2380,7 +2097,7 @@ describe("WebhooksCC", () => {
             const left = [...answers];
             globalThis.fetch = vi.fn((_url: string, { signal }: { signal: AbortSignal }) => {
               const answer = left.length > 1 ? left.shift()! : left[0];
-              if (answer === "stall") return aborted(signal);
+              if (answer === "stall") return hang({ signal });
               const body = answer === 200 ? "[]" : '{"error":"busy"}';
               return Promise.resolve(
                 new Response(body, {
@@ -2459,7 +2176,6 @@ describe("WebhooksCC", () => {
       });
 
       it("leaves the query of an address out of the reason", async () => {
-        serveHeld([]);
         globalThis.fetch = vi.fn(async (url: string) => {
           throw new TypeError(`error sending request for url (${url})`);
         }) as never;
@@ -2642,20 +2358,8 @@ describe("WebhooksCC", () => {
 
       globalThis.fetch = vi
         .fn()
-        .mockResolvedValueOnce({
-          ok: false,
-          status: 500,
-          headers: new Headers({ "content-type": "application/json" }),
-          json: () => Promise.resolve({ error: "internal" }),
-          text: () => Promise.resolve('{"error":"internal"}'),
-        })
-        .mockResolvedValueOnce({
-          ok: true,
-          status: 200,
-          headers: new Headers({ "content-type": "application/json" }),
-          json: () => Promise.resolve({ owned: [], shared: [] }),
-          text: () => Promise.resolve('{"owned":[],"shared":[]}'),
-        });
+        .mockResolvedValueOnce(answer({ error: "internal" }, 500))
+        .mockResolvedValueOnce(answer({ owned: [], shared: [] }));
 
       const promise = createClient({
         retry: { maxAttempts: 2, backoffMs: 25, retryOn: [500] },
@@ -2672,31 +2376,20 @@ describe("WebhooksCC", () => {
 
       globalThis.fetch = vi
         .fn()
-        .mockResolvedValueOnce({
-          ok: false,
-          status: 429,
-          headers: new Headers({
-            "content-type": "application/json",
+        .mockResolvedValueOnce(
+          answer({ error: "rate_limited" }, 429, {
             "retry-after": "2",
-          }),
-          json: () => Promise.resolve({ error: "rate_limited" }),
-          text: () => Promise.resolve('{"error":"rate_limited"}'),
-        })
-        .mockResolvedValueOnce({
-          ok: true,
-          status: 200,
-          headers: new Headers({ "content-type": "application/json" }),
-          json: () =>
-            Promise.resolve({
-              used: 1,
-              limit: 50,
-              remaining: 49,
-              plan: "free",
-              periodEnd: null,
-            }),
-          text: () =>
-            Promise.resolve('{"used":1,"limit":50,"remaining":49,"plan":"free","periodEnd":null}'),
-        });
+          })
+        )
+        .mockResolvedValueOnce(
+          answer({
+            used: 1,
+            limit: 50,
+            remaining: 49,
+            plan: "free",
+            periodEnd: null,
+          })
+        );
 
       const promise = createClient({
         retry: { maxAttempts: 2, backoffMs: 10, retryOn: [429] },
@@ -2714,22 +2407,10 @@ describe("WebhooksCC", () => {
     });
 
     function status(code: number) {
-      return {
-        ok: false,
-        status: code,
-        headers: new Headers({ "content-type": "application/json" }),
-        json: () => Promise.resolve({ error: "failed" }),
-        text: () => Promise.resolve('{"error":"failed"}'),
-      };
+      return answer({ error: "failed" }, code);
     }
 
-    const created = {
-      ok: true,
-      status: 200,
-      headers: new Headers({ "content-type": "application/json" }),
-      json: () => Promise.resolve({ id: "ep1", slug: "abc123", createdAt: 0 }),
-      text: () => Promise.resolve('{"id":"ep1","slug":"abc123","createdAt":0}'),
-    };
+    const created = answer({ id: "ep1", slug: "abc123", createdAt: 0 });
 
     it("does not repeat a POST after a 5xx, a network error or a timeout", async () => {
       const retry = { maxAttempts: 3, backoffMs: 0 };
@@ -2744,14 +2425,9 @@ describe("WebhooksCC", () => {
       await expect(createClient({ retry }).endpoints.create()).rejects.toThrow("fetch failed");
       expect(globalThis.fetch).toHaveBeenCalledTimes(1);
 
-      globalThis.fetch = vi.fn().mockImplementation(
-        (_url: string, init: { signal: AbortSignal }) =>
-          new Promise((_resolve, reject) => {
-            init.signal.addEventListener("abort", () =>
-              reject(Object.assign(new Error("aborted"), { name: "AbortError" }))
-            );
-          })
-      );
+      globalThis.fetch = vi
+        .fn()
+        .mockImplementation((_url: string, init: { signal: AbortSignal }) => hang(init));
       await expect(createClient({ retry, timeout: 10 }).endpoints.create()).rejects.toBeInstanceOf(
         TimeoutError
       );
@@ -2797,13 +2473,7 @@ describe("WebhooksCC", () => {
     });
 
     it("repeats requests.clear() only with a before time", async () => {
-      const cleared = {
-        ok: true,
-        status: 200,
-        headers: new Headers({ "content-type": "application/json" }),
-        json: () => Promise.resolve({ deleted: 1, complete: true }),
-        text: () => Promise.resolve('{"deleted":1,"complete":true}'),
-      };
+      const cleared = answer({ deleted: 1, complete: true });
       const retry = { maxAttempts: 2, backoffMs: 0 };
 
       // Without `before` the server clears up to its own clock: a repeat would
@@ -2823,13 +2493,7 @@ describe("WebhooksCC", () => {
     });
 
     it("does not retry deterministic 4xx responses", async () => {
-      globalThis.fetch = vi.fn().mockResolvedValue({
-        ok: false,
-        status: 400,
-        headers: new Headers({ "content-type": "application/json" }),
-        json: () => Promise.resolve({ error: "bad_request" }),
-        text: () => Promise.resolve('{"error":"bad_request"}'),
-      });
+      globalThis.fetch = vi.fn().mockResolvedValue(answer({ error: "bad_request" }, 400));
 
       await expect(
         createClient({
@@ -2844,6 +2508,7 @@ describe("WebhooksCC", () => {
     it("rejects path traversal in slug", async () => {
       const client = createClient();
       await expect(client.endpoints.get("..")).rejects.toThrow();
+      await expect(client.endpoints.get("foo/bar")).rejects.toThrow("Invalid slug");
       await expect(client.endpoints.delete("../admin")).rejects.toThrow();
       await expect(client.requests.list("../admin")).rejects.toThrow();
       await expect(client.requests.get("../admin")).rejects.toThrow();

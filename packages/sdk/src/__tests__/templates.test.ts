@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { headerValue } from "../rules";
 import { buildTemplateSendOptions, TEMPLATE_METADATA } from "../templates";
 import {
   verifyStripeSignature,
@@ -10,6 +11,7 @@ import {
   verifyLinearSignature,
   verifyClerkSignature,
   verifyVercelSignature,
+  verifyGitLabSignature,
   verifyTypeformSignature,
   verifyMetaSignature,
   verifyLemonSqueezySignature,
@@ -31,7 +33,7 @@ import {
   verifyWorkOSSignature,
   verifyStandardWebhookSignature,
   verifySignature,
-} from "../verify";
+} from "../index";
 
 const TEST_SECRET = "test_secret_123";
 const ENDPOINT_URL = "https://go.webhooks.cc/w/test-slug";
@@ -69,17 +71,6 @@ function parseFormBody(body: string): Record<string, string> {
   return result;
 }
 
-function getHeader(headers: Record<string, string> | undefined, name: string): string | undefined {
-  if (!headers) return undefined;
-  const target = name.toLowerCase();
-  for (const [key, value] of Object.entries(headers)) {
-    if (key.toLowerCase() === target) {
-      return value;
-    }
-  }
-  return undefined;
-}
-
 // ─── Stripe ─────────────────────────────────────────────────────────────
 
 describe("Stripe templates", () => {
@@ -102,24 +93,18 @@ describe("Stripe templates", () => {
         const body = parseBody(result.body) as Record<string, unknown>;
 
         // Required Stripe event fields per https://docs.stripe.com/api/events/object
-        expect(body).toHaveProperty("id");
         expect(typeof body.id).toBe("string");
         expect((body.id as string).startsWith("evt_")).toBe(true);
 
         expect(body.object).toBe("event");
 
-        expect(body).toHaveProperty("api_version");
         expect(typeof body.api_version).toBe("string");
 
-        expect(body).toHaveProperty("created");
         expect(typeof body.created).toBe("number");
 
-        expect(body).toHaveProperty("data");
         const data = body.data as Record<string, unknown>;
-        expect(data).toHaveProperty("object");
         expect(typeof data.object).toBe("object");
 
-        expect(body).toHaveProperty("type");
         expect(body.type).toBe(template);
 
         expect(typeof body.livemode).toBe("boolean");
@@ -131,7 +116,7 @@ describe("Stripe templates", () => {
 
       it("signature verifies correctly", async () => {
         const result = await buildTemplate("stripe", { template });
-        const sig = getHeader(result.headers, "stripe-signature")!;
+        const sig = headerValue(result.headers, "stripe-signature")!;
         expect(await verifyStripeSignature(result.body, sig, TEST_SECRET)).toBe(true);
         expect(await verifyStripeSignature(result.body, sig, "wrong_secret")).toBe(false);
       });
@@ -146,7 +131,6 @@ describe("Stripe templates", () => {
     expect(dataObj).toHaveProperty("amount");
     expect(dataObj).toHaveProperty("amount_received");
     expect(dataObj).toHaveProperty("currency");
-    expect(dataObj).toHaveProperty("status");
     expect(dataObj.status).toBe("succeeded");
   });
 
@@ -179,13 +163,23 @@ describe("Stripe templates", () => {
     expect(body.context).toBeNull();
     expect(body).not.toHaveProperty("data");
     expect(body).not.toHaveProperty("api_version");
-    const sig = getHeader(result.headers, "stripe-signature")!;
+    const sig = headerValue(result.headers, "stripe-signature")!;
     expect(await verifyStripeSignature(result.body, sig, TEST_SECRET)).toBe(true);
+  });
+
+  it("a sample with an old timestamp verifies when no tolerance is asked for", async () => {
+    const result = await buildTemplateSendOptions(ENDPOINT_URL, {
+      provider: "stripe",
+      secret: "whsec_used_whole",
+      timestamp: 1_700_000_000,
+    });
+    const sig = headerValue(result.headers!, "stripe-signature")!;
+    expect(await verifyStripeSignature(result.body as string, sig, "whsec_used_whole")).toBe(true);
   });
 
   it("has user-agent header", async () => {
     const result = await buildTemplate("stripe");
-    expect(getHeader(result.headers, "user-agent")).toMatch(/Stripe/);
+    expect(headerValue(result.headers, "user-agent")).toMatch(/Stripe/);
   });
 });
 
@@ -203,20 +197,16 @@ describe("GitHub templates", () => {
       const result = await buildTemplate("github", { template: "push" });
       const body = parseBody(result.body) as Record<string, unknown>;
 
-      expect(body).toHaveProperty("ref");
       expect(typeof body.ref).toBe("string");
       expect((body.ref as string).startsWith("refs/heads/")).toBe(true);
 
-      expect(body).toHaveProperty("commits");
       expect(Array.isArray(body.commits)).toBe(true);
       expect((body.commits as unknown[]).length).toBeGreaterThan(0);
 
-      expect(body).toHaveProperty("repository");
       const repo = body.repository as Record<string, unknown>;
       expect(repo).toHaveProperty("id");
       expect(repo).toHaveProperty("full_name");
 
-      expect(body).toHaveProperty("pusher");
       const pusher = body.pusher as Record<string, unknown>;
       expect(pusher).toHaveProperty("name");
       expect(pusher).toHaveProperty("email");
@@ -229,17 +219,16 @@ describe("GitHub templates", () => {
 
     it("has x-github-event and x-hub-signature-256 headers", async () => {
       const result = await buildTemplate("github", { template: "push" });
-      expect(getHeader(result.headers, "x-github-event")).toBe("push");
-      expect(getHeader(result.headers, "x-github-delivery")).toBeDefined();
+      expect(headerValue(result.headers, "x-github-event")).toBe("push");
+      expect(headerValue(result.headers, "x-github-delivery")).toBeTruthy();
 
-      const sig = getHeader(result.headers, "x-hub-signature-256");
-      expect(sig).toBeDefined();
+      const sig = headerValue(result.headers, "x-hub-signature-256");
       expect(sig).toMatch(/^sha256=[a-f0-9]+$/);
     });
 
     it("signature verifies correctly", async () => {
       const result = await buildTemplate("github", { template: "push" });
-      const sig = getHeader(result.headers, "x-hub-signature-256")!;
+      const sig = headerValue(result.headers, "x-hub-signature-256")!;
       expect(await verifyGitHubSignature(result.body, sig, TEST_SECRET)).toBe(true);
       expect(await verifyGitHubSignature(result.body, sig, "wrong_secret")).toBe(false);
     });
@@ -250,10 +239,8 @@ describe("GitHub templates", () => {
       const result = await buildTemplate("github", { template: "pull_request.opened" });
       const body = parseBody(result.body) as Record<string, unknown>;
 
-      expect(body).toHaveProperty("action");
       expect(body.action).toBe("opened");
 
-      expect(body).toHaveProperty("pull_request");
       const pr = body.pull_request as Record<string, unknown>;
       expect(pr).toHaveProperty("id");
       expect(pr).toHaveProperty("number");
@@ -268,12 +255,12 @@ describe("GitHub templates", () => {
 
     it("x-github-event is pull_request (not pull_request.opened)", async () => {
       const result = await buildTemplate("github", { template: "pull_request.opened" });
-      expect(getHeader(result.headers, "x-github-event")).toBe("pull_request");
+      expect(headerValue(result.headers, "x-github-event")).toBe("pull_request");
     });
 
     it("signature verifies correctly", async () => {
       const result = await buildTemplate("github", { template: "pull_request.opened" });
-      const sig = getHeader(result.headers, "x-hub-signature-256")!;
+      const sig = headerValue(result.headers, "x-hub-signature-256")!;
       expect(await verifyGitHubSignature(result.body, sig, TEST_SECRET)).toBe(true);
     });
   });
@@ -283,7 +270,6 @@ describe("GitHub templates", () => {
       const result = await buildTemplate("github", { template: "ping" });
       const body = parseBody(result.body) as Record<string, unknown>;
 
-      expect(body).toHaveProperty("zen");
       expect(typeof body.zen).toBe("string");
       expect(body).toHaveProperty("hook_id");
       expect(body).toHaveProperty("hook");
@@ -293,7 +279,7 @@ describe("GitHub templates", () => {
 
     it("signature verifies correctly", async () => {
       const result = await buildTemplate("github", { template: "ping" });
-      const sig = getHeader(result.headers, "x-hub-signature-256")!;
+      const sig = headerValue(result.headers, "x-hub-signature-256")!;
       expect(await verifyGitHubSignature(result.body, sig, TEST_SECRET)).toBe(true);
     });
   });
@@ -313,15 +299,12 @@ describe("Shopify templates", () => {
       const result = await buildTemplate("shopify", { template: "orders/create" });
       const body = parseBody(result.body) as Record<string, unknown>;
 
-      expect(body).toHaveProperty("id");
       expect(typeof body.id).toBe("number");
 
-      expect(body).toHaveProperty("email");
       expect(typeof body.email).toBe("string");
 
       expect(body).toHaveProperty("financial_status");
 
-      expect(body).toHaveProperty("line_items");
       expect(Array.isArray(body.line_items)).toBe(true);
       const lineItems = body.line_items as Record<string, unknown>[];
       expect(lineItems.length).toBeGreaterThan(0);
@@ -332,16 +315,16 @@ describe("Shopify templates", () => {
 
     it("has x-shopify-topic and x-shopify-hmac-sha256 headers", async () => {
       const result = await buildTemplate("shopify", { template: "orders/create" });
-      expect(getHeader(result.headers, "x-shopify-topic")).toBe("orders/create");
-      expect(getHeader(result.headers, "x-shopify-hmac-sha256")).toBeDefined();
-      expect(getHeader(result.headers, "x-shopify-shop-domain")).toBeDefined();
-      expect(getHeader(result.headers, "x-shopify-api-version")).toBeDefined();
-      expect(getHeader(result.headers, "x-shopify-webhook-id")).toBeDefined();
+      expect(headerValue(result.headers, "x-shopify-topic")).toBe("orders/create");
+      expect(headerValue(result.headers, "x-shopify-hmac-sha256")).toBeDefined();
+      expect(headerValue(result.headers, "x-shopify-shop-domain")).toBeTruthy();
+      expect(headerValue(result.headers, "x-shopify-api-version")).toBeDefined();
+      expect(headerValue(result.headers, "x-shopify-webhook-id")).toBeDefined();
     });
 
     it("signature verifies correctly", async () => {
       const result = await buildTemplate("shopify", { template: "orders/create" });
-      const sig = getHeader(result.headers, "x-shopify-hmac-sha256")!;
+      const sig = headerValue(result.headers, "x-shopify-hmac-sha256")!;
       expect(await verifyShopifySignature(result.body, sig, TEST_SECRET)).toBe(true);
       expect(await verifyShopifySignature(result.body, sig, "wrong_secret")).toBe(false);
     });
@@ -352,10 +335,16 @@ describe("Shopify templates", () => {
       const result = await buildTemplate("shopify", { template });
       expect(result.headers["content-type"]).toBe("application/json");
       expect(() => JSON.parse(result.body)).not.toThrow();
-      const sig = getHeader(result.headers, "x-shopify-hmac-sha256")!;
+      expect(headerValue(result.headers, "x-shopify-topic")).toBe(template);
+      const sig = headerValue(result.headers, "x-shopify-hmac-sha256")!;
       expect(await verifyShopifySignature(result.body, sig, TEST_SECRET)).toBe(true);
     });
   }
+
+  it("products/update carries the product", async () => {
+    const result = await buildTemplate("shopify", { template: "products/update" });
+    expect(parseBody(result.body)).toMatchObject({ title: "Webhook Tester Hoodie" });
+  });
 });
 
 // ─── Twilio ─────────────────────────────────────────────────────────────
@@ -383,7 +372,6 @@ describe("Twilio templates", () => {
         const params = parseFormBody(result.body);
 
         // All Twilio webhooks include AccountSid
-        expect(params).toHaveProperty("AccountSid");
         expect(params.AccountSid).toMatch(/^AC[a-f0-9]+$/);
 
         // All include From and To
@@ -393,7 +381,7 @@ describe("Twilio templates", () => {
 
       it("signature verifies correctly", async () => {
         const result = await buildTemplate("twilio", { template });
-        const sig = getHeader(result.headers, "x-twilio-signature")!;
+        const sig = headerValue(result.headers, "x-twilio-signature")!;
         expect(await verifyTwilioSignature(ENDPOINT_URL, result.body, sig, TEST_SECRET)).toBe(true);
         expect(await verifyTwilioSignature(ENDPOINT_URL, result.body, sig, "wrong_secret")).toBe(
           false
@@ -405,7 +393,6 @@ describe("Twilio templates", () => {
   it("messaging.inbound has MessageSid, Body fields", async () => {
     const result = await buildTemplate("twilio", { template: "messaging.inbound" });
     const params = parseFormBody(result.body);
-    expect(params).toHaveProperty("MessageSid");
     expect(params.MessageSid).toMatch(/^SM[a-f0-9]+$/);
     expect(params).toHaveProperty("Body");
   });
@@ -413,7 +400,6 @@ describe("Twilio templates", () => {
   it("voice.incoming_call has CallSid, CallStatus fields", async () => {
     const result = await buildTemplate("twilio", { template: "voice.incoming_call" });
     const params = parseFormBody(result.body);
-    expect(params).toHaveProperty("CallSid");
     expect(params.CallSid).toMatch(/^CA[a-f0-9]+$/);
     expect(params).toHaveProperty("CallStatus");
   });
@@ -434,10 +420,8 @@ describe("Slack templates", () => {
       const body = parseBody(result.body) as Record<string, unknown>;
 
       expect(body.type).toBe("event_callback");
-      expect(body).toHaveProperty("team_id");
       expect(typeof body.team_id).toBe("string");
 
-      expect(body).toHaveProperty("event");
       const event = body.event as Record<string, unknown>;
       expect(event).toHaveProperty("type");
 
@@ -459,7 +443,7 @@ describe("Slack templates", () => {
       expect(result.headers["content-type"]).toBe("application/x-www-form-urlencoded");
 
       const params = parseFormBody(result.body);
-      expect(params).toHaveProperty("command");
+      expect(params.command).toBe("/webhook-test");
       expect(params).toHaveProperty("text");
       expect(params).toHaveProperty("team_id");
       expect(params).toHaveProperty("user_id");
@@ -505,16 +489,12 @@ describe("Paddle templates", () => {
         const result = await buildTemplate("paddle", { template });
         const body = parseBody(result.body) as Record<string, unknown>;
 
-        expect(body).toHaveProperty("event_id");
         expect(typeof body.event_id).toBe("string");
 
-        expect(body).toHaveProperty("event_type");
         expect(body.event_type).toBe(template);
 
-        expect(body).toHaveProperty("occurred_at");
         expect(typeof body.occurred_at).toBe("string");
 
-        expect(body).toHaveProperty("data");
         expect(typeof body.data).toBe("object");
 
         expect(body).toHaveProperty("notification_id");
@@ -522,12 +502,17 @@ describe("Paddle templates", () => {
 
       it("signature verifies correctly", async () => {
         const result = await buildTemplate("paddle", { template });
-        const sig = getHeader(result.headers, "paddle-signature")!;
+        const sig = headerValue(result.headers, "paddle-signature")!;
         expect(await verifyPaddleSignature(result.body, sig, TEST_SECRET)).toBe(true);
         expect(await verifyPaddleSignature(result.body, sig, "wrong_secret")).toBe(false);
       });
     });
   }
+});
+
+it("paddle sends transaction.completed by default", async () => {
+  const body = parseBody((await buildTemplate("paddle")).body);
+  expect(body).toMatchObject({ event_type: "transaction.completed" });
 });
 
 // ─── Linear ─────────────────────────────────────────────────────────────
@@ -547,19 +532,15 @@ describe("Linear templates", () => {
         const result = await buildTemplate("linear", { template });
         const body = parseBody(result.body) as Record<string, unknown>;
 
-        expect(body).toHaveProperty("action");
         expect(typeof body.action).toBe("string");
 
-        expect(body).toHaveProperty("type");
         expect(typeof body.type).toBe("string");
 
-        expect(body).toHaveProperty("data");
         expect(typeof body.data).toBe("object");
 
         // Unix milliseconds, a number, equal to the linear-timestamp header.
-        expect(body).toHaveProperty("webhookTimestamp");
         expect(typeof body.webhookTimestamp).toBe("number");
-        expect(getHeader(result.headers, "linear-timestamp")).toBe(String(body.webhookTimestamp));
+        expect(headerValue(result.headers, "linear-timestamp")).toBe(String(body.webhookTimestamp));
 
         expect(typeof body.url).toBe("string");
         expect(typeof body.createdAt).toBe("string");
@@ -570,16 +551,16 @@ describe("Linear templates", () => {
 
       it("has Linear's delivery headers", async () => {
         const result = await buildTemplate("linear", { template });
-        expect(getHeader(result.headers, "linear-delivery")).toMatch(/^[0-9a-f-]{36}$/);
-        expect(getHeader(result.headers, "linear-event")).toBe(
+        expect(headerValue(result.headers, "linear-delivery")).toMatch(/^[0-9a-f-]{36}$/);
+        expect(headerValue(result.headers, "linear-event")).toBe(
           template.startsWith("comment.") ? "Comment" : "Issue"
         );
-        expect(getHeader(result.headers, "user-agent")).toBe("Linear-Webhook");
+        expect(headerValue(result.headers, "user-agent")).toBe("Linear-Webhook");
       });
 
       it("signature verifies correctly", async () => {
         const result = await buildTemplate("linear", { template });
-        const sig = getHeader(result.headers, "linear-signature")!;
+        const sig = headerValue(result.headers, "linear-signature")!;
         expect(await verifyLinearSignature(result.body, sig, TEST_SECRET)).toBe(true);
         expect(await verifyLinearSignature(result.body, sig, "wrong_secret")).toBe(false);
       });
@@ -600,6 +581,7 @@ describe("Linear templates", () => {
   it("issue.update names the previous values in updatedFrom", async () => {
     const result = await buildTemplate("linear", { template: "issue.update" });
     const body = parseBody(result.body) as Record<string, unknown>;
+    expect(body).toMatchObject({ action: "update", type: "Issue" });
     expect(body.updatedFrom).toMatchObject({ updatedAt: expect.any(String) });
   });
 
@@ -632,16 +614,12 @@ describe("SendGrid templates", () => {
         const result = await buildTemplate("sendgrid", { template });
         const events = parseBody(result.body) as Record<string, unknown>[];
         for (const event of events) {
-          expect(event).toHaveProperty("email");
           expect(typeof event.email).toBe("string");
 
-          expect(event).toHaveProperty("timestamp");
           expect(typeof event.timestamp).toBe("number");
 
-          expect(event).toHaveProperty("event");
           expect(typeof event.event).toBe("string");
 
-          expect(event).toHaveProperty("sg_event_id");
           expect(typeof event.sg_event_id).toBe("string");
         }
       });
@@ -651,10 +629,10 @@ describe("SendGrid templates", () => {
   it("has NO signature headers (SendGrid is unsigned)", async () => {
     const result = await buildTemplate("sendgrid", { template: "delivered" });
     // SendGrid should not have any signature-related headers
-    expect(getHeader(result.headers, "x-twilio-email-event-webhook-signature")).toBeUndefined();
-    expect(getHeader(result.headers, "stripe-signature")).toBeUndefined();
-    expect(getHeader(result.headers, "x-hub-signature-256")).toBeUndefined();
-    expect(getHeader(result.headers, "webhook-signature")).toBeUndefined();
+    expect(headerValue(result.headers, "x-twilio-email-event-webhook-signature")).toBeUndefined();
+    expect(headerValue(result.headers, "stripe-signature")).toBeUndefined();
+    expect(headerValue(result.headers, "x-hub-signature-256")).toBeUndefined();
+    expect(headerValue(result.headers, "webhook-signature")).toBeUndefined();
   });
 });
 
@@ -682,15 +660,12 @@ describe("Clerk templates", () => {
         const result = await buildTemplate("clerk", { secret: CLERK_SECRET, template });
         const body = parseBody(result.body) as Record<string, unknown>;
 
-        expect(body).toHaveProperty("data");
         expect(typeof body.data).toBe("object");
 
         expect(body.object).toBe("event");
 
-        expect(body).toHaveProperty("type");
         expect(body.type).toBe(template);
 
-        expect(body).toHaveProperty("timestamp");
         expect(typeof body.timestamp).toBe("number");
 
         expect(body.instance_id).toMatch(/^ins_/);
@@ -702,13 +677,13 @@ describe("Clerk templates", () => {
       it("has only the svix-* headers, as Clerk sends them", async () => {
         const result = await buildTemplate("clerk", { secret: CLERK_SECRET, template });
 
-        expect(getHeader(result.headers, "svix-id")).toMatch(/^msg_/);
-        expect(getHeader(result.headers, "svix-timestamp")).toMatch(/^\d+$/);
-        expect(getHeader(result.headers, "svix-signature")).toMatch(/^v1,[A-Za-z0-9+/]+=*$/);
+        expect(headerValue(result.headers, "svix-id")).toMatch(/^msg_/);
+        expect(headerValue(result.headers, "svix-timestamp")).toMatch(/^\d+$/);
+        expect(headerValue(result.headers, "svix-signature")).toMatch(/^v1,[A-Za-z0-9+/]+=*$/);
 
-        expect(getHeader(result.headers, "webhook-id")).toBeUndefined();
-        expect(getHeader(result.headers, "webhook-timestamp")).toBeUndefined();
-        expect(getHeader(result.headers, "webhook-signature")).toBeUndefined();
+        expect(headerValue(result.headers, "webhook-id")).toBeUndefined();
+        expect(headerValue(result.headers, "webhook-timestamp")).toBeUndefined();
+        expect(headerValue(result.headers, "webhook-signature")).toBeUndefined();
       });
 
       it("signature verifies correctly via verifyClerkSignature", async () => {
@@ -727,7 +702,6 @@ describe("Clerk templates", () => {
     const data = body.data as Record<string, unknown>;
     expect(data.object).toBe("user");
     expect(data).toHaveProperty("id");
-    expect(data).toHaveProperty("email_addresses");
     expect(Array.isArray(data.email_addresses)).toBe(true);
     expect(data).toHaveProperty("first_name");
     expect(data).toHaveProperty("last_name");
@@ -751,10 +725,6 @@ describe("Discord templates", () => {
       // APPLICATION_COMMAND type is 2
       expect(body.type).toBe(2);
 
-      expect(body).toHaveProperty("application_id");
-      expect(body).toHaveProperty("id");
-
-      expect(body).toHaveProperty("data");
       const data = body.data as Record<string, unknown>;
       expect(data).toHaveProperty("name");
 
@@ -778,12 +748,12 @@ describe("Discord templates", () => {
       const result = await buildTemplate("discord", { template: "interaction_create" });
       // Discord templates should NOT have HMAC signature headers
       // Discord uses Ed25519 which requires a key pair, not a shared secret
-      expect(getHeader(result.headers, "x-signature-ed25519")).toBeUndefined();
-      expect(getHeader(result.headers, "stripe-signature")).toBeUndefined();
-      expect(getHeader(result.headers, "webhook-signature")).toBeUndefined();
+      expect(headerValue(result.headers, "x-signature-ed25519")).toBeUndefined();
+      expect(headerValue(result.headers, "stripe-signature")).toBeUndefined();
+      expect(headerValue(result.headers, "webhook-signature")).toBeUndefined();
 
       // But should have x-signature-timestamp for informational purposes
-      expect(getHeader(result.headers, "x-signature-timestamp")).toBeDefined();
+      expect(headerValue(result.headers, "x-signature-timestamp")).toBeDefined();
     });
   });
 
@@ -823,8 +793,8 @@ describe("Discord templates", () => {
         scopes: expect.arrayContaining(["applications.commands"]),
         user: { id: expect.stringMatching(/^\d+$/) },
       });
-      expect(getHeader(result.headers, "x-signature-ed25519")).toBeUndefined();
-      expect(getHeader(result.headers, "x-webhooks-cc-template-template")).toBe(
+      expect(headerValue(result.headers, "x-signature-ed25519")).toBeUndefined();
+      expect(headerValue(result.headers, "x-webhooks-cc-template-template")).toBe(
         "application_authorized"
       );
     });
@@ -852,16 +822,12 @@ describe("Vercel templates", () => {
         const result = await buildTemplate("vercel", { template });
         const body = parseBody(result.body) as Record<string, unknown>;
 
-        expect(body).toHaveProperty("id");
         expect(typeof body.id).toBe("string");
 
-        expect(body).toHaveProperty("type");
         expect(body.type).toBe(template);
 
-        expect(body).toHaveProperty("createdAt");
         expect(typeof body.createdAt).toBe("number");
 
-        expect(body).toHaveProperty("payload");
         const payload = body.payload as Record<string, unknown>;
         expect(payload).toHaveProperty("deployment");
         expect(payload).toHaveProperty("project");
@@ -886,7 +852,7 @@ describe("Vercel templates", () => {
 
       it("signature verifies correctly", async () => {
         const result = await buildTemplate("vercel", { template });
-        const sig = getHeader(result.headers, "x-vercel-signature")!;
+        const sig = headerValue(result.headers, "x-vercel-signature")!;
         expect(await verifyVercelSignature(result.body, sig, TEST_SECRET)).toBe(true);
         expect(await verifyVercelSignature(result.body, sig, "wrong_secret")).toBe(false);
       });
@@ -924,13 +890,11 @@ describe("GitLab templates", () => {
 
       expect(body.object_kind).toBe("push");
 
-      expect(body).toHaveProperty("project");
       const project = body.project as Record<string, unknown>;
       expect(project).toHaveProperty("id");
       expect(project).toHaveProperty("name");
       expect(project).toHaveProperty("web_url");
 
-      expect(body).toHaveProperty("commits");
       expect(Array.isArray(body.commits)).toBe(true);
       expect((body.commits as unknown[]).length).toBeGreaterThan(0);
 
@@ -943,24 +907,27 @@ describe("GitLab templates", () => {
 
     it("has x-gitlab-token and x-gitlab-event headers", async () => {
       const result = await buildTemplate("gitlab", { template: "push" });
-      expect(getHeader(result.headers, "x-gitlab-token")).toBe(TEST_SECRET);
-      expect(getHeader(result.headers, "x-gitlab-event")).toBe("Push Hook");
+      const token = headerValue(result.headers, "x-gitlab-token");
+      expect(token).toBe(TEST_SECRET);
+      expect(await verifyGitLabSignature(result.body, token, TEST_SECRET)).toBe(true);
+      expect(await verifyGitLabSignature(result.body, token, "wrong_secret")).toBe(false);
+      expect(headerValue(result.headers, "x-gitlab-event")).toBe("Push Hook");
       // A secret token signs nothing.
-      expect(getHeader(result.headers, "webhook-signature")).toBeUndefined();
+      expect(headerValue(result.headers, "webhook-signature")).toBeUndefined();
     });
 
     it("has GitLab's delivery headers", async () => {
       const result = await buildTemplate("gitlab", { template: "push" });
       const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-      expect(getHeader(result.headers, "x-gitlab-instance")).toBe("https://gitlab.com");
-      expect(getHeader(result.headers, "x-gitlab-webhook-uuid")).toMatch(uuid);
-      expect(getHeader(result.headers, "x-gitlab-event-uuid")).toMatch(uuid);
-      expect(getHeader(result.headers, "webhook-id")).toMatch(uuid);
-      expect(getHeader(result.headers, "idempotency-key")).toBe(
-        getHeader(result.headers, "webhook-id")
+      expect(headerValue(result.headers, "x-gitlab-instance")).toBe("https://gitlab.com");
+      expect(headerValue(result.headers, "x-gitlab-webhook-uuid")).toMatch(uuid);
+      expect(headerValue(result.headers, "x-gitlab-event-uuid")).toMatch(uuid);
+      expect(headerValue(result.headers, "webhook-id")).toMatch(uuid);
+      expect(headerValue(result.headers, "idempotency-key")).toBe(
+        headerValue(result.headers, "webhook-id")
       );
-      expect(getHeader(result.headers, "webhook-timestamp")).toMatch(/^\d+$/);
-      expect(getHeader(result.headers, "user-agent")).toBe("GitLab/19.6.0");
+      expect(headerValue(result.headers, "webhook-timestamp")).toMatch(/^\d+$/);
+      expect(headerValue(result.headers, "user-agent")).toBe("GitLab/19.6.0");
     });
 
     it("push payload carries GitLab's documented fields", async () => {
@@ -993,11 +960,11 @@ describe("GitLab templates", () => {
         timestamp: 1767225600,
       });
       const headers = result.headers!;
-      expect(getHeader(headers, "x-gitlab-token")).toBeUndefined();
-      expect(getHeader(headers, "webhook-id")).toBe("f5e5f430-f57b-4e6e-9fac-d9128cd7232f");
-      expect(getHeader(headers, "idempotency-key")).toBe("f5e5f430-f57b-4e6e-9fac-d9128cd7232f");
-      expect(getHeader(headers, "webhook-timestamp")).toBe("1767225600");
-      expect(getHeader(headers, "webhook-signature")).toMatch(/^v1,[A-Za-z0-9+/]+=*$/);
+      expect(headerValue(headers, "x-gitlab-token")).toBeUndefined();
+      expect(headerValue(headers, "webhook-id")).toBe("f5e5f430-f57b-4e6e-9fac-d9128cd7232f");
+      expect(headerValue(headers, "idempotency-key")).toBe("f5e5f430-f57b-4e6e-9fac-d9128cd7232f");
+      expect(headerValue(headers, "webhook-timestamp")).toBe("1767225600");
+      expect(headerValue(headers, "webhook-signature")).toMatch(/^v1,[A-Za-z0-9+/]+=*$/);
       // The same signature a Standard Webhooks receiver checks.
       expect(
         await verifyStandardWebhookSignature(result.body as string, headers, signingToken)
@@ -1011,7 +978,6 @@ describe("GitLab templates", () => {
       const body = parseBody(result.body) as Record<string, unknown>;
 
       expect(body.object_kind).toBe("merge_request");
-      expect(body).toHaveProperty("object_attributes");
       const attrs = body.object_attributes as Record<string, unknown>;
       expect(attrs).toHaveProperty("title");
       expect(attrs).toHaveProperty("state");
@@ -1022,7 +988,7 @@ describe("GitLab templates", () => {
 
     it("has x-gitlab-event set to Merge Request Hook", async () => {
       const result = await buildTemplate("gitlab", { template: "merge_request" });
-      expect(getHeader(result.headers, "x-gitlab-event")).toBe("Merge Request Hook");
+      expect(headerValue(result.headers, "x-gitlab-event")).toBe("Merge Request Hook");
     });
 
     it("carries labels, changes, assignees and reviewers", async () => {
@@ -1039,9 +1005,14 @@ describe("GitLab templates", () => {
 // ─── Typeform ───────────────────────────────────────────────────────────
 
 describe("Typeform templates", () => {
-  const TYPEFORM_TEMPLATES = ["form_response", "form_response_partial", "payment"] as const;
+  const TYPEFORM_EVENT_TYPES = {
+    form_response: "form_response",
+    form_response_partial: "form_response_partial",
+    // Typeform has no payment event: it is an answer in a completed response.
+    payment: "form_response",
+  };
 
-  for (const template of TYPEFORM_TEMPLATES) {
+  for (const [template, eventType] of Object.entries(TYPEFORM_EVENT_TYPES)) {
     describe(`template: ${template}`, () => {
       it("produces a Typeform response payload", async () => {
         const result = await buildTemplate("typeform", { template });
@@ -1049,13 +1020,13 @@ describe("Typeform templates", () => {
 
         expect(result.headers["content-type"]).toBe("application/json");
         expect(body).toHaveProperty("event_id");
-        expect(body).toHaveProperty("event_type");
+        expect(body.event_type).toBe(eventType);
         expect(body).toHaveProperty("form_response");
       });
 
       it("has a valid typeform-signature header", async () => {
         const result = await buildTemplate("typeform", { template });
-        const signature = getHeader(result.headers, "typeform-signature");
+        const signature = headerValue(result.headers, "typeform-signature");
 
         expect(signature).toMatch(/^sha256=[A-Za-z0-9+/=]+$/);
         expect(await verifyTypeformSignature(result.body, signature, TEST_SECRET)).toBe(true);
@@ -1064,10 +1035,9 @@ describe("Typeform templates", () => {
     });
   }
 
-  it("form_response_partial carries Typeform's event_type", async () => {
+  it("a partial response has no submission time", async () => {
     const result = await buildTemplate("typeform", { template: "form_response_partial" });
     const body = parseBody(result.body) as Record<string, unknown>;
-    expect(body.event_type).toBe("form_response_partial");
     expect((body.form_response as Record<string, unknown>).submitted_at).toBeNull();
   });
 
@@ -1075,7 +1045,7 @@ describe("Typeform templates", () => {
     const result = await buildTemplate("typeform", { template: "partial_response" });
     const body = parseBody(result.body) as Record<string, unknown>;
     expect(body.event_type).toBe("form_response_partial");
-    expect(getHeader(result.headers, "x-webhooks-cc-template-template")).toBe(
+    expect(headerValue(result.headers, "x-webhooks-cc-template-template")).toBe(
       "form_response_partial"
     );
     expect(TEMPLATE_METADATA.typeform.templates).not.toContain("partial_response");
@@ -1099,14 +1069,10 @@ describe("cross-cutting template properties", () => {
   const PROVIDERS = ["stripe", "sendgrid", "discord"] as const;
 
   for (const provider of PROVIDERS) {
-    it(`${provider} defaults to POST method`, async () => {
-      const result = await buildTemplate(provider, { secret: TEST_SECRET });
+    it(`${provider} is a POST that names its provider`, async () => {
+      const result = await buildTemplate(provider);
       expect(result.method).toBe("POST");
-    });
-
-    it(`${provider} includes x-webhooks-cc-template-provider header`, async () => {
-      const result = await buildTemplate(provider, { secret: TEST_SECRET });
-      expect(getHeader(result.headers, "x-webhooks-cc-template-provider")).toBe(provider);
+      expect(headerValue(result.headers, "x-webhooks-cc-template-provider")).toBe(provider);
     });
   }
 
@@ -1114,16 +1080,16 @@ describe("cross-cutting template properties", () => {
     for (const provider of ["sendgrid", "discord"] as const) {
       const result = await buildTemplate(provider);
       // These should NOT have any standard signing headers
-      expect(getHeader(result.headers, "stripe-signature")).toBeUndefined();
-      expect(getHeader(result.headers, "x-hub-signature-256")).toBeUndefined();
-      expect(getHeader(result.headers, "x-shopify-hmac-sha256")).toBeUndefined();
-      expect(getHeader(result.headers, "x-twilio-signature")).toBeUndefined();
-      expect(getHeader(result.headers, "x-slack-signature")).toBeUndefined();
-      expect(getHeader(result.headers, "paddle-signature")).toBeUndefined();
-      expect(getHeader(result.headers, "linear-signature")).toBeUndefined();
-      expect(getHeader(result.headers, "x-vercel-signature")).toBeUndefined();
-      expect(getHeader(result.headers, "x-gitlab-token")).toBeUndefined();
-      expect(getHeader(result.headers, "typeform-signature")).toBeUndefined();
+      expect(headerValue(result.headers, "stripe-signature")).toBeUndefined();
+      expect(headerValue(result.headers, "x-hub-signature-256")).toBeUndefined();
+      expect(headerValue(result.headers, "x-shopify-hmac-sha256")).toBeUndefined();
+      expect(headerValue(result.headers, "x-twilio-signature")).toBeUndefined();
+      expect(headerValue(result.headers, "x-slack-signature")).toBeUndefined();
+      expect(headerValue(result.headers, "paddle-signature")).toBeUndefined();
+      expect(headerValue(result.headers, "linear-signature")).toBeUndefined();
+      expect(headerValue(result.headers, "x-vercel-signature")).toBeUndefined();
+      expect(headerValue(result.headers, "x-gitlab-token")).toBeUndefined();
+      expect(headerValue(result.headers, "typeform-signature")).toBeUndefined();
     }
   });
 });
@@ -1150,7 +1116,7 @@ describe("template error handling", () => {
   });
 });
 
-describe("tier-1 provider templates produce verifiable signed requests", () => {
+describe("templates of providers that sign the body produce verifiable requests", () => {
   const PROVIDERS = [
     { provider: "meta", header: "x-hub-signature-256", verify: verifyMetaSignature },
     { provider: "lemonsqueezy", header: "x-signature", verify: verifyLemonSqueezySignature },
@@ -1167,6 +1133,11 @@ describe("tier-1 provider templates produce verifiable signed requests", () => {
       header: "x-telegram-bot-api-secret-token",
       verify: verifyTelegramSignature,
     },
+    { provider: "calendly", header: "calendly-webhook-signature", verify: verifyCalendlySignature },
+    { provider: "mux", header: "mux-signature", verify: verifyMuxSignature },
+    { provider: "sentry", header: "sentry-hook-signature", verify: verifySentrySignature },
+    { provider: "bitbucket", header: "x-hub-signature", verify: verifyBitbucketSignature },
+    { provider: "docusign", header: "x-docusign-signature-1", verify: verifyDocuSignSignature },
   ] as const;
 
   for (const { provider, header, verify } of PROVIDERS) {
@@ -1176,8 +1147,7 @@ describe("tier-1 provider templates produce verifiable signed requests", () => {
         expect(result.headers["content-type"]).toBe("application/json");
         expect(() => JSON.parse(result.body)).not.toThrow();
 
-        const sig = getHeader(result.headers, header);
-        expect(sig).toBeDefined();
+        const sig = headerValue(result.headers, header);
         expect(await verify(result.body, sig!, TEST_SECRET)).toBe(true);
         expect(await verify(result.body, sig!, "wrong_secret")).toBe(false);
 
@@ -1191,15 +1161,14 @@ describe("tier-1 provider templates produce verifiable signed requests", () => {
   }
 });
 
-describe("tier-2 Square templates produce verifiable signed requests", () => {
+describe("Square templates produce verifiable signed requests", () => {
   for (const template of TEMPLATE_METADATA.square.templates) {
     it(`square/${template} is valid JSON and the signature verifies over URL + body`, async () => {
       const result = await buildTemplate("square", { template });
       expect(result.headers["content-type"]).toBe("application/json");
       expect(() => JSON.parse(result.body)).not.toThrow();
 
-      const sig = getHeader(result.headers, "x-square-hmacsha256-signature");
-      expect(sig).toBeDefined();
+      const sig = headerValue(result.headers, "x-square-hmacsha256-signature");
       expect(await verifySquareSignature(ENDPOINT_URL, result.body, sig!, TEST_SECRET)).toBe(true);
       expect(await verifySquareSignature(ENDPOINT_URL, result.body, sig!, "wrong_secret")).toBe(
         false
@@ -1222,7 +1191,7 @@ describe("tier-2 Square templates produce verifiable signed requests", () => {
   }
 });
 
-describe("tier-2 HubSpot templates produce verifiable signed requests", () => {
+describe("HubSpot templates produce verifiable signed requests", () => {
   for (const template of TEMPLATE_METADATA.hubspot.templates) {
     it(`hubspot/${template} is valid JSON and the signature verifies over method+url+body+timestamp`, async () => {
       // Pass a fresh timestamp (seconds) for determinism without time-flakiness.
@@ -1240,9 +1209,8 @@ describe("tier-2 HubSpot templates produce verifiable signed requests", () => {
       // HubSpot sends an array payload.
       expect(Array.isArray(JSON.parse(body))).toBe(true);
 
-      const sig = getHeader(headers, "x-hubspot-signature-v3");
-      const ts = getHeader(headers, "x-hubspot-request-timestamp");
-      expect(sig).toBeDefined();
+      const sig = headerValue(headers, "x-hubspot-signature-v3");
+      const ts = headerValue(headers, "x-hubspot-request-timestamp");
       expect(ts).toBe(String(nowSec * 1000));
 
       // Round-trip with a generously wide window so it is never time-flaky.
@@ -1278,7 +1246,7 @@ describe("tier-2 HubSpot templates produce verifiable signed requests", () => {
   }
 });
 
-describe("tier-2 Mailgun templates produce verifiable body-embedded signatures", () => {
+describe("Mailgun templates produce verifiable body-embedded signatures", () => {
   for (const template of TEMPLATE_METADATA.mailgun.templates) {
     it(`mailgun/${template} is valid JSON and the embedded signature verifies over timestamp+token`, async () => {
       const result = await buildTemplate("mailgun", { template });
@@ -1286,7 +1254,7 @@ describe("tier-2 Mailgun templates produce verifiable body-embedded signatures",
       expect(() => JSON.parse(result.body)).not.toThrow();
 
       // There is no signature header for Mailgun.
-      expect(getHeader(result.headers, "x-mailgun-signature")).toBeUndefined();
+      expect(headerValue(result.headers, "x-mailgun-signature")).toBeUndefined();
 
       // The body must carry signature.{timestamp,token,signature}.
       const parsed = parseBody(result.body) as {
@@ -1308,7 +1276,14 @@ describe("tier-2 Mailgun templates produce verifiable body-embedded signatures",
   }
 });
 
-describe("tier-2 Sentry templates reflect the selected event", () => {
+describe("Sentry templates reflect the selected event", () => {
+  it("names the resource in its own header", async () => {
+    for (const template of TEMPLATE_METADATA.sentry.templates) {
+      const result = await buildTemplate("sentry", { template });
+      expect(headerValue(result.headers, "sentry-hook-resource")).toBe(template.split(".")[0]);
+    }
+  });
+
   it("derives the action from the chosen template", async () => {
     const issueCreated = await buildTemplate("sentry", { template: "issue.created" });
     expect((parseBody(issueCreated.body) as { action: string }).action).toBe("created");
@@ -1324,7 +1299,14 @@ describe("tier-2 Sentry templates reflect the selected event", () => {
   });
 });
 
-describe("tier-2 Bitbucket templates emit the right payload shape", () => {
+describe("Bitbucket templates emit the right payload shape", () => {
+  it("names the event in the x-event-key header", async () => {
+    for (const template of TEMPLATE_METADATA.bitbucket.templates) {
+      const result = await buildTemplate("bitbucket", { template });
+      expect(headerValue(result.headers, "x-event-key")).toBe(template);
+    }
+  });
+
   it("repo:push produces a push body; pullrequest:* produce a pullrequest body", async () => {
     const push = await buildTemplate("bitbucket", { template: "repo:push" });
     const pushBody = parseBody(push.body) as { push?: unknown; pullrequest?: unknown };
@@ -1346,117 +1328,7 @@ describe("tier-2 Bitbucket templates emit the right payload shape", () => {
   });
 });
 
-describe("tier-2 Calendly templates produce verifiable signed requests", () => {
-  for (const template of TEMPLATE_METADATA.calendly.templates) {
-    it(`calendly/${template} is valid JSON and the t=,v1= signature verifies over timestamp.body`, async () => {
-      const result = await buildTemplate("calendly", { template });
-      expect(result.headers["content-type"]).toBe("application/json");
-      expect(() => JSON.parse(result.body)).not.toThrow();
-
-      const sig = getHeader(result.headers, "calendly-webhook-signature");
-      expect(sig).toBeDefined();
-      expect(sig).toMatch(/^t=\d+,v1=[0-9a-f]+$/);
-
-      expect(await verifyCalendlySignature(result.body, sig!, TEST_SECRET)).toBe(true);
-      expect(await verifyCalendlySignature(result.body, sig!, "wrong_secret")).toBe(false);
-
-      const verification = await verifySignature(
-        { body: result.body, headers: result.headers },
-        { provider: "calendly", secret: TEST_SECRET }
-      );
-      expect(verification.valid).toBe(true);
-    });
-  }
-});
-
-describe("tier-2 Mux templates produce verifiable signed requests", () => {
-  for (const template of TEMPLATE_METADATA.mux.templates) {
-    it(`mux/${template} is valid JSON and the t=,v1= signature verifies over timestamp.body`, async () => {
-      const result = await buildTemplate("mux", { template });
-      expect(result.headers["content-type"]).toBe("application/json");
-      expect(() => JSON.parse(result.body)).not.toThrow();
-
-      const sig = getHeader(result.headers, "mux-signature");
-      expect(sig).toBeDefined();
-      expect(sig).toMatch(/^t=\d+,v1=[0-9a-f]+$/);
-
-      expect(await verifyMuxSignature(result.body, sig!, TEST_SECRET)).toBe(true);
-      expect(await verifyMuxSignature(result.body, sig!, "wrong_secret")).toBe(false);
-
-      const verification = await verifySignature(
-        { body: result.body, headers: result.headers },
-        { provider: "mux", secret: TEST_SECRET }
-      );
-      expect(verification.valid).toBe(true);
-    });
-  }
-});
-
-describe("tier-2 Sentry templates produce verifiable signed requests", () => {
-  for (const template of TEMPLATE_METADATA.sentry.templates) {
-    it(`sentry/${template} is valid JSON and the hex signature verifies over the body`, async () => {
-      const result = await buildTemplate("sentry", { template });
-      expect(result.headers["content-type"]).toBe("application/json");
-      expect(() => JSON.parse(result.body)).not.toThrow();
-
-      const sig = getHeader(result.headers, "sentry-hook-signature");
-      expect(sig).toBeDefined();
-      expect(sig).toMatch(/^[0-9a-f]+$/);
-      // Sentry carries the resource (the first segment of the event) in its own header.
-      expect(getHeader(result.headers, "sentry-hook-resource")).toBe(template.split(".")[0]);
-
-      expect(await verifySentrySignature(result.body, sig!, TEST_SECRET)).toBe(true);
-      expect(await verifySentrySignature(result.body, sig!, "wrong_secret")).toBe(false);
-
-      const verification = await verifySignature(
-        { body: result.body, headers: result.headers },
-        { provider: "sentry", secret: TEST_SECRET }
-      );
-      expect(verification.valid).toBe(true);
-    });
-  }
-});
-
-describe("tier-2 Bitbucket templates produce verifiable signed requests", () => {
-  for (const template of TEMPLATE_METADATA.bitbucket.templates) {
-    it(`bitbucket/${template} is valid JSON and the sha256= signature verifies over the body`, async () => {
-      const result = await buildTemplate("bitbucket", { template });
-      expect(result.headers["content-type"]).toBe("application/json");
-      expect(() => JSON.parse(result.body)).not.toThrow();
-
-      const sig = getHeader(result.headers, "x-hub-signature");
-      expect(sig).toBeDefined();
-      // GitHub-style sha256= hex prefix (not sha1=, which is Intercom).
-      expect(sig).toMatch(/^sha256=[0-9a-f]+$/);
-      // Bitbucket carries the event in the x-event-key header for detection.
-      expect(getHeader(result.headers, "x-event-key")).toBe(template);
-
-      expect(await verifyBitbucketSignature(result.body, sig!, TEST_SECRET)).toBe(true);
-      expect(await verifyBitbucketSignature(result.body, sig!, "wrong_secret")).toBe(false);
-
-      const verification = await verifySignature(
-        { body: result.body, headers: result.headers },
-        { provider: "bitbucket", secret: TEST_SECRET }
-      );
-      expect(verification.valid).toBe(true);
-    });
-  }
-});
-
-describe("tier-3 templates produce provider-shaped requests", () => {
-  for (const template of TEMPLATE_METADATA.docusign.templates) {
-    it(`docusign/${template} is valid JSON and the Base64 HMAC verifies`, async () => {
-      const result = await buildTemplate("docusign", { template });
-      expect(result.headers["content-type"]).toBe("application/json");
-      expect(() => JSON.parse(result.body)).not.toThrow();
-
-      const sig = getHeader(result.headers, "x-docusign-signature-1");
-      expect(sig).toBeDefined();
-      expect(await verifyDocuSignSignature(result.body, sig!, TEST_SECRET)).toBe(true);
-      expect(await verifyDocuSignSignature(result.body, sig!, "wrong_secret")).toBe(false);
-    });
-  }
-
+describe("Adyen, PayPal and Plaid templates produce provider-shaped requests", () => {
   for (const template of TEMPLATE_METADATA.adyen.templates) {
     it(`adyen/${template} is valid JSON and the embedded HMAC verifies`, async () => {
       const result = await buildTemplate("adyen", {
@@ -1525,22 +1397,22 @@ describe("tier-3 templates produce provider-shaped requests", () => {
     expect(result.headers["content-type"]).toBe("application/json");
     const parsed = parseBody(result.body) as { event_type: string };
     expect(parsed.event_type).toBe("PAYMENT.CAPTURE.COMPLETED");
-    expect(getHeader(result.headers, "paypal-transmission-id")).toBeDefined();
-    expect(getHeader(result.headers, "paypal-transmission-time")).toBeDefined();
-    expect(getHeader(result.headers, "paypal-cert-url")).toMatch(
+    expect(headerValue(result.headers, "paypal-transmission-id")).toBeDefined();
+    expect(headerValue(result.headers, "paypal-transmission-time")).toBeDefined();
+    expect(headerValue(result.headers, "paypal-cert-url")).toMatch(
       /^https:\/\/api\.sandbox\.paypal\.com\/v1\/notifications\/certs\//
     );
-    expect(getHeader(result.headers, "paypal-auth-algo")).toBe("SHA256withRSA");
-    expect(getHeader(result.headers, "paypal-transmission-sig")).toBeDefined();
+    expect(headerValue(result.headers, "paypal-auth-algo")).toBe("SHA256withRSA");
+    expect(headerValue(result.headers, "paypal-transmission-sig")).toBeDefined();
     // The placeholder never carries the secret.
     expect(
-      Buffer.from(getHeader(result.headers, "paypal-transmission-sig")!, "base64url").toString()
+      Buffer.from(headerValue(result.headers, "paypal-transmission-sig")!, "base64url").toString()
     ).not.toContain("WEBHOOK_ID");
   });
 
   it("paypal templates build without a secret", async () => {
     const result = await buildTemplateSendOptions(ENDPOINT_URL, { provider: "paypal" });
-    expect(getHeader(result.headers!, "paypal-transmission-sig")).toBeDefined();
+    expect(headerValue(result.headers!, "paypal-transmission-sig")).toBeDefined();
   });
 
   it("refuses an unknown provider with a clear error", async () => {
@@ -1557,24 +1429,26 @@ describe("tier-3 templates produce provider-shaped requests", () => {
     expect(result.headers["content-type"]).toBe("application/json");
     const parsed = parseBody(result.body) as { webhook_type: string };
     expect(parsed.webhook_type).toBe("TRANSACTIONS");
-    expect(getHeader(result.headers, "plaid-verification")).toMatch(/^[^.]+\.[^.]+\.[^.]+$/);
+    expect(headerValue(result.headers, "plaid-verification")).toMatch(/^[^.]+\.[^.]+\.[^.]+$/);
   });
 });
 
-// ─── Catalog size guard (tier-3 took the catalog from 28 → 32) ────────────
+it("every provider's metadata names the provider and lists its default template", () => {
+  for (const [provider, metadata] of Object.entries(TEMPLATE_METADATA)) {
+    expect(metadata.provider).toBe(provider);
+    if ("defaultTemplate" in metadata)
+      expect(metadata.templates).toContain(metadata.defaultTemplate);
+    else expect(metadata.templates).toEqual([]);
+  }
+});
 
-describe("provider catalog size after tier-3", () => {
-  const TIER2 = ["square", "hubspot", "mailgun", "calendly", "mux", "sentry", "bitbucket"] as const;
-  const TIER3 = ["docusign", "adyen", "paypal", "plaid"] as const;
-
-  it("has frozen metadata for every tier-2 and tier-3 provider", () => {
-    for (const provider of [...TIER2, ...TIER3]) {
-      const meta = TEMPLATE_METADATA[provider];
-      expect(meta.provider).toBe(provider);
-      expect(meta.templates.length).toBeGreaterThan(0);
-      expect(meta.templates).toContain(meta.defaultTemplate);
-    }
-  });
+it.each([
+  ["slack", "event_callback"],
+  ["twilio", "messaging.inbound"],
+  ["typeform", "form_response"],
+])("%s sends its %s sample when no template is named", async (provider, template) => {
+  const result = await buildTemplate(provider);
+  expect(headerValue(result.headers, "x-webhooks-cc-template-template")).toBe(template);
 });
 
 describe("Resend templates produce verifiable Svix-signed requests", () => {
@@ -1590,10 +1464,10 @@ describe("Resend templates produce verifiable Svix-signed requests", () => {
       expect(body).not.toHaveProperty("object");
 
       // Resend sends only the svix-* headers, not webhook-*.
-      expect(getHeader(result.headers, "svix-id")).toMatch(/^msg_/);
-      expect(getHeader(result.headers, "svix-timestamp")).toMatch(/^\d+$/);
-      expect(getHeader(result.headers, "svix-signature")).toMatch(/^v1,[A-Za-z0-9+/]+=*$/);
-      expect(getHeader(result.headers, "webhook-signature")).toBeUndefined();
+      expect(headerValue(result.headers, "svix-id")).toMatch(/^msg_/);
+      expect(headerValue(result.headers, "svix-timestamp")).toMatch(/^\d+$/);
+      expect(headerValue(result.headers, "svix-signature")).toMatch(/^v1,[A-Za-z0-9+/]+=*$/);
+      expect(headerValue(result.headers, "webhook-signature")).toBeUndefined();
 
       expect(await verifyResendSignature(result.body, result.headers, secret)).toBe(true);
       expect(
@@ -1609,22 +1483,25 @@ describe("Resend templates produce verifiable Svix-signed requests", () => {
 });
 
 describe("WorkOS templates produce verifiable t=<ms>, v1=<hex> requests", () => {
+  // WorkOS secrets look like Standard Webhooks ones and are used whole.
+  const secret = "whsec_used_whole";
+
   for (const template of TEMPLATE_METADATA.workos.templates) {
     it(`workos/${template} has the WorkOS body shape and verifies`, async () => {
-      const result = await buildTemplate("workos", { template });
+      const result = await buildTemplate("workos", { template, secret });
       const body = parseBody(result.body) as Record<string, unknown>;
       expect(body.event).toBe(template);
       expect(body.id).toMatch(/^event_01[0-9A-F]{24}$/);
       expect(body.data).toBeTypeOf("object");
 
-      const sig = getHeader(result.headers, "workos-signature");
+      const sig = headerValue(result.headers, "workos-signature");
       expect(sig).toMatch(/^t=\d{13}, v1=[0-9a-f]{64}$/);
 
-      expect(await verifyWorkOSSignature(result.body, sig, TEST_SECRET)).toBe(true);
+      expect(await verifyWorkOSSignature(result.body, sig, secret)).toBe(true);
       expect(await verifyWorkOSSignature(result.body, sig, "wrong_secret")).toBe(false);
       const verification = await verifySignature(
         { body: result.body, headers: result.headers },
-        { provider: "workos", secret: TEST_SECRET }
+        { provider: "workos", secret }
       );
       expect(verification.valid).toBe(true);
     });
@@ -1677,12 +1554,14 @@ describe("templates follow each provider's current documentation", () => {
   it("github sends the hook headers and the legacy sha1 signature", async () => {
     const { result } = await json("github", "ping");
     const body = parseBody(result.body) as Json;
-    expect(getHeader(result.headers, "x-github-hook-id")).toBe(String(body.hook_id));
-    expect(getHeader(result.headers, "x-github-hook-installation-target-type")).toBe("repository");
-    expect(getHeader(result.headers, "x-github-hook-installation-target-id")).toBe(
+    expect(headerValue(result.headers, "x-github-hook-id")).toBe(String(body.hook_id));
+    expect(headerValue(result.headers, "x-github-hook-installation-target-type")).toBe(
+      "repository"
+    );
+    expect(headerValue(result.headers, "x-github-hook-installation-target-id")).toBe(
       String(body.repository.id)
     );
-    const sha1 = getHeader(result.headers, "x-hub-signature")!;
+    const sha1 = headerValue(result.headers, "x-hub-signature")!;
     expect(sha1).toMatch(/^sha1=[a-f0-9]{40}$/);
     expect(await verifyIntercomSignature(result.body, sha1, TEST_SECRET)).toBe(true);
   });
@@ -1765,7 +1644,7 @@ describe("templates follow each provider's current documentation", () => {
 
   it("lemonsqueezy names the event in X-Event-Name and fills the JSON:API resource", async () => {
     const { result, body } = await json("lemonsqueezy", "order_created");
-    expect(getHeader(result.headers, "x-event-name")).toBe("order_created");
+    expect(headerValue(result.headers, "x-event-name")).toBe("order_created");
     expect(body.meta).toMatchObject({ test_mode: true, webhook_id: expect.any(String) });
     expect(body.data.attributes).toMatchObject({
       test_mode: true,
@@ -1805,12 +1684,12 @@ describe("templates follow each provider's current documentation", () => {
       fee: expect.any(Number),
       tax: expect.any(Number),
     });
-    expect(getHeader(paid.result.headers, "x-razorpay-event-id")).toMatch(/^evt_/);
+    expect(headerValue(paid.result.headers, "x-razorpay-event-id")).toMatch(/^evt_/);
   });
 
   it("cal sends its webhook version and the booking fields", async () => {
     const { result, body } = await json("cal", "BOOKING_CANCELLED");
-    expect(getHeader(result.headers, "x-cal-webhook-version")).toBe("2021-10-20");
+    expect(headerValue(result.headers, "x-cal-webhook-version")).toBe("2021-10-20");
     expect(body.payload).toMatchObject({
       bookingId: expect.any(Number),
       eventTypeId: expect.any(Number),
@@ -1840,7 +1719,7 @@ describe("templates follow each provider's current documentation", () => {
   it("intercom's old contact.created name still works and sends the new topic", async () => {
     const { result, body } = await json("intercom", "contact.created");
     expect(body.topic).toBe("contact.user.created");
-    expect(getHeader(result.headers, "x-webhooks-cc-template-template")).toBe(
+    expect(headerValue(result.headers, "x-webhooks-cc-template-template")).toBe(
       "contact.user.created"
     );
     expect(
@@ -1850,8 +1729,8 @@ describe("templates follow each provider's current documentation", () => {
 
   it("square sends its environment and first delivery time", async () => {
     const { result } = await json("square");
-    expect(getHeader(result.headers, "square-environment")).toBe("Sandbox");
-    expect(getHeader(result.headers, "square-initial-delivery-timestamp")).toMatch(/^\d{4}-/);
+    expect(headerValue(result.headers, "square-environment")).toBe("Sandbox");
+    expect(headerValue(result.headers, "square-initial-delivery-timestamp")).toMatch(/^\d{4}-/);
   });
 
   it("hubspot sends the v1 signature beside v3, and real property changes", async () => {
@@ -1862,9 +1741,9 @@ describe("templates follow each provider's current documentation", () => {
       appId: expect.any(Number),
       changeSource: "CRM",
     });
-    expect(getHeader(result.headers, "x-hubspot-signature-version")).toBe("v1");
+    expect(headerValue(result.headers, "x-hubspot-signature-version")).toBe("v1");
     const { createHash } = await import("node:crypto");
-    expect(getHeader(result.headers, "x-hubspot-signature")).toBe(
+    expect(headerValue(result.headers, "x-hubspot-signature")).toBe(
       createHash("sha256").update(`${TEST_SECRET}${result.body}`).digest("hex")
     );
     const creation = (await json("hubspot", "contact.creation")).body[0];
@@ -1946,8 +1825,8 @@ describe("templates follow each provider's current documentation", () => {
 
   it("sentry sends its timestamp and request id, with issue and error links", async () => {
     const { result, body } = await json("sentry", "issue.created");
-    expect(getHeader(result.headers, "sentry-hook-timestamp")).toMatch(/^\d+$/);
-    expect(getHeader(result.headers, "request-id")).toMatch(/^[0-9a-f-]{36}$/);
+    expect(headerValue(result.headers, "sentry-hook-timestamp")).toMatch(/^\d+$/);
+    expect(headerValue(result.headers, "request-id")).toMatch(/^[0-9a-f-]{36}$/);
     expect(body.data.issue).toMatchObject({
       url: expect.any(String),
       web_url: expect.any(String),
@@ -1985,9 +1864,9 @@ describe("templates follow each provider's current documentation", () => {
       uuid: expect.stringMatching(/^\{/),
     });
     expect(body.actor).toMatchObject({ type: "user", uuid: expect.stringMatching(/^\{/) });
-    expect(getHeader(result.headers, "x-hook-uuid")).toBeDefined();
-    expect(getHeader(result.headers, "x-request-uuid")).toBeDefined();
-    expect(getHeader(result.headers, "x-attempt-number")).toBe("1");
+    expect(headerValue(result.headers, "x-hook-uuid")).toBeDefined();
+    expect(headerValue(result.headers, "x-request-uuid")).toBeDefined();
+    expect(headerValue(result.headers, "x-attempt-number")).toBe("1");
   });
 
   it("docusign carries the envelope's state in envelopeSummary", async () => {

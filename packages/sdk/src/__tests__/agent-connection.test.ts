@@ -10,38 +10,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebhooksCC } from "../client";
 import { UnauthorizedError } from "../errors";
 import { captureDuring } from "../testing";
+import { form, mockFetch, type Route } from "./agent-fetch";
 
 const BASE = "https://agent.test";
 const DAY = 86_400_000;
-
-type Answer = { status: number; body?: unknown };
-type Route = (url: URL, init: RequestInit) => Answer | undefined;
-
-function mockFetch(...routes: Route[]) {
-  const calls: { url: URL; init: RequestInit }[] = [];
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: string | URL, init: RequestInit = {}) => {
-      const url = new URL(String(input));
-      calls.push({ url, init });
-      for (const route of routes) {
-        const answer = route(url, init);
-        if (answer) {
-          return new Response(answer.body === undefined ? null : JSON.stringify(answer.body), {
-            status: answer.status,
-            headers: { "content-type": "application/json" },
-          });
-        }
-      }
-      throw new Error(`Unexpected fetch ${init.method ?? "GET"} ${url.pathname}`);
-    })
-  );
-  return calls;
-}
-
-function form(init: RequestInit): URLSearchParams {
-  return new URLSearchParams(String(init.body));
-}
 
 function iso(offsetMs: number): string {
   return new Date(Date.now() + offsetMs).toISOString();

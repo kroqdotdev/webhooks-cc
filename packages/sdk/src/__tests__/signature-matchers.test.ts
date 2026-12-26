@@ -1,21 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { matchVerified, matchUnverified, matchAll, matchMethod } from "../matchers";
-import type { Request } from "../types";
-
-function makeRequest(overrides: Partial<Request> = {}): Request {
-  return {
-    id: "r1",
-    endpointId: "ep1",
-    method: "POST",
-    path: "/webhook",
-    headers: {},
-    queryParams: {},
-    ip: "127.0.0.1",
-    size: 42,
-    receivedAt: Date.now(),
-    ...overrides,
-  };
-}
+import { makeRequest } from "./fixtures";
 
 describe("matchVerified", () => {
   it("rejects when signatureVerified is null", () => {
@@ -26,11 +11,6 @@ describe("matchVerified", () => {
   it("rejects when signatureVerified is undefined", () => {
     const matcher = matchVerified();
     expect(matcher(makeRequest({ signatureVerified: undefined }))).toBe(false);
-  });
-
-  it("rejects when signatureVerified is not set", () => {
-    const matcher = matchVerified();
-    expect(matcher(makeRequest())).toBe(false);
   });
 });
 

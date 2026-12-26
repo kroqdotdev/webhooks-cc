@@ -42,21 +42,7 @@ import {
   isWorkOSWebhook,
 } from "../helpers";
 import type { Request } from "../types";
-
-function makeRequest(overrides: Partial<Request> = {}): Request {
-  return {
-    id: "r1",
-    endpointId: "ep1",
-    method: "POST",
-    path: "/",
-    headers: {},
-    queryParams: {},
-    ip: "127.0.0.1",
-    size: 0,
-    receivedAt: Date.now(),
-    ...overrides,
-  };
-}
+import { makeRequest } from "./fixtures";
 
 describe("parseJsonBody", () => {
   it("parses valid JSON body", () => {
@@ -162,54 +148,95 @@ describe("extractJsonField", () => {
   });
 });
 
-describe("isStripeWebhook", () => {
-  it("detects stripe-signature header", () => {
-    expect(isStripeWebhook(makeRequest({ headers: { "stripe-signature": "t=1234" } }))).toBe(true);
-  });
-
-  it("detects case-insensitive", () => {
-    expect(isStripeWebhook(makeRequest({ headers: { "Stripe-Signature": "t=1234" } }))).toBe(true);
-  });
+it.each([
+  [isStripeWebhook, "stripe-signature", "t=1234"],
+  [isStripeWebhook, "Stripe-Signature", "t=1234"],
+  [isGitHubWebhook, "x-github-event", "push"],
+  [isShopifyWebhook, "x-shopify-hmac-sha256", "abc"],
+  [isSlackWebhook, "x-slack-signature", "v0=abc"],
+  [isTwilioWebhook, "x-twilio-signature", "abc"],
+  [isPaddleWebhook, "paddle-signature", "ts=123"],
+  [isLinearWebhook, "linear-signature", "sha256=abc"],
+  [isClerkWebhook, "svix-id", "msg_abc123"],
+  [isVercelWebhook, "x-vercel-signature", "abc123"],
+  [isTypeformWebhook, "typeform-signature", "sha256=abc123"],
+] as const)("%o detects the %s header", (isWebhook, header, value) => {
+  expect(isWebhook(makeRequest({ headers: { [header]: value } }))).toBe(true);
 });
 
-describe("isGitHubWebhook", () => {
-  it("detects x-github-event header", () => {
-    expect(isGitHubWebhook(makeRequest({ headers: { "x-github-event": "push" } }))).toBe(true);
-  });
-});
+it.each<{
+  provider: string;
+  isWebhook: (request: Request) => boolean;
+  headers: Record<string, string>;
+  body: unknown;
+  matchedOn: string;
+  event: string;
+}>([
+  {
+    provider: "square",
+    isWebhook: isSquareWebhook,
+    headers: { "x-square-hmacsha256-signature": "abc123" },
+    body: { type: "payment.updated" },
+    matchedOn: "x-square-hmacsha256-signature",
+    event: "payment.updated",
+  },
+  {
+    provider: "hubspot",
+    isWebhook: isHubSpotWebhook,
+    headers: { "x-hubspot-signature-v3": "abc123" },
+    body: [{ subscriptionType: "deal.creation", objectId: 1 }],
+    matchedOn: "x-hubspot-signature-v3",
+    event: "deal.creation",
+  },
+  {
+    provider: "calendly",
+    isWebhook: isCalendlyWebhook,
+    headers: { "calendly-webhook-signature": "t=1700000000,v1=deadbeef" },
+    body: { event: "invitee.canceled" },
+    matchedOn: "calendly-webhook-signature",
+    event: "invitee.canceled",
+  },
+  {
+    provider: "mux",
+    isWebhook: isMuxWebhook,
+    headers: { "mux-signature": "t=1700000000,v1=deadbeef" },
+    body: { type: "video.asset.ready" },
+    matchedOn: "mux-signature",
+    event: "video.asset.ready",
+  },
+  {
+    provider: "sentry",
+    isWebhook: isSentryWebhook,
+    headers: { "sentry-hook-signature": "deadbeef", "sentry-hook-resource": "issue" },
+    body: { action: "created" },
+    matchedOn: "sentry-hook-signature",
+    event: "issue.created",
+  },
+  {
+    provider: "bitbucket",
+    isWebhook: isBitbucketWebhook,
+    headers: { "x-event-key": "repo:push", "x-hub-signature": "sha256=deadbeef" },
+    body: { push: { changes: [] } },
+    matchedOn: "x-event-key",
+    event: "repo:push",
+  },
+])(
+  "detects $provider by its header and reads the event",
+  ({ provider, isWebhook, headers, body, matchedOn, event }) => {
+    const request = makeRequest({ headers, body: JSON.stringify(body) });
+    expect(isWebhook(request)).toBe(true);
+    expect(detectWebhookInfo(request)).toEqual({ provider, event, via: "header", matchedOn });
+  }
+);
 
-describe("isShopifyWebhook", () => {
-  it("detects x-shopify-hmac-sha256 header", () => {
-    expect(isShopifyWebhook(makeRequest({ headers: { "x-shopify-hmac-sha256": "abc" } }))).toBe(
-      true
-    );
-  });
-});
-
-describe("isSlackWebhook", () => {
-  it("detects x-slack-signature header", () => {
-    expect(isSlackWebhook(makeRequest({ headers: { "x-slack-signature": "v0=abc" } }))).toBe(true);
-  });
-});
-
-describe("isTwilioWebhook", () => {
-  it("detects x-twilio-signature header", () => {
-    expect(isTwilioWebhook(makeRequest({ headers: { "x-twilio-signature": "abc" } }))).toBe(true);
-  });
-});
-
-describe("isPaddleWebhook", () => {
-  it("detects paddle-signature header", () => {
-    expect(isPaddleWebhook(makeRequest({ headers: { "paddle-signature": "ts=123" } }))).toBe(true);
-  });
-});
-
-describe("isLinearWebhook", () => {
-  it("detects linear-signature header", () => {
-    expect(isLinearWebhook(makeRequest({ headers: { "linear-signature": "sha256=abc" } }))).toBe(
-      true
-    );
-  });
+it("names a Sentry webhook without an action by its bare resource", () => {
+  const info = detectWebhookInfo(
+    makeRequest({
+      headers: { "sentry-hook-signature": "deadbeef", "sentry-hook-resource": "issue" },
+      body: JSON.stringify({ data: {} }),
+    })
+  );
+  expect(info?.event).toBe("issue");
 });
 
 describe("isDiscordWebhook", () => {
@@ -278,20 +305,6 @@ describe("isSendGridWebhook", () => {
   });
 });
 
-describe("isClerkWebhook", () => {
-  it("returns true when svix-id header is present", () => {
-    expect(isClerkWebhook(makeRequest({ headers: { "svix-id": "msg_abc123" } }))).toBe(true);
-  });
-});
-
-describe("isVercelWebhook", () => {
-  it("returns true when x-vercel-signature header is present", () => {
-    expect(isVercelWebhook(makeRequest({ headers: { "x-vercel-signature": "abc123" } }))).toBe(
-      true
-    );
-  });
-});
-
 describe("isGitLabWebhook", () => {
   it("returns true when x-gitlab-event header is present", () => {
     expect(isGitLabWebhook(makeRequest({ headers: { "x-gitlab-event": "Push Hook" } }))).toBe(true);
@@ -301,14 +314,6 @@ describe("isGitLabWebhook", () => {
     expect(isGitLabWebhook(makeRequest({ headers: { "x-gitlab-token": "my-secret-token" } }))).toBe(
       true
     );
-  });
-});
-
-describe("isTypeformWebhook", () => {
-  it("returns true when typeform-signature header is present", () => {
-    expect(
-      isTypeformWebhook(makeRequest({ headers: { "typeform-signature": "sha256=abc123" } }))
-    ).toBe(true);
   });
 });
 
@@ -338,58 +343,6 @@ describe("isStandardWebhook", () => {
         })
       )
     ).toBe(false);
-  });
-});
-
-describe("isSquareWebhook", () => {
-  it("detects Square by the x-square-hmacsha256-signature header", () => {
-    expect(
-      isSquareWebhook(
-        makeRequest({
-          headers: { "x-square-hmacsha256-signature": "abc123" },
-          body: JSON.stringify({ type: "payment.created" }),
-        })
-      )
-    ).toBe(true);
-  });
-
-  it("extracts the event type from the body via detectWebhookInfo", () => {
-    const info = detectWebhookInfo(
-      makeRequest({
-        headers: { "x-square-hmacsha256-signature": "abc123" },
-        body: JSON.stringify({ type: "payment.updated" }),
-      })
-    );
-    expect(info?.provider).toBe("square");
-    expect(info?.via).toBe("header");
-    expect(info?.matchedOn).toBe("x-square-hmacsha256-signature");
-    expect(info?.event).toBe("payment.updated");
-  });
-});
-
-describe("isHubSpotWebhook", () => {
-  it("detects HubSpot by the x-hubspot-signature-v3 header", () => {
-    expect(
-      isHubSpotWebhook(
-        makeRequest({
-          headers: { "x-hubspot-signature-v3": "abc123" },
-          body: JSON.stringify([{ subscriptionType: "contact.creation" }]),
-        })
-      )
-    ).toBe(true);
-  });
-
-  it("extracts the event type from the first array element's subscriptionType", () => {
-    const info = detectWebhookInfo(
-      makeRequest({
-        headers: { "x-hubspot-signature-v3": "abc123" },
-        body: JSON.stringify([{ subscriptionType: "deal.creation", objectId: 1 }]),
-      })
-    );
-    expect(info?.provider).toBe("hubspot");
-    expect(info?.via).toBe("header");
-    expect(info?.matchedOn).toBe("x-hubspot-signature-v3");
-    expect(info?.event).toBe("deal.creation");
   });
 });
 
@@ -487,120 +440,6 @@ describe("isMailgunWebhook", () => {
     expect(info?.provider).toBe("mailgun");
     expect(info?.via).toBe("body");
     expect(info?.event).toBe("failed");
-  });
-});
-
-describe("isCalendlyWebhook", () => {
-  it("detects Calendly by the calendly-webhook-signature header", () => {
-    expect(
-      isCalendlyWebhook(
-        makeRequest({
-          headers: { "calendly-webhook-signature": "t=1700000000,v1=deadbeef" },
-          body: JSON.stringify({ event: "invitee.created" }),
-        })
-      )
-    ).toBe(true);
-  });
-
-  it("extracts the event type from the body event field via detectWebhookInfo", () => {
-    const info = detectWebhookInfo(
-      makeRequest({
-        headers: { "calendly-webhook-signature": "t=1700000000,v1=deadbeef" },
-        body: JSON.stringify({ event: "invitee.canceled" }),
-      })
-    );
-    expect(info?.provider).toBe("calendly");
-    expect(info?.via).toBe("header");
-    expect(info?.matchedOn).toBe("calendly-webhook-signature");
-    expect(info?.event).toBe("invitee.canceled");
-  });
-});
-
-describe("isMuxWebhook", () => {
-  it("detects Mux by the mux-signature header", () => {
-    expect(
-      isMuxWebhook(
-        makeRequest({
-          headers: { "mux-signature": "t=1700000000,v1=deadbeef" },
-          body: JSON.stringify({ type: "video.asset.created" }),
-        })
-      )
-    ).toBe(true);
-  });
-
-  it("extracts the event type from the body type field via detectWebhookInfo", () => {
-    const info = detectWebhookInfo(
-      makeRequest({
-        headers: { "mux-signature": "t=1700000000,v1=deadbeef" },
-        body: JSON.stringify({ type: "video.asset.ready" }),
-      })
-    );
-    expect(info?.provider).toBe("mux");
-    expect(info?.via).toBe("header");
-    expect(info?.matchedOn).toBe("mux-signature");
-    expect(info?.event).toBe("video.asset.ready");
-  });
-});
-
-describe("isSentryWebhook", () => {
-  it("detects Sentry by the sentry-hook-signature header", () => {
-    expect(
-      isSentryWebhook(
-        makeRequest({
-          headers: { "sentry-hook-signature": "deadbeef", "sentry-hook-resource": "issue" },
-          body: JSON.stringify({ action: "created" }),
-        })
-      )
-    ).toBe(true);
-  });
-
-  it("builds the full event from the resource header + body action", () => {
-    const info = detectWebhookInfo(
-      makeRequest({
-        headers: { "sentry-hook-signature": "deadbeef", "sentry-hook-resource": "issue" },
-        body: JSON.stringify({ action: "created" }),
-      })
-    );
-    expect(info?.provider).toBe("sentry");
-    expect(info?.via).toBe("header");
-    expect(info?.matchedOn).toBe("sentry-hook-signature");
-    expect(info?.event).toBe("issue.created");
-  });
-
-  it("falls back to the bare resource when the body has no action", () => {
-    const info = detectWebhookInfo(
-      makeRequest({
-        headers: { "sentry-hook-signature": "deadbeef", "sentry-hook-resource": "issue" },
-        body: JSON.stringify({ data: {} }),
-      })
-    );
-    expect(info?.event).toBe("issue");
-  });
-});
-
-describe("isBitbucketWebhook", () => {
-  it("detects Bitbucket by the x-event-key header", () => {
-    expect(
-      isBitbucketWebhook(
-        makeRequest({
-          headers: { "x-event-key": "repo:push", "x-hub-signature": "sha256=deadbeef" },
-          body: JSON.stringify({ push: { changes: [] } }),
-        })
-      )
-    ).toBe(true);
-  });
-
-  it("extracts the event from the x-event-key header", () => {
-    const info = detectWebhookInfo(
-      makeRequest({
-        headers: { "x-event-key": "repo:push", "x-hub-signature": "sha256=deadbeef" },
-        body: JSON.stringify({ push: { changes: [] } }),
-      })
-    );
-    expect(info?.provider).toBe("bitbucket");
-    expect(info?.via).toBe("header");
-    expect(info?.matchedOn).toBe("x-event-key");
-    expect(info?.event).toBe("repo:push");
   });
 });
 
@@ -888,7 +727,13 @@ describe("tier-1 provider detection", () => {
     });
     expect(detectWebhookProvider(req)).toBe("intercom");
     expect(isIntercomWebhook(req)).toBe(true);
+    expect(isBitbucketWebhook(req)).toBe(false);
     expect(detectWebhookInfo(req)?.event).toBe("conversation.user.created");
+  });
+
+  it("detects Intercom from a sha1= x-hub-signature alone", () => {
+    const req = makeRequest({ headers: { "x-hub-signature": "sha1=abc" }, body: "{}" });
+    expect(detectWebhookProvider(req)).toBe("intercom");
   });
 
   it("detects Telegram from x-telegram-bot-api-secret-token", () => {
@@ -900,10 +745,6 @@ describe("tier-1 provider detection", () => {
     expect(isTelegramWebhook(req)).toBe(true);
   });
 
-  // ── x-hub-signature collision regression: Bitbucket (sha256=) vs Intercom (sha1=) ──
-
-  // ── Ordering regressions: tier-1 additions must not break existing providers ──
-
   it("a real GitHub push (with legacy sha1 x-hub-signature) still detects as github, not intercom", () => {
     const req = makeRequest({
       headers: {
@@ -914,12 +755,6 @@ describe("tier-1 provider detection", () => {
       body: JSON.stringify({ ref: "refs/heads/main" }),
     });
     expect(detectWebhookProvider(req)).toBe("github");
-  });
-
-  it("Intercom (sha1=) stays intercom and does not collide with GitHub", () => {
-    expect(
-      detectWebhookProvider(makeRequest({ headers: { "x-hub-signature": "sha1=abc" }, body: "{}" }))
-    ).toBe("intercom");
   });
 
   it("does not classify a header-less notification_event body as Intercom", () => {
