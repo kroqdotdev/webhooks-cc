@@ -20,7 +20,7 @@ const FAQ_ITEMS = [
   {
     question: "Can I replace ngrok with webhooks.cc?",
     answer:
-      "For webhook testing and for showing a local site, yes. webhooks.cc captures incoming webhooks, stores request history, and forwards to localhost via the CLI tunnel; whk tunnel --live answers senders with your local app's response, and whk share puts a local web app at a public link on sharehooks.cc. If you use ngrok for TCP services, databases, your own domains or production traffic, ngrok remains the better fit.",
+      "For webhook testing and for showing a local site, yes. webhooks.cc captures incoming webhooks, stores request history, and forwards to localhost via the CLI tunnel; whk tunnel --live answers senders with your local app's response, and whk share puts a local web app at a public link on sharehooks.cc. If you use ngrok for TCP services, databases or production traffic, ngrok remains the better fit.",
   },
   {
     question: "How does the webhooks.cc CLI tunnel compare to ngrok's tunnel?",
@@ -45,7 +45,7 @@ const FAQ_ITEMS = [
   {
     question: "What does webhooks.cc not do that ngrok does?",
     answer:
-      "TCP and TLS tunnels, your own domain on a tunnel, and traffic policies. whk share also serves web pages only, up to 50 MB a response, with no downloads or video. ngrok's free domain stays the same across restarts, while a Free share gets a new random name each time; reserved names start on Pro.",
+      "TCP and TLS tunnels and traffic policies. whk share also serves web pages only, up to 50 MB a response, with no downloads or video. ngrok's free domain stays the same across restarts, while a Free share gets a new random name each time; reserved names start on Pro.",
   },
 ];
 
@@ -99,7 +99,11 @@ const ROWS = [
     "Yes, for account and traffic operations",
   ],
   ["TCP / non-HTTP tunneling", "No TCP tunnels; captures email too", "Yes"],
-  ["Custom domains", "For inbound email, on Business", "Yes (Pay-as-you-go)"],
+  [
+    "Custom domains",
+    "A subdomain for shares on Pro; inbound email on Business",
+    "Yes (Pay-as-you-go)",
+  ],
   [
     "Edge computing / traffic policy",
     "Response rules for mock answers",
@@ -263,7 +267,6 @@ export default function CompareNgrokPage() {
         other="ngrok"
         otherNeeds={[
           "General-purpose tunneling for any protocol (HTTP, TCP, TLS)",
-          "Your own domains for staging environments",
           "Traffic policies, IP restrictions, or edge compute",
           "Broad infrastructure tunneling beyond webhook testing",
         ]}

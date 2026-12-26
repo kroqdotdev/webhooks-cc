@@ -39,7 +39,7 @@ const FAQ_ITEMS = [
   {
     question: "Can webhooks.cc share a local website like lt --port?",
     answer:
-      "Yes. whk share 3000 puts your local site at an HTTPS link on sharehooks.cc, with WebSockets and live reload passing through. It needs a free account and the whk CLI. Pro ($8/month) keeps 3 reserved names between sessions, adds passwords and 25 GB a month. Shares serve web pages only, with no downloads, video or TCP.",
+      "Yes. whk share 3000 puts your local site at an HTTPS link on sharehooks.cc, with WebSockets and live reload passing through. It needs a free account and the whk CLI. Pro ($8/month) keeps 3 reserved names between sessions, adds passwords, your own subdomain and 25 GB a month. Shares serve web pages only, with no downloads, video or TCP.",
   },
 ];
 
@@ -167,8 +167,8 @@ export default function CompareLocalTunnelPage() {
             </Link>{" "}
             on every plan, behind a free account: Free shares get a random name ending in -free and
             a short notice page, for 2 hours at a time with 1 GB a month; Pro ($8 a month) keeps 3
-            reserved names, adds passwords and 25 GB a month. Shares serve web pages only: no
-            downloads, video or TCP.
+            reserved names, adds passwords, your own subdomain and 25 GB a month. Shares serve web
+            pages only: no downloads, video or TCP.
           </p>
         </Card>
 

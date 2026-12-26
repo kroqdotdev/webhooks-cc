@@ -54,16 +54,21 @@ describe("parseReportedAddress", () => {
     ).toBeNull();
   });
 
+  it("keeps any other site to look for among customers' preview domains", () => {
+    const site = { kind: "other_site", host: "preview.example.com" };
+    expect(parseReportedAddress("https://Preview.Example.com/login?x=1", hosts)).toEqual(site);
+    expect(parseReportedAddress("preview.example.com", hosts)).toEqual(site);
+    expect(parseReportedAddress("preview.example.com", { ...hosts, previewHost: null })).toBeNull();
+  });
+
   it("refuses what is not ours or not a slug", () => {
     for (const input of [
       "",
-      "https://example.com/w/acme",
       "https://go.webhooks.cc/",
       "https://go.webhooks.cc/x/acme",
       "https://go.webhooks.cc/w/" + "a".repeat(51),
       "https://go.webhooks.cc/w/a%20b",
       "javascript:alert(1)",
-      "bad slug!@mailhooks.cc",
       "someone@localhost",
     ]) {
       expect(parseReportedAddress(input, hosts), input).toBeNull();

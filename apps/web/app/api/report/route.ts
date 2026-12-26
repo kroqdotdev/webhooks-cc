@@ -50,7 +50,11 @@ function targetProblem(problem: "not_ours" | "unknown_endpoint"): string {
     `an address at ${hosts.captureDomain}`,
     ...(hosts.previewHost ? [`a shared preview (...${hosts.previewHost})`] : []),
   ];
-  return `That isn't an address webhooks.cc serves. Report ${kinds.slice(0, -1).join(", ")} or ${kinds.at(-1)}.`;
+  // A customer's own domain taken off its share no longer resolves to one.
+  const seen = hosts.previewHost
+    ? " If you saw a webhooks.cc preview there, write to support@webhooks.cc."
+    : "";
+  return `That isn't an address webhooks.cc serves now: report ${kinds.slice(0, -1).join(", ")} or ${kinds.at(-1)}.${seen}`;
 }
 
 /** Reported once per process, not once per refused report. */
@@ -111,8 +115,8 @@ export async function POST(request: Request) {
   const parsedAddress = parseReportedAddress(parsed.data.url, hosts);
   if (!parsedAddress) return fail(targetProblem("not_ours"));
   const kindInfo = REPORT_KINDS[parsed.data.kind as keyof typeof REPORT_KINDS];
-  if (parsedAddress.kind === "preview" && "endpointOnly" in kindInfo)
-    return fail("Choose what's wrong with it.");
+  const preview = parsedAddress.kind === "preview" || parsedAddress.kind === "other_site";
+  if (preview && "endpointOnly" in kindInfo) return fail("Choose what's wrong with it.");
   const address = getClientIp(request);
   if (!(await passedTurnstile(parsed.data.turnstile ?? null, address)))
     return fail("The browser check didn't pass. Send the report again.", 403);

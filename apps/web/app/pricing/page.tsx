@@ -15,7 +15,7 @@ const PATH = "/pricing";
 export const metadata = createPageMetadata({
   title: "Pricing: Free Webhook Testing, Pro $8, Business $29",
   description:
-    "Start free with 50 requests a day and the full toolset. Pro is $8 a month for 100,000 requests; Business is $29 a month with parsing, custom domains and file drops.",
+    "Start free with 50 requests a day and the full toolset. Pro is $8 a month for 100,000 requests; Business is $29 a month with parsing, custom email domains and file drops.",
   path: PATH,
   keywords: [
     "webhooks.cc pricing",
@@ -67,8 +67,8 @@ export default function PricingPage() {
             <p className="text-xl text-muted-foreground">
               Every plan has the full toolset: capture, inspection, replay, mock responses, email,
               destinations, the CLI, SDKs and MCP server. Pro raises the limits; Business adds
-              attachment parsing at volume, more layouts, custom domains, file drops and longer
-              retention. Start free, no credit card.
+              attachment parsing at volume, more layouts, custom email domains, file drops and
+              longer retention. Start free, no credit card.
             </p>
           </div>
 

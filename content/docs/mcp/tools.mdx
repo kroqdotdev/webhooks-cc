@@ -1,6 +1,6 @@
 ---
 title: "Tool Reference"
-description: "Reference for all 104 MCP tools for AI coding agents, plus sandbox tools: parameters, return types and examples for endpoints, requests, email and forwarding."
+description: "Reference for all 106 MCP tools for AI coding agents, plus sandbox tools: parameters, return types and examples for endpoints, requests, email and forwarding."
 section: mcp
 order: 2
 lastUpdated: 2026-11-10
@@ -8,7 +8,7 @@ schema: none
 keywords: ["MCP tools", "webhook MCP reference", "AI agent webhook tools"]
 seo:
   ogTitle: "MCP Tool Reference"
-  ogDescription: "Reference for all 104 MCP tools for AI coding agents, plus sandbox tools: parameters, return types and examples for endpoints, requests, email and forwarding."
+  ogDescription: "Reference for all 106 MCP tools for AI coding agents, plus sandbox tools: parameters, return types and examples for endpoints, requests, email and forwarding."
 ---
 
 ## Endpoint management
@@ -742,7 +742,7 @@ The last requests visitors made to a running preview, newest first: method, path
 
 ### list_names
 
-Your reserved preview names (Pro and Business) and your teams': each with its link, whether it has a password, whether a preview runs under it now, and whether your plan still covers it (`usable`), plus how many your plan allows and how many you hold. No parameters.
+Your reserved preview names (Pro and Business) and your teams': each with its link, whether it has a password, its own domain if any, whether a preview runs under it now, and whether your plan still covers it (`usable`), plus how many your plan allows and how many you hold. No parameters.
 
 ### reserve_name
 
@@ -773,6 +773,23 @@ Put a password on every preview under a name (Pro and Business). The password is
 ### clear_name_password
 
 Take the password off a name.
+
+| Parameter | Type     | Required | Description                 |
+| --------- | -------- | -------- | --------------------------- |
+| `name`    | `string` | yes      | The name, from `list_names` |
+
+### set_name_domain
+
+Show the previews under a name at your own subdomain as well (Pro and Business). Answers `domain`, `cname` and `status`. With `dns`, add a CNAME record from the domain to `cname` (DNS only, not proxied) and call again; `pending` means the certificate is being made, about a minute; `active` means it is ready. See [Your own domain](/docs/share#your-own-domain).
+
+| Parameter | Type     | Required | Description                                |
+| --------- | -------- | -------- | ------------------------------------------ |
+| `name`    | `string` | yes      | The name, from `list_names`                |
+| `domain`  | `string` | yes      | The subdomain, such as preview.example.com |
+
+### clear_name_domain
+
+Take your own domain off a name. Its sharehooks.cc link keeps working.
 
 | Parameter | Type     | Required | Description                 |
 | --------- | -------- | -------- | --------------------------- |

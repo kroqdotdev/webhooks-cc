@@ -188,6 +188,7 @@ pub async fn sync(state: State) {
             continue;
         };
         for g in answer.gates {
+            state.registry.set_domain(&g.share_id, g.domain);
             state.registry.set_gate(&g.share_id, g.gate);
         }
         for c in answer.close {

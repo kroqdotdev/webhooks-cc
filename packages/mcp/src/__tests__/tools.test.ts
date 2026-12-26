@@ -109,7 +109,7 @@ describe("registerTools", () => {
     const waitFor = vi.fn().mockResolvedValue({ id: "req1", method: "POST", headers: {} });
     const client = createMockClient({ requests: { waitFor } as unknown as WebhooksCC["requests"] });
     const tools = getRegisteredTools(client, { remote: true });
-    expect(Object.keys(tools)).toHaveLength(101);
+    expect(Object.keys(tools)).toHaveLength(103);
     expect(tools).not.toHaveProperty("send_to");
     expect(tools).not.toHaveProperty("replay_request");
     expect(tools).not.toHaveProperty("share_port");
@@ -124,6 +124,8 @@ describe("registerTools", () => {
       "release_name",
       "set_name_password",
       "clear_name_password",
+      "set_name_domain",
+      "clear_name_domain",
     ]) {
       expect(tools).toHaveProperty(name);
     }

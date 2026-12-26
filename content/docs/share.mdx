@@ -1,9 +1,9 @@
 ---
 title: "Share localhost"
-description: "Share the site running on your machine, or a folder of HTML files, at a public HTTPS link with whk share: random or reserved names on sharehooks.cc, passwords, plan limits, and what previews refuse to serve."
+description: "Share the site running on your machine, or a folder of HTML files, at a public HTTPS link with whk share: random or reserved names on sharehooks.cc, your own domain, passwords, plan limits, and what previews refuse to serve."
 section: cli
 order: 4
-lastUpdated: 2026-12-25
+lastUpdated: 2026-12-26
 schema: howto
 keywords:
   [
@@ -149,21 +149,47 @@ whk names password acme --clear
 
 A password given to `whk share --password` wins over the name's for that run.
 
+## Your own domain
+
+On Pro, Business and team plans, the shares under a reserved name can also show at a subdomain of your own, such as `preview.example.com`:
+
+```bash
+whk names domain acme preview.example.com
+```
+
+The first time, the CLI prints a DNS record to add:
+
+```
+preview.example.com  CNAME  <32 hex characters>.sharehooks.cc
+```
+
+Add it, then run the same command again. It says how far the domain is: the record is not there yet, the certificate is being made (about a minute), or it is ready (with `--json`: `domain`, `cname` and `status`, which is `dns`, `pending` or `active`). From then on, `whk share 3000 --name acme` shows at `https://preview.example.com` as well as `https://acme.sharehooks.cc`, and the CLI prints your domain as the link. The password, the visitor notice, the Report button and the limits work the same at both.
+
+- Use a subdomain of at most 64 characters. A CNAME record cannot sit on a bare domain such as `example.com`.
+- On Cloudflare, set the record to DNS only (grey cloud), not proxied.
+- If the domain has CAA records, they must allow one of the issuers Cloudflare uses for the certificate: Let's Encrypt, Google Trust Services or SSL.com.
+- A name has one domain. The CNAME target is the same for every domain of your account, or of a team. To move a name with a domain into a team, take the domain off first (`whk names domain acme --clear`), then set it again once the name is in the team, with the new CNAME record the team's address needs.
+- A dev server or framework setting that lists `*.sharehooks.cc` or your name (allowed hosts, trusted or allowed origins; see the [framework guides](#frameworks)) needs your own domain listed too, since your app sees it as the forwarded host.
+
+A change reaches a share that is already running within 30 seconds. Nothing is hosted for you: when no share runs under the name, visitors to your domain see the "Nothing is shared here" page. `whk names domain acme --clear` takes the domain off; the sharehooks.cc link keeps working.
+
 ## Plan changes
 
 Limits apply to shares that are already running, not only to new ones. A share that no longer matches your plan ends as "plan changed": a password, a reserved name or a slot the plan no longer includes, no time limit where the plan now has one, or a paid share's name and no notice after a move to Free. The CLI says why; in `--json` output it is a `stopped` event and the CLI exits with status 0, like any other stop. Start it again and it opens within the new plan (on Free: a random `-free` name, the notice, 2 hours).
 
 Names past your plan's count are kept, oldest first counted, but nothing can be shared under the rest until the plan grows or you release some: `whk names ls` marks them "not usable on your plan".
 
+A domain can be set only on a name your plan covers: not on a name kept after a move to Free or past the plan's count, nor on a team name after the team's subscription ended. A domain already on such a name stays, and shows "Nothing is shared here". Taking it off always works.
+
 ## Limits
 
-| Plan          | Shares at once | Reserved names          | Session length | Data a month      | Passwords |
-| ------------- | -------------- | ----------------------- | -------------- | ----------------- | --------- |
-| Free          | 1              | none                    | 2 hours        | 1 GB              | No        |
-| Pro           | 3              | 3                       | No limit       | 25 GB             | Yes       |
-| Business      | 10             | 20                      | No limit       | 150 GB            | Yes       |
-| Teams         | 3 per member   | 3 per seat, the team's  | No limit       | 25 GB per member  | Yes       |
-| Team Business | 10 per member  | 20 per seat, the team's | No limit       | 150 GB per member | Yes       |
+| Plan          | Shares at once | Reserved names          | Session length | Data a month      | Passwords | Own domains  |
+| ------------- | -------------- | ----------------------- | -------------- | ----------------- | --------- | ------------ |
+| Free          | 1              | none                    | 2 hours        | 1 GB              | No        | No           |
+| Pro           | 3              | 3                       | No limit       | 25 GB             | Yes       | One per name |
+| Business      | 10             | 20                      | No limit       | 150 GB            | Yes       | One per name |
+| Teams         | 3 per member   | 3 per seat, the team's  | No limit       | 25 GB per member  | Yes       | One per name |
+| Team Business | 10 per member  | 20 per seat, the team's | No limit       | 150 GB per member | Yes       | One per name |
 
 Data is what passes through your shares both ways (what visitors download and what they upload, WebSockets included), counted per calendar month in UTC. Your plan is the best of your own plan and any subscribed team you belong to. When the month's data runs out, your previews show "This preview is paused" until the month turns (or you move to a bigger plan), and `whk share` says so. One visitor can move at most 250 MB a day through a share, so a stranger cannot use up your month.
 
@@ -231,6 +257,7 @@ Everything about sharing works without the dashboard, so a coding agent can do i
 | Stop a share                             | `stop_share`                                 | `whk shares stop <name>`              |
 | Reserve, list and release names          | `reserve_name`, `list_names`, `release_name` | `whk names reserve`, `ls`, `release`  |
 | Put a password on a name, or take it off | `set_name_password`, `clear_name_password`   | `whk names password <name> [--clear]` |
+| Show a name at your own domain, or stop   | `set_name_domain`, `clear_name_domain`       | `whk names domain <name> <domain>`, `--clear` |
 | Relay webhooks with the app's answer     | (the developer runs it)                      | `whk tunnel 3000 --live`              |
 
 `share_port` runs `whk share` for the agent and hands back the link, so it needs `whk` on the same machine and the local [MCP server](/docs/mcp); the hosted server cannot reach your computer, so it has every tool above except `share_port`. `list_shares` and `share_port` also return `hints`: the next step when the plan's slots or data run out. Errors name the CLI command or tool that fixes them. The SDK has the same through `client.shares` and `client.names`.

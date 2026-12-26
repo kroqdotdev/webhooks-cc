@@ -432,6 +432,8 @@ const mockups = await client.shares.start({ path: "./mockups" });
 await client.names.reserve("acme-demo");           // { team } keeps it inside a team
 await client.names.setPassword("acme-demo", "a long passphrase");
 await client.names.clearPassword("acme-demo");
+await client.names.setDomain("acme-demo", "preview.example.com"); // { domain, cname, status }: add the CNAME, call again until "active"
+await client.names.clearDomain("acme-demo");
 await client.names.release("acme-demo");
 const { names, limit, used, teams } = await client.names.list();
 ```
@@ -653,7 +655,7 @@ codex mcp add webhooks-cc -- npx -y @webhooks-cc/mcp
 
 ### MCP Tools
 
-The local server has 104 tools once it is connected to an account; the remote server has the same tools except `send_to`, `replay_request` and `share_port` (101). In the keyless sandbox the local server offers a smaller set, with `connect_account` and `wait_for_connection` to connect a human's account.
+The local server has 106 tools once it is connected to an account; the remote server has the same tools except `send_to`, `replay_request` and `share_port` (103). In the keyless sandbox the local server offers a smaller set, with `connect_account` and `wait_for_connection` to connect a human's account.
 
 **Tool groups.** Some clients cap how many tools they load (Cursor about 40 across all its servers), so tools come in groups. Both servers load `core` unless told otherwise, and clients that load tools on demand (Claude Code, Codex, claude.ai, ChatGPT) get every group. To load more:
 
@@ -795,6 +797,8 @@ The local server has 104 tools once it is connected to an account; the remote se
 - `release_name`: Release a name you reserved (or, for a team name, as the team's owner)
 - `set_name_password`: Put a password on every preview under a name (Pro and Business)
 - `clear_name_password`: Take the password off a name
+- `set_name_domain`: Show the previews under a reserved name at your own subdomain (Pro and Business)
+- `clear_name_domain`: Take your own domain off a reserved name
 
 ### Supported Providers for Signed Webhooks
 
@@ -890,6 +894,7 @@ whk share ./mockups                    # The same for a folder of HTML files, no
   --no-qr / --json                     # No QR code / one JSON event per line
 whk shares ls [--ended] | stop <id|name> | log <id|name>   # log: the last requests visitors made, no addresses
 whk names ls | reserve <name> | release <name> | password <name> [--clear]
+whk names domain <name> <domain> | --clear   # Also show its shares at your own subdomain; prints the CNAME to add, run again to follow it
 
 # Sending and replaying
 whk send <slug>                        # Send test webhook
@@ -1165,6 +1170,7 @@ API key, claimed agent token or session; 503 where sharing is not set up.
 | POST | `/api/tunnel-names` | Bearer | Reserve a name; body `{ "name", "team"? }` |
 | DELETE | `/api/tunnel-names/[name]` | Bearer | Release a name (stops a preview under it) |
 | PUT/DELETE | `/api/tunnel-names/[name]/password` | Bearer | Set (`{ "password" }`, 8 to 200 characters) or clear a name's password |
+| PUT/DELETE | `/api/tunnel-names/[name]/domain` | Bearer | Show a name's previews at your own subdomain (`{ "domain" }`, answers `{ domain, cname, status }`; ask again to follow it) or take it off |
 
 ### Guest and Agent Sandbox
 

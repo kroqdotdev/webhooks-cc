@@ -1,0 +1,6 @@
+{
+  "title": "Previews at your own domain",
+  "items": [
+    "On Pro, Business and team plans, the shares under a reserved name can also show at a subdomain of yours, such as preview.example.com: `whk names domain acme preview.example.com` prints the CNAME record to add, and the same command says when it is ready"
+  ]
+}

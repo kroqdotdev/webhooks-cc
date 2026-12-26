@@ -112,7 +112,7 @@ export default function MailhooksPricing() {
           <p className="text-xl text-muted-foreground mb-12 max-w-2xl">
             Start free: Free has every Pro feature except buying extra requests, reserved preview
             names and passwords on previews. Business adds more parsed pages, more layouts, custom
-            domains, file drops and longer retention.
+            email domains, file drops and longer retention.
           </p>
 
           {/* Equal-height cards: the buttons line up along the bottom. */}

@@ -61,17 +61,21 @@ pub struct Opened {
     pub notice: bool,
     /// The version of the password visitors need, if any (gate.rs).
     pub gate: Option<String>,
+    /// The customer's own domain it is shown at beside its name.
+    pub domain: Option<String>,
     /// The endpoint whose captures come down the tunnel, for a live
     /// session (relay.rs); none for a share.
     pub endpoint_id: Option<String>,
 }
 
-/// A share's password version as the web app has it now.
+/// A share's password version, and in a sync's answer its own domain, as
+/// the web app has them now.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Gate {
     pub share_id: String,
     pub gate: Option<String>,
+    pub domain: Option<String>,
 }
 
 /// A share the web app wants closed, and the words for the CLI.

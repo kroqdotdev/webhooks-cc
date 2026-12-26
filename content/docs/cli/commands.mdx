@@ -224,7 +224,11 @@ whk names reserve <name>
 whk names release <name>
 whk names password <name>           # prompted, or WHK_SHARE_PASSWORD
 whk names password <name> --clear
+whk names domain <name> <domain>    # preview.example.com; run again to see how far it is
+whk names domain <name> --clear
 ```
+
+`whk names domain` shows the shares under a name at your own subdomain too. The first run prints the CNAME record to add; once it is there and the certificate is made (about a minute), the next run says it is ready. See [Your own domain](/docs/share#your-own-domain).
 
 ## listen
 

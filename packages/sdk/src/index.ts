@@ -350,6 +350,7 @@ export type {
   TunnelVisit,
   TunnelVisits,
   TunnelName,
+  TunnelNameDomain,
   TunnelNameList,
   TunnelTeamNameCount,
   CreateEndpointOptions,

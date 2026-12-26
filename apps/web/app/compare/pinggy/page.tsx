@@ -63,7 +63,7 @@ const ROWS = [
     "Pro ($8/mo): 3 reserved names, 25 GB a month",
     "Pro ($3/mo per seat): 1 persistent subdomain and custom domain per seat",
   ],
-  ["Your own domain", "No (inbound email only, on Business)", "Yes, on Pro"],
+  ["Your own domain", "Yes, on Pro, for a subdomain", "Yes, on Pro"],
   [
     "Restricting who gets in",
     "Passwords on Pro and up (whk share --password)",
@@ -187,7 +187,8 @@ export default function ComparePinggyPage() {
             </Link>{" "}
             uses the whk CLI: Free shares run 2 hours at a time on a random name ending in -free,
             with 1 GB a month and a notice page once a week per browser; Pro ($8 a month) keeps 3
-            reserved names, adds passwords and 25 GB a month. Shares serve web pages only.
+            reserved names, adds passwords, your own subdomain and 25 GB a month. Shares serve web
+            pages only.
           </p>
         </Card>
 
@@ -227,7 +228,6 @@ export default function ComparePinggyPage() {
         otherNeeds={[
           "A tunnel from one ssh command, with nothing to install",
           "TCP, UDP or TLS tunnels",
-          "Your own domain on the tunnel",
           "The lowest price for one persistent address",
           "Unlimited data transfer on a free tunnel",
         ]}

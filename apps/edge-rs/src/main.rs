@@ -279,7 +279,8 @@ async fn handle(
 ) -> Response<Body> {
     let host = host_of(req.headers(), req.uri());
     // A preview's every path is the shared site's, the health one included.
-    if let Some(name) = state.config.name_of(&host) {
+    let name = state.config.name_of(&host);
+    if let Some(name) = name.or_else(|| state.registry.name_at(&host)) {
         conn.serves_visitors();
         let address = visitor_address(req.headers(), remote);
         let key = visitor_key(&address);
@@ -347,7 +348,10 @@ async fn handle(
     if req.uri().path() == CONNECT_PATH {
         return connect(state, req, remote).await;
     }
-    pages::unknown_host()
+    // Most likely a customer's own domain with no share open since the edge
+    // started (registry.rs).
+    let page = format!("{}://{host}/", state.config.public_scheme);
+    pages::nothing_shared(&host, &report_url(&state.config.app_url, &page))
 }
 
 /// The public health check on the control host (tunnel.webhooks.cc), for
@@ -584,6 +588,11 @@ async fn run_session(state: State, upgrade: OnUpgrade, opened: Opened, port: u16
         Ok(None) => {}
         // Stopped while it was opening: it ends below without serving.
         Err(reason) => session.close(&reason),
+    }
+    if session.endpoint_id.is_none() {
+        state
+            .registry
+            .set_domain(&session.id, opened.domain.clone());
     }
     tracing::info!(
         name = %session.name,
@@ -1920,7 +1929,14 @@ mod tests {
             "http://localhost:3000/.well-known/security.txt"
         );
         let other = get(&base, "example.com", "/").await;
-        assert_eq!(other.status(), 421);
+        assert_eq!(other.status(), 404);
+        assert!(
+            other
+                .text()
+                .await
+                .unwrap()
+                .contains("Nothing is shared here")
+        );
     }
 
     #[tokio::test]
@@ -2147,6 +2163,30 @@ mod tests {
     }
 
     const PAGE: &str = "<html><head><title>Acme</title></head><body>hi</body></html>";
+
+    #[tokio::test]
+    async fn a_share_shows_at_its_own_domain_too() {
+        let (base, state) = edge().await;
+        let raw = format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\nconnection: close\r\n\r\n{PAGE}"
+        );
+        share_answering(&state, raw.into_bytes()).await;
+        let id = state.registry.get("acme").unwrap().id.clone();
+        let page = || async {
+            get(&base, "preview.example.com", "/")
+                .await
+                .text()
+                .await
+                .unwrap()
+        };
+        assert!(!page().await.contains("<title>Acme"));
+        state
+            .registry
+            .set_domain(&id, Some("preview.example.com".into()));
+        assert!(page().await.contains("<title>Acme"));
+        state.registry.set_domain(&id, None);
+        assert!(!page().await.contains("<title>Acme"));
+    }
 
     /// A request to `acme`'s `/cb` with fetch metadata `mode` and `dest`.
     async fn send(

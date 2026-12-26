@@ -4,7 +4,7 @@ use anyhow::{Context, Result};
 
 use super::ApiClient;
 use crate::types::{
-    NamePassword, NamesResponse, ReservedName, ShareRequestsResponse, SharesResponse,
+    NameDomain, NamePassword, NamesResponse, ReservedName, ShareRequestsResponse, SharesResponse,
 };
 
 impl ApiClient {
@@ -89,5 +89,29 @@ impl ApiClient {
             None => self.delete(&path).await?,
         };
         serde_json::from_str(&resp.body).context("failed to parse the password answer")
+    }
+
+    /// `PUT /api/tunnel-names/{name}/domain` with `{domain}`.
+    pub async fn set_name_domain(&self, name: &str, domain: &str) -> Result<NameDomain> {
+        self.require_auth()?;
+        let path = format!(
+            "/api/tunnel-names/{}/domain",
+            crate::util::url::encode(name)
+        );
+        let resp = self
+            .put_json(&path, &serde_json::json!({ "domain": domain }))
+            .await?;
+        serde_json::from_str(&resp.body).context("failed to parse the domain answer")
+    }
+
+    /// `DELETE /api/tunnel-names/{name}/domain`.
+    pub async fn clear_name_domain(&self, name: &str) -> Result<()> {
+        self.require_auth()?;
+        self.delete(&format!(
+            "/api/tunnel-names/{}/domain",
+            crate::util::url::encode(name)
+        ))
+        .await?;
+        Ok(())
     }
 }

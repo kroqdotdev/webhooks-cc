@@ -1,5 +1,6 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import { Resolver } from "node:dns/promises";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { adminClient } from "./helpers/clients";
 import { createApiKey, createTestAccount } from "./helpers/accounts";
@@ -15,6 +16,8 @@ import { activateTeam, createTestTeam, shareEndpoint } from "./helpers/teams";
 const EDGE_SECRET = "edge-secret-for-tests-0123456789abcdef";
 process.env.EDGE_SECRET = EDGE_SECRET;
 process.env.SHARE_PREVIEW_ORIGIN = "http://sharehooks.localhost:4000";
+process.env.SHARE_CLOUDFLARE_ZONE_ID = "zone-for-tests";
+process.env.SHARE_CLOUDFLARE_TOKEN = "token-for-tests";
 
 const admin = adminClient();
 
@@ -136,6 +139,7 @@ beforeAll(async () => {
     "/api/tunnel-names": await import("@/app/api/tunnel-names/route"),
     "/api/tunnel-names/name": await import("@/app/api/tunnel-names/[name]/route"),
     "/api/tunnel-names/password": await import("@/app/api/tunnel-names/[name]/password/route"),
+    "/api/tunnel-names/domain": await import("@/app/api/tunnel-names/[name]/domain/route"),
   } as unknown as Record<string, Route>;
 });
 
@@ -338,6 +342,194 @@ describe("edge routes", () => {
     expect(
       (await api("/api/tunnel-names/name", "DELETE", pro.key, { params: { name } })).status
     ).toBe(200);
+  });
+
+  it("shows a kept name at its account's own domain, proved by a CNAME of that account", async () => {
+    const { resolveReportTarget } = await import("@/lib/abuse/targets");
+    const { domainOfName } = await import("@/lib/tunnels/domains");
+    const domain = `preview-${ts}.example.com`;
+    const cnames = new Map<string, string>();
+    vi.spyOn(Resolver.prototype, "resolveCname").mockImplementation(async (host) => {
+      const target = cnames.get(host);
+      if (!target) throw Object.assign(new Error("none"), { code: "ENOTFOUND" });
+      return [target];
+    });
+    // Cloudflare's custom hostnames, by domain; everything else goes out as usual.
+    const hostnames = new Map<string, { id: string; hostname: string; status: string }>();
+    const ssl = { status: "initializing" };
+    const forgotten: string[] = [];
+    let down = false;
+    const realFetch = globalThis.fetch;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : input);
+      if (url.hostname === "1.1.1.1") {
+        forgotten.push(url.searchParams.get("domain")!);
+        return Response.json({});
+      }
+      if (url.hostname !== "api.cloudflare.com") return realFetch(input, init);
+      if (down) return Response.json({ success: false }, { status: 503 });
+      const answer = (result: unknown) => Response.json({ success: true, result });
+      if (init?.method === "POST") {
+        const { hostname } = JSON.parse(init.body as string) as { hostname: string };
+        const made = { id: `id-${hostname}`, hostname, status: "active" };
+        hostnames.set(hostname, made);
+        return answer({ ...made, ssl });
+      }
+      const named = [...hostnames.values()].find((h) => url.pathname.endsWith(`/${h.id}`))!;
+      if (init?.method === "PATCH") {
+        named.status = "active";
+        return answer({ ...named, ssl });
+      }
+      if (init?.method === "DELETE") {
+        hostnames.delete(named.hostname);
+        return answer({ id: named.id });
+      }
+      const found = hostnames.get(url.searchParams.get("hostname")!);
+      return answer(found ? [{ ...found, ssl }] : []);
+    });
+
+    try {
+      const keep = async () => {
+        const { id, key } = await createUser({ plan: "pro", request_limit: 100_000 });
+        const name = `domain-${counter}-${ts % 100_000}`;
+        await api("/api/tunnel-names", "POST", key, { body: { name } });
+        const put = async (value: string) => {
+          const res = await api("/api/tunnel-names/domain", "PUT", key, {
+            body: { domain: value },
+            params: { name },
+          });
+          return { code: res.status, ...((await res.json()) as { cname?: string }) };
+        };
+        const clear = async () =>
+          (await api("/api/tunnel-names/domain", "DELETE", key, { params: { name } })).status;
+        return { id, key, name, put, clear };
+      };
+      const one = await keep();
+      const two = await keep();
+
+      const long = `${"a".repeat(53)}.example.com`;
+      for (const bad of [
+        "",
+        "localhost",
+        "example.com",
+        "a.webhooks.cc",
+        "a.sharehooks.localhost",
+        long,
+      ])
+        expect((await one.put(bad)).code, bad).toBe(400);
+
+      // Nothing is made or kept before the record is there.
+      const asked = await one.put(` ${domain.toUpperCase()}. `);
+      expect(asked).toMatchObject({ code: 200, domain, status: "dns" });
+      expect(asked.cname).toMatch(/^[0-9a-f]{32}\.sharehooks\.localhost$/);
+      expect(forgotten).toEqual([domain]);
+      expect(hostnames.size).toBe(0);
+      expect(await resolveReportTarget(`https://${domain}/x`)).toEqual({ problem: "not_ours" });
+
+      cnames.set(domain, asked.cname!);
+      expect(await one.put(domain)).toMatchObject({ status: "pending" });
+      ssl.status = "active";
+      expect(await one.put(domain)).toMatchObject({ status: "active" });
+      expect([...hostnames.keys()]).toEqual([domain]);
+      // Cloudflare gave up on it while the record was away: asked again, it looks again.
+      hostnames.get(domain)!.status = "moved";
+      expect(await one.put(domain)).toMatchObject({ status: "active" });
+
+      // Another account whose record is not the one there gets nothing.
+      expect(await two.put(domain)).toMatchObject({ status: "dns" });
+
+      const shared = await open(one.key, { name: one.name });
+      expect(shared.body).toMatchObject({ name: one.name, domain, url: `https://${domain}` });
+      const gates = async () =>
+        (
+          (await (await edge("sync", { shareIds: [shared.body.shareId] })).json()) as {
+            gates: unknown[];
+          }
+        ).gates;
+      expect(await gates()).toEqual([{ shareId: shared.body.shareId, gate: null, domain }]);
+      expect(await resolveReportTarget(`https://${domain}/x`)).toEqual({
+        target: "preview",
+        name: one.name,
+      });
+
+      // Pointed at the other account's address, the domain is theirs.
+      cnames.set(domain, (await two.put(domain)).cname!);
+      expect(await two.put(domain)).toMatchObject({ status: "active" });
+      expect(await gates()).toEqual([{ shareId: shared.body.shareId, gate: null, domain: null }]);
+
+      // On Free the kept name takes no domain, but still lets go of its own.
+      await admin.from("users").update({ plan: "free" }).eq("id", two.id);
+      expect((await two.put(domain)).code).toBe(403);
+      expect(await two.clear()).toBe(200);
+      expect(hostnames.size).toBe(0);
+      expect((await two.put(domain)).code).toBe(403);
+      expect(hostnames.size).toBe(0);
+
+      // Its record names the account, so a name moves into a team without it.
+      await admin.from("users").update({ plan: "pro" }).eq("id", two.id);
+      const team = await createTeam(two.id, []);
+      expect(await two.put(domain)).toMatchObject({ status: "active" });
+      const move = async () =>
+        (await api("/api/tunnel-names", "POST", two.key, { body: { name: two.name, team } }))
+          .status;
+      expect(await move()).toBe(409);
+      expect(await two.clear()).toBe(200);
+      expect(await move()).toBe(201);
+      expect(await two.put(domain)).toMatchObject({ status: "dns" });
+
+      // On a team's name the same goes once its subscription has ended.
+      cnames.set(domain, (await two.put(domain)).cname!);
+      expect(await two.put(domain)).toMatchObject({ status: "active" });
+      await admin.from("teams").update({ subscription_status: null }).eq("id", team);
+      expect((await two.put(domain)).code).toBe(403);
+      expect(await two.clear()).toBe(200);
+      expect(hostnames.size).toBe(0);
+      await admin.from("teams").update({ subscription_status: "active" }).eq("id", team);
+
+      // A member may not move it off the owner's team name to their own.
+      const member = await keep();
+      await admin
+        .from("team_members")
+        .insert({ team_id: team, user_id: member.id, role: "member" });
+      await admin.from("tunnel_names").update({ team_id: team }).eq("name", member.name);
+      expect(await two.put(domain)).toMatchObject({ status: "active" });
+      expect((await member.put(domain)).code).toBe(403);
+      expect(await domainOfName(two.name)).toBe(domain);
+
+      // It comes off whatever Cloudflare answers; set again, it takes up the
+      // hostname left there.
+      down = true;
+      expect(await two.clear()).toBe(200);
+      expect(await domainOfName(two.name)).toBeNull();
+      down = false;
+      expect(hostnames.size).toBe(1);
+
+      // A name that goes takes its domain along: released, or with its team
+      // or account.
+      const { deleteTeam } = await import("@/lib/supabase/teams-crud");
+      const { deleteAccountForUser } = await import("@/lib/supabase/account");
+      await two.put(domain);
+      expect(hostnames.size).toBe(1);
+      await api("/api/tunnel-names/name", "DELETE", two.key, { params: { name: two.name } });
+      expect(hostnames.size).toBe(0);
+
+      const three = await keep();
+      const another = await createTeam(three.id, []);
+      const own = await keep();
+      await admin.from("tunnel_names").update({ team_id: another }).eq("name", three.name);
+      for (const [kept, gone] of [
+        [three, () => deleteTeam(three.id, another)],
+        [own, () => deleteAccountForUser(own.id)],
+      ] as const) {
+        cnames.set(domain, (await kept.put(domain)).cname!);
+        expect(await kept.put(domain)).toMatchObject({ status: "active" });
+        expect(hostnames.size).toBe(1);
+        await gone();
+        expect(hostnames.size).toBe(0);
+      }
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 
   it("counts each usage batch once, and pauses accounts past their data", async () => {
@@ -1557,7 +1749,9 @@ describe("big syncs, plan refusals and reconnects", () => {
     expect(closeOf.get(stopped.body.shareId as string)).toMatch(/API/);
     expect(closeOf.has(gated.body.shareId as string)).toBe(false);
     expect(unknown.filter((id) => closeOf.has(id))).toHaveLength(997);
-    expect(synced.gates).toEqual([{ shareId: gated.body.shareId, gate: gated.body.gate }]);
+    expect(synced.gates).toEqual([
+      { shareId: gated.body.shareId, gate: gated.body.gate, domain: null },
+    ]);
     expect(gated.body.gate).toEqual(expect.any(String));
     await edge("close", { shareId: gated.body.shareId, reason: "closed" });
   });
