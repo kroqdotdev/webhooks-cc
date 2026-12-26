@@ -1,6 +1,7 @@
 import { Resolver } from "node:dns/promises";
 import { createAdminClient } from "./admin";
 import { getTeamForOwner } from "./team-billing";
+import { startLoop } from "@/lib/background-loop";
 import { reportError } from "@/lib/observability";
 import { mailhooksOrigin, webhooksOrigin } from "@/lib/site";
 
@@ -754,19 +755,11 @@ export async function recheckDomains(
   return { checked: rows.length, lapsed, restored };
 }
 
-const globalForChecker = globalThis as unknown as {
-  __domainChecker?: ReturnType<typeof setInterval>;
-};
-
 /** Runs recheckDomains every hour (each domain is due once a day). */
 export function startDomainChecker(): void {
-  if (globalForChecker.__domainChecker) return;
-  let running = false;
-  const tick = async () => {
-    // A long run (many slow nameservers) never overlaps the next hour's, which
-    // would check the same rows twice and count one failure as two.
-    if (running) return;
-    running = true;
+  // A long run (many slow nameservers) must never overlap the next hour's, which
+  // would check the same rows twice and count one failure as two; startLoop skips it.
+  startLoop("domain-checker", 60 * 60 * 1000, async () => {
     try {
       // Every domain due this hour, a batch at a time (bounded per tick).
       const result = { checked: 0, lapsed: 0, restored: 0 };
@@ -784,12 +777,8 @@ export function startDomainChecker(): void {
       }
     } catch (error) {
       reportError("[domains] recheck failed", error);
-    } finally {
-      running = false;
     }
-  };
-  globalForChecker.__domainChecker = setInterval(() => void tick(), 60 * 60 * 1000);
-  void tick();
+  });
 }
 
 /** Whether an email address is at a domain that receives mail here (not to become an account email). */

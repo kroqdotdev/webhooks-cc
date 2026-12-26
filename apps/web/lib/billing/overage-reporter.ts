@@ -7,6 +7,7 @@ import {
 } from "@/lib/polar";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { announceSystemEvent } from "@/lib/audit";
+import { startLoop } from "@/lib/background-loop";
 import { reportError } from "@/lib/observability";
 
 const POLL_INTERVAL_MS = 30_000;
@@ -170,8 +171,6 @@ export async function reportOverage(
   return { sent, failed };
 }
 
-const globalForReporter = globalThis as unknown as { __overageReporter?: NodeJS.Timeout };
-
 /**
  * Starts the report loop once per process, for request overage and parsed-page
  * overage when their add-ons are configured. Called from instrumentation.ts.
@@ -181,31 +180,20 @@ export function startOverageReporter(): void {
     ...(getCapacityProductIds() ? (["requests"] as const) : []),
     ...(getPageProductIds() ? (["pages"] as const) : []),
   ];
-  if (globalForReporter.__overageReporter || resources.length === 0) return;
+  if (resources.length === 0) return;
 
-  let running = false;
-  const tick = async () => {
-    if (running) return;
-    running = true;
-    try {
-      // Each resource on its own: a failed claim for requests must not hold
-      // page overage back until it succeeds.
-      for (const resource of resources) {
-        try {
-          const { sent, failed } = await reportOverage(resource);
-          if (sent || failed) {
-            console.info(`[overage] ${resource} reported=${sent} failed=${failed}`);
-          }
-        } catch (error) {
-          reportError("[overage] report poll failed", error, { resource });
+  startLoop("overage-reporter", POLL_INTERVAL_MS, async () => {
+    // Each resource on its own: a failed claim for requests must not hold
+    // page overage back until it succeeds.
+    for (const resource of resources) {
+      try {
+        const { sent, failed } = await reportOverage(resource);
+        if (sent || failed) {
+          console.info(`[overage] ${resource} reported=${sent} failed=${failed}`);
         }
+      } catch (error) {
+        reportError("[overage] report poll failed", error, { resource });
       }
-    } finally {
-      running = false;
     }
-  };
-
-  globalForReporter.__overageReporter = setInterval(() => void tick(), POLL_INTERVAL_MS);
-  globalForReporter.__overageReporter.unref();
-  void tick();
+  });
 }

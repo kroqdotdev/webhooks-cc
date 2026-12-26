@@ -47,7 +47,7 @@ describe("POST /api/api-keys", () => {
     expect(response.status).toBe(202);
     expect(mocks.requestApproval).toHaveBeenCalledWith(
       expect.any(Request),
-      { userId: "user-1", keyId: "key-1", agentRegistrationId: "reg-1" },
+      expect.objectContaining({ userId: "user-1", keyId: "key-1", agentRegistrationId: "reg-1" }),
       "api_keys.create",
       { name: "CI", expiresInDays: 30 }
     );

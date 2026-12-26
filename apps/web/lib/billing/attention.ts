@@ -8,50 +8,38 @@ import { auditSystemEvent } from "@/lib/audit";
  * handled. Ids, counts and our own codes only, never a customer's details
  * or a raw Polar error.
  */
-export type BillingAttentionKind =
+export const BILLING_ATTENTION_KINDS = [
   /** An approved billing change failed after Polar was asked: it may or may not have been made. */
-  | "change_outcome_unknown"
+  "change_outcome_unknown",
   /** A live plan subscription recorded for a refund was skipped when a plan was adopted. */
-  | "refund_recorded_not_adopted"
+  "refund_recorded_not_adopted",
   /** Other live plan subscriptions remained after one was adopted. */
-  | "multiple_live_plans"
+  "multiple_live_plans",
   /** A plan adoption's write could not be read back: it may have been adopted unrecorded. */
-  | "adoption_unconfirmed"
+  "adoption_unconfirmed",
   /** An add-on subscription's event names another account than its stored one. */
-  | "addon_account_mismatch"
+  "addon_account_mismatch",
   /** Paid monthly blocks that cannot renew were kept as one-time blocks. */
-  | "blocks_kept_one_time"
+  "blocks_kept_one_time",
   /** A paid add-on order arrived without units, so nothing was granted. */
-  | "order_without_units"
+  "order_without_units",
   /** A monthly top-up was paid after the count it was made for moved. */
-  | "topup_count_mismatch"
+  "topup_count_mismatch",
   /** An order that raised a renewing add-on was refunded; the renewal count did not go back. */
-  | "refunded_monthly_increase"
+  "refunded_monthly_increase",
   /** Paid extra domains ended with a plan revoked mid-period. */
-  | "extra_domains_ended"
+  "extra_domains_ended",
   /** A team subscription is on a product this deployment does not know as a team plan. */
-  | "team_product_not_a_plan"
+  "team_product_not_a_plan",
   /**
    * Polar refused an overage report for good, so the range was set aside
    * unbilled. Recorded by set_aside_overage_report() in the transaction
    * that sets the range aside (migration 00118), never through this file.
    */
-  | "overage_refused";
-
-export const BILLING_ATTENTION_KINDS: readonly BillingAttentionKind[] = [
-  "change_outcome_unknown",
-  "refund_recorded_not_adopted",
-  "multiple_live_plans",
-  "adoption_unconfirmed",
-  "addon_account_mismatch",
-  "blocks_kept_one_time",
-  "order_without_units",
-  "topup_count_mismatch",
-  "refunded_monthly_increase",
-  "extra_domains_ended",
-  "team_product_not_a_plan",
   "overage_refused",
-];
+] as const;
+
+export type BillingAttentionKind = (typeof BILLING_ATTENTION_KINDS)[number];
 
 export interface BillingAttentionInput {
   kind: BillingAttentionKind;

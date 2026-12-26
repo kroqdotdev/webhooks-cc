@@ -6,6 +6,7 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { reportError } from "@/lib/observability";
 import { CHECKOUT_LINK_METADATA_KEY } from "@/lib/supabase/billing-shared";
+import { isUuid } from "@/lib/uuid";
 
 /**
  * The checkout link a Polar session's metadata names (copied onto its order
@@ -14,10 +15,9 @@ import { CHECKOUT_LINK_METADATA_KEY } from "@/lib/supabase/billing-shared";
 export function checkoutLinkNamedBy(metadata: unknown): string | null {
   if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) return null;
   const named = (metadata as Record<string, unknown>)[CHECKOUT_LINK_METADATA_KEY];
-  return typeof named === "string" && LINK_ID.test(named) ? named : null;
+  return typeof named === "string" && isUuid(named) ? named : null;
 }
 
-const LINK_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const POLAR_CHECKOUT_ID = /^[A-Za-z0-9_-]{1,128}$/;
 
 /**

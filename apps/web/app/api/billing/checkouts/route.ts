@@ -57,16 +57,7 @@ export async function POST(request: Request) {
     // Where the asker is, so the page can warn when the person opens the
     // link from another network.
     const { network, country } = deviceRequester(request, {});
-    const checkout = await createCheckoutLink(
-      {
-        userId: auth.userId,
-        keyId: auth.keyId,
-        agentRegistrationId: auth.agentRegistrationId,
-        network,
-        country,
-      },
-      item
-    );
+    const checkout = await createCheckoutLink({ ...auth, network, country }, item);
     await auditUserAction(request, auth.userId, {
       action: "billing.checkout_link_created",
       status: 201,

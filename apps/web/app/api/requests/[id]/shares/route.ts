@@ -70,12 +70,11 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 
   // An API key or agent token: the account's owner approves the link first.
   if (auth.keyId) {
-    return requestApproval(
-      request,
-      { userId: auth.userId, keyId: auth.keyId, agentRegistrationId: auth.agentRegistrationId },
-      "request_shares.create",
-      { requestId: id, expiresInDays, hideSensitive }
-    );
+    return requestApproval(request, auth, "request_shares.create", {
+      requestId: id,
+      expiresInDays,
+      hideSensitive,
+    });
   }
 
   try {

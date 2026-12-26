@@ -3,8 +3,7 @@ import { authenticateSessionRequest } from "@/lib/api-auth";
 import { openCheckoutLink } from "@/lib/billing/checkout-links";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { checkoutErrorResponse } from "../../shared";
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+import { isUuid } from "@/lib/uuid";
 
 /**
  * POST /api/billing/checkouts/{id}/open: the checkout link's page
@@ -28,7 +27,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   if (!auth.success) return auth.response;
 
   const { id } = await params;
-  if (!UUID.test(id)) {
+  if (!isUuid(id)) {
     return Response.json(
       { error: "This checkout link does not exist.", code: "not_found" },
       { status: 404 }

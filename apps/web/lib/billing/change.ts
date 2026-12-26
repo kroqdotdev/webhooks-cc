@@ -58,8 +58,8 @@ import { cleanUntrustedName } from "@/lib/untrusted-name";
 
 /**
  * A billing change an API key or agent token asks for, which the account's
- * owner approves (the `billing.change` approval): what the session-only
- * billing routes do, for the account itself (`teamId` null) or a team it
+ * owner approves (the `billing.change` approval): what the billing routes do
+ * at once for a session, for the account itself (`teamId` null) or a team it
  * owns. Asking quotes it; approving quotes it again from a fresh read and
  * makes it only when nothing but the clock moved (`runBillingChange`).
  * Checkouts for a first plan and the billing portal stay with a session.

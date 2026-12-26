@@ -1,4 +1,5 @@
 import { serverEnv } from "@/lib/env";
+import { startLoop } from "@/lib/background-loop";
 import { reportError } from "@/lib/observability";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { tunnelConfig } from "./config";
@@ -33,7 +34,6 @@ export interface ReputationResult {
 
 const store = globalThis as typeof globalThis & {
   __tunnelReputation?: ReputationResult | null;
-  __tunnelReputationTimer?: ReturnType<typeof setInterval>;
 };
 
 /** The last check's result in this process, or null before the first. */
@@ -137,10 +137,6 @@ async function openReputationReport(uri: string, threats: string[]): Promise<str
 
 /** Checks once a day from the web app's start (instrumentation.ts), when a key is set. */
 export function startReputationChecker(): void {
-  if (store.__tunnelReputationTimer || !reputationConfigured()) return;
-  const tick = () => void checkReputation();
-  const first = setTimeout(tick, FIRST_DELAY_MS);
-  first.unref?.();
-  store.__tunnelReputationTimer = setInterval(tick, DAY_MS);
-  store.__tunnelReputationTimer.unref?.();
+  if (!reputationConfigured()) return;
+  startLoop("tunnel-reputation", DAY_MS, () => checkReputation(), { firstAfterMs: FIRST_DELAY_MS });
 }

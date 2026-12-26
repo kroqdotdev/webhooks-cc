@@ -8,8 +8,7 @@ import { later } from "@/lib/tunnels/later";
 import { gateVersions } from "@/lib/tunnels/passwords";
 import { tellFor } from "@/lib/tunnels/stops";
 import { overAllowance, recordUsage, tellPaused } from "@/lib/tunnels/usage";
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+import { isUuid } from "@/lib/uuid";
 
 /** A run open this long that the edge does not list has lost its close. */
 const UNHELD_AFTER_SECONDS = 60;
@@ -45,7 +44,7 @@ export async function POST(request: Request) {
       { error: `shareIds holds more than ${MAX_SYNC_SHARES} runs` },
       { status: 400 }
     );
-  const ids = body.shareIds.filter((id): id is string => typeof id === "string" && UUID.test(id));
+  const ids = body.shareIds.filter((id): id is string => typeof id === "string" && isUuid(id));
 
   await recordUsage(body.batches);
   const over = await overAllowance();

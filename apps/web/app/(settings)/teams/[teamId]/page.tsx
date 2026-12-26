@@ -21,7 +21,7 @@ import { CapacityPanel } from "@/components/billing/capacity-panel";
 import { ParsedPagesPanel } from "@/components/billing/parsed-pages-panel";
 import { DomainsPanel } from "@/components/settings/domains-panel";
 import { TeamBillingPanel } from "@/components/teams/team-billing-panel";
-import { TeamIdJagIssuersPanel } from "@/components/teams/team-idjag-issuers-panel";
+import { errorText, TeamIdJagIssuersPanel } from "@/components/teams/team-idjag-issuers-panel";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -66,11 +66,6 @@ interface OwnedEndpoint {
 }
 
 type Message = { tone: "success" | "warning" | "error"; text: string };
-
-async function errorText(res: Response, fallback: string): Promise<string> {
-  const data = (await res.json().catch(() => ({}))) as { error?: string };
-  return res.status < 500 && data.error ? data.error : fallback;
-}
 
 function TeamDetailContent() {
   const params = useParams();

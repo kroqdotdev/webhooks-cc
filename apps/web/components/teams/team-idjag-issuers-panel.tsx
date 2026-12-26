@@ -70,7 +70,7 @@ function timeOf(iso: string): string {
   return new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
 }
 
-async function errorText(res: Response, fallback: string): Promise<string> {
+export async function errorText(res: Response, fallback: string): Promise<string> {
   const data = (await res.json().catch(() => ({}))) as { error?: string };
   return res.status < 500 && data.error ? data.error : fallback;
 }

@@ -6,7 +6,7 @@ import { OctagonAlert } from "lucide-react";
 import { useAuth } from "@/components/providers/supabase-auth-provider";
 import { UpgradeButton } from "@/components/billing/upgrade-button";
 import { ACCOUNT_PROFILE_SELECT, type AccountProfile } from "@/lib/account-profile";
-import { isQuotaExhausted } from "@/lib/quota";
+import { isCapacityExhausted } from "@/lib/capacity";
 import { createClient } from "@/lib/supabase/client";
 import type { QuotaRejections } from "@/lib/supabase/quota-rejections";
 import { subscribeToUserProfileChanges } from "@/lib/supabase/realtime";
@@ -87,7 +87,7 @@ export function QuotaBanner() {
     };
   }, [userId]);
 
-  const exhausted = isQuotaExhausted(profile, nowMs);
+  const exhausted = isCapacityExhausted(profile, nowMs);
   const periodEnd = profile?.period_end ?? null;
 
   // team_endpoints and endpoint_daily_stats are not readable by clients, so ask

@@ -5,8 +5,7 @@ import { checkRateLimit } from "@/lib/rate-limit";
 
 /**
  * GET /api/billing: the plan, its subscription and add-ons, and every team's,
- * for any key of the account or a session (lib/billing/summary.ts). Changes
- * stay session-only routes under /api/billing/*.
+ * for any key of the account or a session (lib/billing/summary.ts).
  */
 export async function GET(request: Request) {
   const rateLimited = await checkRateLimit(request, "billing-read", 60);

@@ -65,12 +65,7 @@ export async function PATCH(request: Request) {
 
   if (auth.keyId) {
     return applyRateLimitHeaders(
-      await requestApproval(
-        request,
-        { userId: auth.userId, keyId: auth.keyId, agentRegistrationId: auth.agentRegistrationId },
-        "account.rename",
-        { name: read.data.name }
-      ),
+      await requestApproval(request, auth, "account.rename", { name: read.data.name }),
       rateLimit
     );
   }

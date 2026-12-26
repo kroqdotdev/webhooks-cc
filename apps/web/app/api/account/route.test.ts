@@ -153,7 +153,7 @@ describe("PATCH /api/account", () => {
     expect(response.status).toBe(202);
     expect(mocks.requestApproval).toHaveBeenCalledWith(
       expect.any(Request),
-      { userId: "user_1", keyId: "key_1", agentRegistrationId: null },
+      expect.objectContaining({ userId: "user_1", keyId: "key_1", agentRegistrationId: null }),
       "account.rename",
       { name: "Ada" }
     );

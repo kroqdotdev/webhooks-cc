@@ -5,8 +5,7 @@ import { loggablePolarError } from "@/lib/polar";
 import { reportError } from "@/lib/observability";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { checkoutErrorResponse } from "../shared";
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+import { isUuid } from "@/lib/uuid";
 
 /**
  * GET /api/billing/checkouts/{id}: where a checkout link stands (open, paid,
@@ -30,7 +29,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
 
   const { id } = await params;
   const notFound = Response.json({ error: "Checkout link not found" }, { status: 404 });
-  if (!UUID.test(id)) return notFound;
+  if (!isUuid(id)) return notFound;
 
   try {
     const checkout = await getCheckoutLink(id, auth.userId);
@@ -65,7 +64,7 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ i
   if (!auth.success) return auth.response;
 
   const { id } = await params;
-  if (!UUID.test(id)) {
+  if (!isUuid(id)) {
     return Response.json({ error: "Checkout link not found" }, { status: 404 });
   }
 

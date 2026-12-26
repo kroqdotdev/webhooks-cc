@@ -24,17 +24,16 @@ import {
 } from "@/lib/supabase/destinations";
 import { reportError } from "@/lib/observability";
 import type { Json } from "@/lib/supabase/database";
+import { isUuid } from "@/lib/uuid";
 
 type Params = { params: Promise<{ slug: string; id: string }> };
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** One destination: read it, change any of its fields, or remove it. Owner only. */
 export async function GET(request: Request, { params }: Params) {
   const auth = await authenticateRequestRequireUser(request);
   if (!auth.success) return auth.response;
   const { slug, id } = await params;
-  if (!UUID.test(id)) return Response.json({ error: "Destination not found" }, { status: 404 });
+  if (!isUuid(id)) return Response.json({ error: "Destination not found" }, { status: 404 });
   try {
     const endpoint = await ownedEndpoint(auth.userId, slug);
     const destination = endpoint ? await getDestination(endpoint.id, id) : null;
@@ -59,7 +58,7 @@ export async function PATCH(request: Request, { params }: Params) {
   );
   if (rateLimit.response) return rateLimit.response;
   const reply = rateLimitedJson(rateLimit);
-  if (!UUID.test(id)) return reply({ error: "Destination not found" }, 404);
+  if (!isUuid(id)) return reply({ error: "Destination not found" }, 404);
 
   const body = await jsonObject(request);
   if (body instanceof Response) return applyRateLimitHeaders(body, rateLimit);
@@ -193,7 +192,7 @@ export async function DELETE(request: Request, { params }: Params) {
   const auth = await authenticateRequestRequireUser(request);
   if (!auth.success) return auth.response;
   const { slug, id } = await params;
-  if (!UUID.test(id)) return Response.json({ error: "Destination not found" }, { status: 404 });
+  if (!isUuid(id)) return Response.json({ error: "Destination not found" }, { status: 404 });
   try {
     const endpoint = await ownedEndpoint(auth.userId, slug);
     const removed = endpoint ? await deleteDestination(endpoint.id, id) : false;

@@ -57,14 +57,14 @@ import {
 } from "@/lib/billing/change";
 import { formatCents } from "@/lib/team-pricing";
 import {
-  AGENT_BUDGET_RENEWAL_NOTE,
-  getAgentBudget,
+  getAgentBudgetState,
   keyLabel,
   MAX_AGENT_BUDGET_CENTS,
   parseBudgetCents,
   emailBudgetSet,
   setAgentBudget,
 } from "@/lib/billing/agent-budget";
+import { AGENT_BUDGET_RENEWAL_NOTE } from "@/lib/billing/agent-budget-words";
 
 /**
  * What an approval can ask for. Each action checks its parameters when the
@@ -998,7 +998,7 @@ const agentBudget: ActionSpec<AgentBudgetParams> = {
       if (!team) return { ok: false, error: "Team not found or not owner", status: 404 };
       teamName = cleanTeamName(team.name);
     }
-    const current = await getAgentBudget({ userId, teamId: teamId as string | null });
+    const current = await getAgentBudgetState({ userId, teamId: teamId as string | null });
     if (!current) return { ok: false, error: "Not found", status: 404 };
     if (budgetCents <= current.budgetCents) {
       return { ok: false, error: "That does not raise the budget; lower it without an approval" };
@@ -1026,7 +1026,7 @@ const agentBudget: ActionSpec<AgentBudgetParams> = {
   summary: ({ teamId, budgetCents }) =>
     `Set the agent budget of ${teamId ? "a team you own" : "your account"} to ${formatCents(budgetCents)} per 30 days.`,
   details: async ({ teamId, teamName, budgetCents }, userId) => {
-    const current = await getAgentBudget({ userId, teamId });
+    const current = await getAgentBudgetState({ userId, teamId });
     const now = current ? current.budgetCents : null;
     return [
       {

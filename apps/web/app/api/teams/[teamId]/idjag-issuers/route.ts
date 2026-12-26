@@ -18,6 +18,7 @@ import {
 } from "@/lib/agent/org-issuers";
 import { reportError } from "@/lib/observability";
 import { parseJsonBodyWith } from "@/lib/request-validation";
+import { isUuid } from "@/lib/uuid";
 
 /**
  * Organisation ID-JAG issuers a team trusts (lib/agent/org-issuers.ts,
@@ -29,8 +30,6 @@ import { parseJsonBodyWith } from "@/lib/request-validation";
  * AGENT_IDJAG_ORG_ISSUER_PREFIXES empty (production until announced) every
  * call answers 404.
  */
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const addBody = z.object({
   issuer: z.unknown(),
@@ -70,7 +69,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ team
   if (!auth.success) return auth.response;
 
   const { teamId } = await params;
-  if (!UUID.test(teamId)) return notFound();
+  if (!isUuid(teamId)) return notFound();
 
   try {
     const role = await teamRole(teamId, auth.userId);
@@ -103,7 +102,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ tea
   if (!auth.success) return auth.response;
 
   const { teamId } = await params;
-  if (!UUID.test(teamId)) return notFound();
+  if (!isUuid(teamId)) return notFound();
 
   const parsed = await parseJsonBodyWith(request, addBody, {
     message: "Send { issuer, allowed_client_ids? }",

@@ -14,8 +14,6 @@ export function parseAttachmentIndex(value: string): number | null {
   return index < 100 ? index : null;
 }
 
-export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 /** The name a download gets: the attachment's own, or a stand-in. */
 export function attachmentFilename(attachment: EmailAttachment, index: number): string {
   const name = attachment.filename?.trim();

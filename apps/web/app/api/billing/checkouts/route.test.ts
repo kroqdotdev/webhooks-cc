@@ -161,13 +161,13 @@ describe("POST /api/billing/checkouts", () => {
     expect(response.status).toBe(201);
     expect(await response.json()).toEqual({ checkout: view });
     expect(mocks.createCheckoutLink).toHaveBeenCalledWith(
-      {
+      expect.objectContaining({
         userId: "user-1",
         keyId: "key-1",
         agentRegistrationId: "agent-1",
         network: null,
         country: null,
-      },
+      }),
       { kind: "plan", plan: "pro", interval: "month" }
     );
     expect(mocks.auditUserAction).toHaveBeenCalledWith(expect.any(Request), "user-1", {

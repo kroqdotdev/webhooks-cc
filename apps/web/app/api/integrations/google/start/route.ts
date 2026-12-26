@@ -25,12 +25,7 @@ export async function POST(request: Request) {
   const auth = await authenticateRequestRequireUser(request);
   if (!auth.success) return auth.response;
   if (auth.keyId) {
-    return requestApproval(
-      request,
-      { userId: auth.userId, keyId: auth.keyId, agentRegistrationId: auth.agentRegistrationId },
-      "google.connect",
-      {}
-    );
+    return requestApproval(request, auth, "google.connect", {});
   }
   const rateLimit = await checkRateLimitWithInfo(request, "google-connect", 20);
   if (rateLimit.response) return rateLimit.response;

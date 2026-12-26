@@ -4,12 +4,8 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { isRequestRetained } from "@/lib/supabase/requests";
 import { isObjectStorageConfigured, presignGet } from "@/lib/storage/object-store";
 import { verifyAttachmentLink } from "@/lib/storage/attachment-links";
-import {
-  attachmentFilename,
-  attachmentKey,
-  parseAttachmentIndex,
-  UUID,
-} from "@/lib/storage/attachments";
+import { attachmentFilename, attachmentKey, parseAttachmentIndex } from "@/lib/storage/attachments";
+import { isUuid } from "@/lib/uuid";
 
 /** How long the storage link this hands out works; a client follows it at once. */
 const PRESIGN_SECONDS = 300;
@@ -28,7 +24,7 @@ export async function GET(
   const index = parseAttachmentIndex(indexParam);
   const url = new URL(request.url);
   if (
-    !UUID.test(id) ||
+    !isUuid(id) ||
     index === null ||
     !verifyAttachmentLink(id, index, url.searchParams.get("e"), url.searchParams.get("s"))
   ) {
