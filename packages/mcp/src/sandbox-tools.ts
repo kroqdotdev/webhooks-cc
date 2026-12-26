@@ -31,6 +31,7 @@ import {
   listRequestsShape,
   payloadSchemaResult,
   payloadSchemaShape,
+  requestContent,
   waitForRequestShape,
   withErrorHandling,
   type RegisteredToolHandle,
@@ -63,6 +64,9 @@ const SANDBOX = {
 /** MCP clients often give up on a tool call after 60 seconds. */
 const DEFAULT_WAIT_SECONDS = 45;
 const MAX_WAIT_SECONDS = 600;
+/** Where a request cut to fit the output can be had whole, for an agent without an account. */
+const WHOLE_REQUEST_HINT =
+  "The full request is available from the API (GET /api/agent/sandbox/requests/{id}), the SDKs (sandbox.requests.get(id)) or the CLI (whk sandbox request <id>).";
 const DOCS_URL = "https://webhooks.cc/docs/agents";
 
 /** create_endpoint options the sandbox does not have. */
@@ -404,7 +408,7 @@ function sandboxToolSet(
       getRequestShape,
       withErrorHandling(async ({ requestId }) => {
         const sandbox = await session.requireSandbox();
-        return jsonContent(compactRequest(await sandbox.requests.get(requestId)));
+        return requestContent(await sandbox.requests.get(requestId), WHOLE_REQUEST_HINT);
       })
     )
   );
@@ -417,7 +421,7 @@ function sandboxToolSet(
       withErrorHandling(async ({ endpointSlug, timeout, pollInterval }) => {
         const sandbox = await session.requireSandbox();
         const request = await sandbox.requests.waitFor(endpointSlug, { timeout, pollInterval });
-        return jsonContent(compactRequest(request));
+        return requestContent(request, WHOLE_REQUEST_HINT);
       })
     )
   );

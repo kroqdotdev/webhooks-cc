@@ -7,6 +7,7 @@ import {
   ApprovalExpiredError,
   NotFoundError,
   RateLimitError,
+  TEMPLATE_PROVIDERS,
   TimeoutError,
   WebhooksCC,
   WebhooksCCError,
@@ -83,44 +84,7 @@ function createMockClient(overrides: Partial<WebhooksCC> = {}): WebhooksCC {
       ...(overrides.requests ?? {}),
     },
     templates: {
-      listProviders: vi
-        .fn()
-        .mockReturnValue([
-          "stripe",
-          "github",
-          "shopify",
-          "twilio",
-          "slack",
-          "paddle",
-          "linear",
-          "sendgrid",
-          "clerk",
-          "discord",
-          "vercel",
-          "gitlab",
-          "typeform",
-          "standard-webhooks",
-          "meta",
-          "lemonsqueezy",
-          "coinbase-commerce",
-          "razorpay",
-          "cal",
-          "intercom",
-          "telegram",
-          "square",
-          "hubspot",
-          "mailgun",
-          "calendly",
-          "mux",
-          "sentry",
-          "bitbucket",
-          "docusign",
-          "adyen",
-          "paypal",
-          "plaid",
-          "resend",
-          "workos",
-        ]),
+      listProviders: vi.fn(() => [...TEMPLATE_PROVIDERS]),
       get: vi.fn((provider: string) => ({ provider, templates: [], secretRequired: true })),
       ...(overrides.templates ?? {}),
     },
@@ -776,32 +740,11 @@ describe("registerTools", () => {
     ]);
   });
 
-  it("exposes all tier-2 and tier-3 providers in provider template listings", async () => {
+  it("lists every provider of the SDK's catalog", async () => {
     const tools = getRegisteredTools(createMockClient());
-    const result = await tools.list_provider_templates.handler({});
-
-    const providers = parseJsonResult(result).map(
-      (provider: { provider: string }) => provider.provider
-    );
-    expect(providers).toEqual(
-      expect.arrayContaining([
-        "square",
-        "hubspot",
-        "mailgun",
-        "calendly",
-        "mux",
-        "sentry",
-        "bitbucket",
-        "docusign",
-        "adyen",
-        "paypal",
-        "plaid",
-        "resend",
-        "workos",
-      ])
-    );
-    // 21 tier-1 + 7 tier-2 + 4 tier-3 + Resend and WorkOS = 34 named providers.
-    expect(providers).toHaveLength(34);
+    const listed = parseJsonResult(await tools.list_provider_templates.handler({}));
+    expect(listed.map((item: { provider: string }) => item.provider)).toEqual(TEMPLATE_PROVIDERS);
+    expect(listed).toHaveLength(34);
   });
 
   // verify_signature exercises the real SDK verification path through the MCP
@@ -895,6 +838,21 @@ describe("registerTools", () => {
       );
       expect(wrongMethod.valid).toBe(false);
     });
+  });
+
+  it("verify_signature asks for the provider when only a credential is given", async () => {
+    const tools = getRegisteredTools(
+      createMockClient({
+        requests: { get: vi.fn(async () => makeRequest()) } as unknown as WebhooksCC["requests"],
+      })
+    );
+    for (const credential of [{ publicKey: "ab" }, { secret: "s" }]) {
+      const result = await tools.verify_signature.handler({ requestId: "req_123", ...credential });
+      expect(result.isError).toBe(true);
+      expect(parseJsonResult(result).message).toBe(
+        "A secret or publicKey needs a provider. Pass provider, such as stripe."
+      );
+    }
   });
 
   it("send_webhook allows secretless provider templates (plaid) without a secret", async () => {
@@ -1546,7 +1504,14 @@ describe("registerTools", () => {
         { id: "s1", kind: "share", endedAt: null },
         { id: "s2", kind: "live", endedAt: null },
       ],
-      usage: { month: "2026-11", bytes: 2, limitBytes: 1, over: true, resetsAt: "2026-12-01" },
+      usage: {
+        month: "2026-11",
+        bytes: 2,
+        limitBytes: 1,
+        over: true,
+        resetsAt: "2026-12-01",
+        message: "Your previews are paused. They open again on 1 December.",
+      },
       limits: {
         plan: "free",
         shares: 1,
@@ -1563,7 +1528,9 @@ describe("registerTools", () => {
     );
     const listed = parseJsonResult(await tools.list_shares.handler({}));
     const hints = (listed.hints as string[]).join(" ");
-    expect(hints).toContain("paused until 2026-12-01");
+    // The server's own words: it knows whether a larger plan exists.
+    expect(hints).toContain(full.usage.message);
+    expect(hints).not.toContain("larger plan");
     expect(hints).toContain("stop_share");
     expect(hints).toContain("120 minutes");
     expect(hints).toContain("Pro and Business");
@@ -1571,7 +1538,7 @@ describe("registerTools", () => {
     const quiet = vi.fn(async () => ({
       ...full,
       shares: [],
-      usage: { ...full.usage, over: false },
+      usage: { ...full.usage, over: false, message: null },
       limits: { ...full.limits, sessionMinutes: null, passwords: true },
     }));
     const calm = getRegisteredTools(
@@ -2016,7 +1983,7 @@ describe("registerTools", () => {
       endpoint: { slug: "flow-ep", url: "https://go.webhooks.cc/w/flow-ep" },
       request: { id: "req_flow" },
       verification: { valid: true },
-      replayResponse: new Response("ok", { status: 200, statusText: "OK" }),
+      replayResponse: new Response('"'.repeat(30_000), { status: 200, statusText: "OK" }),
       cleanedUp: true,
     }));
 
@@ -2053,6 +2020,8 @@ describe("registerTools", () => {
     expect(replayTo).toHaveBeenCalledWith("http://localhost:3001/webhooks");
     expect(cleanup).toHaveBeenCalled();
     expect(result.replayResponse.status).toBe(200);
+    // An answer full of quotes grows when escaped: cut, and still valid JSON.
+    expect(result.replayResponse.bodyTruncated).toBe(true);
     expect(result.cleanedUp).toBe(true);
   });
 
@@ -2972,6 +2941,36 @@ describe("email and forwarding tools", () => {
     }
   });
 
+  it.each([
+    ["render_email", { requestId: "e1", format: "json" }],
+    ["render_email", { requestId: "e1", format: "json", targetUrl: "http://localhost:3000/in" }],
+    ["send_to", { url: "http://localhost:3000/in" }],
+    ["replay_request", { requestId: "r1", targetUrl: "http://localhost:3000/in" }],
+    ["send_webhook", { slug: "acme", body: {} }],
+    ["preview_webhook", { url: "http://localhost:3000/in" }],
+  ])("%s keeps a long body valid JSON when it is cut: %j", async (name, args) => {
+    for (const body of ['"'.repeat(30_000), "x".repeat(40_000)]) {
+      const answer = async () => new Response(body, { status: 500 });
+      const fetched = vi.spyOn(globalThis, "fetch").mockImplementation(answer);
+      const tools = getRegisteredTools(
+        createMockClient({
+          emails: { render: vi.fn(async () => ({ headers: {}, body })) } as never,
+          endpoints: { send: answer } as never,
+          requests: { replay: answer } as never,
+          sendTo: answer,
+          buildRequest: vi.fn(async () => ({ url: "http://localhost", body })) as never,
+        })
+      );
+      const output = await tools[name].handler(args);
+      fetched.mockRestore();
+      expect(output.content[0].text.length).toBeLessThanOrEqual(32_768);
+      const cut = parseJsonResult(output);
+      expect(cut.bodyTruncated).toBe(true);
+      expect(cut.body.length).toBeGreaterThan(16_000);
+      expect(body.startsWith(cut.body)).toBe(true);
+    }
+  });
+
   it("configures forwarding and reads or rotates the secret", async () => {
     const forwarding = {
       configure: vi.fn(async () => ({
@@ -3055,6 +3054,11 @@ describe("email and forwarding tools", () => {
     });
     await tools.test_forwarding.handler({ slug: "acme", kind: "email" });
     expect(forwarding.test).toHaveBeenLastCalledWith("acme", { kind: "email" });
+    // Without a destination the API picks the request itself: refused, so
+    // another one never goes out instead.
+    const picked = await tools.test_forwarding.handler({ slug: "acme", requestId: "e1" });
+    expect(picked.isError).toBe(true);
+    expect(forwarding.test).toHaveBeenCalledTimes(2);
     expect(
       parseJsonResult(
         await tools.list_deliveries.handler({ requestId: "e1", limit: 5, status: "all" })

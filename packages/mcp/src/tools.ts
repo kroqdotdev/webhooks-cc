@@ -2,7 +2,7 @@ import { z } from "zod";
 import { runAsTool } from "./tool-calls";
 import {
   diffRequests,
-  extractJsonField,
+  parseJsonBody,
   parseDuration,
   MOCK_RESPONSE_DELAY_MAX,
   MOCK_RESPONSE_DELAY_MIN,
@@ -55,7 +55,10 @@ import {
   compactRequest,
   cutEmailText,
   cutStringToFit,
+  fitJson,
+  fits,
   jsonSize,
+  largestThatFits,
   keepOnly,
   MAX_OUTPUT,
   omitHeaders,
@@ -638,7 +641,7 @@ export function listWithoutBodies(requests: object[]): ToolResult {
     }
     return item;
   });
-  if (jsonSize(items) > MAX_OUTPUT) {
+  if (!fits(items, MAX_OUTPUT)) {
     for (const item of items) {
       if (item.kind === "email") continue;
       omitHeaders(item);
@@ -864,7 +867,7 @@ function approvalResultText(result: Record<string, unknown>): string {
     return `Approved. The chosen spreadsheet is ${String(result.spreadsheetId)} (${String(result.url)}), on connection ${String(result.connectionId)}${tabs ? `; its tabs: ${tabs}` : ""}. Use them in a Sheets destination's config.`;
   }
   if (Array.isArray(result.fields)) {
-    return `Approved. AI setup proposed (nothing is saved until you apply it):\n${JSON.stringify(result, null, 2)}`;
+    return `Approved. AI setup proposed (nothing is saved until you apply it):\n${serializeJson(result)}`;
   }
   if (typeof result.connectionId === "string") {
     return `Approved. The Google account ${result.email ? `${String(result.email)} ` : ""}is connected as ${result.connectionId}.`;
@@ -891,7 +894,7 @@ function approvalResultText(result: Record<string, unknown>): string {
       ? "Approved. The account's display name was cleared."
       : `Approved. The account's display name is now "${String(result.name)}".`;
   }
-  return `Approved and done: ${JSON.stringify(result)}`;
+  return `Approved and done: ${serializeJson(result)}`;
 }
 
 const APPROVAL_REFUSED =
@@ -1105,70 +1108,58 @@ export function textContent(text: string): ToolResult {
   return { content: [{ type: "text", text }] };
 }
 
-function serializeJson(value: unknown, limit = MAX_BODY_SIZE): string {
-  const full = JSON.stringify(value, null, 2);
-  if (full.length <= limit) {
-    return full;
+/**
+ * `value` as every tool returns it: always whole JSON within the output
+ * limit. A list too long for it keeps its first items; anything else is cut
+ * by fitJson.
+ */
+function serializeJson(value: unknown): string {
+  if (!Array.isArray(value) || fits(value, MAX_BODY_SIZE)) {
+    return fitJson(value, MAX_BODY_SIZE);
   }
-
-  if (Array.isArray(value)) {
-    let low = 0;
-    let high = value.length;
-    let best = JSON.stringify(
-      { items: [], truncated: true, total: value.length, returned: 0 },
-      null,
-      2
-    );
-
-    while (low <= high) {
-      const mid = Math.floor((low + high) / 2);
-      const candidate = JSON.stringify(
-        {
-          items: value.slice(0, mid),
-          truncated: true,
-          total: value.length,
-          returned: mid,
-        },
-        null,
-        2
-      );
-
-      if (candidate.length <= limit) {
-        best = candidate;
-        low = mid + 1;
-      } else {
-        high = mid - 1;
-      }
-    }
-
-    return best;
-  }
-
-  return full.slice(0, limit) + `\n... [truncated, ${full.length} chars total]`;
+  const cut = (count: number) => ({
+    items: value.slice(0, count),
+    truncated: true,
+    total: value.length,
+    returned: count,
+  });
+  const count = largestThatFits(1, value.length, (n) => fits(cut(n), MAX_BODY_SIZE));
+  return fitJson(cut(count), MAX_BODY_SIZE);
 }
 
 /**
  * `value` with the array `value[key]` cut to as many leading items as fit
- * the output, the way serializeJson cuts a top-level array, so an object
- * wrapping a list stays valid JSON.
+ * the output, and at least one, the way serializeJson cuts a top-level array.
+ * `alongside` gives the fields that depend on which items are left.
  */
-function fitArrayField(value: Record<string, unknown>, key: string): Record<string, unknown> {
+function fitArrayField<T>(
+  value: Record<string, unknown>,
+  key: string,
+  alongside: (shown: T[]) => object = () => ({})
+): Record<string, unknown> {
   const items = value[key];
-  if (!Array.isArray(items) || jsonSize(value) <= MAX_BODY_SIZE) return value;
-  const cut = (count: number) => ({
-    ...value,
-    [key]: items.slice(0, count),
-    truncated: true,
-    returned: count,
-  });
-  let low = 0;
-  let high = items.length;
-  while (low < high) {
-    const mid = Math.ceil((low + high) / 2);
-    if (jsonSize(cut(mid)) <= MAX_BODY_SIZE) low = mid;
-    else high = mid - 1;
-  }
-  return cut(low);
+  if (!Array.isArray(items) || fits(value, MAX_BODY_SIZE)) return value;
+  const cut = (count: number) => {
+    const shown = items.slice(0, count);
+    return { ...value, [key]: shown, truncated: true, returned: count, ...alongside(shown) };
+  };
+  const least = Math.min(1, items.length);
+  return cut(largestThatFits(least, items.length, (n) => fits(cut(n), MAX_BODY_SIZE)));
+}
+
+/**
+ * The value at a dot path, as the SDK's extractJsonField finds it, in a body
+ * that is parsed already: that one parses it again, and keeps a copy, for
+ * every path.
+ */
+function valueAt(body: unknown, path: string): unknown {
+  return path.split(".").reduce<unknown>((current, part) => {
+    if (typeof current !== "object" || current === null) return undefined;
+    const key = Array.isArray(current) ? String(Number(part)) : part;
+    return Object.prototype.hasOwnProperty.call(current, key)
+      ? (current as JsonRecord)[key]
+      : undefined;
+  }, body);
 }
 
 /** Epoch milliseconds as ISO 8601, or null. */
@@ -1197,7 +1188,8 @@ const FULL_REQUEST_HINT =
 
 const SEARCH_SHORTENED_NOTE = `Some requests were shortened to fit the output (bodyTruncated with bodySize, or shortened: true for a summary); get_request with the id returns as much of one request as fits. ${FULL_REQUEST_HINT}`;
 
-const REQUEST_SHORTENED_NOTE = `This request was cut to fit the output: its body (bodyTruncated, with bodySize), or everything but a summary (shortened: true). ${FULL_REQUEST_HINT}`;
+const REQUEST_SHORTENED_NOTE =
+  "This request was cut to fit the output: its body (bodyTruncated, with bodySize), or everything but a summary (shortened: true).";
 
 /** A string cut to `max` characters, for a summary. */
 function clip(value: unknown, max: number): string | undefined {
@@ -1241,21 +1233,17 @@ function shortenRequest(
   share: number,
   sizeOf: (value: unknown) => number
 ): JsonRecord {
-  if (sizeOf(request) <= share) return request;
-  if (typeof request.body === "string") {
-    const body = request.body;
-    // Escaping can make a body longer in JSON than it is, so cut until it fits.
-    let keep = body.length - (sizeOf(request) - share) - 96;
-    while (keep > 0) {
-      const cut = {
-        ...request,
-        body: sliceText(body, keep),
-        bodyTruncated: true,
-        bodySize: body.length,
-      };
-      if (sizeOf(cut) <= share) return cut;
-      keep = Math.floor(keep / 2);
-    }
+  const { body } = request;
+  // A body longer than that is not printed only to measure it.
+  const tooLong = typeof body === "string" && body.length > share;
+  if (!tooLong && sizeOf(request) <= share) return request;
+  if (typeof body === "string") {
+    const cut: JsonRecord = { ...request, body: "", bodyTruncated: true, bodySize: body.length };
+    // What the place it is listed in adds to its own size.
+    const around = sizeOf(cut) - jsonSize(cut);
+    cut.body = body;
+    cutStringToFit(cut, cut, "body", "bodyTruncated", share - around);
+    if (cut.body && sizeOf(cut) <= share) return cut;
   }
   const email = request.email as JsonRecord | null | undefined;
   const summary: JsonRecord = {
@@ -1280,25 +1268,20 @@ function shortenRequest(
 /**
  * One request as a tool's whole output: always valid JSON, so a request
  * larger than the output is cut the way a search page's requests are and
- * says where the whole of it can be had.
+ * says where the whole of it can be had (`wholeRequestHint`).
  */
-function requestContent(request: Parameters<typeof compactRequest>[0]): ToolResult {
+export function requestContent(
+  request: Parameters<typeof compactRequest>[0],
+  wholeRequestHint = FULL_REQUEST_HINT
+): ToolResult {
   const compact = compactRequest(request) as unknown as JsonRecord;
-  if (jsonSize(compact) <= MAX_BODY_SIZE) return jsonContent(compact);
-  return jsonContent(
-    shortenRequest({ ...compact, note: REQUEST_SHORTENED_NOTE }, MAX_BODY_SIZE, jsonSize)
-  );
+  if (fits(compact, MAX_BODY_SIZE)) return jsonContent(compact);
+  const note = `${REQUEST_SHORTENED_NOTE} ${wholeRequestHint}`;
+  return jsonContent(shortenRequest({ ...compact, note }, MAX_BODY_SIZE, jsonSize));
 }
 
 export function jsonContent(value: unknown): ToolResult {
   return textContent(serializeJson(value));
-}
-
-/** Read response body with size limit to avoid unbounded memory usage. */
-async function readBodyTruncated(response: Response, limit = MAX_BODY_SIZE): Promise<string> {
-  const text = await response.text();
-  if (text.length <= limit) return text;
-  return text.slice(0, limit) + `\n... [truncated, ${text.length} chars total]`;
 }
 
 function splitHint(message: string): { message: string; hint: string | null } {
@@ -1453,7 +1436,7 @@ function errorPayload(error: unknown, remote: boolean): ToolErrorPayload {
 }
 
 function serializeError(error: unknown, remote = false): string {
-  return JSON.stringify(errorPayload(error, remote), null, 2);
+  return serializeJson(errorPayload(error, remote));
 }
 
 /**
@@ -1468,7 +1451,7 @@ export function errorResult(code: ToolErrorCode, message: string, hint?: string)
     hint: hint ?? null,
     retryAfter: null,
   };
-  return { ...textContent(JSON.stringify(payload, null, 2)), isError: true };
+  return { ...jsonContent(payload), isError: true };
 }
 
 export interface ErrorHandlingOptions {
@@ -1587,7 +1570,7 @@ function ensureVerifyArgs(args: {
  * A response as the tools report it: status, the reason phrase when the
  * answer carried one (HTTP/2 and the notify proxy carry none, and a phrase
  * made up from the status would claim what the server never sent), and the
- * body, truncated.
+ * body, which the caller cuts to fit its output.
  */
 export async function summarizeResponse(response: Response): Promise<{
   status: number;
@@ -1597,7 +1580,7 @@ export async function summarizeResponse(response: Response): Promise<{
   return {
     status: response.status,
     ...(response.statusText ? { statusText: response.statusText } : {}),
-    body: await readBodyTruncated(response),
+    body: await response.text(),
   };
 }
 
@@ -1719,13 +1702,6 @@ const ESSENTIAL_DETAIL_FIELDS = [
  * text gets what room is left; and at last the subject is cut, so it always
  * fits.
  */
-/** A rendered email for the output budget: its body cut to fit, and said so. */
-function shrinkRendered(rendered: Record<string, unknown>, max: number): Record<string, unknown> {
-  const body = typeof rendered.body === "string" ? rendered.body : "";
-  if (body.length <= max - 1024) return rendered;
-  return { ...rendered, body: body.slice(0, max - 1024), bodyTruncated: true };
-}
-
 function emailDetail(
   client: WebhooksCC,
   email: EmailRequest,
@@ -2049,11 +2025,8 @@ export function shareHints(list: TunnelShareList, remote = false): string[] {
   // Only your own previews take your slots: a teammate's under a team name
   // counts against theirs.
   const previews = list.shares.filter((s) => s.kind !== "live" && !s.endedAt && s.mine !== false);
-  if (usage?.over) {
-    hints.push(
-      `This month's shared data is used up, so previews are paused until ${usage.resetsAt}. A larger plan (Pro 25 GB, Business 150 GB) raises it; the person upgrades on webhooks.cc.`
-    );
-  }
+  // The server's words, which offer a larger plan only where there is one.
+  if (usage?.message) hints.push(usage.message);
   if (limits && previews.length >= limits.shares) {
     hints.push(
       `All ${limits.shares} of the plan's preview slots are in use: stop one with stop_share (its id is in shares) before ${start}.`
@@ -2896,7 +2869,7 @@ export function registerTools(
       // The cursor reads on after every match of this page, so every match
       // is listed, shortened where the output would not hold it.
       const requests = page.requests.map(compactRequest);
-      if (jsonSize(envelope(requests, false)) <= MAX_BODY_SIZE) {
+      if (fits(envelope(requests, false), MAX_BODY_SIZE)) {
         return jsonContent(envelope(requests, false));
       }
       // 8: what the brackets of a list with items take over an empty one's.
@@ -3066,9 +3039,7 @@ export function registerTools(
           format,
           ...(mailgunSigningKey ? { mailgunSigningKey } : {}),
         });
-        return jsonContent(
-          shrinkRendered(rendered as unknown as Record<string, unknown>, MAX_BODY_SIZE)
-        );
+        return jsonContent(rendered);
       }
       // Posted to a handler, the body is the exact bytes, so SendGrid and
       // Mailgun forms carry binary attachments as the providers post them.
@@ -3128,8 +3099,9 @@ export function registerTools(
     },
     withErrorHandling(async ({ requestId, jsonPaths }) => {
       const request = await client.requests.get(requestId);
+      const body = parseJsonBody(request);
       const extracted = Object.fromEntries(
-        jsonPaths.map((path) => [path, extractJsonField(request, path) ?? null])
+        jsonPaths.map((path) => [path, valueAt(body, path) ?? null])
       );
       return jsonContent(extracted);
     })
@@ -3207,8 +3179,10 @@ export function registerTools(
       }
 
       // Client-side verification with explicit provider/secret
+      if (!provider)
+        throw new Error("A secret or publicKey needs a provider. Pass provider, such as stripe.");
       const verificationOptions = ensureVerifyArgs({
-        provider: provider!,
+        provider,
         secret,
         publicKey,
         url,
@@ -4014,6 +3988,11 @@ export function registerTools(
           })
         );
       }
+      if (requestId) {
+        throw new Error(
+          "Pass destinationId with requestId. list_destinations gives the destination's id."
+        );
+      }
       return jsonContent(await client.forwarding.test(slug, kind ? { kind } : {}));
     })
   );
@@ -4051,12 +4030,19 @@ export function registerTools(
           ...(destinationId ? { destinationId } : {}),
         }),
       ]);
-      return jsonContent({
-        summary,
-        deliveries,
-        nextCursor:
-          deliveries.length === limit ? (deliveries[deliveries.length - 1]?.cursor ?? null) : null,
-      });
+      const nextCursor = (rows: typeof deliveries) => rows[rows.length - 1]?.cursor ?? null;
+      return jsonContent(
+        fitArrayField(
+          {
+            summary,
+            deliveries,
+            nextCursor: deliveries.length === limit ? nextCursor(deliveries) : null,
+          },
+          "deliveries",
+          // Rows left out are the next page's.
+          (shown: typeof deliveries) => ({ nextCursor: nextCursor(shown) })
+        )
+      );
     })
   );
 

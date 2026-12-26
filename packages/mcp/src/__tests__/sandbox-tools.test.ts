@@ -233,6 +233,47 @@ describe("sandbox tools (no API key)", () => {
     expect(spy).toHaveBeenCalledTimes(2);
   });
 
+  it("answers a request larger than the output as valid JSON, its body cut", async () => {
+    const sandbox = fakeSandbox();
+    const big = { ...(await sandbox.requests.get()), body: "x".repeat(40_000) };
+    sandbox.requests.get.mockResolvedValue(big);
+    sandbox.requests.waitFor.mockResolvedValue(big);
+    vi.spyOn(WebhooksCC, "sandbox").mockResolvedValue(sandbox as unknown as SandboxClient);
+    const { call } = await connect();
+    await call("create_endpoint");
+    const cut = { id: "req1", bodyTruncated: true, bodySize: 40_000 };
+    const { body: answer } = await call("get_request", { requestId: "req1" });
+    expect(answer).toMatchObject(cut);
+    // The account's routes and commands refuse an agent without an account.
+    expect(answer.note).toContain("GET /api/agent/sandbox/requests/{id}");
+    expect(answer.note).toContain("whk sandbox request <id>");
+    expect(answer.note).not.toContain("/api/requests/");
+    const { body: waited } = await call("wait_for_request", { endpointSlug: "sbx1" });
+    expect(waited).toMatchObject(cut);
+    expect(waited.note).toBe(answer.note);
+  });
+
+  it.each([
+    [
+      "JSON",
+      JSON.stringify(Array.from({ length: 6_000 }, (_, id) => ({ id, type: "a.b", ok: true }))),
+    ],
+    ["quotes", '"'.repeat(300_000)],
+  ])("shows as much of a large body of %s as fits", async (_, body) => {
+    const sandbox = fakeSandbox();
+    sandbox.requests.get.mockResolvedValue({ ...(await sandbox.requests.get()), body });
+    vi.spyOn(WebhooksCC, "sandbox").mockResolvedValue(sandbox as unknown as SandboxClient);
+    const { call } = await connect();
+    await call("create_endpoint");
+    const { body: answer } = await call("get_request", { requestId: "req1" });
+    expect(answer).toMatchObject({ bodyTruncated: true, bodySize: body.length });
+    expect(body.startsWith(answer.body)).toBe(true);
+    // Escaped as it is sent, the body fills what the other fields leave.
+    const size = JSON.stringify(answer, null, 2).length;
+    expect(size).toBeLessThanOrEqual(32_768);
+    expect(size).toBeGreaterThan(32_760);
+  });
+
   it("refuses what needs an account", async () => {
     vi.spyOn(WebhooksCC, "sandbox").mockResolvedValue(fakeSandbox() as unknown as SandboxClient);
     const { call } = await connect();
@@ -394,6 +435,13 @@ describe("sandbox tools (no API key)", () => {
     } finally {
       delete process.env.WHK_MCP_READ_ONLY;
     }
+  });
+
+  it("starts with the account's tools when WHK_API_KEY is set", async () => {
+    process.env.WHK_API_KEY = "whcc_envtest";
+    const names = await (await connect()).names();
+    expect(names).toContain("send_webhook");
+    expect(names).not.toContain("connect_account");
   });
 
   it("starts with the full tools for a saved connection, and falls back when it is revoked", async () => {

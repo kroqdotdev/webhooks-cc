@@ -1,6 +1,6 @@
 import type { Request } from "@webhooks-cc/sdk";
 
-/** Tool output past this many characters is cut (see serializeJson in tools.ts). */
+/** Tool output past this many characters is cut (see fitJson). */
 export const MAX_OUTPUT = 32_768;
 
 /** An email's text part is cut to this many characters in tool and resource output. */
@@ -29,6 +29,20 @@ type JsonObject = Record<string, unknown>;
 /** The length of `value` as tool output prints it. */
 export function jsonSize(value: unknown): number {
   return JSON.stringify(value, null, 2).length;
+}
+
+/** The largest number above `low`, up to `high`, that `fits`, or `low` when none does. */
+export function largestThatFits(
+  low: number,
+  high: number,
+  fits: (candidate: number) => boolean
+): number {
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    if (fits(mid)) low = mid;
+    else high = mid - 1;
+  }
+  return low;
 }
 
 /** The first `end` UTF-16 units of `text`, one fewer if that would split a surrogate pair. */
@@ -211,16 +225,132 @@ export function cutStringToFit(
   holder[flag] = true;
   // The serialized slice takes the place of the two characters of "".
   const room = budget - jsonSize(root) + 2;
-  let low = 0;
-  let high = value.length;
-  while (low < high) {
-    const mid = Math.ceil((low + high) / 2);
-    if (JSON.stringify(sliceText(value, mid)).length <= room) low = mid;
-    else high = mid - 1;
-  }
-  const kept = sliceText(value, Math.max(low, floor));
+  const longest = largestThatFits(
+    0,
+    Math.min(value.length, room),
+    (length) => JSON.stringify(sliceText(value, length)).length <= room
+  );
+  const kept = sliceText(value, Math.max(longest, floor));
   holder[key] = kept;
   if (kept.length === value.length && !flagged) delete holder[flag];
+}
+
+/** Strings are cut no shorter than this before fitJson leaves entries out. */
+const MIN_TEXT = 200;
+
+/** The most characters of a string, items of a list and entries of an object that are printed. */
+interface PrintLimits {
+  text: number;
+  items: number;
+  entries: number;
+}
+
+/** The keys of the objects read so far: listing those of a large one costs more than printing it. */
+type KeyCache = Map<object, string[]>;
+
+const NO_LIMITS: PrintLimits = { text: Infinity, items: Infinity, entries: Infinity };
+
+/**
+ * `value` as JSON cut to `limits`, or null when that is longer than `budget`.
+ * It reads no further than the budget goes, so its cost follows the output
+ * and never the size of `value`: the hosted server runs it on data that
+ * anyone sent, in the process that serves the site.
+ */
+function printWithin(
+  value: unknown,
+  limits: PrintLimits,
+  budget: number,
+  keys: KeyCache = new Map()
+): string | null {
+  let room = budget;
+  let missing = false;
+  // Counts less than what is printed, so what it gives up on never fits.
+  const copy = (given: unknown, depth: number): unknown => {
+    const { toJSON } = (given ?? {}) as { toJSON?: unknown };
+    const data: unknown = typeof toJSON === "function" ? toJSON.call(given) : given;
+    if (typeof data === "string") {
+      room -= Math.min(data.length, limits.text);
+      return room < 0 ? "" : sliceText(data, limits.text);
+    }
+    if (data === null || typeof data !== "object") return data;
+    // A line of its own, indented, for each item and entry.
+    const line = 2 * depth + 2;
+    if (Array.isArray(data)) {
+      const items: unknown[] = [];
+      for (const item of data) {
+        if (items.length === limits.items) break;
+        if ((room -= line) < 0) return null;
+        if (typeof item === "string" && item.length > limits.text) missing = true;
+        items.push(copy(item, depth + 1));
+      }
+      if (items.length < data.length) missing = true;
+      return items;
+    }
+    const entries: [string, unknown][] = [];
+    const flags: [string, unknown][] = [];
+    if (!keys.has(data)) keys.set(data, Object.keys(data));
+    for (const key of keys.get(data)!) {
+      const child = (data as JsonObject)[key];
+      if (child === undefined) continue;
+      if (entries.length === limits.entries) {
+        missing = true;
+        break;
+      }
+      if ((room -= line + key.length) < 0) return null;
+      if (typeof child === "string" && child.length > limits.text) {
+        flags.push([`${key}Truncated`, true]);
+      } else if (Array.isArray(child) && child.length > limits.items) {
+        flags.push([`${key}Total`, child.length]);
+      }
+      entries.push([key, copy(child, depth + 1)]);
+    }
+    return Object.fromEntries([...entries, ...flags]);
+  };
+  const data = copy(value, 1);
+  if (room < 0) return null;
+  const whole = data !== null && typeof data === "object" && !Array.isArray(data);
+  const text = JSON.stringify(missing && whole ? { ...data, truncated: true } : data, null, 2);
+  return text.length <= budget ? text : null;
+}
+
+/** Whether `value` as tool output prints it takes at most `budget` characters. */
+export function fits(value: unknown, budget: number): boolean {
+  return printWithin(value, NO_LIMITS, budget) !== null;
+}
+
+/**
+ * `value` as JSON of at most `budget` characters, whatever it holds. When it
+ * is longer, its longest strings are cut to one length, the largest that
+ * fits, each with `<key>Truncated: true` in the same object. When that is not
+ * enough, every list keeps only its first items, with the full count in
+ * `<key>Total`, and at last every object only its first entries.
+ * `truncated: true` on the whole says that items or entries, or the text of a
+ * list's items, are missing.
+ */
+export function fitJson(value: unknown, budget: number): string {
+  const keys: KeyCache = new Map();
+  const print = (limits: Partial<PrintLimits>) =>
+    printWithin(value, { ...NO_LIMITS, ...limits }, budget, keys);
+  // Near enough the largest: it stops once the output is 98% full.
+  const longest = (low: number, high: number, limits: (count: number) => Partial<PrintLimits>) => {
+    let best = print(limits(low));
+    while (best !== null && low < high && best.length < 0.98 * budget) {
+      const count = Math.ceil((low + high) / 2);
+      const text = print(limits(count));
+      if (text === null) high = count - 1;
+      else [low, best] = [count, text];
+    }
+    return best;
+  };
+  // The shortest item, a digit, takes 6 characters with its line.
+  const most = Math.floor(budget / 6);
+  return (
+    print({}) ??
+    longest(MIN_TEXT, budget, (text) => ({ text })) ??
+    longest(1, most, (items) => ({ text: MIN_TEXT, items })) ??
+    longest(0, most, (count) => ({ text: MIN_TEXT, items: count, entries: count })) ??
+    "{}"
+  );
 }
 
 /** Keeps only the first entry of the list `holder[key]`, with the full count in `${key}Total`. */
