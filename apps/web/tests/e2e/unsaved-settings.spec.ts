@@ -152,6 +152,18 @@ test("the account menu's Dashboard link asks before Settings closes", async ({ p
 
   await openAccountMenu(page);
   await page.getByRole("menuitem", { name: "Dashboard" }).click();
+  await expectAsked(page);
+  // Leaving again before Keep editing has put the address back asks again too.
+  await dialog(page)
+    .getByRole("button", { name: "Keep editing" })
+    .evaluate((button: HTMLElement) => {
+      button.click();
+      (window as unknown as { next: { router: { push(href: string): void } } }).next.router.push(
+        "/dashboard"
+      );
+    });
+  await expect.poll(() => viewOf(page)).toBeNull();
+  await expectAsked(page);
   await dialog(page).getByRole("button", { name: "Discard" }).click();
   await expect(dialog(page)).toBeHidden();
   await expect(nameField(page)).toBeHidden();
