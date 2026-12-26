@@ -26,13 +26,11 @@
  * from the suite's documents, since the issuer's https host does not exist.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import * as jose from "jose";
 import { randomBytes, randomUUID } from "node:crypto";
 import { getLastMessageForEmail } from "@/lib/email/dev-transport";
 import { hashApiKey } from "@/lib/supabase/api-keys";
 import {
-  adminClient,
   APP,
   bearer,
   cleanupRegistrations,
@@ -44,6 +42,7 @@ import {
   type AgentRoutes,
 } from "./agent-helpers";
 import { psqlSession } from "./helpers/psql";
+import { adminClient, anonClient } from "./helpers/clients";
 
 const PREFIX = "https://identity.idjag-test.local/issuers/";
 configureAgentEnv({ AGENT_IDJAG_ORG_ISSUER_PREFIXES: PREFIX });
@@ -113,9 +112,7 @@ async function makeUser(email: string): Promise<{ id: string; session: string }>
   });
   if (error) throw error;
   userIds.push(data.user!.id);
-  const anon = createClient(process.env.SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  });
+  const anon = anonClient();
   const { data: signIn, error: signInError } = await anon.auth.signInWithPassword({
     email,
     password: PASSWORD,

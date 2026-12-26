@@ -8,7 +8,7 @@
  * .env.local; the difficulty is lowered so registrations solve instantly.
  */
 import { createHash } from "node:crypto";
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { solveChallenge, type PowChallenge } from "@webhooks-cc/sdk";
 
 export function configureAgentEnv(extra: Record<string, string> = {}): void {
@@ -32,13 +32,6 @@ export function configureAgentEnv(extra: Record<string, string> = {}): void {
     AGENT_POW_COUNT: "2",
     ...extra,
   });
-}
-
-export function adminClient(): SupabaseClient {
-  const url = process.env.SUPABASE_URL;
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!url || !key) throw new Error("SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required");
-  return createClient(url, key, { auth: { autoRefreshToken: false, persistSession: false } });
 }
 
 export function sha256Hex(input: string): string {

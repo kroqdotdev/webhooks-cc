@@ -1,18 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import { createEndpointForUser } from "@/lib/supabase/endpoints";
+import { adminClient, anonClient } from "./helpers/clients";
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SUPABASE_URL = process.env.SUPABASE_URL;
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-
-if (!SERVICE_ROLE_KEY) {
-  throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required for integration tests");
-}
-
-const admin = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient();
 
 const ts = Date.now();
 const createdUserIds: string[] = [];
@@ -172,12 +162,8 @@ describe("endpoint_daily_stats", () => {
 });
 
 describe("audit_events and endpoint_daily_stats access", () => {
-  const anonKey = process.env.SUPABASE_ANON_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-
-  it.skipIf(!anonKey)("are not readable or writable by anon", async () => {
-    const anon = createClient(SUPABASE_URL, anonKey!, {
-      auth: { autoRefreshToken: false, persistSession: false },
-    });
+  it("are not readable or writable by anon", async () => {
+    const anon = anonClient();
 
     for (const table of ["audit_events", "endpoint_daily_stats"] as const) {
       const { error } = await anon.from(table).select("*").limit(1);

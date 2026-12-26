@@ -6,7 +6,6 @@
  * Requires both the web app (port 3000) and receiver (port 3001) to be running.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import { createEndpointForUser } from "@/lib/supabase/endpoints";
 import {
   byteaToBase64,
@@ -14,17 +13,11 @@ import {
   listRequestsForEndpointByUser,
 } from "@/lib/supabase/requests";
 import { searchRequestsForUser, countSearchRequests } from "@/lib/supabase/search";
-
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SUPABASE_URL = process.env.SUPABASE_URL;
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-if (!SERVICE_ROLE_KEY) throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required");
+import { adminClient } from "./helpers/clients";
 
 const RECEIVER_URL = process.env.NEXT_PUBLIC_WEBHOOK_URL ?? "http://localhost:3001";
 
-const admin = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient();
 
 const TEST_EMAIL = `test-rawbody-${Date.now()}@webhooks-test.local`;
 const TEST_PASSWORD = "TestPassword123!";

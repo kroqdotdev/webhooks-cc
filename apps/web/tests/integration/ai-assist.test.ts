@@ -1,13 +1,13 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import { GET, POST } from "@/app/api/endpoints/[slug]/layouts/assist/route";
 import { getUsageForUser } from "@/lib/supabase/usage";
 import { decideApproval, pollApproval, reviewApproval } from "@/lib/approvals/store";
 import { generateApiKey, hashApiKey } from "@/lib/supabase/api-keys";
 import { resetSwitchCache, setSwitch } from "@/lib/ops/switches";
 import { GET as opsSwitchesGet, POST as opsSwitchesPost } from "@/app/api/ops/switches/route";
+import { adminClient, anonClient } from "./helpers/clients";
 
 // Staff sign-in (a session past two-factor) is stood in for: the ops routes
 // admit the user id in x-test-staff. The switch is one row for everyone, so
@@ -32,10 +32,7 @@ vi.mock("@/lib/staff", async (importOriginal) => {
  * consent and the plan's quota are all exercised without a real model.
  */
 
-const admin = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
-const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? process.env.SUPABASE_ANON_KEY!;
+const admin = adminClient();
 
 let server: Server;
 const asked: { body: Record<string, unknown>; beta: string | undefined }[] = [];
@@ -117,13 +114,7 @@ async function signedIn(plan = "business") {
   if (error) throw error;
   userIds.push(data.user!.id);
   await admin.from("users").update({ plan }).eq("id", data.user!.id);
-  const client = createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL ?? process.env.SUPABASE_URL!,
-    anonKey,
-    {
-      auth: { autoRefreshToken: false, persistSession: false },
-    }
-  );
+  const client = anonClient();
   const { data: session, error: signInError } = await client.auth.signInWithPassword({
     email,
     password: "TestPassword123!",

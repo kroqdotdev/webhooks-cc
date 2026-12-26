@@ -9,34 +9,14 @@
  * email and fails at the SMTP hop without it.
  */
 import { afterAll, describe, expect, it } from "vitest";
-import { createClient, isAuthSessionMissingError } from "@supabase/supabase-js";
+import { isAuthSessionMissingError } from "@supabase/supabase-js";
 import { createInvite } from "@/lib/supabase/teams-invites";
 import { createTeam, deleteTeam } from "@/lib/supabase/teams-crud";
 import type { Database } from "@/lib/supabase/database";
 import { waitForMail } from "./helpers/mail";
+import { adminClient, anonClient } from "./helpers/clients";
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SUPABASE_URL = process.env.SUPABASE_URL;
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-const ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
-
-if (!SERVICE_ROLE_KEY) {
-  throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required for integration tests");
-}
-if (!ANON_KEY) {
-  throw new Error("NEXT_PUBLIC_SUPABASE_ANON_KEY env var required for integration tests");
-}
-
-const admin = createClient<Database>(SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
-
-/** Fresh anon client per call so sessions never leak between steps. */
-function anonClient() {
-  return createClient<Database>(SUPABASE_URL, ANON_KEY, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  });
-}
+const admin = adminClient<Database>();
 
 const ts = Date.now();
 const VALID_PASSWORD = "a-valid-password";

@@ -1,20 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import { createEndpointForUser } from "@/lib/supabase/endpoints";
 import { getQuotaRejections } from "@/lib/supabase/quota-rejections";
 import { getUsageForUser } from "@/lib/supabase/usage";
+import { adminClient, anonClient } from "./helpers/clients";
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SUPABASE_URL = process.env.SUPABASE_URL;
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-
-if (!SERVICE_ROLE_KEY) {
-  throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required for integration tests");
-}
-
-const admin = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient();
 
 const ts = Date.now();
 const createdUserIds: string[] = [];
@@ -229,12 +219,8 @@ describe("get_quota_rejections", () => {
 });
 
 describe("get_quota_rejections access", () => {
-  const anonKey = process.env.SUPABASE_ANON_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-
-  it.skipIf(!anonKey)("is not callable by anon or authenticated clients", async () => {
-    const anon = createClient(SUPABASE_URL, anonKey!, {
-      auth: { autoRefreshToken: false, persistSession: false },
-    });
+  it("is not callable by anon or authenticated clients", async () => {
+    const anon = anonClient();
     const { error } = await anon.rpc("get_quota_rejections", {
       p_user_id: "00000000-0000-0000-0000-000000000000",
       p_limit: 1,

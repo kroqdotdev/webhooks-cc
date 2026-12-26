@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { hashApiKey } from "@/lib/supabase/api-keys";
 import { afterAll, describe, expect, it } from "vitest";
-import { createClient } from "@supabase/supabase-js";
+import { adminClient } from "./helpers/clients";
 
 /**
  * An endpoint's agent repository (migration 00103, lib/fix-prompt.ts): set,
@@ -10,14 +10,9 @@ import { createClient } from "@supabase/supabase-js";
  * changed by a team member. Runs against a web server at WEB_URL.
  */
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
-if (!SERVICE_ROLE_KEY) throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required");
 const API_URL = process.env.WEB_URL ?? "http://localhost:3000";
 
-const admin = createClient(process.env.SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient();
 const userIds: string[] = [];
 const teamIds: string[] = [];
 

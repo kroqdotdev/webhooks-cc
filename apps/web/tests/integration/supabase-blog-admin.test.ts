@@ -1,5 +1,4 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/supabase/database";
 import { GET as listBlogPosts, POST as createBlogPostRoute } from "@/app/api/blog/route";
 import {
@@ -7,6 +6,7 @@ import {
   GET as getBlogPostRoute,
   PATCH as updateBlogPostRoute,
 } from "@/app/api/blog/[slug]/route";
+import { adminClient } from "./helpers/clients";
 
 vi.mock("next/cache", () => ({
   revalidatePath: vi.fn(),
@@ -18,18 +18,9 @@ vi.mock("next/server", () => ({
   }),
 }));
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SUPABASE_URL = process.env.SUPABASE_URL;
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY!;
 const BLOG_API_SECRET = `blog-secret-${Date.now()}`;
 
-if (!SERVICE_ROLE_KEY) {
-  throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required for integration tests");
-}
-
-const admin = createClient<Database>(SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient<Database>();
 
 /** Asks the route for a valid draft, with the fields given here instead. */
 function createPost(overrides: Record<string, unknown>) {

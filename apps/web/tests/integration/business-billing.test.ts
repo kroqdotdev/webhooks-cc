@@ -1,5 +1,4 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 
 /**
  * Business billing (migration 00070) against the local database: the plan
@@ -50,14 +49,9 @@ import {
   setOverage,
 } from "@/lib/supabase/capacity-billing";
 import { polarWebhookRequest } from "./helpers/polar";
+import { adminClient, anonClient } from "./helpers/clients";
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
-if (!SERVICE_ROLE_KEY) throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required");
-
-const admin = createClient(process.env.SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient();
 
 const ts = Date.now();
 let counter = 0;
@@ -387,11 +381,7 @@ describe("the Business plan webhook", () => {
       subscriptions: { update, get: vi.fn(), revoke: vi.fn() },
     });
     const { data: created } = await admin.auth.admin.getUserById(userId);
-    const client = createClient(
-      process.env.NEXT_PUBLIC_SUPABASE_URL ?? process.env.SUPABASE_URL!,
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? process.env.SUPABASE_ANON_KEY!,
-      { auth: { autoRefreshToken: false, persistSession: false } }
-    );
+    const client = anonClient();
     const { data: session, error } = await client.auth.signInWithPassword({
       email: created.user!.email!,
       password: "TestPassword123!",

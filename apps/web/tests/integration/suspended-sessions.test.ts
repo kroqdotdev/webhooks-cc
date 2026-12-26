@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { adminClient, anonClient } from "./helpers/clients";
 
 /**
  * Migration 00133: what a client role reads through PostgREST follows the
@@ -12,17 +13,12 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
  * SUPABASE_DB_URL.
  */
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
 const DB_URL = process.env.SUPABASE_DB_URL;
 if (!DB_URL) throw new Error("SUPABASE_DB_URL env var required");
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-if (!SERVICE_ROLE_KEY) throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required");
-const ANON_KEY = process.env.SUPABASE_ANON_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "";
 
 const PASSWORD = "TestPassword123!";
-const options = { auth: { autoRefreshToken: false, persistSession: false } };
-const admin = createClient(process.env.SUPABASE_URL, SERVICE_ROLE_KEY, options);
-const anon = createClient(process.env.SUPABASE_URL, ANON_KEY, options);
+const admin = adminClient();
+const anon = anonClient();
 const run = `${Date.now()}${Math.random().toString(36).slice(2, 6)}`;
 
 /** Throws on any error, so a refused statement never reads as "no rows". */
@@ -45,7 +41,7 @@ async function account(label: string): Promise<Account> {
     email_confirm: true,
   });
   if (error) throw error;
-  const client = createClient(process.env.SUPABASE_URL!, ANON_KEY, options);
+  const client = anonClient();
   const signedIn = await client.auth.signInWithPassword({ email, password: PASSWORD });
   if (signedIn.error) throw signedIn.error;
   return { id: data.user!.id, client };

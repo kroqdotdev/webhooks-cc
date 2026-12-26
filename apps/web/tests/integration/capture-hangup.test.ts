@@ -6,20 +6,13 @@
  */
 import net from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/supabase/database";
 import { createEndpointForUser } from "@/lib/supabase/endpoints";
+import { adminClient } from "./helpers/clients";
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-if (!SERVICE_ROLE_KEY) {
-  throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required for integration tests");
-}
 const RECEIVER = new URL(process.env.NEXT_PUBLIC_WEBHOOK_URL ?? "http://localhost:3001");
 
-const admin = createClient<Database>(process.env.SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient<Database>();
 
 const BODY = JSON.stringify({ id: "evt_1", data: "x".repeat(2000) });
 

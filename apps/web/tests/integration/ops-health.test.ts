@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import { boughtMatches } from "@/lib/billing/checkout-links";
+import { adminClient, anonClient } from "./helpers/clients";
 
 /*
  * Migration 00118: billing exceptions (/api/ops/billing, marking handled and
@@ -24,18 +24,8 @@ vi.mock("@/lib/staff", async (importOriginal) => {
   };
 });
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const admin = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY!, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
-const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? process.env.SUPABASE_ANON_KEY!;
-const anon = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL ?? process.env.SUPABASE_URL,
-  anonKey,
-  {
-    auth: { autoRefreshToken: false, persistSession: false },
-  }
-);
+const admin = adminClient();
+const anon = anonClient();
 
 type Handler = (r: Request) => Promise<Response>;
 type Route = { GET?: Handler; POST?: Handler; DELETE?: Handler };
@@ -198,11 +188,7 @@ afterAll(async () => {
 
 describe("the health functions", () => {
   it("are for the service role only, refused to a signed-in account too", async () => {
-    const signedIn = createClient(
-      process.env.NEXT_PUBLIC_SUPABASE_URL ?? process.env.SUPABASE_URL!,
-      anonKey,
-      { auth: { autoRefreshToken: false, persistSession: false } }
-    );
+    const signedIn = anonClient();
     const { error: signInError } = await signedIn.auth.signInWithPassword({
       email: customerEmail,
       password: "TestPassword123!",

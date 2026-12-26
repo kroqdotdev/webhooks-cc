@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import type { EmailMessage } from "@/lib/email/mailer";
 import { psqlSession } from "./helpers/psql";
 import { enrollAuthenticator } from "../e2e/helpers/staff-session";
+import { adminClient, anonClient } from "./helpers/clients";
 
 /**
  * Migration 00116: account moderation from the operations center (suspend,
@@ -20,19 +20,7 @@ vi.mock("@/lib/email/mailer", () => ({
   }),
 }));
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SUPABASE_URL = process.env.SUPABASE_URL;
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-const ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
-if (!SERVICE_ROLE_KEY || !ANON_KEY) throw new Error("Supabase keys required");
-
-const admin = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
-const anon = () =>
-  createClient(SUPABASE_URL, ANON_KEY, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  });
+const admin = adminClient();
 
 const ts = Date.now();
 const PASSWORD = "TestPassword123!";
@@ -413,7 +401,7 @@ describe("ops_moderate_account()", () => {
     expect(refusal.data).toBe("banned");
 
     // GoTrue's hook refuses the address for a new account.
-    const signup = await anon().auth.signUp({ email: variant, password: PASSWORD });
+    const signup = await anonClient().auth.signUp({ email: variant, password: PASSWORD });
     expect(signup.data.user).toBeNull();
     expect(signup.error?.message).toContain("cannot be used for a new account");
 
@@ -630,9 +618,7 @@ describe("timeouts", () => {
       // Two claimers on their own connections, at the same moment.
       const claims = await Promise.all(
         [0, 1].map(() =>
-          createClient(SUPABASE_URL, SERVICE_ROLE_KEY, {
-            auth: { autoRefreshToken: false, persistSession: false },
-          }).rpc("ops_claim_timeout_notices", {
+          adminClient().rpc("ops_claim_timeout_notices", {
             p_limit: 1000,
             p_claim_seconds: 300,
             // Only this account's notice, so no other suite's is taken.
@@ -900,7 +886,7 @@ describe("the account moderation route", () => {
   it("is not there for anyone but staff, and wants a confirmation, a reason and a category", async () => {
     const owner = await createUser("route-guard");
     expect((await call(routes.account.GET, null, { id: owner })).status).toBe(404);
-    const client = anon();
+    const client = anonClient();
     await client.auth.signInWithPassword({ email: address("route-guard"), password: PASSWORD });
     const { data } = await client.auth.getSession();
     const asOwner = await call(routes.account.GET, data.session!.access_token, { id: owner });
@@ -1177,7 +1163,10 @@ describe("the sign-up block list", () => {
     expect(
       (await admin.rpc("signup_email_refusal", { p_email: `a@not${domain}` })).data
     ).toBeNull();
-    const signup = await anon().auth.signUp({ email: `new-${ts}@${domain}`, password: PASSWORD });
+    const signup = await anonClient().auth.signUp({
+      email: `new-${ts}@${domain}`,
+      password: PASSWORD,
+    });
     expect(signup.data.user).toBeNull();
     expect(signup.error?.message).toContain(`Addresses at ${domain} cannot be used for an account`);
 
@@ -1241,7 +1230,7 @@ describe("staff notes", () => {
     // While the note exists: staff read it, the account's owner cannot.
     const asStaff = await (await call(routes.notes.GET, staff.token, { id: owner })).json();
     expect(asStaff.notes.map((note: { id: string }) => note.id)).toEqual([noteId]);
-    const client = anon();
+    const client = anonClient();
     const signedIn = await client.auth.signInWithPassword({
       email: address("notes"),
       password: PASSWORD,

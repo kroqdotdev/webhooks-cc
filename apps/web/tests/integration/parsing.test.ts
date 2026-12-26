@@ -1,7 +1,6 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import type { Layout, ParsedEmail } from "@webhooks-cc/sdk/email";
 import { createEndpointForUser, updateEndpointBySlugForUser } from "@/lib/supabase/endpoints";
 import { createDestination } from "@/lib/supabase/destinations";
@@ -14,6 +13,7 @@ import { parserPath } from "@/lib/parsing/parser";
 import { replayRequests } from "@/lib/replay";
 import { isObjectStorageConfigured, putObject } from "@/lib/storage/object-store";
 import { getRequestByIdForUser, listRequestsForEndpointByUser } from "@/lib/supabase/requests";
+import { adminClient } from "./helpers/clients";
 
 /**
  * Layouts and the parse step (migration 00069) against the local database,
@@ -25,13 +25,7 @@ import { getRequestByIdForUser, listRequestsForEndpointByUser } from "@/lib/supa
  * group: it drives the parse and forwarding workers in this process.
  */
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
-if (!SERVICE_ROLE_KEY) throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required");
-
-const admin = createClient(process.env.SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient();
 
 const ready = isObjectStorageConfigured() && parserPath() !== null;
 const ts = Date.now();

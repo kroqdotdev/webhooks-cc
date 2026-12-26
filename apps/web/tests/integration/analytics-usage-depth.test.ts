@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import { hashApiKey } from "@/lib/supabase/api-keys";
+import { adminClient } from "./helpers/clients";
 
 /**
  * Migration 00124's daily counts against the dev stack: an MCP tool call
@@ -12,13 +12,7 @@ import { hashApiKey } from "@/lib/supabase/api-keys";
  * report and the site's day return them.
  */
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
-if (!SERVICE_ROLE_KEY) throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required");
-
-const admin = createClient(process.env.SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient();
 
 const today = () => new Date().toISOString().slice(0, 10);
 let userId: string;

@@ -1,11 +1,11 @@
 import net from "node:net";
 import { afterAll, describe, expect, it } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import type { FileDropConfig } from "@/lib/drops/config";
 import { openDropTarget } from "@/lib/drops/target";
 import { createEndpointForUser } from "@/lib/supabase/endpoints";
 import { createDestination, pinDropHostKey, trustDropHostKey } from "@/lib/supabase/destinations";
 import { PATCH } from "@/app/api/endpoints/[slug]/destinations/[id]/route";
+import { adminClient, anonClient } from "./helpers/clients";
 
 /**
  * File drops against servers that misbehave (local fake servers, so these
@@ -14,9 +14,7 @@ import { PATCH } from "@/app/api/endpoints/[slug]/destinations/[id]/route";
  * while the drop still goes to that server.
  */
 
-const admin = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient();
 const servers: net.Server[] = [];
 const userIds: string[] = [];
 
@@ -62,11 +60,7 @@ async function businessEndpoint(label: string) {
   if (error) throw error;
   userIds.push(data.user!.id);
   await admin.from("users").update({ plan: "business" }).eq("id", data.user!.id);
-  const anon = createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL ?? process.env.SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? process.env.SUPABASE_ANON_KEY!,
-    { auth: { autoRefreshToken: false, persistSession: false } }
-  );
+  const anon = anonClient();
   const { data: session, error: signInError } = await anon.auth.signInWithPassword({
     email,
     password: "TestPassword123!",

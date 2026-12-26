@@ -1,5 +1,4 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import { createEndpointForUser } from "@/lib/supabase/endpoints";
 import {
   cancelRequestSearch,
@@ -8,18 +7,13 @@ import {
   searchRequestPage,
   type SearchRequestRecord,
 } from "@/lib/supabase/search";
+import { adminClient } from "./helpers/clients";
 
 // search_requests_page() (migration 00100): a search reads within a time
 // budget and pages backwards through time with a cursor. These tests force
 // small budgets so a few thousand rows take several pages.
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
-if (!SERVICE_ROLE_KEY) throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required");
-
-const admin = createClient(process.env.SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient();
 
 const RUN = Date.now();
 let ownerId: string;

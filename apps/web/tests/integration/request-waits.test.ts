@@ -5,13 +5,11 @@
  */
 import { createHash, randomBytes } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import { GET as listRoute } from "@/app/api/endpoints/[slug]/requests/route";
 import { createEndpointForUser } from "@/lib/supabase/endpoints";
+import { adminClient } from "./helpers/clients";
 
-const admin = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient();
 
 const run = `${Date.now()}`;
 const users: string[] = [];

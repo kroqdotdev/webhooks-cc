@@ -12,9 +12,7 @@
  */
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import {
-  adminClient,
   APP,
   bearer,
   cleanupRegistrations,
@@ -25,6 +23,7 @@ import {
   registerAnonymous,
   type AgentRoutes,
 } from "./agent-helpers";
+import { adminClient, anonClient } from "./helpers/clients";
 
 configureAgentEnv();
 
@@ -60,10 +59,7 @@ async function account(label: string): Promise<Account> {
   });
   if (error) throw error;
   accounts.push(data.user!.id);
-  const anon = createClient(process.env.SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  });
-  const signedIn = await anon.auth.signInWithPassword({ email, password: PASSWORD });
+  const signedIn = await anonClient().auth.signInWithPassword({ email, password: PASSWORD });
   if (signedIn.error) throw signedIn.error;
   return { id: data.user!.id, email, session: signedIn.data.session!.access_token };
 }

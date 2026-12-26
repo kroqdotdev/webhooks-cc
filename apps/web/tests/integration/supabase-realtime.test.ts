@@ -1,36 +1,17 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/supabase/database";
 import { createEndpointForUser } from "@/lib/supabase/endpoints";
 import { createTeam } from "@/lib/supabase/teams-crud";
 import { shareEndpointWithTeam } from "@/lib/supabase/teams-endpoints";
+import { adminClient, anonClient } from "./helpers/clients";
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SUPABASE_URL = process.env.SUPABASE_URL;
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-const ANON_KEY = process.env.SUPABASE_ANON_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "";
 const TEST_PASSWORD = "TestPassword123!";
 
-if (!SERVICE_ROLE_KEY) {
-  throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required for integration tests");
-}
-
-if (!ANON_KEY) {
-  throw new Error("SUPABASE_ANON_KEY env var required for integration tests");
-}
-
-const admin = createClient<Database>(SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
-
-function createAnonClient() {
-  return createClient<Database>(SUPABASE_URL, ANON_KEY, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  });
-}
+const admin = adminClient<Database>();
 
 async function signedInClient(email: string) {
-  const client = createAnonClient();
+  const client = anonClient<Database>();
   const { error } = await client.auth.signInWithPassword({ email, password: TEST_PASSWORD });
   expect(error).toBeNull();
   return client;
@@ -237,17 +218,17 @@ describe("Supabase Realtime broadcast topics", () => {
 
   it("refuses other users' topics and anonymous clients", async () => {
     const outsiderClient = await signedInClient(outsider.email);
-    const anonClient = createAnonClient();
+    const anon = anonClient<Database>();
     // At the same time: the client may retry a refused join until its timeout.
     await Promise.all([
       expect(listen(outsiderClient, `endpoint:${endpointId}`)).rejects.toThrow(REFUSED),
       expect(listen(outsiderClient, `user:${owner.id}`)).rejects.toThrow(REFUSED),
       expect(listen(outsiderClient, "endpoint:not-a-uuid")).rejects.toThrow(REFUSED),
-      expect(listen(anonClient, `endpoint:${endpointId}`)).rejects.toThrow(REFUSED),
+      expect(listen(anon, `endpoint:${endpointId}`)).rejects.toThrow(REFUSED),
     ]);
     await outsiderClient.removeAllChannels();
     await outsiderClient.auth.signOut();
-    await anonClient.removeAllChannels();
+    await anon.removeAllChannels();
   }, 40_000);
 
   // Migration 00133. The token outlives the suspension here: only the

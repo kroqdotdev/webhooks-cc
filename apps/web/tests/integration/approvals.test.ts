@@ -1,5 +1,4 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import {
   ApprovalError,
   createApproval,
@@ -12,11 +11,9 @@ import {
 import { generateApiKey, hashApiKey } from "@/lib/supabase/api-keys";
 import { actionSpec, type ApprovalAction } from "@/lib/approvals/actions";
 import { createTeam } from "@/lib/supabase/teams-crud";
+import { adminClient } from "./helpers/clients";
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const admin = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY!, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient();
 
 const requester = {
   client: "whk 1.14.0 on linux",

@@ -1,5 +1,4 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/supabase/database";
 import { hashApiKey } from "@/lib/supabase/api-keys";
 import { createEndpointForUser } from "@/lib/supabase/endpoints";
@@ -13,20 +12,11 @@ import { DELETE as revokeShareRoute } from "@/app/api/request-shares/[id]/route"
 import { GET as listAllSharesRoute } from "@/app/api/request-shares/route";
 import { getRequestByIdForUser } from "@/lib/supabase/requests";
 import { actionSpec } from "@/lib/approvals/actions";
+import { adminClient, anonClient } from "./helpers/clients";
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SUPABASE_URL = process.env.SUPABASE_URL;
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-const ANON_KEY = process.env.SUPABASE_ANON_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "";
 const TEST_PASSWORD = "TestPassword123!";
 
-if (!SERVICE_ROLE_KEY || !ANON_KEY) {
-  throw new Error("SUPABASE_SERVICE_ROLE_KEY and an anon key are required for integration tests");
-}
-
-const admin = createClient<Database>(SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient<Database>();
 
 interface TestUser {
   id: string;
@@ -41,9 +31,7 @@ async function createSignedInUser(label: string): Promise<TestUser> {
     email_confirm: true,
   });
   if (error) throw error;
-  const anon = createClient<Database>(SUPABASE_URL, ANON_KEY, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  });
+  const anon = anonClient<Database>();
   const signIn = await anon.auth.signInWithPassword({ email, password: TEST_PASSWORD });
   if (signIn.error) throw signIn.error;
   return { id: data.user!.id, accessToken: signIn.data.session!.access_token };

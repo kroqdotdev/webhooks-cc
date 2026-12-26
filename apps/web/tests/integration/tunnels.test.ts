@@ -1,7 +1,7 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { createClient } from "@supabase/supabase-js";
+import { adminClient } from "./helpers/clients";
 
 /*
  * The tunnels control plane (lib/tunnels, app/api/edge/*, /api/shares,
@@ -13,10 +13,7 @@ const EDGE_SECRET = "edge-secret-for-tests-0123456789abcdef";
 process.env.EDGE_SECRET = EDGE_SECRET;
 process.env.SHARE_PREVIEW_ORIGIN = "http://sharehooks.localhost:4000";
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const admin = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY!, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient();
 
 // Route handlers as the tests call them; the context carries the params.
 type Handler = (r: Request, c: { params: Promise<Record<string, string>> }) => Promise<Response>;

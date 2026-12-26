@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { randomInt } from "node:crypto";
-import { createClient } from "@supabase/supabase-js";
 import { configureAgentEnv } from "./agent-helpers";
+import { adminClient, anonClient } from "./helpers/clients";
 
 /*
  * Network blocks and per-account rate-limit overrides (migration 00119):
@@ -30,10 +30,7 @@ vi.mock("@/lib/staff", async (importOriginal) => {
   };
 });
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const admin = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY!, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient();
 
 type Handler = (r: Request, c: { params: Promise<Record<string, string>> }) => Promise<Response>;
 type Route = Partial<Record<"GET" | "POST" | "PUT" | "PATCH" | "DELETE", Handler>>;
@@ -651,13 +648,7 @@ describe("the network block functions", () => {
   });
 
   it("are not callable by client roles", async () => {
-    const anon = createClient(
-      process.env.SUPABASE_URL!,
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-      {
-        auth: { autoRefreshToken: false, persistSession: false },
-      }
-    );
+    const anon = anonClient();
     const { error } = await anon.rpc("network_block_hits_add", { p_hits: [] });
     expect(error).not.toBeNull();
     const { data } = await anon.from("network_blocks").select("id").limit(1);
