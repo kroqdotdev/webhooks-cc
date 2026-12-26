@@ -93,6 +93,12 @@
       "misses": ["123e4567"]
     },
     {
+      "pattern": "(a|b)*a[ab]{15}x",
+      "accepted": true,
+      "matches": ["aaaaaaaaaaaaaaaaax"],
+      "misses": ["bbbbbbbbbbbbbbbbbx"]
+    },
+    {
       "pattern": "^.{1,90}$",
       "accepted": true,
       "matches": [
@@ -244,6 +250,30 @@
       "pattern": "(?i)\\b[a-z0-9._%+-]+@[a-z0-9.-]+\\.example\\b",
       "accepted": true,
       "matches": ["Jo@acme.example"],
+      "inLongTexts": true
+    },
+    {
+      "pattern": "\\w+.{1,40}@acme\\.example",
+      "accepted": true,
+      "matches": ["jo writes to x@acme.example"],
+      "inLongTexts": true
+    },
+    {
+      "pattern": "(?i)[a-z]+ .{0,60}overdue",
+      "accepted": true,
+      "matches": ["Invoice 7 is now overdue"],
+      "inLongTexts": true
+    },
+    {
+      "pattern": "\\b\\w+\\b.{0,30}\\bfailed\\b",
+      "accepted": true,
+      "matches": ["payment 12 failed"],
+      "inLongTexts": true
+    },
+    {
+      "pattern": "(?s)\\w.{0,90}END",
+      "accepted": true,
+      "matches": ["abc\nEND"],
       "inLongTexts": true
     },
     {
@@ -415,6 +445,22 @@
       "misses": ["æææææææææææææææææææææææææææææææææææææææ"]
     },
     {
+      "pattern": "\\pL{20}x1y1",
+      "accepted": false
+    },
+    {
+      "pattern": "\\pL{60}",
+      "accepted": false
+    },
+    {
+      "pattern": "[\\pL\\pN_-]{1,30}",
+      "accepted": false
+    },
+    {
+      "pattern": "(?i)[^\\pL]{10}",
+      "accepted": false
+    },
+    {
       "pattern": "^\\p{L}{2,20}$",
       "accepted": false
     },
@@ -488,6 +534,18 @@
     },
     {
       "pattern": "[\\w-.]",
+      "accepted": false
+    },
+    {
+      "pattern": "(?i)[!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿][!-￿]",
+      "accepted": false
+    },
+    {
+      "pattern": "(?i)[ -􏿿][!-􏿾][!-􏿾][!-􏿾][!-􏿾]",
+      "accepted": false
+    },
+    {
+      "pattern": "(?i)[\\-!-\\x{10fffe}][\\x21-\\x{10ffff}][\\x21-\\x{10ffff}][\\x21-\\x{10ffff}]",
       "accepted": false
     }
   ]
