@@ -227,7 +227,10 @@ export function EmailFieldsEditor({
                       className={cn(inputClass, "w-32")}
                     />
                   )}
-                  <span className="flex-1 min-w-40 text-[13px] break-all" aria-live="polite">
+                  <span
+                    className="ph-no-capture flex-1 min-w-40 text-[13px] break-all"
+                    aria-live="polite"
+                  >
                     {/* Without an email, the one line under the rows says so, not every row;
                         for a layout that does not apply to the email, a miss is expected. */}
                     {problem ||
@@ -300,7 +303,7 @@ export function EmailFieldsEditor({
         </Button>
         {fields.length > 0 &&
           (preview?.request ? (
-            <span className="text-xs text-muted-foreground">
+            <span className="ph-no-capture text-xs text-muted-foreground">
               Tried on {requestId ? "the email" : "the newest email"}, &ldquo;
               {preview.request.subject || "(no subject)"}&rdquo;,{" "}
               {formatAgo(preview.request.receivedAt)}.

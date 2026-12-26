@@ -212,7 +212,7 @@ export function AiAssistPanel({
               Emails to learn from ({picked.length} of at most {MAX_SAMPLES}): pick a few that look
               alike.
             </legend>
-            <ul className="max-h-36 overflow-auto space-y-0.5">
+            <ul className="ph-no-capture max-h-36 overflow-auto space-y-0.5">
               {samples.map((sample) => (
                 <li key={sample.id}>
                   <label className="flex items-center gap-2 text-sm cursor-pointer">
@@ -274,7 +274,7 @@ export function AiAssistPanel({
           ) : (
             <>
               {mode.kind === "layout" && (
-                <p className="text-sm">
+                <p className="ph-no-capture text-sm">
                   <span className="font-medium">{result.layoutName ?? "New layout"}</span>
                   {result.match ? (
                     <span className="text-muted-foreground">
@@ -332,7 +332,7 @@ export function AiAssistPanel({
                         </Button>
                       )}
                     </div>
-                    <p className="text-xs text-muted-foreground">
+                    <p className="ph-no-capture text-xs text-muted-foreground">
                       Found{" "}
                       {values.map((value, i) => (
                         <span key={i}>

@@ -15,7 +15,8 @@ import {
   type FileDropDestinationConfig,
 } from "@/lib/dashboard-api";
 import { ConditionList } from "./condition-list";
-import { Field, Segmented, SwitchRow, useConfirmStep } from "./settings-primitives";
+import { RemoveDestination, useEnabled } from "./forwarding-parts";
+import { Field, Segmented, SwitchRow } from "./settings-primitives";
 import { useReportDirty } from "./dirty-sections";
 import { FieldControl } from "@/components/ui/field";
 import { Button } from "@/components/ui/button";
@@ -47,6 +48,7 @@ export function FileDropDestinationEditor({
   emailFieldNames = [],
   signingConfigured,
   onSaved,
+  onSaveFailed,
   onDeleted,
   onCancel,
 }: {
@@ -55,6 +57,7 @@ export function FileDropDestinationEditor({
   emailFieldNames?: string[];
   signingConfigured: boolean;
   onSaved: (saved: DashboardDestination) => void;
+  onSaveFailed?: () => void;
   onDeleted?: () => void;
   onCancel?: () => void;
 }) {
@@ -62,7 +65,8 @@ export function FileDropDestinationEditor({
   const accessToken = session?.access_token;
   const stored = (destination?.config ?? null) as FileDropDestinationConfig | null;
   const [name, setName] = useState(destination?.name ?? "");
-  const [enabled, setEnabled] = useState(destination?.enabled ?? true);
+  const savedEnabled = destination?.enabled ?? true;
+  const [enabled, setEnabled] = useEnabled(savedEnabled);
   const [email, setEmail] = useState(destination?.email ?? true);
   const [http, setHttp] = useState(destination?.http ?? false);
   const [conditions, setConditions] = useState<Condition[]>(destination?.filter?.conditions ?? []);
@@ -141,7 +145,6 @@ export function FileDropDestinationEditor({
   const formState = (typedSecret: boolean, forget: boolean) =>
     JSON.stringify({
       name,
-      enabled,
       email,
       http,
       conditions,
@@ -151,14 +154,8 @@ export function FileDropDestinationEditor({
       typedSecret,
     });
   const [savedState, setSavedState] = useState(() => formState(false, false));
-  const dirty = !destination || formState(secret !== "", forgetHostKey) !== savedState;
-  const {
-    armed: confirmArmed,
-    arm: armConfirm,
-    cancel: cancelConfirm,
-    settled: confirmSettled,
-    cancelRef: keepRef,
-  } = useConfirmStep();
+  const edited = formState(secret !== "", forgetHostKey) !== savedState || enabled !== savedEnabled;
+  const dirty = !destination || edited;
 
   const secretInput = (): DestinationInput["dropSecret"] => {
     if (!secret) return undefined;
@@ -221,15 +218,20 @@ export function FileDropDestinationEditor({
   // same save, not a second request that would add the destination twice.
   const savingRef = useRef<Promise<boolean> | null>(null);
   const save = (): Promise<boolean> => {
-    savingRef.current ??= runSave().finally(() => {
-      savingRef.current = null;
-    });
+    savingRef.current ??= runSave()
+      .then((ok) => {
+        if (!ok) onSaveFailed?.();
+        return ok;
+      })
+      .finally(() => {
+        savingRef.current = null;
+      });
     return savingRef.current;
   };
 
   // An edited destination counts as unsaved settings, like a section's own
   // form; a new one only once something was typed into it.
-  useReportDirty(formState(secret !== "", forgetHostKey) !== savedState, save);
+  useReportDirty(edited, save);
 
   const test = async () => {
     if (!accessToken || !destination) return;
@@ -265,7 +267,7 @@ export function FileDropDestinationEditor({
     protocol === "s3" ? "Secret key" : protocol === "sftp" && useKey ? "Private key" : "Password";
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-5" data-unsaved={edited || undefined}>
       <Field id={`${idPrefix}-name`} label="Name">
         <FieldControl
           className="w-full text-sm py-2!"
@@ -662,39 +664,7 @@ export function FileDropDestinationEditor({
             Cancel
           </button>
         )}
-        {/* Armed, "Keep it" ends the row where Remove was and takes focus;
-            the confirmation is a new button before it. */}
-        {destination &&
-          (confirmArmed ? (
-            <span key="confirm" className="ml-auto flex items-center gap-3">
-              <button
-                type="button"
-                onClick={() => {
-                  if (confirmSettled()) void remove();
-                }}
-                className="text-sm text-destructive-ink"
-              >
-                Remove destination
-              </button>
-              <button
-                ref={keepRef}
-                type="button"
-                onClick={cancelConfirm}
-                className="text-sm text-muted-foreground min-w-14"
-              >
-                Keep it
-              </button>
-            </span>
-          ) : (
-            <button
-              key="arm"
-              type="button"
-              onClick={armConfirm}
-              className="text-sm text-destructive-ink ml-auto"
-            >
-              Remove
-            </button>
-          ))}
+        {destination && <RemoveDestination onRemove={() => void remove()} />}
         {destination && dirty && !busy && (
           <span className="w-full text-xs text-muted-foreground">
             Save first: the connection test uses the saved settings.

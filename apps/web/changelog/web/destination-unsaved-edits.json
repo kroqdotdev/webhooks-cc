@@ -1,0 +1,12 @@
+{
+  "title": "Destination editors keep unsaved edits",
+  "items": [
+    "An open destination keeps your unsaved edits when you use its on/off switch, close and open its row, or the list is read again. A closed row with unsaved edits says \"Unsaved changes\"",
+    "Saving a Google Sheets or file drop destination after using its switch no longer turns it back on or off",
+    "When \"Save and leave\" cannot save a destination whose row is closed, the row opens so you can read why",
+    "The error from a refused switch or reorder stays on screen until your next change",
+    "Removing a Google Sheets destination asks first, as the other destinations do",
+    "The Google Sheets editor no longer says \"Saved.\" after new edits, and its preview shows long whole numbers with every digit",
+    "A test sent in the Postmark, SendGrid, Mailgun or CloudMailin shape names that shape"
+  ]
+}

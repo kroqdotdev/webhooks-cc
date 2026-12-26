@@ -301,13 +301,22 @@ test("save and leave adds the destination being edited", async ({ page }) => {
   expect(data?.map((row) => row.url)).toEqual(["https://hooks.example.com/inbound"]);
 });
 
-test("an existing destination keeps its edit when the list is read again", async ({ page }) => {
+test("an existing destination keeps its edit when its row changes or the list is read again", async ({
+  page,
+}) => {
   // The destination the test above added.
   await openSettings(page);
   const forwarding = page.getByRole("region", { name: "Forwarding" });
   await forwarding.getByRole("button", { name: /^Open hooks\.example\.com/ }).click();
   const name = forwarding.getByLabel("Name");
   await name.fill("Edited while polling");
+
+  // The row's own switch, and closing and opening the row, leave the edit alone.
+  await forwarding.getByRole("switch", { name: "hooks.example.com on" }).click();
+  await forwarding.getByRole("button", { name: /^Close hooks\.example\.com/ }).click();
+  await expect(forwarding.getByText("Unsaved changes")).toBeVisible();
+  await forwarding.getByRole("button", { name: /^Open hooks\.example\.com/ }).click();
+  await expect(name).toHaveValue("Edited while polling");
 
   // The section reads its list again every 15 seconds while it is on screen.
   await page.waitForResponse(

@@ -259,8 +259,12 @@ export function DestinationsSection({
   const onScreen = useOnScreen(sectionRef);
   const documentVisible = useDocumentVisible();
   const [destinations, setDestinations] = useState<DashboardDestination[] | null>(null);
+  // Apart, so a load that works again does not clear why a change failed.
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [open, setOpen] = useState<Set<string>>(() => new Set());
+  // The open rows, by id, and the closed ones that hold unsaved edits (false):
+  // those stay mounted. Any other starts from the saved settings when opened.
+  const [open, setOpen] = useState<Record<string, boolean>>({});
   const [adding, setAdding] = useState<DestinationPreset | null>(null);
   const [picking, setPicking] = useState(false);
   // After a save: the row to bring into view once the list has it, and the
@@ -300,7 +304,7 @@ export function DestinationsSection({
     if (!back) return;
     setGoogleReturn(back);
     if (back.editor === "new") setAdding("sheets");
-    else setOpen((prev) => new Set(prev).add(back.editor));
+    else setOpen((prev) => ({ ...prev, [back.editor]: true }));
     window.history.replaceState(
       window.history.state,
       "",
@@ -310,13 +314,25 @@ export function DestinationsSection({
   const outcomeFor = (editor: string) =>
     googleReturn?.editor === editor ? googleReturn.outcome : null;
 
+  // Reads of the list, numbered: one asked for before a change here, or before
+  // a read already shown, would put old rows back.
+  const lastRead = useRef(0);
+  const shownRead = useRef(0);
+  const dropEarlierReads = () => {
+    shownRead.current = lastRead.current;
+  };
   const load = useCallback(async () => {
     if (!accessToken) return;
+    const read = ++lastRead.current;
     try {
-      setDestinations(await fetchDestinations(accessToken, endpoint.slug, { summary: true }));
-      setError(null);
+      const list = await fetchDestinations(accessToken, endpoint.slug, { summary: true });
+      if (read <= shownRead.current) return;
+      shownRead.current = read;
+      setDestinations(list);
+      setLoadError(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Destinations could not be loaded.");
+      if (read <= shownRead.current) return;
+      setLoadError(err instanceof Error ? err.message : "Destinations could not be loaded.");
     }
   }, [accessToken, endpoint.slug]);
 
@@ -331,15 +347,18 @@ export function DestinationsSection({
     return () => clearInterval(timer);
   }, [onScreen, documentVisible, load]);
 
-  const setRowOpen = (id: string, isOpen: boolean) =>
+  const setRowOpen = (id: string, isOpen: boolean) => {
+    const keep = isOpen || !!document.querySelector(`#destination-${id} [data-unsaved]`);
     setOpen((prev) => {
-      const next = new Set(prev);
-      if (isOpen) next.add(id);
-      else next.delete(id);
+      const next = { ...prev };
+      if (keep) next[id] = isOpen;
+      else delete next[id];
       return next;
     });
+  };
 
   const changed = () => {
+    dropEarlierReads();
     void load();
     emitDashboardEndpointsChanged();
   };
@@ -374,6 +393,8 @@ export function DestinationsSection({
 
   const setEnabled = async (destination: DashboardDestination, enabled: boolean) => {
     if (!accessToken) return;
+    setError(null);
+    dropEarlierReads();
     setDestinations(
       (prev) => prev?.map((d) => (d.id === destination.id ? { ...d, enabled } : d)) ?? prev
     );
@@ -392,6 +413,8 @@ export function DestinationsSection({
     const target = index + by;
     if (target < 0 || target >= ids.length) return;
     [ids[index], ids[target]] = [ids[target], ids[index]];
+    setError(null);
+    dropEarlierReads();
     setDestinations(ids.map((id) => destinations.find((d) => d.id === id)!));
     try {
       await reorderDestinations(accessToken, endpoint.slug, ids);
@@ -421,8 +444,8 @@ export function DestinationsSection({
       <p role="status" aria-live="polite" className="sr-only fixed!">
         {notice?.text}
       </p>
-      {error && <p className="text-sm text-destructive-ink">{error}</p>}
-      {destinations === null && !error && (
+      {(error || loadError) && <p className="text-sm text-destructive-ink">{error ?? loadError}</p>}
+      {destinations === null && !loadError && (
         <p className="text-sm text-muted-foreground">Loading destinations...</p>
       )}
 
@@ -439,7 +462,7 @@ export function DestinationsSection({
           className="border rounded-md divide-y divide-border/30 overflow-hidden"
         >
           {destinations!.map((destination, index) => {
-            const isOpen = open.has(destination.id);
+            const isOpen = open[destination.id] ?? false;
             const panelId = `destination-panel-${destination.id}`;
             const title = titleOf(destination);
             return (
@@ -451,7 +474,7 @@ export function DestinationsSection({
                   <li
                     id={`destination-${destination.id}`}
                     tabIndex={-1}
-                    className="bg-card outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                    className="group/row bg-card outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
                   />
                 }
               >
@@ -483,6 +506,11 @@ export function DestinationsSection({
                       {destination.enabled ? describe(destination) : "Off. Nothing is sent."}
                     </span>
                     <Health destination={destination} />
+                    {!isOpen && (
+                      <span className="hidden text-xs font-semibold group-has-[[data-unsaved]]/row:block">
+                        Unsaved changes
+                      </span>
+                    )}
                     {notice?.added && notice.id === destination.id && (
                       // Shown where the eye lands; the status line under the list announces it.
                       <span aria-hidden className="block text-xs font-semibold text-primary">
@@ -499,7 +527,11 @@ export function DestinationsSection({
                     </CollapsibleTrigger>
                   </div>
                 </div>
-                <CollapsiblePanel id={panelId} className="px-3 pb-4 pt-4 border-t border-border/20">
+                <CollapsiblePanel
+                  id={panelId}
+                  keepMounted={destination.id in open}
+                  className="px-3 pb-4 pt-4 border-t border-border/20"
+                >
                   <DestinationEditor
                     slug={endpoint.slug}
                     destination={destination}
@@ -513,15 +545,19 @@ export function DestinationsSection({
                             d.id === saved.id ? { ...saved, summary: d.summary } : d
                           ) ?? prev
                       );
+                      // Saved while closed: nothing is left to keep it for.
+                      setOpen(({ [saved.id]: isOpen, ...rest }) =>
+                        isOpen ? { ...rest, [saved.id]: isOpen } : rest
+                      );
                       confirmSaved(saved, false);
                       changed();
                     }}
+                    // The reason is in the editor, whose row may be closed.
+                    onSaveFailed={() => setRowOpen(destination.id, true)}
                     onDeleted={() => {
-                      setOpen((prev) => {
-                        const next = new Set(prev);
-                        next.delete(destination.id);
-                        return next;
-                      });
+                      setDestinations(
+                        (prev) => prev?.filter((d) => d.id !== destination.id) ?? prev
+                      );
                       changed();
                     }}
                   />
@@ -573,7 +609,7 @@ export function DestinationsSection({
             emailFieldNames={emailFieldNames}
             onSaved={(saved) => {
               setAdding(null);
-              setOpen((prev) => new Set(prev).add(saved.id));
+              setRowOpen(saved.id, true);
               confirmSaved(saved, true);
               changed();
             }}
