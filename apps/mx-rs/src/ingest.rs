@@ -380,7 +380,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn check_signs_the_request_and_caches_the_answer() {
-        let (url, seen, hits) = stub(200, r#"{"status":"ok","endpoint_id":"e1"}"#).await;
+        let (url, seen, hits) = stub(200, r#"{"status":"ok"}"#).await;
         let client = ingest(&url);
         assert_eq!(client.check("Abc@mailhooks.cc").await, CheckStatus::Ok);
         assert_eq!(client.check("abc@MAILHOOKS.cc").await, CheckStatus::Ok);

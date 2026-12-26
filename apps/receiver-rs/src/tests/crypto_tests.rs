@@ -35,10 +35,7 @@ fn tampered_ciphertext_fails() {
     let key = test_key();
     let mut encrypted = encrypt(b"secret", &key);
     // Flip a byte in the ciphertext portion (after the nonce)
-    let idx = NONCE_SIZE + 1;
-    if idx < encrypted.len() {
-        encrypted[idx] ^= 0xFF;
-    }
+    encrypted[NONCE_SIZE + 1] ^= 0xFF;
     assert!(matches!(
         decrypt_secret(&encrypted, &key),
         Err(CryptoError::DecryptionFailed)
@@ -48,12 +45,13 @@ fn tampered_ciphertext_fails() {
 #[test]
 fn too_short_fails() {
     let key = test_key();
-    // Just a nonce, no ciphertext or tag
-    let short = vec![0u8; NONCE_SIZE];
-    assert!(matches!(
-        decrypt_secret(&short, &key),
-        Err(CryptoError::TooShort)
-    ));
+    // Just a nonce, and an empty secret: a nonce and a tag.
+    for short in [vec![0u8; NONCE_SIZE], encrypt(b"", &key)] {
+        assert!(matches!(
+            decrypt_secret(&short, &key),
+            Err(CryptoError::TooShort)
+        ));
+    }
 }
 
 #[test]

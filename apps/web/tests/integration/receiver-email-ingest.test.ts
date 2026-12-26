@@ -46,7 +46,7 @@ async function signedPost(path: string, payload: unknown, secret = SECRET!) {
   });
 }
 
-type CheckResult = { status: string; endpoint_id?: string };
+type CheckResult = { status: string };
 type DeliverResult = {
   results: { recipient: string; status: string; request_id?: string }[];
 };
@@ -239,10 +239,7 @@ describe("mail ingest authentication", () => {
 describe("POST /internal/mail/check", () => {
   it("classifies recipients without side effects", async () => {
     const { userId, endpoint } = await createOwnedEndpoint();
-    expect(await check(`${endpoint.slug}+anything@mailhooks.cc`)).toEqual({
-      status: "ok",
-      endpoint_id: endpoint.id,
-    });
+    expect(await check(`${endpoint.slug}+anything@mailhooks.cc`)).toEqual({ status: "ok" });
     expect(await check(`<${endpoint.slug.toUpperCase()}@MailHooks.cc>`)).toMatchObject({
       status: "ok",
     });
@@ -290,10 +287,7 @@ describe("a turned-off endpoint (migration 00114)", () => {
       p_reason: "abuse",
     });
     if (error) throw error;
-    expect(await check(`${endpoint.slug}@mailhooks.cc`)).toEqual({
-      status: "disabled",
-      endpoint_id: endpoint.id,
-    });
+    expect(await check(`${endpoint.slug}@mailhooks.cc`)).toEqual({ status: "disabled" });
     const result = await deliver([`${endpoint.slug}@mailhooks.cc`], message("Turned off"));
     expect(statuses(result)).toEqual(["disabled"]);
     expect(await requestsUsed(userId)).toBe(0);

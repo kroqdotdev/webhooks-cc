@@ -1,4 +1,4 @@
-//! Webhook signature verification for 31 providers.
+//! Webhook signature verification.
 //!
 //! Mirrors the SDK's `verify.ts` but in Rust. Each provider has a dedicated
 //! function that returns a [`VerificationResult`].
@@ -69,7 +69,8 @@ pub enum VerificationResult {
 /// Serialized to JSON and stored as TEXT.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct SignatureError {
-    /// Error code: mismatch, missing_header, invalid_encoding, timestamp_expired, unsupported.
+    /// Error code: mismatch, missing_header, missing_secret, invalid_encoding,
+    /// timestamp_expired, cert_fetch_failed, unsupported.
     pub code: &'static str,
     /// Signature received from the header, truncated to 64 chars.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -124,6 +125,17 @@ impl SignatureError {
     }
 }
 
+/// A check that could not be made, for a reason no header or value names.
+fn skipped(code: &'static str, message: &str) -> VerificationResult {
+    VerificationResult::Skipped(SignatureError {
+        code,
+        received: None,
+        timestamp: None,
+        header: None,
+        message: Some(message.to_string()),
+    })
+}
+
 fn truncate(s: &str, max: usize) -> String {
     if s.len() <= max {
         s.to_string()
@@ -162,6 +174,16 @@ fn prefixed_body(prefix: &str, body: &[u8]) -> Vec<u8> {
 /// Constant-time string comparison.
 fn ct_str_eq(a: &str, b: &str) -> bool {
     ct_eq(a.as_bytes(), b.as_bytes())
+}
+
+/// Valid when `received` is `expected`, else a mismatch naming the header.
+fn compare_signatures(received: &str, expected: &str, header_name: &str) -> VerificationResult {
+    if ct_str_eq(received, expected) {
+        return VerificationResult::Valid;
+    }
+    let mut err = SignatureError::mismatch(received);
+    err.header = Some(header_name.to_string());
+    VerificationResult::Invalid(err)
 }
 
 /// HMAC-SHA1 over the payload using the secret as a UTF-8 key. SHA-1 only
@@ -431,13 +453,7 @@ fn now_ms() -> i64 {
 /// empty key, an empty token, or PayPal's verification with no webhook ID),
 /// so it never verifies; the SDK refuses it outright.
 fn empty_secret() -> VerificationResult {
-    VerificationResult::Skipped(SignatureError {
-        code: "missing_secret",
-        received: None,
-        timestamp: None,
-        header: None,
-        message: Some("The endpoint's signing secret is empty".to_string()),
-    })
+    skipped("missing_secret", "The endpoint's signing secret is empty")
 }
 
 /// [`verify_signature`] with the clock given (milliseconds), which only
@@ -457,7 +473,7 @@ pub(crate) fn verify_signature_at(
         return empty_secret();
     }
     match provider {
-        "stripe" => verify_stripe(secret, headers, body),
+        "stripe" => verify_t_v1_header(secret, headers, body, "stripe-signature"),
         "github" => verify_github(secret, headers, body),
         "shopify" => verify_shopify(secret, headers, body),
         "twilio" => verify_twilio(secret, headers, body, request_url),
@@ -480,25 +496,16 @@ pub(crate) fn verify_signature_at(
         "razorpay" => verify_hex_sha256(secret, headers, body, "x-razorpay-signature"),
         "cal" => verify_hex_sha256(secret, headers, body, "x-cal-signature-256"),
         "intercom" => verify_intercom(secret, headers, body),
-        "telegram" => verify_telegram(secret, headers),
+        "telegram" => verify_token(secret, headers, "x-telegram-bot-api-secret-token"),
         // ── Tier-2 ──
         "square" => verify_square(secret, headers, body, request_url),
         // The receiver records a result for the owner to read and decides
         // nothing on it, so HubSpot's v1 and v2 (workflow actions and CRM
         // cards send nothing else) are read too; the SDKs read them only
         // when asked, since without a timestamp they can be replayed.
-        "hubspot" => verify_hubspot_at(
-            secret,
-            headers,
-            body,
-            request_url,
-            method,
-            now_ms,
-            Some("any"),
-        ),
-        // Mailgun signs body fields (no header); it is owner-selected only and
-        // is intentionally NOT auto-detected (no distinctive header to key on).
-        "mailgun" => verify_mailgun(secret, headers, body),
+        "hubspot" => verify_hubspot(secret, headers, body, request_url, method, now_ms),
+        // Mailgun signs body fields and sends no signature header.
+        "mailgun" => verify_mailgun(secret, body),
         // Calendly: Stripe-style `t=,v1=` header, HMAC-SHA256 hex over `{t}.{body}`.
         "calendly" => verify_t_v1_header(secret, headers, body, "calendly-webhook-signature"),
         // Mux: same Stripe-style scheme as Calendly with the `mux-signature` header.
@@ -507,51 +514,27 @@ pub(crate) fn verify_signature_at(
         "sentry" => verify_hex_sha256(secret, headers, body, "sentry-hook-signature"),
         // Bitbucket: GitHub-style `sha256=` HMAC-SHA256 over the body, but on the
         // legacy `x-hub-signature` header (Intercom uses the same header with
-        // `sha1=`; detection keys on the unique `x-event-key` header instead).
+        // `sha1=`).
         "bitbucket" => verify_github_with_header(secret, headers, body, "x-hub-signature"),
         "docusign" => verify_docusign(secret, headers, body),
         // WorkOS: `t=<ms>, v1=<hex>` header, HMAC-SHA256 hex over `{t}.{body}`
         // keyed with the secret string as-is (the parser trims the space).
         "workos" => verify_t_v1_header(secret, headers, body, "workos-signature"),
         "adyen" => verify_adyen(secret, headers, body),
-        "paypal" => VerificationResult::Skipped(SignatureError {
-            code: "unsupported",
-            received: None,
-            timestamp: None,
-            header: None,
-            message: Some(
-                "PayPal verification requires certificate fetching; use verify_signature_async."
-                    .to_string(),
-            ),
-        }),
-        "plaid" => VerificationResult::Skipped(SignatureError {
-            code: "unsupported",
-            received: None,
-            timestamp: None,
-            header: None,
-            message: Some(
-                "Plaid verification requires Plaid JWT/JWK lookup credentials and is not supported yet."
-                    .to_string(),
-            ),
-        }),
+        "paypal" => skipped(
+            "unsupported",
+            "PayPal verification requires certificate fetching; use verify_signature_async.",
+        ),
+        "plaid" => skipped(
+            "unsupported",
+            "Plaid verification requires Plaid JWT/JWK lookup credentials and is not supported yet.",
+        ),
         "generic-hmac" => verify_generic_hmac(secret, headers, body, signing_header),
-        "sendgrid" => VerificationResult::Skipped(SignatureError {
-            code: "unsupported",
-            received: None,
-            timestamp: None,
-            header: None,
-            message: Some(
-                "SendGrid signs Event Webhooks with ECDSA (X-Twilio-Email-Event-Webhook-Signature), which webhooks.cc does not verify yet."
-                    .to_string(),
-            ),
-        }),
-        _ => VerificationResult::Skipped(SignatureError {
-            code: "unsupported",
-            received: None,
-            timestamp: None,
-            header: None,
-            message: Some(format!("Unknown provider: {provider}")),
-        }),
+        "sendgrid" => skipped(
+            "unsupported",
+            "SendGrid signs Event Webhooks with ECDSA (X-Twilio-Email-Event-Webhook-Signature), which webhooks.cc does not verify yet.",
+        ),
+        _ => skipped("unsupported", &format!("Unknown provider: {provider}")),
     }
 }
 
@@ -627,13 +610,10 @@ pub(crate) fn verify_paypal_with_certificate(
     let webhook_id = match std::str::from_utf8(secret) {
         Ok(value) if !value.is_empty() => value,
         _ => {
-            return VerificationResult::Skipped(SignatureError {
-                code: "missing_secret",
-                received: None,
-                timestamp: None,
-                header: None,
-                message: Some("PayPal verification requires the webhook ID".to_string()),
-            });
+            return skipped(
+                "missing_secret",
+                "PayPal verification requires the webhook ID",
+            );
         }
     };
     let Some(transmission_id) = get_header(headers, "paypal-transmission-id") else {
@@ -733,185 +713,7 @@ pub async fn verify_signature_async(
     }
 }
 
-/// Auto-detect the webhook provider from request headers.
-///
-/// Returns the provider name if a known signature header is found.
-pub fn detect_provider(headers: &HashMap<String, String>) -> Option<&'static str> {
-    // Check in priority order (most specific first)
-    if get_header(headers, "stripe-signature").is_some() {
-        return Some("stripe");
-    }
-    if get_header(headers, "x-github-event").is_some()
-        || get_header(headers, "x-hub-signature-256").is_some()
-    {
-        return Some("github");
-    }
-    if get_header(headers, "x-shopify-hmac-sha256").is_some()
-        || get_header(headers, "x-shopify-topic").is_some()
-    {
-        return Some("shopify");
-    }
-    if get_header(headers, "x-twilio-signature").is_some() {
-        return Some("twilio");
-    }
-    if get_header(headers, "x-slack-signature").is_some() {
-        return Some("slack");
-    }
-    if get_header(headers, "paddle-signature").is_some() {
-        return Some("paddle");
-    }
-    if get_header(headers, "linear-signature").is_some() {
-        return Some("linear");
-    }
-    if get_header(headers, "x-docusign-signature-1").is_some() {
-        return Some("docusign");
-    }
-    if get_header(headers, "paypal-transmission-id").is_some()
-        && get_header(headers, "paypal-transmission-time").is_some()
-        && get_header(headers, "paypal-transmission-sig").is_some()
-        && get_header(headers, "paypal-cert-url").is_some()
-    {
-        return Some("paypal");
-    }
-    if get_header(headers, "plaid-verification").is_some() {
-        return Some("plaid");
-    }
-    if get_header(headers, "x-vercel-signature").is_some() {
-        return Some("vercel");
-    }
-    if get_header(headers, "x-gitlab-event").is_some()
-        || get_header(headers, "x-gitlab-token").is_some()
-    {
-        return Some("gitlab");
-    }
-    if get_header(headers, "typeform-signature").is_some() {
-        return Some("typeform");
-    }
-    // Clerk/Svix: check svix-id first (more specific), then webhook-id
-    if get_header(headers, "svix-id").is_some() {
-        return Some("clerk");
-    }
-    if get_header(headers, "x-signature-ed25519").is_some()
-        && get_header(headers, "x-signature-timestamp").is_some()
-    {
-        return Some("discord");
-    }
-    // Standard Webhooks: webhook-id + webhook-signature (must have both)
-    if get_header(headers, "webhook-id").is_some()
-        && get_header(headers, "webhook-timestamp").is_some()
-        && get_header(headers, "webhook-signature").is_some()
-    {
-        return Some("standard-webhooks");
-    }
-    // ── Tier-1 providers with distinctive headers ──
-    if get_header(headers, "x-cc-webhook-signature").is_some() {
-        return Some("coinbase-commerce");
-    }
-    if get_header(headers, "x-razorpay-signature").is_some() {
-        return Some("razorpay");
-    }
-    if get_header(headers, "x-cal-signature-256").is_some() {
-        return Some("cal");
-    }
-    if get_header(headers, "x-telegram-bot-api-secret-token").is_some() {
-        return Some("telegram");
-    }
-    // ── Tier-2 providers with distinctive headers ──
-    if get_header(headers, "x-square-hmacsha256-signature").is_some() {
-        return Some("square");
-    }
-    // HubSpot: v3, or the older v1 and v2 in `x-hubspot-signature`.
-    if get_header(headers, "x-hubspot-signature-v3").is_some()
-        || get_header(headers, "x-hubspot-signature").is_some()
-    {
-        return Some("hubspot");
-    }
-    // Adyen's webhooks other than standard notifications (Balance Platform,
-    // Management API) sign the raw body in `hmacsignature`. Standard
-    // notifications carry their signatures in the body, which detection here
-    // does not read.
-    if get_header(headers, "hmacsignature").is_some() {
-        return Some("adyen");
-    }
-    if get_header(headers, "calendly-webhook-signature").is_some() {
-        return Some("calendly");
-    }
-    if get_header(headers, "mux-signature").is_some() {
-        return Some("mux");
-    }
-    if get_header(headers, "workos-signature").is_some() {
-        return Some("workos");
-    }
-    if get_header(headers, "sentry-hook-signature").is_some() {
-        return Some("sentry");
-    }
-    // Bitbucket: shares the legacy `x-hub-signature` header with Intercom but
-    // uses the GitHub-style `sha256=` scheme. It carries a unique `x-event-key`
-    // header, so we detect on that and MUST check it BEFORE Intercom to avoid the
-    // shared-header collision.
-    if get_header(headers, "x-event-key").is_some() {
-        return Some("bitbucket");
-    }
-    // Intercom: legacy `x-hub-signature` with a `sha1=` prefix. Checked AFTER
-    // GitHub (which sends the same header alongside x-hub-signature-256 +
-    // x-github-event) so GitHub webhooks never mis-detect as Intercom, and after
-    // Bitbucket (x-event-key + sha256=); the sha1= prefix disambiguates from
-    // Bitbucket's sha256= form.
-    if get_header(headers, "x-hub-signature")
-        .map(|v| v.js_trim().to_lowercase().starts_with("sha1="))
-        .unwrap_or(false)
-    {
-        return Some("intercom");
-    }
-    // Note: Meta (shares x-hub-signature-256 with GitHub), Lemon Squeezy
-    // (generic x-signature), Resend (same svix-* headers as Clerk, told apart
-    // only by body shape) and Mailgun (signature fields in the body, JSON or a
-    // form, and no header of its own) are owner-selected only: they are
-    // intentionally not auto-detected here, which reads headers alone. A
-    // GitLab signing token's request carries webhook-* headers beside
-    // x-gitlab-event, which is checked first, and verification then picks the
-    // scheme from the secret.
-    None
-}
-
 // ─── Provider-specific verification functions ────────────────────────────
-
-/// Stripe: parse `t=...,v1=...` header, HMAC-SHA256 over `{timestamp}.{body}`.
-fn verify_stripe(
-    secret: &[u8],
-    headers: &HashMap<String, String>,
-    body: &[u8],
-) -> VerificationResult {
-    let header_name = "stripe-signature";
-    let Some(sig_header) = get_header(headers, header_name) else {
-        return VerificationResult::Skipped(SignatureError::missing_header(header_name));
-    };
-
-    let (timestamp, signatures) = match parse_stripe_header(sig_header) {
-        Some(v) => v,
-        None => {
-            return VerificationResult::Invalid(SignatureError::invalid_encoding(
-                "Could not parse stripe-signature header (expected t=...,v1=...)",
-            ));
-        }
-    };
-
-    let payload = prefixed_body(&format!("{timestamp}."), body);
-    let expected = hex::encode(hmac_sha256(secret, &payload));
-
-    if signatures
-        .iter()
-        .any(|sig| ct_str_eq(&sig.to_lowercase(), &expected))
-    {
-        VerificationResult::Valid
-    } else {
-        let received = signatures.first().map(|s| s.as_str()).unwrap_or("");
-        let mut err = SignatureError::mismatch(received);
-        err.timestamp = timestamp.parse::<i64>().ok();
-        err.header = Some(header_name.to_string());
-        VerificationResult::Invalid(err)
-    }
-}
 
 fn parse_stripe_header(header: &str) -> Option<(String, Vec<String>)> {
     let mut timestamp = None;
@@ -974,13 +776,7 @@ fn verify_github_with_header(
     };
 
     let expected = hex::encode(hmac_sha256(secret, body));
-    if ct_str_eq(&hex_sig.to_lowercase(), &expected) {
-        VerificationResult::Valid
-    } else {
-        let mut err = SignatureError::mismatch(&hex_sig.to_lowercase());
-        err.header = Some(header_name.to_string());
-        VerificationResult::Invalid(err)
-    }
+    compare_signatures(&hex_sig.to_lowercase(), &expected, header_name)
 }
 
 /// Every non-empty signature in the `x-docusign-signature-<n>` headers (n
@@ -1062,13 +858,7 @@ fn verify_shopify(
     let expected = base64::engine::general_purpose::STANDARD.encode(hmac_sha256(secret, body));
     let received = sig_header.js_trim();
 
-    if ct_str_eq(received, &expected) {
-        VerificationResult::Valid
-    } else {
-        let mut err = SignatureError::mismatch(received);
-        err.header = Some(header_name.to_string());
-        VerificationResult::Invalid(err)
-    }
+    compare_signatures(received, &expected, header_name)
 }
 
 /// The algorithm Twilio names in `x-twilio-webhooks-signature-settings`
@@ -1203,13 +993,10 @@ fn verify_twilio(
     };
 
     let Some(url) = request_url else {
-        return VerificationResult::Skipped(SignatureError {
-            code: "missing_header",
-            received: None,
-            timestamp: None,
-            header: None,
-            message: Some("Twilio verification requires the request URL".to_string()),
-        });
+        return skipped(
+            "missing_header",
+            "Twilio verification requires the request URL",
+        );
     };
 
     let algorithm = twilio_signature_algorithm(get_header(headers, settings_header));
@@ -1341,14 +1128,10 @@ fn verify_paddle(
     let payload = prefixed_body(&format!("{timestamp}:"), body);
     let expected = hex::encode(hmac_sha256(secret, &payload));
 
-    if signatures
-        .iter()
-        .any(|sig| ct_str_eq(&sig.to_lowercase(), &expected))
-    {
+    if signatures.iter().any(|sig| ct_str_eq(sig, &expected)) {
         VerificationResult::Valid
     } else {
-        let received = signatures.first().map(|s| s.as_str()).unwrap_or("");
-        let mut err = SignatureError::mismatch(received);
+        let mut err = SignatureError::mismatch(&signatures[0]);
         err.timestamp = timestamp.parse::<i64>().ok();
         err.header = Some(header_name.to_string());
         VerificationResult::Invalid(err)
@@ -1399,13 +1182,7 @@ fn verify_linear(
     let hex_sig = received.strip_prefix("sha256=").unwrap_or(received);
 
     let expected = hex::encode(hmac_sha256(secret, body));
-    if ct_str_eq(&hex_sig.to_lowercase(), &expected) {
-        VerificationResult::Valid
-    } else {
-        let mut err = SignatureError::mismatch(&hex_sig.to_lowercase());
-        err.header = Some(header_name.to_string());
-        VerificationResult::Invalid(err)
-    }
+    compare_signatures(&hex_sig.to_lowercase(), &expected, header_name)
 }
 
 /// Vercel: HMAC-SHA1, hex encoded.
@@ -1422,13 +1199,7 @@ fn verify_vercel(
     let expected = hex::encode(hmac_sha1(secret, body));
     let received = sig_header.js_trim().to_lowercase();
 
-    if ct_str_eq(&received, &expected) {
-        VerificationResult::Valid
-    } else {
-        let mut err = SignatureError::mismatch(&received);
-        err.header = Some(header_name.to_string());
-        VerificationResult::Invalid(err)
-    }
+    compare_signatures(&received, &expected, header_name)
 }
 
 /// GitLab: a secret token is sent as it is in `x-gitlab-token` and compared in
@@ -1444,24 +1215,7 @@ fn verify_gitlab(
     if secret.starts_with(b"whsec_") {
         return verify_standard_webhooks(secret, headers, body);
     }
-    let header_name = "x-gitlab-token";
-    let Some(token) = get_header(headers, header_name) else {
-        return VerificationResult::Skipped(SignatureError::missing_header(header_name));
-    };
-
-    if ct_eq(token.as_bytes(), secret) {
-        VerificationResult::Valid
-    } else {
-        let mut err = SignatureError {
-            code: "mismatch",
-            received: None,
-            timestamp: None,
-            header: Some(header_name.to_string()),
-            message: Some("Token does not match".to_string()),
-        };
-        err.received = Some(truncate(token, 8)); // Show first 8 chars only
-        VerificationResult::Invalid(err)
-    }
+    verify_token(secret, headers, "x-gitlab-token")
 }
 
 /// Typeform: HMAC-SHA256 over the raw JSON body, base64 encoded with sha256= prefix.
@@ -1489,13 +1243,7 @@ fn verify_typeform(
 
     let expected = base64::engine::general_purpose::STANDARD.encode(hmac_sha256(secret, body));
 
-    if ct_str_eq(received, &expected) {
-        VerificationResult::Valid
-    } else {
-        let mut err = SignatureError::mismatch(received);
-        err.header = Some(header_name.to_string());
-        VerificationResult::Invalid(err)
-    }
+    compare_signatures(received, &expected, header_name)
 }
 
 /// Svix (Clerk, Resend): normalize svix-* headers to webhook-*, delegate to
@@ -1667,13 +1415,10 @@ fn standard_webhook_key(secret: &[u8]) -> Result<StandardWebhookKey, Verificatio
         None => secret.to_vec(),
     };
     if key.is_empty() {
-        return Err(VerificationResult::Skipped(SignatureError {
-            code: "missing_secret",
-            received: None,
-            timestamp: None,
-            header: None,
-            message: Some("The signing secret decodes to an empty key".to_string()),
-        }));
+        return Err(skipped(
+            "missing_secret",
+            "The signing secret decodes to an empty key",
+        ));
     }
     Ok(StandardWebhookKey::Symmetric(key))
 }
@@ -1864,13 +1609,10 @@ fn verify_generic_hmac(
     let header_name = match header_name {
         Some(h) if !h.is_empty() => h,
         _ => {
-            return VerificationResult::Skipped(SignatureError {
-                code: "missing_header",
-                received: None,
-                timestamp: None,
-                header: None,
-                message: Some("Generic HMAC requires a signing_header configuration".to_string()),
-            });
+            return skipped(
+                "missing_header",
+                "Generic HMAC requires a signing_header configuration",
+            );
         }
     };
 
@@ -1908,7 +1650,8 @@ fn verify_generic_hmac(
 
 /// Raw hex HMAC-SHA256 over the body, sent in a provider-specific header.
 /// Accepts an optional `prefix=` form (e.g. `sha256=...`) for parity with the
-/// SDK helper. Shared by Lemon Squeezy, Coinbase Commerce, Razorpay, and Cal.com.
+/// SDK helper. Shared by Lemon Squeezy, Coinbase Commerce, Razorpay, Cal.com and
+/// Sentry.
 fn verify_hex_sha256(
     secret: &[u8],
     headers: &HashMap<String, String>,
@@ -1933,13 +1676,7 @@ fn verify_hex_sha256(
     }
 
     let expected = hex::encode(hmac_sha256(secret, body));
-    if ct_str_eq(&hex_sig.to_lowercase(), &expected) {
-        VerificationResult::Valid
-    } else {
-        let mut err = SignatureError::mismatch(&hex_sig.to_lowercase());
-        err.header = Some(header_name.to_string());
-        VerificationResult::Invalid(err)
-    }
+    compare_signatures(&hex_sig.to_lowercase(), &expected, header_name)
 }
 
 /// Intercom: HMAC-SHA1 over the body, header is `sha1={hex}`.
@@ -1964,18 +1701,16 @@ fn verify_intercom(
     };
 
     let expected = hex::encode(hmac_sha1(secret, body));
-    if ct_str_eq(&hex_sig.to_lowercase(), &expected) {
-        VerificationResult::Valid
-    } else {
-        let mut err = SignatureError::mismatch(&hex_sig.to_lowercase());
-        err.header = Some(header_name.to_string());
-        VerificationResult::Invalid(err)
-    }
+    compare_signatures(&hex_sig.to_lowercase(), &expected, header_name)
 }
 
-/// Telegram: constant-time comparison of the secret token (no HMAC).
-fn verify_telegram(secret: &[u8], headers: &HashMap<String, String>) -> VerificationResult {
-    let header_name = "x-telegram-bot-api-secret-token";
+/// A secret token sent as it is (Telegram, GitLab): compared in constant time,
+/// no HMAC.
+fn verify_token(
+    secret: &[u8],
+    headers: &HashMap<String, String>,
+    header_name: &str,
+) -> VerificationResult {
     let Some(token) = get_header(headers, header_name) else {
         return VerificationResult::Skipped(SignatureError::missing_header(header_name));
     };
@@ -2010,13 +1745,10 @@ fn verify_square(
     };
 
     let Some(url) = request_url else {
-        return VerificationResult::Skipped(SignatureError {
-            code: "missing_header",
-            received: None,
-            timestamp: None,
-            header: None,
-            message: Some("Square verification requires the request URL".to_string()),
-        });
+        return skipped(
+            "missing_header",
+            "Square verification requires the request URL",
+        );
     };
 
     // Payload is the notification URL concatenated with the raw body bytes.
@@ -2026,13 +1758,7 @@ fn verify_square(
     let expected = base64::engine::general_purpose::STANDARD.encode(hmac_sha256(secret, &payload));
     let received = sig_header.js_trim();
 
-    if ct_str_eq(received, &expected) {
-        VerificationResult::Valid
-    } else {
-        let mut err = SignatureError::mismatch(received);
-        err.header = Some(header_name.to_string());
-        VerificationResult::Invalid(err)
-    }
+    compare_signatures(received, &expected, header_name)
 }
 
 /// Maximum age of a HubSpot v3 timestamp before the request is rejected (replay
@@ -2096,67 +1822,22 @@ fn js_to_number(text: &str) -> f64 {
 /// milliseconds) in `x-hubspot-request-timestamp`. The signature is bound to the
 /// exact method and URI, so both must be available. Timestamps older than
 /// `HUBSPOT_MAX_AGE_MS` are rejected to defeat replay attacks.
-#[cfg(test)]
+///
+/// A request without `x-hubspot-signature-v3` but with `x-hubspot-signature`
+/// is checked as v1 or v2 (see [`verify_hubspot_legacy`]).
 fn verify_hubspot(
     secret: &[u8],
     headers: &HashMap<String, String>,
     body: &[u8],
     request_url: Option<&str>,
     method: Option<&str>,
-) -> VerificationResult {
-    verify_hubspot_at(
-        secret,
-        headers,
-        body,
-        request_url,
-        method,
-        now_ms(),
-        Some("any"),
-    )
-}
-
-/// HubSpot at the given clock (milliseconds). With `legacy` (`v1`, `v2` or
-/// `any`, as the SDKs' `hubspotLegacy`), a request without
-/// `x-hubspot-signature-v3` but with `x-hubspot-signature` of that version is
-/// checked as v1 or v2 (see [`verify_hubspot_legacy`]); another version is
-/// refused.
-pub(crate) fn verify_hubspot_at(
-    secret: &[u8],
-    headers: &HashMap<String, String>,
-    body: &[u8],
-    request_url: Option<&str>,
-    method: Option<&str>,
     now_ms: i64,
-    legacy: Option<&str>,
 ) -> VerificationResult {
     use base64::Engine;
     let sig_header_name = "x-hubspot-signature-v3";
-    if let Some(mode) = legacy
-        && get_header(headers, sig_header_name).is_none()
+    if get_header(headers, sig_header_name).is_none()
         && let Some(legacy_header) = get_header(headers, "x-hubspot-signature")
     {
-        let version_header = "x-hubspot-signature-version";
-        let version = get_header(headers, version_header)
-            .unwrap_or("")
-            .js_trim()
-            .to_lowercase();
-        let version = if version.is_empty() {
-            "v1".to_string()
-        } else {
-            version
-        };
-        if mode != "any" && version != mode {
-            return VerificationResult::Invalid(SignatureError {
-                code: "unsupported",
-                received: Some(truncate(&version, 64)),
-                timestamp: None,
-                header: Some(version_header.to_string()),
-                message: Some(format!(
-                    "HubSpot {} signatures are not accepted here, only {mode}",
-                    truncate(&version, 64)
-                )),
-            });
-        }
         return verify_hubspot_legacy(secret, headers, body, legacy_header, request_url, method);
     }
     let ts_header_name = "x-hubspot-request-timestamp";
@@ -2168,13 +1849,10 @@ pub(crate) fn verify_hubspot_at(
         return VerificationResult::Skipped(SignatureError::missing_header(ts_header_name));
     };
     let Some(url) = request_url else {
-        return VerificationResult::Skipped(SignatureError {
-            code: "missing_header",
-            received: None,
-            timestamp: None,
-            header: None,
-            message: Some("HubSpot verification requires the request URL".to_string()),
-        });
+        return skipped(
+            "missing_header",
+            "HubSpot verification requires the request URL",
+        );
     };
     let method = hubspot_method(method);
 
@@ -2250,13 +1928,10 @@ fn verify_hubspot_legacy(
         "" | "v1" => {}
         "v2" => {
             let Some(url) = request_url else {
-                return VerificationResult::Skipped(SignatureError {
-                    code: "missing_header",
-                    received: None,
-                    timestamp: None,
-                    header: None,
-                    message: Some("HubSpot v2 verification requires the request URL".to_string()),
-                });
+                return skipped(
+                    "missing_header",
+                    "HubSpot v2 verification requires the request URL",
+                );
             };
             source.extend_from_slice(hubspot_method(method).as_bytes());
             source.extend_from_slice(url.as_bytes());
@@ -2277,13 +1952,7 @@ fn verify_hubspot_legacy(
     source.extend_from_slice(body);
     let expected = hex::encode(sha256(&source));
     let received = sig_header.js_trim().to_lowercase();
-    if ct_str_eq(&received, &expected) {
-        VerificationResult::Valid
-    } else {
-        let mut err = SignatureError::mismatch(&received);
-        err.header = Some(header_name.to_string());
-        VerificationResult::Invalid(err)
-    }
+    compare_signatures(&received, &expected, header_name)
 }
 
 /// Decode the reserved percent-encoded characters that HubSpot v3 normalizes in
@@ -2392,12 +2061,7 @@ fn verify_adyen(
             Err(err) => return VerificationResult::Invalid(*err),
         };
         let received = sig_header.js_trim();
-        if ct_str_eq(received, &expected) {
-            return VerificationResult::Valid;
-        }
-        let mut err = SignatureError::mismatch(received);
-        err.header = Some(header_name.to_string());
-        return VerificationResult::Invalid(err);
+        return compare_signatures(received, &expected, header_name);
     };
 
     let Some(items) = notification_items.as_array() else {
@@ -2523,11 +2187,7 @@ fn mailgun_json_check(secret: &[u8], fields: &serde_json::Value, field: &str) ->
 /// and JSON forwards with `X-Mailgun-Signature` headers are not checked.
 /// Bodies missing the
 /// fields are `Skipped` (this function never panics on bad input).
-fn verify_mailgun(
-    secret: &[u8],
-    _headers: &HashMap<String, String>,
-    body: &[u8],
-) -> VerificationResult {
+fn verify_mailgun(secret: &[u8], body: &[u8]) -> VerificationResult {
     let checks = match serde_json::from_slice::<serde_json::Value>(body) {
         // A JSON value that is not an object has no fields: indexing it is Null.
         Ok(parsed) => vec![
@@ -2576,7 +2236,7 @@ fn verify_mailgun(
     }
 }
 
-/// Stripe-style `t=<timestamp>,v1=<hex>` header (Calendly, Mux, WorkOS):
+/// Stripe's `t=<timestamp>,v1=<hex>` header (also Calendly, Mux, WorkOS):
 /// HMAC-SHA256 hex over `{t}.{body}`, keyed with the secret bytes as-is. Any of
 /// the `v1` entries may match.
 fn verify_t_v1_header(
@@ -2598,14 +2258,10 @@ fn verify_t_v1_header(
     let payload = prefixed_body(&format!("{timestamp}."), body);
     let expected = hex::encode(hmac_sha256(secret, &payload));
 
-    if signatures
-        .iter()
-        .any(|sig| ct_str_eq(&sig.to_lowercase(), &expected))
-    {
+    if signatures.iter().any(|sig| ct_str_eq(sig, &expected)) {
         VerificationResult::Valid
     } else {
-        let received = signatures.first().map(|s| s.as_str()).unwrap_or("");
-        let mut err = SignatureError::mismatch(received);
+        let mut err = SignatureError::mismatch(&signatures[0]);
         err.timestamp = timestamp.parse::<i64>().ok();
         err.header = Some(header_name.to_string());
         VerificationResult::Invalid(err)
