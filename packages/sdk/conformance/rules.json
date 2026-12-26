@@ -79,6 +79,15 @@
       "body": "{\"id\":12345678901234567890,\"pow\":1152921504606846976,\"neg\":-9007199254740993}",
       "contentType": null,
       "size": 77
+    },
+    "javascript": {
+      "method": "POST",
+      "path": "/js",
+      "headers": {},
+      "query": {},
+      "body": "{\"type\":\"note\",\"cut\":\"hi \\ud83d\",\"whole\":\"\\ud83d\\ude00\",\"slash\":\"\\\\ud83d\",\"m\":{\"b\":1,\"10\":2,\"02\":3,\"2\":4}}",
+      "contentType": null,
+      "size": 106
     }
   },
   "vectors": [
@@ -1062,6 +1071,66 @@
             "op": "eq",
             "path": "id",
             "value": "12345678901234567000"
+          }
+        ]
+      },
+      "expected": true
+    },
+    {
+      "name": "body with half a surrogate pair",
+      "request": "javascript",
+      "group": {
+        "conditions": [
+          {
+            "field": "body_path",
+            "op": "eq",
+            "path": "type",
+            "value": "note"
+          }
+        ]
+      },
+      "expected": true
+    },
+    {
+      "name": "a whole surrogate pair beside it",
+      "request": "javascript",
+      "group": {
+        "conditions": [
+          {
+            "field": "body_path",
+            "op": "eq",
+            "path": "whole",
+            "value": "😀"
+          }
+        ]
+      },
+      "expected": true
+    },
+    {
+      "name": "an escaped backslash is no surrogate",
+      "request": "javascript",
+      "group": {
+        "conditions": [
+          {
+            "field": "body_path",
+            "op": "eq",
+            "path": "slash",
+            "value": "\\ud83d"
+          }
+        ]
+      },
+      "expected": true
+    },
+    {
+      "name": "keys that are array indices come first",
+      "request": "javascript",
+      "group": {
+        "conditions": [
+          {
+            "field": "body_path",
+            "op": "eq",
+            "path": "m",
+            "value": "{\"2\":4,\"10\":2,\"b\":1,\"02\":3}"
           }
         ]
       },

@@ -118,12 +118,22 @@ pub(crate) fn walk<'a>(root: &'a Value, keys: &[String]) -> Option<&'a Value> {
 
 /// The body as structured data: parsed JSON when it is JSON, form fields
 /// when the content type is `application/x-www-form-urlencoded` (a repeated
-/// name keeps its last value), otherwise `None`.
+/// name keeps its last value), otherwise `None`. Keys are in the order
+/// JavaScript gives them.
 pub(crate) fn structured_body(body: &str, content_type: Option<&str>) -> Option<Value> {
+    let mut value = parse_body(body, content_type)?;
+    order_keys(&mut value);
+    Some(value)
+}
+
+fn parse_body(body: &str, content_type: Option<&str>) -> Option<Value> {
     if body.is_empty() {
         return None;
     }
-    if let Ok(value) = serde_json::from_str::<Value>(body) {
+    if let Ok(value) = serde_json::from_str(body) {
+        return Some(value);
+    }
+    if let Some(value) = without_lone_surrogates(body).and_then(|b| serde_json::from_str(&b).ok()) {
         return Some(value);
     }
     let is_form = content_type.is_some_and(|ct| {
@@ -138,6 +148,55 @@ pub(crate) fn structured_body(body: &str, content_type: Option<&str>) -> Option<
         fields.insert(name.into_owned(), Value::String(value.into_owned()));
     }
     Some(Value::Object(fields))
+}
+
+/// The text with `\ufffd` for every surrogate escape without its other half,
+/// or `None` when it has none. JavaScript writes such an escape for text cut
+/// inside an emoji, and `JSON.parse` takes it; serde_json does not.
+fn without_lone_surrogates(json: &str) -> Option<String> {
+    let unit = |at: usize| {
+        let hex = json.get(at..at + 6)?.strip_prefix("\\u")?;
+        u16::from_str_radix(hex, 16).ok()
+    };
+    let mut fixed: Option<String> = None;
+    let mut at = 0;
+    while let Some(next) = json.get(at..).and_then(|rest| rest.find('\\')) {
+        at += next;
+        at += match unit(at) {
+            Some(0xD800..=0xDBFF) if matches!(unit(at + 6), Some(0xDC00..=0xDFFF)) => 12,
+            Some(0xD800..=0xDFFF) => {
+                let text = fixed.get_or_insert_with(|| json.to_owned());
+                text.replace_range(at..at + 6, "\\ufffd");
+                6
+            }
+            _ => 2,
+        };
+    }
+    fixed
+}
+
+/// Puts the keys of every object in JavaScript's order: array indices first,
+/// ascending, then the rest as they came.
+fn order_keys(value: &mut Value) {
+    match value {
+        Value::Array(items) => items.iter_mut().for_each(order_keys),
+        Value::Object(map) => {
+            if map.keys().any(|key| array_index(key).is_some()) {
+                let mut entries: Vec<_> = std::mem::take(map).into_iter().collect();
+                entries.sort_by_cached_key(|(key, _)| array_index(key).unwrap_or(u32::MAX));
+                map.extend(entries);
+            }
+            map.values_mut().for_each(order_keys);
+        }
+        _ => {}
+    }
+}
+
+/// The key as an array index: a whole number below 2^32 - 1, written without
+/// leading zeros.
+fn array_index(key: &str) -> Option<u32> {
+    let canonical = key == "0" || key.starts_with(|c| matches!(c, '1'..='9'));
+    key.parse().ok().filter(|&i| canonical && i != u32::MAX)
 }
 
 /// The body parsed at most once per request, shared by the rules and the

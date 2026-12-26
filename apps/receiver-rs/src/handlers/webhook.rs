@@ -245,8 +245,9 @@ fn insert_takes(body: &[u8]) -> usize {
 
 /// What the body takes read as JSON or as a form, which a rule or a mock
 /// response may ask for: a value is 72 bytes, in lists that grow by doubling,
-/// and an array, an object or a string has memory of its own. What starts like
-/// JSON and is not is read as a form.
+/// and an array, an object or a string has memory of its own. A form's fields are
+/// listed twice while they are put in order. What starts like JSON and is not is
+/// read as a form.
 fn parsed_takes(body: &[u8]) -> usize {
     // Counting in a u8, for as many as it can hold, is many times faster.
     let of = |byte: u8| -> usize {
@@ -257,7 +258,7 @@ fn parsed_takes(body: &[u8]) -> usize {
         Some(b'{' | b'[') => 216 * of(b',') + 360 * (of(b'{') + of(b'[')) + 32 * of(b'"'),
         _ => 0,
     };
-    json.max(216 * of(b'&'))
+    json.max(272 * of(b'&'))
 }
 
 /// What waits of a request's path, query and headers: the buffer they arrived
