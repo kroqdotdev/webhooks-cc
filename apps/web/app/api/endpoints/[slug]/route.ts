@@ -393,15 +393,6 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ sl
       }
     }
 
-    // Validate signingHeader when existing endpoint uses generic-hmac and provider isn't being changed
-    if (body.signingHeader !== undefined && effectiveProvider === undefined && existing) {
-      if (existing?.signingProvider === "generic-hmac") {
-        if (!isValidSigningHeaderName(body.signingHeader)) {
-          return Response.json({ error: "Invalid signing header name" }, { status: 400 });
-        }
-      }
-    }
-
     if (body.layouts !== undefined && body.layouts !== null) {
       const problems = layoutsProblems(body.layouts);
       if (problems.length > 0) {

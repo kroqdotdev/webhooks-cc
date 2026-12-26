@@ -900,7 +900,12 @@ function messageFindings({ email, headers, receivedAt }: DeliverabilityInput, ad
       );
     }
     if (plain > 0) {
-      add("links-http", "info", "Links without https", `${plural(plain, "link")} use plain http.`);
+      add(
+        "links-http",
+        "info",
+        "Links without https",
+        `${plural(plain, "link")} ${plain === 1 ? "uses" : "use"} plain http.`
+      );
     }
     if (mismatched.length + shortened.length + byAddress.length === 0) {
       add(

@@ -152,6 +152,8 @@ const SHARED_WEBHOOK_HOSTS = new Set([
   "discordapp.com",
   "ptb.discord.com",
   "canary.discord.com",
+  "ptb.discordapp.com",
+  "canary.discordapp.com",
   "chat.googleapis.com",
   "api.telegram.org",
   "webhook.site",
@@ -207,6 +209,20 @@ function webhookId(host: string, pathname: string): string {
   return path ? `path:${host}${path}` : "";
 }
 
+/**
+ * The path as the servers behind it read it: /w/%61bc is /w/abc. An escape
+ * that is not UTF-8 stays as written, and the rest is still decoded.
+ */
+function decodedPath(url: URL): string {
+  return url.pathname.replace(/(?:%[0-9a-f]{2})+/gi, (escapes) => {
+    try {
+      return decodeURIComponent(escapes);
+    } catch {
+      return escapes;
+    }
+  });
+}
+
 export interface Target {
   /** "url": one webhook on a shared host; "host": a whole site. */
   scope: "url" | "host";
@@ -226,13 +242,15 @@ export function targetKey(url: URL, receiverUrl: string | undefined, secret: str
     key: `${scope}:${hashed(id, secret)}`,
   });
   const host = hostKey(url);
+  const path = decodedPath(url);
   const receiver = parseUrl(receiverUrl);
   if (receiver && sameOrigin(url, receiver)) {
-    const slug = /^\/w\/([^/]+)/.exec(url.pathname)?.[1];
+    // The receiver matches slugs in any case.
+    const slug = /^\/w\/([^/]+)/.exec(path)?.[1].toLowerCase();
     return slug ? target("url", `receiver:${slug}`) : target("host", `host:${host}`);
   }
   if (host === "hooks.zapier.com" || host === "zapier.com") {
-    const hook = /^\/hooks\/catch\/(\d+)\/([A-Za-z0-9,]+)/.exec(url.pathname);
+    const hook = /^\/hooks\/catch\/(\d+)\/([A-Za-z0-9,]+)/.exec(path);
     if (hook) {
       // One URL can name several hooks ("a,b"), each fired once: the same set
       // in another order, or with a repeat, is the same target.
@@ -241,7 +259,7 @@ export function targetKey(url: URL, receiverUrl: string | undefined, secret: str
     }
   }
   if (isSharedWebhookHost(host)) {
-    const id = webhookId(host, url.pathname);
+    const id = webhookId(host, path);
     if (id) return target("url", id);
   }
   return target("host", `host:${host}`);

@@ -126,6 +126,23 @@ describe("PATCH /api/endpoints/[slug]", () => {
     expect(mockFns.updateEndpointBySlugForUser).not.toHaveBeenCalled();
   });
 
+  test("turns signature verification off on a Generic HMAC endpoint", async () => {
+    mockFns.getEndpointBySlugForUser.mockResolvedValue({
+      signingProvider: "generic-hmac",
+      hasSigningSecret: true,
+      signingHeader: "x-signature",
+    });
+    const { PATCH } = await import("./route");
+    const off = { signingProvider: null, signingSecret: null, signingHeader: null };
+    const response = await PATCH(patchRequest(off), params);
+
+    expect(response.status).toBe(200);
+    expect(mockFns.updateEndpointBySlugForUser).toHaveBeenCalledWith(expect.objectContaining(off));
+    // The header alone still has to be a valid one while the provider stays.
+    const bad = await PATCH(patchRequest({ signingHeader: null }), params);
+    expect(bad.status).toBe(400);
+  });
+
   test("sets, normalises and clears the agent repository", async () => {
     const { PATCH } = await import("./route");
     for (const [sent, stored] of [

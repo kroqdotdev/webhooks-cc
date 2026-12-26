@@ -5621,6 +5621,12 @@ paths:
                     type: integer
                   total_users:
                     type: integer
+        "503":
+          description: The totals could not be read. Try again after `Retry-After`
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
 
   /api/health:
     get:
@@ -8688,7 +8694,7 @@ components:
             folder) or the key prefix (S3). Empty is the home folder or the bucket's root.
         hostKey:
           type: ["string", "null"]
-          description: "SFTP: the server's host key fingerprint (`SHA256:...`), pinned on the first connection"
+          description: "SFTP: the server's host key fingerprint as `ssh-keygen -l` prints it (`SHA256:...`), pinned on the first connection when left out"
         tlsFingerprint:
           type: ["string", "null"]
           description: "FTPS and S3: a self-signed certificate's SHA-256 fingerprint, then the only one accepted"

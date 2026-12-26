@@ -95,6 +95,9 @@ export async function GET(request: Request, { params }: { params: Promise<{ slug
   if (!access) {
     return Response.json({ error: "Endpoint not found" }, { status: 404 });
   }
+  // The client left while access was checked: "abort" has already fired, so
+  // nothing would ever close a stream opened now.
+  if (request.signal.aborted) return new Response(null, { status: 499 });
   const endpoint = { id: access.endpointId, slug };
 
   const encoder = new TextEncoder();

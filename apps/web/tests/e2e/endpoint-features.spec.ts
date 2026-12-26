@@ -253,6 +253,17 @@ test("alerts are set up, and an open alert replays its emails", async ({ page })
   // An email arrives (and goes to the destination), then a fields alert opens.
   const { requestId } = await deliverMail(`Order replay ${ts}`, "sku,qty\r\nA-1,2");
   await expect.poll(() => received.length, { timeout: 20000 }).toBeGreaterThanOrEqual(1);
+  // Its rule and a field the email lacks: the checker ends an alert that has neither.
+  const { error: fieldError } = await admin
+    .from("endpoints")
+    .update({ email_fields: [{ name: "order", from: "subject", pattern: "No\\. (\\d+)" }] })
+    .eq("id", endpointId);
+  if (fieldError) throw fieldError;
+  const { error: ruleError } = await admin
+    .from("endpoint_alerts")
+    .update({ field_failures: 3 })
+    .eq("endpoint_id", endpointId);
+  if (ruleError) throw ruleError;
   const { error } = await admin.from("alert_events").insert({
     endpoint_id: endpointId,
     kind: "fields",

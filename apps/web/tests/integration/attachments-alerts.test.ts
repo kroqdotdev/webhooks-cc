@@ -556,6 +556,36 @@ describe("alerts", () => {
     expect((await openAlerts(target.id))[0].resolved_at).not.toBeNull();
   });
 
+  it("ends a rule's alert without a notice when the rule is turned off, and leaves the others", async () => {
+    const target = await endpoint("alerts rule off");
+    const notify = await createDestination(target.id, {
+      url: `${base}/alerts-rule-off`,
+      format: "json",
+      email: false,
+      http: false,
+    });
+    const settings = {
+      ...DEFAULT_ALERT_SETTINGS,
+      enabled: true,
+      silenceHours: 6,
+      notifyEmail: false,
+      notifyDestinationIds: [notify.id],
+    };
+    await saveAlertSettings(target.id, settings);
+    const told = { endpoint_id: target.id, notified_open_at: new Date().toISOString() };
+    const { error } = await admin.from("alert_events").insert([
+      { ...told, kind: "silence", details: { hours: 6 } },
+      { ...told, kind: "destination", subject: notify.id, details: { failed: 1 } },
+    ]);
+    if (error) throw error;
+
+    await saveAlertSettings(target.id, { ...settings, silenceHours: null });
+    const open = (await openAlerts(target.id)).filter((event) => event.resolved_at === null);
+    expect(open.map((event) => event.kind)).toEqual(["destination"]);
+    await notifyAlerts();
+    expect(received.filter((r) => r.path === "/alerts-rule-off")).toHaveLength(0);
+  });
+
   it("opens per destination when a delivery fails for good", async () => {
     const target = await endpoint("alerts destinations");
     const destination = await createDestination(target.id, {

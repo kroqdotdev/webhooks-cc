@@ -1,0 +1,14 @@
+{
+  "title": "Alerts sent once, and file drops that say why",
+  "items": [
+    "When one destination of an alert fails, the retries go only to the destinations that have not received it yet, at most five times",
+    "Turning an alert rule off ends its alert quietly, without a \"resolved\" notice",
+    "A file drop to an FTP server that refuses the upload shows the server's own reason, and a refusal that is permanent is not retried",
+    "A host key that is not a SHA-256 fingerprint is refused when you save an SFTP file drop, instead of being dropped and the first key the server shows trusted",
+    "Signature verification can be turned off on a Generic HMAC endpoint",
+    "`GET /api/stats` answers 503 with `Retry-After` when the totals cannot be read, instead of zeros",
+    "The filter editor offers \"Email field\", which filters already support",
+    "The free webhook sender says when it cannot tell whether your request arrived, writes curl commands that send any body as typed, and counts one webhook as one target however its URL is spelled",
+    "A downloaded attachment with a long name in non-Latin letters keeps its extension"
+  ]
+}
