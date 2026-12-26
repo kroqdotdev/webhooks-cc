@@ -109,16 +109,14 @@ impl Backend for FakeBackend {
             .unwrap_or(DeliverOutcome::Results(statuses))
     }
 
-    async fn authenticate(&self, request: AuthRequest) -> AuthOutcome {
+    async fn authenticate(&self, request: AuthRequest) -> serde_json::Value {
         self.auth_requests.lock().unwrap().push(SeenAuth {
             ip: request.ip,
             helo: request.helo,
             mail_from: request.mail_from,
             reverse_dns: request.reverse_dns,
         });
-        AuthOutcome {
-            json: serde_json::json!({ "spf": { "result": "none" } }),
-        }
+        serde_json::json!({ "spf": { "result": "none" } })
     }
 
     async fn score(&self, request: SpamRequest) -> Option<serde_json::Value> {

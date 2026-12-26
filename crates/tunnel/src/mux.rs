@@ -18,8 +18,7 @@ use yamux::{Config, Connection, ConnectionError, Mode};
 /// its connection task has handled the drop, which runs behind under load,
 /// and ends the whole session when a stream would be one too many, on
 /// either side. At yamux's default of 512, a share answering some 15,000
-/// requests a second with 200 in flight lost its tunnel every few seconds
-/// (tools/load, one-share.mjs).
+/// requests a second with 200 in flight lost its tunnel every few seconds.
 pub const MAX_STREAMS: usize = 4096;
 
 /// What a session's streams together may be sent beyond the 256 KiB each
@@ -27,7 +26,7 @@ pub const MAX_STREAMS: usize = 4096;
 /// stream that is read fast, by default up to 1 GiB a session, and keeps it
 /// grown: a visitor who read a big answer fast and then slowed down left
 /// the edge holding megabytes for that one stream, and a few hundred such
-/// visitors took the edge past its 512 MB (tools/load, slow.mjs). It was
+/// visitors took the edge past its 512 MB. It was
 /// 16 MiB, and a modified CLI could grow one stream to that and then hold it
 /// with a visitor reading a few KB a minute: about 90 tunnels so held took
 /// the edge past its memory limit. 2 MiB bounds that to a tunnel's base
@@ -51,11 +50,6 @@ impl Opener {
         self.0.send(tx).await.map_err(|_| gone())?;
         let stream = rx.await.map_err(|_| gone())?.map_err(io::Error::other)?;
         Ok(stream.compat())
-    }
-
-    /// Whether the session has ended.
-    pub fn is_closed(&self) -> bool {
-        self.0.is_closed()
     }
 }
 

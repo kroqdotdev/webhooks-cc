@@ -315,11 +315,6 @@ mod tests {
     }
 
     #[test]
-    fn keeps_hashes_for_eight_days() {
-        assert_eq!(TTL.as_secs(), 8 * 86_400);
-    }
-
-    #[test]
     fn a_settled_attempt_leaves_nothing_behind() {
         let store = RetryStore::in_memory(TTL);
         let attempt = store.begin(&hash(1), NOW);

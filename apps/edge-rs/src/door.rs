@@ -1,7 +1,6 @@
 //! What stands between a visitor and a preview (a tunnel to someone's
 //! computer): the request limits, the notice, a password, and whether the
-//! pages were flagged as phishing already. Kept apart from the session so
-//! uploaded sites can stand behind the same door later.
+//! pages were flagged as phishing already.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
@@ -11,16 +10,9 @@ use crate::limits::{ShareLimits, Streams};
 use crate::pace::Paces;
 use crate::registry::Account;
 
-/// What a door belongs to, for the web app's records. Only shares for now.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Kind {
-    Share,
-}
-
 pub struct Door {
     /// The share's id.
     pub id: String,
-    pub kind: Kind,
     pub user_id: String,
     pub name: String,
     /// Whether visitors see the notice first (Free, and new paid accounts).
@@ -50,7 +42,6 @@ impl Door {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         id: String,
-        kind: Kind,
         user_id: String,
         name: String,
         notice: bool,
@@ -60,7 +51,6 @@ impl Door {
     ) -> Self {
         Self {
             id,
-            kind,
             user_id,
             name,
             notice,
@@ -103,12 +93,5 @@ impl Door {
     /// True the first time only: a share is flagged once.
     pub fn flag_once(&self) -> bool {
         !self.flagged.swap(true, Ordering::SeqCst)
-    }
-
-    /// How the web app names it: `{"shareId": ...}`.
-    pub fn id_field(&self) -> &'static str {
-        match self.kind {
-            Kind::Share => "shareId",
-        }
     }
 }

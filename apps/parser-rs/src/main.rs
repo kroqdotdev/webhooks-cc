@@ -10,9 +10,7 @@
 use std::io::{self, Read, Write};
 use std::process::exit;
 
-use webhooks_parser::{
-    DEFAULT_MAX_INPUT_BYTES, DEFAULT_MAX_PAGES, ErrorCode, Format, Limits, Output,
-};
+use webhooks_parser::{Format, Limits, Output};
 
 /// Writes a line to stderr. Unlike `eprintln!`, a failed write is ignored
 /// rather than turned into a panic, which inside the panic hook would abort.
@@ -47,10 +45,7 @@ enum SelfTest {
 
 fn parse_args(args: impl Iterator<Item = String>) -> Result<Args, String> {
     let mut format = None;
-    let mut limits = Limits {
-        max_pages: DEFAULT_MAX_PAGES,
-        max_input_bytes: DEFAULT_MAX_INPUT_BYTES,
-    };
+    let mut limits = Limits::default();
     let mut sandbox = true;
     let mut selftest = None;
     let mut args = args;
@@ -154,15 +149,7 @@ fn main() {
         None => {}
     }
 
-    let output = if input.len() > args.limits.max_input_bytes {
-        Output::failed(
-            args.format,
-            ErrorCode::TooLarge,
-            "the file is larger than the limit",
-        )
-    } else {
-        webhooks_parser::parse(args.format, &input, &args.limits)
-    };
+    let output = webhooks_parser::parse(args.format, &input, &args.limits);
     drop(input);
     write_output(&output);
 }
@@ -208,12 +195,8 @@ fn write_output(output: &Output) {
 }
 
 fn print_line(value: &serde_json::Value) {
-    write_line(&value.to_string());
-}
-
-fn write_line(line: &str) {
     let mut out = io::stdout().lock();
-    if writeln!(out, "{line}").and_then(|()| out.flush()).is_err() {
+    if writeln!(out, "{value}").and_then(|()| out.flush()).is_err() {
         exit(1);
     }
 }
@@ -241,7 +224,7 @@ fn run_selftest(test: SelfTest) -> serde_json::Value {
                     v.resize(2 << 30, 1);
                     Ok(())
                 }
-                Err(_) => Err(io::Error::from_raw_os_error(libc_enomem())),
+                Err(_) => Err(io::Error::from_raw_os_error(libc::ENOMEM)),
             };
             ("alloc", result)
         }
@@ -259,17 +242,6 @@ fn run_selftest(test: SelfTest) -> serde_json::Value {
     })
 }
 
-#[cfg(unix)]
-fn libc_enomem() -> i32 {
-    libc::ENOMEM
-}
-
-#[cfg(not(unix))]
-fn libc_enomem() -> i32 {
-    12
-}
-
-#[cfg(unix)]
 fn selftest_socket() -> io::Result<()> {
     // SAFETY: socket() takes plain integers; a valid descriptor is closed.
     let fd = unsafe { libc::socket(libc::AF_INET, libc::SOCK_STREAM, 0) };
@@ -281,12 +253,6 @@ fn selftest_socket() -> io::Result<()> {
     Ok(())
 }
 
-#[cfg(not(unix))]
-fn selftest_socket() -> io::Result<()> {
-    std::net::TcpStream::connect("127.0.0.1:9").map(drop)
-}
-
-#[cfg(unix)]
 fn selftest_fork() -> io::Result<()> {
     // SAFETY: the child exits at once without touching shared state.
     match unsafe { libc::fork() } {
@@ -299,9 +265,4 @@ fn selftest_fork() -> io::Result<()> {
             Ok(())
         }
     }
-}
-
-#[cfg(not(unix))]
-fn selftest_fork() -> io::Result<()> {
-    Ok(())
 }

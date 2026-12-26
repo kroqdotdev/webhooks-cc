@@ -15,15 +15,11 @@
 //! [`Config::control_listen`]: crate::config::Config
 //! [`Config::sync_every`]: crate::config::Config
 
-use std::convert::Infallible;
 use std::time::Duration;
 
 use http::{Method, Request, Response, StatusCode, header};
 use http_body_util::{BodyExt, Limited};
 use hyper::body::Incoming;
-use hyper::server::conn::http1;
-use hyper::service::service_fn;
-use hyper_util::rt::{TokioIo, TokioTimer};
 use serde::Deserialize;
 use tokio::net::TcpListener;
 
@@ -51,28 +47,8 @@ const REQUESTS_AT_ONCE: usize = 100;
 pub async fn serve(state: State) -> anyhow::Result<()> {
     let listener = TcpListener::bind(state.config.control_listen).await?;
     tracing::info!(listen = %state.config.control_listen, "control up");
-    let mut failures = crate::accept::Failures::new("control");
-    loop {
-        let (stream, _) = match listener.accept().await {
-            Ok(accepted) => accepted,
-            Err(e) => {
-                failures.failed(&e).await;
-                continue;
-            }
-        };
-        let state = state.clone();
-        tokio::spawn(async move {
-            let service = service_fn(move |req| {
-                let state = state.clone();
-                async move { Ok::<_, Infallible>(handle(state, req).await) }
-            });
-            let _ = http1::Builder::new()
-                .timer(TokioTimer::new())
-                .header_read_timeout(Duration::from_secs(10))
-                .serve_connection(TokioIo::new(stream), service)
-                .await;
-        });
-    }
+    crate::accept::serve_private("control", state, listener, handle).await;
+    Ok(())
 }
 
 /// Compares in constant time for equal lengths; the secret's length is no secret.
@@ -99,18 +75,18 @@ async fn handle(state: State, req: Request<Incoming>) -> Response<Body> {
             r#"{"error":"Not found"}"#.to_string(),
         );
     }
-    let Ok(body) = Limited::new(req.into_body(), 64 * 1024).collect().await else {
-        return json(
+    let bad_body = || {
+        json(
             StatusCode::BAD_REQUEST,
             r#"{"error":"Bad body"}"#.to_string(),
-        );
+        )
+    };
+    let Ok(body) = Limited::new(req.into_body(), 64 * 1024).collect().await else {
+        return bad_body();
     };
     if path == "/requests" {
         let Ok(request) = serde_json::from_slice::<RequestsRequest>(&body.to_bytes()) else {
-            return json(
-                StatusCode::BAD_REQUEST,
-                r#"{"error":"Bad body"}"#.to_string(),
-            );
+            return bad_body();
         };
         let activity: serde_json::Map<String, serde_json::Value> = request
             .ids
@@ -128,10 +104,7 @@ async fn handle(state: State, req: Request<Incoming>) -> Response<Body> {
     }
     if path == "/gate" {
         let Ok(request) = serde_json::from_slice::<GateRequest>(&body.to_bytes()) else {
-            return json(
-                StatusCode::BAD_REQUEST,
-                r#"{"error":"Bad body"}"#.to_string(),
-            );
+            return bad_body();
         };
         let changed = request
             .gates
@@ -141,10 +114,7 @@ async fn handle(state: State, req: Request<Incoming>) -> Response<Body> {
         return json(StatusCode::OK, format!(r#"{{"changed":{changed}}}"#));
     }
     let Ok(request) = serde_json::from_slice::<CloseRequest>(&body.to_bytes()) else {
-        return json(
-            StatusCode::BAD_REQUEST,
-            r#"{"error":"Bad body"}"#.to_string(),
-        );
+        return bad_body();
     };
     let closed = request
         .closes

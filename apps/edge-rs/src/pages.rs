@@ -12,6 +12,7 @@ use http_body_util::{BodyExt, Full};
 
 use crate::Body;
 use crate::meter::own_page;
+use crate::notice::CONTINUE_PATH;
 
 const STYLE: &str = r#"
 :root { color-scheme: light dark; --bg: #f6f7f5; --surface: #ffffff; --sunken: #eef0ec; --ink: #16181a; --muted: #5a5f63; --rule: #d9ddd8; --edge: #a3a8a4; --fail: #b3261e; --brand: #1f5f4a; --fill: #1f5f4a; --fill-hover: #26735a; --fill-ink: #ffffff; }
@@ -60,7 +61,16 @@ fn escape(text: &str) -> String {
 /// When the shared site is unreachable the status is 503, never 502 or
 /// 504: Cloudflare swaps an origin's 502 and 504 for its own "Bad gateway"
 /// page, and the visitor would never see these words.
-fn page(status: StatusCode, title: &str, paragraphs: &[String], report: &str) -> Response<Body> {
+///
+/// `mark` shows the page in the owner's log for what it is and keeps it out
+/// of the month's data (meter.rs).
+fn page(
+    status: StatusCode,
+    title: &str,
+    paragraphs: &[String],
+    report: &str,
+    mark: Option<&'static str>,
+) -> Response<Body> {
     let paras = paragraphs
         .iter()
         .map(|p| format!("<p>{p}</p>"))
@@ -72,9 +82,13 @@ fn page(status: StatusCode, title: &str, paragraphs: &[String], report: &str) ->
     if status == StatusCode::SERVICE_UNAVAILABLE {
         response = response.header(header::RETRY_AFTER, "5");
     }
-    response
+    let response = response
         .body(full(document(title, &paras, Some(report))))
-        .unwrap()
+        .unwrap();
+    match mark {
+        Some(mark) => own_page(response, mark),
+        None => response,
+    }
 }
 
 /// The whole document around a heading and some HTML, with the report link
@@ -113,13 +127,14 @@ pub fn nothing_shared(host: &str, report: &str) -> Response<Body> {
             "If someone sent you this link, ask them to share it again.".into(),
         ],
         report,
+        None,
     )
 }
 
 /// Reloads the same address, without a script: an empty link is this page.
 const TRY_AGAIN: &str = "<a href=\"\">Try again</a>";
 
-fn laptop_gone_page(report: &str) -> Response<Body> {
+pub fn laptop_gone(report: &str) -> Response<Body> {
     page(
         StatusCode::SERVICE_UNAVAILABLE,
         "The computer sharing this isn't answering",
@@ -128,10 +143,11 @@ fn laptop_gone_page(report: &str) -> Response<Body> {
             TRY_AGAIN.into(),
         ],
         report,
+        Some("no answer"),
     )
 }
 
-fn nothing_running_page(port: u16, report: &str) -> Response<Body> {
+pub fn nothing_running(port: u16, report: &str) -> Response<Body> {
     page(
         StatusCode::SERVICE_UNAVAILABLE,
         "The site isn't running yet",
@@ -142,10 +158,11 @@ fn nothing_running_page(port: u16, report: &str) -> Response<Body> {
             TRY_AGAIN.into(),
         ],
         report,
+        Some("no answer"),
     )
 }
 
-fn no_answer_page(port: u16, report: &str) -> Response<Body> {
+pub fn no_answer(port: u16, report: &str) -> Response<Body> {
     page(
         StatusCode::SERVICE_UNAVAILABLE,
         "The site closed the connection",
@@ -156,19 +173,27 @@ fn no_answer_page(port: u16, report: &str) -> Response<Body> {
             TRY_AGAIN.into(),
         ],
         report,
+        Some("no answer"),
     )
 }
 
 /// What a visitor sees before a share's page when the notice applies (notice.rs): where they
 /// are going, on its own line, and one way on. Not framed by other sites,
 /// so the button cannot be clicked from under one.
-fn visitor_notice_page(host: &str, to: &str, report_url: &str, form_sent: bool) -> Response<Body> {
-    notice_page(
-        host,
-        to,
-        report_url,
-        crate::notice::CONTINUE_PATH,
-        form_sent,
+pub fn visitor_notice(host: &str, to: &str, report_url: &str) -> Response<Body> {
+    own_page(
+        notice_page(host, to, report_url, CONTINUE_PATH, false),
+        "notice",
+    )
+}
+
+/// The notice in place of a form sent to the preview by a browser that has
+/// not seen it: as with the password (`password_page_for_form`), the form
+/// is not carried over, and Continue goes to the preview's start.
+pub fn visitor_notice_for_form(host: &str, report_url: &str) -> Response<Body> {
+    own_page(
+        notice_page(host, "/", report_url, CONTINUE_PATH, true),
+        "notice",
     )
 }
 
@@ -219,10 +244,14 @@ fn notice_page(
         .unwrap()
 }
 
+/// What a page standing in for a form says (gate.rs): the form was not
+/// passed on, and how to send it again.
+const FORM_NOT_PASSED_ON: &str = "<p>You got here by sending a form, which can't be passed on from this page. Once you're in, send it again: for a sign-in, start the sign-in again.</p>";
+
 /// What a visitor sees before a share behind a password (gate.rs): where
 /// they are, and one field. `error` says why the last try failed. Not
 /// framed by other sites, like the notice.
-fn password_page_page(
+pub fn password_page(
     status: StatusCode,
     host: &str,
     to: &str,
@@ -251,7 +280,7 @@ fn password_page_page(
         action = crate::gate::UNLOCK_PATH,
         to = escape(to),
     );
-    Response::builder()
+    let response = Response::builder()
         .status(status)
         .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
         .header(header::CACHE_CONTROL, "no-store")
@@ -265,22 +294,33 @@ fn password_page_page(
             &inner,
             Some(report_url),
         )))
-        .unwrap()
+        .unwrap();
+    own_page(response, "password")
+}
+
+/// The password page in place of a form sent to the preview (a POST, say)
+/// by a browser that has not typed the password. The form is not carried
+/// over (gate.rs), so the page says to send it again and goes to the
+/// preview's start after the password, never to the form's address, which
+/// a GET would only reach as an error.
+pub fn password_page_for_form(host: &str, report_url: &str) -> Response<Body> {
+    password_page(StatusCode::OK, host, "/", report_url, None, true)
 }
 
 /// Anything but a page load, on a share behind a password, without the
 /// cookie: a script or a fetch has no use for the password page.
-fn locked_page() -> Response<Body> {
-    Response::builder()
+pub fn locked() -> Response<Body> {
+    let response = Response::builder()
         .status(StatusCode::UNAUTHORIZED)
         .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
         .header(header::CACHE_CONTROL, "no-store")
         .body(full("This preview needs a password.\n"))
-        .unwrap()
+        .unwrap();
+    own_page(response, "password")
 }
 
 /// Back to the page after Continue, with the cookie that lets it through.
-fn continue_to_page(to: &str, cookies: &[String]) -> Response<Body> {
+pub fn continue_to(to: &str, cookies: &[String]) -> Response<Body> {
     let mut response = Response::builder()
         .status(StatusCode::SEE_OTHER)
         .header(header::LOCATION, to)
@@ -288,12 +328,12 @@ fn continue_to_page(to: &str, cookies: &[String]) -> Response<Body> {
     for cookie in cookies {
         response = response.header(header::SET_COOKIE, cookie);
     }
-    response.body(full("")).unwrap()
+    own_page(response.body(full("")).unwrap(), "let in")
 }
 
 /// In place of a video, a download or another file that is not part of a
 /// web page (content.rs). 403, which Cloudflare passes on as it is.
-fn not_served_page(refusal: &crate::content::Refusal, report: &str) -> Response<Body> {
+pub fn not_served(refusal: &crate::content::Refusal, report: &str) -> Response<Body> {
     let why = match refusal {
         crate::content::Refusal::TooLarge => format!(
             "This file is larger than a preview passes on ({} MB).",
@@ -307,12 +347,13 @@ fn not_served_page(refusal: &crate::content::Refusal, report: &str) -> Response<
         "This isn't shared through a preview",
         &[why],
         report,
+        Some("not served"),
     )
 }
 
 /// In place of Werkzeug's debugger console (debugger.rs): what it is, and
 /// how its owner can share safely. 403, like a file kept back.
-fn debugger_refused_page(report: &str) -> Response<Body> {
+pub fn debugger_refused(report: &str) -> Response<Body> {
     page(
         StatusCode::FORBIDDEN,
         "A debugger console isn't shared through a link",
@@ -321,10 +362,14 @@ fn debugger_refused_page(report: &str) -> Response<Body> {
             "If the preview is yours, share it without <code>--debug</code>, so an error shows a plain page. Or keep the debugger and share behind a password (<code>whk share --password</code>): its error pages, with your code, still show to whoever opens the link.".into(),
         ],
         report,
+        Some("debugger"),
     )
 }
 
-fn too_many_page(report: &str) -> Response<Body> {
+/// What the edge's "too many requests" page is marked as (meter.rs).
+pub const TOO_MANY: &str = "too many requests";
+
+pub fn too_many(report: &str) -> Response<Body> {
     let mut response = page(
         StatusCode::TOO_MANY_REQUESTS,
         "Too many requests",
@@ -334,6 +379,7 @@ fn too_many_page(report: &str) -> Response<Body> {
             TRY_AGAIN.into(),
         ],
         report,
+        Some(TOO_MANY),
     );
     response
         .headers_mut()
@@ -341,9 +387,8 @@ fn too_many_page(report: &str) -> Response<Body> {
     response
 }
 
-/// The account behind the preview has used its plan's data for the month
-/// (meter.rs). The visitor hears that it is paused, not why in detail.
-fn visitor_spent_page(report: &str) -> Response<Body> {
+/// One visitor took their day's share of a preview (meter.rs, VISITOR_DAILY).
+pub fn visitor_spent(report: &str) -> Response<Body> {
     let mut response = page(
         StatusCode::TOO_MANY_REQUESTS,
         "That's a lot for one day",
@@ -351,6 +396,7 @@ fn visitor_spent_page(report: &str) -> Response<Body> {
             "You've opened a great deal of this preview today, more than one visitor may in a day. It opens for you again tomorrow.".into(),
         ],
         report,
+        Some("visitor's day used"),
     );
     response
         .headers_mut()
@@ -358,7 +404,7 @@ fn visitor_spent_page(report: &str) -> Response<Body> {
     response
 }
 
-fn over_allowance_page(report: &str) -> Response<Body> {
+pub fn over_allowance(report: &str) -> Response<Body> {
     let mut response = page(
         StatusCode::TOO_MANY_REQUESTS,
         "This preview is paused",
@@ -367,6 +413,7 @@ fn over_allowance_page(report: &str) -> Response<Body> {
             "If you're waiting to see it, let them know.".into(),
         ],
         report,
+        Some("paused"),
     );
     response
         .headers_mut()
@@ -393,94 +440,6 @@ pub fn refused(status: u16, error: &str) -> Response<Body> {
         .header(header::CONTENT_TYPE, "application/json")
         .body(full(body))
         .unwrap()
-}
-
-// The edge's own pages on a preview, marked so the owner's log shows them
-// for what they are and the month's data never counts them (meter.rs).
-
-pub fn laptop_gone(report: &str) -> Response<Body> {
-    own_page(laptop_gone_page(report), "no answer")
-}
-
-pub fn nothing_running(port: u16, report: &str) -> Response<Body> {
-    own_page(nothing_running_page(port, report), "no answer")
-}
-
-pub fn no_answer(port: u16, report: &str) -> Response<Body> {
-    own_page(no_answer_page(port, report), "no answer")
-}
-
-pub fn visitor_notice(host: &str, to: &str, report_url: &str) -> Response<Body> {
-    own_page(visitor_notice_page(host, to, report_url, false), "notice")
-}
-
-/// The notice in place of a form sent to the preview by a browser that has
-/// not seen it: as with the password (`password_page_for_form`), the form
-/// is not carried over, and Continue goes to the preview's start.
-pub fn visitor_notice_for_form(host: &str, report_url: &str) -> Response<Body> {
-    own_page(visitor_notice_page(host, "/", report_url, true), "notice")
-}
-
-/// What a page standing in for a form says (gate.rs): the form was not
-/// passed on, and how to send it again.
-const FORM_NOT_PASSED_ON: &str = "<p>You got here by sending a form, which can't be passed on from this page. Once you're in, send it again: for a sign-in, start the sign-in again.</p>";
-
-pub fn password_page(
-    status: StatusCode,
-    host: &str,
-    to: &str,
-    report_url: &str,
-    error: Option<&str>,
-    form_sent: bool,
-) -> Response<Body> {
-    own_page(
-        password_page_page(status, host, to, report_url, error, form_sent),
-        "password",
-    )
-}
-
-/// The password page in place of a form sent to the preview (a POST, say)
-/// by a browser that has not typed the password. The form is not carried
-/// over (gate.rs), so the page says to send it again and goes to the
-/// preview's start after the password, never to the form's address, which
-/// a GET would only reach as an error.
-pub fn password_page_for_form(host: &str, report_url: &str) -> Response<Body> {
-    own_page(
-        password_page_page(StatusCode::OK, host, "/", report_url, None, true),
-        "password",
-    )
-}
-
-pub fn locked() -> Response<Body> {
-    own_page(locked_page(), "password")
-}
-
-pub fn continue_to(to: &str, cookies: &[String]) -> Response<Body> {
-    own_page(continue_to_page(to, cookies), "let in")
-}
-
-pub fn not_served(refusal: &crate::content::Refusal, report: &str) -> Response<Body> {
-    own_page(not_served_page(refusal, report), "not served")
-}
-
-pub fn debugger_refused(report: &str) -> Response<Body> {
-    own_page(debugger_refused_page(report), "debugger")
-}
-
-/// What the edge's "too many requests" page is marked as (meter.rs).
-pub const TOO_MANY: &str = "too many requests";
-
-pub fn too_many(report: &str) -> Response<Body> {
-    own_page(too_many_page(report), TOO_MANY)
-}
-
-pub fn over_allowance(report: &str) -> Response<Body> {
-    own_page(over_allowance_page(report), "paused")
-}
-
-/// One visitor took their day's share of a preview (meter.rs, VISITOR_DAILY).
-pub fn visitor_spent(report: &str) -> Response<Body> {
-    own_page(visitor_spent_page(report), "visitor's day used")
 }
 
 #[cfg(test)]

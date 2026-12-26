@@ -384,7 +384,7 @@ impl Conn {
         *self.account.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 
-    /// The request is answered by this account's share or site.
+    /// The request is answered by this account's share.
     pub fn serves(&self, account: &Account) {
         *self.account.lock().unwrap_or_else(|e| e.into_inner()) = Some(account.clone());
     }

@@ -111,10 +111,7 @@ fn parse_unguarded(requested: Format, input: &[u8], limits: &Limits) -> Output {
         Format::Text | Format::Pdf => requested,
         // A spreadsheet saved with the wrong extension, or a text export
         // named .xls, goes to the reader that can actually read it.
-        Format::Csv | Format::Tsv => match container(input) {
-            Some(format) => format,
-            None => requested,
-        },
+        Format::Csv | Format::Tsv => container(requested, input).unwrap_or(requested),
         Format::Xlsx | Format::Xls | Format::Ods => match sniff_spreadsheet(requested, input) {
             Ok(format) => format,
             Err(failure) => return Output::from_failure(requested, failure),
@@ -164,10 +161,12 @@ fn parse_unguarded(requested: Format, input: &[u8], limits: &Limits) -> Output {
 const CFB_MAGIC: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
 
 /// The spreadsheet container the bytes start with, if any.
-fn container(input: &[u8]) -> Option<Format> {
+fn container(requested: Format, input: &[u8]) -> Option<Format> {
     if input.starts_with(b"PK\x03\x04") {
         return Some(match zipguard::kind(input) {
             zipguard::ZipKind::Ods => Format::Ods,
+            // An archive we cannot place: let the requested reader report it.
+            zipguard::ZipKind::Other if requested == Format::Ods => Format::Ods,
             _ => Format::Xlsx,
         });
     }
@@ -179,17 +178,8 @@ fn container(input: &[u8]) -> Option<Format> {
 
 /// Picks the reader for a file the caller called a spreadsheet.
 fn sniff_spreadsheet(requested: Format, input: &[u8]) -> Result<Format, Failure> {
-    if input.starts_with(b"PK\x03\x04") {
-        return Ok(match zipguard::kind(input) {
-            zipguard::ZipKind::Ods => Format::Ods,
-            zipguard::ZipKind::Xlsx => Format::Xlsx,
-            // An archive we cannot place: let the requested reader report it.
-            zipguard::ZipKind::Other if requested == Format::Ods => Format::Ods,
-            zipguard::ZipKind::Other => Format::Xlsx,
-        });
-    }
-    if input.starts_with(&CFB_MAGIC) {
-        return Ok(Format::Xls);
+    if let Some(format) = container(requested, input) {
+        return Ok(format);
     }
     let head = &input[..input.len().min(8192)];
     let utf16 = decode::is_utf16(head);

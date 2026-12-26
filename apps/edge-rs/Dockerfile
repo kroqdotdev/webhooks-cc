@@ -7,8 +7,8 @@
 # Builds for the host's architecture: amd64 on CI and the staging LXC,
 # arm64 on an Arm box. The builder and the runtime share a Debian release so
 # the binary's glibc matches. The edge speaks plain HTTP to the web app on
-# the private network and TLS ends at Caddy, so the runtime needs only CA
-# certificates (for PostHog).
+# the private network, TLS ends at Caddy, and the PostHog client brings its own
+# root certificates, so the runtime needs no CA certificates.
 
 FROM rust:1.100-slim-trixie AS builder
 WORKDIR /src
@@ -25,7 +25,7 @@ COPY apps/edge-rs/words.example.json apps/edge-rs/
 RUN cd apps/edge-rs && touch src/main.rs && cargo build --release --locked
 
 FROM debian:trixie-slim
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl \
+RUN apt-get update && apt-get install -y --no-install-recommends curl \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --uid 10001 --no-create-home edge \
     && install -d -o edge -g edge /var/log/edge

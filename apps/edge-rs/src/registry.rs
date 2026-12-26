@@ -12,7 +12,7 @@ use whk_tunnel::EdgeMessage;
 use whk_tunnel::mux::Opener;
 use whk_tunnel::ws::TextSender;
 
-use crate::door::{Door, Kind};
+use crate::door::Door;
 use crate::held::Held;
 use crate::limits::Streams;
 use crate::line::Line;
@@ -59,7 +59,6 @@ impl Session {
         Self {
             door: Arc::new(Door::new(
                 opening.share_id,
-                Kind::Share,
                 opening.user_id,
                 opening.name,
                 opening.notice,
@@ -80,6 +79,24 @@ impl Session {
         if let Ok(text) = serde_json::to_string(message) {
             self.notices.try_send(text);
         }
+    }
+
+    /// The CLI's log line for one request a visitor made.
+    pub fn log_request(
+        &self,
+        method: String,
+        path: String,
+        status: http::StatusCode,
+        started: Instant,
+    ) {
+        self.notify(&EdgeMessage::Request {
+            method,
+            path,
+            status: status.as_u16(),
+            ms: started.elapsed().as_millis() as u64,
+            request_id: None,
+            outcome: None,
+        });
     }
 
     /// Tells the CLI something a full queue must not lose (the line for a
@@ -152,8 +169,8 @@ struct Shared {
     touched: Instant,
 }
 
-/// What a new share's or site's door gets from its account: the streams
-/// in flight it counts against, and how fast it may send (pace.rs), its
+/// What a new share's door gets from its account: the streams in flight
+/// it counts against, and how fast it may send (pace.rs), its
 /// own bucket and the account's.
 pub struct Account {
     pub streams: Arc<Streams>,
@@ -356,12 +373,22 @@ mod tests {
     use whk_tunnel::{mux, ws};
 
     async fn session(registry: &Registry, id: &str, name: &str) -> Arc<Session> {
+        let (session, cli_text) = heard_session(registry, id, name).await;
+        std::mem::forget(cli_text);
+        session
+    }
+
+    /// The same, with the CLI's end of the text messages.
+    async fn heard_session(
+        registry: &Registry,
+        id: &str,
+        name: &str,
+    ) -> (Arc<Session>, tokio::io::DuplexStream) {
         let (edge_io, _cli_io) = tokio::io::duplex(1 << 16);
         std::mem::forget(_cli_io);
         let (opener, inbound, _task) = mux::spawn(edge_io, yamux::Mode::Client);
         drop(inbound);
-        let (text_io, _other) = tokio::io::duplex(1 << 16);
-        std::mem::forget(_other);
+        let (text_io, cli_text) = tokio::io::duplex(1 << 16);
         let socket = WebSocketStream::from_raw_socket(text_io, Role::Server, None).await;
         let (_bytes, text) = ws::split(socket);
         std::mem::forget(_bytes);
@@ -381,7 +408,7 @@ mod tests {
             registry.account("user-1"),
         ));
         std::mem::forget(text);
-        session
+        (session, cli_text)
     }
 
     #[tokio::test]
@@ -463,30 +490,7 @@ mod tests {
     async fn a_relayed_captures_line_waits_for_room_instead_of_being_dropped() {
         use futures::StreamExt;
         let registry = Registry::default();
-        let (edge_io, _cli_io) = tokio::io::duplex(1 << 16);
-        std::mem::forget(_cli_io);
-        let (opener, inbound, _task) = mux::spawn(edge_io, yamux::Mode::Client);
-        drop(inbound);
-        let (text_io, cli_text) = tokio::io::duplex(1 << 16);
-        let socket = WebSocketStream::from_raw_socket(text_io, Role::Server, None).await;
-        let (_bytes, text) = ws::split(socket);
-        std::mem::forget(_bytes);
-        let session = Session::new(
-            Opening {
-                share_id: "share-1".into(),
-                user_id: "user-1".into(),
-                name: "acme".into(),
-                port: 3000,
-                endpoint_id: Some("ep1".into()),
-                notice: false,
-                gate: None,
-                run: "run-1".into(),
-            },
-            opener,
-            text.sender(),
-            registry.account("user-1"),
-        );
-        std::mem::forget(text);
+        let (session, cli_text) = heard_session(&registry, "share-1", "acme").await;
         // The CLI is not reading: the socket and the queue fill, and what
         // is only tried is dropped.
         let filler = EdgeMessage::Notice {

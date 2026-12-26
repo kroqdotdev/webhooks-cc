@@ -206,7 +206,7 @@ describe("Supabase Guest Endpoint Integration", () => {
   });
 
   it("rate limits authenticated endpoint creation by user", async () => {
-    // USER_ENDPOINT_RATE_LIMIT_MAX is 30 in the endpoint route handler
+    // ENDPOINT_CREATE_RATE_LIMIT is 30 by default (lib/env.ts)
     for (let i = 0; i < 30; i += 1) {
       const response = await createEndpointRoute(authRequest("/api/endpoints", accessToken, {}));
       expect(response.status).toBe(200);

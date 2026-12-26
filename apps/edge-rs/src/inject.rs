@@ -181,9 +181,13 @@ fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack.windows(needle.len()).position(|w| w == needle)
 }
 
-/// Brand and lure words a phishing page puts in its title (words.rs).
-fn brands() -> &'static [String] {
+/// The brand and lure words (words.rs) a page's title holds.
+fn brands_in(title: &str) -> Vec<&'static str> {
     crate::words::all()
+        .iter()
+        .map(String::as_str)
+        .filter(|b| title.contains(b))
+        .collect()
 }
 
 /// Why a page looks like phishing, in words, or nothing.
@@ -206,12 +210,7 @@ pub fn phishing_signals(html: &[u8]) -> Vec<String> {
                 .map(|end| &lower[start..start + end])
         })
         .unwrap_or("");
-    let brands: Vec<&str> = brands()
-        .iter()
-        .map(String::as_str)
-        .filter(|b| title.contains(b))
-        .collect();
-    describe(password, card, &brands)
+    describe(password, card, &brands_in(title))
 }
 
 /// "a password field", "\"paypal\" in the title"; nothing unless a field
@@ -260,12 +259,7 @@ pub fn browser_signals(body: &[u8]) -> Option<(Vec<String>, Option<String>)> {
         .take(TITLE_MAX)
         .collect::<String>()
         .to_lowercase();
-    let brands: Vec<&str> = brands()
-        .iter()
-        .map(String::as_str)
-        .filter(|b| title.contains(b))
-        .collect();
-    let why = describe(seen.password, seen.card, &brands);
+    let why = describe(seen.password, seen.card, &brands_in(&title));
     (!why.is_empty()).then_some((why, seen.url))
 }
 

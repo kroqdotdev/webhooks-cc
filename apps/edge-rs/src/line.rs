@@ -1,6 +1,6 @@
 //! The box's line to visitors, all told, shared fairly between accounts.
 //!
-//! Pacing (pace.rs) keeps each share or site and each account to a rate of
+//! Pacing (pace.rs) keeps each share and each account to a rate of
 //! its own, but nothing kept the box to its line: 500 Mbit/s, about 60
 //! MiB/s, and seven accounts at their 8 MiB/s fill it. Behind a full line
 //! everything waits in the router's queue, the pages of every other share
@@ -43,7 +43,7 @@ use tokio::sync::{Notify, oneshot};
 use tokio::time::Instant;
 
 use crate::held::Account;
-use crate::pace::Rate;
+use crate::pace::{Level, Rate};
 
 const MIB: f64 = 1024.0 * 1024.0;
 /// A quiet account's allowance, which it may send before the busy ones:
@@ -83,13 +83,12 @@ pub struct Line {
 struct State {
     /// Bytes the line may send now; below nothing, its debt, which must
     /// be paid before the next chunk goes.
-    tokens: f64,
-    at: Instant,
+    level: Level,
     /// Chunks within their account's quiet allowance, which go first.
     quiet: Fair,
     /// The others.
     busy: Fair,
-    allowances: HashMap<Account, Allowance>,
+    allowances: HashMap<Account, Level>,
     /// Chunks waiting, all told.
     waiting: usize,
 }
@@ -186,27 +185,7 @@ impl Ord for Queued {
     }
 }
 
-#[derive(Debug)]
-struct Allowance {
-    bytes: f64,
-    at: Instant,
-}
-
-impl Allowance {
-    fn refill(&mut self, quiet: &Rate, now: Instant) {
-        let elapsed = now.saturating_duration_since(self.at).as_secs_f64();
-        self.bytes = (self.bytes + elapsed * quiet.per_second).min(quiet.burst);
-        self.at = now;
-    }
-}
-
 impl State {
-    fn refill(&mut self, rate: &Rate, now: Instant) {
-        let elapsed = now.saturating_duration_since(self.at).as_secs_f64();
-        self.tokens = (self.tokens + elapsed * rate.per_second).min(rate.burst);
-        self.at = now;
-    }
-
     /// Spends `bytes` of the account's quiet allowance: whether they were
     /// all within it.
     fn spend_allowance(
@@ -219,16 +198,16 @@ impl State {
         if self.allowances.len() >= KEPT && !self.allowances.contains_key(account) {
             self.allowances.retain(|_, a| {
                 a.refill(quiet, now);
-                a.bytes < quiet.burst
+                a.tokens < quiet.burst
             });
         }
-        let allowance = self.allowances.entry(account.clone()).or_insert(Allowance {
-            bytes: quiet.burst,
-            at: now,
-        });
+        let allowance = self
+            .allowances
+            .entry(account.clone())
+            .or_insert_with(|| Level::full(quiet, now));
         allowance.refill(quiet, now);
-        let quiet = allowance.bytes >= bytes;
-        allowance.bytes = (allowance.bytes - bytes).max(0.0);
+        let quiet = allowance.tokens >= bytes;
+        allowance.tokens = (allowance.tokens - bytes).max(0.0);
         quiet
     }
 
@@ -236,7 +215,7 @@ impl State {
     fn let_go(&mut self, waiter: Waiter) {
         self.waiting -= 1;
         if waiter.go.send(()).is_ok() {
-            self.tokens -= waiter.bytes;
+            self.level.tokens -= waiter.bytes;
         }
     }
 }
@@ -260,8 +239,7 @@ impl Line {
                 rate,
                 quiet,
                 state: Mutex::new(State {
-                    tokens: rate.burst,
-                    at: Instant::now(),
+                    level: Level::full(&rate, Instant::now()),
                     quiet: Fair::default(),
                     busy: Fair::default(),
                     allowances: HashMap::new(),
@@ -282,12 +260,12 @@ impl Line {
     pub fn take(self: &Arc<Self>, account: &Account, bytes: usize, now: Instant) -> Turn {
         let bytes = bytes as f64;
         let mut state = self.state();
-        state.refill(&self.rate, now);
+        state.level.refill(&self.rate, now);
         let quiet = state.spend_allowance(&self.quiet, account, bytes, now);
         // As with pacing, a chunk goes once the line's debt is paid, and
         // takes it into debt if need be.
-        if state.waiting == 0 && state.tokens >= 0.0 {
-            state.tokens -= bytes;
+        if state.waiting == 0 && state.level.tokens >= 0.0 {
+            state.level.tokens -= bytes;
             return Turn::Go;
         }
         let (go, wait) = oneshot::channel();
@@ -311,15 +289,15 @@ impl Line {
     /// may let the next go, or none when nothing waits.
     fn grant(&self, now: Instant) -> Option<Duration> {
         let mut state = self.state();
-        state.refill(&self.rate, now);
+        state.level.refill(&self.rate, now);
         loop {
             if state.waiting == 0 {
                 state.quiet.restart();
                 state.busy.restart();
                 return None;
             }
-            if state.tokens < 0.0 {
-                let debt = Duration::from_secs_f64(-state.tokens / self.rate.per_second);
+            if state.level.tokens < 0.0 {
+                let debt = Duration::from_secs_f64(-state.level.tokens / self.rate.per_second);
                 return Some(debt.max(TICK));
             }
             let Some(waiter) = state.quiet.pop().or_else(|| state.busy.pop()) else {
@@ -342,10 +320,7 @@ async fn dispatch(line: Weak<Line>, work: Arc<Notify>) {
         match next {
             Some(wait) => tokio::time::sleep(wait).await,
             None => {
-                let idle = tokio::time::timeout(Duration::from_secs(60), work.notified()).await;
-                if idle.is_err() && line.strong_count() == 0 {
-                    return;
-                }
+                let _ = tokio::time::timeout(Duration::from_secs(60), work.notified()).await;
             }
         }
     }

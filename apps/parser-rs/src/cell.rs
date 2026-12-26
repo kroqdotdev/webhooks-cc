@@ -11,8 +11,7 @@ pub(crate) const MAX_COLUMNS: usize = 1024;
 /// Clips a string to [`MAX_CELL_BYTES`] on a character boundary and removes
 /// NUL characters, which Postgres refuses in text and jsonb values.
 pub(crate) fn clip(s: &str) -> String {
-    let cut = floor_char_boundary(s, MAX_CELL_BYTES);
-    let s = &s[..cut];
+    let s = &s[..s.floor_char_boundary(MAX_CELL_BYTES)];
     if s.contains('\0') {
         s.replace('\0', "")
     } else {
@@ -22,26 +21,11 @@ pub(crate) fn clip(s: &str) -> String {
 
 /// [`clip`] for an owned string, reusing its allocation when nothing changes.
 pub(crate) fn clip_owned(mut s: String) -> String {
-    if s.len() > MAX_CELL_BYTES {
-        let cut = floor_char_boundary(&s, MAX_CELL_BYTES);
-        s.truncate(cut);
-    }
+    s.truncate(s.floor_char_boundary(MAX_CELL_BYTES));
     if s.contains('\0') {
         s.retain(|c| c != '\0');
     }
     s
-}
-
-/// The largest index `<= max` that falls on a character boundary of `s`.
-pub(crate) fn floor_char_boundary(s: &str, max: usize) -> usize {
-    if s.len() <= max {
-        return s.len();
-    }
-    let mut i = max;
-    while !s.is_char_boundary(i) {
-        i -= 1;
-    }
-    i
 }
 
 /// Formats a number the way JavaScript's `String(n)` does, after rounding to

@@ -188,7 +188,7 @@ impl Client {
         }
         if verdict.issue {
             let place = metadata.file().zip(metadata.line());
-            let detail = fields.line();
+            let detail = field_line(&fields.rest);
             let value = if detail.is_empty() { &message } else { &detail };
             let exception = self.exception(&message, value, place, true, fields.rest, at);
             let _ = self.queue.try_send(Report::Exception(exception));
@@ -295,11 +295,6 @@ impl Fields {
             }
         }
     }
-
-    /// `attempt=3 error=connection refused`
-    fn line(&self) -> String {
-        field_line(&self.rest)
-    }
 }
 
 impl Visit for Fields {
@@ -324,6 +319,7 @@ impl Visit for Fields {
     }
 }
 
+/// `attempt=3 error=connection refused`
 fn field_line(fields: &Map<String, Value>) -> String {
     let mut out = String::new();
     for (name, value) in fields {
@@ -340,11 +336,7 @@ fn field_line(fields: &Map<String, Value>) -> String {
 
 /// At most `MAX_TEXT` bytes, cut between characters.
 fn clip(text: &str) -> &str {
-    let mut end = text.len().min(MAX_TEXT);
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    &text[..end]
+    &text[..text.floor_char_boundary(MAX_TEXT)]
 }
 
 /// The message with every word that holds a digit replaced, so an id or a
@@ -401,7 +393,7 @@ fn since_epoch(at: SystemTime) -> Duration {
 }
 
 /// `2026-12-25T01:16:09.432Z`
-fn iso8601(at: SystemTime) -> String {
+pub(crate) fn iso8601(at: SystemTime) -> String {
     let since = since_epoch(at);
     let seconds = since.as_secs();
     let (days, rest) = (seconds / 86_400, seconds % 86_400);

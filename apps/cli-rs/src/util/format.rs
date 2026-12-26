@@ -86,11 +86,7 @@ const MAX_ENCODED_WORD_BYTES: usize = 256;
 fn decode_word(s: &str) -> Option<(Word, usize)> {
     use base64::Engine;
 
-    let mut end = s.len().min(MAX_ENCODED_WORD_BYTES);
-    while !s.is_char_boundary(end) {
-        end -= 1;
-    }
-    let s = &s[..end];
+    let s = &s[..s.floor_char_boundary(MAX_ENCODED_WORD_BYTES)];
     let inner = s.strip_prefix("=?")?;
     let (charset, inner) = inner.split_once('?')?;
     let (encoding, inner) = inner.split_once('?')?;

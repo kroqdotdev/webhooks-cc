@@ -7,7 +7,7 @@ import type { EmailCapture, EmailExtracts, ExtractedLink } from "./types";
  * to another that matches the same characters, or one that fails at every
  * start position) would let one message stall the process for minutes.
  * Tag and anchor handling is done with indexOf scans for that reason, and
- * extract.test.ts checks adversarial inputs.
+ * email-extract.test.ts checks adversarial inputs.
  */
 
 /**

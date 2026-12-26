@@ -78,12 +78,6 @@ impl TlsAcceptor {
         };
         start.into_stream(config).await
     }
-
-    /// The config for senders without the hybrid group.
-    #[cfg(test)]
-    pub fn config(&self) -> &Arc<ServerConfig> {
-        &self.any
-    }
 }
 
 /// The sender lists X25519MLKEM768 and can speak TLS 1.3 (the group exists
@@ -369,7 +363,7 @@ mod tests {
     }
 
     fn config_of(acceptor: &TlsAcceptor) -> Arc<ServerConfig> {
-        acceptor.config().clone()
+        acceptor.any.clone()
     }
 
     #[test]

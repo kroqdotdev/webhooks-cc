@@ -188,15 +188,7 @@ fn explain(error: anyhow::Error, request_id: &str, what: Download) -> anyhow::Er
 /// bytes on a character boundary, so a long name that is valid on its own
 /// does not grow past the file system's limit once the suffix is added.
 fn temp_stem(name: &str) -> &str {
-    const MAX: usize = 100;
-    if name.len() <= MAX {
-        return name;
-    }
-    let mut end = MAX;
-    while !name.is_char_boundary(end) {
-        end -= 1;
-    }
-    &name[..end]
+    &name[..name.floor_char_boundary(100)]
 }
 
 /// What `write_whole` wrote to.

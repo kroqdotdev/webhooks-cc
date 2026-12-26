@@ -2,6 +2,7 @@
 name = "whk"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.91"
 description = "The webhooks.cc CLI: capture, inspect, forward and replay webhooks and email, share localhost, for people and coding agents"
 license = "MIT"
 repository = "https://github.com/kroqdotdev/webhooks-cc"
@@ -12,7 +13,7 @@ path = "src/main.rs"
 
 [dependencies]
 # CLI
-clap = { version = "4", features = ["derive", "env", "string"] }
+clap = { version = "4", features = ["derive", "env"] }
 clap_complete = "4"
 
 # Terminal width for wrapped output (cli/output.rs). Only the terminal
@@ -58,7 +59,7 @@ open = "5"
 sha2 = "0.11"
 hex = "0.4"
 rand = "0.10"
-chrono = { version = "0.4", features = ["serde"] }
+chrono = "0.4"
 semver = "1"
 flate2 = "1"
 tar = "0.4"

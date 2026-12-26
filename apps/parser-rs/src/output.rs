@@ -100,13 +100,4 @@ impl Output {
     pub fn error_code(&self) -> Option<ErrorCode> {
         self.error.as_ref().map(|e| e.code)
     }
-
-    pub fn to_json(&self) -> String {
-        // Serialising plain strings, numbers and vectors cannot fail.
-        serde_json::to_string(self).unwrap_or_else(|_| {
-            String::from(
-                r#"{"format":"text","pages":0,"truncated":false,"sheets":[],"text":null,"pageTexts":null,"error":{"code":"malformed","message":"output could not be serialised"}}"#,
-            )
-        })
-    }
 }

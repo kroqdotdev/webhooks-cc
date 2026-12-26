@@ -28,7 +28,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Semaphore, watch};
 
-use auth_check::{AuthChecker, AuthOutcome, AuthRequest, LateReverseDns, ReverseDns};
+use auth_check::{AuthChecker, AuthRequest, LateReverseDns, ReverseDns};
 use config::Config;
 use expiring::Expiring;
 use ingest::{Delivery, Ingest};
@@ -68,7 +68,7 @@ impl Backend for LiveBackend {
         self.ingest.deliver(delivery).await
     }
 
-    async fn authenticate(&self, request: AuthRequest) -> AuthOutcome {
+    async fn authenticate(&self, request: AuthRequest) -> serde_json::Value {
         self.auth.check(request).await
     }
 
@@ -465,7 +465,6 @@ async fn shutdown_signal() {
     let ctrl_c = async {
         let _ = tokio::signal::ctrl_c().await;
     };
-    #[cfg(unix)]
     let terminate = async {
         if let Ok(mut signal) =
             tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
@@ -473,8 +472,6 @@ async fn shutdown_signal() {
             signal.recv().await;
         }
     };
-    #[cfg(not(unix))]
-    let terminate = std::future::pending::<()>();
     tokio::select! {
         () = ctrl_c => {}
         () = terminate => {}

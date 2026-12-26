@@ -350,10 +350,7 @@ pub(crate) fn glyph_to_text(name: &[u8]) -> Option<String> {
             .chunks(4)
             .filter_map(|c| u16::from_str_radix(std::str::from_utf8(c).ok()?, 16).ok())
             .collect();
-        let s: String = char::decode_utf16(units)
-            .map(|c| c.unwrap_or('\u{FFFD}'))
-            .collect();
-        return Some(s);
+        return Some(super::cmap::text_of_units(&units));
     }
     if let Some(hex) = base.strip_prefix('u')
         && (4..=6).contains(&hex.len())

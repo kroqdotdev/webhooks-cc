@@ -168,9 +168,19 @@ fn has_list(value: &str) -> bool {
     false
 }
 
+/// The media type in a `Content-Type` value, lowercased without parameters.
+pub fn essence(value: &str) -> String {
+    value
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase()
+}
+
 /// The one media type a response states, lowercased without parameters;
 /// `Ok(None)` when it states none, `Err` when it states more than one.
-fn media_type(headers: &HeaderMap) -> Result<Option<String>, Refusal> {
+pub fn media_type(headers: &HeaderMap) -> Result<Option<String>, Refusal> {
     let mut values = headers.get_all(header::CONTENT_TYPE).iter();
     let Some(value) = values.next() else {
         return Ok(None);
@@ -184,12 +194,7 @@ fn media_type(headers: &HeaderMap) -> Result<Option<String>, Refusal> {
     if has_list(value) {
         return Err(Refusal::Mixed);
     }
-    let kind = value
-        .split(';')
-        .next()
-        .unwrap_or("")
-        .trim()
-        .to_ascii_lowercase();
+    let kind = essence(value);
     Ok((!kind.is_empty()).then_some(kind))
 }
 
@@ -377,7 +382,6 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use http::HeaderValue;
 
     fn response(pairs: &[(&'static str, &str)]) -> HeaderMap {
         let mut h = HeaderMap::new();
@@ -645,41 +649,38 @@ mod tests {
 
     #[test]
     fn only_a_real_redirect_skips_the_checks() {
-        let with = |pairs: &[(&'static str, &'static str)]| {
-            let mut h = HeaderMap::new();
-            for (k, v) in pairs {
-                h.insert(*k, HeaderValue::from_static(v));
-            }
-            h
-        };
         let exe = [
             ("content-type", "application/x-msdownload"),
             ("content-disposition", "attachment; filename=setup.exe"),
         ];
         // A 300 (or any 3xx without Location) is shown or saved: checked.
         assert!(matches!(
-            check(StatusCode::MULTIPLE_CHOICES, &with(&exe), None),
+            check(StatusCode::MULTIPLE_CHOICES, &response(&exe), None),
             Err(Refusal::Download)
         ));
         assert!(matches!(
             check(
                 StatusCode::FOUND,
-                &with(&[("content-type", "video/mp4")]),
+                &response(&[("content-type", "video/mp4")]),
                 None
             ),
             Err(Refusal::Kind(_))
         ));
         // Untyped, it goes on as text, like an error.
         assert!(matches!(
-            check(StatusCode::FOUND, &with(&[("content-length", "10")]), None),
+            check(
+                StatusCode::FOUND,
+                &response(&[("content-length", "10")]),
+                None
+            ),
             Ok(Pass::AsText)
         ));
         // A followed redirect passes, unless it asks to save a file.
         assert!(matches!(
-            check(StatusCode::FOUND, &with(&[("location", "/next")]), None),
+            check(StatusCode::FOUND, &response(&[("location", "/next")]), None),
             Ok(Pass::AsSent)
         ));
-        let mut exe_redirect = with(&exe);
+        let mut exe_redirect = response(&exe);
         exe_redirect.insert("location", HeaderValue::from_static("/next"));
         assert!(matches!(
             check(StatusCode::FOUND, &exe_redirect, None),
@@ -692,7 +693,7 @@ mod tests {
         ));
         // Not modified and no content stay as they were.
         assert!(matches!(
-            check(StatusCode::NOT_MODIFIED, &with(&exe), None),
+            check(StatusCode::NOT_MODIFIED, &response(&exe), None),
             Ok(Pass::AsSent)
         ));
         assert!(matches!(
