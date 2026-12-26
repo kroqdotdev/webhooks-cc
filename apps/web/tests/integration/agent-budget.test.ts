@@ -363,14 +363,14 @@ describe("agent spend budget", () => {
     expect(raised.status).toBe(202);
     const approval = ((await raised.json()) as Answer).approval;
     expect(approval.action).toBe("billing.agent_budget");
-    expect(approval.summary).toContain("$200.00");
+    // Without the team's name, which the asking key can change.
+    expect(approval.summary).toBe("Set the agent budget of a team you own to $200.00 per 30 days.");
     let { data: team } = await admin
       .from("teams")
       .select("agent_budget_cents")
       .eq("id", teamId)
       .single();
     expect(team!.agent_budget_cents).toBe(0);
-    expect(approval.summary).not.toContain("now");
 
     // What the budget is now is read when the page renders, not when asked.
     await setBudget(1500);

@@ -1,6 +1,6 @@
 "use client";
 
-import { PageLoading } from "@/components/page-loading";
+import { InlineLoading, PageLoading } from "@/components/page-loading";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useState } from "react";
@@ -48,16 +48,12 @@ export default function AgentClaimPage() {
   return (
     <SupabaseAuthProvider>
       <MfaGate>
-        <Suspense fallback={<Loading />}>
+        <Suspense fallback={<PageLoading />}>
           <AgentClaimContent />
         </Suspense>
       </MfaGate>
     </SupabaseAuthProvider>
   );
-}
-
-function Loading() {
-  return <PageLoading />;
 }
 
 function AgentClaimContent() {
@@ -70,40 +66,44 @@ function AgentClaimContent() {
   const [phase, setPhase] = useState<Phase>({ kind: "loading" });
   const [code, setCode] = useState("");
   const [codeError, setCodeError] = useState<string | null>(null);
-  const [submitting, setSubmitting] = useState(false);
+  const [submitting, setSubmitting] = useState<"connect" | "decline" | null>(null);
 
   useEffect(() => {
     if (!isLoading && !isAuthenticated) {
       const here = `/agent/claim${window.location.search}`;
-      router.push(`/login?redirect=${encodeURIComponent(here)}`);
+      router.replace(`/login?redirect=${encodeURIComponent(here)}`);
     }
   }, [isAuthenticated, isLoading, router]);
 
-  const load = useCallback(async () => {
-    if (!accessToken) return;
-    if (!attempt) {
-      setPhase({ kind: "missing" });
-      return;
-    }
+  const load = useCallback(async (): Promise<Phase> => {
+    if (!accessToken) return { kind: "loading" };
+    if (!attempt) return { kind: "missing" };
     try {
       const response = await fetch(
         `/api/agent/identity/claim/attempt?attempt=${encodeURIComponent(attempt)}`,
         { headers: { Authorization: `Bearer ${accessToken}` } }
       );
-      if (response.status === 404) {
-        setPhase({ kind: "missing" });
-        return;
-      }
+      if (response.status === 404) return { kind: "missing" };
       if (!response.ok) throw new Error();
-      setPhase({ kind: "view", view: (await response.json()) as AttemptView });
+      return { kind: "view", view: (await response.json()) as AttemptView };
     } catch {
-      setPhase({ kind: "error", message: "Could not load this request. Reload the page." });
+      return { kind: "error", message: "Could not load this request. Reload the page." };
     }
   }, [accessToken, attempt]);
 
+  // Not again once answered, nor from a load still on its way: a renewed session token would
+  // load a link that is used up.
+  const answered = phase.kind === "connected" || phase.kind === "declined";
   useEffect(() => {
-    void load();
-  }, [load]);
+    if (answered) return;
+    let cancelled = false;
+    void load().then((next) => {
+      if (!cancelled) setPhase(next);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [answered, load]);
 
   const post = async (path: string, body: Record<string, string>) => {
     const response = await fetch(path, {
@@ -124,7 +124,7 @@ function AgentClaimContent() {
 
   const connect = async (event: React.FormEvent) => {
     event.preventDefault();
-    setSubmitting(true);
+    setSubmitting("connect");
     setCodeError(null);
     try {
       const result = await post("/api/agent/identity/claim/complete", {
@@ -141,26 +141,29 @@ function AgentClaimContent() {
         );
         setCode("");
       } else {
-        await load();
+        setPhase(await load());
         setCodeError(result.body.error_description ?? "Could not connect the agent.");
       }
     } catch {
       setCodeError("Could not connect the agent. Try again.");
     } finally {
-      setSubmitting(false);
+      setSubmitting(null);
     }
   };
 
   const decline = async () => {
-    setSubmitting(true);
+    setSubmitting("decline");
+    setCodeError(null);
     try {
       const result = await post("/api/agent/identity/claim/deny", {
         claim_attempt_token: attempt,
       });
       if (result.ok) setPhase({ kind: "declined" });
       else setCodeError(result.body.error_description ?? "Could not decline the request.");
+    } catch {
+      setCodeError("Could not decline the request. Try again.");
     } finally {
-      setSubmitting(false);
+      setSubmitting(null);
     }
   };
 
@@ -170,7 +173,7 @@ function AgentClaimContent() {
     router.push(`/login?redirect=${encodeURIComponent(here)}`);
   };
 
-  if (isLoading || !isAuthenticated) return <Loading />;
+  if (isLoading || !isAuthenticated) return <PageLoading />;
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -178,7 +181,7 @@ function AgentClaimContent() {
 
       <main className="flex-1 flex items-center justify-center px-4 pt-10 pb-12">
         <div className="w-full max-w-md" data-testid="agent-claim">
-          {phase.kind === "loading" && <Loading />}
+          {phase.kind === "loading" && <InlineLoading />}
 
           {phase.kind === "missing" && (
             <Notice title="This link does not work">
@@ -266,7 +269,7 @@ function AttemptPanel(props: {
   code: string;
   setCode: (code: string) => void;
   codeError: string | null;
-  submitting: boolean;
+  submitting: "connect" | "decline" | null;
   onConnect: (event: React.FormEvent) => void;
   onDecline: () => void;
   onSwitchAccount: () => void;
@@ -414,22 +417,26 @@ function AttemptPanel(props: {
             onChange={props.setCode}
             placeholder="123456"
             autoFocus
-            disabled={props.submitting}
+            disabled={props.submitting !== null}
           />
         </label>
         <Button
           type="submit"
           className="w-full h-12 text-base"
-          disabled={props.code.length !== 6 || props.submitting}
+          disabled={props.code.length !== 6 || props.submitting !== null}
         >
-          {props.submitting ? <span className="animate-pulse">Connecting...</span> : "Connect"}
+          {props.submitting === "connect" ? (
+            <span className="animate-pulse">Connecting...</span>
+          ) : (
+            "Connect"
+          )}
         </Button>
         <Button
           type="button"
           variant="outline"
           className="w-full"
           onClick={props.onDecline}
-          disabled={props.submitting}
+          disabled={props.submitting !== null}
         >
           Decline
         </Button>

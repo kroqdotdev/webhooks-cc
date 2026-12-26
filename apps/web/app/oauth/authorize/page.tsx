@@ -1,6 +1,6 @@
 "use client";
 
-import { PageLoading } from "@/components/page-loading";
+import { InlineLoading, PageLoading } from "@/components/page-loading";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Suspense, useCallback, useEffect, useState } from "react";
@@ -43,16 +43,12 @@ export default function OAuthAuthorizePage() {
   return (
     <SupabaseAuthProvider>
       <MfaGate>
-        <Suspense fallback={<Loading />}>
+        <Suspense fallback={<PageLoading />}>
           <AuthorizeContent />
         </Suspense>
       </MfaGate>
     </SupabaseAuthProvider>
   );
-}
-
-function Loading() {
-  return <PageLoading />;
 }
 
 function AuthorizeContent() {
@@ -61,18 +57,18 @@ function AuthorizeContent() {
   const accessToken = session?.access_token;
 
   const [phase, setPhase] = useState<Phase>({ kind: "loading" });
-  const [submitting, setSubmitting] = useState(false);
+  const [submitting, setSubmitting] = useState<"approve" | "deny" | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isLoading && !isAuthenticated) {
       const here = `/oauth/authorize${window.location.search}`;
-      router.push(`/login?redirect=${encodeURIComponent(here)}`);
+      router.replace(`/login?redirect=${encodeURIComponent(here)}`);
     }
   }, [isAuthenticated, isLoading, router]);
 
-  const load = useCallback(async () => {
-    if (!accessToken) return;
+  const load = useCallback(async (): Promise<Phase> => {
+    if (!accessToken) return { kind: "loading" };
     try {
       const response = await fetch(`/api/oauth2/authorize${window.location.search}`, {
         headers: { Authorization: `Bearer ${accessToken}` },
@@ -81,32 +77,39 @@ function AuthorizeContent() {
         error?: string;
         error_description?: string;
       } & Partial<RequestView>;
-      if (response.ok) {
-        setPhase({ kind: "view", view: body as RequestView });
-      } else {
-        setPhase({
-          kind: "error",
-          title: "This link does not work",
-          message:
-            body.error_description ??
-            "The app sent an incomplete request. Connect again from the app.",
-        });
-      }
+      if (response.ok) return { kind: "view", view: body as RequestView };
+      return {
+        kind: "error",
+        title: "This link does not work",
+        message:
+          body.error_description ??
+          "The app sent an incomplete request. Connect again from the app.",
+      };
     } catch {
-      setPhase({
+      return {
         kind: "error",
         title: "Something went wrong",
         message: "Could not load this request. Reload the page.",
-      });
+      };
     }
   }, [accessToken]);
 
+  // Not again once answered, nor from a load still on its way: a renewed session token would
+  // bring the question back.
+  const answered = phase.kind === "leaving";
   useEffect(() => {
-    void load();
-  }, [load]);
+    if (answered) return;
+    let cancelled = false;
+    void load().then((next) => {
+      if (!cancelled) setPhase(next);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [answered, load]);
 
   const decide = async (decision: "approve" | "deny") => {
-    setSubmitting(true);
+    setSubmitting(decision);
     setProblem(null);
     try {
       const params = Object.fromEntries(new URLSearchParams(window.location.search));
@@ -128,7 +131,7 @@ function AuthorizeContent() {
     } catch {
       setProblem("Could not complete the request. Check your connection.");
     } finally {
-      setSubmitting(false);
+      setSubmitting(null);
     }
   };
 
@@ -138,7 +141,7 @@ function AuthorizeContent() {
     router.push(`/login?redirect=${encodeURIComponent(here)}`);
   };
 
-  if (isLoading || !isAuthenticated) return <Loading />;
+  if (isLoading || !isAuthenticated) return <PageLoading />;
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -146,7 +149,7 @@ function AuthorizeContent() {
 
       <main className="flex-1 flex items-center justify-center px-4 pt-10 pb-12">
         <div className="w-full max-w-md" data-testid="oauth-authorize">
-          {phase.kind === "loading" && <Loading />}
+          {phase.kind === "loading" && <InlineLoading />}
 
           {phase.kind === "error" && <Notice title={phase.title}>{phase.message}</Notice>}
 
@@ -191,7 +194,7 @@ function Notice({ title, children }: { title: string; children: React.ReactNode 
 function RequestPanel(props: {
   view: RequestView;
   problem: string | null;
-  submitting: boolean;
+  submitting: "approve" | "deny" | null;
   onApprove: () => void;
   onDeny: () => void;
   onSwitchAccount: () => void;
@@ -270,16 +273,20 @@ function RequestPanel(props: {
           type="button"
           className="w-full h-12 text-base"
           onClick={props.onApprove}
-          disabled={props.submitting || atCap}
+          disabled={props.submitting !== null || atCap}
         >
-          {props.submitting ? <span className="animate-pulse">Connecting...</span> : "Connect"}
+          {props.submitting === "approve" ? (
+            <span className="animate-pulse">Connecting...</span>
+          ) : (
+            "Connect"
+          )}
         </Button>
         <Button
           type="button"
           variant="outline"
           className="w-full"
           onClick={props.onDeny}
-          disabled={props.submitting}
+          disabled={props.submitting !== null}
         >
           Decline
         </Button>
@@ -288,7 +295,7 @@ function RequestPanel(props: {
           variant="ghost"
           className="w-full text-sm"
           onClick={props.onSwitchAccount}
-          disabled={props.submitting}
+          disabled={props.submitting !== null}
         >
           Use another account
         </Button>

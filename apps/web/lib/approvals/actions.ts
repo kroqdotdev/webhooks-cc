@@ -759,8 +759,15 @@ const aiAssist: ActionSpec<AssistParams> = {
         const from = email?.from?.[0]?.address ?? "unknown sender";
         facts.push({ label: `Email ${i + 1}`, value: `${subject.slice(0, 120)}, from ${from}` });
       });
-    } catch {
-      facts.push({ label: "Emails", value: "Some are no longer kept; approving will fail" });
+    } catch (error) {
+      const gone = error instanceof AssistRefusal;
+      if (!gone) reportError("Reading the emails for an AI setup approval failed", error);
+      facts.push({
+        label: "Emails",
+        value: gone
+          ? "Some are no longer kept; approving will fail"
+          : "They could not be read just now; reload to see them",
+      });
     }
     facts.push(
       { label: "Sent to", value: "Anthropic (subject, sender, recipients, text, headers)" },
@@ -983,10 +990,6 @@ interface AgentBudgetParams {
   agentRegistrationId?: string | null;
 }
 
-function budgetAccountWords(teamName: string | null): string {
-  return teamName ? `the team "${teamName}"` : "your account";
-}
-
 const agentBudget: ActionSpec<AgentBudgetParams> = {
   runAt: "approve",
   async parse(input, userId) {
@@ -1006,7 +1009,7 @@ const agentBudget: ActionSpec<AgentBudgetParams> = {
     if (teamId) {
       const team = await ownedTeam(userId, teamId);
       if (!team) return { ok: false, error: "Team not found or not owner", status: 404 };
-      teamName = team.name;
+      teamName = cleanTeamName(team.name);
     }
     const current = await getAgentBudget({ userId, teamId: teamId as string | null });
     if (!current) return { ok: false, error: "Not found", status: 404 };
@@ -1030,15 +1033,19 @@ const agentBudget: ActionSpec<AgentBudgetParams> = {
       },
     };
   },
-  // The budget it is now is read when the page renders (details), not
-  // kept from when it was asked: it may have been lowered since.
-  summary: ({ teamName, budgetCents }) =>
-    `Set the agent budget of ${budgetAccountWords(teamName)} to ${formatCents(budgetCents)} per 30 days.`,
+  // The sentence never holds the team's name, as for billing changes. The
+  // budget it is now is read when the page renders (details), not kept from
+  // when it was asked: it may have been lowered since.
+  summary: ({ teamId, budgetCents }) =>
+    `Set the agent budget of ${teamId ? "a team you own" : "your account"} to ${formatCents(budgetCents)} per 30 days.`,
   details: async ({ teamId, teamName, budgetCents }, userId) => {
     const current = await getAgentBudget({ userId, teamId });
     const now = current ? current.budgetCents : null;
     return [
-      { label: "Account", value: teamName ? `The team "${teamName}"` : "Your account" },
+      {
+        label: "Account",
+        value: teamId ? await teamAccountValue(userId, teamId, teamName) : "Your account",
+      },
       { label: "New budget", value: `${formatCents(budgetCents)} before tax, per 30 days` },
       { label: "Now", value: now === null ? "Unknown" : now === 0 ? "Off" : formatCents(now) },
       {

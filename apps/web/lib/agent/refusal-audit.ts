@@ -1,14 +1,15 @@
 import { getClientIp, rateLimitIpBucket } from "@/lib/rate-limit";
 
 /**
- * How often an unsigned refusal at the token endpoint is written to
+ * How often a refused assertion at the token endpoint is written to
  * audit_events (lib/agent/org-id-jag-grant.ts). Anyone can send assertions
- * naming an issuer under a configured prefix, each refused before its
- * signature is checked, and an audit row per request would let one address
- * fill the table. So each (address, code) writes at most one row a minute
- * per process (IPv6 by /64); the refusals in between are counted, and the next row that
- * pair writes carries the count as `suppressed`. Counts still waiting when
- * an entry is evicted (more than MAX_ENTRIES pairs a minute) are dropped.
+ * naming an issuer under a configured prefix, and whoever holds one signed
+ * but expired assertion can send it again, so an audit row per request would
+ * let one address fill the table. So each (address, code) writes at most one
+ * row a minute per process (IPv6 by /64); the refusals in between are
+ * counted, and the next row that pair writes carries the count as
+ * `suppressed`. Counts still waiting when an entry is evicted (more than
+ * MAX_ENTRIES pairs a minute) are dropped.
  */
 
 const WINDOW_MS = 60_000;

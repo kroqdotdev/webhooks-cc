@@ -11,3 +11,12 @@ export function PageLoading() {
     </>
   );
 }
+
+/** Part of a page waiting, under the site header (which holds the skip link's target). */
+export function InlineLoading() {
+  return (
+    <div className="py-16 flex items-center justify-center">
+      <div className="animate-pulse text-muted-foreground">Loading...</div>
+    </div>
+  );
+}

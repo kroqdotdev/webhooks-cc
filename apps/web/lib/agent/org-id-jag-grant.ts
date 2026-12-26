@@ -82,31 +82,23 @@ export async function orgIdJagGrant(
 
   const verified = await verifyOrgIdJag(assertion, clientId);
   if (!verified.ok) {
-    if (!verified.signed) {
-      // Anyone can send these: at most one row a minute per address and
-      // code, carrying the count of the ones in between.
-      const gate = refusalAuditGate(request, verified.error);
-      if (gate.record) {
-        await auditAgentEvent(request, {
-          action: "agent.registration.refused",
-          status: 400,
-          metadata: {
-            kind: KIND,
-            source: SOURCE,
-            code: verified.error,
-            ...(gate.suppressed > 0 ? { suppressed: gate.suppressed } : {}),
-          },
-        });
-      }
-      return oauthError(400, "invalid_grant", UNVERIFIED_DESCRIPTION);
+    // Anyone can send these, or send one signed assertion again and again:
+    // at most one row a minute per address and code, carrying the count of
+    // the ones in between.
+    const gate = refusalAuditGate(request, verified.error);
+    if (gate.record) {
+      await auditAgentEvent(request, {
+        action: "agent.registration.refused",
+        status: 400,
+        metadata: {
+          kind: KIND,
+          source: SOURCE,
+          code: verified.error,
+          ...(gate.suppressed > 0 ? { suppressed: gate.suppressed } : {}),
+        },
+      });
     }
-    // Signed refusals are the issuer's own and paced by its budgets below
-    // and the jti: each is recorded.
-    await auditAgentEvent(request, {
-      action: "agent.registration.refused",
-      status: 400,
-      metadata: { kind: KIND, source: SOURCE, code: verified.error },
-    });
+    if (!verified.signed) return oauthError(400, "invalid_grant", UNVERIFIED_DESCRIPTION);
     if (verified.error === "auth_time_too_old") {
       return oauthError(
         400,

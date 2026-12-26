@@ -44,6 +44,7 @@ describe("describeLoginError", () => {
     expect(describeLoginError("Your account is locked, call +1 555 0100")).toBe(
       "Sign in failed. Please try again."
     );
+    expect(describeLoginError("__proto__")).toBe("Sign in failed. Please try again.");
     expect(describeLoginError("<img src=x onerror=alert(1)>")).toBe(
       "Sign in failed. Please try again."
     );

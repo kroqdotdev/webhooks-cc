@@ -145,11 +145,12 @@ export async function notifyTwoFactorOff(
   how: "recovery_code" | "support"
 ): Promise<void> {
   try {
-    const { data } = await createAdminClient()
+    const { data, error } = await createAdminClient()
       .from("users")
       .select("email, home_site")
       .eq("id", userId)
       .maybeSingle();
+    if (error) throw error;
     if (!data?.email) return;
     await sendEmail(
       buildTwoFactorOffEmail({

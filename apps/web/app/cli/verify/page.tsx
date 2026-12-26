@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { SiteHeader } from "@/components/nav/site-header";
+import { InlineLoading, PageLoading } from "@/components/page-loading";
 import { SupabaseAuthProvider, useAuth } from "@/components/providers/supabase-auth-provider";
 import { MfaGate } from "@/components/auth/mfa-challenge";
 import { trackCliDeviceAuthorized } from "@/lib/analytics";
@@ -22,7 +23,7 @@ export default function CliVerifyPage() {
   return (
     <SupabaseAuthProvider>
       <MfaGate>
-        <Suspense fallback={<Loading />}>
+        <Suspense fallback={<PageLoading />}>
           <CliVerifyContent />
         </Suspense>
       </MfaGate>
@@ -71,7 +72,7 @@ function CliVerifyContent() {
   useEffect(() => {
     if (!isLoading && !isAuthenticated) {
       const here = code ? `/cli/verify?code=${encodeURIComponent(code)}` : "/cli/verify";
-      router.push(`/login?redirect=${encodeURIComponent(here)}`);
+      router.replace(`/login?redirect=${encodeURIComponent(here)}`);
     }
   }, [isAuthenticated, isLoading, router, code]);
 
@@ -127,7 +128,7 @@ function CliVerifyContent() {
     }
   };
 
-  if (isLoading || !isAuthenticated) return <Loading />;
+  if (isLoading || !isAuthenticated) return <PageLoading />;
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -135,7 +136,7 @@ function CliVerifyContent() {
 
       <main className="flex-1 flex items-center justify-center px-4 pt-10 pb-12">
         <div className="w-full max-w-md" data-testid="cli-verify">
-          {phase.kind === "loading" && <Loading inline />}
+          {phase.kind === "loading" && <InlineLoading />}
 
           {phase.kind === "enter" && (
             <EnterCode
@@ -194,16 +195,6 @@ function CliVerifyContent() {
           )}
         </div>
       </main>
-    </div>
-  );
-}
-
-function Loading({ inline = false }: { inline?: boolean }) {
-  return (
-    <div
-      className={`${inline ? "py-16" : "min-h-screen"} flex items-center justify-center text-muted-foreground`}
-    >
-      <span className="animate-pulse">Loading...</span>
     </div>
   );
 }

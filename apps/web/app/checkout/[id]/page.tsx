@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { SiteHeader } from "@/components/nav/site-header";
+import { InlineLoading, PageLoading } from "@/components/page-loading";
 import { SupabaseAuthProvider, useAuth } from "@/components/providers/supabase-auth-provider";
 import { MfaGate } from "@/components/auth/mfa-challenge";
 import { CheckoutReview, type CheckoutReviewData } from "@/components/billing/checkout-review";
@@ -84,7 +85,7 @@ function CheckoutLinkContent() {
   useEffect(() => {
     if (!isLoading && !isAuthenticated) {
       const here = id ? `/checkout/${id}` : "/checkout";
-      router.push(`/login?redirect=${encodeURIComponent(here)}`);
+      router.replace(`/login?redirect=${encodeURIComponent(here)}`);
     }
   }, [isAuthenticated, isLoading, router, id]);
 
@@ -198,14 +199,14 @@ function CheckoutLinkContent() {
     router.push(`/login?redirect=${encodeURIComponent(`/checkout/${id ?? ""}`)}`);
   };
 
-  if (isLoading || !isAuthenticated) return <Loading />;
+  if (isLoading || !isAuthenticated) return <PageLoading />;
 
   return (
     <div className="min-h-screen flex flex-col">
       <SiteHeader />
       <main className="flex-1 flex items-center justify-center px-4 pt-10 pb-12">
         <div className="w-full max-w-md" data-testid="checkout-link">
-          {phase.kind === "loading" && <Loading inline />}
+          {phase.kind === "loading" && <InlineLoading />}
 
           {phase.kind === "review" && (
             <CheckoutReview
@@ -301,16 +302,6 @@ function CheckoutLinkContent() {
           )}
         </div>
       </main>
-    </div>
-  );
-}
-
-function Loading({ inline = false }: { inline?: boolean }) {
-  return (
-    <div
-      className={`${inline ? "py-16" : "min-h-screen"} flex items-center justify-center text-muted-foreground`}
-    >
-      <span className="animate-pulse">Loading...</span>
     </div>
   );
 }

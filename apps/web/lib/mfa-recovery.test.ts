@@ -1,10 +1,26 @@
-import { describe, expect, it } from "vitest";
-import {
+import { describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+  reportError: vi.fn(),
+  sendEmail: vi.fn(),
+  owner: { data: null, error: null } as { data: unknown; error: unknown },
+}));
+
+vi.mock("@/lib/observability", () => ({ reportError: mocks.reportError }));
+vi.mock("@/lib/email/mailer", () => ({ sendEmail: mocks.sendEmail }));
+vi.mock("@/lib/supabase/admin", () => ({
+  createAdminClient: () => ({
+    from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => mocks.owner }) }) }),
+  }),
+}));
+
+const {
   buildTwoFactorOffEmail,
   generateRecoveryCode,
   hashRecoveryCode,
   normalizeRecoveryCode,
-} from "./mfa-recovery";
+  notifyTwoFactorOff,
+} = await import("./mfa-recovery");
 
 describe("recovery codes", () => {
   it("are 10 unambiguous symbols in two groups", () => {
@@ -35,5 +51,13 @@ describe("recovery codes", () => {
     expect(email.text).toContain("recovery code");
     expect(email.text).toContain("https://webhooks.cc/account/security");
     expect(email.text).toContain("If this was not you");
+  });
+
+  it("reports a notice it could not send because the owner could not be read", async () => {
+    const error = { code: "PGRST003", message: "timed out" };
+    mocks.owner = { data: null, error };
+    await notifyTwoFactorOff("user-1", "recovery_code");
+    expect(mocks.sendEmail).not.toHaveBeenCalled();
+    expect(mocks.reportError).toHaveBeenCalledWith("[mfa] two-factor off notice failed", error);
   });
 });
