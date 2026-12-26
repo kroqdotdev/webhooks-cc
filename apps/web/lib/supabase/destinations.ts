@@ -651,8 +651,7 @@ export interface LegacyForwarding {
 /**
  * Applies the old forward* fields to the primary destination: made on the
  * first URL (switched off until forwardEnabled says otherwise, as before),
- * changed after that. A null URL switches it off and keeps it, so its secret
- * and log stay.
+ * changed after that. Null or empty removes it: a destination always has a URL.
  */
 export async function applyLegacyForwarding(
   endpointId: string,
@@ -696,10 +695,10 @@ export async function applyLegacyForwarding(
   }
   if (url === null || url === "") {
     if (fields.forwardEnabled) throw new Error("Add a URL before turning forwarding on.");
-    changes.enabled = false;
-  } else if (url !== undefined) {
-    changes.url = url;
+    await deleteDestination(endpointId, primary.id);
+    return;
   }
+  if (url !== undefined) changes.url = url;
   await updateDestination(endpointId, primary.id, changes);
 }
 

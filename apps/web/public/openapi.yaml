@@ -205,8 +205,11 @@ paths:
         **Forwarding:** `forwardEnabled: true` needs a `forwardUrl`, sent in the same request or
         saved before. Saving the first URL (or turning forwarding on) creates the endpoint's signing
         secret; read it with `GET /api/endpoints/{slug}/forwarding`. Send `forwardUrl: null` (or `""`)
-        to remove the URL, which fails while forwarding is on. Turning forwarding off marks
-        deliveries that are still waiting as failed. See [Email forwarding](https://webhooks.cc/docs/forwarding).
+        to remove the URL; this fails while forwarding is on, unless the same request sends
+        `forwardEnabled: false`. It deletes the destination with its settings and signing secret, and
+        keeps the delivery log. If another destination sends to a URL, it becomes the primary and
+        `forwardUrl` shows its URL. Turning forwarding off marks deliveries that are still waiting as
+        failed. See [Email forwarding](https://webhooks.cc/docs/forwarding).
       requestBody:
         content:
           application/json:

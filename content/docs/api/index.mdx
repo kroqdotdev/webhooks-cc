@@ -544,7 +544,7 @@ curl -X PATCH https://webhooks.cc/api/endpoints/abc123 \
   -d '{"forwardUrl": "https://example.com/hooks", "forwardHttp": true, "forwardEmail": true, "forwardEnabled": true}'
 ```
 
-`"forwardEnabled": true` needs a `forwardUrl`, sent in the same request or saved before. The URL must be `https` on a public host name (no IP addresses or `localhost`), max 2048 characters. Saving the first URL creates the endpoint's signing secret, so you can set up your handler and send a test delivery before turning forwarding on. Send `"forwardEnabled": false` to stop; deliveries still waiting are marked failed, and so are those of a kind you switch off. Send `"forwardUrl": null` to remove the URL once forwarding is off.
+`"forwardEnabled": true` needs a `forwardUrl`, sent in the same request or saved before. The URL must be `https` on a public host name (no IP addresses or `localhost`), max 2048 characters. Saving the first URL creates the endpoint's signing secret, so you can set up your handler and send a test delivery before turning forwarding on. Send `"forwardEnabled": false` to stop; deliveries still waiting are marked failed, and so are those of a kind you switch off. Send `"forwardUrl": null` once forwarding is off, or with `"forwardEnabled": false` in the same request, to remove the URL. This deletes the destination with its settings and its signing secret (a URL saved later gets a new one); the delivery log stays. If the endpoint has another destination that sends to a URL, that one becomes the primary, and `forwardUrl` shows its URL.
 
 The other settings, all optional:
 

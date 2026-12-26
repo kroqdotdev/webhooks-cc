@@ -606,6 +606,15 @@ describe("destinations through the API: formats and their configs", () => {
       format: "json",
       role: "forward",
     });
+    // Clearing it removes only that one.
+    const cleared = await updateEndpointBySlugForUser({
+      userId,
+      slug: e.slug,
+      forwardEnabled: false,
+      forwardUrl: null,
+    });
+    expect(cleared).toMatchObject({ forwardEnabled: false, forwardUrl: null });
+    expect((await listDestinations(e.id)).map((d) => d.id)).toEqual([sheets.id]);
   });
 
   it("moves the forward role off a destination that becomes a Sheets one, for good", async () => {
