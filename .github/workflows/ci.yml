@@ -17,6 +17,36 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Which jobs a pull request can affect (.github/scripts/changed-areas.mjs).
+  # The TypeScript jobs do not ask: the web and SDK tests read files from all
+  # over the repository. Pushes to main run everything, and so does a pull
+  # request when this job fails: the jobs below compare with 'false'.
+  changes:
+    name: Changed areas
+    runs-on: ubuntu-latest
+    outputs:
+      cli: ${{ steps.areas.outputs.cli }}
+      receiver: ${{ steps.areas.outputs.receiver }}
+      mx: ${{ steps.areas.outputs.mx }}
+      edge: ${{ steps.areas.outputs.edge }}
+      parser: ${{ steps.areas.outputs.parser }}
+      go: ${{ steps.areas.outputs.go }}
+      python: ${{ steps.areas.outputs.python }}
+      pytest_plugin: ${{ steps.areas.outputs.pytest_plugin }}
+      images: ${{ steps.areas.outputs.images }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Find the changed areas
+        id: areas
+        run: node .github/scripts/changed-areas.mjs
+
+      - name: Test the rules
+        run: node --test .github/scripts/changed-areas.test.mjs
+
   lint:
     name: Lint & Format
     runs-on: ubuntu-latest
@@ -128,6 +158,8 @@ jobs:
 
   test-python:
     name: Test Python SDK (${{ matrix.python }})
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.python != 'false' }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -163,6 +195,8 @@ jobs:
 
   test-pytest-plugin:
     name: Test pytest plugin (${{ matrix.python }})
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.pytest_plugin != 'false' }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -210,6 +244,8 @@ jobs:
 
   test-go:
     name: Test Go SDK (${{ matrix.go }})
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.go != 'false' }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -254,6 +290,8 @@ jobs:
 
   build-cli:
     name: Build Rust CLI
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.cli != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -277,6 +315,8 @@ jobs:
 
   check-cli-windows:
     name: Check Rust CLI (Windows)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.cli != 'false' }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
@@ -304,6 +344,8 @@ jobs:
 
   check-cli-macos:
     name: Check Rust CLI (macOS)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.cli != 'false' }}
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
@@ -336,6 +378,8 @@ jobs:
 
   test-cli:
     name: Test Rust CLI
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.cli != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -359,6 +403,8 @@ jobs:
 
   build-rust:
     name: Build Rust Receiver
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.receiver != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -382,6 +428,8 @@ jobs:
 
   test-rust:
     name: Test Rust Receiver
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.receiver != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -405,6 +453,8 @@ jobs:
 
   lint-rust:
     name: Lint Rust Receiver
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.receiver != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -430,6 +480,8 @@ jobs:
 
   test-mx:
     name: Test Rust MX Listener
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.mx != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -453,6 +505,8 @@ jobs:
 
   lint-mx:
     name: Lint Rust MX Listener
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.mx != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -482,6 +536,8 @@ jobs:
 
   test-edge:
     name: Test Rust Edge
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.edge != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -510,6 +566,8 @@ jobs:
 
   lint-edge:
     name: Lint Rust Edge
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.edge != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -550,6 +608,8 @@ jobs:
   # seccomp filter and the rlimits hold on the runner.
   test-parser:
     name: Test Rust Attachment Parser
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.parser != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -573,6 +633,8 @@ jobs:
 
   lint-parser:
     name: Lint Rust Attachment Parser
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.parser != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -602,6 +664,8 @@ jobs:
 
   lint-cli:
     name: Lint Rust CLI
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.cli != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -626,7 +690,9 @@ jobs:
         working-directory: apps/cli-rs
 
   docker-images:
-    name: Build Docker Images
+    name: Build Docker Images (${{ matrix.image }})
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.images != '[]' }}
     runs-on: ubuntu-latest
     # Production runs these images, built by the deploy in a separate
     # repository. This job only checks that they still build; nothing is
@@ -634,19 +700,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - image: web
-            context: .
-            file: apps/web/Dockerfile
-          - image: receiver
-            context: apps/receiver-rs
-            file: apps/receiver-rs/Dockerfile
-          - image: mx
-            context: apps/mx-rs
-            file: apps/mx-rs/Dockerfile
-          - image: edge
-            context: .
-            file: apps/edge-rs/Dockerfile
+        image: ${{ fromJSON(needs.changes.outputs.images || '["web","receiver","mx","edge"]') }}
     steps:
       - uses: actions/checkout@v7
 
@@ -655,8 +709,9 @@ jobs:
       - name: Build
         uses: docker/build-push-action@v7
         with:
-          context: ${{ matrix.context }}
-          file: ${{ matrix.file }}
+          # The web app and the edge use code from outside their own folder.
+          context: ${{ contains(fromJSON('["web","edge"]'), matrix.image) && '.' || format('apps/{0}-rs', matrix.image) }}
+          file: ${{ matrix.image == 'web' && 'apps/web' || format('apps/{0}-rs', matrix.image) }}/Dockerfile
           push: false
           build-args: |
             NEXT_PUBLIC_SUPABASE_URL=https://ci-placeholder.supabase.co
