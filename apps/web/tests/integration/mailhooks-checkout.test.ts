@@ -5,8 +5,8 @@ import { createClient } from "@supabase/supabase-js";
  * A checkout started on mailhooks.cc returns there (sessions are per host,
  * so a buyer must land on the site they started on), and one started on
  * webhooks.cc returns to webhooks.cc: Business monthly and annual, from Free
- * and from Pro, as the roadmap's checkout row asks. The request's site comes
- * from the x-whk-site header proxy.ts sets; Polar is a stub.
+ * and from Pro. The request's site comes from the x-whk-site header proxy.ts
+ * sets; Polar is a stub.
  */
 
 const site = vi.hoisted(() => ({ value: "webhooks" as "webhooks" | "mailhooks" }));
@@ -34,7 +34,6 @@ const admin = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_SERVI
 });
 const anonKey = process.env.SUPABASE_ANON_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "";
 const PASSWORD = "TestPassword123!";
-const saved: Record<string, string | undefined> = {};
 const userIds: string[] = [];
 const checkoutCreate = vi.fn();
 
@@ -46,16 +45,12 @@ beforeAll(() => {
     POLAR_BUSINESS_PRODUCT_ID: "prod_business_test",
     POLAR_BUSINESS_ANNUAL_PRODUCT_ID: "prod_business_year_test",
   })) {
-    saved[key] = process.env[key];
-    process.env[key] = value;
+    vi.stubEnv(key, value);
   }
 });
 
 afterAll(async () => {
-  for (const [key, value] of Object.entries(saved)) {
-    if (value === undefined) delete process.env[key];
-    else process.env[key] = value;
-  }
+  vi.unstubAllEnvs();
   for (const id of userIds) await admin.auth.admin.deleteUser(id);
 });
 

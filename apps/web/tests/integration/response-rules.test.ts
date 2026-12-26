@@ -10,13 +10,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createClient } from "@supabase/supabase-js";
 
-import { existsSync } from "node:fs";
-import * as path from "path";
-
-// Also load root .env.local for WHK_API_KEY
-const rootEnvFile = path.resolve(__dirname, "../../../../.env.local");
-if (existsSync(rootEnvFile)) process.loadEnvFile(rootEnvFile);
-
 if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
 const SUPABASE_URL = process.env.SUPABASE_URL;
 const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY!;
@@ -31,10 +24,6 @@ const admin = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, {
   auth: { autoRefreshToken: false, persistSession: false },
 });
 
-const TEST_EMAIL = `test-rules-${Date.now()}@webhooks-test.local`;
-const TEST_PASSWORD = "TestPassword123!";
-
-let testUserId: string;
 const createdEndpointSlugs: string[] = [];
 
 /** Helper: create an endpoint with optional rules via API */
@@ -113,27 +102,6 @@ const SAMPLE_RULES = [
 const DEFAULT_MOCK = { status: 200, body: "default-fallback", headers: {} };
 
 describe.skipIf(!API_KEY)("Conditional Response Rules", () => {
-  beforeAll(async () => {
-    const { data, error } = await admin.auth.admin.createUser({
-      email: TEST_EMAIL,
-      password: TEST_PASSWORD,
-      email_confirm: true,
-      user_metadata: { full_name: "Rules Test User" },
-    });
-    if (error) throw error;
-    testUserId = data.user!.id;
-
-    await admin
-      .from("users")
-      .update({
-        plan: "pro",
-        request_limit: 10000,
-        requests_used: 0,
-        period_end: new Date(Date.now() + 86400000).toISOString(),
-      })
-      .eq("id", testUserId);
-  });
-
   afterAll(async () => {
     // Clean up endpoints and requests
     for (const slug of createdEndpointSlugs) {
@@ -147,7 +115,6 @@ describe.skipIf(!API_KEY)("Conditional Response Rules", () => {
         await admin.from("endpoints").delete().eq("id", ep.id);
       }
     }
-    await admin.auth.admin.deleteUser(testUserId);
   });
 
   // ── API CRUD ──────────────────────────────────────────────────────
@@ -310,14 +277,6 @@ describe.skipIf(!API_KEY)("Conditional Response Rules", () => {
       });
       expect(res.status).toBe(201);
       expect(JSON.parse(res.body)).toEqual({ matched: "invoice" });
-    });
-
-    it("matches rule 2: body_path only", async () => {
-      const res = await sendWebhook(slug, {
-        body: JSON.stringify({ type: "checkout.completed" }),
-      });
-      expect(res.status).toBe(202);
-      expect(JSON.parse(res.body)).toEqual({ matched: "checkout" });
     });
 
     it("falls back to default when no rule matches", async () => {

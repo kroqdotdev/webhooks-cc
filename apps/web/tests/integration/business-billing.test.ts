@@ -49,6 +49,7 @@ import {
   reconcileAddonsWithPlan,
   setOverage,
 } from "@/lib/supabase/capacity-billing";
+import { polarWebhookRequest } from "./helpers/polar";
 
 if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
 const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -63,7 +64,6 @@ let counter = 0;
 const userIds: string[] = [];
 const teamIds: string[] = [];
 const DAY = 86_400_000;
-const saved: Record<string, string | undefined> = {};
 
 beforeAll(() => {
   for (const [key, value] of Object.entries({
@@ -80,16 +80,12 @@ beforeAll(() => {
     POLAR_PAGE_OVERAGE_PRODUCT_ID: "prod_page_overage_test",
     POLAR_DOMAINS_ADD_PRODUCT_ID: "prod_domains_add_test",
   })) {
-    saved[key] = process.env[key];
-    process.env[key] = value;
+    vi.stubEnv(key, value);
   }
 });
 
 afterAll(async () => {
-  for (const [key, value] of Object.entries(saved)) {
-    if (value === undefined) delete process.env[key];
-    else process.env[key] = value;
-  }
+  vi.unstubAllEnvs();
   for (const id of teamIds) await admin.from("teams").delete().eq("id", id);
   for (const id of userIds) await admin.auth.admin.deleteUser(id);
 });
@@ -119,18 +115,7 @@ async function user(id: string) {
 
 async function deliver(type: string, data: Record<string, unknown>) {
   polarMocks.validateEvent.mockResolvedValueOnce({ type, data });
-  const response = await polarWebhookRoute(
-    new Request("https://webhooks.cc/api/polar-webhook", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "webhook-id": `evt_${Math.random()}`,
-        "webhook-signature": "sig",
-        "webhook-timestamp": `${Math.floor(Date.now() / 1000)}`,
-      },
-      body: "{}",
-    })
-  );
+  const response = await polarWebhookRoute(polarWebhookRequest());
   expect(response.status).toBe(200);
 }
 
@@ -966,14 +951,6 @@ describe("extra inbound domains", () => {
       });
     } finally {
       polarMocks.createPolarClient.mockReset();
-      polarMocks.createPolarClient.mockImplementation(() => ({
-        subscriptions: {
-          update: vi.fn(),
-          get: vi.fn(),
-          revoke: vi.fn(),
-          list: vi.fn(async () => ({ items: [] })),
-        },
-      }));
     }
     const { data: purchase } = await admin
       .from("capacity_purchases")
@@ -1100,14 +1077,6 @@ describe("extra inbound domains", () => {
       expect((await user(userId)).credit_pages).toBe(0);
     } finally {
       polarMocks.createPolarClient.mockReset();
-      polarMocks.createPolarClient.mockImplementation(() => ({
-        subscriptions: {
-          update: vi.fn(),
-          get: vi.fn(),
-          revoke: vi.fn(),
-          list: vi.fn(async () => ({ items: [] })),
-        },
-      }));
     }
   });
 

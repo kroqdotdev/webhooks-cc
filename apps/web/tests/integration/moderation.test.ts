@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createClient } from "@supabase/supabase-js";
-import { spawn } from "node:child_process";
-import { createHmac } from "node:crypto";
 import type { EmailMessage } from "@/lib/email/mailer";
+import { psqlSession } from "./helpers/psql";
+import { enrollAuthenticator } from "../e2e/helpers/staff-session";
 
 /**
  * Migration 00116: account moderation from the operations center (suspend,
@@ -47,21 +47,6 @@ const noticeStarts: Array<{ id: unknown; answer: unknown }> = [];
 /** Runs once, just before the next delete this process finishes. */
 let beforeFinish: (() => Promise<void>) | null = null;
 
-function totp(secret: string): string {
-  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
-  let bits = "";
-  for (const c of secret.replace(/=+$/, "").toUpperCase()) {
-    bits += alphabet.indexOf(c).toString(2).padStart(5, "0");
-  }
-  const key: number[] = [];
-  for (let i = 0; i + 8 <= bits.length; i += 8) key.push(parseInt(bits.slice(i, i + 8), 2));
-  const counter = Buffer.alloc(8);
-  counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000)));
-  const hmac = createHmac("sha1", Buffer.from(key)).update(counter).digest();
-  const offset = hmac[19] & 15;
-  return String((hmac.readUInt32BE(offset) & 0x7fffffff) % 1_000_000).padStart(6, "0");
-}
-
 function address(label: string): string {
   return `test-mod-${label}-${ts}@webhooks-test.local`;
 }
@@ -83,19 +68,8 @@ async function staffToken(label: string): Promise<{ id: string; token: string }>
   const id = await createUser(label, email);
   const { error } = await admin.from("staff").insert({ user_id: id });
   if (error) throw error;
-  const client = anon();
-  await client.auth.signInWithPassword({ email, password: PASSWORD });
-  const { data: factor, error: enrollError } = await client.auth.mfa.enroll({
-    factorType: "totp",
-  });
-  if (enrollError) throw enrollError;
-  const { error: verifyError } = await client.auth.mfa.challengeAndVerify({
-    factorId: factor!.id,
-    code: totp(factor!.totp.secret),
-  });
-  if (verifyError) throw verifyError;
-  const { data } = await client.auth.getSession();
-  return { id, token: data.session!.access_token };
+  const session = await enrollAuthenticator({ id, email, password: PASSWORD });
+  return { id, token: session.access_token };
 }
 
 async function createEndpoint(userId: string | null, label: string) {
@@ -190,13 +164,17 @@ async function settledNotice(id: string): Promise<boolean | null> {
   return emailed;
 }
 
-/** A child sexual abuse report about an endpoint, recorded by staff and left open. */
-async function csamReport(owner: string, endpoint: { id: string; slug: string }): Promise<string> {
+/** A report about an endpoint, recorded by staff and left open. */
+async function staffReport(
+  owner: string,
+  endpoint: { id: string; slug: string },
+  kind: "csam" | "phishing"
+): Promise<string> {
   const { data: report, error } = await admin
     .from("abuse_reports")
     .insert({
       source: "staff",
-      kind: "csam",
+      kind,
       target: "endpoint",
       url: `http://localhost:3001/w/${endpoint.slug}`,
       slug: endpoint.slug,
@@ -223,6 +201,15 @@ async function deleteAttempt(endpointId: string): Promise<string> {
   return data?.attempt ?? crypto.randomUUID();
 }
 
+/** Ages an endpoint's delete try past the 30 minutes after which it counts as stalled. */
+async function staleDelete(endpointId: string) {
+  const { error } = await admin
+    .from("endpoint_deletions")
+    .update({ started_at: new Date(Date.now() - 31 * 60_000).toISOString() })
+    .eq("endpoint_id", endpointId);
+  if (error) throw error;
+}
+
 /** Marks the endpoint's latest delete try failed, as its process would. */
 async function failDelete(endpointId: string, attempt?: string) {
   return admin.rpc("ops_fail_endpoint_delete", {
@@ -238,35 +225,6 @@ async function finishDelete(endpointId: string, attempt?: string, reportId: stri
     p_attempt: attempt ?? (await deleteAttempt(endpointId)),
     p_report_id: reportId,
   });
-}
-
-/**
- * Runs SQL in its own psql session, resolving `marked` once the output shows
- * `marker`. Needs SUPABASE_DB_URL and psql on PATH, as the other
- * held-transaction tests do.
- */
-function psqlSession(sql: string, marker = "started") {
-  if (!process.env.SUPABASE_DB_URL) throw new Error("SUPABASE_DB_URL env var required");
-  const psql = spawn("psql", [process.env.SUPABASE_DB_URL, "-At", "-v", "ON_ERROR_STOP=1"], {
-    stdio: ["pipe", "pipe", "pipe"],
-  });
-  let output = "";
-  let errors = "";
-  psql.stderr.on("data", (chunk: Buffer) => (errors += chunk.toString()));
-  const done = new Promise<{ code: number | null; output: string; errors: string }>((resolve) =>
-    psql.on("close", (code) => resolve({ code, output, errors }))
-  );
-  const marked = new Promise<void>((resolve, reject) => {
-    psql.stdout.on("data", (chunk: Buffer) => {
-      output += chunk.toString();
-      if (output.includes(marker)) resolve();
-    });
-    void done.then(({ code }) => {
-      if (!output.includes(marker)) reject(new Error(`psql ended (${code}): ${errors}`));
-    });
-  });
-  psql.stdin.end(sql);
-  return { marked, done };
 }
 
 async function bannedUntil(id: string): Promise<string | null> {
@@ -546,23 +504,7 @@ describe("bans of addresses that normalise alike", () => {
   it("are not lifted from a report", async () => {
     const owner = await createUser("report-ban");
     const endpoint = await createEndpoint(owner, "report-ban");
-    const { data: report, error } = await admin
-      .from("abuse_reports")
-      .insert({
-        source: "staff",
-        kind: "phishing",
-        target: "endpoint",
-        url: `http://localhost:3001/w/${endpoint.slug}`,
-        slug: endpoint.slug,
-        endpoint_id: endpoint.id,
-        user_id: owner,
-        details: "Recorded for a test.",
-        good_faith: true,
-      })
-      .select("id")
-      .single();
-    if (error) throw error;
-    reportIds.push(report.id);
+    const report = { id: await staffReport(owner, endpoint, "phishing") };
     await admin.rpc("ops_moderate_account", {
       p_user_id: owner,
       p_action: "ban",
@@ -777,7 +719,7 @@ describe("a timeout for child sexual abuse", () => {
   it("is not told of another timeout's end while a report of it stood, even once it is lifted", async () => {
     const owner = await createUser("timeout-held");
     const endpoint = await createEndpoint(owner, "timeout-held");
-    const reportId = await csamReport(owner, endpoint);
+    const reportId = await staffReport(owner, endpoint, "csam");
     const acted = await admin.rpc("ops_act_on_report", {
       p_report_id: reportId,
       p_action: "turn_off",
@@ -875,7 +817,7 @@ describe("a timeout for child sexual abuse", () => {
     if (error) throw error;
     expect(notice.notice_withheld).toBe(false);
     // A report of it opens before the send starts.
-    await csamReport(owner, endpoint);
+    await staffReport(owner, endpoint, "csam");
     const started = await admin.rpc("ops_start_timeout_notice", {
       p_id: notice.id,
       p_claimed_until: claimedUntil,
@@ -1568,23 +1510,7 @@ describe("the current restriction", () => {
   it("is the change that made it, never a row an older action wrote late", async () => {
     const owner = await createUser("current");
     const endpoint = await createEndpoint(owner, "current");
-    const { data: report, error } = await admin
-      .from("abuse_reports")
-      .insert({
-        source: "staff",
-        kind: "phishing",
-        target: "endpoint",
-        url: `http://localhost:3001/w/${endpoint.slug}`,
-        slug: endpoint.slug,
-        endpoint_id: endpoint.id,
-        user_id: owner,
-        details: "Recorded for a test.",
-        good_faith: true,
-      })
-      .select("id")
-      .single();
-    if (error) throw error;
-    reportIds.push(report.id);
+    const report = { id: await staffReport(owner, endpoint, "phishing") };
     // A report's suspension writes its log row in its own transaction.
     const acted = await admin.rpc("ops_act_on_report", {
       p_report_id: report.id,
@@ -1733,23 +1659,7 @@ describe("an endpoint being deleted", () => {
     expect((await capture(endpoint.slug)).status).toBe("disabled");
 
     // The try stopped after keeping evidence under a report of its own.
-    const { data: report, error } = await admin
-      .from("abuse_reports")
-      .insert({
-        source: "staff",
-        kind: "phishing",
-        target: "endpoint",
-        url: `http://localhost:3001/w/${endpoint.slug}`,
-        slug: endpoint.slug,
-        endpoint_id: endpoint.id,
-        user_id: owner,
-        details: "Recorded for a test.",
-        good_faith: true,
-      })
-      .select("id")
-      .single();
-    if (error) throw error;
-    reportIds.push(report.id);
+    const report = { id: await staffReport(owner, endpoint, "phishing") };
     await admin
       .from("endpoint_deletions")
       .update({ evidence_report_id: report.id })
@@ -1817,23 +1727,7 @@ describe("an endpoint being deleted", () => {
       p_endpoint_id: endpoint.id,
       p_reason: "staff",
     });
-    const { data: report, error } = await admin
-      .from("abuse_reports")
-      .insert({
-        source: "staff",
-        kind: "phishing",
-        target: "endpoint",
-        url: `http://localhost:3001/w/${endpoint.slug}`,
-        slug: endpoint.slug,
-        endpoint_id: endpoint.id,
-        user_id: owner,
-        details: "Recorded for a test.",
-        good_faith: true,
-      })
-      .select("id")
-      .single();
-    if (error) throw error;
-    reportIds.push(report.id);
+    const report = { id: await staffReport(owner, endpoint, "phishing") };
     await admin
       .from("endpoint_deletions")
       .update({ evidence_report_id: report.id })
@@ -1895,11 +1789,7 @@ describe("a delete's tries", () => {
     expect(first.data).toMatchObject({ status: "ok" });
     const firstAttempt = (first.data as { attempt: string }).attempt;
     // The first try stalls past 30 minutes, and a second begins.
-    const { error: staleError } = await admin
-      .from("endpoint_deletions")
-      .update({ started_at: new Date(Date.now() - 31 * 60_000).toISOString() })
-      .eq("endpoint_id", endpoint.id);
-    if (staleError) throw staleError;
+    await staleDelete(endpoint.id);
     const second = await admin.rpc("ops_begin_endpoint_delete", {
       p_endpoint_id: endpoint.id,
       p_reason: "staff",
@@ -1960,11 +1850,7 @@ describe("a delete's tries", () => {
       staffId: staff.id,
     });
     expect(stalled).not.toBeNull();
-    const { error: staleError } = await admin
-      .from("endpoint_deletions")
-      .update({ started_at: new Date(Date.now() - 31 * 60_000).toISOString() })
-      .eq("endpoint_id", endpoint.id);
-    if (staleError) throw staleError;
+    await staleDelete(endpoint.id);
     const on = await admin.rpc("ops_moderate_endpoint", {
       p_endpoint_id: endpoint.id,
       p_off: false,
@@ -2029,11 +1915,7 @@ describe("a delete's tries", () => {
     // The delete stalls past 30 minutes after keeping its evidence, and
     // staff turn the endpoint back on before its process comes back.
     beforeFinish = async () => {
-      const { error: staleError } = await admin
-        .from("endpoint_deletions")
-        .update({ started_at: new Date(Date.now() - 31 * 60_000).toISOString() })
-        .eq("endpoint_id", endpoint.id);
-      if (staleError) throw staleError;
+      await staleDelete(endpoint.id);
       const on = await admin.rpc("ops_moderate_endpoint", {
         p_endpoint_id: endpoint.id,
         p_off: false,
@@ -2216,23 +2098,7 @@ describe("statements about endpoints of an account restricted for child sexual a
   it("are held while such a report is open, and not once it was resolved without action", async () => {
     const owner = await createUser("csam-report-open");
     const endpoint = await createEndpoint(owner, "csam-report-open");
-    const { data: report, error } = await admin
-      .from("abuse_reports")
-      .insert({
-        source: "staff",
-        kind: "csam",
-        target: "endpoint",
-        url: `http://localhost:3001/w/${endpoint.slug}`,
-        slug: endpoint.slug,
-        endpoint_id: endpoint.id,
-        user_id: owner,
-        details: "Recorded for a test.",
-        good_faith: true,
-      })
-      .select("id")
-      .single();
-    if (error) throw error;
-    reportIds.push(report.id);
+    const report = { id: await staffReport(owner, endpoint, "csam") };
     const { moderateAccount } = await import("@/lib/moderation/accounts");
     const suspend = () =>
       moderateAccount({
@@ -2309,7 +2175,7 @@ describe("statements about endpoints of an account restricted for child sexual a
   it("go again once a report of it was acted on, undone and resolved as kept", async () => {
     const owner = await createUser("csam-undone");
     const endpoint = await createEndpoint(owner, "csam-undone");
-    const report = { id: await csamReport(owner, endpoint) };
+    const report = { id: await staffReport(owner, endpoint, "csam") };
     const acted = await admin.rpc("ops_act_on_report", {
       p_report_id: report.id,
       p_action: "turn_off",
@@ -2445,23 +2311,7 @@ describe("statements about endpoints of an account restricted for child sexual a
       { json: { action: "turn_off", reason: REASON, category: "csam", confirm: true } }
     );
     expect(off.status).toBe(200);
-    const { data: report, error } = await admin
-      .from("abuse_reports")
-      .insert({
-        source: "staff",
-        kind: "phishing",
-        target: "endpoint",
-        url: `http://localhost:3001/w/${endpoint.slug}`,
-        slug: endpoint.slug,
-        endpoint_id: endpoint.id,
-        user_id: owner,
-        details: "Recorded for a test.",
-        good_faith: true,
-      })
-      .select("id")
-      .single();
-    if (error) throw error;
-    reportIds.push(report.id);
+    const report = { id: await staffReport(owner, endpoint, "phishing") };
     sent.length = 0;
     const reportRoute = await import("@/app/api/ops/reports/[id]/route");
     const del = await call(
@@ -2660,11 +2510,7 @@ describe("statements about endpoints of an account restricted for child sexual a
     // behind is marked failed when the endpoint is turned back on.
     expect((await begin("spam")).data).toMatchObject({ status: "ok", turned_off: true });
     expect(await hold()).toBe(false);
-    const { error: staleError } = await admin
-      .from("endpoint_deletions")
-      .update({ started_at: new Date(Date.now() - 31 * 60_000).toISOString() })
-      .eq("endpoint_id", endpoint.id);
-    if (staleError) throw staleError;
+    await staleDelete(endpoint.id);
     expect((await moderate(false, null)).data).not.toBeNull();
     const { data: deletion } = await admin
       .from("endpoint_deletions")
@@ -2728,11 +2574,7 @@ describe("statements about endpoints of an account restricted for child sexual a
     // else: the decision still stands, and the retry's failure logs it.
     const retried = await createEndpoint(owner, "csam-delete-kept-b");
     expect((await begin(retried.id, "csam")).data).toMatchObject({ turned_off: true });
-    const { error: staleError } = await admin
-      .from("endpoint_deletions")
-      .update({ started_at: new Date(Date.now() - 31 * 60_000).toISOString() })
-      .eq("endpoint_id", retried.id);
-    if (staleError) throw staleError;
+    await staleDelete(retried.id);
     expect((await begin(retried.id, "spam")).data).toMatchObject({
       status: "ok",
       turned_off: false,
@@ -2748,23 +2590,7 @@ describe("statements about endpoints of an account restricted for child sexual a
     // fails: logged, the report's takedown stays the one in force, and the
     // hold stands until the report turns the endpoint back on.
     const reported = await createEndpoint(owner, "csam-delete-kept-c");
-    const { data: report, error: reportError } = await admin
-      .from("abuse_reports")
-      .insert({
-        source: "staff",
-        kind: "phishing",
-        target: "endpoint",
-        url: `http://localhost:3001/w/${reported.slug}`,
-        slug: reported.slug,
-        endpoint_id: reported.id,
-        user_id: owner,
-        details: "Recorded for a test.",
-        good_faith: true,
-      })
-      .select("id")
-      .single();
-    if (reportError) throw reportError;
-    reportIds.push(report.id);
+    const report = { id: await staffReport(owner, reported, "phishing") };
     const acted = await admin.rpc("ops_act_on_report", {
       p_report_id: report.id,
       p_action: "turn_off",
@@ -2850,40 +2676,6 @@ describe("statements about endpoints of an account restricted for child sexual a
     expect(await hold()).toBe(true);
   });
 
-  it("are not touched by a stalled delete's finish once the endpoint is back on", async () => {
-    const owner = await createUser("csam-delete-stalled");
-    const endpoint = await createEndpoint(owner, "csam-delete-stalled");
-    await admin.rpc("ops_begin_endpoint_delete", {
-      p_endpoint_id: endpoint.id,
-      p_reason: "staff",
-      p_category: "spam",
-      p_note: REASON,
-      p_staff_id: staff.id,
-    });
-    const { error: staleError } = await admin
-      .from("endpoint_deletions")
-      .update({ started_at: new Date(Date.now() - 31 * 60_000).toISOString() })
-      .eq("endpoint_id", endpoint.id);
-    if (staleError) throw staleError;
-    const on = await admin.rpc("ops_moderate_endpoint", {
-      p_endpoint_id: endpoint.id,
-      p_off: false,
-      p_category: null,
-      p_reason: REASON,
-      p_staff_id: staff.id,
-    });
-    expect(on.data).not.toBeNull();
-    // The stalled process comes back and tries to finish: nothing happens.
-    const late = await finishDelete(endpoint.id);
-    expect(late.data).toEqual({ status: "stopped", log_id: null });
-    const { data: still } = await admin
-      .from("endpoints")
-      .select("id, disabled_at")
-      .eq("id", endpoint.id)
-      .single();
-    expect(still).toEqual({ id: endpoint.id, disabled_at: null });
-  });
-
   it("are held once a staff delete for it succeeds, logged in the same transaction", async () => {
     const owner = await createUser("csam-deleted");
     const endpoint = await createEndpoint(owner, "csam-deleted");
@@ -2928,11 +2720,7 @@ describe("statements about endpoints of an account restricted for child sexual a
       p_note: REASON,
       p_staff_id: staff.id,
     });
-    const { error: staleError } = await admin
-      .from("endpoint_deletions")
-      .update({ started_at: new Date(Date.now() - 31 * 60_000).toISOString() })
-      .eq("endpoint_id", endpoint.id);
-    if (staleError) throw staleError;
+    await staleDelete(endpoint.id);
     const byReport = await admin.rpc("ops_begin_endpoint_delete", {
       p_endpoint_id: endpoint.id,
       p_reason: "abuse",
@@ -2965,31 +2753,10 @@ describe("statements about endpoints of an account restricted for child sexual a
 });
 
 describe("a report", () => {
-  async function openReport(owner: string, slug: string, endpointId: string) {
-    const { data: report, error } = await admin
-      .from("abuse_reports")
-      .insert({
-        source: "staff",
-        kind: "phishing",
-        target: "endpoint",
-        url: `http://localhost:3001/w/${slug}`,
-        slug,
-        endpoint_id: endpointId,
-        user_id: owner,
-        details: "Recorded for a test.",
-        good_faith: true,
-      })
-      .select("id")
-      .single();
-    if (error) throw error;
-    reportIds.push(report.id);
-    return report.id as string;
-  }
-
   it("is resolved as kept whatever suspension staff made apart from it", async () => {
     const owner = await createUser("kept-apart");
     const endpoint = await createEndpoint(owner, "kept-apart");
-    const reportId = await openReport(owner, endpoint.slug, endpoint.id);
+    const reportId = await staffReport(owner, endpoint, "phishing");
     // The report turned the endpoint off, and the owner contested it.
     await admin.rpc("ops_act_on_report", { p_report_id: reportId, p_action: "turn_off" });
     await admin.rpc("ops_set_endpoint_disabled", {
@@ -3019,7 +2786,7 @@ describe("a report", () => {
   it("still stands while its own suspension does", async () => {
     const owner = await createUser("kept-own");
     const endpoint = await createEndpoint(owner, "kept-own");
-    const reportId = await openReport(owner, endpoint.slug, endpoint.id);
+    const reportId = await staffReport(owner, endpoint, "phishing");
     await admin.rpc("ops_act_on_report", {
       p_report_id: reportId,
       p_action: "suspend",
@@ -3038,7 +2805,7 @@ describe("a report", () => {
   it("records nothing when its delete waits on another one", async () => {
     const owner = await createUser("report-del-busy");
     const endpoint = await createEndpoint(owner, "report-del-busy");
-    const reportId = await openReport(owner, endpoint.slug, endpoint.id);
+    const reportId = await staffReport(owner, endpoint, "phishing");
     await admin.rpc("ops_begin_endpoint_delete", {
       p_endpoint_id: endpoint.id,
       p_reason: "staff",

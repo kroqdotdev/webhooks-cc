@@ -43,7 +43,6 @@ const asked: { body: Record<string, unknown>; beta: string | undefined }[] = [];
 let answers: ({ proposal: unknown } | { status: number } | { refusal: true })[] = [];
 /** Run while the model "thinks", before it answers. */
 let beforeAnswer: (() => Promise<void>) | null = null;
-const saved: Record<string, string | undefined> = {};
 const userIds: string[] = [];
 const ts = Date.now();
 
@@ -89,8 +88,7 @@ beforeAll(async () => {
     ANTHROPIC_API_KEY: "test-key",
     AI_API_BASE_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
   })) {
-    saved[key] = process.env[key];
-    process.env[key] = value;
+    vi.stubEnv(key, value);
   }
 });
 
@@ -99,10 +97,7 @@ afterAll(async () => {
   // A run cut short inside a test that turned AI assists off must not leave
   // the dev database with them off.
   await admin.from("ops_switches").update({ off: false }).eq("name", "ai_assists");
-  for (const [key, value] of Object.entries(saved)) {
-    if (value === undefined) delete process.env[key];
-    else process.env[key] = value;
-  }
+  vi.unstubAllEnvs();
   for (const id of userIds) await admin.auth.admin.deleteUser(id);
 });
 

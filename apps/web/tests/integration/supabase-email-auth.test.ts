@@ -13,6 +13,7 @@ import { createClient, isAuthSessionMissingError } from "@supabase/supabase-js";
 import { createInvite } from "@/lib/supabase/teams-invites";
 import { createTeam, deleteTeam } from "@/lib/supabase/teams-crud";
 import type { Database } from "@/lib/supabase/database";
+import { waitForMail } from "./helpers/mail";
 
 if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
 const SUPABASE_URL = process.env.SUPABASE_URL;
@@ -386,17 +387,4 @@ async function passwordAuditRows(userId: string) {
     .eq("action", "account.password_changed");
   if (error) throw error;
   return data;
-}
-
-/** Polls the dev Inbucket (mailbox = the address's local part) for a matching message. */
-async function waitForMail(mailbox: string, subject: RegExp) {
-  const base = process.env.INBUCKET_URL ?? "http://localhost:9000";
-  for (let attempt = 0; attempt < 20; attempt++) {
-    const res = await fetch(`${base}/api/v1/mailbox/${encodeURIComponent(mailbox)}`);
-    const messages = res.ok ? ((await res.json()) as { from: string; subject: string }[]) : [];
-    const match = messages.find((message) => subject.test(message.subject));
-    if (match) return match;
-    await new Promise((resolve) => setTimeout(resolve, 500));
-  }
-  throw new Error(`No message matching ${subject} in Inbucket mailbox ${mailbox}`);
 }

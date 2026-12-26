@@ -1,7 +1,7 @@
-import { createHmac } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createClient } from "@supabase/supabase-js";
 import { createEndpointForUser, createGuestEndpoint } from "@/lib/supabase/endpoints";
+import { MAIL_URL, signedMailPost } from "./helpers/mail";
 
 /**
  * The receiver's private mail API end to end: signed requests in, rows and
@@ -12,11 +12,8 @@ import { createEndpointForUser, createGuestEndpoint } from "@/lib/supabase/endpo
 
 if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
 const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
-const SECRET = process.env.CAPTURE_SHARED_SECRET;
 if (!SERVICE_ROLE_KEY) throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required");
-if (!SECRET) throw new Error("CAPTURE_SHARED_SECRET env var required");
-
-const MAIL_URL = (process.env.MAIL_INGEST_URL ?? "http://127.0.0.1:3002").replace(/\/$/, "");
+if (!process.env.CAPTURE_SHARED_SECRET) throw new Error("CAPTURE_SHARED_SECRET env var required");
 
 const admin = createClient(process.env.SUPABASE_URL, SERVICE_ROLE_KEY, {
   auth: { autoRefreshToken: false, persistSession: false },
@@ -28,23 +25,8 @@ const createdUserIds: string[] = [];
 const createdTeamIds: string[] = [];
 const createdEndpointIds: string[] = [];
 
-async function signedPost(path: string, payload: unknown, secret = SECRET!) {
-  const body = JSON.stringify(payload);
-  const timestamp = Math.floor(Date.now() / 1000);
-  const signature = createHmac("sha256", secret)
-    .update(`${timestamp}.POST.${path}.`)
-    .update(body)
-    .digest("hex");
-  return fetch(`${MAIL_URL}${path}`, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      "x-mail-timestamp": String(timestamp),
-      "x-mail-signature": signature,
-    },
-    body,
-  });
-}
+const signedPost = (path: string, payload: unknown, secret?: string) =>
+  signedMailPost(path, JSON.stringify(payload), secret);
 
 type CheckResult = { status: string };
 type DeliverResult = {

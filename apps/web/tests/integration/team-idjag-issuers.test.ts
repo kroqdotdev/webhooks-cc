@@ -28,7 +28,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createClient } from "@supabase/supabase-js";
 import * as jose from "jose";
-import { spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { getLastMessageForEmail } from "@/lib/email/dev-transport";
 import { hashApiKey } from "@/lib/supabase/api-keys";
@@ -44,6 +43,7 @@ import {
   registerAnonymous,
   type AgentRoutes,
 } from "./agent-helpers";
+import { psqlSession } from "./helpers/psql";
 
 const PREFIX = "https://identity.idjag-test.local/issuers/";
 configureAgentEnv({ AGENT_IDJAG_ORG_ISSUER_PREFIXES: PREFIX });
@@ -894,26 +894,13 @@ select 'locked';
 select pg_sleep(1.5);
 delete from auth.users where id = '${leaving.id}';
 commit;`;
-      const psql = spawn("psql", [process.env.SUPABASE_DB_URL!, "-At", "-v", "ON_ERROR_STOP=1"], {
-        stdio: ["pipe", "pipe", "pipe"],
-      });
-      let output = "";
-      let errors = "";
-      psql.stderr.on("data", (chunk: Buffer) => (errors += chunk.toString()));
-      const locked = new Promise<void>((resolve) => {
-        psql.stdout.on("data", (chunk: Buffer) => {
-          output += chunk.toString();
-          if (output.includes("locked")) resolve();
-        });
-      });
-      const done = new Promise<number>((resolve) => psql.on("close", resolve));
-      psql.stdin.end(sql);
-      await locked;
+      const { marked, done } = psqlSession(sql, "locked");
+      await marked;
 
       // The window's bind path: waits for the deletion, then finds no member.
       const res = await present(await mint(`leaving-${RUN}`, email));
-      expect(await done).toBe(0);
-      expect(errors).not.toContain("deadlock");
+      // A deadlock would end psql with another code (ON_ERROR_STOP).
+      expect((await done).code).toBe(0);
       expect(res.status).toBe(400);
       expect((await res.json()).error).toBe("access_denied");
       const { data: rows } = await admin
@@ -1115,19 +1102,8 @@ select public.link_team_idjag_identity('${ISS2}', '${sub}', '${MEMBER2_EMAIL}', 
   'race-client', '${hash()}', '${hash()}', '${hash()}', 3600, 600, 5, 3, 25)->>'status';
 select pg_sleep(2);
 commit;`;
-      const psql = spawn("psql", [process.env.SUPABASE_DB_URL!, "-At", "-v", "ON_ERROR_STOP=1"], {
-        stdio: ["pipe", "pipe", "pipe"],
-      });
-      let output = "";
-      const linked = new Promise<void>((resolve) => {
-        psql.stdout.on("data", (chunk: Buffer) => {
-          output += chunk.toString();
-          if (output.includes("pending")) resolve();
-        });
-      });
-      const done = new Promise<number>((resolve) => psql.on("close", resolve));
-      psql.stdin.end(sql);
-      await linked;
+      const { marked, done } = psqlSession(sql, "pending");
+      await marked;
 
       // The member leaves now: the delete waits for the link's transaction,
       // and its trigger then sees the pending registration.
@@ -1139,34 +1115,11 @@ commit;`;
         .eq("user_id", member2Id);
       if (leaveError) throw leaveError;
       expect(Date.now() - started).toBeGreaterThan(1000);
-      expect(await done).toBe(0);
+      expect((await done).code).toBe(0);
 
       const row = await registrationOf(sub);
       expect(row.revoked_at).not.toBeNull();
     });
-
-    /**
-     * Runs SQL in psql inside a transaction it holds open. Resolves once
-     * `marker` prints, with `done` for psql's exit (wrapped, since an async
-     * function returning a promise would wait for it).
-     */
-    async function holdOpen(sql: string, marker: string): Promise<{ done: Promise<number> }> {
-      const psql = spawn("psql", [process.env.SUPABASE_DB_URL!, "-At", "-v", "ON_ERROR_STOP=1"], {
-        stdio: ["pipe", "pipe", "pipe"],
-      });
-      let output = "";
-      const reached = new Promise<void>((resolve, reject) => {
-        psql.stdout.on("data", (chunk: Buffer) => {
-          output += chunk.toString();
-          if (output.includes(marker)) resolve();
-        });
-        psql.on("close", (code) => reject(new Error(`psql ended (${code}) before "${marker}"`)));
-      });
-      const done = new Promise<number>((resolve) => psql.on("close", resolve));
-      psql.stdin.end(sql);
-      await reached;
-      return { done };
-    }
 
     async function joinBoth() {
       for (const team of [teamA, teamB]) {
@@ -1186,13 +1139,14 @@ commit;`;
       const token = await bind(teamA, trustA, sub);
 
       // The owner removes team B's trust row in a transaction held open.
-      const { done } = await holdOpen(
+      const { marked, done } = psqlSession(
         `begin;
 select public.remove_team_idjag_issuer('${teamB}', '${ownerId}', '${trustB}')->>'status';
 select pg_sleep(2);
 commit;`,
         "ok"
       );
+      await marked;
       // The member leaves team A meanwhile. Its move to team B waits for the
       // removal and then finds the row gone: revoked, where it used to fail
       // with a foreign key violation.
@@ -1204,7 +1158,7 @@ commit;`,
         .eq("user_id", member2Id);
       expect(error).toBeNull();
       expect(Date.now() - started).toBeGreaterThan(1000);
-      expect(await done).toBe(0);
+      expect((await done).code).toBe(0);
 
       expect((await registrationOf(sub)).revoked_at).not.toBeNull();
       expect(await tokenWorks(token)).toBe(false);
@@ -1220,7 +1174,7 @@ commit;`,
       const token = await bind(teamA, trustA, sub);
 
       // The member leaves team B in a transaction held open.
-      const { done } = await holdOpen(
+      const { marked, done } = psqlSession(
         `begin;
 delete from public.team_members where team_id = '${teamB}' and user_id = '${member2Id}';
 select 'left';
@@ -1228,6 +1182,7 @@ select pg_sleep(2);
 commit;`,
         "left"
       );
+      await marked;
       // And team A now: its trigger waits for team B's leave instead of
       // moving the delegation onto a membership that is going away.
       const started = Date.now();
@@ -1238,7 +1193,7 @@ commit;`,
         .eq("user_id", member2Id);
       expect(error).toBeNull();
       expect(Date.now() - started).toBeGreaterThan(1000);
-      expect(await done).toBe(0);
+      expect((await done).code).toBe(0);
 
       const row = await registrationOf(sub);
       expect(row.revoked_at).not.toBeNull();
@@ -1262,7 +1217,7 @@ commit;`,
       // databases. A trigger whose name sorts before them forces the order
       // that used to move the delegation: the member's row goes first, with
       // the team row already gone and its trust row still there.
-      const { done } = await holdOpen(
+      const { marked, done } = psqlSession(
         `begin;
 -- Taken first, not on top of the weaker one that creating the trigger takes:
 -- that upgrade deadlocks with the teams other suites are making.
@@ -1284,7 +1239,8 @@ commit;
 select 'deleted';`,
         "deleted"
       );
-      expect(await done).toBe(0);
+      await marked;
+      expect((await done).code).toBe(0);
       const { data: gone } = await admin.from("teams").select("id").eq("id", teamA);
       expect(gone).toEqual([]);
 

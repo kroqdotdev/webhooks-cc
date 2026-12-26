@@ -41,6 +41,7 @@ vi.mock("@polar-sh/sdk/2026-10", async (importOriginal) => {
 import { POST as polarWebhookRoute } from "@/app/api/polar-webhook/route";
 import { applyCapacityWebhookEvent } from "@/lib/supabase/capacity-billing";
 import { claimLiveRechecks } from "@/lib/billing/refunds";
+import { polarWebhookRequest } from "./helpers/polar";
 
 if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
 const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -57,7 +58,6 @@ let counter = 0;
 const userIds: string[] = [];
 const teamIds: string[] = [];
 const targets: string[] = [];
-const saved: Record<string, string | undefined> = {};
 
 beforeAll(() => {
   for (const [key, value] of Object.entries({
@@ -68,16 +68,12 @@ beforeAll(() => {
     POLAR_MONTHLY_BLOCKS_ADD_PRODUCT_ID: "prod_monthly_blocks_add_test",
     POLAR_OVERAGE_PRODUCT_ID: "prod_overage_test",
   })) {
-    saved[key] = process.env[key];
-    process.env[key] = value;
+    vi.stubEnv(key, value);
   }
 });
 
 afterAll(async () => {
-  for (const [key, value] of Object.entries(saved)) {
-    if (value === undefined) delete process.env[key];
-    else process.env[key] = value;
-  }
+  vi.unstubAllEnvs();
   if (targets.length > 0) await admin.from("polar_refunds").delete().in("target", targets);
   for (const id of teamIds) await admin.from("teams").delete().eq("id", id);
   for (const id of userIds) await admin.auth.admin.deleteUser(id);
@@ -102,18 +98,7 @@ async function createUser(fields: Record<string, unknown> = {}): Promise<string>
 
 async function deliver(type: string, data: Record<string, unknown>) {
   polarMocks.validateEvent.mockResolvedValueOnce({ type, data });
-  const response = await polarWebhookRoute(
-    new Request("https://webhooks.cc/api/polar-webhook", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "webhook-id": `evt_${Math.random()}`,
-        "webhook-signature": "sig",
-        "webhook-timestamp": `${Math.floor(Date.now() / 1000)}`,
-      },
-      body: "{}",
-    })
-  );
+  const response = await polarWebhookRoute(polarWebhookRequest());
   expect(response.status).toBe(200);
 }
 
