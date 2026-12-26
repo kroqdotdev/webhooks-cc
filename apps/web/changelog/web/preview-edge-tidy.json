@@ -1,0 +1,6 @@
+{
+  "title": "Tidier preview service",
+  "items": [
+    "The code that handles preview passwords, the visitor notice and slow visitors on `whk share` previews was tidied; it works as before"
+  ]
+}
