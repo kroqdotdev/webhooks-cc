@@ -17,8 +17,7 @@ concurrency:
 
 jobs:
   # Which crates a pull request changes (.github/scripts/changed-areas.mjs).
-  # Pushes to main and the weekly run analyze all of them, and so does a pull
-  # request when this job fails.
+  # Pushes to main and the weekly run analyze all of them.
   changes:
     name: Changed crates
     runs-on: ubuntu-latest
@@ -31,6 +30,9 @@ jobs:
         with:
           fetch-depth: 2
           persist-credentials: false
+
+      - name: Test the rules
+        run: node --test .github/scripts/changed-areas.test.mjs
 
       - name: Find the changed crates
         id: areas
@@ -65,7 +67,7 @@ jobs:
   analyze-rust-crate:
     name: Analyze Rust (${{ matrix.crate }})
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.crates != '[]' }}
+    if: ${{ needs.changes.outputs.crates != '[]' }}
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -74,7 +76,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        crate: ${{ fromJSON(needs.changes.outputs.crates || '["cli","receiver","mx","edge","parser"]') }}
+        crate: ${{ fromJSON(needs.changes.outputs.crates) }}
 
     steps:
       - name: Checkout the crate
@@ -110,7 +112,8 @@ jobs:
           category: "/language:rust/${{ matrix.crate }}"
 
   # The required check: green when every crate analyzed passed, or none had to
-  # be. It always runs, because a skipped required check counts as passed.
+  # be. It always runs, because a skipped required check counts as passed, and
+  # fails when the list of crates could not be made.
   analyze-rust:
     name: Analyze Rust
     needs: [changes, analyze-rust-crate]
@@ -125,7 +128,7 @@ jobs:
         run: |
           echo "Changed crates: $CHANGES. Analysis: $CRATES."
           case "$CHANGES/$CRATES" in
-            */success | success/skipped) ;;
+            success/success | success/skipped) ;;
             *) exit 1 ;;
           esac
 

@@ -48,6 +48,21 @@ test("shared vectors run every suite that reads them", () => {
   for (const area of ["cli", "receiver", "go", "python"]) assert.ok(found.has(area), area);
 });
 
+// CodeQL checks out the folders of the crates on the list and nothing else, so
+// a crate outside them would never be analyzed.
+test("every crate in the repository is in a folder CodeQL reads", () => {
+  const manifests = execFileSync("git", ["ls-files", "*Cargo.toml"], {
+    cwd: repo,
+    encoding: "utf8",
+  });
+  const folders = [...CRATES.map((crate) => `apps/${crate}-rs/`), "crates/tunnel/"];
+  const unread = manifests
+    .trim()
+    .split("\n")
+    .filter((manifest) => !folders.some((folder) => manifest.startsWith(folder)));
+  assert.deepEqual(unread, []);
+});
+
 // A Rust test that starts reading another file outside its crate fails here
 // until the rules name it.
 test("every file a crate reads outside its folder runs that crate", () => {
