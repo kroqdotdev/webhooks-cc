@@ -247,4 +247,4 @@ On Business there is no higher plan to move to, so your own budget only lets age
 - A connected agent's connection ends after 90 days, and you connect it again the same way. An app connected with OAuth stays connected while it keeps using its refresh token, and stops after 90 days unused.
 - An agent can drop one of its access tokens at `POST /api/oauth2/revoke`. To forget what is saved on a machine, delete the credential file, or run `whk sandbox forget --all`.
 - An unclaimed registration stops working 24 hours after registration; its tokens, endpoints and captured requests are deleted within minutes after that. There is nothing to clean up.
-- Agents that used the earlier version of the protocol (auth.md 0.1) get `410 endpoint_moved` from the old registration endpoint and a pointer to `/auth.md`. Its email-code flow keeps working for older SDK and MCP versions until November 30, 2026.
+- Agents that used the earlier version of the protocol (auth.md 0.1) get `410 endpoint_moved` from the old registration endpoints and a pointer to `/auth.md`. Update the SDK or the MCP server to the latest version.

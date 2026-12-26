@@ -11,7 +11,7 @@ import type { NetworkBlockSurface } from "@/lib/supabase/database";
  *
  * Sign-ups (migration 00120) refuse only a new account: GoTrue's
  * before-user-created hook checks the address it is given, and the agent
- * paths that make accounts through the admin API check it here. Nobody is
+ * path that makes accounts through the admin API checks it here. Nobody is
  * signed out and an existing account keeps signing in, but a shared network
  * blocked there stops new customers too, so a new block leaves it unticked
  * (DEFAULT_SURFACES).

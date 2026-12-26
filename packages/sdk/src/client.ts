@@ -1502,9 +1502,9 @@ export class WebhooksCC {
   /**
    * The auth.md v0.1 registration helpers.
    *
-   * @deprecated The server moved to auth.md v0.6: anonymous and ID-JAG
-   * registration answer 410 (`AgentRegisterError` with code
-   * `endpoint_moved`), and the email flow stops on 2026-11-30. Use
+   * @deprecated The server moved to auth.md v0.6 and answers all of them
+   * with 410: registering throws `AgentRegisterError` with code
+   * `endpoint_moved`, and `pollClaim` and `waitForClaim` return `expired`. Use
    * `WebhooksCC.sandbox()` or `WebhooksCC.agent.*`.
    */
   static register = {

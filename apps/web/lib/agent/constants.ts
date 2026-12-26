@@ -53,13 +53,6 @@ export const MAX_CODE_FAILURES = 5;
 /** Connected (claimed, unrevoked) agents per account (D7). */
 export const MAX_CONNECTED_AGENTS = 10;
 
-/**
- * The auth.md v0.1 verified_email flow is deprecated from the v0.6 claim
- * ceremony on and removed after the sunset (RFC 9745, RFC 8594).
- */
-export const VERIFIED_EMAIL_DEPRECATED_AT = "2026-10-10T00:00:00Z";
-export const VERIFIED_EMAIL_SUNSET_AT = "2026-11-30T00:00:00Z";
-
 /** An OAuth authorization code (remote MCP clients) lives this long. */
 export const OAUTH_CODE_TTL_SECONDS = 5 * 60;
 /** An OAuth refresh token works this long after its last use. */

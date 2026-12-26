@@ -151,65 +151,6 @@ export interface Database {
         };
         Relationships: [];
       };
-      agent_claims: {
-        Row: {
-          id: string;
-          flow: "anonymous" | "verified_email";
-          claim_token_hash: string;
-          // NULLABLE (migration 00030): short human claim code (XXXX-XXXX) for
-          // the anonymous in-app claim-by-code path.
-          user_code: string | null;
-          api_key_id: string | null;
-          email: string | null;
-          otp_hash: string | null;
-          attempts: number;
-          max_attempts: number;
-          post_claim_scopes: string[];
-          pre_claim_scopes: string[];
-          client_name: string | null;
-          status: "pending" | "claimed";
-          claimed_by_user_id: string | null;
-          expires_at: string;
-          created_at: string;
-        };
-        Insert: {
-          id?: string;
-          flow: "anonymous" | "verified_email";
-          claim_token_hash: string;
-          user_code?: string | null;
-          api_key_id?: string | null;
-          email?: string | null;
-          otp_hash?: string | null;
-          attempts?: number;
-          max_attempts?: number;
-          post_claim_scopes?: string[];
-          pre_claim_scopes?: string[];
-          client_name?: string | null;
-          status?: "pending" | "claimed";
-          claimed_by_user_id?: string | null;
-          expires_at: string;
-          created_at?: string;
-        };
-        Update: {
-          id?: string;
-          flow?: "anonymous" | "verified_email";
-          claim_token_hash?: string;
-          user_code?: string | null;
-          api_key_id?: string | null;
-          email?: string | null;
-          otp_hash?: string | null;
-          attempts?: number;
-          max_attempts?: number;
-          post_claim_scopes?: string[];
-          pre_claim_scopes?: string[];
-          client_name?: string | null;
-          status?: "pending" | "claimed";
-          claimed_by_user_id?: string | null;
-          expires_at?: string;
-          created_at?: string;
-        };
-        Relationships: [];
-      };
       // One row per agent registration (auth.md v0.6), migration 00055.
       agent_registrations: {
         Row: {

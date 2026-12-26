@@ -276,6 +276,6 @@ describe("agent auth.md: hosted /auth.md document", () => {
   });
 
   test("points old clients at the 410", () => {
-    expect(md).toContain("endpoint_moved");
+    expect(md).toContain("answer 410\n`endpoint_moved`. Follow");
   });
 });

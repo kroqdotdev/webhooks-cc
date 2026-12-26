@@ -1,0 +1,7 @@
+{
+  "title": "Agent registration with an emailed code has ended",
+  "items": [
+    "The old agent registration with a code sent by email (auth.md 0.1) has ended, as announced for November 30, 2026: its routes answer 410 `endpoint_moved` with a link to `/auth.md`",
+    "API keys made that way keep working, and the current ways to connect an agent are unchanged"
+  ]
+}

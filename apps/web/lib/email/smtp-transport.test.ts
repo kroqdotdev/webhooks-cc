@@ -7,9 +7,9 @@ describe("sesHeaders", () => {
   });
 
   it("names the configuration set and tags the kind", () => {
-    expect(sesHeaders({ kind: "agent_code" }, "webhooks-cc-app")).toEqual({
+    expect(sesHeaders({ kind: "agent_connected" }, "webhooks-cc-app")).toEqual({
       "X-SES-CONFIGURATION-SET": "webhooks-cc-app",
-      "X-SES-MESSAGE-TAGS": "kind=agent_code",
+      "X-SES-MESSAGE-TAGS": "kind=agent_connected",
     });
   });
 

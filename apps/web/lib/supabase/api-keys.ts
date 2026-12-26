@@ -11,9 +11,8 @@ export const MAX_KEYS_PER_USER = 10;
 
 export interface ApiKeyValidationResult {
   /**
-   * Owning user. `null` for unowned, agent-issued (anonymous) keys that have not
-   * yet been claimed. Once claimed (or for verified_email / ID-JAG flows) the key
-   * is rebound to a real user and `userId` is non-null again.
+   * Owning user. `null` for the tokens of an anonymous agent registration that
+   * no human has claimed yet.
    */
   userId: string | null;
   plan: UserPlan;
@@ -27,15 +26,6 @@ export interface ApiKeyValidationResult {
 
 export function generateApiKey(): string {
   return `whcc_${alphanumericToken(32)}`;
-}
-
-/**
- * Default advisory scopes granted to agent-issued keys (auth.md v1).
- * Scopes are stored on `api_keys.scopes` but NOT enforced at the bearer
- * boundary in v1 — they are advisory only.
- */
-export function defaultAgentScopes(): string[] {
-  return ["webhooks:read", "webhooks:write"];
 }
 
 export function hashApiKey(apiKey: string): string {
