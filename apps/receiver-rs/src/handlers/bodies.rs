@@ -5,6 +5,7 @@
 //! so only so much of that is done at once. A request that finds no room is
 //! asked to come again, and so is one that arrives too slowly.
 
+use std::net::Ipv6Addr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -23,6 +24,10 @@ use super::room::{Place, Room};
 /// memory a flood ends the receiver, and this has to be 128 MiB, which refuses
 /// part of a burst of about 100 MB.
 const ARRIVED_BYTES: usize = 320 * 1024 * 1024;
+/// How much of that requests may have together while it is looked up whose
+/// they are. Senders share it by address as accounts share the rest, so one
+/// has up to about 900 ordinary requests here at once.
+const LOOKUP_BYTES: usize = 64 * 1024 * 1024;
 /// What a request that waits takes with its connection, beyond its own bytes.
 const WAITING: usize = 40 * 1024;
 const WORK_BYTES: usize = 72 * 1024 * 1024;
@@ -52,6 +57,7 @@ const DISCARDS: usize = 256;
 
 pub struct Bodies {
     arrived: Arc<Room>,
+    lookups: Arc<Room>,
     work: Arc<Semaphore>,
     little_work: Arc<Semaphore>,
     shares: CaptureLimiter,
@@ -69,6 +75,7 @@ impl Bodies {
     pub fn new() -> Self {
         Self {
             arrived: Room::new(ARRIVED_BYTES),
+            lookups: Room::new(LOOKUP_BYTES),
             work: Arc::new(Semaphore::new(WORK_BYTES)),
             little_work: Arc::new(Semaphore::new(LITTLE_WORK_BYTES)),
             shares: CaptureLimiter::new(SHARE),
@@ -76,9 +83,12 @@ impl Bodies {
         }
     }
 
-    /// The place of a request that waits, with a head that takes `head`.
-    pub fn place(&self, account: &str, head: usize) -> Option<Place> {
-        self.arrived.place(account, WAITING + head)
+    /// The place of a request with a head that takes `head`, while its account
+    /// is looked up. `ip` sent it.
+    pub fn lookup(&self, ip: &str, head: usize) -> Option<(Place, Place)> {
+        let takes = WAITING + head;
+        let own = self.lookups.place(&sender(ip), takes)?;
+        Some((own, self.arrived.place("lookup", takes)?))
     }
 
     /// The whole body, and the place it has in the room with the head.
@@ -89,7 +99,8 @@ impl Bodies {
         body: &mut BodyDataStream,
     ) -> Result<(Bytes, Place), Unread> {
         const NO_ROOM: Unread = Unread::Later("no_room");
-        let mut place = self.place(account, head).ok_or(NO_ROOM)?;
+        let place = self.arrived.place(account, WAITING + head);
+        let mut place = place.ok_or(NO_ROOM)?;
         let mut bytes = Vec::new();
         let (mut since, mut sent) = (Instant::now(), 0);
         loop {
@@ -173,6 +184,14 @@ impl Bodies {
     }
 }
 
+/// Who an address counts as. One sender can have a whole /64 of IPv6.
+fn sender(ip: &str) -> String {
+    match ip.parse::<Ipv6Addr>() {
+        Ok(v6) if v6.to_ipv4_mapped().is_none() => format!("{:x?}", &v6.segments()[..4]),
+        _ => ip.to_owned(),
+    }
+}
+
 /// The answers axum's own extractor gives.
 fn unreadable(error: &axum::Error) -> Response {
     let mut source: Option<&dyn std::error::Error> = Some(error);
@@ -192,6 +211,21 @@ impl Bodies {
     /// All that `account` can have.
     pub fn fill(&self, account: &str) -> Place {
         self.arrived.place(account, ARRIVED_BYTES * 2 / 3).unwrap()
+    }
+
+    /// All that `ip` can have of the room for lookups.
+    pub fn fill_lookups(&self, ip: &str) -> Place {
+        let most = LOOKUP_BYTES * 2 / 3;
+        self.lookups.place(&sender(ip), most).unwrap()
+    }
+
+    /// All the turns, but for requests that need none.
+    pub fn fill_turns(&self) -> impl Sized {
+        [
+            (&self.work, WORK_BYTES),
+            (&self.little_work, LITTLE_WORK_BYTES),
+        ]
+        .map(|(work, all)| work.clone().try_acquire_many_owned(all as u32).unwrap())
     }
 
     pub fn arrived(&self) -> usize {
@@ -352,6 +386,23 @@ mod tests {
         assert!(turn(SMALL).await.unwrap().is_none());
         drop(most);
         assert!(turn(SHARE).await.unwrap().is_some());
+    }
+
+    #[test]
+    fn a_sender_leaves_others_room_while_their_accounts_are_looked_up() {
+        let bodies = Bodies::new();
+        let of =
+            |ip: &str| -> Vec<_> { std::iter::from_fn(|| bodies.lookup(ip, 8 * 1024)).collect() };
+        // An ordinary burst from one address fits.
+        let one = of("192.0.2.1");
+        assert_eq!(one.len(), 910);
+        assert_eq!(of("192.0.2.2").len(), 304);
+        let network = of("2001:db8::1");
+        assert!(!network.is_empty());
+        assert!(bodies.lookup("2001:db8::2:1", 8 * 1024).is_none());
+        assert!(bodies.lookup("2001:db8:0:1::1", 8 * 1024).is_some());
+        drop((one, network));
+        assert_eq!(bodies.arrived(), 0);
     }
 
     #[tokio::test]

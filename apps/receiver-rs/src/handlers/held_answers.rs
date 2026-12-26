@@ -24,9 +24,9 @@ use crate::metrics;
 const DELAYED_BYTES: usize = 64 * 1024 * 1024;
 /// Room for large answers that are being written.
 const LARGE_BYTES: usize = 32 * 1024 * 1024;
-/// What a request or a delayed answer counts for beyond its own bytes: about
-/// what its connection takes.
-pub(super) const CONNECTION: usize = 24 * 1024;
+/// What a delayed answer counts for beyond its own bytes: about what its
+/// connection takes.
+const CONNECTION: usize = 24 * 1024;
 /// An answer over this needs a place while it is written. The kernel takes a
 /// smaller one off our hands at once.
 const LARGE: usize = 16 * 1024;

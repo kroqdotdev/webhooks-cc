@@ -241,17 +241,19 @@ fn insert_takes(body: &[u8]) -> usize {
 
 /// What the body takes read as JSON or as a form, which a rule or a mock
 /// response may ask for: a value is 72 bytes, in lists that grow by doubling,
-/// and an array, an object or a string has memory of its own.
+/// and an array, an object or a string has memory of its own. What starts like
+/// JSON and is not is read as a form.
 fn parsed_takes(body: &[u8]) -> usize {
     // Counting in a u8, for as many as it can hold, is many times faster.
     let of = |byte: u8| -> usize {
         let count = |part: &[u8]| part.iter().map(|b| u8::from(*b == byte)).sum::<u8>();
         body.chunks(255).map(|part| usize::from(count(part))).sum()
     };
-    match body.trim_ascii_start().first() {
+    let json = match body.trim_ascii_start().first() {
         Some(b'{' | b'[') => 216 * of(b',') + 360 * (of(b'{') + of(b'[')) + 32 * of(b'"'),
-        _ => 216 * of(b'&'),
-    }
+        _ => 0,
+    };
+    json.max(216 * of(b'&'))
 }
 
 /// What waits of a request's path, query and headers: the buffer they arrived
@@ -813,9 +815,7 @@ async fn capture(
     let (mut limit_key, looked_up) = match state.capture_limiter.cached_key(&slug) {
         Some(key) => (key, false),
         None => {
-            // Whose it is is not known yet, so all that wait here are one
-            // account in the room.
-            let Some(_place) = state.bodies.place("lookup", head) else {
+            let Some(_place) = state.bodies.lookup(&ip, head) else {
                 state.bodies.discard(body, (uri, headers)).await;
                 return busy_response(&slug, "lookup", "no_room");
             };
@@ -830,12 +830,17 @@ async fn capture(
     //     not reach this cache and an account's endpoint is never refused.
     //     One such lookup per endpoint per GUEST_CONFIRM_WINDOW at most (the
     //     rest refuse on its answer), so a flood from a blocked network costs
-    //     the pool almost nothing; a lookup that fails keeps the refusal.
+    //     the pool almost nothing; a lookup that fails, or that there is no
+    //     room to wait for, keeps the refusal.
     //     Captures from other networks never make it.
     let mut block = None;
     if network_blocks::guest_billing_key(&limit_key) {
         block = state.network_blocks.blocked(&ip);
-        if block.is_some() && !looked_up && state.network_blocks.confirm_guest(&slug) {
+        if block.is_some()
+            && !looked_up
+            && let Some(_place) = state.bodies.lookup(&ip, head)
+            && state.network_blocks.confirm_guest(&slug)
+        {
             match lookup_billing_key(&state, &slug).await {
                 Ok(Some(key)) if network_blocks::guest_billing_key(&key) => limit_key = key,
                 Ok(Some(key)) => {
@@ -893,12 +898,11 @@ async fn capture(
     //     and connection are held for the query only, never across a mock
     //     response delay.
     let wait = std::time::Duration::from_secs(state.config.pg_acquire_timeout_secs);
-    let takes = head_takes(uri.path(), uri.query(), &headers)
-        + insert_takes(&body)
-        + match state.capture_limiter.parses(&slug) {
-            true => parsed_takes(&body),
-            false => 0,
-        };
+    let may_parse = state.capture_limiter.parses(&slug);
+    let mut takes = head_takes(uri.path(), uri.query(), &headers) + insert_takes(&body);
+    if may_parse {
+        takes += parsed_takes(&body);
+    }
     let Some(share) = state.bodies.share(account, takes, wait).await else {
         return busy_response(&slug, &limit_key, "no_turn");
     };
@@ -941,8 +945,12 @@ async fn capture(
     // 3d. The answer, as the rules this slug's last capture returned would
     //     give it (handlers/answers.rs; the plain 200 when none are kept), so
     //     the insert records it in the same write. The body is parsed here and
-    //     dropped before the query: it cannot be held across an await.
-    let predicted: Answer = {
+    //     dropped before the query: it cannot be held across an await. Rules
+    //     that read it and came while it waited are left to step 5, which
+    //     waits for a turn that covers that.
+    let predicted: Answer = if !may_parse && state.capture_limiter.parses(&slug) {
+        Answer::plain_ok()
+    } else {
         let content_type = (!content_type.is_empty()).then_some(content_type.as_str());
         let lazy_body = LazyBody::new(&body_str, content_type);
         state.answers.predict(
@@ -985,7 +993,7 @@ async fn capture(
     if takes > SHRINKS {
         sqlx::Connection::shrink_buffers(&mut *connection);
     }
-    drop((connection, permit, headers_json, query_json));
+    drop((connection, headers_json, query_json));
 
     // 5. Map result to HTTP response
     match result {
@@ -1218,6 +1226,13 @@ async fn capture(
                         mock_response.as_ref(),
                     );
                     state.capture_limiter.set_parses(&slug, parses);
+                    // Its turn did not cover that, so it needs another. It
+                    // keeps its slot, so that few of an account's wait for one.
+                    let mut needs_turn = parses && !may_parse;
+                    if needs_turn {
+                        takes += parsed_takes(&body);
+                    }
+                    let slot = needs_turn.then_some(permit);
 
                     // The next capture of this slug predicts from these rules.
                     state
@@ -1254,7 +1269,7 @@ async fn capture(
                         drop(std::mem::take(&mut body_str));
                         drop(std::mem::take(&mut filtered_headers));
                         drop(std::mem::take(&mut query_params));
-                        drop((share, _turn.take()));
+                        drop((share, slot, _turn.take()));
                         let relayed = super::live::spawn_relay(
                             live.clone(),
                             super::live::OwnedLiveRequest {
@@ -1280,12 +1295,7 @@ async fn capture(
                             Ok(Some(response)) => return response,
                             // The edge is gone past the grace: answered and
                             // recorded below, as if not live.
-                            Ok(None) => {
-                                // Without a turn when none comes: it is stored,
-                                // so it has to be answered.
-                                _turn = state.bodies.turn(takes, wait).await.ok().flatten();
-                                (filtered_headers, query_params, (body_str, _)) = read();
-                            }
+                            Ok(None) => needs_turn = true,
                             Err(e) => {
                                 tracing::error!(error = %e, "live relay task failed");
                                 // A 503 with the reason, as every live stand-in
@@ -1299,6 +1309,18 @@ async fn capture(
                                 return response;
                             }
                         }
+                    }
+
+                    if needs_turn {
+                        drop(std::mem::take(&mut body_str));
+                        drop(std::mem::take(&mut filtered_headers));
+                        drop(std::mem::take(&mut query_params));
+                        // It is stored, so it is answered however long this
+                        // takes. Nothing that has a turn waits for this one.
+                        drop(_turn.take());
+                        let forever = std::time::Duration::MAX;
+                        _turn = state.bodies.turn(takes, forever).await.ok().flatten();
+                        (filtered_headers, query_params, (body_str, _)) = read();
                     }
 
                     let content_type = (!content_type.is_empty()).then_some(content_type.as_str());
@@ -1988,6 +2010,12 @@ mod tests {
         covers(insert_takes(list("[[[0]]],").as_bytes()), 146_876);
         covers(insert_takes(list("{\"a\":0},").as_bytes()), 83_376);
         covers(insert_takes(list("\"a\",").as_bytes()), 65_976);
+        // A form may start like JSON.
+        let form = parsed_takes("a&".repeat(1_000).as_bytes());
+        assert_eq!(
+            parsed_takes(format!("[{}", "a&".repeat(1_000)).as_bytes()),
+            form
+        );
     }
 
     /// The capture routes on a server of their own, and a database that never
@@ -2028,11 +2056,11 @@ mod tests {
         let (address, state, _silent) = served().await;
         let full = state.bodies.fill("user:1");
         // One that has sent some of its body, and one that asks first.
-        let mut sender = send(address, &format!("{HEAD}\r\n{}", "a".repeat(9_000))).await;
-        for _ in 0..991 {
-            let more = sender.write_all(&[b'a'; 1_000]).await;
+        let mut sender = send(address, &format!("{HEAD}\r\n{}", "a".repeat(10_000))).await;
+        for _ in 0..99 {
+            let more = sender.write_all(&[b'a'; 10_000]).await;
             more.expect("the connection was closed too early");
-            tokio::time::sleep(std::time::Duration::from_micros(100)).await;
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
         }
         let mut asks = send(address, &format!("{HEAD}expect: 100-continue\r\n\r\n")).await;
         for sender in [&mut sender, &mut asks] {
@@ -2063,11 +2091,135 @@ mod tests {
         // For what arrived, not for the map it becomes.
         let arrived = state.bodies.arrived();
         assert!((48_000..120_000).contains(&arrived), "{arrived}");
-        let _full = state.bodies.fill("lookup");
+        let _full = state.bodies.fill_lookups("");
         let mut sender = send(address, &made_up).await;
         sender.shutdown().await.unwrap();
         assert!(answer(&mut sender).await.contains("503"));
         assert_eq!(metrics::counted_here(), "capture_failed.no_room=1");
+        // Another sender's still waits.
+        let other = made_up.replacen("\r\n", "\r\ncf-connecting-ip: 192.0.2.1\r\n", 1);
+        let before = state.bodies.arrived();
+        let _waits_too = send(address, &other).await;
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert!(state.bodies.arrived() > before);
+    }
+
+    /// A database that answers every query with `result`, a `jsonb`.
+    async fn answering(result: serde_json::Value) -> sqlx::PgPool {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let database = format!("postgres://a@{}/a", listener.local_addr().unwrap());
+        fn message(kind: u8, parts: &[&[u8]]) -> Vec<u8> {
+            let part = parts.concat();
+            let length = (part.len() as i32 + 4).to_be_bytes();
+            [&[kind], &length[..], &part].concat()
+        }
+        async fn body(client: &mut TcpStream) -> Option<Vec<u8>> {
+            let length = client.read_i32().await.ok()?;
+            let mut body = vec![0; length as usize - 4];
+            client.read_exact(&mut body).await.ok().map(|_| body)
+        }
+        async fn serve(mut client: TcpStream, row: Vec<u8>) -> Option<()> {
+            let ready = message(b'Z', &[b"I"]);
+            body(&mut client).await?;
+            let hello = [message(b'R', &[&[0; 4]]), ready.clone()].concat();
+            client.write_all(&hello).await.ok()?;
+            let mut parameters = Vec::new();
+            loop {
+                let kind = client.read_u8().await.ok()?;
+                let sent = body(&mut client).await?;
+                let answer = match kind {
+                    b'P' => {
+                        // After the statement's name and its text.
+                        let types = sent.splitn(3, |b| *b == 0).nth(2)?;
+                        parameters = types.to_vec();
+                        message(b'1', &[])
+                    }
+                    b'D' => {
+                        let column = [&b"a\0"[..], &[0; 6], &3802_i32.to_be_bytes()];
+                        let column = [&column.concat()[..], &[0xFF; 6], &[0, 1]].concat();
+                        let row = message(b'T', &[&[0, 1], &column]);
+                        [message(b't', &[&parameters]), row].concat()
+                    }
+                    b'B' => message(b'2', &[]),
+                    b'E' => [row.clone(), message(b'C', &[b"SELECT 1\0"])].concat(),
+                    b'S' => ready.clone(),
+                    b'Q' => [message(b'I', &[]), ready.clone()].concat(),
+                    b'C' => message(b'3', &[]),
+                    _ => Vec::new(),
+                };
+                client.write_all(&answer).await.ok()?;
+            }
+        }
+        let value = format!("\u{1}{result}");
+        let length = (value.len() as i32).to_be_bytes();
+        let row = message(b'D', &[&[0, 1], &length, value.as_bytes()]);
+        tokio::spawn(async move {
+            while let Ok((client, _)) = listener.accept().await {
+                tokio::spawn(serve(client, row.clone()));
+            }
+        });
+        let options = sqlx::postgres::PgPoolOptions::new().max_connections(1);
+        options
+            .connect_lazy(&format!("{database}?sslmode=disable"))
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_body_is_parsed_in_a_turn_that_covers_it_when_the_rules_are_new() {
+        let mut state = crate::mail::handlers::tests::test_state(false);
+        state.capture_limiter.remember("known", "user:1");
+        state.pool = answering(serde_json::json!({
+            "status": "ok",
+            "billing_key": "user:1",
+            "response_rules": [{
+                "name": "Paid",
+                "enabled": true,
+                "logic": "and",
+                "conditions": [{ "field": "body_path", "op": "eq", "path": "a", "value": "1" }],
+                "response": { "status": 418, "body": "short", "headers": {} },
+            }],
+        }))
+        .await;
+        let post = || {
+            let filler = "0,".repeat(60_000);
+            let body = format!("{{\"a\":1,\"b\":[{filler}0]}}");
+            let uri = "/w/known".parse().unwrap();
+            let target = WebhookTarget {
+                slug: "known".into(),
+                path: String::new(),
+                uri,
+            };
+            let request = capture(
+                state.clone(),
+                Method::POST,
+                target,
+                HeaderMap::new(),
+                body.into(),
+            );
+            tokio::spawn(request)
+        };
+        let short = std::time::Duration::from_millis(100);
+        // With the rules it had, nothing read the body; the second time they
+        // are in the cache, but not yet when the turn is counted.
+        for _ in 0..2 {
+            state.capture_limiter.set_parses("known", false);
+            let others = state.bodies.fill_turns();
+            let waits = post();
+            // Until it is stored, and holds no connection.
+            while !state.capture_limiter.parses("known") || state.pool.num_idle() == 0 {
+                tokio::time::sleep(short).await;
+            }
+            tokio::time::sleep(short).await;
+            assert!(!waits.is_finished());
+            drop(others);
+            let answer = waits.await.unwrap();
+            assert_eq!(answer.status(), StatusCode::IM_A_TEAPOT);
+            assert_eq!(text_of(answer).await, "short");
+        }
+        // Then it is counted before.
+        let answer = post().await.unwrap();
+        assert_eq!(answer.status(), StatusCode::IM_A_TEAPOT);
+        assert_eq!(state.bodies.at_work(), 0);
     }
 
     #[tokio::test]
